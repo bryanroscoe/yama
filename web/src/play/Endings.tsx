@@ -1,3 +1,4 @@
+import { useHistoryReturn } from "./historyReturn";
 // Knockouts and the end of a game (design/screens/GKnockout, GRareRules' "You're out" and "Drawn
 // game", GGameOver and GGameOverPhone; the review's build plan section 11).
 //
@@ -153,6 +154,7 @@ export function GameOver(props: {
   onBoard: () => void;
 }) {
   const { id, view, seats, names, art, tone, label, wide } = props;
+  const returnTo = useHistoryReturn();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [game, setGame] = useState<OnlineGame | null>(null);
@@ -252,7 +254,7 @@ export function GameOver(props: {
     try {
       await api(`/api/play/${id}`, { method: "DELETE" });
       for (const key of ["play", "games", "stats", "deck-results"]) void qc.invalidateQueries({ queryKey: [key] });
-      navigate("/play", { replace: true });
+      navigate(returnTo, { replace: true });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       setBusy(false);
@@ -407,7 +409,7 @@ export function GameOver(props: {
           <div className="go-buttons">
             <Button variant="outline" onClick={props.onLog}>Game log</Button>
             <Button variant="outline" onClick={props.onBoard}>See the final board</Button>
-            <ButtonLink to="/play" variant="outline">Back to Play online</ButtonLink>
+            <ButtonLink to={returnTo} variant="outline">{returnTo === "/play" ? "Back to Play online" : "Back to game history"}</ButtonLink>
             {host ? (
               <Button variant="primary" onClick={rematch} disabled={busy}>{alone ? (busy ? "Starting…" : "Play again") : "Set up rematch"}</Button>
             ) : game?.rematch ? (

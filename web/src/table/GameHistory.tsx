@@ -13,7 +13,7 @@ import { recentGameText, turnsText } from "./recent";
 import "./gameHistory.css";
 import { fmtDate } from "@yama/core";
 import { BugButton } from "../bugs/BugButton";
-import { useCardArt } from "../components/useCardArt";
+import { useBatchedCardArt } from "../components/useCardArt";
 import { ArtCredits } from "../components/ArtPanel";
 
 const FILTERS = [["all", "All games"], ["unfinished", "Unfinished"], ["unnamed", "Unnamed"], ["ungrouped", "No playgroup"]] as const;
@@ -79,7 +79,7 @@ export function GameHistoryPage({ embeddedGroup }: { embeddedGroup?: Playgroup }
   const shown = games.data?.games.filter((g) => !deleting.includes(g.id)) ?? [];
   // Nothing to show, for one of three reasons, each with its own way on.
   // (A page whose games are all waiting to be deleted, with more after it, just pages on.)
-  const art = useCardArt(embeddedGroup ? shown.flatMap((g) => g.seats.map((seat) => seat.commander_name)) : []);
+  const art = useBatchedCardArt(embeddedGroup ? shown.flatMap((g) => g.seats.map((seat) => seat.commander_name)) : []);
   const Container = embeddedGroup ? "section" : "main";
   const empty = games.data && shown.length === 0 && !games.data.has_more ? emptyHistory({ filter: playgroup ? "group" : filter, search, offset }) : null;
   const change = (key: string, value: string, replace = false) => {

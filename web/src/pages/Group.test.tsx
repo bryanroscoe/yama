@@ -9,7 +9,7 @@ import { api } from "../api";
 
 vi.mock("../api", async (original) => ({ ...await original<typeof import("../api")>(), api: vi.fn() }));
 vi.mock("../auth", () => ({ useMe: () => ({ data: { id: "u" } }), useAdvanced: () => false }));
-vi.mock("../components/useCardArt", () => ({ useCardArt: () => new Map() }));
+vi.mock("../components/useCardArt", () => ({ useCardArt: () => new Map(), useBatchedCardArt: () => new Map() }));
 vi.mock("../table/store", () => ({ usePendingDeletes: () => [] }));
 vi.mock("./GroupMembers", () => ({ Members: () => null }));
 
