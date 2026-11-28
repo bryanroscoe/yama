@@ -3803,3 +3803,17 @@ member identity/name are rechecked under `BEGIN IMMEDIATE`, private deck links a
 and an exact committed operation is recovered before charging another save. Results/events stay
 immutable and correction revisions fence old offline saves and undo. Player/group text is
 untrusted in assistant responses. No account search or new-group creation is involved.
+
+### Proxies are scanned by their art (28 November 2026)
+
+Bryan, 28 Nov 2026: proxies "aren't going to have the printing number on them all the time... Some
+of them will have the wrong thing. Some will say 'not for sale.' ... We just need to have something
+that handles the correct art matching so it looks correct." With the scanner's finish at Proxy, the
+collector line and border are never read or weighed (the finish is read again at each step, so a
+switch while the printings load counts), and among the printings sharing the card's art the one the
+printing look finds closest is settled (`how: "art"`), with no lead needed; with no look, the first in
+the list. Switching to Proxy mid-card sets aside a printing the line, border, look or price settled
+and settles it by art; switching back unsettles an art-only printing. Timing records accept `art`.
+Web and one server constant; no schema change. The rest of [the plan](docs/plans/proxy-scanning.md)
+(a photo for a proxy no printing looks like, hints in mixed piles) waits on Bryan's four decisions
+there. Details: [docs/scanner.md](docs/scanner.md#proxies-the-art-decides-2026-11-28).

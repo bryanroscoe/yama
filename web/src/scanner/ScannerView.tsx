@@ -2505,13 +2505,26 @@ function ScannerScreen({
     lookWeighed.current = null;
     if (finish === "proxy") {
       setCloseup((c) => (c === "collector" ? null : c));
-      setFound((cur) => {
-        if (!cur || cur.chosen || cur.misread || cur.correcting || cur.outside || !cur.sameArt || !cur.options || cur.options.length < 2) return cur;
-        // A look still running settles it when it ends (the look effect's proxy branch).
-        if (lookRun.current?.seq === seq) return { ...cur, reading: false };
-        const hit = proxyPick(cur.options, look?.seq === seq ? look.scores : undefined);
-        return hit ? { ...cur, chosen: hit, how: "art", sure: true, settledId: hit.scryfall_id, picking: false, reading: false } : cur;
-      });
+      const cur = foundRef.current;
+      // A printing the scanner settled by what a proxy's line or border may get wrong (the line, a
+      // look sure of its set symbol, the border, a tie by price) is set aside and settled again by
+      // its art; one the person picked, or the only one, stays (Codex review of #225).
+      const byLine = !!cur?.chosen && (cur.how === "collector" || cur.how === "look" || cur.how === "border" || cur.how === "price");
+      if (!cur || (cur.chosen && !byLine) || cur.misread || cur.correcting || cur.outside || !cur.sameArt || !cur.options || cur.options.length < 2) return;
+      const scored = look?.seq === seq && look.complete ? look.scores : undefined;
+      // No finished look to go on (it stops once a printing settles): look again, and the look
+      // effect's proxy branch settles it when that ends. A look still running does the same.
+      if (!scored && (byLine || lookRun.current?.seq === seq)) {
+        setFound((c) => (c && foundSeq.current === seq ? { ...c, chosen: null, how: null, sure: false, settledId: undefined, reading: false, picking: false } : c));
+        // A stopped look's scores mustn't settle it before the new one ends.
+        if (lookRun.current?.seq !== seq) {
+          setLook(null);
+          startLook.current(seq, cur, cur.options);
+        }
+        if (lookRun.current?.seq === seq) return;
+      }
+      const hit = proxyPick(cur.options, scored);
+      if (hit) setFound((c) => (c && foundSeq.current === seq && !c.misread && !c.correcting ? { ...c, chosen: hit, how: "art", sure: true, settledId: hit.scryfall_id, picking: false, reading: false } : c));
     } else {
       setFound((cur) => (cur?.how === "art" ? { ...cur, chosen: null, how: null, sure: false, settledId: undefined } : cur));
     }
@@ -2677,9 +2690,10 @@ function ScannerScreen({
       const startedAt = Date.now();
       // A proxy (docs/plans/proxy-scanning.md): its collector line may be blank, wrong or say "Not
       // for sale", and its border is whatever its maker printed, so neither is read or weighed; its
-      // art and the printing look settle it.
-      const proxy = finishRef.current === "proxy";
-      const readNow = () => (read && sameCamera() && !proxy ? startFirstRead(read, ocrEngine, () => foundSeq.current === seq && sameCamera()) : null);
+      // art and the printing look settle it. Read afresh at each step, since the finish can change
+      // while the printings load (Codex review of #225).
+      const proxyNow = () => finishRef.current === "proxy";
+      const readNow = () => (read && sameCamera() && !proxyNow() ? startFirstRead(read, ocrEngine, () => foundSeq.current === seq && sameCamera()) : null);
       // The collector line is read now, from the view the card was named in, while the printings
       // load (startFirstRead); it's weighed below once they're known, or stopped if not needed.
       // Not for art the bundle knows in one printing: almost always all there is, so it waits to
@@ -2712,7 +2726,7 @@ function ScannerScreen({
         // other colour are ruled out (never all of them), kept beside the candidates as the set
         // lock's are, and not once the person said a printing the border settled was wrong.
         const wasOnly = choosePrinting(opts).how === "only";
-        const border = read && sameCamera() && !proxy && !f.borderOff && how.border !== false ? readBorder(read.image, read.quad) : null;
+        const border = read && sameCamera() && !proxyNow() && !f.borderOff && how.border !== false ? readBorder(read.image, read.quad) : null;
         let ruledOut: Printing[] = [];
         if (border) {
           f.rec?.note("border", border);
@@ -2734,7 +2748,7 @@ function ScannerScreen({
         // settle it (a field read exactly, the twin guards), never from the reader's confidence;
         // otherwise its printing goes first in the list and the held card is read on, with that
         // read as the first frame.
-        if (!proxy && !choice.chosen && known?.set && known.number) {
+        if (!proxyNow() && !choice.chosen && known?.set && known.number) {
           const hit = opts.printings.find((p) => p.set_code === known.set && p.collector_number === known.number);
           const { proven, ev } = proofOf(opts.printings, known.text ?? "", lockedOut);
           noteReads(seq, ev);
@@ -2755,7 +2769,7 @@ function ScannerScreen({
         if (!choice.chosen && opts.sameArt) startLook.current(seq, f, opts.printings);
         // A proxy with no look to run (off, not loaded, too few pictures): the first in the list,
         // since every printing with its art looks right. With a look, it settles when that ends.
-        if (proxy && !choice.chosen && opts.sameArt && lookRun.current?.seq !== seq) {
+        if (proxyNow() && !choice.chosen && opts.sameArt && lookRun.current?.seq !== seq) {
           const hit = proxyPick(choice.options, undefined);
           if (hit) {
             f.rec?.note("lookSettle", { settled: true, option: "proxy", id: hit.scryfall_id, set: hit.set_code, number: hit.collector_number, lead: null });
