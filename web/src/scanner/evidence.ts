@@ -144,7 +144,57 @@ export function hasTwin(printings: readonly PrintingLine[], id: string): boolean
  * else with a slash is power and toughness ("9/7" on a two-faced card's back) and is dropped whole.
  */
 export function withoutTotals(text: string): string {
-  return text.replace(/(\d{1,4})\s*\/\s*(\d{1,4})/g, (_, n: string, t: string) => (Number(t) >= 20 && Number(t) >= Number(n) ? n : " "));
+  return text.replace(/(\d{1,4})\s*\/\s*(\d{1,4})/g, (m: string, n: string, t: string, at: number, all: string) => {
+    if (Number(t) >= 20 && Number(t) >= Number(n)) return n;
+    // A total cut short by the crop's edge, at the end of its line ("LLC 172/22" for 172/224: 28
+    // Nov 2026 scans, where this dropped the number too). Power and toughness are one or two digits.
+    const cut = n.length >= 3 && t.length < n.length && /^[ \t]*(?:\n|$)/.test(all.slice(at + m.length));
+    return cut ? n : " ";
+  });
+}
+
+/** The legal line of a card from before 2015 ("... Wizards of the Coast LLC 172/224"), where its number is printed. */
+const LEGAL_LINE = /W\s*I\s*Z\s*A\s*R\s*D|C\s*O\s*A\s*S\s*T|\bLLC\b|\bINC\b|LLC\d|INC\d/i;
+
+/**
+ * A number glued to its total on a legal line, the slash lost or read as a letter or digit
+ * ("172224", "286306", "174H8O", "LDG21924", "COSLLC17222"): 11 of 17 modern cards picked by hand on
+ * 28 Nov 2026 failed this way. Only on the legal line (2003 to 2014 frames print the number there
+ * as "N/TTT", "NN/TTT" or "NNN/TTT"; from 2015 it's zero-padded on a line of its own), and only where what
+ * follows reads as a total (lookalikes O, I and L allowed, after at most one separator).
+ *
+ * The split is ambiguous ("12350" is 12/350 or a cut-short 123/50; "121350" is 12/350 with the
+ * slash read as 1, or 121/350), so every split that reads as number and total is given: a card
+ * whose printings include both numbers then gets evidence for both, and the margin keeps either
+ * from settling (independent review of this change). Pre-2015 numbers aren't zero-padded, so a
+ * number starting with 0 is the copyright sign read as a zero before a year ("02012"), not one.
+ */
+export function gluedNumbers(line: string): string[] {
+  if (!LEGAL_LINE.test(line)) return [];
+  const out = new Set<string>();
+  const totalOf = (rest: string, n: string, cutOk: boolean): boolean => {
+    const t = rest.replace(/O/g, "0").replace(/[IL]/g, "1");
+    if (!/^\d{2,3}$/.test(t) || Number(t) < 20) return false;
+    // A full total is at least the number; a two-digit one may be the total cut short.
+    return t.length === 3 ? Number(t) >= Number(n) : cutOk && t.length < n.length;
+  };
+  for (const run of line.toUpperCase().split(/[^A-Z0-9]+/)) {
+    const m = /^[A-Z]*?(\d{1,3}[0-9A-Z]{2,4})$/.exec(run);
+    if (!m) continue;
+    const body = m[1]!;
+    // A year ("C1995", the copyright sign read as a letter) is never a number and its total.
+    if (/^(?:19|20)\d\d$/.test(body)) continue;
+    // One, two or three digits ("1249" is 1/249; Codex review of #228).
+    for (const len of [1, 2, 3]) {
+      const n = body.slice(0, len);
+      if (!/^[1-9]\d*$/.test(n)) continue;
+      const rest = body.slice(len);
+      // The total right after the number, or after one separator character (the slash misread).
+      const fits = totalOf(rest, n, len === 3) || (rest.length >= 3 && totalOf(rest.slice(1), n, len === 3));
+      if (fits) out.add(n);
+    }
+  }
+  return [...out];
 }
 
 /**
@@ -185,6 +235,7 @@ export const tokens = (text: string) => {
   const read = clean.split(/[^A-Z0-9]+/).filter(Boolean);
   const extra: string[] = [];
   for (const line of clean.split(/\n+/)) {
+    extra.push(...gluedNumbers(line));
     const runs = line.split(/[^A-Z0-9]+/).filter(Boolean);
     for (let i = 0; i + 1 < runs.length; i += 1) {
       const [a, b] = [runs[i]!, runs[i + 1]!];
@@ -569,6 +620,7 @@ export function progressLine(v: Verdict, printings: number): string {
   if (v.twin) return "Read the set code and number, but another printing shows the same (The List, or a promo)";
   if (v.setRead && v.numberRead) return `Read ${v.setRead} ${v.numberRead}; checking it against the other ${printings - 1} printings`;
   if (v.setRead) return `Read the set code (${v.setRead}), not the number yet`;
-  if (v.numberRead) return `Read the number (${v.numberRead}), not the set code yet`;
+  // Not "not the set code yet": cards before 2015 print none (Bryan, 28 Nov 2026, on a Craterhoof).
+  if (v.numberRead) return `Read the number (${v.numberRead}) once; reading it again to be sure`;
   return "Reading the set code and number";
 }

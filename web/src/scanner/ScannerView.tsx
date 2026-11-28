@@ -37,7 +37,7 @@ import { byBorder, readBorder, type BorderRead } from "./border";
 import { Provisional, type LaterWay } from "./later";
 import { cardFirstOn, feedbackByPriceOn, setCardFirst, setFeedbackByPrice, setTieByPrice, tieByPriceOn } from "./prefs";
 import type { WireFrame } from "./look";
-import { choosePrinting, printingOptions, type Choice } from "./printings";
+import { choosePrinting, nothingToRead, printingOptions, type Choice } from "./printings";
 import type { ArtMatch, Handed, Recognition, RemoteEmbed } from "./recognizer";
 import { deleteSamples, photosLine, sameCardView, sampleSummary, savingPhotos, ScanPhoto, setSavingPhotos, type ArtScore, type SampleLabel, type SampleSummary, type Shot } from "./samples";
 import { SetLockPicker } from "./SetLockPicker";
@@ -69,7 +69,7 @@ import { createServerCatalog } from "./serverCatalog";
 import { availableEngines, createScannerOcr, ENGINE_LABEL, engineOrder, plannedEngine, type OcrChoice, type ScannerOcr } from "./ocrEngine";
 import { HeldRead, type HeldVerdict } from "./heldRead";
 import { Evidence, progressLine, proofOf } from "./evidence";
-import { artDecides, artHas, artLead, fuseTitle, LEAD_FLOOR, LEAD_MARGIN, LeadRun, leads, needsTitle, titleRead, type Fused, type LockRule } from "./fuse";
+import { artDecides, artHas, artLead, fuseTitle, LEAD_FLOOR, LEAD_MARGIN, LeadRun, leads, needsTitle, PROXY_LEAD_FLOOR, titleRead, type Fused, type LockRule } from "./fuse";
 import { worthReading } from "./quality";
 import { pickHeldQuad, sameHeldCard } from "./heldCard";
 import { VersionLine } from "../version";
@@ -259,6 +259,11 @@ interface Found {
    * (docs/plans/proxy-scanning.md).
    */
   how: "only" | "set" | "collector" | "look" | "border" | "price" | "art" | "picked" | null;
+  /**
+   * None of its printings prints a collector number (a card from before Exodus, 1998): the line
+   * isn't read (no hold and read, no close-up), and the look orders the list (docs/scanner.md, "Old cards").
+   */
+  lineless?: boolean;
   /** The border colour read from the card's edge (border.ts), when it was read; null when unsure. */
   border?: BorderRead["border"];
   /**
@@ -2632,7 +2637,8 @@ function ScannerScreen({
     const seq = foundSeq.current;
     // Only printings that share the card's art: differently drawn printings can be told apart by eye.
     if (!tieOn || identityOnly || !f || phase !== "found" || !f.sameArt || f.chosen || f.reading || f.outside || f.misread || f.correcting || !f.options || f.options.length < 2) return;
-    if ((f.method === "name" && f.confidence === 1) || wrongOpen || paused || holding || !(gaveUp || closeup === "collector" || !live)) return;
+    // (An old card whose printings print no number has nothing to read: no reading to give up on first.)
+    if ((f.method === "name" && f.confidence === 1) || wrongOpen || paused || holding || !(gaveUp || closeup === "collector" || !live || f.lineless)) return;
     if (lookRun.current?.seq === seq || lookTouched === seq || tieWeighed.current === seq) return;
     // Every view of its line too blurred to read: weighed once one has been read (Keep reading), not
     // now and never again (Codex review of #217).
@@ -2751,11 +2757,18 @@ function ScannerScreen({
         let choice: Choice = choosePrinting(opts);
         // The candidates, for a replay of what was read (eval/real.test.ts).
         f.rec?.note("options", optionsNote(opts.printings));
+        // Old cards: no candidate prints a number, so the line has nothing to tell (its read stops).
+        const lineless = nothingToRead(opts.printings);
+        if (lineless) {
+          first?.stop();
+          first = null;
+          f.rec?.note("lineless", true);
+        }
         // Read from the collector line by the text reader already. Proof only as evidence.ts would
         // settle it (a field read exactly, the twin guards), never from the reader's confidence;
         // otherwise its printing goes first in the list and the held card is read on, with that
         // read as the first frame.
-        if (!proxyNow() && !choice.chosen && known?.set && known.number) {
+        if (!proxyNow() && !lineless && !choice.chosen && known?.set && known.number) {
           const hit = opts.printings.find((p) => p.set_code === known.set && p.collector_number === known.number);
           const { proven, ev } = proofOf(opts.printings, known.text ?? "", lockedOut);
           noteReads(seq, ev);
@@ -2767,10 +2780,10 @@ function ScannerScreen({
           }
         }
         const settledHow: Found["how"] = choice.how === "only" ? (ruledOut.length > 0 && !wasOnly ? "border" : bySet ? "set" : "only") : choice.how;
-        if (!choice.chosen) first ??= readNow();
+        if (!choice.chosen && !lineless) first ??= readNow();
         const reading = !choice.chosen && !!read && !!first && sameCamera();
         const sure = choice.how === "only" || !!choice.certain;
-        update({ options: choice.options, lockedOut, readFirst: choice.readFirst ?? 0, sameArt: opts.sameArt, outside: false, chosen: choice.chosen, how: settledHow, sure, settledId: sure ? choice.chosen?.scryfall_id : undefined, reading, border: border?.border ?? null, borderOut: ruledOut });
+        update({ options: choice.options, lockedOut, readFirst: choice.readFirst ?? 0, sameArt: opts.sameArt, outside: false, chosen: choice.chosen, how: settledHow, sure, settledId: sure ? choice.chosen?.scryfall_id : undefined, reading, border: border?.border ?? null, borderOut: ruledOut, lineless });
         // Several printings share the art and none is settled: the look compares them (look.ts),
         // alongside the collector line's read, to order the list should a tap be needed.
         if (!choice.chosen && opts.sameArt) startLook.current(seq, f, opts.printings);
@@ -3299,7 +3312,9 @@ function ScannerScreen({
           const unlisted = r.matches[r.matches.length - 1]?.score;
           const lead = artLead(ranked, top, unlisted);
           const leadOn = leadRule();
-          const leading = leadOn && !artUnknown && artMayName && leadCounts({ locked: !!locked, share: leadShare() }) && !blockedName.current && leads(top.score, lead);
+          // A proxy's art may be a little off (fuse.ts PROXY_LEAD_FLOOR); it still has to lead.
+          const floor = finishRef.current === "proxy" && !identityOnly ? PROXY_LEAD_FLOOR : LEAD_FLOOR;
+          const leading = leadOn && !artUnknown && artMayName && leadCounts({ locked: !!locked, share: leadShare() }) && !blockedName.current && leads(top.score, lead, floor);
           // (With the gate too: a lead settles on its second read in a row, 50 ms after the first.)
           const leadFrames = leadRun.step(leading ? top.name : null);
           // A card being read to name it (a struggle, if it goes on: going wide, the glare said and the
@@ -3329,7 +3344,7 @@ function ScannerScreen({
           // wait for a tap, so read the title too, and a clear one lets Keep going count it. Art
           // that leads has no lookalike close enough to need it.
           const rivalled = identityOnly && !leading && lookalikes(ranked, top).length > 0;
-          const readFirst = !artMayName || readTitleFirst({ score: top.score, lockOnce: LOCK_ONCE, locked: !!locked, inSet: judged?.kind === "in-set", share: poolShare.current, leads: leading }) || needsTitle(ranked, unlisted, { lead: leadOn });
+          const readFirst = !artMayName || readTitleFirst({ score: top.score, lockOnce: LOCK_ONCE, locked: !!locked, inSet: judged?.kind === "in-set", share: poolShare.current, leads: leading }) || needsTitle(ranked, unlisted, { lead: leadOn, floor });
           if (!readFirst && !rivalled) {
             unknownFrames = 0;
             const by = artDecides(top.score, leadFrames);
@@ -3587,7 +3602,9 @@ function ScannerScreen({
         // of #138). With a set lock whose art is mostly unknown, only its own matches count.
         // An outline that isn't one card (cardShape.ts "junk": a column, a sliver) names nothing.
         const usable = !!r.quad && !(r.shaped === false && outlineKind(r.quad) === "junk");
-        if (usable && r.quad && top && top.score >= LOCK_TWICE) {
+        // (A proxy's floor is lower, fuse.ts PROXY_LEAD_FLOOR, for photos too: Codex review of #228.)
+        const photoFloor = finishRef.current === "proxy" && !identityOnly ? Math.min(LOCK_TWICE, PROXY_LEAD_FLOOR) : LOCK_TWICE;
+        if (usable && r.quad && top && top.score >= photoFloor) {
           const artUnknown = !!locked && judged?.kind !== "in-set" && poolShare.current < KNOWN_ART;
           const ranked = artUnknown ? [] : [...r.matches, ...(r.pool ?? [])].sort((a, b) => b.score - a.score);
           // (A photo: its collector line is read however it looks, there being no other frame of it.)
@@ -3597,9 +3614,10 @@ function ScannerScreen({
           const unlisted = r.matches[r.matches.length - 1]?.score;
           const lead = artLead(ranked, top, unlisted);
           const leadOn = leadRule();
-          const leading = leadOn && !artUnknown && leadCounts({ locked: !!locked, share: leadShare() }) && leads(top.score, lead);
+          const floor = finishRef.current === "proxy" && !identityOnly ? PROXY_LEAD_FLOOR : LEAD_FLOOR;
+          const leading = leadOn && !artUnknown && leadCounts({ locked: !!locked, share: leadShare() }) && leads(top.score, lead, floor);
           const photoCtx = (lock: LockRule) => ({ photo: true, top: Math.round(top.score * 1000) / 1000, lead: Math.round(lead * 1000) / 1000, lock });
-          if (!artUnknown && r.shaped !== false && !requiresArtTitle(top) && (top.score >= LOCK_ONCE || leading) && !needsTitle(ranked, unlisted, { lead: leadOn })) {
+          if (!artUnknown && r.shaped !== false && !requiresArtTitle(top) && (top.score >= LOCK_ONCE || leading) && !needsTitle(ranked, unlisted, { lead: leadOn, floor })) {
             bmp.close();
             if (current()) {
               scanCtx.current = photoCtx(artDecides(top.score, 1, 1) ?? "sure");
@@ -3783,7 +3801,7 @@ function ScannerScreen({
   // the line from whole-card frames while the card is held (below), whether it was found by its
   // art, read from its text or typed by name (Bryan, 15 Nov 2026), and only then, with close-ups
   // on, ask for the close-up box. Without close-ups, the picker asks.
-  const unsettled = live && phase === "found" && !identityOnly && finish !== "proxy" && !!found?.options && found.options.length > 1 && !found.chosen && !found.reading && !found.outside;
+  const unsettled = live && phase === "found" && !identityOnly && finish !== "proxy" && !found?.lineless && !!found?.options && found.options.length > 1 && !found.chosen && !found.reading && !found.outside;
   // Not while "Wrong card" is open: the person is saying it isn't this card.
   const readWhileHeld = unsettled && !closeup && !paused && !wrongOpen;
   /** The card being read. A new card, any change to it, or a retry (holdRun) starts a fresh attempt. */
@@ -4425,6 +4443,14 @@ function ScannerScreen({
         if (against && left.every((p) => against.pointsAway(p.scryfall_id))) ruledOut = [];
       }
       const pool = ruledOut.length > 0 ? opts.printings.filter((p) => !ruledOut.includes(p)) : opts.printings;
+      // Old cards: no printing its border left prints a number, so its line isn't read here either
+      // (as on the sheet; Codex review of #228).
+      const lineless = nothingToRead(pool);
+      if (lineless) {
+        eager?.stop();
+        eager = null;
+        f.rec?.note("lineless", true);
+      }
       const choice = choosePrinting({ sameArt: opts.sameArt, printings: pool });
       // The pick lists them all, the scanner's best guesses first and anything its border ruled out last.
       row.offer([...choice.options, ...ruledOut]);
@@ -4439,7 +4465,7 @@ function ScannerScreen({
         const hit = v.kind === "settled" ? pool.find((p) => p.scryfall_id === v.id) : undefined;
         return !!hit && settleRow(hit, "collector");
       };
-      if (f.known?.text) {
+      if (f.known?.text && !lineless) {
         ev.add([f.known.text]);
         if (proven()) return;
       }
@@ -4447,7 +4473,7 @@ function ScannerScreen({
       const read = kept.read;
       /** The first read of the view it was named in: the look never settles before it's weighed (as on the sheet). */
       let firstRead: Promise<unknown> = Promise.resolve();
-      eager ??= readNow();
+      if (!lineless) eager ??= readNow();
       const first = eager;
       if (read && first && camGen.current === gen) {
         first.judge(ev);
@@ -4471,7 +4497,7 @@ function ScannerScreen({
       const model = art?.look ?? "off";
       const candidates = f.art && opts.sameArt ? lookCandidates(pool, f.art.id.endsWith("-1")) : [];
       // Its collector line from the frames while it still lies there.
-      const rowHold = f.art && live && camGen.current === gen ? holdForLater(row, f, pool, ev, (p) => settleRow(p, "collector")) : null;
+      const rowHold = f.art && live && camGen.current === gen && !lineless ? holdForLater(row, f, pool, ev, (p) => settleRow(p, "collector")) : null;
       if (art && model !== "off" && f.art && kept.frames && candidates.length >= 2) {
         const index = f.art.index;
         tasks.push(
@@ -4914,8 +4940,20 @@ function ScannerScreen({
   // The latest frame of the held card, else the one it was found in.
   const peekShot = liveShot ?? found?.shot ?? null;
   // "Read the collector number up close", in the found card's More.
-  const upClose = live && !identityOnly && finish !== "proxy" && !closeup && !chosen && !!found && !found.outside && !!options && options.length > 1 && !found.reading;
+  const upClose = live && !identityOnly && finish !== "proxy" && !found?.lineless && !closeup && !chosen && !!found && !found.outside && !!options && options.length > 1 && !found.reading;
   const showPicker = !identityOnly && !!found && !found.outside && !!options && options.length > 1 && !found.reading && (found.picking || !chosen);
+  // The list scrolls sideways: a new card's starts at its beginning, and once the look has ordered
+  // it, its closest is brought into view (Bryan, 28 Nov 2026: "it doesn't scroll over to the left
+  // when it's making me pick ... I have to scroll to the left"). Not once the person has touched it.
+  const printingsRef = useRef<HTMLDivElement>(null);
+  const pickerSeq = showPicker ? foundSeq.current : null;
+  useEffect(() => {
+    const list = printingsRef.current;
+    if (!list || pickerSeq === null || lookTouched === pickerSeq) return;
+    const best = lookGuess ? list.querySelector<HTMLElement>(".scan-printing.is-look") : null;
+    const left = best ? Math.max(0, best.offsetLeft - list.offsetLeft - 16) : 0;
+    if (Math.abs(list.scrollLeft - left) > 1) list.scrollTo?.({ left, behavior: best ? "smooth" : "auto" });
+  }, [pickerSeq, lookGuess, lookTouched]);
   // Add stands beside Copies once the printing is settled, or while one is still being found.
   const addable = !!found && (ready || (!showPicker && !found.outside && !(options && options.length === 0)));
   const copiesOffered = !!found && !identityOnly && !single && !found.correcting;
@@ -5377,6 +5415,7 @@ function ScannerScreen({
             )}
             {showPicker && listed && (
               <div
+                ref={printingsRef}
                 className="scan-printings"
                 role="listbox"
                 aria-label="Printings"
@@ -5650,6 +5689,7 @@ function explain(f: Found, identityOnly: boolean, lockName = ""): string {
       return f.options.length > 1 ? `${by}. You picked the printing; it wasn't read from the card.` : `${by}. You picked the printing.`;
     default:
       if (f.options.length === 0) return `${by}. Yama's card data has no printing of it.`;
+      if (f.lineless) return `${by}. These printings are from before cards carried collector numbers, so pick yours: the closest look is first.`;
       return f.sameArt ? `${by}. ${f.options.length} printings share this art: pick yours.` : `${by}. Pick the printing.`;
   }
 }

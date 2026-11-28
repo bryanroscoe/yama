@@ -15,6 +15,18 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-11-28-scanner-old-cards",
+    date: "2026-11-28",
+    title: "Faster printings: old cards and set symbols",
+    items: [
+      "Cards from before 1998 have no collector number, so the scanner no longer spends seconds reading for one or asks for a close-up: it lists the printings closest look first for you to tap.",
+      "When the set symbol makes one printing clearly closest, the scanner picks it by itself (Wrong printing changes it), and the list of printings scrolls to the one that looks closest.",
+      "With the finish at Proxy, art that's a little off still names the card.",
+      "Cards from 2003 to 2014 settle from their number more often: the scanner reads further along the bottom line and copes with a lost slash (\"172224\" for 172/224).",
+    ],
+    link: { to: "/collection", label: "Scan cards" },
+  },
+  {
     id: "2026-11-28-scanner-proxies",
     date: "2026-11-28",
     title: "Scanning proxies",

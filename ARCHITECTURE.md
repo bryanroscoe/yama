@@ -697,10 +697,12 @@ newest-first order the list had.
 - **Ordering only, by default.** It never settles a printing or overrides the collector line; the
   evidence for that would be full-resolution scans, measured first. An opt-in option does settle
   the sure ones (below, "Settling the printing by look, opt-in").
-- **Models of Yama's, pinned like the art model** (`look-v1`, the look slot's default, and
-  `look-v0` in `MODELS`, `scanner-look-20261120` release assets);
-  `YAMA_SCAN_WITHDRAW=look-v0,look-v1,look-v1-sure` withdraws them (`look-v1` alone puts the default back on
-  v0, which also stands in while v1 downloads). Their base weights are torchvision's
+- **Models of Yama's, pinned like the art model** (`look-v1`, the look slot's default until 28 Nov
+  2026, when `look-v1-sure`, the same weights settling when sure, became it; and `look-v0` in
+  `MODELS`, `scanner-look-20261120` release assets);
+  `YAMA_SCAN_WITHDRAW=look-v0,look-v1,look-v1-sure` withdraws them (`look-v1-sure,look-v1` puts the
+  default back on v0, which also stands in while v1 downloads; `look-v1` alone leaves apps that
+  settle on `look-v1-sure`, the same weights, so withdraw both if the weights are at fault). Their base weights are torchvision's
   (BSD-3-Clause); the notice is in COPYRIGHT and docs/scanner.md.
 
 ## Settling the printing by look, opt-in (20 November 2026)
@@ -711,7 +713,8 @@ break". The lab found a rule an app can run: when the look model v1's closest pr
 next by 0.10 or more, it was right on all 45 of the 98 shared-art test photos it would have settled
 (docs/scanner.md, "Settling by look").
 
-- **An option, not the default.** `look-v1-sure` in the scanner's model registry runs v1's own
+- **An option, not the default** (the default since 28 Nov 2026: "The set symbol settles printings
+  by default", below). `look-v1-sure` in the scanner's model registry runs v1's own
   file and settles the printing by itself under that rule; v1, which only orders the list, stays
   the default. The evidence is one tester's 98 sleeved photos at 640 px: 0 wrong of 45 still
   allows about one in 15 wrong, and the threshold was chosen on those photos.
@@ -3821,3 +3824,23 @@ and settles it by art; switching back unsettles an art-only printing. Timing rec
 Web and one server constant; no schema change. The rest of [the plan](docs/plans/proxy-scanning.md)
 (a photo for a proxy no printing looks like, hints in mixed piles) waits on Bryan's four decisions
 there. Details: [docs/scanner.md](docs/scanner.md#proxies-the-art-decides-2026-11-28).
+
+### Old cards: no collector line to read (28 November 2026)
+
+Bryan, 28 Nov 2026: "it's really not handling the old cards well at all." Printings released before
+Exodus (15 June 1998) carry no collector number, so when no printing left to choose from carries one
+the scanner skips the line (first read, hold and read, close-up) and leaves the list in the printing
+look's order. Web only. What 37 real scans showed and the next steps (border read for old cards,
+front twins, one picture under two artwork ids, rules text, corners):
+[docs/plans/old-card-scanning.md](docs/plans/old-card-scanning.md).
+
+### The set symbol settles printings by default (28 November 2026)
+
+Bryan, 28 Nov 2026: "Ideally we should be able to recognize that little symbol on the right-hand side
+of the type". The printing look (mostly a set-symbol model) now settles a printing by itself when the
+closest leads the next by 0.10 (`look-v1-sure` is the look slot's default; apps that can't run the
+rule get plain v1 through `STANDS_IN`). Evidence: 54 real scans with that lead under the old default,
+none filed as another printing, plus the lab's 45 of 98 with none wrong. Withdraw `look-v1-sure`
+(`YAMA_SCAN_WITHDRAW`) to go back. Also: the picker scrolls to "Looks closest", and a proxy's art may
+name it from 0.60 rather than 0.65 with the same lead
+([docs/scanner.md](docs/scanner.md#settling-by-look-2026-11-20-the-default-since-2026-11-28)).

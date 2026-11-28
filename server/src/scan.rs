@@ -289,7 +289,8 @@ const LOOK_OFF: ModelOption = ModelOption {
 /// (BSD-3-Clause); release assets of this repository. They only order the list: they never file
 /// a printing (`LOOK_V1_SURE` below, an option, does when it's sure). v0, the first; v1 (the
 /// default) has a set-symbol network trained on the graph's own crops over all 78,063 English
-/// paper printings that share an artwork, and v0's whole-card one.
+/// paper printings that share an artwork, and v0's whole-card one. v1 was the default from 20 to
+/// 28 Nov 2026; since then LOOK_V1_SURE is, and v1 stands in for it for apps that can't run the rule.
 const LOOK_V0: ModelOption = ModelOption {
     slot: Slot::Look,
     id: "look-v0",
@@ -322,7 +323,7 @@ const LOOK_V1: ModelOption = ModelOption {
         sha256: "152f52c100f0080c98e0ce7063b6fe9444e0c8654b1142772339af84138b79e7",
     },
     recogniser: None,
-    default: true,
+    default: false,
     base: false,
     needs: None,
     settles: false,
@@ -332,20 +333,23 @@ const LOOK_V1: ModelOption = ModelOption {
 /// look", 20 Nov 2026): once it has scored every printing that shares the art and the closest
 /// leads the next by 0.10 or more, the app settles that printing as the collector line would
 /// (look.ts, `lookSettles`), unless the collector line has read something pointing to another
-/// printing. v1's own pinned file, so nothing more to download and the same embedding cache. Not
-/// the default: on one tester's 98 real sleeved photos (640 px) that lead settled 45 alone, none
-/// wrong, which still allows about one in 15 wrong. Listed only to apps that run the rule
-/// (`can=settle`): an older build would run it as plain v1 and record it as this. Withdrawing
-/// `look-v1` doesn't withdraw this (the same weights): withdraw both if the weights are at fault.
+/// printing. v1's own pinned file, so nothing more to download and the same embedding cache. The
+/// look slot's default since 28 Nov 2026 (Bryan: "we should be able to recognize that little
+/// symbol"; docs/scanner.md, "Settling by look"): on one tester's 98 real sleeved photos (640 px)
+/// that lead settled 45 alone, none wrong, and in real scans' timing records under the default
+/// (`get_scan_timings`, 28 Nov 2026) 54 cards had that lead and none was filed as another printing.
+/// Listed only to apps that run the rule (`can=settle`): an older build would run it as plain v1
+/// and record it as this, so v1 stands in for it there (`STANDS_IN`). Withdrawing `look-v1`
+/// doesn't withdraw this (the same weights): withdraw both if the weights are at fault.
 const LOOK_V1_SURE: ModelOption = ModelOption {
     slot: Slot::Look,
     id: "look-v1-sure",
     label: "Yama's look model v1, settles when sure",
-    note: "v1, and when the closest printing is well ahead of the next it settles that printing by itself, with Wrong printing to change it: on real sleeved photos it settled 45 of 98 alone with none wrong. Otherwise it lists the closest first, as v1 does.",
+    note: "v1, and when the closest printing is well ahead of the next (mostly by its set symbol) it settles that printing by itself, with Wrong printing to change it: on real sleeved photos it settled 45 of 98 alone with none wrong, and in 54 real scans it was that sure of none was filed as another printing. Otherwise it lists the closest first, as v1 does.",
     licence: LOOK_V1.licence,
     source: LOOK_V1.source,
     recogniser: None,
-    default: false,
+    default: true,
     base: false,
     needs: Some("settle"),
     settles: true,
@@ -544,10 +548,12 @@ pub(crate) async fn offered(off: &Withdrawn, dir: &Path, manifest: Option<&serde
 
 /// When a slot's default isn't on offer (still downloading after a deploy, withdrawn because it
 /// broke, or needing what an app can't run), the option that stands in for it before the slot's
-/// base: the default before it. So `YAMA_SCAN_WITHDRAW=look-v1` puts phones back on v0, not off,
-/// an app that can't feed the cascade its `cuts` runs the same model whole, and the pile finder
+/// base: the default before it. So an app that can't run the look's settle rule runs plain v1,
+/// `YAMA_SCAN_WITHDRAW=look-v1-sure,look-v1` puts phones back on v0, not off (withdrawing `look-v1`
+/// alone leaves apps that settle on `look-v1-sure`, the same weights: withdraw both if the weights
+/// are at fault), an app that can't feed the cascade its `cuts` runs the same model whole, and the pile finder
 /// still downloading after a deploy leaves phones on the 20 Nov finder, not the bundle's.
-const STANDS_IN: &[(&str, &str)] = &[("look-v1", "look-v0"), ("yama-art-20261118-cascade", "yama-art-20261118"), ("yama-corners-20261124", "yama-corners-20261120")];
+const STANDS_IN: &[(&str, &str)] = &[("look-v1-sure", "look-v1"), ("look-v1", "look-v0"), ("yama-art-20261118-cascade", "yama-art-20261118"), ("yama-corners-20261124", "yama-corners-20261120")];
 
 /// The option a slot runs unless the app chooses another: its default if on offer, else what
 /// stands in for it (`STANDS_IN`, in turn), else its base, else the first on offer.
@@ -1211,9 +1217,10 @@ mod tests {
         QUERY_MODEL.bytes().unwrap()
     }
 
-    /// An option marked to settle that isn't a look option, or that an app from before the rule would be offered.
+    /// An option marked to settle that isn't a look option, or that an app from before the rule would
+    /// be offered (as a default it has a stand-in every app runs: checked with STANDS_IN above).
     fn o_settles_wrongly(o: &ModelOption) -> bool {
-        o.settles && (o.slot != Slot::Look || o.needs != Some("settle") || o.default || o.base)
+        o.settles && (o.slot != Slot::Look || o.needs != Some("settle") || o.base)
     }
 
     #[test]
@@ -1538,7 +1545,7 @@ mod tests {
         // v1's own file: nothing more to download, and the app's embedding cache is the same.
         assert_eq!(LOOK_V1_SURE.file(), LOOK_V1.file());
         assert_eq!(LOOK_V1_SURE.bytes(), LOOK_V1.bytes());
-        assert!(LOOK_V1_SURE.settles && !LOOK_V1.settles && !LOOK_V1_SURE.default && !LOOK_V1_SURE.base);
+        assert!(LOOK_V1_SURE.settles && !LOOK_V1.settles && LOOK_V1_SURE.default && !LOOK_V1.default && !LOOK_V1_SURE.base);
         let app = app_with(&[]).await;
         // Not downloaded yet: not on offer, like v1.
         let (_, info) = testutil::send(&app, Method::GET, "/api/scan/bundle?can=cuts,settle", Some(&token), None).await;
@@ -1546,13 +1553,13 @@ mod tests {
         for o in [&LOOK_V0, &LOOK_V1] {
             std::fs::write(dir.join(o.file().unwrap()), vec![3u8; o.bytes().unwrap() as usize]).unwrap();
         }
-        // An app from before the rule isn't offered it (it would run it as plain v1).
+        // An app from before the rule isn't offered it (it would run it as plain v1): v1 stands in.
         let (_, info) = testutil::send(&app, Method::GET, "/api/scan/bundle?can=cuts", Some(&token), None).await;
         assert_eq!(slot(&info, "look"), (ids(&["off", "look-v0", "look-v1"]), "look-v1".into()));
         assert!(info["models"]["look"]["options"].as_array().unwrap().iter().all(|o| o.get("settles").is_none()));
-        // One that runs it: listed after v1, with v1's file, marked to settle; v1 stays the default.
+        // One that runs it: listed after v1, with v1's file, marked to settle, and the default (28 Nov 2026).
         let (_, info) = testutil::send(&app, Method::GET, "/api/scan/bundle?can=cuts,settle", Some(&token), None).await;
-        assert_eq!(slot(&info, "look"), (ids(&["off", "look-v0", "look-v1", "look-v1-sure"]), "look-v1".into()));
+        assert_eq!(slot(&info, "look"), (ids(&["off", "look-v0", "look-v1", "look-v1-sure"]), "look-v1-sure".into()));
         let sure = &info["models"]["look"]["options"][3];
         assert_eq!(sure["file"], info["models"]["look"]["options"][2]["file"]);
         assert_eq!(sure["file"], format!("/scan-bundle/{BUNDLE_VERSION}/look-152f52c100f0.onnx").as_str());
@@ -1565,10 +1572,13 @@ mod tests {
         let no_sure = app_with(&["look-v1-sure"]).await;
         let (_, info) = testutil::send(&no_sure, Method::GET, "/api/scan/bundle?can=settle", Some(&token), None).await;
         assert_eq!(slot(&info, "look"), (ids(&["off", "look-v0", "look-v1"]), "look-v1".into()));
-        // Withdrawing v1 alone leaves it (the default falls back to v0); both, and only v0 is left.
+        // Withdrawing v1 alone leaves it, still the default (an app that can't run it falls back to
+        // v0); both, and only v0 is left.
         let no_v1 = app_with(&["look-v1"]).await;
         let (_, info) = testutil::send(&no_v1, Method::GET, "/api/scan/bundle?can=settle", Some(&token), None).await;
-        assert_eq!(slot(&info, "look"), (ids(&["off", "look-v0", "look-v1-sure"]), "look-v0".into()));
+        assert_eq!(slot(&info, "look"), (ids(&["off", "look-v0", "look-v1-sure"]), "look-v1-sure".into()));
+        let (_, info) = testutil::send(&no_v1, Method::GET, "/api/scan/bundle", Some(&token), None).await;
+        assert_eq!(slot(&info, "look"), (ids(&["off", "look-v0"]), "look-v0".into()));
         let neither = app_with(&["look-v1", "look-v1-sure"]).await;
         let (_, info) = testutil::send(&neither, Method::GET, "/api/scan/bundle?can=settle", Some(&token), None).await;
         assert_eq!(slot(&info, "look"), (ids(&["off", "look-v0"]), "look-v0".into()));

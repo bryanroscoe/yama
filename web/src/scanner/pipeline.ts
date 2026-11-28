@@ -16,9 +16,11 @@ import type { CatalogPrinting, Gray, OcrEngine, OcrResult, Quad, RgbaImage, Scan
 export const COLLECTOR_REGION: CardRegion = { x0: 0.03, y0: 0.91, x1: 0.5, y1: 0.99 };
 /**
  * The same corner cut wider and down to the card's edge: the detector's corners can sit a little
- * inside the card, and on borderless and older frames the line runs lower or further right.
+ * inside the card, and on borderless and older frames the line runs lower or further right. To
+ * 0.72 since 28 Nov 2026: on 2003 to 2014 frames the number sits at 0.54 to 0.63 of the width, and
+ * 0.62 cut "172/224" to "172/22".
  */
-export const WIDE_COLLECTOR_REGION: CardRegion = { x0: 0.01, y0: 0.88, x1: 0.62, y1: 1 };
+export const WIDE_COLLECTOR_REGION: CardRegion = { x0: 0.01, y0: 0.88, x1: 0.72, y1: 1 };
 /**
  * The bottom right of the card, read too (Bryan, 15 Nov 2026: on some frames, showcase and
  * borderless ones, two-faced cards' backs and some promos, the set code and number sit there or

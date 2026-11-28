@@ -66,7 +66,7 @@ describe("collector-line evidence", () => {
     e.add(["0145 C", ""]);
     const numberOnly = e.verdict();
     expect(numberOnly).toMatchObject({ kind: "unsure", leader: "woc", numberRead: "145", setRead: null });
-    expect(progressLine(numberOnly, signets.length)).toBe("Read the number (145), not the set code yet");
+    expect(progressLine(numberOnly, signets.length)).toBe("Read the number (145) once; reading it again to be sure");
     e.add(["", "WOC • EN"]);
     expect(e.verdict()).toMatchObject({ kind: "settled", id: "woc" });
   });
@@ -484,5 +484,59 @@ describe("a year split by OCR", () => {
     expect(verdict(pair, Array(3).fill(["ILLUS. CHRIS RAHN", "TM 201 2 WIZARDS OF THE COAST"])).kind).toBe("unsure");
     // Its own number, read at the right, settles it.
     expect(verdict(pair, Array(2).fill(["ILLUS. CHRIS RAHN", "TM 201 2 WIZARDS OF THE COAST 59/274"]))).toMatchObject({ kind: "settled", id: "old" });
+  });
+});
+
+describe("numbers on the legal line of 2003 to 2014 frames (28 Nov 2026 scans)", () => {
+  it("keeps a number whose total the crop cut short at the line's end", async () => {
+    const { withoutTotals } = await import("./evidence");
+    expect(withoutTotals("COAST LLC 172/22").trim()).toBe("COAST LLC 172");
+    expect(withoutTotals("COAST LLC 172/22\nMORE").split("\n")[0]!.trim()).toBe("COAST LLC 172");
+    // Power and toughness, and a cut total mid-line, are still dropped.
+    expect(withoutTotals("9/7").trim()).toBe("");
+    expect(withoutTotals("172/22 LLC").trim()).toBe("LLC");
+  });
+
+  it("reads a number glued to its total, the slash lost or misread, on the legal line only", async () => {
+    const { gluedNumbers, tokens } = await import("./evidence");
+    expect(gluedNumbers("INC 286306")).toContain("286");
+    expect(gluedNumbers("COAST LLC 174H8O")).toEqual(["174"]);
+    expect(gluedNumbers("COAST LLC 211B49")).toEqual(["211"]);
+    expect(gluedNumbers("LLC 172224")).toContain("172");
+    expect(gluedNumbers("COSLLC17222")).toContain("172");
+    expect(gluedNumbers("WIZARDS LDG21924")).toContain("219");
+    // Not off the legal line (a 2015 frame's zero-padded number), nor a full total smaller than the number.
+    expect(gluedNumbers("0286306 R")).toEqual([]);
+    expect(gluedNumbers("LLC 286106")).not.toContain("286");
+    // Never the copyright year, with the sign read as 0 or a letter.
+    expect(gluedNumbers("© 2012 WIZARDS")).toEqual([]);
+    expect(gluedNumbers("TM 01995 WIZARDS OF THE COAST INC")).toEqual([]);
+    expect(gluedNumbers("TM & 02012 WIZARDS")).toEqual([]);
+    expect(gluedNumbers("C1995 WIZARDS OF THE COAST INC")).toEqual([]);
+    expect(tokens("TM & © 2012 WIZARDS OF THE COAST LLC 172224")).toContain("172");
+  });
+
+  it("gives both readings of an ambiguous split, so neither settles a printing alone (review of this change)", async () => {
+    const { gluedNumbers, Evidence } = await import("./evidence");
+    // 12/350 with the slash lost reads as 12, or as 123 with its total cut short.
+    expect(gluedNumbers("WIZARDS OF THE COAST INC 12350")).toEqual(expect.arrayContaining(["12", "123"]));
+    expect(gluedNumbers("WIZARDS OF THE COAST INC 121350")).toEqual(expect.arrayContaining(["12", "121"]));
+    // A one-digit number too (Codex review of #228).
+    expect(gluedNumbers("WIZARDS OF THE COAST INC 1249")).toEqual(["1"]);
+    expect(gluedNumbers("WIZARDS OF THE COAST INC 1H249")).toEqual(["1"]);
+    const line = (id: string, set: string, number: string) => ({ scryfall_id: id, set_code: set, collector_number: number, lang: "en", rarity: "common", released_at: "2005-07-29" });
+    const ev = new Evidence([line("a", "9ed", "12"), line("b", "mrd", "123"), line("c", "10e", "45")]);
+    ev.add(["TM & © 2003 WIZARDS OF THE COAST, INC. 12350"]);
+    ev.add(["TM & © 2003 WIZARDS OF THE COAST, INC. 12350"]);
+    expect(ev.verdict().kind).not.toBe("settled");
+  });
+
+  it("settles a 2012 Craterhoof from its number glued to the total on two frames", async () => {
+    const { Evidence } = await import("./evidence");
+    const at = (id: string, set: string, number: string, released_at: string) => ({ scryfall_id: id, set_code: set, collector_number: number, lang: "en", rarity: "mythic", released_at });
+    const ev = new Evidence([at("inr", "inr", "480", "2025-11-14"), at("cmm", "cmm", "280", "2023-08-04"), at("cmm2", "cmm", "556", "2023-08-04"), at("jmp", "jmp", "385", "2020-07-17"), at("mm3", "mm3", "122", "2017-03-17"), at("avr", "avr", "172", "2012-05-04")]);
+    ev.add(["TM & © 2012 WIZARDS OF THE COAST LLC 172224"]);
+    ev.add(["COSLLC17222"]);
+    expect(ev.verdict()).toMatchObject({ kind: "settled", id: "avr" });
   });
 });

@@ -48,7 +48,7 @@ const bundle = (): BundleInfo => ({
 });
 
 /** The printings the server lists, and the artwork found, when a test wants others (the printing lists are cached per artwork). */
-const listed = vi.hoisted(() => ({ printings: null as Printing[] | null, art: "ill-signet" }));
+const listed = vi.hoisted(() => ({ printings: null as Printing[] | null, art: "ill-signet", score: 0.93, rival: null as number | null }));
 /** The timing records sent (diagnostics on). */
 const timings = vi.hoisted(() => [] as Record<string, unknown>[]);
 vi.mock("../api", async (original) => ({
@@ -71,6 +71,8 @@ const look = vi.hoisted(() => ({
   loaded: "off",
   scores: {} as Record<string, number>,
   line: "",
+  /** How many times the text reader read. */
+  reads: 0,
   /** Holds the text reader's reads back while set. */
   ocrGate: null as Promise<void> | null,
   /** Holds the look back while set. */
@@ -109,7 +111,10 @@ vi.mock("./artClient", async (original) => ({
       identify: async () => ({
         quad: [[100, 100], [400, 100], [400, 520], [100, 520]],
         upright: 1,
-        matches: [{ index: 4, id: "p-new", name: "Arcane Signet", set: "eoc", number: "101", illustrationId: listed.art, layout: "normal", printings: 3, score: 0.93 }],
+        matches: [
+          { index: 4, id: "p-new", name: "Arcane Signet", set: "eoc", number: "101", illustrationId: listed.art, layout: "normal", printings: 3, score: listed.score },
+          ...(listed.rival === null ? [] : [{ index: 9, id: "r-1", name: "Mind Stone", set: "c19", number: "222", illustrationId: "ill-rival", layout: "normal", printings: 1, score: listed.rival }]),
+        ],
         timings: { detectMs: 1, embedMs: 1, totalMs: 2 },
       }),
       locate: () => new Promise(() => undefined),
@@ -135,6 +140,7 @@ vi.mock("./ocrEngine", async (original) => ({
     engine: "tesseract",
     read: async () => {
       await look.ocrGate;
+      look.reads += 1;
       return { text: look.line, confidence: look.line ? 0.9 : 0 };
     },
     terminate: async () => undefined,
@@ -178,8 +184,11 @@ beforeEach(() => {
   look.scores = { "p-old": 0.9, "p-mid": 0.5, "p-new": 0.2 };
   look.line = "";
   edge.border = null;
+  look.reads = 0;
   listed.printings = null;
   listed.art = "ill-signet";
+  listed.score = 0.93;
+  listed.rival = null;
   look.ocrGate = null;
   look.gate = null;
   timings.length = 0;
@@ -739,6 +748,16 @@ describe("a proxy (docs/plans/proxy-scanning.md)", () => {
     expect(accepted[0]).toMatchObject({ scryfall_id: "p-mid" });
   });
 
+  it("names a proxy photo from art a little off (0.61, leading by 0.2), which a real card's photo isn't named by", async () => {
+    listed.score = 0.61;
+    listed.rival = 0.41;
+    listed.art = "ill-proxy-photo";
+    const accepted = scanner({ autoAdd: true, finish: "proxy" });
+    await scanPhoto("look-v1");
+    await until(() => (accepted.length ? accepted : null), "the proxy filed by itself");
+    expect(accepted[0]).toMatchObject({ name: "Arcane Signet" });
+  });
+
   it("a real card with the same small lead isn't settled by look", async () => {
     look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
     const accepted = scanner({ autoAdd: true });
@@ -746,5 +765,58 @@ describe("a proxy (docs/plans/proxy-scanning.md)", () => {
     await until(() => (order()[0] === "C19" ? true : null), "the look's order");
     await wait(60);
     expect(accepted).toEqual([]);
+  });
+});
+
+describe("the picker's scroll", () => {
+  it("brings the look's closest into view once the look has ordered the list", async () => {
+    const offset = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetLeft");
+    Object.defineProperty(HTMLElement.prototype, "offsetLeft", { configurable: true, get(this: HTMLElement) { return this.classList.contains("is-look") ? 316 : 0; } });
+    const scrolled: number[] = [];
+    HTMLElement.prototype.scrollTo = function (this: HTMLElement, o?: ScrollToOptions | number) {
+      if (this.classList.contains("scan-printings") && typeof o === "object") scrolled.push(o.left ?? 0);
+    } as typeof HTMLElement.prototype.scrollTo;
+    try {
+      scanner({ autoAdd: true });
+      await scanPhoto("look-v1");
+      await until(() => (scrolled.includes(300) ? true : null), "the list scrolled to its closest");
+    } finally {
+      if (offset) Object.defineProperty(HTMLElement.prototype, "offsetLeft", offset);
+      delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
+    }
+  });
+});
+
+describe("old cards (docs/scanner.md, \"Old cards\")", () => {
+  const why = async () => {
+    const help = document.querySelector<HTMLButtonElement>('[aria-label="Help: how it was found"]');
+    if (!help) return "";
+    if (help.getAttribute("aria-expanded") !== "true") await click(help);
+    return document.querySelector(".help-pop-body")?.textContent ?? "";
+  };
+
+  it("doesn't read the collector line when no printing carries a number, and leaves the list in the look's order", async () => {
+    // Another artwork, so the printings aren't the ones cached for it by earlier tests.
+    listed.art = "ill-old";
+    listed.printings = [printing("p-new", "2ed", "84", "1993-12-01"), printing("p-mid", "leb", "84", "1993-10-04"), printing("p-old", "lea", "83", "1993-08-05")];
+    look.line = "ILLUS AMY WEBER";
+    const accepted = scanner({ autoAdd: true });
+    await scanPhoto("look-v1");
+    await until(() => (order()[0] === "LEA" ? true : null), "the look's order");
+    await wait(100);
+    expect(await why()).toContain("before cards carried collector numbers");
+    expect(look.reads).toBe(0);
+    expect(button("Read the collector number up close")).toBeUndefined();
+    expect(accepted).toEqual([]);
+  });
+
+  it("goes on as before when one of them carries a number", async () => {
+    listed.art = "ill-mixed";
+    listed.printings = [printing("p-new", "30a", "380", "2022-11-28"), printing("p-mid", "leb", "84", "1993-10-04"), printing("p-old", "lea", "83", "1993-08-05")];
+    scanner({ autoAdd: true });
+    await scanPhoto("look-v1");
+    await until(() => (order().length === 3 ? true : null), "the printings");
+    await wait(100);
+    expect(await why()).not.toContain("before cards carried collector numbers");
   });
 });

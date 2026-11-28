@@ -122,6 +122,7 @@ Four kinds of page live in this folder, and it helps to know which you are readi
 | [plans/forge-in-multiplayer.md](plans/forge-in-multiplayer.md) | Choosing Forge or Phase when hosting a game, then moving a game between them. Proposed. |
 | [plans/scanner-models.md](plans/scanner-models.md) | The scanner's own models: what real sleeved scans showed, the art model, lead lock and printing look that shipped, what comes next, and an optional server fallback. In progress. |
 | [plans/proxy-scanning.md](plans/proxy-scanning.md) | Scanning proxies: the art settles the printing and the collector line is never read (built); a photo for a proxy no printing looks like, and hints in mixed piles (proposed, four decisions for Bryan). In progress. |
+| [plans/old-card-scanning.md](plans/old-card-scanning.md) | Scanning cards from before collector numbers: what 37 real scans showed, the line no longer read for them (built), and the border, twin and artwork fixes next. In progress. |
 | [plans/card-rating.md](plans/card-rating.md) | A 0 to 100 rating for every card (play share where it can be played, and price) to replace the EDHREC-rank tags in the scanner and the sorting bar: what other sites do, the formula, six checks against the rank, and what Bryan has to decide. Proposed. |
 
 ## Dated reports

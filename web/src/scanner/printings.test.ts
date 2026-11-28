@@ -2,7 +2,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import type { Printing } from "../api";
-import { choosePrinting } from "./printings";
+import { choosePrinting, nothingToRead, printsNumber } from "./printings";
 import { createRecognizer, parseArts, sampleWindow, type OrtLike } from "./recognizer";
 
 const p = (set: string, number: string, lang = "en"): Printing => ({
@@ -165,5 +165,19 @@ describe("createRecognizer's search graph", () => {
     await createRecognizer(ort, graphs, constants, arts);
     expect(Object.keys(fed[0]!)).toEqual(["embeddings"]);
     vi.restoreAllMocks();
+  });
+});
+
+describe("old cards with no collector number", () => {
+  it("knows which printings carry a number: Exodus (June 1998) on", () => {
+    expect(printsNumber({ released_at: "1993-08-05" })).toBe(false);
+    expect(printsNumber({ released_at: "1998-06-15" })).toBe(true);
+    expect(printsNumber({ released_at: "2022-11-28" })).toBe(true);
+    expect(printsNumber({ released_at: null })).toBe(true);
+  });
+  it("has nothing to read only when no printing in the list carries one", () => {
+    expect(nothingToRead([{ released_at: "1993-08-05" }, { released_at: "1994-04-01" }])).toBe(true);
+    expect(nothingToRead([{ released_at: "1993-08-05" }, { released_at: "2022-11-28" }])).toBe(false);
+    expect(nothingToRead([{ released_at: "1993-08-05" }])).toBe(false);
   });
 });

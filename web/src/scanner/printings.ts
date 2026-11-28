@@ -31,6 +31,26 @@ export function printingOptions(q: { art?: string | null; id?: string; name?: st
   return hit;
 }
 
+/**
+ * The first set to print collector numbers was Exodus (15 June 1998); every printing before it
+ * (Alpha to Revised, Collectors' Edition, Arabian Nights to Tempest) has only "Illus. Artist" on its
+ * bottom line. A printing with no release date is taken to print one.
+ */
+export const FIRST_NUMBERED = "1998-06-15";
+
+/** Whether a printing carries a collector number on the card to read. */
+export function printsNumber(p: Pick<Printing, "released_at">): boolean {
+  return !p.released_at || p.released_at >= FIRST_NUMBERED;
+}
+
+/**
+ * No printing in the list has a number on the card, so reading the collector line can't tell them
+ * apart (docs/scanner.md, "Old cards"): the look orders them and the person picks.
+ */
+export function nothingToRead(printings: readonly Pick<Printing, "released_at">[]): boolean {
+  return printings.length > 1 && !printings.some(printsNumber);
+}
+
 export interface Choice {
   /** The printing to file, or null when the person has to pick. */
   chosen: Printing | null;
