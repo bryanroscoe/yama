@@ -1343,6 +1343,75 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
+      "description": "Assign up to 50 explicit finished table games they recorded to an existing group from list_playgroups. Keep players, or correct seats to exact unambiguous destination member names. Preserve results; fence old offline writes and undo. Stage it only when they asked for it or agreed to it: the change waits in Yama for them to apply or discard, and nothing changes until then.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "games": {
+            "items": {
+              "maxLength": 300,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array"
+          },
+          "op_id": {
+            "description": "Optional: your own id for this call, a new UUID each time you stage something. Calling again with the same op_id and the same arguments answers with the change already staged instead of staging another, so a retry after a lost reply is safe. Never reuse one for a different change: that is refused.",
+            "maxLength": 64,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "players": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "game": {
+                  "maxLength": 300,
+                  "type": "string"
+                },
+                "member": {
+                  "description": "Exact unambiguous destination member display name.",
+                  "maxLength": 300,
+                  "type": "string"
+                },
+                "seat": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "game",
+                "seat",
+                "member"
+              ],
+              "type": "object"
+            },
+            "maxItems": 300,
+            "type": "array"
+          },
+          "playgroup": {
+            "description": "Existing group ID or unambiguous exact name from list_playgroups.",
+            "maxLength": 300,
+            "type": "string"
+          }
+        },
+        "required": [
+          "playgroup",
+          "games"
+        ],
+        "type": "object"
+      },
+      "name": "assign_games_to_playgroup",
+      "title": "Assign recorded games to an existing playgroup"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
       "description": "Create a new playgroup with a subset of account members from a group they own, and move explicitly selected finished in-person games they recorded. Each game must have exactly those members, and belong to the source group or no group. Results stay; old offline writes and app history editing are fenced. Use exact member display names from list_playgroups. Never adds arbitrary accounts. Stage it only when they asked for it or agreed to it: the change waits in Yama for them to apply or discard, and nothing changes until then.",
       "inputSchema": {
         "additionalProperties": false,

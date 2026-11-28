@@ -740,6 +740,28 @@ pub(super) const TOOLS: &[Tool] = &[
         needs: Needs::Nothing,
     },
     Tool {
+        name: "assign_games_to_playgroup",
+        aliases: &[],
+        title: "Assign recorded games to an existing playgroup",
+        description: staged!("Assign up to 50 explicit finished table games they recorded to an existing group from list_playgroups. Keep players, or correct seats to exact unambiguous destination member names. Preserve results; fence old offline writes and undo."),
+        schema: || json!({"type":"object","properties":{
+            "playgroup":{"type":"string","description":"Existing group ID or unambiguous exact name from list_playgroups."},
+            "games":{"type":"array","minItems":1,"maxItems":50,"items":{"type":"string"}},
+            "players":{"type":"array","maxItems":300,"items":{"type":"object","properties":{
+                "game":{"type":"string"},"seat":{"type":"integer"},"member":{"type":"string","description":"Exact unambiguous destination member display name."}
+            },"required":["game","seat","member"],"additionalProperties":false}}
+        },"required":["playgroup","games"],"additionalProperties":false}),
+        kind: Kind::Stage,
+        offer: Offer::Everyone,
+        search: false,
+        handler: stage!(changes::assign_games_to_playgroup),
+        stages: Some(changes::staging::ASSIGN_GAMES),
+        output: None,
+        untrusted: Some("other players as well as the account owner (names)"),
+        renamed: &[],
+        needs: Needs::Nothing,
+    },
+    Tool {
         name: "split_playgroup",
         aliases: &[],
         title: "Make a playgroup from selected members and games",
@@ -1669,7 +1691,7 @@ pub(super) const TOOLS: &[Tool] = &[
         handler: run!(run_apply_change),
         stages: None,
         output: None,
-        untrusted: None,
+        untrusted: Some("saved changes (including other players’ names)"),
         renamed: &[],
         needs: Needs::Nothing,
     },
@@ -1685,7 +1707,7 @@ pub(super) const TOOLS: &[Tool] = &[
         handler: run!(run_discard_change),
         stages: None,
         output: None,
-        untrusted: None,
+        untrusted: Some("saved changes (including other players’ names)"),
         renamed: &[],
         needs: Needs::Nothing,
     },

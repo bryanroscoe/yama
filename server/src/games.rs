@@ -17,7 +17,7 @@ use sqlx::SqlitePool;
 use std::collections::HashMap;
 use unicode_normalization::UnicodeNormalization;
 
-mod manage;
+pub(crate) mod manage;
 
 pub fn router() -> Router<AppState> {
     Router::new()

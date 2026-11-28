@@ -3791,3 +3791,15 @@ Finished in-person games have an online correction path shared by bulk group ass
 Preview reads each batch under one SQLite read transaction. Save holds `BEGIN IMMEDIATE`, rechecks ownership, destination membership, and fingerprints of the reviewed identities, membership names and correction revisions, and commits identity remaps, group assignment, audit records and revision fences together. Account identities are matched by ID, never guessed from names. Explicit player changes may select a current group member or a typed guest; reassignment drops a deck-version link when the resulting player does not own it or, for a guest, it was not lent by the recorder. Results and gameplay events are immutable through this path.
 
 A client-generated operation ID and exact stored request make committed retries idempotent. Audit subjects include old and new accounts, using the existing account/game deletion lifecycle. Revision targets continue fencing legacy phone snapshots and older correction undo; the fresh online correction path remains usable after earlier corrections. The client freezes the reviewed snapshot and retains the submitted operation across network failures until explicit reload.
+
+### Staged existing-group game assignment (28 November 2026)
+
+MCP `assign_games_to_playgroup` snapshots up to 50 explicitly selected recorded games
+and resolves optional seat corrections solely against an existing destination group's members
+in one read transaction. Its root `subjects` records every retained old and selected new account
+identity; account deletion purges proposals in every state before anonymization. Apply uses the
+same atomic history correction service as the online editor: source fingerprints and selected
+member identity/name are rechecked under `BEGIN IMMEDIATE`, private deck links are checked,
+and an exact committed operation is recovered before charging another save. Results/events stay
+immutable and correction revisions fence old offline saves and undo. Player/group text is
+untrusted in assistant responses. No account search or new-group creation is involved.

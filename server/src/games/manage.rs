@@ -1,5 +1,6 @@
 //! Online, version-checked corrections to recorded history. Gameplay events stay immutable.
 use super::*;
+use crate::auth::User;
 use serde_json::{Value, json};
 use sqlx::SqliteConnection;
 use std::collections::BTreeSet;
@@ -11,7 +12,7 @@ pub(super) struct PreviewQuery {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Request {
+pub(crate) struct Request {
     op_id: String,
     games: Vec<Edit>,
 }
@@ -33,6 +34,8 @@ struct Player {
     guest_name: Option<String>,
     expected_user_id: Option<String>,
     expected_guest_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expected_display_name: Option<String>,
 }
 
 pub(super) async fn allowed(pool: &SqlitePool, user: &str, game: &str) -> AppResult<bool> {
@@ -42,7 +45,11 @@ pub(super) async fn allowed(pool: &SqlitePool, user: &str, game: &str) -> AppRes
 
 // One statement captures identities, ownership, membership names and correction counters together.
 // A normal legacy save before the first correction also changes this fingerprint.
-async fn snapshot(conn: &mut SqliteConnection, owner: &str, id: &str) -> AppResult<Value> {
+pub(crate) async fn snapshot(
+    conn: &mut SqliteConnection,
+    owner: &str,
+    id: &str,
+) -> AppResult<Value> {
     let raw: Option<String> = sqlx::query_scalar("SELECT json_object('id',g.id,'playgroup_id',g.playgroup_id,
         'revision',(SELECT COALESCE(SUM(revision),0) FROM history_correction_targets WHERE game_id=g.id),
         'players',json((SELECT json_group_array(json_object('seat',s.seat,'member_id',s.member_id,
@@ -55,10 +62,10 @@ async fn snapshot(conn: &mut SqliteConnection, owner: &str, id: &str) -> AppResu
     serde_json::from_str(&raw.ok_or(AppError::NotFound("editable recorded game"))?)
         .map_err(|e| anyhow::Error::from(e).into())
 }
-fn token(value: &Value) -> String {
+pub(crate) fn token(value: &Value) -> String {
     crate::util::sha256_hex(&value.to_string())
 }
-fn distinct_ids(ids: &[String]) -> AppResult<()> {
+pub(crate) fn distinct_ids(ids: &[String]) -> AppResult<()> {
     if ids.is_empty()
         || ids.len() > 50
         || ids.iter().any(|s| s.is_empty() || s.len() > 100)
@@ -92,6 +99,11 @@ pub(super) async fn save(
     CurrentUser(user): CurrentUser,
     Json(req): Json<Request>,
 ) -> AppResult<Json<Value>> {
+    apply(st, user, req, "web").await.map(Json)
+}
+
+/// Shared atomic correction service for the online page and staged MCP approvals.
+pub(crate) async fn apply(st: AppState, user: User, req: Request, actor: &str) -> AppResult<Value> {
     distinct_ids(&req.games.iter().map(|g| g.id.clone()).collect::<Vec<_>>())?;
     if req.op_id.is_empty() || req.op_id.len() > 100 {
         return Err(AppError::bad("A correction needs an operation id"));
@@ -110,7 +122,7 @@ pub(super) async fn save(
                 "This operation id was already used".into(),
             ));
         }
-        return Ok(Json(json!({"saved":req.games.len()})));
+        return Ok(json!({"saved":req.games.len()}));
     }
     st.limits.game_saves.check_user(&user)?;
     let mut changes = Vec::new();
@@ -166,12 +178,18 @@ pub(super) async fn save(
                     let group = group.ok_or_else(|| {
                         AppError::bad("Choose a playgroup before choosing its members")
                     })?;
-                    let found: Option<(Option<String>,Option<String>)>=sqlx::query_as("SELECT m.user_id,m.guest_name FROM playgroup_members m LEFT JOIN users u ON u.id=m.user_id WHERE m.id=? AND m.playgroup_id=? AND (m.user_id IS NULL OR u.disabled_at IS NULL)")
+                    let found: Option<(Option<String>,Option<String>,String)>=sqlx::query_as("SELECT m.user_id,m.guest_name,COALESCE(u.display_name,m.guest_name) FROM playgroup_members m LEFT JOIN users u ON u.id=m.user_id WHERE m.id=? AND m.playgroup_id=? AND (m.user_id IS NULL OR u.disabled_at IS NULL)")
                         .bind(id).bind(group).fetch_optional(&mut *tx).await?;
-                    let (u, n) = found.ok_or_else(|| {
+                    let (u, n, display) = found.ok_or_else(|| {
                         AppError::bad("Choose a current member of the selected playgroup")
                     })?;
-                    if u != chosen.expected_user_id || n != chosen.expected_guest_name {
+                    if u != chosen.expected_user_id
+                        || n != chosen.expected_guest_name
+                        || chosen
+                            .expected_display_name
+                            .as_ref()
+                            .is_some_and(|name| name != &display)
+                    {
                         return Err(AppError::Conflict(
                             "A selected group member changed. Reload before saving.".into(),
                         ));
@@ -239,10 +257,10 @@ pub(super) async fn save(
         changes
             .push(json!({"kind":"history_edit","game_id":edit.id,"before":before,"after":after}));
     }
-    sqlx::query("INSERT INTO history_corrections(id,owner_id,actor,reason,request,changes,subjects,created_at) VALUES(?,?,'web','Recorded game group/player edit',?,?,?,?)")
-        .bind(audit_id).bind(&user.id).bind(encoded).bind(json!(changes).to_string()).bind(json!(subjects).to_string()).bind(now()).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO history_corrections(id,owner_id,actor,reason,request,changes,subjects,created_at) VALUES(?,?,?,'Recorded game group/player edit',?,?,?,?)")
+        .bind(audit_id).bind(&user.id).bind(actor).bind(encoded).bind(json!(changes).to_string()).bind(json!(subjects).to_string()).bind(now()).execute(&mut *tx).await?;
     tx.commit().await?;
-    Ok(Json(json!({"saved":req.games.len()})))
+    Ok(json!({"saved":req.games.len()}))
 }
 
 #[cfg(test)]

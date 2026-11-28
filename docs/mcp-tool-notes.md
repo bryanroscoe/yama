@@ -130,3 +130,14 @@ and offline writes will be fenced. Applying rechecks membership and game state,
 creates the subset group, remaps member IDs and records an audit atomically.
 Results and events are untouched. The player correction CLI cannot undo this
 audit kind. Never infer which games should move from a name search alone.
+
+### Assigning games to an existing group
+
+`assign_games_to_playgroup` uses an existing group ID or exact unambiguous name from
+`list_playgroups`, with 1–50 explicit finished in-person game IDs recorded by the caller.
+Optional `players` entries specify a selected game, human seat and exact unambiguous
+destination member display name. Omitted seats keep their stored identity; a typed guest
+name never silently becomes an account. Review the staged summary/details before approval.
+Applying rechecks the frozen games and selected member identities/names atomically through
+the online history service. Changed sources, missing membership or stale selections refuse
+the entire batch. Results and events stay; old offline writes and undo are fenced.
