@@ -2528,6 +2528,8 @@ function ScannerScreen({
       // its art; one the person picked, or the only one, stays (Codex review of #225).
       const byLine = !!cur?.chosen && (cur.how === "collector" || cur.how === "look" || cur.how === "border" || cur.how === "price");
       if (!cur || (cur.chosen && !byLine) || cur.misread || cur.correcting || cur.outside || !cur.sameArt || !cur.options || cur.options.length < 2) return;
+      // The person is choosing from the list: not settled under them (Codex review of #225).
+      if (!cur.chosen && lookTouched === seq) return;
       // Its timing record counts the art's settle, not the way set aside (Codex review of #225).
       if (byLine) cur.timing?.madeProxy();
       // A look over the border's narrower list scored only part of it (Codex review of #225): its

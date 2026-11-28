@@ -650,6 +650,37 @@ describe("a proxy (docs/plans/proxy-scanning.md)", () => {
     expect(accepted[0]).toMatchObject({ scryfall_id: "p-new" });
   });
 
+  it("doesn't settle a list the person touched when the finish is made Proxy", async () => {
+    look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
+    listed.art = "ill-touched";
+    const accepted: ScanCandidate[] = [];
+    const render = (finish: "nonfoil" | "proxy") =>
+      act(() =>
+        root.render(
+          <ScannerView
+            autoAdd
+            finish={finish}
+            onAccept={async (c) => {
+              accepted.push(c);
+              return true;
+            }}
+          />,
+        ),
+      );
+    let release!: () => void;
+    look.gate = new Promise((r) => (release = r));
+    render("nonfoil");
+    await scanPhoto("look-v1");
+    await until(() => (order().length === 3 && look.asked.length ? true : null), "the printings");
+    await act(async () => document.querySelector(".scan-printings")!.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+    await act(async () => release());
+    await wait(60);
+    render("proxy");
+    await wait(150);
+    expect(accepted).toEqual([]);
+    expect(order()).toHaveLength(3);
+  });
+
   it("a real card with the same small lead isn't settled by look", async () => {
     look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
     const accepted = scanner({ autoAdd: true });
