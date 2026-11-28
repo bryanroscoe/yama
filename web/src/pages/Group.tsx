@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { api, ApiError, API_BASE, errorMessage, type GameRow, type PlaygroupStats, type Playgroup } from "../api";
 import { useAdvanced, useMe } from "../auth";
 import { Button, ButtonLink, CardThumb, ErrorText, Field } from "../components/ui";
@@ -20,7 +20,9 @@ import { BugButton } from "../bugs/BugButton";
 
 export function GroupPage() {
   const groups = useQuery({ queryKey: ["playgroups"], queryFn: ({ signal }) => api<Playgroup[]>("/api/playgroups", { signal }) });
-  const [selected, setSelected] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const selected = params.get("playgroup");
+  const setSelected = (id: string) => setParams({ playgroup: id });
   const group = groups.data?.find((g) => g.id === selected) ?? groups.data?.[0];
   const advanced = useAdvanced();
   const none = groups.data?.length === 0;
@@ -31,7 +33,7 @@ export function GroupPage() {
 
   return (
     <main className="page group-page">
-      <Link to="/table/games">Game history</Link>
+      <nav className="row" aria-label="Playgroup games"><Link to={group ? `/table/games?playgroup=${encodeURIComponent(group.id)}` : "/table/games"}>{group ? `All games in ${group.name}` : "Game history"}</Link><Link to="/table/games?filter=ungrouped">Assign past games</Link></nav>
       <ErrorText error={groups.error} />
       {none && (
         <>

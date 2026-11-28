@@ -872,6 +872,8 @@ export interface GameSeat {
 }
 
 export interface GameRow {
+  /** Recorder-only online group/player corrections for finished table games. */
+  can_manage_history?: boolean;
   id: string;
   mode: string;
   playgroup_id: string | null;

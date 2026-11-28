@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import type { GameRow } from "../api";
-import { emptyHistory, GameHistoryPage, seatLine } from "./GameHistory";
+import { emptyHistory, GameHistoryPage, historyQuery, seatLine } from "./GameHistory";
 
 vi.mock("../auth", () => ({ useMe: () => ({ data: { id: "me" } }) }));
 vi.mock("./store", () => ({ usePendingDeletes: () => ["deleted"] }));
@@ -11,7 +11,8 @@ vi.mock("./store", () => ({ usePendingDeletes: () => ["deleted"] }));
 function page(query: string, games: GameRow[], hasMore = false) {
   const p = new URLSearchParams(query);
   const client = new QueryClient();
-  client.setQueryData(["games", "history", "me", p.get("filter") ?? "all", p.get("order") ?? "newest", p.get("q") ?? "", Number(p.get("offset") ?? 0)], { games, has_more: hasMore });
+  client.setQueryData(["playgroups"], [{ id: "friends", name: "Friends", members: [] }]);
+  client.setQueryData(["games", "history", "me", p.get("filter") ?? "all", p.get("order") ?? "newest", p.get("q") ?? "", Number(p.get("offset") ?? 0), p.get("playgroup") ?? ""], { games, has_more: hasMore });
   return renderToStaticMarkup(<QueryClientProvider client={client}><MemoryRouter initialEntries={[`/table/games?${query}`]}><GameHistoryPage /></MemoryRouter></QueryClientProvider>);
 }
 
@@ -84,4 +85,31 @@ describe("game history", () => {
     expect(html).toContain('href="/play/online"');
     expect(html).not.toContain("1 unnamed player");
   });
+});
+
+ it("keeps group history scope in navigation and offers assignment only for recorder-owned games", () => {
+  const html = page("playgroup=friends", [game("editable", { can_manage_history: true }), game("other", { can_manage_history: false })], true);
+  expect(html).toContain("Friends games");
+  expect(html).toContain('href="/group?playgroup=friends"');
+  expect(html.match(/type="checkbox"/g)).toHaveLength(1);
+  expect(html).toContain("Assign selected games");
+  expect(html).toContain("Next");
+});
+
+it("clears contradictory group scopes and resets pagination when filters change", () => {
+  const selected = historyQuery(new URLSearchParams("filter=ungrouped&q=Sam&order=oldest&offset=50"), "playgroup", "friends");
+  expect(selected.get("playgroup")).toBe("friends");
+  expect(selected.has("filter")).toBe(false);
+  expect(selected.has("offset")).toBe(false);
+  expect(selected.get("q")).toBe("Sam");
+  expect(selected.get("order")).toBe("oldest");
+  const loose = historyQuery(selected, "filter", "ungrouped");
+  expect(loose.has("playgroup")).toBe(false);
+  expect(loose.get("filter")).toBe("ungrouped");
+});
+
+it("offers assignment as the way into an empty playgroup", () => {
+  const html = page("playgroup=friends", []);
+  expect(html).toContain("No games in this playgroup yet.");
+  expect(html).toContain('href="/table/games?filter=ungrouped"');
 });

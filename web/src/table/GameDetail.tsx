@@ -2,7 +2,7 @@
 // game still going can be followed live from another device, or carried on here.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { FORMATS, formatLabel, GAME_WORDS, matchAfter, noteText, replay, type MatchSetup, wonText, winConditionLabel, WIN_CONDITIONS, type LoggedEvent, type TableEvent, type TableFormat, type TableSetup, fmtDate, fmtDateTime, fmtTime } from "@yama/core";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { api, type DeckSummary, type GameDetail, type GameSeat } from "../api";
@@ -25,6 +25,7 @@ import { joinFragment } from "./share";
 import { clockFacts } from "./TableClock";
 import "./home.css";
 import { ask } from "../components/confirm";
+import { HistoryEditor } from "./HistoryEditor";
 
 const FORMAT_KEYS: TableFormat[] = FORMATS.map((f) => f.key);
 
@@ -169,6 +170,8 @@ export function GameDetailPage() {
   const art = useCardArt(g?.seats.flatMap((s) => [splitPair(s).commander]) ?? []);
   /** The Log a game sheet: editing this game, or a new log starting from it. */
   const [sheet, setSheet] = useState<"edit" | "copy" | null>(null);
+  const [editingHistory, setEditingHistory] = useState(false);
+  useEffect(() => { setEditingHistory(false); }, [id]);
   // Both name the seats' decks from your list, so they open once that's here.
   const decks = useQuery({ queryKey: ["decks"], queryFn: ({ signal }) => api<DeckSummary[]>("/api/decks", { signal }), enabled: game.data?.mode === "in_person" });
 
@@ -278,6 +281,7 @@ export function GameDetailPage() {
         <div className="gd-title">
           <h1>{title}</h1>
           <p className="dim">{facts.join(" ")}</p>
+          {g.playgroup_id && <Link to={`/table/games?playgroup=${encodeURIComponent(g.playgroup_id)}`}>Playgroup history</Link>}
           {g.mode === "in_person" && <MythicNote gameId={g.id} />}
           {waitingEdit && (
             <p className="small dim" role="status">
@@ -286,12 +290,14 @@ export function GameDetailPage() {
           )}
           {g.mode === "in_person" && !going && !isViewing() && (
             <div className="row">
+              {g.can_manage_history && !uploading && <Button onClick={() => setEditingHistory(true)}>Edit playgroup and players</Button>}
               {g.can_edit && <Button disabled={!decks.data && !decks.isError} onClick={() => setSheet("edit")}>Edit this game</Button>}
               <Button disabled={!decks.data && !decks.isError} onClick={() => setSheet("copy")}>Log another like this</Button>
             </div>
           )}
         </div>
       </header>
+      {editingHistory && <HistoryEditor key={g.id} ids={[g.id]} onClose={() => setEditingHistory(false)} />}
       {sheet && <LogGame editing={sheet === "edit" ? g : undefined} copyFrom={sheet === "copy" ? g : undefined} onClose={() => setSheet(null)} />}
 
       {going && (

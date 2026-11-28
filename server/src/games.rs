@@ -17,10 +17,13 @@ use sqlx::SqlitePool;
 use std::collections::HashMap;
 use unicode_normalization::UnicodeNormalization;
 
+mod manage;
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/games", get(list).post(create))
         .route("/api/games/history", get(game_history))
+        .route("/api/games/history/manage", get(manage::preview).post(manage::save))
         .route("/api/games/{id}", get(detail).delete(remove))
         .route("/api/games/{id}/events", post(append_events))
         .route("/api/games/{id}/finish", post(finish))
@@ -849,6 +852,8 @@ async fn finish_in(conn: &mut sqlx::SqliteConnection, id: &str, f: Finish, repla
 
 #[derive(Serialize, sqlx::FromRow)]
 pub(crate) struct GameRow {
+    #[sqlx(skip)]
+    can_manage_history: bool,
     id: String,
     mode: String,
     playgroup_id: Option<String>,
@@ -934,6 +939,7 @@ pub(crate) enum HistoryFilter {
     All,
     Unfinished,
     Unnamed,
+    Ungrouped,
 }
 
 #[derive(Default, Deserialize)]
@@ -993,6 +999,7 @@ async fn game_history(
 pub(crate) async fn history_page(pool: &SqlitePool, user_id: &str, p: HistoryParams) -> AppResult<HistoryPage> {
     let filter = match p.filter {
         HistoryFilter::All => "1",
+        HistoryFilter::Ungrouped => "g.playgroup_id IS NULL",
         HistoryFilter::Unfinished => "g.status != 'finished'",
         // Keep numbered labels in step with web/src/table/playerNames.ts. AI seats aren't
         // unnamed humans, and corrected seat names (rather than old event payloads) win.
@@ -1060,6 +1067,7 @@ pub(crate) async fn history_page(pool: &SqlitePool, user_id: &str, p: HistoryPar
     let mut seats = seats_for(pool, &games.iter().map(|g| g.id.as_str()).collect::<Vec<_>>()).await?;
     for g in &mut games {
         g.seats = seats.remove(&g.id).unwrap_or_default();
+        g.can_manage_history = manage::allowed(pool, user_id, &g.id).await?;
     }
     Ok(HistoryPage { games, has_more })
 }
@@ -1193,6 +1201,7 @@ pub(crate) async fn game_detail(pool: &SqlitePool, user_id: &str, id: &str) -> A
     let (creator, keeper): (String, Option<String>) = sqlx::query_as("SELECT created_by, kept_by FROM games WHERE id = ?").bind(id).fetch_one(pool).await?;
     // The game's own account: it deletes and edits it, whoever's device keeps it now.
     let mine = creator == user_id && game.mode == "in_person";
+    game.can_manage_history = mine && game.status == "finished";
     let corrected: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM history_correction_targets WHERE game_id = ?)")
         .bind(id)
         .fetch_one(pool)

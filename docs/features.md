@@ -446,3 +446,11 @@ number (2026-11-15). `move_cards` with `to_deck_spares` puts copies in a deck's 
 and [connection design](mcp-design.md). The private [Codex and ChatGPT plugin](codex-plugin.md)
 packages this connection with deck-building, collection-planning and research skills; it is not a
 public listing.
+
+### Correcting past games and playgroup assignment
+
+Game history can show one playgroup's complete paginated history, including games recorded by other members. The playgroup page links to that history and to unassigned games. Search and oldest/newest ordering work within the selected group.
+
+Recorders can select up to 50 finished table games on a history page and assign them to a playgroup they belong to, move them to another group, or remove the group. An individual game has **Edit playgroup and players**, including games imported or corrected previously. Choose an existing group member to connect a guest seat to their account, or enter a guest name. Group membership remains managed on the playgroup page. Other members may view the history; editing remains with the recorder.
+
+These online corrections preserve results, seat positions and gameplay events. They check the reviewed snapshot, save a whole batch atomically, and retry without duplicating the correction. Old offline game snapshots cannot overwrite corrected records. Refresh the editor explicitly after a conflicting change.

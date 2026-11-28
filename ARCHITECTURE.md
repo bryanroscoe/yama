@@ -3783,3 +3783,11 @@ on the line) in its header's four spare bytes, and Scanner diagnostics keep it w
 ### 2026-11-27: Staged playgroup splits
 
 `split_playgroup` creates a subset group and moves explicit finished in-person games in one transaction. Only the source owner and game recorder can apply it; all seats must be exactly the selected existing account members. The proposal captures membership and game identity and rechecks them under the write lock. Seat member IDs are remapped, results/events preserved, and the existing history correction audit and player revision fences prevent stale sync and stale player undos. This audit kind is not undoable through the player correction CLI. Applying retries uses the staged change operation ID.
+
+### Recorded history corrections in the app (2026-11-28)
+
+Finished in-person games have an online correction path shared by bulk group assignment and individual player editing: `GET/POST /api/games/history/manage`. Only the recorder can preview or change these records; a destination group must include that account. Group members can read the group's full paginated history through the existing history query. The group page passes its selected group into that query rather than linking to personal history.
+
+Preview reads each batch under one SQLite read transaction. Save holds `BEGIN IMMEDIATE`, rechecks ownership, destination membership, and fingerprints of the reviewed identities, membership names and correction revisions, and commits identity remaps, group assignment, audit records and revision fences together. Account identities are matched by ID, never guessed from names. Explicit player changes may select a current group member or a typed guest; reassignment drops a deck-version link when the resulting player does not own it or, for a guest, it was not lent by the recorder. Results and gameplay events are immutable through this path.
+
+A client-generated operation ID and exact stored request make committed retries idempotent. Audit subjects include old and new accounts, using the existing account/game deletion lifecycle. Revision targets continue fencing legacy phone snapshots and older correction undo; the fresh online correction path remains usable after earlier corrections. The client freezes the reviewed snapshot and retains the submitted operation across network failures until explicit reload.
