@@ -11,9 +11,9 @@ describe("From your card", () => {
 
   it("draws the corner at the card's own resolution in the frame, keeping its shape", () => {
     const { width, height } = peekSize(rectQuad(0, 0, 1000, 1397));
-    expect(width).toBe(610);
-    // 0.13 of the card's height over 0.61 of its width, on a 63 × 88 card.
-    expect(height / width).toBeCloseTo((0.13 * 88) / (0.61 * 63), 2);
+    expect(width).toBe(710);
+    // 0.13 of the card's height over 0.71 of its width (the wide crop, to 0.72 since 28 Nov 2026), on a 63 × 88 card.
+    expect(height / width).toBeCloseTo((0.13 * 88) / (0.71 * 63), 2);
   });
 
   it("never draws a far card's corner below a readable minimum, or a close one past the sheet's need", () => {

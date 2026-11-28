@@ -66,7 +66,7 @@ describe("collector-line evidence", () => {
     e.add(["0145 C", ""]);
     const numberOnly = e.verdict();
     expect(numberOnly).toMatchObject({ kind: "unsure", leader: "woc", numberRead: "145", setRead: null });
-    expect(progressLine(numberOnly, signets.length)).toBe("Read the number (145), not the set code yet");
+    expect(progressLine(numberOnly, signets.length)).toBe("Read the number (145) once; reading it again to be sure");
     e.add(["", "WOC • EN"]);
     expect(e.verdict()).toMatchObject({ kind: "settled", id: "woc" });
   });
@@ -484,5 +484,31 @@ describe("a year split by OCR", () => {
     expect(verdict(pair, Array(3).fill(["ILLUS. CHRIS RAHN", "TM 201 2 WIZARDS OF THE COAST"])).kind).toBe("unsure");
     // Its own number, read at the right, settles it.
     expect(verdict(pair, Array(2).fill(["ILLUS. CHRIS RAHN", "TM 201 2 WIZARDS OF THE COAST 59/274"]))).toMatchObject({ kind: "settled", id: "old" });
+  });
+});
+
+describe("numbers on the legal line of 2003 to 2014 frames (28 Nov 2026 scans)", () => {
+  it("keeps a number whose total the crop cut short at the line's end", async () => {
+    const { withoutTotals } = await import("./evidence");
+    expect(withoutTotals("COAST LLC 172/22").trim()).toBe("COAST LLC 172");
+    expect(withoutTotals("COAST LLC 172/22\nMORE").split("\n")[0]!.trim()).toBe("COAST LLC 172");
+    // Power and toughness, and a cut total mid-line, are still dropped.
+    expect(withoutTotals("9/7").trim()).toBe("");
+    expect(withoutTotals("172/22 LLC").trim()).toBe("LLC");
+  });
+
+  it("reads a number glued to its total, the slash lost or misread, on the legal line only", async () => {
+    const { gluedNumbers, tokens } = await import("./evidence");
+    expect(gluedNumbers("INC 286306")).toEqual(["286"]);
+    expect(gluedNumbers("COAST LLC 174H8O")).toEqual(["174"]);
+    expect(gluedNumbers("COAST LLC 211B49")).toEqual(["211"]);
+    expect(gluedNumbers("LLC 172224")).toEqual(["172"]);
+    expect(gluedNumbers("COSLLC17222")).toEqual(["172"]);
+    expect(gluedNumbers("WIZARDS LDG21924")).toEqual(["219"]);
+    // Not off the legal line (a 2015 frame's zero-padded number), nor a total smaller than the number.
+    expect(gluedNumbers("0286306 R")).toEqual([]);
+    expect(gluedNumbers("LLC 286106")).toEqual([]);
+    expect(gluedNumbers("© 2012 WIZARDS")).toEqual([]);
+    expect(tokens("TM & © 2012 WIZARDS OF THE COAST LLC 172224")).toContain("172");
   });
 });

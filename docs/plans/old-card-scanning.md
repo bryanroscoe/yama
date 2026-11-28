@@ -1,6 +1,6 @@
 # Scanning old cards: no collector number, and printings that look alike
 
-Status: In progress, 28 Nov 2026. Step 1 is built; the rest is proposed. Asked for by Bryan,
+Status: In progress, 28 Nov 2026. Step 1 is built, and numbers glued to their totals on 2003 to 2014 frames are read (docs/scanner.md, "Numbers on 2003 to 2014 frames"); the rest is proposed. Asked for by Bryan,
 28 Nov 2026: "it's really not handling the old cards well at all. You're going to have a bunch of
 old cards to figure out how to properly recognize here in a bit."
 

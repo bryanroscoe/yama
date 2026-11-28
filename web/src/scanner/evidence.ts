@@ -144,7 +144,40 @@ export function hasTwin(printings: readonly PrintingLine[], id: string): boolean
  * else with a slash is power and toughness ("9/7" on a two-faced card's back) and is dropped whole.
  */
 export function withoutTotals(text: string): string {
-  return text.replace(/(\d{1,4})\s*\/\s*(\d{1,4})/g, (_, n: string, t: string) => (Number(t) >= 20 && Number(t) >= Number(n) ? n : " "));
+  return text.replace(/(\d{1,4})\s*\/\s*(\d{1,4})/g, (m: string, n: string, t: string, at: number, all: string) => {
+    if (Number(t) >= 20 && Number(t) >= Number(n)) return n;
+    // A total cut short by the crop's edge, at the end of its line ("LLC 172/22" for 172/224: 28
+    // Nov 2026 scans, where this dropped the number too). Power and toughness are one or two digits.
+    const cut = n.length >= 3 && t.length < n.length && /^[ \t]*(?:\n|$)/.test(all.slice(at + m.length));
+    return cut ? n : " ";
+  });
+}
+
+/** The legal line of a card from before 2015 ("... Wizards of the Coast LLC 172/224"), where its number is printed. */
+const LEGAL_LINE = /W\s*I\s*Z\s*A\s*R\s*D|C\s*O\s*A\s*S\s*T|\bLLC\b|\bINC\b|LLC\d|INC\d/i;
+
+/**
+ * A three-digit number glued to its total on a legal line, the slash lost or read as a letter or
+ * digit ("172224", "286306", "174H8O", "LDG21924", "COSLLC17222"): 11 of 17 modern cards picked by
+ * hand on 28 Nov 2026 failed this way. Only on the legal line (2003 to 2014 frames print the number
+ * there as "NNN/NNN"; from 2015 it's zero-padded on a line of its own), and only when what follows
+ * reads as a total (two or three digits, lookalikes allowed, after one separator). The number then
+ * counts as read once more; settling still takes two frames.
+ */
+export function gluedNumbers(line: string): string[] {
+  if (!LEGAL_LINE.test(line)) return [];
+  const out: string[] = [];
+  for (const run of line.toUpperCase().split(/[^A-Z0-9]+/)) {
+    const m = /^[A-Z]*?(\d{3})([0-9A-Z]{2,4})$/.exec(run);
+    if (!m) continue;
+    const [, n, rest] = m as unknown as [string, string, string];
+    const total = (rest.length === 4 || /^[^0-9]/.test(rest) ? rest.slice(1) : rest).replace(/O/g, "0").replace(/[IL]/g, "1");
+    if (!/^\d{2,3}$/.test(total)) continue;
+    // A full total is at least the number; a two-digit one may be cut short.
+    if (total.length === 3 && Number(total) < Number(n)) continue;
+    out.push(n);
+  }
+  return out;
 }
 
 /**
@@ -185,6 +218,7 @@ export const tokens = (text: string) => {
   const read = clean.split(/[^A-Z0-9]+/).filter(Boolean);
   const extra: string[] = [];
   for (const line of clean.split(/\n+/)) {
+    extra.push(...gluedNumbers(line));
     const runs = line.split(/[^A-Z0-9]+/).filter(Boolean);
     for (let i = 0; i + 1 < runs.length; i += 1) {
       const [a, b] = [runs[i]!, runs[i + 1]!];
@@ -569,6 +603,7 @@ export function progressLine(v: Verdict, printings: number): string {
   if (v.twin) return "Read the set code and number, but another printing shows the same (The List, or a promo)";
   if (v.setRead && v.numberRead) return `Read ${v.setRead} ${v.numberRead}; checking it against the other ${printings - 1} printings`;
   if (v.setRead) return `Read the set code (${v.setRead}), not the number yet`;
-  if (v.numberRead) return `Read the number (${v.numberRead}), not the set code yet`;
+  // Not "not the set code yet": cards before 2015 print none (Bryan, 28 Nov 2026, on a Craterhoof).
+  if (v.numberRead) return `Read the number (${v.numberRead}) once; reading it again to be sure`;
   return "Reading the set code and number";
 }
