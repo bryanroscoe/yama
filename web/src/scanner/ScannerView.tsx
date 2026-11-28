@@ -37,7 +37,7 @@ import { byBorder, readBorder, type BorderRead } from "./border";
 import { Provisional, type LaterWay } from "./later";
 import { cardFirstOn, feedbackByPriceOn, setCardFirst, setFeedbackByPrice, setTieByPrice, tieByPriceOn } from "./prefs";
 import type { WireFrame } from "./look";
-import { choosePrinting, printingOptions, type Choice } from "./printings";
+import { choosePrinting, nothingToRead, printingOptions, type Choice } from "./printings";
 import type { ArtMatch, Handed, Recognition, RemoteEmbed } from "./recognizer";
 import { deleteSamples, photosLine, sameCardView, sampleSummary, savingPhotos, ScanPhoto, setSavingPhotos, type ArtScore, type SampleLabel, type SampleSummary, type Shot } from "./samples";
 import { SetLockPicker } from "./SetLockPicker";
@@ -259,6 +259,11 @@ interface Found {
    * (docs/plans/proxy-scanning.md).
    */
   how: "only" | "set" | "collector" | "look" | "border" | "price" | "art" | "picked" | null;
+  /**
+   * None of its printings prints a collector number (a card from before Exodus, 1998): the line
+   * isn't read (no hold and read, no close-up), and the look orders the list (docs/scanner.md, "Old cards").
+   */
+  lineless?: boolean;
   /** The border colour read from the card's edge (border.ts), when it was read; null when unsure. */
   border?: BorderRead["border"];
   /**
@@ -2751,11 +2756,18 @@ function ScannerScreen({
         let choice: Choice = choosePrinting(opts);
         // The candidates, for a replay of what was read (eval/real.test.ts).
         f.rec?.note("options", optionsNote(opts.printings));
+        // Old cards: no candidate prints a number, so the line has nothing to tell (its read stops).
+        const lineless = nothingToRead(opts.printings);
+        if (lineless) {
+          first?.stop();
+          first = null;
+          f.rec?.note("lineless", true);
+        }
         // Read from the collector line by the text reader already. Proof only as evidence.ts would
         // settle it (a field read exactly, the twin guards), never from the reader's confidence;
         // otherwise its printing goes first in the list and the held card is read on, with that
         // read as the first frame.
-        if (!proxyNow() && !choice.chosen && known?.set && known.number) {
+        if (!proxyNow() && !lineless && !choice.chosen && known?.set && known.number) {
           const hit = opts.printings.find((p) => p.set_code === known.set && p.collector_number === known.number);
           const { proven, ev } = proofOf(opts.printings, known.text ?? "", lockedOut);
           noteReads(seq, ev);
@@ -2767,10 +2779,10 @@ function ScannerScreen({
           }
         }
         const settledHow: Found["how"] = choice.how === "only" ? (ruledOut.length > 0 && !wasOnly ? "border" : bySet ? "set" : "only") : choice.how;
-        if (!choice.chosen) first ??= readNow();
+        if (!choice.chosen && !lineless) first ??= readNow();
         const reading = !choice.chosen && !!read && !!first && sameCamera();
         const sure = choice.how === "only" || !!choice.certain;
-        update({ options: choice.options, lockedOut, readFirst: choice.readFirst ?? 0, sameArt: opts.sameArt, outside: false, chosen: choice.chosen, how: settledHow, sure, settledId: sure ? choice.chosen?.scryfall_id : undefined, reading, border: border?.border ?? null, borderOut: ruledOut });
+        update({ options: choice.options, lockedOut, readFirst: choice.readFirst ?? 0, sameArt: opts.sameArt, outside: false, chosen: choice.chosen, how: settledHow, sure, settledId: sure ? choice.chosen?.scryfall_id : undefined, reading, border: border?.border ?? null, borderOut: ruledOut, lineless });
         // Several printings share the art and none is settled: the look compares them (look.ts),
         // alongside the collector line's read, to order the list should a tap be needed.
         if (!choice.chosen && opts.sameArt) startLook.current(seq, f, opts.printings);
@@ -3783,7 +3795,7 @@ function ScannerScreen({
   // the line from whole-card frames while the card is held (below), whether it was found by its
   // art, read from its text or typed by name (Bryan, 15 Nov 2026), and only then, with close-ups
   // on, ask for the close-up box. Without close-ups, the picker asks.
-  const unsettled = live && phase === "found" && !identityOnly && finish !== "proxy" && !!found?.options && found.options.length > 1 && !found.chosen && !found.reading && !found.outside;
+  const unsettled = live && phase === "found" && !identityOnly && finish !== "proxy" && !found?.lineless && !!found?.options && found.options.length > 1 && !found.chosen && !found.reading && !found.outside;
   // Not while "Wrong card" is open: the person is saying it isn't this card.
   const readWhileHeld = unsettled && !closeup && !paused && !wrongOpen;
   /** The card being read. A new card, any change to it, or a retry (holdRun) starts a fresh attempt. */
@@ -4914,7 +4926,7 @@ function ScannerScreen({
   // The latest frame of the held card, else the one it was found in.
   const peekShot = liveShot ?? found?.shot ?? null;
   // "Read the collector number up close", in the found card's More.
-  const upClose = live && !identityOnly && finish !== "proxy" && !closeup && !chosen && !!found && !found.outside && !!options && options.length > 1 && !found.reading;
+  const upClose = live && !identityOnly && finish !== "proxy" && !found?.lineless && !closeup && !chosen && !!found && !found.outside && !!options && options.length > 1 && !found.reading;
   const showPicker = !identityOnly && !!found && !found.outside && !!options && options.length > 1 && !found.reading && (found.picking || !chosen);
   // Add stands beside Copies once the printing is settled, or while one is still being found.
   const addable = !!found && (ready || (!showPicker && !found.outside && !(options && options.length === 0)));
@@ -5650,6 +5662,7 @@ function explain(f: Found, identityOnly: boolean, lockName = ""): string {
       return f.options.length > 1 ? `${by}. You picked the printing; it wasn't read from the card.` : `${by}. You picked the printing.`;
     default:
       if (f.options.length === 0) return `${by}. Yama's card data has no printing of it.`;
+      if (f.lineless) return `${by}. These printings are from before cards carried collector numbers, so pick yours: the closest look is first.`;
       return f.sameArt ? `${by}. ${f.options.length} printings share this art: pick yours.` : `${by}. Pick the printing.`;
   }
 }

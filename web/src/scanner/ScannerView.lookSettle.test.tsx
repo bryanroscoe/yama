@@ -71,6 +71,8 @@ const look = vi.hoisted(() => ({
   loaded: "off",
   scores: {} as Record<string, number>,
   line: "",
+  /** How many times the text reader read. */
+  reads: 0,
   /** Holds the text reader's reads back while set. */
   ocrGate: null as Promise<void> | null,
   /** Holds the look back while set. */
@@ -135,6 +137,7 @@ vi.mock("./ocrEngine", async (original) => ({
     engine: "tesseract",
     read: async () => {
       await look.ocrGate;
+      look.reads += 1;
       return { text: look.line, confidence: look.line ? 0.9 : 0 };
     },
     terminate: async () => undefined,
@@ -178,6 +181,7 @@ beforeEach(() => {
   look.scores = { "p-old": 0.9, "p-mid": 0.5, "p-new": 0.2 };
   look.line = "";
   edge.border = null;
+  look.reads = 0;
   listed.printings = null;
   listed.art = "ill-signet";
   look.ocrGate = null;
@@ -746,5 +750,39 @@ describe("a proxy (docs/plans/proxy-scanning.md)", () => {
     await until(() => (order()[0] === "C19" ? true : null), "the look's order");
     await wait(60);
     expect(accepted).toEqual([]);
+  });
+});
+
+describe("old cards (docs/scanner.md, \"Old cards\")", () => {
+  const why = async () => {
+    const help = document.querySelector<HTMLButtonElement>('[aria-label="Help: how it was found"]');
+    if (!help) return "";
+    if (help.getAttribute("aria-expanded") !== "true") await click(help);
+    return document.querySelector(".help-pop-body")?.textContent ?? "";
+  };
+
+  it("doesn't read the collector line when no printing carries a number, and leaves the list in the look's order", async () => {
+    // Another artwork, so the printings aren't the ones cached for it by earlier tests.
+    listed.art = "ill-old";
+    listed.printings = [printing("p-new", "2ed", "84", "1993-12-01"), printing("p-mid", "leb", "84", "1993-10-04"), printing("p-old", "lea", "83", "1993-08-05")];
+    look.line = "ILLUS AMY WEBER";
+    const accepted = scanner({ autoAdd: true });
+    await scanPhoto("look-v1");
+    await until(() => (order()[0] === "LEA" ? true : null), "the look's order");
+    await wait(100);
+    expect(await why()).toContain("before cards carried collector numbers");
+    expect(look.reads).toBe(0);
+    expect(button("Read the collector number up close")).toBeUndefined();
+    expect(accepted).toEqual([]);
+  });
+
+  it("goes on as before when one of them carries a number", async () => {
+    listed.art = "ill-mixed";
+    listed.printings = [printing("p-new", "30a", "380", "2022-11-28"), printing("p-mid", "leb", "84", "1993-10-04"), printing("p-old", "lea", "83", "1993-08-05")];
+    scanner({ autoAdd: true });
+    await scanPhoto("look-v1");
+    await until(() => (order().length === 3 ? true : null), "the printings");
+    await wait(100);
+    expect(await why()).not.toContain("before cards carried collector numbers");
   });
 });

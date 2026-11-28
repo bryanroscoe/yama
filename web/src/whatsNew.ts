@@ -15,6 +15,15 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-11-28-scanner-old-cards",
+    date: "2026-11-28",
+    title: "Old cards scan faster",
+    items: [
+      "Cards from before 1998 have no collector number, so the scanner no longer spends seconds reading for one or asks for a close-up: it lists the printings closest look first for you to tap.",
+    ],
+    link: { to: "/collection", label: "Scan cards" },
+  },
+  {
     id: "2026-11-28-scanner-proxies",
     date: "2026-11-28",
     title: "Scanning proxies",

@@ -3821,3 +3821,12 @@ and settles it by art; switching back unsettles an art-only printing. Timing rec
 Web and one server constant; no schema change. The rest of [the plan](docs/plans/proxy-scanning.md)
 (a photo for a proxy no printing looks like, hints in mixed piles) waits on Bryan's four decisions
 there. Details: [docs/scanner.md](docs/scanner.md#proxies-the-art-decides-2026-11-28).
+
+### Old cards: no collector line to read (28 November 2026)
+
+Bryan, 28 Nov 2026: "it's really not handling the old cards well at all." Printings released before
+Exodus (15 June 1998) carry no collector number, so when no printing left to choose from carries one
+the scanner skips the line (first read, hold and read, close-up) and leaves the list in the printing
+look's order. Web only. What 37 real scans showed and the next steps (border read for old cards,
+front twins, one picture under two artwork ids, rules text, corners):
+[docs/plans/old-card-scanning.md](docs/plans/old-card-scanning.md).
