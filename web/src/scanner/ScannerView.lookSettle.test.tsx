@@ -545,6 +545,9 @@ describe("a proxy (docs/plans/proxy-scanning.md)", () => {
     await click(add()!);
     await until(() => (accepted.length ? accepted : null), "the card filed");
     expect(accepted[0]).toMatchObject({ scryfall_id: "p-old" });
+    // Its timing record counts the art's settle, and keeps the line's (Codex review of #225).
+    const t = await until(() => timings[0], "the timing record");
+    expect(t).toMatchObject({ printing: "art", detail: expect.objectContaining({ printing_before_proxy: "collector" }) });
   });
 
   it("brings back the printings a border read ruled out when the finish is made Proxy", async () => {

@@ -470,6 +470,17 @@ export class TimingRecord {
   }
 
   /**
+   * The finish was made Proxy after the scanner settled the printing another way: that way no
+   * longer counts (its art settles it again, and is recorded then), and the way it had is kept as
+   * `detail.printing_before_proxy` (Codex review of #225). A correction or a pick stands.
+   */
+  madeProxy() {
+    if (!this.printing || this.printing.how === "corrected" || this.printing.how === "picked") return;
+    this.detail.printing_before_proxy = this.printing.how;
+    this.printing = null;
+  }
+
+  /**
    * The card's row appeared (`detail.row_ms`, from the card being named): at once with card first,
    * printing after; else when its printing settled and it was filed. Once.
    */
