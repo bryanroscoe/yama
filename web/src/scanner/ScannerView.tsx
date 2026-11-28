@@ -2555,8 +2555,12 @@ function ScannerScreen({
       }
     } else {
       // Its timing record forgets the art's settle too, so the real way is recorded (Codex review of #225).
-      if (foundRef.current?.how === "art") foundRef.current.timing?.madeReal();
+      const was = foundRef.current;
+      if (was?.how === "art") was.timing?.madeReal();
       setFound((cur) => (cur?.how === "art" ? { ...cur, chosen: null, how: null, sure: false, settledId: undefined } : cur));
+      // Settled again as a real card's: its collector line and border are read from the view it was
+      // named in, which a photo (no held card to read) needs (Codex review of #225).
+      if (was?.how === "art" && was.art && was.shot) void settle(seq, { ...was, chosen: null, how: null, sure: false, settledId: undefined }, { art: was.art.illustrationId, id: was.art.id }, was.shot);
     }
     // look is read as it is at the switch; only the finish starts this.
     // eslint-disable-next-line react-hooks/exhaustive-deps

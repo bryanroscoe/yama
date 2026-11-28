@@ -681,6 +681,34 @@ describe("a proxy (docs/plans/proxy-scanning.md)", () => {
     expect(order()).toHaveLength(3);
   });
 
+  it("reads a photo's collector line when a proxy's finish is made Regular again", async () => {
+    look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
+    look.line = "0145 C\nWOC • EN";
+    listed.art = "ill-back-to-real";
+    const accepted: ScanCandidate[] = [];
+    const render = (finish: "nonfoil" | "proxy") =>
+      act(() =>
+        root.render(
+          <ScannerView
+            finish={finish}
+            onAccept={async (c) => {
+              accepted.push(c);
+              return true;
+            }}
+          />,
+        ),
+      );
+    render("proxy");
+    await scanPhoto("look-v1");
+    await until(() => (order().length === 0 && document.body.textContent?.includes("C19") ? true : null), "the proxy settled by its art");
+    render("nonfoil");
+    const add = () => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim().startsWith("Add") && !b.disabled);
+    await until(() => (order().length === 0 && document.body.textContent?.includes("WOC") && add() ? true : null), "the line's printing settled");
+    await click(add()!);
+    await until(() => (accepted.length ? accepted : null), "the card filed");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-mid" });
+  });
+
   it("a real card with the same small lead isn't settled by look", async () => {
     look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
     const accepted = scanner({ autoAdd: true });
