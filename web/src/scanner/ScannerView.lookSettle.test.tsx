@@ -613,6 +613,35 @@ describe("a proxy (docs/plans/proxy-scanning.md)", () => {
     expect(accepted[0]).toMatchObject({ scryfall_id: "p-mid" });
   });
 
+  it("with no look, a proxy made from a card its line settled takes the first in the server's order, not the line's", async () => {
+    saveModel("look", "off");
+    look.loaded = "loading";
+    look.line = "0145 C\nWOC • EN";
+    listed.art = "ill-no-look";
+    const accepted: ScanCandidate[] = [];
+    const render = (finish: "nonfoil" | "proxy") =>
+      act(() =>
+        root.render(
+          <ScannerView
+            finish={finish}
+            onAccept={async (c) => {
+              accepted.push(c);
+              return true;
+            }}
+          />,
+        ),
+      );
+    render("nonfoil");
+    await scanPhoto("off");
+    const add = () => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim().startsWith("Add") && !b.disabled);
+    await until(() => (order().length === 0 && add() ? true : null), "the line's printing settled");
+    render("proxy");
+    await wait(100);
+    await click(add()!);
+    await until(() => (accepted.length ? accepted : null), "the card filed");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-new" });
+  });
+
   it("a real card with the same small lead isn't settled by look", async () => {
     look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
     const accepted = scanner({ autoAdd: true });

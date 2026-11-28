@@ -37,7 +37,7 @@ import { byBorder, readBorder, type BorderRead } from "./border";
 import { Provisional, type LaterWay } from "./later";
 import { cardFirstOn, feedbackByPriceOn, setCardFirst, setFeedbackByPrice, setTieByPrice, tieByPriceOn } from "./prefs";
 import type { WireFrame } from "./look";
-import { choosePrinting, printingOptions, type Choice } from "./printings";
+import { choosePrinting, inServerOrder, printingOptions, type Choice } from "./printings";
 import type { ArtMatch, Handed, Recognition, RemoteEmbed } from "./recognizer";
 import { deleteSamples, photosLine, sameCardView, sampleSummary, savingPhotos, ScanPhoto, setSavingPhotos, type ArtScore, type SampleLabel, type SampleSummary, type Shot } from "./samples";
 import { SetLockPicker } from "./SetLockPicker";
@@ -2513,9 +2513,12 @@ function ScannerScreen({
       // Printings the border ruled out come back: a proxy's border is whatever its maker printed
       // (Codex review of #225), so the list is every printing with the art again.
       const back = was?.borderOut?.length ? was.borderOut : null;
-      const cur: Found | null =
-        was && back ? { ...was, options: [...(was.options ?? []), ...back], borderOut: [], lockedOut: (was.lockedOut ?? []).filter((p) => !back.includes(p)), border: null } : was;
-      if (cur && back) setFound((c) => (c && foundSeq.current === seq ? { ...c, options: cur.options, borderOut: [], lockedOut: cur.lockedOut, border: null, ...(c.how === "border" ? { chosen: null, how: null, sure: false, settledId: undefined } : {}) } : c));
+      // The list goes back to the server's order too: a read or the border put its choice first,
+      // which a proxy's fallback (the first in the list) mustn't follow (Codex review of #225).
+      const cur: Found | null = was?.options
+        ? { ...was, options: inServerOrder([...was.options, ...(back ?? [])]), readFirst: 0, borderOut: [], lockedOut: back ? (was.lockedOut ?? []).filter((p) => !back.includes(p)) : was.lockedOut, border: back ? null : was.border }
+        : was;
+      if (cur?.options) setFound((c) => (c && foundSeq.current === seq ? { ...c, options: cur.options, readFirst: 0, borderOut: [], lockedOut: cur.lockedOut, border: cur.border, ...(back && c.how === "border" ? { chosen: null, how: null, sure: false, settledId: undefined } : {}) } : c));
       // A printing the scanner settled by what a proxy's line or border may get wrong (the line, a
       // look sure of its set symbol, the border, a tie by price) is set aside and settled again by
       // its art; one the person picked, or the only one, stays (Codex review of #225).
