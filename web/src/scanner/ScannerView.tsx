@@ -2526,6 +2526,8 @@ function ScannerScreen({
     if (finish === "proxy") cur.timing?.madeProxy();
     else cur.timing?.madeReal();
     lookWeighed.current = null;
+    // A tie by price is weighed afresh for the new finish too (none for a proxy; Codex review of #225).
+    tieWeighed.current = null;
     staleLook.current = look;
     const fresh: Found = { ...cur, options: null, chosen: null, how: null, sure: false, settledId: undefined, readFirst: 0, borderOut: [], border: null, reading: false, picking: false };
     setFound((c) => (c && foundSeq.current === seq ? fresh : c));
