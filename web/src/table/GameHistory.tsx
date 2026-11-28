@@ -3,7 +3,7 @@ import { isViewing } from "../viewingFlag";
 import { HistoryEditor } from "./HistoryEditor";
 import { useQuery } from "@tanstack/react-query";
 import { GAME_WORDS } from "@yama/core";
-import { Link, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigationType, useSearchParams } from "react-router";
 import { api, type GameRow, type GameSeat, type Playgroup } from "../api";
 import { useMe } from "../auth";
 import { Button, ButtonLink, CardThumb, EmptyState, ErrorText, Field, Loading, Pager } from "../components/ui";
@@ -66,6 +66,14 @@ export function GameHistoryPage({ embeddedGroup }: { embeddedGroup?: Playgroup }
   useEffect(() => { setSelected([]); setAssigning(false); }, [scope]);
   const order = params.get("order") === "oldest" ? "oldest" : "newest";
   const search = params.get("q") ?? "";
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const [searchDraft, setSearchDraft] = useState(search);
+  // URL replacements can commit after another character was typed. Keep the input's
+  // synchronous draft; only Back/Forward or a new navigation should replace it.
+  useEffect(() => {
+    if (navigationType !== "REPLACE") setSearchDraft(search);
+  }, [location.key, navigationType, search]);
   const rawOffset = Number(params.get("offset") ?? 0);
   const offset = Number.isInteger(rawOffset) && rawOffset >= 0 && rawOffset <= 4_294_967_295 ? rawOffset : 0;
   const query = new URLSearchParams({ filter, order, q: search, offset: String(offset) });
@@ -106,7 +114,7 @@ export function GameHistoryPage({ embeddedGroup }: { embeddedGroup?: Playgroup }
       </div>
       {!embeddedGroup && <Field label="Playgroup"><select value={playgroup} onChange={(e) => change("playgroup", e.target.value)}><option value="">My games, all playgroups</option>{playgroup && !group && <option value={playgroup}>Selected playgroup</option>}{groups.data?.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>}
       <div className="gh-search">
-        <Field label="Find a player or commander"><input type="search" value={search} maxLength={100} placeholder="Kelly, Atraxa…" onChange={(e) => change("q", e.target.value, true)} /></Field>
+        <Field label="Find a player or commander"><input type="search" value={searchDraft} maxLength={100} placeholder="Kelly, Atraxa…" onChange={(e) => { setSearchDraft(e.target.value); change("q", e.target.value, true); }} /></Field>
         <Field label="Order"><select value={order} onChange={(e) => change("order", e.target.value)}><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></Field>
       </div>
       {filter === "ungrouped" && <p className="dim">Games without a playgroup. Select games you recorded to assign several at once.</p>}
