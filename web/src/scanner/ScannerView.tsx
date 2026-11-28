@@ -2407,11 +2407,13 @@ function ScannerScreen({
 
   /** The look at the found card's printings under way (look.ts): stopped when the card is done with or its printing chosen. */
   const lookRun = useRef<{ seq: number; stop: AbortController } | null>(null);
-  /** Counts looks started: a look's result counts only while it's the latest (looks run side by side in the worker). */
+  /** Counts looks started and stopped: a look's result counts only while it's the latest and not stopped (looks run side by side in the worker). */
   const lookGen = useRef(0);
   const stopLook = () => {
     lookRun.current?.stop.abort();
     lookRun.current = null;
+    // A stopped look's result, whenever it comes, is no longer the card's (Codex review of #225).
+    lookGen.current += 1;
   };
   /**
    * The printing look's scores for the found card (look.ts), by its `foundSeq`: kept apart from
