@@ -2545,8 +2545,15 @@ function ScannerScreen({
         if (lookRun.current?.seq === seq) return;
       }
       const hit = proxyPick(cur.options, scored);
-      if (hit) setFound((c) => (c && foundSeq.current === seq && !c.misread && !c.correcting ? { ...c, chosen: hit, how: "art", sure: true, settledId: hit.scryfall_id, picking: false, reading: false } : c));
+      if (hit) {
+        // Recorded as the look's and the first settle's are (Codex review of #225).
+        const lead = scored ? lookLead(cur.options, scored)?.lead : undefined;
+        cur.rec?.note("lookSettle", { settled: true, option: "proxy", id: hit.scryfall_id, set: hit.set_code, number: hit.collector_number, lead: lead == null ? null : Math.round(lead * 1000) / 1000, switched: true });
+        setFound((c) => (c && foundSeq.current === seq && !c.misread && !c.correcting ? { ...c, chosen: hit, how: "art", sure: true, settledId: hit.scryfall_id, picking: false, reading: false } : c));
+      }
     } else {
+      // Its timing record forgets the art's settle too, so the real way is recorded (Codex review of #225).
+      if (foundRef.current?.how === "art") foundRef.current.timing?.madeReal();
       setFound((cur) => (cur?.how === "art" ? { ...cur, chosen: null, how: null, sure: false, settledId: undefined } : cur));
     }
     // look is read as it is at the switch; only the finish starts this.

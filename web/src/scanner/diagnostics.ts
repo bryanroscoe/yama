@@ -481,6 +481,16 @@ export class TimingRecord {
   }
 
   /**
+   * The finish was made a real one again after a proxy's art settled the printing: the art's settle
+   * no longer counts, kept as `detail.printing_before_real`, and the way it settles now is recorded.
+   */
+  madeReal() {
+    if (this.printing?.how !== "art") return;
+    this.detail.printing_before_real = "art";
+    this.printing = null;
+  }
+
+  /**
    * The card's row appeared (`detail.row_ms`, from the card being named): at once with card first,
    * printing after; else when its printing settled and it was filed. Once.
    */

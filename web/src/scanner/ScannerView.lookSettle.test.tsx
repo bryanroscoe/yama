@@ -517,6 +517,11 @@ describe("a proxy (docs/plans/proxy-scanning.md)", () => {
     // Unsettled again: the list is back to pick from.
     await until(() => (order().length === 3 ? true : null), "the list again");
     expect(accepted).toEqual([]);
+    // Picked now, and recorded as picked, not as the art's settle (Codex review of #225).
+    const options = document.querySelectorAll<HTMLElement>('[role="option"]');
+    await click([...options].find((o) => o.textContent?.includes("WOC"))!);
+    const t = await until(() => timings[0], "the timing record");
+    expect(t).toMatchObject({ printing: "picked", detail: expect.objectContaining({ printing_before_real: "art" }) });
   });
 
   it("sets aside a printing its collector line settled when the finish is made Proxy, and settles it by its art", async () => {
