@@ -4441,8 +4441,9 @@ function ScannerScreen({
         if (against && left.every((p) => against.pointsAway(p.scryfall_id))) ruledOut = [];
       }
       const pool = ruledOut.length > 0 ? opts.printings.filter((p) => !ruledOut.includes(p)) : opts.printings;
-      // Old cards: no printing left prints a number, so its line isn't read here either (as on the sheet).
-      const lineless = nothingToRead(opts.printings);
+      // Old cards: no printing its border left prints a number, so its line isn't read here either
+      // (as on the sheet; Codex review of #228).
+      const lineless = nothingToRead(pool);
       if (lineless) {
         eager?.stop();
         eager = null;
