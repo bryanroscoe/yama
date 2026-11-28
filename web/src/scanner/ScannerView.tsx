@@ -2462,6 +2462,9 @@ function ScannerScreen({
       stop.signal,
     ).then(
       (done) => {
+        // Another look over this card has started since (a proxy's list grew back: the finish's
+        // effect): this one's partial scores say nothing about it.
+        const superseded = !!lookRun.current && lookRun.current.stop !== stop;
         const complete = !stop.signal.aborted && done.scored >= 2;
         // The closest printing's lead over the next once every printing is scored: what settling
         // by look goes on, recorded whichever option ran, so the default's scans measure it too.
@@ -2472,14 +2475,15 @@ function ScannerScreen({
         if (complete && f.timing) Object.assign(f.timing.detail, lookTimingDetail(done));
         if (complete && f.shot) lookDone.current.set(f.shot, { ...scores });
         if (lookRun.current?.stop === stop) lookRun.current = null;
-        if (foundSeq.current === seq) setLook({ seq, scores: { ...scores }, complete, option: model });
+        if (foundSeq.current === seq && !superseded) setLook({ seq, scores: { ...scores }, complete, option: model });
       },
       (e: unknown) => {
+        const superseded = !!lookRun.current && lookRun.current.stop !== stop;
         note({ error: e instanceof Error ? e.message : String(e) });
         if (lookRun.current?.seq === seq) setLookNow(art.look);
         if (lookRun.current?.stop === stop) lookRun.current = null;
         // Ended without scores: what waits on the look (a tie by price) goes on.
-        if (foundSeq.current === seq) setLook({ seq, scores: { ...scores }, complete: false, option: model });
+        if (foundSeq.current === seq && !superseded) setLook({ seq, scores: { ...scores }, complete: false, option: model });
       },
     );
   };
@@ -2517,13 +2521,15 @@ function ScannerScreen({
       // its art; one the person picked, or the only one, stays (Codex review of #225).
       const byLine = !!cur?.chosen && (cur.how === "collector" || cur.how === "look" || cur.how === "border" || cur.how === "price");
       if (!cur || (cur.chosen && !byLine) || cur.misread || cur.correcting || cur.outside || !cur.sameArt || !cur.options || cur.options.length < 2) return;
-      const scored = look?.seq === seq && look.complete ? look.scores : undefined;
+      // A look over the border's narrower list scored only part of it (Codex review of #225): its
+      // scores are dropped, and a look still running over it is started again over every printing.
+      const scored = !back && look?.seq === seq && look.complete ? look.scores : undefined;
       // No finished look to go on (it stops once a printing settles): look again, and the look
       // effect's proxy branch settles it when that ends. A look still running does the same.
-      if (!scored && (byLine || lookRun.current?.seq === seq)) {
+      if (!scored && (byLine || back || lookRun.current?.seq === seq)) {
         setFound((c) => (c && foundSeq.current === seq ? { ...c, chosen: null, how: null, sure: false, settledId: undefined, reading: false, picking: false } : c));
         // A stopped look's scores mustn't settle it before the new one ends.
-        if (lookRun.current?.seq !== seq) {
+        if (back || lookRun.current?.seq !== seq) {
           setLook(null);
           startLook.current(seq, cur, cur.options);
         }

@@ -579,6 +579,40 @@ describe("a proxy (docs/plans/proxy-scanning.md)", () => {
     expect(accepted[0]).toMatchObject({ scryfall_id: "p-mid" });
   });
 
+  it("looks again over every printing when the border had narrowed the list before the finish was made Proxy", async () => {
+    // The edge reads white: WOC (black-bordered, the closest by look) is ruled out, two are left.
+    edge.border = "white";
+    listed.printings = printings.map((p) => ({ ...p, border_color: p.scryfall_id === "p-mid" ? "black" : "white" }));
+    listed.art = "ill-narrowed";
+    look.scores = { "p-old": 0.2, "p-mid": 0.9, "p-new": 0.5 };
+    let release!: () => void;
+    look.gate = new Promise((r) => (release = r));
+    const accepted: ScanCandidate[] = [];
+    const render = (finish: "nonfoil" | "proxy") =>
+      act(() =>
+        root.render(
+          <ScannerView
+            autoAdd
+            finish={finish}
+            onAccept={async (c) => {
+              accepted.push(c);
+              return true;
+            }}
+          />,
+        ),
+      );
+    render("nonfoil");
+    await scanPhoto("look-v1");
+    await until(() => (look.asked.length === 1 ? true : null), "the look over the border's two");
+    expect(look.asked[0]!.candidates.map((c) => c.id).sort()).toEqual(["p-new", "p-old"]);
+    render("proxy");
+    await until(() => (look.asked.length === 2 ? true : null), "a look over all three");
+    expect(look.asked[1]!.candidates).toHaveLength(3);
+    await act(async () => release());
+    await until(() => (accepted.length ? accepted : null), "the proxy filed by itself");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-mid" });
+  });
+
   it("a real card with the same small lead isn't settled by look", async () => {
     look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
     const accepted = scanner({ autoAdd: true });
