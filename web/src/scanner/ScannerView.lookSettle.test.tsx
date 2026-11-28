@@ -47,13 +47,15 @@ const bundle = (): BundleInfo => ({
   },
 });
 
+/** The printings the server lists, and the artwork found, when a test wants others (the printing lists are cached per artwork). */
+const listed = vi.hoisted(() => ({ printings: null as Printing[] | null, art: "ill-signet" }));
 /** The timing records sent (diagnostics on). */
 const timings = vi.hoisted(() => [] as Record<string, unknown>[]);
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
   api: (path: string, opts?: { json?: unknown }) => {
     if (path === "/api/scan/bundle?can=cuts,settle") return Promise.resolve(bundle());
-    if (path.startsWith("/api/scan/printings")) return Promise.resolve({ same_art: true, printings });
+    if (path.startsWith("/api/scan/printings")) return Promise.resolve({ same_art: true, printings: listed.printings ?? printings });
     if (path === "/api/scan/diagnostics/timings") {
       timings.push(opts?.json as Record<string, unknown>);
       return Promise.resolve({ id: "t" });
@@ -107,7 +109,7 @@ vi.mock("./artClient", async (original) => ({
       identify: async () => ({
         quad: [[100, 100], [400, 100], [400, 520], [100, 520]],
         upright: 1,
-        matches: [{ index: 4, id: "p-new", name: "Arcane Signet", set: "eoc", number: "101", illustrationId: "ill-signet", layout: "normal", printings: 3, score: 0.93 }],
+        matches: [{ index: 4, id: "p-new", name: "Arcane Signet", set: "eoc", number: "101", illustrationId: listed.art, layout: "normal", printings: 3, score: 0.93 }],
         timings: { detectMs: 1, embedMs: 1, totalMs: 2 },
       }),
       locate: () => new Promise(() => undefined),
@@ -119,6 +121,12 @@ vi.mock("./artClient", async (original) => ({
     return r;
   },
 }));
+/** The border colour the edge read says, when a test wants one. */
+const edge = vi.hoisted(() => ({ border: null as "black" | "white" | null }));
+vi.mock("./border", async (original) => {
+  const real = await original<typeof import("./border")>();
+  return { ...real, readBorder: (...args: Parameters<typeof real.readBorder>) => (edge.border ? { ...real.readBorder(...args), border: edge.border } : real.readBorder(...args)) };
+});
 vi.mock("./serverCatalog", () => ({ createServerCatalog: async () => ({ hasSet: () => false, lookup: async () => null, names: () => [] }) }));
 // The collector line's first read gives `look.line` from every crop.
 vi.mock("./ocrEngine", async (original) => ({
@@ -169,6 +177,9 @@ beforeEach(() => {
   // The closest (C19) well ahead of the next: 0.4.
   look.scores = { "p-old": 0.9, "p-mid": 0.5, "p-new": 0.2 };
   look.line = "";
+  edge.border = null;
+  listed.printings = null;
+  listed.art = "ill-signet";
   look.ocrGate = null;
   look.gate = null;
   timings.length = 0;
@@ -200,7 +211,7 @@ async function scanPhoto(model: string) {
   Object.defineProperty(input, "files", { configurable: true, value: [new File(["photo"], "card.jpg", { type: "image/jpeg" })] });
   await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
 }
-function scanner(props: { autoAdd?: boolean; identityOnly?: boolean } = {}) {
+function scanner(props: { autoAdd?: boolean; identityOnly?: boolean; finish?: "nonfoil" | "proxy" } = {}) {
   const accepted: ScanCandidate[] = [];
   act(() =>
     root.render(
@@ -443,5 +454,297 @@ describe("the look's default, and scanners where only the card matters", () => {
     expect(t).toMatchObject({ mode: "identity" });
     expect(t.printing).toBeUndefined();
     expect(t.detail).not.toHaveProperty("look_lead");
+  });
+});
+
+describe("a proxy (docs/plans/proxy-scanning.md)", () => {
+  it("settles the closest by look with no lead needed, under the default look, whatever its collector line says", async () => {
+    // A small lead (0.02), under the option that only orders: a real card would wait for the line.
+    look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
+    // A proxy's line naming another printing exactly: never weighed.
+    look.line = "145 C WOC EN";
+    const accepted = scanner({ autoAdd: true, finish: "proxy" });
+    await scanPhoto("look-v1");
+    await until(() => (accepted.length ? accepted : null), "the proxy filed by itself");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-old" });
+    const t = await until(() => timings[0], "the timing record");
+    expect(t).toMatchObject({ outcome: "filed", printing: "art" });
+  });
+
+  it("settles the first in the list when the look scores none of them", async () => {
+    look.scores = {};
+    const accepted = scanner({ autoAdd: true, finish: "proxy" });
+    await scanPhoto("look-v1");
+    await until(() => (accepted.length ? accepted : null), "the proxy filed by itself");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-new" });
+  });
+
+  it("settles the first in the list with the look off", async () => {
+    saveModel("look", "off");
+    look.loaded = "loading";
+    const accepted = scanner({ autoAdd: true, finish: "proxy" });
+    await scanPhoto("off");
+    await until(() => (accepted.length ? accepted : null), "the proxy filed by itself");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-new" });
+    expect(look.asked).toEqual([]);
+  });
+
+  it("settles by art when the finish is made Proxy after the look ended, and unsettles when made Regular again", async () => {
+    look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
+    const accepted: ScanCandidate[] = [];
+    const render = (finish: "nonfoil" | "proxy") =>
+      act(() =>
+        root.render(
+          <ScannerView
+            finish={finish}
+            onAccept={async (c) => {
+              accepted.push(c);
+              return true;
+            }}
+          />,
+        ),
+      );
+    render("nonfoil");
+    await scanPhoto("look-v1");
+    await until(() => (order()[0] === "C19" ? true : null), "the look's order");
+    await wait(60);
+    expect(document.querySelector(".scan-printing.is-chosen")).toBeNull();
+    render("proxy");
+    // Settled: the list closes on C19.
+    await until(() => (order().length === 0 && document.body.textContent?.includes("C19") ? true : null), "the proxy settled on C19");
+    render("nonfoil");
+    // Unsettled again: the list is back to pick from.
+    await until(() => (order().length === 3 ? true : null), "the list again");
+    expect(accepted).toEqual([]);
+    // Picked now, and recorded as picked, not as the art's settle (Codex review of #225).
+    const options = document.querySelectorAll<HTMLElement>('[role="option"]');
+    await click([...options].find((o) => o.textContent?.includes("WOC"))!);
+    const t = await until(() => timings[0], "the timing record");
+    expect(t).toMatchObject({ printing: "picked", detail: expect.objectContaining({ printing_before_real: "art" }) });
+  });
+
+  it("sets aside a printing its collector line settled when the finish is made Proxy, and settles it by its art", async () => {
+    // The line proves WOC 145; the look likes C19 best.
+    look.line = "0145 C\nWOC • EN";
+    const accepted: ScanCandidate[] = [];
+    const render = (finish: "nonfoil" | "proxy") =>
+      act(() =>
+        root.render(
+          <ScannerView
+            finish={finish}
+            onAccept={async (c) => {
+              accepted.push(c);
+              return true;
+            }}
+          />,
+        ),
+      );
+    render("nonfoil");
+    await scanPhoto("look-v1");
+    const add = () => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim().startsWith("Add") && !b.disabled);
+    await until(() => (order().length === 0 && add() ? true : null), "the line's printing settled");
+    render("proxy");
+    // From the look's scores if it ended before the line settled, else from a fresh look.
+    await wait(150);
+    await click(add()!);
+    await until(() => (accepted.length ? accepted : null), "the card filed");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-old" });
+    // Its timing record counts the art's settle, and keeps the line's (Codex review of #225).
+    const t = await until(() => timings[0], "the timing record");
+    expect(t).toMatchObject({ printing: "art", detail: expect.objectContaining({ printing_before_proxy: "collector" }) });
+  });
+
+  it("brings back the printings a border read ruled out when the finish is made Proxy", async () => {
+    // The edge reads white and only C19 is white-bordered: the border settles it, as a real card.
+    edge.border = "white";
+    listed.printings = printings.map((p) => ({ ...p, border_color: p.scryfall_id === "p-old" ? "white" : "black" }));
+    listed.art = "ill-bordered";
+    look.scores = { "p-old": 0.2, "p-mid": 0.9, "p-new": 0.5 };
+    const accepted: ScanCandidate[] = [];
+    const render = (finish: "nonfoil" | "proxy") =>
+      act(() =>
+        root.render(
+          <ScannerView
+            finish={finish}
+            onAccept={async (c) => {
+              accepted.push(c);
+              return true;
+            }}
+          />,
+        ),
+      );
+    render("nonfoil");
+    await scanPhoto("look-v1");
+    const add = () => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim().startsWith("Add") && !b.disabled);
+    await until(() => (order().length === 0 && add() ? true : null), "the border's printing settled");
+    render("proxy");
+    // The look runs over all three again, and the closest (WOC) is settled by its art.
+    await until(() => (look.asked.some((a) => a.candidates.length === 3) ? true : null), "a look over every printing");
+    await wait(150);
+    await click(add()!);
+    await until(() => (accepted.length ? accepted : null), "the card filed");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-mid" });
+  });
+
+  it("looks again over every printing when the border had narrowed the list before the finish was made Proxy", async () => {
+    // The edge reads white: WOC (black-bordered, the closest by look) is ruled out, two are left.
+    edge.border = "white";
+    listed.printings = printings.map((p) => ({ ...p, border_color: p.scryfall_id === "p-mid" ? "black" : "white" }));
+    listed.art = "ill-narrowed";
+    look.scores = { "p-old": 0.2, "p-mid": 0.9, "p-new": 0.5 };
+    let release!: () => void;
+    look.gate = new Promise((r) => (release = r));
+    const accepted: ScanCandidate[] = [];
+    const render = (finish: "nonfoil" | "proxy") =>
+      act(() =>
+        root.render(
+          <ScannerView
+            autoAdd
+            finish={finish}
+            onAccept={async (c) => {
+              accepted.push(c);
+              return true;
+            }}
+          />,
+        ),
+      );
+    render("nonfoil");
+    await scanPhoto("look-v1");
+    await until(() => (look.asked.length === 1 ? true : null), "the look over the border's two");
+    expect(look.asked[0]!.candidates.map((c) => c.id).sort()).toEqual(["p-new", "p-old"]);
+    render("proxy");
+    await until(() => (look.asked.length === 2 ? true : null), "a look over all three");
+    expect(look.asked[1]!.candidates).toHaveLength(3);
+    await act(async () => release());
+    await until(() => (accepted.length ? accepted : null), "the proxy filed by itself");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-mid" });
+  });
+
+  it("with no look, a proxy made from a card its line settled takes the first in the server's order, not the line's", async () => {
+    saveModel("look", "off");
+    look.loaded = "loading";
+    look.line = "0145 C\nWOC • EN";
+    listed.art = "ill-no-look";
+    const accepted: ScanCandidate[] = [];
+    const render = (finish: "nonfoil" | "proxy") =>
+      act(() =>
+        root.render(
+          <ScannerView
+            finish={finish}
+            onAccept={async (c) => {
+              accepted.push(c);
+              return true;
+            }}
+          />,
+        ),
+      );
+    render("nonfoil");
+    await scanPhoto("off");
+    const add = () => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim().startsWith("Add") && !b.disabled);
+    await until(() => (order().length === 0 && add() ? true : null), "the line's printing settled");
+    render("proxy");
+    await wait(100);
+    await click(add()!);
+    await until(() => (accepted.length ? accepted : null), "the card filed");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-new" });
+  });
+
+  it("doesn't settle a list the person touched when the finish is made Proxy", async () => {
+    look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
+    listed.art = "ill-touched";
+    const accepted: ScanCandidate[] = [];
+    const render = (finish: "nonfoil" | "proxy") =>
+      act(() =>
+        root.render(
+          <ScannerView
+            autoAdd
+            finish={finish}
+            onAccept={async (c) => {
+              accepted.push(c);
+              return true;
+            }}
+          />,
+        ),
+      );
+    let release!: () => void;
+    look.gate = new Promise((r) => (release = r));
+    render("nonfoil");
+    await scanPhoto("look-v1");
+    await until(() => (order().length === 3 && look.asked.length ? true : null), "the printings");
+    await act(async () => document.querySelector(".scan-printings")!.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+    await act(async () => release());
+    await wait(60);
+    render("proxy");
+    await wait(150);
+    expect(accepted).toEqual([]);
+    expect(order()).toHaveLength(3);
+  });
+
+  it("reads a photo's collector line when a proxy's finish is made Regular again", async () => {
+    look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
+    look.line = "0145 C\nWOC • EN";
+    listed.art = "ill-back-to-real";
+    const accepted: ScanCandidate[] = [];
+    const render = (finish: "nonfoil" | "proxy") =>
+      act(() =>
+        root.render(
+          <ScannerView
+            finish={finish}
+            onAccept={async (c) => {
+              accepted.push(c);
+              return true;
+            }}
+          />,
+        ),
+      );
+    render("proxy");
+    await scanPhoto("look-v1");
+    await until(() => (order().length === 0 && document.body.textContent?.includes("C19") ? true : null), "the proxy settled by its art");
+    render("nonfoil");
+    const add = () => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim().startsWith("Add") && !b.disabled);
+    await until(() => (order().length === 0 && document.body.textContent?.includes("WOC") && add() ? true : null), "the line's printing settled");
+    await click(add()!);
+    await until(() => (accepted.length ? accepted : null), "the card filed");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-mid" });
+  });
+
+  it("reads a photo's collector line when the finish is made Regular before its art settled it", async () => {
+    look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
+    look.line = "0145 C\nWOC • EN";
+    listed.art = "ill-before-art";
+    let release!: () => void;
+    look.gate = new Promise((r) => (release = r));
+    const accepted: ScanCandidate[] = [];
+    const render = (finish: "nonfoil" | "proxy") =>
+      act(() =>
+        root.render(
+          <ScannerView
+            finish={finish}
+            onAccept={async (c) => {
+              accepted.push(c);
+              return true;
+            }}
+          />,
+        ),
+      );
+    render("proxy");
+    await scanPhoto("look-v1");
+    await until(() => (look.asked.length ? true : null), "the proxy's look");
+    render("nonfoil");
+    await act(async () => release());
+    const add = () => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim().startsWith("Add") && !b.disabled);
+    await until(() => (order().length === 0 && document.body.textContent?.includes("WOC") && add() ? true : null), "the line's printing settled");
+    await click(add()!);
+    await until(() => (accepted.length ? accepted : null), "the card filed");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-mid" });
+  });
+
+  it("a real card with the same small lead isn't settled by look", async () => {
+    look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
+    const accepted = scanner({ autoAdd: true });
+    await scanPhoto("look-v1");
+    await until(() => (order()[0] === "C19" ? true : null), "the look's order");
+    await wait(60);
+    expect(accepted).toEqual([]);
   });
 });

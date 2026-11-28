@@ -1,0 +1,119 @@
+# Scanning proxies: the art decides, and a photo when nothing matches
+
+Status: In progress, 28 Nov 2026. Stage 1 is built; stages 2 and 3 are proposed, and their open
+decisions wait on Bryan. Asked for by Bryan, 28 Nov 2026.
+
+Bryan, 28 Nov 2026: "we need a new way to scan proxy cards in because they're not going to have
+the printing number on them all the time... Some of them aren't going to have anything on them
+down there. Some of them will have the wrong thing. Some will say 'not for sale.' ... We just need
+to have something that handles the correct art matching so it looks correct. We might want to
+even take a picture of ones that we have as a proxy when we can't match it."
+
+## The problem
+
+The scanner names a card by its art (and its title), then settles the printing among those that
+share the art, mostly from the collector line (docs/scanner.md, "Card first, printing after", "The
+number that matters"). Proxies break that second step:
+
+- **Nothing there.** The line is blank or cropped off. The scanner reads frame after frame, then
+  asks for a close-up of a line that doesn't exist, then leaves the picker.
+- **The wrong thing.** A proxy printed from one printing's picture with another's line, or a
+  made-up line. If it happens to name another printing of the same art, the scanner files that
+  printing, sure of it.
+- **"Not for sale", "Proxy", "Playtest".** The text reader finds no number, so it's the same as
+  nothing there.
+- **Art no printing has.** Altered, custom or drawn proxies. The art recognizer finds nothing, the
+  title read names the card, and the person has to pick a printing that doesn't look like their card.
+
+The scanner already has Proxy as a finish (Scan settings and each copy's finish), but until now it
+changed only how the copy is filed (`proxy` on the collection row, no price), not how the printing
+is found.
+
+## What a proxy needs
+
+What matters for a proxy is that it looks right: the copy in Yama shows the picture the card in
+the hand shows. So for a proxy the art (and the rest of the picture) is the evidence and the
+collector line is never used. Among printings that share an artwork, any of them looks right, and
+the printing look (docs/scanner.md, "The printing look") picks the one whose whole picture is
+closest.
+
+## Stage 1: Proxy finish means the art decides (built 28 Nov 2026)
+
+With the finish set to Proxy in the collection scanner:
+
+- **The collector line isn't read.** No first read, no hold and read, no close-up of the line, no
+  "Read the collector number up close". A text read of the line from the card's naming isn't
+  weighed either, so a wrong or "Not for sale" line can't settle or reorder anything.
+- **The border isn't read.** A proxy's border is whatever its maker printed.
+- **The art settles it.** One printing with the art: that one, as before. Several: the look
+  compares them and the closest is settled (`how: "art"`, look.ts `proxyPick`), with no lead
+  needed, since printings sharing an artwork all look right for a proxy. With the look off, not
+  loaded, or unable to score two of them, the first in the list (English, newest first) is
+  settled. Wrong printing reopens the list as for any printing the scanner settled.
+- **Card first, printing after** doesn't run for proxies: there is nothing left to read once the card
+  has gone, and the printing settles within the look's second.
+- **Tie by price** already never ran for a proxy.
+- **The scan photo** names only the card, as a tie by price does: nobody read which printing it is.
+- **Records.** Timing records file the printing as `art` (the server accepts it beside `look` and
+  the others), so how often a proxy's printing is then called wrong can be read.
+
+- **The finish changed with a card on the sheet.** Made a proxy: a read under way is dropped, a
+  close-up of the line closes, and the art settles it. Made a real copy again: a printing the art
+  alone settled is unsettled and its line read as any card's.
+
+Not changed: a card named by its title alone (printings with different art) still shows the
+picker, since only the person can say which picture theirs is; stage 2 adds "none of these".
+Naming the card is unchanged too: a card whose art isn't known can still be named from its
+collector line when its title can't be read (pipeline.ts `decide`), so a custom-art proxy whose
+line names another card is named as that card. Stage 3's hints are where that gets caught.
+
+## Stage 2: a photo for a proxy no printing looks like (proposed)
+
+When the card is named but no printing's art is its art (named by its title or typed, or "None of
+these look like it" on the picker), the copy is filed as a proxy of that card and keeps the scan's
+whole-card photo (the 1,100 px `card` crop the scanner already cuts) as its own picture. That
+picture is shown wherever its owner sees the copy (collection, its box, their deck's card), never
+on a public page or to anyone else, matching "Nothing public ever exposes proxies".
+
+How it's stored, so a picture outlives the training corpus's caps:
+
+- A new table `proxy_pictures` (`id` client-generated, `owner_id`, `card_id`, `created_at`, bytes),
+  files under `proxy-pictures/<owner>/<id>.jpg` beside `scan-samples/`, and a nullable
+  `collection_items.picture_id`. Not scan photos: those are a corpus shared with the developer,
+  switchable off and pushed out by caps; a copy's picture is the person's own record.
+- The scanner uploads the picture first with its client-generated id, then the collection op carries
+  `picture_id`, so the write stays an idempotent op (applied_ops) and works offline (the picture
+  waits in the outbox with it).
+- Bound to the owner in every query, deleted with the copy (its row gone) and with the account. A
+  cap like the photos' (an invited account 5,000 pictures, an open one 500; about 150 to 250 kB
+  each [inferred from the card crop's size]).
+- The card page of an existing proxy copy gets "Take a picture" (camera or file) to set or change
+  it later, and "Use Scryfall's picture" to drop it.
+
+Rows merge by their printing, finish, proxy flag and box, so two custom proxies of one card in one
+box are one row with one picture: open decision 2.
+
+## Stage 3: a proxy in a pile of real cards (proposed)
+
+Scanning a mixed pile with the finish at Regular, the scanner can notice a likely proxy and ask,
+without filing it as one on its own:
+
+- the collector line reads "NOT FOR SALE", "PROXY" or "PLAYTEST" (real promos carry some of these
+  stamps too [inferred], so it's a question, never a verdict); or
+- it reads, exactly, a set and number that is a real printing of another artwork or another card
+  than the art found.
+
+Then the sheet says "This might be a proxy" with "File as a proxy" beside the usual buttons, and
+the collector line's read doesn't settle the printing. Later, once kept scan photos are labelled
+with the finish filed (a small addition to the photo's label), the lab can measure whether a model
+tells printed proxies from real cards by the print itself; nothing is promised there.
+
+## Open decisions for Bryan
+
+1. **Several frames with one artwork** (a regular and an extended-art printing, say): stage 1 files
+   the closest without asking. Keep that, or ask when the look's lead is small?
+2. **Two custom proxies of one card in one box:** one row with one picture (simplest), or a row per
+   picture so each keeps its own?
+3. **Mixed piles:** a question on the sheet (as above), or file a "Not for sale" card as a proxy by
+   itself?
+4. **Who sees a proxy's photo:** its owner only (proposed), or also friends looking at their decks?

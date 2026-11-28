@@ -15,6 +15,15 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-11-28-scanner-proxies",
+    date: "2026-11-28",
+    title: "Scanning proxies",
+    items: [
+      "With the finish at Proxy, the scanner no longer reads the collector number, which on a proxy may be missing, wrong or say \"Not for sale\". It goes by the art, and files the printing with that art the card looks most like.",
+    ],
+    link: { to: "/collection", label: "Scan cards" },
+  },
+  {
     id: "2026-11-23-scanner-exposure",
     date: "2026-11-23",
     title: "Exposure in the scanner",

@@ -355,7 +355,7 @@ export type SettleRule = LockRule | "closeup" | "typed";
  * only one left with the border read (border.ts), the dearest of a tie by price (price.ts
  * `priceTie`, opt-in), a pick, or a correction.
  */
-export type PrintingWay = "only" | "set" | "collector" | "look" | "border" | "price" | "picked" | "corrected";
+export type PrintingWay = "only" | "set" | "collector" | "look" | "border" | "price" | "art" | "picked" | "corrected";
 
 /** What was known when a card was named, for its timing record. */
 export interface Named {
@@ -467,6 +467,27 @@ export class TimingRecord {
   printed(how: PrintingWay) {
     if (this.printing && (how !== "corrected" || this.printing.how === "corrected")) return;
     this.printing = { how, ms: Date.now() - this.named };
+  }
+
+  /**
+   * The finish was made Proxy after the scanner settled the printing another way: that way no
+   * longer counts (its art settles it again, and is recorded then), and the way it had is kept as
+   * `detail.printing_before_proxy` (Codex review of #225). A correction or a pick stands.
+   */
+  madeProxy() {
+    if (!this.printing || this.printing.how === "corrected" || this.printing.how === "picked") return;
+    this.detail.printing_before_proxy = this.printing.how;
+    this.printing = null;
+  }
+
+  /**
+   * The finish was made a real one again after a proxy's art settled the printing: the art's settle
+   * no longer counts, kept as `detail.printing_before_real`, and the way it settles now is recorded.
+   */
+  madeReal() {
+    if (this.printing?.how !== "art") return;
+    this.detail.printing_before_real = "art";
+    this.printing = null;
   }
 
   /**
