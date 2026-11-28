@@ -120,7 +120,17 @@ export function lookLead(options: readonly { scryfall_id: string }[], scores: Lo
   return { id: scored[0]!.id, lead: scored[0]!.score! - scored[1]!.score! };
 }
 
-/** Why the look didn't settle a printing: not every printing scored, too small a lead, or the collector line read another. */
+/**
+ * A proxy's printing (docs/plans/proxy-scanning.md, stage 1): printings sharing an artwork all look
+ * right for a proxy, and its collector line is never evidence, so the closest by look is taken with
+ * no lead needed, else (no look, or fewer than two scored) the first in the list.
+ */
+export function proxyPick<P extends { scryfall_id: string }>(options: readonly P[], scores: LookScores | undefined): P | null {
+  const scored = options.filter((p) => scores?.[p.scryfall_id] !== undefined && Number.isFinite(scores[p.scryfall_id]));
+  if (scored.length >= 2) return scored.reduce((best, p) => (scores![p.scryfall_id]! > scores![best.scryfall_id]! ? p : best));
+  return options[0] ?? null;
+}
+
 /**
  * Why the look didn't settle: no scores, too small a lead, the collector line read something
  * pointing elsewhere, or every view of the line so far was turned away unread as too blurred, so

@@ -3807,3 +3807,17 @@ untrusted in assistant responses. No account search or new-group creation is inv
 ### 2026-11-28: Games first in playgroups
 
 The playgroup page separates Games and Stats through its `view` URL parameter, defaulting to Games. Games embeds the existing paginated history query scoped to the selected group, with commander art and collapsed search/management. Game details return to that group view. Membership and export controls, and secondary stats, are expandable. Read permissions and history writes retain their existing boundaries.
+
+### Proxies are scanned by their art (28 November 2026)
+
+Bryan, 28 Nov 2026: proxies "aren't going to have the printing number on them all the time... Some
+of them will have the wrong thing. Some will say 'not for sale.' ... We just need to have something
+that handles the correct art matching so it looks correct." With the scanner's finish at Proxy, the
+collector line and border are never read or weighed (the finish is read again at each step, so a
+switch while the printings load counts), and among the printings sharing the card's art the one the
+printing look finds closest is settled (`how: "art"`), with no lead needed; with no look, the first in
+the list. Switching to Proxy mid-card sets aside a printing the line, border, look or price settled
+and settles it by art; switching back unsettles an art-only printing. Timing records accept `art`.
+Web and one server constant; no schema change. The rest of [the plan](docs/plans/proxy-scanning.md)
+(a photo for a proxy no printing looks like, hints in mixed piles) waits on Bryan's four decisions
+there. Details: [docs/scanner.md](docs/scanner.md#proxies-the-art-decides-2026-11-28).

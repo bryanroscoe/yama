@@ -16,6 +16,7 @@ import {
   lookTops,
   meanEmbedding,
   packLook,
+  proxyPick,
   scoreCandidates,
   ServerAnswer,
   serverId,
@@ -334,5 +335,20 @@ describe("the frames kept for the card's side", () => {
   it("knows which card leads a frame, so the ring starts afresh for another", () => {
     expect(leadingCard([{ name: "Forest", score: 0.7 }, { name: "Sol Ring", score: 0.9 }])).toBe("Sol Ring");
     expect(leadingCard([])).toBeNull();
+  });
+});
+
+describe("proxyPick", () => {
+  const options = [{ scryfall_id: "a" }, { scryfall_id: "b" }, { scryfall_id: "c" }];
+  it("takes the closest by look with no lead needed", () => {
+    expect(proxyPick(options, { a: 0.8, b: 0.81, c: 0.2 })?.scryfall_id).toBe("b");
+  });
+  it("ignores printings the look didn't score", () => {
+    expect(proxyPick(options, { b: 0.5, c: 0.6 })?.scryfall_id).toBe("c");
+  });
+  it("takes the first in the list without two scores", () => {
+    expect(proxyPick(options, undefined)?.scryfall_id).toBe("a");
+    expect(proxyPick(options, { c: 0.9 })?.scryfall_id).toBe("a");
+    expect(proxyPick([], {})).toBeNull();
   });
 });
