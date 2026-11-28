@@ -47,13 +47,15 @@ const bundle = (): BundleInfo => ({
   },
 });
 
+/** The printings the server lists, and the artwork found, when a test wants others (the printing lists are cached per artwork). */
+const listed = vi.hoisted(() => ({ printings: null as Printing[] | null, art: "ill-signet" }));
 /** The timing records sent (diagnostics on). */
 const timings = vi.hoisted(() => [] as Record<string, unknown>[]);
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
   api: (path: string, opts?: { json?: unknown }) => {
     if (path === "/api/scan/bundle?can=cuts,settle") return Promise.resolve(bundle());
-    if (path.startsWith("/api/scan/printings")) return Promise.resolve({ same_art: true, printings });
+    if (path.startsWith("/api/scan/printings")) return Promise.resolve({ same_art: true, printings: listed.printings ?? printings });
     if (path === "/api/scan/diagnostics/timings") {
       timings.push(opts?.json as Record<string, unknown>);
       return Promise.resolve({ id: "t" });
@@ -107,7 +109,7 @@ vi.mock("./artClient", async (original) => ({
       identify: async () => ({
         quad: [[100, 100], [400, 100], [400, 520], [100, 520]],
         upright: 1,
-        matches: [{ index: 4, id: "p-new", name: "Arcane Signet", set: "eoc", number: "101", illustrationId: "ill-signet", layout: "normal", printings: 3, score: 0.93 }],
+        matches: [{ index: 4, id: "p-new", name: "Arcane Signet", set: "eoc", number: "101", illustrationId: listed.art, layout: "normal", printings: 3, score: 0.93 }],
         timings: { detectMs: 1, embedMs: 1, totalMs: 2 },
       }),
       locate: () => new Promise(() => undefined),
@@ -119,6 +121,12 @@ vi.mock("./artClient", async (original) => ({
     return r;
   },
 }));
+/** The border colour the edge read says, when a test wants one. */
+const edge = vi.hoisted(() => ({ border: null as "black" | "white" | null }));
+vi.mock("./border", async (original) => {
+  const real = await original<typeof import("./border")>();
+  return { ...real, readBorder: (...args: Parameters<typeof real.readBorder>) => (edge.border ? { ...real.readBorder(...args), border: edge.border } : real.readBorder(...args)) };
+});
 vi.mock("./serverCatalog", () => ({ createServerCatalog: async () => ({ hasSet: () => false, lookup: async () => null, names: () => [] }) }));
 // The collector line's first read gives `look.line` from every crop.
 vi.mock("./ocrEngine", async (original) => ({
@@ -169,6 +177,9 @@ beforeEach(() => {
   // The closest (C19) well ahead of the next: 0.4.
   look.scores = { "p-old": 0.9, "p-mid": 0.5, "p-new": 0.2 };
   look.line = "";
+  edge.border = null;
+  listed.printings = null;
+  listed.art = "ill-signet";
   look.ocrGate = null;
   look.gate = null;
   timings.length = 0;
@@ -534,6 +545,38 @@ describe("a proxy (docs/plans/proxy-scanning.md)", () => {
     await click(add()!);
     await until(() => (accepted.length ? accepted : null), "the card filed");
     expect(accepted[0]).toMatchObject({ scryfall_id: "p-old" });
+  });
+
+  it("brings back the printings a border read ruled out when the finish is made Proxy", async () => {
+    // The edge reads white and only C19 is white-bordered: the border settles it, as a real card.
+    edge.border = "white";
+    listed.printings = printings.map((p) => ({ ...p, border_color: p.scryfall_id === "p-old" ? "white" : "black" }));
+    listed.art = "ill-bordered";
+    look.scores = { "p-old": 0.2, "p-mid": 0.9, "p-new": 0.5 };
+    const accepted: ScanCandidate[] = [];
+    const render = (finish: "nonfoil" | "proxy") =>
+      act(() =>
+        root.render(
+          <ScannerView
+            finish={finish}
+            onAccept={async (c) => {
+              accepted.push(c);
+              return true;
+            }}
+          />,
+        ),
+      );
+    render("nonfoil");
+    await scanPhoto("look-v1");
+    const add = () => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim().startsWith("Add") && !b.disabled);
+    await until(() => (order().length === 0 && add() ? true : null), "the border's printing settled");
+    render("proxy");
+    // The look runs over all three again, and the closest (WOC) is settled by its art.
+    await until(() => (look.asked.some((a) => a.candidates.length === 3) ? true : null), "a look over every printing");
+    await wait(150);
+    await click(add()!);
+    await until(() => (accepted.length ? accepted : null), "the card filed");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-mid" });
   });
 
   it("a real card with the same small lead isn't settled by look", async () => {

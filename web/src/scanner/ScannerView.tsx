@@ -2505,7 +2505,13 @@ function ScannerScreen({
     lookWeighed.current = null;
     if (finish === "proxy") {
       setCloseup((c) => (c === "collector" ? null : c));
-      const cur = foundRef.current;
+      const was = foundRef.current;
+      // Printings the border ruled out come back: a proxy's border is whatever its maker printed
+      // (Codex review of #225), so the list is every printing with the art again.
+      const back = was?.borderOut?.length ? was.borderOut : null;
+      const cur: Found | null =
+        was && back ? { ...was, options: [...(was.options ?? []), ...back], borderOut: [], lockedOut: (was.lockedOut ?? []).filter((p) => !back.includes(p)), border: null } : was;
+      if (cur && back) setFound((c) => (c && foundSeq.current === seq ? { ...c, options: cur.options, borderOut: [], lockedOut: cur.lockedOut, border: null, ...(c.how === "border" ? { chosen: null, how: null, sure: false, settledId: undefined } : {}) } : c));
       // A printing the scanner settled by what a proxy's line or border may get wrong (the line, a
       // look sure of its set symbol, the border, a tie by price) is set aside and settled again by
       // its art; one the person picked, or the only one, stays (Codex review of #225).
