@@ -69,7 +69,7 @@ import { createServerCatalog } from "./serverCatalog";
 import { availableEngines, createScannerOcr, ENGINE_LABEL, engineOrder, plannedEngine, type OcrChoice, type ScannerOcr } from "./ocrEngine";
 import { HeldRead, type HeldVerdict } from "./heldRead";
 import { Evidence, progressLine, proofOf } from "./evidence";
-import { artDecides, artHas, artLead, fuseTitle, LEAD_FLOOR, LEAD_MARGIN, LeadRun, leads, needsTitle, titleRead, type Fused, type LockRule } from "./fuse";
+import { artDecides, artHas, artLead, fuseTitle, LEAD_FLOOR, LEAD_MARGIN, LeadRun, leads, needsTitle, PROXY_LEAD_FLOOR, titleRead, type Fused, type LockRule } from "./fuse";
 import { worthReading } from "./quality";
 import { pickHeldQuad, sameHeldCard } from "./heldCard";
 import { VersionLine } from "../version";
@@ -3311,7 +3311,9 @@ function ScannerScreen({
           const unlisted = r.matches[r.matches.length - 1]?.score;
           const lead = artLead(ranked, top, unlisted);
           const leadOn = leadRule();
-          const leading = leadOn && !artUnknown && artMayName && leadCounts({ locked: !!locked, share: leadShare() }) && !blockedName.current && leads(top.score, lead);
+          // A proxy's art may be a little off (fuse.ts PROXY_LEAD_FLOOR); it still has to lead.
+          const floor = finishRef.current === "proxy" && !identityOnly ? PROXY_LEAD_FLOOR : LEAD_FLOOR;
+          const leading = leadOn && !artUnknown && artMayName && leadCounts({ locked: !!locked, share: leadShare() }) && !blockedName.current && leads(top.score, lead, floor);
           // (With the gate too: a lead settles on its second read in a row, 50 ms after the first.)
           const leadFrames = leadRun.step(leading ? top.name : null);
           // A card being read to name it (a struggle, if it goes on: going wide, the glare said and the
@@ -3341,7 +3343,7 @@ function ScannerScreen({
           // wait for a tap, so read the title too, and a clear one lets Keep going count it. Art
           // that leads has no lookalike close enough to need it.
           const rivalled = identityOnly && !leading && lookalikes(ranked, top).length > 0;
-          const readFirst = !artMayName || readTitleFirst({ score: top.score, lockOnce: LOCK_ONCE, locked: !!locked, inSet: judged?.kind === "in-set", share: poolShare.current, leads: leading }) || needsTitle(ranked, unlisted, { lead: leadOn });
+          const readFirst = !artMayName || readTitleFirst({ score: top.score, lockOnce: LOCK_ONCE, locked: !!locked, inSet: judged?.kind === "in-set", share: poolShare.current, leads: leading }) || needsTitle(ranked, unlisted, { lead: leadOn, floor });
           if (!readFirst && !rivalled) {
             unknownFrames = 0;
             const by = artDecides(top.score, leadFrames);
@@ -3609,9 +3611,10 @@ function ScannerScreen({
           const unlisted = r.matches[r.matches.length - 1]?.score;
           const lead = artLead(ranked, top, unlisted);
           const leadOn = leadRule();
-          const leading = leadOn && !artUnknown && leadCounts({ locked: !!locked, share: leadShare() }) && leads(top.score, lead);
+          const floor = finishRef.current === "proxy" && !identityOnly ? PROXY_LEAD_FLOOR : LEAD_FLOOR;
+          const leading = leadOn && !artUnknown && leadCounts({ locked: !!locked, share: leadShare() }) && leads(top.score, lead, floor);
           const photoCtx = (lock: LockRule) => ({ photo: true, top: Math.round(top.score * 1000) / 1000, lead: Math.round(lead * 1000) / 1000, lock });
-          if (!artUnknown && r.shaped !== false && !requiresArtTitle(top) && (top.score >= LOCK_ONCE || leading) && !needsTitle(ranked, unlisted, { lead: leadOn })) {
+          if (!artUnknown && r.shaped !== false && !requiresArtTitle(top) && (top.score >= LOCK_ONCE || leading) && !needsTitle(ranked, unlisted, { lead: leadOn, floor })) {
             bmp.close();
             if (current()) {
               scanCtx.current = photoCtx(artDecides(top.score, 1, 1) ?? "sure");
@@ -4928,6 +4931,18 @@ function ScannerScreen({
   // "Read the collector number up close", in the found card's More.
   const upClose = live && !identityOnly && finish !== "proxy" && !found?.lineless && !closeup && !chosen && !!found && !found.outside && !!options && options.length > 1 && !found.reading;
   const showPicker = !identityOnly && !!found && !found.outside && !!options && options.length > 1 && !found.reading && (found.picking || !chosen);
+  // The list scrolls sideways: a new card's starts at its beginning, and once the look has ordered
+  // it, its closest is brought into view (Bryan, 28 Nov 2026: "it doesn't scroll over to the left
+  // when it's making me pick ... I have to scroll to the left"). Not once the person has touched it.
+  const printingsRef = useRef<HTMLDivElement>(null);
+  const pickerSeq = showPicker ? foundSeq.current : null;
+  useEffect(() => {
+    const list = printingsRef.current;
+    if (!list || pickerSeq === null || lookTouched === pickerSeq) return;
+    const best = lookGuess ? list.querySelector<HTMLElement>(".scan-printing.is-look") : null;
+    const left = best ? Math.max(0, best.offsetLeft - list.offsetLeft - 16) : 0;
+    if (Math.abs(list.scrollLeft - left) > 1) list.scrollTo?.({ left, behavior: best ? "smooth" : "auto" });
+  }, [pickerSeq, lookGuess, lookTouched]);
   // Add stands beside Copies once the printing is settled, or while one is still being found.
   const addable = !!found && (ready || (!showPicker && !found.outside && !(options && options.length === 0)));
   const copiesOffered = !!found && !identityOnly && !single && !found.correcting;
@@ -5389,6 +5404,7 @@ function ScannerScreen({
             )}
             {showPicker && listed && (
               <div
+                ref={printingsRef}
                 className="scan-printings"
                 role="listbox"
                 aria-label="Printings"

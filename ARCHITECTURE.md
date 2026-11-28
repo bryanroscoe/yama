@@ -3830,3 +3830,14 @@ the scanner skips the line (first read, hold and read, close-up) and leaves the 
 look's order. Web only. What 37 real scans showed and the next steps (border read for old cards,
 front twins, one picture under two artwork ids, rules text, corners):
 [docs/plans/old-card-scanning.md](docs/plans/old-card-scanning.md).
+
+### The set symbol settles printings by default (28 November 2026)
+
+Bryan, 28 Nov 2026: "Ideally we should be able to recognize that little symbol on the right-hand side
+of the type". The printing look (mostly a set-symbol model) now settles a printing by itself when the
+closest leads the next by 0.10 (`look-v1-sure` is the look slot's default; apps that can't run the
+rule get plain v1 through `STANDS_IN`). Evidence: 54 real scans with that lead under the old default,
+none filed as another printing, plus the lab's 45 of 98 with none wrong. Withdraw `look-v1-sure`
+(`YAMA_SCAN_WITHDRAW`) to go back. Also: the picker scrolls to "Looks closest", and a proxy's art may
+name it from 0.60 rather than 0.65 with the same lead
+([docs/scanner.md](docs/scanner.md#settling-by-look-2026-11-20-the-default-since-2026-11-28)).

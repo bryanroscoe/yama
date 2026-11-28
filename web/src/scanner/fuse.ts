@@ -45,6 +45,16 @@ export const AGREE_MARGIN = 0.04;
  */
 export const LEAD_FLOOR = 0.65;
 export const LEAD_MARGIN = 0.1;
+/**
+ * A proxy's floor (Bryan, 28 Nov 2026: "slightly fuzzier matching when we're doing proxy cards. It
+ * doesn't have to be perfectly exact ... Just needs to have the art right mostly"). A printed proxy's
+ * colours and sharpness drift from Scryfall's picture, so its art scores lower; the lead over every
+ * other card, which is what told right from wrong on the photos above, stays LEAD_MARGIN, and the
+ * live camera still asks for LEAD_FRAMES frames. Not measured on proxies yet [inferred]: timing
+ * records with the finish at Proxy (`detail.finish`) will show how often a card named this way is
+ * then called wrong.
+ */
+export const PROXY_LEAD_FLOOR = 0.6;
 
 export interface ArtCandidate {
   name: string;
@@ -84,7 +94,7 @@ export function artLead(matches: readonly ArtCandidate[], top: ArtCandidate | un
 }
 
 /** Whether a match with this score and lead (artLead) leads every other card: it settles which card without the title. */
-export const leads = (score: number, lead: number) => score >= LEAD_FLOOR && lead >= LEAD_MARGIN;
+export const leads = (score: number, lead: number, floor = LEAD_FLOOR) => score >= floor && lead >= LEAD_MARGIN;
 
 /**
  * Whether to read the title for these art matches (best first): not for a sure match (ART_SURE)
@@ -92,10 +102,10 @@ export const leads = (score: number, lead: number) => score >= LEAD_FLOOR && lea
  * `lead: false` is the lock rule "sure" (models.ts): below ART_SURE the title is always read, as
  * before the lead rule (18 Nov 2026).
  */
-export function needsTitle(matches: readonly ArtCandidate[], unlisted?: number, opts: { lead?: boolean } = {}): boolean {
+export function needsTitle(matches: readonly ArtCandidate[], unlisted?: number, opts: { lead?: boolean; floor?: number } = {}): boolean {
   const [top, ...rest] = matches;
   if (!top) return false;
-  if (top.score < ART_SURE) return opts.lead === false || !leads(top.score, artLead(matches, top, unlisted));
+  if (top.score < ART_SURE) return opts.lead === false || !leads(top.score, artLead(matches, top, unlisted), opts.floor);
   const rival = rest.find((m) => !sameCard(m.name, top.name));
   return !!rival && top.score - rival.score < ART_CLOSE;
 }

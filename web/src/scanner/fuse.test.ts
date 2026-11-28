@@ -160,3 +160,16 @@ describe("art that leads every other card", () => {
     expect(run.step("Ormendahl, Profane Prince")).toBe(2);
   });
 });
+
+describe("a proxy's floor (Bryan, 28 Nov 2026: fuzzier for proxies)", () => {
+  it("lets art a little lower lead, with the same lead over every other card", async () => {
+    const { PROXY_LEAD_FLOOR, LEAD_MARGIN, leads: leadsAt, needsTitle: needs } = await import("./fuse");
+    expect(leadsAt(0.62, 0.12)).toBe(false);
+    expect(leadsAt(0.62, 0.12, PROXY_LEAD_FLOOR)).toBe(true);
+    expect(leadsAt(0.62, LEAD_MARGIN - 0.01, PROXY_LEAD_FLOOR)).toBe(false);
+    expect(leadsAt(0.58, 0.2, PROXY_LEAD_FLOOR)).toBe(false);
+    const matches = [{ name: "Sol Ring", score: 0.62 }, { name: "Arcane Signet", score: 0.48 }];
+    expect(needs(matches)).toBe(true);
+    expect(needs(matches, undefined, { floor: PROXY_LEAD_FLOOR })).toBe(false);
+  });
+});

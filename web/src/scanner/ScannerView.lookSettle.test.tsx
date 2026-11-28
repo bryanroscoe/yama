@@ -753,6 +753,25 @@ describe("a proxy (docs/plans/proxy-scanning.md)", () => {
   });
 });
 
+describe("the picker's scroll", () => {
+  it("brings the look's closest into view once the look has ordered the list", async () => {
+    const offset = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetLeft");
+    Object.defineProperty(HTMLElement.prototype, "offsetLeft", { configurable: true, get(this: HTMLElement) { return this.classList.contains("is-look") ? 316 : 0; } });
+    const scrolled: number[] = [];
+    HTMLElement.prototype.scrollTo = function (this: HTMLElement, o?: ScrollToOptions | number) {
+      if (this.classList.contains("scan-printings") && typeof o === "object") scrolled.push(o.left ?? 0);
+    } as typeof HTMLElement.prototype.scrollTo;
+    try {
+      scanner({ autoAdd: true });
+      await scanPhoto("look-v1");
+      await until(() => (scrolled.includes(300) ? true : null), "the list scrolled to its closest");
+    } finally {
+      if (offset) Object.defineProperty(HTMLElement.prototype, "offsetLeft", offset);
+      delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo;
+    }
+  });
+});
+
 describe("old cards (docs/scanner.md, \"Old cards\")", () => {
   const why = async () => {
     const help = document.querySelector<HTMLButtonElement>('[aria-label="Help: how it was found"]');

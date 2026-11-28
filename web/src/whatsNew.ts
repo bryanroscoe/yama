@@ -17,9 +17,11 @@ export const NEWS: NewsEntry[] = [
   {
     id: "2026-11-28-scanner-old-cards",
     date: "2026-11-28",
-    title: "Old cards scan faster",
+    title: "Faster printings: old cards and set symbols",
     items: [
       "Cards from before 1998 have no collector number, so the scanner no longer spends seconds reading for one or asks for a close-up: it lists the printings closest look first for you to tap.",
+      "When the set symbol makes one printing clearly closest, the scanner picks it by itself (Wrong printing changes it), and the list of printings scrolls to the one that looks closest.",
+      "With the finish at Proxy, art that's a little off still names the card.",
     ],
     link: { to: "/collection", label: "Scan cards" },
   },
