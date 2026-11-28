@@ -8,6 +8,8 @@ import { CollectionPage } from "./Collection";
 import { DecksPage } from "./Decks";
 import { GroupPage } from "./Group";
 
+vi.mock("../table/store", () => ({ usePendingDeletes: () => [] }));
+
 vi.mock("../plan/store", () => ({ usePlan: () => ({ bundle: null }) }));
 vi.mock("../plan/outbox", () => ({ outbox: { localOps: () => [] }, useOutbox: () => ({}) }));
 

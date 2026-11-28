@@ -143,7 +143,7 @@ export function GameDetailPage() {
   const location = useLocation();
   const from = (location.state as { history?: string } | null)?.history;
   // Back to where the game was opened from: a page of Game history, Home, or the setup page.
-  const back = from?.startsWith("/table/games?") || from === "/" ? from : SETUP;
+  const back = from?.startsWith("/table/games?") || from?.startsWith("/group?") || from === "/" ? from : SETUP;
   const backText = back === SETUP ? "Life counter" : back === "/" ? "Home" : "Game history";
   const local = useTable();
   const game = useQuery({ queryKey: ["game", id], queryFn: ({ signal }) => api<GameDetail>(`/api/games/${id}`, { signal }) });
@@ -281,7 +281,7 @@ export function GameDetailPage() {
         <div className="gd-title">
           <h1>{title}</h1>
           <p className="dim">{facts.join(" ")}</p>
-          {g.playgroup_id && <Link to={`/table/games?playgroup=${encodeURIComponent(g.playgroup_id)}`}>Playgroup history</Link>}
+          {g.playgroup_id && <Link to={`/group?playgroup=${encodeURIComponent(g.playgroup_id)}&view=games`}>Playgroup history</Link>}
           {g.mode === "in_person" && <MythicNote gameId={g.id} />}
           {waitingEdit && (
             <p className="small dim" role="status">

@@ -705,3 +705,9 @@
 
 /* The history entry points are comfortable touch targets beside the group switcher. */
 .group-page > nav a { display: inline-flex; align-items: center; min-height: 44px; }
+
+.grp-views { display: flex; gap: 8px; }
+.grp-views a { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 24px; border-radius: 12px; background: var(--surface); color: var(--text); text-decoration: none; }
+.grp-views a[aria-current="page"] { background: var(--text); color: var(--ground); }
+.grp-manage > summary, .gh-controls > summary { cursor: pointer; padding-block: 12px; min-height: 44px; }
+.grp-manage[open] { display: flex; flex-direction: column; gap: 20px; }

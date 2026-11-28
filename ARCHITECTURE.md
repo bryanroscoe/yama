@@ -3803,3 +3803,7 @@ member identity/name are rechecked under `BEGIN IMMEDIATE`, private deck links a
 and an exact committed operation is recovered before charging another save. Results/events stay
 immutable and correction revisions fence old offline saves and undo. Player/group text is
 untrusted in assistant responses. No account search or new-group creation is involved.
+
+### 2026-11-28: Games first in playgroups
+
+The playgroup page separates Games and Stats through its `view` URL parameter, defaulting to Games. Games embeds the existing paginated history query scoped to the selected group, with commander art and collapsed search/management. Game details return to that group view. Membership and export controls, and secondary stats, are expandable. Read permissions and history writes retain their existing boundaries.

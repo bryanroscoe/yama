@@ -459,3 +459,5 @@ MCP can stage assignment of up to 50 explicit finished table games recorded by t
 an existing playgroup, optionally correcting seats to exact, unambiguous member names from
 that group. Stored players stay by default. Approval uses the online history editor's atomic
 snapshot checks, audit and offline-write fencing; results and events stay unchanged.
+
+Playgroups open on a Games view with commander pictures and links to every saved game, paginated beyond the first 50. Stats is a separate view; turn-order details, search/bulk management and group settings expand on demand. Group history links retain the selected playgroup when opening and returning from a game.
