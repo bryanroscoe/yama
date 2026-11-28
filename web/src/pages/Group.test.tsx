@@ -24,6 +24,8 @@ it("requests stats for the selected table size and resets it when switching grou
   const root = createRoot(host);
   try {
     await act(async () => { root.render(<QueryClientProvider client={client}><MemoryRouter><GroupPage /></MemoryRouter></QueryClientProvider>); });
+    expect(host.querySelector('a[href="/table/games?playgroup=a"]')?.textContent).toContain("All games in Friends");
+    expect(host.querySelector('a[href="/table/games?filter=ungrouped"]')).not.toBeNull();
     const size = host.querySelector<HTMLSelectElement>('select:not([aria-label="Playgroup"])')!;
     expect(size.textContent).toContain("2 players (3 games)");
     await act(async () => { size.value = "2"; size.dispatchEvent(new Event("change", { bubbles: true })); await new Promise((resolve) => setTimeout(resolve, 20)); });

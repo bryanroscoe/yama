@@ -19,3 +19,6 @@
   .gh-filters button { padding-inline: 12px; }
   .gh-filters button { flex-grow: 1; }
 }
+
+.gh-select { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+.gh-select input { width: 20px; height: 20px; }
