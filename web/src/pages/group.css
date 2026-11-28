@@ -702,3 +702,6 @@
   padding: 0 16px;
   font-size: var(--t-label);
 }
+
+/* The history entry points are comfortable touch targets beside the group switcher. */
+.group-page > nav a { display: inline-flex; align-items: center; min-height: 44px; }

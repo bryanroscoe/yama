@@ -269,6 +269,8 @@ mod tests {
             json!({"games":["one","one"]}),
             json!({"players":[{"game":"one","seat":9,"member":"friend"}]}),
             json!({"players":[{"game":"two","seat":1,"member":"unknown"}]}),
+            json!({"games":["one"],"players":[{"game":"two","seat":1,"member":args["players"][0]["member"]}]}),
+            json!({"players":[args["players"][0],args["players"][0]]}),
         ] {
             let mut a = args.clone();
             for (k, v) in mutation.as_object().unwrap() {
@@ -276,6 +278,13 @@ mod tests {
             }
             assert!(prepare(&st, &u, &Via::Key, &a).await.is_err());
         }
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM assistant_changes")
+                .fetch_one(&st.pool)
+                .await
+                .unwrap(),
+            0
+        );
         sqlx::query("UPDATE games SET created_by=? WHERE id='one'")
             .bind(&friend)
             .execute(&st.pool)
@@ -389,6 +398,47 @@ mod tests {
                 .await
                 .unwrap(),
             0
+        );
+    }
+
+    #[tokio::test]
+    async fn registry_replays_staging_before_mutable_inputs_and_rejects_changed_requests() {
+        let (st, u, _, mut args) = fixture().await;
+        args["op_id"] = json!("assign-stage-retry");
+        crate::mcp::registry::call(&st, &u, &Via::Key, "assign_games_to_playgroup", &args)
+            .await
+            .unwrap();
+        let id: String = sqlx::query_scalar("SELECT id FROM assistant_changes")
+            .fetch_one(&st.pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE playgroups SET name='Renamed' WHERE id='g'")
+            .execute(&st.pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE game_seats SET guest_name='Changed' WHERE game_id='one' AND seat=1")
+            .execute(&st.pool)
+            .await
+            .unwrap();
+        let retry =
+            crate::mcp::registry::call(&st, &u, &Via::Key, "assign_games_to_playgroup", &args)
+                .await
+                .unwrap();
+        assert!(retry.contains("Already staged"));
+        assert!(retry.contains(&id));
+        let mut changed = args.clone();
+        changed["games"] = json!(["one"]);
+        assert!(
+            crate::mcp::registry::call(&st, &u, &Via::Key, "assign_games_to_playgroup", &changed)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM assistant_changes")
+                .fetch_one(&st.pool)
+                .await
+                .unwrap(),
+            1
         );
     }
 
