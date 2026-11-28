@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { api, API_BASE, type Printing } from "../api";
 import { loadArtRecognizer, NO_ART_MODEL, RECOGNIZER_SHORT_SIDE, scanBundleInfo, type ArtRecognizer, type BundleInfo, type LoadState, type LookDone } from "./artClient";
-import { lookBest, lookCandidates, lookLead, lookOrder, lookSettles, lookTimingDetail, withoutMisread, type LookScores } from "./look";
+import { lookBest, lookCandidates, lookLead, lookOrder, lookSettles, lookTimingDetail, proxyPick, withoutMisread, type LookScores } from "./look";
 import { GATE_LOCK, modelsOf, onModelsChange, running, runningAll, saveModel, savedModels, usesLead, type DeviceCan, type ModelChoices, type ModelSlot, type ModelsInfo, type Running } from "./models";
 import { ModelsSetting } from "./ModelsSetting";
 import { scannerSettled, SpeedTest } from "./SpeedTest";
@@ -254,9 +254,11 @@ interface Found {
    * How the printing was settled. "set": the only printing of it in the locked sets; "look": the
    * printing look, sure of it (the look option that settles when sure, look.ts `lookSettles`);
    * "border": the only one left once its border colour ruled the others out (border.ts); "price":
-   * the dearest of printings it couldn't tell apart, priced alike (Tie by price, opt-in).
+   * the dearest of printings it couldn't tell apart, priced alike (Tie by price, opt-in); "art": a
+   * proxy's, the closest by look among printings sharing its art, the collector line never read
+   * (docs/plans/proxy-scanning.md).
    */
-  how: "only" | "set" | "collector" | "look" | "border" | "price" | "picked" | null;
+  how: "only" | "set" | "collector" | "look" | "border" | "price" | "art" | "picked" | null;
   /** The border colour read from the card's edge (border.ts), when it was read; null when unsure. */
   border?: BorderRead["border"];
   /**
@@ -861,7 +863,8 @@ function ScannerScreen({
   const [cardFirst, setCardFirstNow] = useState(cardFirstOn);
   const laterOffered = !identityOnly && !!onAccept && !!onProvisional;
   const laterRef = useRef(false);
-  laterRef.current = laterOffered && cardFirst;
+  // Not for a proxy: nothing is left to read once it has gone, and its art settles it at once.
+  laterRef.current = laterOffered && cardFirst && finish !== "proxy";
   const [tieOn, setTieOn] = useState(tieByPriceOn);
   const tieRef = useRef(false);
   tieRef.current = tieOn && !identityOnly;
@@ -2502,6 +2505,26 @@ function ScannerScreen({
   // on, acts on it (a switch takes effect at once: Codex review of #178).
   useEffect(() => {
     const f = found;
+    // A proxy: the closest by look once it ends, with no lead needed and nothing read to weigh,
+    // since the collector line isn't read (docs/plans/proxy-scanning.md). A look that ended
+    // without scoring two still settles, on the first in the list.
+    if (!identityOnly && finishRef.current === "proxy") {
+      if (!look || look.seq !== foundSeq.current || lookWeighed.current === look.seq) return;
+      if (!f || phase !== "found" || f.chosen || f.misread || f.correcting || f.outside || !f.options || f.options.length < 2 || !f.sameArt || wrongOpen || paused) return;
+      lookWeighed.current = look.seq;
+      if (lookTouched === look.seq) return;
+      const seq = look.seq;
+      const hit = proxyPick(f.options, look.scores);
+      if (!hit) return;
+      const lead = lookLead(f.options, look.scores)?.lead;
+      f.rec?.note("lookSettle", { settled: true, option: "proxy", id: hit.scryfall_id, set: hit.set_code, number: hit.collector_number, lead: lead == null ? null : Math.round(lead * 1000) / 1000 });
+      setFound((cur) => {
+        if (!cur || foundSeq.current !== seq || cur.chosen || cur.misread || cur.correcting || !cur.options?.includes(hit)) return cur;
+        return { ...cur, chosen: hit, how: "art", sure: true, settledId: hit.scryfall_id, picking: false };
+      });
+      buzzFound();
+      return;
+    }
     if (identityOnly || !look?.complete || look.seq !== foundSeq.current || lookWeighed.current === look.seq) return;
     if (!f || phase !== "found" || f.chosen || f.reading || f.misread || f.correcting || f.outside || !f.options || f.options.length < 2 || wrongOpen || paused) return;
     // Every view of its line so far too blurred to read: nothing read could have pointed elsewhere.
@@ -2623,7 +2646,11 @@ function ScannerScreen({
       // The first read's timings run from here: the moment a card is named, or the moment it's
       // settled again (another set, another card), never from a naming the person then corrected.
       const startedAt = Date.now();
-      const readNow = () => (read && sameCamera() ? startFirstRead(read, ocrEngine, () => foundSeq.current === seq && sameCamera()) : null);
+      // A proxy (docs/plans/proxy-scanning.md): its collector line may be blank, wrong or say "Not
+      // for sale", and its border is whatever its maker printed, so neither is read or weighed; its
+      // art and the printing look settle it.
+      const proxy = finishRef.current === "proxy";
+      const readNow = () => (read && sameCamera() && !proxy ? startFirstRead(read, ocrEngine, () => foundSeq.current === seq && sameCamera()) : null);
       // The collector line is read now, from the view the card was named in, while the printings
       // load (startFirstRead); it's weighed below once they're known, or stopped if not needed.
       // Not for art the bundle knows in one printing: almost always all there is, so it waits to
@@ -2656,7 +2683,7 @@ function ScannerScreen({
         // other colour are ruled out (never all of them), kept beside the candidates as the set
         // lock's are, and not once the person said a printing the border settled was wrong.
         const wasOnly = choosePrinting(opts).how === "only";
-        const border = read && sameCamera() && !f.borderOff && how.border !== false ? readBorder(read.image, read.quad) : null;
+        const border = read && sameCamera() && !proxy && !f.borderOff && how.border !== false ? readBorder(read.image, read.quad) : null;
         let ruledOut: Printing[] = [];
         if (border) {
           f.rec?.note("border", border);
@@ -2678,7 +2705,7 @@ function ScannerScreen({
         // settle it (a field read exactly, the twin guards), never from the reader's confidence;
         // otherwise its printing goes first in the list and the held card is read on, with that
         // read as the first frame.
-        if (!choice.chosen && known?.set && known.number) {
+        if (!proxy && !choice.chosen && known?.set && known.number) {
           const hit = opts.printings.find((p) => p.set_code === known.set && p.collector_number === known.number);
           const { proven, ev } = proofOf(opts.printings, known.text ?? "", lockedOut);
           noteReads(seq, ev);
@@ -2697,6 +2724,15 @@ function ScannerScreen({
         // Several printings share the art and none is settled: the look compares them (look.ts),
         // alongside the collector line's read, to order the list should a tap be needed.
         if (!choice.chosen && opts.sameArt) startLook.current(seq, f, opts.printings);
+        // A proxy with no look to run (off, not loaded, too few pictures): the first in the list,
+        // since every printing with its art looks right. With a look, it settles when that ends.
+        if (proxy && !choice.chosen && opts.sameArt && lookRun.current?.seq !== seq) {
+          const hit = proxyPick(choice.options, undefined);
+          if (hit) {
+            f.rec?.note("lookSettle", { settled: true, option: "proxy", id: hit.scryfall_id, set: hit.set_code, number: hit.collector_number, lead: null });
+            update({ options: [hit, ...choice.options.filter((p) => p !== hit)], chosen: hit, how: "art", sure: true, settledId: hit.scryfall_id });
+          }
+        }
         if (!reading || !first) {
           first?.stop();
           return;
@@ -3692,7 +3728,7 @@ function ScannerScreen({
   // the line from whole-card frames while the card is held (below), whether it was found by its
   // art, read from its text or typed by name (Bryan, 15 Nov 2026), and only then, with close-ups
   // on, ask for the close-up box. Without close-ups, the picker asks.
-  const unsettled = live && phase === "found" && !identityOnly && !!found?.options && found.options.length > 1 && !found.chosen && !found.reading && !found.outside;
+  const unsettled = live && phase === "found" && !identityOnly && finish !== "proxy" && !!found?.options && found.options.length > 1 && !found.chosen && !found.reading && !found.outside;
   // Not while "Wrong card" is open: the person is saying it isn't this card.
   const readWhileHeld = unsettled && !closeup && !paused && !wrongOpen;
   /** The card being read. A new card, any change to it, or a retry (holdRun) starts a fresh attempt. */
@@ -4085,7 +4121,7 @@ function ScannerScreen({
     onPrintingRef.current?.(chosen);
     // Diagnostics' timing record: the scanner settled the printing (the only one, read, or by look), now.
     const f = foundRef.current;
-    if (chosen && f?.timing && f.chosen === chosen && !identityOnly && (f.how === "only" || f.how === "set" || f.how === "collector" || f.how === "look" || f.how === "border" || f.how === "price")) {
+    if (chosen && f?.timing && f.chosen === chosen && !identityOnly && (f.how === "only" || f.how === "set" || f.how === "collector" || f.how === "look" || f.how === "border" || f.how === "price" || f.how === "art")) {
       f.timing.printed(f.misread ? "corrected" : f.how);
       keepIfSlow(f);
     }
@@ -4094,7 +4130,7 @@ function ScannerScreen({
   }, [chosen, identityOnly]);
   // Card first, printing after: Add files the card now, provisional, its printing worked out after
   // (not a correction of a card already filed, a printing said to be wrong, or a rescan of one card).
-  const laterNow = laterOffered && cardFirst && !!found && !found.correcting && !found.misread && !found.outside && !single && !(found.method === "name" && found.confidence === 1);
+  const laterNow = laterOffered && cardFirst && finish !== "proxy" && !!found && !found.correcting && !found.misread && !found.outside && !single && !(found.method === "name" && found.confidence === 1);
   const ready = identityOnly || !!chosen || laterNow;
   // Another card took this one's place while its printing was read: the scanner is still on this one.
   const stillOn = phase === "found" && !!found && !holding && anotherAt != null && anotherAt === foundSeq.current;
@@ -4125,8 +4161,8 @@ function ScannerScreen({
     const label = c ? `${c.name} (${c.set_code.toUpperCase()} ${c.collector_number})` : f.name;
     // (With the finish its sheen says, where the scanner judges it: foil.ts.)
     const card: ScanCandidate = { ...candidateOf(f, c), ...(identityOnly ? {} : sheenFinish(f, c, finish, foilBySheen)) };
-    // A tie by price names only the card in its photo's label: nobody read which printing it is.
-    keep(f, "added", f.how === "price" && f.chosen === c ? { ...card, scryfall_id: undefined } : card);
+    // A tie by price or a proxy's art names only the card in its photo's label: nobody read which printing it is.
+    keep(f, "added", (f.how === "price" || f.how === "art") && f.chosen === c ? { ...card, scryfall_id: undefined } : card);
     // Diagnostics' timing record: how the printing was settled, and whether Keep adding filed it.
     if (f.timing) {
       if (!identityOnly && c) f.timing.printed(printingWay(f, c));
@@ -4505,7 +4541,7 @@ function ScannerScreen({
     });
 
   /** The scanner settled this printing itself (read, by look, or the only one), and so could have it wrong. */
-  const settledByScanner = (f: Found) => !identityOnly && !!f.chosen && (f.how === "collector" || f.how === "look" || f.how === "only" || f.how === "set" || f.how === "border" || f.how === "price");
+  const settledByScanner = (f: Found) => !identityOnly && !!f.chosen && (f.how === "collector" || f.how === "look" || f.how === "only" || f.how === "set" || f.how === "border" || f.how === "price" || f.how === "art");
   /**
    * Wrong printing (Bryan, 15 Nov 2026): the card is right, the printing isn't. The list opens with
    * the misread marked "Read as", and the printing is read again from the held card, a fresh
@@ -4823,7 +4859,7 @@ function ScannerScreen({
   // The latest frame of the held card, else the one it was found in.
   const peekShot = liveShot ?? found?.shot ?? null;
   // "Read the collector number up close", in the found card's More.
-  const upClose = live && !identityOnly && !closeup && !chosen && !!found && !found.outside && !!options && options.length > 1 && !found.reading;
+  const upClose = live && !identityOnly && finish !== "proxy" && !closeup && !chosen && !!found && !found.outside && !!options && options.length > 1 && !found.reading;
   const showPicker = !identityOnly && !!found && !found.outside && !!options && options.length > 1 && !found.reading && (found.picking || !chosen);
   // Add stands beside Copies once the printing is settled, or while one is still being found.
   const addable = !!found && (ready || (!showPicker && !found.outside && !(options && options.length === 0)));
@@ -4893,7 +4929,7 @@ function ScannerScreen({
   const dupeHere = !!dupe && !!onAccept && !!newest && dupe.found.name === newest.name;
   // Wrong printing beside Undo only when the scanner read the printing itself: one you tapped is
   // rarely wrong, and the card's own sheet (tap it in the strip) has Wrong printing anyway.
-  const readByScanner = !!justAdded?.found && (justAdded.found.how === "collector" || justAdded.found.how === "look" || justAdded.found.how === "set" || justAdded.found.how === "border" || justAdded.found.how === "price");
+  const readByScanner = !!justAdded?.found && (justAdded.found.how === "collector" || justAdded.found.how === "look" || justAdded.found.how === "set" || justAdded.found.how === "border" || justAdded.found.how === "price" || justAdded.found.how === "art");
   const receiptActions =
     receipt && undoable ? (
       <>
@@ -5490,7 +5526,7 @@ function ScannerScreen({
  */
 export function printingWay(f: Pick<Found, "how" | "misread" | "settledId">, filed: Pick<Printing, "scryfall_id">): PrintingWay {
   if (f.misread || (f.settledId && f.settledId !== filed.scryfall_id)) return "corrected";
-  return f.how === "only" || f.how === "set" || f.how === "collector" || f.how === "look" || f.how === "border" || f.how === "price" ? f.how : "picked";
+  return f.how === "only" || f.how === "set" || f.how === "collector" || f.how === "look" || f.how === "border" || f.how === "price" || f.how === "art" ? f.how : "picked";
 }
 
 /**
@@ -5551,6 +5587,10 @@ function explain(f: Found, identityOnly: boolean, lockName = ""): string {
       return `${by}. Its border is ${f.border ?? "plain"}, and this is the only printing with this art that has one.`;
     case "price":
       return `${by}. The scanner couldn't tell its printings apart, and they cost within ${Math.round(TIE_WITHIN * 100)}% of each other, so it took the dearest (Tie by price). Wrong printing changes it.`;
+    case "art":
+      return f.options.length > 1
+        ? `${by}. It's a proxy, so the collector number wasn't read: this is the printing with this art it looks most like. Wrong printing changes it.`
+        : `${by}. It's a proxy, so the collector number wasn't read.`;
     case "picked":
       return f.options.length > 1 ? `${by}. You picked the printing; it wasn't read from the card.` : `${by}. You picked the printing.`;
     default:

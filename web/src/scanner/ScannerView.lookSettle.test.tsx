@@ -200,7 +200,7 @@ async function scanPhoto(model: string) {
   Object.defineProperty(input, "files", { configurable: true, value: [new File(["photo"], "card.jpg", { type: "image/jpeg" })] });
   await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
 }
-function scanner(props: { autoAdd?: boolean; identityOnly?: boolean } = {}) {
+function scanner(props: { autoAdd?: boolean; identityOnly?: boolean; finish?: "nonfoil" | "proxy" } = {}) {
   const accepted: ScanCandidate[] = [];
   act(() =>
     root.render(
@@ -443,5 +443,47 @@ describe("the look's default, and scanners where only the card matters", () => {
     expect(t).toMatchObject({ mode: "identity" });
     expect(t.printing).toBeUndefined();
     expect(t.detail).not.toHaveProperty("look_lead");
+  });
+});
+
+describe("a proxy (docs/plans/proxy-scanning.md)", () => {
+  it("settles the closest by look with no lead needed, under the default look, whatever its collector line says", async () => {
+    // A small lead (0.02), under the option that only orders: a real card would wait for the line.
+    look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
+    // A proxy's line naming another printing exactly: never weighed.
+    look.line = "145 C WOC EN";
+    const accepted = scanner({ autoAdd: true, finish: "proxy" });
+    await scanPhoto("look-v1");
+    await until(() => (accepted.length ? accepted : null), "the proxy filed by itself");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-old" });
+    const t = await until(() => timings[0], "the timing record");
+    expect(t).toMatchObject({ outcome: "filed", printing: "art" });
+  });
+
+  it("settles the first in the list when the look scores none of them", async () => {
+    look.scores = {};
+    const accepted = scanner({ autoAdd: true, finish: "proxy" });
+    await scanPhoto("look-v1");
+    await until(() => (accepted.length ? accepted : null), "the proxy filed by itself");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-new" });
+  });
+
+  it("settles the first in the list with the look off", async () => {
+    saveModel("look", "off");
+    look.loaded = "loading";
+    const accepted = scanner({ autoAdd: true, finish: "proxy" });
+    await scanPhoto("off");
+    await until(() => (accepted.length ? accepted : null), "the proxy filed by itself");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-new" });
+    expect(look.asked).toEqual([]);
+  });
+
+  it("a real card with the same small lead isn't settled by look", async () => {
+    look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
+    const accepted = scanner({ autoAdd: true });
+    await scanPhoto("look-v1");
+    await until(() => (order()[0] === "C19" ? true : null), "the look's order");
+    await wait(60);
+    expect(accepted).toEqual([]);
   });
 });

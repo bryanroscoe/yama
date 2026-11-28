@@ -39,8 +39,9 @@ pub const RULES: [&str; 7] = ["sure", "leads", "twice", "title", "text", "closeu
 /// collector line, the printing look when it's sure (the look option that settles, scan.rs
 /// `LOOK_V1_SURE`), the only one left once the card's border colour ruled the others out
 /// (border.ts), the dearest of printings priced alike that it couldn't tell apart (Tie by price,
-/// opt-in), the person's pick, or a correction of the scanner's own.
-pub const PRINTINGS: [&str; 8] = ["only", "set", "collector", "look", "border", "price", "picked", "corrected"];
+/// opt-in), a proxy's closest by look among printings sharing its art, its collector line never
+/// read (docs/plans/proxy-scanning.md), the person's pick, or a correction of the scanner's own.
+pub const PRINTINGS: [&str; 9] = ["only", "set", "collector", "look", "border", "price", "art", "picked", "corrected"];
 pub const MODES: [&str; 2] = ["printing", "identity"];
 /// An hour: no single card takes longer, and anything more is a clock gone wrong.
 const MAX_MS: i64 = 3_600_000;
@@ -519,6 +520,12 @@ mod tests {
             let (status, res) = testutil::send(&app, Method::POST, PATH, Some(&me), Some(b)).await;
             assert_eq!(status, StatusCode::OK, "{res}");
         }
+        // A proxy's printing, by its art alone (docs/plans/proxy-scanning.md).
+        let mut art = body("sure", 700);
+        art["printing"] = json!("art");
+        art["printing_ms"] = json!(900);
+        let (status, res) = testutil::send(&app, Method::POST, PATH, Some(&me), Some(art)).await;
+        assert_eq!(status, StatusCode::OK, "{res}");
         // Not a way of settling: refused.
         let mut bad = body("sure", 700);
         bad["printing"] = json!("guessed");
@@ -533,7 +540,7 @@ mod tests {
         let after = rows.iter().find(|g| g["rows"] == "printing-first").unwrap();
         assert_eq!(after["row"]["median_ms"], 1500);
         let ways: Vec<&str> = s["printings"].as_array().unwrap().iter().filter_map(|g| g["printing"].as_str()).collect();
-        assert!(ways.contains(&"border") && ways.contains(&"price"), "{ways:?}");
+        assert!(ways.contains(&"border") && ways.contains(&"price") && ways.contains(&"art"), "{ways:?}");
     }
 
     #[tokio::test]

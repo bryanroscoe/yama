@@ -355,7 +355,7 @@ export type SettleRule = LockRule | "closeup" | "typed";
  * only one left with the border read (border.ts), the dearest of a tie by price (price.ts
  * `priceTie`, opt-in), a pick, or a correction.
  */
-export type PrintingWay = "only" | "set" | "collector" | "look" | "border" | "price" | "picked" | "corrected";
+export type PrintingWay = "only" | "set" | "collector" | "look" | "border" | "price" | "art" | "picked" | "corrected";
 
 /** What was known when a card was named, for its timing record. */
 export interface Named {

@@ -204,6 +204,8 @@ Camera scanning in Collection: the card is found by its art, and its printing an
 
 Gallery entries that repeatedly matched the wrong card, including the blank-art Whiteout, get a title check in camera and photo scans even when the art scores highly. A readable title or independent card text can still identify the card ([scanner.md](scanner.md), “Title checks for repeated false matches”).
 
+Proxies (since 28 Nov 2026): with the finish at Proxy, the collector line and border aren't read, since a proxy's may be blank, wrong or say "Not for sale". The card is named by its art as always, and among the printings sharing that art the one it looks most like is filed, with no picker ([scanner.md](scanner.md), "Proxies: the art decides"; the rest of the plan, a photo for proxies no printing looks like, is [plans/proxy-scanning.md](plans/proxy-scanning.md)).
+
 In the Android app's own camera, Scan settings has an Exposure slider, from the camera's darkest to its brightest in its own steps: kept on the device and set each time the camera opens, and lower keeps a foil's art from blowing out under its sheen (since 23 Nov 2026, night, app 0.2.108; [scanner.md](scanner.md), "The camera source, and the app's own camera").
 
 ## Collection
