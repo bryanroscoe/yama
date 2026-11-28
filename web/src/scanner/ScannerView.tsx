@@ -37,7 +37,7 @@ import { byBorder, readBorder, type BorderRead } from "./border";
 import { Provisional, type LaterWay } from "./later";
 import { cardFirstOn, feedbackByPriceOn, setCardFirst, setFeedbackByPrice, setTieByPrice, tieByPriceOn } from "./prefs";
 import type { WireFrame } from "./look";
-import { choosePrinting, inServerOrder, printingOptions, type Choice } from "./printings";
+import { choosePrinting, printingOptions, type Choice } from "./printings";
 import type { ArtMatch, Handed, Recognition, RemoteEmbed } from "./recognizer";
 import { deleteSamples, photosLine, sameCardView, sampleSummary, savingPhotos, ScanPhoto, setSavingPhotos, type ArtScore, type SampleLabel, type SampleSummary, type Shot } from "./samples";
 import { SetLockPicker } from "./SetLockPicker";
@@ -2499,72 +2499,39 @@ function ScannerScreen({
   useEffect(() => () => stopLook(), []);
 
   /**
-   * The finish changed with a card on the sheet (docs/plans/proxy-scanning.md). Made a proxy: its
-   * collector line stops counting (no close-up; a read under way is dropped when it ends) and its
-   * art settles it, now from the look's scores if it has ended, else when it ends. Made a real
-   * copy again: a printing its art alone settled is unsettled, so its line is read as any card's.
+   * The finish changed with a card on the sheet (docs/plans/proxy-scanning.md): its printing is
+   * worked out again from the start, as `settle` does for a new card, reading the finish at each
+   * step: made Proxy, the collector line and border no longer count and its art settles it; made a
+   * real copy again, its line and border are read from the view it was named in (a photo too).
+   * The list comes back whole and in the server's order, the look runs again over all of it, and
+   * its timing record forgets a way the new finish doesn't count (Codex reviews of #225). A printing
+   * the person picked stays, as does a list they're choosing from, a card said to be wrong and
+   * one being corrected.
    */
   const finishWas = useRef(finish);
+  /** The look's result when the finish last changed: it's from before, so it settles nothing. */
+  const staleLook = useRef<typeof look>(null);
   useEffect(() => {
     const was = finishWas.current;
     finishWas.current = finish;
     if ((was === "proxy") === (finish === "proxy") || identityOnly) return;
     const seq = foundSeq.current;
+    setCloseup((c) => (c === "collector" ? null : c));
+    const cur = foundRef.current;
+    if (!cur || cur.misread || cur.correcting || cur.outside || !cur.options) return;
+    if (cur.chosen && cur.how === "picked") return;
+    if (!cur.chosen && lookTouched === seq) return;
+    if (finish === "proxy") cur.timing?.madeProxy();
+    else cur.timing?.madeReal();
     lookWeighed.current = null;
-    if (finish === "proxy") {
-      setCloseup((c) => (c === "collector" ? null : c));
-      const was = foundRef.current;
-      // Printings the border ruled out come back: a proxy's border is whatever its maker printed
-      // (Codex review of #225), so the list is every printing with the art again.
-      const back = was?.borderOut?.length ? was.borderOut : null;
-      // The list goes back to the server's order too: a read or the border put its choice first,
-      // which a proxy's fallback (the first in the list) mustn't follow (Codex review of #225).
-      const cur: Found | null = was?.options
-        ? { ...was, options: inServerOrder([...was.options, ...(back ?? [])]), readFirst: 0, borderOut: [], lockedOut: back ? (was.lockedOut ?? []).filter((p) => !back.includes(p)) : was.lockedOut, border: back ? null : was.border }
-        : was;
-      if (cur?.options) setFound((c) => (c && foundSeq.current === seq ? { ...c, options: cur.options, readFirst: 0, borderOut: [], lockedOut: cur.lockedOut, border: cur.border, ...(back && c.how === "border" ? { chosen: null, how: null, sure: false, settledId: undefined } : {}) } : c));
-      // A printing the scanner settled by what a proxy's line or border may get wrong (the line, a
-      // look sure of its set symbol, the border, a tie by price) is set aside and settled again by
-      // its art; one the person picked, or the only one, stays (Codex review of #225).
-      const byLine = !!cur?.chosen && (cur.how === "collector" || cur.how === "look" || cur.how === "border" || cur.how === "price");
-      if (!cur || (cur.chosen && !byLine) || cur.misread || cur.correcting || cur.outside || !cur.sameArt || !cur.options || cur.options.length < 2) return;
-      // The person is choosing from the list: not settled under them (Codex review of #225).
-      if (!cur.chosen && lookTouched === seq) return;
-      // Its timing record counts the art's settle, not the way set aside (Codex review of #225).
-      if (byLine) cur.timing?.madeProxy();
-      // A look over the border's narrower list scored only part of it (Codex review of #225): its
-      // scores are dropped, and a look still running over it is started again over every printing.
-      const scored = !back && look?.seq === seq && look.complete ? look.scores : undefined;
-      // No finished look to go on (it stops once a printing settles): look again, and the look
-      // effect's proxy branch settles it when that ends. A look still running does the same.
-      if (!scored && (byLine || back || lookRun.current?.seq === seq)) {
-        setFound((c) => (c && foundSeq.current === seq ? { ...c, chosen: null, how: null, sure: false, settledId: undefined, reading: false, picking: false } : c));
-        // A stopped look's scores mustn't settle it before the new one ends.
-        if (back || lookRun.current?.seq !== seq) {
-          setLook(null);
-          startLook.current(seq, cur, cur.options);
-        }
-        if (lookRun.current?.seq === seq) return;
-      }
-      const hit = proxyPick(cur.options, scored);
-      if (hit) {
-        // Recorded as the look's and the first settle's are (Codex review of #225).
-        const lead = scored ? lookLead(cur.options, scored)?.lead : undefined;
-        cur.rec?.note("lookSettle", { settled: true, option: "proxy", id: hit.scryfall_id, set: hit.set_code, number: hit.collector_number, lead: lead == null ? null : Math.round(lead * 1000) / 1000, switched: true });
-        setFound((c) => (c && foundSeq.current === seq && !c.misread && !c.correcting ? { ...c, chosen: hit, how: "art", sure: true, settledId: hit.scryfall_id, picking: false, reading: false } : c));
-      }
-    } else {
-      // Its timing record forgets the art's settle too, so the real way is recorded (Codex review of #225).
-      const was = foundRef.current;
-      if (was?.how === "art") was.timing?.madeReal();
-      setFound((cur) => (cur?.how === "art" ? { ...cur, chosen: null, how: null, sure: false, settledId: undefined } : cur));
-      // Settled again as a real card's: its collector line and border are read from the view it was
-      // named in, which a photo (no held card to read) needs (Codex review of #225).
-      // Also for one the art hadn't settled yet (its look still running): nothing read it either.
-      const unsettled = !!was && (was.how === "art" || !was.chosen) && !was.misread && !was.correcting && !was.outside;
-      if (unsettled && was?.art && was.shot && was.options) void settle(seq, { ...was, chosen: null, how: null, sure: false, settledId: undefined }, { art: was.art.illustrationId, id: was.art.id }, was.shot);
-    }
-    // look is read as it is at the switch; only the finish starts this.
+    staleLook.current = look;
+    const fresh: Found = { ...cur, options: null, chosen: null, how: null, sure: false, settledId: undefined, readFirst: 0, borderOut: [], border: null, reading: false, picking: false };
+    setFound((c) => (c && foundSeq.current === seq ? fresh : c));
+    stopLook();
+    setLook(null);
+    const query = cur.art ? { art: cur.art.illustrationId, id: cur.art.id } : { name: cur.name };
+    void settle(seq, fresh, query, cur.shot ?? null, cur.known);
+    // settle, stopLook and lookTouched as they are at the switch; only the finish starts this.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finish, identityOnly]);
 
@@ -2587,7 +2554,7 @@ function ScannerScreen({
     // since the collector line isn't read (docs/plans/proxy-scanning.md). A look that ended
     // without scoring two still settles, on the first in the list.
     if (!identityOnly && finishRef.current === "proxy") {
-      if (!look || look.seq !== foundSeq.current || lookWeighed.current === look.seq) return;
+      if (!look || look === staleLook.current || look.seq !== foundSeq.current || lookWeighed.current === look.seq) return;
       if (!f || phase !== "found" || f.chosen || f.misread || f.correcting || f.outside || !f.options || f.options.length < 2 || !f.sameArt || wrongOpen || paused) return;
       lookWeighed.current = look.seq;
       if (lookTouched === look.seq) return;
@@ -2603,7 +2570,7 @@ function ScannerScreen({
       buzzFound();
       return;
     }
-    if (identityOnly || !look?.complete || look.seq !== foundSeq.current || lookWeighed.current === look.seq) return;
+    if (identityOnly || !look?.complete || look === staleLook.current || look.seq !== foundSeq.current || lookWeighed.current === look.seq) return;
     if (!f || phase !== "found" || f.chosen || f.reading || f.misread || f.correcting || f.outside || !f.options || f.options.length < 2 || wrongOpen || paused) return;
     // Every view of its line so far too blurred to read: nothing read could have pointed elsewhere.
     // Weighed once a view has been read (`readArrived`), never before (evidence.ts, `onlyUnread`).

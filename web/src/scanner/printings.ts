@@ -31,20 +31,6 @@ export function printingOptions(q: { art?: string | null; id?: string; name?: st
   return hit;
 }
 
-/**
- * The server's order for a list of printings (English first, newest first, then set and number:
- * `ORDER` in server/src/scan.rs), for putting a list a read or border reordered back as it came.
- */
-export function inServerOrder<P extends Pick<Printing, "lang" | "released_at" | "set_code" | "collector_number">>(printings: readonly P[]): P[] {
-  return [...printings].sort(
-    (a, b) =>
-      Number(b.lang === "en") - Number(a.lang === "en") ||
-      (b.released_at ?? "").localeCompare(a.released_at ?? "") ||
-      a.set_code.localeCompare(b.set_code) ||
-      a.collector_number.localeCompare(b.collector_number),
-  );
-}
-
 export interface Choice {
   /** The printing to file, or null when the person has to pick. */
   chosen: Printing | null;

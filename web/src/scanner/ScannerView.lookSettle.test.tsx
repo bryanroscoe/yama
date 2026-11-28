@@ -511,8 +511,7 @@ describe("a proxy (docs/plans/proxy-scanning.md)", () => {
     expect(document.querySelector(".scan-printing.is-chosen")).toBeNull();
     render("proxy");
     // Settled: the list closes on C19.
-    await until(() => (order().length === 0 ? true : null), "the proxy settled");
-    expect(document.body.textContent).toContain("C19");
+    await until(() => (order().length === 0 && document.body.textContent?.includes("C19") ? true : null), "the proxy settled on C19");
     render("nonfoil");
     // Unsettled again: the list is back to pick from.
     await until(() => (order().length === 3 ? true : null), "the list again");
