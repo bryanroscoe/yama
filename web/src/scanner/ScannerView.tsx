@@ -2637,7 +2637,8 @@ function ScannerScreen({
     const seq = foundSeq.current;
     // Only printings that share the card's art: differently drawn printings can be told apart by eye.
     if (!tieOn || identityOnly || !f || phase !== "found" || !f.sameArt || f.chosen || f.reading || f.outside || f.misread || f.correcting || !f.options || f.options.length < 2) return;
-    if ((f.method === "name" && f.confidence === 1) || wrongOpen || paused || holding || !(gaveUp || closeup === "collector" || !live)) return;
+    // (An old card whose printings print no number has nothing to read: no reading to give up on first.)
+    if ((f.method === "name" && f.confidence === 1) || wrongOpen || paused || holding || !(gaveUp || closeup === "collector" || !live || f.lineless)) return;
     if (lookRun.current?.seq === seq || lookTouched === seq || tieWeighed.current === seq) return;
     // Every view of its line too blurred to read: weighed once one has been read (Keep reading), not
     // now and never again (Codex review of #217).
@@ -4440,6 +4441,13 @@ function ScannerScreen({
         if (against && left.every((p) => against.pointsAway(p.scryfall_id))) ruledOut = [];
       }
       const pool = ruledOut.length > 0 ? opts.printings.filter((p) => !ruledOut.includes(p)) : opts.printings;
+      // Old cards: no printing left prints a number, so its line isn't read here either (as on the sheet).
+      const lineless = nothingToRead(opts.printings);
+      if (lineless) {
+        eager?.stop();
+        eager = null;
+        f.rec?.note("lineless", true);
+      }
       const choice = choosePrinting({ sameArt: opts.sameArt, printings: pool });
       // The pick lists them all, the scanner's best guesses first and anything its border ruled out last.
       row.offer([...choice.options, ...ruledOut]);
@@ -4454,7 +4462,7 @@ function ScannerScreen({
         const hit = v.kind === "settled" ? pool.find((p) => p.scryfall_id === v.id) : undefined;
         return !!hit && settleRow(hit, "collector");
       };
-      if (f.known?.text) {
+      if (f.known?.text && !lineless) {
         ev.add([f.known.text]);
         if (proven()) return;
       }
@@ -4462,7 +4470,7 @@ function ScannerScreen({
       const read = kept.read;
       /** The first read of the view it was named in: the look never settles before it's weighed (as on the sheet). */
       let firstRead: Promise<unknown> = Promise.resolve();
-      eager ??= readNow();
+      if (!lineless) eager ??= readNow();
       const first = eager;
       if (read && first && camGen.current === gen) {
         first.judge(ev);
@@ -4486,7 +4494,7 @@ function ScannerScreen({
       const model = art?.look ?? "off";
       const candidates = f.art && opts.sameArt ? lookCandidates(pool, f.art.id.endsWith("-1")) : [];
       // Its collector line from the frames while it still lies there.
-      const rowHold = f.art && live && camGen.current === gen ? holdForLater(row, f, pool, ev, (p) => settleRow(p, "collector")) : null;
+      const rowHold = f.art && live && camGen.current === gen && !lineless ? holdForLater(row, f, pool, ev, (p) => settleRow(p, "collector")) : null;
       if (art && model !== "off" && f.art && kept.frames && candidates.length >= 2) {
         const index = f.art.index;
         tasks.push(

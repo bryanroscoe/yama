@@ -697,10 +697,12 @@ newest-first order the list had.
 - **Ordering only, by default.** It never settles a printing or overrides the collector line; the
   evidence for that would be full-resolution scans, measured first. An opt-in option does settle
   the sure ones (below, "Settling the printing by look, opt-in").
-- **Models of Yama's, pinned like the art model** (`look-v1`, the look slot's default, and
-  `look-v0` in `MODELS`, `scanner-look-20261120` release assets);
-  `YAMA_SCAN_WITHDRAW=look-v0,look-v1,look-v1-sure` withdraws them (`look-v1` alone puts the default back on
-  v0, which also stands in while v1 downloads). Their base weights are torchvision's
+- **Models of Yama's, pinned like the art model** (`look-v1`, the look slot's default until 28 Nov
+  2026, when `look-v1-sure`, the same weights settling when sure, became it; and `look-v0` in
+  `MODELS`, `scanner-look-20261120` release assets);
+  `YAMA_SCAN_WITHDRAW=look-v0,look-v1,look-v1-sure` withdraws them (`look-v1-sure,look-v1` puts the
+  default back on v0, which also stands in while v1 downloads; `look-v1` alone leaves apps that
+  settle on `look-v1-sure`, the same weights, so withdraw both if the weights are at fault). Their base weights are torchvision's
   (BSD-3-Clause); the notice is in COPYRIGHT and docs/scanner.md.
 
 ## Settling the printing by look, opt-in (20 November 2026)
@@ -711,7 +713,8 @@ break". The lab found a rule an app can run: when the look model v1's closest pr
 next by 0.10 or more, it was right on all 45 of the 98 shared-art test photos it would have settled
 (docs/scanner.md, "Settling by look").
 
-- **An option, not the default.** `look-v1-sure` in the scanner's model registry runs v1's own
+- **An option, not the default** (the default since 28 Nov 2026: "The set symbol settles printings
+  by default", below). `look-v1-sure` in the scanner's model registry runs v1's own
   file and settles the printing by itself under that rule; v1, which only orders the list, stays
   the default. The evidence is one tester's 98 sleeved photos at 640 px: 0 wrong of 45 still
   allows about one in 15 wrong, and the threshold was chosen on those photos.

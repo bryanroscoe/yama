@@ -548,8 +548,10 @@ pub(crate) async fn offered(off: &Withdrawn, dir: &Path, manifest: Option<&serde
 
 /// When a slot's default isn't on offer (still downloading after a deploy, withdrawn because it
 /// broke, or needing what an app can't run), the option that stands in for it before the slot's
-/// base: the default before it. So `YAMA_SCAN_WITHDRAW=look-v1` puts phones back on v0, not off,
-/// an app that can't feed the cascade its `cuts` runs the same model whole, and the pile finder
+/// base: the default before it. So an app that can't run the look's settle rule runs plain v1,
+/// `YAMA_SCAN_WITHDRAW=look-v1-sure,look-v1` puts phones back on v0, not off (withdrawing `look-v1`
+/// alone leaves apps that settle on `look-v1-sure`, the same weights: withdraw both if the weights
+/// are at fault), an app that can't feed the cascade its `cuts` runs the same model whole, and the pile finder
 /// still downloading after a deploy leaves phones on the 20 Nov finder, not the bundle's.
 const STANDS_IN: &[(&str, &str)] = &[("look-v1-sure", "look-v1"), ("look-v1", "look-v0"), ("yama-art-20261118-cascade", "yama-art-20261118"), ("yama-corners-20261124", "yama-corners-20261120")];
 
