@@ -160,7 +160,7 @@ const LEGAL_LINE = /W\s*I\s*Z\s*A\s*R\s*D|C\s*O\s*A\s*S\s*T|\bLLC\b|\bINC\b|LLC\
  * A number glued to its total on a legal line, the slash lost or read as a letter or digit
  * ("172224", "286306", "174H8O", "LDG21924", "COSLLC17222"): 11 of 17 modern cards picked by hand on
  * 28 Nov 2026 failed this way. Only on the legal line (2003 to 2014 frames print the number there
- * as "NN/TTT" or "NNN/TTT"; from 2015 it's zero-padded on a line of its own), and only where what
+ * as "N/TTT", "NN/TTT" or "NNN/TTT"; from 2015 it's zero-padded on a line of its own), and only where what
  * follows reads as a total (lookalikes O, I and L allowed, after at most one separator).
  *
  * The split is ambiguous ("12350" is 12/350 or a cut-short 123/50; "121350" is 12/350 with the
@@ -179,12 +179,13 @@ export function gluedNumbers(line: string): string[] {
     return t.length === 3 ? Number(t) >= Number(n) : cutOk && t.length < n.length;
   };
   for (const run of line.toUpperCase().split(/[^A-Z0-9]+/)) {
-    const m = /^[A-Z]*?(\d{4,7}|\d{3}[A-Z0-9]{2,4})$/.exec(run);
+    const m = /^[A-Z]*?(\d{1,3}[0-9A-Z]{2,4})$/.exec(run);
     if (!m) continue;
     const body = m[1]!;
     // A year ("C1995", the copyright sign read as a letter) is never a number and its total.
     if (/^(?:19|20)\d\d$/.test(body)) continue;
-    for (const len of [2, 3]) {
+    // One, two or three digits ("1249" is 1/249; Codex review of #228).
+    for (const len of [1, 2, 3]) {
       const n = body.slice(0, len);
       if (!/^[1-9]\d*$/.test(n)) continue;
       const rest = body.slice(len);

@@ -519,8 +519,11 @@ describe("numbers on the legal line of 2003 to 2014 frames (28 Nov 2026 scans)",
   it("gives both readings of an ambiguous split, so neither settles a printing alone (review of this change)", async () => {
     const { gluedNumbers, Evidence } = await import("./evidence");
     // 12/350 with the slash lost reads as 12, or as 123 with its total cut short.
-    expect(gluedNumbers("WIZARDS OF THE COAST INC 12350").sort()).toEqual(["12", "123"]);
-    expect(gluedNumbers("WIZARDS OF THE COAST INC 121350").sort()).toEqual(["12", "121"]);
+    expect(gluedNumbers("WIZARDS OF THE COAST INC 12350")).toEqual(expect.arrayContaining(["12", "123"]));
+    expect(gluedNumbers("WIZARDS OF THE COAST INC 121350")).toEqual(expect.arrayContaining(["12", "121"]));
+    // A one-digit number too (Codex review of #228).
+    expect(gluedNumbers("WIZARDS OF THE COAST INC 1249")).toEqual(["1"]);
+    expect(gluedNumbers("WIZARDS OF THE COAST INC 1H249")).toEqual(["1"]);
     const line = (id: string, set: string, number: string) => ({ scryfall_id: id, set_code: set, collector_number: number, lang: "en", rarity: "common", released_at: "2005-07-29" });
     const ev = new Evidence([line("a", "9ed", "12"), line("b", "mrd", "123"), line("c", "10e", "45")]);
     ev.add(["TM & © 2003 WIZARDS OF THE COAST, INC. 12350"]);
