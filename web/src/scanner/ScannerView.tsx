@@ -2490,6 +2490,35 @@ function ScannerScreen({
   }, [lookEnds]);
   useEffect(() => () => stopLook(), []);
 
+  /**
+   * The finish changed with a card on the sheet (docs/plans/proxy-scanning.md). Made a proxy: its
+   * collector line stops counting (no close-up; a read under way is dropped when it ends) and its
+   * art settles it, now from the look's scores if it has ended, else when it ends. Made a real
+   * copy again: a printing its art alone settled is unsettled, so its line is read as any card's.
+   */
+  const finishWas = useRef(finish);
+  useEffect(() => {
+    const was = finishWas.current;
+    finishWas.current = finish;
+    if ((was === "proxy") === (finish === "proxy") || identityOnly) return;
+    const seq = foundSeq.current;
+    lookWeighed.current = null;
+    if (finish === "proxy") {
+      setCloseup((c) => (c === "collector" ? null : c));
+      setFound((cur) => {
+        if (!cur || cur.chosen || cur.misread || cur.correcting || cur.outside || !cur.sameArt || !cur.options || cur.options.length < 2) return cur;
+        // A look still running settles it when it ends (the look effect's proxy branch).
+        if (lookRun.current?.seq === seq) return { ...cur, reading: false };
+        const hit = proxyPick(cur.options, look?.seq === seq ? look.scores : undefined);
+        return hit ? { ...cur, chosen: hit, how: "art", sure: true, settledId: hit.scryfall_id, picking: false, reading: false } : cur;
+      });
+    } else {
+      setFound((cur) => (cur?.how === "art" ? { ...cur, chosen: null, how: null, sure: false, settledId: undefined } : cur));
+    }
+    // look is read as it is at the switch; only the finish starts this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [finish, identityOnly]);
+
   /** The found card (its seq) whose finished look has been weighed for settling by look: once each. */
   const lookWeighed = useRef<number | null>(null);
   // Settling by look (the look option that settles when sure, opt-in; docs/scanner.md, "Settling by
@@ -2567,7 +2596,7 @@ function ScannerScreen({
     buzzFound();
     // buzz and readsOther read refs; the rest is listed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [look, found, phase, wrongOpen, paused, identityOnly, lookNow, lookTouched, modelsInfo, readArrived]);
+  }, [look, found, phase, wrongOpen, paused, identityOnly, lookNow, lookTouched, modelsInfo, readArrived, finish]);
 
   /** The found card (its seq) a tie by price was weighed for: once each. */
   const tieWeighed = useRef<number | null>(null);
@@ -2746,6 +2775,11 @@ function ScannerScreen({
         const { reads, quality, times, skipped } = await first.done;
         if (skipped) ev.markUnread();
         if (foundSeq.current !== seq) return;
+        // Made a proxy while it read: its line is never weighed (the finish's own effect settles it).
+        if (finishRef.current === "proxy") {
+          update({ reading: false });
+          return;
+        }
         if (!sameCamera()) {
           update({ reading: false });
           return;
@@ -5589,7 +5623,7 @@ function explain(f: Found, identityOnly: boolean, lockName = ""): string {
       return `${by}. The scanner couldn't tell its printings apart, and they cost within ${Math.round(TIE_WITHIN * 100)}% of each other, so it took the dearest (Tie by price). Wrong printing changes it.`;
     case "art":
       return f.options.length > 1
-        ? `${by}. It's a proxy, so the collector number wasn't read: this is the printing with this art it looks most like. Wrong printing changes it.`
+        ? `${by}. It's a proxy, so the collector number wasn't read: this is the printing with this art it looks most like (the newest, when they couldn't be compared). Wrong printing changes it.`
         : `${by}. It's a proxy, so the collector number wasn't read.`;
     case "picked":
       return f.options.length > 1 ? `${by}. You picked the printing; it wasn't read from the card.` : `${by}. You picked the printing.`;

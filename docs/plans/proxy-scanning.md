@@ -57,8 +57,15 @@ With the finish set to Proxy in the collection scanner:
 - **Records.** Timing records file the printing as `art` (the server accepts it beside `look` and
   the others), so how often a proxy's printing is then called wrong can be read.
 
+- **The finish changed with a card on the sheet.** Made a proxy: a read under way is dropped, a
+  close-up of the line closes, and the art settles it. Made a real copy again: a printing the art
+  alone settled is unsettled and its line read as any card's.
+
 Not changed: a card named by its title alone (printings with different art) still shows the
 picker, since only the person can say which picture theirs is; stage 2 adds "none of these".
+Naming the card is unchanged too: a card whose art isn't known can still be named from its
+collector line when its title can't be read (pipeline.ts `decide`), so a custom-art proxy whose
+line names another card is named as that card. Stage 3's hints are where that gets caught.
 
 ## Stage 2: a photo for a proxy no printing looks like (proposed)
 

@@ -478,6 +478,36 @@ describe("a proxy (docs/plans/proxy-scanning.md)", () => {
     expect(look.asked).toEqual([]);
   });
 
+  it("settles by art when the finish is made Proxy after the look ended, and unsettles when made Regular again", async () => {
+    look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
+    const accepted: ScanCandidate[] = [];
+    const render = (finish: "nonfoil" | "proxy") =>
+      act(() =>
+        root.render(
+          <ScannerView
+            finish={finish}
+            onAccept={async (c) => {
+              accepted.push(c);
+              return true;
+            }}
+          />,
+        ),
+      );
+    render("nonfoil");
+    await scanPhoto("look-v1");
+    await until(() => (order()[0] === "C19" ? true : null), "the look's order");
+    await wait(60);
+    expect(document.querySelector(".scan-printing.is-chosen")).toBeNull();
+    render("proxy");
+    // Settled: the list closes on C19.
+    await until(() => (order().length === 0 ? true : null), "the proxy settled");
+    expect(document.body.textContent).toContain("C19");
+    render("nonfoil");
+    // Unsettled again: the list is back to pick from.
+    await until(() => (order().length === 3 ? true : null), "the list again");
+    expect(accepted).toEqual([]);
+  });
+
   it("a real card with the same small lead isn't settled by look", async () => {
     look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
     const accepted = scanner({ autoAdd: true });
