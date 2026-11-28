@@ -3602,7 +3602,9 @@ function ScannerScreen({
         // of #138). With a set lock whose art is mostly unknown, only its own matches count.
         // An outline that isn't one card (cardShape.ts "junk": a column, a sliver) names nothing.
         const usable = !!r.quad && !(r.shaped === false && outlineKind(r.quad) === "junk");
-        if (usable && r.quad && top && top.score >= LOCK_TWICE) {
+        // (A proxy's floor is lower, fuse.ts PROXY_LEAD_FLOOR, for photos too: Codex review of #228.)
+        const photoFloor = finishRef.current === "proxy" && !identityOnly ? Math.min(LOCK_TWICE, PROXY_LEAD_FLOOR) : LOCK_TWICE;
+        if (usable && r.quad && top && top.score >= photoFloor) {
           const artUnknown = !!locked && judged?.kind !== "in-set" && poolShare.current < KNOWN_ART;
           const ranked = artUnknown ? [] : [...r.matches, ...(r.pool ?? [])].sort((a, b) => b.score - a.score);
           // (A photo: its collector line is read however it looks, there being no other frame of it.)

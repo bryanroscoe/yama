@@ -48,7 +48,7 @@ const bundle = (): BundleInfo => ({
 });
 
 /** The printings the server lists, and the artwork found, when a test wants others (the printing lists are cached per artwork). */
-const listed = vi.hoisted(() => ({ printings: null as Printing[] | null, art: "ill-signet" }));
+const listed = vi.hoisted(() => ({ printings: null as Printing[] | null, art: "ill-signet", score: 0.93, rival: null as number | null }));
 /** The timing records sent (diagnostics on). */
 const timings = vi.hoisted(() => [] as Record<string, unknown>[]);
 vi.mock("../api", async (original) => ({
@@ -111,7 +111,10 @@ vi.mock("./artClient", async (original) => ({
       identify: async () => ({
         quad: [[100, 100], [400, 100], [400, 520], [100, 520]],
         upright: 1,
-        matches: [{ index: 4, id: "p-new", name: "Arcane Signet", set: "eoc", number: "101", illustrationId: listed.art, layout: "normal", printings: 3, score: 0.93 }],
+        matches: [
+          { index: 4, id: "p-new", name: "Arcane Signet", set: "eoc", number: "101", illustrationId: listed.art, layout: "normal", printings: 3, score: listed.score },
+          ...(listed.rival === null ? [] : [{ index: 9, id: "r-1", name: "Mind Stone", set: "c19", number: "222", illustrationId: "ill-rival", layout: "normal", printings: 1, score: listed.rival }]),
+        ],
         timings: { detectMs: 1, embedMs: 1, totalMs: 2 },
       }),
       locate: () => new Promise(() => undefined),
@@ -184,6 +187,8 @@ beforeEach(() => {
   look.reads = 0;
   listed.printings = null;
   listed.art = "ill-signet";
+  listed.score = 0.93;
+  listed.rival = null;
   look.ocrGate = null;
   look.gate = null;
   timings.length = 0;
@@ -741,6 +746,16 @@ describe("a proxy (docs/plans/proxy-scanning.md)", () => {
     await click(add()!);
     await until(() => (accepted.length ? accepted : null), "the card filed");
     expect(accepted[0]).toMatchObject({ scryfall_id: "p-mid" });
+  });
+
+  it("names a proxy photo from art a little off (0.61, leading by 0.2), which a real card's photo isn't named by", async () => {
+    listed.score = 0.61;
+    listed.rival = 0.41;
+    listed.art = "ill-proxy-photo";
+    const accepted = scanner({ autoAdd: true, finish: "proxy" });
+    await scanPhoto("look-v1");
+    await until(() => (accepted.length ? accepted : null), "the proxy filed by itself");
+    expect(accepted[0]).toMatchObject({ name: "Arcane Signet" });
   });
 
   it("a real card with the same small lead isn't settled by look", async () => {
