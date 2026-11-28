@@ -90,7 +90,7 @@ describe("game history", () => {
  it("keeps group history scope in navigation and offers assignment only for recorder-owned games", () => {
   const html = page("playgroup=friends", [game("editable", { can_manage_history: true }), game("other", { can_manage_history: false })], true);
   expect(html).toContain("Friends games");
-  expect(html).toContain('href="/group?playgroup=friends"');
+  expect(html).toContain('href="/group?playgroup=friends&amp;view=stats"');
   expect(html.match(/type="checkbox"/g)).toHaveLength(1);
   expect(html).toContain("Assign selected games");
   expect(html).toContain("Next");

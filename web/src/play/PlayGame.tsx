@@ -1,3 +1,4 @@
+import { useHistoryReturn } from "./historyReturn";
 // One online game: the lobby while seats fill (design/screens/PlayLobby and LobbyPhone), then
 // the board.
 
@@ -19,6 +20,7 @@ import type { OnlineGame } from "./types";
 import "./play.css";
 
 export function PlayGame() {
+  const returnTo = useHistoryReturn();
   const { id = "" } = useParams();
   const game = useQuery({
     queryKey: ["play", id],
@@ -34,7 +36,7 @@ export function PlayGame() {
   if (queryFailure(game) === "page") {
     return (
       <main className="page">
-        <p><Link to="/play">Play online</Link></p>
+        <p><Link to={returnTo}>{returnTo === "/play" ? "Play online" : "Game history"}</Link></p>
         {game.error instanceof ApiError && game.error.status === 404 ? (
           <p role="alert">This game isn't here any more. Its host may have closed the table or deleted the game.</p>
         ) : (
@@ -54,18 +56,19 @@ export function PlayGame() {
 /** A game whose saved engine this server can't run: nobody can play or finish it, so the host
  * may delete it. It already takes no place among the games they may have open. */
 function Stranded({ game, reason }: { game: OnlineGame; reason: string }) {
+  const returnTo = useHistoryReturn();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const remove = useMutation({
     mutationFn: () => api(`/api/play/${game.id}`, { method: "DELETE" }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["play"] });
-      navigate("/play", { replace: true });
+      navigate(returnTo, { replace: true });
     },
   });
   return (
     <main className="page">
-      <BackLink inline to="/play" label="Back to Play online" text="Play online" />
+      <BackLink inline to={returnTo} label={returnTo === "/play" ? "Back to Play online" : "Back to game history"} text={returnTo === "/play" ? "Play online" : "Game history"} />
       <h1>This game's board can't be opened</h1>
       <p role="alert">{reason}</p>
       {game.stranded && (
@@ -86,6 +89,7 @@ function Stranded({ game, reason }: { game: OnlineGame; reason: string }) {
 }
 
 function Lobby({ game, notice }: { game: OnlineGame; notice?: ReactNode }) {
+  const returnTo = useHistoryReturn();
   const qc = useQueryClient();
   const me = useMe();
   const playerId = usePlayerId();
@@ -101,7 +105,7 @@ function Lobby({ game, notice }: { game: OnlineGame; notice?: ReactNode }) {
     mutationFn: () => api(`/api/play/${game.id}`, { method: "DELETE" }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["play"] });
-      navigate("/play", { replace: true });
+      navigate(returnTo, { replace: true });
     },
   });
   const isHost = !!playerId && game.host === playerId;
@@ -138,7 +142,7 @@ function Lobby({ game, notice }: { game: OnlineGame; notice?: ReactNode }) {
   return (
     <main className="page lobby">
       <div className="lobby-top">
-        <BackLink inline to="/play" label="Back to Play online" text="Play online" />
+        <BackLink inline to={returnTo} label={returnTo === "/play" ? "Back to Play online" : "Back to game history"} text={returnTo === "/play" ? "Play online" : "Game history"} />
         <span className="lobby-group">{game.playgroup ? `${game.playgroup}, counts toward group stats` : "Not counted in group stats"}</span>
       </div>
       {notice}

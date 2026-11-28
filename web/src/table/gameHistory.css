@@ -22,3 +22,10 @@
 
 .gh-select { display: flex; align-items: center; gap: 12px; min-height: 44px; }
 .gh-select input { width: 20px; height: 20px; }
+
+.gh-controls[open] { display: flex; flex-direction: column; gap: 16px; }
+.gh-commanders { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; }
+.gh-commander { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.gh-commander > img, .gh-art-placeholder { width: 76px; height: 58px; border-radius: 8px; object-fit: cover; flex-shrink: 0; background: var(--raised); }
+.gh-commander > span:last-child { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.gh-commander > span > span { color: var(--dim); font-size: var(--t-label); }

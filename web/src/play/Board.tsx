@@ -1,3 +1,4 @@
+import { useHistoryReturn } from "./historyReturn";
 // The online board, to the Night table artboards (design/screens/PlayBoard, PlayBoardPhone).
 // Laptop: opponents across the top on their commander art, a turn strip with the stop ladder,
 // your rows, then piles, commander, hand fan and portrait; a collapsible rail holds the stack,
@@ -237,6 +238,7 @@ interface Control {
 // ── the board ──────────────────────────────────────────────────────────────
 
 export function Board({ id, live, watch = false, phaseBoard = false }: { id: string; live: boolean; watch?: boolean; phaseBoard?: boolean }) {
+  const leaveTo = useHistoryReturn(watch ? "/play/watch" : "/play");
   const [msg, setMsg] = useState<ViewMessage | null>(null);
   const [watchStatus, setWatchStatus] = useState<WatchStatus | null>(null);
   // Watching: the seat at the bottom of the board.
@@ -291,7 +293,7 @@ export function Board({ id, live, watch = false, phaseBoard = false }: { id: str
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const endSolo = async () => { setEndingSolo(true); try { await api(`/api/play/${id}/end`, { method: "POST" }); navigate("/play"); } catch (e) { setError(e instanceof Error ? e.message : String(e)); setEndingSolo(false); } };
+  const endSolo = async () => { setEndingSolo(true); try { await api(`/api/play/${id}/end`, { method: "POST" }); navigate(leaveTo); } catch (e) { setError(e instanceof Error ? e.message : String(e)); setEndingSolo(false); } };
 
   // Older servers: full control and stops kept on this device. Newer ones keep them per account
   // (the view's `turns`); these then only carry settings over to the account once.
@@ -1659,7 +1661,7 @@ export function Board({ id, live, watch = false, phaseBoard = false }: { id: str
   // The big button and its partner.
   const controls = ((): { primary: Control | null; secondary: Control | null } => {
     // You're out and the game goes on (GRareRules): keep watching, or leave.
-    if (youreOut && !settingsOpen) return { primary: { label: "Keep watching", run: () => setWatchOn(true) }, secondary: solo ? { label: "End game", run: () => { setWatchOn(true); setSettings("concede"); } } : { label: "Leave", run: () => navigate("/play") } };
+    if (youreOut && !settingsOpen) return { primary: { label: "Keep watching", run: () => setWatchOn(true) }, secondary: solo ? { label: "End game", run: () => { setWatchOn(true); setSettings("concede"); } } : { label: "Leave", run: () => navigate(leaveTo) } };
     if (view.over || you === null || (meOut && !settingsOpen)) return { primary: null, secondary: null };
     // Your own reveal stays up until you've read it, so everyone can (GLibrary's reveal-until: the
     // engine asks nothing when the rest go to the bottom at random).
@@ -2203,7 +2205,7 @@ export function Board({ id, live, watch = false, phaseBoard = false }: { id: str
         </button>
       )}
       {view.over && !watch && (
-        <Link to="/play" className="button pb-secondary outline">Back to Play online</Link>
+        <Link to={leaveTo} className="button pb-secondary outline">{leaveTo === "/play" ? "Back to Play online" : watch ? "Back to Watch" : "Back to game history"}</Link>
       )}
     </>
   );
@@ -2276,7 +2278,7 @@ export function Board({ id, live, watch = false, phaseBoard = false }: { id: str
     </span>
   ) : null;
 
-  const leaveTo = watch ? "/play/watch" : "/play";
+
   const watchControls = (compact: boolean) =>
     watch && watchStatus ? (
       <WatchControls id={id} status={watchStatus} view={view} seats={seats} art={art} pov={bottom} onPov={setPov} send={sendWatch} compact={compact} />

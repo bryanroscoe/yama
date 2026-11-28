@@ -17,12 +17,14 @@ import { exportLink } from "../download";
 import { percent, fmtMonth } from "@yama/core";
 import { foldCommanders, playerKeys, readGames, type Rival } from "./groupGames";
 import { BugButton } from "../bugs/BugButton";
+import { GameHistoryPage } from "../table/GameHistory";
 
 export function GroupPage() {
   const groups = useQuery({ queryKey: ["playgroups"], queryFn: ({ signal }) => api<Playgroup[]>("/api/playgroups", { signal }) });
   const [params, setParams] = useSearchParams();
   const selected = params.get("playgroup");
-  const setSelected = (id: string) => setParams({ playgroup: id });
+  const view = params.get("view") === "stats" ? "stats" : "games";
+  const setSelected = (id: string) => setParams({ playgroup: id, view });
   const group = groups.data?.find((g) => g.id === selected) ?? groups.data?.[0];
   const advanced = useAdvanced();
   const none = groups.data?.length === 0;
@@ -33,7 +35,7 @@ export function GroupPage() {
 
   return (
     <main className="page group-page">
-      <nav className="row" aria-label="Playgroup games"><Link to={group ? `/table/games?playgroup=${encodeURIComponent(group.id)}` : "/table/games"}>{group ? `All games in ${group.name}` : "Game history"}</Link><Link to="/table/games?filter=ungrouped">Assign past games</Link></nav>
+      {group && <nav className="grp-views" aria-label="Playgroup view"><Link aria-current={view === "games" ? "page" : undefined} to={`/group?playgroup=${encodeURIComponent(group.id)}&view=games`}>Games</Link><Link aria-current={view === "stats" ? "page" : undefined} to={`/group?playgroup=${encodeURIComponent(group.id)}&view=stats`}>Stats</Link></nav>}
       <ErrorText error={groups.error} />
       {none && (
         <>
@@ -42,19 +44,12 @@ export function GroupPage() {
           <GroupActions />
         </>
       )}
-      {group && (
-        <GroupDetail
-          key={group.id}
-          group={group}
-          switcher={
-            groups.data && groups.data.length > 1 ? (
-              <select className="grp-switch" value={group.id} onChange={(e) => setSelected(e.target.value)} aria-label="Playgroup">
-                {groups.data.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-              </select>
-            ) : null
-          }
-        />
-      )}
+      {group && (view === "games" ? <>
+        <div className="grp-name"><h1>{group.name}</h1>{groups.data && groups.data.length > 1 && <select className="grp-switch" value={group.id} onChange={(e) => setSelected(e.target.value)} aria-label="Playgroup">{groups.data.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select>}<BugButton /></div>
+        <GameHistoryPage key={group.id} embeddedGroup={group} />
+      </> : <GroupDetail key={group.id} group={group} switcher={groups.data && groups.data.length > 1 ? <select className="grp-switch" value={group.id} onChange={(e) => setSelected(e.target.value)} aria-label="Playgroup">{groups.data.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select> : null} />)}
+      <details className="grp-manage" key={`settings-${group?.id}`}><summary>Members, sharing and settings</summary>
+      {group && <GroupShare group={group} />}
       <div className="grp-pair">
         {/* Keyed by group: a name being typed or an error shown never carries over to another group. */}
         {group && <Members key={group.id} group={group} />}
@@ -68,8 +63,32 @@ export function GroupPage() {
           still loading the form is in neither place, so it can't move under someone typing; a
           list that never loaded gets it here. A failed refresh keeps the list it had. */}
       {(groups.data ? groups.data.length > 0 : groups.isError) && <GroupActions />}
+      </details>
     </main>
   );
+}
+
+function GroupShare({ group }: { group: Playgroup }) {
+  const [shared, setShared] = useState(false);
+  const share = async () => {
+    const text = `Join ${group.name} on Yama with the code ${group.join_code}.`;
+    try {
+      if ("share" in navigator) await navigator.share({ title: group.name, text });
+      else {
+        await (navigator as Navigator).clipboard.writeText(group.join_code);
+        setShared(true);
+      }
+    } catch {
+      /* the share sheet was closed */
+    }
+  };
+  return (<div className="grp-code">
+          <span className="grp-code-text">
+            <span>Join code</span>
+            <b>{group.join_code}</b>
+          </span>
+          <Button onClick={() => void share()}>{shared ? "Copied" : "Share"}</Button>
+        </div>);
 }
 
 /** "Terra" from "Terra, Herald of Hope". */
@@ -81,7 +100,6 @@ function GroupDetail({ group, switcher }: { group: Playgroup; switcher: ReactNod
   const [playerCount, setPlayerCount] = useState<number | null>(null);
   const stats = useQuery({ queryKey: ["stats", group.id, playerCount], queryFn: ({ signal }) => api<PlaygroupStats>(`/api/playgroups/${group.id}/stats${playerCount === null ? "" : `?player_count=${playerCount}`}`, { signal }) });
   const games = useQuery({ queryKey: ["games", "group", group.id], queryFn: ({ signal }) => api<GameRow[]>(`/api/games?playgroup=${group.id}`, { signal }) });
-  const [shared, setShared] = useState(false);
   const s = stats.data;
   const keys = playerKeys(group.members);
   const myKey = keys.account(me?.id);
@@ -111,18 +129,7 @@ function GroupDetail({ group, switcher }: { group: Playgroup; switcher: ReactNod
     artOf(rivalArt(read.beatsMe)),
     artOf(rivalArt(read.iBeat)),
   ].filter((a) => !!a);
-  const share = async () => {
-    const text = `Join ${group.name} on Yama with the code ${group.join_code}.`;
-    try {
-      if ("share" in navigator) await navigator.share({ title: group.name, text });
-      else {
-        await (navigator as Navigator).clipboard.writeText(group.join_code);
-        setShared(true);
-      }
-    } catch {
-      /* the share sheet was closed */
-    }
-  };
+
 
   return (
     <>
@@ -159,13 +166,7 @@ function GroupDetail({ group, switcher }: { group: Playgroup; switcher: ReactNod
             </div>
           )}
         </div>
-        <div className="grp-code">
-          <span className="grp-code-text">
-            <span>Join code</span>
-            <b>{group.join_code}</b>
-          </span>
-          <Button onClick={() => void share()}>{shared ? "Copied" : "Share"}</Button>
-        </div>
+
       </div>
 
       <Field label="Players per game">
@@ -312,7 +313,7 @@ function GroupDetail({ group, switcher }: { group: Playgroup; switcher: ReactNod
             </section>
           </div>
           {credited.length > 0 && <p className="small dim grp-credit">{artCredits(credited.map((c) => c!.artist))}</p>}
-          <GroupStats s={s} />
+          <details className="grp-manage"><summary>Turn order and more stats</summary><GroupStats s={s} /></details>
         </>
       )}
     </>

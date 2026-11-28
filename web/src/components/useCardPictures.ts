@@ -45,7 +45,7 @@ export async function everyPage(query: string): Promise<SearchResult["cards"]> {
 }
 
 /** The card a name means: its whole name, or one face of a multi-face card. */
-function matches(card: SearchResult["cards"][number], name: string) {
+export function matchesPictureCard(card: SearchResult["cards"][number], name: string) {
   const want = name.toLowerCase();
   const full = card.name.toLowerCase();
   return full === want || full.split(" // ").includes(want);
@@ -72,7 +72,7 @@ export function useCardPictures(names: (string | null | undefined)[]): Map<strin
   batches.forEach((batch, i) => {
     const cards = results[i]?.data ?? [];
     for (const name of batch) {
-      const image = cards.find((c) => matches(c, name))?.image_normal;
+      const image = cards.find((c) => matchesPictureCard(c, name))?.image_normal;
       if (image) found.set(name, image);
     }
   });
