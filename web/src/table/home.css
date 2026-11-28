@@ -726,6 +726,13 @@ a.rg-row:focus-visible {
   font-size: var(--t-sm);
   padding-top: 2px;
 }
+/* Long player names and knockout results need separate rows on a phone. */
+@media (max-width: 599px) {
+  .gd-seat { grid-template-columns: 64px minmax(0, 1fr); }
+  .gd-seat-art { grid-row: span 2; }
+  .gd-seat-result { grid-column: 2; text-align: left; overflow-wrap: anywhere; }
+}
+
 /* On a phone the art sits above the title, so the title and its facts get the full width. */
 @media (max-width: 599px) {
   .gd-head {

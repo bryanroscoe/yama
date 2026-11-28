@@ -454,3 +454,8 @@ Game history can show one playgroup's complete paginated history, including game
 Recorders can select up to 50 finished table games on a history page and assign them to a playgroup they belong to, move them to another group, or remove the group. An individual game has **Edit playgroup and players**, including games imported or corrected previously. Choose an existing group member to connect a guest seat to their account, or enter a guest name. Group membership remains managed on the playgroup page. Other members may view the history; editing remains with the recorder.
 
 These online corrections preserve results, seat positions and gameplay events. They check the reviewed snapshot, save a whole batch atomically, and retry without duplicating the correction. Old offline game snapshots cannot overwrite corrected records. Refresh the editor explicitly after a conflicting change.
+
+MCP can stage assignment of up to 50 explicit finished table games recorded by the caller to
+an existing playgroup, optionally correcting seats to exact, unambiguous member names from
+that group. Stored players stay by default. Approval uses the online history editor's atomic
+snapshot checks, audit and offline-write fencing; results and events stay unchanged.

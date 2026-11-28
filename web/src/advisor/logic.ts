@@ -310,6 +310,7 @@ export function toolActivity(name: string): string {
     case "update_deck":
     case "remove_wish":
     case "split_playgroup":
+    case "assign_games_to_playgroup":
     case "create_container":
     case "remove_from_collection":
     case "edit_copies":

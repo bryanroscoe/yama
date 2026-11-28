@@ -36,6 +36,8 @@ use std::fmt::Write as _;
 
 mod preview;
 mod playgroups;
+mod assign_games;
+pub(super) use assign_games::prepare as assign_games_to_playgroup;
 pub(super) use playgroups::split as split_playgroup;
 use preview::ChangePreview;
 
@@ -217,10 +219,7 @@ pub(super) async fn staged_before(st: &AppState, user: &User, via: &Via, op: &Op
         sqlx::query_as("SELECT id, summary, detail, status, op_hash FROM assistant_changes WHERE owner_id = ? AND op_id = ?").bind(&user.id).bind(op.id).fetch_optional(&st.pool).await?;
     let Some((id, summary, detail, status, hash)) = row else { return Ok(None) };
     if hash.as_deref() != Some(op.hash.as_str()) {
-        return Err(AppError::bad(format!(
-            "op_id {} was already used for a different request ({summary}, change id {id}). Use a new op_id for a new change. Nothing was staged.",
-            op.id
-        )));
+        return Err(AppError::bad(format!("This op_id was already used for a different request (change id {id}). Use a new op_id. Nothing was staged.")));
     }
     let mut out = format!("Already staged with this op_id; nothing new was staged.\nChange: {summary}\n");
     if let Some(d) = detail.as_deref().filter(|d| !d.trim().is_empty()) {
@@ -3307,6 +3306,7 @@ pub(super) mod staging {
     pub const ADD_WISH: Staging = Staging { kind: "add_wish", apply: |st, user, change, p| Box::pin(apply_add_wish(st, user, change.id, p)) };
     pub const UPDATE_DECK: Staging = Staging { kind: "update_deck", apply: |st, user, _, p| Box::pin(apply_update_deck(st, user, p)) };
     pub const REMOVE_WISH: Staging = Staging { kind: "remove_wish", apply: |st, user, _, p| Box::pin(apply_remove_wish(st, user, p)) };
+    pub const ASSIGN_GAMES: Staging = Staging { kind: "assign_games_to_playgroup", apply: |st, user, change, p| Box::pin(assign_games::apply(st, user, change.id, p)) };
     pub const SPLIT_PLAYGROUP: Staging = Staging { kind: "split_playgroup", apply: |st, user, change, p| Box::pin(playgroups::apply(st, user, change.id, p)) };
     pub const CREATE_CONTAINER: Staging = Staging { kind: "create_container", apply: |st, user, _, p| Box::pin(apply_create_container(st, user, p)) };
     pub const UPDATE_CONTAINER: Staging = Staging { kind: "update_container", apply: |st, user, _, p| Box::pin(apply_update_container(st, user, p)) };

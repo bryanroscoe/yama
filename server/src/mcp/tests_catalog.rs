@@ -396,6 +396,7 @@ fn isolation_cases(f: &Fixture) -> Vec<(&'static str, Value, ForOwner)> {
     let deck = &f.deck;
     let list = "Commander\n1 Test Commander\nDeck\n1 Sol Ring\n98 Forest";
     vec![
+        ("assign_games_to_playgroup", json!({"playgroup":"group-a","games":["game-a"]}), Works),
         ("deck", json!({"deck": deck}), Shows),
         ("deck_analysis", json!({"deck": deck}), Works),
         ("deck_history", json!({"deck": deck}), Works),
