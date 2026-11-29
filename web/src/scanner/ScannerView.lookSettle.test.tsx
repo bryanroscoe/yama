@@ -48,14 +48,14 @@ const bundle = (): BundleInfo => ({
 });
 
 /** The printings the server lists, and the artwork found, when a test wants others (the printing lists are cached per artwork). */
-const listed = vi.hoisted(() => ({ printings: null as Printing[] | null, art: "ill-signet", score: 0.93, rival: null as number | null }));
+const listed = vi.hoisted(() => ({ printings: null as Printing[] | null, art: "ill-signet", score: 0.93, rival: null as number | null, sameArt: true }));
 /** The timing records sent (diagnostics on). */
 const timings = vi.hoisted(() => [] as Record<string, unknown>[]);
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
   api: (path: string, opts?: { json?: unknown }) => {
     if (path === "/api/scan/bundle?can=cuts,settle") return Promise.resolve(bundle());
-    if (path.startsWith("/api/scan/printings")) return Promise.resolve({ same_art: true, printings: listed.printings ?? printings });
+    if (path.startsWith("/api/scan/printings")) return Promise.resolve({ same_art: listed.sameArt, printings: listed.printings ?? printings });
     if (path === "/api/scan/diagnostics/timings") {
       timings.push(opts?.json as Record<string, unknown>);
       return Promise.resolve({ id: "t" });
@@ -194,6 +194,7 @@ beforeEach(() => {
   listed.art = "ill-signet";
   listed.score = 0.93;
   listed.rival = null;
+  listed.sameArt = true;
   look.ocrGate = null;
   look.gate = null;
   timings.length = 0;
@@ -847,5 +848,61 @@ describe("old cards (docs/scanner.md, \"Old cards\")", () => {
     await until(() => (order().length === 3 ? true : null), "the printings");
     await wait(100);
     expect(await why()).not.toContain("before cards carried collector numbers");
+  });
+});
+
+// Bryan, 29 Nov 2026: "a scanning mode that does not care about exact printing but just tries to get
+// close like the other proxy ones". A real card, filed in its finish, settled as a proxy is.
+describe("Fast printing (Scan settings)", () => {
+  it("files a real card under the plainest printing near the look's best without reading its line", async () => {
+    localStorage.setItem("yama.scan.fastPrinting", "1");
+    listed.printings = [{ ...printings[0]!, set_type: "promo", promo_types: ["prerelease"] }, { ...printings[1]!, set_type: "commander" }, { ...printings[2]!, set_type: "commander" }];
+    listed.art = "ill-fast-plain";
+    look.scores = { "p-new": 0.55, "p-mid": 0.5, "p-old": 0.3 };
+    // A line naming another printing exactly: never read.
+    look.line = "236 C C19 EN";
+    const accepted = scanner({ autoAdd: true, finish: "nonfoil" });
+    await scanPhoto("look-v1");
+    await until(() => (accepted.length ? accepted : null), "the card filed by itself");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-mid" });
+    expect(accepted[0]!.finish).not.toBe("proxy");
+    expect(look.reads).toBe(0);
+    const t = await until(() => timings[0], "the timing record");
+    expect(t).toMatchObject({ outcome: "filed", printing: "art" });
+    expect(t.detail).toMatchObject({ printing_mode: "fast" });
+  });
+
+  it("keeps to the border a real card's edge plainly shows", async () => {
+    localStorage.setItem("yama.scan.fastPrinting", "1");
+    listed.printings = printings.map((p) => ({ ...p, set_type: "commander", border_color: p.scryfall_id === "p-old" ? "white" : "black" }));
+    listed.art = "ill-fast-border";
+    look.scores = { "p-new": 0.6, "p-mid": 0.55, "p-old": 0.4 };
+    edge.border = "white";
+    const accepted = scanner({ autoAdd: true, finish: "nonfoil" });
+    await scanPhoto("look-v1");
+    await until(() => (accepted.length ? accepted : null), "the card filed by itself");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-old" });
+  });
+
+  it("takes the plainest at once when the printings don't share one art (no look to run)", async () => {
+    localStorage.setItem("yama.scan.fastPrinting", "1");
+    listed.printings = [{ ...printings[0]!, set_type: "promo", promo_types: ["prerelease"] }, { ...printings[1]!, set_type: "commander" }, { ...printings[2]!, set_type: "commander" }];
+    listed.art = "ill-fast-mixed";
+    listed.sameArt = false;
+    const accepted = scanner({ autoAdd: true, finish: "nonfoil" });
+    await scanPhoto("look-v1");
+    await until(() => (accepted.length ? accepted : null), "the card filed by itself");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-mid" });
+    expect(look.asked).toEqual([]);
+  });
+
+  it("is off by default: the same card waits for its line under the look that only orders", async () => {
+    listed.art = "ill-fast-off";
+    look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
+    const accepted = scanner({ autoAdd: true, finish: "nonfoil" });
+    await scanPhoto("look-v1");
+    await until(() => (look.reads > 0 ? true : null), "the collector line read");
+    await wait(200);
+    expect(accepted).toEqual([]);
   });
 });

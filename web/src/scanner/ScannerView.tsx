@@ -35,7 +35,7 @@ import { holdSound } from "../sound";
 import { BUZZ, filedBuzz, filedSound, playPriceSound, playScanSound, setSoundsOn, setWorthThreshold, soundsOn, unlockSound, worthThreshold, type ScanSound } from "./sounds";
 import { byBorder, proxyBorder, readBorder, type BorderRead } from "./border";
 import { Provisional, type LaterWay } from "./later";
-import { cardFirstOn, feedbackByPriceOn, setCardFirst, setFeedbackByPrice, setTieByPrice, tieByPriceOn } from "./prefs";
+import { cardFirstOn, fastPrintingOn, feedbackByPriceOn, setCardFirst, setFastPrinting, setFeedbackByPrice, setTieByPrice, tieByPriceOn } from "./prefs";
 import type { WireFrame } from "./look";
 import { choosePrinting, nothingToRead, printingOptions, type Choice } from "./printings";
 import type { ArtMatch, Handed, Recognition, RemoteEmbed } from "./recognizer";
@@ -871,10 +871,16 @@ function ScannerScreen({
   const byPriceRef = useRef(false);
   byPriceRef.current = byPrice && !identityOnly;
   const [cardFirst, setCardFirstNow] = useState(cardFirstOn);
+  // Fast printing (Scan settings, prefs.ts): a real card's printing settled as a proxy's is, the
+  // plainest that looks about as close as the closest (look.ts `proxyPick`), without reading its
+  // collector line. `quick`: this card's printing is settled that way, for a proxy or Fast printing.
+  const [fastPrinting, setFastPrintingNow] = useState(fastPrintingOn);
+  const quick = !identityOnly && (finish === "proxy" || fastPrinting);
   const laterOffered = !identityOnly && !!onAccept && !!onProvisional;
   const laterRef = useRef(false);
-  // Not for a proxy: nothing is left to read once it has gone, and its art settles it at once.
-  laterRef.current = laterOffered && cardFirst && finish !== "proxy";
+  // Not settled quickly (a proxy, Fast printing): nothing is left to read once it has gone, and
+  // its art settles it at once.
+  laterRef.current = laterOffered && cardFirst && !quick;
   const [tieOn, setTieOn] = useState(tieByPriceOn);
   const tieRef = useRef(false);
   tieRef.current = tieOn && !identityOnly;
@@ -882,6 +888,13 @@ function ScannerScreen({
   autoAddRef.current = autoAdd;
   const finishRef = useRef(finish);
   finishRef.current = finish;
+  const fastRef = useRef(fastPrinting);
+  fastRef.current = fastPrinting;
+  /**
+   * How the found card's printing is settled now, read afresh at each step since either can change
+   * while it's worked out: "proxy" (Proxy finish), "fast" (Fast printing) or "exact".
+   */
+  const printingPath = (): "proxy" | "fast" | "exact" => (identityOnly ? "exact" : finishRef.current === "proxy" ? "proxy" : fastRef.current ? "fast" : "exact");
   /** A provisional row whose card still lies in view, read by the read loop (card first). */
   const heldLater = useRef<HeldLater | null>(null);
   useEffect(() => () => heldLater.current?.end(), []);
@@ -2518,22 +2531,26 @@ function ScannerScreen({
    * The list comes back whole and in the server's order, the look runs again over all of it, and
    * its timing record forgets a way the new finish doesn't count (Codex reviews of #225). A printing
    * the person picked stays, as does a list they're choosing from, a card said to be wrong and
-   * one being corrected.
+   * one being corrected. Turning Fast printing on or off does the same (its printing is settled
+   * the quick way, or read exactly, from then on).
    */
-  const finishWas = useRef(finish);
+  const pathNow = identityOnly ? "exact" : finish === "proxy" ? "proxy" : fastPrinting ? "fast" : "exact";
+  const finishWas = useRef(pathNow);
   /** The look's result when the finish last changed: it's from before, so it settles nothing. */
   const staleLook = useRef<typeof look>(null);
   useEffect(() => {
     const was = finishWas.current;
-    finishWas.current = finish;
-    if ((was === "proxy") === (finish === "proxy") || identityOnly) return;
+    finishWas.current = pathNow;
+    if (was === pathNow || identityOnly) return;
     const seq = foundSeq.current;
     setCloseup((c) => (c === "collector" ? null : c));
     const cur = foundRef.current;
     if (!cur || cur.misread || cur.correcting || cur.outside || !cur.options) return;
     if (cur.chosen && cur.how === "picked") return;
     if (!cur.chosen && lookTouched === seq) return;
-    if (finish === "proxy") cur.timing?.madeProxy();
+    // Settled quickly now (a proxy, Fast printing): a way read before no longer counts; settled
+    // exactly now: the art's quick settle no longer counts.
+    if (pathNow !== "exact") cur.timing?.madeProxy();
     else cur.timing?.madeReal();
     lookWeighed.current = null;
     // A tie by price is weighed afresh for the new finish too (none for a proxy; Codex review of #225).
@@ -2545,9 +2562,9 @@ function ScannerScreen({
     setLook(null);
     const query = cur.art ? { art: cur.art.illustrationId, id: cur.art.id } : { name: cur.name };
     void settle(seq, fresh, query, cur.shot ?? null, cur.known);
-    // settle, stopLook and lookTouched as they are at the switch; only the finish starts this.
+    // settle, stopLook and lookTouched as they are at the switch; only the way it's settled starts this.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [finish, identityOnly]);
+  }, [pathNow, identityOnly]);
 
   /** The found card (its seq) whose finished look has been weighed for settling by look: once each. */
   const lookWeighed = useRef<number | null>(null);
@@ -2564,10 +2581,12 @@ function ScannerScreen({
   // on, acts on it (a switch takes effect at once: Codex review of #178).
   useEffect(() => {
     const f = found;
-    // A proxy: the closest by look once it ends, with no lead needed and nothing read to weigh,
-    // since the collector line isn't read (docs/plans/proxy-scanning.md). A look that ended
-    // without scoring two still settles, on the plainest in the list of its border's colour.
-    if (!identityOnly && finishRef.current === "proxy") {
+    // A proxy, or any card with Fast printing: the plainest close by look once it ends, with no
+    // lead needed and nothing read to weigh, since the collector line isn't read
+    // (docs/plans/proxy-scanning.md). A look that ended without scoring two still settles, on the
+    // plainest in the list of its border's colour.
+    const path = printingPath();
+    if (path !== "exact") {
       if (!look || look === staleLook.current || look.seq !== foundSeq.current || lookWeighed.current === look.seq) return;
       if (!f || phase !== "found" || f.chosen || f.misread || f.correcting || f.outside || !f.options || f.options.length < 2 || !f.sameArt || wrongOpen || paused) return;
       lookWeighed.current = look.seq;
@@ -2576,7 +2595,7 @@ function ScannerScreen({
       const hit = proxyPick(f.options, look.scores, f.proxyBorder ?? null);
       if (!hit) return;
       const lead = lookLead(f.options, look.scores)?.lead;
-      f.rec?.note("lookSettle", { settled: true, option: "proxy", id: hit.scryfall_id, set: hit.set_code, number: hit.collector_number, lead: lead == null ? null : Math.round(lead * 1000) / 1000 });
+      f.rec?.note("lookSettle", { settled: true, option: path, id: hit.scryfall_id, set: hit.set_code, number: hit.collector_number, lead: lead == null ? null : Math.round(lead * 1000) / 1000 });
       setFound((cur) => {
         if (!cur || foundSeq.current !== seq || cur.chosen || cur.misread || cur.correcting || !cur.options?.includes(hit)) return cur;
         return { ...cur, chosen: hit, how: "art", sure: true, settledId: hit.scryfall_id, picking: false };
@@ -2626,7 +2645,7 @@ function ScannerScreen({
     buzzFound();
     // buzz and readsOther read refs; the rest is listed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [look, found, phase, wrongOpen, paused, identityOnly, lookNow, lookTouched, modelsInfo, readArrived, finish]);
+  }, [look, found, phase, wrongOpen, paused, identityOnly, lookNow, lookTouched, modelsInfo, readArrived, finish, fastPrinting]);
 
   /** The found card (its seq) a tie by price was weighed for: once each. */
   const tieWeighed = useRef<number | null>(null);
@@ -2709,9 +2728,13 @@ function ScannerScreen({
       // A proxy (docs/plans/proxy-scanning.md): its collector line may be blank, wrong or say "Not
       // for sale", and its border is whatever its maker printed, so neither is read or weighed; its
       // art and the printing look settle it. Read afresh at each step, since the finish can change
-      // while the printings load (Codex review of #225).
-      const proxyNow = () => finishRef.current === "proxy";
-      const readNow = () => (read && sameCamera() && !proxyNow() ? startFirstRead(read, ocrEngine, () => foundSeq.current === seq && sameCamera()) : null);
+      // while the printings load (Codex review of #225). Fast printing settles a real card the
+      // same way (`quickNow`), its line unread since that takes seconds; its border, a real one,
+      // is read as for any card.
+      const proxyNow = () => printingPath() === "proxy";
+      const quickNow = () => printingPath() !== "exact";
+      if (f.timing && printingPath() === "fast") f.timing.detail.printing_mode = "fast";
+      const readNow = () => (read && sameCamera() && !quickNow() ? startFirstRead(read, ocrEngine, () => foundSeq.current === seq && sameCamera()) : null);
       // The collector line is read now, from the view the card was named in, while the printings
       // load (startFirstRead); it's weighed below once they're known, or stopped if not needed.
       // Not for art the bundle knows in one printing: almost always all there is, so it waits to
@@ -2761,8 +2784,9 @@ function ScannerScreen({
         }
         // A proxy's border is whatever its maker printed, which is what it copies: read by most of
         // its sides, it orders the printings sharing the art (look.ts `proxyPick`), ruling none out.
+        // With Fast printing a real card's border, read above, orders them the same way.
         const proxyRead = read && sameCamera() && proxyNow() && how.border !== false ? readBorder(read.image, read.quad) : null;
-        const proxyEdge = proxyRead ? proxyBorder(proxyRead) : null;
+        const proxyEdge = proxyRead ? proxyBorder(proxyRead) : quickNow() ? (border?.border ?? null) : null;
         if (proxyRead) {
           f.rec?.note("proxyBorder", { ...proxyRead, proxy: proxyEdge });
           if (f.timing) f.timing.detail.border = proxyEdge ?? "unsure";
@@ -2800,13 +2824,15 @@ function ScannerScreen({
         // Several printings share the art and none is settled: the look compares them (look.ts),
         // alongside the collector line's read, to order the list should a tap be needed.
         if (!choice.chosen && opts.sameArt) startLook.current(seq, f, opts.printings);
-        // A proxy with no look to run (off, not loaded, too few pictures): the plainest in the list
-        // of its border's colour (look.ts `proxyPick`), since every printing with its art looks
-        // right. With a look, it settles when that ends.
-        if (proxyNow() && !choice.chosen && opts.sameArt && lookRun.current?.seq !== seq) {
+        // A proxy (or Fast printing) with no look to run (off, not loaded, too few pictures): the
+        // plainest in the list of its border's colour (look.ts `proxyPick`), since every printing
+        // with its art looks right. With a look, it settles when that ends. A card named by its
+        // title or name, whose printings don't share one art (no look to run), takes the plainest
+        // too rather than waiting for a tap: close is what's asked for, and Wrong printing is there.
+        if (quickNow() && !choice.chosen && (!opts.sameArt || lookRun.current?.seq !== seq)) {
           const hit = proxyPick(choice.options, undefined, proxyEdge);
           if (hit) {
-            f.rec?.note("lookSettle", { settled: true, option: "proxy", id: hit.scryfall_id, set: hit.set_code, number: hit.collector_number, lead: null });
+            f.rec?.note("lookSettle", { settled: true, option: printingPath(), id: hit.scryfall_id, set: hit.set_code, number: hit.collector_number, lead: null });
             update({ options: [hit, ...choice.options.filter((p) => p !== hit)], chosen: hit, how: "art", sure: true, settledId: hit.scryfall_id });
           }
         }
@@ -2823,8 +2849,9 @@ function ScannerScreen({
         const { reads, quality, times, skipped } = await first.done;
         if (skipped) ev.markUnread();
         if (foundSeq.current !== seq) return;
-        // Made a proxy while it read: its line is never weighed (the finish's own effect settles it).
-        if (finishRef.current === "proxy") {
+        // Made a proxy (or Fast printing turned on) while it read: its line is never weighed (the
+        // switch's own effect settles it).
+        if (quickNow()) {
           update({ reading: false });
           return;
         }
@@ -3415,9 +3442,10 @@ function ScannerScreen({
             // card's art leads its retro-framed lookalikes by too little (Bryan's dual lands, 28 Nov
             // 2026: Savannah's art and its title read "Sava)ah" agreed on the first frame, and it
             // waited 16 s for a typed name; docs/scanner.md, "Proxies: what the card shows").
-            const proxyHere = finishRef.current === "proxy" && !identityOnly;
+            // Fast printing too: close is all it asks for, and a wrong card is one tap (Wrong card).
+            const quickHere = printingPath() !== "exact";
             const fused = fuseTitle(artUnknown ? [] : ranked, title, {
-              agree: (identityOnly || proxyHere) && !heldName ? (match) => !requiresArtTitle(match) : undefined,
+              agree: (identityOnly || quickHere) && !heldName ? (match) => !requiresArtTitle(match) : undefined,
             });
             if (gateRead && fused.kind !== "none") gateRead.key = fused.kind === "art" ? fused.match.name : fused.name;
             // The title overruled the art: it named a card other than the art's best match.
@@ -3820,7 +3848,7 @@ function ScannerScreen({
   // the line from whole-card frames while the card is held (below), whether it was found by its
   // art, read from its text or typed by name (Bryan, 15 Nov 2026), and only then, with close-ups
   // on, ask for the close-up box. Without close-ups, the picker asks.
-  const unsettled = live && phase === "found" && !identityOnly && finish !== "proxy" && !found?.lineless && !!found?.options && found.options.length > 1 && !found.chosen && !found.reading && !found.outside;
+  const unsettled = live && phase === "found" && !identityOnly && !quick && !found?.lineless && !!found?.options && found.options.length > 1 && !found.chosen && !found.reading && !found.outside;
   // Not while "Wrong card" is open: the person is saying it isn't this card.
   const readWhileHeld = unsettled && !closeup && !paused && !wrongOpen;
   /** The card being read. A new card, any change to it, or a retry (holdRun) starts a fresh attempt. */
@@ -4222,7 +4250,7 @@ function ScannerScreen({
   }, [chosen, identityOnly]);
   // Card first, printing after: Add files the card now, provisional, its printing worked out after
   // (not a correction of a card already filed, a printing said to be wrong, or a rescan of one card).
-  const laterNow = laterOffered && cardFirst && finish !== "proxy" && !!found && !found.correcting && !found.misread && !found.outside && !single && !(found.method === "name" && found.confidence === 1);
+  const laterNow = laterOffered && cardFirst && !quick && !!found && !found.correcting && !found.misread && !found.outside && !single && !(found.method === "name" && found.confidence === 1);
   const ready = identityOnly || !!chosen || laterNow;
   // Another card took this one's place while its printing was read: the scanner is still on this one.
   const stillOn = phase === "found" && !!found && !holding && anotherAt != null && anotherAt === foundSeq.current;
@@ -4869,6 +4897,11 @@ function ScannerScreen({
       )}
       {!identityOnly && (
         <PrintingSettings
+          fast={fastPrinting}
+          onFast={(on) => {
+            setFastPrinting(on);
+            setFastPrintingNow(on);
+          }}
           cardFirst={laterOffered ? cardFirst : null}
           tie={tieOn}
           byPrice={byPrice}
@@ -5855,10 +5888,12 @@ function SoundsSetting({ on, worth, prices, onChange, onWorth }: { on: boolean; 
 }
 
 /**
- * The printing options (prefs.ts; docs/scanner.md): card first, printing after (only where the host
+ * The printing options (prefs.ts; docs/scanner.md): fast printing, card first, printing after (only where the host
  * keeps provisional rows: `cardFirst` null hides it), tie by price, and feedback by price. Per device.
  */
 function PrintingSettings({
+  fast,
+  onFast,
   cardFirst,
   tie,
   byPrice,
@@ -5867,6 +5902,8 @@ function PrintingSettings({
   onTie,
   onByPrice,
 }: {
+  fast: boolean;
+  onFast: (on: boolean) => void;
   cardFirst: boolean | null;
   tie: boolean;
   byPrice: boolean;
@@ -5877,6 +5914,14 @@ function PrintingSettings({
 }) {
   return (
     <>
+      <div className="scan-keep">
+        <input id="scan-fast-printing" type="checkbox" checked={fast} onChange={(e) => onFast(e.target.checked)} />
+        <span>
+          <label htmlFor="scan-fast-printing">
+            <strong>Fast printing.</strong> Don't read the set code and number: each card goes in as the plainest printing that looks about as close as the closest, the set's own card before a promo, The List or a reprint in another language, as proxies are. Quicker, and usually right on the frame, but not always the exact printing. Wrong printing changes it. Off unless you turn it on, on this device.
+          </label>
+        </span>
+      </div>
       {cardFirst != null && (
         <div className="scan-keep">
           <input id="scan-card-first" type="checkbox" checked={cardFirst} onChange={(e) => onCardFirst(e.target.checked)} />

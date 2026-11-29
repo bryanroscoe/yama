@@ -178,6 +178,16 @@ describe("a proxy's old card, by its art and a fairly clear title", { timeout: 2
     expect(cam.reads).toBeLessThanOrEqual(2);
   });
 
+  it("is, as a real card with Fast printing (close is all it asks for)", async () => {
+    localStorage.setItem("yama.scan.fastPrinting", "1");
+    cam.title = "Sava)ah";
+    const accepted: ScanCandidate[] = [];
+    act(() => root.render(<Host accepted={accepted} finish="nonfoil" />));
+    await until(() => (accepted.length === 1 ? true : null), "the card named");
+    expect(accepted[0]!.name).toBe("Savannah");
+    expect(cam.reads).toBeLessThanOrEqual(2);
+  });
+
   it("isn't, as a real card: in the collection a fair title alone never names it", async () => {
     cam.title = "Sava)ah";
     const accepted: ScanCandidate[] = [];
