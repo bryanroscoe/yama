@@ -44,7 +44,7 @@ With the finish set to Proxy in the collection scanner:
 - **The collector line isn't read.** No first read, no hold and read, no close-up of the line, no
   "Read the collector number up close". A text read of the line from the card's naming isn't
   weighed either, so a wrong or "Not for sale" line can't settle or reorder anything.
-- **The border isn't read.** A proxy's border is whatever its maker printed.
+- **The border isn't read** to rule printings out. A proxy's border is whatever its maker printed (since 28 Nov, later, a looser read of it orders the choice; see below).
 - **The art settles it.** One printing with the art: that one, as before. Several: the look
   compares them and the closest is settled (`how: "art"`, look.ts `proxyPick`), with no lead
   needed, since printings sharing an artwork all look right for a proxy. With the look off, not
@@ -61,7 +61,7 @@ With the finish set to Proxy in the collection scanner:
   close-up of the line closes, and the art settles it. Made a real copy again: a printing the art
   alone settled is unsettled and its line read as any card's.
 
-**Later the same day** (docs/scanner.md, "Proxies: what the card shows"): measured on Bryan's 437 proxy photos, the closest by look alone had the card's frame on 82.7%. Now the plainest printing within 0.10 of the look's best, of the border colour the card's edge shows (read by most of its sides), is filed: 90.6%, with nothing added to the scan's time. And a proxy is named when its art and a fairly clear title read agree.
+**Later the same day** (docs/scanner.md, "Proxies: what the card shows"): measured on 392 of Bryan's 437 proxy photos (in-sample), the closest by look alone had the card's frame on 82.7%. Now the plainest printing within 0.10 of the look's best, of the border colour the card's edge shows (read by most of its sides), is filed: 90.6%, with nothing added to the scan's time. And a proxy is named when its art and a fairly clear title read agree.
 
 Not changed: a card named by its title alone (printings with different art) still shows the
 picker, since only the person can say which picture theirs is; stage 2 adds "none of these".

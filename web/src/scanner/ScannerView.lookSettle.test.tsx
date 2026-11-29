@@ -884,16 +884,36 @@ describe("Fast printing (Scan settings)", () => {
     expect(accepted[0]).toMatchObject({ scryfall_id: "p-old" });
   });
 
-  it("takes the plainest at once when the printings don't share one art (no look to run)", async () => {
+  // Gemini review, 29 Nov 2026: only the person can say which picture theirs is.
+  it("still shows the picker when the printings don't share one art", async () => {
     localStorage.setItem("yama.scan.fastPrinting", "1");
-    listed.printings = [{ ...printings[0]!, set_type: "promo", promo_types: ["prerelease"] }, { ...printings[1]!, set_type: "commander" }, { ...printings[2]!, set_type: "commander" }];
     listed.art = "ill-fast-mixed";
     listed.sameArt = false;
     const accepted = scanner({ autoAdd: true, finish: "nonfoil" });
     await scanPhoto("look-v1");
-    await until(() => (accepted.length ? accepted : null), "the card filed by itself");
-    expect(accepted[0]).toMatchObject({ scryfall_id: "p-mid" });
-    expect(look.asked).toEqual([]);
+    await until(() => (order().length === 3 ? true : null), "the picker");
+    await wait(100);
+    expect(accepted).toEqual([]);
+  });
+
+  it("opens the picker on Wrong printing rather than settling again", async () => {
+    localStorage.setItem("yama.scan.fastPrinting", "1");
+    listed.art = "ill-fast-wrong";
+    // Its border settles it (the only white one); Wrong printing lists every printing again, with
+    // no look to run.
+    listed.printings = printings.map((p) => ({ ...p, border_color: p.scryfall_id === "p-old" ? "white" : "black" }));
+    edge.border = "white";
+    saveModel("look", "off");
+    look.loaded = "loading";
+    const accepted = scanner({ finish: "nonfoil" });
+    await scanPhoto("off");
+    await click(await until(() => button("More"), "More"));
+    await click(await until(() => button("Wrong printing"), "Wrong printing"));
+    await until(() => document.querySelector(".scan-misread"), "the misread mark");
+    await until(() => (order().length === 3 ? true : null), "the picker");
+    await wait(100);
+    expect(document.querySelector(".scan-printing.is-chosen")).toBeNull();
+    expect(accepted).toEqual([]);
   });
 
   it("is off by default: the same card waits for its line under the look that only orders", async () => {

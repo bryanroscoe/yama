@@ -19,7 +19,7 @@ export const NEWS: NewsEntry[] = [
     date: "2026-11-29",
     title: "Fast printing",
     items: [
-      "A new choice in Scan settings, Fast printing: the scanner skips reading the set code and number and adds the plainest printing that looks about as close as the closest. Quicker and close, not always the exact printing; Wrong printing changes it. The first time you scan, it asks which you'd like.",
+      "A new choice in Scan settings, Fast printing: the scanner skips reading the set code and number and adds the plainest printing that looks about as close as the closest. Quicker and close, not always the exact printing (an extended-art or showcase copy may go in as the regular one); Wrong printing changes it. The first time you scan, it asks which you'd like.",
       "When the scanner can't settle a printing, the one marked \"Looks closest\" is now the set's own card before a promo, The List or a surge-foil twin that looks almost the same.",
       "Proxies pick their printing the same, better way.",
     ],

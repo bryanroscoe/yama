@@ -127,7 +127,7 @@ export function lookLead(options: readonly { scryfall_id: string }[], scores: Lo
 
 /**
  * How far below the look's best a printing may score and still be a proxy's printing when it's
- * plainer (`proxyPick`). On Bryan's 437 proxies (28 Nov 2026) anything from 0.08 to 0.15 did about
+ * plainer (`proxyPick`). On 392 of Bryan's proxies (28 Nov 2026, in-sample) anything from 0.08 to 0.15 did about
  * as well; under 0.05 the look's noise between a set card and its promo twin decides again.
  */
 export const PROXY_PLAIN_WINDOW = 0.1;
@@ -180,7 +180,7 @@ export function plainness(p: PlainFields): number {
  * look), the plainest in the list's order (English, newest first), of the border's colour. Two as
  * plain from one set: the lower collector number, the set's own card before its numbered-after
  * variants (surge foil, scroll, a "b" number), whatever the look says between them.
- * On Bryan's 437 proxies, the printing the card's frame shows: 82.7% by the look's best alone, 90.6%
+ * On 392 of Bryan's proxies (in-sample), the printing the card's frame shows: 82.7% by the look's best alone, 90.6%
  * this way; the exact printing 72.7% and 87.8% [measured, scanner-lab replay of look v1].
  */
 export function proxyPick<P extends { scryfall_id: string } & PlainFields>(options: readonly P[], scores: LookScores | undefined, border: "black" | "white" | null = null): P | null {
