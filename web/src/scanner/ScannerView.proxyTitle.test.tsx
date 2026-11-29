@@ -178,6 +178,16 @@ describe("a proxy's old card, by its art and a fairly clear title", { timeout: 2
     expect(cam.reads).toBeLessThanOrEqual(2);
   });
 
+  // Gemini review, 29 Nov 2026: Fast printing trades the printing's exactness, never the card's.
+  it("isn't, as a real card with Fast printing either", async () => {
+    localStorage.setItem("yama.scan.fastPrinting", "1");
+    cam.title = "Sava)ah";
+    const accepted: ScanCandidate[] = [];
+    act(() => root.render(<Host accepted={accepted} finish="nonfoil" />));
+    await until(() => (cam.reads >= 4 ? true : null), "a second frame's title reads");
+    expect(accepted).toHaveLength(0);
+  });
+
   it("isn't, as a real card: in the collection a fair title alone never names it", async () => {
     cam.title = "Sava)ah";
     const accepted: ScanCandidate[] = [];

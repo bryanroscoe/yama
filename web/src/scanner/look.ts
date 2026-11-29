@@ -83,13 +83,17 @@ export type LookScores = Record<string, number>;
 /**
  * The printing list in look order: the first `readFirst` (put there by a collector-line read) stay
  * as they are, then the rest by look score, best first, and those not scored yet after them in the
- * order they came. Stable, so a list fills in without the unscored ones jumping about.
+ * order they came, except `guess` (`lookGuess`), which goes first of the scored. Stable, so a list
+ * fills in without the unscored ones jumping about.
  */
-export function lookOrder<P extends { scryfall_id: string }>(options: readonly P[], readFirst: number, scores: LookScores | undefined): P[] {
+export function lookOrder<P extends { scryfall_id: string }>(options: readonly P[], readFirst: number, scores: LookScores | undefined, guess: string | null = null): P[] {
   if (!scores || Object.keys(scores).length === 0) return [...options];
   const head = options.slice(0, readFirst);
   const rest = options.slice(readFirst);
   const scored = rest.filter((p) => scores[p.scryfall_id] !== undefined).sort((a, b) => scores[b.scryfall_id]! - scores[a.scryfall_id]!);
+  // The guess (`lookGuess`) first among the scored, the rest by score.
+  const at = guess ? scored.findIndex((p) => p.scryfall_id === guess) : -1;
+  if (at > 0) scored.unshift(...scored.splice(at, 1));
   return [...head, ...scored, ...rest.filter((p) => scores[p.scryfall_id] === undefined)];
 }
 
@@ -123,7 +127,7 @@ export function lookLead(options: readonly { scryfall_id: string }[], scores: Lo
 
 /**
  * How far below the look's best a printing may score and still be a proxy's printing when it's
- * plainer (`proxyPick`). On Bryan's 437 proxies (28 Nov 2026) anything from 0.08 to 0.15 did about
+ * plainer (`proxyPick`). On 392 of Bryan's proxies (28 Nov 2026, in-sample) anything from 0.08 to 0.15 did about
  * as well; under 0.05 the look's noise between a set card and its promo twin decides again.
  */
 export const PROXY_PLAIN_WINDOW = 0.1;
@@ -133,12 +137,20 @@ const ODD_SETS = new Set(["memorabilia", "promo", "token", "funny", "minigame", 
 /** Kinds of set that are reprints in a special frame or package. */
 const SPECIAL_SETS = new Set(["box", "from_the_vault", "spellbook", "premium_deck", "arsenal", "masterpiece", "treasure_chest", "planechase", "archenemy"]);
 
-type PlainFields = Pick<Printing, "lang" | "set_code" | "border_color"> & Partial<Pick<Printing, "digital" | "set_type" | "frame_effects" | "promo_types" | "full_art">>;
+type PlainFields = Pick<Printing, "lang" | "set_code" | "border_color"> & Partial<Pick<Printing, "digital" | "set_type" | "frame_effects" | "promo_types" | "full_art" | "collector_number">>;
+
+/**
+ * Promo types that say nothing about how a printing looks: booster fun, and Universes Beyond,
+ * which Scryfall gives every printing of those sets, the regular card too (29 Nov 2026: with it
+ * special, a Star Trek or Lord of the Rings card tied with its surge-foil twin and the look's noise
+ * decided; docs/scanner.md, "Fast printing").
+ */
+const PLAIN_PROMO_TYPES = new Set(["boosterfun", "universesbeyond"]);
 
 /**
  * How plain a printing is, 0 plainest (docs/scanner.md, "Proxies: what the card shows"): a set's
  * own English paper card 0; a special frame or package (showcase, extended art, borderless, Secret
- * Lair, From the Vault, a promo type other than booster fun) 1; memorabilia (Collectors' Edition,
+ * Lair, From the Vault, a promo type other than booster fun or Universes Beyond) 1; memorabilia (Collectors' Edition,
  * 30th Anniversary, World Championship decks), promos, The List and other languages (Foreign Black
  * Border) 2; Arena or MTGO only 3. A proxy copies some real card, most often the plain one, and
  * nothing on the card can tell a set card from its stamped or listed twin by the look.
@@ -154,7 +166,7 @@ export function plainness(p: PlainFields): number {
     p.border_color === "borderless" ||
     p.border_color === "gold" ||
     p.border_color === "silver" ||
-    (p.promo_types ?? []).some((t) => t !== "boosterfun");
+    (p.promo_types ?? []).some((t) => !PLAIN_PROMO_TYPES.has(t));
   return special ? 1 : 0;
 }
 
@@ -165,8 +177,10 @@ export function plainness(p: PlainFields): number {
  * border, when `border` (border.ts `proxyBorder`) says black or white, drops printings of the other
  * colour (never all of them). Then, of the printings the look scored within PROXY_PLAIN_WINDOW of
  * the best, the plainest (`plainness`), the best scored among those. With fewer than two scored (no
- * look), the plainest in the list's order (English, newest first), of the border's colour.
- * On Bryan's 437 proxies, the printing the card's frame shows: 82.7% by the look's best alone, 90.6%
+ * look), the plainest in the list's order (English, newest first), of the border's colour. Two as
+ * plain from one set: the lower collector number, the set's own card before its numbered-after
+ * variants (surge foil, scroll, a "b" number), whatever the look says between them.
+ * On 392 of Bryan's proxies (in-sample), the printing the card's frame shows: 82.7% by the look's best alone, 90.6%
  * this way; the exact printing 72.7% and 87.8% [measured, scanner-lab replay of look v1].
  */
 export function proxyPick<P extends { scryfall_id: string } & PlainFields>(options: readonly P[], scores: LookScores | undefined, border: "black" | "white" | null = null): P | null {
@@ -181,15 +195,53 @@ export function proxyPick<P extends { scryfall_id: string } & PlainFields>(optio
   const scoredAll = options.filter((p) => Number.isFinite(scoreOf(p)));
   if (scoredAll.length < 2) {
     const pool = ofBorder(options);
-    return pool.reduce<P | null>((best, p) => (!best || plainness(p) < plainness(best) ? p : best), null);
+    const first = pool.reduce<P | null>((best, p) => (!best || plainness(p) < plainness(best) ? p : best), null);
+    return first && lowestInSet(pool, first);
   }
   const top = Math.max(...scored.map((p) => scoreOf(p)!));
   const near = scored.filter((p) => scoreOf(p)! >= top - PROXY_PLAIN_WINDOW);
-  return near.reduce((best, p) => {
+  const best = near.reduce((best, p) => {
     const a = plainness(p);
     const b = plainness(best);
     return a < b || (a === b && scoreOf(p)! > scoreOf(best)!) ? p : best;
   });
+  return lowestInSet(near, best);
+}
+
+/**
+ * Of `pool`, the printing as plain as `pick` from its set with the lowest collector number (by its
+ * digits, then as written): on Bryan's real cards (29 Nov 2026) the lower number was the card held
+ * in 36 of 37 such pairs [measured, scanner-lab replay of look v1 on 104 labelled scans].
+ */
+function lowestInSet<P extends PlainFields>(pool: readonly P[], pick: P): P {
+  const tier = plainness(pick);
+  const twins = pool.filter((p) => p.set_code === pick.set_code && plainness(p) === tier && p.collector_number != null);
+  if (pick.collector_number == null || twins.length < 2) return pick;
+  // Its leading digits ("101b" is 101); none (The List's "2XM-200", a letter prefix, "★"): not
+  // compared, the pick stands.
+  const num = (n: string) => {
+    const m = /^\d+/.exec(n);
+    return m ? Number(m[0]) : null;
+  };
+  if (num(pick.collector_number) == null) return pick;
+  return twins.reduce((low, p) => {
+    const a = num(p.collector_number!);
+    const b = num(low.collector_number!)!;
+    return a != null && (a < b || (a === b && p.collector_number! < low.collector_number!)) ? p : low;
+  }, pick);
+}
+
+/**
+ * The printing the list marks "Looks closest" and puts first, once the look has scored two: the
+ * plain pick among those near its best (`proxyPick`, borders already ruled out by then). On Bryan's
+ * real cards where the look couldn't settle (lead under 0.10), this was the card held 57 of 59 times,
+ * the look's best alone 38 [measured, 29 Nov 2026]. A sure settle (`lookSettles`) is unchanged: it
+ * never disagreed with this pick.
+ */
+export function lookGuess<P extends { scryfall_id: string } & PlainFields>(options: readonly P[], scores: LookScores | undefined): string | null {
+  const scored = options.filter((p) => Number.isFinite(scores?.[p.scryfall_id]));
+  if (scored.length < 2) return null;
+  return proxyPick(scored, scores)?.scryfall_id ?? null;
 }
 
 /**
