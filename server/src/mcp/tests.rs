@@ -1519,6 +1519,15 @@ async fn change_printing_changes_only_the_copies_staged_and_only_as_they_can_be(
     let (err, text) = apply(text).await;
     assert!(!err, "{text}");
     assert_eq!((copy("i-foil").await, copy("i-lp").await), (("p-sol-3".into(), 1, "NM".into(), "en".into()), ("p-o-sol".into(), 3, "LP".into(), "en".into())));
+
+    // A change staged before copies were pinned (no `from`) applies as it did: any copies that
+    // match, and every copy keeps its language.
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"card": "Sol Ring", "container": "Proxy", "proxy": false, "set": "tst", "number": "3", "finish": "foil", "to_set": "j21", "to_number": "5"})).await;
+    assert!(!err, "{text}");
+    sqlx::query("UPDATE assistant_changes SET payload = json_remove(payload, '$.from') WHERE id = ?").bind(change_id(&text)).execute(&pool).await.unwrap();
+    let (err, text) = apply(text).await;
+    assert!(!err, "{text}");
+    assert_eq!(copy("i-foil").await, ("p-sol-ja".into(), 1, "NM".into(), "en".into()));
 }
 
 #[tokio::test]

@@ -3515,7 +3515,9 @@ async fn apply_change_printing(st: &AppState, user: &User, id: &str, p: &Value) 
                     r.finish, r.finish
                 )));
             }
-            let lang = Some(makes.lang_for(&r)).filter(|l| *l != r.lang);
+            // The language rule came with `from` (29 Nov 2026): a change staged before it keeps
+            // every copy's language, as its summary said.
+            let lang = Some(makes.lang_for(&r)).filter(|l| *l != r.lang && m["from"].is_array());
             let change = OpKind::Update {
                 item_id: r.id,
                 condition: None,
