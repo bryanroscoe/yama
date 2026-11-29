@@ -314,6 +314,7 @@ export function toolActivity(name: string): string {
     case "create_container":
     case "remove_from_collection":
     case "edit_copies":
+    case "change_printing":
       return "Staging a change for your review…";
     default:
       return "Looking something up…";

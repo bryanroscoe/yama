@@ -1033,7 +1033,7 @@ async fn a_staging_call_repeated_with_its_op_id_stages_once() {
     let with_lab = [
         "import_mythic_game", "add_wish", "assign_games_to_playgroup", "split_playgroup", "edit_deck", "delete_deck", "propose_swap", "answer_review", "mark_bought", "swap_in_prints",
         "mark_installed", "start_lab_run", "add_lab_games", "rerun_lab_run", "cancel_lab_run", "add_to_collection", "move_cards", "set_condition",
-        "update_deck", "remove_wish", "create_container", "update_container", "delete_container", "remove_from_collection", "edit_copies", "save_deck",
+        "update_deck", "remove_wish", "create_container", "update_container", "delete_container", "remove_from_collection", "edit_copies", "change_printing", "save_deck",
     ];
     assert_eq!(staging_names(&r), with_lab, "staging tools listed for an account with no stores or runs");
     // A power user is listed the same tools: the difference is the allowance, not the catalog.
@@ -1233,6 +1233,120 @@ async fn a_deck_is_renamed_and_its_bracket_declared_only_when_applied() {
     let (err, text) = call(&app, &mcp, "apply_change", json!({"id": change_id(&text)})).await;
     assert!(!err, "{text}");
     assert_eq!(saved().await, ("Elf Ball Deluxe".to_string(), None));
+}
+
+#[tokio::test]
+async fn change_printing_files_copies_under_another_printing() {
+    let (app, pool) = app().await;
+    seed_cards(&pool).await;
+    let (a, a_session) = user(&pool, "bryan@example.com").await;
+    let (_, b_session) = user(&pool, "someone@example.com").await;
+    let mcp = key(&app, &a_session, Some("mcp")).await;
+    let other = key(&app, &b_session, Some("mcp")).await;
+    for (id, oracle, name, set, number, lang) in [
+        ("p-sol-old", "o-sol", "Sol Ring", "lea", "270", "en"),
+        ("p-sol-old-fr", "o-sol", "Sol Ring", "lea", "270", "fr"),
+        ("p-o-sol-2", "o-sol", "Sol Ring", "tst", "2", "en"),
+        ("p-sig-2", "o-sig", "Arcane Signet", "cmm", "9", "en"),
+    ] {
+        sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, updated_at) VALUES (?, ?, ?, ?, 'Old Set', ?, ?, 'now')")
+            .bind(id)
+            .bind(oracle)
+            .bind(name)
+            .bind(set)
+            .bind(number)
+            .bind(lang)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("INSERT INTO containers (id, owner_id, kind, name, created_at) VALUES ('proxy-box', ?, 'box', 'Proxy', 't')").bind(&a).execute(&pool).await.unwrap();
+    for (id, printing, qty, proxy, note) in [("i-sol", "p-o-sol", 3, true, Some("from a pack")), ("i-sig", "p-o-sig", 1, true, None), ("i-real", "p-o-sol", 1, false, None)] {
+        sqlx::query("INSERT INTO collection_items (id, owner_id, scryfall_id, qty, container_id, proxy, note, finish, created_at, updated_at) VALUES (?, ?, ?, ?, 'proxy-box', ?, ?, 'foil', 't', 't')")
+            .bind(id)
+            .bind(&a)
+            .bind(printing)
+            .bind(qty)
+            .bind(proxy)
+            .bind(note)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let rows = || async {
+        sqlx::query_as::<_, (String, i64, bool, String, Option<String>)>(
+            "SELECT scryfall_id, qty, proxy, finish, note FROM collection_items WHERE owner_id = ? AND qty > 0 ORDER BY scryfall_id, proxy",
+        )
+        .bind(&a)
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    let before = rows().await;
+
+    // What's refused, with nothing staged.
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"card": "Sol Ring", "container": "Proxy"})).await;
+    assert!(err && text.contains("to_set") && text.contains("Nothing was staged"), "{text}");
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"card": "Sol Ring", "container": "Proxy", "to_set": "zzz", "to_number": "1"})).await;
+    assert!(err && text.contains("no printing ZZZ #1"), "{text}");
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"card": "Sol Ring", "container": "Proxy", "to_set": "cmm", "to_number": "9"})).await;
+    assert!(err && text.contains("CMM #9 isn't a printing of Sol Ring"), "{text}");
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"card": "Sol Ring", "container": "Proxy", "to_set": "tst", "to_number": "1"})).await;
+    assert!(err && text.contains("holds no Sol Ring that isn't TST #1 already"), "{text}");
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"card": "Sol Ring", "container": "Proxy", "proxy": true, "qty": 4, "to_set": "lea", "to_number": "270"})).await;
+    assert!(err && text.contains("holds 3 Sol Ring proxies that this would change, not 4"), "{text}");
+    let (err, text) = call(&app, &other, "change_printing", json!({"card": "Sol Ring", "container": "Proxy", "to_set": "lea", "to_number": "270"})).await;
+    assert!(err && text.contains("no binder, deck box or list called"), "another account's box: {text}");
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"card": "Sol Ring", "container": "Proxy", "to_set": "lea", "to_number": "270", "corrections": []})).await;
+    assert!(err && text.contains("not both"), "{text}");
+
+    // One: two of the three proxies, by the printing they're under now; the English printing of LEA #270.
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"card": "Sol Ring", "container": "Proxy", "set": "TST", "number": "1", "proxy": true, "qty": 2, "to_set": "LEA", "to_number": "270"})).await;
+    assert!(!err && text.contains("Change the printing of 2 Sol Ring proxies (TST #1) in Proxy: TST #1 to LEA #270"), "{text}");
+    assert_eq!(rows().await, before, "staged, not applied");
+    let (err, text) = call(&app, &mcp, "apply_change", json!({"id": change_id(&text)})).await;
+    assert!(!err, "{text}");
+    let proxy = |id: &str, qty: i64, proxy: bool, note: Option<&str>| (id.to_string(), qty, proxy, "foil".to_string(), note.map(String::from));
+    assert_eq!(
+        rows().await,
+        [proxy("p-o-sig", 1, true, None), proxy("p-o-sol", 1, false, None), proxy("p-o-sol", 1, true, Some("from a pack")), proxy("p-sol-old", 2, true, Some("from a pack"))],
+        "split off with the note, finish and proxy mark kept"
+    );
+
+    // Several, all or none: a later correction takes a copy an earlier one changed.
+    let batch = json!({"corrections": [
+        {"card": "Sol Ring", "container": "Proxy", "proxy": true, "set": "tst", "number": "1", "to_set": "lea", "to_number": "270"},
+        {"card": "Sol Ring", "container": "Proxy", "proxy": true, "set": "lea", "number": "270", "qty": 3, "to_set": "tst", "to_number": "2"},
+        {"card": "Arcane Signet", "container": "Proxy", "to_set": "cmm", "to_number": "9"},
+    ]});
+    let (err, text) = call(&app, &mcp, "change_printing", batch).await;
+    assert!(!err && text.contains("Change the printing of 5 cards in 3 corrections"), "{text}");
+    let id = change_id(&text);
+    let too_many = json!({"corrections": [
+        {"card": "Sol Ring", "container": "Proxy", "proxy": true, "to_set": "lea", "to_number": "270"},
+        {"card": "Sol Ring", "container": "Proxy", "proxy": true, "set": "lea", "number": "270", "qty": 4, "to_set": "tst", "to_number": "2"},
+    ]});
+    let (err, text) = call(&app, &mcp, "change_printing", too_many).await;
+    assert!(err && text.contains("Correction 2: Proxy holds 3 Sol Ring proxies (LEA #270)") && text.contains("not 4"), "{text}");
+    let (err, text) = call(&app, &mcp, "apply_change", json!({"id": id})).await;
+    assert!(!err, "{text}");
+    assert_eq!(rows().await, [proxy("p-o-sol", 1, false, None), proxy("p-o-sol-2", 3, true, Some("from a pack")), proxy("p-sig-2", 1, true, None)]);
+    // Applied again after a crash between the collection's commit and the change's own status: nothing more changes.
+    sqlx::query("UPDATE assistant_changes SET status = 'pending', decided_at = NULL WHERE id = ?").bind(&id).execute(&pool).await.unwrap();
+    let (err, text) = call(&app, &mcp, "apply_change", json!({"id": id})).await;
+    assert!(!err, "{text}");
+    assert_eq!(rows().await.len(), 3, "the retry changed nothing");
+    // Copies that changed since it was staged: refused, and nothing in the change is applied.
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"corrections": [
+        {"card": "Arcane Signet", "container": "Proxy", "to_set": "tst", "to_number": "1"},
+        {"card": "Sol Ring", "container": "Proxy", "proxy": false, "to_set": "lea", "to_number": "270"},
+    ]}))
+    .await;
+    assert!(!err, "{text}");
+    sqlx::query("UPDATE collection_items SET qty = 0 WHERE owner_id = ? AND proxy = 0").bind(&a).execute(&pool).await.unwrap();
+    let (err, text) = call(&app, &mcp, "apply_change", json!({"id": change_id(&text)})).await;
+    assert!(err && text.contains("changed after this was suggested"), "{text}");
+    assert!(rows().await.iter().any(|r| r.0 == "p-sig-2"), "the first correction was rolled back with the second");
 }
 
 #[tokio::test]

@@ -1,4 +1,4 @@
-## script key, power user: 82 tools
+## script key, power user: 83 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -59,6 +59,7 @@ update_container	write
 delete_container	write
 remove_from_collection	write
 edit_copies	write
+change_printing	write
 list_scan_diagnostics	read
 get_scan_diagnostic	read
 get_scan_timings	read
@@ -82,7 +83,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in, power user: 82 tools
+## OAuth sign-in, power user: 83 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -143,6 +144,7 @@ update_container	write
 delete_container	write
 remove_from_collection	write
 edit_copies	write
+change_printing	write
 list_scan_diagnostics	read
 get_scan_diagnostic	read
 get_scan_timings	read
@@ -166,7 +168,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## script key: 82 tools
+## script key: 83 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -227,6 +229,7 @@ update_container	write
 delete_container	write
 remove_from_collection	write
 edit_copies	write
+change_printing	write
 list_scan_diagnostics	read
 get_scan_diagnostic	read
 get_scan_timings	read
@@ -250,7 +253,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in: 82 tools
+## OAuth sign-in: 83 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -311,6 +314,7 @@ update_container	write
 delete_container	write
 remove_from_collection	write
 edit_copies	write
+change_printing	write
 list_scan_diagnostics	read
 get_scan_diagnostic	read
 get_scan_timings	read
@@ -334,7 +338,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## Ask Claude, power user: 80 tools
+## Ask Claude, power user: 81 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -395,6 +399,7 @@ update_container	write
 delete_container	write
 remove_from_collection	write
 edit_copies	write
+change_printing	write
 list_scan_diagnostics	read
 get_scan_diagnostic	read
 get_scan_timings	read
@@ -416,7 +421,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in limited to reading and staging, power user: 80 tools
+## OAuth sign-in limited to reading and staging, power user: 81 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -477,6 +482,7 @@ update_container	write
 delete_container	write
 remove_from_collection	write
 edit_copies	write
+change_printing	write
 list_scan_diagnostics	read
 get_scan_diagnostic	read
 get_scan_timings	read
@@ -547,7 +553,7 @@ list_deck_versions	read
 list_collection_cards	read
 get_research_sources	read
 
-## script key, an account with no stores, datasets or lab runs: 67 tools
+## script key, an account with no stores, datasets or lab runs: 68 tools
 import_mythic_game
 get_research
 save_research
@@ -593,6 +599,7 @@ update_container
 delete_container
 remove_from_collection
 edit_copies
+change_printing
 list_scan_diagnostics
 get_scan_diagnostic
 get_scan_timings

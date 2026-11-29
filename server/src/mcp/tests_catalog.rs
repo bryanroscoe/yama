@@ -358,6 +358,11 @@ async fn one_of_everything(app: &axum::Router, pool: &SqlitePool, owner: &str, t
     sqlx::query("INSERT INTO playgroup_members (id, playgroup_id, user_id, guest_name, created_at) VALUES ('member-a', 'group-a', ?, NULL, 't')").bind(owner).execute(pool).await.unwrap();
     sqlx::query("INSERT INTO containers (id, owner_id, kind, name, created_at) VALUES ('box-a', ?, 'binder', 'Box A', 't')").bind(owner).execute(pool).await.unwrap();
     sqlx::query("INSERT INTO containers (id, owner_id, kind, name, created_at) VALUES ('box-e', ?, 'box', 'Empty box', 't')").bind(owner).execute(pool).await.unwrap();
+    // Another printing of Sol Ring, for change_printing.
+    sqlx::query("INSERT OR IGNORE INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, updated_at) VALUES ('p-o-sol-2', 'o-sol', 'Sol Ring', 'tst', 'Test Set', '2', 'en', 'now')")
+        .execute(pool)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO collection_items (id, owner_id, scryfall_id, qty, container_id, note, created_at, updated_at) VALUES ('item-a', ?, 'p-o-sol', 3, 'box-a', 'SECRET copy', 't', 't')")
         .bind(owner)
         .execute(pool)
@@ -450,6 +455,7 @@ fn isolation_cases(f: &Fixture) -> Vec<(&'static str, Value, ForOwner)> {
         // The owner's side, with a real wish, is in tests.rs (wishes_containers_and_copies_change_only_when_applied).
         ("remove_wish", json!({"wish": "want-a"}), Unchecked),
         ("edit_copies", json!({"card": "Sol Ring", "container": "Box A", "proxy": true}), Works),
+        ("change_printing", json!({"card": "Sol Ring", "container": "Box A", "to_set": "tst", "to_number": "2"}), Works),
         ("remove_from_collection", json!({"card": "Sol Ring", "from": "Box A"}), Works),
         ("list_games", json!({"playgroup": "group-a"}), Works),
         ("changes", json!({"id": f.change}), Shows),
@@ -728,8 +734,9 @@ fn descriptions_are_short_and_written_for_anyone() {
     // get_scan_timings (20 Nov 2026) to about 27,200; get_scan_speed_tests (21 Nov 2026) to
     // about 27,550; a plan's history (get_plan_history and record_plan_history, 21 Nov 2026) and
     // get_scan_timings' look times (21 Nov 2026) to about 27,810; get_scan_photos (22 Nov 2026)
-    // to about 28,150; staged playgroup splits and single-game Mythic imports (27 Nov 2026) add about 1,150.
-    assert!(total <= 29_500, "the descriptions are {total} characters in all");
+    // to about 28,150; staged playgroup splits and single-game Mythic imports (27 Nov 2026) add about 1,150;
+    // change_printing (28 Nov 2026) about 450.
+    assert!(total <= 30_000, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {
