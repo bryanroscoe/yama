@@ -3192,6 +3192,207 @@ async fn apply_edit_copies(st: &AppState, user: &User, id: &str, p: &Value) -> A
     Ok(json!({"label": label, "link": "/collection"}))
 }
 
+/// The most printing changes one `change_printing` call may stage.
+pub const MAX_PRINTING_CHANGES: usize = 500;
+
+/// A printing of a card in Yama's card data, found by its set code and collector number: the
+/// English one when there is one. (scryfall id, oracle id, "SET #number").
+async fn printing_by_number(pool: &SqlitePool, set: &str, number: &str) -> AppResult<Option<(String, String, String)>> {
+    let found: Option<(String, String, String, String)> = sqlx::query_as(
+        "SELECT scryfall_id, oracle_id, set_code, collector_number FROM printings
+         WHERE set_code = ?1 COLLATE NOCASE AND collector_number = ?2 COLLATE NOCASE
+         ORDER BY lang = 'en' DESC, scryfall_id LIMIT 1",
+    )
+    .bind(set)
+    .bind(number)
+    .fetch_optional(pool)
+    .await?;
+    Ok(found.map(|(id, oracle, set, number)| (id, oracle, format!("{} #{number}", set.to_uppercase()))))
+}
+
+/// `change_printing`: copies of a card in one place filed under another printing of the same card,
+/// or up to [`MAX_PRINTING_CHANGES`] such changes at once (`corrections`), staged as one change and
+/// applied in one transaction: all of them or none. Asked for on 28 Nov 2026, when 442 scanned
+/// proxies had printings their frames don't show and the only way to fix one was remove and add
+/// again. Every copy keeps the rest of what it is: finish, condition, language, proxy mark, note,
+/// price paid and place. Which copies, as `move_cards` says it: `set` and `number` (the printing
+/// they're filed under now), `finish`, `proxy`; `qty` defaults to every copy that would change.
+pub async fn change_printing(st: &AppState, user: &User, via: &Via, args: &Value) -> AppResult<String> {
+    let pool = &st.pool;
+    let batch = match args.get("corrections") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(a)) => {
+            if ["card", "container", "to_set", "to_number"].iter().any(|k| args.get(*k).is_some_and(|c| !c.is_null())) {
+                return Err(AppError::bad("Give either one correction (card, container, to_set, to_number) or corrections, not both. Nothing was staged."));
+            }
+            if a.is_empty() || a.len() > MAX_PRINTING_CHANGES {
+                return Err(AppError::bad(format!("corrections holds 1 to {MAX_PRINTING_CHANGES} corrections. Nothing was staged.")));
+            }
+            Some(a.iter().collect::<Vec<_>>())
+        }
+        Some(_) => return Err(AppError::bad("corrections must be a list, each with card, container, to_set and to_number")),
+    };
+    let entries: Vec<&Value> = batch.clone().unwrap_or_else(|| vec![args]);
+    let at = |n: usize| if batch.is_some() { format!("Correction {}: ", n + 1) } else { String::new() };
+    let mut names = Vec::new();
+    for (n, m) in entries.iter().enumerate() {
+        if !m.is_object() {
+            return Err(AppError::bad(format!("{}each correction is an object with card, container, to_set and to_number", at(n))));
+        }
+        names.push(arg::text(m, "card").map_err(|e| AppError::bad(format!("{}{e}", at(n))))?.to_string());
+    }
+    names.sort();
+    names.dedup();
+    let known = known_cards(pool, &names).await?;
+    let tree = Tree::load(&mut *pool.acquire().await?, &user.id).await?;
+    // Each place's copies of each card as the corrections before this one leave them, so a later
+    // correction can take copies an earlier one changed, and never more than are there.
+    let mut held: HashMap<(String, String), Vec<CopyRow>> = HashMap::new();
+    let mut out = Vec::new();
+    let mut lines = Vec::new();
+    for (n, m) in entries.iter().enumerate() {
+        let fail = |msg: String| AppError::bad(format!("{}{msg}", at(n)));
+        let (oracle_id, name) = known[arg::text(m, "card")?].clone();
+        let (container_id, place) = container_in(&tree, arg::text(m, "container").map_err(|e| fail(e.to_string()))?).map_err(|e| fail(e.to_string()))?;
+        let to_set = arg::opt_string(m, "to_set", 10).map_err(|e| fail(e.to_string()))?;
+        let to_number = arg::opt_string(m, "to_number", 20).map_err(|e| fail(e.to_string()))?;
+        let (Some(to_set), Some(to_number)) = (to_set, to_number) else {
+            return Err(fail("Give the printing to file them under: to_set (its set code, such as \"3ed\") and to_number (its collector number). Nothing was staged.".into()));
+        };
+        let Some((to_id, to_oracle, to_said)) = printing_by_number(pool, &to_set, &to_number).await? else {
+            return Err(fail(format!("Yama's card data has no printing {} #{to_number}. Nothing was staged.", to_set.to_uppercase())));
+        };
+        if to_oracle != oracle_id {
+            return Err(fail(format!("{to_said} isn't a printing of {name}. Nothing was staged.")));
+        }
+        let filter = MoveFilter::read(m).map_err(|e| fail(e.to_string()))?;
+        let key = (container_id.clone(), oracle_id.clone());
+        if !held.contains_key(&key) {
+            let rows = copies_in(&mut *pool.acquire().await?, &user.id, &oracle_id, &container_id, true).await?;
+            held.insert(key.clone(), rows);
+        }
+        let rows = held.get_mut(&key).expect("loaded above");
+        let changes = |r: &CopyRow| filter.keeps(r) && r.scryfall_id != to_id;
+        let able: i64 = rows.iter().filter(|r| changes(r)).map(|r| r.qty).sum();
+        if able == 0 {
+            let there = if rows.is_empty() { String::new() } else { format!(" It holds: {}.", rows.iter().map(|r| format!("{} × {}", r.qty, r.kind())).collect::<Vec<_>>().join("; ")) };
+            let like = if filter.proxy.is_some() || filter.set.is_some() || filter.finish.is_some() { " like that" } else { "" };
+            return Err(fail(format!("{place} holds no {name}{like} that isn't {to_said} already.{there} Nothing was staged.")));
+        }
+        let qty = match m.get("qty").filter(|q| !q.is_null()) {
+            None => able,
+            Some(q) => q.as_i64().filter(|q| (1..=MAX_MOVE_QTY).contains(q)).ok_or_else(|| fail(format!("qty must be from 1 to {MAX_MOVE_QTY}")))?,
+        };
+        if qty > able {
+            let there = format!(" It holds: {}.", rows.iter().map(|r| format!("{} × {}", r.qty, r.kind())).collect::<Vec<_>>().join("; "));
+            return Err(fail(format!("{place} holds {able} {name}{} that this would change, not {qty}.{there} Nothing was staged.", filter.words(able))));
+        }
+        // Take them as the apply will, and file them under the new printing.
+        let (to_code, to_num) = to_said.split_once(" #").map(|(s, n)| (s.to_lowercase(), n.to_string())).unwrap_or_default();
+        let mut left = qty;
+        let mut taken = Vec::new();
+        let mut was = Vec::new();
+        for r in rows.iter_mut().filter(|r| changes(r)) {
+            if left == 0 {
+                break;
+            }
+            let take = left.min(r.qty);
+            left -= take;
+            r.qty -= take;
+            was.push(format!("{} #{}", r.set_code.as_deref().unwrap_or("?").to_uppercase(), r.collector_number.as_deref().unwrap_or("?")));
+            taken.push(CopyRow { qty: take, scryfall_id: to_id.clone(), set_code: Some(to_code.clone()), collector_number: Some(to_num.clone()), ..r.clone() });
+        }
+        rows.retain(|r| r.qty > 0);
+        for t in taken {
+            match rows.iter_mut().find(|r| r.same_copy(&t)) {
+                Some(r) => r.qty += t.qty,
+                None => rows.push(t),
+            }
+        }
+        sort_like_copies_in(rows);
+        was.dedup();
+        lines.push(format!("{qty} {name}{} in {place}: {} to {to_said}", filter.words(qty), was.join(", ")));
+        let mut one = json!({"oracle_id": oracle_id, "name": name, "qty": qty, "container_id": container_id, "container": place, "to_id": to_id, "to": to_said});
+        filter.payload(&mut one);
+        out.push(one);
+    }
+    let (summary, detail, payload) = match batch {
+        None => {
+            let mut one = out.pop().unwrap_or_default();
+            one["same_name"] = json!(true);
+            (format!("Change the printing of {}", lines[0]), String::new(), one)
+        }
+        Some(_) => {
+            let copies: i64 = out.iter().filter_map(|m| m["qty"].as_i64()).sum();
+            let shown: Vec<String> = lines.iter().take(60).map(|l| format!("- {l}")).collect();
+            let more = if lines.len() > shown.len() { format!("\n- and {} more", lines.len() - shown.len()) } else { String::new() };
+            (
+                format!("Change the printing of {copies} cards in {} corrections", out.len()),
+                format!("All of them or none, in one step. Each copy keeps its finish, condition, proxy mark, note, price and place:\n{}{more}", shown.join("\n")),
+                json!({"same_name": true, "corrections": out}),
+            )
+        }
+    };
+    stage(st, user, via, args, Staged { kind: "change_printing", summary, detail, payload }).await
+}
+
+/// Applies `change_printing` to the rows as they are now, through the collection ops the app sends
+/// (an update with another printing, splitting a row when only some of its copies change).
+async fn apply_change_printing(st: &AppState, user: &User, id: &str, p: &Value) -> AppResult<Value> {
+    use crate::collection::{Op, OpKind, apply_op};
+    let op = |n: usize, op: OpKind| Op { op_id: format!("{DEVICE}-{id}-{n}"), device_id: Some(DEVICE.into()), op };
+    let one = [p.clone()];
+    let entries: &[Value] = p["corrections"].as_array().map(Vec::as_slice).unwrap_or(&one);
+    let copies: i64 = entries.iter().filter_map(|m| m["qty"].as_i64()).sum();
+    let label = match entries {
+        [m] => format!("Done: {} in {} now {}", m["name"].as_str().unwrap_or("copies"), m["container"].as_str().unwrap_or("that place"), m["to"].as_str().unwrap_or("another printing")),
+        _ => format!("Done: the printing of {copies} cards changed"),
+    };
+    st.limits.collection_writes.check_user(user)?;
+    let mut tx = st.pool.begin_with("BEGIN IMMEDIATE").await?;
+    if !first_apply(&mut tx, &user.id, id, "change_printing").await? {
+        return Ok(json!({"label": label, "link": "/collection"}));
+    }
+    let mut n = 0;
+    for m in entries {
+        let (name, place) = (m["name"].as_str().unwrap_or("copies"), m["container"].as_str().unwrap_or("That place"));
+        let to = m["to_id"].as_str().unwrap_or_default();
+        let filter = MoveFilter::from_payload(m);
+        let mut rows = copies_in(&mut tx, &user.id, m["oracle_id"].as_str().unwrap_or_default(), m["container_id"].as_str().unwrap_or_default(), same_name(p)).await?;
+        rows.retain(|r| filter.keeps(r) && r.scryfall_id != to);
+        let mut left = m["qty"].as_i64().unwrap_or(1);
+        let there: i64 = rows.iter().map(|r| r.qty).sum();
+        if there < left {
+            return Err(AppError::Conflict(format!("{place}'s {name} changed after this was suggested ({there} to change now, not {left}), so nothing was changed. Discard it and ask again.")));
+        }
+        for r in rows {
+            if left == 0 {
+                break;
+            }
+            let take = left.min(r.qty);
+            left -= take;
+            let change = OpKind::Update {
+                item_id: r.id,
+                condition: None,
+                finish: None,
+                lang: None,
+                container_id: None,
+                purchase_price: None,
+                note: None,
+                proxy: None,
+                altered: None,
+                signed: None,
+                scryfall_id: Some(to.to_string()),
+                split: (take < r.qty).then_some(take),
+            };
+            apply_op(&mut tx, &user.id, &op(n, change)).await?;
+            n += 1;
+        }
+    }
+    tx.commit().await?;
+    Ok(json!({"label": label, "link": "/collection"}))
+}
+
 /// One apply or discard at a time for each account, so the same change can't be applied twice
 /// at once (a double click, the page and `apply_change` together). Accounts don't wait on each
 /// other: before 2026-11-11 one lock covered everyone, so a slow apply (a lab run, a store read)
@@ -3313,6 +3514,7 @@ pub(super) mod staging {
     pub const DELETE_CONTAINER: Staging = Staging { kind: "delete_container", apply: |st, user, _, p| Box::pin(apply_delete_container(st, user, p)) };
     pub const REMOVE_FROM_COLLECTION: Staging = Staging { kind: "remove_from_collection", apply: |st, user, change, p| Box::pin(apply_remove_copies(st, user, change.id, p)) };
     pub const EDIT_COPIES: Staging = Staging { kind: "edit_copies", apply: |st, user, change, p| Box::pin(apply_edit_copies(st, user, change.id, p)) };
+    pub const CHANGE_PRINTING: Staging = Staging { kind: "change_printing", apply: |st, user, change, p| Box::pin(apply_change_printing(st, user, change.id, p)) };
 }
 
 // ── routes (the pages, signed in) ───────────────────────────────────────────

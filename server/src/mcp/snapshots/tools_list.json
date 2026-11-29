@@ -2966,6 +2966,144 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "File copies of a card in one of their binders, deck boxes or lists under another printing of the same card (to_set, to_number); each keeps its finish, condition, proxy mark, note, price and place. set, number, finish or proxy say which copies. corrections takes up to 500 at once, all or none. Stage it only when they asked for it or agreed to it: the change waits in Yama for them to apply or discard, and nothing changes until then.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "card": {
+            "maxLength": 300,
+            "type": "string"
+          },
+          "container": {
+            "description": "Their binder, deck box, box or section, by name or path (\"Big box/Bulk Basic\"), or \"Loose\" for copies in none.",
+            "maxLength": 300,
+            "type": "string"
+          },
+          "corrections": {
+            "description": "Several corrections at once, instead of one: each with card, container, to_set and to_number, and optionally set, number, finish, proxy and qty.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "card": {
+                  "maxLength": 300,
+                  "type": "string"
+                },
+                "container": {
+                  "description": "Their binder, deck box, box or section, by name or path (\"Big box/Bulk Basic\"), or \"Loose\" for copies in none.",
+                  "maxLength": 300,
+                  "type": "string"
+                },
+                "finish": {
+                  "description": "Only copies with this finish.",
+                  "enum": [
+                    "nonfoil",
+                    "foil",
+                    "etched"
+                  ],
+                  "type": "string"
+                },
+                "number": {
+                  "description": "Collector number in that set.",
+                  "maxLength": 20,
+                  "type": "string"
+                },
+                "proxy": {
+                  "description": "Only proxies (true) or only real cards (false).",
+                  "type": "boolean"
+                },
+                "qty": {
+                  "description": "How many copies; every copy that would change if left out.",
+                  "maximum": 1000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "set": {
+                  "description": "Only copies filed under this printing now: its set code.",
+                  "maxLength": 10,
+                  "type": "string"
+                },
+                "to_number": {
+                  "description": "Its collector number in that set.",
+                  "maxLength": 20,
+                  "type": "string"
+                },
+                "to_set": {
+                  "description": "The printing to file them under: its set code, such as \"3ed\".",
+                  "maxLength": 10,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "card",
+                "container",
+                "to_set",
+                "to_number"
+              ],
+              "type": "object"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "type": "array"
+          },
+          "finish": {
+            "description": "Only copies with this finish.",
+            "enum": [
+              "nonfoil",
+              "foil",
+              "etched"
+            ],
+            "type": "string"
+          },
+          "number": {
+            "description": "Collector number in that set.",
+            "maxLength": 20,
+            "type": "string"
+          },
+          "op_id": {
+            "description": "Optional: your own id for this call, a new UUID each time you stage something. Calling again with the same op_id and the same arguments answers with the change already staged instead of staging another, so a retry after a lost reply is safe. Never reuse one for a different change: that is refused.",
+            "maxLength": 64,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "proxy": {
+            "description": "Only proxies (true) or only real cards (false).",
+            "type": "boolean"
+          },
+          "qty": {
+            "description": "How many copies; every copy that would change if left out.",
+            "maximum": 1000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "set": {
+            "description": "Only copies filed under this printing now: its set code.",
+            "maxLength": 10,
+            "type": "string"
+          },
+          "to_number": {
+            "description": "Its collector number in that set.",
+            "maxLength": 20,
+            "type": "string"
+          },
+          "to_set": {
+            "description": "The printing to file them under: its set code, such as \"3ed\".",
+            "maxLength": 10,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "change_printing",
+      "title": "File copies under another printing"
+    },
+    {
+      "annotations": {
         "openWorldHint": false,
         "readOnlyHint": true
       },

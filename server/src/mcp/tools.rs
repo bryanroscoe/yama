@@ -1584,6 +1584,43 @@ pub(super) const TOOLS: &[Tool] = &[
         needs: Needs::Nothing,
     },
     Tool {
+        name: "change_printing",
+        aliases: &[],
+        title: "File copies under another printing",
+        description: staged!(
+            "File copies of a card in one of their binders, deck boxes or lists under another printing of the same card (to_set, to_number); each keeps its finish, condition, proxy mark, note, price and place. set, number, finish or proxy say which copies. corrections takes up to 500 at once, all or none."
+        ),
+        schema: || {
+            let correction = json!({
+                "card": {"type": "string"},
+                "container": {"type": "string", "description": "Their binder, deck box, box or section, by name or path (\"Big box/Bulk Basic\"), or \"Loose\" for copies in none."},
+                "to_set": {"type": "string", "maxLength": 10, "description": "The printing to file them under: its set code, such as \"3ed\"."},
+                "to_number": {"type": "string", "maxLength": 20, "description": "Its collector number in that set."},
+                "set": {"type": "string", "maxLength": 10, "description": "Only copies filed under this printing now: its set code."},
+                "number": {"type": "string", "maxLength": 20, "description": "Collector number in that set."},
+                "finish": {"type": "string", "enum": ["nonfoil", "foil", "etched"], "description": "Only copies with this finish."},
+                "proxy": {"type": "boolean", "description": "Only proxies (true) or only real cards (false)."},
+                "qty": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "How many copies; every copy that would change if left out."},
+            });
+            let mut properties = correction.clone();
+            properties["corrections"] = json!({
+                "type": "array", "minItems": 1, "maxItems": changes::MAX_PRINTING_CHANGES,
+                "description": "Several corrections at once, instead of one: each with card, container, to_set and to_number, and optionally set, number, finish, proxy and qty.",
+                "items": {"type": "object", "properties": correction, "required": ["card", "container", "to_set", "to_number"], "additionalProperties": false},
+            });
+            json!({"type": "object", "properties": properties, "additionalProperties": false})
+        },
+        kind: Kind::Stage,
+        offer: Offer::Everyone,
+        search: false,
+        handler: stage!(changes::change_printing),
+        stages: Some(changes::staging::CHANGE_PRINTING),
+        output: None,
+        untrusted: None,
+        renamed: &[],
+        needs: Needs::Nothing,
+    },
+    Tool {
         name: "list_scan_diagnostics",
         aliases: &[],
         title: "Your scanner diagnostics",
