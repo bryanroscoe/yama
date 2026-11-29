@@ -959,6 +959,18 @@ describe("Fast printing (Scan settings)", () => {
     expect(button("Fast")).toBeUndefined();
   });
 
+  it("never applies to a one-card rescan, which reads the printing exactly", async () => {
+    localStorage.setItem("yama.scan.fastPrinting", "1");
+    listed.art = "ill-fast-single";
+    look.scores = { "p-old": 0.52, "p-mid": 0.5, "p-new": 0.2 };
+    const accepted: ScanCandidate[] = [];
+    act(() => root.render(<ScannerView single autoAdd finish="nonfoil" onAccept={async (c) => (accepted.push(c), true)} />));
+    await scanPhoto("look-v1");
+    await until(() => (look.reads > 0 ? true : null), "the collector line read");
+    await wait(100);
+    expect(accepted).toEqual([]);
+  });
+
   it("closing the question means Exact", async () => {
     scanner({ finish: "nonfoil", askPrinting: true });
     await until(() => button("Fast"), "the question");

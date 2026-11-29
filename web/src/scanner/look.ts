@@ -150,7 +150,7 @@ const PLAIN_PROMO_TYPES = new Set(["boosterfun", "universesbeyond"]);
 /**
  * How plain a printing is, 0 plainest (docs/scanner.md, "Proxies: what the card shows"): a set's
  * own English paper card 0; a special frame or package (showcase, extended art, borderless, Secret
- * Lair, From the Vault, a promo type other than booster fun) 1; memorabilia (Collectors' Edition,
+ * Lair, From the Vault, a promo type other than booster fun or Universes Beyond) 1; memorabilia (Collectors' Edition,
  * 30th Anniversary, World Championship decks), promos, The List and other languages (Foreign Black
  * Border) 2; Arena or MTGO only 3. A proxy copies some real card, most often the plain one, and
  * nothing on the card can tell a set card from its stamped or listed twin by the look.
@@ -217,14 +217,17 @@ function lowestInSet<P extends PlainFields>(pool: readonly P[], pick: P): P {
   const tier = plainness(pick);
   const twins = pool.filter((p) => p.set_code === pick.set_code && plainness(p) === tier && p.collector_number != null);
   if (pick.collector_number == null || twins.length < 2) return pick;
+  // Its leading digits ("101b" is 101); none (The List's "2XM-200", a letter prefix, "★"): not
+  // compared, the pick stands.
   const num = (n: string) => {
-    const m = /\d+/.exec(n);
-    return m ? Number(m[0]) : Infinity;
+    const m = /^\d+/.exec(n);
+    return m ? Number(m[0]) : null;
   };
+  if (num(pick.collector_number) == null) return pick;
   return twins.reduce((low, p) => {
     const a = num(p.collector_number!);
-    const b = num(low.collector_number!);
-    return a < b || (a === b && p.collector_number! < low.collector_number!) ? p : low;
+    const b = num(low.collector_number!)!;
+    return a != null && (a < b || (a === b && p.collector_number! < low.collector_number!)) ? p : low;
   }, pick);
 }
 

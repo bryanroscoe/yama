@@ -52,7 +52,9 @@ export const fastPrintingOn = () => read(FAST_PRINTING_KEY, false);
 /** Whether this device has chosen exact or fast yet (the first collection scan asks). */
 export const fastPrintingChosen = () => {
   try {
-    return store()?.getItem(FAST_PRINTING_KEY) != null;
+    // No storage at all: the answer couldn't be kept, so don't ask every time.
+    const s = store();
+    return !s || s.getItem(FAST_PRINTING_KEY) != null;
   } catch {
     return true;
   }

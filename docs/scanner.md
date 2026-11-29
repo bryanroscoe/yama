@@ -283,7 +283,7 @@ A replay of look-v1 on the photos against the server's printing vectors picks wh
 **What changed.**
 - **The plainest printing near the look's best** (look.ts `proxyPick`, `plainness`, `PROXY_PLAIN_WINDOW` 0.10). Of the printings the look scores within 0.10 of its best, the plainest is filed, the best scored among those:
   - 0: a set's own English paper card.
-  - 1: a special frame or package (showcase, extended art, borderless, Secret Lair, From the Vault, a promo type other than booster fun).
+  - 1: a special frame or package (showcase, extended art, borderless, Secret Lair, From the Vault, a promo type other than booster fun or, since 29 Nov, Universes Beyond).
   - 2: memorabilia (Collectors' Edition, 30th Anniversary, World Championship), promos, The List, and other languages (Foreign Black Border).
   - 3: Arena or MTGO only.
 
@@ -348,7 +348,7 @@ What it gives up is a special printing really owned: an extended-art Star Trek c
 
 **Gemini's review (29 Nov 2026).** An independent review by Gemini 4 Neon of #230, #231 and the first Fast printing commit found no break of the project's rules and these bugs, fixed before merge: Wrong printing on a card its border had settled re-settled a printing at once instead of opening the list; title-named cards with several arts were filed without a picker (proxies too); Fast printing loosened how the card is named; a switch made twice quickly could let the earlier settle overwrite the later; the scanner's "how it was found" called a real card a proxy; and Tie by price could also weigh a card Fast printing had settled. Its point that special frames (extended art, showcase, borderless) lose to the plain card is the trade described above, said in the setting itself. The `change_printing` findings went to their own pull request.
 
-**Caveats.** One collector's cards, heavy in Universes Beyond sets; the lowest-number rule was found on the same scans it's measured on. Check against the next mixed batch: `get_scan_timings` compares `look_guess_filed` with `look_top_filed`.
+**Caveats.** One collector's cards, heavy in Universes Beyond sets; the lowest-number rule was found on the same scans it's measured on. Check against the next mixed batch: each timing record keeps `look_guess_filed` beside `look_top_filed` in its detail (`get_scan_timings` doesn't sum the new one yet).
 
 Tests: `look.test.ts` (Universes Beyond, the lower number, `lookGuess`), `ScannerView.lookSettle.test.tsx` ("Fast printing", the first scan's question, Wrong printing, the picker for several arts), `ScannerView.proxyTitle.test.tsx` (Fast printing doesn't name a card by a fair title).
 

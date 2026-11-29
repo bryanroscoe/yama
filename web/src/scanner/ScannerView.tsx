@@ -886,7 +886,8 @@ function ScannerScreen({
     setFastPrintingNow(fast);
     setAskingPrinting(false);
   };
-  const quick = !identityOnly && (finish === "proxy" || fastPrinting);
+  // (Rescanning one card's printing, `single`, is always exact: that's what it's for.)
+  const quick = !identityOnly && (finish === "proxy" || (fastPrinting && !single));
   const laterOffered = !identityOnly && !!onAccept && !!onProvisional;
   const laterRef = useRef(false);
   // Not settled quickly (a proxy, Fast printing): nothing is left to read once it has gone, and
@@ -905,7 +906,7 @@ function ScannerScreen({
    * How the found card's printing is settled now, read afresh at each step since either can change
    * while it's worked out: "proxy" (Proxy finish), "fast" (Fast printing) or "exact".
    */
-  const printingPath = (): "proxy" | "fast" | "exact" => (identityOnly ? "exact" : finishRef.current === "proxy" ? "proxy" : fastRef.current ? "fast" : "exact");
+  const printingPath = (): "proxy" | "fast" | "exact" => (identityOnly ? "exact" : finishRef.current === "proxy" ? "proxy" : fastRef.current && !single ? "fast" : "exact");
   /** A provisional row whose card still lies in view, read by the read loop (card first). */
   const heldLater = useRef<HeldLater | null>(null);
   useEffect(() => () => heldLater.current?.end(), []);
@@ -2547,7 +2548,7 @@ function ScannerScreen({
    * one being corrected. Turning Fast printing on or off does the same (its printing is settled
    * the quick way, or read exactly, from then on).
    */
-  const pathNow = identityOnly ? "exact" : finish === "proxy" ? "proxy" : fastPrinting ? "fast" : "exact";
+  const pathNow = identityOnly ? "exact" : finish === "proxy" ? "proxy" : fastPrinting && !single ? "fast" : "exact";
   const finishWas = useRef(pathNow);
   /** The look's result when the finish last changed: it's from before, so it settles nothing. */
   const staleLook = useRef<typeof look>(null);
@@ -2574,7 +2575,8 @@ function ScannerScreen({
     stopLook();
     setLook(null);
     const query = cur.art ? { art: cur.art.illustrationId, id: cur.art.id } : { name: cur.name };
-    void settle(seq, fresh, query, cur.shot ?? null, cur.known);
+    // A card named by its title: its border rules nothing out across artworks, as when it was named.
+    void settle(seq, fresh, query, cur.shot ?? null, cur.known, { border: !(cur.method === "name" && cur.confidence < 1) });
     // settle, stopLook and lookTouched as they are at the switch; only the way it's settled starts this.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathNow, identityOnly]);
@@ -2755,7 +2757,8 @@ function ScannerScreen({
       // is read as for any card.
       const proxyNow = () => printingPath() === "proxy";
       const quickNow = () => printingPath() !== "exact";
-      const readNow = () => (read && sameCamera() && !quickNow() ? startFirstRead(read, ocrEngine, () => foundSeq.current === seq && sameCamera()) : null);
+      // The read stops once this settle is superseded or the printing is settled quickly.
+      const readNow = () => (read && sameCamera() && !quickNow() ? startFirstRead(read, ocrEngine, () => current() && sameCamera() && !quickNow()) : null);
       // The collector line is read now, from the view the card was named in, while the printings
       // load (startFirstRead); it's weighed below once they're known, or stopped if not needed.
       // Not for art the bundle knows in one printing: almost always all there is, so it waits to
@@ -2880,8 +2883,8 @@ function ScannerScreen({
         noteReads(seq, ev);
         first.judge(ev);
         const { reads, quality, times, skipped } = await first.done;
-        if (skipped) ev.markUnread();
         if (!current()) return;
+        if (skipped) ev.markUnread();
         // Made a proxy (or Fast printing turned on) while it read: its line is never weighed (the
         // switch's own effect settles it).
         if (quickNow()) {
@@ -4935,7 +4938,7 @@ function ScannerScreen({
       )}
       {!identityOnly && (
         <PrintingSettings
-          fast={fastPrinting}
+          fast={single ? null : fastPrinting}
           onFast={(on) => {
             setFastPrinting(on);
             setFastPrintingNow(on);
@@ -5498,7 +5501,8 @@ function ScannerScreen({
                   ) : null}
                 </p>
                 {/* A fresh, full attempt at reading it from the held card: after one gave up, or for a typed name. */}
-                {!holding && live && !chosen && !wrongOpen && (
+                {/* (Not where nothing is read from the held card: a quick settle, or no number to read.) */}
+                {!holding && live && !chosen && !wrongOpen && !quick && !found.lineless && (
                   <Button className="scan-act" onClick={() => setHoldRun((n) => n + 1)}>
                     {gaveUp ? "Keep reading" : "Read printing"}
                   </Button>
@@ -5950,7 +5954,7 @@ function SoundsSetting({ on, worth, prices, onChange, onWorth }: { on: boolean; 
 }
 
 /**
- * The printing options (prefs.ts; docs/scanner.md): fast printing, card first, printing after (only where the host
+ * The printing options (prefs.ts; docs/scanner.md): fast printing (`fast` null hides it, for a one-card rescan), card first, printing after (only where the host
  * keeps provisional rows: `cardFirst` null hides it), tie by price, and feedback by price. Per device.
  */
 function PrintingSettings({
@@ -5964,7 +5968,7 @@ function PrintingSettings({
   onTie,
   onByPrice,
 }: {
-  fast: boolean;
+  fast: boolean | null;
   onFast: (on: boolean) => void;
   cardFirst: boolean | null;
   tie: boolean;
@@ -5976,6 +5980,7 @@ function PrintingSettings({
 }) {
   return (
     <>
+      {fast != null && (
       <div className="scan-keep">
         <input id="scan-fast-printing" type="checkbox" checked={fast} onChange={(e) => onFast(e.target.checked)} />
         <span>
@@ -5984,6 +5989,7 @@ function PrintingSettings({
           </label>
         </span>
       </div>
+      )}
       {cardFirst != null && (
         <div className="scan-keep">
           <input id="scan-card-first" type="checkbox" checked={cardFirst} onChange={(e) => onCardFirst(e.target.checked)} />

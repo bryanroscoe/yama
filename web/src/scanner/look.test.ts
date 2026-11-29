@@ -403,6 +403,11 @@ describe("proxyPick", () => {
     expect(proxyPick(trk.slice(0, 2), { t293: 0.4, t578: 0.65 })?.scryfall_id).toBe("t578");
     // Without a look too.
     expect(proxyPick([trk[1]!, trk[0]!], undefined)?.scryfall_id).toBe("t293");
+    // Numbers that don't start with digits (The List's "2XM-200", a letter prefix) aren't compared.
+    const plst = [{ ...plain("l1", { set_code: "plst" }), collector_number: "M19-250" }, { ...plain("l2", { set_code: "plst" }), collector_number: "2XM-200" }];
+    expect(proxyPick(plst, { l1: 0.6, l2: 0.55 })?.scryfall_id).toBe("l1");
+    const prefixed = [{ ...plain("s145", { set_code: "abc" }), collector_number: "145" }, { ...plain("a12", { set_code: "abc" }), collector_number: "A-12" }];
+    expect(proxyPick(prefixed, { s145: 0.6, a12: 0.58 })?.scryfall_id).toBe("s145");
   });
 });
 
