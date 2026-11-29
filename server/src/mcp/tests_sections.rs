@@ -134,6 +134,13 @@ async fn sections_by_path_and_many_moves_as_one_change() {
     assert!(err && text.contains("Move 2: Loose (in no binder or box) holds 4 Forest, not 50"), "{text}");
     let (err, text) = call(&app, &mcp, "move_cards", json!({"card": "Forest", "from": "Loose", "to": "Spares", "moves": []})).await;
     assert!(err && text.contains("not both"), "{text}");
+    // A field of one move beside moves is refused, not ignored (29 Nov 2026).
+    for extra in ["qty", "finish", "proxy", "set", "swaps_for"] {
+        let mut args = json!({"moves": [{"card": "Forest", "from": "Loose", "to": "Spares"}]});
+        args[extra] = if extra == "qty" { json!(2) } else if extra == "proxy" { json!(true) } else { json!("foil") };
+        let (err, text) = call(&app, &mcp, "move_cards", args).await;
+        assert!(err && text.contains("go inside each move") && text.contains("Nothing was staged"), "{extra}: {text}");
+    }
     let too_many: Vec<Value> = (0..501).map(|_| json!({"card": "Forest", "from": "Loose", "to": "Spares"})).collect();
     let (err, text) = call(&app, &mcp, "move_cards", json!({"moves": too_many})).await;
     assert!(err, "{text}");

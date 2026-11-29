@@ -1349,6 +1349,178 @@ async fn change_printing_files_copies_under_another_printing() {
     assert!(rows().await.iter().any(|r| r.0 == "p-sig-2"), "the first correction was rolled back with the second");
 }
 
+/// The review of 29 Nov 2026: fields beside `corrections`, a collector number's case, a real copy's
+/// finish and language, and which copies the apply changes.
+#[tokio::test]
+async fn change_printing_changes_only_the_copies_staged_and_only_as_they_can_be() {
+    let (app, pool) = app().await;
+    seed_cards(&pool).await;
+    let (a, a_session) = user(&pool, "bryan@example.com").await;
+    let mcp = key(&app, &a_session, Some("mcp")).await;
+    for (id, set, number, lang, finishes) in [
+        ("p-sol-up", "tst", "12A", "en", "[]"),
+        ("p-sol-plain", "lea", "270", "en", "[\"nonfoil\"]"),
+        ("p-sol-3", "tst", "3", "en", "[]"),
+        ("p-sol-ja", "j21", "5", "ja", "[\"nonfoil\",\"foil\"]"),
+    ] {
+        sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, finishes, updated_at) VALUES (?, 'o-sol', 'Sol Ring', ?, 'Old Set', ?, ?, ?, 'now')")
+            .bind(id)
+            .bind(set)
+            .bind(number)
+            .bind(lang)
+            .bind(finishes)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("INSERT INTO containers (id, owner_id, kind, name, created_at) VALUES ('proxy-box', ?, 'box', 'Proxy', 't')").bind(&a).execute(&pool).await.unwrap();
+    let put = |id: &'static str, printing: &'static str, qty: i64, proxy: bool, finish: &'static str| {
+        let (pool, a) = (pool.clone(), a.clone());
+        async move {
+            sqlx::query("INSERT INTO collection_items (id, owner_id, scryfall_id, qty, container_id, proxy, finish, lang, created_at, updated_at) VALUES (?, ?, ?, ?, 'proxy-box', ?, ?, 'en', 't', 't')")
+                .bind(id)
+                .bind(&a)
+                .bind(printing)
+                .bind(qty)
+                .bind(proxy)
+                .bind(finish)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    put("i-foil", "p-o-sol", 1, false, "foil").await;
+    put("i-px", "p-o-sol", 2, true, "foil").await;
+    put("i-up", "p-sol-up", 1, false, "nonfoil").await;
+    let rows = || async {
+        sqlx::query_as::<_, (String, i64, bool, String, String)>(
+            "SELECT scryfall_id, qty, proxy, finish, lang FROM collection_items WHERE owner_id = ? AND qty > 0 ORDER BY scryfall_id, proxy",
+        )
+        .bind(&a)
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+    let row = |id: &str, qty: i64, proxy: bool, finish: &str, lang: &str| (id.to_string(), qty, proxy, finish.to_string(), lang.to_string());
+    let apply = |text: String| {
+        let (app, mcp) = (app.clone(), mcp.clone());
+        async move { call(&app, &mcp, "apply_change", json!({"id": change_id(&text)})).await }
+    };
+
+    // A field of one correction beside corrections is refused, not ignored.
+    for extra in [json!({"qty": 1}), json!({"proxy": true}), json!({"set": "tst"}), json!({"number": "1"}), json!({"finish": "foil"})] {
+        let mut args = json!({"corrections": [{"card": "Sol Ring", "container": "Proxy", "to_set": "tst", "to_number": "3"}]});
+        for (k, v) in extra.as_object().unwrap() {
+            args[k] = v.clone();
+        }
+        let (err, text) = call(&app, &mcp, "change_printing", args).await;
+        assert!(err && text.contains("go inside each correction") && text.contains("Nothing was staged"), "{extra}: {text}");
+    }
+
+    // A collector number matches in any case, as to_number does.
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"card": "Sol Ring", "container": "Proxy", "set": "TST", "number": "12a", "to_set": "tst", "to_number": "3"})).await;
+    assert!(!err && text.contains("in Proxy: TST #12A to TST #3"), "{text}");
+    let (err, text) = apply(text).await;
+    assert!(!err, "{text}");
+    assert!(rows().await.contains(&row("p-sol-3", 1, false, "nonfoil", "en")));
+
+    // A real foil copy doesn't go to a printing that comes only regular; a regular one and a proxy do.
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"card": "Sol Ring", "container": "Proxy", "proxy": false, "to_set": "lea", "to_number": "270"})).await;
+    assert!(err && text.contains("LEA #270 doesn't come in foil") && text.contains("Nothing was staged"), "{text}");
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"card": "Sol Ring", "container": "Proxy", "proxy": false, "finish": "nonfoil", "to_set": "lea", "to_number": "270"})).await;
+    assert!(!err, "{text}");
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"card": "Sol Ring", "container": "Proxy", "proxy": true, "qty": 1, "to_set": "lea", "to_number": "270"})).await;
+    assert!(!err, "a proxy can be any finish: {text}");
+    // And at the apply, with the printing's finishes as they are then.
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"card": "Sol Ring", "container": "Proxy", "proxy": false, "finish": "foil", "to_set": "tst", "to_number": "3"})).await;
+    assert!(!err, "{text}");
+    sqlx::query("UPDATE printings SET finishes = '[\"nonfoil\"]' WHERE scryfall_id = 'p-sol-3'").execute(&pool).await.unwrap();
+    let before = rows().await;
+    let (err, text) = apply(text).await;
+    assert!(err && text.contains("TST #3 doesn't come in foil now"), "{text}");
+    assert_eq!(rows().await, before);
+    sqlx::query("UPDATE printings SET finishes = '[]' WHERE scryfall_id = 'p-sol-3'").execute(&pool).await.unwrap();
+
+    // A printing only in Japanese makes a real copy Japanese; a proxy keeps its language.
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"card": "Sol Ring", "container": "Proxy", "proxy": false, "finish": "foil", "to_set": "j21", "to_number": "5"})).await;
+    assert!(!err, "{text}");
+    let (err, text) = apply(text).await;
+    assert!(!err, "{text}");
+    assert!(rows().await.contains(&row("p-sol-ja", 1, false, "foil", "ja")), "{:?}", rows().await);
+
+    // The apply changes the copies the summary names: proxies added there meanwhile, under another
+    // printing and in a bigger row (which a move would take first), stay as they are.
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"card": "Sol Ring", "container": "Proxy", "proxy": true, "qty": 1, "to_set": "j21", "to_number": "5"})).await;
+    assert!(!err && text.contains("in Proxy: TST #1 to J21 #5"), "{text}");
+    put("i-new", "p-sol-3", 5, true, "foil").await;
+    let (err, text) = apply(text).await;
+    assert!(!err, "{text}");
+    assert_eq!(
+        rows().await,
+        [
+            row("p-o-sol", 1, true, "foil", "en"),
+            row("p-sol-3", 1, false, "nonfoil", "en"),
+            row("p-sol-3", 5, true, "foil", "en"),
+            row("p-sol-ja", 1, false, "foil", "ja"),
+            row("p-sol-ja", 1, true, "foil", "en"),
+        ]
+    );
+    // Those copies gone, it's refused, even with others there it could have taken.
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"card": "Sol Ring", "container": "Proxy", "proxy": true, "qty": 1, "to_set": "j21", "to_number": "5"})).await;
+    assert!(!err && text.contains("TST #3 to J21 #5"), "{text}");
+    sqlx::query("UPDATE collection_items SET qty = 0 WHERE id = 'i-new'").execute(&pool).await.unwrap();
+    let (err, text) = apply(text).await;
+    assert!(err && text.contains("changed after this was suggested"), "{text}");
+
+    // A correction that takes copies an earlier one split off still applies: they're picked by
+    // printing, not by row (the split is a new row when it's applied).
+    sqlx::query("UPDATE collection_items SET qty = 4 WHERE id = 'i-new'").execute(&pool).await.unwrap();
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"corrections": [
+        {"card": "Sol Ring", "container": "Proxy", "proxy": true, "set": "tst", "number": "3", "qty": 2, "to_set": "lea", "to_number": "270"},
+        {"card": "Sol Ring", "container": "Proxy", "proxy": true, "set": "lea", "number": "270", "qty": 2, "to_set": "j21", "to_number": "5"},
+    ]}))
+    .await;
+    assert!(!err, "{text}");
+    let (err, text) = apply(text).await;
+    assert!(!err, "{text}");
+    assert_eq!(
+        rows().await,
+        [
+            row("p-o-sol", 1, true, "foil", "en"),
+            row("p-sol-3", 1, false, "nonfoil", "en"),
+            row("p-sol-3", 2, true, "foil", "en"),
+            row("p-sol-ja", 1, false, "foil", "ja"),
+            row("p-sol-ja", 3, true, "foil", "en"),
+        ]
+    );
+
+    // A real copy that was Japanese only for its Japanese-only printing is English again under an English one.
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"card": "Sol Ring", "container": "Proxy", "proxy": false, "finish": "foil", "to_set": "tst", "to_number": "1"})).await;
+    assert!(!err, "{text}");
+    let (err, text) = apply(text).await;
+    assert!(!err, "{text}");
+    let copy = |id: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, i64, String, String)>("SELECT scryfall_id, qty, condition, lang FROM collection_items WHERE id = ?").bind(id).fetch_one(&pool).await.unwrap()
+        }
+    };
+    assert_eq!(copy("i-foil").await, ("p-o-sol".into(), 1, "NM".into(), "en".into()));
+
+    // The copies staged are picked by their whole kind: a bigger row of the same printing and
+    // finish in another condition, added meanwhile, stays as it is.
+    let (err, text) = call(&app, &mcp, "change_printing", json!({"card": "Sol Ring", "container": "Proxy", "proxy": false, "finish": "foil", "qty": 1, "to_set": "tst", "to_number": "3"})).await;
+    assert!(!err, "{text}");
+    sqlx::query("INSERT INTO collection_items (id, owner_id, scryfall_id, qty, container_id, proxy, finish, lang, condition, created_at, updated_at) VALUES ('i-lp', ?, 'p-o-sol', 3, 'proxy-box', 0, 'foil', 'en', 'LP', 't', 't')")
+        .bind(&a)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (err, text) = apply(text).await;
+    assert!(!err, "{text}");
+    assert_eq!((copy("i-foil").await, copy("i-lp").await), (("p-sol-3".into(), 1, "NM".into(), "en".into()), ("p-o-sol".into(), 3, "LP".into(), "en".into())));
+}
+
 #[tokio::test]
 async fn wishes_containers_and_copies_change_only_when_applied() {
     let (app, pool) = app().await;
