@@ -177,7 +177,8 @@ export function plainness(p: PlainFields): number {
  * border, when `border` (border.ts `proxyBorder`) says black or white, drops printings of the other
  * colour (never all of them). Then, of the printings the look scored within PROXY_PLAIN_WINDOW of
  * the best, the plainest (`plainness`), the best scored among those. With fewer than two scored (no
- * look), the plainest in the list's order (English, newest first), of the border's colour. Two as
+ * look), the plainest in the list's order (English, newest first), of the border's colour. Only
+ * printings with the frame of the look's best are in that window (`frameClass`). Two as
  * plain from one set: the lower collector number, the set's own card before its numbered-after
  * variants (surge foil, scroll, a "b" number), whatever the look says between them.
  * On 392 of Bryan's proxies (in-sample), the printing the card's frame shows: 82.7% by the look's best alone, 90.6%
@@ -198,14 +199,36 @@ export function proxyPick<P extends { scryfall_id: string } & PlainFields>(optio
     const first = pool.reduce<P | null>((best, p) => (!best || plainness(p) < plainness(best) ? p : best), null);
     return first && lowestInSet(pool, first);
   }
-  const top = Math.max(...scored.map((p) => scoreOf(p)!));
-  const near = scored.filter((p) => scoreOf(p)! >= top - PROXY_PLAIN_WINDOW);
+  // Within the frame the look's best has (`frameClass`): the look sees the frame, and the plain
+  // rule mustn't trade an extended-art, etched or full-art card held for its regular twin.
+  const lead = scored.reduce((a, p) => (scoreOf(p)! > scoreOf(a)! ? p : a));
+  const top = scoreOf(lead)!;
+  const near = scored.filter((p) => scoreOf(p)! >= top - PROXY_PLAIN_WINDOW && frameClass(p) === frameClass(lead));
   const best = near.reduce((best, p) => {
     const a = plainness(p);
     const b = plainness(best);
     return a < b || (a === b && scoreOf(p)! > scoreOf(best)!) ? p : best;
   });
   return lowestInSet(near, best);
+}
+
+/**
+ * A printing's frame, which the look can see (docs/scanner.md, "Special frames"): etched, showcase,
+ * extended art, borderless, full art or regular, from Scryfall's fields in that order. Packaging
+ * (a promo stamp, The List, Secret Lair) isn't a frame: `plainness` weighs that. On held-out
+ * simulated captures the look's best had the held printing's frame 98.4% of the time with a special
+ * frame held and 99.7% with the regular one; the plain rule crossing frames was what dropped special
+ * frames to 95.6% [measured, 29 Nov 2026, look v1].
+ */
+export type FrameClass = "etched" | "showcase" | "extended" | "borderless" | "full art" | "regular";
+export function frameClass(p: Pick<PlainFields, "border_color" | "frame_effects" | "full_art">): FrameClass {
+  const fx = p.frame_effects ?? [];
+  if (fx.includes("etched")) return "etched";
+  if (fx.includes("showcase")) return "showcase";
+  if (fx.includes("extendedart")) return "extended";
+  if (p.border_color === "borderless") return "borderless";
+  if (p.full_art) return "full art";
+  return "regular";
 }
 
 /**

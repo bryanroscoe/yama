@@ -9,6 +9,7 @@ import {
   lookCandidates,
   LookFrames,
   lookGuess,
+  frameClass,
   lookLead,
   lookOrder,
   lookScore,
@@ -408,6 +409,33 @@ describe("proxyPick", () => {
     expect(proxyPick(plst, { l1: 0.6, l2: 0.55 })?.scryfall_id).toBe("l1");
     const prefixed = [{ ...plain("s145", { set_code: "abc" }), collector_number: "145" }, { ...plain("a12", { set_code: "abc" }), collector_number: "A-12" }];
     expect(proxyPick(prefixed, { s145: 0.6, a12: 0.58 })?.scryfall_id).toBe("s145");
+  });
+});
+
+// Lab replay, 29 Nov 2026: the plain rule traded extended-art, etched and full-art cards held for
+// their regular twins within the window; the look's best had the right frame.
+describe("special frames", () => {
+  type P = { scryfall_id: string; lang: string; set_code: string; border_color: string; set_type: string; collector_number: string; frame_effects?: string[]; full_art?: boolean };
+  const pr = (id: string, number: string, more: Partial<P> = {}): P => ({ scryfall_id: id, lang: "en", set_code: "fic", border_color: "black", set_type: "commander", collector_number: number, ...more });
+  it("names a printing's frame", () => {
+    expect(frameClass(pr("a", "1"))).toBe("regular");
+    expect(frameClass(pr("a", "1", { frame_effects: ["extendedart"] }))).toBe("extended");
+    expect(frameClass(pr("a", "1", { frame_effects: ["showcase", "extendedart"] }))).toBe("showcase");
+    expect(frameClass(pr("a", "1", { frame_effects: ["etched"] }))).toBe("etched");
+    expect(frameClass(pr("a", "1", { border_color: "borderless" }))).toBe("borderless");
+    expect(frameClass(pr("a", "1", { full_art: true }))).toBe("full art");
+  });
+  it("keeps the plain pick within the frame the look's best has", () => {
+    const ext = pr("ext", "184", { frame_effects: ["extendedart"] });
+    const reg = pr("reg", "94");
+    // The extended-art card leads by a little: it stays, though the regular twin is plainer.
+    expect(proxyPick([reg, ext], { reg: 0.6, ext: 0.65 })?.scryfall_id).toBe("ext");
+    expect(lookGuess([reg, ext], { reg: 0.6, ext: 0.65 })).toBe("ext");
+    // The regular card leads: the plain rule as before, a promo twin of it passed over.
+    const promo = pr("promo", "94p", { set_type: "promo", set_code: "pfic" });
+    expect(proxyPick([promo, reg, ext], { promo: 0.66, reg: 0.62, ext: 0.6 })?.scryfall_id).toBe("reg");
+    // Without a look, the plainest as before.
+    expect(proxyPick([ext, reg], undefined)?.scryfall_id).toBe("reg");
   });
 });
 

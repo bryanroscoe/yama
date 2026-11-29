@@ -1,5 +1,7 @@
 # Card scanner
 
+Status (2026-11-29, later): **special frames stay special.** The plainest-close rule (proxies, Fast printing, "Looks closest") now keeps to the frame the printing look's best has: an extended-art, etched or full-art card held is no longer traded for its plainer regular twin. On held-out simulated captures with a special frame held, the frame filed went from 95.6% right to 98.4%; Bryan's real cards and proxies are unchanged. See "Special frames".
+
 Status (2026-11-29): **Fast printing, and the proxy rule for every scan.** A new Scan setting, Fast printing, settles a real card's printing the way a proxy's is: no collector-line read, the plainest printing that looks about as close as the closest. The collection scanner's first scan on a device asks whether printings should be exact or fast; the card itself is named as carefully either way. Two fixes to what counts as plain (Universes Beyond isn't special; of two as plain from one set, the lower number) and the same pick now marks "Looks closest" in an exact scan when the look can't settle. On 104 of Bryan's real cards with a sure label, the plainest close printing was the exact one 98.1% of the time against 79.8% for the look's best alone; the proxy results don't change. See "Fast printing".
 
 Status (2026-11-28, later): **a proxy's printing follows what the card shows.** Among the printings sharing its art, the scanner takes the plainest one (a set's own card before its promo, The List, memorabilia, other languages or digital reprints) of those the printing look scores within 0.10 of its best, keeping to the border colour its edge shows. On 392 of Bryan's proxy photos (the 437 kept, less 7 whose labels disagreed and those with one printing to choose from) the printing whose frame is on the card went from 82.7% to 90.6%, the exact printing from 72.7% to 87.8% (an offline replay of the look, with the rule tuned on the same photos), with nothing added to the scan's time. A proxy's old card is also named when its art and a fairly clear title read agree. See "Proxies: what the card shows".
@@ -351,6 +353,31 @@ What it gives up is a special printing really owned: an extended-art Star Trek c
 **Caveats.** One collector's cards, heavy in Universes Beyond sets; the lowest-number rule was found on the same scans it's measured on. Check against the next mixed batch: each timing record keeps `look_guess_filed` beside `look_top_filed` in its detail (`get_scan_timings` doesn't sum the new one yet).
 
 Tests: `look.test.ts` (Universes Beyond, the lower number, `lookGuess`), `ScannerView.lookSettle.test.tsx` ("Fast printing", the first scan's question, Wrong printing, the picker for several arts), `ScannerView.proxyTitle.test.tsx` (Fast printing doesn't name a card by a fair title).
+
+## Special frames (2026-11-29, later)
+
+Bryan, 29 Nov 2026, on Fast printing filing an extended-art copy as the regular one: "Can we do some more training to fix the extended art showcase or borderless ones? Those shouldn't seem like they should be a secondary thing that we can easily train for, right?"
+
+**Measured first [ran, scanner-lab replay of look-v1].**
+- **Data.** 2,325 held-out printings of the lab's simulated captures (look_train.py's held-out artworks and LOOK.md's test artworks, 2 captures each, rendered from Scryfall images), less the groups the card half was trained on. That leaves 137 groups with both a regular and a special printing: 934 captures with the regular card held and 320 with a special one (210 extended art, 66 borderless, 18 etched, 14 showcase, 12 full art). Bryan's real scans and the 392 proxies as before.
+- **Frame class**, from Scryfall's fields in this order: etched, showcase, extended art, borderless, full art, else regular (look.ts `frameClass`). Packaging such as a promo stamp, The List or Secret Lair isn't a frame; `plainness` weighs that.
+- **The look already sees the frame.** Its best printing had the held printing's frame on 98.4% of special-held captures, 99.7% of regular-held ones, 99.0% of Bryan's sure real labels and every proxy.
+- **The plain rule is what crossed frames.** An extended-art, etched or full-art card leading its regular twin by 0.02 to 0.10 fell inside the window, and the regular card was plainer. Borderless and showcase cards were never crossed: their symbol area differs enough.
+- **The whole-card score can't decide it.** Every rule that leaned on the look's whole-card cosine, or weighted it more, lost 2 to 18 points of exact printing on Bryan's real scans, and up to 20 on proxies. On real photos it often favours the special twin when the regular card was held: Delighted Halfling's regular LTR card scored 0.57 against its extended art's 0.89, while the set symbol put the regular card first by 0.09 to 0.41.
+
+| Frame filed right / exact printing | Special held (320) | Regular held (934) | Real, sure (104) | Real, older (100) | Proxies (392) |
+|---|---|---|---|---|---|
+| Look's best | 98.4% / 94.7% | 99.7% / 73.8% | 99.0% / 79.8% | 100% / 86.0% | 100% / 72.7% |
+| Plain within 0.10 (before) | 95.6% / 90.0% | 99.8% / 66.4% | 99.0% / 98.1% | 100% / 93.0% | 100% / 87.5% |
+| **Same, within the look's best's frame** | **98.4% / 91.9%** | 99.7% / 66.4% | 99.0% / **98.1%** | 100% / 93.0% | 100% / **87.5%** |
+
+Simulated exact printing is low with the regular card held by design: each promo-stamped or List twin is held as often as the set's card.
+
+**What changed.** In `proxyPick` (proxies, Fast printing, and "Looks closest" through `lookGuess`), only printings with the frame of the look's best are in the 0.10 window. The window, `plainness`, the lower number, the border and the no-look path are as they were. Timing records add `look_top_frame` and `filed_frame`.
+
+**What's left.**
+- **Where the look itself is wrong.** About 1.6% of special-held captures had the regular card first: full-art tokens, and an NEC and an FIN extended art. A vote by the whole-card score fixed 3 of those 5 but cost 4 points on real cards. That's the one place a trained frame reader could help. A second experiment training one is under way, and it ships only if it beats this without touching real regular cards.
+- **The real test is small.** Of Bryan's 621 labelled real scans, 54 are special frames, but only 7 sit among printings that include a regular one. One changed: D-7 Battle Cruiser's extended art is now right. One was lost: Riddles in the Dark's regular Hobbit card. Both are near-zero coin flips, so real cards are net unchanged.
 
 ## Focus on the collector line (2026-11-27)
 
