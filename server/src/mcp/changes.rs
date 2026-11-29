@@ -3195,16 +3195,18 @@ async fn apply_edit_copies(st: &AppState, user: &User, id: &str, p: &Value) -> A
 /// The most printing changes one `change_printing` call may stage.
 pub const MAX_PRINTING_CHANGES: usize = 500;
 
-/// A printing of a card in Yama's card data, found by its set code and collector number: the
-/// English one when there is one. (scryfall id, oracle id, "SET #number").
-async fn printing_by_number(pool: &SqlitePool, set: &str, number: &str) -> AppResult<Option<(String, String, String)>> {
+/// A printing in Yama's card data, found by its set code and collector number: `card`'s own when
+/// one is there (test and promo sets reuse numbers across cards), then the English one.
+/// (scryfall id, oracle id, "SET #number").
+async fn printing_by_number(pool: &SqlitePool, set: &str, number: &str, card: &str) -> AppResult<Option<(String, String, String)>> {
     let found: Option<(String, String, String, String)> = sqlx::query_as(
         "SELECT scryfall_id, oracle_id, set_code, collector_number FROM printings
          WHERE set_code = ?1 COLLATE NOCASE AND collector_number = ?2 COLLATE NOCASE
-         ORDER BY lang = 'en' DESC, scryfall_id LIMIT 1",
+         ORDER BY oracle_id = ?3 DESC, lang = 'en' DESC, scryfall_id LIMIT 1",
     )
     .bind(set)
     .bind(number)
+    .bind(card)
     .fetch_optional(pool)
     .await?;
     Ok(found.map(|(id, oracle, set, number)| (id, oracle, format!("{} #{number}", set.to_uppercase()))))
@@ -3246,7 +3248,8 @@ pub async fn change_printing(st: &AppState, user: &User, via: &Via, args: &Value
     let known = known_cards(pool, &names).await?;
     let tree = Tree::load(&mut *pool.acquire().await?, &user.id).await?;
     // Each place's copies of each card as the corrections before this one leave them, so a later
-    // correction can take copies an earlier one changed, and never more than are there.
+    // correction can take copies an earlier one changed, and never more than are there. Only the
+    // card's own copies, not other cards of its name (tokens): a printing belongs to one card.
     let mut held: HashMap<(String, String), Vec<CopyRow>> = HashMap::new();
     let mut out = Vec::new();
     let mut lines = Vec::new();
@@ -3259,7 +3262,7 @@ pub async fn change_printing(st: &AppState, user: &User, via: &Via, args: &Value
         let (Some(to_set), Some(to_number)) = (to_set, to_number) else {
             return Err(fail("Give the printing to file them under: to_set (its set code, such as \"3ed\") and to_number (its collector number). Nothing was staged.".into()));
         };
-        let Some((to_id, to_oracle, to_said)) = printing_by_number(pool, &to_set, &to_number).await? else {
+        let Some((to_id, to_oracle, to_said)) = printing_by_number(pool, &to_set, &to_number, &oracle_id).await? else {
             return Err(fail(format!("Yama's card data has no printing {} #{to_number}. Nothing was staged.", to_set.to_uppercase())));
         };
         if to_oracle != oracle_id {
@@ -3268,7 +3271,7 @@ pub async fn change_printing(st: &AppState, user: &User, via: &Via, args: &Value
         let filter = MoveFilter::read(m).map_err(|e| fail(e.to_string()))?;
         let key = (container_id.clone(), oracle_id.clone());
         if !held.contains_key(&key) {
-            let rows = copies_in(&mut *pool.acquire().await?, &user.id, &oracle_id, &container_id, true).await?;
+            let rows = copies_in(&mut *pool.acquire().await?, &user.id, &oracle_id, &container_id, false).await?;
             held.insert(key.clone(), rows);
         }
         let rows = held.get_mut(&key).expect("loaded above");
@@ -3318,9 +3321,7 @@ pub async fn change_printing(st: &AppState, user: &User, via: &Via, args: &Value
     }
     let (summary, detail, payload) = match batch {
         None => {
-            let mut one = out.pop().unwrap_or_default();
-            one["same_name"] = json!(true);
-            (format!("Change the printing of {}", lines[0]), String::new(), one)
+            (format!("Change the printing of {}", lines[0]), String::new(), out.pop().unwrap_or_default())
         }
         Some(_) => {
             let copies: i64 = out.iter().filter_map(|m| m["qty"].as_i64()).sum();
@@ -3329,7 +3330,7 @@ pub async fn change_printing(st: &AppState, user: &User, via: &Via, args: &Value
             (
                 format!("Change the printing of {copies} cards in {} corrections", out.len()),
                 format!("All of them or none, in one step. Each copy keeps its finish, condition, proxy mark, note, price and place:\n{}{more}", shown.join("\n")),
-                json!({"same_name": true, "corrections": out}),
+                json!({"corrections": out}),
             )
         }
     };
@@ -3358,7 +3359,7 @@ async fn apply_change_printing(st: &AppState, user: &User, id: &str, p: &Value) 
         let (name, place) = (m["name"].as_str().unwrap_or("copies"), m["container"].as_str().unwrap_or("That place"));
         let to = m["to_id"].as_str().unwrap_or_default();
         let filter = MoveFilter::from_payload(m);
-        let mut rows = copies_in(&mut tx, &user.id, m["oracle_id"].as_str().unwrap_or_default(), m["container_id"].as_str().unwrap_or_default(), same_name(p)).await?;
+        let mut rows = copies_in(&mut tx, &user.id, m["oracle_id"].as_str().unwrap_or_default(), m["container_id"].as_str().unwrap_or_default(), false).await?;
         rows.retain(|r| filter.keeps(r) && r.scryfall_id != to);
         let mut left = m["qty"].as_i64().unwrap_or(1);
         let there: i64 = rows.iter().map(|r| r.qty).sum();
