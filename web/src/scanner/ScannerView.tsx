@@ -2566,7 +2566,7 @@ function ScannerScreen({
     const f = found;
     // A proxy: the closest by look once it ends, with no lead needed and nothing read to weigh,
     // since the collector line isn't read (docs/plans/proxy-scanning.md). A look that ended
-    // without scoring two still settles, on the first in the list.
+    // without scoring two still settles, on the plainest in the list of its border's colour.
     if (!identityOnly && finishRef.current === "proxy") {
       if (!look || look === staleLook.current || look.seq !== foundSeq.current || lookWeighed.current === look.seq) return;
       if (!f || phase !== "found" || f.chosen || f.misread || f.correcting || f.outside || !f.options || f.options.length < 2 || !f.sameArt || wrongOpen || paused) return;
@@ -2800,8 +2800,9 @@ function ScannerScreen({
         // Several printings share the art and none is settled: the look compares them (look.ts),
         // alongside the collector line's read, to order the list should a tap be needed.
         if (!choice.chosen && opts.sameArt) startLook.current(seq, f, opts.printings);
-        // A proxy with no look to run (off, not loaded, too few pictures): the first in the list,
-        // since every printing with its art looks right. With a look, it settles when that ends.
+        // A proxy with no look to run (off, not loaded, too few pictures): the plainest in the list
+        // of its border's colour (look.ts `proxyPick`), since every printing with its art looks
+        // right. With a look, it settles when that ends.
         if (proxyNow() && !choice.chosen && opts.sameArt && lookRun.current?.seq !== seq) {
           const hit = proxyPick(choice.options, undefined, proxyEdge);
           if (hit) {
