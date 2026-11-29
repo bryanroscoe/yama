@@ -869,7 +869,7 @@ describe("Fast printing (Scan settings)", () => {
     expect(look.reads).toBe(0);
     const t = await until(() => timings[0], "the timing record");
     expect(t).toMatchObject({ outcome: "filed", printing: "art" });
-    expect(t.detail).toMatchObject({ printing_mode: "fast" });
+    expect(t.detail).toMatchObject({ printing_mode: "fast", look_top_frame: "regular", filed_frame: "regular" });
   });
 
   it("keeps to the border a real card's edge plainly shows", async () => {

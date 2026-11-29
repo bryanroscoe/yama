@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { api, API_BASE, type Printing } from "../api";
 import { loadArtRecognizer, NO_ART_MODEL, RECOGNIZER_SHORT_SIDE, scanBundleInfo, type ArtRecognizer, type BundleInfo, type LoadState, type LookDone } from "./artClient";
-import { lookBest, lookCandidates, lookGuess as plainGuess, lookLead, lookOrder, lookSettles, lookTimingDetail, proxyPick, withoutMisread, type LookScores } from "./look";
+import { frameClass, lookBest, lookCandidates, lookGuess as plainGuess, lookLead, lookOrder, lookSettles, lookTimingDetail, proxyPick, withoutMisread, type LookScores } from "./look";
 import { GATE_LOCK, modelsOf, onModelsChange, running, runningAll, saveModel, savedModels, usesLead, type DeviceCan, type ModelChoices, type ModelSlot, type ModelsInfo, type Running } from "./models";
 import { ModelsSetting } from "./ModelsSetting";
 import { scannerSettled, SpeedTest } from "./SpeedTest";
@@ -4343,7 +4343,13 @@ function ScannerScreen({
         f.timing.detail.look_top_filed = lookBest(lookScores) === c.scryfall_id;
         // And whether the one marked "Looks closest" (the plainest near the best) is.
         if (f.options) f.timing.detail.look_guess_filed = plainGuess(f.options, lookScores) === c.scryfall_id;
+        // And the look's best's frame (look.ts `frameClass`), as at the first filing.
+        const top = lookBest(lookScores);
+        const topPrinting = top ? f.options?.find((p) => p.scryfall_id === top) : undefined;
+        if (topPrinting) f.timing.detail.look_top_frame = frameClass(topPrinting);
       }
+      // The frame filed, every filing: a correction says the frame it went to (Gemini review of #234).
+      if (!identityOnly && c) f.timing.detail.filed_frame = frameClass(c);
     }
     // Diagnostics: how the card ended, and its record goes (when it was kept for anything).
     f.rec?.note("final", { id: c?.scryfall_id, set: c?.set_code, number: c?.collector_number, how: f.how, sure: !!f.sure, correcting: !!f.correcting, misread: f.misread?.scryfall_id });
@@ -5985,7 +5991,7 @@ function PrintingSettings({
         <input id="scan-fast-printing" type="checkbox" checked={fast} onChange={(e) => onFast(e.target.checked)} />
         <span>
           <label htmlFor="scan-fast-printing">
-            <strong>Fast printing.</strong> Don't read the set code and number: each card goes in as the plainest printing that looks about as close as the closest, the set's own card before a promo, The List or a reprint in another language, as proxies are. Quicker, and usually right on the frame, but not always the exact printing: an extended-art, showcase or other special copy may go in as the regular one. Wrong printing changes it. The card itself is still named as carefully. On this device.
+            <strong>Fast printing.</strong> Don't read the set code and number: each card goes in as the plainest printing that looks about as close as the closest, the set's own card before a promo, The List or a reprint in another language, as proxies are. Quicker, and usually right on the frame (extended art, showcase and borderless included), but not always the exact printing. Wrong printing changes it. The card itself is still named as carefully. On this device.
           </label>
         </span>
       </div>
