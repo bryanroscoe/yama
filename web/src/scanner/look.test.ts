@@ -415,7 +415,7 @@ describe("proxyPick", () => {
 // Lab replay, 29 Nov 2026: the plain rule traded extended-art, etched and full-art cards held for
 // their regular twins within the window; the look's best had the right frame.
 describe("special frames", () => {
-  type P = { scryfall_id: string; lang: string; set_code: string; border_color: string; set_type: string; collector_number: string; frame_effects?: string[]; full_art?: boolean };
+  type P = { scryfall_id: string; lang: string; set_code: string; border_color: string; set_type: string; collector_number: string; frame_effects?: string[]; full_art?: boolean; digital?: boolean };
   const pr = (id: string, number: string, more: Partial<P> = {}): P => ({ scryfall_id: id, lang: "en", set_code: "fic", border_color: "black", set_type: "commander", collector_number: number, ...more });
   it("names a printing's frame", () => {
     expect(frameClass(pr("a", "1"))).toBe("regular");
@@ -436,6 +436,22 @@ describe("special frames", () => {
     expect(proxyPick([promo, reg, ext], { promo: 0.66, reg: 0.62, ext: 0.6 })?.scryfall_id).toBe("reg");
     // Without a look, the plainest as before.
     expect(proxyPick([ext, reg], undefined)?.scryfall_id).toBe("reg");
+  });
+  it("leads with a paper printing, the plainer of two scored alike, and keeps an inverted frame", () => {
+    const reg = pr("reg", "94");
+    const arena = pr("arena", "500", { digital: true, border_color: "borderless" });
+    // An Arena-only variant in another frame scoring first: the paper card still leads.
+    expect(proxyPick([arena, reg], { arena: 0.7, reg: 0.69 })?.scryfall_id).toBe("reg");
+    expect(proxyPick([arena, reg], { arena: 0.9, reg: 0.5 })?.scryfall_id).toBe("reg");
+    // A tie: the plainer leads, whatever the list's order.
+    const ext = pr("ext", "184", { frame_effects: ["extendedart"] });
+    expect(proxyPick([ext, reg], { ext: 0.6, reg: 0.6 })?.scryfall_id).toBe("reg");
+    const inv = pr("inv", "300", { frame_effects: ["inverted"] });
+    expect(frameClass(inv)).toBe("inverted");
+    expect(proxyPick([reg, inv], { reg: 0.6, inv: 0.64 })?.scryfall_id).toBe("inv");
+    expect(frameClass(pr("e", "1", { frame_effects: ["showcase", "etched"] }))).toBe("etched");
+    expect(frameClass(pr("d", "1", { frame_effects: ["sunmoondfc"] }))).toBe("regular");
+    expect(frameClass(pr("b", "1", { border_color: "borderless", full_art: true }))).toBe("borderless");
   });
 });
 

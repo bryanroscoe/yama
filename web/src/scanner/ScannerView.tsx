@@ -4343,12 +4343,13 @@ function ScannerScreen({
         f.timing.detail.look_top_filed = lookBest(lookScores) === c.scryfall_id;
         // And whether the one marked "Looks closest" (the plainest near the best) is.
         if (f.options) f.timing.detail.look_guess_filed = plainGuess(f.options, lookScores) === c.scryfall_id;
-        // And the frames (look.ts `frameClass`): the look's best's, and the one filed.
+        // And the look's best's frame (look.ts `frameClass`), as at the first filing.
         const top = lookBest(lookScores);
         const topPrinting = top ? f.options?.find((p) => p.scryfall_id === top) : undefined;
         if (topPrinting) f.timing.detail.look_top_frame = frameClass(topPrinting);
-        f.timing.detail.filed_frame = frameClass(c);
       }
+      // The frame filed, every filing: a correction says the frame it went to (Gemini review of #234).
+      if (!identityOnly && c) f.timing.detail.filed_frame = frameClass(c);
     }
     // Diagnostics: how the card ended, and its record goes (when it was kept for anything).
     f.rec?.note("final", { id: c?.scryfall_id, set: c?.set_code, number: c?.collector_number, how: f.how, sure: !!f.sure, correcting: !!f.correcting, misread: f.misread?.scryfall_id });
