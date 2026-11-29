@@ -127,10 +127,14 @@ vi.mock("./artClient", async (original) => ({
   },
 }));
 /** The border colour the edge read says, when a test wants one. */
-const edge = vi.hoisted(() => ({ border: null as "black" | "white" | null }));
+const edge = vi.hoisted(() => ({ border: null as "black" | "white" | null, proxy: undefined as "black" | "white" | null | undefined }));
 vi.mock("./border", async (original) => {
   const real = await original<typeof import("./border")>();
-  return { ...real, readBorder: (...args: Parameters<typeof real.readBorder>) => (edge.border ? { ...real.readBorder(...args), border: edge.border } : real.readBorder(...args)) };
+  return {
+    ...real,
+    readBorder: (...args: Parameters<typeof real.readBorder>) => (edge.border ? { ...real.readBorder(...args), border: edge.border } : real.readBorder(...args)),
+    proxyBorder: (read: Parameters<typeof real.proxyBorder>[0]) => (edge.proxy !== undefined ? edge.proxy : real.proxyBorder(read)),
+  };
 });
 vi.mock("./serverCatalog", () => ({ createServerCatalog: async () => ({ hasSet: () => false, lookup: async () => null, names: () => [] }) }));
 // The collector line's first read gives `look.line` from every crop.
@@ -184,6 +188,7 @@ beforeEach(() => {
   look.scores = { "p-old": 0.9, "p-mid": 0.5, "p-new": 0.2 };
   look.line = "";
   edge.border = null;
+  edge.proxy = undefined;
   look.reads = 0;
   listed.printings = null;
   listed.art = "ill-signet";
@@ -478,6 +483,30 @@ describe("a proxy (docs/plans/proxy-scanning.md)", () => {
     expect(accepted[0]).toMatchObject({ scryfall_id: "p-old" });
     const t = await until(() => timings[0], "the timing record");
     expect(t).toMatchObject({ outcome: "filed", printing: "art" });
+  });
+
+  // Bryan's proxies, 28 Nov 2026: a promo or memorabilia twin won the look by a whisker.
+  it("settles the plainest printing near the look's best, and keeps to the border it reads", async () => {
+    listed.printings = [{ ...printings[0]!, set_type: "promo", promo_types: ["prerelease"] }, { ...printings[1]!, set_type: "commander" }, { ...printings[2]!, set_type: "memorabilia", border_color: "white" }];
+    listed.art = "ill-proxy-plain";
+    look.scores = { "p-new": 0.55, "p-mid": 0.5, "p-old": 0.53 };
+    const accepted = scanner({ autoAdd: true, finish: "proxy" });
+    await scanPhoto("look-v1");
+    await until(() => (accepted.length ? accepted : null), "the proxy filed by itself");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-mid" });
+  });
+
+  it("keeps to the border a proxy's edge reads, by most of its sides", async () => {
+    listed.printings = printings.map((p) => ({ ...p, set_type: "commander", border_color: p.scryfall_id === "p-new" ? "white" : "black" }));
+    listed.art = "ill-proxy-border";
+    look.scores = { "p-new": 0.4, "p-mid": 0.6, "p-old": 0.55 };
+    edge.proxy = "white";
+    const accepted = scanner({ autoAdd: true, finish: "proxy" });
+    await scanPhoto("look-v1");
+    await until(() => (accepted.length ? accepted : null), "the proxy filed by itself");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-new" });
+    const t = await until(() => timings[0], "the timing record");
+    expect(t.detail).toMatchObject({ border: "white" });
   });
 
   it("settles the first in the list when the look scores none of them", async () => {

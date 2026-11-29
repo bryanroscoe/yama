@@ -61,6 +61,8 @@ With the finish set to Proxy in the collection scanner:
   close-up of the line closes, and the art settles it. Made a real copy again: a printing the art
   alone settled is unsettled and its line read as any card's.
 
+**Later the same day** (docs/scanner.md, "Proxies: what the card shows"): measured on Bryan's 437 proxy photos, the closest by look alone had the card's frame on 82.7%. Now the plainest printing within 0.10 of the look's best, of the border colour the card's edge shows (read by most of its sides), is filed: 90.6%, with nothing added to the scan's time. And a proxy is named when its art and a fairly clear title read agree.
+
 Not changed: a card named by its title alone (printings with different art) still shows the
 picker, since only the person can say which picture theirs is; stage 2 adds "none of these".
 Naming the card is unchanged too: a card whose art isn't known can still be named from its
