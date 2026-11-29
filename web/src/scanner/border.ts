@@ -25,6 +25,8 @@ export interface BorderRead {
   /** Each side's median brightness further in (INNER), and its spread. */
   inner: number[];
   innerSpread: number[];
+  /** Whether each side had enough of the band inside the frame to read (false: its numbers are empty). */
+  seen?: boolean[];
 }
 
 /**
@@ -103,10 +105,12 @@ export function readBorder(image: RgbaImage, quad: Quad): BorderRead {
   const outside: (number | null)[] = [];
   const inner: number[] = [];
   const innerSpread: number[] = [];
+  const seen: boolean[] = [];
   let short = false;
   for (let side = 0; side < 4; side++) {
     const band = along(side, BAND);
     if (!band.enough) short = true;
+    seen.push(band.enough);
     sides.push(Math.round(median(band.lum)));
     spread.push(Math.round(quartiles(band.lum)));
     chroma.push(Math.round(median(band.chr)));
@@ -120,7 +124,7 @@ export function readBorder(image: RgbaImage, quad: Quad): BorderRead {
   // Further in, plainly and evenly the other colour on any side: the band was a sleeve's margin.
   const other = (i: number) => innerSpread[i]! < BORDER_RULE.even && (read === "black" ? inner[i]! > BORDER_RULE.light : inner[i]! < BORDER_RULE.dark);
   const sleeve = read != null && [0, 1, 2, 3].some(other);
-  return { border: short || sleeve ? null : read, sides, spread, chroma, outside, inner, innerSpread };
+  return { border: short || sleeve ? null : read, sides, spread, chroma, outside, inner, innerSpread, seen };
 }
 
 /**
@@ -147,4 +151,26 @@ export function byBorder<P extends Pick<Printing, "border_color">>(printings: re
   const other: Border = border === "black" ? "white" : "black";
   const kept = printings.filter((p) => p.border_color !== other);
   return kept.length > 0 ? kept : [...printings];
+}
+
+/**
+ * A proxy's border, by most of its sides (docs/scanner.md, "Proxies: what the card shows", 28 Nov
+ * 2026). The rule above says nothing unless every side agrees and differs from the table, which on
+ * Bryan's 437 proxy photos it did for 15 (none wrong): an old card's outline is often a little off
+ * on one or two sides, landing on the table or the frame. For a proxy the border only orders
+ * printings that share its art (look.ts `proxyPick`), never rules any out of the list, so this asks
+ * less: SIDES sides plainly dark (or plainly light and grey), each even, and none plainly the other
+ * colour. On those photos it read 381 of 433 borders, 3 wrong [measured, the same photos it was
+ * tuned on].
+ */
+export const PROXY_BORDER_RULE = { dark: 60, light: 140, grey: 40, even: 60, sides: 2 } as const;
+
+export function proxyBorder(read: BorderRead): Border | null {
+  const r = PROXY_BORDER_RULE;
+  const sides = [0, 1, 2, 3].filter((i) => read.seen?.[i] ?? true);
+  const dark = sides.filter((i) => read.sides[i]! < r.dark && read.spread[i]! < r.even).length;
+  const light = sides.filter((i) => read.sides[i]! > r.light && read.chroma[i]! < r.grey && read.spread[i]! < r.even).length;
+  if (dark >= r.sides && light === 0) return "black";
+  if (light >= r.sides && dark === 0) return "white";
+  return null;
 }

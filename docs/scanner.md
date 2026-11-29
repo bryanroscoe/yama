@@ -1,5 +1,7 @@
 # Card scanner
 
+Status (2026-11-28, later): **a proxy's printing follows what the card shows.** Among the printings sharing its art, the scanner takes the plainest one (a set's own card before its promo, The List, memorabilia, other languages or digital reprints) of those the printing look scores within 0.10 of its best, keeping to the border colour its edge shows. On Bryan's 437 proxy photos the printing whose frame is on the card went from 82.7% to 90.6%, the exact printing from 72.7% to 87.8%, with nothing added to the scan's time. A proxy's old card is also named when its art and a fairly clear title read agree. See "Proxies: what the card shows".
+
 Status (2026-11-27): **the app's camera focuses on the collector line.** Its continuous autofocus judged the middle of the picture, the card's art; held close, a card a little tilted had sharp art and a soft bottom edge. Now the app moves the camera's focus region onto the card's bottom left corner as its card finder sees the card (or as the hold finds it while its sheet is open), and autofocus keeps focusing continuously there: no focus scan and no lens held, which is what made frames soft before 25 Nov. Collection scans only, with the lens on Automatic (the default); "Focus on the set code and number" in Scan settings turns it off. Every frame also says what the camera said of it (autofocus state, focus distance, exposure time), and Scanner diagnostics keep that with each collector-line read. Needs the APK from 27 Nov 2026; not yet checked on a phone. See "Focus on the collector line".
 
 Status (2026-11-25): **the collector line is read sooner and from sharper frames.** The scanner no longer points the camera's focus at the collector corner: that ran a focus scan and held the lens for 5 s, and on Bryan's Pixel frames after it went soft whenever the card moved. A camera's strip too blurred to read (sharpness under 150 for a card 1800 px tall or more, as a phone's 4K frame gives; under it, none of his frames ever read the number) isn't read, the first read included; a photo always is. A frame's crops start with the wide cut, which held the number most often, and stop as soon as they settle the printing on its number and set code; a frame they don't settle is read whole, as before. Only the card's bottom 60% is cut at full resolution. The camera's stream stays 4K: naming already runs on its small 640 px frame. See "The number, sharp and sooner".
@@ -263,6 +265,52 @@ Bryan, 28 Nov 2026: proxies "aren't going to have the printing number on them al
 - **Records.** The timing record's `printing` is `art` (scan_timings.rs `PRINTINGS`), and the diagnostics record's `lookSettle` has `option: "proxy"` with the lead. The scan photo names only the card, as a tie by price does: nobody read which printing it is. An artwork with one printing (or one left by the set lock) is still settled `only` (or `set`) and its photo names that printing, since the art alone proves it; `art` is kept for a choice among several printings sharing the art (Codex review of #225).
 - **Not changed.** A card named by its title alone, whose printings have different art, still shows the picker. Stage 2 of the plan adds a photo of the card itself for a proxy no printing looks like.
 - **Tests.** `look.test.ts` (`proxyPick`) and `ScannerView.lookSettle.test.tsx` (a proxy settled on a small lead under the default look whatever its line says, on the first in the list with no scores or the look off, and a real card with the same lead not settled). Not tried on a phone yet.
+
+## Proxies: what the card shows (2026-11-28, later)
+
+Bryan, 28 Nov 2026, after scanning five AliExpress proxy packs (442 copies) into his box Proxy with the stage 1 rules below: "It really struggled with the Bayou card and cards that look like that one ... It was just going. It was really fast, really, really, really, really nice." He asked for it to be more accurate on those cards and to stay as fast.
+
+**What went wrong [ran].** All 437 kept photos were labelled by eye: border colour, frame era, set symbol and the copyright or info line. Two labellings were made independently: three agents over contact sheets, and the commander-decks thread from the photos and their collector-line text. They agree on 428 of 435. The 7 they disagree on, and photos with fewer than two printings to choose from, are left out, which leaves 392.
+- The printing filed by the art had the card's frame (border, frame era, set) on 324 (82.7%), and was the exact printing on 283 (72.2%).
+- The printing look (look-v1, which weighs the set symbol's area 0.8) put a set's promo, The List, Collectors' Edition, 30th Anniversary or a digital reprint a whisker ahead of the set's own card. The look scores the set symbol and the whole picture, and the twins share both.
+- It also mixed frames that share a symbol-less area: Elspeth, Sun's Champion's THS card went to MKC or FRC, Jace, the Mind Sculptor's WWK card to A25 or 2XM.
+- Old cards' white and black borders were split arbitrarily.
+
+A replay of look-v1 on the photos against the server's printing vectors picks what the phone picked on 257 of the 307 cards settled by art, and scores the same overall (82.7%).
+
+**What changed.**
+- **The plainest printing near the look's best** (look.ts `proxyPick`, `plainness`, `PROXY_PLAIN_WINDOW` 0.10). Of the printings the look scores within 0.10 of its best, the plainest is filed, the best scored among those:
+  - 0: a set's own English paper card.
+  - 1: a special frame or package (showcase, extended art, borderless, Secret Lair, From the Vault, a promo type other than booster fun).
+  - 2: memorabilia (Collectors' Edition, 30th Anniversary, World Championship), promos, The List, and other languages (Foreign Black Border).
+  - 3: Arena or MTGO only.
+
+  The server now sends each printing's `set_type` with it. Windows from 0.08 to 0.15 all did about as well (90.6% to 91.3%); under 0.05 the look's noise decides again. With no look, it's the plainest in the list's order instead of the first.
+- **The border, for a proxy** (border.ts `proxyBorder`). A proxy's border is what it copies, so it's read now, for ordering only: printings of the other colour are passed over by `proxyPick`, never ruled out of the list.
+  - The card's own rule says nothing unless all four sides agree and differ from the table. On these photos it read 15 of 433 borders.
+  - The proxy rule asks for two sides plainly dark (or plainly light and grey), each even, and none plainly the other colour. It read 381 of 433, 3 wrong.
+  - It adds about 0.2 ms a card on a laptop. Timing records keep what it read (`detail.border`).
+- **Together** [measured on the photos the rules were tuned on, so expect a little less on new ones]:
+
+  | | frame-right | exact printing |
+  |---|---|---|
+  | Look alone (before) | 82.7% | 72.7% |
+  | Plainest within 0.10 | 89.0% | 87.2% |
+  | With the border | 90.6% | 87.8% |
+- **An old proxy named by art and title together** (ScannerView, `fuseTitle`'s `agree`). Until now this held only where just the card matters. A fairly clear title read (TITLE_AGREES 0.70, 0.04 ahead of the next name) now also names a proxy when it names one of the art's matches.
+  - Bryan's Savannahs, as the records show: the art led its retro-framed lookalikes by 0.02 to 0.03 (Elephant Graveyard, Reverence), the title read "Sava)ah" or "Bavumalh" (Savannah, 0.75), and a weak whole-card text read held the art back. Twice he typed the name after 16 s and 44 s.
+  - A real card's rule is unchanged: in the collection a lookalike with one printing would be filed by itself.
+  - Tests: `ScannerView.proxyTitle.test.tsx`.
+- **Not changed: the collector line isn't read for a proxy.** In the first session (before stage 1) the first read of 77 proxies settled none of them; their printings took a median 5.6 s, mostly the person picking. Reading it would cost the speed Bryan liked.
+
+**Left.**
+- The rest of the misses need the line or the wording: a set's card against its reprint in the same frame (M12 or M13, MMA or MD1, C20 or M3C), and Unlimited against Revised duals (both white; the wording differs).
+- Bayou itself: in its records the art put Bayou first on most frames but only 0.01 to 0.05 ahead of retro-framed cards (Abundant Harvest, Teferi, Druid of Argoth). The title read found nothing on any frame, and a whole-card text read ("Copper Myr", 0.5) held the art back, so it was typed every time.
+- Some Underground Sea and Badlands frames read the artist's line as the title ("Rob Alexander", "Brian Snoddy"), so the card was being read upside down. Its art then matched The Ring Tempts You.
+  - On the 437 kept photos the half-turned read never beat a right upright one, but the frames that failed weren't kept as photos.
+  - Next: keep those frames (a slow find's record has their reads but not their images), and turn the card when the title read is an artist credit.
+
+Tests: `look.test.ts` (`proxyPick`, `plainness`), `border.test.ts` (`proxyBorder`), `ScannerView.lookSettle.test.tsx` (a proxy settled on the plainest printing and on its border), `ScannerView.proxyTitle.test.tsx`. The labelled photos, the labels and the replay scripts stay outside the repository (Bryan's photos); they're in the task's folder until the review date in the PR.
 
 ## Focus on the collector line (2026-11-27)
 

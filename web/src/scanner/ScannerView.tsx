@@ -33,7 +33,7 @@ import { judgeText, type TextTest } from "./textTest";
 import { PLAY_WORD, playTag, usePlayability } from "./playable";
 import { holdSound } from "../sound";
 import { BUZZ, filedBuzz, filedSound, playPriceSound, playScanSound, setSoundsOn, setWorthThreshold, soundsOn, unlockSound, worthThreshold, type ScanSound } from "./sounds";
-import { byBorder, readBorder, type BorderRead } from "./border";
+import { byBorder, proxyBorder, readBorder, type BorderRead } from "./border";
 import { Provisional, type LaterWay } from "./later";
 import { cardFirstOn, feedbackByPriceOn, setCardFirst, setFeedbackByPrice, setTieByPrice, tieByPriceOn } from "./prefs";
 import type { WireFrame } from "./look";
@@ -273,6 +273,11 @@ interface Found {
   borderOut?: Printing[];
   /** The person said it's another printing after a border read settled it: the border isn't used again. */
   borderOff?: boolean;
+  /**
+   * A proxy's border by most of its sides (border.ts `proxyBorder`): it only orders the printings
+   * sharing the art for `proxyPick`, never rules any out of the list.
+   */
+  proxyBorder?: "black" | "white" | null;
   /** A tie by price's finish: the one its prices were weighed in (a change re-weighs it). */
   tieFinish?: ScanFinish;
   /** Locked to sets, and none of this card's printings (of this art) is in them: ask. */
@@ -2561,14 +2566,14 @@ function ScannerScreen({
     const f = found;
     // A proxy: the closest by look once it ends, with no lead needed and nothing read to weigh,
     // since the collector line isn't read (docs/plans/proxy-scanning.md). A look that ended
-    // without scoring two still settles, on the first in the list.
+    // without scoring two still settles, on the plainest in the list of its border's colour.
     if (!identityOnly && finishRef.current === "proxy") {
       if (!look || look === staleLook.current || look.seq !== foundSeq.current || lookWeighed.current === look.seq) return;
       if (!f || phase !== "found" || f.chosen || f.misread || f.correcting || f.outside || !f.options || f.options.length < 2 || !f.sameArt || wrongOpen || paused) return;
       lookWeighed.current = look.seq;
       if (lookTouched === look.seq) return;
       const seq = look.seq;
-      const hit = proxyPick(f.options, look.scores);
+      const hit = proxyPick(f.options, look.scores, f.proxyBorder ?? null);
       if (!hit) return;
       const lead = lookLead(f.options, look.scores)?.lead;
       f.rec?.note("lookSettle", { settled: true, option: "proxy", id: hit.scryfall_id, set: hit.set_code, number: hit.collector_number, lead: lead == null ? null : Math.round(lead * 1000) / 1000 });
@@ -2754,6 +2759,14 @@ function ScannerScreen({
             opts = { sameArt: opts.sameArt, printings: kept };
           }
         }
+        // A proxy's border is whatever its maker printed, which is what it copies: read by most of
+        // its sides, it orders the printings sharing the art (look.ts `proxyPick`), ruling none out.
+        const proxyRead = read && sameCamera() && proxyNow() && how.border !== false ? readBorder(read.image, read.quad) : null;
+        const proxyEdge = proxyRead ? proxyBorder(proxyRead) : null;
+        if (proxyRead) {
+          f.rec?.note("proxyBorder", { ...proxyRead, proxy: proxyEdge });
+          if (f.timing) f.timing.detail.border = proxyEdge ?? "unsure";
+        }
         let choice: Choice = choosePrinting(opts);
         // The candidates, for a replay of what was read (eval/real.test.ts).
         f.rec?.note("options", optionsNote(opts.printings));
@@ -2783,14 +2796,15 @@ function ScannerScreen({
         if (!choice.chosen && !lineless) first ??= readNow();
         const reading = !choice.chosen && !!read && !!first && sameCamera();
         const sure = choice.how === "only" || !!choice.certain;
-        update({ options: choice.options, lockedOut, readFirst: choice.readFirst ?? 0, sameArt: opts.sameArt, outside: false, chosen: choice.chosen, how: settledHow, sure, settledId: sure ? choice.chosen?.scryfall_id : undefined, reading, border: border?.border ?? null, borderOut: ruledOut, lineless });
+        update({ options: choice.options, lockedOut, readFirst: choice.readFirst ?? 0, sameArt: opts.sameArt, outside: false, chosen: choice.chosen, how: settledHow, sure, settledId: sure ? choice.chosen?.scryfall_id : undefined, reading, border: border?.border ?? null, borderOut: ruledOut, lineless, proxyBorder: proxyEdge });
         // Several printings share the art and none is settled: the look compares them (look.ts),
         // alongside the collector line's read, to order the list should a tap be needed.
         if (!choice.chosen && opts.sameArt) startLook.current(seq, f, opts.printings);
-        // A proxy with no look to run (off, not loaded, too few pictures): the first in the list,
-        // since every printing with its art looks right. With a look, it settles when that ends.
+        // A proxy with no look to run (off, not loaded, too few pictures): the plainest in the list
+        // of its border's colour (look.ts `proxyPick`), since every printing with its art looks
+        // right. With a look, it settles when that ends.
         if (proxyNow() && !choice.chosen && opts.sameArt && lookRun.current?.seq !== seq) {
-          const hit = proxyPick(choice.options, undefined);
+          const hit = proxyPick(choice.options, undefined, proxyEdge);
           if (hit) {
             f.rec?.note("lookSettle", { settled: true, option: "proxy", id: hit.scryfall_id, set: hit.set_code, number: hit.collector_number, lead: null });
             update({ options: [hit, ...choice.options.filter((p) => p !== hit)], chosen: hit, how: "art", sure: true, settledId: hit.scryfall_id });
@@ -3396,9 +3410,14 @@ function ScannerScreen({
             const title = titleRead(titles, reader);
             // A fairly clear title agreeing with the art only where just the card matters (in the
             // collection a lookalike with one printing would be filed by itself), and not while a
-            // card filed by its name is held (one read mustn't file a lookalike of it).
+            // card filed by its name is held (one read mustn't file a lookalike of it). And for a
+            // proxy, whose art is allowed to be a little off (fuse.ts PROXY_LEAD_FLOOR): an old
+            // card's art leads its retro-framed lookalikes by too little (Bryan's dual lands, 28 Nov
+            // 2026: Savannah's art and its title read "Sava)ah" agreed on the first frame, and it
+            // waited 16 s for a typed name; docs/scanner.md, "Proxies: what the card shows").
+            const proxyHere = finishRef.current === "proxy" && !identityOnly;
             const fused = fuseTitle(artUnknown ? [] : ranked, title, {
-              agree: identityOnly && !heldName ? (match) => !requiresArtTitle(match) : undefined,
+              agree: (identityOnly || proxyHere) && !heldName ? (match) => !requiresArtTitle(match) : undefined,
             });
             if (gateRead && fused.kind !== "none") gateRead.key = fused.kind === "art" ? fused.match.name : fused.name;
             // The title overruled the art: it named a card other than the art's best match.

@@ -18,6 +18,7 @@
 // itself and gives `symbol` and `card` (1 × 128, L2-normalised). A printing's picture is run with
 // its own corners as the quad.
 
+import type { Printing } from "../api";
 import type { Quad, RgbaImage } from "./types";
 
 export interface LookEmbedding {
@@ -121,14 +122,74 @@ export function lookLead(options: readonly { scryfall_id: string }[], scores: Lo
 }
 
 /**
- * A proxy's printing (docs/plans/proxy-scanning.md, stage 1): printings sharing an artwork all look
- * right for a proxy, and its collector line is never evidence, so the closest by look is taken with
- * no lead needed, else (no look, or fewer than two scored) the first in the list.
+ * How far below the look's best a printing may score and still be a proxy's printing when it's
+ * plainer (`proxyPick`). On Bryan's 437 proxies (28 Nov 2026) anything from 0.08 to 0.15 did about
+ * as well; under 0.05 the look's noise between a set card and its promo twin decides again.
  */
-export function proxyPick<P extends { scryfall_id: string }>(options: readonly P[], scores: LookScores | undefined): P | null {
-  const scored = options.filter((p) => scores?.[p.scryfall_id] !== undefined && Number.isFinite(scores[p.scryfall_id]));
-  if (scored.length >= 2) return scored.reduce((best, p) => (scores![p.scryfall_id]! > scores![best.scryfall_id]! ? p : best));
-  return options[0] ?? null;
+export const PROXY_PLAIN_WINDOW = 0.1;
+
+/** Kinds of set whose printings are memorabilia, promos or oddities, not a set's own card (Scryfall's set_type). */
+const ODD_SETS = new Set(["memorabilia", "promo", "token", "funny", "minigame", "vanguard"]);
+/** Kinds of set that are reprints in a special frame or package. */
+const SPECIAL_SETS = new Set(["box", "from_the_vault", "spellbook", "premium_deck", "arsenal", "masterpiece", "treasure_chest", "planechase", "archenemy"]);
+
+type PlainFields = Pick<Printing, "lang" | "set_code" | "border_color"> & Partial<Pick<Printing, "digital" | "set_type" | "frame_effects" | "promo_types" | "full_art">>;
+
+/**
+ * How plain a printing is, 0 plainest (docs/scanner.md, "Proxies: what the card shows"): a set's
+ * own English paper card 0; a special frame or package (showcase, extended art, borderless, Secret
+ * Lair, From the Vault, a promo type other than booster fun) 1; memorabilia (Collectors' Edition,
+ * 30th Anniversary, World Championship decks), promos, The List and other languages (Foreign Black
+ * Border) 2; Arena or MTGO only 3. A proxy copies some real card, most often the plain one, and
+ * nothing on the card can tell a set card from its stamped or listed twin by the look.
+ */
+export function plainness(p: PlainFields): number {
+  if (p.digital) return 3;
+  if (p.lang !== "en" || p.set_code === "plst" || (p.set_type && ODD_SETS.has(p.set_type))) return 2;
+  const effects = p.frame_effects ?? [];
+  const special =
+    (p.set_type && SPECIAL_SETS.has(p.set_type)) ||
+    effects.some((e) => e === "showcase" || e === "extendedart" || e === "etched" || e === "inverted") ||
+    !!p.full_art ||
+    p.border_color === "borderless" ||
+    p.border_color === "gold" ||
+    p.border_color === "silver" ||
+    (p.promo_types ?? []).some((t) => t !== "boosterfun");
+  return special ? 1 : 0;
+}
+
+/**
+ * A proxy's printing (docs/plans/proxy-scanning.md; docs/scanner.md, "Proxies: what the card
+ * shows"): printings sharing an artwork all look right for a proxy, and its collector line isn't
+ * read (that takes seconds), so what the card shows decides from what's at hand at once. Its
+ * border, when `border` (border.ts `proxyBorder`) says black or white, drops printings of the other
+ * colour (never all of them). Then, of the printings the look scored within PROXY_PLAIN_WINDOW of
+ * the best, the plainest (`plainness`), the best scored among those. With fewer than two scored (no
+ * look), the plainest in the list's order (English, newest first), of the border's colour.
+ * On Bryan's 437 proxies, the printing the card's frame shows: 82.7% by the look's best alone, 90.6%
+ * this way; the exact printing 72.7% and 87.8% [measured, scanner-lab replay of look v1].
+ */
+export function proxyPick<P extends { scryfall_id: string } & PlainFields>(options: readonly P[], scores: LookScores | undefined, border: "black" | "white" | null = null): P | null {
+  const ofBorder = (list: readonly P[]) => {
+    if (!border) return list;
+    const other = border === "black" ? "white" : "black";
+    const kept = list.filter((p) => p.border_color !== other);
+    return kept.length > 0 ? kept : list;
+  };
+  const scoreOf = (p: P) => scores?.[p.scryfall_id];
+  const scored = ofBorder(options.filter((p) => Number.isFinite(scoreOf(p))));
+  const scoredAll = options.filter((p) => Number.isFinite(scoreOf(p)));
+  if (scoredAll.length < 2) {
+    const pool = ofBorder(options);
+    return pool.reduce<P | null>((best, p) => (!best || plainness(p) < plainness(best) ? p : best), null);
+  }
+  const top = Math.max(...scored.map((p) => scoreOf(p)!));
+  const near = scored.filter((p) => scoreOf(p)! >= top - PROXY_PLAIN_WINDOW);
+  return near.reduce((best, p) => {
+    const a = plainness(p);
+    const b = plainness(best);
+    return a < b || (a === b && scoreOf(p)! > scoreOf(best)!) ? p : best;
+  });
 }
 
 /**

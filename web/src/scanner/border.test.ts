@@ -3,7 +3,7 @@
 // colour"): it never said the wrong colour, and it says nothing unless the band differs from what
 // lies just outside the card. These are drawn cards: a border, art inside it, a table around.
 import { describe, expect, it } from "vitest";
-import { byBorder, readBorder } from "./border";
+import { byBorder, proxyBorder, readBorder, type BorderRead } from "./border";
 import type { Quad, RgbaImage } from "./types";
 
 type RGB = [number, number, number];
@@ -102,5 +102,33 @@ describe("ruling printings out by their border", () => {
   it("rules nothing out when unsure, or when it would rule out every printing", () => {
     expect(byBorder(list, null)).toHaveLength(4);
     expect(byBorder([p("4ed", "white")], "black").map((x) => x.scryfall_id)).toEqual(["4ed"]);
+  });
+});
+
+describe("a proxy's border, by most of its sides", () => {
+  const read = (sides: number[], more: Partial<BorderRead> = {}): BorderRead => ({
+    border: null, sides, spread: [10, 10, 10, 10], chroma: [10, 10, 10, 10], outside: [null, null, null, null], inner: [0, 0, 0, 0], innerSpread: [0, 0, 0, 0], seen: [true, true, true, true], ...more,
+  });
+
+  // From Bryan's proxy photos (28 Nov 2026): an outline a little off puts a side or two on the table.
+  it("reads the colour most sides plainly show, with none plainly the other", () => {
+    expect(proxyBorder(read([182, 195, 90, 121]))).toBe("white");
+    expect(proxyBorder(read([34, 44, 83, 78]))).toBe("black");
+    expect(proxyBorder(read([13, 0, 192, 204]))).toBeNull();
+    expect(proxyBorder(read([100, 110, 120, 30]))).toBeNull();
+  });
+
+  it("leaves out sides out of the frame, uneven sides and coloured light ones", () => {
+    expect(proxyBorder(read([12, 0, 5, 84], { seen: [true, false, true, true] }))).toBe("black");
+    expect(proxyBorder(read([0, 0, 200, 90], { seen: [false, false, true, true] }))).toBeNull();
+    expect(proxyBorder(read([20, 20, 200, 200], { spread: [80, 80, 10, 10] }))).toBe("white");
+    expect(proxyBorder(read([200, 200, 200, 200], { chroma: [60, 60, 60, 10] }))).toBeNull();
+  });
+
+  it("is a looser rule than the card's own read, which says nothing on these", () => {
+    const b = cardOn(light, white);
+    const r = readBorder(b.image, b.quad);
+    expect(r.seen).toEqual([true, true, true, true]);
+    expect(proxyBorder(r)).toBe("white");
   });
 });

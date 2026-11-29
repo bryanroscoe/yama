@@ -16,6 +16,7 @@ import {
   lookTops,
   meanEmbedding,
   packLook,
+  plainness,
   proxyPick,
   scoreCandidates,
   ServerAnswer,
@@ -339,7 +340,9 @@ describe("the frames kept for the card's side", () => {
 });
 
 describe("proxyPick", () => {
-  const options = [{ scryfall_id: "a" }, { scryfall_id: "b" }, { scryfall_id: "c" }];
+  type P = { scryfall_id: string; lang: string; set_code: string; border_color?: string | null; set_type?: string; digital?: boolean; promo_types?: string[]; frame_effects?: string[]; full_art?: boolean };
+  const plain = (id: string, more: Partial<P> = {}): P => ({ scryfall_id: id, lang: "en", set_code: id, border_color: "black", set_type: "expansion", ...more });
+  const options = [plain("a"), plain("b"), plain("c")];
   it("takes the closest by look with no lead needed", () => {
     expect(proxyPick(options, { a: 0.8, b: 0.81, c: 0.2 })?.scryfall_id).toBe("b");
   });
@@ -350,5 +353,36 @@ describe("proxyPick", () => {
     expect(proxyPick(options, undefined)?.scryfall_id).toBe("a");
     expect(proxyPick(options, { c: 0.9 })?.scryfall_id).toBe("a");
     expect(proxyPick([], {})).toBeNull();
+  });
+  // Bryan's proxies, 28 Nov 2026: a promo, The List, memorabilia or a digital reprint won by a
+  // whisker over the set's own card, which nothing on the card told apart.
+  it("prefers the plainest printing near the look's best", () => {
+    const list = [plain("psoi", { set_type: "promo", promo_types: ["prerelease"] }), plain("plst", { set_type: "masters" }), plain("soi"), plain("sir", { digital: true })];
+    expect(proxyPick(list, { psoi: 0.56, plst: 0.55, soi: 0.5, sir: 0.6 })?.scryfall_id).toBe("soi");
+    // Further behind than the window: the look decides.
+    expect(proxyPick(list, { psoi: 0.7, plst: 0.55, soi: 0.5, sir: 0.6 })?.scryfall_id).toBe("psoi");
+    // Among equally plain ones, the closest.
+    expect(proxyPick([plain("m12"), plain("m13")], { m12: 0.766, m13: 0.748 })?.scryfall_id).toBe("m12");
+  });
+  it("orders printings by how plain they are", () => {
+    expect(plainness(plain("ths"))).toBe(0);
+    expect(plainness(plain("2xm", { promo_types: ["boosterfun"] }))).toBe(0);
+    expect(plainness(plain("sld", { set_type: "box" }))).toBe(1);
+    expect(plainness(plain("2xm", { border_color: "borderless", promo_types: ["boxtopper", "boosterfun"] }))).toBe(1);
+    expect(plainness(plain("ced", { set_type: "memorabilia" }))).toBe(2);
+    expect(plainness(plain("fbb", { lang: "fr", set_type: "core" }))).toBe(2);
+    expect(plainness(plain("plst", { set_type: "masters" }))).toBe(2);
+    expect(plainness(plain("me4", { set_type: "masters", digital: true }))).toBe(3);
+  });
+  it("keeps to the border's colour when the border was read", () => {
+    const old = [plain("30a", { set_type: "memorabilia" }), plain("ced", { set_type: "memorabilia" }), plain("leb", { set_type: "core" }), plain("2ed", { set_type: "core", border_color: "white" }), plain("3ed", { set_type: "core", border_color: "white" })];
+    const scores = { "30a": 0.735, ced: 0.714, leb: 0.65, "2ed": 0.6, "3ed": 0.62 };
+    expect(proxyPick(old, scores, "white")?.scryfall_id).toBe("3ed");
+    expect(proxyPick(old, scores, "black")?.scryfall_id).toBe("leb");
+    expect(proxyPick(old, scores, null)?.scryfall_id).toBe("leb");
+    // No look: the plainest of the border's colour, in the list's order.
+    expect(proxyPick(old, undefined, "white")?.scryfall_id).toBe("2ed");
+    // Every printing the other colour: none ruled out.
+    expect(proxyPick([plain("2ed", { border_color: "white" }), plain("3ed", { border_color: "white" })], { "2ed": 0.5, "3ed": 0.6 }, "black")?.scryfall_id).toBe("3ed");
   });
 });
