@@ -1779,6 +1779,8 @@ struct CopyRow {
     purchase_price: Option<f64>,
     set_code: Option<String>,
     collector_number: Option<String>,
+    /// The language of the printing it's filed under (not the copy's own, `lang`).
+    printing_lang: String,
 }
 
 /// The order [`copies_in`] reads a place's rows in, and so the order a move takes them: real
@@ -1816,7 +1818,7 @@ impl CopyRow {
 async fn copies_in(conn: &mut sqlx::SqliteConnection, owner: &str, oracle_id: &str, container_id: &str, same_name: bool) -> AppResult<Vec<CopyRow>> {
     Ok(sqlx::query_as(
         "SELECT i.id, i.qty, i.scryfall_id, i.condition, i.finish, i.lang, i.altered, i.signed, i.misprint, i.proxy, i.purchase_price,
-                p.set_code, p.collector_number
+                p.set_code, p.collector_number, p.lang AS printing_lang
          FROM collection_items i JOIN printings p ON p.scryfall_id = i.scryfall_id
          WHERE i.owner_id = ?1
            AND (p.oracle_id = ?2 OR (?4 AND p.oracle_id IN (SELECT o.oracle_id FROM cards o JOIN cards n ON n.oracle_id = ?2 WHERE o.name = n.name COLLATE NOCASE AND (IFNULL(o.layout, '') IN ('token', 'double_faced_token', 'emblem')) = (IFNULL(n.layout, '') IN ('token', 'double_faced_token', 'emblem')))))
@@ -1873,7 +1875,7 @@ impl MoveFilter {
     fn keeps(&self, r: &CopyRow) -> bool {
         self.proxy.is_none_or(|p| p == r.proxy)
             && self.set.as_deref().is_none_or(|s| r.set_code.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(s)))
-            && self.number.as_deref().is_none_or(|n| r.collector_number.as_deref() == Some(n))
+            && self.number.as_deref().is_none_or(|n| r.collector_number.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(n)))
             && self.finish.as_deref().is_none_or(|f| r.finish == f)
     }
 
@@ -1938,6 +1940,9 @@ async fn move_end(pool: &SqlitePool, tree: &Tree, owner: &str, args: &Value, fie
     }
 }
 
+/// The fields of one move, every one of which goes inside each move when `moves` is given.
+const MOVE_FIELDS: [&str; 12] = ["card", "from", "to", "from_deck_spares", "to_deck_spares", "qty", "set", "number", "finish", "proxy", "swaps_for", "bracket"];
+
 /// `move_cards`: copies of a card from one container to another, or up to [`MAX_MOVES`] such moves
 /// at once (`moves`), staged as one change and applied in one transaction: all of them or none.
 pub async fn move_cards(st: &AppState, user: &User, via: &Via, args: &Value) -> AppResult<String> {
@@ -1945,8 +1950,12 @@ pub async fn move_cards(st: &AppState, user: &User, via: &Via, args: &Value) -> 
     let batch = match args.get("moves") {
         None | Some(Value::Null) => None,
         Some(Value::Array(a)) => {
-            if ["card", "from", "to", "from_deck_spares", "to_deck_spares"].iter().any(|k| args.get(*k).is_some_and(|c| !c.is_null())) {
-                return Err(AppError::bad("Give either one move (card, from, to) or moves, not both. Nothing was staged."));
+            // Every field of one move belongs inside each move: one given beside `moves` would
+            // otherwise be ignored without a word.
+            if MOVE_FIELDS.iter().any(|k| args.get(*k).is_some_and(|c| !c.is_null())) {
+                return Err(AppError::bad(
+                    "Give either one move (card, from, to) or moves, not both: qty, set, number, finish, proxy, swaps_for and bracket go inside each move. Nothing was staged.",
+                ));
             }
             if a.is_empty() || a.len() > MAX_MOVES {
                 return Err(AppError::bad(format!("moves holds 1 to {MAX_MOVES} moves. Nothing was staged.")));
@@ -3212,20 +3221,68 @@ async fn printing_by_number(pool: &SqlitePool, set: &str, number: &str, card: &s
     Ok(found.map(|(id, oracle, set, number)| (id, oracle, format!("{} #{number}", set.to_uppercase()))))
 }
 
+/// What a copy filed under a printing has to be: the finishes the printing comes in (none known:
+/// any) and its language.
+struct PrintingMakes {
+    finishes: Vec<String>,
+    lang: String,
+}
+
+impl PrintingMakes {
+    async fn of(conn: &mut sqlx::SqliteConnection, scryfall_id: &str) -> AppResult<PrintingMakes> {
+        let (finishes, lang): (String, String) =
+            sqlx::query_as("SELECT finishes, lang FROM printings WHERE scryfall_id = ?").bind(scryfall_id).fetch_optional(&mut *conn).await?.unwrap_or_else(|| ("[]".into(), "en".into()));
+        Ok(PrintingMakes { finishes: serde_json::from_str(&finishes).unwrap_or_default(), lang })
+    }
+
+    /// Whether a copy in this finish can be filed under it. A proxy isn't a real copy of the
+    /// printing, so it can be any finish (as `add_to_collection` and the scanner file one); a real
+    /// copy only in a finish the printing comes in, or its price and picture are of nothing.
+    fn takes(&self, proxy: bool, finish: &str) -> bool {
+        proxy || self.finishes.is_empty() || self.finishes.iter().any(|f| f == finish)
+    }
+
+    /// The language a copy filed under it is in: a printing in another language than English is
+    /// in Yama's card data only when that is its only language (`default_cards`), so a real copy of
+    /// it is in that language, as the collection page's printing change sets it; and a real copy
+    /// leaving such a printing in its language was in it only for that printing, so it takes this
+    /// one's. Otherwise the copy keeps its own: a language is a mark on the copy, not another
+    /// printing. A proxy always keeps its own.
+    fn lang_for(&self, r: &CopyRow) -> String {
+        let was_the_printings = r.printing_lang != "en" && r.lang == r.printing_lang;
+        if !r.proxy && (self.lang != "en" || was_the_printings) { self.lang.clone() } else { r.lang.clone() }
+    }
+
+    fn said(&self) -> String {
+        self.finishes.join(", ")
+    }
+}
+
+/// The fields of one correction, every one of which goes inside each correction when
+/// `corrections` is given.
+const CORRECTION_FIELDS: [&str; 9] = ["card", "container", "to_set", "to_number", "set", "number", "finish", "proxy", "qty"];
+
 /// `change_printing`: copies of a card in one place filed under another printing of the same card,
 /// or up to [`MAX_PRINTING_CHANGES`] such changes at once (`corrections`), staged as one change and
 /// applied in one transaction: all of them or none. Asked for on 28 Nov 2026, when 442 scanned
 /// proxies had printings their frames don't show and the only way to fix one was remove and add
-/// again. Every copy keeps the rest of what it is: finish, condition, language, proxy mark, note,
-/// price paid and place. Which copies, as `move_cards` says it: `set` and `number` (the printing
+/// again. Every copy keeps the rest of what it is: finish, condition, proxy mark, note, price paid
+/// and place, and its language but for what follows. Which copies, as `move_cards` says it: `set` and `number` (the printing
 /// they're filed under now), `finish`, `proxy`; `qty` defaults to every copy that would change.
+/// A real copy goes only to a printing that comes in its finish, and a real copy's language
+/// follows a printing that has only one other than English ([`PrintingMakes::lang_for`]); a
+/// proxy can be any finish and keeps its language (29 Nov 2026).
 pub async fn change_printing(st: &AppState, user: &User, via: &Via, args: &Value) -> AppResult<String> {
     let pool = &st.pool;
     let batch = match args.get("corrections") {
         None | Some(Value::Null) => None,
         Some(Value::Array(a)) => {
-            if ["card", "container", "to_set", "to_number"].iter().any(|k| args.get(*k).is_some_and(|c| !c.is_null())) {
-                return Err(AppError::bad("Give either one correction (card, container, to_set, to_number) or corrections, not both. Nothing was staged."));
+            // Every field of one correction belongs inside each correction: one given beside
+            // `corrections` (a set or qty meant for all of them) would otherwise be ignored.
+            if CORRECTION_FIELDS.iter().any(|k| args.get(*k).is_some_and(|c| !c.is_null())) {
+                return Err(AppError::bad(
+                    "Give either one correction (card, container, to_set, to_number) or corrections, not both: set, number, finish, proxy and qty go inside each correction. Nothing was staged.",
+                ));
             }
             if a.is_empty() || a.len() > MAX_PRINTING_CHANGES {
                 return Err(AppError::bad(format!("corrections holds 1 to {MAX_PRINTING_CHANGES} corrections. Nothing was staged.")));
@@ -3291,19 +3348,48 @@ pub async fn change_printing(st: &AppState, user: &User, via: &Via, args: &Value
             return Err(fail(format!("{place} holds {able} {name}{} that this would change, not {qty}.{there} Nothing was staged.", filter.words(able))));
         }
         // Take them as the apply will, and file them under the new printing.
+        let makes = PrintingMakes::of(&mut *pool.acquire().await?, &to_id).await?;
         let (to_code, to_num) = to_said.split_once(" #").map(|(s, n)| (s.to_lowercase(), n.to_string())).unwrap_or_default();
         let mut left = qty;
         let mut taken = Vec::new();
         let mut was = Vec::new();
+        // The copies the summary names, by the printing they're under and the kind of copy (what
+        // `same_copy` compares: finish, condition, language, proxy, altered, signed, misprint):
+        // the apply changes only copies like those, so a copy added there meanwhile is never
+        // changed instead. Not by row: an earlier correction's split here is a new row when it's
+        // applied, and the simulation's merges are the apply's.
+        let mut from: Vec<CopyRow> = Vec::new();
         for r in rows.iter_mut().filter(|r| changes(r)) {
             if left == 0 {
                 break;
+            }
+            if !makes.takes(r.proxy, &r.finish) {
+                let how = if filter.finish.is_some() { "Set the copies' finish first" } else { "Give finish to change only the copies that come that way, or set the copies' finish first" };
+                return Err(fail(format!(
+                    "{to_said} doesn't come in {}, so a real {} copy can't be filed under it (it comes in {}). {how}. Nothing was staged.",
+                    r.finish,
+                    r.finish,
+                    makes.said()
+                )));
             }
             let take = left.min(r.qty);
             left -= take;
             r.qty -= take;
             was.push(format!("{} #{}", r.set_code.as_deref().unwrap_or("?").to_uppercase(), r.collector_number.as_deref().unwrap_or("?")));
-            taken.push(CopyRow { qty: take, scryfall_id: to_id.clone(), set_code: Some(to_code.clone()), collector_number: Some(to_num.clone()), ..r.clone() });
+            match from.iter_mut().find(|f| f.same_copy(r)) {
+                Some(f) => f.qty += take,
+                None => from.push(CopyRow { qty: take, ..r.clone() }),
+            }
+            let lang = makes.lang_for(r);
+            taken.push(CopyRow {
+                qty: take,
+                scryfall_id: to_id.clone(),
+                set_code: Some(to_code.clone()),
+                collector_number: Some(to_num.clone()),
+                printing_lang: makes.lang.clone(),
+                lang,
+                ..r.clone()
+            });
         }
         rows.retain(|r| r.qty > 0);
         for t in taken {
@@ -3315,7 +3401,14 @@ pub async fn change_printing(st: &AppState, user: &User, via: &Via, args: &Value
         sort_like_copies_in(rows);
         was.dedup();
         lines.push(format!("{qty} {name}{} in {place}: {} to {to_said}", filter.words(qty), was.join(", ")));
-        let mut one = json!({"oracle_id": oracle_id, "name": name, "qty": qty, "container_id": container_id, "container": place, "to_id": to_id, "to": to_said});
+        let from: Vec<Value> = from
+            .into_iter()
+            .map(|f| {
+                json!({"scryfall_id": f.scryfall_id, "proxy": f.proxy, "finish": f.finish, "condition": f.condition, "lang": f.lang,
+                    "altered": f.altered, "signed": f.signed, "misprint": f.misprint, "qty": f.qty})
+            })
+            .collect();
+        let mut one = json!({"oracle_id": oracle_id, "name": name, "qty": qty, "container_id": container_id, "container": place, "to_id": to_id, "to": to_said, "from": from});
         filter.payload(&mut one);
         out.push(one);
     }
@@ -3357,26 +3450,79 @@ async fn apply_change_printing(st: &AppState, user: &User, id: &str, p: &Value) 
     let mut n = 0;
     for m in entries {
         let (name, place) = (m["name"].as_str().unwrap_or("copies"), m["container"].as_str().unwrap_or("That place"));
-        let to = m["to_id"].as_str().unwrap_or_default();
+        let (to, to_said) = (m["to_id"].as_str().unwrap_or_default(), m["to"].as_str().unwrap_or("that printing"));
+        let changed = |there: i64, left: i64| {
+            AppError::Conflict(format!("{place}'s {name} changed after this was suggested ({there} to change now, not {left}), so nothing was changed. Discard it and ask again."))
+        };
         let filter = MoveFilter::from_payload(m);
+        let makes = PrintingMakes::of(&mut tx, to).await?;
         let mut rows = copies_in(&mut tx, &user.id, m["oracle_id"].as_str().unwrap_or_default(), m["container_id"].as_str().unwrap_or_default(), false).await?;
         rows.retain(|r| filter.keeps(r) && r.scryfall_id != to);
-        let mut left = m["qty"].as_i64().unwrap_or(1);
-        let there: i64 = rows.iter().map(|r| r.qty).sum();
-        if there < left {
-            return Err(AppError::Conflict(format!("{place}'s {name} changed after this was suggested ({there} to change now, not {left}), so nothing was changed. Discard it and ask again.")));
-        }
-        for r in rows {
-            if left == 0 {
-                break;
+        // The copies staged, by printing and kind of copy, as many of each as staged (changes
+        // staged before 29 Nov 2026 name none: any that match, in order).
+        let picked: Vec<(CopyRow, i64)> = match m["from"].as_array() {
+            Some(from) => {
+                let mut picked = Vec::new();
+                for f in from {
+                    let text = |k: &str| f[k].as_str().unwrap_or_default();
+                    let flag = |k: &str| f[k].as_bool().unwrap_or(false);
+                    let mut left = f["qty"].as_i64().unwrap_or(0);
+                    let these: Vec<&CopyRow> = rows
+                        .iter()
+                        .filter(|r| {
+                            (r.scryfall_id.as_str(), r.finish.as_str(), r.condition.as_str(), r.lang.as_str()) == (text("scryfall_id"), text("finish"), text("condition"), text("lang"))
+                                && (r.proxy, r.altered, r.signed, r.misprint) == (flag("proxy"), flag("altered"), flag("signed"), flag("misprint"))
+                        })
+                        .collect();
+                    let there: i64 = these.iter().map(|r| r.qty).sum();
+                    if there < left {
+                        return Err(changed(there, left));
+                    }
+                    for r in these {
+                        if left == 0 {
+                            break;
+                        }
+                        let take = left.min(r.qty);
+                        left -= take;
+                        picked.push((r.clone(), take));
+                    }
+                }
+                picked
             }
-            let take = left.min(r.qty);
-            left -= take;
+            None => {
+                let mut left = m["qty"].as_i64().unwrap_or(1);
+                let there: i64 = rows.iter().map(|r| r.qty).sum();
+                if there < left {
+                    return Err(changed(there, left));
+                }
+                let mut picked = Vec::new();
+                for r in &rows {
+                    if left == 0 {
+                        break;
+                    }
+                    let take = left.min(r.qty);
+                    left -= take;
+                    picked.push((r.clone(), take));
+                }
+                picked
+            }
+        };
+        for (r, take) in picked {
+            // The printing's finishes as they are now: a real copy only in one it comes in.
+            if !makes.takes(r.proxy, &r.finish) {
+                return Err(AppError::Conflict(format!(
+                    "{to_said} doesn't come in {} now, so {place}'s real {} {name} can't be filed under it and nothing was changed. Discard it and ask again.",
+                    r.finish, r.finish
+                )));
+            }
+            // The language rule came with `from` (29 Nov 2026): a change staged before it keeps
+            // every copy's language, as its summary said.
+            let lang = Some(makes.lang_for(&r)).filter(|l| *l != r.lang && m["from"].is_array());
             let change = OpKind::Update {
                 item_id: r.id,
                 condition: None,
                 finish: None,
-                lang: None,
+                lang,
                 container_id: None,
                 purchase_price: None,
                 note: None,
