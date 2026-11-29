@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { api, API_BASE, type Printing } from "../api";
 import { loadArtRecognizer, NO_ART_MODEL, RECOGNIZER_SHORT_SIDE, scanBundleInfo, type ArtRecognizer, type BundleInfo, type LoadState, type LookDone } from "./artClient";
-import { lookBest, lookCandidates, lookLead, lookOrder, lookSettles, lookTimingDetail, proxyPick, withoutMisread, type LookScores } from "./look";
+import { lookBest, lookCandidates, lookGuess as plainGuess, lookLead, lookOrder, lookSettles, lookTimingDetail, proxyPick, withoutMisread, type LookScores } from "./look";
 import { GATE_LOCK, modelsOf, onModelsChange, running, runningAll, saveModel, savedModels, usesLead, type DeviceCan, type ModelChoices, type ModelSlot, type ModelsInfo, type Running } from "./models";
 import { ModelsSetting } from "./ModelsSetting";
 import { scannerSettled, SpeedTest } from "./SpeedTest";
@@ -35,7 +35,7 @@ import { holdSound } from "../sound";
 import { BUZZ, filedBuzz, filedSound, playPriceSound, playScanSound, setSoundsOn, setWorthThreshold, soundsOn, unlockSound, worthThreshold, type ScanSound } from "./sounds";
 import { byBorder, proxyBorder, readBorder, type BorderRead } from "./border";
 import { Provisional, type LaterWay } from "./later";
-import { cardFirstOn, fastPrintingOn, feedbackByPriceOn, setCardFirst, setFastPrinting, setFeedbackByPrice, setTieByPrice, tieByPriceOn } from "./prefs";
+import { cardFirstOn, fastPrintingChosen, fastPrintingOn, feedbackByPriceOn, setCardFirst, setFastPrinting, setFeedbackByPrice, setTieByPrice, tieByPriceOn } from "./prefs";
 import type { WireFrame } from "./look";
 import { choosePrinting, nothingToRead, printingOptions, type Choice } from "./printings";
 import type { ArtMatch, Handed, Recognition, RemoteEmbed } from "./recognizer";
@@ -77,7 +77,7 @@ import { ScanSettings, SettingsIcon, usePinchZoom, useSheetDrag } from "./sheet"
 import type { OcrEngine, Quad, RgbaImage, ScanCandidate, ScanCatalog, ScanResult } from "./types";
 import "./scanner.css";
 import { copyWords, shortDate, treatmentLabel, usd } from "@yama/core";
-import { Button, CardThumb, ErrorText, Field } from "../components/ui";
+import { Button, CardThumb, Dialog, ErrorText, Field } from "../components/ui";
 import { HelpPopover } from "../components/HelpPopover";
 import { MoreMenu } from "../components/MoreMenu";
 
@@ -140,6 +140,11 @@ export interface ScannerViewProps {
   closeups?: boolean;
   /** Stop reading the camera (something is shown over the scanner). */
   paused?: boolean;
+  /**
+   * Ask once, on this device's first scan here, whether printings are to be exact or fast (Fast
+   * printing, Scan settings). The collection's scanner asks; a deck or box check has no printing.
+   */
+  askPrinting?: boolean;
   /** The last few cards added, newest first. */
   recent?: string[];
   /**
@@ -824,6 +829,7 @@ function ScannerScreen({
   autoAdd = false,
   closeups = true,
   paused: pausedProp = false,
+  askPrinting = false,
   recent = [],
   finish = "nonfoil",
   foilBySheen = false,
@@ -875,6 +881,11 @@ function ScannerScreen({
   // plainest that looks about as close as the closest (look.ts `proxyPick`), without reading its
   // collector line. `quick`: this card's printing is settled that way, for a proxy or Fast printing.
   const [fastPrinting, setFastPrintingNow] = useState(fastPrintingOn);
+  const choosePrintingMode = (fast: boolean) => {
+    setFastPrinting(fast);
+    setFastPrintingNow(fast);
+    setAskingPrinting(false);
+  };
   const quick = !identityOnly && (finish === "proxy" || fastPrinting);
   const laterOffered = !identityOnly && !!onAccept && !!onProvisional;
   const laterRef = useRef(false);
@@ -1195,7 +1206,9 @@ function ScannerScreen({
   const bundleInfoRef = useRef<BundleInfo | null>(null);
   /** Scan settings are open over the scanner: it stops reading, as for anything else shown over it. */
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const paused = pausedProp || settingsOpen;
+  /** The first scan's question, exact or fast, is showing: nothing is read until it's answered. */
+  const [askingPrinting, setAskingPrinting] = useState(() => askPrinting && !identityOnly && !fastPrintingChosen());
+  const paused = pausedProp || settingsOpen || askingPrinting;
   // The scanner's models (models.ts): what each slot can run, from the server's bundle info, and
   // this device's choices, which take effect at once (Bryan, 20 Nov 2026: switch models on the
   // fly when things break).
@@ -4302,7 +4315,11 @@ function ScannerScreen({
       // Whether the look's closest printing is the one filed (the first filing only): with the
       // lead it had (`look_lead`), what settling by look would have done, whichever option ran.
       const lookScores = look?.complete && look.seq === foundSeq.current ? look.scores : undefined;
-      if (!identityOnly && c && lookScores && f.timing.detail.look_top_filed === undefined) f.timing.detail.look_top_filed = lookBest(lookScores) === c.scryfall_id;
+      if (!identityOnly && c && lookScores && f.timing.detail.look_top_filed === undefined) {
+        f.timing.detail.look_top_filed = lookBest(lookScores) === c.scryfall_id;
+        // And whether the one marked "Looks closest" (the plainest near the best) is.
+        if (f.options) f.timing.detail.look_guess_filed = plainGuess(f.options, lookScores) === c.scryfall_id;
+      }
     }
     // Diagnostics: how the card ended, and its record goes (when it was kept for anything).
     f.rec?.note("final", { id: c?.scryfall_id, set: c?.set_code, number: c?.collector_number, how: f.how, sure: !!f.sure, correcting: !!f.correcting, misread: f.misread?.scryfall_id });
@@ -4987,8 +5004,10 @@ function ScannerScreen({
   // The printing said to be wrong (Wrong printing) goes last and is never the look's guess.
   const misreadId = found?.misread?.scryfall_id;
   // (Printings its border ruled out go last, in case the read was wrong: never the scanner's guess.)
-  const listed = options && [...withoutMisread(lookOrder(options, found?.readFirst ?? 0, lookNowScores), misreadId), ...(found?.borderOut ?? [])];
-  const lookGuess = lookBest(lookNowScores && misreadId ? Object.fromEntries(Object.entries(lookNowScores).filter(([id]) => id !== misreadId)) : lookNowScores);
+  // "Looks closest": the plainest printing near the look's best (look.ts `lookGuess`), first of the
+  // scored in the list; never one the person said was wrong.
+  const lookGuess = options ? plainGuess(options.filter((p) => p.scryfall_id !== misreadId), lookNowScores) : null;
+  const listed = options && [...withoutMisread(lookOrder(options, found?.readFirst ?? 0, lookNowScores, lookGuess), misreadId), ...(found?.borderOut ?? [])];
   // The latest frame of the held card, else the one it was found in.
   const peekShot = liveShot ?? found?.shot ?? null;
   // "Read the collector number up close", in the found card's More.
@@ -5660,6 +5679,25 @@ function ScannerScreen({
         )}
       </div>
       {settingsBox}
+      {/* The first scan here asks (Bryan, 29 Nov 2026): exact printings, or fast and close. Closing it is Exact. */}
+      {askingPrinting && (
+        <Dialog centered title="Exact or fast printings?" onClose={() => choosePrintingMode(false)}>
+          <div className="stack">
+            <p>Cards are named by their art either way. How should the scanner pick the printing?</p>
+            <p>
+              <strong>Exact:</strong> it reads the set code and number at the bottom of the card, and asks when it can't tell. Slower, the printing you hold.
+            </p>
+            <p>
+              <strong>Fast:</strong> it doesn't read them, and adds the plainest printing that looks about as close as the closest, the set's own card before a promo or a reprint. Quicker, close, not always the exact printing; Wrong printing changes it.
+            </p>
+            <p className="dim">You can change this any time in Scan settings.</p>
+            <div className="row">
+              <Button variant="primary" onClick={() => choosePrintingMode(false)}>Exact</Button>
+              <Button variant="primary" onClick={() => choosePrintingMode(true)}>Fast</Button>
+            </div>
+          </div>
+        </Dialog>
+      )}
     </div>
   );
 }

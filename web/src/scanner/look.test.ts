@@ -8,6 +8,7 @@ import {
   lookBest,
   lookCandidates,
   LookFrames,
+  lookGuess,
   lookLead,
   lookOrder,
   lookScore,
@@ -384,5 +385,36 @@ describe("proxyPick", () => {
     expect(proxyPick(old, undefined, "white")?.scryfall_id).toBe("2ed");
     // Every printing the other colour: none ruled out.
     expect(proxyPick([plain("2ed", { border_color: "white" }), plain("3ed", { border_color: "white" })], { "2ed": 0.5, "3ed": 0.6 }, "black")?.scryfall_id).toBe("3ed");
+  });
+  // Bryan's real cards, 29 Nov 2026: a Star Trek card and its surge-foil twin, both "universesbeyond".
+  it("counts Universes Beyond as plain, and takes the lower number of two as plain from one set", () => {
+    expect(plainness(plain("trk", { promo_types: ["universesbeyond"] }))).toBe(0);
+    expect(plainness(plain("trk", { promo_types: ["universesbeyond", "surgefoil"] }))).toBe(1);
+    const trk = [
+      { ...plain("t293", { set_code: "trk", promo_types: ["universesbeyond"] }), collector_number: "293" },
+      { ...plain("t578", { set_code: "trk", promo_types: ["universesbeyond"] }), collector_number: "578" },
+      { ...plain("x101b", { set_code: "fra" }), collector_number: "101b" },
+      { ...plain("x101", { set_code: "fra" }), collector_number: "101" },
+    ];
+    expect(proxyPick(trk.slice(0, 2), { t293: 0.6, t578: 0.65 })?.scryfall_id).toBe("t293");
+    expect(proxyPick(trk.slice(2), { x101b: 0.7, x101: 0.66 })?.scryfall_id).toBe("x101");
+    // Not across sets, nor past the window.
+    expect(proxyPick([{ ...plain("ltr"), collector_number: "58" }, { ...plain("hoc"), collector_number: "177" }], { ltr: 0.25, hoc: 0.28 })?.scryfall_id).toBe("hoc");
+    expect(proxyPick(trk.slice(0, 2), { t293: 0.4, t578: 0.65 })?.scryfall_id).toBe("t578");
+    // Without a look too.
+    expect(proxyPick([trk[1]!, trk[0]!], undefined)?.scryfall_id).toBe("t293");
+  });
+});
+
+describe("the printing marked Looks closest", () => {
+  const plain = (id: string, more: Record<string, unknown> = {}) => ({ scryfall_id: id, lang: "en", set_code: id, border_color: "black", set_type: "expansion", ...more });
+  it("is the plain pick near the look's best, once two are scored, and goes first of the scored", () => {
+    const list = [plain("promo", { set_type: "promo" }), plain("set"), plain("far")];
+    const scores = { promo: 0.6, set: 0.55, far: 0.2 };
+    expect(lookGuess(list, scores)).toBe("set");
+    expect(lookGuess(list, { promo: 0.6 })).toBeNull();
+    expect(lookOrder(list, 0, scores, "set").map((x) => x.scryfall_id)).toEqual(["set", "promo", "far"]);
+    // A printing the collector line put first stays first.
+    expect(lookOrder(list, 1, scores, "set").map((x) => x.scryfall_id)).toEqual(["promo", "set", "far"]);
   });
 });

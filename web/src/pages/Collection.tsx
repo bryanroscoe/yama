@@ -1378,6 +1378,7 @@ export function ScanToCollection({ containers, onClose }: { containers: Containe
           unsavedCount={added.filter((a) => a.pending?.error && a.pending.fix === null).length}
           autoAdd={keepAdding}
           closeups={closeups}
+          askPrinting
           paused={reviewing || closing || openedEntry != null}
           recentCards={added.map((a) => ({ key: a.key, name: a.name, set: a.set || undefined, number: a.number || undefined, finish: a.finish, copies: a.copies, prices: a.prices, image: a.image, oracleId: a.oracle_id, state: entryState(a), byPrice: a.byPrice }))}
           entryOf={(c) => filedAs.current.get(c)}

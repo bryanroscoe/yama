@@ -1,5 +1,7 @@
 # Card scanner
 
+Status (2026-11-29): **Fast printing, and the proxy rule for every scan.** A new Scan setting, Fast printing, settles a real card's printing the way a proxy's is: no collector-line read, the plainest printing that looks about as close as the closest. The collection scanner's first scan on a device asks whether printings should be exact or fast. Two fixes to what counts as plain (Universes Beyond isn't special; of two as plain from one set, the lower number) and the same pick now marks "Looks closest" in an exact scan when the look can't settle. On 104 of Bryan's real cards with a sure label, the plainest close printing was the exact one 98.1% of the time against 79.8% for the look's best alone; the proxy results don't change. See "Fast printing".
+
 Status (2026-11-28, later): **a proxy's printing follows what the card shows.** Among the printings sharing its art, the scanner takes the plainest one (a set's own card before its promo, The List, memorabilia, other languages or digital reprints) of those the printing look scores within 0.10 of its best, keeping to the border colour its edge shows. On Bryan's 437 proxy photos the printing whose frame is on the card went from 82.7% to 90.6%, the exact printing from 72.7% to 87.8%, with nothing added to the scan's time. A proxy's old card is also named when its art and a fairly clear title read agree. See "Proxies: what the card shows".
 
 Status (2026-11-27): **the app's camera focuses on the collector line.** Its continuous autofocus judged the middle of the picture, the card's art; held close, a card a little tilted had sharp art and a soft bottom edge. Now the app moves the camera's focus region onto the card's bottom left corner as its card finder sees the card (or as the hold finds it while its sheet is open), and autofocus keeps focusing continuously there: no focus scan and no lens held, which is what made frames soft before 25 Nov. Collection scans only, with the lens on Automatic (the default); "Focus on the set code and number" in Scan settings turns it off. Every frame also says what the camera said of it (autofocus state, focus distance, exposure time), and Scanner diagnostics keep that with each collector-line read. Needs the APK from 27 Nov 2026; not yet checked on a phone. See "Focus on the collector line".
@@ -311,6 +313,41 @@ A replay of look-v1 on the photos against the server's printing vectors picks wh
   - Next: keep those frames (a slow find's record has their reads but not their images), and turn the card when the title read is an artist credit.
 
 Tests: `look.test.ts` (`proxyPick`, `plainness`), `border.test.ts` (`proxyBorder`), `ScannerView.lookSettle.test.tsx` (a proxy settled on the plainest printing and on its border), `ScannerView.proxyTitle.test.tsx`. The labelled photos, the labels and the replay scripts stay outside the repository (Bryan's photos); they're in the task's folder until the review date in the PR.
+
+## Fast printing (2026-11-29)
+
+Bryan, 29 Nov 2026, after the proxy work above: "Lets make sure all of these fixes make it back into making the rest of the scanning better. Also we need to create a scanning mode that does not care about exact printing but just tried to get close like the other proxy ones. Maybe call it fast mode or something. It should try and get as close as possible as quick as possible and we can improve upon it over time." And: "the first time someone scans they should be prompted if they want exact or fast mode."
+
+**Measured first, on real cards [ran].** The proxy rule was replayed (look-v1 against the server's printing vectors, as for the proxies) on Bryan's own scans of real cards with two or more printings sharing the art: 104 with a sure label (settled by the collector line or the set read, or picked by him; 23 Nov, 25 Nov and 29 Nov) and 99 older ones whose label is mostly the scanner's own guess.
+
+| Exact printing | Sure labels (104) | Older labels (99) | Proxies (392) |
+|---|---|---|---|
+| First in the list | 48.1% | 42.4% | |
+| The look's best alone | 79.8% | 85.9% | 72.7% |
+| Plainest within 0.10 (#231) | 88.5% | 89.9% | 87.2% |
+| Plus Universes Beyond plain, lower number in a set | **98.1%** | 92.9% | 87.2% |
+
+Proxies are scored without the border here; neither fix changes one proxy's result.
+
+What the plain rule still got wrong were twins in one tier:
+- In 9 of 12 misses the regular card of a Universes Beyond set (Star Trek, The Lord of the Rings, The Hobbit) and its surge-foil or scroll twin in the same set were both tier 1, because Scryfall gives every Universes Beyond printing the promo type `universesbeyond`. That type no longer counts as special (look.ts `PLAIN_PROMO_TYPES`).
+- Of two printings as plain from one set within the window, the lower collector number was the card held in 36 of 37 such pairs, so it is taken (look.ts `lowestInSet`).
+
+What it gives up is a special printing really owned: an extended-art Star Trek card and two ripple-foil commander reprints (older labels) were filed as their plain twins. That's why Fast printing is a choice.
+
+**What changed.**
+- **Fast printing** (Scan settings, `prefs.ts` `yama.scan.fastPrinting`; ScannerView `printingPath`). A real card, in the finish chosen, is settled as a proxy is:
+  - the collector line isn't read;
+  - the plainest printing within 0.10 of the look's best is filed (`proxyPick`), ordered by the border the card plainly shows (the card's own strict border read, which still rules the other colour out);
+  - a card named by its title, whose printings don't share one art, takes the plainest at once instead of waiting for a tap (proxies too);
+  - an old card is named when its art and a fair title read agree, as a proxy is.
+  A collector line the text reader already read is still used. Card first, printing after and the hold-and-read loop don't run, since nothing is left to read. Timing records say `detail.printing_mode: "fast"`, and the "lookSettle" note says `option: "fast"`. Turning it on or off with a card on the sheet settles that card again.
+- **Asked on the first scan.** The collection scanner (`askPrinting`) asks "Exact or fast printings?" the first time it opens on a device, and reads nothing until it's answered; closing the question means Exact. Deck and box checks don't ask (they read no printing).
+- **"Looks closest" in an exact scan** (look.ts `lookGuess`). When the look can't settle a printing (lead under 0.10), the printing marked "Looks closest" and put first of the scored is the plain pick near the look's best, not the look's best alone. On the sure labels that pick was right on 57 of those 59 cards, the look's best on 38, and the card held was in the look's top two on all 59. The sure settle (`lookSettles`, lead 0.10 or more) is unchanged: it was right on all 45 cards where it fired and never disagreed with the plain pick. Timing records add `look_guess_filed` beside `look_top_filed`.
+
+**Caveats.** One collector's cards, heavy in Universes Beyond sets; the lowest-number rule was found on the same scans it's measured on. Check against the next mixed batch: `get_scan_timings` compares `look_guess_filed` with `look_top_filed`.
+
+Tests: `look.test.ts` (Universes Beyond, the lower number, `lookGuess`), `ScannerView.lookSettle.test.tsx` ("Fast printing", the first scan's question), `ScannerView.proxyTitle.test.tsx` (a real card named by art and title with Fast printing).
 
 ## Focus on the collector line (2026-11-27)
 

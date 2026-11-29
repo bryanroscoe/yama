@@ -226,7 +226,7 @@ async function scanPhoto(model: string) {
   Object.defineProperty(input, "files", { configurable: true, value: [new File(["photo"], "card.jpg", { type: "image/jpeg" })] });
   await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
 }
-function scanner(props: { autoAdd?: boolean; identityOnly?: boolean; finish?: "nonfoil" | "proxy" } = {}) {
+function scanner(props: { autoAdd?: boolean; identityOnly?: boolean; finish?: "nonfoil" | "proxy"; askPrinting?: boolean } = {}) {
   const accepted: ScanCandidate[] = [];
   act(() =>
     root.render(
@@ -904,5 +904,46 @@ describe("Fast printing (Scan settings)", () => {
     await until(() => (look.reads > 0 ? true : null), "the collector line read");
     await wait(200);
     expect(accepted).toEqual([]);
+  });
+
+  // Bryan, 29 Nov 2026: "the first time someone scans they should be prompted if they want exact or fast mode".
+  it("asks exact or fast on the first scan, reads nothing until answered, and remembers the answer", async () => {
+    listed.art = "ill-fast-ask";
+    look.scores = { "p-new": 0.55, "p-mid": 0.5, "p-old": 0.3 };
+    const accepted = scanner({ autoAdd: true, finish: "nonfoil", askPrinting: true });
+    await until(() => button("Fast"), "the question");
+    expect(document.body.textContent).toContain("Exact or fast printings?");
+    click(button("Fast")!);
+    expect(localStorage.getItem("yama.scan.fastPrinting")).toBe("1");
+    expect(button("Fast")).toBeUndefined();
+    await scanPhoto("look-v1");
+    await until(() => (accepted.length ? accepted : null), "the card filed by itself");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p-new" });
+    expect(look.reads).toBe(0);
+  });
+
+  it("doesn't ask once chosen, nor where the host doesn't ask, nor for a deck or box check", async () => {
+    scanner({ finish: "nonfoil" });
+    await wait(100);
+    expect(button("Fast")).toBeUndefined();
+    act(() => root.unmount());
+    root = createRoot(host);
+    scanner({ identityOnly: true, askPrinting: true });
+    await wait(100);
+    expect(button("Fast")).toBeUndefined();
+    act(() => root.unmount());
+    root = createRoot(host);
+    localStorage.setItem("yama.scan.fastPrinting", "0");
+    scanner({ finish: "nonfoil", askPrinting: true });
+    await wait(100);
+    expect(button("Fast")).toBeUndefined();
+  });
+
+  it("closing the question means Exact", async () => {
+    scanner({ finish: "nonfoil", askPrinting: true });
+    await until(() => button("Fast"), "the question");
+    const close = document.querySelector<HTMLElement>('[aria-label="Close"]') ?? button("Close");
+    click(close!);
+    expect(localStorage.getItem("yama.scan.fastPrinting")).toBe("0");
   });
 });

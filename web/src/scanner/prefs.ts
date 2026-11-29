@@ -49,4 +49,12 @@ export const setTieByPrice = (on: boolean) => write(TIE_BY_PRICE_KEY, on);
 export const feedbackByPriceOn = () => read(BY_PRICE_KEY, true);
 export const setFeedbackByPrice = (on: boolean) => write(BY_PRICE_KEY, on);
 export const fastPrintingOn = () => read(FAST_PRINTING_KEY, false);
+/** Whether this device has chosen exact or fast yet (the first collection scan asks). */
+export const fastPrintingChosen = () => {
+  try {
+    return store()?.getItem(FAST_PRINTING_KEY) != null;
+  } catch {
+    return true;
+  }
+};
 export const setFastPrinting = (on: boolean) => write(FAST_PRINTING_KEY, on);
