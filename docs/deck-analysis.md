@@ -387,19 +387,24 @@ What changed:
   Hydra), Clues (Tireless Tracker, at 0.65 for the two it costs to crack), draws every player
   shares (Stormfist Crusader, at half), basics fetched to the hand (card selection, not ramp) and
   token counts past five ("thirteen"). A discount every player gets ("Spells cost {1} less")
-  counts half. The median precon's unscored share fell from 21% to 17%. Over the 32,643
-  Commander-legal cards about 2,000 changed. Thirty-odd lost a little: a drain on every creature
-  that dies is now the payoff only, no longer group damage as well (Impact Tremors, Corpse
-  Knight), and a repeated investigate is a draw engine rather than selection.
+  counts half (Helm of Awakening, and Urza's Incubator's chosen type). The median precon's
+  unscored share fell from 21% to 17%. Over the 32,643 Commander-legal cards about 2,000 changed,
+  and 67 lost points. A drain on every creature that dies is now the payoff only, no longer
+  group damage as well (Impact Tremors, Corpse Knight); a repeated investigate is a draw engine
+  rather than selection; and an exile given back at the next end step or at once (Flickerwisp,
+  Turn to Mist, Eldrazi Displacer) counts at 0.3 of removal, as a tempo play. An Oblivion Ring
+  that gives the card back only when it leaves is still removal.
 - **Mana base:** an untapped basic is 0.72 in a two-color deck and 0.62 in three or more (was
   0.6 and 0.45), and the vector runs from 0.40 to 0.82 average quality (was 0.38 to 0.9). The
   Berserk list (Command Tower, three original duals, three shocks, three fast lands, three
   check lands, painlands and slow lands, 14 basics) read 58; it reads 82, ScryCheck 92.
+  Instants and sorceries no longer count as mana sources beside the lands (Dark Ritual is one
+  burst of mana), so a ritual can't tip a deck over the "too many sources" line.
 - **Weights:** Threats 0.12 to 0.20, Consistency 0.30 to 0.27, Interaction 0.28 to 0.23. Tried
   against ScryCheck's precon readings and Bryan's ladders: more on Threats and Speed tracks
   ScryCheck better and separates brackets a little less, as the 13 Nov trial found. This is the
-  middle step: rank correlation with ScryCheck on the precons 0.37 to 0.41, the Bracket 3 to 4
-  gap from 1.71 to 1.60 times the spread within a bracket.
+  middle step: the weighted score's rank correlation with ScryCheck on the precons goes from 0.37
+  to 0.41, and the Bracket 3 to 4 gap from 1.71 to 1.60 times the spread within a bracket.
 - **Curve:** the precons' weighted score quantiles (10th, median, 90th) map onto ScryCheck's
   (4.2, 4.8, 5.8), and the top stays where it was (Bracket 4 builds about 7, cEDH 9.4 under
   its strategy cap).
@@ -410,13 +415,13 @@ little on top:
 
 | | Method 2026-11-13 | Method 2026-11-30 |
 |---|---|---|
-| 178 precons against ScryCheck: mean difference | −1.50 | −0.11 |
+| 178 precons against ScryCheck: mean difference | −1.50 | −0.12 |
 | mean absolute difference | 1.50 | 0.54 |
-| within ±0.5 / ±1.0 | 13% / 29% | 58% / 87% |
+| within ±0.5 / ±1.0 | 13% / 29% | 58% / 86% |
 | rank correlation with ScryCheck | +0.37 | +0.40 |
 | precon median (ScryCheck 4.8) | 3.4 | 4.8 |
-| precons whose power reads Bracket 2 / 3 (ScryCheck 102 / 76) | 173 / 5 | 119 / 59 |
-| power against stock win rate, 40+ / 200+ games | +0.05 / +0.28 | +0.03 / +0.24 |
+| precons whose power reads Bracket 2 / 3 (ScryCheck 102 / 76) | 173 / 5 | 120 / 58 |
+| power against stock win rate, 40+ / 200+ games | +0.05 / +0.28 | +0.04 / +0.24 |
 | Bryan's lists built for Bracket 2 / 3 / 4, median | 5.0 / 5.6 / 6.6 | 5.8 / 6.0 / 7.0 |
 | power ± 0.7 reaches the bracket a list was built for | 82% | 77% |
 | same deck built one bracket up scores higher | 39 of 39 | 38 of 39 |
@@ -424,7 +429,9 @@ little on top:
 | Lorehold Spirit build of 8 Nov (ScryCheck 5.4) | 6.3 | 6.8 |
 | cEDH (Kraum and Tymna) | 9.4 | 9.4 |
 
-No precon scores lower than before; they rise 0.3 to 2.6, by 1.4 at the median. The median
+No precon scores lower than before; they rise 0.3 to 2.5, by 1.4 at the median. Of Bryan's 83
+lists one scores lower, by 0.1: a Bracket 4 build whose Threats read 36 loses a little to the
+new weights. The median
 vectors of the precons move from Mana base 34 to 52 and Threats 58 to 63; Speed, Consistency
 and Interaction stay about where they were.
 
@@ -435,7 +442,7 @@ What it costs, and what is still off:
   often (77% at ±0.7, from 82%). His Bracket 2 lists are his Bracket 3 lists without what
   Bracket 2 forbids, so they are close in power by design; the card rules' reading is unchanged
   and still says Bracket 2 for them.
-- Power tracks precons' real results no better than before (+0.03 against ScryCheck's own +0.17
+- Power tracks precons' real results no better than before (+0.04 against ScryCheck's own +0.17
   over 82 precons with 40 or more games). Both are card-text readings.
 - The precons ScryCheck reads highest are commander synergy decks (Goblin Storm under Zada 6.9,
   Yama 4.7; Everyone's Invited! under Morophon 6.6, Yama 4.4). ScryCheck says it keeps

@@ -231,9 +231,13 @@ fn voltron(tl: &str, ty: &str, m: f64) -> Option<f64> {
     if !(equipment || aura) || !has(rx!(r"\b(?:equipped|enchanted) creature\b"), tl) {
         return None;
     }
-    // Meant for an opponent's creature: goad, Pacifism, an Equipment that attaches to theirs.
-    if has(rx!(r"\bgoaded\b|creature an opponent controls|creature you don't control"), tl)
-        || (aura && has(rx!(r"can't attack|can't block|doesn't untap|loses all|don't control"), tl))
+    // Meant for an opponent's creature: goad, Pacifism, an Equipment that attaches to theirs. Read
+    // from what the holder gets and where it can go, not from the card's other abilities (Bat'leth
+    // shrinks an opponent's creature as it enters and is still a weapon for yours).
+    let holder = split(rx!(r"(?<=[.])\s+|\n"), tl).into_iter().filter(|s| has(rx!(r"\b(?:equipped|enchanted) creature\b"), s)).collect::<Vec<_>>().join(" ");
+    if has(rx!(r"\bgoaded\b"), &holder)
+        || has(rx!(r"\battach cardname to target creature (?:an opponent controls|you don't control)|\benchant creature (?:an opponent controls|you don't control)"), tl)
+        || (aura && has(rx!(r"can't attack|can't block|doesn't untap|loses all"), &holder))
     {
         return None;
     }
@@ -254,9 +258,18 @@ fn voltron(tl: &str, ty: &str, m: f64) -> Option<f64> {
             value += (n(&b[1]) / 2.0).min(4.0) * once;
             offense = true;
         }
-        // Keywords the holder is given. A quoted ability, "loses flying" and "creatures with
-        // flying" name a keyword without giving it.
-        let given = rx!(r#""[^"]*"|\bloses [^.]*|\b(?:creatures?|permanents?) with [a-z]+(?: or [a-z]+)?"#).replace_all(s, " ");
+        // Keywords the holder is given: what follows its "has" or "gains", and "can't be
+        // blocked". A quoted ability, "loses flying", "creatures with flying" and the tokens an
+        // attack makes name a keyword without giving it.
+        let mut grants = String::new();
+        for c in rx!(r"\b(?:equipped|enchanted) creature [^.]*?\b(?:has|have|gains?)\b([^.]*)").captures_iter(s).filter_map(|c| c.ok()) {
+            grants.push_str(&c[1]);
+            grants.push(' ');
+        }
+        if let Some(c) = caps(rx!(r"\b(?:equipped|enchanted) creature (?:[^.]*? and )?(can't be blocked(?: except)?)"), s) {
+            grants.push_str(&c[1]);
+        }
+        let given = rx!(r#""[^"]*(?:"|$)|\bloses\b.*?(?= and (?:has|have|gains?)\b|$)|\b(?:creatures?|permanents?) with [a-z]+(?: or [a-z]+)?"#).replace_all(&grants, " ");
         let kws: [(&fancy_regex::Regex, f64, bool); 15] = [
             (rx!(r"\bdouble strike\b"), 3.0, true),
             (rx!(r"\binfect\b"), 3.0, true),
@@ -451,8 +464,8 @@ fn rule_points(c: &Facts) -> Points {
         let broad = ["", "noncreature", "creature", "artifact", "enchantment", "instant", "sorcery", "legendary", "historic", "multicolored"].contains(&word.as_str());
         let typal = has(rx!(r"(?i)of the chosen type"), &red[0]);
         let pts = if typal { 2.5 } else if broad { 3.0 } else { 2.0 };
-        // "Spells cost {1} less" helps every player.
-        let shared = if has(rx!(r"(?i)you cast"), &red[0]) || typal { 1.0 } else { 0.5 };
+        // "Spells cost {1} less" helps every player, Urza's Incubator's chosen type too.
+        let shared = if has(rx!(r"(?i)you cast"), &red[0]) { 1.0 } else { 0.5 };
         set(&mut out, Cat::Reducers, pts * shared);
     }
     if has(
@@ -501,7 +514,7 @@ fn rule_points(c: &Facts) -> Points {
     for l in &ls {
         let ll = l.to_lowercase();
         if has(rx!(r"(?<!opponent )\bdraws? (?:a|an|one|two|three|four|five|x|that many|cards equal|seven|additional)"), &ll)
-            || has(rx!(r"\byou may draw\b|\bdraw a card\b|(?<!controller )(?<!player )(?<!opponent )\binvestigates?\b"), &ll)
+            || has(rx!(r"\byou may draw\b|\bdraw a card\b|(?<!controller )(?<!that player )(?<!opponent )(?<!opponents )(?<!opponent may )\binvestigates?\b"), &ll)
         {
             let head: String = ll.chars().take(20).collect();
             if has(rx!(r"(?:an|each) opponent draws|target player draws a card\b(?! for)"), &ll) && !head.contains("you") {
@@ -641,9 +654,11 @@ fn rule_points(c: &Facts) -> Points {
 
     let mut rem: f64 = 0.0;
     let mut ae: f64 = 0.0;
-    for s in split(rx!(r"[.\n]"), &t).into_iter().filter(|s| !s.trim().is_empty()) {
+    let sentences: Vec<&str> = split(rx!(r"[.\n]"), &t).into_iter().filter(|s| !s.trim().is_empty()).collect();
+    for (at, s) in sentences.iter().copied().enumerate() {
         let sl = s.to_lowercase();
-        let own = count(rx!(r"\btarget (?:[\w'-]+,? ){0,4}?you (?:control|own)\b"), &sl);
+        let next = sentences.get(at + 1).map(|n| n.to_lowercase()).unwrap_or_default();
+        let own = count(rx!(r"\btarget (?:[\w'/-]+,? ){0,4}?you (?:control|own)\b"), &sl);
         if own > 0 && own >= count(rx!(r"\btarget\b"), &sl) {
             continue;
         }
@@ -664,6 +679,15 @@ fn rule_points(c: &Facts) -> Points {
         let hit = if has(rx!(r"\b(?:destroy|exile) (?:up to (?:one|two|three|four|five|six|x) |(?:two|three|four|five|six|x) )?(?:another )?target\b(?! card)"), &sl) && !sl.contains("graveyard") {
             if sl.contains("exile") {
                 mult *= 1.1;
+                // Exiled until the end step, or blinked: a tempo play, not removal (Hide on the
+                // Ceiling).
+                // An Oblivion Ring that gives it back when it leaves is still removal.
+                // Read in the same sentence or the next, so another ability's blink doesn't count.
+                let blink = rx!(r"\bthen return (?:the exiled (?:cards?|permanents?|creatures?)|those cards|that card|them|it) to the battlefield|\breturn (?:the exiled (?:cards?|permanents?|creatures?)|those cards|that card|them|it) to the battlefield.*at the beginning of the next end step|at the beginning of the next end step, return (?:the exiled (?:cards?|permanents?|creatures?)|those cards|that card|them|it) to the battlefield");
+                // A return that depends on something (Parting Gust's gift) leaves it removal.
+                if has(blink, &sl) || (has(blink, &next) && !has(rx!(r"^\s*if\b"), &next)) {
+                    mult *= 0.3;
+                }
             }
             if has(rx!(r"target (?:nonland )?permanent"), &sl) {
                 mult *= 1.1;
@@ -909,8 +933,11 @@ fn rule_points(c: &Facts) -> Points {
         }
         set(&mut out, Cat::Reanimation, pts);
     }
-    if get(&out, Cat::Wincons).is_none() && !death_drain && has(rx!(r"each opponent loses \d+ life|deals? \d+ damage to each opponent|each opponent loses life"), &tl) {
-        let rep = ls.iter().any(|l| repeatable(l) && has(rx!(r"(?i)each opponent"), l));
+    // The drain the payoff rule read isn't group damage too; the card's other drains are.
+    let death = |x: &str| has(rx!(r"(?i)whenever (?:cardname or )?(?:another |a |one or more )?(?:nontoken )?(?:creatures?|permanents?|artifacts?|tokens?)[^.]*(?:you control )?(?:enters|enter|dies|die|is put into a graveyard)[^.]*(?:each opponent loses \d|deals? \d damage to each opponent|deals \d damage to any target|each opponent loses|target (?:player|opponent) loses \d)"), x);
+    let rest = if death_drain { split(rx!(r"(?<=[.])\s+|\n"), &tl).into_iter().filter(|x| !death(x)).collect::<Vec<_>>().join(" ") } else { tl.clone() };
+    if get(&out, Cat::Wincons).is_none() && has(rx!(r"each opponent loses \d+ life|deals? \d+ damage to each opponent|each opponent loses life"), &rest) {
+        let rep = ls.iter().any(|l| repeatable(l) && !death(l) && has(rx!(r"(?i)each opponent"), l));
         set(&mut out, Cat::Drain, if rep { 3.0 } else { 1.0 });
     }
     out

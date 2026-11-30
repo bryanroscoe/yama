@@ -415,6 +415,14 @@ fn equipment_and_auras_that_win_are_threats() {
     // Base power and toughness, landwalk and an attack trigger in quotes all count.
     assert!(v("Octopus Umbra", 5.0, "Enchantment — Aura", "Enchant creature\nEnchanted creature has base power and toughness 8/8 and has \"Whenever this creature attacks, you may tap target creature with power 8 or less.\"\nUmbra armor").is_some_and(|p| p >= 4.0));
     assert!(v("Trailblazer's Boots", 2.0, "Artifact — Equipment", "Equipped creature has nonbasic landwalk.\nEquip {2}").is_some());
+    // Another ability that hits an opponent's creature doesn't make the Equipment theirs.
+    assert!(v("Bat'leth", 2.0, "Artifact — Equipment", "When this Equipment enters, target creature an opponent controls gets -2/-2 until end of turn.\nEquipped creature gets +2/+0.\nEquip {2}").is_some());
+    // Keywords come from what the holder gains, not from tokens an attack makes.
+    assert_eq!(named("Equipped creature loses defender and gains flying."), named("Equipped creature has flying."));
+    assert_eq!(
+        named("Equipped creature gets +3/+1.\nWhenever equipped creature attacks, create two 1/1 white Spirit creature tokens with flying that are tapped and attacking."),
+        named("Equipped creature gets +3/+1.\nWhenever equipped creature attacks, create two 1/1 white Spirit creature tokens that are tapped and attacking."),
+    );
     // Cards that make Equipment better are payoffs.
     let balan = points("Balan, Wandering Knight", 4.0, "Legendary Creature — Cat Knight", "First strike\nBalan has double strike as long as two or more Equipment are attached to it.\n{1}{W}: Attach all Equipment you control to Balan.");
     assert_eq!(pts_of(&balan, Cat::Payoffs), Some(3.0), "{balan:?}");
@@ -432,6 +440,7 @@ fn cards_the_text_rules_used_to_miss() {
     assert_eq!(pts_of(&points("Herald's Horn", 3.0, "Artifact", "As this artifact enters, choose a creature type.\nCreature spells you cast of the chosen type cost {1} less to cast."), Cat::Reducers), Some(2.5));
     // A discount every player gets counts half.
     assert_eq!(pts_of(&points("Helm of Awakening", 2.0, "Artifact", "Spells cost {1} less to cast."), Cat::Reducers), Some(1.5));
+    assert_eq!(pts_of(&points("Urza's Incubator", 3.0, "Artifact", "As this artifact enters, choose a creature type.\nCreature spells of the chosen type cost {2} less to cast."), Cat::Reducers), Some(1.25));
     // Several targets at once.
     let hex = pts_of(&points("Hex", 6.0, "Sorcery", "Destroy six target creatures."), Cat::Removal).unwrap();
     let single = pts_of(&points("Test Kill", 6.0, "Sorcery", "Destroy target creature."), Cat::Removal).unwrap();
@@ -447,6 +456,9 @@ fn cards_the_text_rules_used_to_miss() {
     assert_eq!(pts_of(&points("Blood Artist", 2.0, "Creature — Vampire", "Whenever this creature or another creature dies, target player loses 1 life and you gain 1 life."), Cat::Payoffs), Some(5.0));
     // One drain trigger is a payoff, not group damage as well.
     assert_eq!(points("Zulaport Cutthroat", 2.0, "Creature — Human Rogue Ally", "Whenever this creature or another creature you control dies, each opponent loses 1 life and you gain 1 life."), vec![(Cat::Payoffs, 5.0)]);
+    // A separate drain on the same card still counts.
+    let both = points("Test Reaper", 3.0, "Creature — Vampire", "When this creature enters, each opponent loses 2 life.\nWhenever another creature you control dies, each opponent loses 1 life.");
+    assert_eq!((pts_of(&both, Cat::Payoffs), pts_of(&both, Cat::Drain)), (Some(5.0), Some(1.0)), "{both:?}");
     // A creature that grows every turn.
     assert!(pts_of(&points("Managorger Hydra", 3.0, "Creature — Hydra", "Trample\nWhenever a player casts a spell, put a +1/+1 counter on this creature."), Cat::Beaters).is_some());
     // Clues and shared draws are card draw, at a discount.
@@ -454,6 +466,14 @@ fn cards_the_text_rules_used_to_miss() {
     assert!(tracker > 3.0 && tracker < 6.0, "{tracker}");
     let crusader = pts_of(&points("Stormfist Crusader", 2.0, "Creature — Human Knight", "Menace\nAt the beginning of your upkeep, each player draws a card and loses 1 life."), Cat::DrawEngines).unwrap();
     assert_eq!(crusader, 3.5);
+    // A Clue you may target yourself for is yours; an opponent's is theirs.
+    assert_eq!(pts_of(&points("Panther Pounce", 2.0, "Instant", "Target creature you control fights target creature you don't control. Target player investigates."), Cat::Cantrips), Some(1.5));
+    // Exiled and given back is no removal; given back only when the card leaves still is.
+    assert_eq!(points("Ghostly Flicker", 3.0, "Instant", "Exile two target artifacts, creatures, and/or lands you control, then return those cards to the battlefield under your control."), vec![]);
+    let blink = pts_of(&points("Turn to Mist", 2.0, "Instant", "Exile target creature. Return that card to the battlefield under its owner's control at the beginning of the next end step."), Cat::Removal).unwrap();
+    let ring = pts_of(&points("Oblivion Ring", 3.0, "Enchantment", "When this enchantment enters, exile another target nonland permanent.\nWhen this enchantment leaves the battlefield, return the exiled card to the battlefield under its owner's control."), Cat::Removal).unwrap();
+    let gust = pts_of(&points("Parting Gust", 1.0, "Instant", "Exile target nontoken creature. If the gift wasn't promised, return that card to the battlefield under its owner's control with a +1/+1 counter on it at the beginning of the next end step."), Cat::Removal).unwrap();
+    assert!(blink < 3.0 && ring > 5.0 && gust > 7.0, "{blink} {ring} {gust}");
     // An opponent's Clue is theirs.
     assert_eq!(points("Fateful Absence", 2.0, "Instant", "Destroy target creature or planeswalker. Its controller investigates."), vec![(Cat::Removal, 6.9)]);
     // A basic land to the hand is a card, not ramp.

@@ -413,6 +413,7 @@ pub fn analyze(entries: &[Entry], check: Option<&CheckResult>, cache: &mut Cache
     let mut per_vector: HashMap<Vector, Vec<f64>> = HashMap::new();
     let mut cat_cards: HashMap<Cat, Vec<CardPoints>> = HashMap::new();
     let (mut nonland, mut unscored, mut mv_sum, mut mv_n) = (0, 0, 0.0, 0);
+    let mut ramp_entries: usize = 0;
     for (e, f) in &known {
         if text::is_land(f) {
             continue;
@@ -424,6 +425,10 @@ pub fn analyze(entries: &[Entry], check: Option<&CheckResult>, cache: &mut Cache
             mv_n += e.card.qty;
         }
         let pts = cache.points.entry((e.card.oracle_id.clone(), commander)).or_insert_with(|| classify::card_points(f, commander)).clone();
+        let ty = text::front(&f.type_line);
+        if !(ty.starts_with("Instant") || ty.starts_with("Sorcery")) {
+            ramp_entries += pts.iter().filter(|(c, _)| [Cat::FastMana, Cat::Rocks, Cat::Dorks, Cat::LandRamp].contains(c)).count();
+        }
         if pts.is_empty() {
             unscored += e.card.qty;
         }
@@ -470,7 +475,8 @@ pub fn analyze(entries: &[Entry], check: Option<&CheckResult>, cache: &mut Cache
         }
     }
     let q = if nl > 0 { qsum / nl as f64 } else { 0.0 };
-    let ramp_n = [Cat::FastMana, Cat::Rocks, Cat::Dorks, Cat::LandRamp].iter().map(|c| cat_cards.get(c).map_or(0, |v| v.len())).sum::<usize>();
+    // Instants and sorceries are one burst of mana, not a source (Dark Ritual, Jeska's Will).
+    let ramp_n = ramp_entries;
     let sources = nl as f64 + 0.5 * ramp_n as f64;
     let cf = if sources >= 36.0 {
         if sources <= 46.0 { 1.0 } else { 0.9 }
