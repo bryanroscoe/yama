@@ -347,12 +347,14 @@ fn stock_precons_track_scrycheck() {
     let cal: Value = serde_json::from_str(CALIBRATION).unwrap();
     let by_id: HashMap<String, Facts> = cal["cards"].as_array().unwrap().iter().map(|c| (c["oracle_id"].as_str().unwrap().to_string(), facts(c))).collect();
     let mut gaps = vec![];
+    let mut pairs = vec![];
     for d in cal["decks"].as_array().unwrap() {
         let list: Vec<DeckCard> = serde_json::from_value(d["list"].clone()).unwrap();
         let entries: Vec<Entry> = list.iter().map(|c| Entry { card: c, facts: by_id.get(&c.oracle_id) }).collect();
         assert!(entries.iter().all(|e| e.facts.is_some()), "{}: a card without facts", d["name"]);
         let a = analyze(&entries, None, &mut Cache::default());
         gaps.push((d["name"].as_str().unwrap().to_string(), a.power - d["scrycheck"].as_f64().unwrap()));
+        pairs.push((a.power, d["scrycheck"].as_f64().unwrap()));
     }
     let n = gaps.len() as f64;
     let bias = gaps.iter().map(|g| g.1).sum::<f64>() / n;
@@ -361,6 +363,14 @@ fn stock_precons_track_scrycheck() {
     let report = format!("bias {bias:+.2}, mean error {mae:.2}, {near} of {n} within 0.75: {gaps:?}");
     assert!(bias.abs() <= 0.4 && mae <= 0.8 && near >= 8, "{report}");
     assert!(gaps.iter().all(|g| g.1.abs() <= 2.5), "{report}");
+    // Near the middle isn't enough: a scale that gave every list the same number would pass the
+    // checks above. Yama's twelve must spread out and rise with ScryCheck's.
+    let mean = |xs: &[f64]| xs.iter().sum::<f64>() / xs.len() as f64;
+    let (ys, ss): (Vec<f64>, Vec<f64>) = pairs.iter().copied().unzip();
+    let (my, ms) = (mean(&ys), mean(&ss));
+    let sd = |xs: &[f64], m: f64| (xs.iter().map(|x| (x - m).powi(2)).sum::<f64>() / xs.len() as f64).sqrt();
+    let r = ys.iter().zip(&ss).map(|(y, s)| (y - my) * (s - ms)).sum::<f64>() / (ys.len() as f64 * sd(&ys, my) * sd(&ss, ms));
+    assert!(sd(&ys, my) >= 0.4 && r >= 0.3, "spread {:.2}, correlation {r:.2}: {report}", sd(&ys, my));
 }
 
 fn points(name: &str, cmc: f64, ty: &str, text: &str) -> Points {
@@ -393,6 +403,18 @@ fn equipment_and_auras_that_win_are_threats() {
     assert_eq!(v("Darksteel Plate", 3.0, "Artifact — Equipment", "Indestructible\nEquipped creature has indestructible.\nEquip {2}"), None);
     assert_eq!(v("Pacifism", 2.0, "Enchantment — Aura", "Enchant creature\nEnchanted creature can't attack or block."), None);
     assert_eq!(v("Parasitic Impetus", 3.0, "Enchantment — Aura", "Enchant creature\nEnchanted creature gets +2/+2 and is goaded.\nWhenever enchanted creature attacks, its controller loses 2 life and you gain 2 life."), None);
+    // An Equipment that goes on an opponent's creature, and keywords that are named but not given.
+    assert_eq!(v("Bloodthirsty Blade", 1.0, "Artifact — Equipment", "Equipped creature gets +2/+0 and is goaded.\n{1}: Attach this Equipment to target creature an opponent controls. Activate only as a sorcery."), None);
+    let named = |text: &str| v("Test Gear", 2.0, "Artifact — Equipment", &format!("{text}\nEquip {{1}}"));
+    assert_eq!(named("Equipped creature has hexproof and \"{T}: Destroy target creature with flying.\""), None, "hexproof alone; the flying is someone else's");
+    assert_eq!(named("Equipped creature gets +1/+0 and loses trample and flying."), named("Equipped creature gets +1/+0."));
+    assert_eq!(named("Equipped creature has first strike and loses double strike."), named("Equipped creature has first strike."));
+    assert!(named("Equipped creature has first strike.").is_some());
+    // An Aura whose draw names the creature's controller is still yours to win with.
+    assert!(v("Righteous Authority", 5.0, "Enchantment — Aura", "Enchant creature\nEnchanted creature gets +1/+1 for each card in its controller's hand.\nAt the beginning of the draw step of enchanted creature's controller, that player draws an additional card.").is_some());
+    // Base power and toughness, landwalk and an attack trigger in quotes all count.
+    assert!(v("Octopus Umbra", 5.0, "Enchantment — Aura", "Enchant creature\nEnchanted creature has base power and toughness 8/8 and has \"Whenever this creature attacks, you may tap target creature with power 8 or less.\"\nUmbra armor").is_some_and(|p| p >= 4.0));
+    assert!(v("Trailblazer's Boots", 2.0, "Artifact — Equipment", "Equipped creature has nonbasic landwalk.\nEquip {2}").is_some());
     // Cards that make Equipment better are payoffs.
     let balan = points("Balan, Wandering Knight", 4.0, "Legendary Creature — Cat Knight", "First strike\nBalan has double strike as long as two or more Equipment are attached to it.\n{1}{W}: Attach all Equipment you control to Balan.");
     assert_eq!(pts_of(&balan, Cat::Payoffs), Some(3.0), "{balan:?}");
@@ -402,22 +424,29 @@ fn equipment_and_auras_that_win_are_threats() {
 
 #[test]
 fn cards_the_text_rules_used_to_miss() {
-    // Rituals are fast mana.
-    assert_eq!(pts_of(&points("Seething Song", 3.0, "Instant", "Add {R}{R}{R}{R}{R}."), Cat::FastMana), Some(4.5));
-    assert_eq!(pts_of(&points("Brightstone Ritual", 1.0, "Instant", "Add {R} for each Goblin on the battlefield."), Cat::FastMana), Some(4.5));
-    assert_eq!(pts_of(&points("Test Filter", 2.0, "Instant", "Add {R}{R}."), Cat::FastMana), None, "no more than it costs");
+    // Rituals are Speed, in their own category: no land source, no fast mana for the caps.
+    assert_eq!(points("Seething Song", 3.0, "Instant", "Add {R}{R}{R}{R}{R}."), vec![(Cat::Rituals, 4.5)]);
+    assert_eq!(pts_of(&points("Brightstone Ritual", 1.0, "Instant", "Add {R} for each Goblin on the battlefield."), Cat::Rituals), Some(4.5));
+    assert_eq!(points("Test Filter", 2.0, "Instant", "Add {R}{R}."), vec![], "no more than it costs");
     // A creature type's cost reducer.
     assert_eq!(pts_of(&points("Herald's Horn", 3.0, "Artifact", "As this artifact enters, choose a creature type.\nCreature spells you cast of the chosen type cost {1} less to cast."), Cat::Reducers), Some(2.5));
+    // A discount every player gets counts half.
+    assert_eq!(pts_of(&points("Helm of Awakening", 2.0, "Artifact", "Spells cost {1} less to cast."), Cat::Reducers), Some(1.5));
     // Several targets at once.
     let hex = pts_of(&points("Hex", 6.0, "Sorcery", "Destroy six target creatures."), Cat::Removal).unwrap();
     let single = pts_of(&points("Test Kill", 6.0, "Sorcery", "Destroy target creature."), Cat::Removal).unwrap();
     assert!(hex > single, "{hex} {single}");
+    let two = pts_of(&points("Sylvan Reclamation", 2.0, "Instant", "Exile up to two target artifacts and/or enchantments."), Cat::ArtEnch).unwrap();
+    let one = pts_of(&points("Test Shatter", 2.0, "Instant", "Exile target artifact or enchantment."), Cat::ArtEnch).unwrap();
+    assert!(two > one, "{two} {one}");
     assert!(pts_of(&points("Fleshbag Marauder", 3.0, "Creature — Zombie Warrior", "When this creature enters, each player sacrifices a creature of their choice."), Cat::Removal).is_some());
     // Team pumps that say it another way.
     assert_eq!(pts_of(&points("Overwhelming Stampede", 5.0, "Sorcery", "Until end of turn, creatures you control gain trample and get +X/+X, where X is the greatest power among creatures you control."), Cat::Wincons), Some(5.0));
     assert_eq!(pts_of(&points("Mirror Entity", 3.0, "Creature — Shapeshifter", "Changeling\n{X}: Until end of turn, creatures you control have base power and toughness X/X and gain all creature types."), Cat::Wincons), Some(5.0));
     // A death trigger that drains a target player.
     assert_eq!(pts_of(&points("Blood Artist", 2.0, "Creature — Vampire", "Whenever this creature or another creature dies, target player loses 1 life and you gain 1 life."), Cat::Payoffs), Some(5.0));
+    // One drain trigger is a payoff, not group damage as well.
+    assert_eq!(points("Zulaport Cutthroat", 2.0, "Creature — Human Rogue Ally", "Whenever this creature or another creature you control dies, each opponent loses 1 life and you gain 1 life."), vec![(Cat::Payoffs, 5.0)]);
     // A creature that grows every turn.
     assert!(pts_of(&points("Managorger Hydra", 3.0, "Creature — Hydra", "Trample\nWhenever a player casts a spell, put a +1/+1 counter on this creature."), Cat::Beaters).is_some());
     // Clues and shared draws are card draw, at a discount.
@@ -425,6 +454,8 @@ fn cards_the_text_rules_used_to_miss() {
     assert!(tracker > 3.0 && tracker < 6.0, "{tracker}");
     let crusader = pts_of(&points("Stormfist Crusader", 2.0, "Creature — Human Knight", "Menace\nAt the beginning of your upkeep, each player draws a card and loses 1 life."), Cat::DrawEngines).unwrap();
     assert_eq!(crusader, 3.5);
+    // An opponent's Clue is theirs.
+    assert_eq!(points("Fateful Absence", 2.0, "Instant", "Destroy target creature or planeswalker. Its controller investigates."), vec![(Cat::Removal, 6.9)]);
     // A basic land to the hand is a card, not ramp.
     assert_eq!(points("Armillary Sphere", 2.0, "Artifact", "{2}, {T}, Sacrifice this artifact: Search your library for up to two basic land cards, reveal them, put them into your hand, then shuffle."), vec![(Cat::Selection, 1.5)]);
     // Thirteen tokens are many tokens.
@@ -437,8 +468,17 @@ fn basics_in_a_three_color_deck_are_fair_lands() {
     assert_eq!(lands::quality(&basic, 2).1, 0.72);
     assert_eq!(lands::quality(&basic, 3).1, 0.62);
     // Good duals with basics read well; the same with taplands for duals reads worse.
-    let dual = |name: &str| Facts { produced_mana: Some("WB".into()), ..card(name, 0.0, "Land — Plains Swamp", "") };
-    let tapland = |name: &str| Facts { produced_mana: Some("WB".into()), ..card(name, 0.0, "Land", "This land enters tapped.\n{T}: Add {W} or {B}.") };
+    // Lands that cover the commander's three colors between them.
+    let pairs = [("WB", "Plains Swamp", "{W} or {B}"), ("BR", "Swamp Mountain", "{B} or {R}"), ("WR", "Mountain Plains", "{R} or {W}")];
+    let dual = |i: usize| {
+        let (made, types, _) = pairs[i % 3];
+        Facts { produced_mana: Some(made.into()), ..card(&format!("Dual {i}"), 0.0, &format!("Land — {types}"), "") }
+    };
+    let tapland = |i: usize| {
+        let (made, _, add) = pairs[i % 3];
+        Facts { produced_mana: Some(made.into()), ..card(&format!("Tapland {i}"), 0.0, "Land", &format!("This land enters tapped.\n{{T}}: Add {add}.")) }
+    };
+    let basics = [("Plains", "{W}"), ("Swamp", "{B}"), ("Mountain", "{R}")].map(|(n, add)| card(n, 0.0, &format!("Basic Land — {n}"), &format!("({{T}}: Add {add}.)")));
     let commander = Facts { color_identity: "WBR".into(), ..card("Test Commander", 3.0, "Legendary Creature — Knight", "") };
     let mana_of = |lands: &[Facts]| {
         let mut list: Vec<(DeckCard, Facts)> = vec![(DeckCard { oracle_id: "c".into(), name: commander.name.clone(), qty: 1, board: Board::Commander }, commander.clone())];
@@ -446,12 +486,13 @@ fn basics_in_a_three_color_deck_are_fair_lands() {
             list.push((DeckCard { oracle_id: format!("l{i}"), name: f.name.clone(), qty: 1, board: Board::Main }, f.clone()));
         }
         for i in 0..14 {
-            list.push((DeckCard { oracle_id: format!("b{i}"), name: "Plains".into(), qty: 1, board: Board::Main }, basic.clone()));
+            let b = &basics[i % 3];
+            list.push((DeckCard { oracle_id: format!("b{i}"), name: b.name.clone(), qty: 1, board: Board::Main }, b.clone()));
         }
         let entries: Vec<Entry> = list.iter().map(|(c, f)| Entry { card: c, facts: Some(f) }).collect();
         analyze(&entries, None, &mut Cache::default()).vectors.iter().find(|v| v.key == classify::Vector::Mana).unwrap().score
     };
-    let good = mana_of(&(0..22).map(|i| dual(&format!("Dual {i}"))).collect::<Vec<_>>());
-    let slow = mana_of(&(0..22).map(|i| tapland(&format!("Tapland {i}"))).collect::<Vec<_>>());
+    let good = mana_of(&(0..22).map(dual).collect::<Vec<_>>());
+    let slow = mana_of(&(0..22).map(tapland).collect::<Vec<_>>());
     assert!(good >= 85.0 && slow < 50.0, "{good} {slow}");
 }

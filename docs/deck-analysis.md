@@ -370,22 +370,27 @@ What changed:
   +4 counted, "for each" counting as 3.5), the keywords it hands out (double strike and infect
   3, unblockable 2, flying 1.5, trample, menace and first strike 1, and less for the rest) and
   a combat trigger, against its mana value plus 0.6 of its equip cost; living weapon and
-  attach-on-enter skip the equip cost. Auras count 0.85 for going with their creature. Up to
+  attach-on-enter skip the equip cost. A keyword in quotes, after "loses" or in "creatures
+  with flying" isn't given. Auras count 0.85 for going with their creature. Up to
   7 (Kaldra Compleat); Embercleave 5.5, Colossus Hammer 4.4, Bonesplitter 2.5. Haste and
-  protection alone (Lightning Greaves, Darksteel Plate) stay Protection, and Auras meant for an
-  opponent's creature (goad, Pacifism) earn nothing here. Cards that make Equipment and Auras
+  protection alone (Lightning Greaves, Darksteel Plate) stay Protection, and cards meant for an
+  opponent's creature (goad, Pacifism, Bloodthirsty Blade) earn nothing here. Cards that make Equipment and Auras
   better (cheaper, attached for free, counted: Balan, Danitha Capashen, Puresteel Paladin) are
   payoffs. Before this, the Berserk list's Embercleave, Kaldra Compleat, Colossus Hammer and
   Blackblade Reforged earned nothing, and its Threats read 39.
-- **More cards that plainly do something earn points:** rituals (Seething Song), a creature
+- **More cards that plainly do something earn points:** rituals (Seething Song; their own
+  Speed category, so a burst of mana is no land source and no fast mana for the caps), a creature
   type's cost reducer (Herald's Horn) and "Aura and Equipment spells", removal with several
   targets (Hex, Curse of the Swine), edicts that cost you a creature too (Fleshbag Marauder),
   team pumps worded "gain trample and get +X/+X" or "base power and toughness X/X", death
   triggers that drain a target player (Blood Artist), creatures that grow every turn (Managorger
   Hydra), Clues (Tireless Tracker, at 0.65 for the two it costs to crack), draws every player
   shares (Stormfist Crusader, at half), basics fetched to the hand (card selection, not ramp) and
-  token counts past five ("thirteen"). The median precon's unscored share fell from 21% to 17%.
-  In the 490-card test fixture, 26 cards gained points and none lost any.
+  token counts past five ("thirteen"). A discount every player gets ("Spells cost {1} less")
+  counts half. The median precon's unscored share fell from 21% to 17%. Over the 32,643
+  Commander-legal cards about 2,000 changed. Thirty-odd lost a little: a drain on every creature
+  that dies is now the payoff only, no longer group damage as well (Impact Tremors, Corpse
+  Knight), and a repeated investigate is a draw engine rather than selection.
 - **Mana base:** an untapped basic is 0.72 in a two-color deck and 0.62 in three or more (was
   0.6 and 0.45), and the vector runs from 0.40 to 0.82 average quality (was 0.38 to 0.9). The
   Berserk list (Command Tower, three original duals, three shocks, three fast lands, three
@@ -407,11 +412,11 @@ little on top:
 |---|---|---|
 | 178 precons against ScryCheck: mean difference | −1.50 | −0.11 |
 | mean absolute difference | 1.50 | 0.54 |
-| within ±0.5 / ±1.0 | 13% / 29% | 58% / 86% |
+| within ±0.5 / ±1.0 | 13% / 29% | 58% / 87% |
 | rank correlation with ScryCheck | +0.37 | +0.40 |
 | precon median (ScryCheck 4.8) | 3.4 | 4.8 |
 | precons whose power reads Bracket 2 / 3 (ScryCheck 102 / 76) | 173 / 5 | 119 / 59 |
-| power against stock win rate, 40+ / 200+ games | +0.05 / +0.28 | +0.04 / +0.25 |
+| power against stock win rate, 40+ / 200+ games | +0.05 / +0.28 | +0.03 / +0.24 |
 | Bryan's lists built for Bracket 2 / 3 / 4, median | 5.0 / 5.6 / 6.6 | 5.8 / 6.0 / 7.0 |
 | power ± 0.7 reaches the bracket a list was built for | 82% | 77% |
 | same deck built one bracket up scores higher | 39 of 39 | 38 of 39 |
@@ -430,16 +435,18 @@ What it costs, and what is still off:
   often (77% at ±0.7, from 82%). His Bracket 2 lists are his Bracket 3 lists without what
   Bracket 2 forbids, so they are close in power by design; the card rules' reading is unchanged
   and still says Bracket 2 for them.
-- Power tracks precons' real results no better than before (+0.04 against ScryCheck's own +0.17
+- Power tracks precons' real results no better than before (+0.03 against ScryCheck's own +0.17
   over 82 precons with 40 or more games). Both are card-text readings.
 - The precons ScryCheck reads highest are commander synergy decks (Goblin Storm under Zada 6.9,
   Yama 4.7; Everyone's Invited! under Morophon 6.6, Yama 4.4). ScryCheck says it keeps
   hand-made synergy profiles for over 100 commanders and tags cards with a language model; Yama
   reads each card's text on its own and counts the commander half again.
 - Lorehold moved away from ScryCheck (6.3 to 6.8 against 5.4) while Berserk moved onto it.
-  ScryCheck rated Lorehold's Consistency, Mana base and Threats above Berserk's (88, 89, 89
-  against 78, 92, 92) and still put it 1.1 lower, which no weighting of five vectors can do.
-  One list each; ScryCheck's engine may also have changed since 8 Nov.
+  Yama reads the two lists alike (Speed 51 and 53, Interaction 74 and 71, Threats 82 each).
+  ScryCheck put Lorehold 1.1 lower with Consistency higher (88 against 78) and Mana base and
+  Threats a little lower (89 against 92); the reading of Lorehold that was kept doesn't show
+  its Speed or Interaction, so what separated them there isn't known. One list each, and
+  ScryCheck's engine may have changed since 8 Nov.
 - ScryCheck's 0-100 vectors aren't on Yama's scale: Yama's stay anchored on the reference lists
   (about 40 a stock precon, 75 a Bracket 4 build), ScryCheck's approach 100 only for optimized
   decks. Compare the power level, not the bars.
@@ -447,7 +454,8 @@ What it costs, and what is still off:
 The test `stock_precons_track_scrycheck` (`server/src/analysis/calibration.json`) holds twelve of
 the precons, picked evenly across ScryCheck's range rather than by fit, with their lists, card
 text and ScryCheck's reading of 30 Nov; it fails if the mean difference passes ±0.4, the mean
-absolute difference passes 0.8, fewer than eight land within 0.75 or any is off by more than
-2.5. Method 2026-11-13 reads the same twelve 1.66 low on average. `cases.json` was refreshed from
+absolute difference passes 0.8, fewer than eight land within 0.75, any is off by more than
+2.5, or the twelve stop spreading out and rising with ScryCheck's (a spread under 0.4, a
+correlation under 0.3; today 0.56 and 0.41), so a flat scale can't pass. Method 2026-11-13 reads the same twelve 1.66 low on average. `cases.json` was refreshed from
 the new rules, so a later change still shows up as a changed expectation. Run `power-eval` on
 the server after this deploys, as for any scoring change.

@@ -49,6 +49,7 @@ categories! {
     Dorks => "dorks", "Mana creatures", Speed;
     LandRamp => "land_ramp", "Land ramp", Speed;
     Treasure => "treasure", "Treasure makers", Speed;
+    Rituals => "rituals", "Rituals", Speed;
     Reducers => "reducers", "Cost reducers", Speed;
     Haste => "haste", "Haste", Speed;
     Tutors => "tutors", "Tutors", Consistency;
@@ -221,15 +222,19 @@ fn team_boost(tl: &str) -> (f64, bool, bool) {
 /// What an Equipment, or an Aura for one of your own creatures, adds to the creature that
 /// carries it: its power bonus, the keywords it hands out and a combat trigger, against what it
 /// costs to cast and attach (since 2026-11-30: the voltron card a deck wins with earned nothing
-/// before). Lowercased text in. `None` for an Aura meant for an opponent's creature, and for one
-/// that only protects or gives haste (Lightning Greaves, Darksteel Plate): Protection reads those.
+/// before). Lowercased text in. `None` for one meant for an opponent's creature (goad, Pacifism,
+/// Bloodthirsty Blade), and for one that only protects or gives haste (Lightning Greaves,
+/// Darksteel Plate): Protection reads those.
 fn voltron(tl: &str, ty: &str, m: f64) -> Option<f64> {
     let equipment = ty.contains("Equipment");
     let aura = ty.contains("Aura") && has(rx!(r"\benchant creature\b"), tl);
     if !(equipment || aura) || !has(rx!(r"\b(?:equipped|enchanted) creature\b"), tl) {
         return None;
     }
-    if aura && has(rx!(r"\bgoaded\b|can't attack|can't block|doesn't untap|loses all|enchanted creature's controller|don't control"), tl) {
+    // Meant for an opponent's creature: goad, Pacifism, an Equipment that attaches to theirs.
+    if has(rx!(r"\bgoaded\b|creature an opponent controls|creature you don't control"), tl)
+        || (aura && has(rx!(r"can't attack|can't block|doesn't untap|loses all|don't control"), tl))
+    {
         return None;
     }
     // The holder's sentences, a modal "until end of turn" bonus at half.
@@ -240,36 +245,44 @@ fn voltron(tl: &str, ty: &str, m: f64) -> Option<f64> {
             continue;
         }
         let once = if has(rx!(r"until end of turn"), s) { 0.5 } else { 1.0 };
+        let n = |x: &str| x.parse::<f64>().unwrap_or(3.0);
         if let Some(b) = caps(rx!(r"\b(?:equipped|enchanted) creature gets \+(\d+|x)/\+(\d+|x)"), s) {
-            let n = |x: &str| x.parse::<f64>().unwrap_or(3.0);
             let bonus = if has(rx!(r"\bfor each\b"), s) { 3.5 } else { n(&b[1]).min(4.0) + 0.25 * n(&b[2]).min(4.0) };
             value += bonus * once;
             offense |= bonus >= 1.0;
+        } else if let Some(b) = caps(rx!(r"\b(?:equipped|enchanted) creature has base power and toughness (\d+|x)/(\d+|x)"), s) {
+            value += (n(&b[1]) / 2.0).min(4.0) * once;
+            offense = true;
         }
-        // (keyword, value, whether it helps the creature attack); "loses flying" isn't flying.
-        let kws: [(&str, f64, bool); 13] = [
-            ("double strike", 3.0, true),
-            ("infect", 3.0, true),
-            ("can't be blocked", 2.0, true),
-            ("flying", 1.5, true),
-            ("trample", 1.0, true),
-            ("menace", 1.0, true),
-            ("first strike", 1.0, true),
-            ("lifelink", 0.7, true),
-            ("deathtouch", 0.7, true),
-            ("indestructible", 1.0, false),
-            ("haste", 0.5, false),
-            ("hexproof", 0.5, false),
-            ("vigilance", 0.3, false),
+        // Keywords the holder is given. A quoted ability, "loses flying" and "creatures with
+        // flying" name a keyword without giving it.
+        let given = rx!(r#""[^"]*"|\bloses [^.]*|\b(?:creatures?|permanents?) with [a-z]+(?: or [a-z]+)?"#).replace_all(s, " ");
+        let kws: [(&fancy_regex::Regex, f64, bool); 15] = [
+            (rx!(r"\bdouble strike\b"), 3.0, true),
+            (rx!(r"\binfect\b"), 3.0, true),
+            (rx!(r"can't be blocked(?! except)"), 2.0, true),
+            (rx!(r"can't be blocked except"), 1.0, true),
+            (rx!(r"\bflying\b"), 1.5, true),
+            (rx!(r"\b[a-z]*walk\b"), 1.5, true),
+            (rx!(r"\btrample\b"), 1.0, true),
+            (rx!(r"\bmenace\b"), 1.0, true),
+            (rx!(r"\bfirst strike\b"), 1.0, true),
+            (rx!(r"\blifelink\b"), 0.7, true),
+            (rx!(r"\bdeathtouch\b"), 0.7, true),
+            (rx!(r"\bindestructible\b"), 1.0, false),
+            (rx!(r"\bhaste\b"), 0.5, false),
+            (rx!(r"\bhexproof\b"), 0.5, false),
+            (rx!(r"\bvigilance\b"), 0.3, false),
         ];
-        for (word, v, attacking) in kws {
-            let given = s.contains(word) && !s.contains(&format!("loses {word}")) && !(word == "first strike" && s.contains("double strike"));
-            if given {
+        let double = has(kws[0].0, &given);
+        for (i, (r, v, attacking)) in kws.iter().enumerate() {
+            // Double strike already holds first strike.
+            if has(r, &given) && !(i == 8 && double) {
                 value += v * once;
-                offense |= attacking;
+                offense |= *attacking;
             }
         }
-        if has(rx!(r"whenever (?:equipped|enchanted) creature (?:deals combat damage|attacks)|whenever (?:this creature|cardname) deals combat damage"), s) {
+        if has(rx!(r"whenever (?:equipped|enchanted) creature (?:deals combat damage|attacks)|whenever (?:this creature|cardname) (?:deals combat damage|attacks)"), s) {
             value += 1.5;
             offense = true;
         } else if has(rx!(r"whenever (?:equipped|enchanted) creature dies"), s) {
@@ -311,6 +324,10 @@ pub fn card_points(c: &Facts, commander: bool) -> Points {
     if let Some(cur) = curated(&c.name).or_else(|| curated(front(&c.name))) {
         for (cat, v) in cur {
             set(&mut out, *cat, *v);
+        }
+        // A ritual Yama counts as fast mana (Dark Ritual) is that, not both.
+        if get(&out, Cat::FastMana).is_some() {
+            remove(&mut out, Cat::Rituals);
         }
     }
     if commander {
@@ -381,6 +398,8 @@ fn rule_points(c: &Facts) -> Points {
     }
     // A ritual: an instant or sorcery that makes more mana than it costs (Seething Song,
     // Brightstone Ritual; since 2026-11-30). "For each" counts as two over its cost.
+    // Its own category: one burst of mana is no land source and no fast mana for the strategy
+    // caps.
     if spell && get(&out, Cat::FastMana).is_none()
         && let Some(r) = caps(rx!(r"(?im)^add ([^.]*)"), &t)
     {
@@ -390,7 +409,7 @@ fn rule_points(c: &Facts) -> Points {
             split(rx!(r"\bor\b|,"), &r[1]).iter().map(|alt| count(rx!(r"(?i)\{[WUBRGC]\}"), alt)).max().unwrap_or(0) as f64
         };
         if made - m >= 1.0 {
-            set(&mut out, Cat::FastMana, round2((3.0 + 0.75 * (made - m)).min(4.5)));
+            set(&mut out, Cat::Rituals, round2((3.0 + 0.75 * (made - m)).min(4.5)));
         }
     }
     // "Sliver creatures you control have '{T}: Add one mana of any color.'": every creature a dork.
@@ -431,7 +450,10 @@ fn rule_points(c: &Facts) -> Points {
         let word = red.get(1).map(|w| w.as_str().to_lowercase()).unwrap_or_default();
         let broad = ["", "noncreature", "creature", "artifact", "enchantment", "instant", "sorcery", "legendary", "historic", "multicolored"].contains(&word.as_str());
         let typal = has(rx!(r"(?i)of the chosen type"), &red[0]);
-        set(&mut out, Cat::Reducers, if typal { 2.5 } else if broad { 3.0 } else { 2.0 });
+        let pts = if typal { 2.5 } else if broad { 3.0 } else { 2.0 };
+        // "Spells cost {1} less" helps every player.
+        let shared = if has(rx!(r"(?i)you cast"), &red[0]) || typal { 1.0 } else { 0.5 };
+        set(&mut out, Cat::Reducers, pts * shared);
     }
     if has(
         rx!(r"creatures you control (?:have|gain) haste|equipped creature has haste|(?:target creature|creatures) you control gains? haste|other creatures you control have haste"),
@@ -479,7 +501,7 @@ fn rule_points(c: &Facts) -> Points {
     for l in &ls {
         let ll = l.to_lowercase();
         if has(rx!(r"(?<!opponent )\bdraws? (?:a|an|one|two|three|four|five|x|that many|cards equal|seven|additional)"), &ll)
-            || has(rx!(r"\byou may draw\b|\bdraw a card\b|\binvestigates?\b"), &ll)
+            || has(rx!(r"\byou may draw\b|\bdraw a card\b|(?<!controller )(?<!player )(?<!opponent )\binvestigates?\b"), &ll)
         {
             let head: String = ll.chars().take(20).collect();
             if has(rx!(r"(?:an|each) opponent draws|target player draws a card\b(?! for)"), &ll) && !head.contains("you") {
@@ -627,17 +649,17 @@ fn rule_points(c: &Facts) -> Points {
         }
         let mut mult = 1.0;
         let no_noncreature = sl.replace("noncreature", "");
+        // Several targets at once count for more (Hex, Curse of the Swine, Sylvan Reclamation; since 2026-11-30).
+        if has(rx!(r"\b(?:destroy|exile|return) (?:two|three|four|five|six|x|up to (?:two|three|four|five|six|x)) (?:other )?target\b(?! card)"), &sl) {
+            mult *= 1.3;
+        }
         if has(
             rx!(r"\b(?:destroy|exile) (?:up to (?:one|two|three|four|five|six|x) |(?:two|three|four|five|six|x) )?(?:another )?targets? (?:artifacts?|enchantments?|artifacts? or enchantments?|artifacts? and/or enchantments?|artifact, enchantment|noncreature, nonland permanents?|nonland, noncreature)"),
             &sl,
-        ) && !has(rx!(r"\b(?:destroy|exile) (?:up to (?:one|two|three|four|five|six|x) |(?:two|three|four|five|six|x) )?(?:another )?target (?:[^.]*?)(?:creature|nonland permanent|permanent)\b"), &no_noncreature)
+        ) && !has(rx!(r"\b(?:destroy|exile) (?:up to (?:one|two|three|four|five|six|x) |(?:two|three|four|five|six|x) )?(?:another )?targets? (?:[^.]*?)(?:creatures?|nonland permanents?|permanents?)\b"), &no_noncreature)
         {
-            ae = ae.max(by_mv(&[(0, 4.0), (1, 4.0), (2, 4.0), (3, 3.0)], m, 2.0) * if instant { 1.1 } else { 1.0 });
+            ae = ae.max(by_mv(&[(0, 4.0), (1, 4.0), (2, 4.0), (3, 3.0)], m, 2.0) * if instant { 1.1 } else { 1.0 } * mult);
             continue;
-        }
-        // Several targets at once count for more (Hex, Curse of the Swine; since 2026-11-30).
-        if has(rx!(r"\b(?:destroy|exile|return) (?:two|three|four|five|six|x|up to (?:two|three|four|five|six|x)) (?:other )?target\b(?! card)"), &sl) {
-            mult *= 1.3;
         }
         let hit = if has(rx!(r"\b(?:destroy|exile) (?:up to (?:one|two|three|four|five|six|x) |(?:two|three|four|five|six|x) )?(?:another )?target\b(?! card)"), &sl) && !sl.contains("graveyard") {
             if sl.contains("exile") {
@@ -774,10 +796,12 @@ fn rule_points(c: &Facts) -> Points {
     if has(rx!(r"create twice that many|twice that many (?:of those )?tokens|twice that many \+1/\+1 counters|deals? double that damage|triggers an additional time|that many plus one"), &tl) {
         pay = 6.0;
     }
-    if has(
+    // A drain on every creature that enters or dies is the payoff; it isn't group damage too.
+    let death_drain = has(
         rx!(r"whenever (?:cardname or )?(?:another |a |one or more )?(?:nontoken )?(?:creatures?|permanents?|artifacts?|tokens?)[^.]*(?:you control )?(?:enters|enter|dies|die|is put into a graveyard)[^.]*(?:each opponent loses \d|deals? \d damage to each opponent|deals \d damage to any target|each opponent loses|target (?:player|opponent) loses \d)"),
         &tl,
-    ) {
+    );
+    if death_drain {
         pay = pay.max(5.0);
     }
     if has(rx!(r"(?m)^(?:other )?creatures you control get \+\d/\+\d"), &tl) && !has(rx!(r"until end of turn"), &tl) {
@@ -885,7 +909,7 @@ fn rule_points(c: &Facts) -> Points {
         }
         set(&mut out, Cat::Reanimation, pts);
     }
-    if get(&out, Cat::Wincons).is_none() && has(rx!(r"each opponent loses \d+ life|deals? \d+ damage to each opponent|each opponent loses life"), &tl) {
+    if get(&out, Cat::Wincons).is_none() && !death_drain && has(rx!(r"each opponent loses \d+ life|deals? \d+ damage to each opponent|each opponent loses life"), &tl) {
         let rep = ls.iter().any(|l| repeatable(l) && has(rx!(r"(?i)each opponent"), l));
         set(&mut out, Cat::Drain, if rep { 3.0 } else { 1.0 });
     }
