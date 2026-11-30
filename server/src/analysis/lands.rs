@@ -29,11 +29,14 @@ pub fn quality(c: &Facts, colors: usize) -> (&'static str, f64) {
         if c.name == "Wastes" {
             return ("Basic lands", if k == 0 { 0.5 } else { 0.2 });
         }
+        // An untapped basic still casts most of a two- or three-color deck's spells (raised
+        // from 0.6 and 0.45 on 2026-11-30, when a three-color list with 22 good duals and 14
+        // basics read 58).
         return ("Basic lands", match k {
             0 => 0.9,
             1 => 0.92,
-            2 => 0.6,
-            _ => 0.45,
+            2 => 0.72,
+            _ => 0.62,
         });
     }
     if c.name == "Command Tower" {

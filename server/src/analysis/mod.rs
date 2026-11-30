@@ -5,8 +5,9 @@
 //! in categories, categories add up to vectors normalized to 0-100, combos from Commander
 //! Spellbook add to Threats, and a weak mana base or a strategy without compact wins caps the
 //! score. Every rule, point and threshold here is Yama's own, calibrated on 2026-11-08 against
-//! 174 stock precons, Bryan's Bracket 2/3/4 builds and two cEDH lists (docs/deck-analysis.md).
-//! It reads card text, not how the deck plays.
+//! 174 stock precons, Bryan's Bracket 2/3/4 builds and two cEDH lists, and since 2026-11-30 set
+//! so the stock precons read on ScryCheck's published scale (docs/deck-analysis.md, "Tracking
+//! ScryCheck"). It reads card text, not how the deck plays.
 
 pub mod classify;
 pub mod eval;
@@ -25,7 +26,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 
 /// Bumped whenever a rule or number changes, so a stored or cached result says which it was.
-pub const METHOD: &str = "2026-11-13";
+pub const METHOD: &str = "2026-11-30";
 
 /// What the analysis reads of a card.
 #[derive(Debug, Clone, Default)]
@@ -248,11 +249,19 @@ const ANCHORS: [(Vector, &[(f64, f64)]); 4] = [
     (Vector::Interaction, &[(0.0, 0.0), (45.5, 40.0), (73.0, 75.0), (90.5, 95.0), (115.0, 100.0)]),
     (Vector::Threats, &[(0.0, 0.0), (30.0, 35.0), (55.0, 55.0), (80.0, 78.0), (110.0, 95.0), (150.0, 100.0)]),
 ];
+/// The lands' average quality that scores 0 and 100 on Mana base. Before 2026-11-30, 0.38 and
+/// 0.9: only a list of nothing but fetches, duals and shocks reached 100.
+const MANA_FLOOR: f64 = 0.40;
+const MANA_TOP: f64 = 0.82;
 /// Each next-best card in a vector counts a little less than the one before.
 const DECAY: f64 = 0.965;
-const WEIGHTS: [(Vector, f64); 4] = [(Vector::Speed, 0.30), (Vector::Consistency, 0.30), (Vector::Interaction, 0.28), (Vector::Threats, 0.12)];
-/// The weighted vector score (0-100) to the 1-10 scale.
-const CURVE: &[(f64, f64)] = &[(0.0, 1.0), (25.0, 1.8), (42.0, 3.4), (53.0, 4.8), (60.0, 5.8), (72.0, 7.2), (86.0, 9.0), (100.0, 10.0)];
+/// Threats went from 0.12 to 0.20 on 2026-11-30 (Consistency 0.30 to 0.27, Interaction 0.28 to
+/// 0.23), when the cards a deck wins with started to earn points (docs/deck-analysis.md).
+const WEIGHTS: [(Vector, f64); 4] = [(Vector::Speed, 0.30), (Vector::Consistency, 0.27), (Vector::Interaction, 0.23), (Vector::Threats, 0.20)];
+/// The weighted vector score (0-100) to the 1-10 scale. Since 2026-11-30 the stock precons'
+/// spread maps onto ScryCheck's published readings of the same lists (median 4.8, 10th to
+/// 90th percentile 4.2 to 5.8), and the top is where it was: Bracket 4 builds about 7, cEDH 9.4.
+const CURVE: &[(f64, f64)] = &[(0.0, 1.0), (25.0, 2.6), (39.0, 4.2), (46.0, 4.8), (56.0, 5.9), (64.0, 6.6), (72.0, 7.6), (86.0, 9.0), (100.0, 10.0)];
 
 fn interp(x: f64, pts: &[(f64, f64)]) -> f64 {
     for w in pts.windows(2) {
@@ -277,8 +286,8 @@ fn band(score: f64) -> &'static str {
 const SCALE: [(&str, &str); 10] = [
     ("Light on staples", "Few of the cards this score counts: ramp, card draw, interaction and finishers. A deck built around its own theme can play better than this reads."),
     ("Early build", "The plan is there, but ramp, draw and interaction need work."),
-    ("Precon", "About where a stock preconstructed deck plays."),
-    ("Upgraded precon", "Clear upgrades over a precon, with gaps left in speed or consistency."),
+    ("Precon", "Where the weaker stock precons read: a plan, with little ramp, draw or interaction behind it."),
+    ("Upgraded precon", "Where most stock precons read, and precons with a few upgrades: gaps left in speed or consistency."),
     ("Focused casual", "A steady plan with chosen cards, at a moderate speed."),
     ("Tuned", "A tuned shell that finds its pieces and lines up its turns."),
     ("Optimized", "Efficient cards in most slots: quick and hard to stop."),
@@ -404,6 +413,7 @@ pub fn analyze(entries: &[Entry], check: Option<&CheckResult>, cache: &mut Cache
     let mut per_vector: HashMap<Vector, Vec<f64>> = HashMap::new();
     let mut cat_cards: HashMap<Cat, Vec<CardPoints>> = HashMap::new();
     let (mut nonland, mut unscored, mut mv_sum, mut mv_n) = (0, 0, 0.0, 0);
+    let mut ramp_entries: usize = 0;
     for (e, f) in &known {
         if text::is_land(f) {
             continue;
@@ -415,6 +425,10 @@ pub fn analyze(entries: &[Entry], check: Option<&CheckResult>, cache: &mut Cache
             mv_n += e.card.qty;
         }
         let pts = cache.points.entry((e.card.oracle_id.clone(), commander)).or_insert_with(|| classify::card_points(f, commander)).clone();
+        let ty = text::front(&f.type_line);
+        if !(ty.starts_with("Instant") || ty.starts_with("Sorcery")) {
+            ramp_entries += pts.iter().filter(|(c, _)| [Cat::FastMana, Cat::Rocks, Cat::Dorks, Cat::LandRamp].contains(c)).count();
+        }
         if pts.is_empty() {
             unscored += e.card.qty;
         }
@@ -461,7 +475,8 @@ pub fn analyze(entries: &[Entry], check: Option<&CheckResult>, cache: &mut Cache
         }
     }
     let q = if nl > 0 { qsum / nl as f64 } else { 0.0 };
-    let ramp_n = [Cat::FastMana, Cat::Rocks, Cat::Dorks, Cat::LandRamp].iter().map(|c| cat_cards.get(c).map_or(0, |v| v.len())).sum::<usize>();
+    // Instants and sorceries are one burst of mana, not a source (Dark Ritual, Jeska's Will).
+    let ramp_n = ramp_entries;
     let sources = nl as f64 + 0.5 * ramp_n as f64;
     let cf = if sources >= 36.0 {
         if sources <= 46.0 { 1.0 } else { 0.9 }
@@ -472,7 +487,7 @@ pub fn analyze(entries: &[Entry], check: Option<&CheckResult>, cache: &mut Cache
     } else {
         0.7
     };
-    let mana = 100.0 * ((q - 0.38) / 0.52).clamp(0.0, 1.0) * cf;
+    let mana = 100.0 * ((q - MANA_FLOOR) / (MANA_TOP - MANA_FLOOR)).clamp(0.0, 1.0) * cf;
     scores.insert(Vector::Mana, mana);
     let average_mana_value = (mv_n > 0).then(|| mv_sum / mv_n as f64);
 
