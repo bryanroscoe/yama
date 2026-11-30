@@ -10,12 +10,14 @@ we want ... we can copy their methodology best we can." Yama's version lives in
 
 ScryCheck isn't open source. Its terms reserve its scoring logic and forbid scraping,
 reverse-engineering and automated bulk submissions without its written consent. So Yama doesn't
-copy its code, its per-card points or its results, and doesn't run decks through it to fit a
-model to its numbers. What Yama takes is the shape of the method its public docs page
-describes (scrycheck.com/docs, read 2026-11-08): cards earn points in categories, categories add
-up to five vectors (Speed, Consistency, Interaction, Mana base, Threats), Commander Spellbook's
-combos add to Threats, and a weak mana base or a strategy without compact wins caps the score.
-Every rule, point and threshold is Yama's own. The deck page has "Check it on ScryCheck": it
+copy its code or its per-card points, and doesn't run decks through it. What Yama takes is the
+shape of the method its public docs page describes (scrycheck.com/docs, read 2026-11-08 and
+2026-11-30): cards earn points in categories, categories add up to five vectors (Speed,
+Consistency, Interaction, Mana base, Threats), Commander Spellbook's combos add to Threats, and a
+weak mana base or a strategy without compact wins caps the score. Every rule, point and
+threshold is Yama's own. Since 2026-11-30 the 1-10 scale is set against the readings ScryCheck
+publishes for the stock precons (its public precon directory, read once by hand), because Bryan
+asked for Yama to track it ("Tracking ScryCheck" below). The deck page has "Check it on ScryCheck": it
 copies the list and opens Scrycheck in a new tab to paste it into. Nothing goes to ScryCheck
 until the person pastes it and presses Analyze there.
 
@@ -27,8 +29,8 @@ until the person pastes it and presses Analyze there.
    - Consistency: tutors, draw engines, card draw, cantrips, wheels, selection, recursion.
    - Interaction: counterspells, spot removal, artifact and enchantment removal, wipes,
      graveyard hate, taxes and locks, protection.
-   - Threats: finishers, engines and payoffs, big threats, token makers, reanimation, group
-     damage.
+   - Threats: finishers, engines and payoffs, big threats, Equipment and Auras, token makers,
+     reanimation, group damage.
 
    Text is read with the card's self-references as one token. Current Oracle text says "this
    artifact" rather than the name. Reminder text and ability words ("Landfall —") are dropped,
@@ -51,14 +53,15 @@ until the person pastes it and presses Analyze there.
 4. **Mana base** (`lands.rs`). Each land gets a quality from 0 to 1 for the deck's color count:
    - original duals 1, shocks and battlebond lands 0.95, fetches 0.96;
    - check, fast and pain lands about 0.86-0.9;
-   - a basic is 0.92 in one color, 0.6 in two, 0.45 in three or more;
+   - a basic is 0.92 in one color, 0.72 in two, 0.62 in three or more;
    - an unconditional tapland is 0.2-0.5.
 
-   The vector is the average quality scaled from 0.38 (0) to 0.9 (100). It's lowered when
+   The vector is the average quality scaled from 0.40 (0) to 0.82 (100). It's lowered when
    lands plus half the ramp come to under 36.
-5. **Power level.** The weighted vector score is Speed 0.30, Consistency 0.30, Interaction
-   0.28, Threats 0.12. It maps piecewise onto 1-10: 42 → 3.4, 53 → 4.8, 60 → 5.8, 72 → 7.2,
-   86 → 9.0. Combos are added after that. A mana base under 60 takes up to 0.6 off. Caps:
+5. **Power level.** The weighted vector score is Speed 0.30, Consistency 0.27, Interaction
+   0.23, Threats 0.20. It maps piecewise onto 1-10: 25 → 2.6, 39 → 4.2, 46 → 4.8, 56 → 5.9,
+   64 → 6.6, 72 → 7.6, 86 → 9.0. Combos are added after that. A mana base under 60 takes up to
+   0.6 off. Caps:
    - mana base under 25: 6.5; under 45: 8;
    - average nonland mana value over 4: 6;
    - 8.5 without a compact combo, three good tutors and three fast mana;
@@ -350,3 +353,101 @@ from the rest of the server, so its files compile on their own in seconds beside
 those types. The before and after ran that way over an export of the public catalog tables
 (cards, precons, precon checks). `power-eval` remains the command of record; run it on the
 server after a scoring change deploys.
+
+## Tracking ScryCheck (2026-11-30, method 2026-11-30)
+
+Bryan, 30 Nov 2026, after ScryCheck read his Berserk list (Syr Gwyn, Mardu Knights and
+Equipment) as 6.5 and Yama read the same list as 5.1: "I do think that Yama isn't properly
+accounting for a lot of stuff like ScryCheck is." The gap wasn't one deck's. ScryCheck's public
+precon directory (scrycheck.com/precons, 180 stock lists, read by hand on 2026-11-30; no list was
+sent to it) puts the stock precons at a median of 4.8, and Yama put the 178 it shares at 3.4:
+1.5 lower on average, with only 13% within half a point.
+
+What changed:
+
+- **Equipment and Auras are threats** (`classify::voltron`, a new category under Threats). An
+  Equipment, or an Aura for one of your own creatures, earns points for its power bonus (up to
+  +4 counted, "for each" counting as 3.5), the keywords it hands out (double strike and infect
+  3, unblockable 2, flying 1.5, trample, menace and first strike 1, and less for the rest) and
+  a combat trigger, against its mana value plus 0.6 of its equip cost; living weapon and
+  attach-on-enter skip the equip cost. Auras count 0.85 for going with their creature. Up to
+  7 (Kaldra Compleat); Embercleave 5.5, Colossus Hammer 4.4, Bonesplitter 2.5. Haste and
+  protection alone (Lightning Greaves, Darksteel Plate) stay Protection, and Auras meant for an
+  opponent's creature (goad, Pacifism) earn nothing here. Cards that make Equipment and Auras
+  better (cheaper, attached for free, counted: Balan, Danitha Capashen, Puresteel Paladin) are
+  payoffs. Before this, the Berserk list's Embercleave, Kaldra Compleat, Colossus Hammer and
+  Blackblade Reforged earned nothing, and its Threats read 39.
+- **More cards that plainly do something earn points:** rituals (Seething Song), a creature
+  type's cost reducer (Herald's Horn) and "Aura and Equipment spells", removal with several
+  targets (Hex, Curse of the Swine), edicts that cost you a creature too (Fleshbag Marauder),
+  team pumps worded "gain trample and get +X/+X" or "base power and toughness X/X", death
+  triggers that drain a target player (Blood Artist), creatures that grow every turn (Managorger
+  Hydra), Clues (Tireless Tracker, at 0.65 for the two it costs to crack), draws every player
+  shares (Stormfist Crusader, at half), basics fetched to the hand (card selection, not ramp) and
+  token counts past five ("thirteen"). The median precon's unscored share fell from 21% to 17%.
+  In the 490-card test fixture, 26 cards gained points and none lost any.
+- **Mana base:** an untapped basic is 0.72 in a two-color deck and 0.62 in three or more (was
+  0.6 and 0.45), and the vector runs from 0.40 to 0.82 average quality (was 0.38 to 0.9). The
+  Berserk list (Command Tower, three original duals, three shocks, three fast lands, three
+  check lands, painlands and slow lands, 14 basics) read 58; it reads 82, ScryCheck 92.
+- **Weights:** Threats 0.12 to 0.20, Consistency 0.30 to 0.27, Interaction 0.28 to 0.23. Tried
+  against ScryCheck's precon readings and Bryan's ladders: more on Threats and Speed tracks
+  ScryCheck better and separates brackets a little less, as the 13 Nov trial found. This is the
+  middle step: rank correlation with ScryCheck on the precons 0.37 to 0.41, the Bracket 3 to 4
+  gap from 1.71 to 1.60 times the spread within a bracket.
+- **Curve:** the precons' weighted score quantiles (10th, median, 90th) map onto ScryCheck's
+  (4.2, 4.8, 5.8), and the top stays where it was (Bracket 4 builds about 7, cEDH 9.4 under
+  its strategy cap).
+
+Measured with the analysis files compiled on their own beside Scryfall's oracle file (as on 13
+Nov), with no combo checks read; production reads each stock list's stored check, which adds a
+little on top:
+
+| | Method 2026-11-13 | Method 2026-11-30 |
+|---|---|---|
+| 178 precons against ScryCheck: mean difference | −1.50 | −0.11 |
+| mean absolute difference | 1.50 | 0.54 |
+| within ±0.5 / ±1.0 | 13% / 29% | 58% / 86% |
+| rank correlation with ScryCheck | +0.37 | +0.40 |
+| precon median (ScryCheck 4.8) | 3.4 | 4.8 |
+| precons whose power reads Bracket 2 / 3 (ScryCheck 102 / 76) | 173 / 5 | 119 / 59 |
+| power against stock win rate, 40+ / 200+ games | +0.05 / +0.28 | +0.04 / +0.25 |
+| Bryan's lists built for Bracket 2 / 3 / 4, median | 5.0 / 5.6 / 6.6 | 5.8 / 6.0 / 7.0 |
+| power ± 0.7 reaches the bracket a list was built for | 82% | 77% |
+| same deck built one bracket up scores higher | 39 of 39 | 38 of 39 |
+| Berserk Bracket 2 list (ScryCheck 6.5) | 5.1 | 6.6 |
+| Lorehold Spirit build of 8 Nov (ScryCheck 5.4) | 6.3 | 6.8 |
+| cEDH (Kraum and Tymna) | 9.4 | 9.4 |
+
+No precon scores lower than before; they rise 0.3 to 2.6, by 1.4 at the median. The median
+vectors of the precons move from Mana base 34 to 52 and Threats 58 to 63; Speed, Consistency
+and Interaction stay about where they were.
+
+What it costs, and what is still off:
+
+- Strong Bracket 2 builds now play like Bracket 3 by power, as ScryCheck reads them: Bryan's
+  Bracket 2 lists sit at 5.8, and the power band names the bracket a list was built for less
+  often (77% at ±0.7, from 82%). His Bracket 2 lists are his Bracket 3 lists without what
+  Bracket 2 forbids, so they are close in power by design; the card rules' reading is unchanged
+  and still says Bracket 2 for them.
+- Power tracks precons' real results no better than before (+0.04 against ScryCheck's own +0.17
+  over 82 precons with 40 or more games). Both are card-text readings.
+- The precons ScryCheck reads highest are commander synergy decks (Goblin Storm under Zada 6.9,
+  Yama 4.7; Everyone's Invited! under Morophon 6.6, Yama 4.4). ScryCheck says it keeps
+  hand-made synergy profiles for over 100 commanders and tags cards with a language model; Yama
+  reads each card's text on its own and counts the commander half again.
+- Lorehold moved away from ScryCheck (6.3 to 6.8 against 5.4) while Berserk moved onto it.
+  ScryCheck rated Lorehold's Consistency, Mana base and Threats above Berserk's (88, 89, 89
+  against 78, 92, 92) and still put it 1.1 lower, which no weighting of five vectors can do.
+  One list each; ScryCheck's engine may also have changed since 8 Nov.
+- ScryCheck's 0-100 vectors aren't on Yama's scale: Yama's stay anchored on the reference lists
+  (about 40 a stock precon, 75 a Bracket 4 build), ScryCheck's approach 100 only for optimized
+  decks. Compare the power level, not the bars.
+
+The test `stock_precons_track_scrycheck` (`server/src/analysis/calibration.json`) holds twelve of
+the precons, picked evenly across ScryCheck's range rather than by fit, with their lists, card
+text and ScryCheck's reading of 30 Nov; it fails if the mean difference passes ±0.4, the mean
+absolute difference passes 0.8, fewer than eight land within 0.75 or any is off by more than
+2.5. Method 2026-11-13 reads the same twelve 1.66 low on average. `cases.json` was refreshed from
+the new rules, so a later change still shows up as a changed expectation. Run `power-eval` on
+the server after this deploys, as for any scoring change.
