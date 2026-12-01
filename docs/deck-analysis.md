@@ -71,8 +71,12 @@ until the person pastes it and presses Analyze there.
    pieces" below): how widely Commander decks play the nonland cards, read from Scryfall's
    EDHREC rank (each card 1 at rank 1 down to 0 at rank 20,000, on a log scale, averaged) with
    the commander's colors, maps to its own reading, 0.45 + 14.8 × average + 0.33 per color. The
-   power level moves half the way toward it, at most a point either way, fading from full at
-   7.0 to nothing at 8.5. With fewer than half the nonland cards ranked, it does nothing.
+   power level moves half the way toward it, at most a point either way. Between 7.0 and 8.5
+   the level runs straight from where 7.0 would land to 8.5 unmoved, so a stronger deck never
+   shows a lower level, and nothing above 8.5 moves. With fewer than half the nonland cards
+   ranked it does nothing; cards missing from the card data, and pasted names that matched no
+   card, count as unranked. `quality.moved` is the difference it makes to the level shown,
+   after the caps.
 6. **Margin and confidence.** The margin starts at ±0.7 (±0.3 before 2026-11-11). That
    figure is measured, not chosen: on the reference lists built for a named bracket, power
    ± 0.7 reaches that bracket for 91% and ± 0.5 for 76%, and lists built for the same bracket
@@ -85,9 +89,10 @@ until the person pastes it and presses Analyze there.
    10 major, 6 minor. Themes include tokens, counters, graveyard, artifacts, enchantments,
    spells, lands, equipment, sacrifice, life gain, flicker, energy, draw, go-wide and, since
    2026-11-13, planeswalkers, legends matter, and goad and politics. The two biggest creature
-   types are added when 10 or more cards share one. Since 2026-12-01 a nonland card the text
-   rules give nothing earns 2 Threats points as a synergy piece when it belongs to a core or
-   major theme the commander belongs to too (its tribe, its Equipment, its +1/+1 counters).
+   types are added when 10 or more cards share one (whole type words: a Battle — Siege is no
+   Bat). Since 2026-12-01 a nonland card the text rules give nothing earns 2 Threats points as
+   a synergy piece when it shares a theme of 10 or more copies with the commander (its creature
+   types, its Equipment, its +1/+1 counters), whether or not that theme is among the five shown.
 8. **Bracket reading.** The score sits in a bracket's usual range: Bracket 2 up to 5, Bracket 3
    up to 7, Bracket 4 above. That reading never says 1 or 5, which depend on intent and the cEDH
    metagame. The owner's declared bracket stays theirs, and Spellbook's starting suggestion
@@ -517,7 +522,8 @@ What changed:
   card data and change as play changes, so a list's reading can drift a little between card
   imports without the list changing.
 - **Synergy pieces** (a "Synergy with the commander" group under Threats): an unscored nonland
-  card in a core or major theme the commander belongs to earns 2 points. This is ScryCheck's
+  card that shares a theme of 10 or more copies with the commander (any of its creature types,
+  or a text theme its own text joins) earns 2 points. This is ScryCheck's
   idea in Yama's own form; it moves the precons little (mean absolute difference 0.42 to 0.41),
   but it gives the cards that do a deck's own work something on the page.
 - What it costs: the bracket ladders keep their order (38 of 39 builds one bracket up still
@@ -537,7 +543,7 @@ Measured with the analysis files compiled on their own beside Scryfall's oracle 
 | within ±0.5 / ±1.0 | 58% / 86% | 72% / 94% |
 | rank correlation with ScryCheck | +0.40 | +0.63 |
 | spread of the precons (ScryCheck 0.66) | 0.60 | 0.57 |
-| Bryan's lists built for Bracket 2 / 3 / 4, median | 5.8 / 6.0 / 6.9 | 6.1 / 6.1 / 6.8 |
+| Bryan's lists built for Bracket 2 / 3 / 4, median | 5.8 / 6.0 / 6.9 | 6.1 / 6.1 / 6.9 |
 | power ± 0.7 / ± 1.0 reaches the bracket a list was built for | 77% / 82% | 74% / 82% |
 | same deck built one bracket up scores higher | 38 of 39 | 38 of 39 |
 | median gap, Bracket 2 to 3 / 3 to 4 | +0.30 / +1.00 | +0.30 / +0.80 |
@@ -554,4 +560,3 @@ its own per-commander knowledge to follow it there.
 (Scryfall's, from the same oracle file); on the twelve its correlation goes from 0.41 to 0.67.
 `cases.json` cards carry no rank, so card quality leaves those decks alone; their expected power
 and vectors were refreshed for the synergy pieces (Ahoy Mateys 5.3 to 5.5).
-

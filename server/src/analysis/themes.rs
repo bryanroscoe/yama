@@ -68,22 +68,61 @@ const THEMES: &[(&str, &str, Test, &str)] = &[
     }, "Attacks with many creatures at once."),
 ];
 
+/// The creature types on a card's (front) type line, as whole words: a Battle — Siege is no Bat.
+fn subtypes(c: &Facts) -> Vec<&str> {
+    front(&c.type_line).split_once('—').map_or(vec![], |(_, subs)| subs.split_whitespace().collect())
+}
+
+/// Each text theme with the cards (and copies) that join it.
+fn text_themes(cards: &[(&Facts, i64)]) -> Vec<(&'static str, &'static str, &'static str, Vec<(String, i64)>)> {
+    let texts: Vec<String> = cards.iter().map(|(c, _)| clean(c, &spell_text(c)).to_lowercase()).collect();
+    THEMES
+        .iter()
+        .map(|(key, label, test, desc)| {
+            let hits = cards
+                .iter()
+                .zip(&texts)
+                .filter(|((c, _), _)| !super::text::is_land(c) || matches!(*key, "lands" | "graveyard"))
+                .filter(|((c, _), t)| test(t, &c.type_line))
+                .map(|((c, qty), _)| (c.name.clone(), *qty))
+                .collect();
+            (*key, *label, *desc, hits)
+        })
+        .collect()
+}
+
+/// The cards that share a theme with the commander: every text theme it joins and every
+/// creature type it has, with at least 10 copies between them (a major theme), whether or not
+/// the theme is among the five `themes` shows.
+pub fn with_commander(cards: &[(&Facts, i64)], commanders: &[&Facts]) -> Vec<String> {
+    let names: Vec<&str> = commanders.iter().map(|c| c.name.as_str()).collect();
+    let copies = |hits: &[(String, i64)]| hits.iter().map(|(_, q)| q.max(&0)).sum::<i64>();
+    let mut out: Vec<String> = vec![];
+    for (_, _, _, hits) in text_themes(cards) {
+        if copies(&hits) >= 10 && hits.iter().any(|(n, _)| names.contains(&n.as_str())) {
+            out.extend(hits.into_iter().map(|(n, _)| n));
+        }
+    }
+    let changeling = |c: &Facts| keyword_lines(c).iter().any(|k| k == "changeling");
+    for cmd in commanders.iter().filter(|c| front(&c.type_line).contains("Creature")) {
+        for sub in subtypes(cmd) {
+            let hits: Vec<(String, i64)> = cards.iter().filter(|(c, _)| subtypes(c).contains(&sub) || changeling(c)).map(|(c, q)| (c.name.clone(), *q)).collect();
+            if copies(&hits) >= 10 {
+                out.extend(hits.into_iter().map(|(n, _)| n));
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// The deck's themes, biggest first, at most five. `cards`: (facts, copies) of the commander
 /// and main deck.
 pub fn themes(cards: &[(&Facts, i64)]) -> Vec<Theme> {
     // (key, label, description, (card, copies), a creature type)
-    let mut found: Vec<(String, String, String, Vec<(String, i64)>, bool)> = vec![];
-    let texts: Vec<String> = cards.iter().map(|(c, _)| clean(c, &spell_text(c)).to_lowercase()).collect();
-    for (key, label, test, desc) in THEMES {
-        let hits = cards
-            .iter()
-            .zip(&texts)
-            .filter(|((c, _), _)| !super::text::is_land(c) || matches!(*key, "lands" | "graveyard"))
-            .filter(|((c, _), t)| test(t, &c.type_line))
-            .map(|((c, qty), _)| (c.name.clone(), *qty))
-            .collect();
-        found.push((key.to_string(), label.to_string(), desc.to_string(), hits, false));
-    }
+    let mut found: Vec<(String, String, String, Vec<(String, i64)>, bool)> =
+        text_themes(cards).into_iter().map(|(key, label, desc, hits)| (key.to_string(), label.to_string(), desc.to_string(), hits, false)).collect();
     // Creature types, in the order first seen; a changeling counts for every type.
     let changeling: Vec<bool> = cards.iter().map(|(c, _)| keyword_lines(c).iter().any(|k| k == "changeling")).collect();
     let mut types: Vec<(String, i64)> = vec![];
@@ -107,7 +146,7 @@ pub fn themes(cards: &[(&Facts, i64)]) -> Vec<Theme> {
         let names: Vec<(String, i64)> = cards
             .iter()
             .zip(&changeling)
-            .filter(|((c, _), ch)| front(&c.type_line).contains(sub.as_str()) || **ch)
+            .filter(|((c, _), ch)| subtypes(c).contains(&sub.as_str()) || **ch)
             .map(|((c, qty), _)| (c.name.clone(), *qty))
             .collect();
         let copies: i64 = names.iter().map(|(_, q)| q).sum();

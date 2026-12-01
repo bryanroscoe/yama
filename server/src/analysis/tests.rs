@@ -557,3 +557,53 @@ fn synergy_pieces_join_the_commanders_theme() {
     let threats = a.vectors.remove(4);
     assert!(threats.groups.iter().all(|g| g.key != "synergy"));
 }
+
+#[test]
+fn a_stronger_base_never_shows_a_lower_level() {
+    for reading in [1.0, 4.8, 7.5, 10.0] {
+        let mut last = 0.0;
+        for i in 0..=400 {
+            let base = 5.0 + i as f64 * 0.01;
+            let (power, _, _) = settle(base, Some(reading), &[]);
+            assert!(power >= last, "reading {reading}: base {base} shows {power} after {last}");
+            last = power;
+        }
+        // Full pull below the fade, none above it.
+        assert_eq!(settle(9.0, Some(reading), &[]).0, 9.0);
+    }
+    // What card quality moved is what shows: a cap that holds both readings moved nothing.
+    let cap = [Cap { at: 6.0, reason: "curve", note: "" }];
+    assert_eq!(settle(6.5, Some(9.0), &cap), (6.0, cap.to_vec(), 0.0));
+}
+
+#[test]
+fn unresolved_and_unknown_cards_count_as_unranked() {
+    // One ranked spell is all the list's nonland cards: card quality reads it.
+    let mut a = ranked_deck(1, "Draw a card.", "Instant", Some(50));
+    assert!(a.quality.is_some());
+    // Two pasted names that matched no card might be nonland cards without a rank.
+    add_unresolved(&mut a, &["Mystery One".into(), "Mystery Two".into()]);
+    assert!(a.quality.is_none());
+    assert_eq!(a.power, ranked_deck(1, "Draw a card.", "Instant", None).power);
+    // Cards missing from the card data count the same way.
+    let spell = Facts { edhrec_rank: Some(50), ..card("Ranked Spell", 2.0, "Instant", "Draw a card.") };
+    let list = [
+        DeckCard { oracle_id: "a".into(), name: spell.name.clone(), qty: 1, board: Board::Main },
+        DeckCard { oracle_id: "b".into(), name: "Gone".into(), qty: 2, board: Board::Main },
+    ];
+    let entries = [Entry { card: &list[0], facts: Some(&spell) }, Entry { card: &list[1], facts: None }];
+    assert!(analyze(&entries, None, &mut Cache::default()).quality.is_none());
+}
+
+#[test]
+fn synergy_reads_whole_creature_types_beyond_the_five_themes_shown() {
+    let bat = Facts { color_identity: "B".into(), ..card("Test Bat Lord", 3.0, "Legendary Creature — Bat", "Flying") };
+    let cards = |ty: &str| -> Vec<Facts> { (0..10).map(|i| card(&format!("Card {i}"), 3.0, ty, "")).collect() };
+    let names = |others: &[Facts]| {
+        let mut all: Vec<(&Facts, i64)> = vec![(&bat, 1)];
+        all.extend(others.iter().map(|f| (f, 1)));
+        themes::with_commander(&all, &[&bat])
+    };
+    assert_eq!(names(&cards("Creature — Bat")).len(), 11);
+    assert!(names(&cards("Battle — Siege")).is_empty());
+}

@@ -130,15 +130,44 @@ pub struct Quality {
     pub average: f64,
     /// The power level this card quality reads as on its own, on the 1-10 scale.
     pub reading: f64,
-    /// How far it moved the power level (after the vectors, before the caps).
+    /// How far it moved the power level shown: the level with it less the level without it,
+    /// both after the caps.
     pub moved: f64,
-    /// Nonland cards with a rank, of all nonland cards in the main deck.
+    /// Nonland cards with a rank, of all nonland cards in the main deck (cards the card data
+    /// lacks count as unranked).
     pub ranked: i64,
     pub nonland: i64,
 }
 
-/// Threats points for each synergy piece (a card with no points of its own in a main theme the
-/// commander is part of).
+/// How far card quality moves a level of `base` toward its `reading`. Below the fade it's half
+/// the distance, at most a point; through the fade the level runs straight from where 7.0
+/// would land to 8.5 unmoved, so a stronger base never shows a lower level.
+fn quality_shift(base: f64, reading: f64) -> f64 {
+    let (lo, hi) = QUALITY_FADE;
+    let full = |b: f64| (QUALITY_WEIGHT * (reading - b)).clamp(-QUALITY_MAX_MOVE, QUALITY_MAX_MOVE);
+    if base <= lo {
+        full(base)
+    } else if base >= hi {
+        0.0
+    } else {
+        let at_lo = lo + full(lo);
+        at_lo + (base - lo) * (hi - at_lo) / (hi - lo) - base
+    }
+}
+
+/// The power level from the vectors' level (`base`), card quality and the caps: (power, the
+/// caps that held it down, how far card quality moved the level shown).
+fn settle(base: f64, reading: Option<f64>, caps: &[Cap]) -> (f64, Vec<Cap>, f64) {
+    let cap = caps.iter().map(|c| c.at).fold(10.0, f64::min);
+    let shown = |pl: f64| (pl.clamp(1.0, cap) * 10.0).round() / 10.0;
+    let uncapped = base + reading.map_or(0.0, |r| quality_shift(base, r));
+    let power = shown(uncapped);
+    let moved = ((power - shown(base)) * 10.0).round() / 10.0;
+    (power, caps.iter().filter(|c| c.at < uncapped).cloned().collect(), moved)
+}
+
+/// Threats points for each synergy piece (a card with no points of its own that shares a
+/// theme of 10 or more copies with the commander, `themes::with_commander`).
 const SYNERGY_POINTS: f64 = 2.0;
 
 /// Rank 20,000 and beyond score 0; rank 1 scores 1, on a log scale.
@@ -155,8 +184,10 @@ const QUALITY_MAX_MOVE: f64 = 1.0;
 /// The quality pull fades from full at 7.0 to nothing at 8.5, so it never moves cEDH.
 const QUALITY_FADE: (f64, f64) = (7.0, 8.5);
 
-fn quality(main: &[(&DeckCard, &Facts)], ncol: usize) -> Option<(f64, f64, i64, i64)> {
-    let (mut sum, mut ranked, mut nonland) = (0.0, 0, 0);
+/// (average, reading, ranked, nonland). `unknown`: main-deck copies the card data lacks, counted
+/// as unranked nonland cards.
+fn quality(main: &[(&DeckCard, &Facts)], ncol: usize, unknown: i64) -> Option<(f64, f64, i64, i64)> {
+    let (mut sum, mut ranked, mut nonland) = (0.0, 0, unknown);
     for (c, f) in main {
         if c.board != Board::Main || text::is_land(f) {
             continue;
@@ -294,6 +325,12 @@ pub struct DeckAnalysis {
     /// How widely played the deck's cards are, and how much of the power reading it moved.
     /// `None` when too few cards are ranked to say.
     pub quality: Option<Quality>,
+    /// The vectors' level before card quality and the caps, and every cap that applies: what
+    /// `add_unresolved` needs to settle the level again.
+    #[serde(skip)]
+    base: f64,
+    #[serde(skip)]
+    all_caps: Vec<Cap>,
     pub combos: Combos,
     pub themes: Vec<themes::Theme>,
     /// Average mana value of nonland cards, the commander left out.
@@ -513,12 +550,10 @@ pub fn analyze(entries: &[Entry], check: Option<&CheckResult>, cache: &mut Cache
     // themes with the commander (its tribe, its Equipment, its +1/+1 counters) still does the
     // deck's work. ScryCheck credits such cards; Yama gives each a small Threats score.
     let facts: Vec<(&Facts, i64)> = known.iter().map(|(e, f)| (*f, e.card.qty)).collect();
-    let deck_themes = themes::themes(&facts);
-    let commanders: Vec<&str> = known.iter().filter(|(e, _)| e.card.board == Board::Commander).map(|(_, f)| f.name.as_str()).collect();
-    let with_commander: Vec<&themes::Theme> =
-        deck_themes.iter().filter(|t| t.strength != "minor" && t.cards.iter().any(|c| commanders.contains(&c.as_str()))).collect();
+    let commanders: Vec<&Facts> = known.iter().filter(|(e, _)| e.card.board == Board::Commander).map(|(_, f)| *f).collect();
+    let synergy = themes::with_commander(&facts, &commanders);
     for (e, f) in &known {
-        if e.card.board != Board::Main || text::is_land(f) || !with_commander.iter().any(|t| t.cards.contains(&f.name)) {
+        if e.card.board != Board::Main || text::is_land(f) || !synergy.contains(&f.name) {
             continue;
         }
         let pts = &cache.points[&(e.card.oracle_id.clone(), false)];
@@ -582,14 +617,9 @@ pub fn analyze(entries: &[Entry], check: Option<&CheckResult>, cache: &mut Cache
         pl -= 0.6 * (60.0 - mana) / 60.0;
     }
     let pairs: Vec<(&DeckCard, &Facts)> = known.iter().map(|(e, f)| (e.card, *f)).collect();
-    let quality = quality(&pairs, ncol).map(|(average, reading, ranked, nonland)| {
-        let (lo, hi) = QUALITY_FADE;
-        let fade = ((hi - pl) / (hi - lo)).clamp(0.0, 1.0);
-        let moved = (QUALITY_WEIGHT * (reading - pl) * fade).clamp(-QUALITY_MAX_MOVE, QUALITY_MAX_MOVE);
-        pl += moved;
-        let r2 = |x: f64| (x * 100.0).round() / 100.0;
-        Quality { average: r2(average), reading: (reading * 10.0).round() / 10.0, moved: r2(moved), ranked, nonland }
-    });
+    let unknown_copies: i64 = main.iter().filter(|e| e.facts.is_none() && e.card.board == Board::Main).map(|e| e.card.qty).sum();
+    let mut quality = quality(&pairs, ncol, unknown_copies)
+        .map(|(average, reading, ranked, nonland)| Quality { average: (average * 100.0).round() / 100.0, reading, moved: 0.0, ranked, nonland });
     let mut caps: Vec<Cap> = vec![];
     if mana < 25.0 {
         caps.push(Cap { at: 6.5, reason: "mana", note: "Tapped and off-color lands keep this deck at 6.5 or below." });
@@ -608,11 +638,12 @@ pub fn analyze(entries: &[Entry], check: Option<&CheckResult>, cache: &mut Cache
     } else if !(compact >= 2 && tutors >= 5 && fast >= 5 && counters >= 4) {
         caps.push(Cap { at: 9.4, reason: "strategy", note: "The top of the scale takes several compact wins, many tutors, fast mana and counterspells." });
     }
-    let cap = caps.iter().map(|c| c.at).fold(10.0, f64::min);
-    let uncapped = pl;
-    pl = pl.clamp(1.0, cap.min(10.0));
-    let power = (pl * 10.0).round() / 10.0;
-    caps.retain(|c| c.at < uncapped);
+    let base = pl;
+    let all_caps = caps;
+    let (power, caps, moved) = settle(base, quality.as_ref().map(|q| q.reading), &all_caps);
+    if let Some(q) = &mut quality {
+        q.moved = moved;
+    }
 
     let (margin, confidence) = spread(unknown_cards.len(), &combos, unscored, nonland);
     let (label, description) = SCALE[(power.floor() as usize).clamp(1, 10) - 1];
@@ -655,9 +686,11 @@ pub fn analyze(entries: &[Entry], check: Option<&CheckResult>, cache: &mut Cache
         bracket,
         vectors,
         caps,
-        quality,
+        quality: quality.map(|q| Quality { reading: (q.reading * 10.0).round() / 10.0, ..q }),
+        base,
+        all_caps,
         combos,
-        themes: if cache.skip_themes { vec![] } else { deck_themes },
+        themes: if cache.skip_themes { vec![] } else { themes::themes(&facts) },
         average_mana_value: average_mana_value.map(|a| (a * 100.0).round() / 100.0),
         lands: nl,
         unscored,
@@ -705,6 +738,15 @@ pub fn add_unresolved(a: &mut DeckAnalysis, names: &[String]) {
         return;
     }
     a.unknown_cards.extend(names.iter().cloned());
+    // Each name may be a nonland card without a rank: too few ranked cards say nothing.
+    if a.quality.as_ref().is_some_and(|q| (q.ranked as f64) < 0.5 * (q.nonland + names.len() as i64) as f64) {
+        a.quality = None;
+        let (power, caps, _) = settle(a.base, None, &a.all_caps);
+        a.power = power;
+        a.caps = caps;
+        (a.label, a.description) = SCALE[(power.floor() as usize).clamp(1, 10) - 1];
+        a.power_bracket = band_of(power);
+    }
     (a.margin, a.confidence) = spread(a.unknown_cards.len(), &a.combos, a.unscored, a.nonland);
     a.bracket.plays_like = plays_like(a.power, a.margin);
     // A name that matched no card could be anything, a Game Changer included.
