@@ -54,3 +54,22 @@ option or the default, with its measurements in [scanner.md](scanner.md) and a d
 [ARCHITECTURE.md](../ARCHITECTURE.md). Merging deploys it like any change: the server downloads the
 file, and phones switch to it the next time the scanner opens. Until the server has the file, the
 model before it stands in (`STANDS_IN`).
+
+### Surge foil follow-up (1 December 2026)
+
+The lab can now curate retained camera photos by copy finish subtype and run a bounded art
+fine-tune against the current gallery supplement ([lab instructions](../scanner-lab/README.md#surge-foil-real-photo-training)).
+The printing's `surgefoil` promo tag is not evidence that a photographed copy is foil: MSC and
+TRC include mixed-finish printings. Photo-specific finish evidence is
+required; catalog finish availability is separate, and ambiguous copies remain unknown. This adds a training workflow, not a deployed
+visual finish classifier. Model defaults change only after evaluation supports promotion.
+
+The first pass used 214 accepted scans with identifiable printing/artwork metadata from 633
+recent retained photos. Visual inspection supplied 32 surge finish labels; metadata alone supplied
+none. Names were split before training, so repeated photos and other printings of a card stayed
+together. The run fine-tuned the deployed art checkpoint for three epochs at learning rate 0.00001.
+In the controlled all-cut replay, the initial and candidate models both named 4/6 confirmed surge
+validation photos and 2/6 confirmed surge test photos correctly. This tiny test does not support
+promotion. The deployed model stays unchanged. The next experiment needs more distinct, verified
+surge cards and verified ordinary-foil/nonfoil controls, plus detector, orientation and native
+cascade replay; accepted scans alone cannot reconstruct the frames that failed before acceptance.

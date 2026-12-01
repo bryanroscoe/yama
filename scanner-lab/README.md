@@ -255,3 +255,42 @@ the outputs the repository's parity test compares with, one file per model
 (`web/src/scanner/eval/look-parity-v0.json`, `-v1.json`; checked 20 Nov 2026: it remakes both
 byte for byte with onnxruntime 1.32). The look models' training scripts and their guide
 are [LOOK.md](LOOK.md)'s; the real-photo replay's inputs stay in the lab: they are people's data.
+
+## Surge foil real-photo training
+
+`corpus_dataset.py` records a copy's finish subtype separately from its printing's promo tag.
+A printing tagged `surgefoil` may come in both nonfoil and foil: the tag alone never labels a
+photographed copy. An explicit, sourced label applies to **one photo id**, not every copy of its
+printing. Without per-photo evidence, physical copy finishes stay `unknown`, even for foil-only
+catalog entries: a scan may be a printed proxy. Available catalog finishes are recorded separately. Etched stays distinct. Only accepted or corrected card labels with a known
+printing and artwork enter the dataset; unconfirmed guesses and wrong examples are excluded.
+
+`surge_train.py` fine-tunes the art embedder from an existing checkpoint on those real camera
+photos. Run it in a new private work directory, with `models/front.onnx` and `models/back.onnx`
+from the compatible existing lab. Reuse its Python environment and bundle; don't copy its
+training image folders. Inputs are the corpus export, a JSON array of public printing metadata
+(`scryfall_id`, `name`, `illustration_id`, `finishes`, `promo_types`), and the current public art
+supplement. No account database is needed. Optional evidence is a JSON object keyed by photo id,
+each value `{ "finish": "foil", "source": "who checked which photo, when and against what" }`.
+Receipts can corroborate a pictured copy; they are never training imagery.
+
+```sh
+python <lab>/surge_train.py --corpus data/corpus --printings printings.json \
+  --bundle <existing-bundle> --supplement supplement.json --initial <existing-checkpoint> \
+  --evidence evidence.json --epochs 3
+```
+
+The SHA-256 of the normalized front card name assigns all its printings and repeated frames to
+train (60%), validation (20%) or test (20%). The fixed three epochs and learning rate are chosen
+before looking at the held-out results. The initial model selects a target frame only within the
+labelled artwork. The gallery stays frozen, including newer artworks from the supplement.
+`curated.json` preserves the labels, source, photo id, time and split; `report.json` records the
+initial and candidate hashes and per-photo before/after outcomes, including wrong frame eligibility and
+unknown-card frame eligibility (the correct name removed). `candidate.pt` is a research checkpoint, not an
+installed model. Keep all three private: reports contain scan ids and card names.
+
+This replay uses the saved card corners and all 17 frame cuts. It does not measure card finding,
+streaming hold behavior, OCR, printing selection, or the native two-cut cascade's latency. A
+candidate needs an exported-model parity check, no safety/control regressions, a larger independent
+surge evaluation and device replay before promotion. The finish labels are evaluation strata;
+this script trains art recognition, not a visual surge-versus-regular classifier.
