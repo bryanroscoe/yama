@@ -30,7 +30,7 @@ until the person pastes it and presses Analyze there.
    - Interaction: counterspells, spot removal, artifact and enchantment removal, wipes,
      graveyard hate, taxes and locks, protection.
    - Threats: finishers, engines and payoffs, big threats, Equipment and Auras, token makers,
-     reanimation, group damage.
+     reanimation, group damage, and synergy with the commander (step 7).
 
    Text is read with the card's self-references as one token. Current Oracle text says "this
    artifact" rather than the name. Reminder text and ability words ("Landfall —") are dropped,
@@ -66,6 +66,13 @@ until the person pastes it and presses Analyze there.
    - average nonland mana value over 4: 6;
    - 8.5 without a compact combo, three good tutors and three fast mana;
    - 9.4 without two compact families, five tutors, five fast mana and four counterspells.
+
+   Before the caps, card quality moves it (since 2026-12-01, "Card quality and synergy
+   pieces" below): how widely Commander decks play the nonland cards, read from Scryfall's
+   EDHREC rank (each card 1 at rank 1 down to 0 at rank 20,000, on a log scale, averaged) with
+   the commander's colors, maps to its own reading, 0.45 + 14.8 × average + 0.33 per color. The
+   power level moves half the way toward it, at most a point either way, fading from full at
+   7.0 to nothing at 8.5. With fewer than half the nonland cards ranked, it does nothing.
 6. **Margin and confidence.** The margin starts at ±0.7 (±0.3 before 2026-11-11). That
    figure is measured, not chosen: on the reference lists built for a named bracket, power
    ± 0.7 reaches that bracket for 91% and ± 0.5 for 76%, and lists built for the same bracket
@@ -78,7 +85,9 @@ until the person pastes it and presses Analyze there.
    10 major, 6 minor. Themes include tokens, counters, graveyard, artifacts, enchantments,
    spells, lands, equipment, sacrifice, life gain, flicker, energy, draw, go-wide and, since
    2026-11-13, planeswalkers, legends matter, and goad and politics. The two biggest creature
-   types are added when 10 or more cards share one.
+   types are added when 10 or more cards share one. Since 2026-12-01 a nonland card the text
+   rules give nothing earns 2 Threats points as a synergy piece when it belongs to a core or
+   major theme the commander belongs to too (its tribe, its Equipment, its +1/+1 counters).
 8. **Bracket reading.** The score sits in a bracket's usual range: Bracket 2 up to 5, Bracket 3
    up to 7, Bracket 4 above. That reading never says 1 or 5, which depend on intent and the cEDH
    metagame. The owner's declared bracket stays theirs, and Spellbook's starting suggestion
@@ -427,7 +436,7 @@ little on top:
 | same deck built one bracket up scores higher | 39 of 39 | 38 of 39 |
 | Berserk Bracket 2 list (ScryCheck 6.5) | 5.1 | 6.6 |
 | Lorehold Spirit build of 8 Nov (ScryCheck 5.4) | 6.3 | 6.8 |
-| cEDH (Kraum and Tymna) | 9.4 | 9.4 |
+| cEDH (the `cases.json` list; card quality fades out above 8.5) | 9.4 | 9.4 |
 
 No precon scores lower than before; they rise 0.3 to 2.5, by 1.4 at the median. Of Bryan's 83
 lists one scores lower, by 0.1: a Bracket 4 build whose Threats read 36 loses a little to the
@@ -466,3 +475,83 @@ absolute difference passes 0.8, fewer than eight land within 0.75, any is off by
 correlation under 0.3; today 0.56 and 0.41), so a flat scale can't pass. Method 2026-11-13 reads the same twelve 1.66 low on average. `cases.json` was refreshed from
 the new rules, so a later change still shows up as a changed expectation. Run `power-eval` on
 the server after this deploys, as for any scoring change.
+
+## Card quality and synergy pieces (2026-12-01, method 2026-12-01)
+
+Bryan, 1 Dec 2026, after ScryCheck read his Berserk list's Threats as 89 against Yama's 37 and
+showed why (a screenshot of its Threats panel: "Combat Damage Synergy +25", "Commander Synergy
++11", 20 "synergy pieces" each worth a few points): "they are more complex than us", then "I want
+you to go through and get us as close to Scry check as possible". The 30 Nov change had already
+counted Equipment as threats. What was left was measured on the 178 stock precons against
+ScryCheck's public precon readings (`scripts` and data in
+`~/Developer/.agent-tasks/power-commander-synergy/`, with the 30 Nov task's lists and readings).
+
+What explains where the two disagree, as correlations with ScryCheck's reading:
+
+| | ScryCheck's reading | ScryCheck minus Yama |
+|---|---|---|
+| Yama's power (method 2026-11-30) | +0.41 | |
+| average card quality (EDHREC rank, log scale) | +0.60 | |
+| share of nonland cards among the 3,000 most played | +0.51 | |
+| the precon's release year | +0.52 | |
+| share of nonland cards Yama scores nothing | | +0.39 |
+| Yama's Interaction score | | −0.35 |
+| a commander-text synergy share (cards matching what the commander's text names) | +0.06 | +0.10 |
+
+Card quality and the deck's color count (+0.21 a color) alone track ScryCheck's precon readings
+better than Yama's whole method did, and once they are known Yama's power adds little on the
+precons. ScryCheck lists card quality as one of the inputs to its power level, and keeps
+commander synergy profiles by hand; a share of cards matching words in the commander's text
+told nothing (every precon reads 75 to 95% "synergistic").
+
+What changed:
+
+- **Card quality** (`Quality` in the analysis, a "Card quality" note on the Stats tab when it
+  moves the level a tenth or more). Its reading is fit on the precons against ScryCheck's,
+  widened to ScryCheck's spread (a least-squares fit squeezes the scale: the precons' spread fell
+  from 0.60 to 0.46 against ScryCheck's 0.66, and the test's flat-scale guard failed) and
+  centred on its median. The level moves half the way: popularity isn't proof a card is strong
+  (a staple is played in many decks because it fits many decks), and the vectors are what
+  separate a deck's brackets. On real lists it moved at most 0.87; it's held to a point either
+  way, and fades out from 7.0 to 8.5 so it never moves cEDH. EDHREC ranks come with Scryfall's
+  card data and change as play changes, so a list's reading can drift a little between card
+  imports without the list changing.
+- **Synergy pieces** (a "Synergy with the commander" group under Threats): an unscored nonland
+  card in a core or major theme the commander belongs to earns 2 points. This is ScryCheck's
+  idea in Yama's own form; it moves the precons little (mean absolute difference 0.42 to 0.41),
+  but it gives the cards that do a deck's own work something on the page.
+- What it costs: the bracket ladders keep their order (38 of 39 builds one bracket up still
+  score higher), but the gaps narrow, and Bryan's Bracket 2 builds rise to a median 6.1, level
+  with his Bracket 3 builds: they hold the same widely played staples, and card quality can't
+  see what Bracket 2 forbids. The card rules' reading, which can, is unchanged.
+- Tried and not adopted: moving weight from Interaction to Speed (rank agreement +0.03 at best,
+  and the Bracket 3 to 4 separation falls from 1.60 to 1.38 times the spread within a bracket).
+
+Measured with the analysis files compiled on their own beside Scryfall's oracle file of
+2026-11-30 (its EDHREC ranks), no combo checks read:
+
+| | Method 2026-11-30 | Method 2026-12-01 |
+|---|---|---|
+| 178 precons against ScryCheck: mean difference | −0.12 | −0.07 |
+| mean absolute difference | 0.54 | 0.41 |
+| within ±0.5 / ±1.0 | 58% / 86% | 72% / 94% |
+| rank correlation with ScryCheck | +0.40 | +0.63 |
+| spread of the precons (ScryCheck 0.66) | 0.60 | 0.57 |
+| Bryan's lists built for Bracket 2 / 3 / 4, median | 5.8 / 6.0 / 6.9 | 6.1 / 6.1 / 6.8 |
+| power ± 0.7 / ± 1.0 reaches the bracket a list was built for | 77% / 82% | 74% / 82% |
+| same deck built one bracket up scores higher | 38 of 39 | 38 of 39 |
+| median gap, Bracket 2 to 3 / 3 to 4 | +0.30 / +1.00 | +0.30 / +0.80 |
+| Berserk Bracket 2 list (ScryCheck 6.5) | 6.6 | 6.5 |
+| Lorehold Spirit as it stands (ScryCheck read the 8 Nov build 5.4) | 6.1 | 5.5 |
+| cEDH (Kraum and Tymna) | 9.4 | 9.4 |
+
+The decks ScryCheck still reads well above Yama are the commander synergy precons (Goblin Storm
+under Zada 6.9, Yama 4.8; Everyone's Invited! under Morophon 6.6, Yama 5.2; Counter Blitz 6.5,
+Yama 5.3), where ScryCheck's hand-made profile for the commander does the work. Yama would need
+its own per-commander knowledge to follow it there.
+
+`stock_precons_track_scrycheck` now reads each card's EDHREC rank from `calibration.json`
+(Scryfall's, from the same oracle file); on the twelve its correlation goes from 0.41 to 0.67.
+`cases.json` cards carry no rank, so card quality leaves those decks alone; their expected power
+and vectors were refreshed for the synergy pieces (Ahoy Mateys 5.3 to 5.5).
+

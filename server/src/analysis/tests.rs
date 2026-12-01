@@ -20,6 +20,7 @@ fn facts(v: &Value) -> Facts {
         color_identity: s("color_identity").unwrap_or_default(),
         produced_mana: s("produced_mana"),
         game_changer: v["game_changer"].as_bool(),
+        edhrec_rank: v["edhrec_rank"].as_i64(),
     }
 }
 
@@ -515,4 +516,44 @@ fn basics_in_a_three_color_deck_are_fair_lands() {
     let good = mana_of(&(0..22).map(dual).collect::<Vec<_>>());
     let slow = mana_of(&(0..22).map(tapland).collect::<Vec<_>>());
     assert!(good >= 85.0 && slow < 50.0, "{good} {slow}");
+}
+
+/// A deck of `n` copies of one nonland card under a Knight commander, each card ranked `rank`.
+fn ranked_deck(n: usize, text: &str, type_line: &str, rank: Option<i64>) -> DeckAnalysis {
+    let commander = Facts { color_identity: "WB".into(), ..card("Test Knight Lord", 3.0, "Legendary Creature — Human Knight", "Other Knights you control get +1/+1.") };
+    let mut list = vec![(DeckCard { oracle_id: "c".into(), name: commander.name.clone(), qty: 1, board: Board::Commander }, commander)];
+    for i in 0..n {
+        let f = Facts { edhrec_rank: rank, ..card(&format!("Card {i}"), 3.0, type_line, text) };
+        list.push((DeckCard { oracle_id: format!("o{i}"), name: f.name.clone(), qty: 1, board: Board::Main }, f));
+    }
+    let entries: Vec<Entry> = list.iter().map(|(c, f)| Entry { card: c, facts: Some(f) }).collect();
+    analyze(&entries, None, &mut Cache::default())
+}
+
+#[test]
+fn card_quality_pulls_toward_its_own_reading() {
+    // No ranks: no reading, and the power level is the vectors' alone.
+    let unranked = ranked_deck(30, "Draw a card.", "Instant", None);
+    assert!(unranked.quality.is_none());
+    // Staples read high and pull the level up; cards nobody plays read low and pull it down.
+    let staples = ranked_deck(30, "Draw a card.", "Instant", Some(50));
+    let obscure = ranked_deck(30, "Draw a card.", "Instant", Some(19_000));
+    let (s, o) = (staples.quality.clone().unwrap(), obscure.quality.clone().unwrap());
+    assert!(s.average > 0.55 && o.average <= 0.02, "{s:?} {o:?}");
+    assert!(s.reading > o.reading && s.moved > 0.0, "{s:?} {o:?}");
+    assert!(staples.power > unranked.power && staples.power > obscure.power);
+    // Half the distance, and never more than a point.
+    assert!(s.moved <= 1.0 && staples.power - unranked.power <= 1.05, "{s:?}");
+}
+
+#[test]
+fn synergy_pieces_join_the_commanders_theme() {
+    // Vanilla Knights earn nothing from their text; under a Knight commander they are the deck's tribe.
+    let knights = ranked_deck(16, "", "Creature — Knight", None);
+    let synergy = knights.vectors.iter().find(|v| v.key == classify::Vector::Threats).unwrap().groups.iter().find(|g| g.key == "synergy");
+    assert_eq!(synergy.map(|g| g.cards.len()), Some(16));
+    // The same cards under a commander that isn't a Knight aren't its synergy.
+    let mut a = ranked_deck(16, "", "Creature — Soldier", None);
+    let threats = a.vectors.remove(4);
+    assert!(threats.groups.iter().all(|g| g.key != "synergy"));
 }

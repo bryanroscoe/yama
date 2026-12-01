@@ -16,7 +16,7 @@ import { NameList, useOnlineSupport } from "../components/OnlineSupport";
 import { Button, CardImage, ErrorText, Loading, Segmented, ShowMore } from "../components/ui";
 import { BuyDeck } from "./BuyDeck";
 import { PowerLine, ScoreTable, ScryCheckButton, useDeckAnalysis } from "./DeckAnalysis";
-import { colorShares, commanderPlace, listAnd, curveColumns, isStockConfiguration, landFaceCopies, curveSpread, DIAL, dialArc, dialPoint, groupTotal, inputsNote, marginSpan, pctWidth, playsLike, points, POWER_BANDS, REFERENCES, comparisonOf, earlierVersions, powerChange, stockListOf, comparisonOfDeck, otherDecks, type Reference } from "./statsTab";
+import { colorShares, commanderPlace, listAnd, curveColumns, isStockConfiguration, landFaceCopies, curveSpread, DIAL, dialArc, dialPoint, groupTotal, inputsNote, marginSpan, pctWidth, playsLike, points, POWER_BANDS, REFERENCES, comparisonOf, earlierVersions, powerChange, qualityNote, stockListOf, comparisonOfDeck, otherDecks, type Reference } from "./statsTab";
 import "./deckStatsTab.css";
 
 type OnCard = (name: string) => void;
@@ -174,6 +174,12 @@ export function PowerSection({ deckId, versionId, cards, images, inDeck, onCard,
                 <div className="power-caps">
                   <h3>Holding it down</h3>
                   {a.caps.map((c) => <span key={c.reason}>{c.note}</span>)}
+                </div>
+              )}
+              {qualityNote(a.quality) && (
+                <div className="power-caps">
+                  <h3>Card quality</h3>
+                  <span>{qualityNote(a.quality)}</span>
                 </div>
               )}
             </div>

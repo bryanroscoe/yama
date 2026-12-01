@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bandOf, commanderPlace, listAnd, isStockConfiguration, landFaceCopies, colorShares, curveColumns, curveSpread, DIAL, dialAngle, dialArc, dialPoint, groupTotal, marginSpan, playsLike, inputsNote, pctWidth, points, POWER_BANDS, referenceOf, comparisonOf, earlierVersions, powerChange, stockListOf, comparisonOfDeck, otherDecks } from "./statsTab";
+import { bandOf, commanderPlace, listAnd, isStockConfiguration, landFaceCopies, colorShares, curveColumns, curveSpread, DIAL, dialAngle, dialArc, dialPoint, groupTotal, marginSpan, playsLike, inputsNote, pctWidth, points, POWER_BANDS, referenceOf, comparisonOf, earlierVersions, powerChange, qualityNote, stockListOf, comparisonOfDeck, otherDecks } from "./statsTab";
 import { analysis, analysisView } from "./analysisFixture";
 import type { DeckSummary } from "../api";
 
@@ -172,5 +172,17 @@ describe("the commander's record", () => {
     expect(listAnd(["A"])).toBe("A");
     expect(listAnd(["A", "B"])).toBe("A and B");
     expect(listAnd(["A", "B", "C"])).toBe("A, B and C");
+  });
+});
+
+describe("the card quality note", () => {
+  it("says which way card quality moved the level, and stays quiet when it barely did", () => {
+    expect(qualityNote({ average: 0.33, reading: 5.9, moved: -0.35, ranked: 61, nonland: 62 })).toBe(
+      "How widely Commander decks play these cards reads as 5.9 on its own, so it lowered the power level by 0.3. Popular isn't the same as strong, so it counts for half.",
+    );
+    expect(qualityNote({ average: 0.3, reading: 6.0, moved: 0.62, ranked: 55, nonland: 56 })).toContain("raised the power level by 0.6");
+    expect(qualityNote({ average: 0.25, reading: 4.8, moved: 0.04, ranked: 60, nonland: 60 })).toBeNull();
+    expect(qualityNote(null)).toBeNull();
+    expect(qualityNote(undefined)).toBeNull();
   });
 });
