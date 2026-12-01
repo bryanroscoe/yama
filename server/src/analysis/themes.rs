@@ -68,10 +68,17 @@ const THEMES: &[(&str, &str, Test, &str)] = &[
     }, "Attacks with many creatures at once."),
 ];
 
-/// The creature types on a card's (front) type line, as whole words: a Battle — Siege is no Bat.
+/// The subtypes on a card's (front) type line, as whole words: a Battle — Siege is no Bat.
 fn subtypes(c: &Facts) -> Vec<&str> {
     front(&c.type_line).split_once('—').map_or(vec![], |(_, subs)| subs.split_whitespace().collect())
 }
+
+/// Subtypes an artifact or enchantment creature can carry that aren't creature types, so a
+/// changeling isn't one (The Reality Chip's Equipment, Syr Ginger's Food).
+const NOT_CREATURE_TYPES: &[&str] = &[
+    "Equipment", "Vehicle", "Aura", "Food", "Treasure", "Clue", "Blood", "Gold", "Map", "Powerstone", "Incubator", "Junk", "Shrine", "Saga", "Shard",
+    "Cartouche", "Curse", "Class", "Room", "Case", "Role", "Background", "Fortification", "Contraption", "Attraction", "Spacecraft",
+];
 
 /// Each text theme with the cards (and copies) that join it.
 fn text_themes(cards: &[(&Facts, i64)]) -> Vec<(&'static str, &'static str, &'static str, Vec<(String, i64)>)> {
@@ -106,7 +113,9 @@ pub fn with_commander(cards: &[(&Facts, i64)], commanders: &[&Facts]) -> Vec<Str
     let changeling = |c: &Facts| keyword_lines(c).iter().any(|k| k == "changeling");
     for cmd in commanders.iter().filter(|c| front(&c.type_line).contains("Creature")) {
         for sub in subtypes(cmd) {
-            let hits: Vec<(String, i64)> = cards.iter().filter(|(c, _)| subtypes(c).contains(&sub) || changeling(c)).map(|(c, q)| (c.name.clone(), *q)).collect();
+            let creature_type = !NOT_CREATURE_TYPES.contains(&sub);
+            let hits: Vec<(String, i64)> =
+                cards.iter().filter(|(c, _)| subtypes(c).contains(&sub) || (creature_type && changeling(c))).map(|(c, q)| (c.name.clone(), *q)).collect();
             if copies(&hits) >= 10 {
                 out.extend(hits.into_iter().map(|(n, _)| n));
             }

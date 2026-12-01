@@ -68,12 +68,14 @@ until the person pastes it and presses Analyze there.
    - 9.4 without two compact families, five tutors, five fast mana and four counterspells.
 
    Before the caps, card quality moves it (since 2026-12-01, "Card quality and synergy
-   pieces" below): how widely Commander decks play the nonland cards, read from Scryfall's
+   pieces" below): how widely Commander decks play the main deck's nonland cards (the
+   commander left out), read from Scryfall's
    EDHREC rank (each card 1 at rank 1 down to 0 at rank 20,000, on a log scale, averaged) with
    the commander's colors, maps to its own reading, 0.45 + 14.8 × average + 0.33 per color. The
    power level moves half the way toward it, at most a point either way. Between 7.0 and 8.5
-   the level runs straight from where 7.0 would land to 8.5 unmoved, so a stronger deck never
-   shows a lower level, and nothing above 8.5 moves. With fewer than half the nonland cards
+   the level follows the straight line from where 7.0 would land to 8.5 unmoved, kept between
+   the vectors' level and the full move, so a stronger deck never shows a lower level, the move
+   never goes away from the reading or past it, and nothing above 8.5 moves. With fewer than half the nonland cards
    ranked it does nothing; cards missing from the card data, and pasted names that matched no
    card, count as unranked. `quality.moved` is the difference it makes to the level shown,
    after the caps.

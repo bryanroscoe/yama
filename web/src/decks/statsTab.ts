@@ -51,7 +51,6 @@ export function inputsNote(confidence: "high" | "medium" | "low"): string {
   return confidence === "high" ? "Every card read" : confidence === "medium" ? "Some inputs missing" : "Many inputs missing";
 }
 
-/** "A", "A and B", "A, B and C". */
 /** What card quality did to the power level, or null when it moved it by less than a tenth. */
 export function qualityNote(q: DeckAnalysis["quality"]): string | null {
   if (!q || Math.abs(q.moved) < 0.05) return null;
@@ -59,6 +58,7 @@ export function qualityNote(q: DeckAnalysis["quality"]): string | null {
   return `How widely Commander decks play these cards reads as ${q.reading.toFixed(1)} on its own, so it ${how} the power level by ${Math.abs(q.moved).toFixed(1)}. Popular isn't the same as strong, so it counts for half.`;
 }
 
+/** "A", "A and B", "A, B and C". */
 export function listAnd(items: string[]): string {
   return items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
 }

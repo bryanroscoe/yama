@@ -571,6 +571,15 @@ fn a_stronger_base_never_shows_a_lower_level() {
         // Full pull below the fade, none above it.
         assert_eq!(settle(9.0, Some(reading), &[]).0, 9.0);
     }
+    // The move never goes away from the reading, nor past it, nor past half the distance.
+    for reading in [6.0, 7.3, 7.7, 8.0, 9.5] {
+        for i in 0..=300 {
+            let base = 6.0 + i as f64 * 0.01;
+            let shift = quality_shift(base, reading);
+            let full = (0.5 * (reading - base)).clamp(-1.0, 1.0);
+            assert!(shift * full >= 0.0 && shift.abs() <= full.abs() + 1e-9, "base {base}, reading {reading}: moved {shift}, half the way {full}");
+        }
+    }
     // What card quality moved is what shows: a cap that holds both readings moved nothing.
     let cap = [Cap { at: 6.0, reason: "curve", note: "" }];
     assert_eq!(settle(6.5, Some(9.0), &cap), (6.0, cap.to_vec(), 0.0));
@@ -593,6 +602,12 @@ fn unresolved_and_unknown_cards_count_as_unranked() {
     ];
     let entries = [Entry { card: &list[0], facts: Some(&spell) }, Entry { card: &list[1], facts: None }];
     assert!(analyze(&entries, None, &mut Cache::default()).quality.is_none());
+    // A list that keeps its reading counts the names too, so names added in turns add up.
+    let mut b = ranked_deck(10, "Draw a card.", "Instant", Some(50));
+    add_unresolved(&mut b, &(0..6).map(|i| format!("Name {i}")).collect::<Vec<_>>());
+    assert_eq!(b.quality.as_ref().map(|q| (q.ranked, q.nonland)), Some((10, 16)));
+    add_unresolved(&mut b, &(6..12).map(|i| format!("Name {i}")).collect::<Vec<_>>());
+    assert!(b.quality.is_none());
 }
 
 #[test]
@@ -606,4 +621,42 @@ fn synergy_reads_whole_creature_types_beyond_the_five_themes_shown() {
     };
     assert_eq!(names(&cards("Creature — Bat")).len(), 11);
     assert!(names(&cards("Battle — Siege")).is_empty());
+
+    // Five bigger themes push the Bats out of the five shown; they are still synergy pieces.
+    let mut list: Vec<(DeckCard, Facts)> = vec![(DeckCard { oracle_id: "c".into(), name: bat.name.clone(), qty: 1, board: Board::Commander }, bat.clone())];
+    let texts = [
+        ("Sorcery", "Create a 1/1 white Soldier creature token."),
+        ("Sorcery", "Put a +1/+1 counter on target creature."),
+        ("Sorcery", "Return target card from your graveyard to your hand."),
+        ("Instant", "You gain 3 life."),
+        ("Sorcery", "Goad target creature."),
+    ];
+    for (t, (ty, text)) in texts.iter().enumerate() {
+        for i in 0..12 {
+            let f = card(&format!("Theme {t} card {i}"), 2.0, ty, text);
+            list.push((DeckCard { oracle_id: format!("t{t}-{i}"), name: f.name.clone(), qty: 1, board: Board::Main }, f));
+        }
+    }
+    for (i, f) in cards("Creature — Bat").into_iter().enumerate() {
+        list.push((DeckCard { oracle_id: format!("b{i}"), name: f.name.clone(), qty: 1, board: Board::Main }, f));
+    }
+    let entries: Vec<Entry> = list.iter().map(|(c, f)| Entry { card: c, facts: Some(f) }).collect();
+    let a = analyze(&entries, None, &mut Cache::default());
+    assert!(a.themes.iter().all(|t| t.key != "tribe:Bat"), "{:?}", a.themes.iter().map(|t| &t.key).collect::<Vec<_>>());
+    let synergy = a.vectors.iter().find(|v| v.key == classify::Vector::Threats).unwrap().groups.iter().find(|g| g.key == "synergy").map(|g| g.cards.len());
+    assert_eq!(synergy, Some(10));
+}
+
+#[test]
+fn a_changeling_is_no_equipment() {
+    let chip = Facts { color_identity: "U".into(), ..card("Test Chip", 2.0, "Legendary Artifact Creature — Equipment Jellyfish", "") };
+    let shapeshifters: Vec<Facts> = (0..12).map(|i| card(&format!("Shifter {i}"), 2.0, "Creature — Shapeshifter", "Changeling (This card is every creature type.)")).collect();
+    let mut all: Vec<(&Facts, i64)> = vec![(&chip, 1)];
+    all.extend(shapeshifters.iter().map(|f| (f, 1)));
+    // They are all Jellyfish, as changelings, but not Equipment.
+    assert_eq!(themes::with_commander(&all, &[&chip]).len(), 13);
+    let equipment_chip = Facts { type_line: "Legendary Artifact Creature — Equipment".into(), ..chip.clone() };
+    let mut only: Vec<(&Facts, i64)> = vec![(&equipment_chip, 1)];
+    only.extend(shapeshifters.iter().map(|f| (f, 1)));
+    assert!(themes::with_commander(&only, &[&equipment_chip]).is_empty());
 }

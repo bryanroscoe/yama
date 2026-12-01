@@ -140,8 +140,9 @@ pub struct Quality {
 }
 
 /// How far card quality moves a level of `base` toward its `reading`. Below the fade it's half
-/// the distance, at most a point; through the fade the level runs straight from where 7.0
-/// would land to 8.5 unmoved, so a stronger base never shows a lower level.
+/// the distance, at most a point. Through the fade the level follows the straight line from
+/// where 7.0 would land to 8.5 unmoved, kept between `base` and the full move: so a stronger
+/// base never shows a lower level, and the move never goes away from the reading or past it.
 fn quality_shift(base: f64, reading: f64) -> f64 {
     let (lo, hi) = QUALITY_FADE;
     let full = |b: f64| (QUALITY_WEIGHT * (reading - b)).clamp(-QUALITY_MAX_MOVE, QUALITY_MAX_MOVE);
@@ -151,8 +152,23 @@ fn quality_shift(base: f64, reading: f64) -> f64 {
         0.0
     } else {
         let at_lo = lo + full(lo);
-        at_lo + (base - lo) * (hi - at_lo) / (hi - lo) - base
+        let line = at_lo + (base - lo) * (hi - at_lo) / (hi - lo);
+        let target = base + full(base);
+        line.clamp(base.min(target), base.max(target)) - base
     }
+}
+
+/// What card quality did to the level shown, for pages that explain it; None under a tenth.
+pub fn quality_note(q: &Quality) -> Option<String> {
+    if q.moved.abs() < 0.05 {
+        return None;
+    }
+    let how = if q.moved > 0.0 { "raised" } else { "lowered" };
+    Some(format!(
+        "How widely Commander decks play these cards reads as {:.1} on its own, so it {how} the power level by {:.1}. Popular isn't the same as strong, so it counts for half.",
+        q.reading,
+        q.moved.abs()
+    ))
 }
 
 /// The power level from the vectors' level (`base`), card quality and the caps: (power, the
@@ -336,7 +352,8 @@ pub struct DeckAnalysis {
     /// Average mana value of nonland cards, the commander left out.
     pub average_mana_value: Option<f64>,
     pub lands: i64,
-    /// Nonland copies that earned no points (for the margin).
+    /// Nonland copies the text rules gave no points (for the margin); a synergy piece still
+    /// counts here.
     pub unscored: i64,
     pub nonland: i64,
     /// Cards missing from Yama's card data, which can't be scored.
@@ -739,7 +756,10 @@ pub fn add_unresolved(a: &mut DeckAnalysis, names: &[String]) {
     }
     a.unknown_cards.extend(names.iter().cloned());
     // Each name may be a nonland card without a rank: too few ranked cards say nothing.
-    if a.quality.as_ref().is_some_and(|q| (q.ranked as f64) < 0.5 * (q.nonland + names.len() as i64) as f64) {
+    if let Some(q) = &mut a.quality {
+        q.nonland += names.len() as i64;
+    }
+    if a.quality.as_ref().is_some_and(|q| (q.ranked as f64) < 0.5 * q.nonland as f64) {
         a.quality = None;
         let (power, caps, _) = settle(a.base, None, &a.all_caps);
         a.power = power;
