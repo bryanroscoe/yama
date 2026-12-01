@@ -20,6 +20,7 @@ fn facts(v: &Value) -> Facts {
         color_identity: s("color_identity").unwrap_or_default(),
         produced_mana: s("produced_mana"),
         game_changer: v["game_changer"].as_bool(),
+        edhrec_rank: v["edhrec_rank"].as_i64(),
     }
 }
 
@@ -515,4 +516,147 @@ fn basics_in_a_three_color_deck_are_fair_lands() {
     let good = mana_of(&(0..22).map(dual).collect::<Vec<_>>());
     let slow = mana_of(&(0..22).map(tapland).collect::<Vec<_>>());
     assert!(good >= 85.0 && slow < 50.0, "{good} {slow}");
+}
+
+/// A deck of `n` copies of one nonland card under a Knight commander, each card ranked `rank`.
+fn ranked_deck(n: usize, text: &str, type_line: &str, rank: Option<i64>) -> DeckAnalysis {
+    let commander = Facts { color_identity: "WB".into(), ..card("Test Knight Lord", 3.0, "Legendary Creature — Human Knight", "Other Knights you control get +1/+1.") };
+    let mut list = vec![(DeckCard { oracle_id: "c".into(), name: commander.name.clone(), qty: 1, board: Board::Commander }, commander)];
+    for i in 0..n {
+        let f = Facts { edhrec_rank: rank, ..card(&format!("Card {i}"), 3.0, type_line, text) };
+        list.push((DeckCard { oracle_id: format!("o{i}"), name: f.name.clone(), qty: 1, board: Board::Main }, f));
+    }
+    let entries: Vec<Entry> = list.iter().map(|(c, f)| Entry { card: c, facts: Some(f) }).collect();
+    analyze(&entries, None, &mut Cache::default())
+}
+
+#[test]
+fn card_quality_pulls_toward_its_own_reading() {
+    // No ranks: no reading, and the power level is the vectors' alone.
+    let unranked = ranked_deck(30, "Draw a card.", "Instant", None);
+    assert!(unranked.quality.is_none());
+    // Staples read high and pull the level up; cards nobody plays read low and pull it down.
+    let staples = ranked_deck(30, "Draw a card.", "Instant", Some(50));
+    let obscure = ranked_deck(30, "Draw a card.", "Instant", Some(19_000));
+    let (s, o) = (staples.quality.clone().unwrap(), obscure.quality.clone().unwrap());
+    assert!(s.average > 0.55 && o.average <= 0.02, "{s:?} {o:?}");
+    assert!(s.reading > o.reading && s.moved > 0.0, "{s:?} {o:?}");
+    assert!(staples.power > unranked.power && staples.power > obscure.power);
+    // Half the distance, and never more than a point.
+    assert!(s.moved <= 1.0 && staples.power - unranked.power <= 1.05, "{s:?}");
+}
+
+#[test]
+fn synergy_pieces_join_the_commanders_theme() {
+    // Vanilla Knights earn nothing from their text; under a Knight commander they are the deck's tribe.
+    let knights = ranked_deck(16, "", "Creature — Knight", None);
+    let synergy = knights.vectors.iter().find(|v| v.key == classify::Vector::Threats).unwrap().groups.iter().find(|g| g.key == "synergy");
+    assert_eq!(synergy.map(|g| g.cards.len()), Some(16));
+    // The same cards under a commander that isn't a Knight aren't its synergy.
+    let mut a = ranked_deck(16, "", "Creature — Soldier", None);
+    let threats = a.vectors.remove(4);
+    assert!(threats.groups.iter().all(|g| g.key != "synergy"));
+}
+
+#[test]
+fn a_stronger_base_never_shows_a_lower_level() {
+    for reading in [1.0, 4.8, 7.5, 10.0] {
+        let mut last = 0.0;
+        for i in 0..=400 {
+            let base = 5.0 + i as f64 * 0.01;
+            let (power, _, _) = settle(base, Some(reading), &[]);
+            assert!(power >= last, "reading {reading}: base {base} shows {power} after {last}");
+            last = power;
+        }
+        // Full pull below the fade, none above it.
+        assert_eq!(settle(9.0, Some(reading), &[]).0, 9.0);
+    }
+    // The move never goes away from the reading, nor past it, nor past half the distance.
+    for reading in [6.0, 7.3, 7.7, 8.0, 9.5] {
+        for i in 0..=300 {
+            let base = 6.0 + i as f64 * 0.01;
+            let shift = quality_shift(base, reading);
+            let full = (0.5 * (reading - base)).clamp(-1.0, 1.0);
+            assert!(shift * full >= 0.0 && shift.abs() <= full.abs() + 1e-9, "base {base}, reading {reading}: moved {shift}, half the way {full}");
+        }
+    }
+    // What card quality moved is what shows: a cap that holds both readings moved nothing.
+    let cap = [Cap { at: 6.0, reason: "curve", note: "" }];
+    assert_eq!(settle(6.5, Some(9.0), &cap), (6.0, cap.to_vec(), 0.0));
+}
+
+#[test]
+fn unresolved_and_unknown_cards_count_as_unranked() {
+    // One ranked spell is all the list's nonland cards: card quality reads it.
+    let mut a = ranked_deck(1, "Draw a card.", "Instant", Some(50));
+    assert!(a.quality.is_some());
+    // Two pasted names that matched no card might be nonland cards without a rank.
+    add_unresolved(&mut a, &["Mystery One".into(), "Mystery Two".into()]);
+    assert!(a.quality.is_none());
+    assert_eq!(a.power, ranked_deck(1, "Draw a card.", "Instant", None).power);
+    // Cards missing from the card data count the same way.
+    let spell = Facts { edhrec_rank: Some(50), ..card("Ranked Spell", 2.0, "Instant", "Draw a card.") };
+    let list = [
+        DeckCard { oracle_id: "a".into(), name: spell.name.clone(), qty: 1, board: Board::Main },
+        DeckCard { oracle_id: "b".into(), name: "Gone".into(), qty: 2, board: Board::Main },
+    ];
+    let entries = [Entry { card: &list[0], facts: Some(&spell) }, Entry { card: &list[1], facts: None }];
+    assert!(analyze(&entries, None, &mut Cache::default()).quality.is_none());
+    // A list that keeps its reading counts the names too, so names added in turns add up.
+    let mut b = ranked_deck(10, "Draw a card.", "Instant", Some(50));
+    add_unresolved(&mut b, &(0..6).map(|i| format!("Name {i}")).collect::<Vec<_>>());
+    assert_eq!(b.quality.as_ref().map(|q| (q.ranked, q.nonland)), Some((10, 16)));
+    add_unresolved(&mut b, &(6..12).map(|i| format!("Name {i}")).collect::<Vec<_>>());
+    assert!(b.quality.is_none());
+}
+
+#[test]
+fn synergy_reads_whole_creature_types_beyond_the_five_themes_shown() {
+    let bat = Facts { color_identity: "B".into(), ..card("Test Bat Lord", 3.0, "Legendary Creature — Bat", "Flying") };
+    let cards = |ty: &str| -> Vec<Facts> { (0..10).map(|i| card(&format!("Card {i}"), 3.0, ty, "")).collect() };
+    let names = |others: &[Facts]| {
+        let mut all: Vec<(&Facts, i64)> = vec![(&bat, 1)];
+        all.extend(others.iter().map(|f| (f, 1)));
+        themes::with_commander(&all, &[&bat])
+    };
+    assert_eq!(names(&cards("Creature — Bat")).len(), 11);
+    assert!(names(&cards("Battle — Siege")).is_empty());
+
+    // Five bigger themes push the Bats out of the five shown; they are still synergy pieces.
+    let mut list: Vec<(DeckCard, Facts)> = vec![(DeckCard { oracle_id: "c".into(), name: bat.name.clone(), qty: 1, board: Board::Commander }, bat.clone())];
+    let texts = [
+        ("Sorcery", "Create a 1/1 white Soldier creature token."),
+        ("Sorcery", "Put a +1/+1 counter on target creature."),
+        ("Sorcery", "Return target card from your graveyard to your hand."),
+        ("Instant", "You gain 3 life."),
+        ("Sorcery", "Goad target creature."),
+    ];
+    for (t, (ty, text)) in texts.iter().enumerate() {
+        for i in 0..12 {
+            let f = card(&format!("Theme {t} card {i}"), 2.0, ty, text);
+            list.push((DeckCard { oracle_id: format!("t{t}-{i}"), name: f.name.clone(), qty: 1, board: Board::Main }, f));
+        }
+    }
+    for (i, f) in cards("Creature — Bat").into_iter().enumerate() {
+        list.push((DeckCard { oracle_id: format!("b{i}"), name: f.name.clone(), qty: 1, board: Board::Main }, f));
+    }
+    let entries: Vec<Entry> = list.iter().map(|(c, f)| Entry { card: c, facts: Some(f) }).collect();
+    let a = analyze(&entries, None, &mut Cache::default());
+    assert!(a.themes.iter().all(|t| t.key != "tribe:Bat"), "{:?}", a.themes.iter().map(|t| &t.key).collect::<Vec<_>>());
+    let synergy = a.vectors.iter().find(|v| v.key == classify::Vector::Threats).unwrap().groups.iter().find(|g| g.key == "synergy").map(|g| g.cards.len());
+    assert_eq!(synergy, Some(10));
+}
+
+#[test]
+fn a_changeling_is_no_equipment() {
+    let chip = Facts { color_identity: "U".into(), ..card("Test Chip", 2.0, "Legendary Artifact Creature — Equipment Jellyfish", "") };
+    let shapeshifters: Vec<Facts> = (0..12).map(|i| card(&format!("Shifter {i}"), 2.0, "Creature — Shapeshifter", "Changeling (This card is every creature type.)")).collect();
+    let mut all: Vec<(&Facts, i64)> = vec![(&chip, 1)];
+    all.extend(shapeshifters.iter().map(|f| (f, 1)));
+    // They are all Jellyfish, as changelings, but not Equipment.
+    assert_eq!(themes::with_commander(&all, &[&chip]).len(), 13);
+    let equipment_chip = Facts { type_line: "Legendary Artifact Creature — Equipment".into(), ..chip.clone() };
+    let mut only: Vec<(&Facts, i64)> = vec![(&equipment_chip, 1)];
+    only.extend(shapeshifters.iter().map(|f| (f, 1)));
+    assert!(themes::with_commander(&only, &[&equipment_chip]).is_empty());
 }

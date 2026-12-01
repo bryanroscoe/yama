@@ -472,6 +472,9 @@ pub(crate) fn analysis_panel(a: &DeckAnalysis) -> String {
     for c in &a.caps {
         write!(s, "<p class=\"dim\">{}</p>", e(c.note)).unwrap();
     }
+    if let Some(note) = a.quality.as_ref().and_then(crate::analysis::quality_note) {
+        write!(s, "<p class=\"dim\">{}</p>", e(&note)).unwrap();
+    }
     if !a.themes.is_empty() {
         s.push_str("<h3>Themes</h3><ul class=\"analysis-themes\">");
         for t in &a.themes {
@@ -479,7 +482,7 @@ pub(crate) fn analysis_panel(a: &DeckAnalysis) -> String {
         }
         s.push_str("</ul>");
     }
-    s.push_str("<details class=\"analysis-detail\"><summary>How it adds up</summary><p class=\"dim\">Each card earns points for what its text does, cheaper cards more. A vector adds its cards up and compares the total with Yama's reference lists: about 40 is a typical stock precon, 75 a typical Bracket 4 build. Commander Spellbook's combos add to Threats. This reads card text, not how the deck plays; other sites' numbers aren't directly comparable.</p>");
+    s.push_str("<details class=\"analysis-detail\"><summary>How it adds up</summary><p class=\"dim\">Each card earns points for what its text does, cheaper cards more. A vector adds its cards up and compares the total with Yama's reference lists: about 40 is a typical stock precon, 75 a typical Bracket 4 build. Commander Spellbook's combos add to Threats, and how widely Commander decks play the cards moves the level up to a point. This reads card text and popularity, not how the deck plays; other sites' numbers aren't directly comparable.</p>");
     for v in &a.vectors {
         write!(s, "<h3>{} {:.0}</h3>", e(v.label), v.score).unwrap();
         if v.groups.is_empty() {

@@ -73,6 +73,7 @@ categories! {
     Tokens => "tokens", "Token makers", Threats;
     Reanimation => "reanimation", "Reanimation", Threats;
     Drain => "drain", "Group damage", Threats;
+    Synergy => "synergy", "Synergy with the commander", Threats;
 }
 
 /// A card's points by category, in category order.

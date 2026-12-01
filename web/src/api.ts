@@ -952,6 +952,10 @@ export interface DeckAnalysis {
     groups: { key: string; label: string; cards: { name: string; points: number; copies: number }[] }[];
   }[];
   caps: { at: number; reason: string; note: string }[];
+  /** How widely Commander decks play the nonland cards (Scryfall's EDHREC rank): `average` 0-1,
+   *  the power level that reads as on its own, and how far it moved this one. Null when too few
+   *  cards are ranked; absent from older servers. */
+  quality?: { average: number; reading: number; moved: number; ranked: number; nonland: number } | null;
   combos: { checked: boolean; lines: { cards: string[]; results: string[]; weight: number }[]; score: number; families: number; compact: number; unrecognized: number };
   themes: { key: string; label: string; strength: "core" | "major" | "minor"; count: number; description: string; cards: string[] }[];
   average_mana_value: number | null;

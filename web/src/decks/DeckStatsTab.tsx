@@ -16,7 +16,7 @@ import { NameList, useOnlineSupport } from "../components/OnlineSupport";
 import { Button, CardImage, ErrorText, Loading, Segmented, ShowMore } from "../components/ui";
 import { BuyDeck } from "./BuyDeck";
 import { PowerLine, ScoreTable, ScryCheckButton, useDeckAnalysis } from "./DeckAnalysis";
-import { colorShares, commanderPlace, listAnd, curveColumns, isStockConfiguration, landFaceCopies, curveSpread, DIAL, dialArc, dialPoint, groupTotal, inputsNote, marginSpan, pctWidth, playsLike, points, POWER_BANDS, REFERENCES, comparisonOf, earlierVersions, powerChange, stockListOf, comparisonOfDeck, otherDecks, type Reference } from "./statsTab";
+import { colorShares, commanderPlace, listAnd, curveColumns, isStockConfiguration, landFaceCopies, curveSpread, DIAL, dialArc, dialPoint, groupTotal, inputsNote, marginSpan, pctWidth, playsLike, points, POWER_BANDS, REFERENCES, comparisonOf, earlierVersions, powerChange, qualityNote, stockListOf, comparisonOfDeck, otherDecks, type Reference } from "./statsTab";
 import "./deckStatsTab.css";
 
 type OnCard = (name: string) => void;
@@ -176,6 +176,12 @@ export function PowerSection({ deckId, versionId, cards, images, inDeck, onCard,
                   {a.caps.map((c) => <span key={c.reason}>{c.note}</span>)}
                 </div>
               )}
+              {qualityNote(a.quality) && (
+                <div className="power-caps">
+                  <h3>Card quality</h3>
+                  <span>{qualityNote(a.quality)}</span>
+                </div>
+              )}
             </div>
             <div className="power-vectors" role="group" aria-label="Five scores">
               {a.vectors.map((x) => (
@@ -277,7 +283,7 @@ export function confidenceText(a: DeckAnalysis, unsaved = false): string {
   else if (a.combos.unrecognized) why.push(`Commander Spellbook didn't know ${a.combos.unrecognized} ${a.combos.unrecognized === 1 ? "card" : "cards"}, so combos with ${a.combos.unrecognized === 1 ? "it" : "them"} may be missing`);
   if (a.unknown_cards.length) why.push(`${a.unknown_cards.length} ${a.unknown_cards.length === 1 ? "card isn't" : "cards aren't"} in Yama's card data`);
   if (a.nonland > 0 && a.unscored / a.nonland > 0.35) why.push("many cards do things the text rules don't score");
-  return `${inputsNote(a.confidence)}${why.length ? `: ${why.join("; ")}` : ""}. The margin is never narrower than lists built for the same bracket were measured to spread. An unofficial Yama estimate from card text, not from how the deck plays.`;
+  return `${inputsNote(a.confidence)}${why.length ? `: ${why.join("; ")}` : ""}. The margin is never narrower than lists built for the same bracket were measured to spread. An unofficial Yama estimate from card text and how widely Commander decks play the cards, not from how the deck plays.`;
 }
 
 function PowerHelp({ analysis: a, unsaved = false }: { analysis: DeckAnalysis; unsaved?: boolean }) {

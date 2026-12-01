@@ -26,7 +26,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 
 /// Bumped whenever a rule or number changes, so a stored or cached result says which it was.
-pub const METHOD: &str = "2026-11-30";
+pub const METHOD: &str = "2026-12-01";
 
 /// What the analysis reads of a card.
 #[derive(Debug, Clone, Default)]
@@ -41,6 +41,9 @@ pub struct Facts {
     pub produced_mana: Option<String>,
     /// Scryfall's Game Changer flag. `None` when the card data hasn't loaded it.
     pub game_changer: Option<bool>,
+    /// Scryfall's EDHREC rank: 1 is the card most Commander decks play. `None` for a card too
+    /// new or too rare to be ranked.
+    pub edhrec_rank: Option<i64>,
 }
 
 impl Facts {
@@ -55,6 +58,7 @@ impl Facts {
             color_identity: c.color_identity.clone(),
             produced_mana: produced.map(String::from),
             game_changer: c.game_changer,
+            edhrec_rank: c.edhrec_rank,
         }
     }
 }
@@ -113,6 +117,110 @@ pub struct Cap {
     pub at: f64,
     pub reason: &'static str,
     pub note: &'static str,
+}
+
+/// Card quality: how widely Commander decks play the list's nonland cards (Scryfall's EDHREC
+/// rank), with the deck's colors. ScryCheck counts card quality beside its vectors; on the
+/// stock precons it explains more of ScryCheck's reading than the vectors do
+/// (docs/deck-analysis.md, "Card quality"). Popularity isn't proof a card is strong: it
+/// counts for half of the power reading's distance to this one, and less above 7.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Quality {
+    /// The average card's score, 0-1: 1 for the most played card, 0 from rank 20,000 on.
+    pub average: f64,
+    /// The power level this card quality reads as on its own, on the 1-10 scale.
+    pub reading: f64,
+    /// How far it moved the power level shown: the level with it less the level without it,
+    /// both after the caps.
+    pub moved: f64,
+    /// Nonland cards with a rank, of all nonland cards in the main deck (cards the card data
+    /// lacks count as unranked).
+    pub ranked: i64,
+    pub nonland: i64,
+}
+
+/// How far card quality moves a level of `base` toward its `reading`. Below the fade it's half
+/// the distance, at most a point. Through the fade the level follows the straight line from
+/// where 7.0 would land to 8.5 unmoved, kept between `base` and the full move: so a stronger
+/// base never shows a lower level, and the move never goes away from the reading or past it.
+fn quality_shift(base: f64, reading: f64) -> f64 {
+    let (lo, hi) = QUALITY_FADE;
+    let full = |b: f64| (QUALITY_WEIGHT * (reading - b)).clamp(-QUALITY_MAX_MOVE, QUALITY_MAX_MOVE);
+    if base <= lo {
+        full(base)
+    } else if base >= hi {
+        0.0
+    } else {
+        let at_lo = lo + full(lo);
+        let line = at_lo + (base - lo) * (hi - at_lo) / (hi - lo);
+        let target = base + full(base);
+        line.clamp(base.min(target), base.max(target)) - base
+    }
+}
+
+/// What card quality did to the level shown, for pages that explain it; None under a tenth.
+pub fn quality_note(q: &Quality) -> Option<String> {
+    if q.moved.abs() < 0.05 {
+        return None;
+    }
+    let how = if q.moved > 0.0 { "raised" } else { "lowered" };
+    Some(format!(
+        "How widely Commander decks play these cards reads as {:.1} on its own, so it {how} the power level by {:.1}. Popular isn't the same as strong, so it counts for half.",
+        q.reading,
+        q.moved.abs()
+    ))
+}
+
+/// The power level from the vectors' level (`base`), card quality and the caps: (power, the
+/// caps that held it down, how far card quality moved the level shown).
+fn settle(base: f64, reading: Option<f64>, caps: &[Cap]) -> (f64, Vec<Cap>, f64) {
+    let cap = caps.iter().map(|c| c.at).fold(10.0, f64::min);
+    let shown = |pl: f64| (pl.clamp(1.0, cap) * 10.0).round() / 10.0;
+    let uncapped = base + reading.map_or(0.0, |r| quality_shift(base, r));
+    let power = shown(uncapped);
+    let moved = ((power - shown(base)) * 10.0).round() / 10.0;
+    (power, caps.iter().filter(|c| c.at < uncapped).cloned().collect(), moved)
+}
+
+/// Threats points for each synergy piece (a card with no points of its own that shares a
+/// theme of 10 or more copies with the commander, `themes::with_commander`).
+const SYNERGY_POINTS: f64 = 2.0;
+
+/// Rank 20,000 and beyond score 0; rank 1 scores 1, on a log scale.
+const QUALITY_FLOOR_RANK: f64 = 20_000.0;
+/// Card quality to the 1-10 scale (intercept, per unit of average quality, per color): fit on
+/// the 178 stock precons against ScryCheck's readings of 2026-11-30, then widened to the spread
+/// of ScryCheck's readings and centred on their median, so the blend doesn't squeeze the scale.
+const QUALITY_MAP: (f64, f64, f64) = (0.45, 14.8, 0.33);
+/// Share of the distance from the vectors' reading to the quality reading that counts.
+const QUALITY_WEIGHT: f64 = 0.5;
+/// The most card quality moves the power level either way. On the 178 precons and Bryan's 83
+/// lists it moved at most 0.87; the limit is for lists of staples with little else.
+const QUALITY_MAX_MOVE: f64 = 1.0;
+/// The quality pull fades from full at 7.0 to nothing at 8.5, so it never moves cEDH.
+const QUALITY_FADE: (f64, f64) = (7.0, 8.5);
+
+/// (average, reading, ranked, nonland). `unknown`: main-deck copies the card data lacks, counted
+/// as unranked nonland cards.
+fn quality(main: &[(&DeckCard, &Facts)], ncol: usize, unknown: i64) -> Option<(f64, f64, i64, i64)> {
+    let (mut sum, mut ranked, mut nonland) = (0.0, 0, unknown);
+    for (c, f) in main {
+        if c.board != Board::Main || text::is_land(f) {
+            continue;
+        }
+        nonland += c.qty;
+        if let Some(r) = f.edhrec_rank.filter(|r| *r > 0) {
+            ranked += c.qty;
+            sum += c.qty as f64 * (1.0 - (r as f64).ln() / QUALITY_FLOOR_RANK.ln()).max(0.0);
+        }
+    }
+    // Too few ranked cards (a set in prerelease, card data without ranks) says nothing.
+    if nonland == 0 || (ranked as f64) < 0.5 * nonland as f64 {
+        return None;
+    }
+    let average = sum / ranked as f64;
+    let (a, b, per_color) = QUALITY_MAP;
+    Some((average, (a + b * average + per_color * ncol as f64).clamp(1.0, 10.0), ranked, nonland))
 }
 
 /// How a list reads against the Commander brackets. Two separate readings, and neither
@@ -230,12 +338,22 @@ pub struct DeckAnalysis {
     pub vectors: Vec<VectorScore>,
     /// The caps that held the score down.
     pub caps: Vec<Cap>,
+    /// How widely played the deck's cards are, and how much of the power reading it moved.
+    /// `None` when too few cards are ranked to say.
+    pub quality: Option<Quality>,
+    /// The vectors' level before card quality and the caps, and every cap that applies: what
+    /// `add_unresolved` needs to settle the level again.
+    #[serde(skip)]
+    base: f64,
+    #[serde(skip)]
+    all_caps: Vec<Cap>,
     pub combos: Combos,
     pub themes: Vec<themes::Theme>,
     /// Average mana value of nonland cards, the commander left out.
     pub average_mana_value: Option<f64>,
     pub lands: i64,
-    /// Nonland copies that earned no points (for the margin).
+    /// Nonland copies the text rules gave no points (for the margin); a synergy piece still
+    /// counts here.
     pub unscored: i64,
     pub nonland: i64,
     /// Cards missing from Yama's card data, which can't be scored.
@@ -445,6 +563,23 @@ pub fn analyze(entries: &[Entry], check: Option<&CheckResult>, cache: &mut Cache
             per_vector.entry(v).or_default().extend(std::iter::repeat_n(val, e.card.qty.max(0) as usize));
         }
     }
+    // Synergy pieces: a card the text rules give nothing that joins one of the deck's main
+    // themes with the commander (its tribe, its Equipment, its +1/+1 counters) still does the
+    // deck's work. ScryCheck credits such cards; Yama gives each a small Threats score.
+    let facts: Vec<(&Facts, i64)> = known.iter().map(|(e, f)| (*f, e.card.qty)).collect();
+    let commanders: Vec<&Facts> = known.iter().filter(|(e, _)| e.card.board == Board::Commander).map(|(_, f)| *f).collect();
+    let synergy = themes::with_commander(&facts, &commanders);
+    for (e, f) in &known {
+        if e.card.board != Board::Main || text::is_land(f) || !synergy.contains(&f.name) {
+            continue;
+        }
+        let pts = &cache.points[&(e.card.oracle_id.clone(), false)];
+        if !pts.is_empty() {
+            continue;
+        }
+        cat_cards.entry(Cat::Synergy).or_default().push(CardPoints { name: f.name.clone(), points: SYNERGY_POINTS, copies: e.card.qty });
+        per_vector.entry(Vector::Threats).or_default().extend(std::iter::repeat_n(SYNERGY_POINTS, e.card.qty.max(0) as usize));
+    }
     let combos = combos(check);
     if combos.score > 0.0 {
         per_vector.entry(Vector::Threats).or_default().push(14.0 * combos.score.min(3.0));
@@ -498,6 +633,10 @@ pub fn analyze(entries: &[Entry], check: Option<&CheckResult>, cache: &mut Cache
     if mana < 60.0 {
         pl -= 0.6 * (60.0 - mana) / 60.0;
     }
+    let pairs: Vec<(&DeckCard, &Facts)> = known.iter().map(|(e, f)| (e.card, *f)).collect();
+    let unknown_copies: i64 = main.iter().filter(|e| e.facts.is_none() && e.card.board == Board::Main).map(|e| e.card.qty).sum();
+    let mut quality = quality(&pairs, ncol, unknown_copies)
+        .map(|(average, reading, ranked, nonland)| Quality { average: (average * 100.0).round() / 100.0, reading, moved: 0.0, ranked, nonland });
     let mut caps: Vec<Cap> = vec![];
     if mana < 25.0 {
         caps.push(Cap { at: 6.5, reason: "mana", note: "Tapped and off-color lands keep this deck at 6.5 or below." });
@@ -516,11 +655,12 @@ pub fn analyze(entries: &[Entry], check: Option<&CheckResult>, cache: &mut Cache
     } else if !(compact >= 2 && tutors >= 5 && fast >= 5 && counters >= 4) {
         caps.push(Cap { at: 9.4, reason: "strategy", note: "The top of the scale takes several compact wins, many tutors, fast mana and counterspells." });
     }
-    let cap = caps.iter().map(|c| c.at).fold(10.0, f64::min);
-    let uncapped = pl;
-    pl = pl.clamp(1.0, cap.min(10.0));
-    let power = (pl * 10.0).round() / 10.0;
-    caps.retain(|c| c.at < uncapped);
+    let base = pl;
+    let all_caps = caps;
+    let (power, caps, moved) = settle(base, quality.as_ref().map(|q| q.reading), &all_caps);
+    if let Some(q) = &mut quality {
+        q.moved = moved;
+    }
 
     let (margin, confidence) = spread(unknown_cards.len(), &combos, unscored, nonland);
     let (label, description) = SCALE[(power.floor() as usize).clamp(1, 10) - 1];
@@ -552,7 +692,6 @@ pub fn analyze(entries: &[Entry], check: Option<&CheckResult>, cache: &mut Cache
         let score = s(v).round();
         vectors.push(VectorScore { key: v, label: v.label(), score, band: band(score), groups });
     }
-    let facts: Vec<(&Facts, i64)> = known.iter().map(|(e, f)| (*f, e.card.qty)).collect();
     DeckAnalysis {
         method: METHOD,
         power,
@@ -564,6 +703,9 @@ pub fn analyze(entries: &[Entry], check: Option<&CheckResult>, cache: &mut Cache
         bracket,
         vectors,
         caps,
+        quality: quality.map(|q| Quality { reading: (q.reading * 10.0).round() / 10.0, ..q }),
+        base,
+        all_caps,
         combos,
         themes: if cache.skip_themes { vec![] } else { themes::themes(&facts) },
         average_mana_value: average_mana_value.map(|a| (a * 100.0).round() / 100.0),
@@ -613,6 +755,18 @@ pub fn add_unresolved(a: &mut DeckAnalysis, names: &[String]) {
         return;
     }
     a.unknown_cards.extend(names.iter().cloned());
+    // Each name may be a nonland card without a rank: too few ranked cards say nothing.
+    if let Some(q) = &mut a.quality {
+        q.nonland += names.len() as i64;
+    }
+    if a.quality.as_ref().is_some_and(|q| (q.ranked as f64) < 0.5 * q.nonland as f64) {
+        a.quality = None;
+        let (power, caps, _) = settle(a.base, None, &a.all_caps);
+        a.power = power;
+        a.caps = caps;
+        (a.label, a.description) = SCALE[(power.floor() as usize).clamp(1, 10) - 1];
+        a.power_bracket = band_of(power);
+    }
     (a.margin, a.confidence) = spread(a.unknown_cards.len(), &a.combos, a.unscored, a.nonland);
     a.bracket.plays_like = plays_like(a.power, a.margin);
     // A name that matched no card could be anything, a Game Changer included.
