@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardSheen, FOIL_HUES, FOIL_SPREAD, hasTextBox, lab, looksFoil, SheenWatch } from "./foil";
+import { cardSheen, FOIL_HUES, FOIL_SPREAD, hasTextBox, lab, looksFoil, looksSurgeFoil, SheenWatch, SURGE_ANISO, SURGE_EXCESS } from "./foil";
 import type { Quad, RgbaImage } from "./types";
 
 const W = 300;
@@ -84,5 +84,45 @@ describe("SheenWatch", () => {
     expect(w.verdict().sure).toBe(true);
     w.add(null);
     expect(w.verdict().frames).toBe(1);
+  });
+
+  it("distinguishes diagonal surge-foil streaks from smooth or axis-striped rainbows", () => {
+    // Diagonal +45° rainbow bands across the card (surge foil signature)
+    const diagData = new Uint8ClampedArray(W * H * 4);
+    const hStripeData = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y += 1)
+      for (let x = 0; x < W; x += 1) {
+        const k = (y * W + x) * 4;
+        const tDiag = (x + y) / 16;
+        const tHoriz = y / 16;
+        const rgb = (t: number): [number, number, number] => [
+          Math.round(160 + 90 * Math.sin(t)),
+          Math.round(160 + 90 * Math.sin(t + 2.1)),
+          Math.round(160 + 90 * Math.sin(t + 4.2)),
+        ];
+        const [dr, dg, db] = rgb(tDiag);
+        diagData[k] = dr;
+        diagData[k + 1] = dg;
+        diagData[k + 2] = db;
+        diagData[k + 3] = 255;
+        const [hr, hg, hb] = rgb(tHoriz);
+        hStripeData[k] = hr;
+        hStripeData[k + 1] = hg;
+        hStripeData[k + 2] = hb;
+        hStripeData[k + 3] = 255;
+      }
+    const surge = cardSheen({ width: W, height: H, data: diagData }, QUAD);
+    const horiz = cardSheen({ width: W, height: H, data: hStripeData }, QUAD);
+    expect(looksSurgeFoil(surge)).toBe(true);
+    expect(looksSurgeFoil(horiz)).toBe(false);
+    expect(looksSurgeFoil({ spread: 30, hues: 5, diagExcess: SURGE_EXCESS - 0.1, diagAniso: SURGE_ANISO + 0.2 })).toBe(false);
+
+    const w = new SheenWatch();
+    w.add(horiz);
+    expect(w.verdict().subtype).toBeUndefined();
+    w.add(surge);
+    expect(w.verdict()).toMatchObject({ foil: true, subtype: "surgefoil", surgeFrames: 1 });
+    w.reset();
+    expect(w.verdict().subtype).toBeUndefined();
   });
 });

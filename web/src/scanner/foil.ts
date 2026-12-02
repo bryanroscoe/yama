@@ -24,11 +24,27 @@ export const FOIL_HUES = 3;
 /** A hue counts with this share of the paper's points at least HUE_CHROMA away from its cast. */
 const HUE_SHARE = 0.06;
 const HUE_CHROMA = 10;
+/**
+ * Surge-foil subtype thresholds on the same 32 × 12 text-box grid (calibrated 2 Dec 2026 on
+ * Bryan's 31 text-box surge foils vs 24 traditional foils, 346 non-foils and 34 striped dual lands):
+ * surge foils' crisp diagonal rainbow streaks make Lab chroma change sharply across the streak
+ * direction and smoothly along it (`diagExcess = |across - along|`, `diagAniso = max / (min + 1)`).
+ * At SURGE_EXCESS = 2.0 and SURGE_ANISO = 1.30: 28/31 (90.3%) surge foils detected, 0/404 controls.
+ */
+export const SURGE_EXCESS = 2.0;
+export const SURGE_ANISO = 1.3;
 
-/** One frame's sheen: the paper's colour spread and how many hues it spans. */
+/** Visually detected foil subtype (internal classification; catalog treatment still governs printing). */
+export type FoilSubtype = "surgefoil";
+
+/** One frame's sheen: the paper's colour spread, hue count, and diagonal streak anisotropy. */
 export interface Sheen {
   spread: number;
   hues: number;
+  /** |mean(-45° chroma step) - mean(+45° chroma step)| on the 32 × 12 text-box grid. */
+  diagExcess?: number;
+  /** max(along, across) / (min(along, across) + 1) on the same grid. */
+  diagAniso?: number;
 }
 
 const lin = (c: number) => {
@@ -107,11 +123,33 @@ export function cardSheen(img: RgbaImage, quad: Quad): Sheen {
     counts[Math.min(5, Math.floor(deg / 60))]! += 1;
   }
   const hues = counts.filter((n) => n / paper.length >= HUE_SHARE).length;
-  return { spread, hues };
+  // Diagonal chroma-step anisotropy on the same 32 × 12 grid (nearly square cells: ~1.57 × 1.69 mm
+  // on a 63 × 88 mm card), symmetric for both +45° and -45° surge-foil streak directions.
+  let sumAlong = 0;
+  let sumAcross = 0;
+  const diagCount = (GY - 1) * (GX - 1);
+  for (let j = 0; j < GY - 1; j += 1) {
+    for (let i = 0; i < GX - 1; i += 1) {
+      const tl = pts[j * GX + i]!;
+      const tr = pts[j * GX + i + 1]!;
+      const bl = pts[(j + 1) * GX + i]!;
+      const br = pts[(j + 1) * GX + i + 1]!;
+      sumAlong += Math.hypot(tr[1] - bl[1], tr[2] - bl[2]);
+      sumAcross += Math.hypot(br[1] - tl[1], br[2] - tl[2]);
+    }
+  }
+  const meanAlong = sumAlong / diagCount;
+  const meanAcross = sumAcross / diagCount;
+  const diagExcess = Math.abs(meanAcross - meanAlong);
+  const diagAniso = Math.max(meanAlong, meanAcross) / (Math.min(meanAlong, meanAcross) + 1);
+  return { spread, hues, diagExcess, diagAniso };
 }
 
 /** One frame that looks foil. */
 export const looksFoil = (s: Sheen) => s.spread >= FOIL_SPREAD && s.hues >= FOIL_HUES;
+
+/** One frame whose text-box sheen shows surge foil's sharp diagonal iridescent streaks. */
+export const looksSurgeFoil = (s: Sheen) => looksFoil(s) && (s.diagExcess ?? 0) >= SURGE_EXCESS && (s.diagAniso ?? 0) >= SURGE_ANISO;
 
 /** Whether a printing has a text box to judge (not full art, not borderless). */
 export const hasTextBox = (t: { full_art?: boolean | null; border_color?: string | null } | null | undefined) => !t || (!t.full_art && t.border_color !== "borderless");
@@ -128,12 +166,17 @@ export interface FoilVerdict {
   /** The most spread and hues seen on one frame. */
   spread: number;
   hues: number;
+  /** Visually detected foil subtype when present (e.g. "surgefoil"); absent for plain foil/nonfoil. */
+  subtype?: FoilSubtype;
+  /** Frames that showed surge foil's diagonal streak signature. */
+  surgeFrames?: number;
 }
 
 /** The sheen of the frames of the card in view, until it's filed or gone. */
 export class SheenWatch {
   private n = 0;
   private yes = 0;
+  private surge = 0;
   private spread = 0;
   /** The most hues on a frame that looked foil, and on any frame. */
   private foilHues = 0;
@@ -145,6 +188,7 @@ export class SheenWatch {
     if (looksFoil(s)) {
       this.yes += 1;
       this.foilHues = Math.max(this.foilHues, s.hues);
+      if (looksSurgeFoil(s)) this.surge += 1;
     }
     this.spread = Math.max(this.spread, s.spread);
     this.anyHues = Math.max(this.anyHues, s.hues);
@@ -152,12 +196,21 @@ export class SheenWatch {
 
   verdict(): FoilVerdict {
     const foil = this.yes > 0;
-    return { foil, sure: foil && (this.yes >= 2 || this.foilHues >= FOIL_HUES + 1), frames: this.n, foilFrames: this.yes, spread: Math.round(this.spread * 10) / 10, hues: foil ? this.foilHues : this.anyHues };
+    return {
+      foil,
+      sure: foil && (this.yes >= 2 || this.foilHues >= FOIL_HUES + 1),
+      frames: this.n,
+      foilFrames: this.yes,
+      spread: Math.round(this.spread * 10) / 10,
+      hues: foil ? this.foilHues : this.anyHues,
+      ...(this.surge > 0 ? { subtype: "surgefoil" as const, surgeFrames: this.surge } : {}),
+    };
   }
 
   reset(): void {
     this.n = 0;
     this.yes = 0;
+    this.surge = 0;
     this.spread = 0;
     this.foilHues = 0;
     this.anyHues = 0;

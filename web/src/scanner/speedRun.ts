@@ -23,6 +23,7 @@ import {
   deviceLabel,
   BEFORE_ART,
   BEFORE_DETECTOR,
+  FALLBACK_FAST_ART,
   FAST_ART,
   FAST_DETECTOR,
   FRAMES_PER_CARD,
@@ -123,7 +124,7 @@ export function speedConfigs(models: ModelsInfo, choices: ModelChoices): Planned
   const baseArt = defaultOption(models, "art", CAN);
   if (!detector?.file || !art?.file || !baseDetector?.file || !baseArt?.file) return [];
   const fastDetector = models.detector.options.find((o) => o.id === FAST_DETECTOR && o.file);
-  const fastArt = models.art.options.find((o) => o.id === FAST_ART && o.file);
+  const fastArt = models.art.options.find((o) => o.id === FAST_ART && o.file) ?? models.art.options.find((o) => o.id === FALLBACK_FAST_ART && o.file);
   const wanted: Planned[] = [
     { roles: ["yours"], detector, art },
     { roles: ["defaults"], detector: baseDetector, art: baseArt },

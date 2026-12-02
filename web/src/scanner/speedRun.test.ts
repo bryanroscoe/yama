@@ -13,7 +13,7 @@ const opt = (id: string, file: string | null = `/scan-bundle/${V}/${id}.onnx`): 
 const bundleFinder = opt("bundle-detector");
 const yamaFinder = opt("yama-corners-20261124");
 const yamaArt = opt("yama-art-20261118");
-const cascade = opt("yama-art-20261118-cascade");
+const cascade = opt("yama-art-20261202-cascade");
 const bundleArt = opt("bundle");
 const lookV1 = opt("look-v1");
 
@@ -64,7 +64,7 @@ function world(
       if (art.id === opts.failLoad) throw new Error("out of memory");
       w.loads.push({ art: art.id, detector: detector.id });
       w.calls.push(`load ${art.id}`);
-      if (art.id === "yama-art-20261118-cascade") onState({ kind: "downloading", loaded: 50, total: 100 });
+      if (art.id === "yama-art-20261202-cascade") onState({ kind: "downloading", loaded: 50, total: 100 });
       clock += 2000;
       let tracking = false;
       let shown: SpeedCard | null = null;
@@ -84,7 +84,7 @@ function world(
           if (framesSeen === opts.hangOn) await new Promise((_, reject) => (hung = reject));
           const passes = tracking ? 1 : 2;
           tracking = true;
-          const embed = art.id === "yama-art-20261118-cascade" ? [15] : [60];
+          const embed = art.id === "yama-art-20261202-cascade" ? [15] : [60];
           const ms = passes * per + embed[0]! + 5;
           clock += ms + 1;
           // The frame says which card: the fakes write its number into the first pixel.
@@ -108,7 +108,7 @@ function world(
           if (gone) throw new Error("The scanner is closed");
           // Read in the app when asked (as the worker does): its time there instead of the worker's.
           let remote: { reads: number; ms: number[]; failed?: string } | undefined;
-          let embed = art.id === "yama-art-20261118-cascade" ? [15] : [60];
+          let embed = art.id === "yama-art-20261202-cascade" ? [15] : [60];
           if (opts?.remote && handed.quad) {
             remote = { reads: 0, ms: [] };
             try {
@@ -181,13 +181,13 @@ describe("which models the speed test times", () => {
     const models = modelsOf(info());
     expect(speedConfigs(models, {}).map((c) => [c.roles, c.detector.id, c.art.id])).toEqual([
       [["yours", "defaults"], "bundle-detector", "yama-art-20261118"],
-      [["faster"], "yama-corners-20261124", "yama-art-20261118-cascade"],
+      [["faster"], "yama-corners-20261124", "yama-art-20261202-cascade"],
     ]);
-    expect(speedConfigs(models, { detector: "yama-corners-20261124", art: "yama-art-20261118-cascade" }).map((c) => c.roles)).toEqual([["yours", "faster"], ["defaults"]]);
+    expect(speedConfigs(models, { detector: "yama-corners-20261124", art: "yama-art-20261202-cascade" }).map((c) => c.roles)).toEqual([["yours", "faster"], ["defaults"]]);
     expect(speedConfigs(models, { art: "bundle" }).map((c) => [c.roles, c.art.id])).toEqual([
       [["yours"], "bundle"],
       [["defaults"], "yama-art-20261118"],
-      [["faster"], "yama-art-20261118-cascade"],
+      [["faster"], "yama-art-20261202-cascade"],
     ]);
     // A choice not on offer runs the default, so it's the defaults that are timed for it.
     expect(speedConfigs(models, { art: "withdrawn" })[0]!.roles).toEqual(["yours", "defaults"]);
@@ -195,10 +195,10 @@ describe("which models the speed test times", () => {
 
   it("the models before, where the faster ones are now the defaults (22 Nov 2026)", () => {
     const now = info();
-    for (const slot of ["detector", "art"] as const) now.models![slot]!.default = slot === "detector" ? "yama-corners-20261124" : "yama-art-20261118-cascade";
+    for (const slot of ["detector", "art"] as const) now.models![slot]!.default = slot === "detector" ? "yama-corners-20261124" : "yama-art-20261202-cascade";
     const models = modelsOf(now);
     expect(speedConfigs(models, {}).map((c) => [c.roles, c.detector.id, c.art.id])).toEqual([
-      [["yours", "defaults", "faster"], "yama-corners-20261124", "yama-art-20261118-cascade"],
+      [["yours", "defaults", "faster"], "yama-corners-20261124", "yama-art-20261202-cascade"],
       [["before"], "bundle-detector", "yama-art-20261118"],
     ]);
     // A device that chose the pair before runs it: that's its own, and the before.
@@ -208,9 +208,19 @@ describe("which models the speed test times", () => {
   it("only faster options the server offers, one standing in for the default where the other isn't", () => {
     expect(speedConfigs(modelsOf(info({ detector: [bundleFinder] })), {}).map((c) => [c.roles, c.detector.id, c.art.id])).toEqual([
       [["yours", "defaults"], "bundle-detector", "yama-art-20261118"],
-      [["faster"], "bundle-detector", "yama-art-20261118-cascade"],
+      [["faster"], "bundle-detector", "yama-art-20261202-cascade"],
     ]);
     expect(speedConfigs(modelsOf(info({ detector: [bundleFinder], art: [bundleArt, yamaArt] })), {}).map((c) => c.roles)).toEqual([["yours", "defaults"]]);
+    // During rollout, if the 2 Dec whole model arrives before its cascade, fall back to the offered 18 Nov cascade for "faster".
+    const prevCascade = opt("yama-art-20261118-cascade");
+    const wholeDec = opt("yama-art-20261202");
+    const partial = info({ detector: [bundleFinder, yamaFinder], art: [bundleArt, yamaArt, prevCascade, wholeDec] });
+    partial.models!.art!.default = "yama-art-20261202";
+    expect(speedConfigs(modelsOf(partial), {}).map((c) => [c.roles, c.detector.id, c.art.id])).toEqual([
+      [["yours", "defaults"], "bundle-detector", "yama-art-20261202"],
+      [["faster"], "yama-corners-20261124", "yama-art-20261118-cascade"],
+      [["before"], "bundle-detector", "yama-art-20261118"],
+    ]);
   });
 
   it("the look this device runs, or the default when its look is off", () => {
@@ -353,7 +363,7 @@ describe("a speed test", () => {
     const r = await runSpeedTest((p) => progress.push(p), undefined, w.deps);
     expect(w.loads).toEqual([
       { art: "yama-art-20261118", detector: "bundle-detector" },
-      { art: "yama-art-20261118-cascade", detector: "yama-corners-20261124" },
+      { art: "yama-art-20261202-cascade", detector: "yama-corners-20261124" },
     ]);
     // One worker at a time, each ended after its frames.
     expect(w.disposed).toBe(2);
@@ -399,7 +409,7 @@ describe("a speed test", () => {
   });
 
   it("goes on past a configuration that won't load, and does without cards whose pictures didn't come", async () => {
-    const w = world({ failLoad: "yama-art-20261118-cascade", failPictures: 2 });
+    const w = world({ failLoad: "yama-art-20261202-cascade", failPictures: 2 });
     const r = await runSpeedTest(() => undefined, undefined, w.deps);
     expect(r.configs[0]!.frames).toHaveLength((SPEED_CARDS - 2) * FRAMES_PER_CARD);
     expect(r.configs[1]).toMatchObject({ roles: ["faster"], stats: null, error: "out of memory" });
@@ -454,7 +464,7 @@ describe("a speed test", () => {
   });
 
   it("never files the defaults' times under models that didn't load", async () => {
-    const w = world({ runsInstead: "yama-art-20261118-cascade" });
+    const w = world({ runsInstead: "yama-art-20261202-cascade" });
     const r = await runSpeedTest(() => undefined, undefined, w.deps);
     const fast = r.configs.find((c) => c.roles.includes("faster"))!;
     expect(fast.stats).toBeNull();

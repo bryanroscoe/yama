@@ -14,7 +14,7 @@ const V = "gallery-20261106T183001884398Z";
 const printing = (id: string, set: string, number: string): Printing => ({
   scryfall_id: id, oracle_id: "o", name: "Arcane Signet", set_code: set, set_name: `Set ${set.toUpperCase()}`, collector_number: number, lang: "en",
   rarity: "common", finishes: ["nonfoil", "foil"], released_at: "2024-01-01", image_normal: null, image_small: null, back_image_normal: null, artist: null,
-  price_date: "2026-11-20", usd: 1, usd_foil: 3, full_art: cam.fullArt, usd_etched: null, eur: null, eur_foil: null,
+  price_date: "2026-11-20", usd: 1, usd_foil: 3, full_art: cam.fullArt, promo_types: cam.promoTypes, usd_etched: null, eur: null, eur_foil: null,
 });
 const bundle = (): BundleInfo => ({
   version: V,
@@ -32,7 +32,7 @@ const bundle = (): BundleInfo => ({
 });
 
 /** What lies in view (Arcane Signet, or nothing), and its text box's sheen (foil.ts). */
-const cam = vi.hoisted(() => ({ card: "signet" as "signet" | "weak" | "lookalike" | "titled" | "other" | "none", printings: 1, ill: 0, title: "", sheen: { spread: 2, hues: 0 }, fullArt: false }));
+const cam = vi.hoisted(() => ({ card: "signet" as "signet" | "weak" | "lookalike" | "titled" | "other" | "none", printings: 1, ill: 0, title: "", sheen: { spread: 2, hues: 0 } as { spread: number; hues: number; diagExcess?: number; diagAniso?: number }, fullArt: false, promoTypes: [] as string[] }));
 
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
@@ -129,7 +129,7 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  Object.assign(cam, { card: "signet", printings: 1, ill: cam.ill + 1, title: "", sheen: { spread: 2, hues: 0 }, fullArt: false });
+  Object.assign(cam, { card: "signet", printings: 1, ill: cam.ill + 1, title: "", sheen: { spread: 2, hues: 0 }, fullArt: false, promoTypes: [] });
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -256,5 +256,28 @@ describe("foil by its sheen", { timeout: 20_000 }, () => {
     await click(await until(() => button("+1 copy"), "+1 copy"));
     await until(() => (accepted.length === 2 ? true : null), "the second copy");
     expect(accepted[1]!.finish).toBe("nonfoil");
+  });
+
+  it("identifies surge foil subtype internally and labels surge-capable printings as surge foil", async () => {
+    cam.sheen = { spread: 36, hues: 5, diagExcess: 6.2, diagAniso: 1.45 };
+    cam.promoTypes = ["surgefoil", "universesbeyond"];
+    const accepted: ScanCandidate[] = [];
+    scan({ accepted, flipped: [] });
+    await until(() => (accepted.length === 1 ? true : null), "the surge card filed");
+    expect(accepted[0]!.finish).toBe("foil");
+    expect(accepted[0]!.foil).toMatchObject({ foil: true, sure: true, subtype: "surgefoil", surgeFrames: 1 });
+    await until(() => (chip().includes("Added Arcane Signet (EOC 101), surge foil, $3.00") ? true : null), "the surge foil said");
+  });
+
+  it("does not label an ordinary printing as surge foil when promo_types is empty or lacks surgefoil", async () => {
+    cam.sheen = { spread: 36, hues: 5, diagExcess: 6.2, diagAniso: 1.45 };
+    cam.promoTypes = [];
+    const accepted: ScanCandidate[] = [];
+    scan({ accepted, flipped: [] });
+    await until(() => (accepted.length === 1 ? true : null), "the ordinary foil filed");
+    expect(accepted[0]!.finish).toBe("foil");
+    expect(accepted[0]!.foil).toMatchObject({ foil: true, sure: true, subtype: "surgefoil", surgeFrames: 1 });
+    await until(() => (chip().includes("Added Arcane Signet (EOC 101), foil, $3.00") ? true : null), "ordinary foil label kept");
+    expect(chip()).not.toContain("surge foil");
   });
 });
