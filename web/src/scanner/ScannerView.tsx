@@ -788,7 +788,7 @@ const tieFinishOf = (f: Found, pool: readonly Printing[], base: ScanFinish, bySh
 /** ", foil" or ", surge foil" (with "?" when the sheen wasn't sure) for a card filed as foil by its sheen. */
 const foilWord = (c: ScanCandidate) => {
   if (c.finish !== "foil") return "";
-  const isSurge = c.foil?.subtype === "surgefoil" && (!c.treatment?.promo_types?.length || c.treatment.promo_types.includes("surgefoil"));
+  const isSurge = c.foil?.subtype === "surgefoil" && !!c.treatment?.promo_types?.includes("surgefoil");
   const kind = isSurge ? "surge foil" : "foil";
   return c.foil?.sure ? `, ${kind}` : `, ${kind}?`;
 };

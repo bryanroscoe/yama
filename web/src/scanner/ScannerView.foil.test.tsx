@@ -268,4 +268,16 @@ describe("foil by its sheen", { timeout: 20_000 }, () => {
     expect(accepted[0]!.foil).toMatchObject({ foil: true, sure: true, subtype: "surgefoil", surgeFrames: 1 });
     await until(() => (chip().includes("Added Arcane Signet (EOC 101), surge foil, $3.00") ? true : null), "the surge foil said");
   });
+
+  it("does not label an ordinary printing as surge foil when promo_types is empty or lacks surgefoil", async () => {
+    cam.sheen = { spread: 36, hues: 5, diagExcess: 6.2, diagAniso: 1.45 };
+    cam.promoTypes = [];
+    const accepted: ScanCandidate[] = [];
+    scan({ accepted, flipped: [] });
+    await until(() => (accepted.length === 1 ? true : null), "the ordinary foil filed");
+    expect(accepted[0]!.finish).toBe("foil");
+    expect(accepted[0]!.foil).toMatchObject({ foil: true, sure: true, subtype: "surgefoil", surgeFrames: 1 });
+    await until(() => (chip().includes("Added Arcane Signet (EOC 101), foil, $3.00") ? true : null), "ordinary foil label kept");
+    expect(chip()).not.toContain("surge foil");
+  });
 });

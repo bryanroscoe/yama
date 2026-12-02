@@ -682,8 +682,15 @@ export async function createRecognizer(
       turned = true;
       const againTop = again.matches[0]?.score ?? -Infinity;
       const topScore = top?.score ?? -Infinity;
+      const topLeads = !!top && leads(topScore, artLead(found.matches));
       const againLeads = !!again.matches[0] && leads(againTop, artLead(again.matches));
-      if (settles(again.matches) || againLeads || (againTop >= TURN_FLOOR && againTop - topScore >= TURN_MARGIN)) {
+      const better = againTop > topScore;
+      if (
+        better &&
+        (settles(again.matches) ||
+          (againLeads && (!topLeads || againTop - topScore >= TURN_MARGIN)) ||
+          (!topLeads && againTop >= TURN_FLOOR && againTop - topScore >= TURN_MARGIN))
+      ) {
         quad = other;
         found = again;
         cuts = otherCuts;

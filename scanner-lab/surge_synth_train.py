@@ -12,10 +12,15 @@ Loss: CosFace (s=30, m=0.16) over the frozen gallery with all evaluation card na
 plus a gentle teacher cosine anchor (`anchor_w`, default 2.0) to the starting checkpoint on standard
 sleeved crops so non-foil score calibration stays intact.
 
-Run from a lab directory containing `bundle/`, `models/back.onnx`, `data/train_rows.json`,
-`data/crops/`, `data/clean_crops/`, and the starting checkpoint (default `runs/art1/ep6.pt`):
-  python <lab>/surge_synth_train.py RUN_NAME [epochs] [lr] [anchor_w] [init_ckpt] [extra_mask_json]
-(yama-art-20261202: surge_v5 10 1.5e-4 2.0 runs/art1/ep6.pt, epoch 6)
+Run from a lab directory containing `bundle/`, `models/front.onnx`, `models/back.onnx`,
+`data/train_rows.json`, `data/cards/`, `data/crops/`, and the starting checkpoint (default
+`runs/art1/ep6.pt`):
+  1. Extract clean 128x128 art crops once:
+     python <lab>/surge_synth_train.py --extract-clean-crops
+  2. Train with an explicit holdout name list (`extra_mask.json`, JSON array of card names
+     covering all additional real evaluation sets beyond `data/train_rows.json`'s `test_names`):
+     python <lab>/surge_synth_train.py RUN_NAME [epochs] [lr] [anchor_w] [init_ckpt] [extra_mask.json]
+(yama-art-20261202: surge_v5 10 1.5e-4 2.0 runs/art1/ep6.pt <477-card holdout>, epoch 6)
 """
 import glob
 import json
@@ -29,6 +34,7 @@ os.environ.setdefault("TMPDIR", "/tmp")
 import cv2
 import numpy as np
 import onnx
+import onnxruntime as ort
 import torch
 import torch.nn.functional as F
 from onnx import numpy_helper
@@ -39,6 +45,37 @@ from sim import heavy_foil_glare, surge_foil
 
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 STD = np.array([0.229, 0.224, 0.225], np.float32)
+
+
+def extract_clean_crops(cards_dir=Path("data/cards"), out_dir=Path("data/clean_crops")):
+    """Extract each training card's clean 128x128 art crop via `models/front.onnx`."""
+    init_t = {t.name: numpy_helper.to_array(t) for t in onnx.load("bundle/search.onnx").graph.initializer}
+    frames = init_t["frames"].reshape(-1).astype(int)
+    front = ort.InferenceSession("models/front.onnx", providers=["CPUExecutionProvider"])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    card_files = sorted(cards_dir.glob("*.jpg"))
+    if not card_files:
+        raise SystemExit(f"No card images found in {cards_dir}")
+    written = 0
+    for path in card_files:
+        row = int(path.stem)
+        dst = out_dir / f"{row}.jpg"
+        if dst.exists():
+            continue
+        bgr = cv2.imread(str(path))
+        if bgr is None:
+            continue
+        h, w = bgr.shape[:2]
+        rgba = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGBA)
+        quad = np.array([[0, 0], [w, 0], [w, h], [0, h]], dtype=np.float32)
+        crops = front.run(None, {"scene": rgba, "quad": quad})[0]
+        crop = crops[frames[row]].transpose(1, 2, 0) * STD + MEAN
+        u8 = np.clip(crop * 255.0, 0, 255).astype(np.uint8)
+        cv2.imwrite(str(dst), cv2.cvtColor(u8, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 95])
+        written += 1
+        if written % 2000 == 0:
+            print(f"extracted {written} clean crops...", flush=True)
+    print(f"clean_crops ready in {out_dir} ({written} newly written)", flush=True)
 
 
 def jitter_perspective(img, rng, max_px=1.8):
@@ -61,18 +98,20 @@ def blur_and_jpeg(rgb01, rng):
 
 
 class SurgeSynthDataset(Dataset):
-    def __init__(self, sim_items, foil_pool, p_sim=0.65, p_surge=0.27, epoch_len=56000):
+    def __init__(self, sim_items, foil_pool, p_sim=0.65, p_surge=0.27, epoch_len=56000, seed=7, epoch=0):
         self.sim_items = sim_items
         self.foil_pool = foil_pool
         self.p_sim = p_sim
         self.p_surge = p_surge
         self.epoch_len = epoch_len
+        self.seed = seed
+        self.epoch = epoch
 
     def __len__(self):
         return self.epoch_len
 
-    def __getitem__(self, _idx):
-        rng = np.random.default_rng()
+    def __getitem__(self, idx):
+        rng = np.random.default_rng((self.seed, self.epoch, idx))
         u = rng.random()
         if u < self.p_sim:
             f, row = self.sim_items[int(rng.integers(len(self.sim_items)))]
@@ -100,6 +139,10 @@ class SurgeSynthDataset(Dataset):
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--extract-clean-crops":
+        extract_clean_crops()
+        return
+
     run_name = sys.argv[1] if len(sys.argv) > 1 else "surge_synth"
     epochs = int(sys.argv[2]) if len(sys.argv) > 2 else 10
     lr = float(sys.argv[3]) if len(sys.argv) > 3 else 1.5e-4
@@ -107,15 +150,22 @@ def main():
     init_ckpt = Path(sys.argv[5]) if len(sys.argv) > 5 else Path("runs/art1/ep6.pt")
     extra_mask = Path(sys.argv[6]) if len(sys.argv) > 6 else None
 
+    if extra_mask is not None and not extra_mask.is_file():
+        raise SystemExit(f"Holdout mask file not found: {extra_mask}")
+
     run_dir = Path("runs") / run_name
     run_dir.mkdir(parents=True, exist_ok=True)
     dev = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
-    torch.manual_seed(7)
+    run_seed = 7
+    torch.manual_seed(run_seed)
 
     meta = json.loads(Path("data/train_rows.json").read_text())
     masked_names = {n.split(" // ")[0] for n in meta["test_names"]}
-    if extra_mask and extra_mask.exists():
-        masked_names |= {n.split(" // ")[0] for n in json.loads(extra_mask.read_text())}
+    if extra_mask is not None:
+        raw_extra = json.loads(extra_mask.read_text())
+        if not isinstance(raw_extra, list) or not all(isinstance(x, str) for x in raw_extra):
+            raise SystemExit(f"Holdout mask file must be a JSON array of card name strings: {extra_mask}")
+        masked_names |= {n.split(" // ")[0] for n in raw_extra}
 
     arts = json.loads(Path("bundle/arts.slim.json").read_text())
     cols = arts["columns"]
@@ -143,7 +193,13 @@ def main():
                 foil_pool.append((f, row))
 
     if not sim_items or not foil_pool:
-        raise SystemExit("Missing training crops in data/crops/ or data/clean_crops/")
+        raise SystemExit("Missing training crops in data/crops/ or data/clean_crops/ (run --extract-clean-crops first)")
+
+    leaked_sim = sum(1 for _, row in sim_items if gal_names[row] in masked_names)
+    leaked_foil = sum(1 for _, row in foil_pool if gal_names[row] in masked_names)
+    if leaked_sim or leaked_foil:
+        raise SystemExit(f"Holdout verification failed: leaked_sim={leaked_sim}, leaked_foil={leaked_foil}")
+    print(f"Verified zero holdout overlap: {len(sim_items)} sim crops, {len(foil_pool)} foil pool entries", flush=True)
 
     g = torch.from_numpy(gal).to(dev)
     mask_bias = torch.zeros(len(gal), device=dev)
@@ -159,10 +215,9 @@ def main():
     model.load_state_dict(torch.load(init_ckpt, map_location="cpu", weights_only=True))
     model.to(dev)
 
-    batch, scale, margin = 256, 30.0, 0.16
-    ds = SurgeSynthDataset(sim_items, foil_pool, p_sim=0.65, p_surge=0.27, epoch_len=56000)
-    dl = DataLoader(ds, batch_size=batch, shuffle=False, num_workers=4, drop_last=True, persistent_workers=True)
-    steps = epochs * len(dl)
+    batch, scale, margin, epoch_len = 256, 30.0, 0.16, 56000
+    steps_per_epoch = epoch_len // batch
+    steps = epochs * steps_per_epoch
     warm = min(250, steps // 10)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.LambdaLR(
@@ -172,6 +227,8 @@ def main():
     step = 0
     t0 = time.time()
     for ep in range(epochs):
+        ds = SurgeSynthDataset(sim_items, foil_pool, p_sim=0.65, p_surge=0.27, epoch_len=epoch_len, seed=run_seed, epoch=ep)
+        dl = DataLoader(ds, batch_size=batch, shuffle=False, num_workers=4, drop_last=True)
         model.train()
         tot, n = 0.0, 0
         for x, row, is_sim in dl:

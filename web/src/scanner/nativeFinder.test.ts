@@ -263,6 +263,19 @@ describe("the art at corners handed in", () => {
     expect(got.matches[0]!.score).toBeCloseTo(0.5);
   });
 
+  it("keeps a stronger leading upright read over a weaker leading half-turned read", async () => {
+    const log: string[] = [];
+    // Both orientations qualify for `leads`, but upright (0.69) beats half-turned (0.66):
+    // never replace a stronger upright read with a weaker upside-down read.
+    const r = await createRecognizer(fakeOrt(log, (q) => (q[0]! > 200 ? 0.66 : 0.69)), graphs, constants, arts);
+    log.length = 0;
+    const got = await r.matchAt(frame(), { quad: upright }, { turn: true });
+    expect(log).toEqual(["embed", "search", "embed", "search"]);
+    expect(got.turned).toBe(true);
+    expect(got.quad).toEqual(upright);
+    expect(got.matches[0]!.score).toBeCloseTo(0.69);
+  });
+
   it("doesn't read it both ways again while the doubtful card lies there, but does for another card", () => {
     const m = new TurnMemory();
     expect(m.first(upright)).toEqual({ quad: upright, known: false, name: null });

@@ -211,6 +211,16 @@ describe("which models the speed test times", () => {
       [["faster"], "bundle-detector", "yama-art-20261202-cascade"],
     ]);
     expect(speedConfigs(modelsOf(info({ detector: [bundleFinder], art: [bundleArt, yamaArt] })), {}).map((c) => c.roles)).toEqual([["yours", "defaults"]]);
+    // During rollout, if the 2 Dec whole model arrives before its cascade, fall back to the offered 18 Nov cascade for "faster".
+    const prevCascade = opt("yama-art-20261118-cascade");
+    const wholeDec = opt("yama-art-20261202");
+    const partial = info({ detector: [bundleFinder, yamaFinder], art: [bundleArt, yamaArt, prevCascade, wholeDec] });
+    partial.models!.art!.default = "yama-art-20261202";
+    expect(speedConfigs(modelsOf(partial), {}).map((c) => [c.roles, c.detector.id, c.art.id])).toEqual([
+      [["yours", "defaults"], "bundle-detector", "yama-art-20261202"],
+      [["faster"], "yama-corners-20261124", "yama-art-20261118-cascade"],
+      [["before"], "bundle-detector", "yama-art-20261118"],
+    ]);
   });
 
   it("the look this device runs, or the default when its look is off", () => {

@@ -305,11 +305,23 @@ CosFace (`s=30, m=0.16`) with all evaluation card names masked out, plus a teach
 (`anchor_w=2.0`) to the starting checkpoint on standard sleeved crops so non-foil score calibration
 holds.
 
+To build `data/clean_crops/` from `data/cards/` and `models/front.onnx`, run `--extract-clean-crops`
+first. Pass an explicit `extra_mask.json` (a JSON array of card names across all additional real
+evaluation sets beyond `data/train_rows.json`'s `test_names`) so every held-out evaluation card is
+masked from both training pools and CosFace logits (the script fails if a supplied mask path is
+missing and verifies zero overlap before training; the shipped 2 Dec run masked 477 front card names
+/ 3,439 gallery rows):
+
 ```sh
-.venv/bin/python <lab>/surge_synth_train.py surge_v5 10 1.5e-4 2.0 runs/art1/ep6.pt
+.venv/bin/python <lab>/surge_synth_train.py --extract-clean-crops
+.venv/bin/python <lab>/surge_synth_train.py surge_v5 10 1.5e-4 2.0 runs/art1/ep6.pt data/eval_holdout_names.json
 .venv/bin/python <lab>/export.py runs/surge_v5/ep6.pt models/yama-art-20261202.onnx
 .venv/bin/python <lab>/cascade.py models/yama-art-20261202.onnx models/yama-art-20261202-cascade.onnx
 ```
+
+Sampling is seeded per `(seed, epoch, index)` for reproducible reruns, while exact SHA-256
+reproducibility of the shipped ONNX files is from the published `yama-art-20261202.pt` checkpoint
+via `export.py` and `cascade.py`.
 
 **Checked 2 Dec 2026:** `export.py` matched PyTorch within `5.81e-07` (`sha256` `a8bd75db…`), and
 `cascade.py` matched the full ONNX graph with `0.0` max diff (`sha256` `a9545c3f…`). Both files
