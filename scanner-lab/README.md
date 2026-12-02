@@ -294,3 +294,24 @@ streaming hold behavior, OCR, printing selection, or the native two-cut cascade'
 candidate needs an exported-model parity check, no safety/control regressions, a larger independent
 surge evaluation and device replay before promotion. The finish labels are evaluation strata;
 this script trains art recognition, not a visual surge-versus-regular classifier.
+
+## Synthetic surge foil art training (`yama-art-20261202.onnx`)
+
+`surge_synth_train.py` fine-tunes `yama-art-20261118` against the frozen gallery using 65% existing
+`sim.py` sleeved/glare crops (`data/crops/`), 27% three-mode synthetic surge foils (`sim.surge_foil`
+on clean `front.onnx` crops in `data/clean_crops/`), and 8% heavy traditional foil glare
+(`sim.heavy_foil_glare`), oversampling tall/extended frames 3× in the foil pool. It uses pure
+CosFace (`s=30, m=0.16`) with all evaluation card names masked out, plus a teacher cosine anchor
+(`anchor_w=2.0`) to the starting checkpoint on standard sleeved crops so non-foil score calibration
+holds.
+
+```sh
+.venv/bin/python <lab>/surge_synth_train.py surge_v5 10 1.5e-4 2.0 runs/art1/ep6.pt
+.venv/bin/python <lab>/export.py runs/surge_v5/ep6.pt models/yama-art-20261202.onnx
+.venv/bin/python <lab>/cascade.py models/yama-art-20261202.onnx models/yama-art-20261202-cascade.onnx
+```
+
+**Checked 2 Dec 2026:** `export.py` matched PyTorch within `5.81e-07` (`sha256` `a8bd75db…`), and
+`cascade.py` matched the full ONNX graph with `0.0` max diff (`sha256` `a9545c3f…`). Both files
+and the checkpoint (`yama-art-20261202.pt`, `sha256` `5244273c…`) are attached to GitHub release
+`scanner-art-20261202` (MPL-2.0); full held-out numbers are in [docs/scanner.md](../docs/scanner.md#surge-foils-2026-12-02).

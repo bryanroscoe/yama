@@ -250,6 +250,19 @@ describe("the art at corners handed in", () => {
     expect(again.turned).toBeUndefined();
   });
 
+  it("keeps the finder's upright orientation when both ways round are low-confidence misses", async () => {
+    const log: string[] = [];
+    // Two noisy ~0.50 misses (e.g. a glary surge foil): half-turn scores 0.54 vs 0.50,
+    // which must not flip the quad upside down and break downstream title/collector OCR.
+    const r = await createRecognizer(fakeOrt(log, (q) => (q[0]! > 200 ? 0.54 : 0.5)), graphs, constants, arts);
+    log.length = 0;
+    const got = await r.matchAt(frame(), { quad: upright }, { turn: true });
+    expect(log).toEqual(["embed", "search", "embed", "search"]);
+    expect(got.turned).toBe(true);
+    expect(got.quad).toEqual(upright);
+    expect(got.matches[0]!.score).toBeCloseTo(0.5);
+  });
+
   it("doesn't read it both ways again while the doubtful card lies there, but does for another card", () => {
     const m = new TurnMemory();
     expect(m.first(upright)).toEqual({ quad: upright, known: false, name: null });

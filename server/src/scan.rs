@@ -179,9 +179,9 @@ pub(crate) const QUERY_MODEL: ModelOption = ModelOption {
 /// the real photos and the held-out simulated captures, the art match about four times faster on one
 /// WASM thread (docs/scanner.md, "Speed"). Made by `scanner-lab/cascade.py` from QUERY_MODEL's file
 /// (MPL-2.0, as that file is). A web build from before `cuts` can't run it, so it's listed only to
-/// apps that say they can (`needs`), and never served as `files.embed`. The art slot's default
-/// since 22 Nov 2026 (docs/scanner.md, "The faster models as the defaults"): an app that can't feed
-/// `cuts`, and `files.embed`, get QUERY_MODEL in its place (`STANDS_IN`).
+/// apps that say they can (`needs`), and never served as `files.embed`. The art slot's default from
+/// 22 Nov to 2 Dec 2026 (docs/scanner.md, "The faster models as the defaults"); since then an option,
+/// and what stands in for QUERY_SURGE_CASCADE while it downloads or if withdrawn (`STANDS_IN`).
 pub(crate) const QUERY_CASCADE: ModelOption = ModelOption {
     slot: Slot::Art,
     id: "yama-art-20261118-cascade",
@@ -193,6 +193,54 @@ pub(crate) const QUERY_CASCADE: ModelOption = ModelOption {
         url: "https://github.com/bryanroscoe/yama/releases/download/scanner-models-20261120/yama-art-20261118-cascade.onnx",
         bytes: 5_140_073,
         sha256: "103b3d9af4982466ae3d69fb1528f2a82f23cb411bda32c4b2ec782f60d1048b",
+    },
+    recogniser: Some(RECOGNISER_20261026),
+    default: false,
+    base: false,
+    needs: Some("cuts"),
+    settles: false,
+};
+
+/// Yama's query embedder trained on synthetic surge foils and heavy foil glare (docs/scanner.md,
+/// "Surge foils", 2 Dec 2026; `scanner-lab/surge_synth_train.py`): `QUERY_MODEL` fine-tuned further
+/// on sleeved captures (65%), three-mode synthetic surge foils (27%) and heavy traditional foil
+/// glare (8%), with a teacher anchor on standard sleeved crops and all held-out evaluation cards
+/// masked out. Same inputs and output as `QUERY_MODEL`; stands in for `QUERY_SURGE_CASCADE` on
+/// apps that can't feed `cuts` and as `files.embed`. Derived from ManaVault's MPL-2.0 weights.
+pub(crate) const QUERY_SURGE: ModelOption = ModelOption {
+    slot: Slot::Art,
+    id: "yama-art-20261202",
+    label: "Yama's art model, 2 Dec",
+    note: "Trained on synthetic surge foils and heavy foil glare too: on 34 real surge foil scans one photo's art is lock-eligible on 56% of cards (top-1 82%) against 38% (62%) for 18 Nov, with 0 wrong.",
+    licence: Some("MPL-2.0"),
+    source: Source::File {
+        prefix: "query",
+        url: "https://github.com/bryanroscoe/yama/releases/download/scanner-art-20261202/yama-art-20261202.onnx",
+        bytes: 5_139_404,
+        sha256: "a8bd75db96d5108696bcf0859226515fb8d0ce12d204060368aa262e3cbc561a",
+    },
+    recogniser: Some(RECOGNISER_20261026),
+    default: false,
+    base: false,
+    needs: None,
+    settles: false,
+};
+
+/// The same weights as `QUERY_SURGE` with the `cuts` input (two cuts first, `scanner-lab/cascade.py`).
+/// The art slot's default since 2 Dec 2026: apps that can't feed `cuts` get `QUERY_SURGE`, and until
+/// the 2 Dec files finish downloading after a deploy (or if withdrawn), `QUERY_CASCADE` / `QUERY_MODEL`
+/// stand in (`STANDS_IN`).
+pub(crate) const QUERY_SURGE_CASCADE: ModelOption = ModelOption {
+    slot: Slot::Art,
+    id: "yama-art-20261202-cascade",
+    label: "Yama's art model, 2 Dec, two cuts first",
+    note: "The 2 Dec surge-foil model, matching modern and old frames first and rarer frames only when needed: 56% lock-eligible on 34 real surge foils (76% on 38 public surge foils), 0 wrong, at cascade speed.",
+    licence: Some("MPL-2.0"),
+    source: Source::File {
+        prefix: "query",
+        url: "https://github.com/bryanroscoe/yama/releases/download/scanner-art-20261202/yama-art-20261202-cascade.onnx",
+        bytes: 5_140_073,
+        sha256: "a9545c3fbf025de71194ec2b1262f4ada57c0d9da4f394ce163da24fcf4f3c92",
     },
     recogniser: Some(RECOGNISER_20261026),
     default: true,
@@ -460,7 +508,7 @@ const LOCK_SURE: ModelOption = ModelOption {
 };
 
 /// Every option the server knows, by slot. The app is offered those on offer (`offered`).
-pub(crate) const MODELS: &[&ModelOption] = &[&BUNDLE_DETECTOR, &CORNERS_MODEL, &CORNERS_PILES, &BUNDLE_ART, &QUERY_MODEL, &QUERY_CASCADE, &LOOK_OFF, &LOOK_V0, &LOOK_V1, &LOOK_V1_SURE, &TEXT_AUTO, &TEXT_MLKIT, &TEXT_PADDLE, &TEXT_TESSERACT, &LOCK_LEAD, &LOCK_LEAD_GATE, &LOCK_SURE];
+pub(crate) const MODELS: &[&ModelOption] = &[&BUNDLE_DETECTOR, &CORNERS_MODEL, &CORNERS_PILES, &BUNDLE_ART, &QUERY_MODEL, &QUERY_CASCADE, &QUERY_SURGE, &QUERY_SURGE_CASCADE, &LOOK_OFF, &LOOK_V0, &LOOK_V1, &LOOK_V1_SURE, &TEXT_AUTO, &TEXT_MLKIT, &TEXT_PADDLE, &TEXT_TESSERACT, &LOCK_LEAD, &LOCK_LEAD_GATE, &LOCK_SURE];
 
 impl ModelOption {
     /// Its file in the bundle's folder, if it has one. A file of ours is never `embed.onnx`, which
@@ -553,7 +601,14 @@ pub(crate) async fn offered(off: &Withdrawn, dir: &Path, manifest: Option<&serde
 /// alone leaves apps that settle on `look-v1-sure`, the same weights: withdraw both if the weights
 /// are at fault), an app that can't feed the cascade its `cuts` runs the same model whole, and the pile finder
 /// still downloading after a deploy leaves phones on the 20 Nov finder, not the bundle's.
-const STANDS_IN: &[(&str, &str)] = &[("look-v1-sure", "look-v1"), ("look-v1", "look-v0"), ("yama-art-20261118-cascade", "yama-art-20261118"), ("yama-corners-20261124", "yama-corners-20261120")];
+const STANDS_IN: &[(&str, &str)] = &[
+    ("look-v1-sure", "look-v1"),
+    ("look-v1", "look-v0"),
+    ("yama-art-20261202-cascade", "yama-art-20261202"),
+    ("yama-art-20261202", "yama-art-20261118-cascade"),
+    ("yama-art-20261118-cascade", "yama-art-20261118"),
+    ("yama-corners-20261124", "yama-corners-20261120"),
+];
 
 /// The option a slot runs unless the app chooses another: its default if on offer, else what
 /// stands in for it (`STANDS_IN`, in turn), else its base, else the first on offer.
@@ -1592,8 +1647,66 @@ mod tests {
         let said = |file: &str| format!("{BUNDLE_VERSION}/{file}");
         let cfg = testutil::config();
         assert_eq!(recorded_version(&cfg, Some(&said("query-103b3d9af498.onnx"))).await, format!("{BUNDLE_VERSION}+yama-art-20261118-cascade"));
-        let kept = recorded_models(Some(&serde_json::json!({"detector": "yama-corners-20261120", "art": "yama-art-20261118-cascade", "zzz": "x"}))).unwrap();
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&kept).unwrap(), serde_json::json!({"detector": "yama-corners-20261120", "art": "yama-art-20261118-cascade"}));
+        assert_eq!(recorded_version(&cfg, Some(&said("query-a8bd75db96d5.onnx"))).await, format!("{BUNDLE_VERSION}+yama-art-20261202"));
+        assert_eq!(recorded_version(&cfg, Some(&said("query-a9545c3fbf02.onnx"))).await, format!("{BUNDLE_VERSION}+yama-art-20261202-cascade"));
+        let kept = recorded_models(Some(&serde_json::json!({"detector": "yama-corners-20261120", "art": "yama-art-20261202-cascade", "zzz": "x"}))).unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&kept).unwrap(), serde_json::json!({"detector": "yama-corners-20261120", "art": "yama-art-20261202-cascade"}));
+    }
+
+    #[tokio::test]
+    async fn the_surge_art_model_is_the_default_once_here_and_falls_back_through_18_nov() {
+        let data = tempfile::tempdir().unwrap();
+        let dir = ready_bundle(data.path(), RECOGNISER);
+        let pool = crate::db::test_pool().await;
+        let (_, token) = testutil::user(&pool, "surge@example.com").await;
+        let app_with = |withdrawn: &[&str]| {
+            let pool = pool.clone();
+            let mut cfg = testutil::config();
+            cfg.data_dir = data.path().to_path_buf();
+            cfg.offline = true;
+            cfg.scan_withdrawn = withdrawn.iter().map(|s| s.to_string()).collect();
+            async move { crate::routes::app(testutil::state_with(cfg, pool).await) }
+        };
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let file = |o: &ModelOption| format!("/scan-bundle/{BUNDLE_VERSION}/{}", o.file().unwrap());
+
+        for o in [&QUERY_MODEL, &QUERY_CASCADE] {
+            std::fs::write(dir.join(o.file().unwrap()), vec![0u8; o.bytes().unwrap() as usize]).unwrap();
+        }
+        let app = app_with(&[]).await;
+        // Before 2 Dec finishes downloading, 18 Nov cascade / whole stand in seamlessly.
+        let (_, info) = testutil::send(&app, Method::GET, "/api/scan/bundle?can=cuts", Some(&token), None).await;
+        assert_eq!(slot(&info, "art"), (ids(&["bundle", "yama-art-20261118", "yama-art-20261118-cascade"]), "yama-art-20261118-cascade".into()));
+        assert_eq!(info["files"]["embed"], file(&QUERY_MODEL).as_str());
+
+        // Once 2 Dec files are here: cascade is default for `can=cuts`, whole is default for older apps and `files.embed`.
+        for o in [&QUERY_SURGE, &QUERY_SURGE_CASCADE] {
+            std::fs::write(dir.join(o.file().unwrap()), vec![0u8; o.bytes().unwrap() as usize]).unwrap();
+        }
+        let (_, info) = testutil::send(&app, Method::GET, "/api/scan/bundle?can=cuts", Some(&token), None).await;
+        assert_eq!(
+            slot(&info, "art"),
+            (ids(&["bundle", "yama-art-20261118", "yama-art-20261118-cascade", "yama-art-20261202", "yama-art-20261202-cascade"]), "yama-art-20261202-cascade".into())
+        );
+        assert_eq!(info["files"]["embed"], file(&QUERY_SURGE).as_str());
+
+        let (_, info) = testutil::send(&app, Method::GET, "/api/scan/bundle", Some(&token), None).await;
+        assert_eq!(slot(&info, "art"), (ids(&["bundle", "yama-art-20261118", "yama-art-20261202"]), "yama-art-20261202".into()));
+        let mut cfg = testutil::config();
+        cfg.data_dir = data.path().to_path_buf();
+        cfg.offline = true;
+        assert_eq!(recorded_version(&cfg, None).await, format!("{BUNDLE_VERSION}+yama-art-20261202"));
+
+        // Withdrawing 2 Dec cascade falls back to 2 Dec whole; withdrawing both falls back to 18 Nov cascade.
+        let no_cascade = app_with(&["yama-art-20261202-cascade"]).await;
+        let (_, info) = testutil::send(&no_cascade, Method::GET, "/api/scan/bundle?can=cuts", Some(&token), None).await;
+        assert_eq!(slot(&info, "art").1, "yama-art-20261202");
+
+        let no_surge = app_with(&["yama-art-20261202-cascade", "yama-art-20261202"]).await;
+        let (_, info) = testutil::send(&no_surge, Method::GET, "/api/scan/bundle?can=cuts", Some(&token), None).await;
+        assert_eq!(slot(&info, "art").1, "yama-art-20261118-cascade");
+        let (_, info) = testutil::send(&no_surge, Method::GET, "/api/scan/bundle", Some(&token), None).await;
+        assert_eq!(slot(&info, "art").1, "yama-art-20261118");
     }
 
     #[test]

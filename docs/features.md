@@ -212,6 +212,8 @@ The set symbol (since 28 Nov 2026): when the printing look, which reads mostly t
 
 Old cards (since 28 Nov 2026): when every printing to choose from is from before collector numbers (Exodus, 1998), the scanner doesn't read the line or ask for a close-up; it lists them closest look first for a tap ([plans/old-card-scanning.md](plans/old-card-scanning.md)).
 
+Surge foils (since 2 Dec 2026): the default art model (`yama-art-20261202-cascade`; 18 Nov stays an option in Scan settings, Models) is trained on synthetic surge foils and heavy foil glare too, upright cards are no longer flipped 180° on two noisy low-score art reads, and text-box surge foil streaks are detected internally so the added chip shows ", surge foil" when the printing supports it ([scanner.md](scanner.md#surge-foils-2026-12-02)).
+
 In the Android app's own camera, Scan settings has an Exposure slider, from the camera's darkest to its brightest in its own steps: kept on the device and set each time the camera opens, and lower keeps a foil's art from blowing out under its sheen (since 23 Nov 2026, night, app 0.2.108; [scanner.md](scanner.md), "The camera source, and the app's own camera").
 
 ## Collection

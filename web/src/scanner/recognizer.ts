@@ -12,7 +12,7 @@ import { isCardBack } from "./cardBack";
 import { artGlare } from "./glare";
 import { cardSheen, type Sheen } from "./foil";
 import { cardShaped } from "./cardShape";
-import { artLead, LEAD_MARGIN } from "./fuse";
+import { artLead, LEAD_MARGIN, leads } from "./fuse";
 import { cardThumb, frameSharpness } from "./gateFrame";
 import { fromBase64, galleryOf, readGallery, upTo, type Gallery } from "./gallery";
 import type { Point, Quad, RgbaImage } from "./types";
@@ -247,6 +247,14 @@ export interface OrtLike {
  */
 export const FIRST_STAGE = ["modern", "old"];
 export const FIRST_FLOOR = 0.7;
+/**
+ * When `matchAt` tries a card turned half round because upright didn't settle, only flip the
+ * finder's orientation when the turned read settles, leads, or reaches at least TURN_FLOOR and
+ * beats upright by TURN_MARGIN. Two noisy ~0.50 misses (e.g. a glary surge foil) must not flip
+ * an upright card upside down and break title/collector OCR.
+ */
+export const TURN_FLOOR = 0.62;
+export const TURN_MARGIN = 0.05;
 interface Session {
   readonly inputNames: readonly string[];
   run(feeds: Record<string, unknown>): Promise<Record<string, { data: unknown }>>;
@@ -672,7 +680,10 @@ export async function createRecognizer(
       const other = halfTurn(quad);
       const { cuts: otherCuts, ...again } = await match(frame, other, runs, remote);
       turned = true;
-      if ((again.matches[0]?.score ?? -Infinity) > (top?.score ?? -Infinity)) {
+      const againTop = again.matches[0]?.score ?? -Infinity;
+      const topScore = top?.score ?? -Infinity;
+      const againLeads = !!again.matches[0] && leads(againTop, artLead(again.matches));
+      if (settles(again.matches) || againLeads || (againTop >= TURN_FLOOR && againTop - topScore >= TURN_MARGIN)) {
         quad = other;
         found = again;
         cuts = otherCuts;

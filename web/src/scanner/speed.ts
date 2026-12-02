@@ -22,7 +22,7 @@ export const FRAMES_PER_CARD = 4;
  * default (docs/scanner.md, "Cards on a pile, and their borders"), which stands in for it until it's here.
  */
 export const FAST_DETECTOR = "yama-corners-20261124";
-export const FAST_ART = "yama-art-20261118-cascade";
+export const FAST_ART = "yama-art-20261202-cascade";
 /**
  * The defaults before the faster ones took their place (22 Nov 2026: docs/scanner.md, "The faster
  * models as the defaults"), timed too where they aren't the defaults, so a device still sees what

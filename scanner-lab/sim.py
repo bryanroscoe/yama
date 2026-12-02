@@ -65,6 +65,115 @@ def foil(rng, img):
     return out
 
 
+def surge_foil(rng, img):
+    """Physically faithful MTG surge foil optics on float32 RGB in [0, 1].
+    Covers three real-camera regimes observed on Bryan's Dec 1 scans and independent surge photos:
+    metallic dulling with sparse diagonal flashes, heavy blown-out specular hotspot with metallic
+    micro-grain, and full parallel diagonal iridescent surge streaks.
+    """
+    h, w = img.shape[:2]
+    out = img.copy()
+    mode = rng.choice(["dull_sparse", "hotspot_grain", "full_surge"], p=[0.30, 0.35, 0.35])
+
+    if mode == "dull_sparse":
+        contrast = rng.uniform(0.45, 0.80)
+        mid = rng.uniform(0.28, 0.46)
+        out = np.clip((out - 0.5) * contrast + mid, 0, 1) ** np.float32(rng.uniform(1.0, 1.35))
+        desat = rng.uniform(0.15, 0.45)
+    else:
+        out = np.clip(out * np.float32(rng.uniform(0.55, 0.94)), 0, 1) ** np.float32(rng.uniform(1.02, 1.48))
+        desat = rng.uniform(0.0, 0.30)
+
+    gray = (0.299 * out[..., 0] + 0.587 * out[..., 1] + 0.114 * out[..., 2])[..., None]
+    out = out * (1.0 - desat) + gray * desat
+    tint = np.array([rng.uniform(0.84, 1.16), rng.uniform(0.90, 1.10), rng.uniform(0.78, 1.18)], np.float32)
+    tint /= tint.mean()
+    out = np.clip(out * tint, 0, 1)
+
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    xn, yn = xx / max(w, 1), yy / max(h, 1)
+    ang = np.deg2rad(rng.uniform(30, 62) * (1 if rng.random() < 0.85 else -1))
+    u = xn * np.cos(ang) + yn * np.sin(ang)
+    v = -xn * np.sin(ang) + yn * np.cos(ang)
+
+    gentle_curve = rng.uniform(0.002, 0.020) * np.sin(2 * np.pi * v * rng.uniform(0.35, 1.1) + rng.uniform(0, 2 * np.pi))
+    micro_rip = rng.uniform(0.002, 0.008) * (smooth_field(rng, h, w, rng.uniform(3.0, 6.0)) - 0.5)
+    u_w = u + gentle_curve + micro_rip
+
+    n_streaks = int(rng.integers(1, 5)) if mode == "dull_sparse" else int(rng.integers(2, 9))
+    streak_mask = np.zeros((h, w), np.float32)
+    for _ in range(n_streaks):
+        u0 = rng.uniform(-0.15, 1.15)
+        v0 = rng.uniform(-0.25, 1.15)
+        width_u = rng.uniform(0.007, 0.038)
+        len_v = rng.uniform(0.10, 0.48) if mode == "dull_sparse" else rng.uniform(0.15, 0.95)
+        amp = rng.uniform(0.35, 1.0)
+        du = (u_w - u0) / width_u
+        dv = (v - v0) / len_v
+        streak_mask = np.maximum(streak_mask, amp * np.exp(-0.5 * (du * du + dv * dv)))
+
+    tex = smooth_field(rng, h, w, rng.uniform(6.0, 14.0))
+    streak_mask = np.clip(streak_mask * (0.60 + 0.60 * tex), 0, 1)
+
+    base_hue = rng.uniform(0.0, 1.0)
+    hue_slope_u = rng.uniform(0.18, 1.35)
+    hue_slope_v = rng.uniform(0.20, 1.15) * (1 if rng.random() < 0.5 else -1)
+    hue_t = (base_hue + u_w * hue_slope_u + v * hue_slope_v) % 1.0
+    hue_u8 = (hue_t * 179.0).astype(np.uint8)
+    rainbow = cv2.cvtColor(np.dstack([hue_u8, np.full_like(hue_u8, int(rng.uniform(205, 255))), np.full_like(hue_u8, 255)]), cv2.COLOR_HSV2RGB).astype(np.float32) / 255.0
+
+    k_screen = rng.uniform(0.50, 1.15)
+    k_over = rng.uniform(0.10, 0.60) * (streak_mask ** 1.35)[..., None]
+    screened = 1.0 - (1.0 - out) * (1.0 - np.clip(rainbow * streak_mask[..., None] * k_screen, 0, 0.96))
+    out = screened * (1.0 - k_over) + rainbow * k_over
+
+    spec_prob = 0.95 if mode == "hotspot_grain" else 0.65
+    if rng.random() < spec_prob:
+        cx, cy = rng.uniform(0.0, 1.0) * w, rng.uniform(0.0, 1.0) * h
+        if mode == "hotspot_grain":
+            sx, sy = rng.uniform(0.18, 0.48) * w, rng.uniform(0.18, 0.48) * h
+            spec_str = rng.uniform(0.55, 1.45)
+        else:
+            sx, sy = rng.uniform(0.12, 0.35) * w, rng.uniform(0.12, 0.35) * h
+            spec_str = rng.uniform(0.20, 0.85)
+        ang_b = rng.uniform(0, np.pi)
+        dx, dy = xx - cx, yy - cy
+        rx = dx * np.cos(ang_b) + dy * np.sin(ang_b)
+        ry = -dx * np.sin(ang_b) + dy * np.cos(ang_b)
+        spec = np.exp(-0.5 * ((rx / sx) ** 2 + (ry / sy) ** 2))
+        spec_col = np.array([rng.uniform(0.92, 1.0), rng.uniform(0.84, 0.99), rng.uniform(0.62, 0.98)], np.float32)
+        out = out + spec[..., None] * spec_col * spec_str
+        grain = rng.normal(0.0, 1.0, (h, w)).astype(np.float32)
+        grain_amp = rng.uniform(0.025, 0.095) * (0.20 + 0.80 * np.maximum(spec, streak_mask))
+        out = out + grain[..., None] * grain_amp[..., None]
+
+    illum = 0.65 + 0.50 * smooth_field(rng, h, w, rng.uniform(1.2, 2.5))
+    out = out * illum[..., None]
+    if rng.random() < 0.30:
+        haze = rng.uniform(0.03, 0.18) * smooth_field(rng, h, w, 2.0)[..., None]
+        out = out * (1.0 - haze) + haze
+    return np.clip(out, 0, 1).astype(np.float32)
+
+
+def heavy_foil_glare(rng, img):
+    """Stronger traditional foil sheen, metallic darkening and specular glare on float32 RGB in [0, 1]."""
+    h, w = img.shape[:2]
+    out = np.clip(img * np.float32(rng.uniform(0.62, 0.96)), 0, 1) ** np.float32(rng.uniform(1.0, 1.40))
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    a = rng.uniform(0, np.pi)
+    t = (xx * np.cos(a) + yy * np.sin(a)) / max(h, w) * rng.uniform(0.7, 2.8) + rng.uniform(0, 1)
+    hue = ((t % 1.0) * 179.0).astype(np.uint8)
+    rainbow = cv2.cvtColor(np.dstack([hue, np.full_like(hue, int(rng.uniform(165, 240))), np.full_like(hue, 255)]), cv2.COLOR_HSV2RGB).astype(np.float32) / 255.0
+    k = rng.uniform(0.22, 0.65) * smooth_field(rng, h, w, rng.uniform(1.5, 3.8))[..., None]
+    out = 1.0 - (1.0 - out) * (1.0 - np.clip(rainbow * k, 0, 0.90))
+    if rng.random() < 0.75:
+        cx, cy = rng.uniform(0.0, 1.0) * w, rng.uniform(0.0, 1.0) * h
+        sx, sy = rng.uniform(0.15, 0.45) * w, rng.uniform(0.15, 0.45) * h
+        spec = np.exp(-0.5 * (((xx - cx) / sx) ** 2 + ((yy - cy) / sy) ** 2))
+        out = out + spec[..., None] * rng.uniform(0.25, 1.0)
+    return np.clip(out, 0, 1).astype(np.float32)
+
+
 def background(rng, h, w):
     kind = rng.choice(["box", "table", "mat", "paper", "hand"], p=[0.4, 0.2, 0.15, 0.1, 0.15])
     if kind == "box":
