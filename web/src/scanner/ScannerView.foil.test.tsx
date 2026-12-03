@@ -191,6 +191,17 @@ describe("foil by its sheen", { timeout: 20_000 }, () => {
     expect(flipped[1]).toEqual([accepted[0], "foil"]);
   });
 
+  it("files a rainbow over two hues as foil, unsure (Bryan's Beam Me Up foils, 3 Dec 2026)", async () => {
+    // Red Alert! (TRK 169), a foil: spread 24.1 over two hues, which the three-hue rule filed as regular.
+    cam.sheen = { spread: 24.1, hues: 2 };
+    const accepted: ScanCandidate[] = [];
+    scan({ accepted, flipped: [] });
+    await until(() => (accepted.length === 1 ? true : null), "the card filed");
+    expect(accepted[0]!.finish).toBe("foil");
+    expect(accepted[0]!.foil).toMatchObject({ foil: true, sure: false, weakFrames: accepted[0]!.foil!.foilFrames });
+    await until(() => (chip().includes("Added Arcane Signet (EOC 101), foil?, $3.00") ? true : null), "the unsure foil said");
+  });
+
   it("files a plain card as regular, with Foil beside Undo for when it is one", async () => {
     const accepted: ScanCandidate[] = [];
     const flipped: [ScanCandidate, string][] = [];
