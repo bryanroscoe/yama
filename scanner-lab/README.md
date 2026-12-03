@@ -256,6 +256,19 @@ the outputs the repository's parity test compares with, one file per model
 byte for byte with onnxruntime 1.32). The look models' training scripts and their guide
 are [LOOK.md](LOOK.md)'s; the real-photo replay's inputs stay in the lab: they are people's data.
 
+## Foil by its sheen on real photos
+
+`foil_eval.py` measures each scan photo's text box as `web/src/scanner/foil.ts` does (spread and
+hues; `test_foil_eval.py` checks the port against `foil.test.ts`'s frames) and scores the photos'
+finishes under the rule before 3 Dec 2026 and the shipped one, overall, by the corpus name split
+and by label source. Labels are a JSON object keyed by photo id, `{ "finish": "foil" | "nonfoil",
+"source": "..." }`: a finish a person checked, or the collection's where the owner holds that
+printing in one finish only. Keep labels, printings and `--out` private, with the corpus.
+
+```sh
+python <lab>/foil_eval.py --corpus data/corpus --labels labels.json --printings printings.json
+```
+
 ## Surge foil real-photo training
 
 `corpus_dataset.py` records a copy's finish subtype separately from its printing's promo tag.

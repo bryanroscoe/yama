@@ -9,6 +9,13 @@
 //   foil's rainbow spans several. Spread FOIL_SPREAD or more over FOIL_HUES or more hues called 20 of
 //   24 foils foil and 3 of 290 non-foils (one of them a foil filed as non-foil, two cut upside down).
 //   On 125 sleeved photos from 15 Nov it called 5 foil, all five plainly foils.
+// - Two hues are enough over a wider spread (3 Dec 2026, Bryan: "It looks like YOLO missed quite a
+//   few"): of 16 text-box foils he checked by hand, the three-hue rule called 6 foil on their saved
+//   photos; most of the rest showed their rainbow over two hues, spread 12 to 27 (a coloured box
+//   under the flashlight). FOIL_WEAK_SPREAD or more over FOIL_WEAK_HUES or more called 13 of the 16,
+//   and none of the 96 non-foils checked with them. A frame that only this rule calls foil is never
+//   sure ("foil?"): a two-coloured text box (a dual land) spreads over two hues too (docs/scanner.md,
+//   "Foils the sheen missed").
 // - A printing with no text box (full art, borderless) has art where the box would be: not judged.
 
 import type { Quad, RgbaImage } from "./types";
@@ -21,6 +28,9 @@ const GY = 12;
 export const FOIL_SPREAD = 10;
 /** And over this many hues (60° sectors of the paper's colour away from its own cast). */
 export const FOIL_HUES = 3;
+/** A wider spread over fewer hues: foil, but never sure on its own (see the notes at the top). */
+export const FOIL_WEAK_SPREAD = 12;
+export const FOIL_WEAK_HUES = 2;
 /** A hue counts with this share of the paper's points at least HUE_CHROMA away from its cast. */
 const HUE_SHARE = 0.06;
 const HUE_CHROMA = 10;
@@ -145,11 +155,17 @@ export function cardSheen(img: RgbaImage, quad: Quad): Sheen {
   return { spread, hues, diagExcess, diagAniso };
 }
 
-/** One frame that looks foil. */
-export const looksFoil = (s: Sheen) => s.spread >= FOIL_SPREAD && s.hues >= FOIL_HUES;
+/** One frame whose rainbow spans several hues: a foil, and the evidence that can make it sure. */
+export const looksFoilStrongly = (s: Sheen) => s.spread >= FOIL_SPREAD && s.hues >= FOIL_HUES;
 
-/** One frame whose text-box sheen shows surge foil's sharp diagonal iridescent streaks. */
-export const looksSurgeFoil = (s: Sheen) => looksFoil(s) && (s.diagExcess ?? 0) >= SURGE_EXCESS && (s.diagAniso ?? 0) >= SURGE_ANISO;
+/** One frame that looks foil: several hues, or a wider spread over two. */
+export const looksFoil = (s: Sheen) => looksFoilStrongly(s) || (s.spread >= FOIL_WEAK_SPREAD && s.hues >= FOIL_WEAK_HUES);
+
+/**
+ * One frame whose text-box sheen shows surge foil's sharp diagonal iridescent streaks (on top of the
+ * several-hue rule it was calibrated with on 2 Dec 2026).
+ */
+export const looksSurgeFoil = (s: Sheen) => looksFoilStrongly(s) && (s.diagExcess ?? 0) >= SURGE_EXCESS && (s.diagAniso ?? 0) >= SURGE_ANISO;
 
 /** Whether a printing has a text box to judge (not full art, not borderless). */
 export const hasTextBox = (t: { full_art?: boolean | null; border_color?: string | null } | null | undefined) => !t || (!t.full_art && t.border_color !== "borderless");
@@ -158,7 +174,7 @@ export const hasTextBox = (t: { full_art?: boolean | null; border_color?: string
 export interface FoilVerdict {
   /** It looks foil on at least one frame. */
   foil: boolean;
-  /** Sure: on two frames or more, or over four hues or more on one. */
+  /** Sure: on two frames or more over several hues, or over four hues or more on one. */
   sure: boolean;
   /** Frames judged, and of them how many looked foil. */
   frames: number;
@@ -170,16 +186,21 @@ export interface FoilVerdict {
   subtype?: FoilSubtype;
   /** Frames that showed surge foil's diagonal streak signature. */
   surgeFrames?: number;
+  /** Of the frames that looked foil, those that only did over two hues (FOIL_WEAK_*): never sure on their own. */
+  weakFrames?: number;
 }
 
 /** The sheen of the frames of the card in view, until it's filed or gone. */
 export class SheenWatch {
   private n = 0;
   private yes = 0;
+  /** Frames that looked foil over several hues (`looksFoilStrongly`). */
+  private strong = 0;
   private surge = 0;
   private spread = 0;
-  /** The most hues on a frame that looked foil, and on any frame. */
+  /** The most hues on a frame that looked foil, on one that looked it strongly, and on any frame. */
   private foilHues = 0;
+  private strongHues = 0;
   private anyHues = 0;
 
   add(s: Sheen | null | undefined): void {
@@ -188,6 +209,10 @@ export class SheenWatch {
     if (looksFoil(s)) {
       this.yes += 1;
       this.foilHues = Math.max(this.foilHues, s.hues);
+      if (looksFoilStrongly(s)) {
+        this.strong += 1;
+        this.strongHues = Math.max(this.strongHues, s.hues);
+      }
       if (looksSurgeFoil(s)) this.surge += 1;
     }
     this.spread = Math.max(this.spread, s.spread);
@@ -198,21 +223,24 @@ export class SheenWatch {
     const foil = this.yes > 0;
     return {
       foil,
-      sure: foil && (this.yes >= 2 || this.foilHues >= FOIL_HUES + 1),
+      sure: this.strong >= 2 || this.strongHues >= FOIL_HUES + 1,
       frames: this.n,
       foilFrames: this.yes,
       spread: Math.round(this.spread * 10) / 10,
       hues: foil ? this.foilHues : this.anyHues,
       ...(this.surge > 0 ? { subtype: "surgefoil" as const, surgeFrames: this.surge } : {}),
+      ...(this.yes > this.strong ? { weakFrames: this.yes - this.strong } : {}),
     };
   }
 
   reset(): void {
     this.n = 0;
     this.yes = 0;
+    this.strong = 0;
     this.surge = 0;
     this.spread = 0;
     this.foilHues = 0;
+    this.strongHues = 0;
     this.anyHues = 0;
   }
 }

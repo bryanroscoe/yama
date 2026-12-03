@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardSheen, FOIL_HUES, FOIL_SPREAD, hasTextBox, lab, looksFoil, looksSurgeFoil, SheenWatch, SURGE_ANISO, SURGE_EXCESS } from "./foil";
+import { cardSheen, FOIL_HUES, FOIL_SPREAD, FOIL_WEAK_HUES, FOIL_WEAK_SPREAD, hasTextBox, lab, looksFoil, looksFoilStrongly, looksSurgeFoil, SheenWatch, SURGE_ANISO, SURGE_EXCESS } from "./foil";
 import type { Quad, RgbaImage } from "./types";
 
 const W = 300;
@@ -55,9 +55,21 @@ describe("a card's sheen (foil.ts)", () => {
   });
 
   it("needs both the spread and several hues: one strong cast isn't a foil", () => {
-    expect(looksFoil({ spread: FOIL_SPREAD + 20, hues: FOIL_HUES - 1 })).toBe(false);
+    expect(looksFoil({ spread: FOIL_SPREAD + 20, hues: 1 })).toBe(false);
     expect(looksFoil({ spread: FOIL_SPREAD - 1, hues: 6 })).toBe(false);
     expect(looksFoil({ spread: FOIL_SPREAD, hues: FOIL_HUES })).toBe(true);
+    expect(looksFoilStrongly({ spread: FOIL_SPREAD, hues: FOIL_HUES })).toBe(true);
+  });
+
+  it("takes two hues over a wider spread as foil, but not strongly (foils checked by hand, 3 Dec 2026)", () => {
+    // A red-framed and a green-framed foil the three-hue rule filed as regular.
+    expect(looksFoil({ spread: 24.1, hues: 2 })).toBe(true);
+    expect(looksFoil({ spread: 21.8, hues: 2 })).toBe(true);
+    expect(looksFoilStrongly({ spread: 24.1, hues: 2 })).toBe(false);
+    expect(looksFoil({ spread: FOIL_WEAK_SPREAD, hues: FOIL_WEAK_HUES })).toBe(true);
+    // A regular card's orange box under warm light (spread 24.1 over one hue), and a narrower two-hue spread.
+    expect(looksFoil({ spread: 24.1, hues: 1 })).toBe(false);
+    expect(looksFoil({ spread: FOIL_WEAK_SPREAD - 0.1, hues: FOIL_WEAK_HUES })).toBe(false);
   });
 
   it("judges only printings with a text box", () => {
@@ -84,6 +96,27 @@ describe("SheenWatch", () => {
     expect(w.verdict().sure).toBe(true);
     w.add(null);
     expect(w.verdict().frames).toBe(1);
+  });
+
+  it("is never sure on two-hue frames alone, and says how many there were", () => {
+    const w = new SheenWatch();
+    w.add({ spread: 20, hues: 2 });
+    expect(w.verdict()).toMatchObject({ foil: true, sure: false, foilFrames: 1, weakFrames: 1 });
+    w.add({ spread: 25, hues: 2 });
+    expect(w.verdict()).toMatchObject({ foil: true, sure: false, foilFrames: 2, weakFrames: 2 });
+    // One several-hue frame on top: still one strong frame and three hues, not sure.
+    w.add({ spread: 14, hues: 3 });
+    expect(w.verdict()).toMatchObject({ foil: true, sure: false, foilFrames: 3, weakFrames: 2, hues: 3 });
+    w.add({ spread: 16, hues: 3 });
+    expect(w.verdict()).toMatchObject({ foil: true, sure: true, foilFrames: 4, weakFrames: 2 });
+    w.reset();
+    w.add({ spread: 30, hues: 4 });
+    expect(w.verdict().weakFrames).toBeUndefined();
+    // A surge foil's streaks count only on a several-hue frame (as calibrated on 2 Dec 2026).
+    w.reset();
+    w.add({ spread: 30, hues: 2, diagExcess: SURGE_EXCESS + 1, diagAniso: SURGE_ANISO + 0.3 });
+    expect(w.verdict()).toMatchObject({ foil: true, sure: false });
+    expect(w.verdict().subtype).toBeUndefined();
   });
 
   it("distinguishes diagonal surge-foil streaks from smooth or axis-striped rainbows", () => {
