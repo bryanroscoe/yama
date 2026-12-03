@@ -3,7 +3,9 @@
 A port of web/src/scanner/foil.ts `cardSheen`: the text box of the 640 px frame the phone read,
 32 x 12 points (3 x 3 means), the brighter half (the paper) in Lab; its spread (std a + std b) and
 its hues (60-degree sectors away from its own cast holding 6% of the points at chroma 10 or more).
-It scores the photos' finishes under the shipped rule and the rule before it, by the name split
+Each photo is the JPEG the scanner saved, which may be a later frame than the one whose sheen the
+phone judged, and JPEG alone can move a hue: these are estimates for the saved photos, not a replay
+of the phone's verdicts. It scores the photos' finishes under the shipped rule and the rule before it, by the name split
 corpus_dataset.py uses, so a threshold is never judged on the names it was picked on alone.
 
     python3 foil_eval.py --corpus DIR [--corpus DIR ...] --labels labels.json --printings printings.json
@@ -100,7 +102,7 @@ def main():
             rgb = cv2.cvtColor(cv2.imread(str(Path(corpus) / f"{r['id']}.jpg")), cv2.COLOR_BGR2RGB).astype(float)
             spread, hues = sheen(rgb, json.loads(r['quad']))
             rows.append(dict(id=r['id'], name=r['label_name'], split=split_for(r['label_name']), source=lab_['source'],
-                             foil=lab_['finish'] == 'foil', spread=round(spread, 2), hues=hues))
+                             foil=lab_['finish'] == 'foil', spread=spread, hues=hues))
     report = {}
     groups = [('all', rows)] + [(f'split {s}', [r for r in rows if r['split'] == s]) for s in ('train', 'validation', 'test')]
     groups += [(f'source {s}', [r for r in rows if r['source'] == s]) for s in sorted({r['source'] for r in rows})]
@@ -108,7 +110,8 @@ def main():
         report[name] = {rule: score(rs, fn) for rule, fn in RULES.items()}
     print(json.dumps(report, indent=1))
     if args.out:
-        Path(args.out).write_text(json.dumps(rows))
+        # Scored at full precision above; rounded only for reading.
+        Path(args.out).write_text(json.dumps([{**r, 'spread': round(r['spread'], 2)} for r in rows]))
 
 
 if __name__ == '__main__':

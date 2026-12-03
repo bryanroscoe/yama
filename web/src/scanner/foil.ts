@@ -10,12 +10,12 @@
 //   24 foils foil and 3 of 290 non-foils (one of them a foil filed as non-foil, two cut upside down).
 //   On 125 sleeved photos from 15 Nov it called 5 foil, all five plainly foils.
 // - Two hues are enough over a wider spread (3 Dec 2026, Bryan: "It looks like YOLO missed quite a
-//   few"): of the 16 text-box foils in his Beam Me Up bundle, checked by hand, the three-hue rule
-//   called 6 foil on the frame each was named on; most of the rest showed their rainbow over two
-//   hues, spread 12 to 25 (a red or green box under the flashlight). FOIL_WEAK_SPREAD or more over
-//   FOIL_WEAK_HUES or more called 13 of the 16, and still none of his 96 non-foils there. A frame
-//   that only this rule calls foil is never sure ("foil?"): a two-coloured text box (a dual land)
-//   spreads over two hues too (docs/scanner.md, "Foils the sheen missed").
+//   few"): of 16 text-box foils he checked by hand, the three-hue rule called 6 foil on their saved
+//   photos; most of the rest showed their rainbow over two hues, spread 12 to 27 (a coloured box
+//   under the flashlight). FOIL_WEAK_SPREAD or more over FOIL_WEAK_HUES or more called 13 of the 16,
+//   and none of the 96 non-foils checked with them. A frame that only this rule calls foil is never
+//   sure ("foil?"): a two-coloured text box (a dual land) spreads over two hues too (docs/scanner.md,
+//   "Foils the sheen missed").
 // - A printing with no text box (full art, borderless) has art where the box would be: not judged.
 
 import type { Quad, RgbaImage } from "./types";

@@ -25,7 +25,7 @@ class FoilEval(unittest.TestCase):
         spread, hues = sheen(self.frame("cream"), quad)
         self.assertAlmostEqual(spread, 0.08074777787942715, places=5)
         self.assertEqual(hues, 0)
-        # Red Alert! (TRK 169), a foil: two hues over 24.1.
+        # A foil whose rainbow fell in two hues (spread 24.1).
         self.assertFalse(RULES["three hues"](24.1, 2))
         self.assertTrue(RULES["two hues over 12"](24.1, 2))
         self.assertFalse(RULES["two hues over 12"](24.1, 1))

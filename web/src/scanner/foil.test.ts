@@ -61,13 +61,13 @@ describe("a card's sheen (foil.ts)", () => {
     expect(looksFoilStrongly({ spread: FOIL_SPREAD, hues: FOIL_HUES })).toBe(true);
   });
 
-  it("takes two hues over a wider spread as foil, but not strongly (Bryan's Beam Me Up foils, 3 Dec 2026)", () => {
-    // Red Alert! and Saurian Explorer (TRK 169, 213), foils the three-hue rule filed as regular.
+  it("takes two hues over a wider spread as foil, but not strongly (foils checked by hand, 3 Dec 2026)", () => {
+    // A red-framed and a green-framed foil the three-hue rule filed as regular.
     expect(looksFoil({ spread: 24.1, hues: 2 })).toBe(true);
     expect(looksFoil({ spread: 21.8, hues: 2 })).toBe(true);
     expect(looksFoilStrongly({ spread: 24.1, hues: 2 })).toBe(false);
     expect(looksFoil({ spread: FOIL_WEAK_SPREAD, hues: FOIL_WEAK_HUES })).toBe(true);
-    // A red box under warm light (Qo'noS, TRK 291, regular: spread 24.1 over one hue), and a narrower two-hue spread.
+    // A regular card's orange box under warm light (spread 24.1 over one hue), and a narrower two-hue spread.
     expect(looksFoil({ spread: 24.1, hues: 1 })).toBe(false);
     expect(looksFoil({ spread: FOIL_WEAK_SPREAD - 0.1, hues: FOIL_WEAK_HUES })).toBe(false);
   });

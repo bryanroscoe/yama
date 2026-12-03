@@ -191,8 +191,8 @@ describe("foil by its sheen", { timeout: 20_000 }, () => {
     expect(flipped[1]).toEqual([accepted[0], "foil"]);
   });
 
-  it("files a rainbow over two hues as foil, unsure (Bryan's Beam Me Up foils, 3 Dec 2026)", async () => {
-    // Red Alert! (TRK 169), a foil: spread 24.1 over two hues, which the three-hue rule filed as regular.
+  it("files a rainbow over two hues as foil, unsure (foils checked by hand, 3 Dec 2026)", async () => {
+    // A red-framed foil: spread 24.1 over two hues, which the three-hue rule filed as regular.
     cam.sheen = { spread: 24.1, hues: 2 };
     const accepted: ScanCandidate[] = [];
     scan({ accepted, flipped: [] });
