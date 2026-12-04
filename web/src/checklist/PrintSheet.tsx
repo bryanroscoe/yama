@@ -7,6 +7,8 @@ import type { Checklist, Mark, Step } from "./model";
 import { BOX, cssString, footerText, paperLabel, sheetOf, type SheetRow } from "./sheet";
 
 export const SHEET_THUMB = "cl-sheet-thumb";
+/** Whether a place is the heading the row sits under (then the row needn't say it). */
+const isHeading = (place: string | null | undefined, title: string) => !!place && place.trim().toLocaleLowerCase() === title.trim().toLocaleLowerCase();
 /** The page margin doesn't take the page's font: say it there. */
 const FOOT = "font-family: Helvetica, Arial, sans-serif; font-size: 8pt; color: #555;";
 
@@ -120,7 +122,7 @@ export function PrintSheet({
                   <td>
                     <b>{paperLabel(r.card)}</b>
                     <span className="cl-st-sub"> Replaced by {r.partner}</span>
-                    {!s.title && r.card.from && <span className="cl-st-sub"> Out of {r.card.from}</span>}
+                    {r.card.from && !isHeading(r.card.from, s.title) && <span className="cl-st-sub"> Out of {r.card.from}</span>}
                   </td>
                   <td className="cl-c">{r.card.color ?? ""}</td>
                   {!s.outsTo && <td>{r.card.to ?? ""}</td>}
@@ -151,7 +153,7 @@ export function PrintSheet({
                   <td>
                     <b>{paperLabel(r.card)}</b>
                     <span className="cl-st-sub"> Replaces {r.partner}</span>
-                    {!s.title && r.card.to && <span className="cl-st-sub"> Into {r.card.to}</span>}
+                    {r.card.to && !isHeading(r.card.to, s.title) && <span className="cl-st-sub"> Into {r.card.to}</span>}
                     {!s.insFrom && r.card.from && <span className="cl-st-sub"> From {r.card.from}</span>}
                   </td>
                   <td className="cl-c">{r.card.color ?? ""}</td>

@@ -56,6 +56,14 @@ describe("a checklist on paper", () => {
     const html = renderToStaticMarkup(<PrintSheet list={{ id: "c", title: "T", intro: "", source: "app", work: null, created_at: "2026-12-04T00:00:00Z", updated_at: "2026-12-04T00:00:00Z", archived_at: null, steps: [] }} steps={[swap("3", "Elves", "Goblins")]} total={1} scope={null} markOf={markOf} pictures={false} printedAt={new Date()} />);
     expect(html).toContain("Out of Elves");
     expect(html).toContain("Into Goblins");
+    // A general heading ("Proxy swaps") isn't the deck: the rows still say it. Under the deck's own heading they don't.
+    const general = { ...swap("4", "Elves", "Elves"), section: "Proxy swaps" };
+    const named = { ...swap("5", "Elves", "Elves"), section: "Elves" };
+    const paper = (s: Step) => renderToStaticMarkup(<PrintSheet list={{ id: "c", title: "T", intro: "", source: "app", work: null, created_at: "2026-12-04T00:00:00Z", updated_at: "2026-12-04T00:00:00Z", archived_at: null, steps: [] }} steps={[s]} total={1} scope={null} markOf={markOf} pictures={false} printedAt={new Date()} />);
+    expect(paper(general)).toContain("Out of Elves");
+    expect(paper(general)).toContain("Into Elves");
+    expect(paper(named)).not.toContain("Out of Elves");
+    expect(paper(named)).not.toContain("Into Elves");
   });
 
   it("labels a card as printed with its printing", () => {
