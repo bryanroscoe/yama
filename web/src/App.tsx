@@ -81,6 +81,8 @@ const WishListLayout = plan.page("WishListLayout");
 const WishListPage = plan.page("WishListPage");
 const Sourcing = plan.page("Sourcing");
 const SwapSheetPage = plan.page("SwapSheetPage");
+const ChecklistsPage = plan.page("ChecklistsPage");
+const ChecklistPage = plan.page("ChecklistPage");
 const MpcPrint = plan.page("MpcPrint");
 const SwapCardsPage = plan.page("SwapCardsPage");
 const PlanSettings = plan.page("PlanSettings");
@@ -331,6 +333,8 @@ export function App() {
           <Route path="scan" element={<Paged page={ScanPage} title="Scan cards" />} />
           <Route path="decks" element={<Paged page={DecksPage} title="Decks" kind="tiles" />} />
           <Route path="decks/builds" element={<Paged page={BuildChoicesPage} />} />
+          <Route path="decks/checklists" element={<Paged page={ChecklistsPage} title="Checklists" />} />
+          <Route path="decks/checklists/:id" element={<Paged page={ChecklistPage} kind="detail" />} />
           {/* `/decks/research` keeps `?copy=` for shared plans' Save a copy; a note is an archived plan. */}
           <Route path="decks/research" element={<Paged page={ResearchPage} />} />
           <Route path="decks/research/*" element={<OldPlanRedirect />} />

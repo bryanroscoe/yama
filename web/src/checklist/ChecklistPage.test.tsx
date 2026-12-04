@@ -1,0 +1,228 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Checklist } from "./model";
+
+const mock = vi.hoisted(() => ({ api: vi.fn() }));
+vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), api: mock.api }));
+import { ChecklistPage, withMarks } from "./ChecklistPage";
+import { ChecklistsPage } from "./ChecklistsPage";
+import { checklistOutbox } from "./outbox";
+
+const list: Checklist = {
+  id: "c1",
+  title: "Proxy swaps",
+  intro: "Every proxy is already in Yama.\n\nTell me when a deck is done.",
+  source: "assistant",
+  work: "commander-decks docs/collection/proxy-swaps-2026-11-29.md",
+  created_at: "2026-12-04T12:00:00Z",
+  updated_at: "2026-12-04T12:00:00Z",
+  archived_at: null,
+  steps: [
+    {
+      id: "1",
+      pos: 1,
+      section: "Ahoy Mateys",
+      why: "Bounce everything, cheaper than a wrath",
+      cards: [
+        { role: "out", card: "Evacuation", from: "Ahoy Mateys", to: "Bulk Blue, Viable section" },
+        { role: "in", card: "Cyclonic Rift", set: "RTR", number: "35", proxy: true, from: "Pack A", to: "Ahoy Mateys", image: "https://cards.scryfall.io/small/rift.jpg" },
+      ],
+      status: "open",
+      note: "",
+      marked_at: null,
+    },
+    {
+      id: "2",
+      pos: 2,
+      section: "Ahoy Mateys",
+      why: "",
+      cards: [
+        { role: "out", card: "Evolving Wilds", from: "Ahoy Mateys", to: "Playables" },
+        { role: "in", card: "Polluted Delta", from: "Pack A", to: "Ahoy Mateys" },
+      ],
+      status: "open",
+      note: "",
+      marked_at: null,
+    },
+    {
+      id: "3",
+      pos: 3,
+      section: "Blight Curse",
+      why: "",
+      cards: [{ role: "move", card: "Drivnod, Carnage Dominus", printed: "Intendant Kira Nerys", set: "SLD", number: "1712", from: "Berserk spares", to: "Proxy Other" }],
+      status: "done",
+      note: "",
+      marked_at: "2026-12-04T11:00:00Z",
+    },
+  ],
+};
+
+let host: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+let client: QueryClient;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  localStorage.clear();
+  checklistOutbox.clear("u1");
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(["me"], { id: "u1", email: "pat@example.com", display_name: "Pat", is_admin: false });
+  mock.api.mockReset();
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  client.clear();
+  checklistOutbox.clear("u1");
+});
+
+async function show(path: string) {
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/decks/checklists" element={<ChecklistsPage />} />
+            <Route path="/decks/checklists/:id" element={<ChecklistPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+  );
+}
+
+const button = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === label || b.getAttribute("aria-label") === label)!;
+const settled = (check: () => void) => vi.waitFor(async () => { await act(async () => {}); check(); }, { timeout: 3000 });
+
+describe("a checklist page", () => {
+  it("shows what's left to do with where each card comes from and goes, printed names first", async () => {
+    client.setQueryData(["checklist", "c1"], list);
+    await show("/decks/checklists/c1?show=all");
+    const text = host.textContent!;
+    expect(text).toContain("Proxy swaps");
+    expect(text).toContain("1 of 3 done, 2 to do");
+    expect(text).toContain("Every proxy is already in Yama.");
+    expect(text).toContain("goes to Bulk Blue, Viable section");
+    expect(text).toContain("from Pack A");
+    expect(text).toContain("RTR #35, proxy");
+    expect(text).toContain("Intendant Kira Nerys");
+    expect(text).toContain("(Drivnod, Carnage Dominus)");
+    expect(host.querySelector("img")?.getAttribute("src")).toBe("https://cards.scryfall.io/small/rift.jpg");
+  });
+
+  it("starts on what's left to do", async () => {
+    client.setQueryData(["checklist", "c1"], list);
+    await show("/decks/checklists/c1");
+    expect(host.querySelector(".cl-list")!.textContent).toContain("Evacuation");
+    expect(host.querySelector(".cl-list")!.textContent).not.toContain("Intendant Kira Nerys");
+  });
+
+  it("ticks, skips and marks missing on the device first, sends them, and can take a tick back", async () => {
+    client.setQueryData(["checklist", "c1"], list);
+    mock.api.mockImplementation(async (path: string, init: { json: { ops: { op_id: string; step: string; status: string; note: string }[] } }) => {
+      expect(path).toBe("/api/checklists/c1/marks");
+      return { results: init.json.ops.map((o) => ({ op_id: o.op_id, status: "applied" })), steps: init.json.ops.map((o) => ({ id: o.step, status: o.status, note: o.note, marked_at: "2026-12-04T12:01:00Z" })) };
+    });
+    await show("/decks/checklists/c1?show=all");
+    await act(async () => button("Done: Evacuation for Cyclonic Rift").click());
+    expect(button("Done: Evacuation for Cyclonic Rift").getAttribute("aria-pressed")).toBe("true");
+    expect(host.textContent).toContain("2 of 3 done");
+    expect(host.textContent).toContain("Evacuation for Cyclonic Rift: done.");
+    await act(async () => [...host.querySelectorAll("button")].filter((b) => b.textContent === "Missing")[1]!.click());
+    expect(host.textContent).toContain("1 missing");
+    // Sent shortly after, in one request.
+    await settled(() => expect(mock.api).toHaveBeenCalledTimes(1));
+    const sent = mock.api.mock.calls[0]![1].json.ops;
+    expect(sent.map((o: { step: string; status: string }) => [o.step, o.status])).toEqual([["1", "done"], ["2", "missing"]]);
+    await settled(() => expect((client.getQueryData(["checklist", "c1"]) as Checklist).steps[1]!.status).toBe("missing"));
+    // Undo puts the missing step back to do.
+    await act(async () => button("Undo").click());
+    expect(host.textContent).toContain("2 of 3 done, 1 to do");
+  });
+
+  it("moves and ticks with the keyboard", async () => {
+    client.setQueryData(["checklist", "c1"], list);
+    mock.api.mockImplementation(async () => ({ results: [], steps: [] }));
+    await show("/decks/checklists/c1");
+    const key = (k: string) => act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })));
+    await key("j");
+    await key("x");
+    // The ticked step leaves To do; the next one is up.
+    const shown = () => host.querySelector(".cl-list")!.textContent;
+    expect(shown()).not.toContain("Evacuation");
+    expect(host.querySelector(".cl-active")?.textContent).toContain("Polluted Delta");
+    await key("s");
+    expect(shown()).toContain("Nothing left to do.");
+    await key("u");
+    expect(shown()).toContain("Polluted Delta");
+  });
+
+  it("writes a note", async () => {
+    client.setQueryData(["checklist", "c1"], list);
+    mock.api.mockImplementation(async () => ({ results: [], steps: [] }));
+    await show("/decks/checklists/c1");
+    await act(async () => [...host.querySelectorAll("button")].filter((b) => b.textContent === "Note")[0]!.click());
+    const input = host.querySelector<HTMLInputElement>(".cl-note-form input")!;
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      set.call(input, "Sleeve is torn");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Save note").click());
+    expect(host.textContent).toContain("Your note: Sleeve is torn");
+    expect(checklistOutbox.pendingFor("u1", "c1").get("1")).toMatchObject({ status: "open", note: "Sleeve is torn" });
+  });
+});
+
+describe("printing a checklist", () => {
+  it("draws the paper sheet for what the page shows, prints it, and takes it away after", async () => {
+    client.setQueryData(["checklist", "c1"], list);
+    const print = vi.spyOn(window, "print").mockImplementation(() => {
+      expect(host.querySelector(".cl-sheet")?.textContent).toContain("1. Take out, A–Z (2 cards)");
+      // To do: the done step stays off the paper.
+      expect(host.querySelector(".cl-sheet")?.textContent).not.toContain("Intendant Kira Nerys");
+      window.dispatchEvent(new Event("afterprint"));
+    });
+    try {
+      // Without pictures, so nothing waits on an image jsdom never loads.
+      localStorage.setItem("yama.checklist.pictures", "0");
+      await show("/decks/checklists/c1");
+      await act(async () => button("Print").click());
+      await settled(() => expect(print).toHaveBeenCalledTimes(1));
+      await settled(() => expect(host.querySelector(".cl-sheet")).toBeNull());
+    } finally {
+      print.mockRestore();
+    }
+  });
+});
+
+describe("the checklists index", () => {
+  it("lists open checklists with their progress and folds archived ones away", async () => {
+    mock.api.mockResolvedValue({
+      checklists: [
+        { id: "c1", title: "Proxy swaps", source: "assistant", work: null, created_at: "2026-12-03T00:00:00Z", updated_at: "2026-12-04T00:00:00Z", archived_at: null, counts: { total: 82, open: 48, done: 31, skipped: 2, missing: 1 } },
+        { id: "c0", title: "Spares pull", source: "assistant", work: null, created_at: "2026-11-21T00:00:00Z", updated_at: "2026-11-22T00:00:00Z", archived_at: "2026-11-23T00:00:00Z", counts: { total: 3, open: 0, done: 3, skipped: 0, missing: 0 } },
+      ],
+    });
+    await show("/decks/checklists");
+    await settled(() => expect(host.textContent).toContain("31 of 82 done, 2 skipped, 1 missing, 48 to do"));
+    expect(host.querySelector('a[href="/decks/checklists/c1"]')).not.toBeNull();
+    expect(host.textContent).toContain("Archived (1)");
+  });
+});
+
+describe("a reply's marks", () => {
+  it("replace the cached steps' marks and nothing else", () => {
+    const next = withMarks(list, { results: [], steps: [{ id: "2", status: "skipped", note: "later", marked_at: "x" }] });
+    expect(next.steps[1]).toMatchObject({ status: "skipped", note: "later", marked_at: "x", section: "Ahoy Mateys" });
+    expect(next.steps[0]).toBe(list.steps[0]);
+  });
+});

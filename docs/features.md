@@ -39,7 +39,7 @@ has a top bar (wordmark, search, you) and five tabs along the bottom, with Scan 
 magnifier). A tab with more than
 one page lists them in a strip above the page. You (your avatar) opens your public profile,
 Sharing settings, Settings, connecting an assistant, What's new, help and the admin area.
-Workshop holds plans, getting the cards, swap sheets, simulations, datasets and Mythic Tools: a
+Workshop holds plans, getting the cards, swap sheets, checklists, simulations, datasets and Mythic Tools: a
 rail tab on a laptop, a row on the You page on a phone. It shows with Advanced on (You,
 Settings): on by itself for admins, power users and an account that already has a plan, a lab
 run, a Mythic link or a wish, off for everyone else until they turn it on. It hides navigation
@@ -303,6 +303,35 @@ Decks, Swap cards (`/decks/builds`) brings the deck as it is, its saved lists, t
 plan builds together under plain names ("Bracket 3: Upgraded"). Pick two complete lists to see
 each change with its plan's reason, and print them as 2.5 × 3.5 inch duplex cards for the deck
 box. Older now/after-prints snapshots stay under Older snapshots.
+
+### Checklists
+
+Since 4 Dec 2026 (Bryan: "a way of handling the swaps of cards natively in Yama so I can have my
+laptop out and be doing it"), Workshop, Checklists (`/decks/checklists`) holds swap and sort sheets
+to work through card by card, instead of printing them. Each step is one card moving from one place
+to another, or a swap: the card coming out of a deck and where it goes, the card going in and where
+it is now, with the printing (set, number, finish, proxy or real), the name as printed when it
+differs, and why. Sort the steps as written (deck by deck), by where each card goes (the piles to
+set out) or by where each comes from (the boxes to pull from); show what's left to do, everything,
+or only the done, skipped or missing steps; search by card, deck, box or pile. Tick a step done,
+Skip one you won't do, mark one Missing when the card can't be found, and add a note. On a laptop
+the keys do it too (j and k move, x done, s skip, m missing, n note, u undo), and every tick can be
+undone. Ticks work offline: they wait on the device and go to Yama when it can be reached, and the
+newest tick for a step wins across devices.
+
+Print (Bryan: "the ability to print like the styles that the other one was using") gives a paper
+sheet laid out like commander-decks' printed sheets, of the steps the page shows (so To do prints
+what's left): white and letter size whatever the screen's mode; a Piles to set out count; each
+deck's swaps as 1. Take out, A–Z then 2. Put in, A–Z, each row naming the card it swaps with; the
+other cards as one A–Z table per box they come from, with where each goes; each card as printed
+with its printing, frame and color (the pile it sorts to); the reason and your note on each row;
+the marks so far in the tick boxes; and on every page's foot the checklist's name, version and
+date, and "Page X of Y". Pictures follow the page's Pictures switch.
+
+An assistant makes a checklist with `make_checklist` (commander-decks' pull and swap sheets) and
+reads the ticks back with `get_checklist`; on the swap sheet, Make a checklist turns the chosen
+decks' swaps into one. Ticks never move a card in Yama by themselves: when a deck or pile is done,
+the assistant stages the moves (`move_cards`, or Swap in the prints) for you to apply.
 
 ## Game night
 

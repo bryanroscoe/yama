@@ -6,6 +6,7 @@ import { Button, ErrorText, Field } from "./components/ui";
 import { outbox } from "./plan/outbox";
 import { discardQuestion, signOut, within } from "./plan/signout";
 import { clearPlanData } from "./plan/store";
+import { checklistOutbox } from "./checklist/outbox";
 import "./auth.css";
 import { noteViewing } from "./viewing";
 import { Landing } from "./pages/Landing";
@@ -115,9 +116,10 @@ export function useLogout() {
     const alsoClear = me?.viewing?.admin_id;
     const result = await signOut({
       userId,
-      pending: () => outbox.pendingCount(userId),
-      flush: () => within(userId ? outbox.sync(userId) : Promise.resolve(), 4000),
-      confirmDiscard: (n) => ask({ title: "Sign out anyway?", body: discardQuestion(n, outbox.sending(userId)), confirm: "Sign out", danger: true }),
+      // Checklist ticks wait on the device like plan answers do (checklist/outbox.ts).
+      pending: () => outbox.pendingCount(userId) + checklistOutbox.pendingCount(userId),
+      flush: () => within(userId ? Promise.all([outbox.sync(userId), checklistOutbox.sync(userId)]) : Promise.resolve(), 4000),
+      confirmDiscard: (n) => ask({ title: "Sign out anyway?", body: discardQuestion(n, outbox.sending(userId) || checklistOutbox.sending(userId)), confirm: "Sign out", danger: true }),
       clearPlan: async (id) => {
         await clearPlanData(id);
         if (alsoClear) await clearPlanData(alsoClear);

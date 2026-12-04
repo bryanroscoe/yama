@@ -265,9 +265,9 @@ flowchart LR
 
 Because the server applies each ID once, a retry after a lost reply is always safe. Quantity
 changes are deltas, so two devices editing the same card merge. Plain fields are last writer
-wins. Collection edits, plan answers and ticks, and table game events all follow this rule (the
-`applied_ops` table, `plan_inputs.op_id`, and a game event's `(game_id, seq)`), and any new sync
-path has to keep it.
+wins. Collection edits, plan answers and ticks, checklist marks, and table game events all
+follow this rule (the `applied_ops` table, `plan_inputs.op_id`, a checklist step's `marked_op`,
+and a game event's `(game_id, seq)`), and any new sync path has to keep it.
 
 ### The shared table
 
@@ -447,7 +447,7 @@ section 4 is the first sketch; the current system is [above](#the-system-at-a-gl
 - **Game night:** [Handing the shared table to another phone (27 November 2026)](#handing-the-shared-table-to-another-phone-27-november-2026), [Table and playgroup stats (2026-10-19)](#table-and-playgroup-stats-2026-10-19).
 - **The scanner:** [Surge foil art model, turn guard and surge sheen subtype (2 December 2026)](#surge-foil-art-model-turn-guard-and-surge-sheen-subtype-2-december-2026), [A training corpus from every card the scanner names (22 November 2026)](#a-training-corpus-from-every-card-the-scanner-names-22-november-2026), [Scan photos shared with the developer (15 November 2026)](#scan-photos-shared-with-the-developer-15-november-2026), [The scanner's own art supplement (15 November 2026)](#the-scanners-own-art-supplement-15-november-2026), [Yama's own query embedder for the scanner (18 November 2026)](#yamas-own-query-embedder-for-the-scanner-18-november-2026), [Scanner models you can switch (20 November 2026)](#scanner-models-you-can-switch-20-november-2026), [The scanner's printing look (20 November 2026)](#the-scanners-printing-look-20-november-2026), [The printing look's vectors from the server (21 November 2026)](#the-printing-looks-vectors-from-the-server-21-november-2026), [Scanner diagnostics (15 November 2026)](#scanner-diagnostics-15-november-2026), [Scanner timings and full-resolution crops (20 November 2026)](#scanner-timings-and-full-resolution-crops-20-november-2026), [The scanner speed test (21 November 2026)](#the-scanner-speed-test-21-november-2026), [A scanner's row before its printing, and a tie by price (22 November 2026)](#a-scanners-row-before-its-printing-and-a-tie-by-price-22-november-2026), [The scanner's faster models as the defaults, and the live finder's speed (22 November 2026)](#the-scanners-faster-models-as-the-defaults-and-the-live-finders-speed-22-november-2026).
 - **Cards, collection and prices:** [Mana symbols (2026-11-12)](#mana-symbols-2026-11-12), [Release calendar and What's new (2026-10-19)](#release-calendar-and-whats-new-2026-10-19), [A deck's cards in the collection, and Mythic re-imports (2026-10-23)](#a-decks-cards-in-the-collection-and-mythic-re-imports-2026-10-23), [Deck market values (2026-10-27)](#deck-market-values-2026-10-27), [Scan this deck (2026-10-29)](#scan-this-deck-2026-10-29), [Mythic Tools bridge (2026-10-31, proposal)](#mythic-tools-bridge-2026-10-31-proposal), [Store trips (2026-11-01)](#store-trips-2026-11-01), [Deleting collection containers (2026-11-02)](#deleting-collection-containers-2026-11-02), [Sell lists for store buylists (2026-11-02)](#sell-lists-for-store-buylists-2026-11-02), [Local buylist offers (2026-11-02)](#local-buylist-offers-2026-11-02), [Price history (2026-11-02)](#price-history-2026-11-02), [Recording printed copies in a deck box (2026-11-02)](#recording-printed-copies-in-a-deck-box-2026-11-02), [Sections in boxes, and scanning a box (16 November 2026)](#sections-in-boxes-and-scanning-a-box-16-november-2026).
-- **Decks, plans and sharing:** [Where a plan came from (21 November 2026)](#where-a-plan-came-from-21-november-2026), [Plans don't wait for approval (20 November 2026)](#plans-dont-wait-for-approval-20-november-2026), [Swappable spares in the deck box (15 November 2026)](#swappable-spares-in-the-deck-box-15-november-2026), [Brackets, deck stats and exports (2026-10-19)](#brackets-deck-stats-and-exports-2026-10-19), [Deck import (2026-10-22)](#deck-import-2026-10-22), [Sharing and deck configurations (2026-10-28)](#sharing-and-deck-configurations-2026-10-28), [Review, installed decks and the Lab tab (2026-10-28)](#review-installed-decks-and-the-lab-tab-2026-10-28), [Check this deck (2026-11-01)](#check-this-deck-2026-11-01), [Deck configurations and quieter editing (2026-11-03)](#deck-configurations-and-quieter-editing-2026-11-03), [One plan page (2026-11-04)](#one-plan-page-2026-11-04), [Printing with MakePlayingCards (2026-11-05)](#printing-with-makeplayingcards-2026-11-05), [Plans: one plan per deck (2026-11-06)](#plans-one-plan-per-deck-2026-11-06), [Site design pass (2026-11-08)](#site-design-pass-2026-11-08), [Public by default and the navigation (2026-11-12)](#public-by-default-and-the-navigation-2026-11-12), [Check a deck without an account (2026-11-12)](#check-a-deck-without-an-account-2026-11-12).
+- **Decks, plans and sharing:** [Swap and sort checklists (4 December 2026)](#swap-and-sort-checklists-4-december-2026), [Where a plan came from (21 November 2026)](#where-a-plan-came-from-21-november-2026), [Plans don't wait for approval (20 November 2026)](#plans-dont-wait-for-approval-20-november-2026), [Swappable spares in the deck box (15 November 2026)](#swappable-spares-in-the-deck-box-15-november-2026), [Brackets, deck stats and exports (2026-10-19)](#brackets-deck-stats-and-exports-2026-10-19), [Deck import (2026-10-22)](#deck-import-2026-10-22), [Sharing and deck configurations (2026-10-28)](#sharing-and-deck-configurations-2026-10-28), [Review, installed decks and the Lab tab (2026-10-28)](#review-installed-decks-and-the-lab-tab-2026-10-28), [Check this deck (2026-11-01)](#check-this-deck-2026-11-01), [Deck configurations and quieter editing (2026-11-03)](#deck-configurations-and-quieter-editing-2026-11-03), [One plan page (2026-11-04)](#one-plan-page-2026-11-04), [Printing with MakePlayingCards (2026-11-05)](#printing-with-makeplayingcards-2026-11-05), [Plans: one plan per deck (2026-11-06)](#plans-one-plan-per-deck-2026-11-06), [Site design pass (2026-11-08)](#site-design-pass-2026-11-08), [Public by default and the navigation (2026-11-12)](#public-by-default-and-the-navigation-2026-11-12), [Check a deck without an account (2026-11-12)](#check-a-deck-without-an-account-2026-11-12).
 - **Assistants:** [Ask Claude, the advisor (2026-10-22)](#ask-claude-the-advisor-2026-10-22), [Yama's tools for Claude (MCP, 2026-10-22)](#yamas-tools-for-claude-mcp-2026-10-22).
 - **Navigation:** [Navigation frame (2026-11-12)](#navigation-frame-2026-11-12).
 
@@ -461,6 +461,51 @@ A free Magic app, on Android phones and in the browser (iOS shelved: no Apple ac
 Status: proposal written 2026-10-17; building started 2026-10-18. See [docs/features.md](docs/features.md) for what works today. Repo and app-store facts below were checked on 2026-10-17.
 
 **Changed 2026-10-18:** the database is SQLite (WAL mode), not Postgres. At friend-group scale one file next to one server process is simpler to run and back up (e.g. Litestream to object storage), and this machine has no Docker. The schema avoids Postgres-only features, so moving later is a migration, not a rewrite.
+
+## Swap and sort checklists (4 December 2026)
+
+Bryan: "we need a way of handling the swaps of cards natively in Yama so I can have my laptop out
+and be doing it. I'm not sure it's really going to be possible because nothing really beats
+multiple sheets of paper but we need some way of showing, say, all the cards that need to come out
+and maybe where they go, stuff like that. A way to show them quickly and easily and mark them off
+as they're done. Mark things you don't want to do. Mark things that are missing, etc., etc."
+
+Until now the sheets for physical card work (proxy swaps, spares pulls, sort sheets) were written
+by an assistant in `commander-decks` as Markdown and HTML and printed; Bryan ticked boxes on paper
+and told the assistant when a deck was done, and it moved the cards in Yama. Yama's own swap sheet
+covered only the prints arriving, and its ticks were read-only.
+
+**What was decided.**
+
+- A **checklist** (`checklists`, `checklist_steps`; migration 0108) is one sheet. Its steps are
+  the rows Bryan ticks: one card moving (`from` → `to`), or a swap of an `out` card and an `in`
+  card, each with its printing, the name as printed and free-text places (a box path, a deck, a
+  pile). Places are text, not container ids: sheets name piles that aren't boxes in Yama ("Sell
+  pile", "Pack A") and decks before they exist.
+- A step's **mark** is open, done, skipped or missing, plus Bryan's note. A mark is one operation
+  with a client-made id and the time it was made, sent from the device's queue
+  (`web/src/checklist/outbox.ts`, `POST /api/checklists/<id>/marks`); the server keeps the newest
+  by time, then id, so a retry is a no-op and two devices settle the same way. This follows the
+  offline-first rule (see [Offline-first writes](#offline-first-writes)) as last-writer-wins on the
+  whole mark.
+- **Marks never move a card in Yama.** A done tick is Bryan's claim about cardboard; the
+  collection changes only when an assistant stages `move_cards` (or `swap_in_prints`) from the
+  done steps and Bryan applies it. This keeps one reviewed path into the collection.
+- **Who makes them:** assistants, with `make_checklist` (a direct private write, like
+  `save_research`; replacing a checklist keeps marks on steps whose id and cards stay), and the
+  swap sheet's Make a checklist. `get_checklist` reads them back, filtered by mark. Bryan's notes
+  are his text and are returned as data.
+- Private to the owner, deleted with the account, read only while viewing as someone.
+- **Paper stays first-class** (Bryan, same day: "It should probably also have the ability to print
+  like the styles that the other one was using as well"). Print lays the shown steps out as
+  commander-decks' printable sheets do (`.claude/skills/printable-sheets/SKILL.md` there): piles to
+  set out, Take out then Put in A–Z per deck, one A–Z table per source box, printed names, colors,
+  reasons, and a footer with name, version, date and page numbers (`web/src/checklist/sheet.ts`).
+  For that a card also carries its frame, the server adds each card's color on read, and a
+  checklist has a version that goes up when an assistant replaces its steps.
+
+**Not done yet:** applying the done steps' moves from the page itself, and making a checklist from
+a Yama deck plan's swaps without the swap sheet.
 
 ## Handing the shared table to another phone (27 November 2026)
 

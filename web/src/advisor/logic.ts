@@ -214,6 +214,10 @@ export function toolActivity(name: string): string {
       return "Reading where a plan came from…";
     case "record_plan_history":
       return "Noting where a plan came from…";
+    case "get_checklist":
+      return "Reading your checklists…";
+    case "make_checklist":
+      return "Writing a checklist…";
     case "review_queue":
     case "get_review_queue":
       return "Reading your proposals…";

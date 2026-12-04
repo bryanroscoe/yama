@@ -1,7 +1,11 @@
 import { CardRef } from "../components/CardRef";
 import { inForceBundle, swapSheet, takeoutLines, type PlanCard, type SheetDeck, type SheetStep } from "@yama/core/plan";
 import { lazy, Suspense, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
+import { useMutation } from "@tanstack/react-query";
+import { createChecklist } from "../checklist/api";
+import { sheetTitle, stepsFromSheet } from "../checklist/fromSwapSheet";
+import { isViewing } from "../viewingFlag";
 import { PlansHead, usePlanOutlet } from "./PlanLayout";
 import { SwapInSheet } from "./SwapIn";
 import { destination, SwapCardResult, SwapReasons } from "./SwapDetails";
@@ -56,6 +60,20 @@ export function SwapSheetPage() {
   const sheetRef = useRef<HTMLDivElement>(null);
   const [printing, setPrinting] = useState(false);
   const [printError, setPrintError] = useState<string | null>(null);
+  // "Make a checklist": the selected decks' swaps, to tick off on a laptop or phone (4 Dec 2026).
+  const navigate = useNavigate();
+  const checklistSteps = stepsFromSheet(shown);
+  const makeChecklist = useMutation({
+    mutationFn: () =>
+      createChecklist({
+        op_id: crypto.randomUUID(),
+        title: sheetTitle(shown, view.today),
+        intro: "Swap each deck from its now list to its after-prints list. Done means the card is in and the one it replaces is where the step says. When a deck is done, use Swap in the prints on the swap sheet so Yama matches it.",
+        source: "swap_sheet",
+        steps: checklistSteps,
+      }),
+    onSuccess: (c) => void navigate(`/decks/checklists/${encodeURIComponent(c.id)}`),
+  });
   const print = async () => {
     const root = sheetRef.current;
     if (!root || printing || !hasContent || !shown.length) return;
@@ -102,9 +120,12 @@ export function SwapSheetPage() {
         <PlansHead title="Swap sheet" />
         <div className="row ss-actions">
           <Button variant="primary" disabled={printing} onClick={() => setScanning(true)}>Scan a card</Button>
+          <Button disabled={isViewing() || makeChecklist.isPending || !checklistSteps.length} aria-busy={makeChecklist.isPending} title="A list to tick off as you swap, with skip and missing marks" onClick={() => makeChecklist.mutate()}>
+            {makeChecklist.isPending ? "Making the checklist…" : "Make a checklist"}
+          </Button>
           <Button disabled={printing || !hasContent || !shown.length} aria-busy={printing} onClick={() => void print()}>{printing ? (pictures ? "Loading pictures…" : "Preparing print…") : "Print"}</Button>
         </div>
-        <ErrorText error={printError} />
+        <ErrorText error={printError ?? makeChecklist.error} />
         <div className="ss-controls">
           <Field label="Sheet"><select value={mode} disabled={printing} onChange={(e) => change("sheet", e.target.value)}>{SHEETS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select></Field>
 

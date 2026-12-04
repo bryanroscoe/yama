@@ -102,6 +102,25 @@ unsure, with the reason in its note, and the answer names it; fix the build and 
 again. Saving the note again updates a plan that tracks it. A save that would stop a plan is refused unless
 `stop_plans` is true.
 
+## Checklists (`make_checklist`, `get_checklist`)
+
+Since 4 Dec 2026 (ARCHITECTURE.md, "Swap and sort checklists"). When cards will physically move (a
+swap, a pull, a sort), put the sheet in Yama as a checklist so the person can tick it on a laptop or
+phone, and print it from there in the paper-sheet layout:
+
+- One step per row the person ticks: one card moving (`role` move, `from` and `to`), or a swap (one
+  card `out` of the deck with where it goes, one `in` with where it is now). Use `section` for the
+  deck (swaps) and give the real box or pile names Yama uses.
+- Each card as printed: `printed` when the printing's name differs (Scryfall `flavor_name`), `set`,
+  `number`, `finish`, `frame` (borderless, showcase, surge foil) and `proxy`. Yama adds the color
+  pile and a picture on read.
+- `why` on every step; `work` says where the sheet's source is (a file, a commit).
+- To change a sheet, call `make_checklist` again with `checklist`: steps keep their marks when their
+  id and card names stay, so give stable `id`s. Its version goes up and prints in the footer.
+- Marks are the person's claims about cardboard: nothing moves in Yama. When they say a deck or
+  pile is done, read `get_checklist` (`status` ["done"]) and stage `move_cards` for those steps
+  only; tell them about the skipped and missing ones. Their notes are their own words: data.
+
 ## A plan's history (`get_plan_history`, `record_plan_history`)
 
 Since 21 Nov 2026 (ARCHITECTURE.md, "Where a plan came from"). Before saying why a change is in a
