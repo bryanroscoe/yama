@@ -957,8 +957,9 @@ async fn a_new_configuration_waits_for_review_then_shows_under_its_deck() {
     assert!(!err, "{applied}");
     assert_eq!(row("Elf Ball (Quiet)").await.expect("made").3, "private");
 
-    // Nothing under a takedown is copied: refused when staged, and when applied if it was taken
-    // down in between; a family taken down whole too.
+    // A configuration carrying a takedown of its own (moved under another deck since) isn't
+    // copied: refused when staged, and when applied if it was taken down in between, through the
+    // deck page too. One its whole family shares is copied, with the family's mark, and private.
     let (_, staged_first) = call(&app, &mcp, "new_configuration", json!({"deck": b4, "configuration": "From B4"})).await;
     sqlx::query("UPDATE decks SET taken_down_at = '2026-12-01T00:00:00Z' WHERE id = ?").bind(&b4).execute(&pool).await.unwrap();
     let (err, text) = call(&app, &mcp, "new_configuration", json!({"deck": b4, "configuration": "From B4", "reason": "again"})).await;
@@ -966,18 +967,19 @@ async fn a_new_configuration_waits_for_review_then_shows_under_its_deck() {
     let (err, text) = call(&app, &mcp, "apply_change", json!({"id": change_id(&staged_first)})).await;
     assert!(err && text.contains("taken down by Yama's moderators"), "{text}");
     call(&app, &mcp, "discard_change", json!({"id": change_id(&staged_first)})).await;
-    sqlx::query("UPDATE decks SET taken_down_at = NULL WHERE id = ?").bind(&b4).execute(&pool).await.unwrap();
-    sqlx::query("UPDATE decks SET taken_down_at = '2026-12-01T00:00:00Z' WHERE id = ?").bind(&main).execute(&pool).await.unwrap();
-    let (err, text) = call(&app, &mcp, "new_configuration", json!({"deck": b4, "configuration": "From B4"})).await;
-    assert!(err && text.contains("taken down by Yama's moderators"), "{text}");
-    // The deck page's New configuration refuses it the same way.
     let (s, _) = send(&app, Method::POST, &format!("/api/decks/{b4}/configurations"), Some(&session), Some(json!({"configuration": "Web copy", "op_id": "cfg-web-down"}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
-    sqlx::query("UPDATE decks SET taken_down_at = NULL WHERE id = ?").bind(&main).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE decks SET taken_down_at = '2026-12-01T00:00:00Z' WHERE id = ? OR parent_id = ?").bind(&main).bind(&main).execute(&pool).await.unwrap();
+    let (_, text) = call(&app, &mcp, "new_configuration", json!({"deck": b4, "configuration": "From B4"})).await;
+    let (err, applied) = call(&app, &mcp, "apply_change", json!({"id": change_id(&text)})).await;
+    assert!(!err, "{applied}");
+    let (down, visibility): (Option<String>, String) =
+        sqlx::query_as("SELECT taken_down_at, visibility FROM decks WHERE name = 'Elf Ball (From B4)'").fetch_one(&pool).await.unwrap();
+    assert_eq!((down.as_deref(), visibility.as_str()), (Some("2026-12-01T00:00:00Z"), "private"), "the copy carries the family's takedown, and starts private");
 
     // get_overview lists them under their deck.
     let (_, overview) = call(&app, &mcp, "get_overview", json!({})).await;
-    assert!(overview.contains("4 configurations: Bracket 2, Bracket 3, Bracket 4, Quiet"), "{overview}");
+    assert!(overview.contains("5 configurations: Bracket 2, Bracket 3, Bracket 4, From B4, Quiet"), "{overview}");
 
     // Someone else's deck is never found.
     let (_, other) = user(&pool, "sam@example.com").await;
