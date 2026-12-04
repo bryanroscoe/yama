@@ -6,7 +6,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { idbDelete, idbGet, idbPut } from "../offline/idb";
 import { type BundleReply, fetchBundle } from "./api";
 import { outbox } from "./outbox";
-import { checklistOutbox } from "../checklist/outbox";
 
 const cacheKey = (userId: string) => `plan:${userId}`;
 
@@ -84,7 +83,5 @@ export async function clearPlanData(userId: string | null | undefined): Promise<
   signOuts += 1;
   if (!userId) return;
   outbox.clear(userId);
-  // Checklist ticks still on the device (checklist/outbox.ts) leave with the plan's answers.
-  checklistOutbox.clear(userId);
   await idbDelete(cacheKey(userId)).catch(() => undefined);
 }

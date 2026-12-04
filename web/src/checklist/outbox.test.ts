@@ -84,6 +84,40 @@ describe("checklist ticks on the device", () => {
     expect(data.size).toBe(0);
   });
 
+  it("two tabs sharing the box keep each other's ticks", async () => {
+    const { kv } = memory();
+    const post = vi.fn<(checklist: string, ops: MarkOp[], signal: AbortSignal) => Promise<MarksReply>>();
+    const tabA = createOutbox(() => kv, post);
+    const tabB = createOutbox(() => kv, post);
+    // Each tab has read the (empty) box before the other writes.
+    expect(tabA.pendingCount("u1")).toBe(0);
+    expect(tabB.pendingCount("u1")).toBe(0);
+    tabA.enqueue("u1", "c1", op("a", "1"));
+    tabB.enqueue("u1", "c1", op("b", "2"));
+    const fresh = createOutbox(() => kv, post);
+    expect([...fresh.pendingFor("u1", "c1").keys()].sort()).toEqual(["1", "2"]);
+    // A reply in one tab takes off the shared box only what it answers; a tick the other tab
+    // made meanwhile stays.
+    post.mockResolvedValueOnce({ results: [{ op_id: "a", status: "applied" }, { op_id: "b", status: "applied" }], steps: [] });
+    post.mockRejectedValue(new TypeError("Failed to fetch"));
+    tabB.enqueue("u1", "c1", op("c", "3"));
+    await tabA.sync("u1");
+    expect([...fresh.pendingFor("u1", "c1").keys()]).toEqual(["3"]);
+  });
+
+  it("keeps the marks replies bring, newest per step, so an older page read can't show an old mark", async () => {
+    const { kv } = memory();
+    const post = vi.fn<(checklist: string, ops: MarkOp[], signal: AbortSignal) => Promise<MarksReply>>();
+    const box = createOutbox(() => kv, post);
+    box.enqueue("u1", "c1", op("a", "1"));
+    post.mockResolvedValueOnce({ results: [{ op_id: "a", status: "applied" }], steps: [{ id: "1", status: "done", note: "", marked_at: "2026-12-04T12:00:00.000Z" }] });
+    await box.sync("u1");
+    expect(box.confirmedFor("u1", "c1").get("1")).toMatchObject({ status: "done" });
+    expect(box.confirmedFor("u1", "c2").size).toBe(0);
+    box.clear("u1");
+    expect(box.confirmedFor("u1", "c1").size).toBe(0);
+  });
+
   it("gives every tick a later time than the one before, even within a millisecond", () => {
     const a = tickTime(1_000);
     const b = tickTime(1_000);

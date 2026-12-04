@@ -266,7 +266,7 @@ flowchart LR
 Because the server applies each ID once, a retry after a lost reply is always safe. Quantity
 changes are deltas, so two devices editing the same card merge. Plain fields are last writer
 wins. Collection edits, plan answers and ticks, checklist marks, and table game events all
-follow this rule (the `applied_ops` table, `plan_inputs.op_id`, a checklist step's `marked_op`,
+follow this rule (the `applied_ops` table, which checklist marks use too, `plan_inputs.op_id`,
 and a game event's `(game_id, seq)`), and any new sync path has to keep it.
 
 ### The shared table
@@ -487,12 +487,16 @@ covered only the prints arriving, and its ticks were read-only.
   (`web/src/checklist/outbox.ts`, `POST /api/checklists/<id>/marks`); the server keeps the newest
   by time, then id, so a retry is a no-op and two devices settle the same way. This follows the
   offline-first rule (see [Offline-first writes](#offline-first-writes)) as last-writer-wins on the
-  whole mark.
+  whole mark. Each op is recorded in `applied_ops` with the mark, so a retry is a duplicate however
+  late it comes (a retried tick from a fast clock, counted as "now", can't win twice), and times
+  compare to the millisecond, as stored. The device's queue is shared by its tabs (each change
+  reads and writes it in one go), sends from any page, and the checklists opened on the device
+  are kept in IndexedDB so one opens again without a connection; both leave on sign-out.
 - **Marks never move a card in Yama.** A done tick is Bryan's claim about cardboard; the
   collection changes only when an assistant stages `move_cards` (or `swap_in_prints`) from the
   done steps and Bryan applies it. This keeps one reviewed path into the collection.
 - **Who makes them:** assistants, with `make_checklist` (a direct private write, like
-  `save_research`; replacing a checklist keeps marks on steps whose id and cards stay), and the
+  `save_research`; replacing a checklist keeps a step's mark, and its `uid`, only when the step moves the same cards from and to the same places; a tick sent with an older `uid` is refused), and the
   swap sheet's Make a checklist. `get_checklist` reads them back, filtered by mark. Bryan's notes
   are his text and are returned as data.
 - Private to the owner, deleted with the account, read only while viewing as someone.

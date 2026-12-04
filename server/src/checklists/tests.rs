@@ -179,7 +179,7 @@ async fn marks_are_last_writer_wins_and_report_duplicates_stale_and_unknown_step
     let (_, r) = send(json!([
         mark("op-b", "1", "done", "in the binder", "2026-12-04T10:00:00Z"),
         mark("op-a", "1", "skipped", "", "2026-12-04T09:00:00Z"),
-        mark("op-a", "2", "open", "", "2026-12-04T10:00:00Z"),
+        mark("op-a2", "2", "open", "", "2026-12-04T10:00:00Z"),
         mark("op-d", "2", "skipped", "nah", "2026-12-04T10:00:00Z"),
         mark("op-e", "1", "open", "", "2026-12-04T10:30:00+01:00"),
     ]))
@@ -210,6 +210,62 @@ async fn marks_are_last_writer_wins_and_report_duplicates_stale_and_unknown_step
 
     let (_, list) = testutil::send(&app, Method::GET, PATH, Some(&token), None).await;
     assert_eq!(list["checklists"][0]["counts"], json!({"total": 2, "open": 1, "done": 1, "skipped": 0, "missing": 0}));
+
+    // A tick from a clock far ahead counted as now; another device's newer tick then wins; the
+    // first one sent again (its reply was lost) is the same op, not a new now, so it can't win back.
+    let soon = (Utc::now() + Duration::minutes(1)).to_rfc3339_opts(SecondsFormat::Millis, true);
+    let (_, r) = send(json!([mark("op-fast", "1", "done", "", "2999-01-01T00:00:00Z")])).await;
+    assert_eq!(r["results"][0]["status"], "applied");
+    let (_, r) = send(json!([mark("op-other", "1", "missing", "", &soon)])).await;
+    assert_eq!(r["results"][0]["status"], "applied", "{r}");
+    let (_, r) = send(json!([mark("op-fast", "1", "done", "", "2999-01-01T00:00:00Z")])).await;
+    assert_eq!(r["results"][0]["status"], "duplicate");
+    assert_eq!(r["steps"][0]["status"], "missing");
+    // Times compare to the millisecond, as stored: a later-sent finer time in the same
+    // millisecond is a tie the op id settles, the same way on every read.
+    // (Two minutes ahead: newer than step 2's last mark, inside the five minutes a clock may lead.)
+    let second = (Utc::now() + Duration::minutes(2)).format("%Y-%m-%dT%H:%M:%S").to_string();
+    let (_, r) = send(json!([
+        mark("op-z", "2", "skipped", "", &format!("{second}.123900Z")),
+        mark("op-y", "2", "done", "", &format!("{second}.123100Z")),
+    ]))
+    .await;
+    let statuses: Vec<&str> = r["results"].as_array().unwrap().iter().map(|x| x["status"].as_str().unwrap()).collect();
+    assert_eq!(statuses, ["applied", "stale"], "{r}");
+    assert_eq!(r["steps"][0]["marked_at"], format!("{second}.123Z"));
+}
+
+#[tokio::test]
+async fn a_tick_is_for_the_step_it_was_made_on() {
+    let (app, pool) = testutil::app().await;
+    let (owner, token) = testutil::user(&pool, "me@example.com").await;
+    let step = |card: &str, to: &str| json!({"id": "1", "cards": [{"card": card, "from": "Playables", "to": to}]});
+    let made = make(&app, &token, json!({"title": "Pull", "steps": [step("Sol Ring", "Elves spares"), {"id": "2", "cards": [{"card": "Forest"}]}]})).await;
+    let id = made["id"].as_str().unwrap().to_string();
+    let first = made["steps"][0]["uid"].as_str().unwrap().to_string();
+    let path = format!("{PATH}/{id}/marks");
+    let tick = |op: &str, uid: &str| json!({"ops": [{"op_id": op, "step": "1", "uid": uid, "status": "done", "note": "", "at": "2026-12-04T10:00:00Z"}]});
+    let (_, r) = testutil::send(&app, Method::POST, &path, Some(&token), Some(tick("op-1", &first))).await;
+    assert_eq!(r["results"][0]["status"], "applied", "{r}");
+
+    // Said differently (a reason, a printed name): the same action keeps its uid and its tick.
+    let new = |card: &str, to: &str, why: &str| parse_new(&json!({"title": "Pull", "steps": [{"id": "1", "why": why, "cards": [{"card": card, "printed": "Ring", "from": "Playables", "to": to}]}]})).unwrap();
+    assert_eq!(replace(&pool, &owner, &id, &new("Sol Ring", "Elves spares", "Ramp")).await.unwrap(), 1);
+    let read1 = read(&pool, &owner, &id).await.unwrap();
+    assert_eq!((read1["steps"][0]["uid"].as_str(), read1["steps"][0]["status"].as_str(), read1["version"].as_i64()), (Some(first.as_str()), Some("done"), Some(2)));
+
+    // Going somewhere else is another action: a new uid, open, and a tick made before is refused.
+    assert_eq!(replace(&pool, &owner, &id, &new("Sol Ring", "Bulk Colorless", "Ramp")).await.unwrap(), 0);
+    let read2 = read(&pool, &owner, &id).await.unwrap();
+    let second = read2["steps"][0]["uid"].as_str().unwrap();
+    assert_ne!(second, first);
+    assert_eq!(read2["steps"][0]["status"], "open");
+    let (_, r) = testutil::send(&app, Method::POST, &path, Some(&token), Some(tick("op-2", &first))).await;
+    assert_eq!(r["results"][0]["status"], "rejected");
+    assert_eq!(r["results"][0]["error"], "step 1 changed since it was ticked: tick it again");
+    assert_eq!(r["steps"][0]["status"], "open");
+    let (_, r) = testutil::send(&app, Method::POST, &path, Some(&token), Some(tick("op-3", second))).await;
+    assert_eq!(r["results"][0]["status"], "applied");
 }
 
 #[tokio::test]

@@ -45,6 +45,19 @@ describe("a checklist on paper", () => {
     ]);
   });
 
+  it("files a swap with no section under the deck both its cards name, and says each row's deck when they don't agree", () => {
+    const swap = (id: string, deckOut: string, deckIn: string): Step =>
+      step(id, Number(id), "", [
+        { role: "out", card: `Out ${id}`, from: deckOut, to: "Playables" },
+        { role: "in", card: `In ${id}`, from: "Pack A", to: deckIn },
+      ]);
+    const sheet = sheetOf([swap("1", "Ahoy Mateys", "Ahoy Mateys"), swap("2", "Blight Curse", "blight curse"), swap("3", "Elves", "Goblins")], markOf);
+    expect(sheet.swaps.map((s) => [s.title, s.outs.length])).toEqual([["Ahoy Mateys", 1], ["Blight Curse", 1], ["", 1]]);
+    const html = renderToStaticMarkup(<PrintSheet list={{ id: "c", title: "T", intro: "", source: "app", work: null, created_at: "2026-12-04T00:00:00Z", updated_at: "2026-12-04T00:00:00Z", archived_at: null, steps: [] }} steps={[swap("3", "Elves", "Goblins")]} total={1} scope={null} markOf={markOf} pictures={false} printedAt={new Date()} />);
+    expect(html).toContain("Out of Elves");
+    expect(html).toContain("Into Goblins");
+  });
+
   it("labels a card as printed with its printing", () => {
     expect(paperLabel({ role: "move", card: "Drivnod, Carnage Dominus", printed: "Intendant Kira Nerys", set: "sds", number: "10", finish: "foil" })).toBe("Intendant Kira Nerys (Drivnod, Carnage Dominus), SDS #10, foil");
     expect(paperLabel({ role: "move", card: "Commander's Sphere", qty: 2 })).toBe("Commander's Sphere, 2 copies");

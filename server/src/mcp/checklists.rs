@@ -55,7 +55,7 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
                 .await
                 .map_err(|e| if matches!(e, AppError::NotFound(_)) { AppError::bad(format!("They have no checklist with id {id}. get_checklist lists theirs.")) } else { e })?;
             Ok(format!(
-                "Replaced checklist \"{}\" (id {id}) with {steps}; {kept} kept their marks (a step keeps its mark when its id and card names stay). It is at {}. {after}",
+                "Replaced checklist \"{}\" (id {id}) with {steps}; {kept} kept their marks (a step keeps its mark when its id stays and it moves the same cards from and to the same places). It is at {}. {after}",
                 new.title,
                 page_path(id)
             ))

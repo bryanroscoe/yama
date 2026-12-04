@@ -14,7 +14,7 @@ export function ChecklistsPage() {
   const open = (q.data ?? []).filter((c) => !c.archived_at);
   const archived = (q.data ?? []).filter((c) => c.archived_at);
   return (
-    <div className="checklists">
+    <main className="page checklists">
       <PageHeader title="Checklists" />
       <p className="dim cl-lede">
         Swap and sort sheets to work through card by card: tick each step done, skip the ones you won't do and mark the cards you can't find. Your assistant
@@ -39,7 +39,7 @@ export function ChecklistsPage() {
           )}
         </>
       )}
-    </div>
+    </main>
   );
 }
 

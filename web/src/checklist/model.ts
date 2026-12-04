@@ -32,6 +32,8 @@ export interface ChecklistCard {
 
 export interface Step {
   id: string;
+  /** This action's own id: a tick carries it, and Yama refuses one for a step that has changed since. */
+  uid?: string;
   pos: number;
   section: string;
   why: string;

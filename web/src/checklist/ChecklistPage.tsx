@@ -13,7 +13,9 @@ import { ask } from "../components/confirm";
 import { BackLink, Button, CardThumb, CheckRow, Details, EmptyState, ErrorText, Field, Loading, PageHeader, Segmented, StatusPill } from "../components/ui";
 import { usePageTitle } from "../pageTitle";
 import { isViewing } from "../viewingFlag";
+import { ApiError } from "../api";
 import { checklistKey, checklistsKey, deleteChecklist, getChecklist, updateChecklist } from "./api";
+import { dropKeptChecklist, keepChecklist, keptChecklist } from "./kept";
 import {
   counts,
   flatRows,
@@ -78,10 +80,14 @@ function useMarkSync(userId: string | undefined, waiting: boolean) {
 
 interface LastTick {
   step: string;
+  uid: string | undefined;
   name: string;
   before: Mark;
   after: Mark;
 }
+
+/** A checklist as the page reads it: from Yama, or the copy kept on this device when Yama can't be reached. */
+type Read = Checklist & { offline?: boolean };
 
 /** What a printed sheet holds when the page shows only some steps. */
 const SCOPE: Record<Show, string> = { todo: "the ones still to do", all: "", done: "the done ones", skipped: "the skipped ones", missing: "the missing ones" };
@@ -90,12 +96,32 @@ const STATUS_WORD: Record<Status, string> = { open: "to do", done: "done", skipp
 
 export function ChecklistPage() {
   const { id = "" } = useParams();
+  // A page of its own for each checklist: nothing (the last tick's Undo, the row in hand, a note
+  // being written) carries over to another.
+  return <Checklist_ key={id} id={id} />;
+}
+
+function Checklist_({ id }: { id: string }) {
   const me = useMe();
   const userId = me.data?.id;
   const qc = useQueryClient();
   const navigate = useNavigate();
   const viewing = isViewing();
-  const list = useQuery({ queryKey: checklistKey(id), queryFn: ({ signal }) => getChecklist(id, signal) });
+  const list = useQuery<Read>({
+    queryKey: checklistKey(id),
+    queryFn: async ({ signal }) => {
+      try {
+        const read = await getChecklist(id, signal);
+        if (userId && !isViewing()) void keepChecklist(userId, read);
+        return read;
+      } catch (e) {
+        // No connection: the copy kept from the last visit, with the ticks still waiting over it.
+        const kept = !(e instanceof ApiError) && userId && !isViewing() ? await keptChecklist(userId, id) : undefined;
+        if (kept) return { ...kept, offline: true };
+        throw e;
+      }
+    },
+  });
   usePageTitle(list.data?.title);
   const { box, state } = useChecklistOutbox(userId);
   const pending = useMemo(() => (userId ? checklistOutbox.pendingFor(userId, id) : new Map()), [box, userId, id]);
@@ -105,8 +131,10 @@ export function ChecklistPage() {
   useEffect(
     () =>
       checklistOutbox.onReply((_uid, checklist, reply) => {
-        qc.setQueryData<Checklist>(checklistKey(checklist), (old) => (old ? withMarks(old, reply) : old));
+        qc.setQueryData<Read>(checklistKey(checklist), (old) => (old ? withMarks(old, reply) : old));
         void qc.invalidateQueries({ queryKey: checklistsKey });
+        // A tick refused because its step changed: read the checklist again, as it is now.
+        if (reply.results.some((r) => r.status === "rejected")) void qc.invalidateQueries({ queryKey: checklistKey(checklist) });
       }),
     [qc],
   );
@@ -130,15 +158,23 @@ export function ChecklistPage() {
   const [active, setActive] = useState<string | null>(null);
   const [last, setLast] = useState<LastTick | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  /** Set by a key press that moved on: focus the next row once it's drawn. */
+  const focusNext = useRef(false);
 
   const steps = list.data?.steps ?? [];
+  const confirmed = useMemo(() => (userId ? checklistOutbox.confirmedFor(userId, id) : new Map()), [box, userId, id]);
+  // A tick still on this device first; then whichever is newer of the page's read and the marks
+  // Yama's replies brought (a read that left before a reply may land after it).
   const markOf = (s: Step): Mark => {
     const op = pending.get(s.id);
-    return op ? { status: op.status, note: op.note } : { status: s.status, note: s.note };
+    if (op && (!op.uid || !s.uid || op.uid === s.uid)) return { status: op.status, note: op.note };
+    const c = confirmed.get(s.id);
+    if (c && (c.marked_at ?? "") > (s.marked_at ?? "")) return { status: c.status, note: c.note };
+    return { status: s.status, note: s.note };
   };
-  const marks = useMemo(() => steps.map((s) => ({ status: markOf(s).status })), [steps, pending]);
+  const marks = useMemo(() => steps.map((s) => ({ status: markOf(s).status })), [steps, pending, confirmed]);
   const total = counts(marks);
-  const groups = useMemo(() => group(steps, view, markOf, show, query), [steps, view, show, query, pending]);
+  const groups = useMemo(() => group(steps, view, markOf, show, query), [steps, view, show, query, pending, confirmed]);
   const rows = flatRows(groups);
 
   // Print: the steps the page shows (its Show filter and search), laid out as a paper sheet.
@@ -149,7 +185,8 @@ export function ChecklistPage() {
   const printSteps = useMemo(() => [...new Map(rows.map((r) => [r.step.id, r.step])).values()], [groups]);
   const scope = show === "all" && !query ? null : [SCOPE[show], query ? `matching "${query}"` : ""].filter(Boolean).join(", ");
   useEffect(() => {
-    // Ctrl+P or the browser's menu: draw the sheet before the browser lays out the pages.
+    // Ctrl+P or the browser's menu: draw the sheet before the browser lays out the pages. Without
+    // pictures: there's no time to load them, and Print waits for them.
     const before = () => {
       if (!byButton.current) flushSync(() => setPrinting(new Date()));
     };
@@ -195,14 +232,21 @@ export function ChecklistPage() {
     if (!userId || viewing) return;
     const before = markOf(step);
     const after = { status, note: note ?? before.note };
-    setLast({ step: step.id, name: nameOf(step), before, after });
-    checklistOutbox.enqueue(userId, id, { op_id: crypto.randomUUID(), step: step.id, status: after.status, note: after.note, at: tickTime() });
+    setLast({ step: step.id, uid: step.uid, name: nameOf(step), before, after });
+    checklistOutbox.enqueue(userId, id, { op_id: crypto.randomUUID(), step: step.id, uid: step.uid, status: after.status, note: after.note, at: tickTime() });
   };
   const toggle = (step: Step, status: Status) => mark(step, markOf(step).status === status ? "open" : status);
+  // Undo takes back the last tick only while it still stands: not once the step has changed, or
+  // been marked again here or on another device.
   const undo = () => {
-    const step = last && steps.find((s) => s.id === last.step);
-    if (!step || !last || !userId || viewing) return;
-    checklistOutbox.enqueue(userId, id, { op_id: crypto.randomUUID(), step: step.id, status: last.before.status, note: last.before.note, at: tickTime() });
+    const step = last && steps.find((s) => s.id === last.step && s.uid === last.uid);
+    if (!last || !userId || viewing) return;
+    const now = step && markOf(step);
+    if (!step || !now || now.status !== last.after.status || now.note !== last.after.note) {
+      setLast(null);
+      return;
+    }
+    checklistOutbox.enqueue(userId, id, { op_id: crypto.randomUUID(), step: step.id, uid: step.uid, status: last.before.status, note: last.before.note, at: tickTime() });
     setActive(rows.find((r) => r.step.id === step.id)?.key ?? active);
     setLast(null);
   };
@@ -213,7 +257,14 @@ export function ChecklistPage() {
   keys.current = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
     const t = e.target instanceof HTMLElement ? e.target : null;
-    if (t && (t.closest("input, textarea, select, [contenteditable='true'], [role='dialog']") || (t.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")))) return;
+    if (t && (t.closest("input, textarea, select, [contenteditable='true']") || (t.tagName === "BUTTON" && (e.key === " " || e.key === "Enter")))) return;
+    // Nothing behind a question or a sheet (Delete, Sign out anyway?).
+    if (document.querySelector("[role='dialog'], [role='alertdialog'], [aria-modal='true']")) return;
+    // A held key ticks once, not every row it uncovers.
+    if (e.repeat && ["x", " ", "s", "m", "u", "n"].includes(e.key)) {
+      e.preventDefault();
+      return;
+    }
     if (e.key === "u") {
       // Undo works with nothing left on the list, too.
       undo();
@@ -228,10 +279,14 @@ export function ChecklistPage() {
       setActive(next.key);
       listRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(next.key)}"]`)?.focus();
     };
-    // After a tick, the row after it (which takes its place when the ticked one leaves the list).
+    // After a tick, the next row of another step (it takes the ticked one's place when that
+    // leaves the list; in a place view a swap's other card may be the row after).
     const after = () => {
-      const next = rows[at + 1] ?? rows[at - 1];
-      if (next) setActive(next.key);
+      const next = rows.slice(at + 1).find((r) => r.step.id !== row.step.id) ?? [...rows.slice(0, at)].reverse().find((r) => r.step.id !== row.step.id);
+      if (next) {
+        focusNext.current = true;
+        setActive(next.key);
+      }
     };
     switch (e.key) {
       case "j":
@@ -272,7 +327,9 @@ export function ChecklistPage() {
   useEffect(() => {
     if (!active) return;
     const el = listRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(active)}"]`);
-    if (el && listRef.current?.contains(document.activeElement)) el.focus({ preventScroll: false });
+    // After a key moved on (the ticked row may be gone, focus with it), or while focus is in the list.
+    if (el && (focusNext.current || listRef.current?.contains(document.activeElement))) el.focus({ preventScroll: false });
+    focusNext.current = false;
   }, [active, groups]);
 
   const archive = useMutation({
@@ -285,7 +342,10 @@ export function ChecklistPage() {
   const remove = useMutation({
     mutationFn: () => deleteChecklist(id),
     onSuccess: () => {
-      if (userId) checklistOutbox.dismissRejected(userId, id);
+      if (userId) {
+        checklistOutbox.dismissRejected(userId, id);
+        void dropKeptChecklist(userId, id);
+      }
       qc.removeQueries({ queryKey: checklistKey(id) });
       void qc.invalidateQueries({ queryKey: checklistsKey });
       void navigate("/decks/checklists");
@@ -304,17 +364,17 @@ export function ChecklistPage() {
   if (list.isPending) return <Loading page>Loading the checklist…</Loading>;
   if (list.error || !list.data) {
     return (
-      <div className="checklist">
+      <main className="page checklist">
         <BackLink to="/decks/checklists" text="Checklists" />
         <ErrorText error={list.error ?? new Error("This checklist isn't in Yama.")} retry={() => void list.refetch()} />
-      </div>
+      </main>
     );
   }
   const c = list.data;
   const paragraphs = c.intro.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
   const showCount = (s: Show) => (s === "all" ? total.total : s === "todo" ? total.open : total[s]);
   return (
-    <div className="checklist">
+    <main className="page checklist">
       <BackLink to="/decks/checklists" text="Checklists" />
       <PageHeader
         title={c.title}
@@ -376,6 +436,7 @@ export function ChecklistPage() {
         </div>
       </div>
 
+      {c.offline && <p className="small cl-sync cl-sync-warn" role="status">Yama can't be reached: this is the copy saved on this device. Ticks wait here and go when it's back.</p>}
       <SyncLine waiting={pending.size} syncing={state.syncing} error={state.error} viewing={viewing} />
       {rejected.length > 0 && (
         <div className="cl-rejected" role="alert">
@@ -454,7 +515,7 @@ export function ChecklistPage() {
 
       {printing && (
         <div ref={sheetRef} className="cl-sheet-wrap">
-          <PrintSheet list={c} steps={printSteps} total={total.total} scope={scope} markOf={markOf} pictures={pictures} printedAt={printing} />
+          <PrintSheet list={c} steps={printSteps} total={total.total} scope={scope} markOf={markOf} pictures={pictures && byButton.current} printedAt={printing} />
         </div>
       )}
 
@@ -471,7 +532,7 @@ export function ChecklistPage() {
           </Button>
         </div>
       )}
-    </div>
+    </main>
   );
 }
 

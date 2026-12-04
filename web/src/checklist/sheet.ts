@@ -71,10 +71,14 @@ export function sheetOf(steps: readonly Step[], markOf: (s: Step) => Mark): Shee
       if (to && !(out && inn && card === inn)) piles.set(to, (piles.get(to) ?? 0) + copiesOf(card));
     }
     if (out && inn) {
-      let sec = swaps.get(step.section);
+      // The deck being swapped: the step's section, else the deck both cards name (out of it, into
+      // it). With neither, each row says where its cards come out of and go into.
+      const deck = out.from?.trim() && out.from.trim().toLocaleLowerCase() === inn.to?.trim().toLocaleLowerCase() ? out.from.trim() : "";
+      const title = step.section || deck;
+      let sec = swaps.get(title.toLocaleLowerCase());
       if (!sec) {
-        sec = { title: step.section, outs: [], ins: [], outsTo: null, insFrom: null };
-        swaps.set(step.section, sec);
+        sec = { title, outs: [], ins: [], outsTo: null, insFrom: null };
+        swaps.set(title.toLocaleLowerCase(), sec);
       }
       sec.outs.push({ key: `${step.id}:out`, step, card: out, status, partner: shownName(inn) });
       sec.ins.push({ key: `${step.id}:in`, step, card: inn, status, partner: shownName(out) });

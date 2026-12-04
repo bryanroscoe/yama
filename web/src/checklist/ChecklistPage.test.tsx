@@ -6,8 +6,9 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Checklist } from "./model";
 
-const mock = vi.hoisted(() => ({ api: vi.fn() }));
+const mock = vi.hoisted(() => ({ api: vi.fn(), kept: vi.fn() }));
 vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), api: mock.api }));
+vi.mock("./kept", () => ({ keepChecklist: vi.fn().mockResolvedValue(undefined), keptChecklist: mock.kept, dropKeptChecklist: vi.fn(), forgetKeptChecklists: vi.fn() }));
 import { ChecklistPage, withMarks } from "./ChecklistPage";
 import { ChecklistsPage } from "./ChecklistsPage";
 import { checklistOutbox } from "./outbox";
@@ -163,6 +164,32 @@ describe("a checklist page", () => {
     expect(shown()).toContain("Nothing left to do.");
     await key("u");
     expect(shown()).toContain("Polluted Delta");
+  });
+
+  it("ignores keys behind a question and a held key, and moves focus to the next row", async () => {
+    client.setQueryData(["checklist", "c1"], list);
+    mock.api.mockImplementation(async () => ({ results: [], steps: [] }));
+    await show("/decks/checklists/c1");
+    const key = (k: string, repeat = false) => act(async () => void window.dispatchEvent(new KeyboardEvent("keydown", { key: k, repeat, bubbles: true })));
+    const question = document.createElement("div");
+    question.setAttribute("role", "alertdialog");
+    document.body.append(question);
+    await key("x");
+    question.remove();
+    expect(checklistOutbox.pendingCount("u1")).toBe(0);
+    await key("x", true);
+    expect(checklistOutbox.pendingCount("u1")).toBe(0);
+    await key("x");
+    expect(checklistOutbox.pendingCount("u1")).toBe(1);
+    expect(document.activeElement?.textContent).toContain("Polluted Delta");
+  });
+
+  it("opens the copy kept on this device when Yama can't be reached, and keeps a reply's mark over an older read", async () => {
+    mock.kept.mockResolvedValue(list);
+    mock.api.mockRejectedValue(new TypeError("Failed to fetch"));
+    await show("/decks/checklists/c1?show=all");
+    await settled(() => expect(host.textContent).toContain("this is the copy saved on this device"));
+    expect(host.textContent).toContain("Evacuation");
   });
 
   it("writes a note", async () => {

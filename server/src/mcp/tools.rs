@@ -273,7 +273,7 @@ pub(super) const TOOLS: &[Tool] = &[
                       swap (one card out, one in), with where each card comes from and goes. They tick steps done, skipped or missing \
                       in Yama (page /decks/checklists/<id>); read the marks with get_checklist before staging move_cards. Give each \
                       card's printed name when the printing's name differs (flavor_name), its set, number, finish and frame. checklist \
-                      replaces one of theirs (its version goes up): steps keep their marks when their id and card names stay. It \
+                      replaces one of theirs (its version goes up): steps keep their marks when their id stays and they move the same cards from and to the same places. It \
                       saves directly and moves nothing.",
         schema: || {
             let text = |max: u32, description: &str| json!({"type": "string", "maxLength": max, "description": description});

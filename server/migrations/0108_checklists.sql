@@ -29,6 +29,7 @@ CREATE TABLE checklist_steps (
     checklist_id TEXT NOT NULL,
     owner_id     TEXT NOT NULL,
     id           TEXT NOT NULL,                  -- the step's id, unique in its checklist
+    uid          TEXT NOT NULL,                  -- this action's own id: new when a replace changes what the step does, so a tick made before can't land on it
     pos          INTEGER NOT NULL,
     section      TEXT NOT NULL DEFAULT '',
     why          TEXT NOT NULL DEFAULT '',

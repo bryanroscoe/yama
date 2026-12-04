@@ -7,6 +7,7 @@ import { outbox } from "./plan/outbox";
 import { discardQuestion, signOut, within } from "./plan/signout";
 import { clearPlanData } from "./plan/store";
 import { checklistOutbox } from "./checklist/outbox";
+import { forgetKeptChecklists } from "./checklist/kept";
 import "./auth.css";
 import { noteViewing } from "./viewing";
 import { Landing } from "./pages/Landing";
@@ -123,6 +124,12 @@ export function useLogout() {
       clearPlan: async (id) => {
         await clearPlanData(id);
         if (alsoClear) await clearPlanData(alsoClear);
+        // Checklists and their unsent ticks leave with the plans (only on sign-out and account
+        // deletion: Clear plan data in Plan settings leaves them).
+        for (const who of [id, alsoClear]) {
+          checklistOutbox.clear(who);
+          await forgetKeptChecklists(who);
+        }
       },
       dropQueries: () => {
         qc.removeQueries({ queryKey: ["plan"] });
@@ -178,6 +185,8 @@ export function useDeleteAccount() {
       const userId = qc.getQueryData<User | null>(["me"])?.id;
       const clearPlans = async () => {
         await clearPlanData(userId);
+        checklistOutbox.clear(userId);
+        await forgetKeptChecklists(userId);
         qc.removeQueries({ queryKey: ["plan"] });
         qc.removeQueries({ queryKey: ["plan-cache"] });
       };

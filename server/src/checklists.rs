@@ -13,8 +13,13 @@
 //! - **Marks never move a card.** An assistant reads them (`get_checklist`) and stages
 //!   `move_cards` for the done ones, which the person applies as usual.
 //! - **Offline first.** Marks are ops with client-made ids (`POST /api/checklists/{id}/marks`):
-//!   last writer wins by the op's time, then its id; the same op again is a duplicate and an older
-//!   one is stale, so an outbox can be sent again and again.
+//!   last writer wins by the op's time (to the millisecond), then its id; each op is recorded in
+//!   `applied_ops` with the mark, so the same op again is a duplicate however late it comes, and
+//!   an older one is stale. An outbox can be sent again and again.
+//! - **A tick is for one action.** Each step has a `uid`; replacing a checklist keeps it (and the
+//!   mark) only when the step still does the same thing (the same cards, printings, quantities,
+//!   from and to). A tick sent with an old `uid` is refused, so an offline tick made before a
+//!   replace can't mark a different move done.
 //! - **Owner only.** Every query binds the owner; another account's checklist is a 404. They go
 //!   with the account (admin/delete.rs).
 //! - Cards are stored as written. Their Oracle id, a small image and their color (the pile they
@@ -297,19 +302,23 @@ struct Mark {
     note: String,
     marked_at: Option<String>,
     marked_op: Option<String>,
+    /// The step's action id ([`Step::uid`]); empty for a new step, which gets a fresh one.
+    uid: String,
 }
 
 async fn insert_steps(tx: &mut Transaction<'_, Sqlite>, checklist: &str, owner: &str, steps: &[StepIn], kept: &HashMap<String, Mark>) -> AppResult<()> {
     for (pos, s) in steps.iter().enumerate() {
         let mark = kept.get(&s.id).cloned().unwrap_or_else(|| Mark { status: "open".into(), ..Mark::default() });
+        let uid = if mark.uid.is_empty() { new_id() } else { mark.uid.clone() };
         let cards = serde_json::to_string(&s.cards).map_err(anyhow::Error::from)?;
         sqlx::query(
-            "INSERT INTO checklist_steps (checklist_id, owner_id, id, pos, section, why, cards, status, note, marked_at, marked_op)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO checklist_steps (checklist_id, owner_id, id, uid, pos, section, why, cards, status, note, marked_at, marked_op)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(checklist)
         .bind(owner)
         .bind(&s.id)
+        .bind(uid)
         .bind(pos as i64)
         .bind(&s.section)
         .bind(&s.why)
@@ -366,39 +375,59 @@ pub async fn create(pool: &SqlitePool, owner: &str, new: &NewChecklist, source: 
     Ok((id, false))
 }
 
-/// The card names of a step, in any order and case, for whether a replaced step is the same one.
-fn names_of(cards: &[Card]) -> Vec<String> {
-    let mut names: Vec<String> = cards.iter().map(|c| c.card.to_lowercase()).collect();
-    names.sort();
-    names
+/// What a step does, for whether a replaced step is the same one: each card's role, name, printing,
+/// finish, proxy, quantity and its from and to, in any order and case. How it is described (the
+/// printed name, frame, section, reason) may change without changing the action.
+fn action_of(cards: &[Card]) -> Vec<String> {
+    let low = |o: &Option<String>| o.as_deref().map(|t| t.trim().to_lowercase()).unwrap_or_default();
+    let mut action: Vec<String> = cards
+        .iter()
+        .map(|c| {
+            serde_json::to_string(&json!([
+                c.role,
+                c.card.trim().to_lowercase(),
+                low(&c.set),
+                low(&c.number),
+                low(&c.finish),
+                c.proxy,
+                c.qty,
+                low(&c.from),
+                low(&c.to)
+            ]))
+            .unwrap_or_default()
+        })
+        .collect();
+    action.sort();
+    action
 }
 
-/// Replace a checklist's title, intro, steps (and work, when given). A step keeps its mark when
-/// its id stays and its cards keep the same names; every other step starts open. Returns how many
-/// steps kept their marks (open ones not counted).
+/// Replace a checklist's title, intro, steps (and work, when given), and raise its version. A step
+/// keeps its mark and its `uid` when its id stays and it does the same thing ([`action_of`]); every
+/// other step starts open with a new `uid`. Returns how many steps kept their marks (open ones not
+/// counted).
 pub async fn replace(pool: &SqlitePool, owner: &str, id: &str, new: &NewChecklist) -> AppResult<usize> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM checklists WHERE id = ? AND owner_id = ?").bind(id).bind(owner).fetch_optional(&mut *tx).await?;
     if exists.is_none() {
         return Err(AppError::NotFound("checklist"));
     }
-    let old: Vec<(String, String, String, String, Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT id, cards, status, note, marked_at, marked_op FROM checklist_steps WHERE checklist_id = ? AND owner_id = ?")
+    let old: Vec<(String, String, String, String, Option<String>, Option<String>, String)> =
+        sqlx::query_as("SELECT id, cards, status, note, marked_at, marked_op, uid FROM checklist_steps WHERE checklist_id = ? AND owner_id = ?")
             .bind(id)
             .bind(owner)
             .fetch_all(&mut *tx)
             .await?;
     let old: HashMap<String, (Vec<String>, Mark)> = old
         .into_iter()
-        .map(|(step, cards, status, note, marked_at, marked_op)| {
+        .map(|(step, cards, status, note, marked_at, marked_op, uid)| {
             let cards: Vec<Card> = serde_json::from_str(&cards).unwrap_or_default();
-            (step, (names_of(&cards), Mark { status, note, marked_at, marked_op }))
+            (step, (action_of(&cards), Mark { status, note, marked_at, marked_op, uid }))
         })
         .collect();
     let mut kept = HashMap::new();
     for s in &new.steps {
-        if let Some((names, mark)) = old.get(&s.id)
-            && *names == names_of(&s.cards)
+        if let Some((action, mark)) = old.get(&s.id)
+            && *action == action_of(&s.cards)
         {
             kept.insert(s.id.clone(), mark.clone());
         }
@@ -491,6 +520,8 @@ pub struct Head {
 #[derive(Clone, Debug)]
 pub struct Step {
     pub id: String,
+    /// This action's own id: a tick carries it, so it can't land on a step a replace changed.
+    pub uid: String,
     pub pos: i64,
     pub section: String,
     pub why: String,
@@ -537,7 +568,7 @@ impl Step {
                 v
             })
             .collect();
-        json!({"id": self.id, "pos": self.pos, "section": self.section, "why": self.why, "cards": cards,
+        json!({"id": self.id, "uid": self.uid, "pos": self.pos, "section": self.section, "why": self.why, "cards": cards,
                "status": self.status, "note": self.note, "marked_at": self.marked_at})
     }
 }
@@ -552,20 +583,21 @@ pub async fn head(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<Option<
 
 /// A checklist's steps in order, with their cards found in Yama's card data.
 pub async fn steps(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<Vec<Step>> {
-    let rows: Vec<(String, i64, String, String, String, String, String, Option<String>)> = sqlx::query_as(
-        "SELECT id, pos, section, why, cards, status, note, marked_at FROM checklist_steps WHERE checklist_id = ? AND owner_id = ? ORDER BY pos, id",
+    let rows: Vec<(String, String, i64, String, String, String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, uid, pos, section, why, cards, status, note, marked_at FROM checklist_steps WHERE checklist_id = ? AND owner_id = ? ORDER BY pos, id",
     )
     .bind(id)
     .bind(owner)
     .fetch_all(pool)
     .await?;
-    let parsed: Vec<Vec<Card>> = rows.iter().map(|r| serde_json::from_str(&r.4).unwrap_or_default()).collect();
+    let parsed: Vec<Vec<Card>> = rows.iter().map(|r| serde_json::from_str(&r.5).unwrap_or_default()).collect();
     let found = find_cards(pool, parsed.iter().flatten()).await?;
     Ok(rows
         .into_iter()
         .zip(parsed)
-        .map(|((id, pos, section, why, _, status, note, marked_at), cards)| Step {
+        .map(|((id, uid, pos, section, why, _, status, note, marked_at), cards)| Step {
             id,
+            uid,
             pos,
             section,
             why,
@@ -680,6 +712,8 @@ pub struct MarkResult {
 struct MarkOp {
     op_id: String,
     step: String,
+    /// The step's `uid` when the tick was made; a step a replace has changed since refuses it.
+    uid: Option<String>,
     status: String,
     note: String,
     at: DateTime<Utc>,
@@ -700,13 +734,18 @@ fn parse_op(v: &Value, now: DateTime<Utc>) -> Result<MarkOp, String> {
     let at = text_field(v, "at", 64, "").map_err(|e| e.to_string())?.ok_or("at is missing")?;
     let at = DateTime::parse_from_rfc3339(&at).map_err(|_| "at must be an RFC 3339 time, such as 2026-12-04T18:30:00Z".to_string())?.with_timezone(&Utc);
     let at = if at > now + Duration::minutes(FUTURE_SLACK_MINUTES) { now } else { at };
-    Ok(MarkOp { op_id, step, status, note, at })
+    // Compared as stored: to the millisecond, so a finer time can't beat a mark it truly follows.
+    let at = DateTime::from_timestamp_millis(at.timestamp_millis()).unwrap_or(at);
+    let uid = field("uid", MAX_OP_ID)?;
+    Ok(MarkOp { op_id, step, uid, status, note, at })
 }
 
-/// Apply mark ops to one of the owner's checklists. Last writer wins by `at`, then by op id (the
-/// greater wins a tie); an op older than the step's mark is stale and changes nothing; the op
-/// that set the mark, sent again, is a duplicate; an op for a step the checklist doesn't have (or
-/// one that doesn't parse) is rejected while the others still apply. Returns each op's result and
+/// Apply mark ops to one of the owner's checklists. Last writer wins by `at` (to the millisecond),
+/// then by op id (the greater wins a tie); an op older than the step's mark is stale and changes
+/// nothing; an op seen before (`applied_ops`, recorded in the same transaction) is a duplicate, so a
+/// late retry can never win twice; an op for a step the checklist doesn't have, or for a step a
+/// replace has changed since (its `uid`), or one that doesn't parse, is rejected while the others
+/// still apply. Returns each op's result and
 /// the marks now on every step the ops named that exists. NotFound for another account's checklist.
 pub async fn apply_marks(pool: &SqlitePool, owner: &str, id: &str, ops: &[Value]) -> AppResult<(Vec<MarkResult>, Vec<Value>)> {
     if ops.is_empty() {
@@ -733,8 +772,8 @@ pub async fn apply_marks(pool: &SqlitePool, owner: &str, id: &str, ops: &[Value]
         })
         .collect();
     let named: Vec<&str> = parsed.iter().filter_map(|(_, op)| op.as_ref().ok().map(|o| o.step.as_str())).collect();
-    let rows: Vec<(String, String, String, Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT id, status, note, marked_at, marked_op FROM checklist_steps
+    let rows: Vec<(String, String, String, Option<String>, Option<String>, String)> = sqlx::query_as(
+        "SELECT id, status, note, marked_at, marked_op, uid FROM checklist_steps
           WHERE checklist_id = ? AND owner_id = ? AND id IN (SELECT value FROM json_each(?))",
     )
     .bind(id)
@@ -743,7 +782,17 @@ pub async fn apply_marks(pool: &SqlitePool, owner: &str, id: &str, ops: &[Value]
     .fetch_all(&mut *tx)
     .await?;
     let mut marks: HashMap<String, Mark> =
-        rows.into_iter().map(|(step, status, note, marked_at, marked_op)| (step, Mark { status, note, marked_at, marked_op })).collect();
+        rows.into_iter().map(|(step, status, note, marked_at, marked_op, uid)| (step, Mark { status, note, marked_at, marked_op, uid })).collect();
+    // Ops this account sent before: each counts once, whatever has happened since.
+    let op_ids: Vec<&str> = parsed.iter().filter_map(|(_, op)| op.as_ref().ok().map(|o| o.op_id.as_str())).collect();
+    let mut seen: HashSet<String> = sqlx::query_scalar::<_, String>("SELECT op_id FROM applied_ops WHERE owner_id = ? AND op_id IN (SELECT value FROM json_each(?))")
+        .bind(owner)
+        .bind(serde_json::to_string(&op_ids).map_err(anyhow::Error::from)?)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .collect();
+    let mut record: Vec<(String, &'static str)> = Vec::new();
     let mut changed: Vec<String> = Vec::new();
     let mut order: Vec<String> = Vec::new();
     let mut results = Vec::with_capacity(parsed.len());
@@ -762,20 +811,39 @@ pub async fn apply_marks(pool: &SqlitePool, owner: &str, id: &str, ops: &[Value]
         if !order.contains(&op.step) {
             order.push(op.step.clone());
         }
-        if mark.marked_op.as_deref() == Some(op.op_id.as_str()) {
+        if seen.contains(&op.op_id) || mark.marked_op.as_deref() == Some(op.op_id.as_str()) {
             results.push(MarkResult { op_id: Some(op.op_id), status: "duplicate", error: None });
             continue;
         }
+        if let Some(uid) = &op.uid
+            && *uid != mark.uid
+        {
+            results.push(MarkResult {
+                op_id: Some(op.op_id),
+                status: "rejected",
+                error: Some(format!("step {} changed since it was ticked: tick it again", op.step)),
+            });
+            continue;
+        }
+        seen.insert(op.op_id.clone());
         let stored = mark.marked_at.as_deref().and_then(|t| DateTime::parse_from_rfc3339(t).ok()).map(|t| t.with_timezone(&Utc));
         let newer = match stored {
             None => true,
             Some(t) => (op.at, op.op_id.as_str()) > (t, mark.marked_op.as_deref().unwrap_or("")),
         };
         if !newer {
+            record.push((op.op_id.clone(), "stale"));
             results.push(MarkResult { op_id: Some(op.op_id), status: "stale", error: None });
             continue;
         }
-        *mark = Mark { status: op.status, note: op.note, marked_at: Some(op.at.to_rfc3339_opts(SecondsFormat::Millis, true)), marked_op: Some(op.op_id.clone()) };
+        record.push((op.op_id.clone(), "applied"));
+        *mark = Mark {
+            status: op.status,
+            note: op.note,
+            marked_at: Some(op.at.to_rfc3339_opts(SecondsFormat::Millis, true)),
+            marked_op: Some(op.op_id.clone()),
+            uid: mark.uid.clone(),
+        };
         if !changed.contains(&op.step) {
             changed.push(op.step);
         }
@@ -794,8 +862,18 @@ pub async fn apply_marks(pool: &SqlitePool, owner: &str, id: &str, ops: &[Value]
             .execute(&mut *tx)
             .await?;
     }
+    let at = now();
+    for (op_id, outcome) in &record {
+        sqlx::query("INSERT INTO applied_ops (owner_id, op_id, kind, payload, applied_at) VALUES (?, ?, 'checklist.mark', ?, ?) ON CONFLICT DO NOTHING")
+            .bind(owner)
+            .bind(op_id)
+            .bind(json!({"checklist": id, "outcome": outcome}).to_string())
+            .bind(&at)
+            .execute(&mut *tx)
+            .await?;
+    }
     if !changed.is_empty() {
-        sqlx::query("UPDATE checklists SET updated_at = ? WHERE id = ? AND owner_id = ?").bind(now()).bind(id).bind(owner).execute(&mut *tx).await?;
+        sqlx::query("UPDATE checklists SET updated_at = ? WHERE id = ? AND owner_id = ?").bind(&at).bind(id).bind(owner).execute(&mut *tx).await?;
     }
     tx.commit().await?;
     let steps = order
@@ -846,6 +924,7 @@ async fn marks_route(State(st): State<AppState>, CurrentUser(user): CurrentUser,
         Some(Value::Array(ops)) => ops,
         _ => return Err(bad("ops must be a list of marks")),
     };
+    st.limits.checklist_marks.check_user(&user)?;
     let (results, steps) = apply_marks(&st.pool, &user.id, &id, ops).await?;
     Ok(Json(json!({ "results": results, "steps": steps })))
 }

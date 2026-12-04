@@ -316,8 +316,11 @@ set out) or by where each comes from (the boxes to pull from); show what's left 
 or only the done, skipped or missing steps; search by card, deck, box or pile. Tick a step done,
 Skip one you won't do, mark one Missing when the card can't be found, and add a note. On a laptop
 the keys do it too (j and k move, x done, s skip, m missing, n note, u undo), and every tick can be
-undone. Ticks work offline: they wait on the device and go to Yama when it can be reached, and the
-newest tick for a step wins across devices.
+undone. Ticks work offline: they wait on the device and go to Yama when it can be reached (from
+any page, and from any of the browser's tabs), the newest tick for a step wins across devices, and
+a checklist opened before opens again with no connection. When an assistant rewrites a checklist,
+a step that now moves different cards or goes somewhere else starts again, and a tick made on it
+before is refused rather than counted.
 
 Print (Bryan: "the ability to print like the styles that the other one was using") gives a paper
 sheet laid out like commander-decks' printed sheets, of the steps the page shows (so To do prints

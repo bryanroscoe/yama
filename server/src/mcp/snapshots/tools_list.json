@@ -513,7 +513,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Make a checklist Yama shows them for sorting or swapping their physical cards. Each step is one card moving, or a swap (one card out, one in), with where each card comes from and goes. They tick steps done, skipped or missing in Yama (page /decks/checklists/<id>); read the marks with get_checklist before staging move_cards. Give each card's printed name when the printing's name differs (flavor_name), its set, number, finish and frame. checklist replaces one of theirs (its version goes up): steps keep their marks when their id and card names stay. It saves directly and moves nothing.",
+      "description": "Make a checklist Yama shows them for sorting or swapping their physical cards. Each step is one card moving, or a swap (one card out, one in), with where each card comes from and goes. They tick steps done, skipped or missing in Yama (page /decks/checklists/<id>); read the marks with get_checklist before staging move_cards. Give each card's printed name when the printing's name differs (flavor_name), its set, number, finish and frame. checklist replaces one of theirs (its version goes up): steps keep their marks when their id stays and they move the same cards from and to the same places. It saves directly and moves nothing.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

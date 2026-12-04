@@ -120,6 +120,7 @@ export function PrintSheet({
                   <td>
                     <b>{paperLabel(r.card)}</b>
                     <span className="cl-st-sub"> Replaced by {r.partner}</span>
+                    {!s.title && r.card.from && <span className="cl-st-sub"> Out of {r.card.from}</span>}
                   </td>
                   <td className="cl-c">{r.card.color ?? ""}</td>
                   {!s.outsTo && <td>{r.card.to ?? ""}</td>}
@@ -150,6 +151,7 @@ export function PrintSheet({
                   <td>
                     <b>{paperLabel(r.card)}</b>
                     <span className="cl-st-sub"> Replaces {r.partner}</span>
+                    {!s.title && r.card.to && <span className="cl-st-sub"> Into {r.card.to}</span>}
                     {!s.insFrom && r.card.from && <span className="cl-st-sub"> From {r.card.from}</span>}
                   </td>
                   <td className="cl-c">{r.card.color ?? ""}</td>
