@@ -63,3 +63,24 @@ export async function idbPutMany(entries: [string, unknown][], remove: string[] 
 export async function idbDelete(key: string): Promise<void> {
   return idbPutMany([], [key]);
 }
+
+/**
+ * Read one entry and write back what `change` makes of it, in one transaction: a readwrite
+ * transaction on the store runs alone across the browser's tabs, so two updates at once can't
+ * lose each other's change. `change` returns undefined to leave the entry as it is.
+ */
+export async function idbUpdate<T>(key: string, change: (value: T | undefined) => T | undefined): Promise<void> {
+  const db = await idb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, "readwrite");
+    const store = tx.objectStore(STORE);
+    const req = store.get(key);
+    req.onsuccess = () => {
+      const next = change(req.result as T | undefined);
+      if (next !== undefined) store.put(next, key);
+    };
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}

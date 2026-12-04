@@ -63,16 +63,24 @@ export function SwapSheetPage() {
   // "Make a checklist": the selected decks' swaps, to tick off on a laptop or phone (4 Dec 2026).
   const navigate = useNavigate();
   const checklistSteps = stepsFromSheet(shown);
+  // One id for this sheet's checklist until Yama confirms it, so a retry after a lost reply
+  // gets the checklist the first try made instead of a second one.
+  const checklistOp = useRef<{ key: string; op: string } | null>(null);
+  const checklistKeyNow = JSON.stringify(checklistSteps);
+  if (checklistOp.current?.key !== checklistKeyNow) checklistOp.current = { key: checklistKeyNow, op: crypto.randomUUID() };
   const makeChecklist = useMutation({
     mutationFn: () =>
       createChecklist({
-        op_id: crypto.randomUUID(),
+        op_id: checklistOp.current!.op,
         title: sheetTitle(shown, view.today),
         intro: "Swap each deck from its now list to its after-prints list. Done means the card is in and the one it replaces is where the step says. When a deck is done, use Swap in the prints on the swap sheet so Yama matches it.",
         source: "swap_sheet",
         steps: checklistSteps,
       }),
-    onSuccess: (c) => void navigate(`/decks/checklists/${encodeURIComponent(c.id)}`),
+    onSuccess: (c) => {
+      checklistOp.current = null;
+      void navigate(`/decks/checklists/${encodeURIComponent(c.id)}`);
+    },
   });
   const print = async () => {
     const root = sheetRef.current;
