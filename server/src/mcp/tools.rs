@@ -266,6 +266,81 @@ pub(super) const TOOLS: &[Tool] = &[
         needs: Needs::Nothing,
     },
     Tool {
+        name: "make_checklist",
+        aliases: &[],
+        title: "Make a checklist for sorting or swapping cards",
+        description: "Make a checklist Yama shows them for sorting or swapping their physical cards. Each step is one card moving, or a \
+                      swap (one card out, one in), with where each card comes from and goes. They tick steps done, skipped or missing \
+                      in Yama (page /decks/checklists/<id>); read the marks with get_checklist before staging move_cards. Give each \
+                      card's printed name when the printing's name differs (flavor_name), its set, number, finish and frame. checklist \
+                      replaces one of theirs (its version goes up): steps keep their marks when their id and card names stay. It \
+                      saves directly and moves nothing.",
+        schema: || {
+            let text = |max: u32, description: &str| json!({"type": "string", "maxLength": max, "description": description});
+            json!({"type":"object","properties":{
+                "title": text(200, "What the sheet is for."),
+                "intro": text(8000, "Optional: what to know before starting, shown above the steps."),
+                "work": text(500, "Optional: where the sheet's source is: a file, a commit."),
+                "steps": {"type":"array","minItems":1,"maxItems":2000,"description":"The rows they tick, in order.","items":{"type":"object","properties":{
+                    "id": text(64, "Optional: the step's own id, kept when the checklist is replaced (default its place: 1, 2, ...)."),
+                    "section": text(200, "Optional: the heading it sits under, such as a deck."),
+                    "why": text(1000, "Optional: why, in a sentence."),
+                    "cards": {"type":"array","minItems":1,"maxItems":2,"description":"One card moving, or a swap: one card with role out and one with role in.","items":{"type":"object","properties":{
+                        "role": {"type":"string","enum":["move","out","in"]},
+                        "card": text(300, "The Oracle name."),
+                        "printed": text(300, "The name printed on it, when it differs (Scryfall flavor_name or printed_name)."),
+                        "set": text(10, "Set code."),
+                        "number": text(20, "Collector number."),
+                        "finish": {"type":"string","enum":["nonfoil","foil","etched"]},
+                        "frame": text(100, "Optional: a frame or treatment worth knowing it by: borderless, showcase, surge foil."),
+                        "proxy": {"type":"boolean"},
+                        "qty": {"type":"integer","minimum":1,"maximum":100},
+                        "from": text(300, "Where it is now: a container path, a deck, a pile."),
+                        "to": text(300, "Where it goes.")
+                    },"required":["card"],"additionalProperties":false}}
+                },"required":["cards"],"additionalProperties":false}},
+                "checklist": text(64, "Optional: the id of one of their checklists to replace."),
+                "op_id": {"type":"string","minLength":8,"maxLength":64,"pattern":"^[A-Za-z0-9_-]+$","description":"Optional: your own id for a new checklist, so a retry makes it once."}
+            },"required":["title","steps"],"additionalProperties":false})
+        },
+        // Replacing a checklist replaces its steps.
+        kind: Kind::Write { destroys: true },
+        offer: Offer::Everyone,
+        search: false,
+        handler: run!(super::checklists::make),
+        stages: None,
+        output: None,
+        untrusted: None,
+        renamed: &[],
+        needs: Needs::Nothing,
+    },
+    Tool {
+        name: "get_checklist",
+        aliases: &[],
+        title: "Their checklists and marks",
+        description: "Their checklists for sorting or swapping cards, with how many steps are done, skipped, missing or still to do. Give \
+                      checklist (id or title) for its steps: each card with its role, printed name, set, number, finish, proxy, quantity, \
+                      from and to, the step's mark, why and their note. Read it before staging move_cards for the steps they did; \
+                      status filters by mark.",
+        schema: || {
+            json!({"type":"object","properties":{
+                "checklist":{"type":"string","maxLength":200,"description":"Optional: a checklist's id or exact title; leave out to list theirs."},
+                "status":{"type":"array","maxItems":4,"items":{"type":"string","enum":["open","done","skipped","missing"]},"description":"Optional: only steps with these marks."},
+                "limit":{"type":"integer","minimum":1,"maximum":500,"description":"Steps (or checklists) per page."},
+                "cursor":{"type":"string","maxLength":200,"description":"next_cursor from the answer before, with the same other arguments."}
+            },"additionalProperties":false})
+        },
+        kind: Kind::Read,
+        offer: Offer::Everyone,
+        search: false,
+        handler: run!(super::checklists::get),
+        stages: None,
+        output: None,
+        untrusted: Some("the checklist's author and the person's own notes on it"),
+        renamed: &[],
+        needs: Needs::Nothing,
+    },
+    Tool {
         name: "get_shopping_trip",
         aliases: &["shopping_trip"],
         title: "Which stores to visit",

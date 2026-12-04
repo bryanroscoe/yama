@@ -559,6 +559,11 @@ async fn deleting_an_account_leaves_nothing_of_it() {
     let b_timing = fill(&pool, "scan_timings", &[("owner_id", t(&b))]).await;
     let v_speed = fill(&pool, "scan_speed_tests", &[("owner_id", t(&v))]).await;
     let b_speed = fill(&pool, "scan_speed_tests", &[("owner_id", t(&b))]).await;
+    // Swap and sort checklists and their steps (checklists.rs).
+    let v_checklist = fill(&pool, "checklists", &[("owner_id", t(&v))]).await;
+    fill(&pool, "checklist_steps", &[("owner_id", t(&v)), ("checklist_id", t(&v_checklist))]).await;
+    let b_checklist = fill(&pool, "checklists", &[("owner_id", t(&b))]).await;
+    fill(&pool, "checklist_steps", &[("owner_id", t(&b)), ("checklist_id", t(&b_checklist))]).await;
     // When each last used "Delete them" (scan_clears.rs).
     fill(&pool, "scan_clears", &[("owner_id", t(&v)), ("kind", t("samples"))]).await;
     fill(&pool, "scan_clears", &[("owner_id", t(&b)), ("kind", t("samples"))]).await;
@@ -789,6 +794,10 @@ async fn deleting_an_account_leaves_nothing_of_it() {
     assert_eq!(count(&pool, "scan_timings", "id", &b_timing).await, 1);
     assert_eq!(count(&pool, "scan_speed_tests", "id", &v_speed).await, 0);
     assert_eq!(count(&pool, "scan_speed_tests", "id", &b_speed).await, 1);
+    assert_eq!(count(&pool, "checklists", "id", &v_checklist).await, 0);
+    assert_eq!(count(&pool, "checklist_steps", "checklist_id", &v_checklist).await, 0);
+    assert_eq!(count(&pool, "checklists", "id", &b_checklist).await, 1);
+    assert_eq!(count(&pool, "checklist_steps", "checklist_id", &b_checklist).await, 1);
     assert_eq!(count(&pool, "lab_runs", "id", &global_run).await, 1);
     assert_eq!(count(&pool, "lab_worker_jobs", "run_id", &execution).await, 0);
     for ((table, column), before) in USER_COLUMNS.iter().zip(bystander_before) {
