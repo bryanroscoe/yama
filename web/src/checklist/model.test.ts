@@ -81,6 +81,16 @@ describe("checklist arithmetic", () => {
     expect(pack.rows.map((r) => r.card!.card)).toEqual(["Bloodstained Mire", "Cyclonic Rift", "Polluted Delta"]);
   });
 
+  it("takes a reply's mark only for the same action", async () => {
+    const { withMarks } = await import("./model");
+    const list = { id: "c", title: "T", intro: "", source: "app", work: null, created_at: "", updated_at: "", archived_at: null, steps: [{ ...steps[0]!, uid: "new" }, { ...steps[1]!, uid: "u2" }] };
+    const next = withMarks(list, { steps: [
+      { id: "1", uid: "old", status: "done", note: "", marked_at: "2026-12-04T12:00:00.000Z" },
+      { id: "2", uid: "u2", status: "missing", note: "gone", marked_at: "2026-12-04T12:00:00.000Z" },
+    ] });
+    expect(next.steps.map((s) => s.status)).toEqual(["open", "missing"]);
+  });
+
   it("finds a step by any card, printed name, place, reason or note, ignoring case and accents", () => {
     expect(matches(steps[3]!, markOf(steps[3]!), "kira")).toBe(true);
     expect(matches(steps[3]!, markOf(steps[3]!), "drivnod")).toBe(true);

@@ -50,6 +50,8 @@ export interface MarkResult {
 
 export interface StepMark {
   id: string;
+  /** The step's action id: a mark is for that action only (a replace may have changed the step since). */
+  uid?: string;
   status: Status;
   note: string;
   marked_at: string | null;

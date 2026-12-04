@@ -230,3 +230,30 @@ export function partner(step: Step, card: ChecklistCard): ChecklistCard | null {
   if (card.role === "move") return null;
   return step.cards.find((c) => c !== card) ?? null;
 }
+
+/** A step's mark as a reply or a saved read gives it. */
+export interface StepMarkIn {
+  id: string;
+  uid?: string;
+  status: Status;
+  note: string;
+  marked_at: string | null;
+}
+
+/**
+ * Put marks Yama sent back into a checklist read before them, so the page (or the copy kept on
+ * the device) shows the server's word at once. A mark is for its step's action: one for a step a
+ * replace has changed since (another uid) is left out.
+ */
+export function withMarks<C extends Checklist>(list: C, reply: { steps: readonly StepMarkIn[]; results?: unknown }): C {
+  const by = new Map(reply.steps.map((s) => [s.id, s]));
+  if (!by.size) return list;
+  return {
+    ...list,
+    steps: list.steps.map((s) => {
+      const m = by.get(s.id);
+      if (!m || (m.uid && s.uid && m.uid !== s.uid)) return s;
+      return { ...s, status: m.status, note: m.note, marked_at: m.marked_at };
+    }),
+  };
+}

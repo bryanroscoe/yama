@@ -38,6 +38,7 @@ CREATE TABLE checklist_steps (
     note         TEXT NOT NULL DEFAULT '',       -- the person's own note
     marked_at    TEXT,                           -- the winning mark's time (last writer wins)
     marked_op    TEXT,                           -- and its op id: the same op again is a duplicate
+    recent_ops   TEXT NOT NULL DEFAULT '[]',     -- JSON [op id]: the last few ops on this step, so a late retry is a duplicate (bounded, not one row per op)
     PRIMARY KEY (checklist_id, id),
     FOREIGN KEY (checklist_id, owner_id) REFERENCES checklists (id, owner_id) ON DELETE CASCADE
 );

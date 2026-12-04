@@ -64,6 +64,15 @@ async fn make(app: &axum::Router, token: &str, body: Value) -> Value {
     made
 }
 
+/// A reply's step marks without their `uid`s, to compare the marks themselves.
+fn marks_only(v: &Value) -> Value {
+    match v {
+        Value::Array(list) => Value::Array(list.iter().map(marks_only).collect()),
+        Value::Object(map) => Value::Object(map.iter().filter(|(k, _)| k.as_str() != "uid").map(|(k, v)| (k.clone(), v.clone())).collect()),
+        other => other.clone(),
+    }
+}
+
 fn mark(op: &str, step: &str, status: &str, note: &str, at: &str) -> Value {
     json!({"op_id": op, "step": step, "status": status, "note": note, "at": at})
 }
@@ -168,7 +177,9 @@ async fn marks_are_last_writer_wins_and_report_duplicates_stale_and_unknown_step
     assert_eq!(r["results"][1]["error"], "this checklist has no step 9");
     assert_eq!(r["results"][2]["error"], "status is open, done, skipped or missing");
     assert!(r["results"][0].get("error").is_none());
-    assert_eq!(r["steps"], json!([
+    // Each step's mark comes back with the step's uid, so a page applies it only to the same action.
+    assert_eq!(r["steps"][0]["uid"], made["steps"][0]["uid"]);
+    assert_eq!(marks_only(&r["steps"]), json!([
         {"id": "1", "status": "done", "note": "in the binder", "marked_at": "2026-12-04T10:00:00.000Z"},
         {"id": "2", "status": "missing", "note": "not in bulk", "marked_at": "2026-12-04T10:00:00.000Z"},
     ]));
@@ -186,11 +197,11 @@ async fn marks_are_last_writer_wins_and_report_duplicates_stale_and_unknown_step
     .await;
     let statuses: Vec<&str> = r["results"].as_array().unwrap().iter().map(|x| x["status"].as_str().unwrap()).collect();
     assert_eq!(statuses, ["duplicate", "stale", "stale", "applied", "stale"], "{r}");
-    assert_eq!(r["steps"][1], json!({"id": "2", "status": "skipped", "note": "nah", "marked_at": "2026-12-04T10:00:00.000Z"}));
+    assert_eq!(marks_only(&r["steps"][1]), json!({"id": "2", "status": "skipped", "note": "nah", "marked_at": "2026-12-04T10:00:00.000Z"}));
 
     // Back to open, clearing the note; a time far ahead counts as now.
     let (_, r) = send(json!([mark("op-f", "1", "open", "", "2026-12-04T10:00:01Z"), mark("op-g", "2", "done", "", "2999-01-01T00:00:00Z")])).await;
-    assert_eq!(r["steps"][0], json!({"id": "1", "status": "open", "note": "", "marked_at": "2026-12-04T10:00:01.000Z"}));
+    assert_eq!(marks_only(&r["steps"][0]), json!({"id": "1", "status": "open", "note": "", "marked_at": "2026-12-04T10:00:01.000Z"}));
     let future = r["steps"][1]["marked_at"].as_str().unwrap();
     assert!(future < "2100" && future > "2026", "{future}");
 
@@ -233,6 +244,15 @@ async fn marks_are_last_writer_wins_and_report_duplicates_stale_and_unknown_step
     let statuses: Vec<&str> = r["results"].as_array().unwrap().iter().map(|x| x["status"].as_str().unwrap()).collect();
     assert_eq!(statuses, ["applied", "stale"], "{r}");
     assert_eq!(r["steps"][0]["marked_at"], format!("{second}.123Z"));
+
+    // A step remembers only its last few ops: ticks can't grow the database past the checklist.
+    let flood: Vec<Value> = (0..40).map(|i| mark(&format!("flood-{i}"), "2", "done", "", "2026-12-04T09:00:00Z")).collect();
+    let (_, r) = send(json!(flood)).await;
+    assert!(r["results"].as_array().unwrap().iter().all(|x| x["status"] == "stale"), "{r}");
+    let recent: String = sqlx::query_scalar("SELECT recent_ops FROM checklist_steps WHERE id = '2'").fetch_one(&pool).await.unwrap();
+    assert_eq!(serde_json::from_str::<Vec<String>>(&recent).unwrap().len(), RECENT_OPS);
+    let tombstones: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM applied_ops").fetch_one(&pool).await.unwrap();
+    assert_eq!(tombstones, 0);
 }
 
 #[tokio::test]

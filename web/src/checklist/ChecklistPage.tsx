@@ -34,9 +34,12 @@ import {
   type Status,
   type Step,
   type View,
+  withMarks,
 } from "./model";
+export { withMarks };
 import { checklistOutbox, tickTime, useChecklistOutbox, type MarksReply } from "./outbox";
 import { PrintSheet, SHEET_THUMB } from "./PrintSheet";
+
 import { prepareSheetForPrint } from "../plan/print";
 import "./checklist.css";
 
@@ -50,12 +53,6 @@ function readPictures(): boolean {
   }
 }
 
-/** Put a reply's marks into the cached checklist, so the page shows the server's word at once. */
-export function withMarks(list: Checklist, reply: MarksReply): Checklist {
-  const by = new Map(reply.steps.map((s) => [s.id, s]));
-  if (!by.size) return list;
-  return { ...list, steps: list.steps.map((s) => (by.has(s.id) ? { ...s, ...by.get(s.id)! } : s)) };
-}
 
 /** Keep sending while ticks wait: when the browser is back online, and every 15 seconds. */
 function useMarkSync(userId: string | undefined, waiting: boolean) {
@@ -109,6 +106,8 @@ function Checklist_({ id }: { id: string }) {
   const viewing = isViewing();
   const list = useQuery<Read>({
     queryKey: checklistKey(id),
+    // Run even when the browser says it's offline: the copy kept on the device answers then.
+    networkMode: "offlineFirst",
     queryFn: async ({ signal }) => {
       try {
         const read = await getChecklist(id, signal);
@@ -169,7 +168,8 @@ function Checklist_({ id }: { id: string }) {
     const op = pending.get(s.id);
     if (op && (!op.uid || !s.uid || op.uid === s.uid)) return { status: op.status, note: op.note };
     const c = confirmed.get(s.id);
-    if (c && (c.marked_at ?? "") > (s.marked_at ?? "")) return { status: c.status, note: c.note };
+    // Only for the same action: a step a replace changed has a new uid, and starts open.
+    if (c && (!c.uid || !s.uid || c.uid === s.uid) && (c.marked_at ?? "") > (s.marked_at ?? "")) return { status: c.status, note: c.note };
     return { status: s.status, note: s.note };
   };
   const marks = useMemo(() => steps.map((s) => ({ status: markOf(s).status })), [steps, pending, confirmed]);

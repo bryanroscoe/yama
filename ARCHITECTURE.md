@@ -266,8 +266,8 @@ flowchart LR
 Because the server applies each ID once, a retry after a lost reply is always safe. Quantity
 changes are deltas, so two devices editing the same card merge. Plain fields are last writer
 wins. Collection edits, plan answers and ticks, checklist marks, and table game events all
-follow this rule (the `applied_ops` table, which checklist marks use too, `plan_inputs.op_id`,
-and a game event's `(game_id, seq)`), and any new sync path has to keep it.
+follow this rule (the `applied_ops` table, `plan_inputs.op_id`, a checklist step's last few op
+ids, and a game event's `(game_id, seq)`), and any new sync path has to keep it.
 
 ### The shared table
 
@@ -487,9 +487,11 @@ covered only the prints arriving, and its ticks were read-only.
   (`web/src/checklist/outbox.ts`, `POST /api/checklists/<id>/marks`); the server keeps the newest
   by time, then id, so a retry is a no-op and two devices settle the same way. This follows the
   offline-first rule (see [Offline-first writes](#offline-first-writes)) as last-writer-wins on the
-  whole mark. Each op is recorded in `applied_ops` with the mark, so a retry is a duplicate however
-  late it comes (a retried tick from a fast clock, counted as "now", can't win twice), and times
-  compare to the millisecond, as stored. The device's queue is shared by its tabs (each change
+  whole mark. A step keeps the ids of its last eight ops with its mark (`recent_ops`), so a retry is
+  a duplicate even after another device has marked the step since (a retried tick from a fast
+  clock, counted as "now", can't win twice); the history is per step and capped rather than a row
+  per op in `applied_ops`, so ticks can't grow the database past the checklist's own size (Codex
+  security review). Times compare to the millisecond, as stored. The device's queue is shared by its tabs (each change
   reads and writes it in one go), sends from any page, and the checklists opened on the device
   are kept in IndexedDB so one opens again without a connection; both leave on sign-out.
 - **Marks never move a card in Yama.** A done tick is Bryan's claim about cardboard; the

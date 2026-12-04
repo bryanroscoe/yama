@@ -192,6 +192,24 @@ describe("a checklist page", () => {
     expect(host.textContent).toContain("Evacuation");
   });
 
+  it("doesn't carry a confirmed tick over to a step an assistant changed", async () => {
+    const withUids: Checklist = { ...list, steps: list.steps.map((s, i) => ({ ...s, uid: `u${i + 1}` })) };
+    client.setQueryData(["checklist", "c1"], withUids);
+    mock.api.mockImplementation(async (_path: string, init: { json: { ops: { op_id: string; step: string; uid: string; status: string; note: string }[] } }) => ({
+      results: init.json.ops.map((o) => ({ op_id: o.op_id, status: "applied" })),
+      steps: init.json.ops.map((o) => ({ id: o.step, uid: o.uid, status: o.status, note: o.note, marked_at: "2026-12-04T12:01:00.000Z" })),
+    }));
+    await show("/decks/checklists/c1");
+    await act(async () => button("Done: Evacuation for Cyclonic Rift").click());
+    await settled(() => expect(checklistOutbox.pendingCount("u1")).toBe(0));
+    expect(mock.api.mock.calls[0]![1].json.ops[0].uid).toBe("u1");
+    // The assistant rewrote step 1: another card, a new uid, open. A fresh read shows it to do.
+    const rewritten: Checklist = { ...withUids, steps: [{ ...withUids.steps[0]!, uid: "u1b", cards: [{ role: "move", card: "Swan Song", from: "Pack B", to: "Ahoy Mateys" }] }, ...withUids.steps.slice(1)] };
+    await act(async () => void client.setQueryData(["checklist", "c1"], rewritten));
+    await settled(() => expect(host.querySelector(".cl-list")!.textContent).toContain("Swan Song"));
+    expect(host.textContent).toContain("1 of 3 done");
+  });
+
   it("writes a note", async () => {
     client.setQueryData(["checklist", "c1"], list);
     mock.api.mockImplementation(async () => ({ results: [], steps: [] }));
