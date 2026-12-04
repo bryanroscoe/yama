@@ -138,6 +138,16 @@ function Checklist_({ id }: { id: string }) {
     [qc],
   );
 
+  // Another tab sent ticks (its reply's marks stay in that tab): read the checklist again, so the
+  // steps it settled don't show their old marks here.
+  useEffect(() => {
+    const other = (e: StorageEvent) => {
+      if (e.key === null || e.key.startsWith("yama.checklist.outbox:")) void qc.invalidateQueries({ queryKey: checklistKey(id) });
+    };
+    window.addEventListener("storage", other);
+    return () => window.removeEventListener("storage", other);
+  }, [qc, id]);
+
   const [params, setParams] = useSearchParams();
   const view = (VIEWS.find((v) => v.value === params.get("view"))?.value ?? "written") as View;
   const show = (SHOWS.find((s) => s.value === params.get("show"))?.value ?? "todo") as Show;

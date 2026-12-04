@@ -243,7 +243,8 @@ export interface StepMarkIn {
 /**
  * Put marks Yama sent back into a checklist read before them, so the page (or the copy kept on
  * the device) shows the server's word at once. A mark is for its step's action: one for a step a
- * replace has changed since (another uid) is left out.
+ * replace has changed since (another uid) is left out, and so is one older than the mark the
+ * checklist already has (a read that saw another device's newer tick before this reply came).
  */
 export function withMarks<C extends Checklist>(list: C, reply: { steps: readonly StepMarkIn[]; results?: unknown }): C {
   const by = new Map(reply.steps.map((s) => [s.id, s]));
@@ -252,7 +253,7 @@ export function withMarks<C extends Checklist>(list: C, reply: { steps: readonly
     ...list,
     steps: list.steps.map((s) => {
       const m = by.get(s.id);
-      if (!m || (m.uid && s.uid && m.uid !== s.uid)) return s;
+      if (!m || (m.uid && s.uid && m.uid !== s.uid) || (m.marked_at ?? "") < (s.marked_at ?? "")) return s;
       return { ...s, status: m.status, note: m.note, marked_at: m.marked_at };
     }),
   };

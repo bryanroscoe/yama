@@ -210,6 +210,15 @@ describe("a checklist page", () => {
     expect(host.textContent).toContain("1 of 3 done");
   });
 
+  it("reads the checklist again when another tab sends ticks", async () => {
+    client.setQueryData(["checklist", "c1"], list);
+    mock.api.mockResolvedValue({ ...list, steps: list.steps.map((s) => (s.id === "2" ? { ...s, status: "done", marked_at: "2026-12-04T12:00:00.000Z" } : s)) });
+    await show("/decks/checklists/c1");
+    await act(async () => void window.dispatchEvent(new StorageEvent("storage", { key: "yama.checklist.outbox:u1" })));
+    await settled(() => expect(mock.api).toHaveBeenCalledWith("/api/checklists/c1", expect.anything()));
+    await settled(() => expect(host.querySelector(".cl-list")!.textContent).not.toContain("Polluted Delta"));
+  });
+
   it("writes a note", async () => {
     client.setQueryData(["checklist", "c1"], list);
     mock.api.mockImplementation(async () => ({ results: [], steps: [] }));

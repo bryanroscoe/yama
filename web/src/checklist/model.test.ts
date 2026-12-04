@@ -89,6 +89,9 @@ describe("checklist arithmetic", () => {
       { id: "2", uid: "u2", status: "missing", note: "gone", marked_at: "2026-12-04T12:00:00.000Z" },
     ] });
     expect(next.steps.map((s) => s.status)).toEqual(["open", "missing"]);
+    // A reply older than the mark the checklist already has (another device's, read first) changes nothing.
+    const newer = { ...list, steps: [{ ...steps[0]!, uid: "u1", status: "skipped" as const, marked_at: "2026-12-04T13:00:00.000Z" }] };
+    expect(withMarks(newer, { steps: [{ id: "1", uid: "u1", status: "done", note: "", marked_at: "2026-12-04T12:00:00.000Z" }] }).steps[0]!.status).toBe("skipped");
   });
 
   it("finds a step by any card, printed name, place, reason or note, ignoring case and accents", () => {
