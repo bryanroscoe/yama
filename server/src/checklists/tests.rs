@@ -423,3 +423,25 @@ fn a_card_sorts_to_its_color_pile_as_bryans_sheets_say_it() {
     assert_eq!(pile_color("Creature — Elf Warrior // Land", "", "G"), "G");
     assert_eq!(pile_color("Enchantment Creature — Island Lands", "W", "W"), "W", "only the word Land, not a type that contains it");
 }
+
+#[tokio::test]
+async fn an_account_keeps_at_most_ten_thousand_steps() {
+    let (app, pool) = testutil::app().await;
+    let (owner, token) = testutil::user(&pool, "me@example.com").await;
+    let sheet = |n: usize| json!({"title": "Big", "steps": (0..n).map(|i| json!({"cards": [{"card": format!("Card {i}")}]})).collect::<Vec<_>>()});
+    for _ in 0..5 {
+        make(&app, &token, sheet(MAX_STEPS)).await;
+    }
+    // Full: another step is refused in plain words, and nothing is made.
+    let (status, body) = testutil::send(&app, Method::POST, PATH, Some(&token), Some(sheet(1))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("at most 10000"), "{body}");
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM checklists").fetch_one(&pool).await.unwrap();
+    assert_eq!(n, 5);
+    // Replacing one counts its own steps out first: the same size fits, a bigger one doesn't.
+    let id: String = sqlx::query_scalar("SELECT id FROM checklists LIMIT 1").fetch_one(&pool).await.unwrap();
+    replace(&pool, &owner, &id, &parse_new(&sheet(MAX_STEPS)).unwrap()).await.unwrap();
+    // Another account has its own room.
+    let (_, theirs) = testutil::user(&pool, "them@example.com").await;
+    make(&app, &theirs, sheet(1)).await;
+}

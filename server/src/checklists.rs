@@ -58,6 +58,9 @@ pub const MAX_STEP_ID: usize = 64;
 pub const MAX_STEPS: usize = 2000;
 /// Checklists an account may keep, archived ones included.
 pub const MAX_CHECKLISTS: i64 = 200;
+/// Steps an account may keep across all its checklists, so one account can't fill the shared
+/// database (Codex security review, 4 Dec 2026). A real sheet is 50 to 500 rows.
+pub const MAX_ACCOUNT_STEPS: i64 = 10_000;
 pub const MAX_CARD_TEXT: usize = 300;
 pub const MAX_SET: usize = 10;
 pub const MAX_NUMBER: usize = 20;
@@ -346,6 +349,22 @@ async fn insert_steps(tx: &mut Transaction<'_, Sqlite>, checklist: &str, owner: 
     Ok(())
 }
 
+/// Refuse a write that would take the account past [`MAX_ACCOUNT_STEPS`]: the steps its other
+/// checklists hold (all but `replacing`) plus the new ones.
+async fn check_room(tx: &mut Transaction<'_, Sqlite>, owner: &str, replacing: Option<&str>, adding: usize) -> AppResult<()> {
+    let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM checklist_steps WHERE owner_id = ? AND checklist_id IS NOT ?")
+        .bind(owner)
+        .bind(replacing)
+        .fetch_one(&mut **tx)
+        .await?;
+    if kept + adding as i64 > MAX_ACCOUNT_STEPS {
+        return Err(bad(format!(
+            "Your checklists hold {kept} steps, and Yama keeps at most {MAX_ACCOUNT_STEPS} for an account; this one has {adding}. Delete finished checklists, then make it again."
+        )));
+    }
+    Ok(())
+}
+
 /// The checklist an op id made, if any.
 pub async fn by_op(pool: &SqlitePool, owner: &str, op_id: &str) -> AppResult<Option<String>> {
     Ok(sqlx::query_scalar("SELECT id FROM checklists WHERE owner_id = ? AND op_id = ?").bind(owner).bind(op_id).fetch_optional(pool).await?)
@@ -362,6 +381,7 @@ pub async fn create(pool: &SqlitePool, owner: &str, new: &NewChecklist, source: 
         }
     }
     let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM checklists WHERE owner_id = ?").bind(owner).fetch_one(&mut *tx).await?;
+    check_room(&mut tx, owner, None, new.steps.len()).await?;
     if count >= MAX_CHECKLISTS {
         return Err(bad(format!(
             "There are already {count} checklists on this account, the most Yama keeps. Delete ones that are finished with, then make this one again."
@@ -424,6 +444,7 @@ pub async fn replace(pool: &SqlitePool, owner: &str, id: &str, new: &NewChecklis
     if exists.is_none() {
         return Err(AppError::NotFound("checklist"));
     }
+    check_room(&mut tx, owner, Some(id), new.steps.len()).await?;
     let old: Vec<(String, String, String, String, Option<String>, Option<String>, String, String)> =
         sqlx::query_as("SELECT id, cards, status, note, marked_at, marked_op, uid, recent_ops FROM checklist_steps WHERE checklist_id = ? AND owner_id = ?")
             .bind(id)
