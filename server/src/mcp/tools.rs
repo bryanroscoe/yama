@@ -987,12 +987,9 @@ pub(super) const TOOLS: &[Tool] = &[
         aliases: &[],
         title: "Add a configuration of a deck",
         description: staged!(
-            "Add a configuration of one of their decks: another build of it (\"Bracket 2\", \"Bracket 4\", \"stock\"), kept with \
-             the deck as the deck page's New configuration does. It is named \"<deck> (<configuration>)\", in the deck's folder, \
-             shared as the deck is, with the deck's chosen printings. It starts as a copy of the deck's current list, or with \
-             list, a complete Commander-legal 100-card list of its own. Name a configuration to start from its list; the new one \
-             still belongs to the main deck. bracket declares one for it. To change an existing configuration's list, use \
-             save_deck with that configuration's own deck."
+            "Add a configuration of one of their decks (a \"Bracket 3\" build of it), as the deck page's New configuration does. \
+             It starts as a copy of the deck's current list, or with list, a complete 100-card list of its own. To change an \
+             existing configuration's list, use save_deck with that configuration's deck."
         ),
         schema: || {
             json!({

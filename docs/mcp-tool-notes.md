@@ -11,6 +11,10 @@ or discard, and nothing changes until then. Stage a change when they ask for it 
 not as a guess. Pass `op_id` (a new UUID for each change) so a retry after a lost reply stages
 once. `list_changes` with an `id` shows one change whole; check it before `apply_change`.
 
+## Configurations (`new_configuration`)
+
+A configuration is another build of a deck ("Bracket 2", "Bracket 4", "stock"), kept with it. `new_configuration` names it "<deck> (<configuration>)", in the deck's folder, with the deck's chosen printings. It is shared as the deck is, and never more visible than when it was staged. It starts as a copy of the deck's list as it was when staged, or with `list`, a complete Commander-legal 100-card list of its own. Name a configuration as `deck` to start from its list; the new one still belongs to the main deck. `bracket` declares a bracket for it. A label the deck already has (its main list's own included) is refused. To change an existing configuration's list, use `save_deck` with that configuration's own deck.
+
 ## Games (`list_games`, `get_game`)
 
 Each game has a `format`: `commander`, `standard` (Constructed), `limited` or `other`. A game
