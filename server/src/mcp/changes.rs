@@ -566,10 +566,11 @@ async fn apply_delete_deck(st: &AppState, user: &User, p: &Value) -> AppResult<V
 
 // ── new_configuration ───────────────────────────────────────────────────────
 
-/// A live configuration of `root` with this label, if there is one: (id, name).
+/// A live deck of `root`'s family with this label, if there is one: (id, name). The main deck's
+/// own label (the name of its own list) counts, so a "Bracket 3" main deck gets no "Bracket 3" child.
 async fn configuration_named(conn: &mut sqlx::SqliteConnection, owner: &str, root: &str, label: &str) -> AppResult<Option<(String, String)>> {
     Ok(sqlx::query_as(
-        "SELECT id, name FROM decks WHERE owner_id = ? AND parent_id = ? AND archived = 0 AND lower(trim(configuration)) = lower(?) ORDER BY created_at LIMIT 1",
+        "SELECT id, name FROM decks WHERE owner_id = ?1 AND (parent_id = ?2 OR id = ?2) AND archived = 0 AND lower(trim(configuration)) = lower(?3) ORDER BY created_at LIMIT 1",
     )
     .bind(owner)
     .bind(root)
@@ -586,7 +587,7 @@ pub async fn new_configuration(st: &AppState, user: &User, via: &Via, args: &Val
     use super::research::analysis;
     let pool = &st.pool;
     let from = deck_id(pool, &user.id, arg::text(args, "deck")?).await?;
-    let label = crate::decks::configuration_label(Some(arg::text(args, "configuration")?))?
+    let label = crate::decks::configuration_label(arg::opt_text(args, "configuration", 60)?)?
         .ok_or_else(|| AppError::bad("Name the configuration (for example \"Bracket 3\"). Nothing was staged."))?;
     let (name, version, root, root_name, visibility): (String, Option<String>, String, String, String) = sqlx::query_as(
         "SELECT d.name, d.current_version_id, p.id, p.name, d.visibility FROM decks d JOIN decks p ON p.id = COALESCE(d.parent_id, d.id)
@@ -613,7 +614,7 @@ pub async fn new_configuration(st: &AppState, user: &User, via: &Via, args: &Val
     }
     let _ = writeln!(
         detail,
-        "The new deck is {new_name}, a configuration of {root_name} in its folder, shared as {name} is now ({}).",
+        "The new deck is {new_name}, a configuration of {root_name} in its folder. Who can see it: as {name} is now ({}); if {name} becomes less visible before applying, it follows, but never more visible than this.",
         crate::sharing::visibility_words(&visibility)
     );
     if let Some(b) = bracket {
@@ -632,7 +633,7 @@ pub async fn new_configuration(st: &AppState, user: &User, via: &Via, args: &Val
                 return Err(AppError::bad(format!("The complete list is not validated: {}. Nothing was staged.", [v.errors, v.warnings].concat().join("; "))));
             }
             let _ = write!(detail, "It starts with the list below, and {name}'s chosen printings.\n{}\n{}", checks(&list.cards, &info), analysis::exported(&list.cards));
-            json!({"from": from, "deck": name, "root": root, "configuration": label, "name": new_name, "cards": list.cards, "bracket": bracket, "note": note})
+            json!({"from": from, "deck": name, "root": root, "configuration": label, "name": new_name, "cards": list.cards, "bracket": bracket, "note": note, "visibility": visibility})
         }
         None => {
             let cards = match &version {
@@ -645,7 +646,7 @@ pub async fn new_configuration(st: &AppState, user: &User, via: &Via, args: &Val
                 let info = card_info(pool, &cards).await?;
                 let _ = write!(detail, "It starts as a copy of {name}'s list as it is now (Considering list and chosen printings included):\n{}", checks(&cards, &info));
             }
-            json!({"from": from, "deck": name, "root": root, "configuration": label, "name": new_name, "version": version, "bracket": bracket, "note": note})
+            json!({"from": from, "deck": name, "root": root, "configuration": label, "name": new_name, "version": version, "bracket": bracket, "note": note, "visibility": visibility})
         }
     };
     stage(st, user, via, args, Staged { kind: "new_configuration", summary: format!("New configuration of {root_name}: {label}"), detail, payload }).await
@@ -693,6 +694,14 @@ async fn apply_new_configuration(st: &AppState, user: &User, change: &str, p: &V
         None => crate::decks::ConfigurationStart::Version(p["version"].as_str()),
     };
     let id = crate::decks::create_configuration_in(&mut tx, &user.id, from, &label, start, &note).await?;
+    // It takes the deck's visibility as it is now, but never more visible than what was reviewed.
+    if let Some(staged) = p["visibility"].as_str().and_then(|v| crate::sharing::visibility(v).ok()) {
+        let as_set: String = sqlx::query_scalar("SELECT visibility FROM decks WHERE id = ? AND owner_id = ?").bind(&id).bind(&user.id).fetch_one(&mut *tx).await?;
+        let seen = crate::sharing::less_visible(staged, &as_set);
+        if seen != as_set {
+            sqlx::query("UPDATE decks SET visibility = ? WHERE id = ? AND owner_id = ?").bind(seen).bind(&id).bind(&user.id).execute(&mut *tx).await?;
+        }
+    }
     if let Some(b) = p["bracket"].as_i64().filter(|b| (1..=5).contains(b)) {
         sqlx::query("UPDATE decks SET bracket = ? WHERE id = ? AND owner_id = ?").bind(b).bind(&id).bind(&user.id).execute(&mut *tx).await?;
     }

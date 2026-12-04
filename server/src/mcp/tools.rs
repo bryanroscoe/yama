@@ -1000,10 +1000,10 @@ pub(super) const TOOLS: &[Tool] = &[
                 "properties": {
                     "deck": {"type": "string", "description": "Their deck (or one of its configurations) to start from, by name or id."},
                     "configuration": {"type": "string", "maxLength": 60, "description": "The configuration's label, e.g. \"Bracket 3\"."},
-                    "list": {"type": "string", "description": "Optional: a complete list to start from instead of the deck's current one, with Commander and Deck sections."},
+                    "list": {"type": "string", "maxLength": 30000, "description": "Optional: a complete list to start from instead of the deck's current one, with Commander and Deck sections."},
                     "first_is_commander": {"type": "boolean", "description": "With list and no sections: the first card is the commander (default true)."},
                     "bracket": {"type": ["integer", "null"], "minimum": 1, "maximum": 5, "description": "Optional: the bracket they declare for the new configuration."},
-                    "note": {"type": "string", "description": "Why, in a sentence; saved with its first version."},
+                    "note": {"type": "string", "maxLength": 1000, "description": "Why, in a sentence; saved with its first version."},
                 },
                 "required": ["deck", "configuration"],
                 "additionalProperties": false,

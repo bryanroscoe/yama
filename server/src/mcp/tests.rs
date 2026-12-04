@@ -942,9 +942,33 @@ async fn a_new_configuration_waits_for_review_then_shows_under_its_deck() {
     let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM decks WHERE parent_id = ? AND archived = 0").bind(&main).fetch_one(&pool).await.unwrap();
     assert_eq!(n, 3);
 
+    // The main deck's own label counts too.
+    sqlx::query("UPDATE decks SET configuration = 'Main build' WHERE id = ?").bind(&main).execute(&pool).await.unwrap();
+    let (err, text) = call(&app, &mcp, "new_configuration", json!({"deck": main, "configuration": "main build"})).await;
+    assert!(err && text.contains("already has a configuration called main build"), "{text}");
+
+    // Never more visible than what was reviewed: staged from a private deck that is public by
+    // the time it's applied, it stays private.
+    sqlx::query("UPDATE decks SET visibility = 'private' WHERE id = ?").bind(&main).execute(&pool).await.unwrap();
+    let (_, text) = call(&app, &mcp, "new_configuration", json!({"deck": main, "configuration": "Quiet"})).await;
+    assert!(text.contains("as Elf Ball is now (private)"), "{text}");
+    sqlx::query("UPDATE decks SET visibility = 'public' WHERE id = ?").bind(&main).execute(&pool).await.unwrap();
+    let (err, applied) = call(&app, &mcp, "apply_change", json!({"id": change_id(&text)})).await;
+    assert!(!err, "{applied}");
+    assert_eq!(row("Elf Ball (Quiet)").await.expect("made").3, "private");
+
+    // A source an admin took down passes it on, even when its main deck isn't (a configuration
+    // moved under another deck keeps its own mark).
+    sqlx::query("UPDATE decks SET taken_down_at = '2026-12-01T00:00:00Z' WHERE id = ?").bind(&b4).execute(&pool).await.unwrap();
+    let (_, text) = call(&app, &mcp, "new_configuration", json!({"deck": b4, "configuration": "From B4"})).await;
+    let (err, applied) = call(&app, &mcp, "apply_change", json!({"id": change_id(&text)})).await;
+    assert!(!err, "{applied}");
+    let down: Option<String> = sqlx::query_scalar("SELECT taken_down_at FROM decks WHERE name = 'Elf Ball (From B4)'").fetch_one(&pool).await.unwrap();
+    assert!(down.is_some(), "the copy is taken down with its source");
+
     // get_overview lists them under their deck.
     let (_, overview) = call(&app, &mcp, "get_overview", json!({})).await;
-    assert!(overview.contains("3 configurations: Bracket 2, Bracket 3, Bracket 4"), "{overview}");
+    assert!(overview.contains("5 configurations: Bracket 2, Bracket 3, Bracket 4, From B4, Quiet"), "{overview}");
 
     // Someone else's deck is never found.
     let (_, other) = user(&pool, "sam@example.com").await;

@@ -1709,11 +1709,11 @@ pub(crate) async fn create_configuration_in(
             .await?;
     }
     // It shares no more than the list it copies: the source deck's visibility, not the default
-    // for new decks. A configuration of a deck an admin took down is taken down with it
-    // (`moderation.rs`), so it can't be shared in its place.
+    // for new decks. A configuration of a deck an admin took down (the source, or the main deck
+    // it belongs to now) is taken down with it (`moderation.rs`), so it can't be shared in its place.
     sqlx::query(
         "UPDATE decks SET parent_id = ?1, configuration = ?2, visibility = (SELECT visibility FROM decks WHERE id = ?3),
-                taken_down_at = (SELECT taken_down_at FROM decks WHERE id = ?1) WHERE id = ?4",
+                taken_down_at = COALESCE((SELECT taken_down_at FROM decks WHERE id = ?3), (SELECT taken_down_at FROM decks WHERE id = ?1)) WHERE id = ?4",
     )
     .bind(&root)
     .bind(label)
