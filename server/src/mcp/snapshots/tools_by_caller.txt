@@ -1,4 +1,4 @@
-## script key, power user: 83 tools
+## script key, power user: 84 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -39,6 +39,7 @@ get_precon	read
 list_changes	read
 edit_deck	write
 delete_deck	write
+new_configuration	write
 track_build	destructive
 propose_swap	write
 answer_review	write
@@ -83,7 +84,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in, power user: 83 tools
+## OAuth sign-in, power user: 84 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -124,6 +125,7 @@ get_precon	read
 list_changes	read
 edit_deck	write
 delete_deck	write
+new_configuration	write
 track_build	destructive
 propose_swap	write
 answer_review	write
@@ -168,7 +170,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## script key: 83 tools
+## script key: 84 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -209,6 +211,7 @@ get_precon	read
 list_changes	read
 edit_deck	write
 delete_deck	write
+new_configuration	write
 track_build	destructive
 propose_swap	write
 answer_review	write
@@ -253,7 +256,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in: 83 tools
+## OAuth sign-in: 84 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -294,6 +297,7 @@ get_precon	read
 list_changes	read
 edit_deck	write
 delete_deck	write
+new_configuration	write
 track_build	destructive
 propose_swap	write
 answer_review	write
@@ -338,7 +342,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## Ask Claude, power user: 81 tools
+## Ask Claude, power user: 82 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -379,6 +383,7 @@ get_precon	read
 list_changes	read
 edit_deck	write
 delete_deck	write
+new_configuration	write
 track_build	destructive
 propose_swap	write
 answer_review	write
@@ -421,7 +426,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in limited to reading and staging, power user: 81 tools
+## OAuth sign-in limited to reading and staging, power user: 82 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -462,6 +467,7 @@ get_precon	read
 list_changes	read
 edit_deck	write
 delete_deck	write
+new_configuration	write
 track_build	destructive
 propose_swap	write
 answer_review	write
@@ -553,7 +559,7 @@ list_deck_versions	read
 list_collection_cards	read
 get_research_sources	read
 
-## script key, an account with no stores, datasets or lab runs: 68 tools
+## script key, an account with no stores, datasets or lab runs: 69 tools
 import_mythic_game
 get_research
 save_research
@@ -583,6 +589,7 @@ get_precon
 list_changes
 edit_deck
 delete_deck
+new_configuration
 track_build
 propose_swap
 answer_review

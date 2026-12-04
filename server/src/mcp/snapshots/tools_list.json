@@ -1777,6 +1777,67 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Add a configuration of one of their decks (a \"Bracket 3\" build), as the deck page's New configuration does: a copy of its current list, or list, a complete list of its own. save_deck changes an existing configuration's list. Stage it only when they asked for it or agreed to it: the change waits in Yama for them to apply or discard, and nothing changes until then.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "bracket": {
+            "description": "Optional: the bracket they declare for the new configuration.",
+            "maximum": 5,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "configuration": {
+            "description": "The configuration's label, e.g. \"Bracket 3\".",
+            "maxLength": 60,
+            "type": "string"
+          },
+          "deck": {
+            "description": "Their deck (or one of its configurations) to start from, by name or id.",
+            "maxLength": 300,
+            "type": "string"
+          },
+          "first_is_commander": {
+            "description": "With list and no sections: the first card is the commander (default true).",
+            "type": "boolean"
+          },
+          "list": {
+            "description": "Optional: a complete list to start from instead of the deck's current one, with Commander and Deck sections.",
+            "maxLength": 30000,
+            "type": "string"
+          },
+          "op_id": {
+            "description": "Optional: your own id for this call, a new UUID each time you stage something. Calling again with the same op_id and the same arguments answers with the change already staged instead of staging another, so a retry after a lost reply is safe. Never reuse one for a different change: that is refused.",
+            "maxLength": 64,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why, in a sentence; saved with its first version.",
+            "maxLength": 1000,
+            "type": "string"
+          }
+        },
+        "required": [
+          "deck",
+          "configuration"
+        ],
+        "type": "object"
+      },
+      "name": "new_configuration",
+      "title": "Add a configuration of a deck"
+    },
+    {
+      "annotations": {
         "destructiveHint": true,
         "idempotentHint": true,
         "openWorldHint": false,
