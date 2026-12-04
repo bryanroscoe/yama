@@ -614,7 +614,7 @@ function StepRow({
         </span>
       </Button>
       <div className="cl-body">
-        {row.card ? <PlaceCard step={step} card={row.card} view={view} pictures={pictures} /> : step.cards.map((card, i) => <CardLine key={i} card={card} pictures={pictures} written />)}
+        {row.card ? <PlaceCard step={step} card={row.card} view={view} pictures={pictures} /> : step.cards.map((card, i) => <CardLine key={i} card={card} pictures={pictures} section={step.section} />)}
         {step.why && <p className="cl-why">{step.why}</p>}
         {mark.note && !editing && <p className="cl-note">Your note: {mark.note}</p>}
         {editing && <NoteForm initial={mark.note} onSave={onSaveNote} onCancel={onCancelNote} />}
@@ -658,13 +658,17 @@ function Name({ card, pictures }: { card: ChecklistCard; pictures: boolean }) {
   );
 }
 
-/** As written: each card with its role and its places. */
-function CardLine({ card, pictures }: { card: ChecklistCard; pictures: boolean; written: true }) {
+/**
+ * As written: each card with its role and its places. A swap's deck (where the card out comes
+ * from, where the card in goes) is said on the row unless the heading above already names it.
+ */
+function CardLine({ card, pictures, section }: { card: ChecklistCard; pictures: boolean; section: string }) {
   const places: ReactNode[] = [];
+  const heading = (place: string | null | undefined) => !!place && place.trim().toLocaleLowerCase() === section.trim().toLocaleLowerCase();
+  if (card.role === "out" && card.from && !heading(card.from)) places.push(<span key="o">out of <b>{card.from}</b></span>);
   if (card.role !== "out" && card.from) places.push(<span key="f">from <b>{card.from}</b></span>);
   if (card.role !== "in" && card.to) places.push(<span key="t">goes to <b>{card.to}</b></span>);
-  if (card.role === "in" && card.to && !card.from) places.push(<span key="t">into <b>{card.to}</b></span>);
-  if (card.role === "out" && card.from && !card.to) places.push(<span key="f">out of <b>{card.from}</b></span>);
+  if (card.role === "in" && card.to && !heading(card.to)) places.push(<span key="i">into <b>{card.to}</b></span>);
   return (
     <div className="cl-card">
       <span className={`cl-role cl-role-${card.role}`}>{ROLE[card.role]}</span>

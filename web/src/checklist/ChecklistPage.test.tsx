@@ -119,6 +119,17 @@ describe("a checklist page", () => {
     expect(host.querySelector("img")?.getAttribute("src")).toBe("https://cards.scryfall.io/small/rift.jpg");
   });
 
+  it("says which deck a swap is for when the heading doesn't", async () => {
+    const general: Checklist = { ...list, steps: list.steps.map((s) => ({ ...s, section: s.id === "1" ? "Proxy swaps" : s.section })) };
+    client.setQueryData(["checklist", "c1"], general);
+    await show("/decks/checklists/c1");
+    const text = host.querySelector(".cl-list")!.textContent!;
+    expect(text).toContain("out of Ahoy Mateys");
+    expect(text).toContain("into Ahoy Mateys");
+    // Under the deck's own heading the row doesn't repeat it.
+    expect(text.match(/out of Ahoy Mateys/g)).toHaveLength(1);
+  });
+
   it("starts on what's left to do", async () => {
     client.setQueryData(["checklist", "c1"], list);
     await show("/decks/checklists/c1");

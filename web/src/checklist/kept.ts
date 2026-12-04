@@ -16,8 +16,23 @@ interface Kept {
   lists: Checklist[];
 }
 
+/**
+ * Keep a fresh read. A read that left before a newer one (an older version) doesn't replace it,
+ * and a step's mark already kept stays when it is newer than the read's: a reply's tick kept
+ * while this read was on its way still counts after an offline reload.
+ */
 export async function keepChecklist(userId: string, list: Checklist): Promise<void> {
-  await idbUpdate<Kept>(keptKey(userId), (kept) => ({ lists: [list, ...(kept?.lists ?? []).filter((l) => l.id !== list.id)].slice(0, KEEP) })).catch(() => undefined);
+  await idbUpdate<Kept>(keptKey(userId), (kept) => {
+    const merged = mergeKept(kept?.lists.find((l) => l.id === list.id), list);
+    return merged ? { lists: [merged, ...(kept?.lists ?? []).filter((l) => l.id !== list.id)].slice(0, KEEP) } : undefined;
+  }).catch(() => undefined);
+}
+
+/** What to keep for a fresh read, given the copy kept before: undefined keeps the old one (it's a newer version). */
+export function mergeKept(had: Checklist | undefined, read: Checklist): Checklist | undefined {
+  if (!had) return read;
+  if ((had.version ?? 0) > (read.version ?? 0)) return undefined;
+  return withMarks(read, { steps: had.steps });
 }
 
 export async function keptChecklist(userId: string, id: string): Promise<Checklist | undefined> {

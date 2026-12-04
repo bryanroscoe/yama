@@ -104,3 +104,17 @@ describe("checklist arithmetic", () => {
     expect(flatRows(group(steps, "written", markOf, "all", "rift")).map((r) => r.step.id)).toEqual(["1"]);
   });
 });
+
+describe("the copy kept on the device", () => {
+  it("keeps a newer kept mark over an older read, and never an older version over a newer one", async () => {
+    const { mergeKept } = await import("./kept");
+    const base = { id: "c", title: "T", intro: "", source: "app", work: null, created_at: "", updated_at: "", archived_at: null };
+    const read = { ...base, version: 2, steps: [{ ...steps[0]!, uid: "u1", status: "open" as const, marked_at: null }, { ...steps[1]!, uid: "u2", status: "done" as const, marked_at: "2026-12-04T13:00:00.000Z" }] };
+    const had = { ...base, version: 2, steps: [{ ...steps[0]!, uid: "u1", status: "done" as const, marked_at: "2026-12-04T12:00:00.000Z" }, { ...steps[1]!, uid: "u2", status: "missing" as const, marked_at: "2026-12-04T11:00:00.000Z" }] };
+    expect(mergeKept(had, read)!.steps.map((s) => s.status)).toEqual(["done", "done"]);
+    expect(mergeKept(undefined, read)).toBe(read);
+    expect(mergeKept({ ...had, version: 3 }, read)).toBeUndefined();
+    // A step the newer read changed (another uid) takes nothing from the old copy.
+    expect(mergeKept(had, { ...read, steps: [{ ...read.steps[0]!, uid: "u1b" }, read.steps[1]!] })!.steps[0]!.status).toBe("open");
+  });
+});
