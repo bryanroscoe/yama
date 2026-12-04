@@ -564,6 +564,168 @@ async fn apply_delete_deck(st: &AppState, user: &User, p: &Value) -> AppResult<V
     Ok(json!({"label": label, "link": "/decks"}))
 }
 
+// ── new_configuration ───────────────────────────────────────────────────────
+
+/// A live deck of `root`'s family with this label, if there is one: (id, name). The main deck's
+/// own label (the name of its own list) counts, so a "Bracket 3" main deck gets no "Bracket 3" child.
+async fn configuration_named(conn: &mut sqlx::SqliteConnection, owner: &str, root: &str, label: &str) -> AppResult<Option<(String, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT id, name FROM decks WHERE owner_id = ?1 AND (parent_id = ?2 OR id = ?2) AND archived = 0 AND lower(trim(configuration)) = lower(?3) ORDER BY created_at LIMIT 1",
+    )
+    .bind(owner)
+    .bind(root)
+    .bind(label)
+    .fetch_optional(&mut *conn)
+    .await?)
+}
+
+/// `new_configuration`: a configuration of one of their decks (a "Bracket 3" build of it), as the
+/// deck page's New configuration does (`decks::create_configuration_in`). It starts from the
+/// deck's current list, or from a complete list of its own. The list is pinned at staging: the
+/// version it copies, or the cards given.
+pub async fn new_configuration(st: &AppState, user: &User, via: &Via, args: &Value) -> AppResult<String> {
+    use super::research::analysis;
+    let pool = &st.pool;
+    let from = deck_id(pool, &user.id, arg::text(args, "deck")?).await?;
+    let label = crate::decks::configuration_label(arg::opt_text(args, "configuration", 60)?)?
+        .ok_or_else(|| AppError::bad("Name the configuration (for example \"Bracket 3\"). Nothing was staged."))?;
+    let (name, version, root, root_name, visibility, own_takedown): (String, Option<String>, String, String, String, bool) = sqlx::query_as(
+        "SELECT d.name, d.current_version_id, p.id, p.name, d.visibility, d.taken_down_at IS NOT NULL AND d.taken_down_at IS NOT p.taken_down_at
+           FROM decks d JOIN decks p ON p.id = COALESCE(d.parent_id, d.id) WHERE d.id = ? AND d.owner_id = ?",
+    )
+    .bind(&from)
+    .bind(&user.id)
+    .fetch_one(pool)
+    .await?;
+    if own_takedown {
+        return Err(AppError::bad(format!("{} Nothing was staged.", crate::decks::TAKEN_DOWN_COPY)));
+    }
+    if let Some((id, existing)) = configuration_named(&mut *pool.acquire().await?, &user.id, &root, &label).await? {
+        return Err(AppError::bad(format!(
+            "{root_name} already has a configuration called {label}: {existing} (id {id}). To change its list, use save_deck with that deck. Nothing was staged."
+        )));
+    }
+    let bracket = match args.get("bracket").filter(|b| !b.is_null()) {
+        None => None,
+        Some(b) => Some(b.as_i64().filter(|b| (1..=5).contains(b)).ok_or_else(|| AppError::bad("bracket is a whole number from 1 to 5"))?),
+    };
+    let note = arg::opt_text(args, "note", 1000)?.map(String::from);
+    let new_name = format!("{root_name} ({label})");
+    let mut detail = String::new();
+    if let Some(n) = &note {
+        let _ = writeln!(detail, "Why: {n}");
+    }
+    let _ = writeln!(
+        detail,
+        "The new deck is {new_name}, a configuration of {root_name} in its folder. Who can see it: as {name} is now ({}); if {name} becomes less visible before applying, it follows, but never more visible than this.",
+        crate::sharing::visibility_words(&visibility)
+    );
+    if let Some(b) = bracket {
+        let _ = writeln!(detail, "It is declared Bracket {b}. The declared bracket is their own call; Yama's estimate from the list is separate.");
+    }
+    let payload = match arg::opt_text(args, "list", 30000)? {
+        Some(text) => {
+            let first = arg::flag(args, "first_is_commander", true)?;
+            let list = analysis::load(st, user, &json!({"list": text, "first_is_commander": first})).await?;
+            if !list.unknown.is_empty() {
+                return Err(AppError::bad(format!("Unknown names: {}. Nothing was staged.", list.unknown.join(", "))));
+            }
+            let info = card_info(pool, &list.cards).await?;
+            let v = crate::decks::validate(&list.cards, &info);
+            if !v.errors.is_empty() || !v.warnings.is_empty() {
+                return Err(AppError::bad(format!("The complete list is not validated: {}. Nothing was staged.", [v.errors, v.warnings].concat().join("; "))));
+            }
+            let _ = write!(detail, "It starts with the list below, and {name}'s chosen printings.\n{}\n{}", checks(&list.cards, &info), analysis::exported(&list.cards));
+            json!({"from": from, "deck": name, "root": root, "configuration": label, "name": new_name, "cards": list.cards, "bracket": bracket, "note": note, "visibility": visibility})
+        }
+        None => {
+            let cards = match &version {
+                Some(v) => crate::decks::load_version_cards(pool, v).await?,
+                None => vec![],
+            };
+            if cards.is_empty() {
+                let _ = writeln!(detail, "{name} has no list yet, so it starts empty.");
+            } else {
+                let info = card_info(pool, &cards).await?;
+                let _ = write!(detail, "It starts as a copy of {name}'s list as it is now (Considering list and chosen printings included):\n{}", checks(&cards, &info));
+            }
+            json!({"from": from, "deck": name, "root": root, "configuration": label, "name": new_name, "version": version, "bracket": bracket, "note": note, "visibility": visibility})
+        }
+    };
+    stage(st, user, via, args, Staged { kind: "new_configuration", summary: format!("New configuration of {root_name}: {label}"), detail, payload }).await
+}
+
+async fn apply_new_configuration(st: &AppState, user: &User, change: &str, p: &Value) -> AppResult<Value> {
+    let from = p["from"].as_str().unwrap_or_default();
+    let deck = p["deck"].as_str().unwrap_or("the deck");
+    let label = crate::decks::configuration_label(p["configuration"].as_str())?.ok_or_else(|| AppError::Conflict("This change names no configuration.".into()))?;
+    let cards: Option<Vec<DeckCard>> = match p.get("cards").filter(|c| !c.is_null()) {
+        Some(c) => Some(serde_json::from_value(c.clone()).map_err(anyhow::Error::from)?),
+        None => None,
+    };
+    if let Some(cards) = &cards {
+        let info = card_info(&st.pool, cards).await?;
+        let v = crate::decks::validate(cards, &info);
+        if !v.errors.is_empty() || !v.warnings.is_empty() {
+            return Err(AppError::Conflict(format!("The list no longer validates: {}", [v.errors, v.warnings].concat().join("; "))));
+        }
+    }
+    st.limits.deck_writes.check_user(user)?;
+    let note = format!("Suggested change: {}", p["note"].as_str().unwrap_or("new configuration"));
+    // Immediate, as the deck page's: the checks, the new deck and the applied marker are one write.
+    let mut tx = st.pool.begin_with("BEGIN IMMEDIATE").await?;
+    let live: Option<(Option<String>, String)> = sqlx::query_as(
+        "SELECT d.current_version_id, p.id FROM decks d JOIN decks p ON p.id = COALESCE(d.parent_id, d.id)
+         WHERE d.id = ? AND d.owner_id = ? AND d.archived = 0 AND p.archived = 0",
+    )
+    .bind(from)
+    .bind(&user.id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((_, root)) = live else {
+        return Err(AppError::Conflict(format!("{deck} isn't in your decks any more.")));
+    };
+    if root != p["root"].as_str().unwrap_or_default() {
+        return Err(AppError::Conflict(format!("{deck} became part of another deck after this was suggested, so it wasn't applied. Discard it and ask again.")));
+    }
+    if let Some((id, existing)) = configuration_named(&mut tx, &user.id, &root, &label).await? {
+        return Err(AppError::Conflict(format!("{existing} (id {id}) was made since: it already is the {label} configuration. Discard this one.")));
+    }
+    let start = match &cards {
+        Some(cards) => crate::decks::ConfigurationStart::List(cards),
+        // The version that was reviewed, even if the deck has moved on since: versions never change.
+        None => crate::decks::ConfigurationStart::Version(p["version"].as_str()),
+    };
+    let id = crate::decks::create_configuration_in(&mut tx, &user.id, from, &label, start, &note).await?;
+    // It takes the deck's visibility as it is now, but never more visible than what was reviewed.
+    if let Some(staged) = p["visibility"].as_str().and_then(|v| crate::sharing::visibility(v).ok()) {
+        let as_set: String = sqlx::query_scalar("SELECT visibility FROM decks WHERE id = ? AND owner_id = ?").bind(&id).bind(&user.id).fetch_one(&mut *tx).await?;
+        let seen = crate::sharing::less_visible(staged, &as_set);
+        if seen != as_set {
+            sqlx::query("UPDATE decks SET visibility = ? WHERE id = ? AND owner_id = ?").bind(seen).bind(&id).bind(&user.id).execute(&mut *tx).await?;
+        }
+    }
+    if let Some(b) = p["bracket"].as_i64().filter(|b| (1..=5).contains(b)) {
+        sqlx::query("UPDATE decks SET bracket = ? WHERE id = ? AND owner_id = ?").bind(b).bind(&id).bind(&user.id).execute(&mut *tx).await?;
+    }
+    let name: String = sqlx::query_scalar("SELECT name FROM decks WHERE id = ?").bind(&id).fetch_one(&mut *tx).await?;
+    let result = json!({"label": format!("Made {name}"), "link": format!("/decks/{id}"), "deck_id": id});
+    // The deck and the applied marker commit together: a lost reply cannot make it twice.
+    let updated = sqlx::query("UPDATE assistant_changes SET status='applied',result=?,error=NULL,decided_at=? WHERE id=? AND owner_id=? AND status='pending'")
+        .bind(result.to_string())
+        .bind(now())
+        .bind(change)
+        .bind(&user.id)
+        .execute(&mut *tx)
+        .await?;
+    if updated.rows_affected() != 1 {
+        return Err(AppError::Conflict("The proposal is no longer pending; the configuration was not made.".into()));
+    }
+    tx.commit().await?;
+    crate::deck_checks::wake();
+    Ok(result)
+}
+
 // ── complete deck lists ─────────────────────────────────────────────────────
 
 /// Complete-list construction/import/restore uses the existing edit_deck change kind. The
@@ -3633,6 +3795,7 @@ pub(super) mod staging {
         },
     };
     pub const DELETE_DECK: Staging = Staging { kind: "delete_deck", apply: |st, user, _, p| Box::pin(apply_delete_deck(st, user, p)) };
+    pub const NEW_CONFIGURATION: Staging = Staging { kind: "new_configuration", apply: |st, user, change, p| Box::pin(apply_new_configuration(st, user, change.id, p)) };
     pub const PROPOSE_SWAP: Staging = Staging { kind: "propose_swap", apply: |st, user, change, p| Box::pin(apply_plan(st, user, "propose_swap", change.id, p)) };
     pub const ANSWER_REVIEW: Staging = Staging { kind: "answer_review", apply: |st, user, change, p| Box::pin(apply_plan(st, user, "answer_review", change.id, p)) };
     pub const MARK_BOUGHT: Staging = Staging { kind: "mark_bought", apply: |st, user, change, p| Box::pin(apply_plan(st, user, "mark_bought", change.id, p)) };

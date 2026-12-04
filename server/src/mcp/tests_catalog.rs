@@ -413,6 +413,7 @@ fn isolation_cases(f: &Fixture) -> Vec<(&'static str, Value, ForOwner)> {
         ("commander_recommendations", json!({"commander": "Test Commander", "deck": deck}), Unchecked),
         ("edit_deck", json!({"deck": deck, "add": ["Arcane Signet"]}), Works),
         ("delete_deck", json!({"deck": deck}), Works),
+        ("new_configuration", json!({"deck": deck, "configuration": "Bracket 3"}), Works),
         ("save_deck", json!({"deck": deck, "list": list}), Unchecked),
         ("start_lab_run", json!({"deck": deck, "add": ["Arcane Signet"]}), Unchecked),
         ("start_lab_run", json!({"mode": "compare", "list": list, "other": deck}), Unchecked),
@@ -735,8 +736,9 @@ fn descriptions_are_short_and_written_for_anyone() {
     // about 27,550; a plan's history (get_plan_history and record_plan_history, 21 Nov 2026) and
     // get_scan_timings' look times (21 Nov 2026) to about 27,810; get_scan_photos (22 Nov 2026)
     // to about 28,150; staged playgroup splits and single-game Mythic imports (27 Nov 2026) add about 1,150;
-    // change_printing (28 Nov 2026) about 450.
-    assert!(total <= 30_000, "the descriptions are {total} characters in all");
+    // change_printing (28 Nov 2026) about 450; new_configuration (3 Dec 2026, an assistant
+    // couldn't save a deck's bracket builds as configurations) about 450, to about 30,300.
+    assert!(total <= 30_500, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {

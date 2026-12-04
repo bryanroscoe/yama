@@ -983,6 +983,39 @@ pub(super) const TOOLS: &[Tool] = &[
         needs: Needs::Nothing,
     },
     Tool {
+        name: "new_configuration",
+        aliases: &[],
+        title: "Add a configuration of a deck",
+        description: staged!(
+            "Add a configuration of one of their decks (a \"Bracket 3\" build), as the deck page's New configuration does: a copy \
+             of its current list, or list, a complete list of its own. save_deck changes an existing configuration's list."
+        ),
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "deck": {"type": "string", "description": "Their deck (or one of its configurations) to start from, by name or id."},
+                    "configuration": {"type": "string", "maxLength": 60, "description": "The configuration's label, e.g. \"Bracket 3\"."},
+                    "list": {"type": "string", "maxLength": 30000, "description": "Optional: a complete list to start from instead of the deck's current one, with Commander and Deck sections."},
+                    "first_is_commander": {"type": "boolean", "description": "With list and no sections: the first card is the commander (default true)."},
+                    "bracket": {"type": ["integer", "null"], "minimum": 1, "maximum": 5, "description": "Optional: the bracket they declare for the new configuration."},
+                    "note": {"type": "string", "maxLength": 1000, "description": "Why, in a sentence; saved with its first version."},
+                },
+                "required": ["deck", "configuration"],
+                "additionalProperties": false,
+            })
+        },
+        kind: Kind::Stage,
+        offer: Offer::Everyone,
+        search: false,
+        handler: stage!(changes::new_configuration),
+        stages: Some(changes::staging::NEW_CONFIGURATION),
+        output: None,
+        untrusted: None,
+        renamed: &[("note", "reason")],
+        needs: Needs::Nothing,
+    },
+    Tool {
         name: "track_build",
         aliases: &[],
         title: "Make a note's build the deck's plan",

@@ -1563,7 +1563,7 @@ async fn update_deck(
 }
 
 /// A configuration label as typed: trimmed, blank means none, at most 60 characters.
-fn configuration_label(label: Option<&str>) -> AppResult<Option<String>> {
+pub(crate) fn configuration_label(label: Option<&str>) -> AppResult<Option<String>> {
     let label = label.map(str::trim).filter(|l| !l.is_empty());
     if label.is_some_and(|l| l.chars().count() > 60) {
         return Err(AppError::bad("keep a configuration's name under 60 characters"));
@@ -1647,48 +1647,7 @@ async fn new_configuration(
         let id: String = serde_json::from_str::<serde_json::Value>(&payload).ok().and_then(|v| v["id"].as_str().map(String::from)).unwrap_or_default();
         return Ok(Json(Created { id, unknown: vec![] }));
     }
-    let (root, root_name, folder): (String, String, Option<String>) =
-        sqlx::query_as("SELECT p.id, p.name, p.folder FROM decks d JOIN decks p ON p.id = COALESCE(d.parent_id, d.id) WHERE d.id = ?")
-            .bind(&id)
-            .fetch_one(&mut *tx)
-            .await?;
-    let cards = match &version_id {
-        Some(v) => {
-            let text: String = sqlx::query_scalar("SELECT cards FROM deck_versions WHERE id = ?").bind(v).fetch_one(&mut *tx).await?;
-            serde_json::from_str(&text).map_err(anyhow::Error::from)?
-        }
-        None => vec![],
-    };
-    let new = create_deck_in(&mut tx, &user.id, &format!("{root_name} ({label})"), folder.as_deref(), &cards, "new configuration").await?;
-    // The copy starts with the list it was made from, its Considering list included.
-    if let Some(v) = &version_id {
-        sqlx::query("UPDATE deck_versions SET maybe = (SELECT maybe FROM deck_versions WHERE id = ?) WHERE id = (SELECT current_version_id FROM decks WHERE id = ?)")
-            .bind(v)
-            .bind(&new)
-            .execute(&mut *tx)
-            .await?;
-    }
-    // It shares no more than the list it copies: the source deck's visibility, not the default
-    // for new decks. A configuration of a deck an admin took down is taken down with it
-    // (`moderation.rs`), so it can't be shared in its place.
-    sqlx::query(
-        "UPDATE decks SET parent_id = ?1, configuration = ?2, visibility = (SELECT visibility FROM decks WHERE id = ?3),
-                taken_down_at = (SELECT taken_down_at FROM decks WHERE id = ?1) WHERE id = ?4",
-    )
-        .bind(&root)
-        .bind(&label)
-        .bind(&id)
-        .bind(&new)
-        .execute(&mut *tx)
-        .await?;
-    sqlx::query(
-        "INSERT INTO deck_prints (deck_id, oracle_id, set_code, collector_number, finish, proxy)
-         SELECT ?, oracle_id, set_code, collector_number, finish, proxy FROM deck_prints WHERE deck_id = ?",
-    )
-    .bind(&new)
-    .bind(&id)
-    .execute(&mut *tx)
-    .await?;
+    let new = create_configuration_in(&mut tx, &user.id, &id, &label, ConfigurationStart::Version(version_id.as_deref()), "new configuration").await?;
     sqlx::query("INSERT INTO applied_ops (op_id, owner_id, kind, payload, applied_at) VALUES (?,?,?,?,?)")
         .bind(&body.op_id)
         .bind(&user.id)
@@ -1700,6 +1659,89 @@ async fn new_configuration(
     tx.commit().await?;
     crate::deck_checks::wake();
     Ok(Json(Created { id: new, unknown: vec![] }))
+}
+
+/// Why a deck under a takedown of its own can't be copied into a configuration.
+pub(crate) const TAKEN_DOWN_COPY: &str = "That deck was taken down by Yama's moderators, so it can't be copied into a configuration.";
+
+/// What a new configuration's first version is.
+pub(crate) enum ConfigurationStart<'a> {
+    /// A version of the deck it is made from (its current one, or the one an assistant's staged
+    /// change named), with its Considering list; none for a deck with no list yet.
+    Version(Option<&'a str>),
+    /// A list of its own (an assistant's complete list), with no Considering list.
+    List(&'a [DeckCard]),
+}
+
+/// A new configuration of `from`'s main deck, inside the caller's transaction: named
+/// "<main deck> (<label>)", in the main deck's folder, starting from `start` and the printings
+/// `from` names. The web route (`POST /api/decks/{id}/configurations`) and the assistant's
+/// `new_configuration` both make one here. The caller checks `from` is the owner's, records its
+/// op, commits and then calls `deck_checks::wake()`. Returns the new deck's id.
+pub(crate) async fn create_configuration_in(
+    conn: &mut SqliteConnection,
+    owner: &str,
+    from: &str,
+    label: &str,
+    start: ConfigurationStart<'_>,
+    note: &str,
+) -> AppResult<String> {
+    let (root, root_name, folder, own_takedown): (String, String, Option<String>, bool) = sqlx::query_as(
+        "SELECT p.id, p.name, p.folder, d.taken_down_at IS NOT NULL AND d.taken_down_at IS NOT p.taken_down_at
+           FROM decks d JOIN decks p ON p.id = COALESCE(d.parent_id, d.id) WHERE d.id = ? AND d.owner_id = ?",
+    )
+    .bind(from)
+    .bind(owner)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or(AppError::NotFound("deck"))?;
+    // A configuration moved under another deck keeps its own takedown. A copy carries one mark,
+    // its family's, and `moderation::restore` frees decks by mark, so a deck whose takedown isn't
+    // its main deck's isn't copied at all (2026-12-03).
+    if own_takedown {
+        return Err(AppError::bad(TAKEN_DOWN_COPY));
+    }
+    let (cards, copy_maybe) = match start {
+        ConfigurationStart::Version(Some(v)) => {
+            let text: String = sqlx::query_scalar("SELECT cards FROM deck_versions WHERE id = ? AND deck_id = ?").bind(v).bind(from).fetch_one(&mut *conn).await?;
+            (serde_json::from_str::<Vec<DeckCard>>(&text).map_err(anyhow::Error::from)?, Some(v))
+        }
+        ConfigurationStart::Version(None) => (vec![], None),
+        ConfigurationStart::List(cards) => (cards.to_vec(), None),
+    };
+    let new = create_deck_in(&mut *conn, owner, &format!("{root_name} ({label})"), folder.as_deref(), &cards, note).await?;
+    // The copy starts with the list it was made from, its Considering list included.
+    if let Some(v) = copy_maybe {
+        sqlx::query("UPDATE deck_versions SET maybe = (SELECT maybe FROM deck_versions WHERE id = ?) WHERE id = (SELECT current_version_id FROM decks WHERE id = ?)")
+            .bind(v)
+            .bind(&new)
+            .execute(&mut *conn)
+            .await?;
+    }
+    // It shares no more than the list it copies: the source deck's visibility, not the default
+    // for new decks. A configuration of a deck an admin took down is taken down with it
+    // (`moderation.rs`), so it can't be shared in its place, and starts private, as restoring
+    // leaves the family: lifting the takedown never shares it without its owner.
+    sqlx::query(
+        "UPDATE decks SET parent_id = ?1, configuration = ?2,
+                visibility = CASE WHEN (SELECT taken_down_at FROM decks WHERE id = ?1) IS NULL THEN (SELECT visibility FROM decks WHERE id = ?3) ELSE 'private' END,
+                taken_down_at = (SELECT taken_down_at FROM decks WHERE id = ?1) WHERE id = ?4",
+    )
+    .bind(&root)
+    .bind(label)
+    .bind(from)
+    .bind(&new)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "INSERT INTO deck_prints (deck_id, oracle_id, set_code, collector_number, finish, proxy)
+         SELECT ?, oracle_id, set_code, collector_number, finish, proxy FROM deck_prints WHERE deck_id = ?",
+    )
+    .bind(&new)
+    .bind(from)
+    .execute(&mut *conn)
+    .await?;
+    Ok(new)
 }
 
 #[derive(Deserialize)]
