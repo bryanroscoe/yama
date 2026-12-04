@@ -983,6 +983,43 @@ pub(super) const TOOLS: &[Tool] = &[
         needs: Needs::Nothing,
     },
     Tool {
+        name: "new_configuration",
+        aliases: &[],
+        title: "Add a configuration of a deck",
+        description: staged!(
+            "Add a configuration of one of their decks: another build of it (\"Bracket 2\", \"Bracket 4\", \"stock\"), kept with \
+             the deck as the deck page's New configuration does. It is named \"<deck> (<configuration>)\", in the deck's folder, \
+             shared as the deck is, with the deck's chosen printings. It starts as a copy of the deck's current list, or with \
+             list, a complete Commander-legal 100-card list of its own. Name a configuration to start from its list; the new one \
+             still belongs to the main deck. bracket declares one for it. To change an existing configuration's list, use \
+             save_deck with that configuration's own deck."
+        ),
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "deck": {"type": "string", "description": "Their deck (or one of its configurations) to start from, by name or id."},
+                    "configuration": {"type": "string", "maxLength": 60, "description": "The configuration's label, e.g. \"Bracket 3\"."},
+                    "list": {"type": "string", "description": "Optional: a complete list to start from instead of the deck's current one, with Commander and Deck sections."},
+                    "first_is_commander": {"type": "boolean", "description": "With list and no sections: the first card is the commander (default true)."},
+                    "bracket": {"type": ["integer", "null"], "minimum": 1, "maximum": 5, "description": "Optional: the bracket they declare for the new configuration."},
+                    "note": {"type": "string", "description": "Why, in a sentence; saved with its first version."},
+                },
+                "required": ["deck", "configuration"],
+                "additionalProperties": false,
+            })
+        },
+        kind: Kind::Stage,
+        offer: Offer::Everyone,
+        search: false,
+        handler: stage!(changes::new_configuration),
+        stages: Some(changes::staging::NEW_CONFIGURATION),
+        output: None,
+        untrusted: None,
+        renamed: &[("note", "reason")],
+        needs: Needs::Nothing,
+    },
+    Tool {
         name: "track_build",
         aliases: &[],
         title: "Make a note's build the deck's plan",

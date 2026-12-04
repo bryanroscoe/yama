@@ -60,7 +60,7 @@ part of it). "Gap" rows are the backlog, in rough priority order inside each are
 | Rename, move to a box, declare a bracket | Deck settings, Declare bracket | `update_deck` (staged): name and declared bracket | Partial (2026-11-11): **Gap (MCP)** for moving a deck to a box |
 | Export the list as text | Deck export (copy, .txt) | `get_deck` returns the list | Both |
 | Bracket check (re-run) | Bracket, Why this bracket | `get_deck`, `get_deck_analysis` | Both |
-| Configurations: save a copy as a new list, make a list the one in the box | Deck page | Read via `get_deck`; delete via `delete_deck` | **Gap (MCP)** for creating and switching |
+| Configurations: save a copy as a new list, make a list the one in the box | Deck page | Read via `get_deck`; create via `new_configuration` (staged, 2026-12-03: a copy of the deck's list or a complete list of its own); delete via `delete_deck` | Partial: **Gap (MCP)** for switching |
 | Add a deck's cards to the collection, optionally as proxies (Collect) | Collect sheet | — | **Gap (MCP).** Stage `collect_deck` |
 | Deck check: scan or tick the cards physically in the box | Check, Scan pages | — | UI only (physical; camera) |
 | Share a deck (visibility, new link) | Share deck | — | **Gap (MCP)**, privacy-sensitive: stage it, never apply from Ask Claude |

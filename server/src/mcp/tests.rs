@@ -862,6 +862,97 @@ async fn deleting_a_deck_or_a_configuration_waits_for_review() {
     assert!(err, "another account's deck isn't found");
 }
 
+/// The deck page's New configuration, staged (2026-12-03: an assistant couldn't save a deck's
+/// Bracket 2, 3 and 4 builds as configurations). It copies the version that was reviewed, or a
+/// list of its own, and shows under its deck in get_overview.
+#[tokio::test]
+async fn a_new_configuration_waits_for_review_then_shows_under_its_deck() {
+    let (app, pool) = app().await;
+    seed_cards(&pool).await;
+    let (a, session) = user(&pool, "bryan@example.com").await;
+    let main = my_deck(&pool, &a).await;
+    sqlx::query("UPDATE decks SET visibility = 'link', folder = 'Elves' WHERE id = ?").bind(&main).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO deck_prints (deck_id, oracle_id, set_code, collector_number, finish, proxy) VALUES (?, 'o-sol', 'tst', '1', 'foil', 0)")
+        .bind(&main)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mcp = key(&app, &session, Some("mcp")).await;
+    let row = |name: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, (String, Option<String>, Option<String>, String, Option<String>, Option<i64>)>(
+                "SELECT id, parent_id, configuration, visibility, folder, bracket FROM decks WHERE name = ? AND archived = 0",
+            )
+            .bind(name)
+            .fetch_optional(&pool)
+            .await
+            .unwrap()
+        }
+    };
+
+    // A copy of the deck's list: staged, nothing made until applied.
+    let (err, text) = call(&app, &mcp, "new_configuration", json!({"deck": "Elf Ball", "configuration": " Bracket 3 ", "bracket": 3, "reason": "The B3 build", "op_id": "cfg-b3-0001"})).await;
+    assert!(!err && text.contains("New configuration of Elf Ball: Bracket 3") && text.contains("Elf Ball (Bracket 3)") && text.contains("copy of Elf Ball's list"), "{text}");
+    assert!(text.contains("declared Bracket 3") && text.contains("link only"), "{text}");
+    assert!(row("Elf Ball (Bracket 3)").await.is_none(), "staging makes nothing");
+    // A retry with the op id stages nothing new.
+    let (_, again) = call(&app, &mcp, "new_configuration", json!({"deck": "Elf Ball", "configuration": " Bracket 3 ", "bracket": 3, "reason": "The B3 build", "op_id": "cfg-b3-0001"})).await;
+    assert!(again.contains("Already staged") && change_id(&again) == change_id(&text), "{again}");
+    // The deck changes before it is applied: the reviewed version is what gets copied.
+    let (_, edit) = call(&app, &mcp, "edit_deck", json!({"deck": main, "add": ["Arcane Signet"]})).await;
+    call(&app, &mcp, "apply_change", json!({"id": change_id(&edit)})).await;
+    let (err, applied) = call(&app, &mcp, "apply_change", json!({"id": change_id(&text)})).await;
+    assert!(!err && applied.contains("Made Elf Ball (Bracket 3)"), "{applied}");
+    let (b3, parent, label, visibility, folder, bracket) = row("Elf Ball (Bracket 3)").await.expect("made");
+    assert_eq!((parent.as_deref(), label.as_deref(), visibility.as_str(), folder.as_deref(), bracket), (Some(main.as_str()), Some("Bracket 3"), "link", Some("Elves"), Some(3)));
+    assert_eq!(current_cards(&pool, &b3).await, (vec!["Forest".into(), "Sol Ring".into(), "Test Commander".into()], Some("Suggested change: The B3 build".into())));
+    let finish: String = sqlx::query_scalar("SELECT finish FROM deck_prints WHERE deck_id = ? AND oracle_id = 'o-sol'").bind(&b3).fetch_one(&pool).await.unwrap();
+    assert_eq!(finish, "foil", "the deck's chosen printings come with it");
+
+    // The same label again is refused, whatever its case; save_deck changes that one's list.
+    let (err, text) = call(&app, &mcp, "new_configuration", json!({"deck": main, "configuration": "bracket 3"})).await;
+    assert!(err && text.contains("already has a configuration called bracket 3") && text.contains("save_deck"), "{text}");
+
+    // A list of its own, started from a configuration: it still belongs to the main deck.
+    let list = "Commander\n1 Test Commander\nDeck\n1 Sol Ring\n1 Arcane Signet\n97 Forest";
+    let (err, text) = call(&app, &mcp, "new_configuration", json!({"deck": b3, "configuration": "Bracket 4", "list": list})).await;
+    assert!(!err && text.contains("Elf Ball (Bracket 4)") && text.contains("Commander checks: no problems found."), "{text}");
+    let (err, applied) = call(&app, &mcp, "apply_change", json!({"id": change_id(&text)})).await;
+    assert!(!err, "{applied}");
+    let (b4, parent, ..) = row("Elf Ball (Bracket 4)").await.expect("made");
+    assert_eq!(parent.as_deref(), Some(main.as_str()));
+    let cards = crate::decks::load_version_cards(&pool, &sqlx::query_scalar::<_, String>("SELECT current_version_id FROM decks WHERE id = ?").bind(&b4).fetch_one(&pool).await.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(cards.iter().map(|c| c.qty).sum::<i64>(), 100);
+    // A list that isn't a legal deck is refused before anything is staged.
+    let (err, text) = call(&app, &mcp, "new_configuration", json!({"deck": main, "configuration": "Broken", "list": "Commander\n1 Test Commander\nDeck\n1 Sol Ring"})).await;
+    assert!(err && text.contains("not validated") && text.contains("Nothing was staged"), "{text}");
+    let (err, text) = call(&app, &mcp, "new_configuration", json!({"deck": main, "configuration": "  "})).await;
+    assert!(err && text.contains("Name the configuration"), "{text}");
+
+    // Two staged with one label: the second can't apply once the first is made.
+    let (_, first) = call(&app, &mcp, "new_configuration", json!({"deck": main, "configuration": "Bracket 2"})).await;
+    let (_, second) = call(&app, &mcp, "new_configuration", json!({"deck": main, "configuration": "Bracket 2", "reason": "again"})).await;
+    let (err, _) = call(&app, &mcp, "apply_change", json!({"id": change_id(&first)})).await;
+    assert!(!err);
+    let (err, text) = call(&app, &mcp, "apply_change", json!({"id": change_id(&second)})).await;
+    assert!(err && text.contains("was made since"), "{text}");
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM decks WHERE parent_id = ? AND archived = 0").bind(&main).fetch_one(&pool).await.unwrap();
+    assert_eq!(n, 3);
+
+    // get_overview lists them under their deck.
+    let (_, overview) = call(&app, &mcp, "get_overview", json!({})).await;
+    assert!(overview.contains("3 configurations: Bracket 2, Bracket 3, Bracket 4"), "{overview}");
+
+    // Someone else's deck is never found.
+    let (_, other) = user(&pool, "sam@example.com").await;
+    let theirs = key(&app, &other, Some("mcp")).await;
+    let (err, _) = call(&app, &theirs, "new_configuration", json!({"deck": main, "configuration": "Mine"})).await;
+    assert!(err, "another account's deck isn't found");
+}
+
 // ── safety (2026-11-11) ─────────────────────────────────────────────────────
 
 /// A new deck an assistant stages starts as the account's setting for new decks. What is staged
@@ -1031,7 +1122,7 @@ async fn a_staging_call_repeated_with_its_op_id_stages_once() {
     // and none for stores.
     let (_, r) = send(&app, Method::POST, "/mcp", Some(&mcp), Some(rpc("tools/list", json!({})))).await;
     let with_lab = [
-        "import_mythic_game", "add_wish", "assign_games_to_playgroup", "split_playgroup", "edit_deck", "delete_deck", "propose_swap", "answer_review", "mark_bought", "swap_in_prints",
+        "import_mythic_game", "add_wish", "assign_games_to_playgroup", "split_playgroup", "edit_deck", "delete_deck", "new_configuration", "propose_swap", "answer_review", "mark_bought", "swap_in_prints",
         "mark_installed", "start_lab_run", "add_lab_games", "rerun_lab_run", "cancel_lab_run", "add_to_collection", "move_cards", "set_condition",
         "update_deck", "remove_wish", "create_container", "update_container", "delete_container", "remove_from_collection", "edit_copies", "change_printing", "save_deck",
     ];

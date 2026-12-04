@@ -292,6 +292,7 @@ export function toolActivity(name: string): string {
       return "Checking changes waiting for you…";
     case "edit_deck":
     case "delete_deck":
+    case "new_configuration":
     case "save_deck":
     case "propose_swap":
     case "answer_review":

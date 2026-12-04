@@ -413,6 +413,7 @@ fn isolation_cases(f: &Fixture) -> Vec<(&'static str, Value, ForOwner)> {
         ("commander_recommendations", json!({"commander": "Test Commander", "deck": deck}), Unchecked),
         ("edit_deck", json!({"deck": deck, "add": ["Arcane Signet"]}), Works),
         ("delete_deck", json!({"deck": deck}), Works),
+        ("new_configuration", json!({"deck": deck, "configuration": "Bracket 3"}), Works),
         ("save_deck", json!({"deck": deck, "list": list}), Unchecked),
         ("start_lab_run", json!({"deck": deck, "add": ["Arcane Signet"]}), Unchecked),
         ("start_lab_run", json!({"mode": "compare", "list": list, "other": deck}), Unchecked),
