@@ -1661,8 +1661,8 @@ async fn new_configuration(
     Ok(Json(Created { id: new, unknown: vec![] }))
 }
 
-/// Why a deck under its own takedown can't be copied into a configuration.
-pub(crate) const TAKEN_DOWN_COPY: &str = "That deck was taken down by Yama's moderators, so it can't be copied into a configuration.";
+/// Why a deck under a takedown can't be copied into a configuration.
+pub(crate) const TAKEN_DOWN_COPY: &str = "That deck (or the deck it belongs to) was taken down by Yama's moderators, so it can't be copied into a configuration.";
 
 /// What a new configuration's first version is.
 pub(crate) enum ConfigurationStart<'a> {
@@ -1686,8 +1686,8 @@ pub(crate) async fn create_configuration_in(
     start: ConfigurationStart<'_>,
     note: &str,
 ) -> AppResult<String> {
-    let (root, root_name, folder, own_takedown): (String, String, Option<String>, bool) = sqlx::query_as(
-        "SELECT p.id, p.name, p.folder, d.taken_down_at IS NOT NULL AND d.taken_down_at IS NOT p.taken_down_at
+    let (root, root_name, folder, taken_down): (String, String, Option<String>, bool) = sqlx::query_as(
+        "SELECT p.id, p.name, p.folder, d.taken_down_at IS NOT NULL OR p.taken_down_at IS NOT NULL
            FROM decks d JOIN decks p ON p.id = COALESCE(d.parent_id, d.id) WHERE d.id = ? AND d.owner_id = ?",
     )
     .bind(from)
@@ -1695,10 +1695,12 @@ pub(crate) async fn create_configuration_in(
     .fetch_optional(&mut *conn)
     .await?
     .ok_or(AppError::NotFound("deck"))?;
-    // A configuration moved under another deck keeps its own takedown. A copy can carry only one
-    // mark, and lifting either takedown would have to free it (`moderation::restore`), so a deck
-    // whose takedown isn't its main deck's isn't copied at all.
-    if own_takedown {
+    // Nothing under a takedown is copied (2026-12-03). A copy could carry only one mark, and
+    // `moderation::restore` frees decks by mark: a configuration moved between families, or two
+    // takedowns in one second, could leave a copy freed while the list it copies is still down,
+    // or locked for good. A copy made under a family takedown would also be shared again, as
+    // its source was, the moment that is lifted, without its owner sharing it.
+    if taken_down {
         return Err(AppError::bad(TAKEN_DOWN_COPY));
     }
     let (cards, copy_maybe) = match start {
