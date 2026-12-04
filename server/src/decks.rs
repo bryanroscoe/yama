@@ -1661,6 +1661,9 @@ async fn new_configuration(
     Ok(Json(Created { id: new, unknown: vec![] }))
 }
 
+/// Why a deck under its own takedown can't be copied into a configuration.
+pub(crate) const TAKEN_DOWN_COPY: &str = "That deck was taken down by Yama's moderators, so it can't be copied into a configuration.";
+
 /// What a new configuration's first version is.
 pub(crate) enum ConfigurationStart<'a> {
     /// A version of the deck it is made from (its current one, or the one an assistant's staged
@@ -1683,14 +1686,21 @@ pub(crate) async fn create_configuration_in(
     start: ConfigurationStart<'_>,
     note: &str,
 ) -> AppResult<String> {
-    let (root, root_name, folder): (String, String, Option<String>) = sqlx::query_as(
-        "SELECT p.id, p.name, p.folder FROM decks d JOIN decks p ON p.id = COALESCE(d.parent_id, d.id) WHERE d.id = ? AND d.owner_id = ?",
+    let (root, root_name, folder, own_takedown): (String, String, Option<String>, bool) = sqlx::query_as(
+        "SELECT p.id, p.name, p.folder, d.taken_down_at IS NOT NULL AND d.taken_down_at IS NOT p.taken_down_at
+           FROM decks d JOIN decks p ON p.id = COALESCE(d.parent_id, d.id) WHERE d.id = ? AND d.owner_id = ?",
     )
     .bind(from)
     .bind(owner)
     .fetch_optional(&mut *conn)
     .await?
     .ok_or(AppError::NotFound("deck"))?;
+    // A configuration moved under another deck keeps its own takedown. A copy can carry only one
+    // mark, and lifting either takedown would have to free it (`moderation::restore`), so a deck
+    // whose takedown isn't its main deck's isn't copied at all.
+    if own_takedown {
+        return Err(AppError::bad(TAKEN_DOWN_COPY));
+    }
     let (cards, copy_maybe) = match start {
         ConfigurationStart::Version(Some(v)) => {
             let text: String = sqlx::query_scalar("SELECT cards FROM deck_versions WHERE id = ? AND deck_id = ?").bind(v).bind(from).fetch_one(&mut *conn).await?;
@@ -1709,11 +1719,11 @@ pub(crate) async fn create_configuration_in(
             .await?;
     }
     // It shares no more than the list it copies: the source deck's visibility, not the default
-    // for new decks. A configuration of a deck an admin took down (the source, or the main deck
-    // it belongs to now) is taken down with it (`moderation.rs`), so it can't be shared in its place.
+    // for new decks. A configuration of a deck an admin took down is taken down with it
+    // (`moderation.rs`), so it can't be shared in its place.
     sqlx::query(
         "UPDATE decks SET parent_id = ?1, configuration = ?2, visibility = (SELECT visibility FROM decks WHERE id = ?3),
-                taken_down_at = COALESCE((SELECT taken_down_at FROM decks WHERE id = ?3), (SELECT taken_down_at FROM decks WHERE id = ?1)) WHERE id = ?4",
+                taken_down_at = (SELECT taken_down_at FROM decks WHERE id = ?1) WHERE id = ?4",
     )
     .bind(&root)
     .bind(label)

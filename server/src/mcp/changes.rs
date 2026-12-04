@@ -589,14 +589,17 @@ pub async fn new_configuration(st: &AppState, user: &User, via: &Via, args: &Val
     let from = deck_id(pool, &user.id, arg::text(args, "deck")?).await?;
     let label = crate::decks::configuration_label(arg::opt_text(args, "configuration", 60)?)?
         .ok_or_else(|| AppError::bad("Name the configuration (for example \"Bracket 3\"). Nothing was staged."))?;
-    let (name, version, root, root_name, visibility): (String, Option<String>, String, String, String) = sqlx::query_as(
-        "SELECT d.name, d.current_version_id, p.id, p.name, d.visibility FROM decks d JOIN decks p ON p.id = COALESCE(d.parent_id, d.id)
-         WHERE d.id = ? AND d.owner_id = ?",
+    let (name, version, root, root_name, visibility, own_takedown): (String, Option<String>, String, String, String, bool) = sqlx::query_as(
+        "SELECT d.name, d.current_version_id, p.id, p.name, d.visibility, d.taken_down_at IS NOT NULL AND d.taken_down_at IS NOT p.taken_down_at
+           FROM decks d JOIN decks p ON p.id = COALESCE(d.parent_id, d.id) WHERE d.id = ? AND d.owner_id = ?",
     )
     .bind(&from)
     .bind(&user.id)
     .fetch_one(pool)
     .await?;
+    if own_takedown {
+        return Err(AppError::bad(format!("{} Nothing was staged.", crate::decks::TAKEN_DOWN_COPY)));
+    }
     if let Some((id, existing)) = configuration_named(&mut *pool.acquire().await?, &user.id, &root, &label).await? {
         return Err(AppError::bad(format!(
             "{root_name} already has a configuration called {label}: {existing} (id {id}). To change its list, use save_deck with that deck. Nothing was staged."
