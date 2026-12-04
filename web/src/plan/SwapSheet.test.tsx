@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { SheetThumbnail, SwapSheetPage } from "./SwapSheet";
@@ -46,9 +47,9 @@ function selectedSheet(query = "", extraDecks = false) {
     planOf: () => ({ state: "in_progress" }),
   } as unknown as PlanView;
   return renderToStaticMarkup(
-    <MemoryRouter initialEntries={[`/sheet${query}`]}><Routes>
+    <QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={[`/sheet${query}`]}><Routes>
       <Route element={<Outlet context={{ view }} />}><Route path="sheet" element={<SwapSheetPage />} /></Route>
-    </Routes></MemoryRouter>,
+    </Routes></MemoryRouter></QueryClientProvider>,
   );
 }
 

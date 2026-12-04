@@ -1,0 +1,494 @@
+/* Swap and sort checklists (ChecklistPage.tsx, ChecklistsPage.tsx; 4 Dec 2026). Night table tokens
+   only (design/tokens.md): surfaces and hairlines, white as the only accent, good for done, warn
+   for missing. Every target at least 44 px; card pictures are never faded, only the text dims. */
+
+.checklist,
+.checklists {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+/* Room under the list for the Undo bar. */
+.checklist {
+  padding-bottom: 96px;
+}
+
+.cl-lede,
+.cl-sub {
+  margin: 0;
+  max-width: 68ch;
+}
+
+.cl-intro p {
+  margin: 0 0 8px;
+  max-width: 72ch;
+}
+
+/* Progress */
+.cl-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cl-progress-line {
+  margin: 0;
+  font-size: var(--t-18);
+}
+.cl-bar {
+  display: flex;
+  height: 8px;
+  border-radius: var(--r-pill);
+  background: var(--raised);
+  overflow: hidden;
+}
+.cl-bar-done {
+  background: var(--good);
+}
+.cl-bar-skipped {
+  background: var(--dim);
+}
+.cl-bar-missing {
+  background: var(--warn);
+}
+
+/* Tools */
+.cl-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  align-items: flex-end;
+}
+/* The filters scroll sideways on a phone rather than run off the screen. */
+.cl-tools > .segmented {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.cl-find {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  flex: 1 1 260px;
+}
+.cl-find > :first-child {
+  flex: 1 1 220px;
+}
+.cl-count {
+  color: var(--dim);
+}
+.cl-sync {
+  margin: 0;
+}
+.cl-sync-warn {
+  color: var(--warn);
+}
+.cl-rejected {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border: 1px solid var(--warn);
+  border-radius: var(--r-list);
+  background: var(--warn-tint);
+}
+.cl-rejected p {
+  margin: 0;
+  flex: 1 1 240px;
+}
+
+/* The list */
+.cl-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+.cl-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 8px 0 0;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: var(--t-lg);
+  line-height: 1.1;
+}
+.cl-group-count {
+  font-family: var(--body);
+  font-weight: 400;
+  font-size: var(--t-sm);
+}
+.cl-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--r-list);
+  background: var(--surface);
+  overflow: hidden;
+}
+.cl-row {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: start;
+  padding: 10px 12px 10px 8px;
+  border-top: 1px solid var(--line);
+  outline: none;
+}
+.cl-row:first-child {
+  border-top: 0;
+}
+.cl-row.cl-active,
+.cl-row:focus-visible {
+  box-shadow: inset 3px 0 0 var(--text);
+  background: var(--raised);
+}
+.cl-row.cl-done {
+  background: var(--good-tint);
+}
+.cl-row.cl-done .cl-body,
+.cl-row.cl-skipped .cl-body {
+  color: var(--dim);
+}
+.cl-row.cl-missing {
+  background: var(--warn-tint);
+}
+
+.cl-tick {
+  width: 48px;
+  height: 48px;
+  min-height: 48px;
+  padding: 0;
+  border-radius: var(--r-tile);
+  display: grid;
+  place-items: center;
+}
+.cl-tick-box {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--dim);
+  border-radius: 8px;
+  font-size: var(--t-18);
+  line-height: 1;
+}
+.cl-tick[aria-pressed="true"] .cl-tick-box {
+  border-color: var(--good);
+  background: var(--good);
+  color: var(--ground);
+}
+
+.cl-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding-top: 4px;
+}
+.cl-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.cl-role {
+  flex: 0 0 auto;
+  min-width: 44px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  font-size: var(--t-12);
+  text-align: center;
+  color: var(--dim);
+}
+.cl-role-in {
+  border-color: var(--text);
+  color: var(--text);
+}
+.cl-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.cl-name b {
+  font-size: var(--t-18);
+}
+.cl-thumb {
+  width: 40px;
+  aspect-ratio: 488 / 680;
+  border-radius: var(--card-radius);
+  object-fit: cover;
+  flex: 0 0 auto;
+}
+.cl-places {
+  color: var(--dim);
+}
+.cl-places b {
+  color: var(--text);
+  font-weight: 600;
+}
+.cl-row.cl-done .cl-places b {
+  color: var(--dim);
+}
+.cl-why,
+.cl-note {
+  margin: 0;
+  font-size: var(--t-sm);
+  color: var(--dim);
+  max-width: 80ch;
+}
+.cl-note {
+  color: var(--text);
+}
+.cl-note-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+}
+.cl-note-form > :first-child {
+  flex: 1 1 240px;
+}
+
+.cl-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  justify-content: flex-end;
+  max-width: 300px;
+}
+
+.cl-keys {
+  margin: 0;
+}
+.cl-foot {
+  margin-top: 24px;
+}
+
+/* The last tick, with its Undo, over the bottom of the page. */
+.cl-undo {
+  position: sticky;
+  bottom: 16px;
+  align-self: center;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 8px 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--raised);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
+  max-width: calc(100% - 32px);
+}
+.cl-undo > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The index */
+.cl-index {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cl-index-link {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-list);
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+}
+.cl-index-link:hover,
+.cl-index-link:focus-visible {
+  background: var(--raised);
+}
+.cl-index-title {
+  font-size: var(--t-18);
+  font-weight: 600;
+}
+
+@media (max-width: 599px) {
+  .cl-row {
+    grid-template-columns: 52px minmax(0, 1fr);
+  }
+  .cl-marks {
+    grid-column: 2;
+    justify-content: flex-start;
+    max-width: none;
+  }
+}
+
+/* A touch screen has no keys to list. */
+@media (pointer: coarse) {
+  .cl-keys {
+    display: none;
+  }
+}
+
+/* The paper sheet (PrintSheet.tsx): drawn only while printing, and only on paper. */
+.cl-sheet-wrap {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: letter;
+    margin: 0.4in 0.4in 0.55in;
+  }
+  /* Only the sheet: the app's navigation, the page's list and its tools stay off the paper,
+     white whatever the screen's mode (Bryan's sheets: "a white background, a printable PDF"). */
+  body * {
+    visibility: hidden;
+  }
+  .cl-sheet-wrap,
+  .cl-sheet-wrap * {
+    visibility: visible;
+  }
+  .checklist > :not(.cl-sheet-wrap) {
+    display: none !important;
+  }
+  .cl-sheet-wrap {
+    display: block;
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+  }
+  :root {
+    color-scheme: light !important;
+  }
+  html,
+  body,
+  #root {
+    background: #fff !important;
+  }
+  .cl-sheet {
+    color: #111;
+    background: #fff;
+    font-family: var(--body);
+    font-size: 8.5pt;
+    line-height: 1.3;
+  }
+  .cl-sheet h1 {
+    margin: 0 0 4px;
+    font-family: var(--body);
+    font-size: 13pt;
+    font-weight: 700;
+  }
+  .cl-sheet h2 {
+    margin: 10px 0 2px;
+    font-family: var(--body);
+    font-size: 11pt;
+    break-after: avoid;
+  }
+  .cl-sheet-meta,
+  .cl-sheet-intro {
+    margin: 0 0 4px;
+    color: #333;
+  }
+  /* Columns only as wide as their text, packed to the left (Bryan, 1 Dec 2026, of a sort sheet:
+     "it didn't shift things enough to the left"); a long reason wraps at the page's edge. */
+  .cl-st {
+    width: auto;
+    max-width: 100%;
+    margin-top: 8px;
+    border-collapse: collapse;
+  }
+  .cl-st thead {
+    display: table-header-group;
+  }
+  .cl-st th,
+  .cl-st td {
+    padding: 2px 4px;
+    border-bottom: 0.5pt solid #bbb;
+    text-align: left;
+    vertical-align: top;
+  }
+  .cl-st th {
+    font-weight: 600;
+    color: #333;
+    white-space: nowrap;
+  }
+  .cl-st th.cl-st-title {
+    padding: 6px 0 2px;
+    border-bottom: 0.75pt solid #000;
+    color: #000;
+    font-size: 10pt;
+    white-space: normal;
+  }
+  .cl-st th.cl-st-title span {
+    font-size: 8.5pt;
+    font-weight: 400;
+    color: #333;
+  }
+  .cl-st tr {
+    break-inside: avoid;
+  }
+  .cl-st .num {
+    text-align: right;
+  }
+  .cl-st-total td {
+    font-weight: 700;
+    border-bottom: 0;
+  }
+  .cl-st td.cl-b,
+  .cl-st th.cl-b {
+    width: 1%;
+    padding-right: 6px;
+  }
+  .cl-b-box {
+    display: inline-block;
+    min-width: 11px;
+    height: 11px;
+    border: 1pt solid #000;
+    border-radius: 2px;
+    font-size: 7pt;
+    line-height: 11px;
+    text-align: center;
+    white-space: nowrap;
+  }
+  .cl-b-marked {
+    padding: 0 2px;
+  }
+  .cl-st td.cl-im,
+  .cl-st th.cl-im {
+    width: 1%;
+    padding: 1px 4px 1px 0;
+  }
+  .cl-sheet-thumb {
+    display: block;
+    width: 22px;
+    aspect-ratio: 488 / 680;
+    object-fit: cover;
+    border-radius: 2px;
+  }
+  .cl-st td.cl-c {
+    width: 1%;
+    white-space: nowrap;
+  }
+  .cl-st-to {
+    white-space: nowrap;
+  }
+  .cl-st-sub {
+    color: #333;
+  }
+  .cl-st-why {
+    color: #333;
+  }
+}

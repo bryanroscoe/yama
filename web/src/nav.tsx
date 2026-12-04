@@ -108,11 +108,12 @@ export const TABS: NavTab[] = [
     to: "/decks/plans",
     label: "Workshop",
     icon: <WorkshopIcon />,
-    owns: ["/decks/plans", "/group/mythic", "/mythic"],
+    owns: ["/decks/plans", "/decks/checklists", "/group/mythic", "/mythic"],
     sections: [
       { to: "/decks/plans", label: "Plans", end: true, also: ["/decks/plans/archived", "/decks/plans/settings", "/decks/research", "/decks/plan"] },
       { to: "/decks/plans/get", label: "Get the cards" },
       { to: "/decks/builds", label: "Swap cards" },
+      { to: "/decks/checklists", label: "Checklists" },
       { to: "/lab/try", label: "Try a change" },
       { to: "/lab/compare", label: "Compare decks" },
       { to: "/lab/runs", label: "Lab runs" },

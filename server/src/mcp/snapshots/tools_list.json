@@ -508,6 +508,208 @@
     },
     {
       "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Make a checklist Yama shows them for sorting or swapping their physical cards. Each step is one card moving, or a swap (one card out, one in), with where each card comes from and goes. They tick steps done, skipped or missing in Yama (page /decks/checklists/<id>); read the marks with get_checklist before staging move_cards. Give each card's printed name when the printing's name differs (flavor_name), its set, number, finish and frame. checklist replaces one of theirs (its version goes up): steps keep their marks when their id stays and they move the same cards from and to the same places. It saves directly and moves nothing.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "checklist": {
+            "description": "Optional: the id of one of their checklists to replace.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "intro": {
+            "description": "Optional: what to know before starting, shown above the steps.",
+            "maxLength": 8000,
+            "type": "string"
+          },
+          "op_id": {
+            "description": "Optional: your own id for a new checklist, so a retry makes it once.",
+            "maxLength": 64,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "steps": {
+            "description": "The rows they tick, in order.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "cards": {
+                  "description": "One card moving, or a swap: one card with role out and one with role in.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "card": {
+                        "description": "The Oracle name.",
+                        "maxLength": 300,
+                        "type": "string"
+                      },
+                      "finish": {
+                        "enum": [
+                          "nonfoil",
+                          "foil",
+                          "etched"
+                        ],
+                        "type": "string"
+                      },
+                      "frame": {
+                        "description": "Optional: a frame or treatment worth knowing it by: borderless, showcase, surge foil.",
+                        "maxLength": 100,
+                        "type": "string"
+                      },
+                      "from": {
+                        "description": "Where it is now: a container path, a deck, a pile.",
+                        "maxLength": 300,
+                        "type": "string"
+                      },
+                      "number": {
+                        "description": "Collector number.",
+                        "maxLength": 20,
+                        "type": "string"
+                      },
+                      "printed": {
+                        "description": "The name printed on it, when it differs (Scryfall flavor_name or printed_name).",
+                        "maxLength": 300,
+                        "type": "string"
+                      },
+                      "proxy": {
+                        "type": "boolean"
+                      },
+                      "qty": {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "role": {
+                        "enum": [
+                          "move",
+                          "out",
+                          "in"
+                        ],
+                        "type": "string"
+                      },
+                      "set": {
+                        "description": "Set code.",
+                        "maxLength": 10,
+                        "type": "string"
+                      },
+                      "to": {
+                        "description": "Where it goes.",
+                        "maxLength": 300,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "card"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 2,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "id": {
+                  "description": "Optional: the step's own id, kept when the checklist is replaced (default its place: 1, 2, ...).",
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "section": {
+                  "description": "Optional: the heading it sits under, such as a deck.",
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                "why": {
+                  "description": "Optional: why, in a sentence.",
+                  "maxLength": 1000,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "cards"
+              ],
+              "type": "object"
+            },
+            "maxItems": 2000,
+            "minItems": 1,
+            "type": "array"
+          },
+          "title": {
+            "description": "What the sheet is for.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "work": {
+            "description": "Optional: where the sheet's source is: a file, a commit.",
+            "maxLength": 500,
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "steps"
+        ],
+        "type": "object"
+      },
+      "name": "make_checklist",
+      "title": "Make a checklist for sorting or swapping cards"
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Their checklists for sorting or swapping cards, with how many steps are done, skipped, missing or still to do. Give checklist (id or title) for its steps: each card with its role, printed name, set, number, finish, proxy, quantity, from and to, the step's mark, why and their note. Read it before staging move_cards for the steps they did; status filters by mark.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "checklist": {
+            "description": "Optional: a checklist's id or exact title; leave out to list theirs.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "chunk": {
+            "description": "Continues an answer that was cut for length: the chunk it gave, with the same other arguments.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "cursor": {
+            "description": "next_cursor from the answer before, with the same other arguments.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "limit": {
+            "description": "Steps (or checklists) per page.",
+            "maximum": 500,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "status": {
+            "description": "Optional: only steps with these marks.",
+            "items": {
+              "enum": [
+                "open",
+                "done",
+                "skipped",
+                "missing"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_checklist",
+      "title": "Their checklists and marks"
+    },
+    {
+      "annotations": {
         "openWorldHint": false,
         "readOnlyHint": true
       },

@@ -1,6 +1,6 @@
 /** Wait for the pictures actually on the selected sheet before opening the print dialog. */
-export async function prepareSheetForPrint(sheet: HTMLElement, timeoutMs = 30_000): Promise<void> {
-  const images = [...sheet.querySelectorAll<HTMLImageElement>("img.ss-thumb")];
+export async function prepareSheetForPrint(sheet: HTMLElement, timeoutMs = 30_000, selector = "img.ss-thumb"): Promise<void> {
+  const images = [...sheet.querySelectorAll<HTMLImageElement>(selector)];
   const ready = await Promise.allSettled(images.map((image) => readyImage(image, timeoutMs)));
   const failed = [...new Set(images.filter((_, i) => ready[i]?.status === "rejected").map((image) => image.dataset.printCard ?? "a card"))];
   if (failed.length) {

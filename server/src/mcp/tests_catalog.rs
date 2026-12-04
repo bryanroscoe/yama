@@ -289,7 +289,7 @@ async fn every_tool_answers_empty_and_wrong_arguments_cleanly() {
 /// `deck`.) A tool with one of these must be in
 /// `isolation_cases` (or `ISOLATION_ELSEWHERE`), so a new tool that takes an id can't ship
 /// without its two-account check.
-const OWNED: [&str; 16] = ["id", "run_id", "deck", "plan", "key", "store", "stores", "container", "from", "to", "other", "entrants", "left", "right", "wish", "playgroup"];
+const OWNED: [&str; 17] = ["id", "run_id", "deck", "plan", "key", "store", "stores", "container", "from", "to", "other", "entrants", "left", "right", "wish", "playgroup", "checklist"];
 
 /// Tools with an owned argument whose isolation is tested where their fixtures live.
 const ISOLATION_ELSEWHERE: [(&str, &str); 1] = [("dataset", "datasets/tests.rs, mcp_reads_are_owner_scoped_and_never_offer_dataset_import_permissions")];
@@ -303,6 +303,7 @@ const DIAGNOSTIC: &str = "00000000-0000-4000-8000-00000000000a";
 struct Fixture {
     deck: String,
     change: String,
+    checklist: String,
 }
 
 /// One of everything for account A, each carrying `SECRET` in text that only reading A's rows
@@ -380,7 +381,11 @@ async fn one_of_everything(app: &axum::Router, pool: &SqlitePool, owner: &str, t
     let (err, staged) = call(app, token, "edit_deck", json!({"deck": deck, "add": ["Arcane Signet"], "note": "SECRET change"})).await;
     assert!(!err, "{staged}");
     let change = staged.lines().find_map(|l| l.strip_prefix("Change id: ")).unwrap().trim().to_string();
-    Fixture { deck, change }
+    let sheet = json!({"title": "SECRET swaps", "steps": [{"id": "s1", "why": "SECRET why", "cards": [
+        {"role": "out", "card": "Forest", "from": "SECRET elves", "to": "Box A"}, {"role": "in", "card": "Sol Ring", "from": "Box A", "to": "SECRET elves"}]}]});
+    let new = crate::checklists::parse_new(&sheet).unwrap();
+    let (checklist, _) = crate::checklists::create(pool, owner, &new, "assistant", None).await.unwrap();
+    Fixture { deck, change, checklist }
 }
 
 /// What account A must get from a call, so a case can't pass only because its arguments are wrong.
@@ -464,6 +469,8 @@ fn isolation_cases(f: &Fixture) -> Vec<(&'static str, Value, ForOwner)> {
         ("apply_change", json!({"id": f.change}), Unchecked),
         ("get_scan_diagnostic", json!({"id": DIAGNOSTIC}), Shows),
         ("get_scan_diagnostic", json!({"id": DIAGNOSTIC, "image": "strip"}), Unchecked),
+        ("get_checklist", json!({"checklist": f.checklist}), Shows),
+        ("make_checklist", json!({"checklist": f.checklist, "title": "Swaps", "steps": [{"cards": [{"card": "Sol Ring"}]}]}), Works),
     ]
 }
 
@@ -737,8 +744,10 @@ fn descriptions_are_short_and_written_for_anyone() {
     // get_scan_timings' look times (21 Nov 2026) to about 27,810; get_scan_photos (22 Nov 2026)
     // to about 28,150; staged playgroup splits and single-game Mythic imports (27 Nov 2026) add about 1,150;
     // change_printing (28 Nov 2026) about 450; new_configuration (3 Dec 2026, an assistant
-    // couldn't save a deck's bracket builds as configurations) about 450, to about 30,300.
-    assert!(total <= 30_500, "the descriptions are {total} characters in all");
+    // couldn't save a deck's bracket builds as configurations) about 450, to about 30,300;
+    // make_checklist and get_checklist (4 Dec 2026, swap and sort checklists Bryan ticks in Yama)
+    // about 950, to about 31,250.
+    assert!(total <= 31_500, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {

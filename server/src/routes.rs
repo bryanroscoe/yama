@@ -76,6 +76,7 @@ pub fn app(state: AppState) -> Router {
         .merge(crate::play::router())
         .merge(crate::watch::router())
         .merge(crate::plan::router())
+        .merge(crate::checklists::router())
         .merge(crate::mpc::router())
         .merge(crate::lab::router())
         .merge(crate::public_precons::router())

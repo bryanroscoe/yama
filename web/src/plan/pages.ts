@@ -11,3 +11,6 @@ export { SwapSheetPage } from "./SwapSheet";
 export { Trip } from "./Trip";
 export { WishListLayout, WishListPage } from "./WishList";
 export { Sourcing } from "./Sourcing";
+// Swap and sort checklists (4 Dec 2026) load with the planner: they come from its swap sheet.
+export { ChecklistPage } from "../checklist/ChecklistPage";
+export { ChecklistsPage } from "../checklist/ChecklistsPage";

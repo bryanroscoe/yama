@@ -15,6 +15,18 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-04-checklists",
+    date: "2026-12-04",
+    title: "Checklists for swaps and sorts",
+    items: [
+      "Workshop, Checklists: work through a swap or sort sheet card by card on a laptop or phone. Tick a step done, skip one you won't do, mark a card missing, add a note.",
+      "See the steps as written, by where each card goes, or by where each comes from, and search by card, deck or box. On a laptop, j and k move and x, s and m tick.",
+      "Ticks work without a connection and reach Yama when it can be reached. Ask your assistant for a checklist, or choose Make a checklist on the swap sheet.",
+      "Print gives a sheet like the printed swap and pull sheets: piles to set out, take out and put in A to Z, one list per box, colors, reasons and page numbers.",
+    ],
+    link: { to: "/decks/checklists", label: "Open Checklists" },
+  },
+  {
     id: "2026-11-29-scanner-fast-printing",
     date: "2026-11-29",
     title: "Fast printing",

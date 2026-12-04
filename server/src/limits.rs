@@ -181,6 +181,8 @@ pub struct Limits {
     /// Collection changes (batches of ops, and making, renaming and deleting containers), per
     /// account. A scanning session sends a batch per card, so this allows one a second.
     pub collection_writes: RateLimiter,
+    /// Checklist ticks (checklists.rs), per account: batches from a device's outbox, one a second.
+    pub checklist_marks: RateLimiter,
     /// Scan photos kept for improving the scanner (scan_samples.rs), per account: one per card the
     /// scanner names, and a label change when the person answers later. One a second, as for
     /// collection changes: a box scanned with Keep going names a card every two or three seconds
@@ -269,6 +271,7 @@ impl Default for Limits {
             imports: RateLimiter::new("imports", 60, 60 * MINUTE),
             collection_previews: RateLimiter::new("import previews", 200, 60 * MINUTE),
             collection_writes: RateLimiter::new("collection changes", 600, 10 * MINUTE),
+            checklist_marks: RateLimiter::new("checklist ticks", 600, 10 * MINUTE),
             scan_samples: RateLimiter::new("scan photos", 600, 10 * MINUTE),
             scan_diagnostics: RateLimiter::new("scanner diagnostics", 200, 60 * MINUTE),
             scan_timings: RateLimiter::new("scanner timings", 2000, 60 * MINUTE),

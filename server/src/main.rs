@@ -5,6 +5,7 @@ mod auth;
 mod bridges;
 mod bug_reports;
 mod calendar;
+mod checklists;
 mod cards;
 mod client_builds;
 mod collection;

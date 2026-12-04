@@ -120,6 +120,7 @@ part of it). "Gap" rows are the backlog, in rough priority order inside each are
 | Copies ordered since a sourcing report was saved are left out | Shop across your decks | — | **Gap (MCP).** `get_research` returns the report as saved; the workflow resource tells a client to take the plan's newer orders off itself |
 | Sealed product quotes: add, remove | Trip (sealed) | `get_shopping_list` shows them | Partial: **Gap (MCP)** for recording a quote |
 | Print proxies (MPC sheet), swap sheet, swap cards | Get cards (mpc, swap-sheet, swap-cards) | `get_shopping_trip` names what to print | Partial. The sheets are printable pages: UI only by nature |
+| Swap and sort checklists: make one, tick steps done, skipped or missing, notes, print | Checklists (ticks, notes, Print; Make a checklist on the swap sheet) | `make_checklist`, `get_checklist` | Partial on purpose: the MCP makes them and reads the marks; the person ticks them in the UI. Archive and delete are UI only |
 | Import a plan file | Plans (Import, with a dry run) | — | UI only: a file; the MCP equivalent is `save_research` + `track_build` |
 | Archived plans and earlier versions | Archived | `get_plan_history` (every version, what it took in and left out; archived plans included) | Partial: the MCP reads them, the Archived page lists them |
 | Where a plan and each change came from (the request, its date and conversation, every answer) | — | `get_plan_history`, `record_plan_history`, `track_build` (`asked`) | **MCP only** until the plan page has a design for a history (see below) |
