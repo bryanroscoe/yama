@@ -510,6 +510,16 @@ covered only the prints arriving, and its ticks were read-only.
   For that a card also carries its frame, the server adds each card's color on read, and a
   checklist has a version that goes up when an assistant replaces its steps.
 
+**Assistants mark steps too (5 December 2026).** Bryan, of a finished sort: "You can close out
+the Yama move list as well too", and no tool could. `mark_checklist` marks chosen steps (by id), or
+every step still open, done, skipped, missing or open, as a direct private write like
+`make_checklist`: a record of physical work Bryan says is finished, moving no card. Each mark is an
+ordinary mark op timed now, through the same last-writer-wins path as a tick, so a tick made after
+it wins and a replace keeps it exactly as it keeps his; a named step the checklist doesn't have
+refuses the whole call. The step records who made its mark (`checklist_steps.marked_by`, migration
+0109: NULL for his own, `assistant`), and the page says "Marked by an assistant" on it. A note given
+replaces the step's note; none keeps his.
+
 **Not done yet:** applying the done steps' moves from the page itself, and making a checklist from
 a Yama deck plan's swaps without the swap sheet.
 

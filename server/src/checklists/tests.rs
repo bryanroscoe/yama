@@ -445,3 +445,22 @@ async fn an_account_keeps_at_most_ten_thousand_steps() {
     let (_, theirs) = testutil::user(&pool, "them@example.com").await;
     make(&app, &theirs, sheet(1)).await;
 }
+
+#[tokio::test]
+async fn an_assistant_closes_out_a_sheet_longer_than_one_batch_of_ticks() {
+    let (_, pool) = testutil::app().await;
+    let (owner, _) = testutil::user(&pool, "me@example.com").await;
+    let steps: Vec<Value> = (0..MAX_MARKS + 100).map(|i| json!({"cards": [{"card": format!("Card {i}"), "from": "Box A", "to": "Box B"}]})).collect();
+    let new = parse_new(&json!({"title": "Big sort", "steps": steps})).unwrap();
+    let (id, _) = create(&pool, &owner, &new, "assistant", None).await.unwrap();
+    let marked = assistant_marks(&pool, &owner, &id, Chosen::AllOpen, "done", None).await.unwrap();
+    assert_eq!((marked.applied.len(), marked.unchanged.len(), marked.kept.len()), (MAX_MARKS + 100, 0, 0));
+    let s = summary(&pool, &owner, &id).await.unwrap().unwrap();
+    assert_eq!((s.done, s.open), ((MAX_MARKS + 100) as i64, 0));
+    let by: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM checklist_steps WHERE checklist_id = ? AND marked_by = 'assistant'").bind(&id).fetch_one(&pool).await.unwrap();
+    assert_eq!(by, (MAX_MARKS + 100) as i64);
+    // Another account's id is not found, and nothing of it changes.
+    let (other, _) = testutil::user(&pool, "them@example.com").await;
+    let err = assistant_marks(&pool, &other, &id, Chosen::AllOpen, "open", None).await.unwrap_err();
+    assert!(matches!(err, AppError::NotFound(_)), "{err}");
+}

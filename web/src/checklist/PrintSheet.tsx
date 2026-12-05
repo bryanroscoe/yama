@@ -51,7 +51,10 @@ export function PrintSheet({
   const footer = footerText(list.title, list.version, printedAt);
   const paragraphs = list.intro.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
   const colors = steps.some((s) => s.cards.some((c) => c.color));
-  const noteOf = (r: SheetRow) => [r.step.why, markOf(r.step).note && `Your note: ${markOf(r.step).note}`].filter(Boolean).join(" ");
+  const noteOf = (r: SheetRow) => {
+    const m = markOf(r.step);
+    return [r.step.why, m.note && `${m.byAssistant ? "Note" : "Your note"}: ${m.note}`].filter(Boolean).join(" ");
+  };
   const pic = pictures ? 1 : 0;
   return (
     <div className="cl-sheet">

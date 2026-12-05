@@ -41,6 +41,8 @@ export interface Step {
   status: Status;
   note: string;
   marked_at: string | null;
+  /** "assistant" when an assistant marked it for them (`mark_checklist`); absent or null for their own tick. */
+  marked_by?: string | null;
 }
 
 export interface Checklist {
@@ -80,6 +82,8 @@ export interface Summary {
 export interface Mark {
   status: Status;
   note: string;
+  /** An assistant made this mark for them (`mark_checklist`). */
+  byAssistant?: boolean;
 }
 
 export function counts(steps: readonly { status: Status }[]): Counts {
@@ -238,6 +242,7 @@ export interface StepMarkIn {
   status: Status;
   note: string;
   marked_at: string | null;
+  marked_by?: string | null;
 }
 
 /**
@@ -254,7 +259,7 @@ export function withMarks<C extends Checklist>(list: C, reply: { steps: readonly
     steps: list.steps.map((s) => {
       const m = by.get(s.id);
       if (!m || (m.uid && s.uid && m.uid !== s.uid) || (m.marked_at ?? "") < (s.marked_at ?? "")) return s;
-      return { ...s, status: m.status, note: m.note, marked_at: m.marked_at };
+      return { ...s, status: m.status, note: m.note, marked_at: m.marked_at, marked_by: m.marked_by ?? null };
     }),
   };
 }

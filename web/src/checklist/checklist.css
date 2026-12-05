@@ -248,6 +248,9 @@
 .cl-note {
   color: var(--text);
 }
+.cl-by {
+  margin: 0;
+}
 .cl-note-form {
   display: flex;
   flex-wrap: wrap;
