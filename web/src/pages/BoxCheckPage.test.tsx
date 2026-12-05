@@ -36,6 +36,9 @@ describe("scanning a box", () => {
     expect(html).toContain("0 of 4 here");
     expect(html).toContain("Not seen yet: 4");
     expect(html).toContain('href="/collection?box=big"');
+    // Printings are read by default, and their count shows beside the rest.
+    expect(html).toContain("Read printings.");
+    expect(html).toContain("0 wrong printing");
   });
 
   it("a section without sections has no toggle, and says so when gone", () => {

@@ -15,6 +15,17 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-05-printings-while-scanning",
+    date: "2026-12-05",
+    title: "Fix printings while you scan a box or deck",
+    items: [
+      "Scan this box, Check this deck and Scan this deck now read each card's set and number (Read printings, on unless you turn it off). A copy Yama has filed as another printing is listed under Wrong printing in Yama, and the camera says so as you scan.",
+      "Each one has its fix. When Yama has the printing you scanned filed in another box, Swap puts each copy where the other was filed, keeping its price paid and condition; otherwise the copy here changes to the printing you scanned. Fix all does every one.",
+      "A card the scanner couldn't read the printing of still counts by name; Change on it in the list picks its printing by hand. Adding a card Yama hasn't got lists the printing you scanned first.",
+      "Decks check against their deck box in your collection.",
+    ],
+  },
+  {
     id: "2026-12-04-checklists",
     date: "2026-12-04",
     title: "Checklists for swaps and sorts",

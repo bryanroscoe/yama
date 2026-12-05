@@ -190,6 +190,11 @@ export interface ScannerViewProps {
   identityOnly?: boolean;
   /** One card, once (a rescan of a card already filed): no Copies choice. */
   single?: boolean;
+  /**
+   * Always read the printing exactly, whatever Fast printing says: a box scan checking printings
+   * (BoxCheckPage) can't compare a guessed printing with the one filed.
+   */
+  exactPrinting?: boolean;
   /** Shown over the camera view, under the top buttons (the deck check's verdict). A function is
    * given the card found and waiting to be accepted, else null, so the overlay never shows an
    * older card while a new one waits, and told when the scanner is reading another card (not the
@@ -900,6 +905,7 @@ function ScannerScreen({
   renderResult,
   identityOnly = false,
   single = false,
+  exactPrinting = false,
   overlay,
   addedWord = "Added",
   haptics = true,
@@ -940,8 +946,10 @@ function ScannerScreen({
     setFastPrintingNow(fast);
     setAskingPrinting(false);
   };
-  // (Rescanning one card's printing, `single`, is always exact: that's what it's for.)
-  const quick = !identityOnly && (finish === "proxy" || (fastPrinting && !single));
+  // (Rescanning one card's printing, `single`, is always exact: that's what it's for; so is a
+  // scan checking printings, `exactPrinting`.)
+  const alwaysExact = single || exactPrinting;
+  const quick = !identityOnly && (finish === "proxy" || (fastPrinting && !alwaysExact));
   const laterOffered = !identityOnly && !!onAccept && !!onProvisional;
   const laterRef = useRef(false);
   // Not settled quickly (a proxy, Fast printing): nothing is left to read once it has gone, and
@@ -962,7 +970,7 @@ function ScannerScreen({
    * How the found card's printing is settled now, read afresh at each step since either can change
    * while it's worked out: "proxy" (Proxy finish), "fast" (Fast printing) or "exact".
    */
-  const printingPath = (): "proxy" | "fast" | "exact" => (identityOnly ? "exact" : finishRef.current === "proxy" ? "proxy" : fastRef.current && !single ? "fast" : "exact");
+  const printingPath = (): "proxy" | "fast" | "exact" => (identityOnly ? "exact" : finishRef.current === "proxy" ? "proxy" : fastRef.current && !alwaysExact ? "fast" : "exact");
   /** A provisional row whose card still lies in view, read by the read loop (card first). */
   const heldLater = useRef<HeldLater | null>(null);
   useEffect(() => () => heldLater.current?.end(), []);
@@ -2627,7 +2635,7 @@ function ScannerScreen({
    * one being corrected. Turning Fast printing on or off does the same (its printing is settled
    * the quick way, or read exactly, from then on).
    */
-  const pathNow = identityOnly ? "exact" : finish === "proxy" ? "proxy" : fastPrinting && !single ? "fast" : "exact";
+  const pathNow = identityOnly ? "exact" : finish === "proxy" ? "proxy" : fastPrinting && !alwaysExact ? "fast" : "exact";
   const finishWas = useRef(pathNow);
   /** The look's result when the finish last changed: it's from before, so it settles nothing. */
   const staleLook = useRef<typeof look>(null);
@@ -5077,7 +5085,7 @@ function ScannerScreen({
       )}
       {!identityOnly && (
         <PrintingSettings
-          fast={single ? null : fastPrinting}
+          fast={alwaysExact ? null : fastPrinting}
           onFast={(on) => {
             setFastPrinting(on);
             setFastPrintingNow(on);
