@@ -179,8 +179,8 @@ function Checklist_({ id }: { id: string }) {
     if (op && (!op.uid || !s.uid || op.uid === s.uid)) return { status: op.status, note: op.note };
     const c = confirmed.get(s.id);
     // Only for the same action: a step a replace changed has a new uid, and starts open.
-    if (c && (!c.uid || !s.uid || c.uid === s.uid) && (c.marked_at ?? "") > (s.marked_at ?? "")) return { status: c.status, note: c.note };
-    return { status: s.status, note: s.note };
+    if (c && (!c.uid || !s.uid || c.uid === s.uid) && (c.marked_at ?? "") > (s.marked_at ?? "")) return { status: c.status, note: c.note, byAssistant: c.marked_by === "assistant" };
+    return { status: s.status, note: s.note, byAssistant: s.marked_by === "assistant" };
   };
   const marks = useMemo(() => steps.map((s) => ({ status: markOf(s).status })), [steps, pending, confirmed]);
   const total = counts(marks);
@@ -616,7 +616,12 @@ function StepRow({
       <div className="cl-body">
         {row.card ? <PlaceCard step={step} card={row.card} view={view} pictures={pictures} /> : step.cards.map((card, i) => <CardLine key={i} card={card} pictures={pictures} section={step.section} />)}
         {step.why && <p className="cl-why">{step.why}</p>}
-        {mark.note && !editing && <p className="cl-note">Your note: {mark.note}</p>}
+        {mark.note && !editing && (
+          <p className="cl-note">
+            {mark.byAssistant ? "Note" : "Your note"}: {mark.note}
+          </p>
+        )}
+        {mark.byAssistant && mark.status !== "open" && <p className="dim small cl-by">Marked by an assistant</p>}
         {editing && <NoteForm initial={mark.note} onSave={onSaveNote} onCancel={onCancelNote} />}
       </div>
       <div className="cl-marks no-print">

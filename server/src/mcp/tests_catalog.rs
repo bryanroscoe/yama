@@ -471,6 +471,7 @@ fn isolation_cases(f: &Fixture) -> Vec<(&'static str, Value, ForOwner)> {
         ("get_scan_diagnostic", json!({"id": DIAGNOSTIC, "image": "strip"}), Unchecked),
         ("get_checklist", json!({"checklist": f.checklist}), Shows),
         ("make_checklist", json!({"checklist": f.checklist, "title": "Swaps", "steps": [{"cards": [{"card": "Sol Ring"}]}]}), Works),
+        ("mark_checklist", json!({"checklist": f.checklist, "mark": "done", "all_open": true}), Works),
     ]
 }
 
@@ -746,8 +747,9 @@ fn descriptions_are_short_and_written_for_anyone() {
     // change_printing (28 Nov 2026) about 450; new_configuration (3 Dec 2026, an assistant
     // couldn't save a deck's bracket builds as configurations) about 450, to about 30,300;
     // make_checklist and get_checklist (4 Dec 2026, swap and sort checklists Bryan ticks in Yama)
-    // about 950, to about 31,250.
-    assert!(total <= 31_500, "the descriptions are {total} characters in all");
+    // about 950, to about 31,250; mark_checklist (5 Dec 2026, an assistant couldn't close out a
+    // finished sheet) about 550, to about 31,800.
+    assert!(total <= 32_000, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {

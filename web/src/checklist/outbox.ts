@@ -55,6 +55,8 @@ export interface StepMark {
   status: Status;
   note: string;
   marked_at: string | null;
+  /** "assistant" when the mark Yama holds is an assistant's. */
+  marked_by?: string | null;
 }
 
 export interface MarksReply {

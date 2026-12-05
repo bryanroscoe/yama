@@ -1,4 +1,4 @@
-## script key, power user: 86 tools
+## script key, power user: 87 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -12,6 +12,7 @@ get_plan_history	read
 record_plan_history	destructive
 make_checklist	destructive
 get_checklist	read
+mark_checklist	destructive
 get_shopping_trip	read
 get_shopping_settings	read
 set_shopping_rules	write
@@ -86,7 +87,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in, power user: 86 tools
+## OAuth sign-in, power user: 87 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -100,6 +101,7 @@ get_plan_history	read
 record_plan_history	destructive
 make_checklist	destructive
 get_checklist	read
+mark_checklist	destructive
 get_shopping_trip	read
 get_shopping_settings	read
 set_shopping_rules	write
@@ -174,7 +176,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## script key: 86 tools
+## script key: 87 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -188,6 +190,7 @@ get_plan_history	read
 record_plan_history	destructive
 make_checklist	destructive
 get_checklist	read
+mark_checklist	destructive
 get_shopping_trip	read
 get_shopping_settings	read
 set_shopping_rules	write
@@ -262,7 +265,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in: 86 tools
+## OAuth sign-in: 87 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -276,6 +279,7 @@ get_plan_history	read
 record_plan_history	destructive
 make_checklist	destructive
 get_checklist	read
+mark_checklist	destructive
 get_shopping_trip	read
 get_shopping_settings	read
 set_shopping_rules	write
@@ -350,7 +354,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## Ask Claude, power user: 84 tools
+## Ask Claude, power user: 85 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -364,6 +368,7 @@ get_plan_history	read
 record_plan_history	destructive
 make_checklist	destructive
 get_checklist	read
+mark_checklist	destructive
 get_shopping_trip	read
 get_shopping_settings	read
 set_shopping_rules	write
@@ -436,7 +441,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in limited to reading and staging, power user: 84 tools
+## OAuth sign-in limited to reading and staging, power user: 85 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -450,6 +455,7 @@ get_plan_history	read
 record_plan_history	destructive
 make_checklist	destructive
 get_checklist	read
+mark_checklist	destructive
 get_shopping_trip	read
 get_shopping_settings	read
 set_shopping_rules	write
@@ -572,7 +578,7 @@ list_deck_versions	read
 list_collection_cards	read
 get_research_sources	read
 
-## script key, an account with no stores, datasets or lab runs: 71 tools
+## script key, an account with no stores, datasets or lab runs: 72 tools
 import_mythic_game
 get_research
 save_research
@@ -584,6 +590,7 @@ get_plan_history
 record_plan_history
 make_checklist
 get_checklist
+mark_checklist
 get_shopping_list
 compare_with_friend
 browse_public_decks

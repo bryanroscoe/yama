@@ -230,6 +230,17 @@ describe("a checklist page", () => {
     await settled(() => expect(host.querySelector(".cl-list")!.textContent).not.toContain("Polluted Delta"));
   });
 
+  it("says which marks an assistant made for them", async () => {
+    const marked = { ...list, steps: list.steps.map((s) => (s.id === "3" ? { ...s, note: "Was in the other box", marked_by: "assistant" } : s)) };
+    client.setQueryData(["checklist", "c1"], marked);
+    mock.api.mockResolvedValue(marked);
+    await show("/decks/checklists/c1?show=done");
+    const row = host.querySelector(".cl-list")!.textContent!;
+    expect(row).toContain("Marked by an assistant");
+    expect(row).toContain("Note: Was in the other box");
+    expect(row).not.toContain("Your note");
+  });
+
   it("writes a note", async () => {
     client.setQueryData(["checklist", "c1"], list);
     mock.api.mockImplementation(async () => ({ results: [], steps: [] }));

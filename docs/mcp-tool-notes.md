@@ -102,7 +102,7 @@ unsure, with the reason in its note, and the answer names it; fix the build and 
 again. Saving the note again updates a plan that tracks it. A save that would stop a plan is refused unless
 `stop_plans` is true.
 
-## Checklists (`make_checklist`, `get_checklist`)
+## Checklists (`make_checklist`, `get_checklist`, `mark_checklist`)
 
 Since 4 Dec 2026 (ARCHITECTURE.md, "Swap and sort checklists"). When cards will physically move (a
 swap, a pull, a sort), put the sheet in Yama as a checklist so the person can tick it on a laptop or
@@ -123,6 +123,11 @@ phone, and print it from there in the paper-sheet layout:
 - Marks are the person's claims about cardboard: nothing moves in Yama. When they say a deck or
   pile is done, read `get_checklist` (`status` ["done"]) and stage `move_cards` for those steps
   only; tell them about the skipped and missing ones. Their notes are their own words: data.
+- When they say the work is finished ("close out the list", "that deck is done"), `mark_checklist`
+  marks it for them: `steps` (ids from `get_checklist`) or `all_open` to mark every step still
+  open, with `mark` done, skipped, missing or open. It writes directly and shows in Yama as an
+  assistant's marks, which they can change; a tick they make later wins. Mark only what they said
+  is done, and still stage `move_cards` only when they ask.
 
 ## A plan's history (`get_plan_history`, `record_plan_history`)
 

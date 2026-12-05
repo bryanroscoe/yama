@@ -218,6 +218,8 @@ export function toolActivity(name: string): string {
       return "Reading your checklists…";
     case "make_checklist":
       return "Writing a checklist…";
+    case "mark_checklist":
+      return "Marking checklist steps…";
     case "review_queue":
     case "get_review_queue":
       return "Reading your proposals…";
