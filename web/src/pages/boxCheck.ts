@@ -1,15 +1,18 @@
 // Scanning a box or section (BoxCheckPage, /collection/check/:id): the cards physically in it are
 // scanned, and each one is compared with what Yama has filed there. Identity first, like Check
-// this deck: a scan names the card, not its printing, so cards are matched by name, and a move
-// takes Yama's own recorded copy (its printing as recorded), never one the scan didn't settle.
+// this deck: cards are matched by name, and a move takes Yama's own recorded copy. With Read
+// printings on, the scanner reads each card's printing too, and a copy Yama has filed as another
+// printing is called out with its fix (swap it with the box it's filed in, or change its printing);
+// a card whose printing wasn't read still counts by name, never claiming a printing.
 // The check in progress is kept on this device only.
 
 import type { CollectionItem, Container } from "../api";
-import { addCard, fixCard, removeCard, type ScannedCard } from "../decks/deckScan";
+import { addCard, fixCard, removeCard, setPrinting, type ScannedCard, type ScannedPrinting } from "../decks/deckScan";
 import { cardKey } from "../decks/deckCheck";
 import { placeLabel, subtreeIds } from "./containerTree";
 
-export { addCard, fixCard, removeCard, cardKey };
+export { addCard, fixCard, removeCard, setPrinting, cardKey };
+export type { ScannedPrinting };
 
 /** What the check needs of a collection row. */
 export type Row = Pick<CollectionItem, "id" | "qty" | "name" | "proxy" | "container_id" | "container_kind" | "spares_of_deck" | "scryfall_id" | "set_code" | "collector_number" | "finish">;
@@ -32,6 +35,28 @@ export interface Source {
   take: number;
   /** "Loose", or the container's path. */
   from: string;
+  /**
+   * The printing the scan read, where Yama has this copy filed as another printing of the card:
+   * moving it here files it as this one too.
+   */
+  as?: ScannedPrinting;
+}
+
+/**
+ * A card scanned as one printing where Yama has another printing of it here that wasn't seen: the
+ * copy is filed under the wrong printing (Bryan, 5 Dec 2026: "It's inevitable that the wrong
+ * printing is going to get put in the wrong box").
+ */
+export interface WrongPrinting {
+  /** The printing the card in the box is. */
+  scanned: ScannedPrinting;
+  /** Yama's copy here, filed as another printing: one copy of it is this card. */
+  row: Row;
+  /**
+   * A copy of the scanned printing Yama has filed somewhere else: the two were swapped, so each
+   * goes where the other is filed. Absent: Yama's copy here just changes printing.
+   */
+  swap?: Source;
 }
 
 /** One card, as the check sees it. */
@@ -42,12 +67,16 @@ export interface BoxLine {
   scanned: number;
   /** Copies Yama has here (in the container, and its sections when they count). */
   here: number;
-  /** Scanned and here: min(scanned, here). */
+  /** Scanned and here, in the printing filed (or by name, for a card whose printing wasn't read). */
   ok: number;
+  /** Scanned and here, but filed as another printing: one entry per copy. */
+  wrong: WrongPrinting[];
   /** Scanned beyond what's here, that Yama has elsewhere: the copies a move would bring. */
   elsewhere: Source[];
   /** Scanned beyond what Yama has anywhere: copies to add. */
   unknown: number;
+  /** The printings read of the copies to add (each once), to offer first. */
+  unknownPrintings: ScannedPrinting[];
   /** Here but not scanned. */
   missing: number;
   /** The rows here a "Mark missing" would move, and how many from each. */
@@ -60,7 +89,7 @@ export interface BoxResult {
   lines: BoxLine[];
   /** The containers that count as here. */
   here: Set<string>;
-  tally: { scanned: number; ok: number; elsewhere: number; unknown: number; missing: number; filed: number };
+  tally: { scanned: number; ok: number; wrong: number; elsewhere: number; unknown: number; missing: number; filed: number };
 }
 
 /** Where copies come from first: real copies before proxies; loose, then boxes and binders, deck
@@ -71,15 +100,45 @@ function sourceOrder(a: Row, b: Row): number {
   return Number(a.proxy) - Number(b.proxy) || tier(a) - tier(b) || b.qty - a.qty || a.id.localeCompare(b.id);
 }
 
-/** Compare the scanned cards with the rows Yama has, for container `boxId`. */
+/** Copies left to give, row by row, as copies are matched. */
+class Pool {
+  private left = new Map<string, number>();
+  constructor(readonly rows: Row[]) {
+    for (const r of rows) this.left.set(r.id, r.qty);
+  }
+  has(r: Row): number {
+    return this.left.get(r.id) ?? 0;
+  }
+  /** Take one copy of the first row (in this pool's order) that `want` accepts and has one left. */
+  take(want: (r: Row) => boolean = () => true): Row | null {
+    const r = this.rows.find((x) => want(x) && this.has(x) > 0);
+    if (!r) return null;
+    this.left.set(r.id, this.has(r) - 1);
+    return r;
+  }
+}
+
+/** The same row (and printing to file it as) once, with the copies counted. */
+function addSource(list: Source[], row: Row, from: string, as?: ScannedPrinting): void {
+  const had = list.find((s) => s.row.id === row.id && s.as?.scryfall_id === as?.scryfall_id);
+  if (had) had.take += 1;
+  else list.push({ row, take: 1, from, ...(as ? { as } : {}) });
+}
+
+/**
+ * Compare the scanned cards with the rows Yama has, for container `boxId`. Cards are matched by
+ * name; a card whose printing was read (Read printings, or picked) is matched to a copy filed in
+ * that printing first, so a copy filed here as another printing is a wrong printing, not a match.
+ */
 export function checkBox(boxId: string, sections: boolean, cards: ScannedCard[], rows: Row[], containers: Container[]): BoxResult {
   const here = sections ? subtreeIds(boxId, containers) : new Set([boxId]);
   const isHere = (r: Row) => r.container_id != null && here.has(r.container_id);
-  const scanned = new Map<string, { name: string; n: number; last: number }>();
+  const placeOf = (r: Row) => placeLabel(r.container_id, containers) ?? "Loose (not filed)";
+  const scanned = new Map<string, { name: string; cards: ScannedCard[]; last: number }>();
   for (const c of cards) {
     const k = cardKey(c.name);
-    const s = scanned.get(k) ?? { name: c.name, n: 0, last: 0 };
-    s.n += 1;
+    const s = scanned.get(k) ?? { name: c.name, cards: [], last: 0 };
+    s.cards.push(c);
     s.last = Math.max(s.last, c.at);
     scanned.set(k, s);
   }
@@ -94,36 +153,75 @@ export function checkBox(boxId: string, sections: boolean, cards: ScannedCard[],
   for (const k of keys) {
     const s = scanned.get(k);
     const all = byKey.get(k) ?? [];
-    const mine = all.filter(isHere);
-    const hereQty = mine.reduce((n, r) => n + r.qty, 0);
-    const n = s?.n ?? 0;
-    const ok = Math.min(n, hereQty);
-    let extra = n - ok;
+    // The largest rows here go first, so fewer rows split.
+    const mine = new Pool(all.filter(isHere).sort((a, b) => b.qty - a.qty || a.id.localeCompare(b.id)));
+    const away = new Pool(all.filter((r) => !isHere(r)).sort(sourceOrder));
+    const hereQty = mine.rows.reduce((n, r) => n + r.qty, 0);
+    const read = (s?.cards ?? []).filter((c) => c.printing).map((c) => c.printing!);
+    const byName = (s?.cards ?? []).filter((c) => !c.printing).length;
+    let ok = 0;
+    // 1. A copy here in the printing read.
+    const unmatched: ScannedPrinting[] = [];
+    for (const p of read) {
+      if (mine.take((r) => r.scryfall_id === p.scryfall_id)) ok += 1;
+      else unmatched.push(p);
+    }
+    // 2. A card whose printing wasn't read matches any copy here, as before printings were read.
+    let byNameLeft = byName;
+    while (byNameLeft > 0 && mine.take()) {
+      ok += 1;
+      byNameLeft -= 1;
+    }
+    // 3. A printing read that Yama has here only as another printing: that copy is filed wrong.
+    //    Swapped with a copy of the scanned printing filed elsewhere, when Yama has one.
+    const wrong: WrongPrinting[] = [];
+    const extra: ScannedPrinting[] = [];
+    for (const p of unmatched) {
+      const row = mine.take();
+      if (!row) {
+        extra.push(p);
+        continue;
+      }
+      const other = away.take((r) => r.scryfall_id === p.scryfall_id);
+      wrong.push({ scanned: p, row, ...(other ? { swap: { row: other, take: 1, from: placeOf(other) } } : {}) });
+    }
+    // 4. Copies beyond what's here: a copy of the printing read filed elsewhere, else any copy
+    //    elsewhere (filed as the printing read when it moves), else one to add.
     const elsewhere: Source[] = [];
-    for (const r of all.filter((r) => !isHere(r)).sort(sourceOrder)) {
-      if (extra <= 0) break;
-      const take = Math.min(extra, r.qty);
-      extra -= take;
-      elsewhere.push({ row: r, take, from: placeLabel(r.container_id, containers) ?? "Loose (not filed)" });
+    const unknownPrintings: ScannedPrinting[] = [];
+    let unknown = 0;
+    for (const p of extra) {
+      const exact = away.take((r) => r.scryfall_id === p.scryfall_id);
+      if (exact) {
+        addSource(elsewhere, exact, placeOf(exact));
+        continue;
+      }
+      const any = away.take();
+      if (any) addSource(elsewhere, any, placeOf(any), p);
+      else {
+        unknown += 1;
+        if (!unknownPrintings.some((u) => u.scryfall_id === p.scryfall_id)) unknownPrintings.push(p);
+      }
     }
-    let short = hereQty - ok;
+    for (; byNameLeft > 0; byNameLeft -= 1) {
+      const any = away.take();
+      if (any) addSource(elsewhere, any, placeOf(any));
+      else unknown += 1;
+    }
+    // 5. What's left here wasn't seen.
     const missingRows: { row: Row; take: number }[] = [];
-    // The scan can't say which copy isn't there; the largest rows go first, so fewer rows split.
-    for (const r of [...mine].sort((a, b) => b.qty - a.qty || a.id.localeCompare(b.id))) {
-      if (short <= 0) break;
-      const take = Math.min(short, r.qty);
-      short -= take;
-      missingRows.push({ row: r, take });
-    }
+    for (const r of mine.rows) if (mine.has(r) > 0) missingRows.push({ row: r, take: mine.has(r) });
     lines.push({
       key: k,
-      name: s?.name ?? mine[0]?.name ?? k,
-      scanned: n,
+      name: s?.name ?? mine.rows[0]?.name ?? k,
+      scanned: s?.cards.length ?? 0,
       here: hereQty,
       ok,
+      wrong,
       elsewhere,
-      unknown: extra,
-      missing: hereQty - ok,
+      unknown,
+      unknownPrintings,
+      missing: missingRows.reduce((n, m) => n + m.take, 0),
       missingRows,
       last: s?.last ?? 0,
     });
@@ -136,6 +234,7 @@ export function checkBox(boxId: string, sections: boolean, cards: ScannedCard[],
     tally: {
       scanned: cards.length,
       ok: sum((l) => l.ok),
+      wrong: sum((l) => l.wrong.length),
       elsewhere: sum((l) => l.elsewhere.reduce((m, s) => m + s.take, 0)),
       unknown: sum((l) => l.unknown),
       missing: sum((l) => l.missing),
@@ -147,18 +246,72 @@ export function checkBox(boxId: string, sections: boolean, cards: ScannedCard[],
 /** A collection op, as POST /api/collection/ops takes it. */
 export type Op = Record<string, unknown> & { op_id: string; kind: string };
 
-/** Move `take` copies of each source row into `to`. */
-export function moveOps(sources: { row: Row; take: number }[], to: string, idFor: (action: string) => string): Op[] {
-  return sources.map(({ row, take }) => ({ op_id: idFor(`move:${row.id}:${take}:${to}`), kind: "update", item_id: row.id, container_id: to, split: take }));
+/** The finish a copy keeps when it changes to printing `p`: its own if `p` comes in it, else `p`'s first. */
+const finishAs = (row: Row, p: ScannedPrinting): string | undefined => (!p.finishes?.length || p.finishes.includes(row.finish) ? undefined : p.finishes[0]);
+
+/** Move `take` copies of each source row into `to`, filed as the printing read where it differs. */
+export function moveOps(sources: { row: Row; take: number; as?: ScannedPrinting }[], to: string, idFor: (action: string) => string): Op[] {
+  return sources.map(({ row, take, as }) => {
+    const reprint = as && as.scryfall_id !== row.scryfall_id ? as : undefined;
+    const finish = reprint ? finishAs(row, reprint) : undefined;
+    return {
+      op_id: idFor(`move:${row.id}:${take}:${to}${reprint ? `:as:${reprint.scryfall_id}` : ""}`),
+      kind: "update",
+      item_id: row.id,
+      container_id: to,
+      split: take,
+      ...(reprint ? { scryfall_id: reprint.scryfall_id } : {}),
+      ...(finish ? { finish } : {}),
+    };
+  });
 }
 
+/**
+ * The ops that fix wrong printings. With a copy of the scanned printing filed elsewhere, the two
+ * copies change places (each goes where the other is filed, keeping its own price paid, condition
+ * and note); otherwise the copy here is filed as the printing scanned. One copy each; `n` tells
+ * apart two fixes of the same row.
+ */
+export function fixOps(wrong: WrongPrinting[], idFor: (action: string) => string): Op[] {
+  const seen = new Map<string, number>();
+  return wrong.flatMap((w): Op[] => {
+    const tag = `${w.row.id}:${w.scanned.scryfall_id}:${w.swap?.row.id ?? ""}`;
+    const n = (seen.get(tag) ?? 0) + 1;
+    seen.set(tag, n);
+    if (w.swap) {
+      return [
+        { op_id: idFor(`swap-in:${tag}:${n}`), kind: "update", item_id: w.swap.row.id, container_id: w.row.container_id, split: 1 },
+        { op_id: idFor(`swap-out:${tag}:${n}`), kind: "update", item_id: w.row.id, container_id: w.swap.row.container_id, split: 1 },
+      ];
+    }
+    const finish = finishAs(w.row, w.scanned);
+    return [{ op_id: idFor(`reprint:${tag}:${n}`), kind: "update", item_id: w.row.id, scryfall_id: w.scanned.scryfall_id, split: 1, ...(finish ? { finish } : {}) }];
+  });
+}
+
+/** "C21 #263": a printing in a few characters. */
+export const printingShort = (p: { set?: string | null; number?: string | null; set_code?: string | null; collector_number?: string | null }): string =>
+  `${(p.set ?? p.set_code ?? "?").toUpperCase()} #${p.number ?? p.collector_number ?? "?"}`;
+
+export type VerdictKind = "ok" | "wrong" | "elsewhere" | "unknown";
+
 /** The verdict for one card just scanned, given the cards already scanned. */
-export function verdictFor(line: BoxLine | undefined): { kind: "ok" | "elsewhere" | "unknown"; title: string; detail: string } {
+export function verdictFor(line: BoxLine | undefined): { kind: VerdictKind; title: string; detail: string } {
   if (!line || line.scanned === 0) return { kind: "unknown", title: "Not in your collection", detail: "Yama has no copy of it." };
   if (line.unknown > 0) {
-    return line.here + line.elsewhere.length === 0
+    return line.here + line.elsewhere.length + line.wrong.length === 0
       ? { kind: "unknown", title: "Not in your collection", detail: "Yama has no copy of it. Add it here below." }
       : { kind: "unknown", title: "More than Yama has", detail: `You scanned ${line.scanned}; Yama knows of ${line.scanned - line.unknown}.` };
+  }
+  if (line.wrong.length > 0) {
+    const w = line.wrong[line.wrong.length - 1]!;
+    return {
+      kind: "wrong",
+      title: "Wrong printing in Yama",
+      detail: w.swap
+        ? `It's ${printingShort(w.scanned)}; Yama has ${printingShort(w.row)} here and ${printingShort(w.scanned)} in ${w.swap.from}. Swap them below.`
+        : `It's ${printingShort(w.scanned)}; Yama has it here as ${printingShort(w.row)}. Fix it below.`,
+    };
   }
   if (line.elsewhere.length > 0) {
     const from = [...new Set(line.elsewhere.map((s) => s.from))].join(", ");

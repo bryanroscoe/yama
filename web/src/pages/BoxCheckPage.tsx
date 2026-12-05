@@ -1,9 +1,12 @@
 // Scan a box or section (/collection/check/:id): flip through the cards physically in it, and Yama
 // says which it has filed there, which it has filed somewhere else (move them here), which it
 // doesn't know at all (add them here) and which it has here that weren't scanned (mark them
-// missing). Identity first, like Check this deck: the camera names the card, so cards are matched
-// by name and nothing claims a printing the scan didn't settle (boxCheck.ts). The check in progress
-// stays on this device; only the moves, adds and missing marks you tap are saved, as collection ops.
+// missing). Cards are matched by name, and with Read printings on (the default) by the printing
+// the scanner read too: a copy Yama has filed here as another printing is a wrong printing, fixed
+// by a swap with where Yama filed the scanned printing or by changing its printing (boxCheck.ts,
+// PrintingFixes.tsx). A card whose printing wasn't read never claims one. The check in progress
+// stays on this device; only the moves, adds, fixes and missing marks you tap are saved, as
+// collection ops.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -18,7 +21,8 @@ import { playVerdict, unlockSound } from "../decks/checkSound";
 import { deviceFlag, setDeviceFlag } from "../decks/deckScan";
 import { holdSound } from "../sound";
 import { finishName, finishesOf, plural, shortDate, usd } from "@yama/core";
-import { addCard, checkBox, fixCard, loadBoxCheck, moveOps, newBoxCheck, removeCard, storeBoxCheck, verdictFor, type BoxCheckDraft, type BoxLine, type Op } from "./boxCheck";
+import { addCard, checkBox, fixCard, fixOps, loadBoxCheck, moveOps, newBoxCheck, printingShort, removeCard, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type BoxLine, type Op } from "./boxCheck";
+import { PrintingChoice, postOps, readPrintingsOn, ReadPrintingsSetting, refreshCollection, scannedPrinting, setReadPrintings, useDraftFiling, WrongPrintings, type DraftFiling } from "./PrintingFixes";
 import { opIds, printingLabel } from "./collectionEdit";
 import { pathLabel } from "./containerTree";
 import "../scanner/scanner.css";
@@ -26,8 +30,6 @@ import "../decks/deckScan.css";
 import "../decks/deckCheck.css";
 import "./collection.css";
 
-/** Ops in one request: the server's MAX_OPS. */
-const OPS_PER_REQUEST = 500;
 const scanner = () => import("../scanner");
 const ScannerView = lazy(() => scanner().then((m) => ({ default: m.ScannerView })));
 /** The same switches as the deck check's, so the camera behaves the same on both pages. */
@@ -39,11 +41,9 @@ const MISSING = "Missing";
 
 type SetDraft = (next: (d: BoxCheckDraft) => BoxCheckDraft) => void;
 type Verdict = ReturnType<typeof verdictFor>;
-const SOUND: Record<Verdict["kind"], "belongs" | "duplicate" | "out"> = { ok: "belongs", elsewhere: "duplicate", unknown: "out" };
-const TONE: Record<Verdict["kind"], string> = { ok: "is-good", elsewhere: "is-warn", unknown: "is-out" };
-
-const refresh = (qc: ReturnType<typeof useQueryClient>) =>
-  qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("collection") || ["containers", "decks", "deck"].includes(String(q.queryKey[0])) });
+const SOUND: Record<Verdict["kind"], "belongs" | "duplicate" | "out"> = { ok: "belongs", wrong: "duplicate", elsewhere: "duplicate", unknown: "out" };
+const TONE: Record<Verdict["kind"], string> = { ok: "is-good", wrong: "is-warn", elsewhere: "is-warn", unknown: "is-out" };
+const MARK: Record<Verdict["kind"], string> = { ok: "✓", wrong: "!", elsewhere: "!", unknown: "✕" };
 
 export function BoxCheckPage() {
   const { id = "" } = useParams();
@@ -60,6 +60,7 @@ export function BoxCheckPage() {
     });
   const [camera, setCamera] = useState(false);
   const [muted, setMuted] = useState(() => deviceFlag(MUTE, false));
+  const [readPrintings, setReadPrintingsNow] = useState(readPrintingsOn);
   const [adding, setAdding] = useState<BoxLine | null>(null);
   const [done, setDone] = useState<string | null>(null);
   /** The Missing box couldn't be found or made. */
@@ -67,15 +68,12 @@ export function BoxCheckPage() {
   // One op id per tap until the server has it: a tap again after a failed save sends the same op.
   const [ids] = useState(() => opIds());
   const send = useMutation({
-    mutationFn: async ({ ops }: { ops: Op[]; said: string }) => {
-      // The server takes at most 500 ops a request (collection.rs, MAX_OPS); each op keeps its
-      // id, so a retry after a part went through applies nothing twice.
-      for (let i = 0; i < ops.length; i += OPS_PER_REQUEST) await api("/api/collection/ops", { method: "POST", json: ops.slice(i, i + OPS_PER_REQUEST) });
-    },
+    // At most 500 ops a request (collection.rs, MAX_OPS), each keeping its id (postOps).
+    mutationFn: ({ ops }: { ops: Op[]; said: string }) => postOps(ops),
     onSuccess: (_, { said }) => {
       ids.saved();
       setDone(said);
-      void refresh(qc);
+      void refreshCollection(qc);
     },
   });
 
@@ -88,6 +86,22 @@ export function BoxCheckPage() {
       window.removeEventListener("pointerdown", unlock, true);
     };
   }, []);
+
+  // The camera's cards go in through here: one entry per copy, with its printing when read, and
+  // the verdict's sound for the newest.
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const filing = useDraftFiling<BoxCheckDraft>(setDraft, readPrintings, (next) => {
+    const d = next(draftRef.current);
+    draftRef.current = d;
+    setDraft(() => d);
+    if (items.data && !mutedRef.current) {
+      const k = d.cards[d.cards.length - 1]!;
+      playVerdict(SOUND[verdictFor(checkBox(id, d.sections, d.cards, items.data, containers.data ?? []).lines.find((l) => l.key === cardKeyOf(k.name))).kind]);
+    }
+  });
 
   const all = useMemo(() => containers.data ?? [], [containers.data]);
   const box = all.find((c) => c.id === id);
@@ -108,7 +122,7 @@ export function BoxCheckPage() {
   const word = box.parent_id ? "section" : "box";
   const t = result.tally;
 
-  /** Add a card the camera found (or one typed), and say at once what it is. */
+  /** Add a card typed, and say at once what it is. */
   const take = (name: string, typed = false) => {
     const next = addCard(draft, name, typed ? { typed } : {});
     setDraft(() => next);
@@ -121,6 +135,10 @@ export function BoxCheckPage() {
     setMuted(on);
     setDeviceFlag(MUTE, on);
   };
+  const toggleRead = (on: boolean) => {
+    setReadPrintingsNow(on);
+    setReadPrintings(on);
+  };
   /** Start over, on the page and in the scanner's Clear the list: asks first. */
   const startOver = async () => {
     if (await ask({ title: "Start the scan over?", body: "The cards scanned so far are cleared. Nothing you moved or added is undone.", confirm: "Start over", danger: true })) setDraft((d) => ({ ...d, cards: [] }));
@@ -129,8 +147,13 @@ export function BoxCheckPage() {
   const movable = result.lines.filter((l) => l.elsewhere.length > 0);
   const missing = result.lines.filter((l) => l.missing > 0);
   const unknown = result.lines.filter((l) => l.unknown > 0);
+  const wrongCount = t.wrong;
+  const fixPrintings = (wrong: BoxLine["wrong"], said: string) => {
+    setDone(null);
+    send.mutate({ ops: fixOps(wrong, ids.idFor), said });
+  };
   const moveHere = (lines: BoxLine[]) => {
-    const ops = lines.flatMap((l) => moveOps(l.elsewhere.map((s) => ({ row: s.row, take: s.take })), id, ids.idFor));
+    const ops = lines.flatMap((l) => moveOps(l.elsewhere, id, ids.idFor));
     const n = lines.reduce((m, l) => m + l.elsewhere.reduce((x, s) => x + s.take, 0), 0);
     send.mutate({ ops, said: `Moved ${plural(n, "card")} into ${where}.` });
   };
@@ -153,8 +176,8 @@ export function BoxCheckPage() {
     send.mutate({ ops: lines.flatMap((l) => moveOps(l.missingRows, to, ids.idFor)), said: `Moved ${plural(n, "card")} to ${MISSING}.` });
   };
   /** What a card would be if counted now, before Keep going or Count it puts it in. */
-  const previewFor = (name: string): Verdict => {
-    const next = addCard(draft, name, { at: Number.MAX_SAFE_INTEGER });
+  const previewFor = (name: string, printing?: ReturnType<typeof scannedPrinting>): Verdict => {
+    const next = addCard(draft, name, { at: Number.MAX_SAFE_INTEGER, ...(printing ? { printing } : {}) });
     return verdictFor(checkBox(id, next.sections, next.cards, items.data!, all).lines.find((l) => l.key === cardKeyOf(name)));
   };
 
@@ -163,8 +186,9 @@ export function BoxCheckPage() {
       <BackLink to={`/collection?box=${encodeURIComponent(id)}`} label={`Back to ${where}`} text={box.name} />
       <h1>Scan {where}</h1>
       <p className="dim">
-        Scan the cards in this {word} to see which Yama has here, which it has filed somewhere else and which it hasn't got. Scanning changes nothing until you tap Move, Add or Mark missing.
+        Scan the cards in this {word} to see which Yama has here, which it has filed somewhere else, which it has filed as another printing and which it hasn't got. Scanning changes nothing until you tap Move, Add, a printing fix or Mark missing.
       </p>
+      <ReadPrintingsSetting on={readPrintings} onChange={toggleRead} where={`this ${word}`} />
       {!!box.sections && (
         <label className="scan-keep">
           <input type="checkbox" checked={draft.sections} onChange={(e) => setDraft((d) => ({ ...d, sections: e.target.checked }))} />
@@ -176,6 +200,7 @@ export function BoxCheckPage() {
         <p><b className="num">{t.scanned}</b> scanned</p>
         <p className="deck-check-counts">
           <span className="deck-scan-good">{t.ok} of {t.filed} here</span>
+          {(readPrintings || wrongCount > 0) && <span className={wrongCount ? "deck-scan-warn" : "dim"}>{wrongCount} wrong printing</span>}
           <span className={t.elsewhere ? "deck-scan-warn" : "dim"}>{t.elsewhere} filed elsewhere</span>
           <span className={t.unknown ? "deck-scan-out" : "dim"}>{t.unknown} not in your collection</span>
           <span className={t.missing ? "deck-scan-warn" : "deck-scan-good"}>{t.missing ? `${t.missing} not seen yet` : "every card seen"}</span>
@@ -194,6 +219,8 @@ export function BoxCheckPage() {
       {done && <p className="coll-done" role="status">{done} <Button variant="quiet" size="small" onClick={() => setDone(null)}>OK</Button></p>}
       <ErrorText error={send.error ?? boxError} />
 
+      <WrongPrintings lines={result.lines} busy={send.isPending} onFix={fixPrintings} />
+
       <section className="stack deck-check-section">
         <div className="row">
           <h2>Filed elsewhere: {t.elsewhere}</h2>
@@ -206,7 +233,7 @@ export function BoxCheckPage() {
                 <span>
                   {l.name}{" "}
                   <span className="small dim">
-                    {l.elsewhere.map((s) => `${s.take > 1 ? `${s.take} from` : "From"} ${s.from} (${s.row.set_code?.toUpperCase() ?? "?"} #${s.row.collector_number ?? "?"}${s.row.proxy ? ", proxy" : ""})`).join("; ")}
+                    {l.elsewhere.map((s) => `${s.take > 1 ? `${s.take} from` : "From"} ${s.from} (${printingShort(s.row)}${s.row.proxy ? ", proxy" : ""}${s.as ? `, filed as ${printingShort(s.as)} once moved` : ""})`).join("; ")}
                   </span>
                 </span>
                 <Button size="small" variant="outline" disabled={send.isPending} onClick={() => moveHere([l])}>Move here</Button>
@@ -235,7 +262,7 @@ export function BoxCheckPage() {
         ) : (
           <p className="small dim">Nothing yet.</p>
         )}
-        {unknown.length > 0 && <p className="small dim">The scan reads the card, not its printing, so pick the printing as you add each one.</p>}
+        {unknown.length > 0 && <p className="small dim">Pick the printing as you add each one; a printing the scan read is listed first.</p>}
       </section>
 
       <section className="stack deck-check-section">
@@ -264,6 +291,7 @@ export function BoxCheckPage() {
       </section>
 
       <Scanned draft={draft} lines={result.lines} setDraft={setDraft} />
+      {wrongCount > 0 && <p className="small dim">{wrongCount === 1 ? "One copy is" : `${wrongCount} copies are`} filed as another printing: fix {wrongCount === 1 ? "it" : "them"} above before you finish.</p>}
       {draft.cards.length > 0 && (
         <div className="row">
           <Button variant="quiet" onClick={() => void startOver()}>
@@ -275,6 +303,7 @@ export function BoxCheckPage() {
       {adding && (
         <AddHere
           line={adding}
+          scanned={adding.unknownPrintings.map((p) => p.scryfall_id)}
           onClose={() => setAdding(null)}
           onAdd={(p, finish) => {
             const op = { op_id: ids.idFor(`add:${adding.key}:${p.scryfall_id}:${finish}`), kind: "add", scryfall_id: p.scryfall_id, qty: adding.unknown, finish, proxy: false, container_id: id };
@@ -284,7 +313,22 @@ export function BoxCheckPage() {
           error={send.error}
         />
       )}
-      {camera && <Camera box={box} where={where} draft={draft} items={items.data} preview={previewFor} muted={muted} onMute={toggleMute} onTake={take} onClear={() => void startOver()} onClose={() => setCamera(false)} />}
+      {camera && (
+        <Camera
+          box={box}
+          where={where}
+          draft={draft}
+          items={items.data}
+          preview={previewFor}
+          muted={muted}
+          onMute={toggleMute}
+          readPrintings={readPrintings}
+          onReadPrintings={toggleRead}
+          filing={filing}
+          onClear={() => void startOver()}
+          onClose={() => setCamera(false)}
+        />
+      )}
     </main>
   );
 }
@@ -294,7 +338,7 @@ const cardKeyOf = (name: string) => name.split(" // ")[0]!.trim().toLowerCase();
 function VerdictCard({ name, v, compact = false }: { name: string; v: Verdict; compact?: boolean }) {
   return (
     <div className={`deck-check-verdict ${TONE[v.kind]}${compact ? " is-compact" : ""}`} role="status" aria-live="assertive">
-      <span className="deck-check-mark" aria-hidden="true">{v.kind === "ok" ? "✓" : v.kind === "elsewhere" ? "!" : "✕"}</span>
+      <span className="deck-check-mark" aria-hidden="true">{MARK[v.kind]}</span>
       <span className="deck-check-words">
         <b className="deck-check-title">{v.title}</b>
         <span className="deck-check-name">{name}</span>
@@ -324,6 +368,7 @@ function Scanned({ draft, lines, setDraft }: { draft: BoxCheckDraft; lines: BoxL
               <div className="deck-scan-card">
                 <span>
                   {c.name}
+                  {c.printing && <span className="small dim"> {printingShort(c.printing)}</span>}
                   <span className={`deck-scan-tag deck-check-tag ${TONE[v.kind]}`}>{v.title}</span>
                 </span>
                 <span className="deck-scan-actions">
@@ -335,6 +380,11 @@ function Scanned({ draft, lines, setDraft }: { draft: BoxCheckDraft; lines: BoxL
                 <div className="deck-scan-fix">
                   <span className="small dim">Misread? This card is really:</span>
                   <NameEntry placeholder="Type the right name" onPick={(name) => { setDraft((d) => fixCard(d, c.key, name)); setFixing(null); }} />
+                  <PrintingChoice
+                    name={c.name}
+                    chosen={c.printing?.scryfall_id ?? null}
+                    onPick={(p) => { setDraft((d) => setPrinting(d, c.key, p)); setFixing(null); }}
+                  />
                 </div>
               )}
             </li>
@@ -348,7 +398,7 @@ function Scanned({ draft, lines, setDraft }: { draft: BoxCheckDraft; lines: BoxL
 const priceOf = (p: Printing, finish: string) => (finish === "foil" ? p.usd_foil : finish === "etched" ? p.usd_etched : p.usd);
 
 /** A card Yama doesn't have: pick its printing and finish, then it's added here. */
-function AddHere({ line, onClose, onAdd, busy, error }: { line: BoxLine; onClose: () => void; onAdd: (p: Printing, finish: string) => void; busy: boolean; error: unknown }) {
+function AddHere({ line, scanned, onClose, onAdd, busy, error }: { line: BoxLine; scanned: string[]; onClose: () => void; onAdd: (p: Printing, finish: string) => void; busy: boolean; error: unknown }) {
   const printings = useQuery({
     queryKey: ["printings-named", line.name],
     queryFn: ({ signal }) => api<{ printings: Printing[] }>(`/api/scan/printings?name=${encodeURIComponent(line.name)}`, { signal }).then((r) => r.printings),
@@ -358,7 +408,7 @@ function AddHere({ line, onClose, onAdd, busy, error }: { line: BoxLine; onClose
   return (
     <Dialog title={`Add ${line.unknown > 1 ? `${line.unknown} ${line.name}` : line.name}`} onClose={onClose}>
       <div className="stack">
-        <p className="dim small">Which printing is it? The scan named the card but not its set, so Yama won't guess.</p>
+        <p className="dim small">{scanned.length ? "Which printing is it? The one the scan read is first." : "Which printing is it? The scan named the card but not its set, so Yama won't guess."}</p>
         <Field label="Finish">
           <select value={finish} onChange={(e) => setFinish(e.target.value)}>
             {["nonfoil", "foil", "etched"].map((f) => <option key={f} value={f}>{finishName(f)}</option>)}
@@ -367,7 +417,7 @@ function AddHere({ line, onClose, onAdd, busy, error }: { line: BoxLine; onClose
         {printings.isPending && <Loading small>Finding the printings…</Loading>}
         <ErrorText error={printings.error ?? error} />
         <ul className="coll-printings">
-          {printings.data?.map((p) => {
+          {[...(printings.data ?? [])].sort((a, b) => Number(scanned.includes(b.scryfall_id)) - Number(scanned.includes(a.scryfall_id))).map((p) => {
             const offered = finishesOf(p);
             const ok = offered.includes(finish);
             const day = shortDate(p.price_date);
@@ -376,7 +426,7 @@ function AddHere({ line, onClose, onAdd, busy, error }: { line: BoxLine; onClose
                 <Button className="coll-printing-choice" disabled={busy || !ok} onClick={() => onAdd(p, finish)}>
                   <span className="coll-printing-text">
                     <span>{printingLabel(p, finish)}</span>
-                    <span className="small dim">{[p.released_at?.slice(0, 4), p.artist ? `art by ${p.artist}` : null, ok ? null : `not in ${finishName(finish).toLowerCase()}`].filter(Boolean).join(", ")}</span>
+                    <span className="small dim">{[scanned.includes(p.scryfall_id) ? "Scanned" : null, p.released_at?.slice(0, 4), p.artist ? `art by ${p.artist}` : null, ok ? null : `not in ${finishName(finish).toLowerCase()}`].filter(Boolean).join(", ")}</span>
                   </span>
                   <span className="coll-printing-price small">
                     <span className="num">{usd(priceOf(p, finish))}</span>
@@ -392,8 +442,9 @@ function AddHere({ line, onClose, onAdd, busy, error }: { line: BoxLine; onClose
   );
 }
 
-function Camera({ box, where, draft, items, preview, muted, onMute, onTake, onClear, onClose }: {
-  box: Container; where: string; draft: BoxCheckDraft; items: CollectionItem[]; preview: (name: string) => Verdict; muted: boolean; onMute: (on: boolean) => void; onTake: (name: string) => void; onClear: () => void; onClose: () => void;
+function Camera({ box, where, draft, items, preview, muted, onMute, readPrintings, onReadPrintings, filing, onClear, onClose }: {
+  box: Container; where: string; draft: BoxCheckDraft; items: CollectionItem[]; preview: (name: string, printing?: ReturnType<typeof scannedPrinting>) => Verdict; muted: boolean; onMute: (on: boolean) => void;
+  readPrintings: boolean; onReadPrintings: (on: boolean) => void; filing: DraftFiling; onClear: () => void; onClose: () => void;
 }) {
   const [catalog, setCatalog] = useState<ScanCatalog | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -401,19 +452,22 @@ function Camera({ box, where, draft, items, preview, muted, onMute, onTake, onCl
   const [closeups, setCloseups] = useState(() => deviceFlag(CLOSEUPS, true));
   // The collection's names fill gaps in the offline card names (a card newer than the download).
   const names = useRef([...new Set(items.map((i) => i.name).filter((n): n is string => !!n))]);
+  // Reading printings needs the printings looked up; by name only, just the card.
   useEffect(() => {
     let cancelled = false;
+    setCatalog(null);
     void scanner()
-      .then((m) => m.createServerCatalog({ identityOnly: true, extraNames: names.current }))
+      .then((m) => m.createServerCatalog({ identityOnly: !readPrintings, extraNames: names.current }))
       .then((c) => !cancelled && setCatalog(c))
       .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : String(e)));
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [readPrintings]);
   const recent = [...draft.cards].sort((a, b) => b.at - a.at).map((c) => c.name);
   const settings = (
     <>
+      <ReadPrintingsSetting on={readPrintings} onChange={onReadPrintings} where={where} />
       <label className="scan-keep">
         <input type="checkbox" checked={keepAdding} onChange={(e) => { setKeepAdding(e.target.checked); setDeviceFlag(KEEP_ADDING, e.target.checked); }} />
         <span><strong>Keep going.</strong> Count each card as soon as the scanner knows it, and go on to the next. It still asks when a card looks like another.</span>
@@ -438,12 +492,17 @@ function Camera({ box, where, draft, items, preview, muted, onMute, onTake, onCl
       {catalog ? (
         <Suspense fallback={<Loading padded>Starting the scanner…</Loading>}>
           <ScannerView
+            // Switching Read printings starts the scanner afresh, in the other mode.
+            key={readPrintings ? "printings" : "names"}
             catalog={catalog}
             sounds={false}
-            identityOnly
+            identityOnly={!readPrintings}
+            exactPrinting
             autoAdd={keepAdding}
             closeups={closeups}
-            onAccept={(card) => onTake(card.name)}
+            onAccept={(card, copies) => filing.onAccept(card, copies)}
+            onUndo={readPrintings ? filing.onUndo : undefined}
+            onCorrect={readPrintings ? filing.onCorrect : undefined}
             onClose={onClose}
             onClear={onClear}
             clearNote="Asks first: the scan starts over. Nothing you moved or added is undone."
@@ -453,9 +512,9 @@ function Camera({ box, where, draft, items, preview, muted, onMute, onTake, onCl
             recent={recent}
             controls={controls}
             settings={settings}
-            settingsSummary={`${keepAdding ? "Keep going" : "Ask about each card"}${closeups ? "" : ", no close-ups"}${muted ? ", muted" : ""}`}
+            settingsSummary={`${readPrintings ? "Printings" : "Names only"}, ${keepAdding ? "keep going" : "ask about each card"}${closeups ? "" : ", no close-ups"}${muted ? ", muted" : ""}`}
             acceptLabel="Count it and scan next"
-            renderResult={(card) => <VerdictCard name={card.name} v={preview(card.name)} compact />}
+            renderResult={(card) => <VerdictCard name={card.name} v={preview(card.name, readPrintings ? scannedPrinting(card) : undefined)} compact />}
           />
         </Suspense>
       ) : (

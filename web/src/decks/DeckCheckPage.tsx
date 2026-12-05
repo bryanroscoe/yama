@@ -2,7 +2,9 @@
 // card says at once, with a colour and a sound, whether it belongs in the list picked, has to come
 // out, or is a second copy. The verdicts are worked out on the device from a list already loaded
 // (deckCheck.ts), so no card waits on the server. Nothing is saved but the check in progress, on
-// this device; "Save as a deck scan" hands the cards to Scan this deck.
+// this device; "Save as a deck scan" hands the cards to Scan this deck. With Read printings on and
+// a deck box in the collection, each card's printing is read too, and copies Yama has filed in the
+// deck's box as another printing are listed with their fix (PrintingFixes.tsx).
 
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -25,6 +27,7 @@ import {
   type CheckDraft, type CheckTarget, type SwapPair, type Verdict,
 } from "./deckCheck";
 import { addCard, deviceFlag, fixCard, loadDraft, removeCard, setDeviceFlag, storeDraft } from "./deckScan";
+import { DeckBoxPrintings, readPrintingsOn, ReadPrintingsSetting, setReadPrintings, useDraftFiling, type DraftFiling } from "../pages/PrintingFixes";
 import "../scanner/scanner.css";
 import "./deckScan.css";
 import "./deckCheck.css";
@@ -58,6 +61,8 @@ export function DeckCheckPage() {
     });
   const [camera, setCamera] = useState(false);
   const [muted, setMuted] = useState(() => deviceFlag(MUTE, false));
+  const [readPrintings, setReadPrintingsNow] = useState(readPrintingsOn);
+  const filing = useDraftFiling<CheckDraft>(setDraft, readPrintings);
 
   const { options, pool, loadingMore, error: optionsError } = useTargetOptions(deck.data);
   const option = options.find((o) => o.id === (draft?.target ?? CURRENT));
@@ -109,6 +114,12 @@ export function DeckCheckPage() {
     setMuted(on);
     setDeviceFlag(MUTE, on);
   };
+  const toggleRead = (on: boolean) => {
+    setReadPrintingsNow(on);
+    setReadPrintings(on);
+  };
+  // Printings are checked against the deck's box in the collection; without one, there's nothing to check them with.
+  const printings = readPrintings && !!d.container_id;
   const saveAsScan = async () => {
     const existing = loadDraft(id);
     if (
@@ -173,6 +184,8 @@ export function DeckCheckPage() {
             <input type="checkbox" checked={muted} onChange={(e) => toggleMute(e.target.checked)} />
             <span>Mute sounds and vibration</span>
           </label>
+          {d.container_id && <ReadPrintingsSetting on={readPrintings} onChange={toggleRead} where={`${d.name}'s box`} />}
+          <DeckBoxPrintings boxId={d.container_id} cards={draft.cards} reading={printings} deckName={d.name} />
           <TakeOut verdicts={verdicts} />
           <StillMissing target={t} verdicts={verdicts} />
           <CheckedList verdicts={verdicts} setDraft={setDraft} />
@@ -188,7 +201,10 @@ export function DeckCheckPage() {
         </>
       )}
       {camera && t && (
-        <Camera deck={d} target={t} draft={draft} verdicts={verdicts ?? []} setDraft={setDraft} muted={muted} onMute={toggleMute} onClose={() => setCamera(false)} />
+        <Camera
+          deck={d} target={t} draft={draft} verdicts={verdicts ?? []} setDraft={setDraft} muted={muted} onMute={toggleMute} onClose={() => setCamera(false)}
+          printings={printings} onReadPrintings={d.container_id ? toggleRead : null} filing={filing}
+        />
       )}
     </main>
   );
@@ -387,8 +403,10 @@ function CheckedList({ verdicts, setDraft }: { verdicts: Verdict[]; setDraft: Se
   );
 }
 
-function Camera({ deck, target, draft, verdicts, setDraft, muted, onMute, onClose }: {
+function Camera({ deck, target, draft, verdicts, setDraft, muted, onMute, onClose, printings, onReadPrintings, filing }: {
   deck: DeckView; target: CheckTarget; draft: CheckDraft; verdicts: Verdict[]; setDraft: SetDraft; muted: boolean; onMute: (on: boolean) => void; onClose: () => void;
+  /** Read each card's printing (Read printings, with a deck box to check it against). */
+  printings: boolean; onReadPrintings: ((on: boolean) => void) | null; filing: DraftFiling;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const layer = useModalLayer(root, onClose);
@@ -401,14 +419,15 @@ function Camera({ deck, target, draft, verdicts, setDraft, muted, onMute, onClos
   const names = useRef([...deck.cards.map((c) => c.name), ...target.cards.map((c) => c.name)]);
   useEffect(() => {
     let cancelled = false;
+    setCatalog(null);
     void scanner()
-      .then((m) => m.createServerCatalog({ identityOnly: true, extraNames: names.current }))
+      .then((m) => m.createServerCatalog({ identityOnly: !printings, extraNames: names.current }))
       .then((c) => !cancelled && setCatalog(c))
       .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : String(e)));
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [printings]);
   const sum = tally(target, verdicts);
   // The clock the last card's verdict is shown by: it comes down VERDICT_SHOWN_MS after counting.
   const lastAt = draft.cards.reduce((m, c) => Math.max(m, c.at), 0);
@@ -435,6 +454,7 @@ function Camera({ deck, target, draft, verdicts, setDraft, muted, onMute, onClos
   );
   const settings = (
     <>
+      {onReadPrintings && <ReadPrintingsSetting on={printings} onChange={onReadPrintings} where={`${deck.name}'s box`} />}
       <label className="scan-keep">
         <input type="checkbox" checked={keepAdding} onChange={(e) => { setKeepAdding(e.target.checked); setDeviceFlag(KEEP_ADDING, e.target.checked); }} />
         <span><strong>Keep going.</strong> Check each card as soon as the scanner knows it, and go on to the next. It still asks when a card looks like another.</span>
@@ -449,20 +469,25 @@ function Camera({ deck, target, draft, verdicts, setDraft, muted, onMute, onClos
       </label>
     </>
   );
-  const settingsSummary = `${keepAdding ? "Keep going" : "Ask about each card"}${closeups ? "" : ", no close-ups"}${muted ? ", muted" : ""}`;
+  const settingsSummary = `${printings ? "Printings, " : ""}${keepAdding ? "Keep going" : "Ask about each card"}${closeups ? "" : ", no close-ups"}${muted ? ", muted" : ""}`;
   return (
     <div ref={root} className="scan-overlay" role="dialog" aria-modal="true" aria-label={`Check ${deck.name}`} tabIndex={-1} {...layer}>
       {catalog ? (
         <Suspense fallback={<Loading padded>Starting the scanner…</Loading>}>
           <ScannerView
+            // Switching Read printings starts the scanner afresh, in the other mode.
+            key={printings ? "printings" : "names"}
             catalog={catalog}
             // The check plays its own sounds for each verdict (checkSound.ts).
             sounds={false}
-            identityOnly
+            identityOnly={!printings}
+            exactPrinting
             autoAdd={keepAdding}
             closeups={closeups}
             paused={reviewing}
-            onAccept={(card) => setDraft((x) => addCard(x, card.name))}
+            onAccept={(card, copies) => filing.onAccept(card, copies)}
+            onUndo={printings ? filing.onUndo : undefined}
+            onCorrect={printings ? filing.onCorrect : undefined}
             onClose={onClose}
             onClear={async () => (await ask({ title: "Start the check over?", body: "The cards checked so far are cleared.", confirm: "Start over", danger: true })) && setDraft((x) => ({ ...x, cards: [] }))}
             clearNote="Asks first: the check starts over."

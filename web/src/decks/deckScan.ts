@@ -1,6 +1,19 @@
 // Scanning a physical deck (DeckScanPage, server/src/deck_scan.rs): the cards scanned so far,
 // one entry per physical card, kept on the device until the scan is saved as a new version.
 
+/**
+ * The printing a scanned card is, when the scanner read it (Read printings) or it was picked by
+ * hand. A box or deck box scan compares it with the printing Yama has filed (boxCheck.ts).
+ */
+export interface ScannedPrinting {
+  scryfall_id: string;
+  /** Set code and collector number, to name it. */
+  set: string;
+  number: string;
+  /** The finishes it comes in, so a copy changed to it keeps a finish it has. */
+  finishes?: string[];
+}
+
 /** One physical card scanned (or typed). */
 export interface ScannedCard {
   key: string;
@@ -9,6 +22,8 @@ export interface ScannedCard {
   at: number;
   /** Typed or fixed by hand, not read by the camera. */
   typed?: boolean;
+  /** Its printing, when known; absent, the card counts by name only. */
+  printing?: ScannedPrinting;
 }
 
 export interface ScanDraft {
@@ -54,19 +69,33 @@ export function sameCard(a: string, b: string): boolean {
 
 export const newDraft = (deckId: string, commanders: string[]): ScanDraft => ({ v: 1, deckId, cards: [], commanders });
 
-const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
+export const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`);
 
-export function addCard<D extends ScanDraft>(d: D, name: string, opts: { typed?: boolean; at?: number; key?: string } = {}): D {
-  const card: ScannedCard = { key: opts.key ?? newKey(), name, at: opts.at ?? Date.now(), ...(opts.typed ? { typed: true } : {}) };
+export function addCard<D extends ScanDraft>(d: D, name: string, opts: { typed?: boolean; at?: number; key?: string; printing?: ScannedPrinting } = {}): D {
+  const card: ScannedCard = { key: opts.key ?? newKey(), name, at: opts.at ?? Date.now(), ...(opts.typed ? { typed: true } : {}), ...(opts.printing ? { printing: opts.printing } : {}) };
   return { ...d, cards: [...d.cards, card] };
 }
 
 export const removeCard = <D extends ScanDraft>(d: D, key: string): D => ({ ...d, cards: d.cards.filter((c) => c.key !== key) });
 
-/** A misread card: the same physical card under the right name. */
+/** A misread card: the same physical card under the right name (its printing was another card's, so it goes). */
 export const fixCard = <D extends ScanDraft>(d: D, key: string, name: string): D => ({
   ...d,
-  cards: d.cards.map((c) => (c.key === key ? { ...c, name, typed: true } : c)),
+  cards: d.cards.map((c) => {
+    if (c.key !== key) return c;
+    const { printing: _was, ...rest } = c;
+    return { ...rest, name, typed: true };
+  }),
+});
+
+/** A card's printing read wrong, or picked by hand: null forgets it (the card counts by name). */
+export const setPrinting = <D extends ScanDraft>(d: D, key: string, printing: ScannedPrinting | null): D => ({
+  ...d,
+  cards: d.cards.map((c) => {
+    if (c.key !== key) return c;
+    const { printing: _was, ...rest } = c;
+    return printing ? { ...rest, printing } : rest;
+  }),
 });
 
 export function toggleCommander(d: ScanDraft, name: string): ScanDraft {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Container } from "../api";
-import { addCard, checkBox, loadBoxCheck, moveOps, newBoxCheck, storeBoxCheck, verdictFor, type BoxCheckDraft, type Row } from "./boxCheck";
+import { addCard, checkBox, fixOps, loadBoxCheck, moveOps, newBoxCheck, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type Row, type ScannedPrinting } from "./boxCheck";
 
 const box = (id: string, name: string, parent: string | null, kind = "box"): Container => ({ id, name, kind, copies: 0, parent_id: parent });
 const containers = [box("big", "Big box", null), box("bb", "Bulk Basic", "big"), box("red", "Bulk Red", null), box("deck", "Rohan", null, "deck")];
@@ -42,7 +42,7 @@ describe("scanning a box", () => {
     expect(line("Black Lotus")).toMatchObject({ unknown: 1, here: 0 });
     // Two Bolts: the loose copy first, then a box's; the deck box's copy stays put.
     expect(line("Lightning Bolt").elsewhere.map((s) => [s.from, s.take])).toEqual([["Loose (not filed)", 1], ["Bulk Red", 1]]);
-    expect(r.tally).toEqual({ scanned: 6, ok: 3, elsewhere: 2, unknown: 1, missing: 2, filed: 5 });
+    expect(r.tally).toEqual({ scanned: 6, ok: 3, wrong: 0, elsewhere: 2, unknown: 1, missing: 2, filed: 5 });
   });
 
   it("counts sections as inside only when asked", () => {
@@ -79,6 +79,98 @@ describe("scanning a box", () => {
     const r = row("Lightning Bolt", 4, "red");
     const ops = moveOps([{ row: r, take: 2 }], "big", (a) => `id:${a}`);
     expect(ops).toEqual([{ op_id: `id:move:${r.id}:2:big`, kind: "update", item_id: r.id, container_id: "big", split: 2 }]);
+  });
+});
+
+// Bryan, 5 Dec 2026: "It's inevitable that the wrong printing is going to get put in the wrong box."
+describe("scanning a box with its printings read", () => {
+  const p = (id: string, set: string, number: string, finishes?: string[]): ScannedPrinting => ({ scryfall_id: id, set, number, ...(finishes ? { finishes } : {}) });
+  const C21 = p("sol-c21", "c21", "263");
+  const CMM = p("sol-cmm", "cmm", "410", ["nonfoil", "foil"]);
+  const ETCHED = p("sol-etch", "cmm", "650", ["etched"]);
+  const sol = (qty: number, container: string | null, printing: ScannedPrinting, extra: Partial<Row> = {}) =>
+    row("Sol Ring", qty, container, { scryfall_id: printing.scryfall_id, set_code: printing.set, collector_number: printing.number, ...extra });
+  const read = (...ps: (ScannedPrinting | null)[]) =>
+    ps.reduce((d, pr, i) => addCard(d, "Sol Ring", { at: i + 1, key: `k${i}`, ...(pr ? { printing: pr } : {}) }), newBoxCheck("big")).cards;
+
+  it("matches the printing filed here first", () => {
+    const r = checkBox("big", true, read(CMM), [sol(1, "big", C21), sol(1, "big", CMM)], containers);
+    expect(r.lines[0]).toMatchObject({ ok: 1, wrong: [], missing: 1 });
+    expect(r.lines[0]!.missingRows[0]!.row.scryfall_id).toBe("sol-c21");
+  });
+
+  it("calls a copy filed here as another printing wrong, and changes its printing when Yama has no other", () => {
+    const here = sol(1, "big", C21);
+    const r = checkBox("big", true, read(CMM), [here], containers);
+    expect(r.lines[0]).toMatchObject({ ok: 0, missing: 0, unknown: 0, elsewhere: [] });
+    expect(r.lines[0]!.wrong).toEqual([{ scanned: CMM, row: here }]);
+    expect(r.tally).toMatchObject({ wrong: 1, ok: 0, missing: 0 });
+    expect(verdictFor(r.lines[0])).toMatchObject({ kind: "wrong", detail: "It's CMM #410; Yama has it here as C21 #263. Fix it below." });
+    expect(fixOps(r.lines[0]!.wrong, (a) => `id:${a}`)).toEqual([
+      { op_id: `id:reprint:${here.id}:sol-cmm::1`, kind: "update", item_id: here.id, scryfall_id: "sol-cmm", split: 1 },
+    ]);
+  });
+
+  it("swaps two copies filed in each other's places", () => {
+    // Yama: C21 in the big box, CMM in Bulk Red. In the box: the CMM copy.
+    const here = sol(1, "big", C21);
+    const there = sol(1, "red", CMM);
+    const r = checkBox("big", true, read(CMM), [here, there], containers);
+    const w = r.lines[0]!.wrong[0]!;
+    expect(w.swap).toMatchObject({ row: there, from: "Bulk Red" });
+    expect(r.lines[0]!.elsewhere).toEqual([]);
+    expect(verdictFor(r.lines[0]).detail).toBe("It's CMM #410; Yama has C21 #263 here and CMM #410 in Bulk Red. Swap them below.");
+    const ops = fixOps([w], (a) => a);
+    expect(ops).toEqual([
+      { op_id: `swap-in:${here.id}:sol-cmm:${there.id}:1`, kind: "update", item_id: there.id, container_id: "big", split: 1 },
+      { op_id: `swap-out:${here.id}:sol-cmm:${there.id}:1`, kind: "update", item_id: here.id, container_id: "red", split: 1 },
+    ]);
+  });
+
+  it("swaps into the section the wrong copy was filed in, and out to loose", () => {
+    const here = sol(1, "bb", C21);
+    const loose = sol(1, null, CMM);
+    const [inOp, outOp] = fixOps(checkBox("big", true, read(CMM), [here, loose], containers).lines[0]!.wrong, (a) => a);
+    expect(inOp).toMatchObject({ item_id: loose.id, container_id: "bb" });
+    expect(outOp).toMatchObject({ item_id: here.id, container_id: null });
+  });
+
+  it("gives two fixes of one row their own op ids, and keeps a finish the new printing comes in", () => {
+    const here = sol(2, "big", C21, { finish: "foil" });
+    const r = checkBox("big", true, read(ETCHED, ETCHED), [here], containers);
+    const ops = fixOps(r.lines[0]!.wrong, (a) => a);
+    expect(ops.map((o) => o.op_id)).toEqual([`reprint:${here.id}:sol-etch::1`, `reprint:${here.id}:sol-etch::2`]);
+    expect(ops[0]).toMatchObject({ scryfall_id: "sol-etch", finish: "etched", split: 1 });
+    // A foil copy changed to a printing that comes in foil keeps its finish.
+    expect(fixOps(checkBox("big", true, read(CMM), [sol(1, "big", C21, { finish: "foil" })], containers).lines[0]!.wrong, (a) => a)[0]).not.toHaveProperty("finish");
+  });
+
+  it("counts a card whose printing wasn't read by name, never as wrong", () => {
+    const r = checkBox("big", true, read(null), [sol(1, "big", C21)], containers);
+    expect(r.lines[0]).toMatchObject({ ok: 1, wrong: [], missing: 0 });
+  });
+
+  it("brings the scanned printing from elsewhere before another printing, and files another as the one read", () => {
+    const exact = sol(1, "deck", CMM);
+    const other = sol(1, null, C21);
+    // The loose copy comes first by name, but the deck box's is the printing read.
+    expect(checkBox("big", true, read(CMM), [exact, other], containers).lines[0]!.elsewhere).toEqual([{ row: exact, take: 1, from: "Rohan" }]);
+    const moved = checkBox("big", true, read(CMM), [other], containers).lines[0]!;
+    expect(moved.elsewhere).toEqual([{ row: other, take: 1, from: "Loose (not filed)", as: CMM }]);
+    expect(moveOps(moved.elsewhere, "big", (a) => a)).toEqual([
+      { op_id: `move:${other.id}:1:big:as:sol-cmm`, kind: "update", item_id: other.id, container_id: "big", split: 1, scryfall_id: "sol-cmm" },
+    ]);
+  });
+
+  it("offers the printing read for a card Yama hasn't got", () => {
+    const r = checkBox("big", true, read(CMM, CMM, null), [], containers);
+    expect(r.lines[0]).toMatchObject({ unknown: 3, unknownPrintings: [CMM] });
+  });
+
+  it("forgets a printing picked wrong", () => {
+    const d = addCard(newBoxCheck("big"), "Sol Ring", { key: "a", printing: CMM });
+    expect(setPrinting(d, "a", C21).cards[0]!.printing).toEqual(C21);
+    expect(setPrinting(d, "a", null).cards[0]).not.toHaveProperty("printing");
   });
 });
 

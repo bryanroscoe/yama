@@ -1,0 +1,22 @@
+/* Wrong printings found while scanning (PrintingFixes.tsx): each copy's line, its fixes at the end. */
+.printing-fixes h2 {
+  margin: 0;
+}
+.printing-fixes-list > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 4px 0;
+}
+/* Picking a scanned card's printing by hand: one button a printing. */
+.printing-choice-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
