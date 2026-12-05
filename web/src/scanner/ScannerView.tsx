@@ -826,7 +826,10 @@ const sheenFinish = (f: Found, p: Printing | null, finish: ScanFinish, bySheen: 
  * person's). Null, no tie, when that differs between the printings weighed (a foil by its sheen,
  * among printings some of which have no text box and keep the finish chosen).
  */
-const tieFinishOf = (f: Found, pool: readonly Printing[], base: ScanFinish, bySheen: boolean): ScanFinish | null => {
+const tieFinishOf = (f: Found, pool: readonly Printing[], base: ScanFinish, bySheen: boolean, mark: FinishMark | null = f.lineMark ?? null): ScanFinish | null => {
+  // The collector line's mark decides the finish over the sheen (`sheenFinish`), for printings that
+  // come in both finishes: weighed in it where all of them do (Codex review of #242).
+  if (bySheen && base === "nonfoil" && !f.finishSet && mark) return pool.every((p) => p.finishes.includes("foil") && p.finishes.includes("nonfoil")) ? mark : null;
   const foil = bySheen && base === "nonfoil" && (f.finishSet ? f.finishSet === "foil" : !!f.foil?.foil);
   if (!foil) return base;
   return pool.every((p) => hasTextBox(treatmentOf(p))) ? "foil" : null;
@@ -2766,7 +2769,7 @@ function ScannerScreen({
     const pool = f.options.filter((p) => !readsOther(seq, p.scryfall_id));
     // A read naming a printing outside the list (the set lock's or the border's): it may be that one.
     // (In the finish it would be filed in: a foil by its sheen is weighed at foil prices.)
-    const tf = tieFinishOf(f, pool, finish, foilBySheen);
+    const tf = tieFinishOf(f, pool, finish, foilBySheen, f.lineMark !== undefined ? f.lineMark : lineMarkOf(seq, f.foil));
     const tie = tf == null || readsOutside(seq) ? null : priceTie(pool, tf);
     f.rec?.note("priceTie", tie ? { id: tie.printing.scryfall_id, low: tie.low, high: tie.high } : { tied: false, pool: pool.length });
     if (!tie || tf == null) return;
@@ -2784,7 +2787,7 @@ function ScannerScreen({
     if (!f || f.how !== "price" || !f.chosen || !f.options || f.tieFinish === undefined) return;
     const seq = foundSeq.current;
     const pool = f.options.filter((p) => !readsOther(seq, p.scryfall_id));
-    const tf = tieFinishOf(f, pool, finish, foilBySheen);
+    const tf = tieFinishOf(f, pool, finish, foilBySheen, f.lineMark !== undefined ? f.lineMark : lineMarkOf(seq, f.foil));
     if (f.tieFinish === tf) return;
     const tie = tf == null || readsOutside(seq) || unreadOnly(seq) ? null : priceTie(pool, tf);
     f.rec?.note("priceTie", tie ? { id: tie.printing.scryfall_id, low: tie.low, high: tie.high, refinish: tf } : { tied: false, refinish: tf });
@@ -4553,7 +4556,8 @@ function ScannerScreen({
       const card = st.filed;
       const how: Found["how"] = st.how;
       // Its printings, for Wrong printing from the receipt.
-      const done: Found = { ...f, options: st.options ?? f.options, chosen: c, how, sure: how !== "picked", settledId: how !== "picked" ? c.scryfall_id : undefined };
+      // (With the mark its finish was settled by: "+1 copy" and Wrong printing go by it too; Codex review of #242.)
+      const done: Found = { ...f, options: st.options ?? f.options, chosen: c, how, sure: how !== "picked", settledId: how !== "picked" ? c.scryfall_id : undefined, lineMark: markNow() };
       const label = `${c.name} (${c.set_code.toUpperCase()} ${c.collector_number})`;
       if (!st.save) {
         // Settled: its records and photo now (the photo's label is the printing it settled on; a
@@ -4761,7 +4765,7 @@ function ScannerScreen({
       if (tieRef.current && !typed && opts.sameArt && !ev.pointsOutside() && !ev.onlyUnread) {
         const weighed = pool.filter((p) => !ev.pointsAway(p.scryfall_id));
         // (In the finish it's filed in, with Foil by its sheen as it was when it was scanned.)
-        const tf = tieFinishOf(f, weighed, wanted, bySheen);
+        const tf = tieFinishOf(f, weighed, wanted, bySheen, lineFinish(ev.markVotes, f.foil));
         const tie = tf == null ? null : priceTie(weighed, tf);
         f.rec?.note("priceTie", tie ? { id: tie.printing.scryfall_id, low: tie.low, high: tie.high, later: true } : { tied: false, later: true });
         if (tie && settleRow(tie.printing, "price")) return;

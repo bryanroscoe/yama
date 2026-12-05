@@ -450,6 +450,21 @@ describe("tie by price (opt-in)", () => {
     expect(accepted).toEqual([]);
   });
 
+  it("weighs a tie in the finish the line's star files it in, not the sheen's (Codex review of #242)", async () => {
+    localStorage.setItem("yama.scan.tieByPrice", "1");
+    // Two printings of one set, tied in regular; in foil only one has a price. The line shows the
+    // star but no number, so the tie is weighed in foil, and doesn't tie.
+    state.printings = [
+      printing("p-a", "woc", "145", "2023-09-08", { usd: 1.0, finishes: ["nonfoil", "foil"], usd_foil: 3 }),
+      printing("p-b", "woc", "301", "2023-09-08", { usd: 1.1, finishes: ["nonfoil", "foil"] }),
+    ];
+    state.line = "WOC * EN";
+    const { accepted } = scanner({ autoAdd: true, foilBySheen: true });
+    await scanPhoto();
+    await until(() => document.body.textContent?.includes("Arcane Signet: tap its printing"), "the picker");
+    expect(accepted).toEqual([]);
+  });
+
   it("settles a provisional row by price too", async () => {
     localStorage.setItem("yama.scan.tieByPrice", "1");
     localStorage.setItem("yama.scan.cardFirst", "1");
