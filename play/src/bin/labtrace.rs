@@ -22,8 +22,9 @@
 //! --difficulty overrides the schedule line's level (the replay is then a different game).
 //! The game plays with the engine's loop detection, as `lab` and live games do since 13 Nov 2026;
 //! --no-loops plays without it, as `lab --no-loops` and every earlier run did (a different game,
-//! once a loop is found). Like `lab`, it gives no seat any combos, so a server game in which a
-//! seat was told its list's combos need not trace the same.
+//! once a loop is found). Like `lab`, it tells each seat the combos frozen with its deck in
+//! <deck id>.combos.json (`yama_play::lab::COMBOS_FILE`), as the server's lab games do, so a
+//! server game whose seats were told combos traces the same when those files are there.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
@@ -49,7 +50,6 @@ use engine::types::zones::Zone;
 use phase_ai::auto_play::eligible_ai_decision;
 use phase_ai::config::{AiConfig, AiDifficulty, Platform, create_config_for_players};
 use phase_ai::search::choose_action_with_issued_contract;
-use phase_ai::session::AiSession;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 use yama_play::Engine;
@@ -275,7 +275,13 @@ fn run() -> i32 {
         difficulty = AiDifficulty::from_label(d);
     }
     let engine = Engine::load(&args.card_data).expect("card data");
-    let decks: Vec<_> = spec.decks.iter().map(|id| load_deck(&engine, &args.decks_root, id).expect("deck").0).collect();
+    let loaded: Vec<_> = spec.decks.iter().map(|id| load_deck(&engine, &args.decks_root, id).expect("deck")).collect();
+    for (seat, l) in loaded.iter().enumerate().filter(|(_, l)| l.frozen > 0) {
+        let planned = l.combos.iter().filter(|c| c.plan.is_some()).count();
+        let told = l.combos.len();
+        println!("seat {seat} is told {told} combo{} from its combos file ({planned} with a plan, {} left out)", if told == 1 { "" } else { "s" }, l.frozen - told);
+    }
+    let (decks, combos): (Vec<_>, Vec<_>) = loaded.into_iter().map(|l| (l.deck, l.combos)).unzip();
     let focus: Option<u8> = args.focus.as_ref().and_then(|f| spec.decks.iter().position(|d| d.contains(f.as_str())).map(|i| i as u8));
     println!("game {} seed {} difficulty {} decks {:?} focus seat {:?}", spec.game, spec.seed, spec.difficulty, spec.decks, focus);
 
@@ -300,7 +306,8 @@ fn run() -> i32 {
     let seats: HashSet<PlayerId> = (0..players).map(PlayerId).collect();
     let configs: HashMap<PlayerId, AiConfig> =
         (0..players).map(|i| (PlayerId(i), create_config_for_players(difficulty, Platform::Native, players).into_measurement(spec.seed))).collect();
-    let session = AiSession::arc_from_game(&state);
+    // As `lab` and the server's lab games do: each seat told the combos frozen with its deck.
+    let session = yama_play::lab::ai_session(&state, &combos);
     let mut rng = StdRng::seed_from_u64(spec.seed ^ 0x9e37_79b9_7f4a_7c15);
 
     let mut actions = 0usize;

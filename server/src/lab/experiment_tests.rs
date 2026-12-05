@@ -2871,4 +2871,20 @@ async fn a_runs_lists_are_frozen_with_the_combos_known_in_them() {
     assert_eq!(spec.variant.as_ref().unwrap().combos, [combo("ring-mystic", &["Elvish Mystic", "Sol Ring"]), ring_forest.clone()]);
     assert_eq!(spec.opponents.len(), 3);
     assert!(spec.opponents.iter().all(|o| o.list.combos == [ring_forest.clone()]));
+
+    // One game's view prints each seat's frozen combos as the command-line runners read them
+    // from <deck id>.combos.json (`yama_play::lab::load_deck`).
+    let st = crate::testutil::state_with(crate::testutil::config(), pool.clone()).await;
+    let game: String = sqlx::query_scalar("SELECT game FROM lab_experiment_games WHERE experiment_id = ? AND game LIKE '%-variant' ORDER BY ord LIMIT 1")
+        .bind(&d.item.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let args = json!({"id": d.item.id, "game": game});
+    let one = crate::mcp::tools::call(&st, &user("bryan", false), &crate::mcp::Via::Key, "list_lab_games", &args).await.unwrap();
+    let mut lines = one.lines();
+    lines.find(|l| l.starts_with("Seat ") && l.ends_with(" combos (variant.combos.json):")).unwrap_or_else(|| panic!("{one}"));
+    let printed: Vec<LabCombo> = serde_json::from_str(lines.next().unwrap()).unwrap();
+    assert_eq!(printed, spec.variant.as_ref().unwrap().combos);
+    assert_eq!(one.matches(" combos (").count(), 4, "every seat's list has combos: {one}");
 }

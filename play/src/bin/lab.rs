@@ -67,7 +67,18 @@
 //! loop nobody wins is a draw), since 13 Nov 2026; result lines carry the engine label with
 //! "+loops". --no-loops plays without it, as every run before did; its result lines carry the
 //! label without "+loops", so the two are never pooled. (--loops is still accepted and changes
-//! nothing.) This runner gives no seat any combos: only the server knows a list's.
+//! nothing.)
+//!
+//! Combos. A deck whose list the server froze with combos (a lab run's `LabList::combos`) has
+//! them beside it as <deck id>.combos.json (`yama_play::lab::COMBOS_FILE`; MCP `list_lab_games`
+//! with `game` prints it): each seat playing that deck is told them, with any plan rehearsed
+//! before the run, exactly as the server's lab games tell theirs (`yama_play::lab::seat_combos`),
+//! so such a game replays the same here. A deck without the file plays without combos, as server
+//! games of lists with none do. A combos file that doesn't parse is a deck error. Combos don't
+//! change the engine label, on the server or here, and the result line doesn't say whether a
+//! seat had them: like a deck's .txt, a combos file is an input of the run, so adding, changing
+//! or removing one between a run's games (a --skip-done resume) mixes two kinds of game in one
+//! results file. Start a new --out instead.
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -86,7 +97,7 @@ use yama_play::lab::{
     self, DECK_ERRORS, GameOptions, GameResult, GameSpec, Live, MAX_TURN_ACTIONS, RUNNER, STACK, card_data_hash, load_deck,
     thread_cpu_secs,
 };
-use yama_play::{Engine, SeatDeck};
+use yama_play::{Engine, SeatCombo, SeatDeck};
 
 /// Wall-clock seconds without a single move (an AI action or a settled contest) after which a game
 /// counts as stuck inside one engine or AI step. A normal step takes well under a second; the
@@ -342,7 +353,8 @@ fn done_games(path: &Path, retry_before: Option<u64>) -> std::io::Result<Done> {
 struct Shared {
     engine: Engine,
     jobs: Vec<(Job, AiDifficulty)>,
-    decks: HashMap<String, Result<SeatDeck, String>>,
+    /// Each deck, with what the seats playing it are told of its combos.
+    decks: HashMap<String, Result<(SeatDeck, Vec<SeatCombo>), String>>,
     card_data: String,
     next: AtomicUsize,
     /// Set after a hung game: workers start no new games, so the process can restart cleanly.
@@ -431,10 +443,15 @@ fn run_job(shared: &Shared, index: usize, job: &Job, difficulty: AiDifficulty, l
     let started = Instant::now();
     // Games whose decks didn't load are taken out before any game starts; this is a safeguard.
     let mut decks = Vec::with_capacity(job.decks.len());
+    // By seat, as the server's lab games tell them (`GameOptions::combos`).
+    let mut combos = Vec::with_capacity(job.decks.len());
     let mut problems = Vec::new();
     for id in &job.decks {
         match shared.decks.get(id) {
-            Some(Ok(d)) => decks.push(d.clone()),
+            Some(Ok((d, c))) => {
+                decks.push(d.clone());
+                combos.push(c.clone());
+            }
             Some(Err(e)) => problems.push(e.clone()),
             None => problems.push(format!("{id}: not loaded")),
         }
@@ -455,7 +472,7 @@ fn run_job(shared: &Shared, index: usize, job: &Job, difficulty: AiDifficulty, l
         hang_after: (fault == Some(Fault::Hang)).then_some(30),
         llm: shared.llm.clone(),
         loops: shared.loops,
-        combos: Vec::new(),
+        combos,
     };
     let report = lab::play_game_isolated(&shared.engine, job, difficulty, decks, &shared.card_data, &opts, live);
     for note in &report.notes {
@@ -463,6 +480,23 @@ fn run_job(shared: &Shared, index: usize, job: &Job, difficulty: AiDifficulty, l
     }
     let r = &report.result;
     Finished { index, line: r.to_line(), end: r.end.as_str(), turns: r.turns, secs: report.secs }
+}
+
+/// What a deck's combos file told its seats: how many combos, how many with a plan rehearsed
+/// before the run, and how many it left out as the server does (`Engine::resolve_combos`).
+fn combos_note(l: &lab::LoadedDeck) -> String {
+    let planned = l.combos.iter().filter(|c| c.plan.is_some()).count();
+    let left_out = l.frozen - l.combos.len();
+    let mut note = format!("{} from its combos file, {planned} with a plan rehearsed before the run", combos_count(l.combos.len()));
+    if left_out > 0 {
+        note += &format!(", {left_out} left out as the server leaves them out (a card not on the list or unknown to the engine, a repeat, or past the 100 a seat is given)");
+    }
+    note
+}
+
+/// "1 combo", "2 combos".
+fn combos_count(n: usize) -> String {
+    format!("{n} combo{}", if n == 1 { "" } else { "s" })
 }
 
 /// The line written for a game the watchdog gave up on, with everything its thread had shown.
@@ -651,19 +685,27 @@ fn run_batch(args: &Args) -> anyhow::Result<Exit> {
     let ids: std::collections::BTreeSet<&String> = jobs.iter().flat_map(|(j, _)| &j.decks).collect();
     let mut decks = HashMap::new();
     let mut bad = 0;
+    let mut with_combos = 0;
     for id in ids {
         let loaded = load_deck(&engine, &args.decks_root, id);
         match &loaded {
-            Ok((_, count)) if *count != 100 => eprintln!("lab: warning: {id} has {count} cards, not 100"),
-            Ok(_) => {}
+            Ok(l) => {
+                if l.count != 100 {
+                    eprintln!("lab: warning: {id} has {} cards, not 100", l.count);
+                }
+                if l.frozen > 0 {
+                    with_combos += 1;
+                    eprintln!("lab: {id}: {}", combos_note(l));
+                }
+            }
             Err(e) => {
                 bad += 1;
                 eprintln!("lab: deck error: {e}");
             }
         }
-        decks.insert(id.clone(), loaded.map(|(d, _)| d));
+        decks.insert(id.clone(), loaded.map(|l| (l.deck, l.combos)));
     }
-    eprintln!("lab: {} decks loaded, {bad} with errors", decks.len());
+    eprintln!("lab: {} decks loaded, {bad} with errors, {with_combos} with combos", decks.len());
     if bad == decks.len() {
         // Almost always a wrong --decks-root or mount.
         anyhow::bail!(

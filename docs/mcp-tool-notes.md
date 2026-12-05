@@ -59,8 +59,10 @@ game updates and existing member mappings are reused.
   Forge has its own queue. Admins also see how many earlier Phase games are ahead in the
   shared queue. Other accounts' runs and decks are never shown.
 - A game replays move for move from its schedule line on the same engine build
-  (`list_lab_games` with `game`), unless a seat was told its list's combos (the server
-  freezes them with the run; the command-line runner can't be given them yet).
+  (`list_lab_games` with `game`). A list the server froze with combos is printed with them
+  as JSON: saved beside the list as `<deck id>.combos.json`, the command-line `lab` and
+  `labtrace` runners (built since 5 Dec 2026; older ones ignore the file) tell that seat the
+  same combos and plans.
 
 ## Shopping (`get_shopping_trip`, `set_shopping_rules`, `set_store_preference`, `check_stores`)
 
