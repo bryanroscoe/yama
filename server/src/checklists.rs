@@ -314,6 +314,8 @@ struct Mark {
     uid: String,
     /// The ids of the step's last [`RECENT_OPS`] ops, oldest first.
     recent: Vec<String>,
+    /// Who made the mark: None for the person, "assistant" for `mark_checklist`.
+    by: Option<String>,
 }
 
 fn recent_of(json: &str) -> Vec<String> {
@@ -327,8 +329,8 @@ async fn insert_steps(tx: &mut Transaction<'_, Sqlite>, checklist: &str, owner: 
         let cards = serde_json::to_string(&s.cards).map_err(anyhow::Error::from)?;
         let recent = serde_json::to_string(&mark.recent).map_err(anyhow::Error::from)?;
         sqlx::query(
-            "INSERT INTO checklist_steps (checklist_id, owner_id, id, uid, pos, section, why, cards, status, note, marked_at, marked_op, recent_ops)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO checklist_steps (checklist_id, owner_id, id, uid, pos, section, why, cards, status, note, marked_at, marked_op, recent_ops, marked_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(checklist)
         .bind(owner)
@@ -343,6 +345,7 @@ async fn insert_steps(tx: &mut Transaction<'_, Sqlite>, checklist: &str, owner: 
         .bind(&mark.marked_at)
         .bind(&mark.marked_op)
         .bind(recent)
+        .bind(&mark.by)
         .execute(&mut **tx)
         .await?;
     }
@@ -445,17 +448,18 @@ pub async fn replace(pool: &SqlitePool, owner: &str, id: &str, new: &NewChecklis
         return Err(AppError::NotFound("checklist"));
     }
     check_room(&mut tx, owner, Some(id), new.steps.len()).await?;
-    let old: Vec<(String, String, String, String, Option<String>, Option<String>, String, String)> =
-        sqlx::query_as("SELECT id, cards, status, note, marked_at, marked_op, uid, recent_ops FROM checklist_steps WHERE checklist_id = ? AND owner_id = ?")
+    #[allow(clippy::type_complexity)]
+    let old: Vec<(String, String, String, String, Option<String>, Option<String>, String, String, Option<String>)> =
+        sqlx::query_as("SELECT id, cards, status, note, marked_at, marked_op, uid, recent_ops, marked_by FROM checklist_steps WHERE checklist_id = ? AND owner_id = ?")
             .bind(id)
             .bind(owner)
             .fetch_all(&mut *tx)
             .await?;
     let old: HashMap<String, (Vec<String>, Mark)> = old
         .into_iter()
-        .map(|(step, cards, status, note, marked_at, marked_op, uid, recent)| {
+        .map(|(step, cards, status, note, marked_at, marked_op, uid, recent, by)| {
             let cards: Vec<Card> = serde_json::from_str(&cards).unwrap_or_default();
-            (step, (action_of(&cards), Mark { status, note, marked_at, marked_op, uid, recent: recent_of(&recent) }))
+            (step, (action_of(&cards), Mark { status, note, marked_at, marked_op, uid, recent: recent_of(&recent), by }))
         })
         .collect();
     let mut kept = HashMap::new();
@@ -563,6 +567,8 @@ pub struct Step {
     pub status: String,
     pub note: String,
     pub marked_at: Option<String>,
+    /// Who made the mark: None for the person, "assistant" for `mark_checklist`.
+    pub marked_by: Option<String>,
 }
 
 /// What Yama's card data says about a card on a checklist.
@@ -603,7 +609,7 @@ impl Step {
             })
             .collect();
         json!({"id": self.id, "uid": self.uid, "pos": self.pos, "section": self.section, "why": self.why, "cards": cards,
-               "status": self.status, "note": self.note, "marked_at": self.marked_at})
+               "status": self.status, "note": self.note, "marked_at": self.marked_at, "marked_by": self.marked_by})
     }
 }
 
@@ -617,8 +623,9 @@ pub async fn head(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<Option<
 
 /// A checklist's steps in order, with their cards found in Yama's card data.
 pub async fn steps(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<Vec<Step>> {
-    let rows: Vec<(String, String, i64, String, String, String, String, String, Option<String>)> = sqlx::query_as(
-        "SELECT id, uid, pos, section, why, cards, status, note, marked_at FROM checklist_steps WHERE checklist_id = ? AND owner_id = ? ORDER BY pos, id",
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(String, String, i64, String, String, String, String, String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT id, uid, pos, section, why, cards, status, note, marked_at, marked_by FROM checklist_steps WHERE checklist_id = ? AND owner_id = ? ORDER BY pos, id",
     )
     .bind(id)
     .bind(owner)
@@ -629,7 +636,7 @@ pub async fn steps(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<Vec<St
     Ok(rows
         .into_iter()
         .zip(parsed)
-        .map(|((id, uid, pos, section, why, _, status, note, marked_at), cards)| Step {
+        .map(|((id, uid, pos, section, why, _, status, note, marked_at, marked_by), cards)| Step {
             id,
             uid,
             pos,
@@ -645,6 +652,7 @@ pub async fn steps(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<Vec<St
             status,
             note,
             marked_at,
+            marked_by,
         })
         .collect())
 }
@@ -779,21 +787,29 @@ fn parse_op(v: &Value, now: DateTime<Utc>) -> Result<MarkOp, String> {
 /// nothing; an op the step has seen (its mark's op, or one of its last [`RECENT_OPS`]) is a
 /// duplicate, so a late retry can't win twice; an op for a step the checklist doesn't have, or for a step a
 /// replace has changed since (its `uid`), or one that doesn't parse, is rejected while the others
-/// still apply. Returns each op's result and
-/// the marks now on every step the ops named that exists. NotFound for another account's checklist.
-pub async fn apply_marks(pool: &SqlitePool, owner: &str, id: &str, ops: &[Value]) -> AppResult<(Vec<MarkResult>, Vec<Value>)> {
+/// still apply. `by` is who made them: None for the person, "assistant" for `mark_checklist`; a
+/// mark that wins records it. Returns each op's result and the marks now on every step the ops
+/// named that exists. NotFound for another account's checklist.
+pub async fn apply_marks(pool: &SqlitePool, owner: &str, id: &str, ops: &[Value], by: Option<&str>) -> AppResult<(Vec<MarkResult>, Vec<Value>)> {
     if ops.is_empty() {
         return Err(bad("ops is empty: send at least one mark"));
     }
     if ops.len() > MAX_MARKS {
         return Err(bad(format!("at most {MAX_MARKS} marks at a time; send the rest in another request")));
     }
-    let clock = Utc::now();
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM checklists WHERE id = ? AND owner_id = ?").bind(id).bind(owner).fetch_optional(&mut *tx).await?;
     if exists.is_none() {
         return Err(AppError::NotFound("checklist"));
     }
+    let out = apply_in(&mut tx, owner, id, ops, by).await?;
+    tx.commit().await?;
+    Ok(out)
+}
+
+/// [`apply_marks`] inside a transaction that has checked the checklist is the owner's.
+async fn apply_in(tx: &mut Transaction<'_, Sqlite>, owner: &str, id: &str, ops: &[Value], by: Option<&str>) -> AppResult<(Vec<MarkResult>, Vec<Value>)> {
+    let clock = Utc::now();
     let parsed: Vec<(Option<String>, Result<MarkOp, String>)> = ops
         .iter()
         .map(|v| {
@@ -806,18 +822,19 @@ pub async fn apply_marks(pool: &SqlitePool, owner: &str, id: &str, ops: &[Value]
         })
         .collect();
     let named: Vec<&str> = parsed.iter().filter_map(|(_, op)| op.as_ref().ok().map(|o| o.step.as_str())).collect();
-    let rows: Vec<(String, String, String, Option<String>, Option<String>, String, String)> = sqlx::query_as(
-        "SELECT id, status, note, marked_at, marked_op, uid, recent_ops FROM checklist_steps
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(String, String, String, Option<String>, Option<String>, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT id, status, note, marked_at, marked_op, uid, recent_ops, marked_by FROM checklist_steps
           WHERE checklist_id = ? AND owner_id = ? AND id IN (SELECT value FROM json_each(?))",
     )
     .bind(id)
     .bind(owner)
     .bind(serde_json::to_string(&named).map_err(anyhow::Error::from)?)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?;
     let mut marks: HashMap<String, Mark> = rows
         .into_iter()
-        .map(|(step, status, note, marked_at, marked_op, uid, recent)| (step, Mark { status, note, marked_at, marked_op, uid, recent: recent_of(&recent) }))
+        .map(|(step, status, note, marked_at, marked_op, uid, recent, by)| (step, Mark { status, note, marked_at, marked_op, uid, recent: recent_of(&recent), by }))
         .collect();
     let mut touched: Vec<String> = Vec::new();
     let mut changed: Vec<String> = Vec::new();
@@ -873,6 +890,7 @@ pub async fn apply_marks(pool: &SqlitePool, owner: &str, id: &str, ops: &[Value]
         mark.note = op.note;
         mark.marked_at = Some(op.at.to_rfc3339_opts(SecondsFormat::Millis, true));
         mark.marked_op = Some(op.op_id.clone());
+        mark.by = by.map(str::to_string);
         if !changed.contains(&op.step) {
             changed.push(op.step);
         }
@@ -880,31 +898,124 @@ pub async fn apply_marks(pool: &SqlitePool, owner: &str, id: &str, ops: &[Value]
     }
     for step in &touched {
         let m = &marks[step];
-        sqlx::query("UPDATE checklist_steps SET status = ?, note = ?, marked_at = ?, marked_op = ?, recent_ops = ? WHERE checklist_id = ? AND owner_id = ? AND id = ?")
-            .bind(&m.status)
-            .bind(&m.note)
-            .bind(&m.marked_at)
-            .bind(&m.marked_op)
-            .bind(serde_json::to_string(&m.recent).map_err(anyhow::Error::from)?)
-            .bind(id)
-            .bind(owner)
-            .bind(step)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE checklist_steps SET status = ?, note = ?, marked_at = ?, marked_op = ?, recent_ops = ?, marked_by = ? WHERE checklist_id = ? AND owner_id = ? AND id = ?",
+        )
+        .bind(&m.status)
+        .bind(&m.note)
+        .bind(&m.marked_at)
+        .bind(&m.marked_op)
+        .bind(serde_json::to_string(&m.recent).map_err(anyhow::Error::from)?)
+        .bind(&m.by)
+        .bind(id)
+        .bind(owner)
+        .bind(step)
+        .execute(&mut **tx)
+        .await?;
     }
     let at = now();
     if !changed.is_empty() {
-        sqlx::query("UPDATE checklists SET updated_at = ? WHERE id = ? AND owner_id = ?").bind(&at).bind(id).bind(owner).execute(&mut *tx).await?;
+        sqlx::query("UPDATE checklists SET updated_at = ? WHERE id = ? AND owner_id = ?").bind(&at).bind(id).bind(owner).execute(&mut **tx).await?;
     }
-    tx.commit().await?;
     let steps = order
         .iter()
         .map(|step| {
             let m = &marks[step];
-            json!({"id": step, "uid": m.uid, "status": m.status, "note": m.note, "marked_at": m.marked_at})
+            let mut v = json!({"id": step, "uid": m.uid, "status": m.status, "note": m.note, "marked_at": m.marked_at});
+            // Left out for the person's own (most) marks.
+            if let Some(by) = &m.by {
+                v["marked_by"] = json!(by);
+            }
+            v
         })
         .collect();
     Ok((results, steps))
+}
+
+/// Which of a checklist's steps an assistant marks (`mark_checklist`).
+pub enum Chosen<'a> {
+    /// These steps, by id.
+    Steps(&'a [String]),
+    /// Every step still open.
+    AllOpen,
+}
+
+/// What [`assistant_marks`] did.
+#[derive(Debug, PartialEq)]
+pub struct Marked {
+    /// Steps whose mark it set.
+    pub applied: Vec<String>,
+    /// Steps it named that already carried exactly that mark and note (nothing to do).
+    pub unchanged: Vec<String>,
+    /// Steps whose tick is timed after now (a device clock running ahead): the tick stands.
+    pub kept: Vec<String>,
+}
+
+/// Mark steps of one of the owner's checklists for them, as an assistant: the person said the
+/// physical work is finished. Each step gets the mark through the same last-writer-wins path as
+/// a tick, timed now and recorded as the assistant's, so it survives a replace just as a tick
+/// does and a tick made after it wins. `note` replaces the step's note; None keeps it. Refused
+/// whole, before anything changes, when a named step isn't on the checklist. NotFound for another
+/// account's checklist.
+pub async fn assistant_marks(pool: &SqlitePool, owner: &str, id: &str, chosen: Chosen<'_>, status: &str, note: Option<&str>) -> AppResult<Marked> {
+    if !STATUSES.contains(&status) {
+        return Err(bad("mark is open, done, skipped or missing"));
+    }
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM checklists WHERE id = ? AND owner_id = ?").bind(id).bind(owner).fetch_optional(&mut *tx).await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound("checklist"));
+    }
+    let rows: Vec<(String, String, String)> = sqlx::query_as("SELECT id, status, note FROM checklist_steps WHERE checklist_id = ? AND owner_id = ? ORDER BY pos, id")
+        .bind(id)
+        .bind(owner)
+        .fetch_all(&mut *tx)
+        .await?;
+    let by_id: HashMap<&str, (&str, &str)> = rows.iter().map(|(s, st, n)| (s.as_str(), (st.as_str(), n.as_str()))).collect();
+    let named: Vec<&str> = match chosen {
+        Chosen::Steps(list) => {
+            let mut seen = HashSet::new();
+            let unknown: Vec<&str> = list.iter().map(String::as_str).filter(|s| !by_id.contains_key(s)).collect();
+            if !unknown.is_empty() {
+                let shown: Vec<String> = unknown.iter().take(20).map(|s| format!("\"{s}\"")).collect();
+                let more = if unknown.len() > 20 { format!(" and {} more", unknown.len() - 20) } else { String::new() };
+                return Err(bad(format!(
+                    "This checklist has no step {}{more}; nothing was marked. get_checklist lists its steps and their ids.",
+                    shown.join(", ")
+                )));
+            }
+            list.iter().map(String::as_str).filter(|s| seen.insert(*s)).collect()
+        }
+        // Every open step, however many: a checklist holds at most MAX_STEPS, one transaction.
+        Chosen::AllOpen => rows.iter().filter(|(_, st, _)| st == "open").map(|(s, _, _)| s.as_str()).collect(),
+    };
+    let at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+    let mut unchanged = Vec::new();
+    let mut ops = Vec::new();
+    for step in named {
+        let (was, old_note) = by_id[step];
+        let note = note.unwrap_or(old_note);
+        if was == status && old_note == note {
+            unchanged.push(step.to_string());
+            continue;
+        }
+        ops.push(json!({"op_id": format!("assistant-{}", new_id()), "step": step, "status": status, "note": note, "at": at}));
+    }
+    let mut applied = Vec::new();
+    let mut kept = Vec::new();
+    if !ops.is_empty() {
+        let (results, _) = apply_in(&mut tx, owner, id, &ops, Some("assistant")).await?;
+        for (op, r) in ops.iter().zip(results) {
+            let step = op["step"].as_str().unwrap_or_default().to_string();
+            match r.status {
+                "applied" => applied.push(step),
+                "stale" => kept.push(step),
+                _ => return Err(bad(r.error.unwrap_or_else(|| format!("step {step} couldn't be marked")))),
+            }
+        }
+    }
+    tx.commit().await?;
+    Ok(Marked { applied, unchanged, kept })
 }
 
 // ── routes ──────────────────────────────────────────────────────────────────
@@ -946,7 +1057,7 @@ async fn marks_route(State(st): State<AppState>, CurrentUser(user): CurrentUser,
         _ => return Err(bad("ops must be a list of marks")),
     };
     st.limits.checklist_marks.check_user(&user)?;
-    let (results, steps) = apply_marks(&st.pool, &user.id, &id, ops).await?;
+    let (results, steps) = apply_marks(&st.pool, &user.id, &id, ops, None).await?;
     Ok(Json(json!({ "results": results, "steps": steps })))
 }
 

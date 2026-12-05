@@ -1,11 +1,12 @@
-//! `make_checklist` and `get_checklist` (checklists.rs): an assistant writes a sheet of physical
-//! card work for the person to tick in Yama, and reads their marks back before staging
-//! `move_cards` for the steps they did. Making one saves directly, privately, and moves nothing.
+//! `make_checklist`, `get_checklist` and `mark_checklist` (checklists.rs): an assistant writes a
+//! sheet of physical card work for the person to tick in Yama, reads their marks back before
+//! staging `move_cards` for the steps they did, and marks steps for them when they say the work is
+//! finished. Making and marking save directly, privately, and move nothing.
 
 use super::args as arg;
 use super::page;
 use super::registry::Ctx;
-use crate::checklists::{self as cl, Card, STATUSES, Step, Summary};
+use crate::checklists::{self as cl, Card, Chosen, STATUSES, Step, Summary};
 use crate::error::{AppError, AppResult};
 use serde_json::Value;
 use std::fmt::Write as _;
@@ -127,6 +128,9 @@ fn step_text(s: &Step) -> String {
     let mut out = format!("Step {} ({}", s.id, s.status);
     if let (Some(at), true) = (&s.marked_at, s.status != "open") {
         let _ = write!(out, ", marked {at}");
+        if s.marked_by.as_deref() == Some("assistant") {
+            out.push_str(" by an assistant");
+        }
     }
     out.push(')');
     if !s.section.is_empty() {
@@ -141,7 +145,9 @@ fn step_text(s: &Step) -> String {
         let _ = writeln!(out, "  why: {}", s.why);
     }
     if !s.note.is_empty() {
-        let _ = writeln!(out, "  their note: \"{}\"", s.note);
+        // An assistant's mark keeps their note unless it gave one, so its note may be theirs.
+        let whose = if s.marked_by.as_deref() == Some("assistant") { "note" } else { "their note" };
+        let _ = writeln!(out, "  {whose}: \"{}\"", s.note);
     }
     out
 }
@@ -218,8 +224,8 @@ pub(super) async fn get(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         let _ = writeln!(out, "Intro: {}", head.intro);
     }
     out.push_str(
-        "Marks are theirs: done means they did it with the cards in hand, and nothing has moved in Yama; stage move_cards for done steps \
-         only after they agree. Their notes are their own words.\n",
+        "Marks are theirs (or an assistant's for them, where a step says so): done means they did it with the cards in hand, and nothing \
+         has moved in Yama; stage move_cards for done steps only after they agree. Their notes are their own words.\n",
     );
     let which = if filter.is_empty() { String::new() } else { format!(" marked {}", filter.join(" or ")) };
     if shown.is_empty() {
@@ -242,6 +248,98 @@ pub(super) async fn get(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         }
         None => out.push_str("That is all of them.\n"),
     }
+    Ok(out)
+}
+
+/// The step ids `mark_checklist` names: text or whole numbers (a default id is the step's place).
+fn step_ids(args: &Value) -> AppResult<Option<Vec<String>>> {
+    let wrong = || AppError::bad(format!("steps must be a list of 1 to {} step ids, as get_checklist gives them", cl::MAX_MARKS));
+    let list = match args.get("steps") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Array(list)) if !list.is_empty() && list.len() <= cl::MAX_MARKS => list,
+        Some(_) => return Err(wrong()),
+    };
+    list.iter()
+        .map(|v| match v {
+            Value::String(s) if !s.trim().is_empty() && s.trim().chars().count() <= cl::MAX_STEP_ID => Ok(s.trim().to_string()),
+            Value::Number(n) if n.is_u64() => Ok(n.to_string()),
+            _ => Err(wrong()),
+        })
+        .collect::<AppResult<Vec<String>>>()
+        .map(Some)
+}
+
+fn ids_line(ids: &[String]) -> String {
+    const SHOWN: usize = 40;
+    let mut line = ids.iter().take(SHOWN).cloned().collect::<Vec<_>>().join(", ");
+    if ids.len() > SHOWN {
+        let _ = write!(line, " and {} more", ids.len() - SHOWN);
+    }
+    line
+}
+
+fn plural_steps(n: usize) -> String {
+    if n == 1 { "1 step".into() } else { format!("{n} steps") }
+}
+
+pub(super) async fn mark(c: Ctx<'_>, args: &Value) -> AppResult<String> {
+    let Ctx { st, user, .. } = c;
+    let named = arg::text_max(args, "checklist", cl::MAX_TITLE)?;
+    let status = arg::text_max(args, "mark", 20)?;
+    if !STATUSES.contains(&status) {
+        return Err(AppError::bad("mark is done, skipped, missing or open"));
+    }
+    // A note given (even "") replaces the step's note; left out keeps it.
+    let note = match args.get("note") {
+        None | Some(Value::Null) => None,
+        Some(_) => Some(arg::opt_text(args, "note", cl::MAX_NOTE)?.unwrap_or("")),
+    };
+    let steps = step_ids(args)?;
+    let all_open = arg::flag(args, "all_open", false)?;
+    let chosen = match (&steps, all_open) {
+        (Some(list), false) => Chosen::Steps(list),
+        (None, true) if status == "open" => return Err(AppError::bad("all_open marks the open steps: give mark done, skipped or missing")),
+        (None, true) => Chosen::AllOpen,
+        (Some(_), true) => return Err(AppError::bad("give steps or all_open, not both")),
+        (None, false) => return Err(AppError::bad("give steps (the step ids to mark) or all_open: true (every step still open)")),
+    };
+    let (s, twin) = find(c, named).await?;
+    if twin {
+        return Err(AppError::bad(format!(
+            "More than one of their checklists is called \"{}\"; give the id of the one to mark (get_checklist lists them).",
+            s.title
+        )));
+    }
+    st.limits.checklist_marks.check_user(user)?;
+    let done = cl::assistant_marks(&st.pool, &user.id, &s.id, chosen, status, note).await?;
+    let after = cl::summary(&st.pool, &user.id, &s.id).await?.ok_or(AppError::NotFound("checklist"))?;
+    let mut out = if done.applied.is_empty() {
+        format!("Marked nothing on checklist \"{}\" (id {})", s.title, s.id)
+    } else {
+        format!(
+            "Marked {} {status} on checklist \"{}\" (id {}), shown in Yama as an assistant's marks: {}",
+            plural_steps(done.applied.len()),
+            s.title,
+            s.id,
+            ids_line(&done.applied)
+        )
+    };
+    out.push_str(".\n");
+    if !done.unchanged.is_empty() {
+        let _ = writeln!(out, "Already marked {status}{}: {}.", if note.is_some() { " with that note" } else { "" }, ids_line(&done.unchanged));
+    }
+    if !done.kept.is_empty() {
+        let _ = writeln!(out, "Kept a newer tick of theirs on {}.", ids_line(&done.kept));
+    }
+    if all_open && done.applied.is_empty() && done.unchanged.is_empty() {
+        out.push_str("No step was still open.\n");
+    }
+    let _ = writeln!(
+        out,
+        "Now {}. It is at {}. Nothing has moved in Yama: stage move_cards for done steps only when they ask, and they can change any mark there.",
+        counts(&after),
+        page_path(&s.id)
+    );
     Ok(out)
 }
 
@@ -385,5 +483,122 @@ mod tests {
         assert!(!err && text.contains("Proxy swaps"), "{text}");
         let (err, text) = call(&app, &other, "get_checklist", json!({"checklist": id})).await;
         assert!(err && !text.contains("SECRET") && !text.contains("Proxy"), "{text}");
+    }
+
+    async fn marks(pool: &sqlx::SqlitePool, id: &str) -> Vec<(String, String, String, Option<String>)> {
+        sqlx::query_as("SELECT id, status, note, marked_by FROM checklist_steps WHERE checklist_id = ? ORDER BY pos").bind(id).fetch_all(pool).await.unwrap()
+    }
+
+    fn row(step: &str, status: &str, note: &str, by: Option<&str>) -> (String, String, String, Option<String>) {
+        (step.into(), status.into(), note.into(), by.map(String::from))
+    }
+
+    #[tokio::test]
+    async fn an_assistant_marks_chosen_steps_or_every_open_one_as_its_own_marks() {
+        let (app, pool) = app().await;
+        seed_cards(&pool).await;
+        let (_, session) = power_user(&pool, "me@example.com").await;
+        let mcp = key(&app, &session, Some("mcp")).await;
+        let four = json!({"title": "Sort", "steps": [
+            {"id": "s1", "cards": [{"card": "Sol Ring", "from": "Box A", "to": "Box B"}]},
+            {"id": "s2", "cards": [{"card": "Forest", "from": "Box A", "to": "Lands"}]},
+            {"id": "s3", "cards": [{"card": "Arcane Signet", "from": "Box A", "to": "Box B"}]},
+            {"id": "s4", "cards": [{"card": "Island", "from": "Box A", "to": "Lands"}]}
+        ]});
+        let (_, made) = call(&app, &mcp, "make_checklist", four.clone()).await;
+        let id = id_in(&made);
+        // The person's own note on s3, ticked before.
+        let ops = json!({"ops": [{"op_id": "p1", "step": "s3", "status": "open", "note": "Sleeve torn", "at": "2026-12-04T10:00:00Z"}]});
+        let (status, r) = send(&app, Method::POST, &format!("/api/checklists/{id}/marks"), Some(&session), Some(ops)).await;
+        assert_eq!(status, StatusCode::OK, "{r}");
+
+        // Chosen steps, by id; a repeat counts once.
+        let (err, text) = call(&app, &mcp, "mark_checklist", json!({"checklist": id, "mark": "done", "steps": ["s1", "s2", "s1"]})).await;
+        assert!(!err, "{text}");
+        assert!(text.contains("Marked 2 steps done") && text.contains("s1, s2") && text.contains("as an assistant's marks"), "{text}");
+        assert!(text.contains("Now 4 steps: 2 done, 0 skipped, 0 missing, 2 to do") && text.contains(&format!("/decks/checklists/{id}")), "{text}");
+        assert_eq!(marks(&pool, &id).await, vec![
+            row("s1", "done", "", Some("assistant")),
+            row("s2", "done", "", Some("assistant")),
+            row("s3", "open", "Sleeve torn", None),
+            row("s4", "open", "", None),
+        ]);
+        // The page and get_checklist say whose marks they are.
+        let (status, read) = send(&app, Method::GET, &format!("/api/checklists/{id}"), Some(&session), None).await;
+        assert_eq!(status, StatusCode::OK, "{read}");
+        assert_eq!(read["steps"][0]["marked_by"], "assistant");
+        assert_eq!(read["steps"][2]["marked_by"], Value::Null);
+        let (_, got) = call(&app, &mcp, "get_checklist", json!({"checklist": id})).await;
+        assert!(got.contains("Step s1 (done, marked ") && got.contains(" by an assistant)") && got.contains("  their note: \"Sleeve torn\""), "{got}");
+        // The same call again changes nothing.
+        let (err, text) = call(&app, &mcp, "mark_checklist", json!({"checklist": id, "mark": "done", "steps": ["s1"]})).await;
+        assert!(!err && text.contains("Marked nothing") && text.contains("Already marked done: s1."), "{text}");
+
+        // Unknown step ids refuse the whole call: nothing is marked.
+        let (err, text) = call(&app, &mcp, "mark_checklist", json!({"checklist": id, "mark": "missing", "steps": ["s3", "nope"]})).await;
+        assert!(err && text.contains("no step \"nope\"") && text.contains("nothing was marked"), "{text}");
+        assert_eq!(marks(&pool, &id).await[2], row("s3", "open", "Sleeve torn", None));
+
+        // A tick of theirs after the assistant's mark wins, and is theirs again.
+        let later = (chrono::Utc::now() + chrono::Duration::seconds(2)).to_rfc3339();
+        let ops = json!({"ops": [{"op_id": "p2", "step": "s2", "status": "skipped", "note": "", "at": later}]});
+        let (status, r) = send(&app, Method::POST, &format!("/api/checklists/{id}/marks"), Some(&session), Some(ops)).await;
+        assert_eq!(status, StatusCode::OK, "{r}");
+        assert_eq!(r["results"][0]["status"], "applied", "{r}");
+        assert_eq!(marks(&pool, &id).await[1], row("s2", "skipped", "", None));
+
+        // Every open step: s3 keeps their note (none given), s4 too; done ones aren't touched.
+        let (err, text) = call(&app, &mcp, "mark_checklist", json!({"checklist": "SORT", "mark": "done", "all_open": true})).await;
+        assert!(!err && text.contains("Marked 2 steps done") && text.contains("s3, s4") && text.contains("Now 4 steps: 3 done, 1 skipped, 0 missing, 0 to do"), "{text}");
+        assert_eq!(marks(&pool, &id).await, vec![
+            row("s1", "done", "", Some("assistant")),
+            row("s2", "skipped", "", None),
+            row("s3", "done", "Sleeve torn", Some("assistant")),
+            row("s4", "done", "", Some("assistant")),
+        ]);
+        let (err, text) = call(&app, &mcp, "mark_checklist", json!({"checklist": id, "mark": "done", "all_open": true})).await;
+        assert!(!err && text.contains("No step was still open"), "{text}");
+        // A note given replaces it; "" clears it.
+        let (err, text) = call(&app, &mcp, "mark_checklist", json!({"checklist": id, "mark": "missing", "steps": ["s4"], "note": "Not in Box A"})).await;
+        assert!(!err && text.contains("Marked 1 step missing"), "{text}");
+        let (err, _) = call(&app, &mcp, "mark_checklist", json!({"checklist": id, "mark": "done", "steps": ["s3"], "note": ""})).await;
+        assert!(!err);
+        assert_eq!(marks(&pool, &id).await[2..], [row("s3", "done", "", Some("assistant")), row("s4", "missing", "Not in Box A", Some("assistant"))]);
+
+        // A replace keeps the assistant's marks as it keeps theirs; a changed step starts over.
+        let mut again = four.clone();
+        again["checklist"] = json!(id);
+        again["steps"][3]["cards"][0]["to"] = json!("Bulk");
+        let (err, text) = call(&app, &mcp, "make_checklist", again).await;
+        assert!(!err && text.contains("3 kept their marks"), "{text}");
+        assert_eq!(marks(&pool, &id).await, vec![
+            row("s1", "done", "", Some("assistant")),
+            row("s2", "skipped", "", None),
+            row("s3", "done", "", Some("assistant")),
+            row("s4", "open", "", None),
+        ]);
+
+        // Refusals in plain words.
+        for (args, says) in [
+            (json!({"checklist": id, "mark": "open", "all_open": true}), "give mark done, skipped or missing"),
+            (json!({"checklist": id, "mark": "done", "all_open": true, "steps": ["s1"]}), "not both"),
+            (json!({"checklist": id, "mark": "done"}), "give steps"),
+            (json!({"checklist": id, "mark": "finished", "steps": ["s1"]}), "mark is done, skipped, missing or open"),
+            (json!({"checklist": id, "mark": "done", "steps": []}), "steps must be a list"),
+            (json!({"checklist": "nope", "mark": "done", "steps": ["s1"]}), "no checklist with id or title"),
+        ] {
+            let (err, text) = call(&app, &mcp, "mark_checklist", args.clone()).await;
+            assert!(err && text.contains(says), "{args}: {text}");
+        }
+
+        // Another account can't mark it, by id or title.
+        let (_, other) = user(&pool, "them@example.com").await;
+        let other = key(&app, &other, Some("mcp")).await;
+        let before = marks(&pool, &id).await;
+        for named in [id.as_str(), "Sort"] {
+            let (err, text) = call(&app, &other, "mark_checklist", json!({"checklist": named, "mark": "done", "all_open": true})).await;
+            assert!(err && !text.contains("Sleeve"), "{text}");
+        }
+        assert_eq!(marks(&pool, &id).await, before);
     }
 }

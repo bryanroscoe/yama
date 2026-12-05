@@ -710,6 +710,61 @@
     },
     {
       "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Mark steps of one of their checklists done, skipped, missing or open, when they tell you the physical work is finished (or a card can't be found): give steps by id (get_checklist), or all_open to mark every step still open, which closes out the sheet. A note replaces each step's note; leave it out to keep theirs. Yama shows the marks as an assistant's and they can change any of them; a mark keeps through a make_checklist replace as theirs do. It saves directly and moves no card: stage move_cards only when they ask. Returns the new counts.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "all_open": {
+            "description": "Instead of steps: mark every step still open.",
+            "type": "boolean"
+          },
+          "checklist": {
+            "description": "The checklist's id (or exact title).",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "mark": {
+            "description": "The mark to set; open takes a mark back.",
+            "enum": [
+              "done",
+              "skipped",
+              "missing",
+              "open"
+            ],
+            "type": "string"
+          },
+          "note": {
+            "description": "Optional: a short note for each step marked (\"\" clears it).",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "steps": {
+            "description": "The step ids to mark, as get_checklist gives them.",
+            "items": {
+              "maxLength": 64,
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "checklist",
+          "mark"
+        ],
+        "type": "object"
+      },
+      "name": "mark_checklist",
+      "title": "Mark checklist steps for them"
+    },
+    {
+      "annotations": {
         "openWorldHint": false,
         "readOnlyHint": true
       },

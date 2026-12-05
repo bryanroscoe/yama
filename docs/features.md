@@ -322,7 +322,9 @@ undone. Ticks work offline: they wait on the device and go to Yama when it can b
 any page, and from any of the browser's tabs), the newest tick for a step wins across devices, and
 a checklist opened before opens again with no connection. When an assistant rewrites a checklist,
 a step that now moves different cards or goes somewhere else starts again, and a tick made on it
-before is refused rather than counted.
+before is refused rather than counted. Since 5 Dec 2026 an assistant can mark steps for you when you
+tell it the work is done (`mark_checklist`, one step, several, or every one still open); those steps
+say "Marked by an assistant", and you can change any of them.
 
 Print (Bryan: "the ability to print like the styles that the other one was using") gives a paper
 sheet laid out like commander-decks' printed sheets, of the steps the page shows (so To do prints

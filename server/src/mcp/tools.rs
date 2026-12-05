@@ -341,6 +341,35 @@ pub(super) const TOOLS: &[Tool] = &[
         needs: Needs::Nothing,
     },
     Tool {
+        name: "mark_checklist",
+        aliases: &[],
+        title: "Mark checklist steps for them",
+        description: "Mark steps of one of their checklists done, skipped, missing or open, when they tell you the physical work is \
+                      finished (or a card can't be found): give steps by id (get_checklist), or all_open to mark every step still \
+                      open, which closes out the sheet. A note replaces each step's note; leave it out to keep theirs. Yama shows the \
+                      marks as an assistant's and they can change any of them; a mark keeps through a make_checklist replace as theirs \
+                      do. It saves directly and moves no card: stage move_cards only when they ask. Returns the new counts.",
+        schema: || {
+            json!({"type":"object","properties":{
+                "checklist":{"type":"string","maxLength":200,"description":"The checklist's id (or exact title)."},
+                "mark":{"type":"string","enum":["done","skipped","missing","open"],"description":"The mark to set; open takes a mark back."},
+                "steps":{"type":"array","minItems":1,"maxItems":500,"items":{"type":"string","maxLength":64},"description":"The step ids to mark, as get_checklist gives them."},
+                "all_open":{"type":"boolean","description":"Instead of steps: mark every step still open."},
+                "note":{"type":"string","maxLength":500,"description":"Optional: a short note for each step marked (\"\" clears it)."}
+            },"required":["checklist","mark"],"additionalProperties":false})
+        },
+        // It overwrites their marks and notes.
+        kind: Kind::Write { destroys: true },
+        offer: Offer::Everyone,
+        search: false,
+        handler: run!(super::checklists::mark),
+        stages: None,
+        output: None,
+        untrusted: None,
+        renamed: &[],
+        needs: Needs::Nothing,
+    },
+    Tool {
         name: "get_shopping_trip",
         aliases: &["shopping_trip"],
         title: "Which stores to visit",
