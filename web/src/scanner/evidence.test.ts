@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NameIndex } from "./fuzzy";
 import { decide } from "./pipeline";
-import { Evidence, expectedOf, hasTwin, looksLikeNumber, progressLine, proofOf, SETTLE, tokenMatch, tokens, unpadded, withoutSplitYears, withoutTotals } from "./evidence";
+import { Evidence, expectedOf, finishMarks, hasTwin, lineFinish, looksLikeNumber, markOf, progressLine, proofOf, SETTLE, tokenMatch, tokens, unpadded, withoutSplitYears, withoutTotals } from "./evidence";
 
 const p = (id: string, set: string, number: string, over: { rarity?: string; lang?: string; released_at?: string } = {}) => ({
   scryfall_id: id,
@@ -538,5 +538,86 @@ describe("numbers on the legal line of 2003 to 2014 frames (28 Nov 2026 scans)",
     ev.add(["TM & © 2012 WIZARDS OF THE COAST LLC 172224"]);
     ev.add(["COSLLC17222"]);
     expect(ev.verdict()).toMatchObject({ kind: "settled", id: "avr" });
+  });
+});
+
+// A zero-padded number read glued to the rarity letter before it (5 Dec 2026: a surge-foil land's
+// "L 0nnn" read as "40nnn" and a rare's "R 0nnn" as "RO nnn" glued, so the number never counted and
+// the card waited for a tap beside the regular printing sharing its art).
+describe("a number glued to its rarity letter", () => {
+  it("reads the padded number out of it", () => {
+    expect(tokens("40391 DE202\nABC EJANE")).toContain("0391");
+    expect(tokens("RO417\n2026 XYZ")).toContain("O417");
+    expect(tokens("R0417")).toContain("0417");
+    expect(tokens("R027 ABC • EN")).toContain("027");
+  });
+  it("leaves a number that is all digits, or not padded, alone", () => {
+    expect(tokens("1027 ABC")).not.toContain("027");
+    expect(tokens("C391")).not.toContain("391");
+    expect(tokens("ABC12")).toEqual(["ABC12"]);
+  });
+  it("settles the surge-foil twin on those reads, against the regular printing of its art", () => {
+    // That card's reads, in their shapes (set code, number and artist changed): two frames.
+    const lands = [p("regular", "abc", "215"), p("surge", "abc", "391")];
+    const frames = [
+      ["40391 DE202\nABC EJANE DOEE", "C391\nABC EN JANE DOOE", "4039\nABC E JAE DOE"],
+      ["40391\nABC *EN JANE DOEE 202", "40391\nABC *ENJANE DOEA", "ABC *ENJANE DOFA"],
+    ];
+    expect(verdict(lands, frames)).toMatchObject({ kind: "settled", id: "surge" });
+    // The first frame alone settles it now.
+    expect(verdict(lands, frames.slice(0, 1))).toMatchObject({ kind: "settled", id: "surge" });
+  });
+});
+
+// The finish a modern collector line prints between its set code and language: a star on a foil, a
+// dot on a regular card (5 Dec 2026; ML Kit reads them "*" and "•", or drops the dot).
+describe("the finish mark", () => {
+  it("votes star or dot from each read's first line with a set code and language", () => {
+    expect(finishMarks(["R0408\n2026 XYZ\nABC *EN JANE DOE"], ["ABC"])).toEqual({ star: 1, dot: 0, bare: 0 });
+    expect(finishMarks(["ABC * EN JANE DOE", "ABC *ENJANE DOE"], ["ABC"])).toEqual({ star: 2, dot: 0, bare: 0 });
+    expect(finishMarks(["C 0022\nABC • EN JANE DOE"], ["ABC"])).toEqual({ star: 0, dot: 1, bare: 0 });
+  });
+  it("says nothing for a line read without its mark, nor takes the mark of the card under it", () => {
+    expect(finishMarks(["L 0305\nABC EN JANE DOE TM O202"], ["ABC"])).toEqual({ star: 0, dot: 0, bare: 1 });
+    expect(finishMarks(["U 0231\nABC EN JANE DOE\nABC * EN JOHN ROE"], ["ABC"])).toEqual({ star: 0, dot: 0, bare: 1 });
+    // Its own star, then the regular card under it.
+    expect(finishMarks(["U 0231\nABC * EN JANE DOE\nABC • EN JOHN ROE"], ["ABC"])).toEqual({ star: 1, dot: 0, bare: 0 });
+    // A mark-less line counts as clean only with its set code read exactly.
+    expect(finishMarks(["A8C EN JANE DOE"], ["ABC"])).toEqual({ star: 0, dot: 0, bare: 0 });
+  });
+  it("only beside a candidate's set code, read as printed or through lookalikes", () => {
+    expect(finishMarks(["A8C * EN"], ["ABC"])).toEqual({ star: 1, dot: 0, bare: 0 });
+    expect(finishMarks(["XYZ * EN", "© 2026 * ES TM"], ["ABC"])).toEqual({ star: 0, dot: 0, bare: 0 });
+    expect(finishMarks(["ABC * EN"], [])).toEqual({ star: 0, dot: 0, bare: 0 });
+  });
+  it("decides on one kind read, or one read at least twice as often", () => {
+    expect(markOf({ star: 1, dot: 0 })).toBe("foil");
+    expect(markOf({ star: 0, dot: 3 })).toBe("nonfoil");
+    expect(markOf({ star: 2, dot: 1 })).toBe("foil");
+    expect(markOf({ star: 1, dot: 1 })).toBeNull();
+    expect(markOf({ star: 0, dot: 0 })).toBeNull();
+  });
+  it("is kept over every frame a card's evidence reads, for a printing that prints its set code", () => {
+    const e = new Evidence([p("a", "abc", "101"), p("b", "abc", "201")]);
+    e.add(["ABC EN"]);
+    expect(e.finishMark()).toBeNull();
+    e.add(["ABC * EN"]);
+    expect(e.finishMark()).toBe("foil");
+    // Before 2015 no set code is printed, so nothing is read beside one.
+    const old = new Evidence([p("o", "abc", "101", { released_at: "2010-01-01" })]);
+    old.add(["ABC * EN"]);
+    expect(old.finishMark()).toBeNull();
+  });
+  it("with no mark read, takes a twice cleanly read plain line over a foil only two hues called, and nothing else", () => {
+    const weak = { foil: true, sure: false, foilFrames: 1, weakFrames: 1 };
+    const strong = { foil: true, sure: false, foilFrames: 1 };
+    expect(lineFinish({ star: 0, dot: 0, bare: 2 }, weak)).toBe("nonfoil");
+    expect(lineFinish({ star: 0, dot: 0, bare: 1 }, weak)).toBeNull();
+    // A foil over several hues, a sure one, or no sheen: a line read without its mark says nothing.
+    expect(lineFinish({ star: 0, dot: 0, bare: 3 }, strong)).toBeNull();
+    expect(lineFinish({ star: 0, dot: 0, bare: 3 }, { ...weak, sure: true })).toBeNull();
+    expect(lineFinish({ star: 0, dot: 0, bare: 3 }, null)).toBeNull();
+    // A star read once, against any number of plain reads: foil.
+    expect(lineFinish({ star: 1, dot: 0, bare: 4 }, weak)).toBe("foil");
   });
 });

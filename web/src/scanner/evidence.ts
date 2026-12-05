@@ -234,6 +234,15 @@ export const tokens = (text: string) => {
   const clean = withoutTotals(withoutSplitYears(text)).toUpperCase();
   const read = clean.split(/[^A-Z0-9]+/).filter(Boolean);
   const extra: string[] = [];
+  // A zero-padded number read glued to the rarity letter printed before it, that letter sometimes
+  // read as a digit ("R0417", "RO417", "40391" for "L 0391": 5 Dec 2026 scans, where a surge-foil
+  // land's number was never read and it waited for a tap beside the regular printing of its art).
+  // Four digits (since 2023) after any one character; three (2015 to 2023) after a letter only, since
+  // a digit there may be the number's own.
+  for (const t of read) {
+    const m = /^[A-Z0-9]([0ODQ]\d{3})$/.exec(t) ?? /^[A-Z]([0ODQ]\d{2})$/.exec(t);
+    if (m) extra.push(m[1]!);
+  }
   for (const line of clean.split(/\n+/)) {
     extra.push(...gluedNumbers(line));
     const runs = line.split(/[^A-Z0-9]+/).filter(Boolean);
@@ -267,6 +276,84 @@ export function printedSets(line: string): string[] {
   if (glued) out.push(glued[1]!);
   return out.filter((t) => looksLikeSet(t) && /[A-Z]/.test(t));
 }
+
+/**
+ * The finish a modern collector line prints between its set code and language: a star on a foil
+ * ("ABC ★ EN"), a dot on a regular card ("ABC • EN"). Bryan, 5 Dec 2026, after a booster bundle:
+ * "there were one or two cards that were not scanned as foils that should have been". Each of the
+ * 129 cards' saved line showed it plainly: 8 foils had gone in as regular and 6 regular cards as
+ * foil, all by their sheen. On his phone ML Kit reads the star as "*" and the dot as "•" or not at
+ * all; in 200 kept scanner diagnostics every "*" was on a foil and every "•" on a regular card
+ * (docs/scanner.md, "The star on the collector line").
+ */
+export type FinishMark = "foil" | "nonfoil";
+const STAR = /[*★☆✱✶✦]/;
+const DOT = /[•·∙●]/;
+const MARK_LANGS = Object.keys(LANGS)
+  .sort((a, b) => b.length - a.length)
+  .join("|");
+/** A set code, a mark (or none), then a language: the language may be read glued to the artist after it ("*ENJANE"). */
+const MARKED = new RegExp(`(?:^|[^A-Z0-9])([A-Z0-9]{2,5}) ?([^A-Z0-9 ]?) ?(?:${MARK_LANGS})(?=[^A-Z]|[A-Z]{3}|$)`);
+
+/**
+ * The star and dot votes in one frame's reads: each read's first line showing a set code, a mark
+ * and a language votes (the first, since a crop can take in the line of the card under it).
+ * `sets`: the candidates' set codes; a line whose set code reads as none of them, even through
+ * lookalikes, doesn't vote (an older card's legal line, an artist's name).
+ */
+export function finishMarks(reads: readonly string[], sets: readonly string[]): MarkVotes {
+  const out = { star: 0, dot: 0, bare: 0 };
+  for (const read of reads) {
+    for (const line of read.toUpperCase().split(/\n+/)) {
+      const m = MARKED.exec(line);
+      if (!m || !sets.some((s) => tokenMatch(m[1]!, s) > 0)) continue;
+      if (STAR.test(m[2]!)) out.star += 1;
+      else if (DOT.test(m[2]!)) out.dot += 1;
+      // Read without any mark, its set code exactly as printed: the dot ML Kit drops, or a star it missed.
+      else if (!m[2] && sets.includes(m[1]!)) out.bare += 1;
+      // The line was this card's: no later line is (a crop can take in the line of the card under it).
+      break;
+    }
+  }
+  return out;
+}
+
+/** Reads of a card's finish mark: stars, dots, and lines read cleanly with neither (`bare`). */
+export interface MarkVotes {
+  star: number;
+  dot: number;
+  bare: number;
+}
+
+/** What the votes say: one kind read and not the other, or one read at least twice as often. */
+export function markOf(v: { star: number; dot: number }): FinishMark | null {
+  if (v.star > 0 && v.star >= 2 * v.dot) return "foil";
+  if (v.dot > 0 && v.dot >= 2 * v.star) return "nonfoil";
+  return null;
+}
+
+/** Clean reads of the line with no mark that overrule a foil only two hues called (`lineFinish`). */
+export const BARE_AGAINST_WEAK = 2;
+
+/**
+ * The finish a card's collector line says, given what its sheen said (foil.ts `FoilVerdict`): its
+ * star or dot (`markOf`); or, with neither, regular where the line was read cleanly
+ * BARE_AGAINST_WEAK times or more without a star and the sheen's "foil" rests only on frames over two
+ * hues (never sure). ML Kit drops the dot more often than not, and drops a star mostly on a foil
+ * in glare, which shows its rainbow over several hues: 4 of the 6 regular cards filed as foil on 5
+ * Dec 2026 were two-hue "foil?" calls.
+ */
+export function lineFinish(v: MarkVotes, sheen?: SheenSaid | null): FinishMark | null {
+  const mark = markOf(v);
+  if (mark) return mark;
+  return v.star === 0 && v.bare >= BARE_AGAINST_WEAK && weakOnly(sheen) ? "nonfoil" : null;
+}
+
+/** What `lineFinish` needs of the sheen's verdict (foil.ts `FoilVerdict`). */
+type SheenSaid = { foil: boolean; sure: boolean; foilFrames: number; weakFrames?: number };
+
+/** A sheen that called it foil only on frames over two hues (foil.ts FOIL_WEAK_*): an unsure "foil?". */
+export const weakOnly = (sheen?: SheenSaid | null): boolean => !!sheen?.foil && !sheen.sure && (sheen.weakFrames ?? 0) >= sheen.foilFrames;
 
 /** Rarity letters printed next to the number, sometimes read glued to it ("0286M", "030U"). */
 const RARITY_LETTERS = new Set(["C", "U", "R", "M", "S", "L", "T"]);
@@ -455,6 +542,23 @@ export class Evidence {
     this.tallies = printings.map((p) => ({ e: expectedOf(p), total: 0, number: 0, set: 0, suffixRead: false, exactNumber: false, exactSet: false, exactNumberFrames: 0, setAgainst: false }));
     const ids = new Set(printings.map((p) => p.scryfall_id));
     this.beside = beside.filter((p) => !ids.has(p.scryfall_id)).map(expectedOf);
+    // Lines from 2015 on print the mark beside the set code; older ones print neither.
+    this.markSets = [...new Set(this.tallies.filter((t) => t.e.printsSet && !t.e.unknownLine).map((t) => t.e.set))];
+  }
+
+  /** The candidates' set codes a finish mark is read beside (`finishMarks`). */
+  private readonly markSets: string[];
+  /** Reads of the finish mark so far: stars (foil), dots (regular), and lines read with neither. */
+  private readonly marks: MarkVotes = { star: 0, dot: 0, bare: 0 };
+
+  /** What the collector line's mark said about the finish, over every frame read: null when unread or mixed. */
+  finishMark(): FinishMark | null {
+    return markOf(this.marks);
+  }
+
+  /** The mark's votes so far (`lineFinish` weighs them with the sheen). */
+  get markVotes(): MarkVotes {
+    return { ...this.marks };
   }
 
   /** Add one frame: the text read from each of its crops. */
@@ -462,6 +566,10 @@ export class Evidence {
     if (!reads.some((r) => r.trim())) return;
     this.frames += 1;
     if (this.frames === 1) for (const resolve of this.readWaiters.splice(0)) resolve();
+    const m = finishMarks(reads, this.markSets);
+    this.marks.star += m.star;
+    this.marks.dot += m.dot;
+    this.marks.bare += m.bare;
     for (const t of this.tallies) {
       const s = scoreFrame(t.e, reads);
       t.total += WEIGHTS.number * s.number + WEIGHTS.set * s.set + WEIGHTS.rarity * s.rarity + WEIGHTS.lang * s.lang;
@@ -514,7 +622,7 @@ export class Evidence {
     const copy = Object.create(Evidence.prototype) as Evidence;
     // (`beside` and each tally's `e` are never changed, so they're shared.)
     // (Its own waiters: a tried frame must never wake what waits on this one.)
-    Object.assign(copy, this, { tallies: this.tallies.map((t) => ({ ...t })), besideNumberFrames: new Map(this.besideNumberFrames), readWaiters: [] });
+    Object.assign(copy, this, { tallies: this.tallies.map((t) => ({ ...t })), besideNumberFrames: new Map(this.besideNumberFrames), readWaiters: [], marks: { ...this.marks } });
     copy.add(reads);
     return copy;
   }

@@ -84,8 +84,11 @@ export type { Shot } from "./crops";
 export interface FrameNote {
   /** ms since the record started. */
   t: number;
-  /** "later": read for a provisional row (card first, printing after), from the frames it was named in or still lay in. */
-  source: "first" | "hold" | "still" | "closeup" | "later";
+  /**
+   * "later": read for a provisional row (card first, printing after), from the frames it was named in or still lay in.
+   * "mark": read for the finish mark alone, star or dot, its printing settled without the line (evidence.ts `finishMarks`).
+   */
+  source: "first" | "hold" | "still" | "closeup" | "later" | "mark";
   /** Each crop's text, in readCollectorLines' order: edges, detector (when snapping moved the corners), wide, right. */
   reads: string[];
   sharpness?: number;
@@ -96,6 +99,9 @@ export interface FrameNote {
   cardPx?: number;
   zoom?: number;
   verdict?: unknown;
+  /** A "mark" read: the finish its line's mark said (null: not read either way), and the stars and dots read. */
+  mark?: "foil" | "nonfoil" | null;
+  votes?: { star: number; dot: number };
   /** The first read: ms from the card being named to its first crop going to the reader. */
   wait?: number;
   /** Each crop's read, ms from being handed to the reader to its answer, in `reads`' order. */

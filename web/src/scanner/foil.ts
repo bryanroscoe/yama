@@ -17,6 +17,10 @@
 //   sure ("foil?"): a two-coloured text box (a dual land) spreads over two hues too (docs/scanner.md,
 //   "Foils the sheen missed").
 // - A printing with no text box (full art, borderless) has art where the box would be: not judged.
+// - The collector line says it outright (5 Dec 2026): a star between set code and language on a
+//   foil, a dot on a regular card. Where that mark is read (evidence.ts `finishMarks`), it decides,
+//   text box or not: in a bundle where the sheen filed 8 foils as regular and 6 regular cards as
+//   foil, every one of the 14 showed its mark (docs/scanner.md, "The star on the collector line").
 
 import type { Quad, RgbaImage } from "./types";
 
@@ -188,6 +192,11 @@ export interface FoilVerdict {
   surgeFrames?: number;
   /** Of the frames that looked foil, those that only did over two hues (FOIL_WEAK_*): never sure on their own. */
   weakFrames?: number;
+  /**
+   * The finish the collector line printed, star or dot (evidence.ts `finishMarks`), where it was
+   * read: it decides over the sheen, and a star is sure.
+   */
+  line?: "foil" | "nonfoil";
 }
 
 /** The sheen of the frames of the card in view, until it's filed or gone. */
