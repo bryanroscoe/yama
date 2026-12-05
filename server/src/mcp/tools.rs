@@ -3372,7 +3372,8 @@ async fn lab_game(pool: &SqlitePool, user: &User, id: &str, game: &str) -> AppRe
             "To replay: save each list below as <decks-root>/<deck id>.txt and the schedule line as a one-line file, then \
              `lab --card-data <card-data-HASH.json> --decks-root <dir> --schedule <file> --out <results.jsonl>`, or \
              `labtrace ... --game <id>` for a turn-by-turn trace. A list the server froze with combos has them below too: \
-             save them beside it as <deck id>.combos.json and the runner tells that seat what the server's seat was told. \
+             save them beside it as <deck id>.combos.json and a runner built since 5 Dec 2026 tells that seat what the server's seat was told \
+             (an older runner ignores the file, and a game whose seats were told combos then parts ways). \
              It replays move for move on the build the result line names (engine and card_data). An engine \
              label ending in \"+loops\" is the runner's default; one without needs `--no-loops`.\n",
         );

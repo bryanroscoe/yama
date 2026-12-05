@@ -75,7 +75,10 @@
 //! before the run, exactly as the server's lab games tell theirs (`yama_play::lab::seat_combos`),
 //! so such a game replays the same here. A deck without the file plays without combos, as server
 //! games of lists with none do. A combos file that doesn't parse is a deck error. Combos don't
-//! change the engine label, on the server or here.
+//! change the engine label, on the server or here, and the result line doesn't say whether a
+//! seat had them: like a deck's .txt, a combos file is an input of the run, so adding, changing
+//! or removing one between a run's games (a --skip-done resume) mixes two kinds of game in one
+//! results file. Start a new --out instead.
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -484,11 +487,16 @@ fn run_job(shared: &Shared, index: usize, job: &Job, difficulty: AiDifficulty, l
 fn combos_note(l: &lab::LoadedDeck) -> String {
     let planned = l.combos.iter().filter(|c| c.plan.is_some()).count();
     let left_out = l.frozen - l.combos.len();
-    let mut note = format!("{} combos from its combos file, {planned} with a plan rehearsed before the run", l.combos.len());
+    let mut note = format!("{} from its combos file, {planned} with a plan rehearsed before the run", combos_count(l.combos.len()));
     if left_out > 0 {
         note += &format!(", {left_out} left out as the server leaves them out (a card not on the list or unknown to the engine, a repeat, or past the 100 a seat is given)");
     }
     note
+}
+
+/// "1 combo", "2 combos".
+fn combos_count(n: usize) -> String {
+    format!("{n} combo{}", if n == 1 { "" } else { "s" })
 }
 
 /// The line written for a game the watchdog gave up on, with everything its thread had shown.

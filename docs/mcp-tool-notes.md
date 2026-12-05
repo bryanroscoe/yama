@@ -61,7 +61,8 @@ game updates and existing member mappings are reused.
 - A game replays move for move from its schedule line on the same engine build
   (`list_lab_games` with `game`). A list the server froze with combos is printed with them
   as JSON: saved beside the list as `<deck id>.combos.json`, the command-line `lab` and
-  `labtrace` runners tell that seat the same combos and plans.
+  `labtrace` runners (built since 5 Dec 2026; older ones ignore the file) tell that seat the
+  same combos and plans.
 
 ## Shopping (`get_shopping_trip`, `set_shopping_rules`, `set_store_preference`, `check_stores`)
 

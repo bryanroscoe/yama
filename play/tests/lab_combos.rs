@@ -104,8 +104,11 @@ impl Drop for Root {
     }
 }
 
-/// The game the server's lab plays for `cli_spec()` when the drain list was frozen with `frozen()`:
-/// its seats' combos built from the list's lines as the worker builds them.
+/// The game the server's lab plays for `cli_spec()` when the drain list was frozen with `frozen()`,
+/// built as the worker builds it (`lab::seat_combos`, then `lab::play_game`), with the cards
+/// named as the deck file names them. The worker's lines also carry oracle ids, which a deck file
+/// can't; a card whose id and name lead to different faces is outside what this shows, for the
+/// deck as for its combos.
 fn server_game() -> lab::GameResult {
     let e = engine();
     let line = |name: &'static str, qty: u32, commander: bool| DeckLine { oracle_id: "", name, qty, commander };
@@ -176,7 +179,7 @@ fn run_lab(root: &Root) -> (lab::GameResult, String) {
 fn the_lab_runner_tells_each_seat_its_lists_frozen_combos_as_the_server_does() {
     let root = Root::new("cli", Some(&serde_json::to_string(&frozen()).unwrap()));
     let (cli, stderr) = run_lab(&root);
-    assert!(stderr.contains("drain: 1 combos from its combos file, 1 with a plan rehearsed before the run, 1 left out"), "{stderr}");
+    assert!(stderr.contains("drain: 1 combo from its combos file, 1 with a plan rehearsed before the run, 1 left out"), "{stderr}");
     assert!(stderr.contains("2 decks loaded, 0 with errors, 1 with combos"), "{stderr}");
     let server = server_game();
     assert_eq!((server.end, server.winner, server.error.as_deref()), (End::Win, Some(0), None), "{}", server.to_line());
@@ -201,7 +204,7 @@ fn the_lab_runner_tells_each_seat_its_lists_frozen_combos_as_the_server_does() {
         .unwrap();
     let stdout = String::from_utf8_lossy(&trace.stdout);
     assert!(trace.status.success(), "labtrace failed: {}", String::from_utf8_lossy(&trace.stderr));
-    assert!(stdout.contains("seat 0 is told 1 combos from its combos file (1 with a plan, 1 left out)"), "{stdout}");
+    assert!(stdout.contains("seat 0 is told 1 combo from its combos file (1 with a plan, 1 left out)"), "{stdout}");
     let seats: serde_json::Value = serde_json::from_str(stdout.lines().find_map(|l| l.strip_prefix("SEATS ")).unwrap()).unwrap();
     assert_eq!((seats["turns"].as_u64(), seats["seats"][0]["won"].as_bool()), (Some(u64::from(cli.turns)), Some(true)), "{seats}");
 }

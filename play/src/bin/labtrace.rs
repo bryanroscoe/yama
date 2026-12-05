@@ -278,7 +278,8 @@ fn run() -> i32 {
     let loaded: Vec<_> = spec.decks.iter().map(|id| load_deck(&engine, &args.decks_root, id).expect("deck")).collect();
     for (seat, l) in loaded.iter().enumerate().filter(|(_, l)| l.frozen > 0) {
         let planned = l.combos.iter().filter(|c| c.plan.is_some()).count();
-        println!("seat {seat} is told {} combos from its combos file ({planned} with a plan, {} left out)", l.combos.len(), l.frozen - l.combos.len());
+        let told = l.combos.len();
+        println!("seat {seat} is told {told} combo{} from its combos file ({planned} with a plan, {} left out)", if told == 1 { "" } else { "s" }, l.frozen - told);
     }
     let (decks, combos): (Vec<_>, Vec<_>) = loaded.into_iter().map(|l| (l.deck, l.combos)).unzip();
     let focus: Option<u8> = args.focus.as_ref().and_then(|f| spec.decks.iter().position(|d| d.contains(f.as_str())).map(|i| i as u8));

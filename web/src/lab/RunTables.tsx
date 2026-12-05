@@ -408,7 +408,7 @@ function GameCard({ g, n, of, decks, label }: { g: TableGame; n: number; of: num
             {g.error ? ` ${g.error}.` : ""}
           </p>
           <p className="small dim">
-            Game id <code>{g.game}</code>. It replays move for move from its schedule line on the same engine build (the yama MCP's lab_games gives the line, and the combos a seat was told, which the runner reads from a file beside its list).
+            Game id <code>{g.game}</code>. It replays move for move from its schedule line on the same engine build (the yama MCP's list_lab_games gives the line, and the combos a seat was told, which a runner built since 5 Dec 2026 reads from a file beside its list).
           </p>
         </Details>
       )}
