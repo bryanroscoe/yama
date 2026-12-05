@@ -68,8 +68,9 @@ export function useDraftFiling<D extends ScanDraft>(
       const keys = filed.current.get(card) ?? [];
       setDraft((d) => keys.reduce((x, k) => removeCard(x, k), d));
     },
-    onCorrect: async (was: ScanCandidate, to: ScanCandidate): Promise<"changed"> => {
+    onCorrect: async (was: ScanCandidate, to: ScanCandidate): Promise<"changed" | "kept"> => {
       const keys = filed.current.get(was) ?? [];
+      const same = !!was.scryfall_id && was.scryfall_id === to.scryfall_id && sameCard(was.name, to.name);
       filed.current.set(to, keys);
       const printing = printings ? scannedPrinting(to) : undefined;
       setDraft((d) =>
@@ -79,7 +80,7 @@ export function useDraftFiling<D extends ScanDraft>(
           return setPrinting(named, k, printing ?? null);
         }, d),
       );
-      return "changed";
+      return same ? "kept" : "changed";
     },
   };
 }
@@ -198,10 +199,12 @@ export function useFixPrintings(onDone: (said: string) => void) {
   const [ids] = useState(() => opIds());
   const send = useMutation({
     mutationFn: ({ ops }: { ops: Op[]; said: string }) => postOps(ops),
+    // Pending until the collection is read again, so the fix's button can't be tapped twice
+    // against the list from before it (a second tap would split off another copy).
     onSuccess: (_, { said }) => {
       ids.saved();
       onDone(said);
-      void refreshCollection(qc);
+      return refreshCollection(qc);
     },
   });
   return {

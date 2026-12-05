@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Container } from "../api";
-import { addCard, checkBox, fixOps, loadBoxCheck, moveOps, newBoxCheck, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type Row, type ScannedPrinting } from "./boxCheck";
+import { addCard, addQty, checkBox, fixOps, loadBoxCheck, moveOps, newBoxCheck, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type Row, type ScannedPrinting } from "./boxCheck";
 
 const box = (id: string, name: string, parent: string | null, kind = "box"): Container => ({ id, name, kind, copies: 0, parent_id: parent });
 const containers = [box("big", "Big box", null), box("bb", "Bulk Basic", "big"), box("red", "Bulk Red", null), box("deck", "Rohan", null, "deck")];
@@ -162,9 +162,43 @@ describe("scanning a box with its printings read", () => {
     ]);
   });
 
-  it("offers the printing read for a card Yama hasn't got", () => {
-    const r = checkBox("big", true, read(CMM, CMM, null), [], containers);
-    expect(r.lines[0]).toMatchObject({ unknown: 3, unknownPrintings: [CMM] });
+  it("offers the printing read for a card Yama hasn't got, adding as many as were read as it", () => {
+    const line = checkBox("big", true, read(CMM, CMM, C21, null), [], containers).lines[0]!;
+    expect(line).toMatchObject({ unknown: 4, unknownPrintings: [{ printing: CMM, n: 2 }, { printing: C21, n: 1 }] });
+    expect(addQty(line, "sol-cmm")).toBe(2);
+    expect(addQty(line, "sol-c21")).toBe(1);
+    // Another printing: the copy whose printing wasn't read.
+    expect(addQty(line, "sol-other")).toBe(1);
+    // Every copy read as another: the person's pick stands for them all.
+    expect(addQty(checkBox("big", true, read(CMM, CMM), [], containers).lines[0]!, "sol-other")).toBe(2);
+  });
+
+  it("takes the copy another card is exactly before refiling one", () => {
+    // Two cards, neither here: the loose CMM copy is the second card's exactly.
+    const cmm = sol(1, null, CMM);
+    const other = sol(1, "red", ETCHED);
+    const line = checkBox("big", true, read(C21, CMM), [cmm, other], containers).lines[0]!;
+    expect(line.elsewhere).toEqual([
+      { row: cmm, take: 1, from: "Loose (not filed)" },
+      { row: other, take: 1, from: "Bulk Red", as: C21 },
+    ]);
+  });
+
+  it("never swaps a proxy's record with a real copy's", () => {
+    const here = sol(1, "big", C21);
+    const proxy = sol(1, "red", CMM, { proxy: true });
+    const w = checkBox("big", true, read(CMM), [here, proxy], containers).lines[0]!.wrong;
+    expect(w).toEqual([{ scanned: CMM, row: here }]);
+    // A real copy here is paired before a proxy.
+    const realHere = sol(1, "big", ETCHED);
+    expect(checkBox("big", true, read(CMM), [sol(1, "big", C21, { proxy: true }), realHere], containers).lines[0]!.wrong[0]!.row).toBe(realHere);
+  });
+
+  it("leaves the largest rows whole for Mark missing", () => {
+    const big = sol(3, "big", C21);
+    const small = sol(1, "big", C21);
+    const line = checkBox("big", true, read(null), [big, small], containers).lines[0]!;
+    expect(line.missingRows).toEqual([{ row: big, take: 3 }]);
   });
 
   it("forgets a printing picked wrong", () => {

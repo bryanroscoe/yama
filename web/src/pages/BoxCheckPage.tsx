@@ -21,7 +21,7 @@ import { playVerdict, unlockSound } from "../decks/checkSound";
 import { deviceFlag, setDeviceFlag } from "../decks/deckScan";
 import { holdSound } from "../sound";
 import { finishName, finishesOf, plural, shortDate, usd } from "@yama/core";
-import { addCard, checkBox, fixCard, fixOps, loadBoxCheck, moveOps, newBoxCheck, printingShort, removeCard, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type BoxLine, type Op } from "./boxCheck";
+import { addCard, addQty, checkBox, fixCard, fixOps, loadBoxCheck, moveOps, newBoxCheck, printingShort, removeCard, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type BoxLine, type Op } from "./boxCheck";
 import { PrintingChoice, postOps, readPrintingsOn, ReadPrintingsSetting, refreshCollection, scannedPrinting, setReadPrintings, useDraftFiling, WrongPrintings, type DraftFiling } from "./PrintingFixes";
 import { opIds, printingLabel } from "./collectionEdit";
 import { pathLabel } from "./containerTree";
@@ -70,10 +70,12 @@ export function BoxCheckPage() {
   const send = useMutation({
     // At most 500 ops a request (collection.rs, MAX_OPS), each keeping its id (postOps).
     mutationFn: ({ ops }: { ops: Op[]; said: string }) => postOps(ops),
+    // Pending until the collection is read again, so a button can't be tapped twice against the
+    // list from before (a second move or fix would take another copy).
     onSuccess: (_, { said }) => {
       ids.saved();
       setDone(said);
-      void refreshCollection(qc);
+      return refreshCollection(qc);
     },
   });
 
@@ -94,9 +96,9 @@ export function BoxCheckPage() {
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
   const filing = useDraftFiling<BoxCheckDraft>(setDraft, readPrintings, (next) => {
+    setDraft(next);
+    // The newest card's verdict, for its sound only: the draft itself goes in through setDraft.
     const d = next(draftRef.current);
-    draftRef.current = d;
-    setDraft(() => d);
     if (items.data && !mutedRef.current) {
       const k = d.cards[d.cards.length - 1]!;
       playVerdict(SOUND[verdictFor(checkBox(id, d.sections, d.cards, items.data, containers.data ?? []).lines.find((l) => l.key === cardKeyOf(k.name))).kind]);
@@ -303,11 +305,12 @@ export function BoxCheckPage() {
       {adding && (
         <AddHere
           line={adding}
-          scanned={adding.unknownPrintings.map((p) => p.scryfall_id)}
+          scanned={adding.unknownPrintings.map((u) => u.printing.scryfall_id)}
           onClose={() => setAdding(null)}
           onAdd={(p, finish) => {
-            const op = { op_id: ids.idFor(`add:${adding.key}:${p.scryfall_id}:${finish}`), kind: "add", scryfall_id: p.scryfall_id, qty: adding.unknown, finish, proxy: false, container_id: id };
-            send.mutate({ ops: [op], said: `Added ${adding.unknown > 1 ? `${adding.unknown} ${p.name}` : p.name} (${printingLabel(p, finish)}) to ${where}.` }, { onSuccess: () => setAdding(null) });
+            const qty = addQty(adding, p.scryfall_id);
+            const op = { op_id: ids.idFor(`add:${adding.key}:${p.scryfall_id}:${finish}:${qty}`), kind: "add", scryfall_id: p.scryfall_id, qty, finish, proxy: false, container_id: id };
+            send.mutate({ ops: [op], said: `Added ${qty > 1 ? `${qty} ${p.name}` : p.name} (${printingLabel(p, finish)}) to ${where}.` }, { onSuccess: () => setAdding(null) });
           }}
           busy={send.isPending}
           error={send.error}
@@ -334,6 +337,7 @@ export function BoxCheckPage() {
 }
 
 const cardKeyOf = (name: string) => name.split(" // ")[0]!.trim().toLowerCase();
+
 
 function VerdictCard({ name, v, compact = false }: { name: string; v: Verdict; compact?: boolean }) {
   return (

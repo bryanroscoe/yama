@@ -75,8 +75,8 @@ export interface BoxLine {
   elsewhere: Source[];
   /** Scanned beyond what Yama has anywhere: copies to add. */
   unknown: number;
-  /** The printings read of the copies to add (each once), to offer first. */
-  unknownPrintings: ScannedPrinting[];
+  /** The printings read of the copies to add, each once with how many of the copies it is, to offer first. */
+  unknownPrintings: { printing: ScannedPrinting; n: number }[];
   /** Here but not scanned. */
   missing: number;
   /** The rows here a "Mark missing" would move, and how many from each. */
@@ -153,8 +153,9 @@ export function checkBox(boxId: string, sections: boolean, cards: ScannedCard[],
   for (const k of keys) {
     const s = scanned.get(k);
     const all = byKey.get(k) ?? [];
-    // The largest rows here go first, so fewer rows split.
-    const mine = new Pool(all.filter(isHere).sort((a, b) => b.qty - a.qty || a.id.localeCompare(b.id)));
+    // Copies seen come off the smallest rows here first, so what's left unseen stays in the
+    // largest rows and Mark missing splits fewer of them.
+    const mine = new Pool(all.filter(isHere).sort((a, b) => a.qty - b.qty || a.id.localeCompare(b.id)));
     const away = new Pool(all.filter((r) => !isHere(r)).sort(sourceOrder));
     const hereQty = mine.rows.reduce((n, r) => n + r.qty, 0);
     const read = (s?.cards ?? []).filter((c) => c.printing).map((c) => c.printing!);
@@ -177,30 +178,37 @@ export function checkBox(boxId: string, sections: boolean, cards: ScannedCard[],
     const wrong: WrongPrinting[] = [];
     const extra: ScannedPrinting[] = [];
     for (const p of unmatched) {
-      const row = mine.take();
+      // A real copy before a proxy: the scanner can't tell a proxy, and a real card is likelier.
+      const row = mine.take((r) => !r.proxy) ?? mine.take();
       if (!row) {
         extra.push(p);
         continue;
       }
-      const other = away.take((r) => r.scryfall_id === p.scryfall_id);
+      // Only a copy of the same kind swaps: swapping a proxy's record with a real copy's would
+      // leave both boxes wrong about which is real.
+      const other = away.take((r) => r.scryfall_id === p.scryfall_id && r.proxy === row.proxy);
       wrong.push({ scanned: p, row, ...(other ? { swap: { row: other, take: 1, from: placeOf(other) } } : {}) });
     }
-    // 4. Copies beyond what's here: a copy of the printing read filed elsewhere, else any copy
+    // 4. Copies beyond what's here: a copy of the printing read filed elsewhere (for every card
+    //    first, so no card's fallback takes a copy another card is exactly), else any copy
     //    elsewhere (filed as the printing read when it moves), else one to add.
     const elsewhere: Source[] = [];
-    const unknownPrintings: ScannedPrinting[] = [];
+    const unknownPrintings: { printing: ScannedPrinting; n: number }[] = [];
     let unknown = 0;
+    const inexact: ScannedPrinting[] = [];
     for (const p of extra) {
       const exact = away.take((r) => r.scryfall_id === p.scryfall_id);
-      if (exact) {
-        addSource(elsewhere, exact, placeOf(exact));
-        continue;
-      }
+      if (exact) addSource(elsewhere, exact, placeOf(exact));
+      else inexact.push(p);
+    }
+    for (const p of inexact) {
       const any = away.take();
       if (any) addSource(elsewhere, any, placeOf(any), p);
       else {
         unknown += 1;
-        if (!unknownPrintings.some((u) => u.scryfall_id === p.scryfall_id)) unknownPrintings.push(p);
+        const had = unknownPrintings.find((u) => u.printing.scryfall_id === p.scryfall_id);
+        if (had) had.n += 1;
+        else unknownPrintings.push({ printing: p, n: 1 });
       }
     }
     for (; byNameLeft > 0; byNameLeft -= 1) {
@@ -208,9 +216,9 @@ export function checkBox(boxId: string, sections: boolean, cards: ScannedCard[],
       if (any) addSource(elsewhere, any, placeOf(any));
       else unknown += 1;
     }
-    // 5. What's left here wasn't seen.
+    // 5. What's left here wasn't seen; the largest rows first.
     const missingRows: { row: Row; take: number }[] = [];
-    for (const r of mine.rows) if (mine.has(r) > 0) missingRows.push({ row: r, take: mine.has(r) });
+    for (const r of [...mine.rows].reverse()) if (mine.has(r) > 0) missingRows.push({ row: r, take: mine.has(r) });
     lines.push({
       key: k,
       name: s?.name ?? mine.rows[0]?.name ?? k,
@@ -241,6 +249,18 @@ export function checkBox(boxId: string, sections: boolean, cards: ScannedCard[],
       filed: sum((l) => l.here),
     },
   };
+}
+
+/**
+ * How many copies Add here files as printing `id`: the copies read as it, when the scan read it;
+ * else the copies whose printing wasn't read, or every copy to add when all were read as others
+ * (the person knows better than the read).
+ */
+export function addQty(line: Pick<BoxLine, "unknown" | "unknownPrintings">, id: string): number {
+  const read = line.unknownPrintings.find((u) => u.printing.scryfall_id === id);
+  if (read) return read.n;
+  const unread = line.unknown - line.unknownPrintings.reduce((n, u) => n + u.n, 0);
+  return unread > 0 ? unread : line.unknown;
 }
 
 /** A collection op, as POST /api/collection/ops takes it. */
