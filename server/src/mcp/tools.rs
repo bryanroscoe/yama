@@ -3371,9 +3371,9 @@ async fn lab_game(pool: &SqlitePool, user: &User, id: &str, game: &str) -> AppRe
         out.push_str(
             "To replay: save each list below as <decks-root>/<deck id>.txt and the schedule line as a one-line file, then \
              `lab --card-data <card-data-HASH.json> --decks-root <dir> --schedule <file> --out <results.jsonl>`, or \
-             `labtrace ... --game <id>` for a turn-by-turn trace. It replays move for move on the build the result line names \
-             (engine and card_data), unless a seat was told its list's combos: the server freezes those with the run and \
-             the runner can't be given them yet, so such a game can part ways from its first turns, when the seat rehearses them. An engine \
+             `labtrace ... --game <id>` for a turn-by-turn trace. A list the server froze with combos has them below too: \
+             save them beside it as <deck id>.combos.json and the runner tells that seat what the server's seat was told. \
+             It replays move for move on the build the result line names (engine and card_data). An engine \
              label ending in \"+loops\" is the runner's default; one without needs `--no-loops`.\n",
         );
     }
@@ -3381,6 +3381,10 @@ async fn lab_game(pool: &SqlitePool, user: &User, id: &str, game: &str) -> AppRe
         match lists.get(deck.as_str()) {
             Some(l) => {
                 let _ = writeln!(out, "\nSeat {}: {} ({deck}.txt)\n{}", seat + 1, l.label, crate::lab::experiments::list_text(&l.cards));
+                if !l.combos.is_empty() && engine != "forge" {
+                    let json = serde_json::to_string(&l.combos).map_err(anyhow::Error::from)?;
+                    let _ = writeln!(out, "Seat {} combos ({deck}{}):\n{json}", seat + 1, yama_play::lab::COMBOS_FILE);
+                }
             }
             None => {
                 let _ = writeln!(out, "\nSeat {}: {deck} (its list isn't in the experiment)", seat + 1);
