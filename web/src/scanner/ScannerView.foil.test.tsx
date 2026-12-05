@@ -32,7 +32,7 @@ const bundle = (): BundleInfo => ({
 });
 
 /** What lies in view (Arcane Signet, or nothing), and its text box's sheen (foil.ts). */
-const cam = vi.hoisted(() => ({ card: "signet" as "signet" | "weak" | "lookalike" | "titled" | "other" | "none", printings: 1, ill: 0, title: "", sheen: { spread: 2, hues: 0 } as { spread: number; hues: number; diagExcess?: number; diagAniso?: number }, fullArt: false, promoTypes: [] as string[] }));
+const cam = vi.hoisted(() => ({ card: "signet" as "signet" | "weak" | "lookalike" | "titled" | "other" | "none", printings: 1, ill: 0, title: "", line: "", lineHangs: false, lineReads: 0, sheen: { spread: 2, hues: 0 } as { spread: number; hues: number; diagExcess?: number; diagAniso?: number }, fullArt: false, promoTypes: [] as string[] }));
 
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
@@ -85,9 +85,22 @@ vi.mock("./artClient", async (original) => ({
 vi.mock("./serverCatalog", () => ({ createServerCatalog: async () => ({ hasSet: () => false, lookup: async () => null, names: () => ["Arcane Signet", "Stridehangar Automaton"] }) }));
 vi.mock("./ocrEngine", async (original) => ({
   ...(await original<typeof import("./ocrEngine")>()),
-  // A title read gives `cam.title` (the card's name, read off it); nothing else reads.
-  createScannerOcr: async () => ({ engine: "tesseract", read: async (_img: unknown, o: { mode: string }) => (o.mode === "line" && cam.title ? { text: cam.title, confidence: 95 } : { text: "", confidence: 0 }), terminate: async () => undefined }),
+  // A title read gives `cam.title` (the card's name, read off it); the collector line gives `cam.line`
+  // (or never answers, `lineHangs`).
+  createScannerOcr: async () => ({
+    engine: "tesseract",
+    read: async (_img: unknown, o: { mode: string }) => {
+      if (o.mode === "line") return cam.title ? { text: cam.title, confidence: 95 } : { text: "", confidence: 0 };
+      cam.lineReads += 1;
+      if (cam.lineHangs) return new Promise<never>(() => undefined);
+      return { text: cam.line, confidence: cam.line ? 90 : 0 };
+    },
+    terminate: async () => undefined,
+  }),
 }));
+// Every view of the collector line is sharp enough to read: the canvas here draws nothing, so every
+// strip would be turned away otherwise (quality.ts).
+vi.mock("./quality", async (original) => ({ ...(await original<typeof import("./quality")>()), worthReading: () => true }));
 vi.mock("./sounds", async (original) => ({ ...(await original<typeof import("./sounds")>()), playScanSound: () => undefined, playPriceSound: () => undefined }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -129,7 +142,7 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  Object.assign(cam, { card: "signet", printings: 1, ill: cam.ill + 1, title: "", sheen: { spread: 2, hues: 0 }, fullArt: false, promoTypes: [] });
+  Object.assign(cam, { card: "signet", printings: 1, ill: cam.ill + 1, title: "", line: "", lineHangs: false, lineReads: 0, sheen: { spread: 2, hues: 0 }, fullArt: false, promoTypes: [] });
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -290,5 +303,106 @@ describe("foil by its sheen", { timeout: 20_000 }, () => {
     expect(accepted[0]!.foil).toMatchObject({ foil: true, sure: true, subtype: "surgefoil", surgeFrames: 1 });
     await until(() => (chip().includes("Added Arcane Signet (EOC 101), foil, $3.00") ? true : null), "ordinary foil label kept");
     expect(chip()).not.toContain("surge foil");
+  });
+});
+
+// The collector line's finish mark (evidence.ts `finishMarks`; 5 Dec 2026: in one booster bundle the
+// sheen filed 8 foils as regular and 6 regular cards as foil, and every one showed its mark): a star
+// between set code and language on a foil, a dot on a regular card. The printing here is the only
+// one, so nothing else needs its line read: it's read for the mark alone.
+describe("the star on the collector line", { timeout: 20_000 }, () => {
+  it("files a card with no rainbow on its text box as foil, sure, when its line shows the star", async () => {
+    cam.line = "C 0101\nEOC * EN JANE DOE";
+    const accepted: ScanCandidate[] = [];
+    scan({ accepted, flipped: [] });
+    await until(() => (accepted.length === 1 ? true : null), "the card filed");
+    expect(accepted[0]!.finish).toBe("foil");
+    expect(accepted[0]!.foil).toMatchObject({ foil: true, sure: true, line: "foil" });
+    await until(() => (chip().includes("Added Arcane Signet (EOC 101), foil, $3.00") ? true : null), "the foil said, sure");
+  });
+
+  it("reads the star glued to the artist's name, and a star read as a dot-less line on another crop doesn't undo it", async () => {
+    cam.line = "R0101\nEOC *ENJANE DOE";
+    const accepted: ScanCandidate[] = [];
+    scan({ accepted, flipped: [] });
+    await until(() => (accepted.length === 1 ? true : null), "the card filed");
+    expect(accepted[0]!.finish).toBe("foil");
+  });
+
+  it("files a two-hue 'foil?' as regular when its line shows the dot", async () => {
+    cam.sheen = { spread: 24.1, hues: 2 };
+    cam.line = "C 0101\nEOC • EN JANE DOE";
+    const accepted: ScanCandidate[] = [];
+    scan({ accepted, flipped: [] });
+    await until(() => (accepted.length === 1 ? true : null), "the card filed");
+    expect(accepted[0]!.finish).toBe("nonfoil");
+    expect(accepted[0]!.foil).toMatchObject({ foil: false, line: "nonfoil" });
+    await until(() => (chip().includes("Added Arcane Signet (EOC 101), $1.00") ? true : null), "the plain add");
+  });
+
+  it("files a full-art printing, whose sheen isn't judged, by its line's star", async () => {
+    cam.fullArt = true;
+    cam.line = "L 0101\nEOC * EN JANE DOE";
+    const accepted: ScanCandidate[] = [];
+    scan({ accepted, flipped: [] });
+    await until(() => (accepted.length === 1 ? true : null), "the card filed");
+    expect(accepted[0]!.finish).toBe("foil");
+  });
+
+  it("leaves the sheen to decide when the line is read without its mark, or the mark is the card's below", async () => {
+    cam.sheen = { spread: 24, hues: 4 };
+    cam.line = "C 0101\nEOC EN JANE DOE";
+    const plain: ScanCandidate[] = [];
+    scan({ accepted: plain, flipped: [] });
+    await until(() => (plain.length === 1 ? true : null), "the card filed");
+    expect(plain[0]!.finish).toBe("foil");
+    expect(plain[0]!.foil?.line).toBeUndefined();
+    act(() => root.unmount());
+    root = createRoot(host);
+    // Its own line read without the mark, the card under it in the pile with a star: still regular.
+    Object.assign(cam, { sheen: { spread: 2, hues: 0 }, ill: cam.ill + 1, line: "C 0101\nEOC EN JANE DOE\nEOC * EN JOHN ROE" });
+    const piled: ScanCandidate[] = [];
+    scan({ accepted: piled, flipped: [] });
+    await until(() => (piled.length === 1 ? true : null), "the piled card filed");
+    expect(piled[0]!.finish).toBe("nonfoil");
+  });
+
+  it("doesn't read the line for its mark with Foil by its sheen off", async () => {
+    cam.line = "C 0101\nEOC * EN JANE DOE";
+    const accepted: ScanCandidate[] = [];
+    scan({ bySheen: false, accepted, flipped: [] });
+    await until(() => (accepted.length === 1 ? true : null), "the card filed");
+    expect(accepted[0]!.finish).toBeUndefined();
+    expect(cam.lineReads).toBe(0);
+  });
+
+  it("files the card by its sheen after MARK_WAIT_MS when the reader never answers", async () => {
+    cam.lineHangs = true;
+    cam.sheen = { spread: 24, hues: 4 };
+    const accepted: ScanCandidate[] = [];
+    scan({ accepted, flipped: [] });
+    await wait(300);
+    // Keep adding waits on the read...
+    expect(accepted).toHaveLength(0);
+    // ...but not for ever.
+    await until(() => (accepted.length === 1 ? true : null), "the card filed after the wait");
+    expect(accepted[0]!.finish).toBe("foil");
+  });
+
+  it("files a two-hue 'foil?' as regular when its line reads cleanly without a star, but not a several-hue foil", async () => {
+    cam.sheen = { spread: 17.6, hues: 2 };
+    cam.line = "R 0101\nEOC EN JANE DOE";
+    const weak: ScanCandidate[] = [];
+    scan({ accepted: weak, flipped: [] });
+    await until(() => (weak.length === 1 ? true : null), "the card filed");
+    expect(weak[0]!.finish).toBe("nonfoil");
+    expect(weak[0]!.foil).toMatchObject({ line: "nonfoil" });
+    act(() => root.unmount());
+    root = createRoot(host);
+    Object.assign(cam, { sheen: { spread: 16.9, hues: 4 }, ill: cam.ill + 1 });
+    const strong: ScanCandidate[] = [];
+    scan({ accepted: strong, flipped: [] });
+    await until(() => (strong.length === 1 ? true : null), "the several-hue card filed");
+    expect(strong[0]!.finish).toBe("foil");
   });
 });
