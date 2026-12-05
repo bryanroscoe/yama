@@ -174,23 +174,16 @@ export function checkBox(boxId: string, sections: boolean, cards: ScannedCard[],
       byNameLeft -= 1;
     }
     // 3. A printing read that Yama has here only as another printing: that copy is filed wrong.
-    //    Swapped with a copy of the scanned printing filed elsewhere, when Yama has one.
     const wrong: WrongPrinting[] = [];
     const extra: ScannedPrinting[] = [];
     for (const p of unmatched) {
       // A real copy before a proxy: the scanner can't tell a proxy, and a real card is likelier.
       const row = mine.take((r) => !r.proxy) ?? mine.take();
-      if (!row) {
-        extra.push(p);
-        continue;
-      }
-      // Only a copy of the same kind swaps: swapping a proxy's record with a real copy's would
-      // leave both boxes wrong about which is real.
-      const other = away.take((r) => r.scryfall_id === p.scryfall_id && r.proxy === row.proxy);
-      wrong.push({ scanned: p, row, ...(other ? { swap: { row: other, take: 1, from: placeOf(other) } } : {}) });
+      if (row) wrong.push({ scanned: p, row });
+      else extra.push(p);
     }
-    // 4. Copies beyond what's here: a copy of the printing read filed elsewhere (for every card
-    //    first, so no card's fallback takes a copy another card is exactly), else any copy
+    // 4. Copies beyond what's here: a copy of the printing read filed elsewhere, for every such
+    //    card before anything else takes one (a swap or another card's fallback), else any copy
     //    elsewhere (filed as the printing read when it moves), else one to add.
     const elsewhere: Source[] = [];
     const unknownPrintings: { printing: ScannedPrinting; n: number }[] = [];
@@ -200,6 +193,13 @@ export function checkBox(boxId: string, sections: boolean, cards: ScannedCard[],
       const exact = away.take((r) => r.scryfall_id === p.scryfall_id);
       if (exact) addSource(elsewhere, exact, placeOf(exact));
       else inexact.push(p);
+    }
+    // 3b. A wrong copy here swaps with a copy of the scanned printing still filed elsewhere, when
+    //     Yama has one. Only a copy of the same kind swaps: swapping a proxy's record with a real
+    //     copy's would leave both boxes wrong about which is real.
+    for (const w of wrong) {
+      const other = away.take((r) => r.scryfall_id === w.scanned.scryfall_id && r.proxy === w.row.proxy);
+      if (other) w.swap = { row: other, take: 1, from: placeOf(other) };
     }
     for (const p of inexact) {
       const any = away.take();

@@ -184,6 +184,17 @@ describe("scanning a box with its printings read", () => {
     ]);
   });
 
+  it("keeps a copy of the printing read for the card beyond what's here before offering it as a swap", () => {
+    // Two CMM scanned; Yama has a C21 here and a CMM in Bulk Red. The CMM comes here, and the C21
+    // here changes printing: two copies, both CMM, nothing left behind in Bulk Red.
+    const here = sol(1, "big", C21);
+    const there = sol(1, "red", CMM);
+    const line = checkBox("big", true, read(CMM, CMM), [here, there], containers).lines[0]!;
+    expect(line.wrong).toEqual([{ scanned: CMM, row: here }]);
+    expect(line.elsewhere).toEqual([{ row: there, take: 1, from: "Bulk Red" }]);
+    expect(line.unknown).toBe(0);
+  });
+
   it("never swaps a proxy's record with a real copy's", () => {
     const here = sol(1, "big", C21);
     const proxy = sol(1, "red", CMM, { proxy: true });
