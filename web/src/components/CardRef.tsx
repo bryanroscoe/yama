@@ -44,6 +44,14 @@ export function previewPosition(rect: Pick<DOMRect, "left" | "right" | "top" | "
   return { left: Math.min(left, Math.max(12, width - cardWidth - 12)), top: Math.max(12, Math.min(rect.top, height - cardHeight - 12)), width: cardWidth, maxHeight: cardHeight };
 }
 
+/**
+ * The preview is 310 px wide, so a Scryfall `small` (146 px) picture handed in for a
+ * row's thumbnail would be stretched and blurred. Ask Scryfall for the same printing's `normal`.
+ */
+export function previewImage(url: string | null | undefined) {
+  return url?.replace(/^(https:\/\/cards\.scryfall\.io\/)small\//, "$1normal/") ?? url;
+}
+
 function Preview({ name, oracleId, image, anchor, pinned, onClose, id }: { name: string; oracleId?: string; image?: string | null; anchor: HTMLElement; pinned: boolean; onClose: () => void; id: string }) {
   const card = useQuery({ queryKey: ["card-preview", oracleId ?? name.toLocaleLowerCase()], queryFn: () => lookupPreview(name, oracleId), staleTime: Infinity, gcTime: Infinity, retry: false });
   const [back, setBack] = useState(false);
@@ -59,7 +67,7 @@ function Preview({ name, oracleId, image, anchor, pinned, onClose, id }: { name:
     document.addEventListener("pointerdown", outside);
     return () => { window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); window.removeEventListener("keydown", escape, true); document.removeEventListener("pointerdown", outside); };
   }, [anchor, id, onClose, pinned]);
-  const src = back ? card.data?.back_image_normal : image ?? card.data?.image_normal;
+  const src = back ? card.data?.back_image_normal : previewImage(image) ?? card.data?.image_normal;
   return createPortal(<div id={id} role={pinned ? "dialog" : "tooltip"} aria-label={name} className={`card-ref-preview${pinned ? " is-pinned" : ""}`} style={position}>
     {pinned && <Button variant="quiet" className="card-ref-close" autoFocus onClick={onClose} aria-label={`Close ${name} preview`}>Close</Button>}
     {src && !failedImage ? <img src={src} alt={card.data?.name ?? name} crossOrigin="anonymous" onError={() => setFailedImage(true)} /> : <div className="card-ref-fallback"><b>{name}</b><p>{card.isPending ? "Loading card…" : card.isError ? "Card lookup failed. Try opening the card search." : "No card image is available in Yama yet."}</p>{card.data?.mana_cost && <p><ManaCost cost={card.data.mana_cost} /></p>}{card.data?.type_line && <p>{card.data.type_line}</p>}{card.data?.oracle_text && <p><SymbolText text={card.data.oracle_text} /></p>}</div>}
