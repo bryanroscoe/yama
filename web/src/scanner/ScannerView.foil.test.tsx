@@ -405,4 +405,19 @@ describe("the star on the collector line", { timeout: 20_000 }, () => {
     await until(() => (strong.length === 1 ? true : null), "the several-hue card filed");
     expect(strong[0]!.finish).toBe("foil");
   });
+
+  it("keeps the star read so far when the printing is tapped (independent review)", async () => {
+    // Two printings share the art; the line shows the star but no number, so it waits for a tap.
+    cam.printings = 2;
+    cam.line = "EOC * EN JANE DOE";
+    const accepted: ScanCandidate[] = [];
+    scan({ accepted, flipped: [] });
+    const eoc = await until(() => [...document.querySelectorAll<HTMLElement>(".scan-printing")].find((b) => b.title.includes("#101")), "the printings to pick");
+    await until(() => (cam.lineReads > 0 ? true : null), "the line read");
+    await wait(100);
+    await click(eoc);
+    await until(() => (accepted.length === 1 ? true : null), "the tapped card filed");
+    expect(accepted[0]!.finish).toBe("foil");
+    expect(accepted[0]!.foil).toMatchObject({ line: "foil", sure: true });
+  });
 });

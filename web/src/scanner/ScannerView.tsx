@@ -667,6 +667,26 @@ type Judge = Pick<Evidence, "frameDone">;
 /** How long Keep adding waits on a read of the collector line for its finish mark alone. */
 export const MARK_WAIT_MS = 1500;
 
+/**
+ * A read of the collector line for its finish mark alone: what it read, stopped after MARK_WAIT_MS,
+ * or null when the reader hasn't answered half a second after that.
+ */
+async function readForMark(marker: ReturnType<typeof startFirstRead>): Promise<FirstRead | null> {
+  const timer = setTimeout(() => marker.stop(), MARK_WAIT_MS);
+  let late: ReturnType<typeof setTimeout> | undefined;
+  const lateBy = new Promise<null>((resolve) => (late = setTimeout(() => resolve(null), MARK_WAIT_MS + 500)));
+  try {
+    return await Promise.race([marker.done, lateBy]);
+  } finally {
+    clearTimeout(timer);
+    clearTimeout(late);
+    marker.stop();
+  }
+}
+
+/** The evidence working out a card-first row's printing reads (`workOut`), for the finish its line's mark says once it settles. */
+type LaterMarks = { ev: Evidence | null };
+
 /** Whether one frame's reads showed the finish mark either way, or the line without one `bare` times. */
 const markDone = (m: MarkVotes, bare: number) => m.star + m.dot > 0 || m.bare >= bare;
 
@@ -1085,6 +1105,14 @@ function ScannerScreen({
       votes.bare += v.bare;
     }
     return lineFinish(votes, sheen);
+  };
+  /**
+   * Whether `f` is the card found now, or a copy of it made to file it (a tapped printing, Add):
+   * the same view named it (independent review: a tapped printing lost the mark read so far).
+   */
+  const isFoundNow = (f: Found) => {
+    const cur = foundRef.current;
+    return !!cur && (f === cur || (!!f.shot && f.shot === cur.shot));
   };
   /** Whether the collector line has read, for this card, something that points to a printing other than `id`. */
   const readsOther = (seq: number, id: string) => cardReads.current?.seq === seq && cardReads.current.evs.some((ev) => ev.pointsAway(id));
@@ -2936,11 +2964,7 @@ function ScannerScreen({
           const bare = weakOnly(f.foil) ? BARE_AGAINST_WEAK : 1;
           marker.judge({ frameDone: (reads) => markDone(finishMarks(reads, sets), bare) });
           const began = performance.now();
-          const timer = setTimeout(() => marker.stop(), MARK_WAIT_MS);
-          const late = new Promise<null>((resolve) => setTimeout(() => resolve(null), MARK_WAIT_MS + 500));
-          const got = await Promise.race([marker.done, late]);
-          clearTimeout(timer);
-          marker.stop();
+          const got = await readForMark(marker);
           if (!current()) return;
           if (got && sameCamera()) ev.add(got.reads);
           const votes = ev.markVotes;
@@ -4398,7 +4422,7 @@ function ScannerScreen({
     if (!onAccept) return;
     const label = c ? `${c.name} (${c.set_code.toUpperCase()} ${c.collector_number})` : f.name;
     // The finish its collector line's mark said (once filed, "+1 copy" of it carries that), else its read so far.
-    const mark = f.lineMark !== undefined ? f.lineMark : f === foundRef.current ? lineMarkOf(foundSeq.current, f.foil) : null;
+    const mark = f.lineMark !== undefined ? f.lineMark : isFoundNow(f) ? lineMarkOf(foundSeq.current, f.foil) : null;
     // (With the finish its line's mark or sheen says, where the scanner judges it: foil.ts.)
     const card: ScanCandidate = { ...candidateOf(f, c), ...(identityOnly ? {} : sheenFinish(f, c, finish, foilBySheen, mark)) };
     // What "+1 copy" and a correction of it start from: the mark read for this filing.
@@ -4499,9 +4523,12 @@ function ScannerScreen({
     // What it was scanned under: the set lock, and what the host files it with ("+1 copy" later).
     const lockAt = f.unlocked ? null : lockRef.current;
     const settingsAt = fileSettings;
-    // The finish its collector line's mark said so far (foil.ts): its printing's read later goes by what it reads itself.
-    const markAt = f.lineMark !== undefined ? f.lineMark : f === foundRef.current ? lineMarkOf(foundSeq.current, f.foil) : null;
-    const row = new Provisional(candidateOf(f, null), n, auto, (p, how) => ({ ...candidateOf({ ...f, chosen: p, how: how === "picked" ? "picked" : how }, p), ...sheenFinish(f, p, wanted, foilBySheen, markAt) }));
+    // The finish its collector line's mark said (foil.ts): what working out its printing reads
+    // (`workOut`'s evidence) once it settles, else what was read before it was filed.
+    const markAt = f.lineMark !== undefined ? f.lineMark : isFoundNow(f) ? lineMarkOf(foundSeq.current, f.foil) : null;
+    const marks: LaterMarks = { ev: null };
+    const markNow = () => (marks.ev ? lineFinish(marks.ev.markVotes, f.foil) : null) ?? markAt;
+    const row = new Provisional(candidateOf(f, null), n, auto, (p, how) => ({ ...candidateOf({ ...f, chosen: p, how: how === "picked" ? "picked" : how }, p), ...sheenFinish(f, p, wanted, foilBySheen, markNow()) }));
     // The timing record: the row is on screen now, long before its printing.
     f.timing?.rowShown();
     if (f.timing) {
@@ -4564,7 +4591,7 @@ function ScannerScreen({
     setJustAdded({ text: `${addedWord} ${f.name}, finding the printing`, card: row.card, label: f.name, later: row });
     // The read loop handed this card over and goes on to the next.
     setScanRun((n) => n + 1);
-    void workOut(row, f, kept, wanted, lockAt, foilBySheen);
+    void workOut(row, f, kept, wanted, lockAt, foilBySheen, marks);
   };
   fileLaterRef.current = fileLater;
 
@@ -4575,7 +4602,7 @@ function ScannerScreen({
    * there), the printing look when its option settles, and last a tie by price when that's on.
    * Whatever settles first wins; with nothing settled, the row waits for a pick.
    */
-  const workOut = async (row: Provisional, f: Found, kept: LaterKept, wanted: ScanFinish, lockNow: typeof lockRef.current, bySheen: boolean) => {
+  const workOut = async (row: Provisional, f: Found, kept: LaterKept, wanted: ScanFinish, lockNow: typeof lockRef.current, bySheen: boolean, marks: LaterMarks) => {
     const gen = camGen.current;
     const typed = f.method === "name" && f.confidence === 1;
     // Once the scanner has closed, nothing it was working out settles (the page drops the rows).
@@ -4636,11 +4663,26 @@ function ScannerScreen({
       // The pick lists them all, the scanner's best guesses first and anything its border ruled out last.
       row.offer([...choice.options, ...ruledOut]);
       if (choice.how === "only" && choice.chosen) {
-        settleRow(choice.chosen, ruledOut.length > 0 && !wasOnly ? "border" : bySet ? "set" : "only");
+        // Its line read once for the finish mark, as on the sheet (`settle`), before the row settles.
+        const only = choice.chosen;
+        const marker = bySheen && wanted === "nonfoil" && !lineless && !f.finishSet && wantsMark(only) ? (eager ?? readNow()) : null;
+        if (marker) {
+          const ev = new Evidence(pool, [...lockedOut, ...ruledOut]);
+          marks.ev = ev;
+          const sets = [expectedOf(only).set];
+          const bare = weakOnly(f.foil) ? BARE_AGAINST_WEAK : 1;
+          marker.judge({ frameDone: (reads) => markDone(finishMarks(reads, sets), bare) });
+          const got = await readForMark(marker);
+          if (got && camGen.current === gen) ev.add(got.reads);
+          if (f.timing) f.timing.detail.mark = lineFinish(ev.markVotes, f.foil) ?? (got ? "unread" : "late");
+        } else eager?.stop();
+        if (!row.finding) return;
+        settleRow(only, ruledOut.length > 0 && !wasOnly ? "border" : bySet ? "set" : "only");
         return;
       }
       // The collector line: one body of evidence over every read of this card (evidence.ts).
       const ev = new Evidence(pool, [...lockedOut, ...ruledOut]);
+      marks.ev = ev;
       const proven = () => {
         const v = ev.verdict();
         const hit = v.kind === "settled" ? pool.find((p) => p.scryfall_id === v.id) : undefined;

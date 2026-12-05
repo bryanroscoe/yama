@@ -234,13 +234,14 @@ async function scanPhoto() {
   Object.defineProperty(input, "files", { configurable: true, value: [new File(["photo"], "card.jpg", { type: "image/jpeg" })] });
   await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
 }
-function scanner(props: { autoAdd?: boolean; withRows?: boolean } = {}) {
+function scanner(props: { autoAdd?: boolean; withRows?: boolean; foilBySheen?: boolean } = {}) {
   const accepted: ScanCandidate[] = [];
   const rows: Provisional[] = [];
   act(() =>
     root.render(
       <ScannerView
         autoAdd={props.autoAdd}
+        foilBySheen={props.foilBySheen}
         onAccept={async (c) => {
           accepted.push(c);
           return true;
@@ -281,6 +282,16 @@ describe("card first, printing after (opt-in)", () => {
     expect(detail.rows).toBe("card-first");
     expect(detail.auto).toBe(true);
     expect(detail.row_ms as number).toBeLessThanOrEqual(t.printing_ms as number);
+  });
+
+  it("files a row of the art's only printing in the finish its line's mark says, read before it settles (independent review)", async () => {
+    state.printings = [printing("p-only", "woc", "145", "2023-09-08", { finishes: ["nonfoil", "foil"] })];
+    state.line = "0145 R\nWOC * EN";
+    const { rows } = scanner({ autoAdd: true, foilBySheen: true });
+    await scanPhoto();
+    const row = await until(() => rows[0], "the provisional row");
+    await until(() => row.state.phase === "settled", "the row to settle");
+    expect(row.state).toMatchObject({ how: "only", filed: { scryfall_id: "p-only", finish: "foil", foil: { line: "foil", sure: true } } });
   });
 
   it("says a settled row couldn't be saved when the host couldn't, rather than Added", async () => {
