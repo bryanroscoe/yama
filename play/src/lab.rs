@@ -401,27 +401,81 @@ pub fn parse_deck(text: &str) -> Result<DeckFile, String> {
 /// Resolve a parsed deck the way Yama's play crate does (`Engine::resolve_deck`). Unknown names
 /// are an error, never silently dropped.
 pub fn resolve_deck_file(engine: &Engine, id: &str, file: &DeckFile) -> Result<SeatDeck, String> {
-    let lines: Vec<DeckLine> = file
-        .commander
-        .iter()
-        .map(|(qty, name)| DeckLine { oracle_id: "", name, qty: *qty, commander: true })
-        .chain(file.main.iter().map(|(qty, name)| DeckLine { oracle_id: "", name, qty: *qty, commander: false }))
-        .collect();
-    let (deck, report) = engine.resolve_deck(&lines);
+    let (deck, report) = engine.resolve_deck(&deck_file_lines(file));
     if !report.missing.is_empty() {
         return Err(format!("{id}: unknown cards: {}", report.missing.join("; ")));
     }
     Ok(deck)
 }
 
-/// Read and resolve the deck `id` (a path under `root` without ".txt"). Returns the deck and its
-/// card count.
-pub fn load_deck(engine: &Engine, root: &Path, id: &str) -> Result<(SeatDeck, u32), String> {
+/// A deck file's lines, named as the file names them (it has no oracle ids).
+fn deck_file_lines(file: &DeckFile) -> Vec<DeckLine<'_>> {
+    file.commander
+        .iter()
+        .map(|(qty, name)| DeckLine { oracle_id: "", name, qty: *qty, commander: true })
+        .chain(file.main.iter().map(|(qty, name)| DeckLine { oracle_id: "", name, qty: *qty, commander: false }))
+        .collect()
+}
+
+/// A combo frozen with a lab list: Commander Spellbook's id for it, its cards as the list names
+/// them, and what rehearsing it before any game showed, when that was frozen too. The server
+/// freezes these with each list of a run (`LabList::combos`); the command-line runners read them
+/// from a list's combos file ([`COMBOS_FILE`]), in the same JSON.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LabCombo {
+    pub id: String,
+    pub cards: Vec<String>,
+    /// Without it the seat rehearses the combo in the game, in its first turns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<crate::ComboPlan>,
+}
+
+/// What a seat playing `lines` is told of the combos frozen with its list: the ones it can be
+/// given ([`Engine::resolve_combos`]), each with its frozen plan. The server's lab games and the
+/// command-line runners both build a seat's combos here, so a game replays the same on either.
+pub fn seat_combos(engine: &Engine, lines: &[DeckLine], frozen: &[LabCombo]) -> Vec<crate::SeatCombo> {
+    let listed: Vec<crate::ListedCombo> = frozen.iter().map(|c| crate::ListedCombo { id: &c.id, cards: &c.cards }).collect();
+    let mut seat = engine.resolve_combos(lines, &listed);
+    for combo in seat.iter_mut() {
+        combo.plan = frozen.iter().find(|c| c.id == combo.id).and_then(|c| c.plan.clone());
+    }
+    seat
+}
+
+/// What follows a deck id to name the file of combos frozen with its list, beside its ".txt": a
+/// JSON array of [`LabCombo`], as the server freezes them with a run (MCP `list_lab_games` with
+/// `game` prints it). A list without one plays without combos.
+pub const COMBOS_FILE: &str = ".combos.json";
+
+/// A deck the command-line runners read ([`load_deck`]).
+#[derive(Debug, Clone)]
+pub struct LoadedDeck {
+    pub deck: SeatDeck,
+    /// Its card count, commanders included.
+    pub count: u32,
+    /// What the seat playing it is told ([`seat_combos`]): empty without a combos file.
+    pub combos: Vec<crate::SeatCombo>,
+    /// How many combos its combos file froze with it, before [`seat_combos`] left out any it
+    /// can't be given.
+    pub frozen: usize,
+}
+
+/// Read and resolve the deck `id` (a path under `root` without ".txt"), with the combos frozen
+/// with it in `<id>.combos.json` ([`COMBOS_FILE`]) when that file is there. A combos file that
+/// can't be read is an error, never a list played without its combos.
+pub fn load_deck(engine: &Engine, root: &Path, id: &str) -> Result<LoadedDeck, String> {
     let path = root.join(format!("{id}.txt"));
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{id}: can't read {}: {e}", path.display()))?;
     let file = parse_deck(&text).map_err(|e| format!("{id}: {e}"))?;
     let deck = resolve_deck_file(engine, id, &file)?;
-    Ok((deck, file.count()))
+    let combos_path = root.join(format!("{id}{COMBOS_FILE}"));
+    let frozen: Vec<LabCombo> = match std::fs::read_to_string(&combos_path) {
+        Ok(json) => serde_json::from_str(&json).map_err(|e| format!("{id}: bad combos file {}: {e}", combos_path.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("{id}: can't read {}: {e}", combos_path.display())),
+    };
+    let combos = seat_combos(engine, &deck_file_lines(&file), &frozen);
+    Ok(LoadedDeck { deck, count: file.count(), combos, frozen: frozen.len() })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -642,6 +696,15 @@ fn stall_label(s: &GameState, actor: PlayerId, action: &engine::types::actions::
     // Stack bottom to top with entry ids: a loop that keeps adding fresh entries shows rising ids.
     let stack: Vec<String> = s.stack.iter().map(|e| format!("{} #{}", object_name(s, e.source_id), e.id.0)).collect();
     format!("seat {} {} at {} (stack: {})", actor.0, a, s.waiting_for.variant_name(), if stack.is_empty() { "empty".into() } else { stack.join(" < ") })
+}
+
+/// The AI's memory for a lab game, each seat told its combos ([`GameOptions::combos`], by seat).
+/// `labtrace` builds its game's the same way.
+#[doc(hidden)]
+pub fn ai_session(state: &GameState, combos: &[Vec<crate::SeatCombo>]) -> Arc<phase_ai::session::AiSession> {
+    let by_seat: std::collections::BTreeMap<u8, Vec<crate::SeatCombo>> =
+        combos.iter().enumerate().filter(|(_, found)| !found.is_empty()).map(|(seat, found)| (seat as u8, found.clone())).collect();
+    crate::ai_session(state, &by_seat)
 }
 
 /// Limits and test hooks for one game, besides its schedule line's own caps.
@@ -992,9 +1055,7 @@ fn play(
     let mut history: Vec<GameLogEntry> = Vec::new();
     // Set when the engine refused a model's choice: the next decision goes to the heuristic AI.
     let mut skip_llm_once = false;
-    let combos: std::collections::BTreeMap<u8, Vec<crate::SeatCombo>> =
-        lim.combos.iter().enumerate().filter(|(_, found)| !found.is_empty()).map(|(seat, found)| (seat as u8, found.clone())).collect();
-    let session = crate::ai_session(&state, &combos);
+    let session = ai_session(&state, &lim.combos);
     // One stream for the whole game, as the play crate's matches had before they took one per
     // decision (`ai_rng`); kept, so a schedule line still plays the game it always did.
     let mut rng = StdRng::seed_from_u64(job.seed ^ 0x9e37_79b9_7f4a_7c15);

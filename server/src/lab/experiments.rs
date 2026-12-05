@@ -255,18 +255,12 @@ pub struct LabList {
     pub combos: Vec<LabCombo>,
 }
 
-/// A combo known in a frozen list: Commander Spellbook's id for it, and its cards as the list
-/// names them.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct LabCombo {
-    pub id: String,
-    pub cards: Vec<String>,
-    /// What rehearsing it before any game showed (`crate::combo_plans`), when the list had been
-    /// rehearsed under the running engine as the run was made. Every game of the run tells its
-    /// seat the same; without it the seat rehearses in the game.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub plan: Option<yama_play::ComboPlan>,
-}
+/// A combo known in a frozen list: Commander Spellbook's id for it, its cards as the list names
+/// them, and what rehearsing it before any game showed (`crate::combo_plans`), when the list had
+/// been rehearsed under the running engine as the run was made. Every game of the run tells its
+/// seat the same; without a plan the seat rehearses in the game. The play crate's type, so the
+/// command-line runners read the same JSON from a list's combos file (`lab::COMBOS_FILE`).
+pub use yama_play::lab::LabCombo;
 
 /// Freeze into each of `spec`'s lists the combos known in it, from Yama's copy of Commander
 /// Spellbook's combos (`crate::combos`): none until that has been imported. A lookup that fails
