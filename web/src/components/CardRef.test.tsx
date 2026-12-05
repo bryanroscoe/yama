@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { setGuestActive } from "../guest";
-import { CardHover, CardRef, CardText, cardTextParts, listenForPreviewControl, lookupPreview, previewDetailsUrl, previewPosition } from "./CardRef";
+import { CardHover, CardRef, CardText, cardTextParts, listenForPreviewControl, lookupPreview, previewDetailsUrl, previewImage, previewPosition } from "./CardRef";
 
 vi.mock("../api", () => ({ api: vi.fn() }));
 
@@ -68,5 +68,15 @@ describe("shared card references", () => {
     expect(cardTextParts(text,["Ring","Sol Ring","The One Ring"]).filter((p)=>p.card).map((p)=>p.card)).toEqual(["Sol Ring","The One Ring"]);
     const html=renderToStaticMarkup(<CardText text={'<script>x</script> Sol Ring'} names={["Sol Ring"]}/>);
     expect(html).toContain("&lt;script&gt;");expect(html).toContain('data-card-name="Sol Ring"');expect(html).not.toContain("<script>");
+  });
+});
+
+describe("preview picture", () => {
+  it("asks Scryfall for the normal size of a small thumbnail, keeping the printing", () => {
+    expect(previewImage("https://cards.scryfall.io/small/front/a/b/ab12.jpg?1712345")).toBe("https://cards.scryfall.io/normal/front/a/b/ab12.jpg?1712345");
+    expect(previewImage("https://cards.scryfall.io/normal/back/a/b/ab12.jpg")).toBe("https://cards.scryfall.io/normal/back/a/b/ab12.jpg");
+    expect(previewImage("https://example.com/small/x.jpg")).toBe("https://example.com/small/x.jpg");
+    expect(previewImage(null)).toBeNull();
+    expect(previewImage(undefined)).toBeUndefined();
   });
 });
