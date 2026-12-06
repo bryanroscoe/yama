@@ -50,6 +50,10 @@ onto upstream phase-rs `064a520817` ("release: v0.141.0") with Yama's commits on
   Portal and Combat Celebrant now parse fully, so the support test uses Deification and Mana
   Reflection for its partial and uncertain cards); Bolt Bend's "change the target" no longer
   offers the current target (CR 115.7a).
+- **Release build:** the engine now compiles in the fork's `data/bracket_lists.json`, so the
+  first deploy of this pin failed at the image build (production kept the previous release).
+  The host's engine export (`host.PHASE_EXPORT`) and both Dockerfiles now include `data/`; the
+  reviewed `host.py` was installed on saget before that change merged.
 - As on 13–16 November, Yama's `candidate_v0122_*` seeded scenarios were not rerun;
   `candidate-v0122.json` still names `273ad56c`, so they refuse to run at this pin.
 
