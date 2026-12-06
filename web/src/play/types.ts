@@ -422,7 +422,8 @@ export interface ShortcutView {
   proposer: number;
   /** Finite count; the engine enum distinguishes nonfinite endings. */
   count?: number;
-  iteration_count?: "WithoutEnd" | { Fixed: number };
+  /** "UntilLethal" comes only from games on the frozen v0.119 runtime. */
+  iteration_count?: "UntilLethal" | "WithoutEnd" | { Fixed: number };
   /** What grows each time round, in words. */
   grows?: string[];
   /** How it ends the game, when the engine says. */

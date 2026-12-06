@@ -81,12 +81,32 @@ pub const CARD_DATA_SHA256: &str = "6a00b5b62e6c206e753f678c003124688923c57eba24
 pub const ENGINE_VERSION: &str = concat!("phase-v0.141.0+", env!("YAMA_PLAY_PHASE_REV"), "-yama/cards-6a00b5b6");
 
 /// The combo table the engine's Commander bracket estimate reads as a game is set up
-/// (`reconstruct_initial_state`, `ReplayPlayer::load`). Yama gives it none, as phase's own AI
-/// harness does: the estimate isn't shown in Yama, and starting and replaying a game must read
-/// the same table for the replay to rebuild the same opening state.
+/// (`reconstruct_initial_state`, `ReplayPlayer::load`). The estimate becomes each seat's bracket
+/// tier for the AI's deck features, unless the deck declares one. Yama gives it no table, as
+/// phase's AI harness does and phase's server does without its optional `combo-table.json`, so
+/// two-card combos don't raise the estimate ("combo floors are unmeasured"). Starting and
+/// replaying a game must read the same table for the replay to rebuild the same opening state.
 pub fn bracket_combos() -> &'static ComboTable {
     static NONE: std::sync::OnceLock<ComboTable> = std::sync::OnceLock::new();
     NONE.get_or_init(ComboTable::default)
+}
+
+/// A saved replay with its recorded actions in this engine's form. Through the 16 November 2026
+/// engine an optional additional cost was answered `pay` (CR 601.2b); this one numbers the
+/// options, and the old answer is the same option: yes is 0 (pay it, or the first of two costs)
+/// and no is 1 (don't, or the second). Every other action is unchanged.
+fn upgrade_saved_actions(replay_json: &str) -> anyhow::Result<String> {
+    let mut v: serde_json::Value = serde_json::from_str(replay_json).context("reading replay log")?;
+    for recorded in v.get_mut("actions").and_then(serde_json::Value::as_array_mut).into_iter().flatten() {
+        let Some(action) = recorded.get_mut("action") else { continue };
+        if action.get("type").and_then(serde_json::Value::as_str) != Some("DecideOptionalCost") {
+            continue;
+        }
+        if let Some(pay) = action.pointer("/data/pay").and_then(serde_json::Value::as_bool) {
+            action["data"] = serde_json::json!({ "index": usize::from(!pay) });
+        }
+    }
+    Ok(v.to_string())
 }
 
 /// How many lines of game log each view carries.
@@ -486,6 +506,7 @@ impl Engine {
     }
 
     fn replay(&self, replay_json: &str, ai: &[(u8, AiDifficulty)], mut regenerated: Option<&mut Vec<LogLine>>) -> anyhow::Result<Match> {
+        let replay_json = &upgrade_saved_actions(replay_json)?;
         let log: ReplayLog = serde_json::from_str(replay_json).context("reading replay log")?;
         let metadata: ReplayMetadata = serde_json::from_str(replay_json).context("reading saved turn controls")?;
         if let Some(saved) = &metadata.yama_turn_controls {
@@ -3368,6 +3389,23 @@ mod card_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_optional_cost_answer_reads_as_the_same_option() {
+        let saved = serde_json::json!({ "actions": [
+            { "seq": 0, "actor": 0, "action": { "type": "DecideOptionalCost", "data": { "pay": true } } },
+            { "seq": 1, "actor": 0, "action": { "type": "DecideOptionalCost", "data": { "pay": false } } },
+            { "seq": 2, "actor": 1, "action": { "type": "DecideOptionalCost", "data": { "index": 2 } } },
+            { "seq": 3, "actor": 1, "action": { "type": "PassPriority" } },
+        ], "yama_note": "kept" });
+        let upgraded: serde_json::Value = serde_json::from_str(&upgrade_saved_actions(&saved.to_string()).unwrap()).unwrap();
+        let actions: Vec<GameAction> = upgraded["actions"].as_array().unwrap().iter().map(|a| serde_json::from_value(a["action"].clone()).unwrap()).collect();
+        assert_eq!(
+            actions,
+            [GameAction::DecideOptionalCost { index: 0 }, GameAction::DecideOptionalCost { index: 1 }, GameAction::DecideOptionalCost { index: 2 }, GameAction::PassPriority]
+        );
+        assert_eq!(upgraded["yama_note"], "kept");
+    }
 
     #[test]
     fn attack_targets_read_as_the_board_sends_them() {

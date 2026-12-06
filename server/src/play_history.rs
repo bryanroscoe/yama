@@ -597,6 +597,16 @@ pub(super) async fn archive_original(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite
 fn request(cmd: Cmd) -> Option<(Value, Option<oneshot::Sender<Result<(), String>>>)> {
     request_for(cmd, false)
 }
+/// An answer in the wire form the frozen v0.113 and v0.119 adapters read. They predate the
+/// engine counting an optional additional cost's options: they take `pay` (yes is option 0) and
+/// offer only two options.
+fn historical_act(action: &yama_play::Act) -> Value {
+    match action {
+        yama_play::Act::DecideOptionalCost { index } => json!({"kind":"decide_optional_cost","pay": *index == 0}),
+        other => json!(other),
+    }
+}
+
 fn request_for(cmd: Cmd, controls: bool) -> Option<(Value, Option<oneshot::Sender<Result<(), String>>>)> {
     let (v, reply) = match cmd {
         Cmd::Choose { seat, revision, index, reply } => {
@@ -608,7 +618,9 @@ fn request_for(cmd: Cmd, controls: bool) -> Option<(Value, Option<oneshot::Sende
         Cmd::Block { seat, revision, blocks, reply } => {
             (json!({"type":"block","seat":seat,"revision":revision,"blocks":blocks}), Some(reply))
         }
-        Cmd::Act { seat, revision, action, reply } => (json!({"type":"act","seat":seat,"revision":revision,"action":action}), Some(reply)),
+        Cmd::Act { seat, revision, action, reply } => {
+            (json!({"type":"act","seat":seat,"revision":revision,"action":historical_act(&action)}), Some(reply))
+        }
         Cmd::Passing { seat, revision, mode, reply } => (json!({"type":"pass","seat":seat,"revision":revision,"mode":mode}), Some(reply)),
         Cmd::Concede { seat } => (json!({"type":"concede","seat":seat}), None),
         Cmd::Prefs { seat, prefs } => {
@@ -1112,6 +1124,18 @@ mod supervision_tests {
         let (reply, _result) = oneshot::channel();
         let (request, _) = request_for(Cmd::EndSolo { seat: 1, reply }, true).unwrap();
         assert_eq!(request["type"], "end_solo");
+    }
+
+    #[test]
+    fn frozen_runtimes_get_an_optional_cost_answer_in_their_own_form() {
+        let send = |action| {
+            let (reply, _result) = oneshot::channel();
+            request_for(Cmd::Act { seat: 0, revision: 3, action, reply }, false).unwrap().0["action"].clone()
+        };
+        assert_eq!(send(yama_play::Act::DecideOptionalCost { index: 0 }), json!({"kind":"decide_optional_cost","pay":true}));
+        assert_eq!(send(yama_play::Act::DecideOptionalCost { index: 1 }), json!({"kind":"decide_optional_cost","pay":false}));
+        // Every other answer goes as it is.
+        assert_eq!(send(yama_play::Act::ChooseX { value: 2 }), json!(yama_play::Act::ChooseX { value: 2 }));
     }
 
     #[test]

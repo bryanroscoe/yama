@@ -595,6 +595,10 @@ fn the_rarer_costs_take_the_shapes_of_the_widgets() {
     assert_eq!(serde_json::to_value(&p).unwrap()["defaultAnswer"], serde_json::json!(["pay"]));
     assert!(p.admits(&Act::DecideOptionalCost { index: 2 }).is_ok());
     assert!(p.admits(&Act::DecideOptionalCost { index: 3 }).is_err());
+    // A cost the engine doesn't offer now is shown but can't be picked.
+    let p = pending_of(&m, &choices[..2]);
+    assert_eq!(p.options.iter().map(|o| o.eligible).collect::<Vec<_>>(), [true, true, false]);
+    assert!(p.admits(&Act::DecideOptionalCost { index: 2 }).is_err());
     assert_eq!(Act::DecideOptionalCost { index: 2 }.to_action(), Some(GameAction::DecideOptionalCost { index: 2 }));
     let _ = bears;
 }

@@ -30,8 +30,13 @@ onto upstream phase-rs `064a520817` ("release: v0.141.0") with Yama's commits on
   alternative, not two; the options keep the ids `pay` and `skip` for 0 and 1, and a page loaded
   earlier still sends the `pay` flag, which reads as 0 or 1. A loop shortcut is offered as a
   number of times or without end; "until a player loses" is gone from the engine. Game setup and
-  replay pass the engine an empty combo table for its bracket estimate, which Yama doesn't show
-  (`yama_play::bracket_combos`). phase's descriptions of an option now read the seat's own view.
+  replay pass the engine an empty combo table (`yama_play::bracket_combos`). The engine now
+  estimates each deck's bracket as a game starts and the AI plays to that tier unless the deck
+  declares one; without a table, two-card combos don't raise the estimate, as in phase's own
+  server without its optional `combo-table.json`. Supplying the Commander Spellbook table is
+  left for later. A saved replay's optional-cost answer (`pay`) is read as the same option
+  index before replaying; a live game whose replay holds an "until a player loses" shortcut
+  can't be replayed and is closed. phase's descriptions of an option now read the seat's own view.
   The play and server crates raise `recursion_limit` to 512, as phase's crates do.
 - As on 13–16 November, Yama's `candidate_v0122_*` seeded scenarios were not rerun;
   `candidate-v0122.json` still names `273ad56c`, so they refuse to run at this pin.

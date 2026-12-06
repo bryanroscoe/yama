@@ -1556,6 +1556,8 @@ impl Pending {
                     AbilityCost::Mana { cost } => Some(cost.clone()),
                     _ => None,
                 };
+                // An option the engine doesn't offer now (a cost that can't be paid) is shown, greyed.
+                let offered = |i: usize| candidates.iter().any(|a| matches!(a, GameAction::DecideOptionalCost { index } if *index == i));
                 let (prompt, purpose, pay, skip) = match cost {
                     AdditionalCost::Kicker { costs, .. } => {
                         let kick = costs.iter().map(|c| unless_cost_text(vs, c)).collect::<Vec<_>>().join(" and ");
@@ -1574,7 +1576,15 @@ impl Pending {
                     }
                     // CR 601.2b: exactly one of them, in printed order, with no declining.
                     AdditionalCost::Choice(costs) => {
-                        let options = costs.iter().enumerate().map(|(i, c)| word(optional_cost_id(i), capitalised(&unless_cost_text(vs, c)))).collect();
+                        let options = costs
+                            .iter()
+                            .enumerate()
+                            .map(|(i, c)| {
+                                let mut o = word(optional_cost_id(i), capitalised(&unless_cost_text(vs, c)));
+                                o.eligible = offered(i);
+                                o
+                            })
+                            .collect();
                         let mut p = Pending::new(Kind::Pick, Answer::DecideOptionalCost, "either", "Pay one of these costs", options).range(1, 1, false).from(vs, Some(pending_cast.object_id));
                         p.default_answer = first(|a| matches!(a, GameAction::DecideOptionalCost { .. })).and_then(optional_cost_default);
                         return Some(p);
@@ -1584,8 +1594,10 @@ impl Pending {
                 // The engine's two options: pay (0), then don't (1).
                 let mut yes = word(optional_cost_id(0), pay.0);
                 yes.cost = pay.1;
+                yes.eligible = offered(0);
                 let mut no = word(optional_cost_id(1), skip.0);
                 no.cost = skip.1;
+                no.eligible = offered(1);
                 let mut p = Pending::new(Kind::Pick, Answer::DecideOptionalCost, purpose, prompt, vec![yes, no]).range(1, 1, false).from(vs, Some(pending_cast.object_id));
                 p.default_answer = first(|a| matches!(a, GameAction::DecideOptionalCost { .. })).and_then(optional_cost_default);
                 p
@@ -1940,7 +1952,12 @@ impl Pending {
                 Ok(())
             }
             (Answer::DecideOptionalCost, Act::DecideOptionalCost { index }) => {
-                if self.eligible(&optional_cost_id(*index)) { Ok(()) } else { Err("That isn't one of the choices.".into()) }
+                let id = optional_cost_id(*index);
+                match self.options.iter().find(|o| o.id == id) {
+                    Some(o) if o.eligible => Ok(()),
+                    Some(_) => Err("That cost can't be paid now.".into()),
+                    None => Err("That isn't one of the choices.".into()),
+                }
             }
             (Answer::ChooseCostBranch, Act::ChooseCostBranch { index }) => {
                 if self.eligible(&index.to_string()) { Ok(()) } else { Err("That cost can't be paid now.".into()) }

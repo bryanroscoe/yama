@@ -117,6 +117,7 @@ export function timeChoices(step: "remove" | "add" | undefined): TimeMove[] {
 /** A shortcut's count in words: "20 times", "until a player loses". */
 export function shortcutCount(count: number | undefined, iteration?: ShortcutView["iteration_count"]): string {
   if (iteration === "WithoutEnd") return "without end (draw)";
+  if (iteration === "UntilLethal") return "until a player loses";
   const repetitions = iteration?.Fixed ?? count;
   return repetitions === undefined ? "until a player loses" : repetitions === 1 ? "once" : `${repetitions} times`;
 }
