@@ -1,6 +1,7 @@
 //! Scryfall bulk data import.
 //!
-//! - `oracle_cards`: one object per card (rules text, legality) → `cards`, `card_names`.
+//! - `oracle_cards`: one object per card (rules text, legality) → `cards`, `card_names`, and
+//!   the EDHREC rank of cards first printed in the last 18 months → `card_rank_history`.
 //! - `default_cards`: every printing in English, or its only language → `printings`, `price_snapshots`.
 //! - `rulings`: Wizards' and Scryfall's rulings by oracle ID → `rulings` (replaced as a whole).
 //!
@@ -734,8 +735,47 @@ pub async fn import_oracle(pool: &SqlitePool, path: &Path, meta: Option<&BulkIte
     let job = crate::perf::Job::start("Scryfall import", SLOW_IMPORT);
     let run = start_run(pool, "oracle_cards", meta).await?;
     let result = import_oracle_inner(pool, path).await;
+    if result.is_ok() {
+        // The file's own day when Scryfall gave one; a file given by hand counts as today's.
+        let day = meta.and_then(|m| m.updated_at.get(..10)).map(str::to_string).unwrap_or_else(crate::derived::today);
+        // The cards are in; a missed day of rank history isn't worth importing them again.
+        if let Err(e) = record_new_card_ranks(pool, &day).await {
+            tracing::warn!(error = %e, day = %day, "couldn't record new cards' EDHREC ranks");
+        }
+    }
     finish_timed(pool, &run, "oracle_cards", job, &result).await?;
     result
+}
+
+/// How long after its first paper printing a card's EDHREC rank is kept day by day.
+pub const RANK_HISTORY_MONTHS: i64 = 18;
+
+/// Keep the EDHREC rank of every card first printed on paper in the last `RANK_HISTORY_MONTHS`,
+/// as of `day` (the oracle file's date): a row when it differs from the card's last row, or the
+/// day's row corrected when the same day is imported again. Older cards, cards without a rank,
+/// and a file older than a card's last row (an old file imported by hand) add nothing. A new
+/// card's early climb is what tells a coming staple from a card nobody took up
+/// (docs/plans/card-rating.md, "New cards"), and Scryfall's file only ever holds today's rank.
+pub async fn record_new_card_ranks(pool: &SqlitePool, day: &str) -> sqlx::Result<u64> {
+    let since = format!("-{RANK_HISTORY_MONTHS} months");
+    let done = sqlx::query(
+        "INSERT INTO card_rank_history (oracle_id, observed_on, edhrec_rank)
+         SELECT c.oracle_id, ?, c.edhrec_rank FROM cards c
+          WHERE c.edhrec_rank IS NOT NULL
+            AND (SELECT MIN(p.released_at) FROM printings p
+                  WHERE p.oracle_id = c.oracle_id AND p.digital IS NOT 1) >= date(?, ?)
+            AND c.edhrec_rank IS NOT (SELECT h.edhrec_rank FROM card_rank_history h
+                                       WHERE h.oracle_id = c.oracle_id ORDER BY h.observed_on DESC LIMIT 1)
+            AND NOT EXISTS (SELECT 1 FROM card_rank_history h WHERE h.oracle_id = c.oracle_id AND h.observed_on > ?)
+         ON CONFLICT (oracle_id, observed_on) DO UPDATE SET edhrec_rank = excluded.edhrec_rank",
+    )
+    .bind(day)
+    .bind(day)
+    .bind(since)
+    .bind(day)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
 }
 
 async fn import_oracle_inner(pool: &SqlitePool, path: &Path) -> anyhow::Result<usize> {
@@ -1157,6 +1197,62 @@ mod tests {
         let touched: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM printings WHERE updated_at != 'before'").fetch_one(&pool).await.unwrap();
         assert_eq!(touched, 0);
         assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM price_point").fetch_one(&pool).await.unwrap(), points);
+    }
+
+    #[tokio::test]
+    async fn keeps_new_cards_edhrec_ranks_while_they_settle() {
+        let pool = crate::db::test_pool().await;
+        let card = |oracle: &'static str, rank: Option<i64>| {
+            sqlx::query("INSERT INTO cards (oracle_id, name, type_line, edhrec_rank, updated_at) VALUES (?, ?, 'Sorcery', ?, 'now')")
+                .bind(oracle)
+                .bind(oracle)
+                .bind(rank)
+        };
+        let printing = |id: &'static str, oracle: &'static str, released: &'static str, digital: bool| {
+            sqlx::query(
+                "INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, released_at, digital, updated_at)
+                 VALUES (?, ?, ?, 'set', 'Set', '1', 'en', ?, ?, 'now')",
+            )
+            .bind(id)
+            .bind(oracle)
+            .bind(oracle)
+            .bind(released)
+            .bind(digital)
+        };
+        card("new", Some(19201)).execute(&pool).await.unwrap();
+        printing("p-new", "new", "2026-11-13", false).execute(&pool).await.unwrap();
+        card("old", Some(1)).execute(&pool).await.unwrap();
+        printing("p-old", "old", "1993-08-05", false).execute(&pool).await.unwrap();
+        card("unranked", None).execute(&pool).await.unwrap();
+        printing("p-unranked", "unranked", "2026-11-13", false).execute(&pool).await.unwrap();
+        // On Arena long before paper: the paper printing is the one that makes it new.
+        card("arena", Some(9000)).execute(&pool).await.unwrap();
+        printing("p-arena-digital", "arena", "2024-01-01", true).execute(&pool).await.unwrap();
+        printing("p-arena-paper", "arena", "2026-11-13", false).execute(&pool).await.unwrap();
+        let set_rank = |rank: i64| sqlx::query("UPDATE cards SET edhrec_rank = ? WHERE oracle_id = 'new'").bind(rank);
+
+        assert_eq!(record_new_card_ranks(&pool, "2026-11-23").await.unwrap(), 2);
+        // An unchanged rank adds no row.
+        assert_eq!(record_new_card_ranks(&pool, "2026-11-24").await.unwrap(), 0);
+        set_rank(15961).execute(&pool).await.unwrap();
+        assert_eq!(record_new_card_ranks(&pool, "2026-12-06").await.unwrap(), 1);
+        // The same day again corrects that day's row.
+        set_rank(15000).execute(&pool).await.unwrap();
+        record_new_card_ranks(&pool, "2026-12-06").await.unwrap();
+        // An older file never writes behind a newer row.
+        set_rank(17000).execute(&pool).await.unwrap();
+        assert_eq!(record_new_card_ranks(&pool, "2026-12-01").await.unwrap(), 0);
+        // Eighteen months after its first printing a card is settled, and no longer kept.
+        set_rank(800).execute(&pool).await.unwrap();
+        assert_eq!(record_new_card_ranks(&pool, "2028-06-01").await.unwrap(), 0);
+
+        let rows: Vec<(String, String, i64)> =
+            sqlx::query_as("SELECT oracle_id, observed_on, edhrec_rank FROM card_rank_history ORDER BY oracle_id, observed_on")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        let want = |o: &str, d: &str, r: i64| (o.to_string(), d.to_string(), r);
+        assert_eq!(rows, vec![want("arena", "2026-11-23", 9000), want("new", "2026-11-23", 19201), want("new", "2026-12-06", 15000)]);
     }
 
     #[tokio::test]

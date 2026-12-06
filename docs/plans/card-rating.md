@@ -1,13 +1,20 @@
 # A rating for every card: how good it is, not how many decks list it
 
-Status: proposed, 23 Nov 2026. A prototype exists outside the repository and is measured below;
-nothing is built in Yama. Five decisions wait on Bryan ("Decisions for Bryan").
+Status: proposed, 23 Nov 2026; new cards added 6 Dec 2026 ("New cards: rated by what they play
+like"). A prototype exists outside the repository and is measured below. The only part built in
+Yama is the EDHREC rank history for new cards (6 Dec 2026), which can't be collected later. Six
+decisions wait on Bryan ("Decisions for Bryan").
 
 Asked for by Bryan, 23 Nov 2026: "We need to come up with a good way to rank cards because there
 are a lot of cards that might be good but they're not in the cEDH meta. The meta is kind of hard
 to understand and grok but there's definitely a somewhat formulaic way to know how good a card
 is. I don't know if any sites do this or if we can do this but it'd be super handy for the
 scanner for sure ... and this would be really helpful for the commander decks repo as well."
+
+Bryan, 6 Dec 2026: "basically edhrec rank but also how close it is to other playable cards and
+generally just checking to see if a card is good, there is a recent equipment and spaceship tutor
+that came out in star trek that is the great example of a card that will soon be ranked well but
+is likely not on any lists yet we need to find a way to find and rank these as playable imo".
 
 The prototype's scripts, inputs and outputs are in a work directory outside the repository
 (`~/Developer/.agent-tasks/yama-card-power-20261123/`: `work/rating.py` is the formula,
@@ -158,7 +165,8 @@ Viable.
   Only game results can find those ("Later inputs").
 - **The deck.** Sliver Legion rates 91 because Sliver players pay for it; the rating doesn't know
   the commander in front of you. Deck analysis and the plans do that.
-- **New cards.** Launch prices and a deck count still filling in; marked provisional.
+- **New cards** on demand alone: launch prices and a deck count still filling in. What they play
+  like fills the gap ("New cards: rated by what they play like").
 - **The rank itself.** The deck-count curve is rebuilt from five public figures of mixed dates
   and guessed past rank 5,000, so play share is "about". The anchors would be read again by
   hand once or twice a year; EDHREC's terms rule out fetching them by script.
@@ -177,13 +185,169 @@ Viable.
 - **Fitting a model:** no trustworthy labels to fit to; a hand-set formula can be explained on a
   card's page.
 
+## New cards: rated by what they play like
+
+The card Bryan means is Federation Resupply (Star Trek, first printed 13 Nov 2026): {1}{W}
+sorcery, search for an Aura, Equipment or Spacecraft card, with Beam me up (cast it again from the
+graveyard for {3}{W} by returning a creature you control to hand). It does everything Open the
+Armory (EDHREC #646, rated 74, Strong) does for the same mana. On 23 Nov its rank was 19,201 and
+its rating 37; on 6 Dec its rank was 15,961. The rank counts decks, and three weeks isn't long
+enough to collect them. The same lag misfiled a card in `commander-decks`: its 23 Nov sorting
+sheet first marked Deep Space 9 not viable from its unsettled rank, though it is the most played
+Star Trek card (`notes/decisions.md`, 2026-11-23).
+
+The prototype is in `~/Developer/.agent-tasks/yama-emerging-cards-20261206/work/` (`near.py` is
+the estimate; `check.py`, `tune*.py`, `look.py` and `emerging.py` print every figure below). It
+reads the 23 Nov prototype's card data and ratings, Scryfall's role tags of 23 Nov, and the EDHREC
+ranks in Scryfall's oracle file of 6 Dec.
+
+### The estimate
+
+For a new card, find the established cards (first printed two years or more before) that play
+most like it, and see what they rate.
+
+- **Closeness** is half how many of Scryfall's role tags the two cards share (the `oracle_tags`
+  bulk file: `tutor-artifact-equipment`, `tutor-to-hand` and so on; rarer tags count for more)
+  and half how much Oracle text they share (runs of one to three words, after putting `~` for the
+  card's own name, dropping reminder text and treating every colored mana symbol alike; rarer runs
+  count for more), multiplied by e^(−¼ × the difference in mana value).
+- **Its look-alikes' rating:** the ten closest, each weighted by closeness to the fourth power,
+  so one near twin outweighs several loose matches.
+- **Its kind's rating:** the average rating of established cards of the same main type, mana
+  value (6 and up together) and rarity. Wizards prints the strong cards at higher rarities, and
+  this alone carries a lot (below).
+- **Estimate** = half its look-alikes' rating + half its kind's rating.
+
+Federation Resupply's look-alikes are Open the Armory (closeness 0.53, rated 74), Heliod's Pilgrim
+(0.34, 52), Relic Seeker (0.32, 36), Steelshaper's Gift (0.29, 79) and Stoneforge Mystic (0.27,
+86), which come to 61; rare two-mana sorceries come to 38; its estimate is 49. Scryfall had given
+it the same three role tags as Open the Armory by 23 Nov, ten days after release.
+
+### Measured
+
+Two checks, with the 23 Nov ratings as the answer. Each cell gives the rank correlation with the
+card's rating, then how often a card rated Playable (55) scores above one that isn't.
+
+| Check | Cards | Its kind alone | Look-alikes alone | Estimate |
+|---|---|---|---|---|
+| A. Every fourth card first printed by 23 Nov 2024, rated from the other established cards | 7,031 (903 Playable) | 0.58, 0.84 | 0.73, 0.87 | 0.75, 0.90 |
+| B. Cards first printed 23 May 2025 to 23 May 2026, rated only from cards printed before 23 Nov 2024, as on their release day | 2,197 (388 Playable) | 0.60, 0.80 | 0.64, 0.82 | 0.70, 0.85 |
+
+Rarity alone scores 0.55 and 0.80 on B. B is the test that matters: nothing a card did after its
+release goes into its estimate.
+
+The estimate is cautious: it leans toward the average, so few cards reach 55. As a mark on B:
+
+| Estimate | Cards | Playable now | Rated 45 or more now |
+|---|---|---|---|
+| 45 or more | 282 | 60% | 85% |
+| 50 or more | 144 | 72% | 90% |
+| 55 or more | 57 | 82% | 96% |
+| Every card in B | 2,197 | 18% | |
+
+At 45 it finds 169 of the 388 cards that became Playable (44%), and 60% of what it marks became
+Playable, against 18% of all new cards.
+
+Does it know anything the card's own rank doesn't? Between 23 Nov and 6 Dec 2026, among cards
+first printed since 23 May 2026, the estimate predicts which climbed EDHREC faster, beyond their
+23 Nov rank, only for the youngest:
+
+| First printed | Cards | Correlation with the climb, given the 23 Nov rank |
+|---|---|---|
+| November 2026 (one to ten days old on 23 Nov) | 462 | 0.37 |
+| October 2026 (seven weeks) | 347 | −0.06 |
+| August 2026 | 206 | 0.08 |
+| June 2026 | 653 | −0.06 |
+
+So the rank catches up within about seven weeks, and from then on the card's own rating says what
+the estimate would. Thirteen days is a short window; the rank history ("Rank history") makes a
+proper test possible.
+
+Read them with their weaknesses:
+
+- **The weights are round numbers from the middle of a flat plateau.** Tags against text anywhere
+  from 30/70 to 70/30 and ten or twenty look-alikes are all within 0.02 on B; closeness squared or
+  to the sixth power, or three look-alikes, did worse. Leaning on the look-alikes more when the
+  nearest is very close, or less on its kind, did slightly worse. B guided those choices, so it
+  isn't a clean held-out test of them.
+- **The answer is the 23 Nov rating,** with its price term. Against play share alone (no price)
+  the correlations move by 0.01 or less.
+
+Left out: **"covers"**. A card whose role tags include all of an established card's, whose text
+uses every word of it and which costs no more (Federation Resupply covers Open the Armory) was
+tried as a floor at that card's rating. In B, 138 cards cover a close look-alike and 94 of them
+rate at or above it, but the floor lowered the check (0.851 to 0.847): a set of words misses a
+drawback (Wolf Cove Villager covers Diregraf Ghoul), and a card that does more still splits demand
+with the staple it copies (Restoration Magic rates 71 against Heroic Intervention's 93). Only 8
+covered a Playable card, too few to weigh. It stays as a reason shown beside the rating ("does
+everything Open the Armory does, for the same mana"), not a number.
+
+### How it would show
+
+- **The first eight weeks.** The rating shown is `w × estimate + (1 − w) × own rating`, with
+  `w = 1 − weeks since its first printing ÷ 8`; from eight weeks on it is the card's own rating.
+  Eight comes from the table above and is a judgment, to refit from the rank history.
+- **Looks playable,** while a card is under six months old (the provisional window), when its
+  estimate is 45 or more and its own rating hasn't reached Playable. It names its closest
+  look-alike: "Looks playable: plays like Open the Armory (Strong)".
+- **commander-decks.** A card marked Looks playable sorts into Viable, never bulk or the sell
+  pile, until it is six months old; 85% of B's 45-and-up cards rate 45 or more today.
+
+Federation Resupply on 23 Nov: 1.4 weeks old, shown 47 (its estimate 49, its own 37), marked
+Looks playable, plays like Open the Armory (Strong), so Viable. Bryan's two copies are already in
+Viable and the Berserk swap bag, so nothing moves.
+
+Star Trek on 23 Nov: of 462 cards first printed 13 Nov, 63 have an estimate of 45 or more and 37
+of 50 or more. Some of them, with what the estimate gets right and wrong:
+
+| Card | Estimate | Own rating, 23 Nov | Rank, 23 Nov → 6 Dec | Closest established cards |
+|---|---|---|---|---|
+| Starfleet Academy | 72 | 21 | 21,790 → 19,862 | Nykthos, Shrine to Nyx 91; Three Tree City 86 |
+| Quark's Bar | 64 | 31 | 17,658 → 14,900 | Deathcap Glade 80; Deserted Beach 75 |
+| Emergency Regeneration | 60 | 43 | 15,823 → 13,486 | Heroic Intervention 93 |
+| Infinite Diversity | 57 | 11 | 28,152 → 26,109 | Mnemonic Deluge 68 |
+| Deep Space 9 | 57 | 64 | 12,637 → 10,099 | none close (Primal Surge, 0.20) |
+| Federation Resupply | 49 | 37 | 19,201 → 15,961 | Open the Armory 74 |
+
+Emergency Regeneration (Heroic Intervention for artifacts) is the kind of card it's for. Starfleet
+Academy's {5} activation reads like Nykthos's {2}, and Quark's Bar, a red land, looks like the
+two-color slow lands: costs inside the text aren't compared, and two-color demand isn't one
+color's. Deep Space 9 has nothing like it and falls back on its kind; its own rating already had it.
+
+### What it can't see
+
+- **A new kind of card** has no look-alikes and gets its kind's average.
+- **What the words don't say:** costs inside the text, drawbacks, and conditions such as
+  Federation or Borg. A set's own mechanic reads as a few rare words.
+- **The first days.** Scryfall's role tags arrive days after release (ten days for Federation
+  Resupply); until then text carries the closeness alone.
+- **It isn't a forecast.** It says what cards like this one became; 40% of the cards it marks
+  didn't.
+
+### Rank history (built 6 Dec 2026)
+
+Scryfall's oracle file only ever holds today's EDHREC rank. From 6 Dec 2026 Yama keeps the rank of
+every card first printed on paper in the last 18 months, a row each time it changes, after each
+daily oracle import (`card_rank_history`, migration 0110; ARCHITECTURE.md, "New cards' EDHREC rank
+history"). Nothing reads it yet. With about two months of it:
+
+- Refit the eight-week hand-over from real early ranks instead of a 13-day window.
+- Measure a **Rising** mark: a rank climbing faster than its set's.
+- Measure **price against its set:** in the month after Star Trek's release most of its launch
+  prices fell 70 to 95% (Starfleet Academy $7.28 to $1.17, Infinite Diversity $7.51 to $0.38,
+  Emergency Regeneration $7.96 to $1.64) while Federation Resupply's rose from $0.69 to $1.75
+  (Scryfall market, 6 Nov and 6 Dec 2026). Yama's price history starts in mid-October 2026, so the
+  first sets it can test are this autumn's.
+
 ## Building it
 
 1. **Server.** A derived `card_ratings` table (oracle id, rating, play share, the terms, method,
    computed-at), recomputed after each card import and price update, with `rating::METHOD`
    bumped whenever a number changes. `yama-server card-rating-eval --lists DIR` prints the table
    above, as `power-eval` does for deck scoring; a change to the formula ships with its before
-   and after.
+   and after. New cards: Scryfall's `oracle_tags` file (6 MB, read weekly with the rulings), the
+   estimate for every card under six months old with its three closest established cards, and
+   the new-card checks in the same command.
 2. **Everywhere a card shows.** The offline card list carries the rating, so the scanner's tag
    needs no request. The card page and the scanned card's sheet say why in one sentence ("In
    about a third of the decks that can run it"), beside the price with its date and source as
@@ -191,11 +355,11 @@ Viable.
    by it. Pages that show it credit Scryfall and Commander Spellbook with a link, as the combo
    pages do.
 3. **Roles.** Scryfall now publishes its community role tags in bulk (`oracle_tags`, read
-   23 Nov 2026: ramp, removal, sweeper, draw, tutor, counterspell, protection, recursion). With
-   them, "the best removal I own and am not using" is one query, which is what `commander-decks`
+   23 Nov 2026: ramp, removal, sweeper, draw, tutor, counterspell, protection, recursion; stage 1
+   imports them for new cards). With them, "the best removal I own and am not using" is one query, which is what `commander-decks`
    needs for spares ("Use the spares and leftovers").
-4. **commander-decks.** `piles.py` reads the rating in place of the rank, and candidate lists for
-   a slot sort by it within the role.
+4. **commander-decks.** `piles.py` reads the rating in place of the rank, a card marked Looks
+   playable sorts into Viable, and candidate lists for a slot sort by the rating within the role.
 
 ## Later inputs
 
@@ -223,3 +387,7 @@ Each needs its terms read and its credit shown before any of its data is stored 
 3. **cEDH data.** Make a TopDeck.gg account and key (free), or leave cEDH out for now.
 4. **Ask Playgroup.gg for a per-card file.** A short email from Bryan; they invite the request.
 5. **Go.** Build stages 1 and 2, then 3 and 4.
+6. **New cards.** Recommended: blend the estimate in over a card's first eight weeks, mark Looks
+   playable under six months, and keep Looks playable cards in Viable in `commander-decks`. The
+   other way: show only the closest look-alike's name, with no number, until the card's own
+   rating has had eight weeks.
