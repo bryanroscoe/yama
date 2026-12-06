@@ -980,6 +980,10 @@ async fn persist_in(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, game_id: &str,
         .bind(m.revision as i64).bind(stage).bind(now()).bind(game_id).bind(game_id).bind(yama_play::ENGINE_VERSION)
         .execute(&mut **tx).await?.rows_affected();
     anyhow::ensure!(changed == 1, "saved game identity changed; refusing current-runtime write");
+    // Who takes the first turn, once the winner of the opening roll has chosen (CR 103.1).
+    if let Some(first) = m.starting_seat() {
+        sqlx::query("UPDATE games SET first_seat = ? WHERE id = ? AND first_seat IS NULL").bind(i64::from(first)).bind(game_id).execute(&mut **tx).await?;
+    }
     // The spectator's feed says who dealt a knockout's damage; nobody is out in most saves.
     let events = if (knockouts || m.is_over()) && !m.outs().is_empty() { m.events(None) } else { vec![] };
     if knockouts || m.is_over() {
@@ -988,12 +992,12 @@ async fn persist_in(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, game_id: &str,
     if m.is_over() {
         let view = m.view(None);
         let winner = if m.abandoned() { None } else { m.winner() };
-        sqlx::query("UPDATE games SET status = ?, winner_seat = ?, turns = ?, ended_at = ?, first_seat = ?, win_condition = ? WHERE id = ?")
+        sqlx::query("UPDATE games SET status = ?, winner_seat = ?, turns = ?, ended_at = ?, first_seat = COALESCE(?, first_seat), win_condition = ? WHERE id = ?")
             .bind(if m.abandoned() { "abandoned" } else { "finished" })
             .bind(winner.map(i64::from))
             .bind(i64::from(m.turn()))
             .bind(now())
-            .bind(i64::from(m.starting_seat()))
+            .bind(m.starting_seat().map(i64::from))
             .bind(results::win_condition(m.outs(), &events, winner))
             .bind(game_id)
             .execute(&mut **tx)
@@ -2288,12 +2292,13 @@ async fn start_game(st: &AppState, id: &str, user: &str) -> AppResult<()> {
     if claimed == 0 {
         return Ok(());
     }
-    // From here `first_seat` is who took the first turn: the host's choice or the engine's roll.
+    // From here `first_seat` is who takes the first turn: the host's choice, or empty until the
+    // winner of the opening roll chooses (CR 103.1; `persist_in` records it then).
     sqlx::query("UPDATE games SET engine_version = ?, seed = ?, started_at = ?, first_seat = ? WHERE id = ?")
         .bind(yama_play::ENGINE_VERSION)
         .bind(seed as i64) // u64 stored bit-for-bit
         .bind(now())
-        .bind(i64::from(m.starting_seat()))
+        .bind(m.starting_seat().map(i64::from))
         .bind(id)
         .execute(&mut *tx)
         .await?;

@@ -38,6 +38,18 @@ onto upstream phase-rs `064a520817` ("release: v0.141.0") with Yama's commits on
   index before replaying; a live game whose replay holds an "until a player loses" shortcut
   can't be replayed and is closed. phase's descriptions of an option now read the seat's own view.
   The play and server crates raise `recursion_limit` to 512, as phase's crates do.
+- **Who goes first:** with no host choice the engine now holds the CR 103.1 roll and asks its
+  winner who takes the first turn (`WaitingFor::ChooseStartingPlayer`); before, the winner simply
+  went first. Yama asks with its seat picker (purpose `starting_player`, defaulting to the winner),
+  and `games.first_seat` stays empty until the choice is made (`Match::starting_seat` is `None`).
+- **Remembered answers:** the engine reports a stack entry's outcome (`StackResolved`) when its
+  resolution is over, which for a remembered "yes" to a search comes after the card is chosen;
+  Yama keeps watching an entry that has left the stack until then, and logs the answer only for
+  one that resolved.
+- **Test fixtures:** the play crate's card slices are re-cut from the new export (Negative Zone
+  Portal and Combat Celebrant now parse fully, so the support test uses Deification and Mana
+  Reflection for its partial and uncertain cards); Bolt Bend's "change the target" no longer
+  offers the current target (CR 115.7a).
 - As on 13–16 November, Yama's `candidate_v0122_*` seeded scenarios were not rerun;
   `candidate-v0122.json` still names `273ad56c`, so they refuse to run at this pin.
 

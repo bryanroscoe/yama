@@ -50,6 +50,8 @@ export function tableWho(seats: SeatInfo[], you: number | null): string {
 /** Where a game under way stands, as the games list knows it: whose move it is and the turn. */
 function standing(g: OnlineGame): string | null {
   if (g.turn == null) return null;
+  // Turn 0: the roll's winner is choosing who takes the first turn (CR 103.1).
+  if (g.turn === 0) return g.your_move ? "Your move: choose who goes first" : "Choosing who goes first";
   if (g.your_move) return `Your move, turn ${g.turn}`;
   if (g.active === g.you) return `Your turn ${g.turn}`;
   const active = g.active != null ? g.seats.find((s) => s.seat === g.active) : undefined;

@@ -309,7 +309,7 @@ pub struct Pending {
     /// "move_counters", "remove_counters" and "counter_cost". Everyone takes part (together.rs): "vote",
     /// "piles_split", "piles_choose", "branch", "coin", "die", "guess", "clash" and "life";
     /// choosing a player: "gift", "entry_controller", "zone_chooser", "clash_opponent",
-    /// "announcer" and "pile_opponent". The library (library.rs): "top_or_bottom", "partition",
+    /// "announcer", "pile_opponent" and "starting_player". The library (library.rs): "top_or_bottom", "partition",
     /// "dig_split", "reveal", "kept", "manifest" and "learn". The rarer cards and rules
     /// (rare.rs): "companion", "meld", "entry_attack", "cipher", "dungeon", "dungeon_room",
     /// "time_travel", "shortcut", "shortcut_response", "precast_shortcut", "precast_response",

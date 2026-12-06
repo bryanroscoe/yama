@@ -356,7 +356,7 @@ export interface Pending {
    * ring, empower, host, populate, explore; counters: proliferate, move_counters,
    * remove_counters, counter_cost; everyone takes part: vote, piles_split, piles_choose, branch,
    * coin, die, guess, clash, life; a player: gift, entry_controller, zone_chooser,
-   * clash_opponent, announcer, pile_opponent; the library: top_or_bottom, partition, dig_split,
+   * clash_opponent, announcer, pile_opponent, starting_player; the library: top_or_bottom, partition, dig_split,
    * reveal, kept, manifest, learn; the rarer cards and rules: companion, meld, entry_attack,
    * cipher, dungeon, dungeon_room, time_travel, shortcut, shortcut_response, precast_shortcut,
    * precast_response, repeat, commander_zone, face_down (a morph cast face down), and the board's

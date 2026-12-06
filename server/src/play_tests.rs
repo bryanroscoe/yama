@@ -745,7 +745,8 @@ async fn online_games_start_with_loop_detection_and_save_it() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    assert!(item["turn"].as_u64().is_some_and(|t| t >= 1), "{item}");
+    // Turn 0 while the roll's winner chooses who goes first (CR 103.1), then the table's count.
+    assert!(item["turn"].as_u64().is_some(), "{item}");
     assert!(item["active"].as_u64().is_some(), "{item}");
     assert!(item["your_move"].is_boolean(), "{item}");
     hub.stop(&id);
@@ -2217,12 +2218,35 @@ async fn a_table_without_a_chosen_first_player_records_the_engines_roll() {
     sqlx::query("INSERT INTO online_games(game_id,code,host_id,stage,seats,created_at,updated_at) VALUES('rolled','ROLLED',?,'lobby',?,'t','t')")
         .bind(&host).bind(serde_json::to_string(&seats).unwrap()).execute(&pool).await.unwrap();
     start_game(&st, "rolled", &host).await.unwrap();
-    // Nobody chose: the seats keep their places and the record says who the engine picked.
+    // Nobody chose: the seats keep their places, and the winner of the opening roll chooses who
+    // goes first (CR 103.1); until then the record names nobody.
     let r = load_row(&pool, "rolled").await.unwrap();
     assert_eq!(r.seats().iter().map(|s| s.user_id.clone().unwrap()).collect::<Vec<_>>(), vec![host.clone(), friend.clone()]);
     let replay: String = sqlx::query_scalar("SELECT replay FROM online_games WHERE game_id='rolled'").fetch_one(&pool).await.unwrap();
     assert!(serde_json::from_str::<serde_json::Value>(&replay).unwrap()["header"]["first_player"].is_null());
-    assert!(matches!(r.first_seat, Some(0 | 1)), "the engine's pick is one of the two seats: {:?}", r.first_seat);
+    assert_eq!(r.first_seat, None);
+    let live = st.play.live("rolled").unwrap();
+    let mut chooser = None;
+    for s in 0..2u8 {
+        let b = board(&live, s).await;
+        if let Some(p) = b.decision.as_ref().and_then(|d| d.pending.as_ref()).filter(|p| p.purpose == "starting_player") {
+            chooser = Some((s, b.revision, p.options.len()));
+        }
+    }
+    let (winner, revision, options) = chooser.expect("the roll's winner chooses who goes first");
+    assert_eq!(options, 2);
+    // The winner picks the other player; the record says so once it's chosen.
+    let other = 1 - winner;
+    assert_eq!(send(&live, |reply| Cmd::Act { seat: winner, revision, action: Act::ChoosePlayer { seat: other }, reply }).await, Ok(()));
+    let mut first = None;
+    for _ in 0..100 {
+        first = load_row(&pool, "rolled").await.unwrap().first_seat;
+        if first.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(first, Some(i64::from(other)));
     st.play.stop("rolled");
 }
 

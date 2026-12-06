@@ -801,6 +801,8 @@ function playerButton(p: Pending, name: string): string {
       return `It enters under ${name}`;
     case "announcer":
       return `${name} chooses the target`;
+    case "starting_player":
+      return `${name} goes first`;
     default:
       return `${name} chooses`;
   }

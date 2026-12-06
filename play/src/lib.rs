@@ -1125,9 +1125,10 @@ impl Match {
         self.state.turn_number
     }
 
-    /// The seat that took the first turn (the engine picks it when the game starts).
-    pub fn starting_seat(&self) -> u8 {
-        self.state.current_starting_player.0
+    /// The seat that takes the first turn: the host's choice, or the one the winner of the
+    /// opening roll chose (CR 103.1). `None` while that winner is still choosing.
+    pub fn starting_seat(&self) -> Option<u8> {
+        (!matches!(self.state.waiting_for, WaitingFor::ChooseStartingPlayer { .. })).then_some(self.state.current_starting_player.0)
     }
 
     /// Options for `seat`, or `None` if it isn't that seat's decision.
@@ -2239,30 +2240,43 @@ impl Match {
 
     /// The answers the engine just gave for people from memory: a log line and a feed line for
     /// each, seen only by the person it answered for. Then watch for the next ones.
+    ///
+    /// The engine reports how each stack entry ended (`StackResolved`) once its resolution is
+    /// over, which can be some actions after it left the stack (a remembered "yes" to a search
+    /// waits for the card to be chosen). So a watched entry that has left the stack stays watched
+    /// until its outcome comes; only one that resolved asked its question (CR 608.2n), and one
+    /// countered or without legal targets is dropped unannounced.
     fn note_automatic_answers(&mut self, result: &ActionResult) {
-        let resolved: HashSet<u64> = result
+        let ended: HashMap<u64, bool> = result
             .events
             .iter()
             .filter_map(|e| match e {
-                // Only an entry that resolved asked its question (CR 608.2n); one countered or
-                // without legal targets never did.
-                GameEvent::StackResolved { object_id, outcome: StackResolutionOutcome::Resolved } => Some(object_id.0),
+                GameEvent::StackResolved { object_id, outcome } => Some((object_id.0, *outcome == StackResolutionOutcome::Resolved)),
                 _ => None,
             })
             .collect();
+        let on_stack: HashSet<u64> = self.state.stack.iter().map(|e| e.id.0).collect();
+        let mut still_resolving = Vec::new();
         for w in std::mem::take(&mut self.auto_watch) {
-            if resolved.contains(&w.entry) {
-                let answer = if w.accept { "yes" } else { "no" };
-                self.feed.automatic(w.seat, &w.name, w.accept, &w.id, &self.state);
-                self.lines.push(LogLine {
-                    turn: self.state.turn_number,
-                    text: format!("Yama answered {answer} for {}, as you asked.", w.name),
-                    seat: Some(w.seat),
-                    auto: Some(w.id),
-                });
+            match ended.get(&w.entry) {
+                Some(true) => {
+                    let answer = if w.accept { "yes" } else { "no" };
+                    self.feed.automatic(w.seat, &w.name, w.accept, &w.id, &self.state);
+                    self.lines.push(LogLine {
+                        turn: self.state.turn_number,
+                        text: format!("Yama answered {answer} for {}, as you asked.", w.name),
+                        seat: Some(w.seat),
+                        auto: Some(w.id),
+                    });
+                }
+                Some(false) => {}
+                // Still on the stack: watched afresh below, with the answer remembered now.
+                None if on_stack.contains(&w.entry) => {}
+                None => still_resolving.push(w),
             }
         }
-        self.auto_watch = self.watch_automatic_answers();
+        self.auto_watch = still_resolving;
+        self.auto_watch.extend(self.watch_automatic_answers());
     }
 
     /// Bookkeeping for an action replayed from the log on resume: the revision, the feed and the

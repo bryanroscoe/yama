@@ -176,6 +176,7 @@ describe("choosing a player", () => {
       ["entry_controller", "It enters under Cy"],
       ["zone_chooser", "Cy chooses"],
       ["announcer", "Cy chooses the target"],
+      ["starting_player", "Cy goes first"],
     ] as const) {
       expect(buttons({ ...gift, purpose }, d, noCancel).primary).toBe(label);
     }
