@@ -59,6 +59,7 @@ fn seat_pick(vs: &GameState, purpose: &'static str, prompt: impl Into<String>, c
 pub(crate) fn player_action(purpose: &str, seat: u8) -> Option<GameAction> {
     let opponent = PlayerId(seat);
     Some(match purpose {
+        "starting_player" => GameAction::ChooseStartingPlayer { player: opponent },
         "gift" => GameAction::ChooseGiftRecipient { opponent },
         "entry_controller" => GameAction::ChooseEntryController { opponent },
         "zone_chooser" => GameAction::ChooseZoneOpponentChooser { opponent },
@@ -77,7 +78,8 @@ pub(crate) fn chosen_player(action: &GameAction) -> Option<u8> {
         | GameAction::ChooseZoneOpponentChooser { opponent }
         | GameAction::ChooseClashOpponent { opponent }
         | GameAction::ChooseAnnouncingOpponent { opponent }
-        | GameAction::ChoosePileOpponent { opponent } => Some(opponent.0),
+        | GameAction::ChoosePileOpponent { opponent }
+        | GameAction::ChooseStartingPlayer { player: opponent } => Some(opponent.0),
         _ => None,
     }
 }
@@ -271,6 +273,13 @@ pub(crate) fn of(vs: &GameState, me: PlayerId, candidates: &[GameAction], names:
             Pending::new(Kind::Pick, Answer::RedistributeLife, "life", "Choose how the life totals are shared out", choices).range(1, 1, false).from(vs, resolving_source(vs))
         }
         // ── choosing a player ────────────────────────────────────────────
+        // CR 103.1: the player who won the roll chooses who takes the first turn; the button
+        // starts on themselves, as Yama played it before the engine asked.
+        WaitingFor::ChooseStartingPlayer { player, candidates: who } if *player == me => {
+            let mut p = seat_pick(vs, "starting_player", "You won the roll: choose who takes the first turn", who, names, None);
+            p.default_answer = who.contains(&me).then(|| json!([format!("p{}", me.0)]));
+            p
+        }
         WaitingFor::ChooseGiftRecipient { player, candidates: who, pending_cast, .. } if *player == me => {
             seat_pick(vs, "gift", "Choose who gets the gift", who, names, Some(pending_cast.object_id))
         }
@@ -278,7 +287,7 @@ pub(crate) fn of(vs: &GameState, me: PlayerId, candidates: &[GameAction], names:
             // CR 614.12a: the permanent isn't on the battlefield yet, and the engine names no card.
             seat_pick(vs, "entry_controller", "Choose the opponent it enters under", who, names, None)
         }
-        WaitingFor::ChooseFromZoneOpponentChooser { player, candidates: who, ability, purpose } if *player == me => {
+        WaitingFor::ChooseFromZoneOpponentChooser { player, candidates: who, ability, purpose, .. } if *player == me => {
             let prompt = match purpose {
                 ZoneOpponentChooserPurpose::PerPlayerChoiceOrder => "Choose whose choice is made next",
                 ZoneOpponentChooserPurpose::SubstituteChooser => "Choose the player who makes this choice",

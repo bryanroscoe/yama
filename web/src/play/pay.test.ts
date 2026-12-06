@@ -203,13 +203,22 @@ describe("questions while paying", () => {
     });
     let d = initialDraft(p);
     expect(buttons(p, d, opts)).toEqual({ primary: "Kick it", secondary: "Cancel", secondaryDoes: "cancel" });
-    expect(toAct(p, d)).toEqual({ kind: "decide_optional_cost", pay: true });
+    expect(toAct(p, d)).toEqual({ kind: "decide_optional_cost", index: 0 });
     d = togglePick(p, d, "skip");
     expect(buttons(p, d, opts).primary).toBe("Don't kick");
-    expect(toAct(p, d)).toEqual({ kind: "decide_optional_cost", pay: false });
+    expect(toAct(p, d)).toEqual({ kind: "decide_optional_cost", index: 1 });
     // A multikicker asking again names its own rows.
     const again = { ...p, options: [option("pay", { name: "Kick again" }), option("skip", { name: "Stop kicking" })] };
     expect(buttons(again, { kind: "pick", ids: ["skip"] }, opts).primary).toBe("Stop kicking");
+    // "Pay one of these costs" answers with the cost's place among the engine's options.
+    const either = pending({
+      answer: "decide_optional_cost",
+      purpose: "either",
+      prompt: "Pay one of these costs",
+      options: [option("pay", { name: "Sacrifice a creature" }), option("skip", { name: "Discard a card" }), option("2", { name: "Pay 4 life" })],
+    });
+    expect(toAct(either, togglePick(either, initialDraft(either), "2"))).toEqual({ kind: "decide_optional_cost", index: 2 });
+    expect(toAct(either, togglePick(either, initialDraft(either), "skip"))).toEqual({ kind: "decide_optional_cost", index: 1 });
     const branch = pending({ answer: "choose_cost_branch", purpose: "cost_branch", options: [option("0", { name: "Pay 2 life" }), option("1", { name: "Sacrifice a permanent", eligible: false })] });
     const b = togglePick(branch, initialDraft(branch), "0");
     expect(buttons(branch, b, opts).primary).toBe("Pay: Pay 2 life");

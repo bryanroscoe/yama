@@ -356,7 +356,7 @@ export interface Pending {
    * ring, empower, host, populate, explore; counters: proliferate, move_counters,
    * remove_counters, counter_cost; everyone takes part: vote, piles_split, piles_choose, branch,
    * coin, die, guess, clash, life; a player: gift, entry_controller, zone_chooser,
-   * clash_opponent, announcer, pile_opponent; the library: top_or_bottom, partition, dig_split,
+   * clash_opponent, announcer, pile_opponent, starting_player; the library: top_or_bottom, partition, dig_split,
    * reveal, kept, manifest, learn; the rarer cards and rules: companion, meld, entry_attack,
    * cipher, dungeon, dungeon_room, time_travel, shortcut, shortcut_response, precast_shortcut,
    * precast_response, repeat, commander_zone, face_down (a morph cast face down), and the board's
@@ -422,6 +422,7 @@ export interface ShortcutView {
   proposer: number;
   /** Finite count; the engine enum distinguishes nonfinite endings. */
   count?: number;
+  /** "UntilLethal" comes only from games on the frozen v0.119 runtime. */
   iteration_count?: "UntilLethal" | "WithoutEnd" | { Fixed: number };
   /** What grows each time round, in words. */
   grows?: string[];
@@ -483,7 +484,8 @@ export type Act =
   | { kind: "pay_mana_ability_mana"; mana: string[] }
   /** Phyrexian mana: for each Phyrexian symbol in order, whether it's paid with 2 life. */
   | { kind: "pay_phyrexian"; life: boolean[] }
-  | { kind: "decide_optional_cost"; pay: boolean }
+  /** Which of the engine's options for an optional additional cost: 0 pays, 1 doesn't; for "pay one of these costs", the cost (play/src/act.rs). */
+  | { kind: "decide_optional_cost"; index: number }
   | { kind: "choose_cost_branch"; index: number }
   // Ways to cast, permanents and counters (play/src/ways.rs).
   /** Cast what a cascade, discover, ripple, madness or miracle offers, or don't; madness and miracle pay as "Tap mana for me" says. */

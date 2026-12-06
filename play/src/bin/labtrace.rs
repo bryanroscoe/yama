@@ -26,6 +26,10 @@
 //! <deck id>.combos.json (`yama_play::lab::COMBOS_FILE`), as the server's lab games do, so a
 //! server game whose seats were told combos traces the same when those files are there.
 
+// The engine's game types nest deeper than the default limit allows when checking that a game
+// can move to its own thread (`Send`); phase's own crates use the same limit.
+#![recursion_limit = "512"]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -301,7 +305,7 @@ fn run() -> i32 {
         seed: spec.seed,
         deck_data: Some(deck_list),
     };
-    let mut state = reconstruct_initial_state(&header, Some(db)).expect("setup");
+    let mut state = reconstruct_initial_state(&header, Some(db), yama_play::bracket_combos()).expect("setup");
     state.debug_mode = false;
     let seats: HashSet<PlayerId> = (0..players).map(PlayerId).collect();
     let configs: HashMap<PlayerId, AiConfig> =

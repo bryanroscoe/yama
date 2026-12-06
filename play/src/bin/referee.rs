@@ -9,6 +9,10 @@
 //! scenario with every choice written out, for the Forge run to follow. Every other decision goes
 //! to phase's AI. Seats never start anything on their own.
 
+// The engine's game types nest deeper than the default limit allows when checking that a game
+// can move to its own thread (`Send`); phase's own crates use the same limit.
+#![recursion_limit = "512"]
+
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -493,8 +497,11 @@ fn run(sc: &Scenario, raw: &Value, db: &Arc<CardDatabase>) -> Value {
                     choices: vec![ShardChoice::PayMana; shards.len()],
                 },
             ),
-            WaitingFor::OptionalCostChoice { player, .. } if playing.is_some() => {
-                (*player, GameAction::DecideOptionalCost { pay: false })
+            // Decline an optional cost (option 1); "pay one of these costs" has no declining, so
+            // the first (CR 601.2b).
+            WaitingFor::OptionalCostChoice { player, cost, .. } if playing.is_some() => {
+                let index = usize::from(!matches!(cost, engine::types::ability::AdditionalCost::Choice(_)));
+                (*player, GameAction::DecideOptionalCost { index })
             }
             WaitingFor::AlternativeCastChoice { player, .. } if playing.is_some() => (
                 *player,
@@ -1068,7 +1075,7 @@ fn named_choice(
             let v = most(counts).or_else(|| options.first().cloned())?;
             Some(("color", v))
         }
-        ChoiceType::CardName => {
+        ChoiceType::CardName { .. } => {
             let v = if allowed("Serra Angel") {
                 "Serra Angel".to_string()
             } else {

@@ -22,6 +22,10 @@
 //! that seat, its derived presentation, and the seat's decision.
 //! Build it in release: `cargo build --release -p yama-play --bin playbench`.
 
+// The engine's game types nest deeper than the default limit allows when checking that a game
+// can move to its own thread (`Send`); phase's own crates use the same limit.
+#![recursion_limit = "512"]
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

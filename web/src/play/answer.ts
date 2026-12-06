@@ -124,6 +124,11 @@ const shownReversed = (p: Pending) => p.answer === "order_triggers";
 /** A scry or surveil: the picked cards stay on top, in order, and the rest go to the other pile. */
 export const isScry = (p: Pending) => p.purpose === "scry" || p.purpose === "surveil";
 
+/** The engine's option index behind an optional additional cost's option id (play/src/act.rs, `optional_cost_id`): "pay" and "skip" are 0 and 1, later options their index. */
+export function optionalCostIndex(id: string): number {
+  return id === "pay" ? 0 : id === "skip" ? 1 : Number(id);
+}
+
 /** Phyrexian mana (GMana): life paid now, two for each symbol paid with life. */
 export function phyrexianLife(p: Pending, d: Draft): number {
   return d.kind === "pick" && p.answer === "pay_phyrexian" ? d.ids.length * 2 : 0;
@@ -434,7 +439,7 @@ export function toAct(p: Pending, d: Draft, yes = true): Act | null {
     case "pay_phyrexian":
       return d.kind === "pick" ? { kind: "pay_phyrexian", life: p.options.map((o) => d.ids.includes(o.id)) } : null;
     case "decide_optional_cost":
-      return d.kind === "pick" && d.ids[0] !== undefined ? { kind: "decide_optional_cost", pay: d.ids[0] === "pay" } : null;
+      return d.kind === "pick" && d.ids[0] !== undefined ? { kind: "decide_optional_cost", index: optionalCostIndex(d.ids[0]) } : null;
     case "choose_cost_branch":
       return d.kind === "pick" && d.ids[0] !== undefined ? { kind: "choose_cost_branch", index: Number(d.ids[0]) } : null;
     // Ways to cast, permanents and counters (play/src/ways.rs).
@@ -570,6 +575,7 @@ function rareButtons(p: Pending, d: Draft, who?: (seat: number) => string): { pr
       return { primary: o ? `Go to ${name}` : "Choose a room", ...none };
     case "shortcut":
       return {
+        // "lethal" is offered only by the frozen v0.119 runtime's games.
         primary: !o ? "Choose how many times" : o.id === "lethal" ? "Propose: repeat until a player loses" : o.id === "without_end" ? "Propose: repeat without end (draw)" : `Propose: repeat ${o.id} times`,
         secondary: "Keep playing it out",
         secondaryDoes: "decline",
@@ -795,6 +801,8 @@ function playerButton(p: Pending, name: string): string {
       return `It enters under ${name}`;
     case "announcer":
       return `${name} chooses the target`;
+    case "starting_player":
+      return `${name} goes first`;
     default:
       return `${name} chooses`;
   }

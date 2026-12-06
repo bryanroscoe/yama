@@ -35,6 +35,10 @@
 //! The "Engine bugs found" section of the Markdown is kept by hand: the tool copies it over from
 //! the file it replaces.
 
+// The engine's game types nest deeper than the default limit allows when checking that a game
+// can move to its own thread (`Send`); phase's own crates use the same limit.
+#![recursion_limit = "512"]
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

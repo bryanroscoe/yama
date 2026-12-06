@@ -215,6 +215,7 @@ describe("loop shortcuts", () => {
     const d = initialDraft(p);
     expect(buttons(p, d, noCancel)).toMatchObject({ primary: "Propose: repeat 20 times", secondary: "Keep playing it out", secondaryDoes: "decline" });
     expect(toAct(p, d)).toEqual({ kind: "propose_shortcut", count: 20 });
+    // A game on the frozen v0.119 runtime can still offer "until a player loses".
     const lethal = { ...p, options: [option("lethal", { name: "Until a player loses" })], defaultAnswer: ["lethal"] };
     expect(buttons(lethal, initialDraft(lethal), noCancel).primary).toBe("Propose: repeat until a player loses");
     expect(toAct(lethal, initialDraft(lethal))).toEqual({ kind: "propose_shortcut", count: null });

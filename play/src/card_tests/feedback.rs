@@ -389,6 +389,7 @@ fn chrome_mox_exposes_its_imprint_and_remembers_colors_while_tapped() {
                 exiled_id: card,
                 source_id: mox,
                 kind: engine::types::game_state::ExileLinkKind::TrackedBySource,
+                supplier: None,
             });
         for tapped in [false, true] {
             t.m.state.objects.get_mut(&mox).unwrap().tapped = tapped;

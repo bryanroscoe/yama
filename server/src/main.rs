@@ -1,3 +1,7 @@
+// The engine's game types nest deeper than the default limit allows when checking that a
+// running game can move between threads (`Send`); phase's own crates use the same limit.
+#![recursion_limit = "512"]
+
 mod admin;
 mod advisor;
 mod analysis;

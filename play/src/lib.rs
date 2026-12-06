@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use engine::ai_support::{AiDecisionContract, AiProposalApplication, apply_ai_action_proposal};
-use engine::database::CardDatabase;
+use engine::database::{CardDatabase, ComboTable};
 use engine::game::coverage::{card_face_gaps, card_face_has_unimplemented_parts};
 use engine::types::card::PrintedCardRef;
 use engine::game::deck_loading::{DeckList, PlayerDeckList};
@@ -33,11 +33,11 @@ use engine::types::identifiers::ObjectId;
 use engine::game::ability_utils::declared_targets_in_chain;
 use engine::game::combat::{AttackTarget, CombatRequirement, compute_attack_tax};
 use engine::game::derived_views::derive_filtered_views;
-use engine::types::ability::{AbilityCost, TargetRef};
+use engine::types::ability::{AbilityCost, AdditionalCost, TargetRef};
 use engine::types::keywords::Keyword;
 use engine::types::zones::Zone;
 use engine::types::actions::{GameAction, MulliganChoice, ResolveAllConsentDecision};
-use engine::types::events::GameEvent;
+use engine::types::events::{GameEvent, StackResolutionOutcome};
 use engine::types::game_state::{ActionResult, PriorityPassingMode, StackEntry, StackEntryKind};
 use engine::types::log::{LogImportance, LogSegment, LogVisibility};
 use engine::types::match_config::MatchConfig;
@@ -75,10 +75,39 @@ pub use together::TogetherView;
 pub use turns::{Controls, PassMode, ResolveAllView, TurnsView};
 
 /// Full identity of the data bytes parsed by the online runtime.
-pub const CARD_DATA_SHA256: &str = "19b30ee31fc29d11df4edfb02ecc9543c4facb17c635b17dfd5347c81462a630";
+pub const CARD_DATA_SHA256: &str = "6a00b5b62e6c206e753f678c003124688923c57eba24a5f1ebe102248861ef16";
 
 /// Engine/data identity stored with every game; a replay requires this exact runtime.
-pub const ENGINE_VERSION: &str = concat!("phase-v0.122.0+", env!("YAMA_PLAY_PHASE_REV"), "-yama/cards-19b30ee3");
+pub const ENGINE_VERSION: &str = concat!("phase-v0.141.0+", env!("YAMA_PLAY_PHASE_REV"), "-yama/cards-6a00b5b6");
+
+/// The combo table the engine's Commander bracket estimate reads as a game is set up
+/// (`reconstruct_initial_state`, `ReplayPlayer::load`). The estimate becomes each seat's bracket
+/// tier for the AI's deck features, unless the deck declares one. Yama gives it no table, as
+/// phase's AI harness does and phase's server does without its optional `combo-table.json`, so
+/// two-card combos don't raise the estimate ("combo floors are unmeasured"). Starting and
+/// replaying a game must read the same table for the replay to rebuild the same opening state.
+pub fn bracket_combos() -> &'static ComboTable {
+    static NONE: std::sync::OnceLock<ComboTable> = std::sync::OnceLock::new();
+    NONE.get_or_init(ComboTable::default)
+}
+
+/// A saved replay with its recorded actions in this engine's form. Through the 16 November 2026
+/// engine an optional additional cost was answered `pay` (CR 601.2b); this one numbers the
+/// options, and the old answer is the same option: yes is 0 (pay it, or the first of two costs)
+/// and no is 1 (don't, or the second). Every other action is unchanged.
+fn upgrade_saved_actions(replay_json: &str) -> anyhow::Result<String> {
+    let mut v: serde_json::Value = serde_json::from_str(replay_json).context("reading replay log")?;
+    for recorded in v.get_mut("actions").and_then(serde_json::Value::as_array_mut).into_iter().flatten() {
+        let Some(action) = recorded.get_mut("action") else { continue };
+        if action.get("type").and_then(serde_json::Value::as_str) != Some("DecideOptionalCost") {
+            continue;
+        }
+        if let Some(pay) = action.pointer("/data/pay").and_then(serde_json::Value::as_bool) {
+            action["data"] = serde_json::json!({ "index": usize::from(!pay) });
+        }
+    }
+    Ok(v.to_string())
+}
 
 /// How many lines of game log each view carries.
 const LOG_LINES: usize = 60;
@@ -477,6 +506,7 @@ impl Engine {
     }
 
     fn replay(&self, replay_json: &str, ai: &[(u8, AiDifficulty)], mut regenerated: Option<&mut Vec<LogLine>>) -> anyhow::Result<Match> {
+        let replay_json = &upgrade_saved_actions(replay_json)?;
         let log: ReplayLog = serde_json::from_str(replay_json).context("reading replay log")?;
         let metadata: ReplayMetadata = serde_json::from_str(replay_json).context("reading saved turn controls")?;
         if let Some(saved) = &metadata.yama_turn_controls {
@@ -487,7 +517,7 @@ impl Engine {
         anyhow::ensure!(metadata.yama_combos.keys().all(|seat| *seat < log.header.player_count), "saved combos name an invalid seat");
         let mut m = self.start(log.header.clone(), ai)?;
         m.combos = metadata.yama_combos;
-        let mut player = ReplayPlayer::load(log.clone(), Some(&self.db)).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let mut player = ReplayPlayer::load(log.clone(), Some(&self.db), bracket_combos()).map_err(|e| anyhow::anyhow!("{e:?}"))?;
         let n = player.len();
         if log.resolve_all_boundaries.is_empty() {
             // Step through the log exactly as the replayer does (`ReplayPlayer::seek`), keeping each
@@ -538,12 +568,17 @@ impl Engine {
         m.log = log;
         m.restore_turn_controls(metadata.yama_turn_controls);
         m.remark(None);
-        m.auto_watch = m.watch_automatic_answers();
+        // Watch afresh what's on the stack, with the answers as restored; keep an entry that has
+        // left it and is still resolving (`note_automatic_answers`).
+        let on_stack: HashSet<u64> = m.state.stack.iter().map(|e| e.id.0).collect();
+        m.auto_watch.retain(|w| !on_stack.contains(&w.entry));
+        let fresh = m.watch_automatic_answers();
+        m.auto_watch.extend(fresh);
         Ok(m)
     }
 
     fn start(&self, header: ReplayHeader, ai: &[(u8, AiDifficulty)]) -> anyhow::Result<Match> {
-        let mut state = reconstruct_initial_state(&header, Some(&self.db)).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let mut state = reconstruct_initial_state(&header, Some(&self.db), bracket_combos()).map_err(|e| anyhow::anyhow!("{e:?}"))?;
         // Replays are reconstructed in debug mode; a live server game never is.
         state.debug_mode = false;
         state.all_card_names = self.db.card_names().into();
@@ -1095,9 +1130,11 @@ impl Match {
         self.state.turn_number
     }
 
-    /// The seat that took the first turn (the engine picks it when the game starts).
-    pub fn starting_seat(&self) -> u8 {
-        self.state.current_starting_player.0
+    /// The seat that takes the first turn: the host's choice, or the one the winner of the
+    /// opening roll chose (CR 103.1). `None` before the first turn begins: while that winner is
+    /// still choosing, or if the game ended before anyone chose.
+    pub fn starting_seat(&self) -> Option<u8> {
+        (self.state.turn_number > 0).then_some(self.state.current_starting_player.0)
     }
 
     /// Options for `seat`, or `None` if it isn't that seat's decision.
@@ -1122,7 +1159,7 @@ impl Match {
             .enumerate()
             .map(|(index, c)| {
                 // The rarer special actions word themselves and carry their cost (rare.rs).
-                let (label, cost) = rare::label(&vs, &c.action, &self.names).unwrap_or_else(|| (self.label(&vs, &c.action), None));
+                let (label, cost) = rare::label(&vs, &c.action, &self.names).unwrap_or_else(|| (self.label(&vs, me, &c.action), None));
                 OptionView {
                     index,
                     label,
@@ -1591,9 +1628,9 @@ impl Match {
         self.names.get(p.0 as usize).cloned().unwrap_or_else(|| format!("Player {}", p.0 + 1))
     }
 
-    /// Plain-language label for an option. Common actions get hand-written wording; the rest
-    /// fall back to phase's own description.
-    fn label(&self, vs: &GameState, action: &GameAction) -> String {
+    /// Plain-language label for an option, given `vs`, the game as `me` may see it. Common
+    /// actions get hand-written wording; the rest fall back to phase's own description.
+    fn label(&self, vs: &GameState, me: PlayerId, action: &GameAction) -> String {
         let target_text = |t: &TargetRef| match t {
             TargetRef::Object(id) => Self::name_in(vs, id),
             TargetRef::Player(p) => self.seat_name(*p),
@@ -1641,7 +1678,14 @@ impl Match {
             GameAction::FreeCastWindowChoice { selection: Some(id) } => format!("Cast {} without paying its mana cost", Self::name_in(vs, id)),
             GameAction::FreeCastWindowChoice { selection: None } => "Finish casting".into(),
             GameAction::DecideOptionalEffect { accept } => if *accept { "Yes".into() } else { "No".into() },
-            GameAction::DecideOptionalCost { pay } => if *pay { "Pay the extra cost".into() } else { "Don't pay it".into() },
+            // CR 601.2b: "pay one of these costs" names the cost; otherwise 0 pays and 1 doesn't.
+            GameAction::DecideOptionalCost { index } => match &vs.waiting_for {
+                WaitingFor::OptionalCostChoice { cost: AdditionalCost::Choice(costs), .. } => {
+                    costs.get(*index).map_or_else(|| "Pay one of the costs".into(), |c| format!("Pay: {}", act::unless_cost_text(vs, c)))
+                }
+                _ if *index == 0 => "Pay the extra cost".into(),
+                _ => "Don't pay it".into(),
+            },
             GameAction::PayUnlessCost { pay } => if *pay { "Pay the cost".into() } else { "Don't pay".into() },
             GameAction::ChooseX { value } => format!("X = {value}"),
             // At priority the engine's equip names the Equipment twice; the creature is chosen next
@@ -1694,7 +1738,7 @@ impl Match {
                     .unwrap_or_else(|| format!("Option {}", index + 1)),
                 _ => format!("Option {}", index + 1),
             },
-            _ => phase_llm::render::action::describe_action(&self.state, action),
+            _ => phase_llm::render::action::describe_action(vs, me, action),
         }
     }
 
@@ -2202,28 +2246,43 @@ impl Match {
 
     /// The answers the engine just gave for people from memory: a log line and a feed line for
     /// each, seen only by the person it answered for. Then watch for the next ones.
+    ///
+    /// The engine reports how each stack entry ended (`StackResolved`) once its resolution is
+    /// over, which can be some actions after it left the stack (a remembered "yes" to a search
+    /// waits for the card to be chosen). So a watched entry that has left the stack stays watched
+    /// until its outcome comes; only one that resolved asked its question (CR 608.2n), and one
+    /// countered or without legal targets is dropped unannounced.
     fn note_automatic_answers(&mut self, result: &ActionResult) {
-        let resolved: HashSet<u64> = result
+        let ended: HashMap<u64, bool> = result
             .events
             .iter()
             .filter_map(|e| match e {
-                GameEvent::StackResolved { object_id } => Some(object_id.0),
+                GameEvent::StackResolved { object_id, outcome } => Some((object_id.0, *outcome == StackResolutionOutcome::Resolved)),
                 _ => None,
             })
             .collect();
+        let on_stack: HashSet<u64> = self.state.stack.iter().map(|e| e.id.0).collect();
+        let mut still_resolving = Vec::new();
         for w in std::mem::take(&mut self.auto_watch) {
-            if resolved.contains(&w.entry) {
-                let answer = if w.accept { "yes" } else { "no" };
-                self.feed.automatic(w.seat, &w.name, w.accept, &w.id, &self.state);
-                self.lines.push(LogLine {
-                    turn: self.state.turn_number,
-                    text: format!("Yama answered {answer} for {}, as you asked.", w.name),
-                    seat: Some(w.seat),
-                    auto: Some(w.id),
-                });
+            match ended.get(&w.entry) {
+                Some(true) => {
+                    let answer = if w.accept { "yes" } else { "no" };
+                    self.feed.automatic(w.seat, &w.name, w.accept, &w.id, &self.state);
+                    self.lines.push(LogLine {
+                        turn: self.state.turn_number,
+                        text: format!("Yama answered {answer} for {}, as you asked.", w.name),
+                        seat: Some(w.seat),
+                        auto: Some(w.id),
+                    });
+                }
+                Some(false) => {}
+                // Still on the stack: watched afresh below, with the answer remembered now.
+                None if on_stack.contains(&w.entry) => {}
+                None => still_resolving.push(w),
             }
         }
-        self.auto_watch = self.watch_automatic_answers();
+        self.auto_watch = still_resolving;
+        self.auto_watch.extend(self.watch_automatic_answers());
     }
 
     /// Bookkeeping for an action replayed from the log on resume: the revision, the feed and the
@@ -3352,6 +3411,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_saved_optional_cost_answer_reads_as_the_same_option() {
+        let saved = serde_json::json!({ "actions": [
+            { "seq": 0, "actor": 0, "action": { "type": "DecideOptionalCost", "data": { "pay": true } } },
+            { "seq": 1, "actor": 0, "action": { "type": "DecideOptionalCost", "data": { "pay": false } } },
+            { "seq": 2, "actor": 1, "action": { "type": "DecideOptionalCost", "data": { "index": 2 } } },
+            { "seq": 3, "actor": 1, "action": { "type": "PassPriority" } },
+        ], "yama_note": "kept" });
+        let upgraded: serde_json::Value = serde_json::from_str(&upgrade_saved_actions(&saved.to_string()).unwrap()).unwrap();
+        let actions: Vec<GameAction> = upgraded["actions"].as_array().unwrap().iter().map(|a| serde_json::from_value(a["action"].clone()).unwrap()).collect();
+        assert_eq!(
+            actions,
+            [GameAction::DecideOptionalCost { index: 0 }, GameAction::DecideOptionalCost { index: 1 }, GameAction::DecideOptionalCost { index: 2 }, GameAction::PassPriority]
+        );
+        assert_eq!(upgraded["yama_note"], "kept");
+    }
+
+    #[test]
     fn attack_targets_read_as_the_board_sends_them() {
         let at: AttackAt = serde_json::from_str(r#"{"kind":"player","seat":2}"#).unwrap();
         assert_eq!(at, AttackAt::Player { seat: 2 });
@@ -3397,9 +3473,9 @@ mod tests {
         let deck = SeatDeck { companion: vec![], commander: vec!["Combat Celebrant".into()], main: vec!["Mountain".into(); 99] };
         let mut m = e.new_match(1, vec![deck.clone(), deck], &[]).unwrap();
         m.state.waiting_for = WaitingFor::ManaPayment { player: PlayerId(0), convoke_mode: None };
-        assert_eq!(m.label(&m.state, &GameAction::PassPriority), "Pay the rest");
+        assert_eq!(m.label(&m.state, PlayerId(0), &GameAction::PassPriority), "Pay the rest");
         assert_eq!(OptionKind::of(&GameAction::PassPriority, &m.state.waiting_for), OptionKind::PayRest);
-        assert_eq!(m.label(&m.state, &GameAction::CancelCast), "Cancel");
+        assert_eq!(m.label(&m.state, PlayerId(0), &GameAction::CancelCast), "Cancel");
         assert_eq!(OptionKind::of(&GameAction::CancelCast, &m.state.waiting_for), OptionKind::Cancel);
         m.state.waiting_for = WaitingFor::Priority { player: PlayerId(0) };
         assert_eq!(OptionKind::of(&GameAction::PassPriority, &m.state.waiting_for), OptionKind::Pass);

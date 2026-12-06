@@ -80,6 +80,10 @@
 //! or removing one between a run's games (a --skip-done resume) mixes two kinds of game in one
 //! results file. Start a new --out instead.
 
+// The engine's game types nest deeper than the default limit allows when checking that a game
+// can move to its own thread (`Send`); phase's own crates use the same limit.
+#![recursion_limit = "512"]
+
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

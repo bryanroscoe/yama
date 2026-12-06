@@ -27,7 +27,7 @@ use engine::ai_support::AiDecisionContract;
 use engine::game::engine::apply_interaction;
 use engine::game::filter_state_for_viewer;
 use engine::types::ability::{
-    AbilityCost, AdditionalCost, AdditionalCostOrigin, CardSelectionMode, ChoiceType, DiscardSelfScope, Effect, FreeEntry, QuantityExpr, SacrificeRequirement,
+    AbilityCost, AdditionalCost, AdditionalCostOrigin, CardSelectionMode, ChoiceType, CostObjectCount, DiscardSelfScope, Effect, FreeEntry, QuantityExpr, SacrificeRequirement,
     TapCreaturesSelectionMode, TargetFilter, TargetRef,
 };
 use engine::types::events::GameEvent;
@@ -309,7 +309,7 @@ pub struct Pending {
     /// "move_counters", "remove_counters" and "counter_cost". Everyone takes part (together.rs): "vote",
     /// "piles_split", "piles_choose", "branch", "coin", "die", "guess", "clash" and "life";
     /// choosing a player: "gift", "entry_controller", "zone_chooser", "clash_opponent",
-    /// "announcer" and "pile_opponent". The library (library.rs): "top_or_bottom", "partition",
+    /// "announcer", "pile_opponent" and "starting_player". The library (library.rs): "top_or_bottom", "partition",
     /// "dig_split", "reveal", "kept", "manifest" and "learn". The rarer cards and rules
     /// (rare.rs): "companion", "meld", "entry_attack", "cipher", "dungeon", "dungeon_room",
     /// "time_travel", "shortcut", "shortcut_response", "precast_shortcut", "precast_response",
@@ -812,7 +812,10 @@ pub(crate) fn unless_cost_text(vs: &GameState, cost: &AbilityCost) -> String {
         AbilityCost::PayLife { amount } => fixed(amount).map_or_else(|| "pay life".into(), |n| format!("pay {n} life")),
         AbilityCost::PayEnergy { amount } => fixed(amount).map_or_else(|| "pay energy".into(), |n| format!("pay {n} energy")),
         AbilityCost::Sacrifice(s) => match &s.requirement {
-            SacrificeRequirement::Count { count } => format!("sacrifice {}", a_or(*count as usize, "permanent", "permanents")),
+            SacrificeRequirement::ObjectCount { bounds: CostObjectCount::Exactly { count } } => format!("sacrifice {}", a_or(*count as usize, "permanent", "permanents")),
+            SacrificeRequirement::ObjectCount { bounds: CostObjectCount::AtLeast { count } } => format!("sacrifice {count} or more permanents"),
+            // CR 107.3a + CR 701.21a: any number, or an announced X.
+            SacrificeRequirement::Variable => "sacrifice any number of permanents".into(),
             SacrificeRequirement::Aggregate { .. } => "sacrifice permanents".into(),
             SacrificeRequirement::All => "sacrifice all matching permanents".into(),
         },
@@ -863,6 +866,39 @@ fn combo(v: &[ManaType]) -> Choice {
     word(codes.concat(), pay::symbols(&codes))
 }
 
+/// The option id of the engine's option `index` at an optional additional cost (CR 601.2b):
+/// "pay" and "skip" for the first two, as before the engine counted them, so a page loaded
+/// earlier still sends the right answer; the index itself after that.
+pub(crate) fn optional_cost_id(index: usize) -> String {
+    match index {
+        0 => "pay".into(),
+        1 => "skip".into(),
+        n => n.to_string(),
+    }
+}
+
+/// The engine's first offered answer at an optional additional cost, as the prompt's default.
+fn optional_cost_default(action: &GameAction) -> Option<Value> {
+    match action {
+        GameAction::DecideOptionalCost { index } => Some(json!([optional_cost_id(*index)])),
+        _ => None,
+    }
+}
+
+/// [`Act::DecideOptionalCost`]'s index, or the earlier `pay` flag (true is option 0, false 1).
+fn optional_cost_index<'de, D: serde::Deserializer<'de>>(d: D) -> Result<usize, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum IndexOrPay {
+        Index(usize),
+        Pay(bool),
+    }
+    Ok(match IndexOrPay::deserialize(d)? {
+        IndexOrPay::Index(i) => i,
+        IndexOrPay::Pay(pay) => usize::from(!pay),
+    })
+}
+
 /// The keyword an optional additional cost comes from, for its question (CR 601.2b).
 fn origin_name(origin: AdditionalCostOrigin) -> &'static str {
     match origin {
@@ -874,7 +910,9 @@ fn origin_name(origin: AdditionalCostOrigin) -> &'static str {
         AdditionalCostOrigin::Bargain => "Bargain",
         AdditionalCostOrigin::Teamwork => "Teamwork",
         AdditionalCostOrigin::Gift => "Gift",
-        AdditionalCostOrigin::Other => "Extra cost",
+        AdditionalCostOrigin::Conspire => "Conspire",
+        // The spell's own "as an additional cost, you may" text.
+        AdditionalCostOrigin::Printed | AdditionalCostOrigin::Other => "Extra cost",
     }
 }
 
@@ -1518,6 +1556,8 @@ impl Pending {
                     AbilityCost::Mana { cost } => Some(cost.clone()),
                     _ => None,
                 };
+                // An option the engine doesn't offer now (a cost that can't be paid) is shown, greyed.
+                let offered = |i: usize| candidates.iter().any(|a| matches!(a, GameAction::DecideOptionalCost { index } if *index == i));
                 let (prompt, purpose, pay, skip) = match cost {
                     AdditionalCost::Kicker { costs, .. } => {
                         let kick = costs.iter().map(|c| unless_cost_text(vs, c)).collect::<Vec<_>>().join(" and ");
@@ -1534,21 +1574,32 @@ impl Pending {
                         let ask = if cost_text(cost).is_empty() { question(&what) } else { format!("Pay {what}?") };
                         (format!("{}: {ask}", origin_name(*origin)), "optional", ("Pay it".to_string(), Some(what)), ("Don't pay it".to_string(), None))
                     }
-                    AdditionalCost::Choice(a, b) => {
-                        let (a, b) = (unless_cost_text(vs, a), unless_cost_text(vs, b));
-                        ("Pay one of these costs".to_string(), "either", (capitalised(&a), None), (capitalised(&b), None))
+                    // CR 601.2b: exactly one of them, in printed order, with no declining.
+                    AdditionalCost::Choice(costs) => {
+                        let options = costs
+                            .iter()
+                            .enumerate()
+                            .map(|(i, c)| {
+                                let mut o = word(optional_cost_id(i), capitalised(&unless_cost_text(vs, c)));
+                                o.eligible = offered(i);
+                                o
+                            })
+                            .collect();
+                        let mut p = Pending::new(Kind::Pick, Answer::DecideOptionalCost, "either", "Pay one of these costs", options).range(1, 1, false).from(vs, Some(pending_cast.object_id));
+                        p.default_answer = first(|a| matches!(a, GameAction::DecideOptionalCost { .. })).and_then(optional_cost_default);
+                        return Some(p);
                     }
                     AdditionalCost::Required(_) => return None,
                 };
-                let mut yes = word("pay", pay.0);
+                // The engine's two options: pay (0), then don't (1).
+                let mut yes = word(optional_cost_id(0), pay.0);
                 yes.cost = pay.1;
-                let mut no = word("skip", skip.0);
+                yes.eligible = offered(0);
+                let mut no = word(optional_cost_id(1), skip.0);
                 no.cost = skip.1;
+                no.eligible = offered(1);
                 let mut p = Pending::new(Kind::Pick, Answer::DecideOptionalCost, purpose, prompt, vec![yes, no]).range(1, 1, false).from(vs, Some(pending_cast.object_id));
-                p.default_answer = first(|a| matches!(a, GameAction::DecideOptionalCost { .. })).map(|a| match a {
-                    GameAction::DecideOptionalCost { pay: true } => json!(["pay"]),
-                    _ => json!(["skip"]),
-                });
+                p.default_answer = first(|a| matches!(a, GameAction::DecideOptionalCost { .. })).and_then(optional_cost_default);
                 p
             }
             WaitingFor::ActivationCostOneOfChoice { player, costs, pending_cast } if *player == me => {
@@ -1605,7 +1656,7 @@ impl Pending {
                 let more = if *remaining > 1 { format!(", {remaining} to go") } else { String::new() };
                 Pending::new(Kind::Pick, Answer::SelectCards, "ward", format!("Ward: discard a card{more}"), cards(vs, ids)).range(1, 1, false).from(vs, Some(pending_effect.source_id))
             }
-            WaitingFor::WardSacrificeChoice { player, permanents, pending_effect, remaining, min_total_power } if *player == me => {
+            WaitingFor::WardSacrificeChoice { player, permanents, pending_effect, remaining, min_total_power, .. } if *player == me => {
                 let mut options = cards(vs, permanents);
                 match min_total_power {
                     // Permanents whose total power reaches the threshold (CR 118.12a).
@@ -1900,7 +1951,14 @@ impl Pending {
                 }
                 Ok(())
             }
-            (Answer::DecideOptionalCost, Act::DecideOptionalCost { .. }) => Ok(()),
+            (Answer::DecideOptionalCost, Act::DecideOptionalCost { index }) => {
+                let id = optional_cost_id(*index);
+                match self.options.iter().find(|o| o.id == id) {
+                    Some(o) if o.eligible => Ok(()),
+                    Some(_) => Err("That cost can't be paid now.".into()),
+                    None => Err("That isn't one of the choices.".into()),
+                }
+            }
             (Answer::ChooseCostBranch, Act::ChooseCostBranch { index }) => {
                 if self.eligible(&index.to_string()) { Ok(()) } else { Err("That cost can't be paid now.".into()) }
             }
@@ -2026,7 +2084,7 @@ impl Pending {
                 if self.purpose == "precast_shortcut" {
                     return if count.is_none() { Ok(()) } else { Err("This shortcut has no count to choose.".into()) };
                 }
-                self.one_of(&count.map_or_else(|| if self.eligible("without_end") { "without_end".to_string() } else { "lethal".to_string() }, |n| n.to_string()))
+                self.one_of(&count.map_or_else(|| "without_end".to_string(), |n| n.to_string()))
             }
             (Answer::ProposeShortcut, Act::DeclineShortcut) => Ok(()),
             (Answer::RespondToShortcut, Act::RespondToShortcut { stop_at }) => match stop_at {
@@ -2260,9 +2318,13 @@ pub enum Act {
     PayPhyrexian {
         life: Vec<bool>,
     },
-    /// Pay an optional additional cost such as kicker (or the first of two costs), or don't.
+    /// Which of the engine's options for an optional additional cost (CR 601.2b): for kicker or
+    /// a "you may" cost, 0 pays and 1 doesn't; for "pay one of these costs", the cost, in printed
+    /// order. Reads the earlier `pay` form too (true is 0, false is 1), so a page loaded before
+    /// the engine counted these options still answers right.
     DecideOptionalCost {
-        pay: bool,
+        #[serde(alias = "pay", deserialize_with = "optional_cost_index")]
+        index: usize,
     },
     /// Which of an activation's alternative costs to pay.
     ChooseCostBranch {
@@ -2584,7 +2646,7 @@ impl Act {
             Act::PayPhyrexian { life } => GameAction::SubmitPhyrexianChoices {
                 choices: life.iter().map(|l| if *l { ShardChoice::PayLife } else { ShardChoice::PayMana }).collect(),
             },
-            Act::DecideOptionalCost { pay } => GameAction::DecideOptionalCost { pay: *pay },
+            Act::DecideOptionalCost { index } => GameAction::DecideOptionalCost { index: *index },
             Act::ChooseCostBranch { index } => GameAction::ChooseActivationCostBranch { index: *index },
             // A cast offer is matched to the engine's own options when it's answered (`answer`).
             Act::CastOffer { .. } => return None,
@@ -2714,7 +2776,7 @@ impl Act {
             },
             GameAction::PayManaAbilityMana { payment } => Act::PayManaAbilityMana { mana: payment.iter().map(|t| mana_code(*t).into()).collect() },
             GameAction::SubmitPhyrexianChoices { choices } => Act::PayPhyrexian { life: choices.iter().map(|c| *c == ShardChoice::PayLife).collect() },
-            GameAction::DecideOptionalCost { pay } => Act::DecideOptionalCost { pay: *pay },
+            GameAction::DecideOptionalCost { index } => Act::DecideOptionalCost { index: *index },
             GameAction::ChooseActivationCostBranch { index } => Act::ChooseCostBranch { index: *index },
             GameAction::CascadeChoice { choice } | GameAction::DiscoverChoice { choice } | GameAction::RippleChoice { choice } => {
                 Act::CastOffer { cast: *choice == CastChoice::Cast, payment: PayMode::Ask }
@@ -3312,11 +3374,12 @@ mod tests {
         let src = m.state.command_zone[0];
         let named = |source| WaitingFor::NamedChoice {
             player: PlayerId(0),
-            choice_type: ChoiceType::CardName,
+            choice_type: ChoiceType::CardName { options: vec![], distinctness: Default::default() },
             options: vec![],
             source,
             persist_player: None,
             free_entry: None,
+            decision_subject_id: None,
         };
         let binding = NamedChoiceSource {
             prompt: PromptSourceBinding {
@@ -3346,11 +3409,12 @@ mod tests {
         let mut m = game();
         m.state.waiting_for = WaitingFor::NamedChoice {
             player: PlayerId(0),
-            choice_type: ChoiceType::CardName,
+            choice_type: ChoiceType::CardName { options: vec![], distinctness: Default::default() },
             options: (0..=10).map(|n| n.to_string()).collect(),
             source: None,
             persist_player: None,
             free_entry: None,
+            decision_subject_id: None,
         };
         let p = Pending::of(&filter_state_for_viewer(&m.state, PlayerId(0)), PlayerId(0), &[], &[]).unwrap();
         assert_eq!((p.kind, p.min, p.max, p.prompt.as_str()), (Kind::Number, 0, 10, "Choose a number from 0 to 10"));
@@ -3365,7 +3429,7 @@ mod tests {
         let mut m = e.new_match_first(1, vec![deck; 6], &[], Some(0)).unwrap();
         let names = ["Ana", "Ben", "Cy", "Di", "Eli", "Fay"].map(String::from);
         let named = |choice_type, values: &[&str]| WaitingFor::NamedChoice {
-            player: PlayerId(0), choice_type, options: values.iter().map(|v| v.to_string()).collect(), source: None, persist_player: None, free_entry: None,
+            player: PlayerId(0), choice_type, options: values.iter().map(|v| v.to_string()).collect(), source: None, persist_player: None, free_entry: None, decision_subject_id: None,
         };
         m.state.waiting_for = named(ChoiceType::opponent(), &["1", "3", "5"]);
         let p = Pending::of(&filter_state_for_viewer(&m.state, PlayerId(0)), PlayerId(0), &[], &names).unwrap();

@@ -207,7 +207,7 @@ fn reveals_go_to_everyone_and_a_private_look_only_to_the_seat_looking() {
 
     // Seat 2 reveals its hand (Duress-style): names for everyone, but no ids to follow the
     // cards back into the hand.
-    let reveal = GameEvent::CardsRevealed { player: PlayerId(2), card_ids: vec![a, b], card_names: vec!["Glorybringer".into(), "Pacifism".into()] };
+    let reveal = GameEvent::CardsRevealed { player: PlayerId(2), card_ids: vec![a, b], card_names: vec!["Glorybringer".into(), "Pacifism".into()], occurrences: vec![] };
     record(&mut m, &[reveal]);
     for viewer in [Some(0), Some(1), Some(2), None] {
         let shown = told(&m, viewer).into_iter().find(|w| matches!(w, What::Revealed { .. })).unwrap();
@@ -248,13 +248,13 @@ fn damage_reads_with_the_life_it_cost_and_runs_fold_into_one_line() {
     let rats = card(&mut m, &e, "Typhoid Rats", 1, Zone::Battlefield);
     m.state.players[1].life = 38;
     let events = vec![
-        GameEvent::SpellCast { card_id: CardId(0), controller: PlayerId(0), object_id: bears, cast_mana_value: None },
+        GameEvent::SpellCast { card_id: CardId(0), controller: PlayerId(0), object_id: bears, cast_mana_value: None, cast_mana_spent: None, cast_incarnation: None, linked_exile: vec![] },
         // The engine reports the life lost just before the damage that caused it.
         GameEvent::LifeChanged { player_id: PlayerId(1), amount: -2, new_total: LifeTotalReading(Some(38)) },
-        GameEvent::DamageDealt { source_id: bears, target: TargetRef::Player(PlayerId(1)), amount: 2, is_combat: true, excess: 0, source_incarnation: None },
-        GameEvent::DamageDealt { source_id: rats, target: TargetRef::Object(bears), amount: 1, is_combat: true, excess: 0, source_incarnation: None },
-        GameEvent::CounterAdded { object_id: bears, counter_type: engine::types::counter::CounterType::Plus1Plus1, count: 1, actor: PlayerId(0) },
-        GameEvent::CounterAdded { object_id: bears, counter_type: engine::types::counter::CounterType::Plus1Plus1, count: 1, actor: PlayerId(0) },
+        GameEvent::DamageDealt { source_id: bears, target: TargetRef::Player(PlayerId(1)), amount: 2, is_combat: true, excess: 0, source_incarnation: None, target_incarnation: None },
+        GameEvent::DamageDealt { source_id: rats, target: TargetRef::Object(bears), amount: 1, is_combat: true, excess: 0, source_incarnation: None, target_incarnation: None },
+        GameEvent::CounterAdded { object_id: bears, counter_type: engine::types::counter::CounterType::Plus1Plus1, count: 1, actor: PlayerId(0), instruction_lead: None },
+        GameEvent::CounterAdded { object_id: bears, counter_type: engine::types::counter::CounterType::Plus1Plus1, count: 1, actor: PlayerId(0), instruction_lead: None },
     ];
     record(&mut m, &events);
     let lines = told(&m, Some(0));
@@ -408,8 +408,8 @@ fn a_move_names_what_did_it_and_whose_it_was() {
     m.state.objects.get_mut(&squire).unwrap().damage_marked = 1;
     m.state.objects.get_mut(&rats).unwrap().damage_marked = 1;
     let mut events = vec![
-        GameEvent::DamageDealt { source_id: rats, target: TargetRef::Object(squire), amount: 1, is_combat: true, excess: 0, source_incarnation: None },
-        GameEvent::DamageDealt { source_id: squire, target: TargetRef::Object(rats), amount: 1, is_combat: true, excess: 0, source_incarnation: None },
+        GameEvent::DamageDealt { source_id: rats, target: TargetRef::Object(squire), amount: 1, is_combat: true, excess: 0, source_incarnation: None, target_incarnation: None },
+        GameEvent::DamageDealt { source_id: squire, target: TargetRef::Object(rats), amount: 1, is_combat: true, excess: 0, source_incarnation: None, target_incarnation: None },
     ];
     check_state_based_actions(&mut m.state, &mut events);
     record(&mut m, &events);

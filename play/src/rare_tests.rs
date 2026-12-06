@@ -561,6 +561,7 @@ fn a_permanent_entering_attacking_chooses_whom_it_attacks() {
         player: PlayerId(0),
         object_id: cs[0],
         valid_targets: vec![engine::game::combat::AttackTarget::Player(PlayerId(1))],
+        purpose: Default::default(),
     };
     let p = pending(&m);
     assert_eq!((p.answer, p.purpose, p.prompt.as_str()), (Answer::ChooseEntryAttackTarget, "entry_attack", "Choose what Grizzly Bears attacks"));
@@ -610,18 +611,14 @@ fn a_shortcut_is_accepted_or_shortened_and_everyone_sees_it() {
         crate::rare::action_for(&m.state.waiting_for, &[], &Act::RespondToShortcut { stop_at: Some(5) }),
         Some(engine::types::actions::GameAction::RespondToShortcut { response: engine::analysis::loop_check::ShortcutResponse::Shorten { at_iteration: 5 } })
     );
-    // A loop until a player loses has no count to stop below.
-    m.state.waiting_for = WaitingFor::RespondToShortcut { player: PlayerId(1), remaining_players: vec![], proposal: proposal(IterationCount::UntilLethal) };
-    let p = pending_of(&m, 1);
-    assert_eq!((p.prompt.as_str(), p.total), ("Ana proposes a shortcut: repeat until a player loses", None));
-    assert_eq!(p.shortcut.as_ref().unwrap().responders, [(1, "deciding"), (2, "answered")]);
-    // The engine distinguishes a mandatory endless loop (draw) from a lethal loop.
+    // A mandatory endless loop (a draw) has no count to stop below.
     let mut endless = proposal(IterationCount::WithoutEnd);
     endless.predicted_winner = None;
     endless.win_kind = None;
     m.state.waiting_for = WaitingFor::RespondToShortcut { player: PlayerId(1), remaining_players: vec![], proposal: endless };
     let p = pending_of(&m, 1);
-    assert_eq!(p.prompt, "Ana proposes a shortcut: repeat without end (draw)");
+    assert_eq!((p.prompt.as_str(), p.total), ("Ana proposes a shortcut: repeat without end (draw)", None));
+    assert_eq!(p.shortcut.as_ref().unwrap().responders, [(1, "deciding"), (2, "answered")]);
     assert_eq!(p.shortcut.as_ref().unwrap().iteration_count, Some(IterationCount::WithoutEnd));
     assert!(p.admits(&Act::RespondToShortcut { stop_at: None }).is_ok());
     let Some(crate::TogetherView::Shortcut { shortcut, .. }) = m.view(Some(2)).together else { panic!("Cy sees the draw proposal") };
@@ -635,7 +632,6 @@ fn the_engines_answers_to_shortcuts_read_back_as_acts() {
     use engine::types::actions::{GameAction, PrecastCopyShortcutResponse};
     let cases = [
         (GameAction::DeclareShortcut { count: IterationCount::Fixed(7), template: None }, Act::ProposeShortcut { count: Some(7) }),
-        (GameAction::DeclareShortcut { count: IterationCount::UntilLethal, template: None }, Act::ProposeShortcut { count: None }),
         (GameAction::DeclareShortcut { count: IterationCount::WithoutEnd, template: None }, Act::ProposeShortcut { count: None }),
         (GameAction::DeclineShortcut, Act::DeclineShortcut),
         (GameAction::PrecastCopyShortcut { epoch: 3, response: PrecastCopyShortcutResponse::Shorten { breakpoint_id: 41 } }, Act::RespondToShortcut { stop_at: Some(41) }),

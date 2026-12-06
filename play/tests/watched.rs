@@ -18,7 +18,7 @@ fn the_chosen_seat_goes_first() {
     for first in 0..2u8 {
         for seed in 1..=4u64 {
             let m = e.new_match_first(seed, vec![deck(), deck(), deck()], &[], Some(first)).unwrap();
-            assert_eq!(m.starting_seat(), first, "seed {seed}");
+            assert_eq!(m.starting_seat(), Some(first), "seed {seed}");
         }
     }
     // phase's setup ignores any other seat, so asking for one is refused rather than rolled.

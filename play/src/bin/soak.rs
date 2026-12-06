@@ -17,6 +17,11 @@
 //! Usage: soak <card-data.json> [max_turns=8] [seed or first-last=7] [difficulty=Easy] [decks_dir]
 //!             [deck files, comma-separated; seats take them in turn]
 //! A deck file is "qty name" lines with the commander first, or Commander and Deck sections.
+
+// The engine's game types nest deeper than the default limit allows when checking that a game
+// can move to its own thread (`Send`); phase's own crates use the same limit.
+#![recursion_limit = "512"]
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -118,7 +123,7 @@ struct Played {
 
 fn run() -> i32 {
     let args: Vec<String> = std::env::args().collect();
-    let card_data = args.get(1).map(String::as_str).unwrap_or("data/engine/card-data-19b30ee31fc29d11.json");
+    let card_data = args.get(1).map(String::as_str).unwrap_or("data/engine/card-data-6a00b5b62e6c206e.json");
     let max_turns: u32 = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(8);
     let seeds: Vec<u64> = match args.get(3).map(String::as_str) {
         Some(range) if range.contains('-') => {
@@ -235,7 +240,7 @@ fn play(db: &Arc<CardDatabase>, seats: &[PlayerDeckList], seed: u64, difficulty:
         deck_data: Some(deck_list),
     };
     let t = Instant::now();
-    let mut state = reconstruct_initial_state(&header, Some(db)).expect("initial state");
+    let mut state = reconstruct_initial_state(&header, Some(db), yama_play::bracket_combos()).expect("initial state");
     state.debug_mode = false;
     state.all_card_names = db.card_names().into();
     if verbose {
@@ -458,7 +463,7 @@ fn play(db: &Arc<CardDatabase>, seats: &[PlayerDeckList], seed: u64, difficulty:
         }
     };
     let log2: ReplayLog = serde_json::from_str(&log_json).unwrap();
-    let mut player = ReplayPlayer::load(log2, Some(db)).expect("replay load");
+    let mut player = ReplayPlayer::load(log2, Some(db), yama_play::bracket_combos()).expect("replay load");
     let n = player.len();
     let replay_ok = match player.seek(n) {
         Ok(replayed) => {

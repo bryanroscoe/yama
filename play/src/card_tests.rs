@@ -673,7 +673,7 @@ pub(crate) fn pick(state: &GameState, seat: u8, tester: u8, candidates: &[GameAc
             GameAction::PassPriority => 50,
             GameAction::DecideOptionalEffect { accept } => i32::from(*accept == testing) * 10,
             GameAction::PayUnlessCost { pay } => i32::from(*pay == testing) * 10,
-            GameAction::DecideOptionalCost { pay } => i32::from(!*pay) * 10,
+            GameAction::DecideOptionalCost { index } => i32::from(*index == 1) * 10,
             GameAction::ChooseTarget { target: Some(t) } => i32::from(theirs(t)) * 10,
             GameAction::SelectTargets { targets } if !targets.is_empty() => i32::from(targets.iter().all(theirs)) * 10,
             // A card's main face: the creature, not its adventure; the front of a modal card.
