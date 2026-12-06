@@ -1404,6 +1404,7 @@ price_point(printing, series, day, cents)   -- price history, a row only when a 
 price_latest(scryfall_id, date, usd, usd_foil, usd_etched, eur, eur_foil, eur_etched, tix)  -- as of the newest file
 price_series(id, feed, provider, kind, finish, currency, label)  -- 1-7 Scryfall; 20-28 Card Kingdom retail/buylist and Mana Pool via MTGJSON (2026-11-03)
 price_snapshots(scryfall_id, date, usd, usd_foil, usd_etched, eur, eur_foil, tix)  -- the old daily table, still written until it's dropped
+card_rank_history(oracle_id, observed_on, edhrec_rank)  -- new cards' EDHREC rank, a row when it changes (2026-12-06)
 
 -- collection
 containers(id, owner_id, kind[binder|deck|list|box], name, parent_id → containers)   -- sections since 2026-11-16
@@ -2602,8 +2603,8 @@ Bryan (2026-11-02) asked for price history that lasts and doesn't fill the disk.
 
 Bryan (2026-12-06) asked for a way to rank a card as playable before the lists catch up, naming Star Trek's Federation Resupply ("a card that will soon be ranked well but is likely not on any lists yet"). The rating itself is still a proposal ([docs/plans/card-rating.md](docs/plans/card-rating.md), "New cards"), but one input can't wait for it: Scryfall's oracle file holds only today's EDHREC rank, so a new card's first weeks, when its rank moves most, are lost unless kept as they happen.
 
-- **What's kept** (migration 0110, `cards/import.rs`, `record_new_card_ranks`). After each daily oracle import, every card first printed on paper in the last 18 months gets a `card_rank_history(oracle_id, observed_on, edhrec_rank)` row when its rank differs from its last row, dated with the oracle file's day. The same day imported again corrects that day's row; an older file writes nothing behind a newer row; a failure is a warning and doesn't fail the import. Public card data only.
-- **Size.** About 4,000 cards are under 18 months old at any time, so at most about 4,000 rows a day if every one of their ranks changed daily: 1.5 million rows and a few tens of MB a year, less as ranks hold. Rows stay after a card ages out, for later checks.
+- **What's kept** (migration 0110, `cards/import.rs`, `record_new_card_ranks`). After each daily oracle import of a file Scryfall dated, every card first printed on paper in the last 18 months with a rank gets a `card_rank_history(oracle_id, observed_on, edhrec_rank)` row when its rank differs from its last row, dated with the file's day. The same day imported again corrects that day's row; an older day writes nothing behind a newer row; a file given by hand (`import-cards --oracle`) records nothing, since its day isn't known. The value on a day is the newest row on or before it, and the days read are the successful `oracle_cards` rows in `import_runs`. A failure to record is a warning and doesn't fail the import, so that day reads as unchanged. Public card data only.
+- **Size.** About 4,000 cards are under 18 months old at any time. A rank is a position, and moves when anything above it does, so expect most of them to change on most days: up to 4,000 rows a day, about 1.5 million rows and up to about 100 MB a year. Count the real rows a day after the first week. Rows stay after a card ages out, for later checks.
 - **Nothing reads it yet.** With about two months of it, the plan refits how long a new card's look-alike estimate counts and measures a Rising mark.
 
 ## 11. Risks

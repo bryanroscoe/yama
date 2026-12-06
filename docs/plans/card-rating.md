@@ -197,9 +197,10 @@ sheet first marked Deep Space 9 not viable from its unsettled rank, though it is
 Star Trek card (`notes/decisions.md`, 2026-11-23).
 
 The prototype is in `~/Developer/.agent-tasks/yama-emerging-cards-20261206/work/` (`near.py` is
-the estimate; `check.py`, `tune*.py`, `look.py` and `emerging.py` print every figure below). It
-reads the 23 Nov prototype's card data and ratings, Scryfall's role tags of 23 Nov, and the EDHREC
-ranks in Scryfall's oracle file of 6 Dec.
+the estimate; `check.py`, `alone.py`, `tune*.py`, `look.py` and `emerging.py` print the figures
+below). It reads the 23 Nov prototype's card data and ratings, Scryfall's role tags of 23 Nov, and
+the EDHREC ranks in Scryfall's oracle file of 6 Dec. Prices are Yama's price history (TCGplayer
+market via Scryfall, nonfoil, the card's main printing), read 6 Dec.
 
 ### The estimate
 
@@ -207,34 +208,46 @@ For a new card, find the established cards (first printed two years or more befo
 most like it, and see what they rate.
 
 - **Closeness** is half how many of Scryfall's role tags the two cards share (the `oracle_tags`
-  bulk file: `tutor-artifact-equipment`, `tutor-to-hand` and so on; rarer tags count for more)
-  and half how much Oracle text they share (runs of one to three words, after putting `~` for the
-  card's own name, dropping reminder text and treating every colored mana symbol alike; rarer runs
-  count for more), multiplied by e^(−¼ × the difference in mana value).
-- **Its look-alikes' rating:** the ten closest, each weighted by closeness to the fourth power,
-  so one near twin outweighs several loose matches.
+  bulk file: `tutor-artifact-equipment`, `tutor-to-hand` and so on) and half how much Oracle text
+  they share, multiplied by e^(−¼ × the difference in mana value). Both halves are cosines with
+  rarer features counting for more. The text is runs of one to three words, after putting `~` for
+  the card's own name, dropping reminder text and writing every mana symbol, colorless included,
+  as the same `{c}`; the card types and a few subtypes (Equipment, Aura, Vehicle, Spacecraft,
+  Saga) count as words three times over. A tag on more than 4,000 cards or a run in more than
+  1,500 is left out of the match.
 - **Its kind's rating:** the average rating of established cards of the same main type, mana
-  value (6 and up together) and rarity. Wizards prints the strong cards at higher rarities, and
-  this alone carries a lot (below).
+  value (6 and up together) and rarity (a card's rarest printing), pulled toward the average of
+  all established cards as if each kind had five more cards at that average. Wizards prints the
+  strong cards at higher rarities, and this alone carries a lot (below).
+- **Its look-alikes' rating:** the ten closest, each weighted by closeness to the fourth power,
+  so one near twin outweighs several loose matches, plus its kind's rating at a weight of 0.02,
+  which matters only when the look-alikes are loose (a median 17% of the weight in the check
+  below).
 - **Estimate** = half its look-alikes' rating + half its kind's rating.
 
-Federation Resupply's look-alikes are Open the Armory (closeness 0.53, rated 74), Heliod's Pilgrim
-(0.34, 52), Relic Seeker (0.32, 36), Steelshaper's Gift (0.29, 79) and Stoneforge Mystic (0.27,
-86), which come to 61; rare two-mana sorceries come to 38; its estimate is 49. Scryfall had given
-it the same three role tags as Open the Armory by 23 Nov, ten days after release.
+Federation Resupply's ten closest include Open the Armory (closeness 0.53, rated 74), Heliod's
+Pilgrim (0.34, 52), Relic Seeker (0.32, 36), Kellan, the Fae-Blooded (0.29, 71), Trapmaker's Snare
+(0.29, 0), Steelshaper's Gift (0.29, 79) and Stoneforge Mystic (0.27, 86); with the pull to its
+kind they come to 61. Rare two-mana sorceries come to 38, and its estimate is 49. Scryfall had
+given it the same three role tags as Open the Armory by 23 Nov, ten days after release.
 
 ### Measured
 
 Two checks, with the 23 Nov ratings as the answer. Each cell gives the rank correlation with the
 card's rating, then how often a card rated Playable (55) scores above one that isn't.
 
-| Check | Cards | Its kind alone | Look-alikes alone | Estimate |
-|---|---|---|---|---|
-| A. Every fourth card first printed by 23 Nov 2024, rated from the other established cards | 7,031 (903 Playable) | 0.58, 0.84 | 0.73, 0.87 | 0.75, 0.90 |
-| B. Cards first printed 23 May 2025 to 23 May 2026, rated only from cards printed before 23 Nov 2024, as on their release day | 2,197 (388 Playable) | 0.60, 0.80 | 0.64, 0.82 | 0.70, 0.85 |
+| Check | Cards | Its kind alone | Look-alikes alone | Look-alikes' rating (with the 0.02 pull) | Estimate |
+|---|---|---|---|---|---|
+| A. Every fourth card first printed by 23 Nov 2024, rated from the other established cards | 7,031 (903 Playable) | 0.58, 0.84 | 0.70, 0.85 | 0.73, 0.87 | 0.75, 0.90 |
+| B. Cards first printed 23 May 2025 to 23 May 2026, rated only from cards printed before 23 Nov 2024, as on their release day | 2,197 (388 Playable) | 0.60, 0.80 | 0.58, 0.78 | 0.64, 0.82 | 0.70, 0.85 |
 
-Rarity alone scores 0.55 and 0.80 on B. B is the test that matters: nothing a card did after its
-release goes into its estimate.
+Rarity alone scores 0.55 and 0.80 on B. B is the test that matters: almost nothing a card did
+after its release goes into its estimate (its role tags are today's, and its rarity counts later
+printings, which changes 31 of the 2,197; text closeness alone scores 0.69 and 0.85).
+
+On new cards, neither half beats the other alone: the look-alikes score a little under the card's
+kind. Together they are clearly better (0.70 against 0.60), because they are wrong about
+different cards: the kind knows rarity and cost, the look-alikes know what the card does.
 
 The estimate is cautious: it leans toward the average, so few cards reach 55. As a mark on B:
 
@@ -245,7 +258,7 @@ The estimate is cautious: it leans toward the average, so few cards reach 55. As
 | 55 or more | 57 | 82% | 96% |
 | Every card in B | 2,197 | 18% | |
 
-At 45 it finds 169 of the 388 cards that became Playable (44%), and 60% of what it marks became
+At 45 it finds 170 of the 388 cards that became Playable (44%), and 60% of what it marks became
 Playable, against 18% of all new cards.
 
 Does it know anything the card's own rank doesn't? Between 23 Nov and 6 Dec 2026, among cards
@@ -254,13 +267,13 @@ first printed since 23 May 2026, the estimate predicts which climbed EDHREC fast
 
 | First printed | Cards | Correlation with the climb, given the 23 Nov rank |
 |---|---|---|
-| November 2026 (one to ten days old on 23 Nov) | 462 | 0.37 |
-| October 2026 (seven weeks) | 347 | −0.06 |
+| November 2026 (all from 13 Nov: ten days old on 23 Nov) | 462 | 0.37 |
+| October 2026 (five to seven weeks old) | 347 | −0.06 |
 | August 2026 | 206 | 0.08 |
 | June 2026 | 653 | −0.06 |
 
-So the rank catches up within about seven weeks, and from then on the card's own rating says what
-the estimate would. Thirteen days is a short window; the rank history ("Rank history") makes a
+So the rank catches up within five to seven weeks, and from then on the card's own rating says
+what the estimate would. Thirteen days is a short window; the rank history ("Rank history") makes a
 proper test possible.
 
 Read them with their weaknesses:
@@ -271,7 +284,7 @@ Read them with their weaknesses:
   nearest is very close, or less on its kind, did slightly worse. B guided those choices, so it
   isn't a clean held-out test of them.
 - **The answer is the 23 Nov rating,** with its price term. Against play share alone (no price)
-  the correlations move by 0.01 or less.
+  the correlations on B move by 0.01 or less (on A, by up to 0.02).
 
 Left out: **"covers"**. A card whose role tags include all of an established card's, whose text
 uses every word of it and which costs no more (Federation Resupply covers Open the Armory) was
@@ -291,7 +304,11 @@ everything Open the Armory does, for the same mana"), not a number.
   estimate is 45 or more and its own rating hasn't reached Playable. It names its closest
   look-alike: "Looks playable: plays like Open the Armory (Strong)".
 - **commander-decks.** A card marked Looks playable sorts into Viable, never bulk or the sell
-  pile, until it is six months old; 85% of B's 45-and-up cards rate 45 or more today.
+  pile, until it is six months old. That keeps some cards Viable's bar wouldn't: 60% of B's cards
+  with an estimate of 45 or more became Playable and 40% didn't, though 85% rate 45 or more. For a
+  box that only decides what to keep, holding a card that stays middling for a few months costs
+  less than selling or bulking one that becomes a staple, and at six months the card's own rating
+  sorts it.
 
 Federation Resupply on 23 Nov: 1.4 weeks old, shown 47 (its estimate 49, its own 37), marked
 Looks playable, plays like Open the Armory (Strong), so Viable. Bryan's two copies are already in
@@ -333,11 +350,12 @@ history"). Nothing reads it yet. With about two months of it:
 
 - Refit the eight-week hand-over from real early ranks instead of a 13-day window.
 - Measure a **Rising** mark: a rank climbing faster than its set's.
-- Measure **price against its set:** in the month after Star Trek's release most of its launch
-  prices fell 70 to 95% (Starfleet Academy $7.28 to $1.17, Infinite Diversity $7.51 to $0.38,
-  Emergency Regeneration $7.96 to $1.64) while Federation Resupply's rose from $0.69 to $1.75
-  (Scryfall market, 6 Nov and 6 Dec 2026). Yama's price history starts in mid-October 2026, so the
-  first sets it can test are this autumn's.
+- Measure **price against its set:** from Star Trek's release day (13 Nov) to 6 Dec, Federation
+  Resupply's price rose from $0.73 to $1.75, while Emergency Regeneration's fell from $2.97 to
+  $1.64, Infinite Diversity's from $0.84 to $0.38, and Starfleet Academy's held ($1.18 to $1.17).
+  Prices before release say little: Federation Resupply's own presale price fell from $2.17
+  (2 Nov) to $0.69 (6 Nov). Yama's price history starts in mid-October 2026, so the first sets it
+  can test are this autumn's.
 
 ## Building it
 
@@ -345,9 +363,10 @@ history"). Nothing reads it yet. With about two months of it:
    computed-at), recomputed after each card import and price update, with `rating::METHOD`
    bumped whenever a number changes. `yama-server card-rating-eval --lists DIR` prints the table
    above, as `power-eval` does for deck scoring; a change to the formula ships with its before
-   and after. New cards: Scryfall's `oracle_tags` file (6 MB, read weekly with the rulings), the
-   estimate for every card under six months old with its three closest established cards, and
-   the new-card checks in the same command.
+   and after. New cards: Scryfall's whole `oracle_tags` file (6 MB, read daily with the oracle
+   file, since the established cards' tags and how common each tag is count too), the estimate
+   for every card under six months old with its three closest established cards, and the
+   new-card checks in the same command.
 2. **Everywhere a card shows.** The offline card list carries the rating, so the scanner's tag
    needs no request. The card page and the scanned card's sheet say why in one sentence ("In
    about a third of the decks that can run it"), beside the price with its date and source as
@@ -356,8 +375,8 @@ history"). Nothing reads it yet. With about two months of it:
    pages do.
 3. **Roles.** Scryfall now publishes its community role tags in bulk (`oracle_tags`, read
    23 Nov 2026: ramp, removal, sweeper, draw, tutor, counterspell, protection, recursion; stage 1
-   imports them for new cards). With them, "the best removal I own and am not using" is one query, which is what `commander-decks`
-   needs for spares ("Use the spares and leftovers").
+   already imports them). With them, "the best removal I own and am not using" is one query,
+   which is what `commander-decks` needs for spares ("Use the spares and leftovers").
 4. **commander-decks.** `piles.py` reads the rating in place of the rank, a card marked Looks
    playable sorts into Viable, and candidate lists for a slot sort by the rating within the role.
 
@@ -382,8 +401,9 @@ Each needs its terms read and its credit shown before any of its data is stored 
    figures, a play share and the price, with no combined number.
 2. **The words and the bars.** Recommended: Top (80), Strong (68) and Playable (55) in place of
    Staple and Played, with Game Changer still a separate mark. For the boxes: Playables takes
-   Strong and up, Viable takes Playable, and the two-color land rule stays a rule of its own. On the 13 Nov export that moves 86 cards out of the Playables box and 27 in,
-   before the exceptions for cards a plan counts on or that are being sold.
+   Strong and up, Viable takes Playable, and the two-color land rule stays a rule of its own. On
+   the 13 Nov export that moves 86 cards out of the Playables box and 27 in, before the
+   exceptions for cards a plan counts on or that are being sold.
 3. **cEDH data.** Make a TopDeck.gg account and key (free), or leave cEDH out for now.
 4. **Ask Playgroup.gg for a per-card file.** A short email from Bryan; they invite the request.
 5. **Go.** Build stages 1 and 2, then 3 and 4.

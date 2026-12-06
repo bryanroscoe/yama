@@ -735,12 +735,14 @@ pub async fn import_oracle(pool: &SqlitePool, path: &Path, meta: Option<&BulkIte
     let job = crate::perf::Job::start("Scryfall import", SLOW_IMPORT);
     let run = start_run(pool, "oracle_cards", meta).await?;
     let result = import_oracle_inner(pool, path).await;
-    if result.is_ok() {
-        // The file's own day when Scryfall gave one; a file given by hand counts as today's.
-        let day = meta.and_then(|m| m.updated_at.get(..10)).map(str::to_string).unwrap_or_else(crate::derived::today);
+    // Ranks are dated with the file's own day, so only a file Scryfall dated records any: a file
+    // given by hand (`import-cards --oracle`) could be days old and would overwrite today's row.
+    // The scheduler reads printings first, so a set released that day has its first printing in
+    // place; `import-cards` reads them after, and such a set is recorded from the next day's import.
+    if let (Ok(_), Some(day)) = (&result, meta.and_then(|m| m.updated_at.get(..10))) {
         // The cards are in; a missed day of rank history isn't worth importing them again.
-        if let Err(e) = record_new_card_ranks(pool, &day).await {
-            tracing::warn!(error = %e, day = %day, "couldn't record new cards' EDHREC ranks");
+        if let Err(e) = record_new_card_ranks(pool, day).await {
+            tracing::warn!(error = %e, day, "couldn't record new cards' EDHREC ranks");
         }
     }
     finish_timed(pool, &run, "oracle_cards", job, &result).await?;
@@ -752,9 +754,10 @@ pub const RANK_HISTORY_MONTHS: i64 = 18;
 
 /// Keep the EDHREC rank of every card first printed on paper in the last `RANK_HISTORY_MONTHS`,
 /// as of `day` (the oracle file's date): a row when it differs from the card's last row, or the
-/// day's row corrected when the same day is imported again. Older cards, cards without a rank,
-/// and a file older than a card's last row (an old file imported by hand) add nothing. A new
-/// card's early climb is what tells a coming staple from a card nobody took up
+/// day's row corrected when the same day is imported again (a correction back to the day
+/// before's value leaves two equal rows; the value on any day is still the newest row on or
+/// before it). Older cards, cards without a rank, and a day older than a card's last row add
+/// nothing. A new card's early climb is what tells a coming staple from a card nobody took up
 /// (docs/plans/card-rating.md, "New cards"), and Scryfall's file only ever holds today's rank.
 pub async fn record_new_card_ranks(pool: &SqlitePool, day: &str) -> sqlx::Result<u64> {
     let since = format!("-{RANK_HISTORY_MONTHS} months");
