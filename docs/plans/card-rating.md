@@ -295,11 +295,53 @@ with the staple it copies (Restoration Magic rates 71 against Heroic Interventio
 covered a Playable card, too few to weigh. It stays as a reason shown beside the rating ("does
 everything Open the Armory does, for the same mana"), not a number.
 
+### Card Kingdom's buylist
+
+Bryan, 6 Dec 2026, looking at his sell list: "federation resupply btw, it is in the list of cards
+that card kingdom is buying btw so that might be a good signal". A store's buylist is its own bet
+on demand, made from its sales, and it moves within days of release. Yama already reads Card
+Kingdom's daily through MTGJSON (ARCHITECTURE.md, "Price history": since 3 Nov 2026, with the 90
+days before). Checked with MTGJSON's `AllPrices` of 6 Dec 2026 (its last 90 days), reading each
+card's best offer for a nonfoil copy of any printing ten days after release (`reduce_mtgjson.py`,
+`buylist.py` and `eval_buylist.py` in the prototype folder). A card Card Kingdom isn't buying
+ranks below every offer here: it is not on the buylist, never a $0 price.
+
+| Signal ten days after release | October 2026 sets (346 cards): rank on 6 Dec | The same, estimate held fixed | Star Trek (460 cards): climb from 23 Nov to 6 Dec, 23 Nov rank held fixed |
+|---|---|---|---|
+| Card Kingdom's nonfoil offer | 0.77 | 0.69 | −0.14 |
+| Card Kingdom's foil offer | 0.57 | 0.38 | 0.11 |
+| Card Kingdom's nonfoil offer ÷ its own price (286 October cards it prices) | 0.78 | 0.60 | −0.17 |
+| TCGplayer market price | 0.36 | 0.07 | −0.09 |
+| The estimate | 0.55 | | 0.24 |
+
+Ten days after release, Card Kingdom's offer already ranks the October cards much as EDHREC did
+seven to nine weeks later: far better than the market price, and better than the estimate. But on
+Star Trek, with each card's own day-ten rank held fixed, it didn't say which would climb next, and
+the estimate did. So the buylist reads demand early and well, and as far as two weeks can show it
+doesn't see past what the rank will show. Whether it reads demand sooner than the rank can't be
+told yet: nobody kept the October cards' early ranks, which is what the rank history is for.
+
+Federation Resupply on 23 Nov: Card Kingdom offered $1.00 for a nonfoil copy (more than for 72% of
+Star Trek's cards) and $6.50 for its best foil (91%), and its climb to 6 Dec was larger than 98%
+of the set's. By 6 Dec its two nonfoil offers were $1.25 and $1.40, from $0.15 and $0.35 before
+release; the foil on Bryan's sell list was $0.70 to $0.75 in late November, $0.90 from 30 Nov and
+$1.05 from 3 Dec.
+
+For established cards, Card Kingdom's nonfoil offer of 6 Dec follows play share more closely than
+the market price does (rank correlation 0.64 against 0.55 over 28,122 cards first printed by
+23 Nov 2024; with the other held fixed, 0.45 against 0.11). In the six checks above, though,
+putting it in the rating's price term, wholly or half and half, changes the cEDH and
+kept-against-cut checks by under 0.01 and lowers the three that price flatters by up to 0.03, so
+the price term stays as it is.
+
 ### How it would show
 
 - **The first eight weeks.** The rating shown is `w × estimate + (1 − w) × own rating`, with
   `w = 1 − weeks since its first printing ÷ 8`; from eight weeks on it is the card's own rating.
-  Eight comes from the table above and is a judgment, to refit from the rank history.
+  Eight comes from the forward check and is a judgment, to refit from the rank history. In those
+  weeks the card's own rating takes Card Kingdom's nonfoil offer in place of the market price when
+  Card Kingdom is buying it, since a launch price says little and the offer says a lot ("Card
+  Kingdom's buylist"); a card it isn't buying keeps the market price.
 - **Looks playable,** while a card is under six months old (the provisional window), when its
   estimate is 45 or more and its own rating hasn't reached Playable. It names its closest
   look-alike: "Looks playable: plays like Open the Armory (Strong)".
@@ -350,6 +392,9 @@ history"). Nothing reads it yet. With about two months of it:
 
 - Refit the eight-week hand-over from real early ranks instead of a 13-day window.
 - Measure a **Rising** mark: a rank climbing faster than its set's.
+- Measure **Card Kingdom's offer against the early rank:** whether the offer reads a new card's
+  demand sooner than its rank does, and whether a rising offer (Federation Resupply's went from
+  $0.15 to $1.25 in a month) marks a card that keeps climbing.
 - Measure **price against its set:** from Star Trek's release day (13 Nov) to 6 Dec, Federation
   Resupply's price rose from $0.73 to $1.75, while Emergency Regeneration's fell from $2.97 to
   $1.64, Infinite Diversity's from $0.84 to $0.38, and Starfleet Academy's held ($1.18 to $1.17).
@@ -407,7 +452,8 @@ Each needs its terms read and its credit shown before any of its data is stored 
 3. **cEDH data.** Make a TopDeck.gg account and key (free), or leave cEDH out for now.
 4. **Ask Playgroup.gg for a per-card file.** A short email from Bryan; they invite the request.
 5. **Go.** Build stages 1 and 2, then 3 and 4.
-6. **New cards.** Recommended: blend the estimate in over a card's first eight weeks, mark Looks
-   playable under six months, and keep Looks playable cards in Viable in `commander-decks`. The
-   other way: show only the closest look-alike's name, with no number, until the card's own
-   rating has had eight weeks.
+6. **New cards.** Recommended: blend the estimate in over a card's first eight weeks, with Card
+   Kingdom's nonfoil offer standing in for the market price in those weeks, mark Looks playable
+   under six months, and keep Looks playable cards in Viable in `commander-decks`. The other way:
+   show only the closest look-alike's name, with no number, until the card's own rating has had
+   eight weeks.
