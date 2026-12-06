@@ -1,9 +1,10 @@
 # A rating for every card: how good it is, not how many decks list it
 
 Status: proposed, 23 Nov 2026; new cards added 6 Dec 2026 ("New cards: rated by what they play
-like"). A prototype exists outside the repository and is measured below. The only part built in
-Yama is the EDHREC rank history for new cards (6 Dec 2026), which can't be collected later. Six
-decisions wait on Bryan ("Decisions for Bryan").
+like"), then backtested the same day on four years of archived Scryfall files, which changed how a
+new card's rating is read ("Backtest"). A prototype exists outside the repository and is measured
+below. The only part built in Yama is the EDHREC rank history for new cards (6 Dec 2026), which
+can't be collected later. Six decisions wait on Bryan ("Decisions for Bryan").
 
 Asked for by Bryan, 23 Nov 2026: "We need to come up with a good way to rank cards because there
 are a lot of cards that might be good but they're not in the cEDH meta. The meta is kind of hard
@@ -192,9 +193,10 @@ sorcery, search for an Aura, Equipment or Spacecraft card, with Beam me up (cast
 graveyard for {3}{W} by returning a creature you control to hand). It does everything Open the
 Armory (EDHREC #646, rated 74, Strong) does for the same mana. On 23 Nov its rank was 19,201 and
 its rating 37; on 6 Dec its rank was 15,961. The rank counts decks, and three weeks isn't long
-enough to collect them. The same lag misfiled a card in `commander-decks`: its 23 Nov sorting
-sheet first marked Deep Space 9 not viable from its unsettled rank, though it is the most played
-Star Trek card (`notes/decisions.md`, 2026-11-23).
+enough to collect them, so against older cards a new card reads as bulk. The same lag misfiled a
+card in `commander-decks`: its 23 Nov sorting sheet first marked Deep Space 9 not viable from its
+unsettled rank, though it is the most played Star Trek card (`notes/decisions.md`, 2026-11-23).
+Read against cards of its own age, the early rank turns out to say a lot ("Backtest").
 
 The prototype is in `~/Developer/.agent-tasks/yama-emerging-cards-20261206/work/` (`near.py` is
 the estimate; `check.py`, `alone.py`, `tune*.py`, `look.py` and `emerging.py` print the figures
@@ -273,8 +275,8 @@ first printed since 23 May 2026, the estimate predicts which climbed EDHREC fast
 | June 2026 | 653 | −0.06 |
 
 So the rank catches up within five to seven weeks, and from then on the card's own rating says
-what the estimate would. Thirteen days is a short window; the rank history ("Rank history") makes a
-proper test possible.
+what the estimate would. Thirteen days is a short window; the backtest below tests it over four
+years, and finds the early rank ahead of the estimate from the first week.
 
 Read them with their weaknesses:
 
@@ -294,6 +296,98 @@ drawback (Wolf Cove Villager covers Diregraf Ghoul), and a card that does more s
 with the staple it copies (Restoration Magic rates 71 against Heroic Intervention's 93). Only 8
 covered a Playable card, too few to weigh. It stays as a reason shown beside the rating ("does
 everything Open the Armory does, for the same mana"), not a number.
+
+### Backtest on four years of archived Scryfall files
+
+Bryan, 6 Dec 2026: "can we back test any of this data on newish cards, what about just reading the
+card to tell if it is good?"
+
+The Wayback Machine holds whole copies of Scryfall's oracle file from about 20 days since October
+2022, and each copy holds that day's EDHREC rank and price for every card. Thirteen were fetched,
+twelve read (October 2022 to October 2026; one was damaged), and ten caught a release old enough
+to have settled (first printed by 1 Mar 2026). A set released up to 16 weeks before a copy was
+caught at that age: 20 releases of 30 cards or more from September 2022 to August 2025, 6,148
+readings of 5,105 cards. For each
+reading: the card's EDHREC rank that day, Scryfall's price for its main printing that day, and its
+estimate, built only from cards first printed two years or more before it (their ratings are
+today's, a small look-ahead). The answer is the card's EDHREC rank on 6 Dec 2026, nine months to
+four years later (`fetch_snapshots.py`, `backtest.py` and `predict.py` in the prototype folder).
+A card not yet ranked counts as below every ranked card; that was 1% of the first-fortnight
+readings.
+
+| Weeks out | Readings | Early rank | Early price | Estimate | Estimate, early rank held fixed | Price, early rank held fixed | Best weight on the estimate | Rank and estimate together | Picks the Playable cards: rank | Rank and estimate |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 0 to 2 | 699 | 0.82 | 0.50 | 0.56 | 0.21 | −0.17 | 0.1 | 0.83 | 0.87 | 0.87 |
+| 2 to 4 | 605 | 0.85 | 0.75 | 0.65 | 0.43 | 0.49 | 0.3 | 0.88 | 0.91 | 0.94 |
+| 4 to 8 | 1,398 | 0.91 | 0.67 | 0.67 | 0.20 | 0.19 | 0.1 | 0.91 | 0.94 | 0.94 |
+| 8 to 16 | 3,446 | 0.93 | 0.71 | 0.62 | 0.15 | 0.13 | 0.1 | 0.93 | 0.94 | 0.94 |
+
+Rank correlations with the final rank; the last two columns ask how often a card rated Playable
+on 23 Nov 2026 scores above one that isn't. Within one release the early rank does better still:
+0.88 at one to two weeks (both releases), 0.92 and 0.93 at two to four, a median of 0.96 at four
+to eight, where the estimate's median is 0.62 to 0.71.
+
+- **The early rank is the best early sign, from the first week.** A new card's rank is low, but
+  low for every card of its age; among them it already puts the cards in nearly their final order.
+  What misfiled Deep Space 9 and makes Federation Resupply look like bulk is reading that level
+  against cards that have had years.
+- **The estimate adds a little on top,** most at two to four weeks, and the best blend gives it a
+  tenth to three tenths of the weight, not the whole of it in a card's first weeks as the hand-over
+  above assumed. On its own it is for the days before a card has a rank.
+- **Price adds at two to four weeks,** and points the wrong way in the first fortnight, when launch
+  prices are mostly hype.
+
+To read a new card's level, a line per age band was fitted to the readings (the final rank against
+the early rank, the estimate and the price) and checked by leaving out one archived file at a time,
+so every card is predicted from other releases:
+
+| Weeks out | Early rank alone | Rank, estimate and price | Its typical miss | Its calls on the top 5,000: share of those cards found, and share of its calls right |
+|---|---|---|---|---|
+| 0 to 2 | 0.58 | 0.55 | 1.8 times either way | 31%, 46% |
+| 2 to 4 | 0.67 | 0.74 | 1.6 times | 64%, 56% |
+| 4 to 8 | 0.89 | 0.90 | 1.25 times | 76%, 78% |
+| 8 to 16 | 0.92 | 0.92 | 1.2 times | 82%, 79% |
+
+The first fortnight has only two releases to learn from (October 2022 at 1.6 weeks, June 2025 at
+0.9 weeks), and their levels differ, so its numbers are fragile; the rank's order within a release
+holds up far better than its level there. From four weeks a card's level is known to within about
+a quarter. The rank history (below) adds every day from now, so the bands can be refit week by
+week instead of on the days the archive happens to hold.
+
+Star Trek on 6 Dec 2026, 3.3 weeks out, with the two-to-four-week line fitted on every release:
+
+| Card | Rank on 6 Dec | Predicted final rank | Rank alone would say |
+|---|---|---|---|
+| Deep Space 9 | 10,099 | 2,304 | 4,838 |
+| Mr. Spock, Science Officer | 14,112 | 4,299 | 8,643 |
+| The Unicomplex | 12,810 | 4,576 | 7,307 |
+| Emergency Regeneration | 13,486 | 4,920 | 7,989 |
+| Federation Resupply | 15,961 | 6,649 | 10,700 |
+
+Eight Star Trek cards are predicted into the top 5,000 and none into the top 1,000. Federation
+Resupply is 42nd of the set's 462 by its rank on 6 Dec (52nd on 23 Nov) and 29th by the
+prediction: likely to settle near #6,600, between about #4,100 and #10,800 at this age's typical
+miss. That is a good card for Aura, Equipment and Spacecraft decks, under Open the Armory's #646.
+
+### Reading the card
+
+The question was whether just reading a card says how good it is. Claude Opus 5.5, whose training
+data ends in June 2026, read the 492 cards of the 14 Aug and 2 Oct 2026 releases blind: the
+printed cost, type, rarity and rules text with the card's name taken out, scored 0 to 100 for how
+widely it would be played in Commander, in two halves of 246 with the same instructions and scale.
+Against the EDHREC rank on 6 Dec 2026 (`read-input-*.txt`, `read-scores.json` and
+`read_eval.py` in the prototype folder):
+
+| Releases | Cards | The read | The estimate | Rarity alone | The read, estimate held fixed | Read and estimate together |
+|---|---|---|---|---|---|---|
+| 14 Aug and 2 Oct 2026 | 492 | 0.52 | 0.67 | 0.56 | 0.24 | 0.67 |
+
+The read is weaker than rarity and adds next to nothing to the estimate. What it misses is what
+the rules text doesn't say: Smaug the Magnificent (read 40, now #2,783), The Queen of Dale (30,
+#2,362) and Bilbo's Gambit (25, #3,668) are played for their tribe and their story. It also
+over-read cards nobody took up (Celebrate the Mountain-king, 55, #12,854; Prophesied End, 50,
+#18,564). One model, one pass, no worked examples; but as it stands reading the card doesn't earn
+a place beside the rank, and Yama's own text rules didn't either ("What was tried and left out").
 
 ### Card Kingdom's buylist
 
@@ -354,23 +448,23 @@ early ranks.
 
 ### How it would show
 
-- **The first eight weeks.** The rating shown is `w × estimate + (1 − w) × own rating`, with
-  `w = 1 − weeks since its first printing ÷ 8`; from eight weeks on it is the card's own rating.
-  Eight comes from the forward check and is a judgment, to refit from the rank history. Card
-  Kingdom's offer shows beside it as a reason ("Card Kingdom's buylist").
-- **Looks playable,** while a card is under six months old (the provisional window), when its
-  estimate is 45 or more and its own rating hasn't reached Playable. It names its closest
-  look-alike: "Looks playable: plays like Open the Armory (Strong)".
+- **Its rank, read for its age.** For its first 16 weeks a card's rating uses the final rank the
+  backtest's line predicts for its weeks out (its early rank, its estimate and its price) in place
+  of today's rank; from 16 weeks, its own rank as for every card. Before it has a rank at all, its
+  estimate alone. The lines are refit from the rank history as it grows. Card Kingdom's offer shows
+  beside it as a reason ("Card Kingdom's buylist").
+- **Looks playable,** while a card is under 16 weeks old, when its predicted final rank is in the
+  top 5,000 and its rank today isn't. It names its closest look-alike: "Looks playable: plays like
+  Open the Armory (Strong)". At two to four weeks 56% of such calls came true, at four weeks and
+  over about 78%.
 - **commander-decks.** A card marked Looks playable sorts into Viable, never bulk or the sell
-  pile, until it is six months old. That keeps some cards Viable's bar wouldn't: 60% of B's cards
-  with an estimate of 45 or more became Playable and 40% didn't, though 85% rate 45 or more. For a
-  box that only decides what to keep, holding a card that stays middling for a few months costs
-  less than selling or bulking one that becomes a staple, and at six months the card's own rating
-  sorts it.
+  pile, until it is 16 weeks old. For a box that only decides what to keep, holding a card that
+  stays middling for a few weeks costs less than selling or bulking one that becomes a staple, and
+  by 16 weeks its own rank sorts it.
 
-Federation Resupply on 23 Nov: 1.4 weeks old, shown 47 (its estimate 49, its own 37), marked
-Looks playable, plays like Open the Armory (Strong), so Viable. Bryan's two copies are already in
-Viable and the Berserk swap bag, so nothing moves.
+Federation Resupply on 6 Dec: 3.3 weeks out, predicted near #6,600, so not marked Looks playable
+(the top 5,000 is inside its range but not its likeliest place). Bryan's two copies are already in
+Viable and the Berserk swap bag, and nothing needs to move; at 16 weeks its own rank decides.
 
 Star Trek on 23 Nov: of 462 cards first printed 13 Nov, 63 have an estimate of 45 or more and 37
 of 50 or more. Some of them, with what the estimate gets right and wrong:
@@ -406,7 +500,8 @@ every card first printed on paper in the last 18 months, a row each time it chan
 daily oracle import (`card_rank_history`, migration 0110; ARCHITECTURE.md, "New cards' EDHREC rank
 history"). Nothing reads it yet. With about two months of it:
 
-- Refit the eight-week hand-over from real early ranks instead of a 13-day window.
+- Refit the backtest's lines week by week, on every release from 6 Dec 2026 instead of the days
+  the archive happens to hold.
 - Measure a **Rising** mark: a rank climbing faster than its set's.
 - Measure **Card Kingdom's offer against the early rank:** whether the offer reads a new card's
   demand sooner than its rank does, and whether a rising offer (Federation Resupply's went from
@@ -446,12 +541,20 @@ history"). Nothing reads it yet. With about two months of it:
 Each needs its terms read and its credit shown before any of its data is stored or displayed.
 
 - **cEDH play rate**, as a boost and a mark of its own. TopDeck.gg's API is free with a key; its
-  developer terms ask for a visible credit with a link and forbid selling the data. That needs
-  an account.
-- **Win rates from real games.** Playgroup.gg computes each card's win-rate lift within the same
-  commander from 244,155 casual games and publishes the aggregate figures under CC BY 4.0 with a
-  link back, but shows only 175 cards. A file from them, with their say on how to credit it,
-  would be the one input that can find a good card nobody plays.
+  developer terms ask for a visible credit with a link and forbid selling the data. A key is made
+  at https://topdeck.gg/developers once signed in to a TopDeck.gg account (read 6 Dec 2026: 50 to
+  100 requests a minute per key, 1,000,000 documents a day per account, more by asking them by
+  email).
+- **Win rates from real games.** Playgroup.gg's Card Atlas (read 6 Dec 2026) publishes per-card
+  figures for 13,937 cards from 118,057 Playgroup Live games under CC BY 4.0: inclusion, decks
+  running it, cast turn, on-curve rate, and the win rate of games where it was cast against games
+  where it stayed in the library, shown once a card has enough games. It is one web page per card,
+  no file; their public API's notes say bulk access is fine as long as callers say who they are
+  and credit Playgroup.gg with a link. The figures are from Playgroup Live's digital seats only,
+  not the whole 620,000-game corpus. Federation Resupply was already in 101 decks there on 6 Dec
+  (Open the Armory: 1,670). The API itself (commanders, decks, games; a free key from
+  playgroup.gg's account settings) has no per-card figures. This is still the one input that can
+  find a good card nobody plays.
 - **Yama's own lab.** The Forge runs log every game; a win rate for games where a card was drawn
   is possible for precon cards, as far as the computer's play can be trusted.
 
@@ -465,11 +568,14 @@ Each needs its terms read and its credit shown before any of its data is stored 
    Strong and up, Viable takes Playable, and the two-color land rule stays a rule of its own. On
    the 13 Nov export that moves 86 cards out of the Playables box and 27 in, before the
    exceptions for cards a plan counts on or that are being sold.
-3. **cEDH data.** Make a TopDeck.gg account and key (free), or leave cEDH out for now.
-4. **Ask Playgroup.gg for a per-card file.** A short email from Bryan; they invite the request.
+3. **cEDH data.** Make a TopDeck.gg account and a free key at https://topdeck.gg/developers, or
+   leave cEDH out for now.
+4. **Playgroup.gg's card figures.** Their Card Atlas is CC BY 4.0 and bulk reading is allowed, so
+   no email is needed to start. Recommended: read it with credit, and say who is calling in the
+   request's user agent, which they ask for (Bryan's call what contact goes there).
 5. **Go.** Build stages 1 and 2, then 3 and 4.
-6. **New cards.** Recommended: blend the estimate in over a card's first eight weeks, with Card
-   Kingdom's buylist shown as a reason, mark Looks playable under six months, and keep Looks
-   playable cards in Viable in `commander-decks`. The other way:
-   show only the closest look-alike's name, with no number, until the card's own rating has had
-   eight weeks.
+6. **New cards.** Recommended: read a new card's rank for its age with the backtest's lines
+   (estimate and price in them) for its first 16 weeks, the estimate alone before it has a rank,
+   Card Kingdom's buylist shown as a reason, a Looks playable mark for a predicted top 5,000, and
+   those cards kept in Viable in `commander-decks`. The other way: show a new card's rank beside
+   its place in its own set ("42nd of Star Trek's 462") and no predicted number.
