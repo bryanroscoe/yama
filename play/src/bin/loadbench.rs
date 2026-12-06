@@ -1,5 +1,10 @@
 //! One cold-process database load. Use /usr/bin/time for process CPU and peak RSS.
 //! cargo run --release -p yama-play --bin loadbench -- reader|current CARD_DATA
+
+// The engine's game types nest deeper than the default limit allows when checking that a game
+// can move to its own thread (`Send`); phase's own crates use the same limit.
+#![recursion_limit = "512"]
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;

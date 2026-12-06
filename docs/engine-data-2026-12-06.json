@@ -1,0 +1,64 @@
+{
+  "phase": "23500ca24ce7a0967f10eacc50e8fa1b14f82b44",
+  "upstream": "064a520817",
+  "inputs": {
+    "downloaded_at": "2026-12-06",
+    "mtgjson_meta": {
+      "meta": {
+        "date": "2026-12-05",
+        "version": "5.3.0+20261205"
+      },
+      "data": {
+        "date": "2026-12-05",
+        "version": "5.3.0+20261205"
+      }
+    },
+    "inputs": {
+      "mtgjson/AtomicCards.json": {
+        "bytes": 165328683,
+        "sha256": "2ac81765dbc4f51219ffbcfa7b958fb88403d302486a9ccbc0bcefc6b57f9b8c"
+      },
+      "mtgjson/Meta.json": {
+        "bytes": 113,
+        "sha256": "f8673f0b437879a4b2270e5922f2d123acdb3bd4d69a5f77a008c1965433a6aa"
+      },
+      "mtgjson/CardTypes.json": {
+        "bytes": 7205,
+        "sha256": "99bafd0ac38a530c6f4dfd22781195937a6bb242051ea9ee644e0e8a6cc597e6"
+      },
+      "mtgjson/SetList.json": {
+        "bytes": 11980461,
+        "sha256": "954b11244bfcc644aef803cf30eecda21a64838b213494de2c6584f3fa41da04"
+      },
+      "bracket_lists.json": {
+        "bytes": 6805,
+        "sha256": "fec4f6930c207c96cc4972db5764adacd8c87d0d9ddd0d124478b7de8ce32b26"
+      }
+    },
+    "set_files": {
+      "count": 466,
+      "index_sha256": "85a44d0f0b2036f12b63a2b59aff2a3cf03697433dedcb47dd94f717d146b1f3",
+      "sources": "scripts/fetch-token-sets.sh and scripts/fetch-draft-sets.sh at the pin"
+    }
+  },
+  "archive": {
+    "file": "card-data-6a00b5b62e6c206e-inputs.tar.zst",
+    "sha256": "aa508d7047fa482ad928bd1e9d689b6aa550416f9a36b306b341174b3a84af1b",
+    "bytes": 130495738
+  },
+  "export": {
+    "generated_at": "2026-12-06T08:57:28+00:00",
+    "gated_sets_as_of": "2026-12-06",
+    "profile": "tool",
+    "toolchain": "stable 1.98.1",
+    "file": "card-data-6a00b5b62e6c206e.json",
+    "sha256": "6a00b5b62e6c206e753f678c003124688923c57eba24a5f1ebe102248861ef16",
+    "bytes": 103263154,
+    "cards": 35606,
+    "indexed_faces": 36406,
+    "fully_implemented": 32485,
+    "validator": "card-data-validate: OK, 36406 cards parsed",
+    "deterministic": "a second run gave the same bytes"
+  },
+  "command": "RUST_MIN_STACK=33554432 GATED_SETS_AS_OF=2026-12-06 oracle-gen <inputs>/data --stats --names-out card-names.json --output card-data.json; card-data-validate card-data.json (cargo build --locked --profile tool -p phase-engine --features cli --bin oracle-gen --bin card-data-validate)"
+}

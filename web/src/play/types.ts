@@ -422,7 +422,7 @@ export interface ShortcutView {
   proposer: number;
   /** Finite count; the engine enum distinguishes nonfinite endings. */
   count?: number;
-  iteration_count?: "UntilLethal" | "WithoutEnd" | { Fixed: number };
+  iteration_count?: "WithoutEnd" | { Fixed: number };
   /** What grows each time round, in words. */
   grows?: string[];
   /** How it ends the game, when the engine says. */
@@ -483,7 +483,8 @@ export type Act =
   | { kind: "pay_mana_ability_mana"; mana: string[] }
   /** Phyrexian mana: for each Phyrexian symbol in order, whether it's paid with 2 life. */
   | { kind: "pay_phyrexian"; life: boolean[] }
-  | { kind: "decide_optional_cost"; pay: boolean }
+  /** Which of the engine's options for an optional additional cost: 0 pays, 1 doesn't; for "pay one of these costs", the cost (play/src/act.rs). */
+  | { kind: "decide_optional_cost"; index: number }
   | { kind: "choose_cost_branch"; index: number }
   // Ways to cast, permanents and counters (play/src/ways.rs).
   /** Cast what a cascade, discover, ripple, madness or miracle offers, or don't; madness and miracle pay as "Tap mana for me" says. */

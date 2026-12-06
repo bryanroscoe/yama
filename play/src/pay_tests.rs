@@ -320,7 +320,7 @@ fn kicker_is_a_choice_between_the_two_costs() {
     assert_eq!((p.answer, p.purpose, p.prompt.as_str()), (Answer::DecideOptionalCost, "kicker", "Pay the kicker, {4}?"));
     let rows: Vec<_> = p.options.iter().map(|o| (o.id.as_str(), o.name.as_str(), o.cost.as_deref())).collect();
     assert_eq!(rows, [("pay", "Kicked", Some("{4}{R}")), ("skip", "Not kicked", Some("{R}"))]);
-    act(&mut m, Act::DecideOptionalCost { pay: true });
+    act(&mut m, Act::DecideOptionalCost { index: 0 });
     settle(&mut m);
     assert_eq!(life(&m, 1), 36, "kicked: 4 damage");
     assert!(ids[..5].iter().all(|id| tapped(&m, *id)), "five mana paid");
@@ -466,7 +466,7 @@ fn payment_answers_round_trip_through_the_engines_actions() {
     assert_eq!(Act::from_action(&colours.to_action().unwrap()), Some(colours));
     assert_eq!(Act::UntapMana { source: 3 }.to_action(), Some(GameAction::UntapLandForMana { object_id: ObjectId(3) }));
     assert_eq!(Act::KeepMana.to_action(), Some(GameAction::BackToManaPayment));
-    assert_eq!(Act::DecideOptionalCost { pay: false }.kind(), "decide_optional_cost");
+    assert_eq!(Act::DecideOptionalCost { index: 1 }.kind(), "decide_optional_cost");
 }
 
 
@@ -552,10 +552,10 @@ fn the_rarer_costs_take_the_shapes_of_the_widgets() {
     assert_eq!((p.answer, p.purpose, p.prompt.as_str(), p.min, p.max), (Answer::SelectCards, "cost", "Sacrifice a permanent to cast Combat Celebrant", 1, 1));
 
     // Ward asking for permanents with enough total power, and a bounce as an unless cost.
-    m.state.waiting_for = WaitingFor::WardSacrificeChoice { player: me, permanents: mountains.clone(), pending_effect: ability.clone(), remaining: 1, min_total_power: Some(2) };
+    m.state.waiting_for = WaitingFor::WardSacrificeChoice { player: me, permanents: mountains.clone(), pending_effect: ability.clone().into(), remaining: 1, min_total_power: Some(2), trigger_event: None };
     let p = pending_of(&m, &[]);
     assert_eq!((p.purpose, p.need, p.up_to), ("ward", Some(2), true));
-    m.state.waiting_for = WaitingFor::UnlessBounceChoice { player: me, permanents: mountains.clone(), pending_effect: ability.clone(), remaining: 2 };
+    m.state.waiting_for = WaitingFor::UnlessBounceChoice { player: me, permanents: mountains.clone(), pending_effect: ability.clone().into(), remaining: 2 };
     assert_eq!(pending_of(&m, &[]).prompt, "Return a permanent to its owner's hand, 2 to go");
 
     // An optional cost that isn't kicker, and a multikicker asking again.
@@ -568,11 +568,11 @@ fn the_rarer_costs_take_the_shapes_of_the_widgets() {
         pending_cast: cast.clone(),
     };
     m.state.waiting_for = optional(
-        AdditionalCost::Optional { cost: AbilityCost::PayLife { amount: QuantityExpr::Fixed { value: 2 } }, repeatability: AdditionalCostRepeatability::Once },
+        AdditionalCost::Optional { cost: AbilityCost::PayLife { amount: QuantityExpr::Fixed { value: 2 } }, printed_additional_cost_ordinal: None, repeatability: AdditionalCostRepeatability::Once },
         0,
         AdditionalCostOrigin::Other,
     );
-    let p = pending_of(&m, &[GameAction::DecideOptionalCost { pay: false }]);
+    let p = pending_of(&m, &[GameAction::DecideOptionalCost { index: 1 }]);
     assert_eq!((p.purpose, p.prompt.as_str()), ("optional", "Extra cost: Pay 2 life?"));
     assert_eq!(serde_json::to_value(&p).unwrap()["defaultAnswer"], serde_json::json!(["skip"]));
     m.state.waiting_for = optional(
@@ -583,5 +583,28 @@ fn the_rarer_costs_take_the_shapes_of_the_widgets() {
     let p = pending_of(&m, &[]);
     assert_eq!(p.prompt, "Kicked 2 times. Kick it again for {1}{R}?");
     assert_eq!(p.options.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["Kick again", "Stop kicking"]);
+
+    // "Pay one of these costs" (CR 601.2b): every alternative, in the engine's order, and no
+    // declining. The first two keep the ids "pay" and "skip"; the rest are their index.
+    let life = |value| AbilityCost::PayLife { amount: QuantityExpr::Fixed { value } };
+    m.state.waiting_for = optional(AdditionalCost::Choice(vec![life(2), life(3), life(4)]), 0, AdditionalCostOrigin::Printed);
+    let choices = [0, 1, 2].map(|index| GameAction::DecideOptionalCost { index });
+    let p = pending_of(&m, &choices);
+    assert_eq!((p.answer, p.purpose, p.prompt.as_str()), (Answer::DecideOptionalCost, "either", "Pay one of these costs"));
+    assert_eq!(p.options.iter().map(|o| (o.id.as_str(), o.name.as_str())).collect::<Vec<_>>(), [("pay", "Pay 2 life"), ("skip", "Pay 3 life"), ("2", "Pay 4 life")]);
+    assert_eq!(serde_json::to_value(&p).unwrap()["defaultAnswer"], serde_json::json!(["pay"]));
+    assert!(p.admits(&Act::DecideOptionalCost { index: 2 }).is_ok());
+    assert!(p.admits(&Act::DecideOptionalCost { index: 3 }).is_err());
+    assert_eq!(Act::DecideOptionalCost { index: 2 }.to_action(), Some(GameAction::DecideOptionalCost { index: 2 }));
     let _ = bears;
+}
+
+#[test]
+fn an_optional_cost_answer_reads_its_index_or_the_earlier_pay_flag() {
+    let read = |v: serde_json::Value| serde_json::from_value::<Act>(v).expect("an act");
+    assert_eq!(read(serde_json::json!({ "kind": "decide_optional_cost", "index": 2 })), Act::DecideOptionalCost { index: 2 });
+    // A page loaded before the engine counted its options sends `pay`.
+    assert_eq!(read(serde_json::json!({ "kind": "decide_optional_cost", "pay": true })), Act::DecideOptionalCost { index: 0 });
+    assert_eq!(read(serde_json::json!({ "kind": "decide_optional_cost", "pay": false })), Act::DecideOptionalCost { index: 1 });
+    assert_eq!(serde_json::to_value(Act::DecideOptionalCost { index: 1 }).unwrap(), serde_json::json!({ "kind": "decide_optional_cost", "index": 1 }));
 }

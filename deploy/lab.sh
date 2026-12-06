@@ -22,7 +22,7 @@ cd "$DEPLOY_DIR/.."
 . "$DEPLOY_DIR/target.sh"
 DIR=/mnt/user/appdata/yama-lab
 CARDS=/mnt/user/appdata/yama/data/engine
-CARD_FILE=card-data-19b30ee31fc29d11.json
+CARD_FILE=card-data-6a00b5b62e6c206e.json
 
 cmd=${1:-}
 case "$cmd" in

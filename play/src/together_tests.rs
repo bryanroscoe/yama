@@ -503,7 +503,7 @@ fn a_gift_goes_to_the_opponent_chosen() {
             break;
         }
         match p.answer {
-            Answer::DecideOptionalCost => act(&mut m, Act::DecideOptionalCost { pay: true }),
+            Answer::DecideOptionalCost => act(&mut m, Act::DecideOptionalCost { index: 0 }),
             Answer::SelectCards => act(&mut m, Act::SelectCards { cards: vec![] }),
             Answer::ChooseTarget => act(&mut m, Act::ChooseTarget { target: None }),
             other => panic!("asked {other:?}: {}", p.prompt),
@@ -555,7 +555,7 @@ fn every_seat_picker_maps_to_its_own_engine_answer() {
         (WaitingFor::EntryControllerChoice { player: PlayerId(0), candidates: who.clone() }, "entry_controller", GameAction::ChooseEntryController { opponent: PlayerId(3) }),
         (WaitingFor::ClashChooseOpponent { player: PlayerId(0), candidates: who.clone(), ability: ability.clone() }, "clash_opponent", GameAction::ChooseClashOpponent { opponent: PlayerId(3) }),
         (
-            WaitingFor::ChooseFromZoneOpponentChooser { player: PlayerId(0), candidates: who.clone(), ability: ability.clone(), purpose: Default::default() },
+            WaitingFor::ChooseFromZoneOpponentChooser { player: PlayerId(0), candidates: who.clone(), ability: ability.clone(), purpose: Default::default(), prior_choices: Default::default() },
             "zone_chooser",
             GameAction::ChooseZoneOpponentChooser { opponent: PlayerId(3) },
         ),

@@ -827,7 +827,7 @@ fn convert(shown: &[GameEvent], all: &[GameEvent], state: &GameState, lens: &mut
             GameEvent::CounterAdded { object_id, counter_type, count, .. } if *count > 0 => {
                 counters(&mut out, lens.seen(*object_id, &known), counter_type, i64::from(*count))
             }
-            GameEvent::CounterRemoved { object_id, counter_type, count } if *count > 0 => {
+            GameEvent::CounterRemoved { object_id, counter_type, count, .. } if *count > 0 => {
                 counters(&mut out, lens.seen(*object_id, &known), counter_type, -i64::from(*count))
             }
             GameEvent::ControllerChanged { object_id, old_controller, new_controller, evidence: _ } if old_controller != new_controller => {

@@ -278,7 +278,7 @@ pub(crate) fn of(vs: &GameState, me: PlayerId, candidates: &[GameAction], names:
             // CR 614.12a: the permanent isn't on the battlefield yet, and the engine names no card.
             seat_pick(vs, "entry_controller", "Choose the opponent it enters under", who, names, None)
         }
-        WaitingFor::ChooseFromZoneOpponentChooser { player, candidates: who, ability, purpose } if *player == me => {
+        WaitingFor::ChooseFromZoneOpponentChooser { player, candidates: who, ability, purpose, .. } if *player == me => {
             let prompt = match purpose {
                 ZoneOpponentChooserPurpose::PerPlayerChoiceOrder => "Choose whose choice is made next",
                 ZoneOpponentChooserPurpose::SubstituteChooser => "Choose the player who makes this choice",

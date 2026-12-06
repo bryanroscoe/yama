@@ -236,7 +236,7 @@ fn equip_picks_the_creature_when_the_engine_asks() {
     // engine's own announcement asks for the creature next.
     let vs = filter_state_for_viewer(&m.state, PlayerId(0));
     let announce = engine::types::actions::GameAction::Equip { equipment_id: splitter, target_id: splitter };
-    assert_eq!(m.label(&vs, &announce), "Equip Bonesplitter");
+    assert_eq!(m.label(&vs, PlayerId(0), &announce), "Equip Bonesplitter");
     m.state.waiting_for = WaitingFor::EquipTarget { player: PlayerId(0), equipment_id: splitter, valid_targets: vec![lions, bears] };
     let p = pending(&m);
     assert_eq!((p.answer, p.purpose, p.prompt.as_str()), (Answer::Equip, "equip", "Equip Bonesplitter: choose a creature"));
@@ -336,6 +336,7 @@ fn populate_explore_and_a_token_host_are_one_card_on_the_board() {
         source_id: src,
         legal_targets: vec![TargetRef::Object(ids_[0]), TargetRef::Player(PlayerId(1))],
         pending_ability: Box::new(ability.clone()),
+        chosen_hosts: vec![],
     };
     let p = Pending::of(&vs(&m), PlayerId(0), &[], &["Ana".into(), "Ben".into()]).unwrap();
     assert_eq!((p.answer, p.purpose), (Answer::ChooseTarget, "host"));
@@ -766,6 +767,7 @@ fn casting_variants_and_faces_check_their_answers() {
         mana_cost: engine::types::mana::ManaCost::Cost { shards: vec![engine::types::mana::ManaCostShard::Blue], generic: 2 },
         additional_cost: None,
         authority: None,
+        alternative_cost_keyword: None,
     };
     m.state.waiting_for = WaitingFor::CastingVariantChoice {
         player: PlayerId(0),

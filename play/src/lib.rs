@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use engine::ai_support::{AiDecisionContract, AiProposalApplication, apply_ai_action_proposal};
-use engine::database::CardDatabase;
+use engine::database::{CardDatabase, ComboTable};
 use engine::game::coverage::{card_face_gaps, card_face_has_unimplemented_parts};
 use engine::types::card::PrintedCardRef;
 use engine::game::deck_loading::{DeckList, PlayerDeckList};
@@ -33,11 +33,11 @@ use engine::types::identifiers::ObjectId;
 use engine::game::ability_utils::declared_targets_in_chain;
 use engine::game::combat::{AttackTarget, CombatRequirement, compute_attack_tax};
 use engine::game::derived_views::derive_filtered_views;
-use engine::types::ability::{AbilityCost, TargetRef};
+use engine::types::ability::{AbilityCost, AdditionalCost, TargetRef};
 use engine::types::keywords::Keyword;
 use engine::types::zones::Zone;
 use engine::types::actions::{GameAction, MulliganChoice, ResolveAllConsentDecision};
-use engine::types::events::GameEvent;
+use engine::types::events::{GameEvent, StackResolutionOutcome};
 use engine::types::game_state::{ActionResult, PriorityPassingMode, StackEntry, StackEntryKind};
 use engine::types::log::{LogImportance, LogSegment, LogVisibility};
 use engine::types::match_config::MatchConfig;
@@ -75,10 +75,19 @@ pub use together::TogetherView;
 pub use turns::{Controls, PassMode, ResolveAllView, TurnsView};
 
 /// Full identity of the data bytes parsed by the online runtime.
-pub const CARD_DATA_SHA256: &str = "19b30ee31fc29d11df4edfb02ecc9543c4facb17c635b17dfd5347c81462a630";
+pub const CARD_DATA_SHA256: &str = "6a00b5b62e6c206e753f678c003124688923c57eba24a5f1ebe102248861ef16";
 
 /// Engine/data identity stored with every game; a replay requires this exact runtime.
-pub const ENGINE_VERSION: &str = concat!("phase-v0.122.0+", env!("YAMA_PLAY_PHASE_REV"), "-yama/cards-19b30ee3");
+pub const ENGINE_VERSION: &str = concat!("phase-v0.141.0+", env!("YAMA_PLAY_PHASE_REV"), "-yama/cards-6a00b5b6");
+
+/// The combo table the engine's Commander bracket estimate reads as a game is set up
+/// (`reconstruct_initial_state`, `ReplayPlayer::load`). Yama gives it none, as phase's own AI
+/// harness does: the estimate isn't shown in Yama, and starting and replaying a game must read
+/// the same table for the replay to rebuild the same opening state.
+pub fn bracket_combos() -> &'static ComboTable {
+    static NONE: std::sync::OnceLock<ComboTable> = std::sync::OnceLock::new();
+    NONE.get_or_init(ComboTable::default)
+}
 
 /// How many lines of game log each view carries.
 const LOG_LINES: usize = 60;
@@ -487,7 +496,7 @@ impl Engine {
         anyhow::ensure!(metadata.yama_combos.keys().all(|seat| *seat < log.header.player_count), "saved combos name an invalid seat");
         let mut m = self.start(log.header.clone(), ai)?;
         m.combos = metadata.yama_combos;
-        let mut player = ReplayPlayer::load(log.clone(), Some(&self.db)).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let mut player = ReplayPlayer::load(log.clone(), Some(&self.db), bracket_combos()).map_err(|e| anyhow::anyhow!("{e:?}"))?;
         let n = player.len();
         if log.resolve_all_boundaries.is_empty() {
             // Step through the log exactly as the replayer does (`ReplayPlayer::seek`), keeping each
@@ -543,7 +552,7 @@ impl Engine {
     }
 
     fn start(&self, header: ReplayHeader, ai: &[(u8, AiDifficulty)]) -> anyhow::Result<Match> {
-        let mut state = reconstruct_initial_state(&header, Some(&self.db)).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+        let mut state = reconstruct_initial_state(&header, Some(&self.db), bracket_combos()).map_err(|e| anyhow::anyhow!("{e:?}"))?;
         // Replays are reconstructed in debug mode; a live server game never is.
         state.debug_mode = false;
         state.all_card_names = self.db.card_names().into();
@@ -1122,7 +1131,7 @@ impl Match {
             .enumerate()
             .map(|(index, c)| {
                 // The rarer special actions word themselves and carry their cost (rare.rs).
-                let (label, cost) = rare::label(&vs, &c.action, &self.names).unwrap_or_else(|| (self.label(&vs, &c.action), None));
+                let (label, cost) = rare::label(&vs, &c.action, &self.names).unwrap_or_else(|| (self.label(&vs, me, &c.action), None));
                 OptionView {
                     index,
                     label,
@@ -1591,9 +1600,9 @@ impl Match {
         self.names.get(p.0 as usize).cloned().unwrap_or_else(|| format!("Player {}", p.0 + 1))
     }
 
-    /// Plain-language label for an option. Common actions get hand-written wording; the rest
-    /// fall back to phase's own description.
-    fn label(&self, vs: &GameState, action: &GameAction) -> String {
+    /// Plain-language label for an option, given `vs`, the game as `me` may see it. Common
+    /// actions get hand-written wording; the rest fall back to phase's own description.
+    fn label(&self, vs: &GameState, me: PlayerId, action: &GameAction) -> String {
         let target_text = |t: &TargetRef| match t {
             TargetRef::Object(id) => Self::name_in(vs, id),
             TargetRef::Player(p) => self.seat_name(*p),
@@ -1641,7 +1650,14 @@ impl Match {
             GameAction::FreeCastWindowChoice { selection: Some(id) } => format!("Cast {} without paying its mana cost", Self::name_in(vs, id)),
             GameAction::FreeCastWindowChoice { selection: None } => "Finish casting".into(),
             GameAction::DecideOptionalEffect { accept } => if *accept { "Yes".into() } else { "No".into() },
-            GameAction::DecideOptionalCost { pay } => if *pay { "Pay the extra cost".into() } else { "Don't pay it".into() },
+            // CR 601.2b: "pay one of these costs" names the cost; otherwise 0 pays and 1 doesn't.
+            GameAction::DecideOptionalCost { index } => match &vs.waiting_for {
+                WaitingFor::OptionalCostChoice { cost: AdditionalCost::Choice(costs), .. } => {
+                    costs.get(*index).map_or_else(|| "Pay one of the costs".into(), |c| format!("Pay: {}", act::unless_cost_text(vs, c)))
+                }
+                _ if *index == 0 => "Pay the extra cost".into(),
+                _ => "Don't pay it".into(),
+            },
             GameAction::PayUnlessCost { pay } => if *pay { "Pay the cost".into() } else { "Don't pay".into() },
             GameAction::ChooseX { value } => format!("X = {value}"),
             // At priority the engine's equip names the Equipment twice; the creature is chosen next
@@ -1694,7 +1710,7 @@ impl Match {
                     .unwrap_or_else(|| format!("Option {}", index + 1)),
                 _ => format!("Option {}", index + 1),
             },
-            _ => phase_llm::render::action::describe_action(&self.state, action),
+            _ => phase_llm::render::action::describe_action(vs, me, action),
         }
     }
 
@@ -2207,7 +2223,9 @@ impl Match {
             .events
             .iter()
             .filter_map(|e| match e {
-                GameEvent::StackResolved { object_id } => Some(object_id.0),
+                // Only an entry that resolved asked its question (CR 608.2n); one countered or
+                // without legal targets never did.
+                GameEvent::StackResolved { object_id, outcome: StackResolutionOutcome::Resolved } => Some(object_id.0),
                 _ => None,
             })
             .collect();
@@ -3397,9 +3415,9 @@ mod tests {
         let deck = SeatDeck { companion: vec![], commander: vec!["Combat Celebrant".into()], main: vec!["Mountain".into(); 99] };
         let mut m = e.new_match(1, vec![deck.clone(), deck], &[]).unwrap();
         m.state.waiting_for = WaitingFor::ManaPayment { player: PlayerId(0), convoke_mode: None };
-        assert_eq!(m.label(&m.state, &GameAction::PassPriority), "Pay the rest");
+        assert_eq!(m.label(&m.state, PlayerId(0), &GameAction::PassPriority), "Pay the rest");
         assert_eq!(OptionKind::of(&GameAction::PassPriority, &m.state.waiting_for), OptionKind::PayRest);
-        assert_eq!(m.label(&m.state, &GameAction::CancelCast), "Cancel");
+        assert_eq!(m.label(&m.state, PlayerId(0), &GameAction::CancelCast), "Cancel");
         assert_eq!(OptionKind::of(&GameAction::CancelCast, &m.state.waiting_for), OptionKind::Cancel);
         m.state.waiting_for = WaitingFor::Priority { player: PlayerId(0) };
         assert_eq!(OptionKind::of(&GameAction::PassPriority, &m.state.waiting_for), OptionKind::Pass);

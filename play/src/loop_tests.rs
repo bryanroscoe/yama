@@ -181,13 +181,13 @@ fn optional_drain(ai: &[u8]) -> (Match, Vec<ObjectId>) {
 }
 
 /// Ana proposes the shortcut she's offered once the loop is found during her priority, with the
-/// first count the engine offers ("until a player loses", or a number of times).
+/// first count the engine offers (a number of times, or without end).
 fn propose(m: &mut Match) {
     assert!(matches!(m.state.waiting_for, WaitingFor::LoopShortcut { proposer: PlayerId(0), .. }), "Ana is offered the shortcut: {:?}", m.state.waiting_for);
     let p = m.decision(0).unwrap().pending.expect("the offer is a pending decision");
     assert_eq!(p.purpose, "shortcut");
     let first = p.options.first().expect("a count to propose");
-    let count = if first.id == "lethal" { None } else { Some(first.id.parse().expect("a number of times")) };
+    let count = if first.id == "without_end" { None } else { Some(first.id.parse().expect("a number of times")) };
     act_as(m, 0, Act::ProposeShortcut { count });
 }
 

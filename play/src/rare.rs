@@ -183,7 +183,7 @@ pub(crate) fn public_shortcut(vs: &GameState, names: &[String]) -> Option<Shortc
             proposer: proposal.proposer.0,
             count: match proposal.count {
                 IterationCount::Fixed(n) => Some(n),
-                IterationCount::UntilLethal | IterationCount::WithoutEnd => None,
+                IterationCount::WithoutEnd => None,
             },
             iteration_count: Some(proposal.count.clone()),
             grows: proposal.unbounded.iter().map(|a| axis_words(a, names)).collect(),
@@ -282,7 +282,6 @@ pub(crate) fn label(vs: &GameState, action: &GameAction, names: &[String]) -> Op
             (format!("Go to {}", room.name), None)
         }
         GameAction::DeclareShortcut { count: IterationCount::Fixed(n), .. } => (format!("Propose: repeat {n} times"), None),
-        GameAction::DeclareShortcut { count: IterationCount::UntilLethal, .. } => ("Propose: repeat until a player loses".into(), None),
         GameAction::DeclareShortcut { count: IterationCount::WithoutEnd, .. } => ("Propose: repeat without end (draw)".into(), None),
         GameAction::DeclineShortcut | GameAction::PrecastCopyShortcut { response: PrecastCopyShortcutResponse::Decline, .. } => ("Keep playing it out".into(), None),
         GameAction::PrecastCopyShortcut { response: PrecastCopyShortcutResponse::Propose { .. }, .. } => ("Propose the shortcut".into(), None),
@@ -349,7 +348,7 @@ pub(crate) fn action_for(waiting: &WaitingFor, candidates: &[GameAction], act: &
             .iter()
             .find(|a| match a {
                 GameAction::DeclareShortcut { count: IterationCount::Fixed(n), .. } => *count == Some(*n),
-                GameAction::DeclareShortcut { count: IterationCount::UntilLethal | IterationCount::WithoutEnd, .. } => count.is_none(),
+                GameAction::DeclareShortcut { count: IterationCount::WithoutEnd, .. } => count.is_none(),
                 _ => false,
             })
             .cloned(),
@@ -433,7 +432,7 @@ pub(crate) fn from_action(action: &GameAction) -> Option<Act> {
         GameAction::DeclareShortcut { count, .. } => Act::ProposeShortcut {
             count: match count {
                 IterationCount::Fixed(n) => Some(*n),
-                IterationCount::UntilLethal | IterationCount::WithoutEnd => None,
+                IterationCount::WithoutEnd => None,
             },
         },
         GameAction::DeclineShortcut => Act::DeclineShortcut,
@@ -546,7 +545,7 @@ pub(crate) fn of(vs: &GameState, me: PlayerId, candidates: &[GameAction], names:
         WaitingFor::MeldAttackTargetChoice { player, context, valid_targets } if *player == me => {
             attack_target(vs, valid_targets, names, format!("Choose what {} attacks", context.result), None)
         }
-        WaitingFor::EntryAttackTargetChoice { player, object_id, valid_targets } if *player == me => {
+        WaitingFor::EntryAttackTargetChoice { player, object_id, valid_targets, .. } if *player == me => {
             attack_target(vs, valid_targets, names, format!("Choose what {} attacks", Match::name_in(vs, object_id)), Some(*object_id))
         }
         // ── cipher (CR 702.99a) ──────────────────────────────────────────
@@ -598,12 +597,11 @@ pub(crate) fn of(vs: &GameState, me: PlayerId, candidates: &[GameAction], names:
         }
         // ── loop shortcuts (CR 732.2) ────────────────────────────────────
         WaitingFor::LoopShortcut { proposer, predicted_winner, certificate, .. } if *proposer == me => {
-            // The engine's own counts: until a player loses where the loop is unbounded, else
-            // the count its own declaration drives.
+            // The engine's own counts: the number of times its declaration drives (for a loop
+            // that wins, as many as it takes), or without end for a mandatory loop (a draw).
             let options: Vec<Choice> = candidates
                 .iter()
                 .filter_map(|a| match a {
-                    GameAction::DeclareShortcut { count: IterationCount::UntilLethal, .. } => Some(word("lethal", "Until a player loses")),
                     GameAction::DeclareShortcut { count: IterationCount::Fixed(n), .. } => Some(word(n.to_string(), format!("{n} times"))),
                     GameAction::DeclareShortcut { count: IterationCount::WithoutEnd, .. } => Some(word("without_end", "Without end (draw)")),
                     _ => None,
@@ -626,17 +624,16 @@ pub(crate) fn of(vs: &GameState, me: PlayerId, candidates: &[GameAction], names:
         }
         WaitingFor::RespondToShortcut { player, remaining_players, proposal } if *player == me => {
             // Accept (the whole count) or name an earlier place to stop (CR 732.2b): a number below
-            // the count, or any number for a loop that runs until a player loses.
+            // the count, or any number for a loop without end.
             let places = proposal.shortening_places();
             let count = match proposal.count {
                 IterationCount::Fixed(n) => Some(n),
-                IterationCount::UntilLethal | IterationCount::WithoutEnd => None,
+                IterationCount::WithoutEnd => None,
             };
             let who = seat_name(proposal.proposer, names);
             let prompt = match count {
                 Some(n) => format!("{who} proposes a shortcut: repeat {n} times"),
-                None if proposal.count == IterationCount::WithoutEnd => format!("{who} proposes a shortcut: repeat without end (draw)"),
-                None => format!("{who} proposes a shortcut: repeat until a player loses"),
+                None => format!("{who} proposes a shortcut: repeat without end (draw)"),
             };
             let mut p = Pending::new(Kind::Number, Answer::RespondToShortcut, "shortcut_response", prompt, vec![]).from(vs, vs.stack.last().map(|e| e.source_id));
             p.min = *places.start() as usize;
