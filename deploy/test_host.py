@@ -1274,17 +1274,19 @@ class EngineDataPreflight(unittest.TestCase):
             run.assert_not_called()
 
     def test_the_engine_export_covers_every_path_the_images_copy(self):
-        # A path an image copies from the `phase` context that the host doesn't export fails
-        # the release build (v0.141's engine compiles in data/bracket_lists.json).
+        # A path an image copies from the `phase` context that isn't exported fails the image
+        # build (v0.141's engine compiles in data/bracket_lists.json). The host exports for the
+        # release image; deploy/lab.sh archives its own list for the lab image.
         import re
         deploy = Path(__file__).resolve().parent
-        for name in ('Dockerfile', 'Dockerfile.lab'):
+        lab = re.search(r'archive "\$PHASE_REV" ([^|]+)\|', (deploy / 'lab.sh').read_text())
+        exports = {'Dockerfile': host.PHASE_EXPORT, 'Dockerfile.lab': tuple(lab.group(1).split())}
+        for name, exported in exports.items():
             copied = re.findall(r'^COPY --from=phase (\S+) ', (deploy / name).read_text(), re.M)
-            self.assertTrue(copied, name)
+            self.assertIn('crates', copied, name)
             for path in copied:
                 if path != '.':
-                    self.assertIn(path, host.PHASE_EXPORT, name)
-        self.assertIn('data', host.PHASE_EXPORT)
+                    self.assertIn(path, exported, name)
 
     def test_runtime_build_exports_pinned_sources_and_requires_preflight_manifest(self):
         with patch.object(host, 'run') as run:
