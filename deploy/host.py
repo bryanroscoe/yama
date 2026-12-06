@@ -333,6 +333,13 @@ def existing_images():
     return {service: inspect(service)['Image'] if service in names else None for service in SERVICES}
 
 
+# What the image build gets of the pinned engine (the `phase` build context): build
+# configuration and protocol records, and the tracked `data/` the engine compiles in (since
+# v0.141 its bracket lists, `include_str!`). Git and generated data stay out.
+PHASE_EXPORT = ('Cargo.toml', 'Cargo.lock', '.cargo', 'crates', 'client', 'scripts', 'protocol',
+                'data', 'data-files.json', 'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE')
+
+
 def export(repo, revision, destination, *paths):
     destination.mkdir()
     archive = destination.parent / (destination.name + '.tar')
@@ -888,10 +895,7 @@ def release(revision, token, check_only=False):
                 export(repo, revision, source)
                 if (source / 'deploy/build-board-client.sh').is_file():
                     # The board and native runtime come from the same published pin.
-                    # Include build configuration/protocol records; omit Git and generated data.
-                    export(phase, phase_rev, scratch / 'yama-phase',
-                           'Cargo.toml', 'Cargo.lock', '.cargo', 'crates', 'client', 'scripts',
-                           'protocol', 'data-files.json', 'LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE')
+                    export(phase, phase_rev, scratch / 'yama-phase', *PHASE_EXPORT)
                 else:
                     # Installing this reviewed entrypoint before the upgrade must
                     # still support the previous main's native-only image.
