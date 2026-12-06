@@ -2,9 +2,11 @@
 
 Status: proposed, 23 Nov 2026; new cards added 6 Dec 2026 ("New cards: rated by what they play
 like"), then backtested the same day on four years of archived Scryfall files, which changed how a
-new card's rating is read ("Backtest"). A prototype exists outside the repository and is measured
-below. The only part built in Yama is the EDHREC rank history for new cards (6 Dec 2026), which
-can't be collected later. Six decisions wait on Bryan ("Decisions for Bryan").
+new card's rating is read ("Backtest"); TopDeck.gg's cEDH data and Playgroup.gg's Card Atlas
+measured the same day ("Sources measured"). A prototype exists outside the repository and is
+measured below. The only part built in Yama is the EDHREC rank history for new cards (6 Dec 2026),
+which can't be collected later. Five decisions wait on Bryan ("Decisions for Bryan"); the third is
+answered.
 
 Asked for by Bryan, 23 Nov 2026: "We need to come up with a good way to rank cards because there
 are a lot of cards that might be good but they're not in the cEDH meta. The meta is kind of hard
@@ -559,15 +561,93 @@ history"). Nothing reads it yet. With about two months of it:
 4. **commander-decks.** `piles.py` reads the rating in place of the rank, a card marked Looks
    playable sorts into Viable, and candidate lists for a slot sort by the rating within the role.
 
+## Sources measured, 6 Dec 2026
+
+Bryan, 6 Dec 2026, after making a TopDeck.gg key: "What's the best: the cEDH data you're talking
+about or EDHREC rank? ... What's the best cutoff for our playable section then? I just really want
+to consider more cards that are out there for some of these decks, especially when I'm focused on
+keeping the same theme", and, of Playgroup.gg's Card Atlas: "use the Card Atlas right now for data
+to see if it's worth using". Scripts and outputs: `fetch_topdeck.py`, `cedh.py`, `cutoff.py`,
+`fetch_atlas.py` and `atlas_eval.py` in the prototype folder; nothing they read is stored in Yama.
+A first pass mishandled apostrophes in both sources (TopDeck's lists write `\'`, and the Atlas
+writes an apostrophe as a dash in its addresses); an independent review caught it and every
+figure here is from the corrected run.
+
+**Which measure.** How often each puts a card from the better group above one from the other, on
+the checks of "Measured" (0.5 is a coin flip):
+
+| Measure | Plans' adds against cuts | Bracket 4 adds against Bracket 2 adds | Kept against cut stock | Game Changers |
+|---|---|---|---|---|
+| EDHREC rank | 0.76 | 0.69 | 0.59 | 0.76 |
+| cEDH share (TopDeck.gg) | 0.74 | 0.82 | 0.60 | 0.87 |
+| The rating | 0.88 | 0.87 | 0.63 | 0.89 |
+
+The rating is best overall. cEDH play beats EDHREC rank on Bracket 4 picks and Game Changers,
+ties it on kept stock and trails it on plans' adds against cuts; it knows nothing of theme or
+casual cards.
+
+**TopDeck.gg (cEDH).** Bryan made a key on 6 Dec 2026, which settles decision 3. Its EDH
+tournaments of 9 Jun to 6 Dec 2026, kept to events of 16 players or more: 42,047 decklists from
+1,950 tournaments. A card's cEDH share is the share of those decks whose commanders' colors allow
+it that run it in the 99, for cards 50 or more of the decks could run (Sol Ring 98%, Vampiric
+Tutor 91%). It agrees with the EDHTop16 figures the prototype borrowed (rank correlation 0.93 over
+1,338 cards) and, unlike them, comes with a licence (a visible credit with a link; no selling).
+Added to the rating it changes the four checks above by 0.006 or less, so it stays a mark of its
+own ("cEDH staple: in 40% of decks that can run it"), not a term in the number. It picks up some
+new cards fast: Gleaming Splendor (first printed 14 Aug 2026) was in 40.1% of the cEDH decks that
+can run it while its EDHREC rank was #1,552 (23 Nov); Federation Resupply was in 0.27% (55 decks).
+
+**Playgroup.gg's Card Atlas: not worth using as it stands.** 2,053 card pages read (a sample:
+part of the check sets, a random 1,200 ranked Commander cards, and the 14 Aug, 2 Oct, 19 Oct and
+13 Nov 2026 releases), about a page a second, with a generic user agent.
+
+- Its deck counts repeat EDHREC: rank correlation 0.88 over the 539 cards of the random 1,200
+  that it has, 0.97 and 0.94 within the August and October releases. In that sample it has every
+  card in EDHREC's top 1,000 but one in 1,001 to 5,000, 84% of 5,001 to 15,000 and 6% beyond.
+- Its play-behavior figures say nothing about strength: drawn-to-played and cast turn correlate
+  0.01 and −0.07 with the rating, on-curve 0.19.
+- The win-rate figure shows from about 26,000 opening hands. Of the 503 most played cards in the
+  sample, read again for it, 22 have one, and the page calls every one too close to zero (Path to
+  Exile's −2.2, whose range of −3.6 to −0.7 misses zero, included). The sample left out the most
+  played cards of all; Sol Ring's page, read on its own, shows +3.9 points (+3.1 to +4.7), and
+  Arcane Signet's no measurable change.
+- On brand-new cards it sees less than EDHREC: at three weeks, 197 of Star Trek's 462 cards have
+  counts, agreeing with EDHREC at 0.38.
+
+What Playgroup.gg could add is what it doesn't publish: its commander-matched win-rate lift from
+the whole record (the Commander Staples page shows it for 175 cards) and card inclusion by
+commander.
+
+**The bars.** Share of the cards Bryan's plans added (386) and cut (608) that each bar keeps, and
+how many of the 1,231 distinct real cards in the 13 Nov 2026 collection export (basics and proxies
+left out) pass it, before the two-color land rule:
+
+| Bar | Adds kept | Cuts kept | His cards |
+|---|---|---|---|
+| EDHREC top 1,000 (Playables today) | 61% | 22% | 276 |
+| EDHREC top 5,000 (Viable today) | 88% | 57% | 597 |
+| EDHREC top 10,000 | 97% | 78% | 801 |
+| Rating 68 or more | 68% | 9% | 187 |
+| Rating 55 or more | 88% | 36% | 477 |
+| Rating 45 or more | 95% | 64% | 735 |
+
+**Theme cards.** 45 of the 386 adds sit outside EDHREC's top 5,000 (Roil Cartographer; Hex Magic;
+Thopter Assembly; Hellrider; Training Compound; Magnus the Red; Avengers Tower; Tatyova, Steward
+of Tides; The Scarlet Witch). 17 of them were first printed in the past year, so some are new
+rather than niche. The wide bars keep most of the rest only by keeping most cuts too: EDHREC's
+top 10,000 keeps 33 of the 45 and 78% of cuts; a rating of 45, 27 and 64%. A card's share among
+decks with the same commander or theme would find them without the cuts. EDHREC's commander and
+theme pages show that share, and its terms rule out reading them by script; Playgroup.gg holds it
+per commander. Both are asks, not downloads.
+
 ## Later inputs
 
 Each needs its terms read and its credit shown before any of its data is stored or displayed.
 
-- **cEDH play rate**, as a boost and a mark of its own. TopDeck.gg's API is free with a key; its
-  developer terms ask for a visible credit with a link and forbid selling the data. A key is made
-  at https://topdeck.gg/developers from a TopDeck.gg account (read 6 Dec 2026: 5 to 100 requests
-  a minute per key by endpoint, 1,000,000 documents a day per account, more by asking them by
-  email).
+- **cEDH play rate**, as a mark of its own (measured above). TopDeck.gg's API is free with a key;
+  its developer terms ask for a visible credit with a link and forbid selling the data (read
+  6 Dec 2026: 5 to 100 requests a minute per key by endpoint, 1,000,000 documents a day per
+  account, more by asking them by email).
 - **Win rates from real games.** Playgroup.gg's Card Atlas (read 6 Dec 2026) publishes per-card
   figures for 13,937 cards from 118,057 tracked plays on Playgroup Live under CC BY 4.0, asking for
   a link back to each card's page: games and decks that brought it, cast turn, on-curve rate, and
@@ -578,7 +658,10 @@ Each needs its terms read and its credit shown before any of its data is stored 
   4,173 games, 1,670 decks). Their public API (commanders, decks, games; a key from playgroup.gg's
   account settings) has no per-card figures; its notes say scraping and bulk access are fine as
   long as callers say who they are and credit Playgroup.gg, and the Card Atlas pages say nothing
-  either way. This is still the one input that can find a good card nobody plays.
+  either way. As measured above, the Atlas repeats EDHREC; the input that can find a good card
+  nobody plays is their commander-matched win-rate lift, which needs their say.
+- **Theme fit.** A card's share among decks with the same commander or theme (above, "Theme
+  cards"), from EDHREC or Playgroup.gg if either agrees to share it.
 - **Yama's own lab.** The Forge runs log every game; a win rate for games where a card was drawn
   is possible for precon cards, as far as the computer's play can be trusted.
 
@@ -591,13 +674,15 @@ Each needs its terms read and its credit shown before any of its data is stored 
    Staple and Played, with Game Changer still a separate mark. For the boxes: Playables takes
    Strong and up, Viable takes Playable, and the two-color land rule stays a rule of its own. On
    the 13 Nov export that moves 86 cards out of the Playables box and 27 in, before the
-   exceptions for cards a plan counts on or that are being sold.
-3. **cEDH data.** Make a TopDeck.gg account and a free key at https://topdeck.gg/developers, or
-   leave cEDH out for now.
-4. **Playgroup.gg's card figures.** Their Card Atlas is CC BY 4.0, and their API's notes welcome
-   bulk access from callers who say who they are. Recommended: a short note to them saying what
-   Yama would read and how it credits each card, then read it with that credit and a user agent
-   naming Yama (Bryan's call what contact goes in it).
+   exceptions for cards a plan counts on or that are being sold. Since Bryan wants more cards in
+   view for theme decks (6 Dec 2026), the other way is Viable at 45 or more: 95% of the cards his
+   plans added and 64% of those they cut, 735 of his cards against 597 at EDHREC's top 5,000
+   ("The bars").
+3. **cEDH data.** Answered 6 Dec 2026: Bryan made a TopDeck.gg key. Recommended: a cEDH mark of
+   its own, not a term in the rating ("Sources measured").
+4. **Playgroup.gg.** The Card Atlas isn't worth reading as it stands ("Sources measured").
+   Recommended: ask them for their commander-matched win-rate lift for every card they measure,
+   and card inclusion by commander; and ask EDHREC the same for its commander and theme pages.
 5. **Go.** Build stages 1 and 2, then 3 and 4.
 6. **New cards.** Recommended: read a new card's rank for its age with the backtest's lines (the
    estimate in them, and price from two weeks) for its first 16 weeks, the estimate alone before
