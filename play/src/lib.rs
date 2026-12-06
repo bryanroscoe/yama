@@ -568,7 +568,12 @@ impl Engine {
         m.log = log;
         m.restore_turn_controls(metadata.yama_turn_controls);
         m.remark(None);
-        m.auto_watch = m.watch_automatic_answers();
+        // Watch afresh what's on the stack, with the answers as restored; keep an entry that has
+        // left it and is still resolving (`note_automatic_answers`).
+        let on_stack: HashSet<u64> = m.state.stack.iter().map(|e| e.id.0).collect();
+        m.auto_watch.retain(|w| !on_stack.contains(&w.entry));
+        let fresh = m.watch_automatic_answers();
+        m.auto_watch.extend(fresh);
         Ok(m)
     }
 
@@ -1126,9 +1131,10 @@ impl Match {
     }
 
     /// The seat that takes the first turn: the host's choice, or the one the winner of the
-    /// opening roll chose (CR 103.1). `None` while that winner is still choosing.
+    /// opening roll chose (CR 103.1). `None` before the first turn begins: while that winner is
+    /// still choosing, or if the game ended before anyone chose.
     pub fn starting_seat(&self) -> Option<u8> {
-        (!matches!(self.state.waiting_for, WaitingFor::ChooseStartingPlayer { .. })).then_some(self.state.current_starting_player.0)
+        (self.state.turn_number > 0).then_some(self.state.current_starting_player.0)
     }
 
     /// Options for `seat`, or `None` if it isn't that seat's decision.
