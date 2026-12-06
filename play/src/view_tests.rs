@@ -394,7 +394,11 @@ fn a_spells_target_is_changed_with_act() {
     assert_eq!((p.kind, p.answer, p.min, p.max), (Kind::Pick, Answer::RetargetSpell, 1, 1));
     assert_eq!(p.prompt, "Choose a new target for your Lightning Bolt");
     assert_eq!(p.current.as_deref(), Some(ids[0].0.to_string().as_str()));
-    assert_eq!(p.default_answer, Some(serde_json::json!([ids[0].0.to_string()])));
+    // CR 115.7a: "change the target" can only go to another legal target, so the current one is
+    // shown but can't be picked, and nothing is picked for the player.
+    let current = p.options.iter().find(|o| o.id == ids[0].0.to_string()).expect("the current target is shown");
+    assert!(!current.eligible);
+    assert_eq!(p.default_answer, None);
     // Two targets for a spell with one, or something that isn't a choice: refused, nothing changes.
     let before = m.revision;
     let two = Act::RetargetSpell { new_targets: vec![Some(TargetView::Object { id: rats.0 }), None] };
