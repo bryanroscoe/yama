@@ -71,6 +71,7 @@ async fn run_from(
     };
     let n = import_oracle(pool, &file.path, file.meta.as_ref()).await?;
     println!("oracle cards: {n}");
+    let oracle_day = file_day(file.meta.as_ref()).map(str::to_string);
     drop(file);
 
     let file = match default {
@@ -80,6 +81,10 @@ async fn run_from(
     let n = import_default(pool, &file.path, file.meta.as_ref()).await?;
     println!("printings: {n}");
     drop(file);
+    // Cards new to this database had no printings when their ranks were first recorded.
+    if let Some(day) = oracle_day {
+        record_ranks_or_warn(pool, &day).await;
+    }
 
     let file = match (rulings, &index) {
         (Some(p), _) => BulkFile::given(p),
@@ -738,15 +743,24 @@ pub async fn import_oracle(pool: &SqlitePool, path: &Path, meta: Option<&BulkIte
     // Ranks are dated with the file's own day, so only a file Scryfall dated records any: a file
     // given by hand (`import-cards --oracle`) could be days old and would overwrite today's row.
     // The scheduler reads printings first, so a set released that day has its first printing in
-    // place; `import-cards` reads them after, and such a set is recorded from the next day's import.
-    if let (Ok(_), Some(day)) = (&result, meta.and_then(|m| m.updated_at.get(..10))) {
-        // The cards are in; a missed day of rank history isn't worth importing them again.
-        if let Err(e) = record_new_card_ranks(pool, day).await {
-            tracing::warn!(error = %e, day, "couldn't record new cards' EDHREC ranks");
-        }
+    // place; `import-cards` reads them after, and records again once they are in.
+    if let (Ok(_), Some(day)) = (&result, file_day(meta)) {
+        record_ranks_or_warn(pool, day).await;
     }
     finish_timed(pool, &run, "oracle_cards", job, &result).await?;
     result
+}
+
+/// The day of a file Scryfall dated (its `updated_at`, UTC); none for a file given by hand.
+fn file_day(meta: Option<&BulkItem>) -> Option<&str> {
+    meta.and_then(|m| m.updated_at.get(..10))
+}
+
+/// The cards are in by now; a missed day of rank history isn't worth failing their import.
+async fn record_ranks_or_warn(pool: &SqlitePool, day: &str) {
+    if let Err(e) = record_new_card_ranks(pool, day).await {
+        tracing::warn!(error = %e, day, "couldn't record new cards' EDHREC ranks");
+    }
 }
 
 /// How long after its first paper printing a card's EDHREC rank is kept day by day.
@@ -1102,8 +1116,9 @@ mod tests {
     use super::*;
     use futures_util::StreamExt;
 
+    // Sol Ring's release date is made recent, so a download of this file records its EDHREC rank.
     const SAMPLE: &str = r#"[
-      {"id":"p1","oracle_id":"o1","name":"Sol Ring","layout":"normal","mana_cost":"{1}","cmc":1.0,
+      {"id":"p1","oracle_id":"o1","name":"Sol Ring","layout":"normal","mana_cost":"{1}","cmc":1.0,"edhrec_rank":1,"released_at":"2026-10-01",
        "type_line":"Artifact","oracle_text":"{T}: Add {C}{C}.","colors":[],"color_identity":[],
        "produced_mana":["C"],"keywords":[],"legalities":{"commander":"legal","vintage":"restricted"},"rarity":"uncommon",
        "image_uris":{"small":"s","normal":"n","art_crop":"a"},"illustration_id":"ill-sol","set":"cmm","set_name":"Commander Masters",
@@ -1559,6 +1574,10 @@ mod tests {
         let cards: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM cards").fetch_one(&pool).await.unwrap();
         let printings: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM printings").fetch_one(&pool).await.unwrap();
         assert_eq!((cards, printings), (2, 2));
+        // The new card's rank is kept under the file's day, recorded once its printing was in.
+        let ranks: Vec<(String, String, i64)> =
+            sqlx::query_as("SELECT oracle_id, observed_on, edhrec_rank FROM card_rank_history").fetch_all(&pool).await.unwrap();
+        assert_eq!(ranks, vec![("o1".to_string(), "2026-10-18".to_string(), 1)]);
         // …and nothing is left on disk, not even the partial rulings file.
         let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert!(left.is_empty(), "left behind: {left:?}");
@@ -1580,6 +1599,9 @@ mod tests {
         assert!(cards.exists() && rulings.exists());
         let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM rulings").fetch_one(&pool).await.unwrap();
         assert_eq!(n, 1);
+        // A file given by hand has no known day, so it records no EDHREC ranks.
+        let ranks: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM card_rank_history").fetch_one(&pool).await.unwrap();
+        assert_eq!(ranks, 0);
     }
 
     #[tokio::test]
