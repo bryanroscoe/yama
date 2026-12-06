@@ -2605,7 +2605,7 @@ Bryan (2026-12-06) asked for a way to rank a card as playable before the lists c
 
 - **What's kept** (migration 0110, `cards/import.rs`, `record_new_card_ranks`). After each daily oracle import of a file Scryfall dated, every card first printed on paper in the last 18 months with a rank gets a `card_rank_history(oracle_id, observed_on, edhrec_rank)` row when its rank differs from its last row, dated with the file's day. The same day imported again corrects that day's row; an older day writes nothing behind a newer row; a file given by hand (`import-cards --oracle`) records nothing, since its day isn't known. The value on a day is the newest row on or before it, and the days read are the successful `oracle_cards` rows in `import_runs`. A failure to record is a warning and doesn't fail the import, so that day reads as unchanged. Public card data only.
 - **Size.** About 4,000 cards are under 18 months old at any time. A rank is a position, and moves when anything above it does, so expect most of them to change on most days: up to 4,000 rows a day, about 1.5 million rows and up to about 100 MB a year. Count the real rows a day after the first week. Rows stay after a card ages out, for later checks.
-- **Nothing reads it yet.** With about two months of it, the plan refits how long a new card's look-alike estimate counts and measures a Rising mark.
+- **Nothing reads it yet.** A backtest on archived Scryfall files (6 Dec 2026, the plan's "Backtest") showed a new card's early rank, read against cards of its own age, is the best early sign of where it ends up. With about two months of history, the plan refits those age lines week by week and measures a Rising mark.
 
 ## 11. Risks
 
