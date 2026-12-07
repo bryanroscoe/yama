@@ -307,7 +307,17 @@ span.pp-slot {
   grid-column: 1 / -1;
 }
 
-/* Layout: groups that fold, pairs of number fields side by side. */
+/* Layout: groups that fold, pairs of number fields side by side. A choice too wide for the panel
+   wraps onto a second row rather than hiding its last segments (its track rounds to fit). */
+.pp-panel-layout .segmented {
+  flex-wrap: wrap;
+  border-radius: calc(var(--target) / 2 + 3px);
+}
+
+.pp-panel-layout .segmented > button {
+  padding-inline: 0.75rem;
+}
+
 .pp-group .details-body {
   display: grid;
   gap: var(--s-2);
@@ -518,10 +528,68 @@ span.pp-slot {
   .pp-workspace-shared {
     grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
   }
+
+  /* The builder's left column is two cells, the cards and then the layout, with the sheet beside
+     both. The first row is the cards' own height, so a sheet taller than the column leaves its
+     room under the layout, not between the two. (A shared project, SharedPrint.tsx, keeps its own
+     two columns.) */
+  .pp-workspace-edit {
+    grid-template-rows: auto 1fr;
+  }
+
+  .pp-workspace-edit > .pp-side-start {
+    grid-area: 1 / 1;
+  }
+
+  .pp-workspace-edit > .pp-side-end {
+    grid-area: 2 / 1;
+  }
+
+  .pp-workspace-edit > .pp-panel-sheets {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+
+  /* The whole sheet in the window under its bar (--pp-ratio is its width over its height), so
+     the bottom row never hides below the fold while the cards scroll. */
+  .pp-workspace-edit .pp-page {
+    max-width: min(100%, 960px, calc((100dvh - 9rem) * var(--pp-ratio, 0.77)));
+  }
 }
 
-@media (min-width: 1200px) {
-  .pp-workspace:not(.pp-workspace-shared) {
-    grid-template-columns: minmax(320px, 400px) minmax(0, 1fr);
+/* Wide, the builder is laid out as a design tool is (Bryan, 7 Dec 2026: "a left and a right side
+   version of this"): the cards on the left, the sheet in the middle, the layout on the right,
+   the sheet and the layout kept in view while the cards scroll. It goes by its own width, not the
+   window's, so the rail counts: from about 1180 px wide with the rail slim (rail.ts; the builder
+   opens with it slim), about 1350 px with it full. A card's line needs 320 px and the layout's
+   choices 300, and the sheet keeps at least 420 between them. */
+.pp-builder:not(.pp-shared) {
+  container: pp-builder / inline-size;
+}
+
+@container pp-builder (min-width: 1060px) {
+  .pp-workspace-edit {
+    grid-template-columns: clamp(320px, 26%, 400px) minmax(0, 1fr) clamp(300px, 22%, 360px);
+    grid-template-rows: auto;
+  }
+
+  .pp-workspace-edit > .pp-side-start {
+    grid-area: 1 / 1;
+  }
+
+  .pp-workspace-edit > .pp-panel-sheets {
+    grid-area: 1 / 2;
+  }
+
+  .pp-workspace-edit > .pp-side-end {
+    grid-area: 1 / 3;
+    position: sticky;
+    top: var(--s-3);
+  }
+
+  /* A layout taller than the window scrolls on its own. */
+  .pp-workspace-edit .pp-panel-layout {
+    max-height: calc(100dvh - 2 * var(--s-3));
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 }

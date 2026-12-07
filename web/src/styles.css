@@ -1039,11 +1039,12 @@ body::before {
   color: var(--text);
 }
 /* Phones: the wordmark and you are in the top bar, and Workshop is a row on the You page, so the
-   bar keeps its five tabs. */
-.nav a.nav-home,
+   bar keeps its five tabs. The rail's toggle and tooltips are a laptop's. */
+.nav .nav-top,
 .nav a.nav-workshop,
 .nav a.nav-cards,
-.nav .rail-foot {
+.nav .rail-foot,
+.rail-tip {
   display: none;
 }
 /* Phones: the inner block steps aside, so the five links are the tab bar's grid items. */
@@ -1115,13 +1116,19 @@ body::before {
   .nav a.nav-scan {
     display: none;
   }
-  /* The wordmark goes home. Not a tab: no pill behind it. */
+  /* The wordmark, which goes home, and the rail's toggle at the other end of its row. */
+  .nav .nav-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 4px 0 20px 14px;
+  }
+  /* Not a tab: no pill behind it. */
   .nav a.nav-home {
     display: block;
-    align-self: flex-start;
     min-height: 0;
     padding: 0;
-    margin: 8px 14px 24px;
     color: var(--text);
   }
   .nav .wordmark {
@@ -1130,6 +1137,29 @@ body::before {
        includes them and the letters sit on its baseline. */
     height: 28px;
     width: auto;
+  }
+  /* The mark stands in for the wordmark in the slim rail. */
+  .nav .nav-mark {
+    display: none;
+  }
+  /* Collapse or expand the rail (rail.ts): a quiet square, a full target. */
+  .nav .nav-fold {
+    flex: none;
+    width: var(--target);
+    height: var(--target);
+    min-height: var(--target);
+    padding: 0;
+    border-radius: var(--r-nav);
+    background: none;
+    color: var(--dim);
+  }
+  .nav .nav-fold:hover {
+    background: var(--raised);
+    color: var(--text);
+  }
+  .nav .nav-fold svg {
+    width: 20px;
+    height: 20px;
   }
   .nav .rail-foot {
     display: grid;
@@ -1212,6 +1242,113 @@ body::before {
   height: 100%;
   object-fit: cover;
   display: block;
+}
+
+@media (min-width: 900px) {
+  /* A rail item's name beside the rail (components/RailTip.tsx), on hover or keyboard focus. */
+  .rail-tip {
+    display: block;
+    position: fixed;
+    left: calc(var(--rail-w) + 8px);
+    transform: translateY(-50%);
+    z-index: var(--z-popover);
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-tile);
+    background: var(--raised);
+    color: var(--text);
+    font-size: var(--t-sm);
+    font-weight: 700;
+    white-space: nowrap;
+    pointer-events: none;
+    box-shadow: var(--art-shadow);
+  }
+
+  /* The slim rail (rail.ts): the mark, the toggle under it, the tabs' icons and your avatar, in a
+     column 72 px wide. Each item's words stay for a screen reader and show as its tooltip. */
+  .shell[data-rail="slim"] {
+    --rail-w: 72px;
+  }
+  /* The items are centred, so no side padding: the column is 71 px inside its border, and a
+     classic scrollbar in a short window takes some of that. */
+  .shell[data-rail="slim"] .nav-inner {
+    align-items: center;
+    padding-left: 0;
+    padding-right: 0;
+    overflow-x: hidden;
+  }
+  .shell[data-rail="slim"] .nav .nav-top {
+    flex-direction: column;
+    gap: 12px;
+    margin: 4px 0 16px;
+  }
+  .shell[data-rail="slim"] .nav .wordmark {
+    display: none;
+  }
+  .shell[data-rail="slim"] .nav .nav-mark {
+    display: block;
+    height: 28px;
+    width: auto;
+  }
+  .shell[data-rail="slim"] .nav-inner > a {
+    justify-content: center;
+    width: 48px;
+    padding: 0;
+  }
+  .shell[data-rail="slim"] .nav-inner > a > span,
+  .shell[data-rail="slim"] .rail-me-text,
+  .shell[data-rail="slim"] .rail-bug > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .shell[data-rail="slim"] .rail-foot {
+    justify-items: center;
+  }
+  .shell[data-rail="slim"] .rail-bug {
+    justify-content: center;
+    width: 48px;
+    padding: 0;
+  }
+  .shell[data-rail="slim"] .nav a.rail-me {
+    position: relative;
+    justify-content: center;
+    min-height: 48px;
+    padding: 2px;
+  }
+  /* The sync status as a dot on the avatar: ready, or waiting. */
+  .shell[data-rail="slim"] .nav a.rail-me::after {
+    content: "";
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--good);
+    box-shadow: 0 0 0 2px var(--ground);
+  }
+  .shell[data-rail="slim"] .nav a.rail-me:has(.sync.waiting)::after {
+    background: var(--warn);
+  }
+  .shell[data-rail="slim"] .nav a.rail-signin {
+    width: 48px;
+    padding: 0;
+  }
+}
+
+/* A workspace page (rail.ts: the print builder) has the whole window: no column cap, and a
+   narrower gutter on a laptop. */
+.shell[data-workspace] {
+  --content-w: 100vw;
+}
+@media (min-width: 900px) {
+  .shell[data-workspace] {
+    --page-pad: clamp(16px, 2vw, 32px);
+  }
 }
 
 /* ── mana ───────────────────────────────────────────────────────────────── */

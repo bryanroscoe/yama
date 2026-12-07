@@ -452,7 +452,7 @@ section 4 is the first sketch; the current system is [above](#the-system-at-a-gl
 - **Cards, collection and prices:** [Mana symbols (2026-11-12)](#mana-symbols-2026-11-12), [Release calendar and What's new (2026-10-19)](#release-calendar-and-whats-new-2026-10-19), [A deck's cards in the collection, and Mythic re-imports (2026-10-23)](#a-decks-cards-in-the-collection-and-mythic-re-imports-2026-10-23), [Deck market values (2026-10-27)](#deck-market-values-2026-10-27), [Scan this deck (2026-10-29)](#scan-this-deck-2026-10-29), [Mythic Tools bridge (2026-10-31, proposal)](#mythic-tools-bridge-2026-10-31-proposal), [Store trips (2026-11-01)](#store-trips-2026-11-01), [Deleting collection containers (2026-11-02)](#deleting-collection-containers-2026-11-02), [Sell lists for store buylists (2026-11-02)](#sell-lists-for-store-buylists-2026-11-02), [Local buylist offers (2026-11-02)](#local-buylist-offers-2026-11-02), [Price history (2026-11-02)](#price-history-2026-11-02), [New cards' EDHREC rank history (2026-12-06)](#new-cards-edhrec-rank-history-2026-12-06), [Recording printed copies in a deck box (2026-11-02)](#recording-printed-copies-in-a-deck-box-2026-11-02), [Sections in boxes, and scanning a box (16 November 2026)](#sections-in-boxes-and-scanning-a-box-16-november-2026).
 - **Decks, plans and sharing:** [What the first cut on a Cameo 5 Alpha taught (7 December 2026)](#what-the-first-cut-on-a-cameo-5-alpha-taught-7-december-2026), [Silhouette Card Maker layouts (7 December 2026)](#silhouette-card-maker-layouts-7-december-2026), [Print proxies: quality, upscaling, holo stamps, profiles and the print log (7 December 2026)](#print-proxies-quality-upscaling-holo-stamps-profiles-and-the-print-log-7-december-2026), [Printing proxies at home (6 December 2026)](#printing-proxies-at-home-6-december-2026), [Swap and sort checklists (4 December 2026)](#swap-and-sort-checklists-4-december-2026), [Where a plan came from (21 November 2026)](#where-a-plan-came-from-21-november-2026), [Plans don't wait for approval (20 November 2026)](#plans-dont-wait-for-approval-20-november-2026), [Swappable spares in the deck box (15 November 2026)](#swappable-spares-in-the-deck-box-15-november-2026), [Brackets, deck stats and exports (2026-10-19)](#brackets-deck-stats-and-exports-2026-10-19), [Deck import (2026-10-22)](#deck-import-2026-10-22), [Sharing and deck configurations (2026-10-28)](#sharing-and-deck-configurations-2026-10-28), [Review, installed decks and the Lab tab (2026-10-28)](#review-installed-decks-and-the-lab-tab-2026-10-28), [Check this deck (2026-11-01)](#check-this-deck-2026-11-01), [Deck configurations and quieter editing (2026-11-03)](#deck-configurations-and-quieter-editing-2026-11-03), [One plan page (2026-11-04)](#one-plan-page-2026-11-04), [Printing with MakePlayingCards (2026-11-05)](#printing-with-makeplayingcards-2026-11-05), [Plans: one plan per deck (2026-11-06)](#plans-one-plan-per-deck-2026-11-06), [Site design pass (2026-11-08)](#site-design-pass-2026-11-08), [Public by default and the navigation (2026-11-12)](#public-by-default-and-the-navigation-2026-11-12), [Check a deck without an account (2026-11-12)](#check-a-deck-without-an-account-2026-11-12).
 - **Assistants:** [Ask Claude, the advisor (2026-10-22)](#ask-claude-the-advisor-2026-10-22), [Yama's tools for Claude (MCP, 2026-10-22)](#yamas-tools-for-claude-mcp-2026-10-22).
-- **Navigation:** [Navigation frame (2026-11-12)](#navigation-frame-2026-11-12).
+- **Navigation:** [The slim rail and workspace pages (7 December 2026)](#the-slim-rail-and-workspace-pages-7-december-2026), [Navigation frame (2026-11-12)](#navigation-frame-2026-11-12).
 
 ### The proposal (17 October 2026)
 
@@ -3469,6 +3469,45 @@ Bryan approved the navigation in the public-by-default proposal on 12 November 2
 - **The public pages' frame.** `site_header` draws the wordmark (home), the five tabs (`SITE_TABS`: the app's names and addresses, each with the app's icon), search and You (`/profile`); the footer gained Connect an assistant, which was the header's MCP guide. A laptop shows the tabs as a row of words; under 720 px the header is a top bar (wordmark, search, You) and the tabs are fixed along the bottom with their icons, as in the app. A page that belongs to the Decks tab (the precon and commander reference, a shared deck) lights Decks and gets the strip of its pages (`DECKS_PAGES`); profiles, shared plans and the text pages belong to no tab. The server cannot tell who is signed in on a cached page, so every tab is a plain link to the app's page, which asks for sign-in where it needs an account, and the last slot is You rather than Sign in. `web/src/nav.test.tsx` holds `SITE_TABS`, `DECKS_PAGES` and the icons to the app's table. The stylesheet kept its name (`site-frame-v1.css`): a page cached with the old header still draws under it.
 - **Advanced.** `users.advanced` (NULL automatic, 1 on, 0 off; migration `0087_users_advanced.sql`) and `advanced` in `/api/me` (`auth::advanced`): the account's own choice from You, Settings, or, until it makes one, on for an admin, a power user and an account that already has a plan or note, a lab run, a Mythic link or a wish. `PATCH /api/me` takes `advanced` as well as `display_name` (either or both). It hides navigation only (the Workshop tab, the You page's Workshop row, the Playgroup page's Mythic Tools entry); every page behind it is still served to its owner, so it is not a permission and no server check reads it. Mythic Tools (`/group/mythic`, `/mythic/sent`) belongs to the Workshop tab, listed where the server's Mythic bridge is set up. The Collection tab's Wish list (`/collection/wishlist`) is the plan bundle's `shopping_wants` under `PlanLayout`, for every account.
 - **Start here.** `web/src/pages/StartHere.tsx`: four steps on the signed-in Home, each done from the account's own data (a deck; a copy in the collection; a playgroup; a game the account sat in), shown only with current answers to all four and until all are done. "Hide this list" is kept on the device (`localStorage`, `yama.starthere.hidden.<userId>`), so there is no server state for it.
+
+### The slim rail and workspace pages (7 December 2026)
+
+Bryan, 7 December 2026, looking at the print builder: "we don't always need the nav for the app
+shown in full glory. I think we need a way to make it smaller or something because it's taking up
+too much space, especially on stuff like this. It's meant to be more full-page. Other apps, like a
+left and a right side version of this."
+
+- **Two rails.** The laptop rail (900 px and wider) is full (232 px: the wordmark, the tabs by
+  name, you at the foot) or slim (72 px: the mark from `design/logo/yama-icon.svg`, the tabs'
+  icons, the bug and your avatar). `.shell[data-rail]` sets `--rail-w`, which the shell's left
+  padding and the card page's left edge already followed, so nothing else had to learn the width.
+  The toggle is a `Button` beside the wordmark (under the mark when slim) named Collapse sidebar
+  or Expand sidebar, with `aria-expanded`. Slim, each item keeps its words for a screen reader
+  (visually hidden) and `data-tip` names it beside the rail on hover or keyboard focus
+  (`components/RailTip.tsx`: one fixed label, because the rail scrolls in a short window and would
+  clip anything drawn outside it; Escape, a click or a scroll puts it away). The avatar shows
+  initials there, as the phone's top bar does: art would need its artist's credit, and there is
+  no room for it.
+- **The choice is the device's.** `web/src/rail.ts` keeps it in `localStorage` (`yama.rail`, read
+  and written inside try/catch, so blocked storage only means it lasts until the page closes) and
+  follows another tab's change. Until someone presses the toggle, a workspace page opens slim and
+  every other page full; once they press it, their choice holds everywhere, workspaces included.
+- **Workspace pages.** `isWorkspace` in `rail.ts` names them: for now a print project
+  (`/print/<id>`, not `/print/new`, `/print/log` or a shared `/print/s/<token>`).
+  `.shell[data-workspace]` lifts the column cap (`--content-w`) and narrows the gutter, so the
+  page, the strip of the tab's pages and the footer all span the window.
+- **The print builder's three columns.** The builder is a query container
+  (`container: pp-builder / inline-size`, `web/src/print/print.css`) and goes to cards, sheet and
+  layout at 1,060 px of its own width rather than at a window width, so the rail's width counts:
+  about 1180 px wide with the rail slim, 1350 px with it full. A window breakpoint for the full
+  rail would have been a fourth layout width (the conventions test allows 600, 900 and 1200), and
+  three columns at 1200 px beside the full rail left the sheet 234 px wide. `container-type`
+  doesn't make the builder the containing block of its fixed dialogs (checked in Chrome 158).
+  The DOM order is the three columns' order (cards, sheet, layout), so Tab follows them there; in
+  two columns Tab goes from the cards to the sheet and back to the layout under the cards, and on
+  a phone (sheet first) from the cards up to the sheet, as it did before. The
+  sticky sheet is sized to fit the window under its bar (`--pp-ratio`, the page's width over its
+  height), and the layout column scrolls on its own when taller than the window.
 
 ### Public store catalog cache (2026-11-11)
 

@@ -29,6 +29,15 @@ export const PlayIcon = () => (
 export const WorkshopIcon = () => (
   <svg viewBox="0 0 24 24" aria-hidden="true" {...s}><path d="M14.7 6.3a4 4 0 0 0 5 5L11 20a2.1 2.1 0 0 1-3-3z" /><path d="m14.7 6.3 2.8-2.8" /></svg>
 );
+/** A window with its sidebar, and which way pressing it moves the sidebar's edge: the laptop
+ *  rail's toggle (rail.ts). */
+export const SidebarIcon = ({ open }: { open: boolean }) => (
+  <svg viewBox="0 0 24 24" aria-hidden="true" {...s}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" />{open ? <path d="m16 10-2 2 2 2" /> : <path d="m14 10 2 2-2 2" />}</svg>
+);
+/** An arrow going in through a door: Sign in, in the slim laptop rail. */
+export const SignInIcon = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true" {...s}><path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4" /><path d="M4 12h11M11 8l4 4-4 4" /></svg>
+);
 export const BugIcon = () => (
   <svg viewBox="0 0 24 24" aria-hidden="true" {...s}><rect x="8" y="7" width="8" height="13" rx="4" /><path d="M9.5 7a2.5 2.5 0 0 1 5 0M12 11v9M4 13h4M16 13h4M5 7l3 2M19 7l-3 2M5 19l3-2M19 19l-3-2" /></svg>
 );
