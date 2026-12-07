@@ -82,6 +82,12 @@ export const SCM_LAYOUTS: Record<ScmPaper, Record<ScmCard, { normal: ScmLayout; 
 
 export const SCM_SITE = "https://alan-cha.github.io/silhouette-card-maker/";
 export const SCM_REPO = "https://github.com/Alan-Cha/silhouette-card-maker";
+export const SCM_DISCORD = "https://discord.gg/jhsKmAgbXc";
+export const SCM_BORDERLESS_GUIDE = "https://alan-cha.github.io/silhouette-card-maker/miscellaneous/borderless/";
+/** A borderless sheet goes this far in from the mat's grid, top and left (its template's page is 13 mm larger each way). */
+export const SCM_BORDERLESS_MAT = 6.5;
+
+const PAPER_NAMES: Record<ScmPaper, string> = { letter: "Letter", legal: "Legal", tabloid: "Tabloid", a4: "A4", a3: "A3", archb: "Arch B" };
 
 const isPaper = (p: string): p is ScmPaper => p in SCM_PAPERS;
 const isCard = (c: string): c is ScmCard => c in SCM_CARDS;
@@ -92,7 +98,7 @@ export function scmFor(s: Pick<PrintSettings, "page" | "card" | "scmBorderless">
   if (!isCard(s.card)) return { problem: "Silhouette Card Maker's templates are for Magic (63 × 88 mm), poker and Japanese cards." };
   const sizes = SCM_LAYOUTS[s.page][s.card];
   const layout = s.scmBorderless ? sizes.borderless : sizes.normal;
-  if (!layout) return { problem: `Silhouette Card Maker has no borderless template for ${SCM_PAPERS[s.page].replace("_", " ").toUpperCase()} paper.` };
+  if (!layout) return { problem: `Silhouette Card Maker has no borderless template for ${PAPER_NAMES[s.page]} paper.` };
   const paper = SCM_PAPERS[s.page];
   const card = SCM_CARDS[s.card];
   const template = s.scmBorderless ? `${paper}-${card}-borderless-v${layout.version}.studio3` : `${paper}-${card}-v${layout.version}.studio3`;
@@ -100,12 +106,26 @@ export function scmFor(s: Pick<PrintSettings, "page" | "card" | "scmBorderless">
   return { layout, template, url };
 }
 
+/** Whether SCM has a borderless template for the settings' paper and card. */
+export function scmHasBorderless(s: Pick<PrintSettings, "page" | "card">): boolean {
+  return isPaper(s.page) && isCard(s.card) && !!SCM_LAYOUTS[s.page][s.card].borderless;
+}
+
+/** How far the marks reach in from the page's sides: their inset and arms, as SCM draws them. */
+export function scmReach(s: Pick<PrintSettings, "page" | "card" | "scmBorderless">): number {
+  const found = scmFor(s);
+  const length = "layout" in found ? found.layout.length : SCM_MIN_LENGTH;
+  return (s.scmBorderless ? SCM_BORDERLESS_INSET : SCM_INSET) + Math.max(SCM_MIN_LENGTH, Math.min(length, SCM_MAX_LENGTH));
+}
+
 /**
  * The settings laid out as SCM lays its sheets: its turn of the page and grid, cards 1.25 mm apart
  * with 0.625 mm of bleed, centred, its marks, long-edge duplex, no cut guides or labels (nothing
  * near the marks for the machine to misread). The page and card stay the project's.
  */
-export function scmSettings(s: PrintSettings): PrintSettings {
+export function scmSettings(given: PrintSettings): PrintSettings {
+  // Borderless asked for on paper SCM has no borderless template for: its ordinary layout.
+  const s = given.scmBorderless && !scmHasBorderless(given) && isPaper(given.page) && isCard(given.card) ? { ...given, scmBorderless: false } : given;
   const found = scmFor(s);
   if ("problem" in found) return { ...s, registration: "scm" };
   const { layout } = found;

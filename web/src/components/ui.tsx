@@ -1,5 +1,5 @@
 import { identityKeys, MANA } from "@yama/core";
-import { useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { errorMessage } from "../api";
 import { Button } from "./Button";
@@ -75,11 +75,18 @@ export { Button, ButtonLink, type ButtonLook, type ButtonVariant } from "./Butto
  * Optional explanation behind a concise, descriptive disclosure. Native details
  * works with touch, keyboard and assistive technology without a hover dependency.
  */
-export function Details({ children, label = "Details", className = "", open }: { children: ReactNode; label?: string; className?: string; /** Open when first shown. */ open?: boolean }) {
-  // Only when first shown: a later change of `open` mustn't fold it under the reader.
+export function Details({ children, label = "Details", className = "", open }: { children: ReactNode; label?: string; className?: string; /** Open when first shown, and opened again when it turns true. */ open?: boolean }) {
+  // Opened when first shown or when `open` turns true (a profile that turns a cutting machine on);
+  // never folded by a change of `open`: that mustn't fold it under the reader.
   const [first] = useState(open);
+  const ref = useRef<HTMLDetailsElement>(null);
+  const was = useRef(open);
+  useEffect(() => {
+    if (open && !was.current && ref.current) ref.current.open = true;
+    was.current = open;
+  }, [open]);
   return (
-    <details className={`details-fold${className ? ` ${className}` : ""}`} open={first || undefined}>
+    <details ref={ref} className={`details-fold${className ? ` ${className}` : ""}`} open={first || undefined}>
       <summary>{label}</summary>
       <div className="details-body">{children}</div>
     </details>

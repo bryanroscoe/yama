@@ -642,12 +642,18 @@ project's paper and card (its `layouts.json`, copied for Letter, Legal, Tabloid,
 Magic, poker and Japanese cards, normal and borderless: page turn, columns and rows, cards
 centred 1.25 mm apart with 0.625 mm of bleed, long-edge duplex, no guides or labels near the marks)
 and draws SCM's registration marks (a square and two Ls, or four Ls for the Cameo 5 Alpha; corners
-10 mm in, 3.5 mm borderless; arm lengths per layout, matching its drawing code to the half
-millimetre of line thickness). The layout panel and the print dialog name the template
-(`letter-standard-v6.studio3`) with a link to SCM's repository; Yama doesn't copy the templates.
-A test runs every layout through Yama's grid: each fits, holds SCM's count of cards and keeps every
-card clear of the marks. Arch B paper was added for it. SCM's notice is in COPYRIGHT; its README
-asks third-party tools to credit it and point to its Discord, which the panel does.
+10 mm in, 3.5 mm borderless; arm lengths per layout, clamped to 5-20 mm as its drawing code
+clamps them, matching it to the half millimetre of line thickness). Where SCM has no template (Super
+B or custom paper, a custom card, borderless on A3 or Arch B) no marks are drawn and the PDF waits;
+borderless on such paper lays out SCM's ordinary sheet. A borderless sheet goes on the mat 6.5 mm in
+from the grid's top and left edges (its template's page is 13 mm larger), which the steps say. The
+layout panel and the print dialog name the template (`letter-standard-v6.studio3`) with a link to
+SCM's repository; Yama doesn't copy the templates. A test runs every layout through Yama's grid:
+each fits, holds SCM's count of cards and keeps every card clear of the marks with no layout
+warning (cards keep 0.5 mm from a mark: SCM's layouts leave about 0.6 mm). Arch B paper was added
+for it. SCM's notice is in COPYRIGHT; its SPECIFICATION.md asks tools that use its templates to
+credit it with links to its site and repository, keep the templates' file names and point to its
+Discord, which the panel and the print dialog do.
 
 ## Swap and sort checklists (4 December 2026)
 

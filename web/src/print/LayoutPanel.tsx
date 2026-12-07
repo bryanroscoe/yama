@@ -13,7 +13,12 @@ import {
   layoutWarnings,
   PAGE_SIZES,
   SCM_SITE,
+  SCM_BORDERLESS_GUIDE,
+  SCM_BORDERLESS_MAT,
+  SCM_DISCORD,
+  SCM_REPO,
   scmFor,
+  scmHasBorderless,
   scmProblem,
   scmSettings,
   type CardSize,
@@ -45,7 +50,7 @@ function Num({ label, value, onChange, min, max, step = 0.5, unit = "mm" }: { la
         min={min}
         max={max}
         step={step}
-        value={text ?? String(Math.round(value * 100) / 100)}
+        value={text ?? String(Math.round(value * 1000) / 1000)}
         onChange={(e) => {
           setText(e.target.value);
           const v = Number(e.target.value);
@@ -220,7 +225,9 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
  */
 function ScmPanel({ settings: s, set }: { settings: PrintSettings; set: Update }) {
   const found = scmFor(s);
+  // What doesn't line up is said at the top of the panel (LayoutPanel), with Lay it out again.
   const problem = scmProblem(s);
+  const borderless = scmHasBorderless(s);
   return (
     <div className="pp-scm">
       <Segmented
@@ -232,23 +239,12 @@ function ScmPanel({ settings: s, set }: { settings: PrintSettings; set: Update }
         ]}
         onChange={(v) => set((x) => ({ ...x, scmMarks: v }), "scmMarks")}
       />
-      <CheckRow checked={s.scmBorderless} onChange={(e) => set((x) => scmSettings({ ...x, scmBorderless: e.target.checked }), "scmBorderless")}>
-        My printer prints borderless (marks 3.5 mm from the edge)
+      <CheckRow checked={s.scmBorderless && borderless} disabled={!borderless} onChange={(e) => set((x) => scmSettings({ ...x, scmBorderless: e.target.checked }), "scmBorderless")}>
+        My printer prints borderless (marks 3.5 mm from the edge){borderless ? "" : ": Silhouette Card Maker has no borderless template for this paper and card"}
       </CheckRow>
-      {"problem" in found ? (
-        <p className="small">
-          <StatusPill tone="warn">Check</StatusPill> {found.problem}
-        </p>
-      ) : (
+      {"layout" in found && (
         <>
-          {problem ? (
-            <p className="small">
-              <StatusPill tone="warn">Check</StatusPill> {problem}{" "}
-              <Button size="small" variant="quiet" onClick={() => set((x) => scmSettings(x), "scm")}>
-                Lay it out again
-              </Button>
-            </p>
-          ) : (
+          {!problem && (
             <p className="small">
               <StatusPill tone="good">Lined up</StatusPill> {found.layout.cols} × {found.layout.rows} cards, {found.layout.landscape ? "landscape" : "portrait"}, as Silhouette Card Maker's{" "}
               <a href={found.url} rel="noreferrer" target="_blank">
@@ -264,15 +260,30 @@ function ScmPanel({ settings: s, set }: { settings: PrintSettings; set: Update }
             </li>
             <li>{s.scmMarks === 4 ? "Set the machine to Cameo 5 Alpha with 4-corner registration." : "Choose your machine; a Cameo 5 Alpha works with 3 corners when set to Cameo 5."}</li>
             <li>Print the PDF at actual size (100%) on card stock. For backs, print the alignment test first and set the backs' offset (Duplex).</li>
-            <li>Put the printed sheet on the mat as the template shows, and send it to cut.</li>
+            {s.scmBorderless ? (
+              <li>
+                Put the printed sheet on the mat {SCM_BORDERLESS_MAT} mm in from the grid's top and left edges, not against them: the borderless template's page is 13 mm larger
+                each way (
+                <a href={SCM_BORDERLESS_GUIDE} rel="noreferrer" target="_blank">
+                  its guide
+                </a>
+                ). Send it to cut.
+              </li>
+            ) : (
+              <li>Put the printed sheet on the mat against the grid's top left corner, as the template shows, and send it to cut.</li>
+            )}
           </ol>
           <p className="small dim">
             The layouts and templates are{" "}
             <a href={SCM_SITE} rel="noreferrer" target="_blank">
               Silhouette Card Maker
             </a>
-            's, by Alan Cha (MIT License); its{" "}
-            <a href="https://discord.gg/jhsKmAgbXc" rel="noreferrer" target="_blank">
+            's, by Alan Cha (MIT License;{" "}
+            <a href={SCM_REPO} rel="noreferrer" target="_blank">
+              source
+            </a>
+            ); its{" "}
+            <a href={SCM_DISCORD} rel="noreferrer" target="_blank">
               Discord
             </a>{" "}
             helps with cutting problems. Save these settings as a print profile to use them again.
@@ -286,6 +297,9 @@ function ScmPanel({ settings: s, set }: { settings: PrintSettings; set: Update }
 export function LayoutPanel({ settings: s, set }: { settings: PrintSettings; set: Update }) {
   const g = grid(s);
   const warnings = layoutWarnings(g, s);
+  // Silhouette Card Maker's: no template for these settings, or settings its template doesn't match.
+  const scm = s.registration === "scm" ? scmFor(s) : null;
+  const scmIssue = s.registration === "scm" ? scmProblem(s) : null;
   const field = <K extends keyof PrintSettings>(key: K) => (v: PrintSettings[K]) => set((x) => ({ ...x, [key]: v }), key);
   const skip = new Set(s.skip);
   return (
@@ -302,6 +316,16 @@ export function LayoutPanel({ settings: s, set }: { settings: PrintSettings; set
       {!g.problem && g.backProblem && (
         <p className="small">
           <StatusPill tone="warn">Check</StatusPill> {g.backProblem} Fronts alone still print.
+        </p>
+      )}
+      {scmIssue && (
+        <p className="small">
+          <StatusPill tone="warn">Check</StatusPill> Silhouette Card Maker: {scmIssue}{" "}
+          {scm && "layout" in scm && (
+            <Button size="small" variant="quiet" onClick={() => set((x) => scmSettings(x), "scm")}>
+              Lay it out again
+            </Button>
+          )}
         </p>
       )}
       {warnings.map((w) => (
@@ -388,7 +412,7 @@ export function LayoutPanel({ settings: s, set }: { settings: PrintSettings; set
       </Details>
 
       <Details label="Bleed" className="pp-group">
-        <Num label="Bleed around each card" value={s.bleed} onChange={field("bleed")} min={0} max={5} step={0.25} />
+        <Num label="Bleed around each card" value={s.bleed} onChange={field("bleed")} min={0} max={5} step={0.125} />
         <Segmented label="Where a picture has too little" value={s.bleedFill} options={[["edge", "Stretch its edge"], ["mirror", "Mirror its edge"], ["black", "Black"]]} onChange={field("bleedFill")} />
         <p className="small dim">
           Bleed is picture past the cut, so a cut a little off doesn't leave a white edge. MPC Autofill's images come with about 3 mm; Scryfall's pictures have none, so

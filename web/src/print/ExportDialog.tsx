@@ -14,6 +14,9 @@ import {
   pictureDpi,
   printListText,
   printProblem,
+  SCM_BORDERLESS_MAT,
+  SCM_DISCORD,
+  SCM_SITE,
   scmFor,
   scmProblem,
   slotsUnderMarks,
@@ -142,11 +145,20 @@ function ScmNote({ s }: { s: PrintSettings }) {
   if ("problem" in found) return null;
   return (
     <p className="small dim">
-      Cut it with Silhouette Card Maker's{" "}
+      Cut it with{" "}
+      <a href={SCM_SITE} rel="noreferrer" target="_blank">
+        Silhouette Card Maker
+      </a>
+      's{" "}
       <a href={found.url} rel="noreferrer" target="_blank">
         {found.template}
       </a>{" "}
-      in Silhouette Studio ({s.scmMarks} registration corners).
+      in Silhouette Studio ({s.scmMarks} registration corners
+      {s.scmBorderless ? `; the sheet goes ${SCM_BORDERLESS_MAT} mm in from the mat grid's top and left edges` : ""}). Its{" "}
+      <a href={SCM_DISCORD} rel="noreferrer" target="_blank">
+        Discord
+      </a>{" "}
+      helps with cutting problems.
     </p>
   );
 }
@@ -218,6 +230,8 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   const mine = !!projectId && !!me.data;
   const profiles = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), enabled: mine, staleTime: 60_000 });
   const problem = printProblem(g, mode);
+  // Silhouette Card Maker's marks with no template for this paper and card: nothing would cut it (ScmNote says why).
+  const noScmTemplate = s.registration === "scm" && "problem" in scmFor(s);
   // A registration mark printing on a card: the cards on the chosen sheets, on the fronts.
   const occupied = [...new Set((pages ?? []).flatMap((i) => all[i]?.map((pl) => pl.slot) ?? []))];
   const underMarks = mode !== "backs" ? slotsUnderMarks(g, s, occupied) : [];
@@ -364,7 +378,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         <ActionBar>
           <Button
             variant="primary"
-            disabled={!sheets || !pages?.length || missing.length > 0 || !!problem || underMarks.length > 0 || lostUploads.length > 0}
+            disabled={!sheets || !pages?.length || missing.length > 0 || !!problem || underMarks.length > 0 || lostUploads.length > 0 || noScmTemplate}
             onClick={() => void run("Getting the pictures", (signal, onProgress) => buildPdf(project, mode, { pages: pages ?? undefined, signal, onProgress }), fileName({ name: project.name + suffix }, "pdf"), mode)}
           >
             Make the PDF
@@ -378,7 +392,11 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
       <Details label="Printing tips">
         <ul className="small pp-tips">
           <li>Print at <b>actual size (100%)</b>. "Fit to page" shrinks the cards a few percent; the alignment test's 50 mm ruler shows it.</li>
-          <li>Set the paper type in the printer's own settings to your card stock or photo paper, at its best quality, and turn borderless printing off.</li>
+          {s.registration === "scm" && s.scmBorderless ? (
+            <li>Set the paper type in the printer's own settings to your card stock or photo paper, at its best quality, and print borderless with any enlarging (overspray, expansion) off, so the marks 3.5 mm from the edge print where they should.</li>
+          ) : (
+            <li>Set the paper type in the printer's own settings to your card stock or photo paper, at its best quality, and turn borderless printing off.</li>
+          )}
           <li>Print one sheet first. For duplex, print the alignment test, hold it to a light, and set the backs' offset (Layout, Duplex).</li>
           <li>Let the ink dry a minute or two before cutting; a corner rounder at about 3 mm gives a card's corners.</li>
           <li>If prints come out darker or duller than the screen, raise brightness or gamma (Layout, Pictures) and save it in a profile for that printer.</li>

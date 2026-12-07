@@ -283,10 +283,13 @@ export const SILHOUETTE = { square: 5, length: 8.89, thickness: 1 } as const;
 export function registrationMarks(g: Grid, s: PrintSettings): { marks: Rect[]; clear: Rect[] } {
   if (s.registration === "none") return { marks: [], clear: [] };
   if (s.registration === "scm") {
-    // Silhouette Card Maker's, at its length for this paper and card; clear by its own 1.5 mm.
+    // Silhouette Card Maker's, at its length for this paper and card; none where it has no
+    // template (marks no template matches would only mislead the machine). Its layouts leave
+    // about 0.6 mm between a mark and the nearest card's bleed: cards keep 0.5 mm clear.
     const found = scmFor(s);
-    const marks = scmMarks(g.pageW, g.pageH, s, "layout" in found ? found.layout.length : 5);
-    const pad = 1.5;
+    if (!("layout" in found)) return { marks: [], clear: [] };
+    const marks = scmMarks(g.pageW, g.pageH, s, found.layout.length);
+    const pad = 0.5;
     return { marks, clear: marks.map((m) => ({ x: m.x - pad, y: m.y - pad, w: m.w + 2 * pad, h: m.h + 2 * pad })) };
   }
   const i = s.registrationInset;
@@ -323,7 +326,12 @@ export function layoutWarnings(g: Grid, s: PrintSettings): string[] {
   const { clear } = registrationMarks(g, s);
   const skip = new Set(s.skip);
   const hit = Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !skip.has(i) && clear.some((c) => overlaps(frontCell(g, s, i), c)));
-  if (hit.length) out.push(`Cards in slot ${hit.map((i) => i + 1).join(", ")} cover a registration mark: leave those slots empty, use fewer columns or rows, or lower the marks' inset.`);
+  if (hit.length)
+    out.push(
+      s.registration === "scm"
+        ? `Cards in slot ${hit.map((i) => i + 1).join(", ")} come too near a registration mark: lay the sheet out for Silhouette Card Maker again (Cutting machine).`
+        : `Cards in slot ${hit.map((i) => i + 1).join(", ")} cover a registration mark: leave those slots empty, use fewer columns or rows, or lower the marks' inset.`,
+    );
   return out;
 }
 

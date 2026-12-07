@@ -4,12 +4,14 @@ import {
   DEFAULT_SETTINGS,
   frontCell,
   grid,
+  layoutWarnings,
   PAGE_SIZES,
   paginate,
   registrationMarks,
   SCM_LAYOUTS,
   scmFor,
   scmProblem,
+  scmReach,
   scmSettings,
   slotsUnderMarks,
   trimOf,
@@ -27,7 +29,7 @@ describe("Silhouette Card Maker", () => {
     expect(letter).toMatchObject({ template: "letter-standard-v6.studio3", url: "https://github.com/Alan-Cha/silhouette-card-maker/raw/main/cutting_templates/letter-standard-v6.studio3" });
     expect(scmFor(on("a4", "japanese", { scmBorderless: true }))).toMatchObject({ template: "a4-japanese-borderless-v2.studio3", url: expect.stringContaining("/cutting_templates/borderless/a4-japanese-borderless-v2.studio3") });
     expect(scmFor(on("archb", "poker"))).toMatchObject({ template: "arch_b-poker-v2.studio3" });
-    expect(scmFor(on("a3", "standard", { scmBorderless: true }))).toMatchObject({ problem: expect.stringMatching(/no borderless template/) });
+    expect(scmFor({ page: "a3", card: "standard", scmBorderless: true })).toEqual({ problem: "Silhouette Card Maker has no borderless template for A3 paper." });
     expect(scmFor({ ...on("letter", "standard"), page: "superb" })).toMatchObject({ problem: expect.stringMatching(/Letter, Legal/) });
   });
 
@@ -64,6 +66,19 @@ describe("Silhouette Card Maker", () => {
     expect(borderless[0]).toMatchObject({ x: 3, y: 3 });
   });
 
+  it("draws no marks where it has no template, and lays out the ordinary sheet where it has no borderless one", () => {
+    const a3 = on("a3", "standard", { scmBorderless: true });
+    expect(a3.scmBorderless).toBe(false);
+    expect([a3.landscape, a3.columns, a3.rows]).toEqual([true, 6, 3]);
+    const superB = { ...on("letter", "standard"), page: "superb" as const, pageW: 330.2, pageH: 482.6 };
+    expect(registrationMarks(grid(superB), superB).marks).toEqual([]);
+  });
+
+  it("keeps a sheet's label clear of the marks", () => {
+    const s = { ...on("archb", "standard"), pageLabels: true };
+    expect(scmReach(s)).toBe(30);
+  });
+
   it("draws no arm longer than 20 mm, as SCM clamps its larger papers' marks", () => {
     // Tabloid's Magic layout asks for 26.84 mm; SCM draws 20.
     const s = on("tabloid", "standard");
@@ -83,6 +98,7 @@ describe("Silhouette Card Maker", () => {
             const slots = paginate([{ id: "x", name: "X", count: g.perPage, front: null }], s, g)[0]!.map((p) => p.slot);
             expect(slots).toHaveLength(layouts[borderless ? "borderless" : "normal"]!.rows * layouts[borderless ? "borderless" : "normal"]!.cols);
             expect(slotsUnderMarks(g, s, slots), `${page} ${card} borderless ${borderless} marks ${marks}`).toEqual([]);
+            expect(layoutWarnings(g, s), `${page} ${card} borderless ${borderless} marks ${marks}`).toEqual([]);
           }
         }
       }
