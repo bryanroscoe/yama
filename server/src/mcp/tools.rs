@@ -373,11 +373,9 @@ pub(super) const TOOLS: &[Tool] = &[
         name: "get_print_projects",
         aliases: &[],
         title: "Their proxy print projects",
-        description: "Their proxy print projects (Print proxies: sheets they print at home from MPC Autofill's community-made images): each one's \
-                      status (in progress or done), cards, the deck it was made from and how often it was printed. Give project (id or name) \
-                      for its pictures with their maker and resolution (1200 dpi is best; Scryfall's are about 300), holo stamps, faces \
-                      still without a picture, the card back, its settings and its print log with their notes. deck or status filters \
-                      the list.",
+        description: "Their proxy print projects (sheets printed at home): status (in progress or done), cards, source deck, times \
+                      printed. Give project (id or name) for each picture's maker and resolution (1200 dpi best), holo stamps, faces \
+                      without a picture, settings and its print log with their notes. deck or status filters the list.",
         schema: || {
             json!({"type":"object","properties":{
                 "project":{"type":"string","maxLength":200,"description":"Optional: a project's id or name, for the whole of it."},
@@ -399,12 +397,10 @@ pub(super) const TOOLS: &[Tool] = &[
         name: "make_print_project",
         aliases: &[],
         title: "Make a proxy print project",
-        description: "Make a proxy print project from one of their decks (its commanders and main deck) or a list of cards: each face \
-                      gets MPC Autofill's sharpest image of the card as printed (Scryfall's printing when MPC Autofill has none), the \
-                      card back MPC Autofill offers first, and their default print profile's layout. It asks MPC Autofill (only card \
-                      names), saves the project privately, status in progress unless given, and changes no deck or card. They check \
-                      the pictures and holo stamps and print it in Yama (page /print/<id>): the PDF is made in their browser. Make one \
-                      only when they ask for proxies.",
+        description: "Make a proxy print project from one of their decks (commanders and main deck) or a list: each face gets MPC \
+                      Autofill's sharpest image of the card as printed (else Scryfall's), with their default print profile. It sends \
+                      MPC Autofill card names only, saves privately (in progress unless given) and changes no deck. They check it and \
+                      print it at /print/<id>. Make one only when they ask for proxies.",
         schema: || {
             json!({"type":"object","properties":{
                 "deck":{"type":"string","maxLength":200,"description":"One of their decks, by name or id. Give this or cards."},
@@ -433,8 +429,7 @@ pub(super) const TOOLS: &[Tool] = &[
         name: "update_print_project",
         aliases: &[],
         title: "Mark a proxy print project in progress or done",
-        description: "Mark one of their proxy print projects in progress or done (when they say they've printed and cut them), or rename \
-                      it. It saves directly and changes nothing else.",
+        description: "Mark one of their proxy print projects in progress or done (when they say it's printed and cut), or rename it.",
         schema: || {
             json!({"type":"object","properties":{
                 "project":{"type":"string","maxLength":200,"description":"The project's id or name."},

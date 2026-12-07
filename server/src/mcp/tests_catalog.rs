@@ -756,8 +756,10 @@ fn descriptions_are_short_and_written_for_anyone() {
     // couldn't save a deck's bracket builds as configurations) about 450, to about 30,300;
     // make_checklist and get_checklist (4 Dec 2026, swap and sort checklists Bryan ticks in Yama)
     // about 950, to about 31,250; mark_checklist (5 Dec 2026, an assistant couldn't close out a
-    // finished sheet) about 550, to about 31,800.
-    assert!(total <= 32_000, "the descriptions are {total} characters in all");
+    // finished sheet) about 550, to about 31,800; get_print_projects, make_print_project and
+    // update_print_project (7 Dec 2026, Bryan: "make proxies for this deck and record that they're
+    // in progress versus done") about 850, to about 32,650.
+    assert!(total <= 32_800, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {

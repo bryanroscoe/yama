@@ -79,19 +79,35 @@ function Builder({ id }: { id: string }) {
   // without (as sharp, or a step down). One undo step.
   const [stampNote, setStampNote] = useState<string | null>(null);
   const passing = useRef(false);
-  const stopPass = useRef(new AbortController());
-  useEffect(() => () => stopPass.current.abort(), []);
+  /** Faces the pass has looked at this visit, by "line:face:image": never swapped twice (an undone swap stays undone). */
+  const looked = useRef(new Set<string>());
+  // Stopped when the page goes (made in the effect, so a remount gets a fresh one).
+  const stopPass = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const stop = new AbortController();
+    stopPass.current = stop;
+    return () => stop.abort();
+  }, []);
   useEffect(() => {
     if (!project || !ready || passing.current) return;
     const faces = unlookedFaces(project);
     if (!faces.length) return;
     passing.current = true;
-    const looked = new Map(faces.map((f) => [`${f.line}:${f.face}`, f.ref.id]));
-    void stampPass(project, (name, token) => qc.getQueryData<MpcImage[]>(mpcKey(name, token)), (done, total) => setStampNote(total > 3 && done < total ? `Looking for holo stamps: ${done} of ${total}` : null), stopPass.current.signal)
+    const was = new Map(faces.map((f) => [`${f.line}:${f.face}`, f.ref.id]));
+    const signal = stopPass.current?.signal;
+    void stampPass(project, (name, token) => qc.getQueryData<MpcImage[]>(mpcKey(name, token)), (done, total) => setStampNote(total > 3 && done < total ? `Looking for holo stamps: ${done} of ${total}` : null), signal)
       .then((found) => {
-        if (stopPass.current.signal.aborted) return;
-        const swapped = [...found].filter(([k, r]) => r.id !== looked.get(k)).length;
-        ed.change((p) => withStampPass(p, found, looked), "stamps");
+        if (signal?.aborted) return;
+        // A face looked at before keeps its picture: only its stamp is recorded.
+        for (const f of faces) {
+          const key = `${f.line}:${f.face}`;
+          const pick = found.get(key);
+          if (pick && pick.id !== f.ref.id && looked.current.has(`${key}:${f.ref.id}`)) found.set(key, { ...f.ref, stamp: true });
+          looked.current.add(`${key}:${f.ref.id}`);
+        }
+        const swapped = [...found].filter(([k, r]) => r.id !== was.get(k)).length;
+        // A swap is an undo step; learning that pictures have no stamp isn't.
+        ed.change((p) => withStampPass(p, found, was), swapped ? "stamps" : null, { quiet: !swapped });
         setStampNote(swapped ? `Swapped ${swapped} ${swapped === 1 ? "picture" : "pictures"} with a holo stamp for ${swapped === 1 ? "one" : "ones"} without (Undo puts them back).` : null);
       })
       .catch(() => setStampNote(null))

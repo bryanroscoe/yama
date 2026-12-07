@@ -87,7 +87,8 @@ fn a_document_keeps_only_what_a_project_may_hold() {
     d["cards"][0]["front"] = json!({"src": "mpc", "id": SOL, "dpi": 800, "size": 1234, "tags": ["Upscaled Scan", "Upscaled Scan", "x".repeat(41)], "stamp": false, "picked": true});
     d["cards"][2]["front"]["dpi"] = json!(420);
     let clean = clean_doc(&d).unwrap().0;
-    assert_eq!(clean["cards"][0]["front"], json!({"src": "mpc", "id": SOL, "dpi": 800, "size": 1234, "tags": ["Upscaled Scan"], "stamp": false, "picked": true}));
+    // Tags once each, each cut to 40 characters (as cleanTags in types.ts does).
+    assert_eq!(clean["cards"][0]["front"], json!({"src": "mpc", "id": SOL, "dpi": 800, "size": 1234, "tags": ["Upscaled Scan", "x".repeat(40)], "stamp": false, "picked": true}));
     assert_eq!(clean["cards"][2]["front"]["dpi"], 420);
     let many: Vec<Value> = (0..=MAX_CARDS).map(|i| json!({"id": format!("c{i}"), "name": "Island", "count": 1})).collect();
     assert!(clean_doc(&json!({"cards": many})).is_err());

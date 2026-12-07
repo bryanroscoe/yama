@@ -63,14 +63,19 @@ export function useProjectEditor(id: string) {
     }
   }, [q.data, history]);
 
-  /** Change the project. Changes in the same `group` (one field being typed) within a moment are one undo step. */
-  const change = useCallback((f: (p: PrintProject) => PrintProject, group: string | null = null) => {
+  /**
+   * Change the project. Changes in the same `group` (one field being typed) within a moment are
+   * one undo step. A `quiet` change (a fact Yama learned, such as a picture having no holo stamp)
+   * is saved but isn't an undo step of its own.
+   */
+  const change = useCallback((f: (p: PrintProject) => PrintProject, group: string | null = null, opts: { quiet?: boolean } = {}) => {
     const at = Date.now();
     // Pure: React may run it twice.
     setHistory((h) => {
       if (!h) return h;
       const next = f(h.now);
       if (next === h.now) return h;
+      if (opts.quiet) return { ...h, now: next };
       const merge = group !== null && h.group === group && at - h.at < GROUP_MS;
       return { past: merge ? h.past : [...h.past, h.now].slice(-STEPS), now: next, future: [], group, at };
     });

@@ -194,8 +194,9 @@ export async function stampPass(
         if (img.id === f.ref.id) continue;
         if ((await checkStamp(img.id)) === false) break;
       }
+      // Only for one known to have no stamp: never one stamped image for another.
       const best = ranked(list, p.settings)[0];
-      if (best && best.id !== f.ref.id) pick = fromMpc(best);
+      if (best && best.id !== f.ref.id && knownStamp(best.id) === false) pick = fromMpc(best);
     }
     out.set(`${f.line}:${f.face}`, pick);
   }

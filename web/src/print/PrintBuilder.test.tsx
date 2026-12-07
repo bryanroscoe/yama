@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), api: mock.api }));
+// Holo stamps are looked at on MPC Autofill's image service: here every picture has none.
+vi.mock("./stamps", () => ({ checkStamp: vi.fn(async () => false), knownStamp: () => undefined, useStamp: () => undefined }));
 import { PrintBuilder } from "./PrintBuilder";
 import { PrintProjects } from "./PrintProjects";
 import { SharedPrint } from "./SharedPrint";
@@ -188,6 +190,25 @@ describe("the print builder", () => {
         ["Sol Ring", back],
         ["Island", null],
       ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("marks a project done, and records that its pictures have no holo stamp", async () => {
+    const base = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { status?: string; version?: number } }) =>
+      path === "/api/print/projects/p1/status" ? { status: init?.json?.status, done_at: "2026-12-07T10:00:00Z" } : base(path, init),
+    );
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await show("/print/p1");
+      await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+      await act(async () => button("Done").click());
+      await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p1/status" && i?.json?.status === "done")).toBe(true));
+      // The stamp pass looked at Sol Ring's picture (none): saved with the project.
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT" && i.json.doc.cards[0].front.stamp === false)).toBe(true));
     } finally {
       vi.useRealTimers();
     }
