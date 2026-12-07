@@ -128,7 +128,9 @@ function Builder({ id }: { id: string }) {
     ed.change((p) => ({
       ...p,
       cards: p.cards.map((c) => {
-        const same = c.id === card.id || (everyLine && (face === "front" ? c.name === card.name : c.backName === card.backName));
+        // Every line of the card: by its name, and for a back face by that face's name (a plain
+        // card's own back goes on the other lines of that card only, never on every plain card).
+        const same = c.id === card.id || (everyLine && (face === "front" || !card.backName ? c.name === card.name && (face === "front" || !c.backName) : c.backName === card.backName));
         if (!same) return c;
         return face === "front" ? { ...c, front: image } : { ...c, back: image };
       }),

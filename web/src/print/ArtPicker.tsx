@@ -176,7 +176,7 @@ export function ArtPicker({ target, onPick, onClose, digital = false }: { target
   };
   const sources: [Source, string][] = isBack ? [["mpc", "MPC Autofill"], ["upload", "Upload"]] : [["mpc", "MPC Autofill"], ["scryfall", "Scryfall"], ["upload", "Upload"]];
   return (
-    <Dialog title={isBack ? "Card back" : `Picture for ${name}`} onClose={onClose} className="pp-picker">
+    <Dialog title={isBack ? "Card back" : face === "back" && !card?.backName ? `Own back for ${name}` : `Picture for ${name}`} onClose={onClose} className="pp-picker">
       <div className="pp-picker-head">
         <PrintImage image={current} name={name} size="large" className="pp-picker-current" />
         <div className="pp-picker-now">
@@ -195,7 +195,8 @@ export function ArtPicker({ target, onPick, onClose, digital = false }: { target
       </div>
       <Segmented label="Where the picture comes from" value={source} options={sources} onChange={setSource} />
       <div className="pp-picker-body">
-        {source === "mpc" && <MpcChoices key={name} name={name} token={!!card?.token} current={current} onPick={pick} backs={isBack} />}
+        {/* A card back, or a plain card's own back: MPC Autofill's card backs. A double-faced card's back face: its own images. */}
+        {source === "mpc" && <MpcChoices key={name} name={name} token={!!card?.token} current={current} onPick={pick} backs={isBack || (face === "back" && !card?.backName)} />}
         {source === "scryfall" &&
           (card?.oracleId ? (
             <ScryfallChoices oracleId={card.oracleId} face={face} current={current} onPick={pick} digital={digital} />

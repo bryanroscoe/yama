@@ -137,6 +137,46 @@ describe("the print builder", () => {
     expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p2" && i?.method === "PUT")).toBe(false);
   });
 
+  it("gives a plain card's own back to that card's lines only", async () => {
+    const plain = {
+      ...project,
+      doc: {
+        ...doc,
+        cards: [
+          { id: "a", name: "Sol Ring", count: 1, front: { src: "mpc", id: SOL } },
+          { id: "c", name: "Sol Ring", count: 1, front: { src: "mpc", id: SOL } },
+          { id: "d", name: "Island", count: 1, front: { src: "mpc", id: SOL } },
+        ],
+      },
+    };
+    const base = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { version?: number } }) => (path === "/api/print/projects/p1" && !init?.method ? plain : base(path, init)));
+    const back = `${"k".repeat(25)}`;
+    client.setQueryData(["print-mpc-backs"], [{ id: back, name: "Back.png", source: "Backs", dpi: 800, size: null, ext: "png" }]);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await show("/print/p1");
+      await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+      // Sol Ring's More, then Give it its own back.
+      await act(async () => button("Give it its own back").click());
+      await settled(() => expect(document.body.textContent).toContain("Use it on every line of Sol Ring"));
+      await act(async () => (document.querySelector('[role=dialog] input[type=checkbox]') as HTMLInputElement).click());
+      await settled(() => expect(document.querySelector('[role=dialog] .pp-choice')).not.toBeNull());
+      await act(async () => (document.querySelector('[role=dialog] .pp-choice') as HTMLButtonElement).click());
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")).toBe(true));
+      const put = mock.api.mock.calls.find(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")!;
+      const backs = put[1].json.doc.cards.map((c: { name: string; back?: { id: string } | null }) => [c.name, c.back?.id ?? null]);
+      expect(backs).toEqual([
+        ["Sol Ring", back],
+        ["Sol Ring", back],
+        ["Island", null],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("opens the picture picker and the print dialog", async () => {
     await show("/print/p1");
     await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
