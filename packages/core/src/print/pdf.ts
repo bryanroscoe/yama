@@ -1,0 +1,182 @@
+// A small PDF writer for proxy sheets: pages of JPEG images, each clipped to its card and bleed,
+// with lines and filled rectangles over them. JPEGs go in as they are (DCTDecode), so an MPC
+// Autofill scan reaches the page without being decoded and squeezed again, and a card printed
+// many times is stored once.
+//
+// The writer never holds the images itself: it returns the file as parts in order, text as bytes
+// and each image as whatever the caller gave (a Blob in the browser), so a 100-card PDF is put
+// together by `new Blob(parts)` without copying every scan into one buffer.
+
+/** What a JPEG's header says (its start-of-frame and Adobe markers). */
+export interface JpegInfo {
+  width: number;
+  height: number;
+  components: 1 | 3 | 4;
+  /** A CMYK JPEG written by Adobe software stores its values inverted. */
+  adobeInverted: boolean;
+}
+
+/** The size and colour layout of a JPEG, or null when it isn't one a PDF can hold as it is. */
+export function jpegInfo(bytes: Uint8Array): JpegInfo | null {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
+  let at = 2;
+  let adobe = false;
+  while (at + 4 <= bytes.length) {
+    if (bytes[at] !== 0xff) return null;
+    let marker = bytes[at + 1]!;
+    // Fill bytes before a marker.
+    while (marker === 0xff && at + 2 < bytes.length) {
+      at++;
+      marker = bytes[at + 1]!;
+    }
+    if (marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd7) || marker === 0x01) {
+      at += 2;
+      continue;
+    }
+    if (marker === 0xd9 || marker === 0xda) return null; // image data before a frame header
+    const len = (bytes[at + 2]! << 8) | bytes[at + 3]!;
+    if (len < 2 || at + 2 + len > bytes.length) return null;
+    if (marker === 0xee && len >= 12 && String.fromCharCode(...bytes.subarray(at + 4, at + 9)) === "Adobe") adobe = true;
+    const sof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
+    if (sof) {
+      // Lossless and arithmetic-coded frames aren't for PDF readers; baseline and progressive are.
+      if (![0xc0, 0xc1, 0xc2].includes(marker)) return null;
+      if (len < 8) return null;
+      const precision = bytes[at + 4]!;
+      const height = (bytes[at + 5]! << 8) | bytes[at + 6]!;
+      const width = (bytes[at + 7]! << 8) | bytes[at + 8]!;
+      const components = bytes[at + 9]!;
+      if (precision !== 8 || !width || !height || (components !== 1 && components !== 3 && components !== 4)) return null;
+      return { width, height, components, adobeInverted: components === 4 && adobe };
+    }
+    at += 2 + len;
+  }
+  return null;
+}
+
+/** An image the PDF holds: a JPEG's header facts, its byte length, and its bytes in whatever form the caller keeps them. */
+export interface PdfImage<T> extends JpegInfo {
+  length: number;
+  data: T;
+}
+
+/** Drawing on a page, in points from the bottom left corner (PDF's own way round). */
+export type PdfOp =
+  | { op: "image"; image: string; x: number; y: number; w: number; h: number; clip?: { x: number; y: number; w: number; h: number } }
+  | { op: "line"; x1: number; y1: number; x2: number; y2: number; width: number; color: [number, number, number]; dash?: number[] }
+  | { op: "rect"; x: number; y: number; w: number; h: number; color: [number, number, number] };
+
+export interface PdfPage {
+  /** Points. */
+  width: number;
+  height: number;
+  ops: PdfOp[];
+}
+
+const enc = new TextEncoder();
+const num = (v: number) => {
+  const r = Math.round(v * 1000) / 1000;
+  return Object.is(r, -0) ? "0" : String(r);
+};
+
+/** Text as a PDF string: UTF-16 with its byte order mark, in hex, so any name is safe. */
+function pdfText(s: string): string {
+  let hex = "FEFF";
+  for (let i = 0; i < s.length; i++) hex += s.charCodeAt(i).toString(16).padStart(4, "0").toUpperCase();
+  return `<${hex}>`;
+}
+
+function contentOf(page: PdfPage, names: Map<string, string>): string {
+  const out: string[] = [];
+  for (const o of page.ops) {
+    if (o.op === "image") {
+      const name = names.get(o.image);
+      if (!name) continue;
+      const clip = o.clip ? `${num(o.clip.x)} ${num(o.clip.y)} ${num(o.clip.w)} ${num(o.clip.h)} re W n ` : "";
+      out.push(`q ${clip}${num(o.w)} 0 0 ${num(o.h)} ${num(o.x)} ${num(o.y)} cm /${name} Do Q`);
+    } else if (o.op === "line") {
+      const [r, g, b] = o.color;
+      const dash = o.dash?.length ? `[${o.dash.map(num).join(" ")}] 0 d ` : "";
+      out.push(`q ${num(r)} ${num(g)} ${num(b)} RG ${num(o.width)} w ${dash}${num(o.x1)} ${num(o.y1)} m ${num(o.x2)} ${num(o.y2)} l S Q`);
+    } else {
+      const [r, g, b] = o.color;
+      out.push(`q ${num(r)} ${num(g)} ${num(b)} rg ${num(o.x)} ${num(o.y)} ${num(o.w)} ${num(o.h)} re f Q`);
+    }
+  }
+  return out.join("\n");
+}
+
+/**
+ * The PDF, as parts to join in order: `Uint8Array` text and each image's own `data`. Images that
+ * no page draws are left out. Throws when a page draws an image it wasn't given.
+ */
+export function writePdf<T>(pages: PdfPage[], images: Map<string, PdfImage<T>>, meta: { title?: string; producer?: string } = {}): (Uint8Array | T)[] {
+  const parts: (Uint8Array | T)[] = [];
+  const offsets: number[] = [];
+  let size = 0;
+  const put = (s: string) => {
+    const b = enc.encode(s);
+    parts.push(b);
+    size += b.length;
+  };
+  const used = [...new Set(pages.flatMap((p) => p.ops.flatMap((o) => (o.op === "image" ? [o.image] : []))))];
+  for (const key of used) if (!images.has(key)) throw new Error(`No image ${key} for the PDF.`);
+  // Object numbers: 1 catalog, 2 page tree, 3 info, then each image, then each page and its content.
+  const imageObj = new Map(used.map((k, i) => [k, 4 + i]));
+  const firstPage = 4 + used.length;
+  const pageObj = (i: number) => firstPage + 2 * i;
+  const total = firstPage + 2 * pages.length - 1;
+  const start = (n: number) => {
+    offsets[n] = size;
+    put(`${n} 0 obj\n`);
+  };
+  // The second line's bytes above 127 tell a reader the file is binary.
+  put("%PDF-1.4\n%âãÏÓ\n");
+  start(1);
+  put(`<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`);
+  start(2);
+  put(`<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${pageObj(i)} 0 R`).join(" ")}] >>\nendobj\n`);
+  start(3);
+  put(`<< /Producer ${pdfText(meta.producer ?? "Yama")}${meta.title ? ` /Title ${pdfText(meta.title)}` : ""} >>\nendobj\n`);
+  for (const key of used) {
+    const img = images.get(key)!;
+    start(imageObj.get(key)!);
+    const space = img.components === 1 ? "/DeviceGray" : img.components === 4 ? "/DeviceCMYK" : "/DeviceRGB";
+    const decode = img.adobeInverted ? " /Decode [1 0 1 0 1 0 1 0]" : "";
+    put(`<< /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace ${space} /BitsPerComponent 8${decode} /Filter /DCTDecode /Length ${img.length} >>\nstream\n`);
+    parts.push(img.data);
+    size += img.length;
+    put(`\nendstream\nendobj\n`);
+  }
+  pages.forEach((page, i) => {
+    const names = new Map<string, string>();
+    for (const o of page.ops) if (o.op === "image" && !names.has(o.image)) names.set(o.image, `Im${imageObj.get(o.image)}`);
+    const xobjects = [...names.entries()].map(([k, n]) => `/${n} ${imageObj.get(k)} 0 R`).join(" ");
+    start(pageObj(i));
+    put(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(page.width)} ${num(page.height)}] /Resources << /XObject << ${xobjects} >> >> /Contents ${pageObj(i) + 1} 0 R >>\nendobj\n`,
+    );
+    const content = enc.encode(contentOf(page, names));
+    start(pageObj(i) + 1);
+    put(`<< /Length ${content.length} >>\nstream\n`);
+    parts.push(content);
+    size += content.length;
+    put(`\nendstream\nendobj\n`);
+  });
+  const xref = size;
+  let table = `xref\n0 ${total + 1}\n0000000000 65535 f \n`;
+  for (let n = 1; n <= total; n++) table += `${String(offsets[n]).padStart(10, "0")} 00000 n \n`;
+  put(table);
+  put(`trailer\n<< /Size ${total + 1} /Root 1 0 R /Info 3 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return parts;
+}
+
+/** Millimetres to points. */
+export const pt = (mm: number) => (mm * 72) / 25.4;
+
+/** #rrggbb as PDF's 0 to 1 colour values. */
+export function rgb(hex: string): [number, number, number] {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!m) return [0, 0, 0];
+  return [parseInt(m[1]!, 16) / 255, parseInt(m[2]!, 16) / 255, parseInt(m[3]!, 16) / 255];
+}

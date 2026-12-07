@@ -5,7 +5,7 @@
 //! their tokens and codes), its invite, decks and their
 //! versions and checks, the collection and containers, synced ops, plans (every `plan_*` table),
 //! lab runs, experiments and usage, scan photos (and their crops' files), scanner diagnostics (files and timings), advisor keys, settings, conversations, usage and its shared-key grant, online-play settings, calendar
-//! watches, bug reports, swap and sort checklists, records of table games it deleted, "View as" sessions of it or by it (the audit rows go too), and the account itself. Its watched games stop, any live online game it is in
+//! watches, bug reports, swap and sort checklists, print projects, records of table games it deleted, "View as" sessions of it or by it (the audit rows go too), and the account itself. Its watched games stop, any live online game it is in
 //! ends, and its shared-table sockets close (tables it hosts end for their guests).
 //!
 //! **What stays, anonymised, because other people's records depend on it:**
@@ -57,6 +57,7 @@ pub const USER_COLUMNS: &[(&str, &str)] = &[
     ("checklist_steps", "owner_id"),
     ("checklists", "owner_id"),
     ("client_builds", "user_id"),
+    ("print_projects", "owner_id"),
     ("collection_items", "owner_id"),
     ("commander_evidence_sources", "owner_id"),
     ("containers", "owner_id"),
@@ -159,6 +160,8 @@ const OWNED_DELETES: &[(&str, &str)] = &[
     // Its swap and sort checklists (checklists.rs): steps before their checklists.
     ("checklist_steps", "owner_id"),
     ("checklists", "owner_id"),
+    // Its print projects (print.rs); their share links end with them.
+    ("print_projects", "owner_id"),
     // Scan photos it kept for improving the scanner, and its scanner diagnostics.
     ("scan_diagnostics", "owner_id"),
     ("scan_samples", "owner_id"),

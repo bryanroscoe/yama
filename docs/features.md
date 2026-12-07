@@ -340,6 +340,56 @@ reads the ticks back with `get_checklist`; on the swap sheet, Make a checklist t
 decks' swaps into one. Ticks never move a card in Yama by themselves: when a deck or pile is done,
 the assistant stages the moves (`move_cards`, or Swap in the prints) for you to apply.
 
+### Print proxies
+
+Since 6 Dec 2026 (Bryan: "a tool that's like Proxxied but uses the high-quality cards from MPC
+... The data will be attached to your user account but it can be publicly available too"),
+Workshop, Print proxies (`/print`, and Print proxies in every deck's More menu) makes proxy sheets
+to print on a home printer and cut out, the way Proxxied does, with MPC Autofill's community scans
+first. A project is saved to the account and changes save a moment after each edit, with Undo and
+Redo (Ctrl or Cmd Z).
+
+- **Cards in.** Paste a list (Moxfield, Archidekt and Arena lines, `Sol Ring x2`, a bare name,
+  headings and comments skipped, Maybeboard and Considering left out), add one of your decks
+  (its commanders and main deck), import an MPC Autofill `order.xml`, or upload your own pictures.
+  Yama looks each name up: a double-faced card gets its back face, a token is searched as a token.
+  A line with `[mpc:<id>]` keeps that scan, so a list copied out comes back the same.
+- **Pictures.** Each face gets MPC Autofill's best scan (its own ranking, every source, no NSFW),
+  or Scryfall's printing when MPC Autofill has none; a project can prefer Scryfall instead. Change
+  any face from MPC Autofill (search another name, each scan with its source and dpi), from any
+  English Scryfall printing (frame and treatment named), or from your own upload, on one line or
+  every line of that card. A card back comes from MPC Autofill's backs or an upload; a card can
+  have its own back. Uploads stay in the browser (IndexedDB, keyed by their SHA-256) and show as
+  missing anywhere else.
+- **Layout.** Letter, Legal, Tabloid, Super B, A4, A3 or any size, portrait or landscape; Magic
+  (63 × 88 mm), poker (2.5 × 3.5 in), Japanese or any card size; columns and rows (as many as fit,
+  or set), space between cards, moving the grid, slots left empty; bleed around each card (0 to
+  5 mm, each card can have none) taken from the scan's own (MPC Autofill's are about 3 mm) or made
+  by stretching or mirroring the edge or black; cut guides at the corners or as lines across the
+  page, ticks in the margin, solid or dashed, any colour and width, on the backs too if asked;
+  Silhouette registration marks (type 1) with a warning when a card covers one; duplex on the long
+  or short edge with the backs' own offset; resolution 300, 600, 800 or 1200 dpi; the order on the
+  sheets (as added, name, type, colour, mana value). Save the layout as your defaults for new
+  projects. The sheets show as they'll print, page by page, fronts or backs; tap a card to change
+  its picture.
+- **Print.** The PDF is made in the browser: fronts only, each sheet's fronts then its mirrored
+  backs (duplex), or the backs alone, all sheets or a range. MPC Autofill's scans go in as they
+  are, at the dpi chosen, clipped to the bleed; other pictures are redrawn with their bleed. A
+  card printed many times is stored once. More files: every card's picture with its bleed as a
+  ZIP, a cutting template (SVG, the first sheet's cuts with rounded corners and the registration
+  marks), a two-page duplex alignment test, and the list (with each scan's id and each printing).
+  The same cards can be ordered from MakePlayingCards instead (the Yama print helper or
+  `order.xml`, as Print with MakePlayingCards does) when every face is an MPC Autofill scan.
+- **Sharing.** Private, Link only (anyone with `/print/s/<token>` sees the sheets and can make the
+  PDF or, signed in, save a copy) or Public (that, and listed on the profile under Proxy sheets).
+  Shared names go through the public text filter, an upload's file name isn't shown, and a new
+  link ends the old one.
+
+No AI upscaling (Bryan: "We're not to add in our own AI upscaling"): MPC Autofill's scans are
+already print resolution, and a small picture is scaled by the PDF reader rather than invented.
+Not yet: an assistant can't make or read print projects (docs/ui-mcp-parity.md), and printing
+without an account.
+
 ## Game night
 
 Since 27 Nov 2026, MCP can preview and stage one explicitly exported missing Mythic Tools game with `import_mythic_game`. It reuses the bridge’s member mappings, validation and duplicate candidates. Applying rechecks the frozen preview; credentials never reach Yama, and account linking remains outside this tool. Updates and links use the bridge page.

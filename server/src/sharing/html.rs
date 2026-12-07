@@ -362,10 +362,34 @@ pub(super) async fn profile(State(st): State<AppState>, address: ClientAddress, 
         }
     }
     body.push_str(&super::research::profile_plans(&st.pool, &sharer.id).await?);
+    body.push_str(&profile_prints(&st.pool, &sharer.id).await?);
     write!(body, "<p class=\"report-link\"><a href=\"/u/{}/report\" rel=\"nofollow\">Report this profile</a></p>", e(&h)).unwrap();
     let description = format!("@{h}'s Commander decks on Yama.");
     let image = decks.iter().find_map(|d| d.art.as_ref().map(|a| a.0.clone()));
     Ok(response(&headers, page(&st, &format!("/u/{h}"), &format!("@{h}"), &description, image.as_deref(), &body)))
+}
+
+/// The profile's public proxy sheets (print.rs): each opens in the app's print page, which
+/// anyone may read and make a PDF from.
+async fn profile_prints(pool: &SqlitePool, owner: &str) -> AppResult<String> {
+    let rows = crate::print::profile_projects(pool, owner).await?;
+    if rows.is_empty() {
+        return Ok(String::new());
+    }
+    let mut s = String::from("<section class=\"share-notes\" aria-labelledby=\"prints-head\"><h2 id=\"prints-head\">Proxy sheets</h2><ul class=\"share-decks share-plans\">");
+    for (token, name, copies, saved) in rows {
+        write!(
+            s,
+            "<li class=\"share-deck\"><a class=\"share-deck-main\" href=\"/print/s/{}\"><span class=\"share-deck-copy\"><b>{}</b><span>{copies} {}</span><small>Saved {}</small></span></a></li>",
+            e(&token),
+            e(&public_text(&name, true)),
+            if copies == 1 { "card" } else { "cards" },
+            when(&saved)
+        )
+        .unwrap();
+    }
+    s.push_str("</ul></section>");
+    Ok(s)
 }
 
 #[derive(Deserialize, Default)]

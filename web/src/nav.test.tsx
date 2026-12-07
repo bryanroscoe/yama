@@ -136,11 +136,11 @@ describe("the tabs", () => {
     // Every account may watch the computer play and start a simulation, power user or not.
     expect(labels("play", account)).toEqual(["Life counter", "Play online", "Watch", "Game history"]);
     expect(labels("play", owner)).toEqual(["Life counter", "Play online", "Watch", "Game history"]);
-    expect(labels("workshop", account)).toEqual(["Plans", "Get the cards", "Swap cards", "Checklists", "Try a change", "Compare decks", "Lab runs"]);
+    expect(labels("workshop", account)).toEqual(["Plans", "Get the cards", "Swap cards", "Checklists", "Print proxies", "Try a change", "Compare decks", "Lab runs"]);
     expect(labels("workshop", { ...account, evidence: true })).toContain("Datasets");
-    expect(labels("workshop", owner)).toEqual(["Plans", "Get the cards", "Swap cards", "Checklists", "Try a change", "Compare decks", "Lab runs", "Datasets"]);
+    expect(labels("workshop", owner)).toEqual(["Plans", "Get the cards", "Swap cards", "Checklists", "Print proxies", "Try a change", "Compare decks", "Lab runs", "Datasets"]);
     // Mythic Tools is listed only where the server can read Mythic Tools.
-    expect(labels("workshop", { ...owner, mythic: true })).toEqual(["Plans", "Get the cards", "Swap cards", "Checklists", "Try a change", "Compare decks", "Lab runs", "Datasets", "Mythic Tools"]);
+    expect(labels("workshop", { ...owner, mythic: true })).toEqual(["Plans", "Get the cards", "Swap cards", "Checklists", "Print proxies", "Try a change", "Compare decks", "Lab runs", "Datasets", "Mythic Tools"]);
     // Precons is the account's own table signed in and the public reference signed out.
     expect(sectionsFor(tab("decks"), account).map((s) => s.to)).toEqual(["/decks", "/decks/browse", "/lab", "/commanders", "/check"]);
     expect(sectionsFor(tab("decks"), guest).map((s) => s.to)).toEqual(["/decks", "/decks/browse", "/precons", "/commanders", "/check"]);
@@ -217,7 +217,7 @@ describe("the strip of a tab's pages", () => {
 
   it("lists the Workshop's simulation pages for every account, and Datasets for accounts that have one", () => {
     const plain = links(strip("/lab/runs"));
-    expect(plain).toEqual(["/decks/plans", "/decks/plans/get", "/decks/builds", "/decks/checklists", "/lab/try", "/lab/compare", "/lab/runs"]);
+    expect(plain).toEqual(["/decks/plans", "/decks/plans/get", "/decks/builds", "/decks/checklists", "/print", "/lab/try", "/lab/compare", "/lab/runs"]);
     expect(links(strip("/lab/runs", { id: "u1", power: true }))).toEqual(plain);
     expect(links(strip("/lab/runs", { id: "u1" }, [{ id: "playgroup-history" }]))).toContain("/lab/datasets");
     expect(links(strip("/lab/runs", { id: "u1", power: true, is_admin: true }))).toContain("/lab/datasets");

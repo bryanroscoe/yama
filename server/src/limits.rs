@@ -226,6 +226,10 @@ pub struct Limits {
     pub oauth_approve: RateLimiter,
     /// MPC Autofill image searches for a MakePlayingCards order (mpc.rs), per account.
     pub mpc_images: RateLimiter,
+    /// Print project saves and shares (print.rs), per account: the builder saves a second or two after each change.
+    pub print_saves: RateLimiter,
+    /// The print builder's card and printing lookups (print.rs), per account.
+    pub print_lookups: RateLimiter,
     /// Tool calls on `/mcp`, per account: an assistant at work makes a few dozen in a burst, a
     /// loop that never ends makes hundreds.
     pub mcp_calls: RateLimiter,
@@ -289,6 +293,8 @@ impl Default for Limits {
             oauth_token: RateLimiter::new("token requests from this address", 300, 10 * MINUTE),
             oauth_approve: RateLimiter::new("app sign-ins", 30, 10 * MINUTE),
             mpc_images: RateLimiter::new("print image searches", 30, 10 * MINUTE),
+            print_saves: RateLimiter::new("print project saves", 600, 10 * MINUTE),
+            print_lookups: RateLimiter::new("print card lookups", 300, 10 * MINUTE),
             mcp_calls: RateLimiter::new("tool calls", MCP_CALLS_PER_MINUTE, MINUTE),
             mcp_calls_daily: RateLimiter::new("tool calls today", MCP_CALLS_PER_DAY, DAY),
             new_guests_address: RateLimiter::new("guest games from this address today", 6, DAY),

@@ -18,6 +18,7 @@ const SECTIONS: Record<string, { title: string; lede: string; extra?: ReactNode 
   "decks/builds": { title: "Workshop", lede: "Sign in to print the changes between two lists of a deck." },
   "decks/research": { title: "Workshop", lede: "Sign in to see your plans." },
   "decks/plan": { title: "Workshop", lede: "Sign in to see your plans." },
+  print: { title: "Print proxies", lede: "Sign in to make proxy sheets to print at home, saved to your account." },
   decks: { title: "Decks", lede: "Sign in to save your decks." },
   collection: { title: "Collection", lede: "Sign in to track your cards." },
   play: { title: "Play online", lede: `Sign in to play Commander online. ${ALPHA_NOTE}` },

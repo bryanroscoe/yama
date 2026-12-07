@@ -1,0 +1,320 @@
+// Print projects: proxy sheets printed at home (ARCHITECTURE.md, "Printing proxies at home").
+//
+// A project is a list of cards, the image chosen for each face, a common card back and how the
+// sheets are laid out. Images are never stored by Yama: an MPC Autofill image is named by its
+// Google Drive file id and loads from MPC Autofill's image service at print time, a Scryfall one
+// by its printing's id, and a person's own upload stays in their browser (keyed by its SHA-256).
+// The server keeps the project (server/src/print.rs); the browser builds the PDF.
+
+/** Where one face's picture comes from. */
+export type ImageRef =
+  /** A community scan MPC Autofill indexes, by its Google Drive file id. */
+  | { src: "mpc"; id: string; name?: string; source?: string; dpi?: number | null }
+  /** A Scryfall printing's own picture, by the printing's id; `face` picks a double-faced card's side. */
+  | { src: "scryfall"; id: string; face?: "front" | "back"; set?: string; number?: string }
+  /** An image the person uploaded, kept in their browser only, by the SHA-256 of its bytes. */
+  | { src: "upload"; key: string; name?: string };
+
+/** One card line of a project: a card, how many copies, and the image for each face. */
+export interface PrintCard {
+  /** The line's own id (made by the client), so edits and the picker find it. */
+  id: string;
+  /** The card's name; a double-faced card's front face, or the whole name ("A // B"). */
+  name: string;
+  /** Copies printed, 1 to MAX_COPIES. */
+  count: number;
+  oracleId?: string | null;
+  /** The front's picture; null until one is chosen. */
+  front: ImageRef | null;
+  /** A double-faced card's back face, by name: its picture is looked up like a front's. */
+  backName?: string | null;
+  /** This card's own back (a double-faced card's back face, or a custom back); none: the project's back. */
+  back?: ImageRef | null;
+  /** A token: MPC Autofill files tokens apart from cards. */
+  token?: boolean;
+  /** This card's bleed, when it isn't the project's (mm; 0 for none). */
+  bleed?: number | null;
+  /** For sorting and filtering: type line, mana value, colors (WUBRG letters). */
+  type?: string;
+  mv?: number;
+  colors?: string;
+}
+
+export const PAGE_SIZES = {
+  letter: { label: "Letter (8.5 × 11 in)", w: 215.9, h: 279.4 },
+  legal: { label: "Legal (8.5 × 14 in)", w: 215.9, h: 355.6 },
+  tabloid: { label: "Tabloid (11 × 17 in)", w: 279.4, h: 431.8 },
+  superb: { label: "Super B (13 × 19 in)", w: 330.2, h: 482.6 },
+  a4: { label: "A4 (210 × 297 mm)", w: 210, h: 297 },
+  a3: { label: "A3 (297 × 420 mm)", w: 297, h: 420 },
+} as const;
+export type PageSize = keyof typeof PAGE_SIZES | "custom";
+
+export const CARD_SIZES = {
+  standard: { label: "Magic (63 × 88 mm)", w: 63, h: 88 },
+  poker: { label: "Poker (2.5 × 3.5 in)", w: 63.5, h: 88.9 },
+  japanese: { label: "Japanese (59 × 86 mm)", w: 59, h: 86 },
+} as const;
+export type CardSize = keyof typeof CARD_SIZES | "custom";
+
+/** Resolutions a PDF can be built at, dots per inch of the card. MPC Autofill serves each. */
+export const DPIS = [300, 600, 800, 1200] as const;
+export type Dpi = (typeof DPIS)[number];
+
+/** How missing bleed is made: the edge pixels stretched outward, mirrored, or plain black. */
+export const BLEED_FILLS = ["edge", "mirror", "black"] as const;
+export type BleedFill = (typeof BLEED_FILLS)[number];
+
+export const SORTS = ["added", "name", "type", "color", "mv"] as const;
+export type Sort = (typeof SORTS)[number];
+
+export interface PrintSettings {
+  page: PageSize;
+  /** The page's size in mm, portrait; used as is for "custom". */
+  pageW: number;
+  pageH: number;
+  landscape: boolean;
+  card: CardSize;
+  cardW: number;
+  cardH: number;
+  /** Columns and rows of cards; null fits as many as the page holds. */
+  columns: number | null;
+  rows: number | null;
+  /** Space between cards' bleed edges, mm. */
+  gapX: number;
+  gapY: number;
+  /** Moves the whole grid, mm (right and down). */
+  offsetX: number;
+  offsetY: number;
+  /** Moves the backs on their own, mm, to match a printer's duplex drift. */
+  backOffsetX: number;
+  backOffsetY: number;
+  /** Bleed printed around each card, mm. */
+  bleed: number;
+  bleedFill: BleedFill;
+  /** Cut guides on each card: none, short marks at its corners, or lines along its edges across the page. */
+  guides: "none" | "corners" | "lines";
+  /** Ticks in the page margin in line with every cut. */
+  marginMarks: boolean;
+  guideStyle: "solid" | "dashed";
+  /** #rrggbb */
+  guideColor: string;
+  /** Points. */
+  guideWidth: number;
+  /** Corner marks' length, mm. */
+  guideLength: number;
+  /** Guides on the back pages too. */
+  guidesOnBacks: boolean;
+  /** Registration marks for a cutting machine. */
+  registration: "none" | "silhouette";
+  /** The marks' distance from the page edge, mm. */
+  registrationInset: number;
+  /** Which edge a duplex printer turns the sheet on. */
+  flip: "long" | "short";
+  dpi: Dpi;
+  /** The source tried first for a card without a picture. */
+  prefer: "mpc" | "scryfall";
+  sort: Sort;
+  /** Slots left empty on every page (0-based, row by row). */
+  skip: number[];
+  /** Rounded corners on the cut template, as a real card has. */
+  roundCorners: boolean;
+}
+
+export interface PrintProject {
+  v: 1;
+  name: string;
+  cards: PrintCard[];
+  /** The common card back; null prints no backs. */
+  back: ImageRef | null;
+  settings: PrintSettings;
+}
+
+export const MAX_CARDS = 1000;
+export const MAX_COPIES = 100;
+export const MAX_NAME = 150;
+export const MAX_TITLE = 200;
+
+export const DEFAULT_SETTINGS: PrintSettings = {
+  page: "letter",
+  pageW: PAGE_SIZES.letter.w,
+  pageH: PAGE_SIZES.letter.h,
+  landscape: false,
+  card: "standard",
+  cardW: CARD_SIZES.standard.w,
+  cardH: CARD_SIZES.standard.h,
+  columns: null,
+  rows: null,
+  gapX: 0,
+  gapY: 0,
+  offsetX: 0,
+  offsetY: 0,
+  backOffsetX: 0,
+  backOffsetY: 0,
+  bleed: 1,
+  bleedFill: "edge",
+  guides: "corners",
+  marginMarks: true,
+  guideStyle: "solid",
+  guideColor: "#808080",
+  guideWidth: 0.5,
+  guideLength: 4,
+  guidesOnBacks: false,
+  registration: "none",
+  registrationInset: 10,
+  flip: "long",
+  dpi: 800,
+  prefer: "mpc",
+  sort: "added",
+  skip: [],
+  roundCorners: true,
+};
+
+export function newProject(name = "Untitled proxies"): PrintProject {
+  return { v: 1, name, cards: [], back: null, settings: { ...DEFAULT_SETTINGS } };
+}
+
+/** A Google Drive file id, as MPC Autofill names an image. */
+export const isDriveId = (id: unknown): id is string => typeof id === "string" && /^[A-Za-z0-9_-]{20,80}$/.test(id);
+/** A Scryfall id (a UUID). */
+export const isScryfallId = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id);
+/** The key of an upload: the SHA-256 of its bytes in hex. */
+export const isUploadKey = (k: unknown): k is string => typeof k === "string" && /^[0-9a-f]{64}$/.test(k);
+
+const num = (v: unknown, lo: number, hi: number, dflt: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt);
+const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : undefined);
+const oneOf = <T extends string | number>(v: unknown, all: readonly T[], dflt: T): T => (all.includes(v as T) ? (v as T) : dflt);
+
+/** An image reference as stored, or null when it isn't one. */
+export function cleanImage(v: unknown): ImageRef | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  if (o.src === "mpc" && isDriveId(o.id)) {
+    const dpi = typeof o.dpi === "number" && Number.isFinite(o.dpi) ? Math.round(o.dpi) : null;
+    return { src: "mpc", id: o.id, name: str(o.name, 300), source: str(o.source, 200), dpi };
+  }
+  if (o.src === "scryfall" && isScryfallId(o.id)) {
+    return { src: "scryfall", id: o.id, face: o.face === "back" ? "back" : "front", set: str(o.set, 10), number: str(o.number, 20) };
+  }
+  if (o.src === "upload" && isUploadKey(o.key)) return { src: "upload", key: o.key, name: str(o.name, 300) };
+  return null;
+}
+
+/** Settings as stored, each field in range and every missing one at its default. */
+export function cleanSettings(v: unknown): PrintSettings {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const d = DEFAULT_SETTINGS;
+  const page = oneOf(o.page, [...(Object.keys(PAGE_SIZES) as (keyof typeof PAGE_SIZES)[]), "custom"], d.page);
+  const card = oneOf(o.card, [...(Object.keys(CARD_SIZES) as (keyof typeof CARD_SIZES)[]), "custom"], d.card);
+  const preset = page === "custom" ? null : PAGE_SIZES[page];
+  const cardPreset = card === "custom" ? null : CARD_SIZES[card];
+  const grid = (x: unknown) => (typeof x === "number" && Number.isInteger(x) && x >= 1 && x <= 20 ? x : null);
+  const color = typeof o.guideColor === "string" && /^#[0-9a-fA-F]{6}$/.test(o.guideColor) ? o.guideColor.toLowerCase() : d.guideColor;
+  return {
+    page,
+    pageW: preset ? preset.w : num(o.pageW, 50, 1500, d.pageW),
+    pageH: preset ? preset.h : num(o.pageH, 50, 1500, d.pageH),
+    landscape: o.landscape === true,
+    card,
+    cardW: cardPreset ? cardPreset.w : num(o.cardW, 20, 300, d.cardW),
+    cardH: cardPreset ? cardPreset.h : num(o.cardH, 20, 300, d.cardH),
+    columns: grid(o.columns),
+    rows: grid(o.rows),
+    gapX: num(o.gapX, 0, 50, d.gapX),
+    gapY: num(o.gapY, 0, 50, d.gapY),
+    offsetX: num(o.offsetX, -50, 50, d.offsetX),
+    offsetY: num(o.offsetY, -50, 50, d.offsetY),
+    backOffsetX: num(o.backOffsetX, -50, 50, d.backOffsetX),
+    backOffsetY: num(o.backOffsetY, -50, 50, d.backOffsetY),
+    bleed: num(o.bleed, 0, 5, d.bleed),
+    bleedFill: oneOf(o.bleedFill, BLEED_FILLS, d.bleedFill),
+    guides: oneOf(o.guides, ["none", "corners", "lines"] as const, d.guides),
+    marginMarks: typeof o.marginMarks === "boolean" ? o.marginMarks : d.marginMarks,
+    guideStyle: oneOf(o.guideStyle, ["solid", "dashed"] as const, d.guideStyle),
+    guideColor: color,
+    guideWidth: num(o.guideWidth, 0.1, 4, d.guideWidth),
+    guideLength: num(o.guideLength, 1, 20, d.guideLength),
+    guidesOnBacks: o.guidesOnBacks === true,
+    registration: oneOf(o.registration, ["none", "silhouette"] as const, d.registration),
+    registrationInset: num(o.registrationInset, 5, 30, d.registrationInset),
+    flip: oneOf(o.flip, ["long", "short"] as const, d.flip),
+    dpi: oneOf<Dpi>(o.dpi, DPIS, d.dpi),
+    prefer: oneOf(o.prefer, ["mpc", "scryfall"] as const, d.prefer),
+    sort: oneOf(o.sort, SORTS, d.sort),
+    skip: Array.isArray(o.skip) ? [...new Set(o.skip.filter((x): x is number => typeof x === "number" && Number.isInteger(x) && x >= 0 && x < 400))].sort((a, b) => a - b) : [],
+    roundCorners: typeof o.roundCorners === "boolean" ? o.roundCorners : d.roundCorners,
+  };
+}
+
+/** A card line as stored, or null when it isn't one. */
+export function cleanCard(v: unknown): PrintCard | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const name = typeof o.name === "string" ? o.name.trim().slice(0, MAX_NAME) : "";
+  const id = typeof o.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(o.id) ? o.id : null;
+  if (!name || !id) return null;
+  const count = typeof o.count === "number" && Number.isInteger(o.count) ? Math.min(MAX_COPIES, Math.max(1, o.count)) : 1;
+  const card: PrintCard = { id, name, count, front: cleanImage(o.front) };
+  if (typeof o.oracleId === "string" && o.oracleId.length <= 64) card.oracleId = o.oracleId;
+  if (typeof o.backName === "string" && o.backName.trim()) card.backName = o.backName.trim().slice(0, MAX_NAME);
+  if (o.back !== undefined) card.back = cleanImage(o.back);
+  if (o.token === true) card.token = true;
+  if (typeof o.bleed === "number" && Number.isFinite(o.bleed)) card.bleed = Math.min(5, Math.max(0, o.bleed));
+  if (typeof o.type === "string") card.type = o.type.slice(0, 200);
+  if (typeof o.mv === "number" && Number.isFinite(o.mv)) card.mv = o.mv;
+  if (typeof o.colors === "string") card.colors = o.colors.replace(/[^WUBRGC]/g, "").slice(0, 6);
+  return card;
+}
+
+/** A project as stored or sent, made safe to use: unknown fields dropped, the rest in range. */
+export function cleanProject(v: unknown): PrintProject {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const seen = new Set<string>();
+  const cards = (Array.isArray(o.cards) ? o.cards : [])
+    .map(cleanCard)
+    .filter((c): c is PrintCard => !!c && !seen.has(c.id) && !!seen.add(c.id))
+    .slice(0, MAX_CARDS);
+  return {
+    v: 1,
+    name: (typeof o.name === "string" && o.name.trim() ? o.name.trim() : "Untitled proxies").slice(0, MAX_TITLE),
+    cards,
+    back: cleanImage(o.back),
+    settings: cleanSettings(o.settings),
+  };
+}
+
+/** Copies the project prints. */
+export const cardCount = (p: { cards: PrintCard[] }) => p.cards.reduce((n, c) => n + c.count, 0);
+
+/** The image printed on a card's back: its own, else the project's. */
+export const backOf = (p: PrintProject, c: PrintCard): ImageRef | null => (c.back !== undefined && c.back !== null ? c.back : c.backName ? null : p.back);
+
+/** Whether a card has a back face of its own that still needs a picture. */
+export const needsBack = (c: PrintCard) => !!c.backName && !c.back;
+
+const WUBRG = "WUBRG";
+const colorRank = (colors: string | undefined) => {
+  const c = (colors ?? "").replace(/C/g, "");
+  if (!c) return 6; // colorless last
+  if (c.length > 1) return 5; // multicolor before colorless
+  return WUBRG.indexOf(c);
+};
+const typeRank = (type: string | undefined) => {
+  const t = (type ?? "").split(" // ")[0] ?? "";
+  const order = ["Token", "Creature", "Planeswalker", "Battle", "Instant", "Sorcery", "Artifact", "Enchantment", "Land"];
+  const i = order.findIndex((o) => t.includes(o));
+  return i < 0 ? order.length : i;
+};
+
+/** The cards in the order the sheets print them. */
+export function sorted(cards: PrintCard[], sort: Sort): PrintCard[] {
+  if (sort === "added") return cards;
+  const by = (a: PrintCard, b: PrintCard) => a.name.localeCompare(b.name);
+  const key: Record<Exclude<Sort, "added">, (a: PrintCard, b: PrintCard) => number> = {
+    name: by,
+    type: (a, b) => typeRank(a.type) - typeRank(b.type) || by(a, b),
+    color: (a, b) => colorRank(a.colors) - colorRank(b.colors) || by(a, b),
+    mv: (a, b) => (a.mv ?? 0) - (b.mv ?? 0) || by(a, b),
+  };
+  return [...cards].sort(key[sort]);
+}

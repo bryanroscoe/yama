@@ -1,0 +1,427 @@
+/* Print proxies (print/): the projects list, the builder and a shared project. The sheet itself
+   is paper: white, the cards and guides on it as they print. */
+
+.pp-lede {
+  max-width: 70ch;
+}
+
+.pp-rows,
+.pp-lines,
+.pp-choices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pp-rows {
+  display: grid;
+  gap: var(--s-1);
+  margin-top: var(--s-3);
+}
+
+.pp-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-list);
+  padding: var(--s-1) var(--s-2);
+}
+
+.pp-row-link {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--s-2);
+  color: inherit;
+  text-decoration: none;
+  min-width: 0;
+}
+
+.pp-row-text,
+.pp-line-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pp-row-text b,
+.pp-line-text b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A picture: a card's proportions, its corners round like a card's. */
+.pp-img {
+  display: block;
+  aspect-ratio: 63 / 88;
+  width: 100%;
+  object-fit: cover;
+  border-radius: var(--card-radius);
+  background: var(--raised);
+}
+
+.pp-img-none {
+  display: grid;
+  place-items: center;
+  color: var(--dim);
+  font-size: var(--t-xs);
+  text-align: center;
+  border: 1px dashed var(--line);
+  padding: 2px;
+}
+
+.pp-row-pic {
+  width: 44px;
+  flex: none;
+}
+
+/* ── the builder ─────────────────────────────────────────────────────── */
+
+.pp-name {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-input);
+  padding: 0 var(--s-1);
+  margin-left: calc(-1 * var(--s-1));
+  width: min(100%, 22ch);
+}
+
+.pp-name:hover,
+.pp-name:focus-visible {
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+.pp-status {
+  margin: 0;
+}
+
+.pp-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  background: var(--warn-tint);
+  border-radius: var(--r-list);
+  padding: var(--s-2) var(--s-3);
+  margin-bottom: var(--s-3);
+}
+
+.pp-workspace {
+  display: grid;
+  gap: var(--s-3);
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+
+.pp-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  padding: var(--s-3);
+  min-width: 0;
+}
+
+.pp-panel-sheets {
+  display: grid;
+  gap: var(--s-2);
+  justify-items: center;
+}
+
+.pp-sheet-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  width: 100%;
+}
+
+/* The page, in proportion: paper white, as it prints. */
+.pp-page {
+  position: relative;
+  margin: 0;
+  width: 100%;
+  max-width: min(100%, 720px);
+  background: #fff;
+  border-radius: 2px;
+  box-shadow: var(--art-shadow);
+  overflow: hidden;
+}
+
+.pp-slot,
+.pp-skipped {
+  position: absolute;
+  overflow: hidden;
+}
+
+.pp-slot {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: #1a1a1a;
+  min-height: 0;
+  min-width: 0;
+  cursor: pointer;
+}
+
+span.pp-slot {
+  cursor: default;
+}
+
+.pp-slot:hover,
+.pp-slot:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: -2px;
+  z-index: 2;
+}
+
+.pp-slot-img {
+  position: absolute;
+  max-width: none;
+  border-radius: 0;
+  aspect-ratio: auto;
+}
+
+.pp-slot-img.pp-img-none {
+  background: #2a2a2a;
+  color: #bbb;
+  border: 0;
+}
+
+.pp-skipped {
+  border: 1px dashed #c8c8c8;
+}
+
+.pp-guides {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* Cards: the add form and the lines. */
+.pp-cards,
+.pp-add,
+.pp-layout {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.pp-add textarea {
+  width: 100%;
+  font-family: var(--mono);
+  font-size: var(--t-sm);
+}
+
+.pp-from-deck,
+.pp-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--s-1);
+}
+
+.pp-from-deck > label,
+.pp-search > label {
+  flex: 1 1 12rem;
+}
+
+.pp-lines {
+  display: grid;
+  gap: var(--s-1);
+}
+
+.pp-line,
+.pp-back {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s-1);
+  padding: var(--s-1);
+  border-radius: var(--r-tile);
+  background: var(--raised);
+}
+
+.pp-back {
+  grid-template-columns: auto minmax(0, 1fr);
+  margin-top: var(--s-2);
+}
+
+.pp-line-text {
+  grid-column: 3;
+}
+
+.pp-line-pic {
+  display: block;
+  width: 48px;
+  padding: 0;
+  border: 0;
+  background: none;
+  min-height: 0;
+  border-radius: var(--card-radius);
+}
+
+.pp-line-pic.is-back {
+  width: 36px;
+}
+
+.pp-line-count {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pp-line-more {
+  grid-column: 1 / -1;
+}
+
+/* Layout: groups that fold, pairs of number fields side by side. */
+.pp-group .details-body {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.pp-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--s-1);
+}
+
+.pp-num input {
+  width: 100%;
+}
+
+.pp-num input[type="color"] {
+  min-height: var(--target);
+  padding: 2px;
+}
+
+.pp-slots {
+  border: 1px solid var(--line);
+  border-radius: var(--r-tile);
+  padding: var(--s-1) var(--s-2);
+  margin: 0;
+}
+
+.pp-slot-grid {
+  display: grid;
+  gap: 2px var(--s-2);
+}
+
+/* The picture picker. */
+.pp-picker-head {
+  display: flex;
+  gap: var(--s-3);
+  align-items: flex-start;
+  margin-bottom: var(--s-2);
+}
+
+.pp-picker-current {
+  width: 120px;
+  flex: none;
+}
+
+.pp-picker-now {
+  display: grid;
+  gap: var(--s-1);
+}
+
+.pp-picker-body {
+  margin-top: var(--s-2);
+  display: grid;
+  gap: var(--s-2);
+}
+
+.pp-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: var(--s-2);
+}
+
+.pp-choice {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 4px;
+  border: 2px solid transparent;
+  border-radius: var(--r-tile);
+  background: var(--raised);
+  min-height: 0;
+  text-align: left;
+}
+
+.pp-choice.is-chosen {
+  border-color: var(--text);
+}
+
+.pp-choice-facts {
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+
+.pp-upload {
+  display: grid;
+  gap: var(--s-2);
+  justify-items: start;
+}
+
+/* Printing. */
+.pp-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.pp-progress progress {
+  flex: 1 1 12rem;
+}
+
+.pp-link code {
+  overflow-wrap: anywhere;
+}
+
+.pp-credit {
+  margin-top: var(--s-4);
+}
+
+@media (min-width: 900px) {
+  .pp-workspace {
+    grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+  }
+
+  .pp-panel-layout {
+    grid-column: 1 / -1;
+  }
+
+  .pp-workspace-shared {
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
+  }
+}
+
+@media (min-width: 1200px) {
+  .pp-workspace {
+    grid-template-columns: minmax(280px, 340px) minmax(0, 1fr) minmax(260px, 320px);
+  }
+
+  .pp-panel-layout {
+    grid-column: auto;
+  }
+
+  .pp-panel-cards,
+  .pp-panel-layout {
+    max-height: calc(100vh - 160px);
+    overflow: auto;
+  }
+}
