@@ -11,6 +11,9 @@ import { defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, type
 import { matchingProfile } from "./ExportDialog";
 import { newLineId } from "./fill";
 
+/** A new profile's id: 32 letters and digits, so a project can name it in its settings (at most 32 characters a value). */
+const newProfileId = () => newLineId().replace(/-/g, "").slice(0, 32);
+
 type Update = (f: (s: PrintSettings) => PrintSettings, group?: string) => void;
 
 function Num({ label, value, onChange, min, max, step = 0.5, unit = "mm" }: { label: string; value: number; onChange: (v: number) => void; min: number; max: number; step?: number; unit?: string }) {
@@ -180,7 +183,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
         <ProfileForm key={draft.nonce} draft={draft} onDone={() => setDraft(null)} />
       ) : (
         <ActionBar>
-          <Button size="small" onClick={() => setDraft({ nonce: Date.now(), id: newLineId(), name: "", printer: "", paper: "", notes: "", default: !profiles.length, settings: s })}>
+          <Button size="small" onClick={() => setDraft({ nonce: Date.now(), id: newProfileId(), name: "", printer: "", paper: "", notes: "", default: !profiles.length, settings: s })}>
             Save these settings as a profile
           </Button>
           <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...DEFAULT_SETTINGS, sort: x.sort }))}>

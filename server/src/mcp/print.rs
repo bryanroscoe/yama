@@ -316,7 +316,13 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
             let mut lines: Vec<Wanted> = Vec::new();
             for board in [crate::decks::Board::Commander, crate::decks::Board::Main] {
                 for c in cards.iter().filter(|c| c.board == board) {
-                    lines.push(Wanted { name: c.name.clone(), qty: c.qty.clamp(1, print::MAX_COPIES), set: None, number: None });
+                    // More copies than a line holds (a deck may have 150 Islands): more lines.
+                    let mut left = c.qty.max(1);
+                    while left > 0 {
+                        let n = left.min(print::MAX_COPIES);
+                        lines.push(Wanted { name: c.name.clone(), qty: n, set: None, number: None });
+                        left -= n;
+                    }
                 }
             }
             (Some(deck), format!("{name} proxies"), lines)

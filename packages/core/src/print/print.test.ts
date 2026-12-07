@@ -101,6 +101,8 @@ describe("the grid", () => {
     // A project saved before back faces could go beside keeps them behind; a new one puts them beside.
     expect(cleanProject({ settings: { page: "a4" } }).settings.dfcBacks).toBe("behind");
     expect(cleanProject({}).settings.dfcBacks).toBe("beside");
+    // A profile's id (32 letters and digits) survives, so the print log names the profile used.
+    expect(cleanProject({ settings: { profileId: "0123456789abcdef0123456789abcdef" } }).settings.profileId).toBe("0123456789abcdef0123456789abcdef");
   });
 
   it("pages the copies in print order past the empty slots", () => {
