@@ -33,9 +33,9 @@ import { newLineId } from "./fill";
 import { getUpload } from "./images";
 import { alignmentPdf, buildPdf, buildZip, cutTemplate, fileName, type Progress, type Report } from "./render";
 
-/** A profile whose settings are the project's (its sheet order aside): the one this print used. */
+/** A profile whose settings are the project's (its sheet order and empty slots aside, which "Use it" keeps): the one this print used. */
 export function matchingProfile(s: PrintSettings, profiles: Profile[]): Profile | null {
-  const key = (x: PrintSettings) => JSON.stringify({ ...x, sort: "added" });
+  const key = (x: PrintSettings) => JSON.stringify({ ...x, sort: "added", skip: [] });
   return profiles.find((p) => key(cleanSettings(p.settings)) === key(s)) ?? null;
 }
 
