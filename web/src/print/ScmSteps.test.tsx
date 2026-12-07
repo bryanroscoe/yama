@@ -106,4 +106,28 @@ describe("cutting with Silhouette Card Maker", () => {
     });
     expect(s.cutMaterial).toBe("Cardstock Plain");
   });
+
+  it("lets a cut setting be retyped through a number out of range", async () => {
+    let s = letter({ cutForce: 30 });
+    const set = vi.fn((f: (x: PrintSettings) => PrintSettings) => {
+      s = cleanSettings(f(s));
+    });
+    await show(<LayoutPanel settings={s} set={set} />);
+    const input = [...host.querySelectorAll(".pp-num")].find((f) => f.textContent?.startsWith("Force"))!.querySelector("input")!;
+    const type = async (value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await show(<LayoutPanel settings={s} set={set} />);
+    };
+    // Deleting the 3 of 30 leaves 0, out of range: kept as typed, the setting unchanged.
+    await type("0");
+    expect(s.cutForce).toBe(30);
+    expect(input.value).toBe("0");
+    await type("20");
+    expect(s.cutForce).toBe(20);
+    await type("");
+    expect(s.cutForce).toBeNull();
+  });
 });

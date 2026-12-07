@@ -33,6 +33,7 @@ export function SheetPreview({
   // On the backs, as they print: turned half way round when the printer mirrors rows, and by the backs' own turn.
   const turned = side === "back" && backsTurned(g);
   const turn = side === "back" && s.backRotate ? { transform: `rotate(${s.backRotate}deg)` } : undefined;
+  const filled = new Set(placed.map((pl) => pl.slot));
   return (
     <figure className="pp-page" style={{ aspectRatio: `${W} / ${H}`, ...turn }} aria-label={label}>
       {/* Slots left empty, outlined faintly so the grid reads. */}
@@ -49,7 +50,7 @@ export function SheetPreview({
         const ext = Math.max(thumbExtent(face?.src), 0);
         // As the PDF clips it: on the backs, the outer cards reach further past the sheet's edge,
         // shown here as far as the thumbnail itself reaches (the PDF's picture is made to reach).
-        const area = printedArea(g, s, pl.slot, side, bleed);
+        const area = printedArea(g, s, pl.slot, side, bleed, filled);
         const reach = Math.max(bleed, ext);
         const l = Math.min(trim.x - area.x, reach);
         const t = Math.min(trim.y - area.y, reach);

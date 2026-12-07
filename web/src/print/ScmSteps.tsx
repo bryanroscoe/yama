@@ -28,6 +28,8 @@ export function ScmSteps({ s }: { s: PrintSettings }) {
   const paper = s.page === "custom" ? "" : PAGE_SIZES[s.page].label.replace(/ \(.*$/, "");
   const three = s.scmMarks === 3;
   const cut = cutWords(s);
+  // Over 12 inches either way, Silhouette Card Maker's template is on a 12 × 24 in mat.
+  const bigMat = Math.max(g.pageW, g.pageH) > 304.8 + 0.01;
   return (
     <ol className="small pp-tips">
       <li>
@@ -72,7 +74,8 @@ export function ScmSteps({ s }: { s: PrintSettings }) {
         . A few millimetres off means the print was scaled, and the cuts will drift.
       </li>
       <li>
-        Put it on the mat <b>fronts up</b> (the marks are on the fronts){found.layout.landscape ? ", sideways, its long edge going into the machine first," : ""} with the{" "}
+        Put it on {bigMat ? "a 12 × 24 in mat" : "the mat"} <b>fronts up</b> (the marks are on the fronts)
+        {found.layout.landscape && !bigMat ? ", sideways, its long edge going into the machine first," : bigMat ? ", turned as Studio shows it on the mat," : ""} with the{" "}
         {three ? "square" : "Ls"} where Studio shows {three ? "it" : "them"},{" "}
         {s.scmBorderless
           ? `${SCM_BORDERLESS_MAT} mm in from the grid's top and left edges, not against them: the borderless template's page is 13 mm larger each way.`

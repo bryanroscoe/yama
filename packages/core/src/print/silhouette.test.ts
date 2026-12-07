@@ -7,6 +7,7 @@ import {
   DEFAULT_SETTINGS,
   frontCell,
   grid,
+  guideLines,
   layoutWarnings,
   PAGE_SIZES,
   paginate,
@@ -225,6 +226,32 @@ describe("the backs' outer bleed", () => {
     // Four corner cards reach 2 mm further on two sides, the four between them on one.
     const extra = clips.map((c) => Math.round(((c.w + c.h) / 72) * 25.4 - (63 + 88 + 4 * s.bleed)));
     expect(extra.sort()).toEqual([2, 2, 2, 2, 4, 4, 4, 4]);
+  });
+
+  it("reaches past an empty slot's side too, on a sheet the cards don't fill", () => {
+    const s = on("letter", "standard", { backOuterBleed: 2 });
+    // 4 cards: the front's top row, the back's bottom row, with nothing above them.
+    const project = { v: 1 as const, name: "Test", cards: [{ id: "a", name: "A", count: 4, front: null }], back: { src: "mpc" as const, id: "x".repeat(33), dpi: 1200 }, settings: s };
+    const [, back] = sheetPages(project, "duplex", () => ({ key: "k", extent: { l: 4, t: 4, r: 4, b: 4 } }));
+    const clips = back!.ops.filter((o) => o.op === "image").map((o) => (o as { clip: { w: number; h: number } }).clip);
+    const extra = clips.map((c) => Math.round(((c.w + c.h) / 72) * 25.4 - (63 + 88 + 4 * s.bleed)));
+    // The two ends: their outer side, top and bottom; the two between: top and bottom.
+    expect(extra.sort()).toEqual([4, 4, 6, 6]);
+  });
+
+  it("keeps the backs' margin ticks clear of their outer bleed", () => {
+    const s = { ...DEFAULT_SETTINGS, guidesOnBacks: true, marginMarks: true, backOuterBleed: 2 };
+    const g = grid(s);
+    const slots = Array.from({ length: g.perPage }, (_, i) => i);
+    const areas = slots.map((i) => printedArea(g, s, i, "back", s.bleed));
+    const top = Math.min(...areas.map((a) => a.y));
+    const left = Math.min(...areas.map((a) => a.x));
+    const ticks = guideLines(g, s, slots, "back").filter((l) => l.y1 === 0 || l.x1 === 0);
+    expect(ticks.length).toBeGreaterThan(0);
+    for (const t of ticks) {
+      if (t.y1 === 0 && t.x1 === t.x2) expect(t.y2).toBeLessThan(top);
+      if (t.x1 === 0 && t.y1 === t.y2) expect(t.x2).toBeLessThan(left);
+    }
   });
 
   it("keeps the noted cut settings, in Silhouette Studio's ranges", () => {

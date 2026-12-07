@@ -287,8 +287,10 @@ function ScmPanel({ settings: s, set }: { settings: PrintSettings; set: Update }
 }
 
 /** Silhouette Studio's cut settings that worked for this paper, kept with the project and its print profile. */
-function CutSettings({ settings: s, set }: { settings: PrintSettings; set: Update }) {
-  const opt = (key: "cutDepth" | "cutForce" | "cutSpeed" | "cutPasses", label: string, max: number) => (
+/** A whole number Silhouette Studio takes, or blank: what's typed stays as typed until the field is left. */
+function OptNum({ label, value, onChange, max }: { label: string; value: number | null; onChange: (v: number | null) => void; max: number }) {
+  const [text, setText] = useState<string | null>(null);
+  return (
     <Field label={`${label} (1 to ${max})`} className="pp-num">
       <input
         type="number"
@@ -296,14 +298,27 @@ function CutSettings({ settings: s, set }: { settings: PrintSettings; set: Updat
         min={1}
         max={max}
         step={1}
-        value={s[key] ?? ""}
+        value={text ?? (value == null ? "" : String(value))}
         onChange={(e) => {
+          setText(e.target.value);
           const v = Number(e.target.value);
-          const next = e.target.value.trim() === "" || !Number.isFinite(v) ? null : Math.round(Math.min(max, Math.max(1, v)));
-          set((x) => ({ ...x, [key]: next }), key);
+          // Blank clears it; a number in range is kept at once; one out of range waits for the field to be left.
+          if (e.target.value.trim() === "") onChange(null);
+          else if (Number.isFinite(v) && v >= 1 && v <= max) onChange(Math.round(v));
+        }}
+        onBlur={(e) => {
+          const v = Number(e.target.value);
+          if (e.target.value.trim() !== "" && Number.isFinite(v)) onChange(Math.round(Math.min(max, Math.max(1, v))));
+          setText(null);
         }}
       />
     </Field>
+  );
+}
+
+function CutSettings({ settings: s, set }: { settings: PrintSettings; set: Update }) {
+  const opt = (key: "cutDepth" | "cutForce" | "cutSpeed" | "cutPasses", label: string, max: number) => (
+    <OptNum label={label} value={s[key]} max={max} onChange={(v) => set((x) => ({ ...x, [key]: v }), key)} />
   );
   return (
     <fieldset className="pp-cut">
@@ -376,7 +391,7 @@ export function LayoutPanel({ settings: s, set }: { settings: PrintSettings; set
       {warnings.map((w) => (
         <p key={w} className="small">
           <StatusPill tone="warn">Check</StatusPill> {w}{" "}
-          {w === alphaBandWords(banded) && (
+          {banded.length > 0 && w === alphaBandWords(banded) && (
             <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...x, scmMarks: 3 }), "scmMarks")}>
               Use 3 marks
             </Button>

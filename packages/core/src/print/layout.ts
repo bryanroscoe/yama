@@ -120,24 +120,27 @@ export const cellOf = (g: Grid, s: PrintSettings, slot: number, side: "front" | 
 export const trimOf = (cell: Rect, s: PrintSettings): Rect => ({ x: cell.x + s.bleed, y: cell.y + s.bleed, w: s.cardW, h: s.cardH });
 
 /**
- * What of a slot's picture prints: its card and `bleed` around it, and on the backs, where the
- * card sits on the sheet's outside, `backOuterBleed` more past that edge. The cut follows the
+ * What of a slot's picture prints: its card and `bleed` around it, and on the backs, on each side
+ * with no card beside it (the sheet's outside, or a slot left empty: `filled` lists the sheet's
+ * cards, all slots when not given), `backOuterBleed` more past that edge. The cut follows the
  * fronts, so a back that shifts when the sheet goes through the printer again would show white
  * there; between cards the next card's back covers it.
  */
-export function printedArea(g: Grid, s: PrintSettings, slot: number, side: "front" | "back", bleed: number): Rect {
+export function printedArea(g: Grid, s: PrintSettings, slot: number, side: "front" | "back", bleed: number, filled?: ReadonlySet<number>): Rect {
   const trim = trimOf(cellOf(g, s, slot, side), s);
   const e = { l: bleed, t: bleed, r: bleed, b: bleed };
   if (side === "back" && s.backOuterBleed > 0) {
     const row = Math.floor(slot / g.cols);
     const col = slot % g.cols;
-    // Where the slot lands on the back: its column mirrored, or its row.
+    // Where the slot lands on the back: its column mirrored, or its row; and back from there.
     const c = g.mirrorColumns ? g.cols - 1 - col : col;
     const r = g.mirrorColumns ? row : g.rows - 1 - row;
-    if (c === 0) e.l += s.backOuterBleed;
-    if (c === g.cols - 1) e.r += s.backOuterBleed;
-    if (r === 0) e.t += s.backOuterBleed;
-    if (r === g.rows - 1) e.b += s.backOuterBleed;
+    const frontSlot = (bc: number, br: number) => (g.mirrorColumns ? br * g.cols + (g.cols - 1 - bc) : (g.rows - 1 - br) * g.cols + bc);
+    const open = (bc: number, br: number) => bc < 0 || br < 0 || bc >= g.cols || br >= g.rows || (!!filled && !filled.has(frontSlot(bc, br)));
+    if (open(c - 1, r)) e.l += s.backOuterBleed;
+    if (open(c + 1, r)) e.r += s.backOuterBleed;
+    if (open(c, r - 1)) e.t += s.backOuterBleed;
+    if (open(c, r + 1)) e.b += s.backOuterBleed;
   }
   return { x: trim.x - e.l, y: trim.y - e.t, w: trim.w + e.l + e.r, h: trim.h + e.t + e.b };
 }
@@ -250,10 +253,12 @@ function rawGuides(g: Grid, s: PrintSettings, slots: number[], side: "front" | "
   // The columns' and rows' cut lines on this side.
   const xs = [...new Set(trims.flatMap((t) => [t.x, t.x + t.w]).map((v) => Math.round(v * 1000) / 1000))].sort((a, b) => a - b);
   const ys = [...new Set(trims.flatMap((t) => [t.y, t.y + t.h]).map((v) => Math.round(v * 1000) / 1000))].sort((a, b) => a - b);
-  const left = Math.min(...cells.map((c) => c.x));
-  const right = Math.max(...cells.map((c) => c.x + c.w));
-  const top = Math.min(...cells.map((c) => c.y));
-  const bottom = Math.max(...cells.map((c) => c.y + c.h));
+  // The margin ticks stay clear of all the printing, the backs' outer bleed included.
+  const printed = cells.map((_, i) => printedArea(g, s, i, side, s.bleed));
+  const left = Math.min(...printed.map((c) => c.x));
+  const right = Math.max(...printed.map((c) => c.x + c.w));
+  const top = Math.min(...printed.map((c) => c.y));
+  const bottom = Math.max(...printed.map((c) => c.y + c.h));
   const faces = cells.map((c) => trimOf(c, s));
   // How far a line may run from a cut outward before it would reach another card's face.
   const room = (t: Rect, dir: "l" | "r" | "u" | "d") => {

@@ -669,7 +669,8 @@ reliability". The ordinary 8-card Letter sheet, which leaves 0.66 mm before the 
   doesn't suggest numbers: the two reviews' starting points differed, and the paper decides.
 - The backs' outer edges get 2 mm more bleed by default (`backOuterBleed`, SCM's
   `--extend_bleed_backs`): the cut follows the fronts, so a back shifted on the second pass shows
-  white only there. A picture printed on the backs needs that much bleed: an MPC Autofill JPEG
+  white only where no card's back is beside it, at the sheet's outside or next to an empty slot
+  (a last sheet the cards don't fill, a slot left empty), and that's where it goes. A picture printed on the backs needs that much bleed: an MPC Autofill JPEG
   with less is redrawn rather than going in as it is. Saved projects and profiles pick up the 2 mm.
 - A redrawn picture is saved at JPEG 100 by default, as SCM saves (Bryan: "make sure it's at 100
   now not 95"), with 92 kept as a smaller choice. MPC Autofill's JPEGs that need nothing still go in

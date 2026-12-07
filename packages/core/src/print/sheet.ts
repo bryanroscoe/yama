@@ -102,6 +102,7 @@ export const backsTurned = (g: Grid) => !g.mirrorColumns;
 function cardOps(g: Grid, s: PrintSettings, placed: Placed[], side: "front" | "back", face: (pl: Placed) => ImageRef | null, prepared: (ref: ImageRef) => Prepared | null): PdfOp[] {
   const ops: PdfOp[] = [];
   const turn = side === "back" && backsTurned(g);
+  const filled = new Set(placed.map((pl) => pl.slot));
   for (const pl of placed) {
     const ref = face(pl);
     const img = ref && prepared(ref);
@@ -112,7 +113,7 @@ function cardOps(g: Grid, s: PrintSettings, placed: Placed[], side: "front" | "b
     const e = turn ? { l: img.extent.r, t: img.extent.b, r: img.extent.l, b: img.extent.t } : img.extent;
     const rect = { x: trim.x - e.l, y: trim.y - e.t, w: trim.w + e.l + e.r, h: trim.h + e.t + e.b };
     // Its bleed, and on the backs the outer cards' extra past the sheet's edge, as far as the picture reaches.
-    const clip = printedArea(g, s, pl.slot, side, bleed);
+    const clip = printedArea(g, s, pl.slot, side, bleed, filled);
     ops.push({ op: "image", image: img.key, ...toPdf(g, rect), clip: toPdf(g, clip), ...(turn ? { turn: true } : {}) });
   }
   return ops;
