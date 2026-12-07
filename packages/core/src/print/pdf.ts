@@ -62,7 +62,8 @@ export interface PdfImage<T> extends JpegInfo {
 
 /** Drawing on a page, in points from the bottom left corner (PDF's own way round). */
 export type PdfOp =
-  | { op: "image"; image: string; x: number; y: number; w: number; h: number; clip?: { x: number; y: number; w: number; h: number } }
+  /** `turn`: drawn half way round (a duplex back whose rows mirror). */
+  | { op: "image"; image: string; x: number; y: number; w: number; h: number; clip?: { x: number; y: number; w: number; h: number }; turn?: boolean }
   | { op: "line"; x1: number; y1: number; x2: number; y2: number; width: number; color: [number, number, number]; dash?: number[] }
   | { op: "rect"; x: number; y: number; w: number; h: number; color: [number, number, number] }
   /** A line of small text in Helvetica (a PDF reader's own font, nothing embedded), from its baseline's left end. */
@@ -73,6 +74,8 @@ export interface PdfPage {
   width: number;
   height: number;
   ops: PdfOp[];
+  /** Everything on the page turned about its centre, degrees clockwise (a duplex back's correction). */
+  rotate?: number;
 }
 
 const enc = new TextEncoder();
@@ -108,7 +111,8 @@ function contentOf(page: PdfPage, names: Map<string, string>): string {
       const name = names.get(o.image);
       if (!name) continue;
       const clip = o.clip ? `${num(o.clip.x)} ${num(o.clip.y)} ${num(o.clip.w)} ${num(o.clip.h)} re W n ` : "";
-      out.push(`q ${clip}${num(o.w)} 0 0 ${num(o.h)} ${num(o.x)} ${num(o.y)} cm /${name} Do Q`);
+      const place = o.turn ? `${num(-o.w)} 0 0 ${num(-o.h)} ${num(o.x + o.w)} ${num(o.y + o.h)} cm` : `${num(o.w)} 0 0 ${num(o.h)} ${num(o.x)} ${num(o.y)} cm`;
+      out.push(`q ${clip}${place} /${name} Do Q`);
     } else if (o.op === "line") {
       const [r, g, b] = o.color;
       const dash = o.dash?.length ? `[${o.dash.map(num).join(" ")}] 0 d ` : "";
@@ -122,14 +126,25 @@ function contentOf(page: PdfPage, names: Map<string, string>): string {
       out.push(`q ${num(r)} ${num(g)} ${num(b)} rg ${num(o.x)} ${num(o.y)} ${num(o.w)} ${num(o.h)} re f Q`);
     }
   }
-  return out.join("\n");
+  const turn = page.rotate ? (-page.rotate * Math.PI) / 180 : 0;
+  if (!turn) return out.join("\n");
+  // About the page's centre: move it to the origin, turn, move back.
+  const [cx, cy] = [page.width / 2, page.height / 2];
+  const [c, s] = [Math.cos(turn), Math.sin(turn)];
+  // Six places: three would turn a degree by 2.6 percent too little.
+  const fine = (v: number) => String(Math.round(v * 1e6) / 1e6);
+  return `q ${fine(c)} ${fine(s)} ${fine(-s)} ${fine(c)} ${num(cx - c * cx + s * cy)} ${num(cy - s * cx - c * cy)} cm\n${out.join("\n")}\nQ`;
 }
 
 /**
  * The PDF, as parts to join in order: `Uint8Array` text and each image's own `data`. Images that
  * no page draws are left out. Throws when a page draws an image it wasn't given.
  */
-export function writePdf<T>(pages: PdfPage[], images: Map<string, PdfImage<T>>, meta: { title?: string; producer?: string } = {}): (Uint8Array | T)[] {
+export function writePdf<T>(
+  pages: PdfPage[],
+  images: Map<string, PdfImage<T>>,
+  meta: { title?: string; producer?: string; /** Which edge a duplex printer should turn on, told to the print dialog. */ duplex?: "long" | "short" } = {},
+): (Uint8Array | T)[] {
   const parts: (Uint8Array | T)[] = [];
   const offsets: number[] = [];
   let size = 0;
@@ -150,9 +165,12 @@ export function writePdf<T>(pages: PdfPage[], images: Map<string, PdfImage<T>>, 
     put(`${n} 0 obj\n`);
   };
   // The second line's bytes above 127 tell a reader the file is binary.
-  put("%PDF-1.4\n%âãÏÓ\n");
+  put("%PDF-1.7\n%âãÏÓ\n");
   start(1);
-  put(`<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`);
+  // The print dialog's defaults: actual size, never fit to the page (a sheet scaled to fit cuts
+  // cards a few percent small), and the duplex edge when it has backs.
+  const duplex = meta.duplex ? ` /Duplex /${meta.duplex === "long" ? "DuplexFlipLongEdge" : "DuplexFlipShortEdge"}` : "";
+  put(`<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintScaling /None${duplex} >> >>\nendobj\n`);
   start(2);
   put(`<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${pageObj(i)} 0 R`).join(" ")}] >>\nendobj\n`);
   start(3);

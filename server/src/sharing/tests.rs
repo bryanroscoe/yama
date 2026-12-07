@@ -1009,6 +1009,9 @@ fn public_api_paths() {
     assert!(super::is_public_api("/api/public/decks/0123456789abcdef01234567"));
     assert!(!super::is_public_api("/api/public/decks/../me"));
     assert!(!super::is_public_api("/api/public/decks/"));
+    assert!(super::is_public_api("/api/public/print/0123456789abcdef0123456789abcdef"));
+    assert!(!super::is_public_api("/api/public/print/"));
+    assert!(!super::is_public_api("/api/public/print/../me"));
     let t = super::new_token();
     assert_eq!(t.len(), 24);
     assert!(super::valid_token(&t));

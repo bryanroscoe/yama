@@ -96,7 +96,13 @@ describe("the grid", () => {
   it("says when moving the grid or the backs takes cards off the page", () => {
     expect(grid(settings({ offsetX: 30 })).problem).toMatch(/run off the page/);
     expect(grid(settings({ offsetX: 4 })).problem).toBeNull();
-    expect(grid(settings({ backOffsetY: -10 })).problem).toMatch(/backs run off/);
+    expect(grid(settings({ backOffsetY: -10 })).problem).toBeNull();
+    expect(grid(settings({ backOffsetY: -10 })).backProblem).toMatch(/backs run off/);
+    // A project saved before back faces could go beside keeps them behind; a new one puts them beside.
+    expect(cleanProject({ settings: { page: "a4" } }).settings.dfcBacks).toBe("behind");
+    expect(cleanProject({}).settings.dfcBacks).toBe("beside");
+    // A profile's id (32 letters and digits) survives, so the print log names the profile used.
+    expect(cleanProject({ settings: { profileId: "0123456789abcdef0123456789abcdef" } }).settings.profileId).toBe("0123456789abcdef0123456789abcdef");
   });
 
   it("pages the copies in print order past the empty slots", () => {
@@ -198,8 +204,31 @@ describe("the PDF", () => {
     const proj = newProject("Ink & Paper");
     proj.cards = [card("Sol Ring", 2), card("Delver of Secrets", 1, { backName: "Insectile Aberration", back: { src: "mpc", id: "b".repeat(25) } })];
     proj.back = { src: "mpc", id: "c".repeat(25) };
+    // These print a double-faced card's back face behind it; "beside" is tested below.
+    proj.settings = { ...proj.settings, dfcBacks: "behind" };
     return proj;
   })();
+
+  it("prints a double-faced card's back face beside its front, the card back behind both", () => {
+    const beside = { ...p, settings: { ...p.settings, dfcBacks: "beside" as const } };
+    const placed = paginate(beside.cards, beside.settings).flat();
+    expect(placed.map((pl) => [pl.card.name, pl.face])).toEqual([["Sol Ring", "front"], ["Sol Ring", "front"], ["Delver of Secrets", "front"], ["Delver of Secrets", "back"]]);
+    expect(imagesNeeded(beside, "fronts").some((r) => r.src === "mpc" && r.id === "b".repeat(25))).toBe(true);
+    const fronts = sheetPages(beside, "duplex", (ref) => ({ key: JSON.stringify(ref), extent: { l: 0, t: 0, r: 0, b: 0 } }));
+    const images = (i: number) => fronts[i]!.ops.flatMap((o) => (o.op === "image" ? [JSON.parse(o.image).id[0]] : []));
+    expect(images(0).filter((k) => k === "b")).toHaveLength(1);
+    expect(images(1)).toEqual(["c", "c", "c", "c"]);
+    expect(missingFaces({ ...beside, cards: [card("Delver", 1, { backName: "Insectile Aberration" })] }, "fronts")).toEqual(["Insectile Aberration"]);
+  });
+
+  it("turns the backs half way round when the printer mirrors rows", () => {
+    const flat = { ...p, settings: { ...p.settings, landscape: true } };
+    const pages = sheetPages(flat, "duplex", (ref) => ({ key: JSON.stringify(ref), extent: { l: 1, t: 2, r: 3, b: 4 } }));
+    expect(pages[0]!.ops.some((o) => o.op === "image" && o.turn)).toBe(false);
+    expect(pages[1]!.ops.every((o) => o.op !== "image" || o.turn)).toBe(true);
+    const upright = sheetPages(p, "duplex", (ref) => ({ key: JSON.stringify(ref), extent: { l: 1, t: 2, r: 3, b: 4 } }));
+    expect(upright[1]!.ops.some((o) => o.op === "image" && o.turn)).toBe(false);
+  });
 
   it("writes a file whose cross-reference table points at every object", () => {
     const keys = imagesNeeded(p, "duplex");
@@ -213,7 +242,7 @@ describe("the PDF", () => {
     expect(pages[1]!.ops.filter((o) => o.op === "image").length).toBe(3);
     const bytes = join(writePdf(pages, images, { title: "Ink & Paper" }) as Uint8Array[]);
     const text = latin(bytes);
-    expect(text.startsWith("%PDF-1.4\n")).toBe(true);
+    expect(text.startsWith("%PDF-1.7\n")).toBe(true);
     const xref = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(text)![1]);
     expect(text.slice(xref, xref + 4)).toBe("xref");
     const entries = [...text.slice(xref).matchAll(/^(\d{10}) 00000 n $/gm)].map((m) => Number(m[1]));
@@ -254,7 +283,8 @@ describe("the PDF", () => {
   it("makes a two-page alignment test", () => {
     const pages = alignmentPages(settings());
     expect(pages.length).toBe(2);
-    expect(pages[0]!.ops.length).toBe(pages[1]!.ops.length);
+    // The front also has the 50 mm ruler: its line, 11 ticks and a caption.
+    expect(pages[0]!.ops.length).toBe(pages[1]!.ops.length + 13);
   });
 
   it("asks for pictures only on the sheets being printed", () => {
@@ -348,7 +378,7 @@ describe("storage", () => {
     ]);
     expect(clean.cards[1]!.colors).toBe("GU");
     expect(clean.back).toBeNull();
-    expect([clean.settings.pageW, clean.settings.dpi, clean.settings.guideColor, clean.settings.columns, clean.settings.skip]).toEqual([210, 800, "#808080", null, [1, 3]]);
+    expect([clean.settings.pageW, clean.settings.dpi, clean.settings.guideColor, clean.settings.columns, clean.settings.skip]).toEqual([210, 1200, "#808080", null, [1, 3]]);
     expect("extra" in clean).toBe(false);
   });
 

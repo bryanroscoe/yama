@@ -19,6 +19,9 @@ export function crc32(bytes: Uint8Array): number {
 
 /** The ZIP's bytes as parts to join in order. Names are UTF-8; at most 65,535 files under 4 GB. */
 export function zipStore(files: { name: string; data: Uint8Array }[], when = new Date()): Uint8Array[] {
+  // A ZIP without its 64-bit extension can't say where a file starts past 4 GB, or hold more than 65,535 files.
+  const total = files.reduce((n, f) => n + f.data.length + 100 + f.name.length * 3, 22);
+  if (total >= 0xffffffff || files.length > 0xffff) throw new Error("That's too much for one ZIP: make it from fewer cards, or at a lower resolution.");
   const enc = new TextEncoder();
   const time = ((when.getHours() << 11) | (when.getMinutes() << 5) | (when.getSeconds() >> 1)) & 0xffff;
   const date = (((when.getFullYear() - 1980) << 9) | ((when.getMonth() + 1) << 5) | when.getDate()) & 0xffff;

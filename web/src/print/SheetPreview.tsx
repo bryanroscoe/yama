@@ -1,6 +1,6 @@
 // A sheet as it will print: the page in proportion, each copy in its slot with its bleed, and
 // the cut guides and registration marks the PDF draws, from the same layout code.
-import { backOf, cellOf, grid, guideLines, registrationMarks, trimOf, type Placed, type PrintCard, type PrintProject } from "@yama/core/print";
+import { backFaceBeside, backsTurned, cellOf, grid, guideLines, nameAt, pictureAt, registrationMarks, trimOf, type Placed, type PrintCard, type PrintProject } from "@yama/core/print";
 import { Button } from "../components/ui";
 import { PrintImage } from "./PrintImage";
 
@@ -19,7 +19,8 @@ export function SheetPreview({
   project: PrintProject;
   placed: Placed[];
   side: "front" | "back";
-  onPick?: (card: PrintCard, face: "front" | "back") => void;
+  /** A slot pressed: which of the card's pictures it shows ("cardBack": the project's card back). */
+  onPick?: (card: PrintCard, face: "front" | "back" | "cardBack") => void;
   label: string;
 }) {
   const s = project.settings;
@@ -29,8 +30,11 @@ export function SheetPreview({
   const lines = guideLines(g, s, placed.map((p) => p.slot), side);
   const marks = side === "front" ? registrationMarks(g, s).marks : [];
   const skipped = new Set(s.skip);
+  // On the backs, as they print: turned half way round when the printer mirrors rows, and by the backs' own turn.
+  const turned = side === "back" && backsTurned(g);
+  const turn = side === "back" && s.backRotate ? { transform: `rotate(${s.backRotate}deg)` } : undefined;
   return (
-    <figure className="pp-page" style={{ aspectRatio: `${W} / ${H}` }} aria-label={label}>
+    <figure className="pp-page" style={{ aspectRatio: `${W} / ${H}`, ...turn }} aria-label={label}>
       {/* Slots left empty, outlined faintly so the grid reads. */}
       {Array.from({ length: g.perPage }, (_, i) => i)
         .filter((i) => skipped.has(i))
@@ -39,21 +43,25 @@ export function SheetPreview({
           return <span key={`skip-${i}`} className="pp-skipped" style={{ left: pct(t.x / W), top: pct(t.y / H), width: pct(t.w / W), height: pct(t.h / H) }} aria-hidden="true" />;
         })}
       {placed.map((pl) => {
-        const face = side === "front" ? pl.card.front : backOf(project, pl.card);
+        const face = pictureAt(project, pl, side);
         const trim = trimOf(cellOf(g, s, pl.slot, side), s);
         const bleed = Math.min(pl.card.bleed ?? s.bleed, s.bleed);
         const clip = { x: trim.x - bleed, y: trim.y - bleed, w: trim.w + 2 * bleed, h: trim.h + 2 * bleed };
         const ext = Math.max(thumbExtent(face?.src), 0);
         const img = { left: pct((-ext + bleed) / clip.w), top: pct((-ext + bleed) / clip.h), width: pct((trim.w + 2 * ext) / clip.w), height: pct((trim.h + 2 * ext) / clip.h) };
-        const name = side === "back" && pl.card.backName ? pl.card.backName : pl.card.name;
+        const name = nameAt(project, pl, side);
+        // Which picture a press changes: the face the slot shows, or on the backs the card's own
+        // back (a back face behind it, or a back of its own), else the project's card back.
+        const which = side === "front" ? pl.face : pl.face === "front" && !backFaceBeside(pl.card, s) && (pl.card.backName || pl.card.back) ? "back" : "cardBack";
         const style = { left: pct(clip.x / W), top: pct(clip.y / H), width: pct(clip.w / W), height: pct(clip.h / H) };
-        const picture = <PrintImage image={face} name={side === "back" && !face ? "Card back" : name} className="pp-slot-img" style={img} />;
+        const picture = <PrintImage image={face} name={side === "back" && !face ? "Card back" : name} className={`pp-slot-img${turned ? " is-turned" : ""}`} style={img} />;
+        const key = `${pl.card.id}-${pl.copy}-${pl.face}`;
         return onPick ? (
-          <Button key={`${pl.card.id}-${pl.copy}`} className="pp-slot" style={style} onClick={() => onPick(pl.card, side)} title={`${name}: change its picture`}>
+          <Button key={key} className="pp-slot" style={style} onClick={() => onPick(pl.card, which)} title={`${name}: change its picture`}>
             {picture}
           </Button>
         ) : (
-          <span key={`${pl.card.id}-${pl.copy}`} className="pp-slot" style={style}>
+          <span key={key} className="pp-slot" style={style}>
             {picture}
           </span>
         );

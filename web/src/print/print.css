@@ -190,6 +190,11 @@ span.pp-slot {
   aspect-ratio: auto;
 }
 
+/* A duplex back printed half way round (the printer mirrors rows): shown as it prints. */
+.pp-slot-img.is-turned {
+  transform: rotate(180deg);
+}
+
 .pp-slot-img.pp-img-none {
   background: #2a2a2a;
   color: #bbb;
@@ -244,7 +249,7 @@ span.pp-slot {
 .pp-line,
 .pp-back {
   display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--s-1);
   padding: var(--s-1);
@@ -257,8 +262,24 @@ span.pp-slot {
   margin-top: var(--s-2);
 }
 
+/* A line's front picture, and its back's beside it. */
+.pp-line-pics {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .pp-line-text {
-  grid-column: 3;
+  grid-column: 2;
+}
+
+/* Its resolution and stamp pills, then where the picture comes from. */
+.pp-line-facts,
+.pp-choice-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--s-1);
 }
 
 .pp-line-pic {
@@ -317,6 +338,7 @@ span.pp-slot {
 .pp-slot-grid {
   display: grid;
   gap: 2px var(--s-2);
+  overflow-x: auto;
 }
 
 /* The picture picker. */
@@ -370,6 +392,13 @@ span.pp-slot {
   overflow-wrap: anywhere;
 }
 
+.pp-picker-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--s-1) var(--s-3);
+}
+
 .pp-upload {
   display: grid;
   gap: var(--s-2);
@@ -400,6 +429,59 @@ span.pp-slot {
   display: grid;
   gap: var(--s-3);
   min-width: 0;
+}
+
+/* Print profiles: each with its printer, paper and notes, and what to do with it. */
+.pp-profiles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s-2);
+}
+
+.pp-profile {
+  display: grid;
+  gap: var(--s-1);
+  padding: var(--s-1) var(--s-2);
+  border-radius: var(--r-tile);
+  background: var(--raised);
+}
+
+.pp-profile-notes {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.pp-profile-form,
+.pp-printed {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.pp-profile-form textarea,
+.pp-printed textarea,
+.pp-log-row textarea {
+  width: 100%;
+}
+
+.pp-tips {
+  margin: 0;
+  padding-left: var(--s-4);
+  display: grid;
+  gap: var(--s-1);
+}
+
+.pp-log-row .pp-row-text {
+  flex: 1;
+  gap: var(--s-1);
+}
+
+/* On a phone the sheet comes first, so a change below shows without scrolling past every card. */
+@media (max-width: 899px) {
+  .pp-workspace > .pp-panel-sheets {
+    order: -1;
+  }
 }
 
 @media (min-width: 900px) {

@@ -15,6 +15,19 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-07-print-proxies-quality",
+    date: "2026-12-07",
+    title: "Print proxies: sharper pictures, profiles and a print log",
+    items: [
+      "Every proxy picture shows its resolution (1200 dpi is best), and each card now gets MPC Autofill's sharpest image of the card as printed, not its first. The picker can sort by quality, by what other Yama players picked, or MPC Autofill's order, and filter to 1200 dpi or no holo stamp.",
+      "Holo stamps: Yama finds the shiny stamp at the bottom of a card and picks a picture without one when there's one as good, and can paint out any left when it prints.",
+      "Pictures below the print's resolution are upscaled when the PDF is made: with AI (Real-ESRGAN, in your browser) for small ones such as Scryfall's, or Lanczos or bicubic. Brightness, contrast, saturation and gamma fix a printer that prints dark.",
+      "Save your printer's settings as print profiles, mark each project in progress or done (a deck's More menu shows its proxies), and keep a print log with notes on how each print came out.",
+      "Double-faced cards print their back face beside the front unless you choose behind it, duplex backs come out the right way up on landscape sheets, and the PDF asks your printer for actual size.",
+    ],
+    link: { to: "/print", label: "Open Print proxies" },
+  },
+  {
     id: "2026-12-06-print-proxies",
     date: "2026-12-06",
     title: "Print proxies at home",

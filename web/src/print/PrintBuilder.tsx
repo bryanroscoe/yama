@@ -1,15 +1,19 @@
 // `/print/:id`: one print project. Cards on the left, the sheets as they'll print in the middle,
 // the layout on the right; every change saves a moment later and can be undone.
-import { cleanSettings, grid, paginate, type ImageRef, type PrintCard, type PrintProject, type PrintSettings } from "@yama/core/print";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { fmtDate } from "@yama/core";
+import type { MpcImage } from "@yama/core/plan";
+import { cleanSettings, grid, paginate, printProblem, type ImageRef, type PrintCard, type PrintProject, type PrintSettings } from "@yama/core/print";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
-import { ApiError } from "../api";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { api, ApiError, type DeckView } from "../api";
 import { ActionBar, BackLink, Button, EmptyState, ErrorText, Loading, PageHeader, Pager, Segmented, StatusPill } from "../components/ui";
-import { defaultsKey, getDefaults, searchMpc } from "./api";
-import { ArtPicker, seedMpc, type Target } from "./ArtPicker";
+import { UnsavedPrompt } from "../unsaved";
+import { listLog, logKey, projectKey, projectsKey, searchMpc, setStatus, type ProjectFull, type Status } from "./api";
+import { ArtPicker, mpcKey, seedMpc, type Target } from "./ArtPicker";
 import { addCards, CardsPanel, deckLines } from "./CardsPanel";
 import { ExportDialog } from "./ExportDialog";
+import { stampPass, swappedFaces, unlookedFaces, withStampPass } from "./fill";
 import { sourceLine } from "./images";
 import { LayoutPanel } from "./LayoutPanel";
 import { PrintImage } from "./PrintImage";
@@ -38,7 +42,6 @@ function Builder({ id }: { id: string }) {
   const [search, setSearch] = useSearchParams();
   const navigate = useNavigate();
   const ed = useProjectEditor(id);
-  const defaults = useQuery({ queryKey: defaultsKey, queryFn: ({ signal }) => getDefaults(signal), staleTime: 5 * 60_000 });
   const [side, setSide] = useState<"front" | "back">("front");
   const [sheet, setSheet] = useState(0);
   const [picking, setPicking] = useState<Target | null>(null);
@@ -47,23 +50,123 @@ function Builder({ id }: { id: string }) {
   const [deckBusy, setDeckBusy] = useState<unknown>(null);
   const project = ed.project;
   const qc = useQueryClient();
+  const [ready, setReady] = useState(false);
 
   // Once a project opens, one MPC Autofill search for all its names, so changing a picture shows
-  // the choices at once (searches are limited per account; the server keeps answers for a day).
+  // the choices at once and the holo stamp pass has others to offer (searches are limited per
+  // account; the server keeps answers for a day). A card named after an uploaded file isn't
+  // searched: its name is a file name, which may say anything.
   const seeded = useRef(false);
   useEffect(() => {
-    if (!project || seeded.current || !project.cards.length) return;
+    if (!project || seeded.current) return;
     seeded.current = true;
     const cards = new Set<string>();
     const tokens = new Set<string>();
     for (const c of project.cards) {
+      if (c.nameFromFile) continue;
       (c.token ? tokens : cards).add(c.name);
       if (c.backName) (c.token ? tokens : cards).add(c.backName);
     }
+    if (!cards.size && !tokens.size) return setReady(true);
     void searchMpc([...cards], [...tokens], true)
       .then((a) => seedMpc(qc, a))
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => setReady(true));
   }, [project, qc]);
+
+  // The holo stamp pass: every MPC Autofill picture Yama picked is looked at once (a small copy,
+  // in this browser), and when the project avoids stamps, one that has one gives way to the best
+  // without (as sharp, or a step down). One undo step.
+  const [stampNote, setStampNote] = useState<string | null>(null);
+  const passing = useRef(false);
+  /** The project changed while a pass ran: look again when it ends (cards added meanwhile). */
+  const again = useRef(false);
+  const [rerun, setRerun] = useState(0);
+  const now = useRef(project);
+  now.current = project;
+  /** Faces the pass has looked at this visit, by "line:face:image": never swapped twice (an undone swap stays undone). */
+  const looked = useRef(new Set<string>());
+  // Stopped when the page goes (made in the effect, so a remount gets a fresh one).
+  const stopPass = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const stop = new AbortController();
+    stopPass.current = stop;
+    return () => stop.abort();
+  }, []);
+  useEffect(() => {
+    if (!project || !ready) return;
+    if (passing.current) {
+      again.current = true;
+      return;
+    }
+    const faces = unlookedFaces(project);
+    if (!faces.length) return;
+    passing.current = true;
+    const was = new Map(faces.map((f) => [`${f.line}:${f.face}`, f.ref.id]));
+    const signal = stopPass.current?.signal;
+    void stampPass(project, (name, token) => qc.getQueryData<MpcImage[]>(mpcKey(name, token)), (done, total) => setStampNote(total > 3 && done < total ? `Looking for holo stamps: ${done} of ${total}` : null), signal)
+      .then((found) => {
+        if (signal?.aborted) return;
+        // A face looked at before keeps its picture: only its stamp is recorded.
+        for (const f of faces) {
+          const key = `${f.line}:${f.face}`;
+          const got = found.get(key);
+          if (got && got.pick.id !== f.ref.id && looked.current.has(`${key}:${f.ref.id}`)) found.set(key, { ...got, pick: { ...f.ref, stamp: got.stamp } });
+          looked.current.add(`${key}:${f.ref.id}`);
+        }
+        // Swaps counted against the project as it is now (a face changed meanwhile is left alone).
+        const live = now.current;
+        const after = live ? withStampPass(live, found, was) : null;
+        const swapped = live && after ? swappedFaces(live, after) : 0;
+        // A swap is an undo step; learning that pictures have no stamp isn't.
+        ed.change((p) => withStampPass(p, found, was), swapped ? "stamps" : null, { quiet: !swapped });
+        setStampNote(swapped ? `Swapped ${swapped} ${swapped === 1 ? "picture" : "pictures"} with a holo stamp for ${swapped === 1 ? "one" : "ones"} without (Undo puts them back).` : null);
+      })
+      .catch(() => setStampNote(null))
+      .finally(() => {
+        passing.current = false;
+        if (again.current) {
+          again.current = false;
+          setRerun((n) => n + 1);
+        }
+      });
+  }, [project, ready, qc, ed, rerun]);
+
+  const status = useMutation({
+    mutationFn: (s: Status) => setStatus(id, s),
+    onSuccess: (r) => {
+      qc.setQueryData<ProjectFull>(projectKey(id), (old) => (old ? { ...old, status: r.status, done_at: r.done_at } : old));
+      void qc.invalidateQueries({ queryKey: projectsKey });
+    },
+  });
+  const log = useQuery({ queryKey: logKey(id), queryFn: ({ signal }) => listLog(id, signal), staleTime: 60_000 });
+  const deckName = useQuery({
+    queryKey: ["deck", ed.head?.deck_id ?? "none", "name"],
+    queryFn: ({ signal }) => api<DeckView>(`/api/decks/${encodeURIComponent(ed.head!.deck_id!)}`, { signal }).then((d) => d.name),
+    enabled: !!ed.head?.deck_id,
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const [title, setTitle] = useState<string | null>(null);
+
+  // Leaving with a change not saved yet: save it, then go. If it can't be saved, the prompt asks
+  // (the save's error shows it); if it's still changing, the way out is dropped, to try again.
+  const asking = ed.guard.asking;
+  useEffect(() => {
+    if (!asking || ed.save === "error" || ed.save === "conflict") return;
+    let live = true;
+    void ed.saveNow().then((ok) => {
+      if (!live) return;
+      if (ok) ed.guard.leave();
+      else if (!ed.saveFailed()) ed.guard.stay();
+    });
+    return () => {
+      live = false;
+    };
+    // Once each time leaving is asked.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asking]);
+  const printed = log.data?.printed ?? 0;
 
   // `?deck=<id>` (Print proxies on a deck's page): add that deck's cards once.
   const deckId = search.get("deck");
@@ -80,6 +183,7 @@ function Builder({ id }: { id: string }) {
       } catch (e) {
         setDeckBusy(e);
       } finally {
+        setReady(true);
         const next = new URLSearchParams(search);
         next.delete("deck");
         setSearch(next, { replace: true });
@@ -91,9 +195,11 @@ function Builder({ id }: { id: string }) {
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "z" || (t && (t.closest("input, textarea, select") || t.isContentEditable))) return;
+      const key = e.key.toLowerCase();
+      if (!(e.metaKey || e.ctrlKey) || (key !== "z" && key !== "y") || (t && (t.closest("input, textarea, select") || t.isContentEditable))) return;
       e.preventDefault();
-      if (e.shiftKey) ed.redo();
+      // Shift Z, or Windows' Ctrl Y, redoes.
+      if (e.shiftKey || key === "y") ed.redo();
       else ed.undo();
     };
     window.addEventListener("keydown", on);
@@ -118,7 +224,6 @@ function Builder({ id }: { id: string }) {
   const page = Math.min(sheet, Math.max(0, pages.length - 1));
   const placed = pages[page] ?? [];
   const set = (f: (x: PrintSettings) => PrintSettings, group?: string) => ed.change((p) => ({ ...p, settings: cleanSettings(f(p.settings)) }), group ?? null);
-  const savedDefaults = defaults.data?.settings ? cleanSettings(defaults.data.settings) : null;
   const hasUploads = project.cards.some((c) => c.front?.src === "upload" || c.back?.src === "upload") || project.back?.src === "upload";
 
   const pick = (image: ImageRef | null, everyLine: boolean) => {
@@ -138,8 +243,7 @@ function Builder({ id }: { id: string }) {
   };
   const onPick = (card: PrintCard, face: "front" | "back") => setPicking({ kind: "face", card, face });
   // On the backs: a double-faced card's back face, a card's own back, or else the card back.
-  const onPickSheet = (card: PrintCard, face: "front" | "back") =>
-    face === "front" || card.backName || card.back ? onPick(card, face) : setPicking({ kind: "back", current: project.back });
+  const onPickSheet = (card: PrintCard, face: "front" | "back" | "cardBack") => (face === "cardBack" ? setPicking({ kind: "back", current: project.back }) : onPick(card, face));
 
   return (
     <main className="page pp-builder">
@@ -149,19 +253,49 @@ function Builder({ id }: { id: string }) {
           <input
             className="pp-name"
             aria-label="Project name"
-            value={project.name}
+            value={title ?? project.name}
             maxLength={200}
-            onChange={(e) => ed.change((p: PrintProject) => ({ ...p, name: e.target.value || " " }), "name")}
-            onBlur={() => project.name.trim() || ed.change((p) => ({ ...p, name: "Untitled proxies" }))}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              const name = e.target.value.trim();
+              if (name) ed.change((p: PrintProject) => ({ ...p, name }), "name");
+            }}
+            onBlur={() => setTitle(null)}
           />
         }
         sub={
           <p className="small dim pp-status" role="status">
             {SAVE_WORDS[ed.save]}. {VISIBILITY[ed.head.visibility]}. {project.cards.reduce((n, c) => n + c.count, 0)} cards.
+            {deckName.data ? (
+              <>
+                {" "}
+                Made from <Link to={`/decks/${ed.head.deck_id}`}>{deckName.data}</Link>.
+              </>
+            ) : null}
+            {printed && log.data?.last_printed ? (
+              <>
+                {" "}
+                <Link to="/print/log">
+                  Printed {printed} {printed === 1 ? "time" : "times"}
+                </Link>
+                , last {fmtDate(log.data.last_printed)}.
+              </>
+            ) : null}
           </p>
         }
         actions={
           <ActionBar>
+            <Segmented
+              label="Status"
+              value={(status.data?.status ?? ed.head.status) as Status}
+              options={[
+                ["in_progress", "In progress"],
+                ["done", "Done"],
+              ]}
+              onChange={(v) => status.mutate(v)}
+              disabled={status.isPending}
+              compact
+            />
             <Button variant="quiet" size="small" disabled={!ed.canUndo} onClick={ed.undo} title="Undo (Ctrl or Cmd Z)">
               Undo
             </Button>
@@ -197,6 +331,13 @@ function Builder({ id }: { id: string }) {
       )}
       {deckBusy === true && <Loading small>Adding the deck's cards and finding their pictures…</Loading>}
       {!!deckBusy && deckBusy !== true && <ErrorText error={deckBusy} small />}
+      {status.error && <ErrorText error={status.error} small />}
+      {stampNote && (
+        <p className="small dim" role="status">
+          {stampNote}
+        </p>
+      )}
+      {(ed.save === "error" || ed.save === "conflict") && <UnsavedPrompt guard={ed.guard} what="this project's changes (they couldn't be saved)" />}
 
       <div className="pp-workspace">
         <div className="pp-side">
@@ -214,7 +355,7 @@ function Builder({ id }: { id: string }) {
           </section>
 
           <section className="pp-panel pp-panel-layout" aria-label="Layout">
-            <LayoutPanel settings={s} set={set} savedDefaults={savedDefaults} />
+            <LayoutPanel settings={s} set={set} />
           </section>
         </div>
 
@@ -223,8 +364,8 @@ function Builder({ id }: { id: string }) {
             <Segmented label="Side" value={side} options={[["front", "Fronts"], ["back", "Backs"]]} onChange={setSide} compact />
             {pages.length > 1 && <Pager label="Sheets" page={page + 1} pages={pages.length} onPrevious={page > 0 ? () => setSheet(page - 1) : undefined} onNext={page < pages.length - 1 ? () => setSheet(page + 1) : undefined} />}
           </div>
-          {g.problem ? (
-            <EmptyState variant="boxed">{g.problem}</EmptyState>
+          {printProblem(g, side === "front" ? "fronts" : "backs") ? (
+            <EmptyState variant="boxed">{printProblem(g, side === "front" ? "fronts" : "backs")}</EmptyState>
           ) : (
             <SheetPreview project={project} placed={placed} side={side} onPick={onPickSheet} label={`Sheet ${page + 1} of ${Math.max(1, pages.length)}, ${side === "front" ? "fronts" : "backs, as they print"}`} />
           )}
@@ -233,9 +374,9 @@ function Builder({ id }: { id: string }) {
 
       </div>
 
-      {picking && <ArtPicker target={picking} onPick={pick} onClose={() => setPicking(null)} />}
-      {exporting && <ExportDialog project={project} onClose={() => setExporting(false)} />}
-      {sharing && <ShareDialog head={ed.head} hasUploads={hasUploads} onClose={() => setSharing(false)} />}
+      {picking && <ArtPicker target={picking} onPick={pick} onClose={() => setPicking(null)} settings={s} />}
+      {exporting && <ExportDialog project={project} projectId={id} onClose={() => setExporting(false)} />}
+      {sharing && <ShareDialog head={ed.head} hasUploads={hasUploads} onClose={() => setSharing(false)} saveNow={ed.saveNow} version={ed.version} />}
       <p className="small dim pp-credit">
         Pictures from <a href="https://mpcfill.com" rel="noreferrer" target="_blank">MPC Autofill</a>, a community index of print-ready card images (most rebuilt from clean frames and art, each named with its maker), and Scryfall. Yama stores none
         of them. Proxies are for playing, not for selling. <Button variant="quiet" size="small" onClick={() => navigate("/print")}>All projects</Button>

@@ -1,6 +1,6 @@
 // Sharing a print project: private, anyone with the link, or public on your profile. Anyone it's
 // shared with can look at the sheets and make the PDF themselves, or save a copy to their account;
-// your own uploads stay in your browser and show to them as missing.
+// your own uploads stay in your browser and aren't shared at all.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, publicOrigin, type Sharing } from "../api";
 import { useMe } from "../auth";
@@ -15,11 +15,19 @@ const MEANS: Record<Visibility, string> = {
 
 export const shareLink = (token: string) => `${publicOrigin()}/print/s/${token}`;
 
-export function ShareDialog({ head, hasUploads, onClose }: { head: ProjectFull; hasUploads: boolean; onClose: () => void }) {
+/**
+ * `saveNow` saves what's on screen first and says whether all of it is saved: only saved work is
+ * shared (the server also refuses a version other than `version()`), so a card just removed
+ * can't go out with the link.
+ */
+export function ShareDialog({ head, hasUploads, onClose, saveNow, version }: { head: ProjectFull; hasUploads: boolean; onClose: () => void; saveNow: () => Promise<boolean>; version: () => number }) {
   const qc = useQueryClient();
   const me = useMe();
   const share = useMutation({
-    mutationFn: (v: { visibility: Visibility; reset?: boolean }) => shareProject(head.id, v.visibility, v.reset),
+    mutationFn: async (v: { visibility: Visibility; reset?: boolean }) => {
+      if (v.visibility !== "private" && !(await saveNow())) throw new Error("This project has changes that aren't saved yet. Let them save (or fix what stops them), then share it.");
+      return shareProject(head.id, v.visibility, v.reset, v.visibility === "private" ? undefined : version());
+    },
     onSuccess: (r) => {
       qc.setQueryData<ProjectFull>(projectKey(head.id), (old) => (old ? { ...old, visibility: r.visibility, share_token: r.share_token } : old));
       void qc.invalidateQueries({ queryKey: projectsKey });

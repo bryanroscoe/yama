@@ -16,6 +16,8 @@ const MAX_IMAGES = 1500;
 const SELECT_CHEVRON = "/select-chevron-v1.svg";
 /** The scanner's recognition bundle, cached by its worker (src/scanner/art.worker.ts). */
 const SCAN = "yama-scan-v1";
+// Print proxies' AI upscaler: its model and runtime (web/src/print/upscale.worker.ts).
+const UPSCALE = "yama-upscale-v1";
 /** The printing look's embeddings of printings (web/src/scanner/look.worker.ts). */
 const LOOK = "yama-look-v1";
 /** Which builds' code the asset cache keeps: the current shell's list and the one before. */
@@ -52,7 +54,7 @@ self.addEventListener("install", (event) => {
 });
 
 self.addEventListener("activate", (event) => {
-  const keep = [SHELL, ASSETS, IMAGES, SCAN, LOOK];
+  const keep = [SHELL, ASSETS, IMAGES, SCAN, LOOK, UPSCALE];
   event.waitUntil(
     caches
       .keys()

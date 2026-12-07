@@ -8,7 +8,7 @@ import { cleanProject, type PrintProject } from "@yama/core/print";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../api";
-import { warnBeforeUnload } from "../unsaved";
+import { useUnsavedChanges, warnBeforeUnload } from "../unsaved";
 import { getProject, projectKey, projectsKey, saveProject, type ProjectFull } from "./api";
 
 export type SaveState = "saved" | "waiting" | "saving" | "error" | "conflict";
@@ -63,14 +63,19 @@ export function useProjectEditor(id: string) {
     }
   }, [q.data, history]);
 
-  /** Change the project. Changes in the same `group` (one field being typed) within a moment are one undo step. */
-  const change = useCallback((f: (p: PrintProject) => PrintProject, group: string | null = null) => {
+  /**
+   * Change the project. Changes in the same `group` (one field being typed) within a moment are
+   * one undo step. A `quiet` change (a fact Yama learned, such as a picture having no holo stamp)
+   * is saved but isn't an undo step of its own.
+   */
+  const change = useCallback((f: (p: PrintProject) => PrintProject, group: string | null = null, opts: { quiet?: boolean } = {}) => {
     const at = Date.now();
     // Pure: React may run it twice.
     setHistory((h) => {
       if (!h) return h;
       const next = f(h.now);
       if (next === h.now) return h;
+      if (opts.quiet) return { ...h, now: next };
       const merge = group !== null && h.group === group && at - h.at < GROUP_MS;
       return { past: merge ? h.past : [...h.past, h.now].slice(-STEPS), now: next, future: [], group, at };
     });
@@ -84,12 +89,22 @@ export function useProjectEditor(id: string) {
     setHistory((h) => (h && h.future.length ? { past: [...h.past, h.now].slice(-STEPS), now: h.future[0]!, future: h.future.slice(1), group: null, at: 0 } : h));
   }, []);
 
-  /** Save what's on screen, after any save already on its way (so it names the version that one made). */
-  const flush = useCallback(async () => {
+  /** The last save failed (its error is on screen). */
+  const failed = useRef(false);
+  /** A save to send once the one on its way is answered: a change (or an undo) made meanwhile. */
+  const again = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /**
+   * Save what's on screen, after any save already on its way (so it names the version that one
+   * made). False when a save failed or meets a conflict.
+   */
+  const flush = useCallback(async (): Promise<boolean> => {
     while (saving.current) await saving.current;
-    if (!unsaved() || conflict.current || !latest.current) return;
+    if (conflict.current) return false;
+    if (!unsaved() || !latest.current) return true;
     const p = latest.current;
     setSave("saving");
+    let ok = false;
     const run = (async () => {
       try {
         const saved = await saveProject(id, p, version.current);
@@ -99,7 +114,10 @@ export function useProjectEditor(id: string) {
         void qc.invalidateQueries({ queryKey: projectsKey });
         setSaveError(null);
         setSave(unsaved() ? "waiting" : "saved");
+        ok = true;
+        failed.current = false;
       } catch (e) {
+        failed.current = true;
         setSaveError(e);
         conflict.current = e instanceof ApiError && e.status === 409;
         setSave(conflict.current ? "conflict" : "error");
@@ -111,22 +129,37 @@ export function useProjectEditor(id: string) {
     } finally {
       saving.current = null;
     }
+    // Changed while that save was on its way (an undo back to what was there before, too): save that next.
+    if (ok && unsaved() && !conflict.current) {
+      if (again.current) clearTimeout(again.current);
+      again.current = setTimeout(() => void flushRef.current(), SAVE_MS);
+    }
+    return ok;
   }, [id, qc]);
 
   // Save a moment after each change, unless a conflict is waiting for an answer. A failed save
-  // isn't retried on a timer: the next change tries again, or Try again does.
+  // isn't retried on a timer: the next change tries again, or Try again does. Undone back to
+  // what's saved, there's nothing to save, and a failed save's warning goes.
   const now = history?.now;
   useEffect(() => {
     if (!now) return;
     latest.current = now;
-    if (!unsaved() || conflict.current) return;
+    if (conflict.current) return;
+    if (!unsaved()) {
+      if (!saving.current) {
+        setSave("saved");
+        setSaveError(null);
+      }
+      return;
+    }
     setSave((s) => (s === "saving" ? s : "waiting"));
     const t = setTimeout(() => void flush(), SAVE_MS);
     return () => clearTimeout(t);
   }, [now, flush]);
 
   // Leaving the page saves what's waiting, after the save on its way; closing the tab with
-  // something unsaved gets the browser's warning.
+  // something unsaved gets the browser's warning. (A save that failed or is waiting on a
+  // conflict asks before the app goes elsewhere: `guard` below.)
   const flushRef = useRef(flush);
   flushRef.current = flush;
   useEffect(() => {
@@ -136,31 +169,60 @@ export function useProjectEditor(id: string) {
     window.addEventListener("beforeunload", warn);
     return () => {
       window.removeEventListener("beforeunload", warn);
+      if (again.current) clearTimeout(again.current);
       void flushRef.current();
     };
   }, []);
+  // Leaving inside the app waits for anything unsaved: the builder saves it first and asks only
+  // when that fails or meets a conflict.
+  const guard = useUnsavedChanges(save !== "saved");
 
   /** After a conflict: take the copy saved elsewhere, dropping this one's changes. */
   const takeSaved = useCallback(async () => {
-    const f = await getProject(id);
-    const p = projectOf(f);
-    version.current = f.version;
-    latest.current = stored.current = p;
-    conflict.current = false;
-    qc.setQueryData(projectKey(id), f);
-    setHistory(fresh(p));
-    setSave("saved");
-    setSaveError(null);
+    try {
+      const f = await getProject(id);
+      const p = projectOf(f);
+      version.current = f.version;
+      latest.current = stored.current = p;
+      conflict.current = false;
+      failed.current = false;
+      qc.setQueryData(projectKey(id), f);
+      setHistory(fresh(p));
+      setSave("saved");
+      setSaveError(null);
+    } catch (e) {
+      setSaveError(e);
+    }
   }, [id, qc]);
 
-  /** After a conflict: save this copy over the other. */
+  /** After a conflict: save this copy over the other (even when it's back where it was before). */
   const keepMine = useCallback(async () => {
-    const f = await getProject(id);
-    version.current = f.version;
-    conflict.current = false;
-    setSave("waiting");
-    await flush();
+    try {
+      const f = await getProject(id);
+      version.current = f.version;
+      conflict.current = false;
+      stored.current = null;
+      setSave("waiting");
+      await flush();
+    } catch (e) {
+      setSaveError(e);
+    }
   }, [id, flush]);
+
+  /**
+   * Save now, and say whether everything on screen is saved (sharing shares only saved work): a
+   * change made while a save was on its way is saved next, a few times at most.
+   */
+  const saveNow = useCallback(async () => {
+    for (let i = 0; i < 5; i++) {
+      if (again.current) clearTimeout(again.current);
+      if (!(await flush())) return false;
+      if (!unsaved()) return true;
+      // The change's render puts it in `latest`; let it.
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    return false;
+  }, [flush]);
 
   return {
     query: q,
@@ -174,7 +236,13 @@ export function useProjectEditor(id: string) {
     save,
     saveError,
     retrySave: flush,
+    saveNow,
+    /** The last save failed or met a conflict. */
+    saveFailed: () => failed.current || conflict.current,
+    /** The saved version this copy builds on. */
+    version: () => version.current,
     takeSaved,
     keepMine,
+    guard,
   };
 }

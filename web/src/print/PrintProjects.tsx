@@ -5,25 +5,29 @@ import { fmtDate } from "@yama/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { ActionBar, Button, Dialog, EmptyState, ErrorText, Loading, PageHeader } from "../components/ui";
-import { deleteProject, getDefaults, listProjects, projectsKey, saveProject, type ProjectRow } from "./api";
+import { api, type DeckView } from "../api";
+import { ActionBar, Button, Dialog, EmptyState, ErrorText, Loading, PageHeader, Segmented, StatusPill } from "../components/ui";
+import { deleteProject, getDefaults, listProjects, projectsKey, saveProject, type ProjectRow, type Status } from "./api";
 import { newLineId } from "./fill";
 import { PrintImage } from "./PrintImage";
 import "./print.css";
 
 const VISIBILITY: Record<string, string> = { private: "Private", link: "Shared by link", public: "Public" };
 
-/** Make an empty project with the account's defaults; its id. */
-export async function createProject(name?: string): Promise<string> {
-  const p = newProject(name);
+/**
+ * Make an empty project with the account's default profile's settings; its id. Give the same
+ * `id` to a retry (the first answer may have been lost): the server makes it once.
+ */
+export async function createProject(opts: { name?: string; deckId?: string | null; id?: string } = {}): Promise<string> {
+  const p = newProject(opts.name);
   try {
     const d = await getDefaults();
     if (d.settings) p.settings = cleanSettings(d.settings);
   } catch {
     // Yama's defaults, then.
   }
-  const id = newLineId();
-  await saveProject(id, p, 0);
+  const id = opts.id ?? newLineId();
+  await saveProject(id, p, 0, opts.deckId ?? null);
   return id;
 }
 
@@ -36,7 +40,11 @@ export function NewPrintProject() {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    createProject()
+    void (async () => {
+      // From a deck: named after it, and kept with it (its page's More menu shows the project).
+      const name = deck ? await api<DeckView>(`/api/decks/${encodeURIComponent(deck)}`).then((d) => `${d.name} proxies`).catch(() => undefined) : undefined;
+      return createProject({ name, deckId: deck });
+    })()
       .then((id) => navigate(`/print/${id}${deck ? `?deck=${encodeURIComponent(deck)}` : ""}`, { replace: true }))
       .catch(setError);
   }, [deck, navigate]);
@@ -51,7 +59,8 @@ function Row({ p, onDelete }: { p: ProjectRow; onDelete: () => void }) {
         <span className="pp-row-text">
           <b>{p.name}</b>
           <span className="small dim">
-            {p.copies} {p.copies === 1 ? "card" : "cards"}, {VISIBILITY[p.visibility] ?? p.visibility}. Changed {fmtDate(p.updated_at)}.
+            <StatusPill tone={p.status === "done" ? "good" : "neutral"}>{p.status === "done" ? "Done" : "In progress"}</StatusPill> {p.copies} {p.copies === 1 ? "card" : "cards"},{" "}
+            {VISIBILITY[p.visibility] ?? p.visibility}. {p.printed ? `Printed ${p.printed} ${p.printed === 1 ? "time" : "times"}, last ${fmtDate(p.last_printed!)}.` : "Not printed yet."} Changed {fmtDate(p.updated_at)}.
           </span>
         </span>
       </Link>
@@ -67,7 +76,16 @@ export function PrintProjects() {
   const navigate = useNavigate();
   const q = useQuery({ queryKey: projectsKey, queryFn: ({ signal }) => listProjects(signal) });
   const [deleting, setDeleting] = useState<ProjectRow | null>(null);
-  const make = useMutation({ mutationFn: () => createProject(), onSuccess: (id) => navigate(`/print/${id}`) });
+  const [show, setShow] = useState<Status | "all">("all");
+  // One id per new project: pressed again after a lost answer, it's the same project.
+  const attempt = useRef<string | null>(null);
+  const make = useMutation({
+    mutationFn: () => createProject({ id: (attempt.current ??= newLineId()) }),
+    onSuccess: (id) => {
+      attempt.current = null;
+      navigate(`/print/${id}`);
+    },
+  });
   const remove = useMutation({
     mutationFn: (id: string) => deleteProject(id),
     onSuccess: () => {
@@ -75,15 +93,19 @@ export function PrintProjects() {
       void qc.invalidateQueries({ queryKey: projectsKey });
     },
   });
-  const rows = q.data?.projects ?? [];
+  const all = q.data?.projects ?? [];
+  const rows = show === "all" ? all : all.filter((p) => p.status === show);
   return (
     <main className="page pp-projects">
       <PageHeader
         title="Print proxies"
         actions={
-          <Button variant="primary" disabled={make.isPending} onClick={() => make.mutate()}>
-            New project
-          </Button>
+          <ActionBar>
+            <Link to="/print/log">Print log</Link>
+            <Button variant="primary" disabled={make.isPending} onClick={() => make.mutate()}>
+              New project
+            </Button>
+          </ActionBar>
         }
       />
       <p className="dim pp-lede">
@@ -96,16 +118,30 @@ export function PrintProjects() {
         <Loading>Loading your projects…</Loading>
       ) : q.error ? (
         <ErrorText error={q.error} retry={() => void q.refetch()} />
-      ) : !rows.length ? (
+      ) : !all.length ? (
         <EmptyState variant="panel" title="No print projects yet" action={<Button onClick={() => make.mutate()}>New project</Button>}>
           Start one, or open a deck and choose Print proxies from its More menu.
         </EmptyState>
       ) : (
+        <>
+        <Segmented
+          label="Show"
+          value={show}
+          options={[
+            ["all", `All (${all.length})`],
+            ["in_progress", `In progress (${all.filter((p) => p.status !== "done").length})`],
+            ["done", `Done (${all.filter((p) => p.status === "done").length})`],
+          ]}
+          onChange={setShow}
+          compact
+        />
+        {!rows.length && <EmptyState variant="compact">None {show === "done" ? "done" : "in progress"} yet.</EmptyState>}
         <ul className="pp-rows">
           {rows.map((p) => (
             <Row key={p.id} p={p} onDelete={() => setDeleting(p)} />
           ))}
         </ul>
+        </>
       )}
       {deleting && (
         <Dialog title={`Delete ${deleting.name}?`} onClose={() => setDeleting(null)} centered alert>

@@ -131,7 +131,7 @@
 
     <section id="catalog">
       <h2>The complete tool catalog</h2>
-      <p>87 tools, checked December 5, 2026. Availability depends on the caller and the account: Ask Claude omits apply and discard, a read-only connection omits everything that writes, and the store, dataset and lab tools are listed once your account has stores, a dataset or lab runs. Expand a group for the tool names your client may display.</p>
+      <p>90 tools, checked December 7, 2026. Availability depends on the caller and the account: Ask Claude omits apply and discard, a read-only connection omits everything that writes, and the store, dataset and lab tools are listed once your account has stores, a dataset or lab runs. Expand a group for the tool names your client may display.</p>
       <details><summary>Cards, rules and sources (7)</summary><dl>
         <dt><code>search_cards</code></dt><dd>Search Yama's local card catalog with its supported Scryfall-style grammar; answers with rows of data, a page at a time.</dd>
         <dt><code>get_cards</code></dt><dd>Read Oracle text, legality, rulings, dated prices and your owned copies.</dd>
@@ -235,6 +235,11 @@
         <dt><code>get_scan_timings</code></dt><dd>How fast your scans settle: with Scanner diagnostics on, a small record (no images) is kept for every card the scanner settles. Gives the median time to name a card, the share named by each rule, how printings were settled and how long that took, by art model, then the records themselves.</dd>
         <dt><code>get_scan_speed_tests</code></dt><dd>How fast the scanner runs on your devices: each time you press "Test scanner speed" in Scan settings, the result is kept. Gives the median and slowest times of each part of a frame with your models, the defaults and the faster ones, the printing look, and what the browser offers (processor threads, WebGPU).</dd>
         <dt><code>get_scan_photos</code></dt><dd>The scan photos you kept to improve the scanner (Save scan photos, on unless you turn it off): how many and how much space, whether you added, corrected, rejected or skipped each card, which camera took them, how many have each close-up of the card, the last two weeks day by day, and the newest few described without their images.</dd>
+      </dl></details>
+      <details><summary>Proxy print projects (3)</summary><dl>
+        <dt><code>get_print_projects</code></dt><dd>Read your proxy print projects: each one's status, cards and print log, and for one project its pictures with their maker and resolution, holo stamps, faces still without a picture and its settings.</dd>
+        <dt><code>make_print_project</code></dt><dd>Make a print project from one of your decks or a list: each face gets MPC Autofill's sharpest image of the card as printed (Scryfall's when it has none). A private project, in progress; you check the pictures and print it in Yama.</dd>
+        <dt><code>update_print_project</code></dt><dd>Mark a print project in progress or done, or rename it.</dd>
       </dl></details>
       <details><summary>Pending changes (3)</summary><dl>
         <dt><code>list_changes</code></dt><dd>List proposals waiting for review, a page at a time.</dd>

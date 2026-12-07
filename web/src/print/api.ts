@@ -5,6 +5,7 @@ import type { ImageRef, PrintProject } from "@yama/core/print";
 import { api } from "../api";
 
 export type Visibility = "private" | "link" | "public";
+export type Status = "in_progress" | "done";
 
 interface ProjectHead {
   id: string;
@@ -14,14 +15,18 @@ interface ProjectHead {
   visibility: Visibility;
   share_token: string | null;
   deck_id: string | null;
+  status: Status;
+  done_at: string | null;
   created_at: string;
   updated_at: string;
 }
 
-/** A project in the list: no document, its first picture for the tile. */
+/** A project in the list: no document, its first picture for the tile, and how often it was printed. */
 export interface ProjectRow extends ProjectHead {
   lines: number;
   cover: { name: string; front: ImageRef } | null;
+  printed: number;
+  last_printed: string | null;
 }
 
 /** A project with its document, as stored (clean it with `cleanProject` before use). */
@@ -53,8 +58,62 @@ export const saveProject = (id: string, p: PrintProject, version: number, deckId
 
 export const deleteProject = (id: string) => api<{ deleted: string }>(at(id), { method: "DELETE" });
 
-export const shareProject = (id: string, visibility: Visibility, resetLink = false) =>
-  api<{ visibility: Visibility; share_token: string | null }>(`${at(id)}/share`, { method: "POST", json: { visibility, reset_link: resetLink } });
+/** Share a project, or stop. `version` is the saved version on screen: the server refuses to share any other. */
+export const shareProject = (id: string, visibility: Visibility, resetLink = false, version?: number) =>
+  api<{ visibility: Visibility; share_token: string | null }>(`${at(id)}/share`, { method: "POST", json: { visibility, reset_link: resetLink, version } });
+
+export const setStatus = (id: string, status: Status) => api<{ status: Status; done_at: string | null }>(`${at(id)}/status`, { method: "POST", json: { status } });
+
+// ── print profiles: named settings for a printer and its paper ─────────────
+
+export interface Profile {
+  id: string;
+  name: string;
+  printer: string;
+  paper: string;
+  notes: string;
+  default: boolean;
+  settings: unknown;
+  created_at: string;
+  updated_at: string;
+}
+
+export const profilesKey = ["print-profiles"] as const;
+export const listProfiles = (signal?: AbortSignal) => api<{ profiles: Profile[]; max: number }>("/api/print/profiles", { signal });
+export const putProfile = (id: string, p: { name: string; printer: string; paper: string; notes: string; default: boolean; settings: unknown }) =>
+  api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "PUT", json: p });
+export const deleteProfile = (id: string) => api<{ deleted: string }>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "DELETE" });
+
+// ── the print log ───────────────────────────────────────────────────────────
+
+export type LogMode = "fronts" | "duplex" | "backs" | "alignment";
+export interface LogEntry {
+  id: string;
+  project_id: string | null;
+  project_name: string;
+  profile_name: string | null;
+  mode: LogMode;
+  sheets: number;
+  cards: number;
+  pages: string | null;
+  dpi: number | null;
+  printer: string;
+  outcome: "good" | "reprint" | null;
+  note: string;
+  printed_at: string;
+}
+
+export const logKey = (project?: string) => ["print-log", project ?? "all"] as const;
+/** A page of the log, newest first (`before`: the last page's `next`), and the whole log's print count and last print. */
+export const listLog = (project?: string, signal?: AbortSignal, before?: string) => {
+  const q = new URLSearchParams();
+  if (project) q.set("project", project);
+  if (before) q.set("before", before);
+  return api<{ entries: LogEntry[]; next: string | null; printed: number; last_printed: string | null }>(`/api/print/log${q.size ? `?${q}` : ""}`, { signal });
+};
+export const putLog = (id: string, entry: Partial<Omit<LogEntry, "id" | "printed_at" | "project_name">> & { project_name?: string }) =>
+  api<LogEntry>(`/api/print/log/${encodeURIComponent(id)}`, { method: "PUT", json: entry });
+export const deleteLog = (id: string) => api<{ deleted: string }>(`/api/print/log/${encodeURIComponent(id)}`, { method: "DELETE" });
 
 export const getShared = (token: string, signal?: AbortSignal) => api<SharedProject>(`/api/public/print/${encodeURIComponent(token)}`, { signal });
 
@@ -77,7 +136,17 @@ export interface Resolved {
   printing?: { id: string; set: string; number: string } | null;
 }
 
-export const resolveCards = (cards: { name: string; set?: string; number?: string }[]) => api<{ cards: Resolved[] }>("/api/print/resolve", { method: "POST", json: { cards } });
+/** Names one lookup takes (print.rs MAX_RESOLVE). */
+const RESOLVE_AT_ONCE = 1000;
+
+/** What Yama knows about each name, a thousand at a time. */
+export async function resolveCards(cards: { name: string; set?: string; number?: string }[]): Promise<{ cards: Resolved[] }> {
+  const out: Resolved[] = [];
+  for (let i = 0; i < cards.length; i += RESOLVE_AT_ONCE) {
+    out.push(...(await api<{ cards: Resolved[] }>("/api/print/resolve", { method: "POST", json: { cards: cards.slice(i, i + RESOLVE_AT_ONCE) } })).cards);
+  }
+  return { cards: out };
+}
 
 /** One of a card's printings, for the picker. */
 export interface Printing {

@@ -26,6 +26,10 @@ export interface MpcImage {
   /** Bytes, when the index knows. */
   size: number | null;
   ext: string | null;
+  /** MPC Autofill's tags ("Upscaled Scan", "Extended-Art", "AI Art", ...). */
+  tags?: string[];
+  /** How many Yama accounts use it in a print project. */
+  picks?: number;
 }
 
 /** One physical card to print: its front, and its back face when it's double-faced. */

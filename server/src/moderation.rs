@@ -62,6 +62,10 @@ const MAX_REASON: usize = 500;
 pub(crate) enum Target<'a> {
     Deck { id: &'a str, owner: &'a str },
     Profile { owner: &'a str },
+    /// Shared proxy sheets: filed as a profile report against the owner, naming the project
+    /// (`content_reports.print_project`), and capped per project, so one project's open reports
+    /// don't use up the allowance for the owner's profile or their other sheets.
+    Print { owner: &'a str, project: &'a str },
 }
 
 /// The reporter's note as stored: trimmed, without control characters (line breaks stay), cut
@@ -81,29 +85,34 @@ pub(crate) async fn file_report(pool: &SqlitePool, target: Target<'_>, reason: &
         return Err(AppError::bad("pick what's wrong with the page"));
     }
     let details = details_text(details);
-    let (kind, owner, deck) = match target {
-        Target::Deck { id, owner } => ("deck", owner, Some(id)),
-        Target::Profile { owner } => ("profile", owner, None),
+    let (kind, owner, deck, sheets) = match target {
+        Target::Deck { id, owner } => ("deck", owner, Some(id), None),
+        Target::Profile { owner } => ("profile", owner, None, None),
+        Target::Print { owner, project } => ("profile", owner, None, Some(project)),
     };
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    // A profile's open reports and each shared project's are counted apart (Target::Print).
     let (open, same): (i64, i64) = sqlx::query_as(
         "SELECT COUNT(*), COALESCE(SUM(reason = ?1 AND COALESCE(details, '') = COALESCE(?2, '')), 0) FROM content_reports
-          WHERE resolved_at IS NULL AND kind = ?3 AND owner_id = ?4 AND COALESCE(deck_id, '') = COALESCE(?5, '')",
+          WHERE resolved_at IS NULL AND kind = ?3 AND owner_id = ?4 AND COALESCE(deck_id, '') = COALESCE(?5, '')
+            AND COALESCE(print_project, '') = COALESCE(?6, '')",
     )
     .bind(reason)
     .bind(&details)
     .bind(kind)
     .bind(owner)
     .bind(deck)
+    .bind(sheets)
     .fetch_one(&mut *tx)
     .await?;
     let store = open < MAX_OPEN_PER_TARGET && same == 0;
     if store {
-        sqlx::query("INSERT INTO content_reports (id, kind, owner_id, deck_id, reason, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        sqlx::query("INSERT INTO content_reports (id, kind, owner_id, deck_id, print_project, reason, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(new_id())
             .bind(kind)
             .bind(owner)
             .bind(deck)
+            .bind(sheets)
             .bind(reason)
             .bind(&details)
             .bind(now())

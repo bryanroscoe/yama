@@ -1,7 +1,7 @@
 // A project's pages as PDF drawing: each copy's picture placed so its card fills the cut and its
 // bleed is clipped to the bleed asked for, the backs mirrored behind their fronts, then the cut
 // guides and registration marks on top.
-import { cellOf, grid, guideLines, paginate, registrationMarks, trimOf, type Grid, type Placed } from "./layout";
+import { backFaceBeside, cellOf, grid, guideLines, paginate, registrationMarks, trimOf, type Grid, type Placed } from "./layout";
 import { pt, rgb, type PdfOp, type PdfPage } from "./pdf";
 import { backOf, type ImageRef, type PrintProject, type PrintSettings } from "./types";
 
@@ -43,17 +43,36 @@ export function imageKey(ref: ImageRef): string {
   return ref.src === "mpc" ? `mpc:${ref.id}` : ref.src === "scryfall" ? `scryfall:${ref.id}:${ref.face ?? "front"}` : `upload:${ref.key}`;
 }
 
+/**
+ * The picture a placed copy prints on one side of the sheet. On the front: its face (a
+ * double-faced card's back face, when that has a slot of its own). On the back: the card back
+ * for a face printed beside the other, else the card's own back (backOf).
+ */
+export function pictureAt(p: PrintProject, pl: Placed, side: "front" | "back"): ImageRef | null {
+  if (side === "front") return pl.face === "back" ? (pl.card.back ?? null) : pl.card.front;
+  return pl.face === "back" || backFaceBeside(pl.card, p.settings) ? p.back : backOf(p, pl.card);
+}
+
+/** The name of what a placed copy shows on one side: a double-faced card's back face by its own name. */
+export function nameAt(p: PrintProject, pl: Placed, side: "front" | "back"): string {
+  const c = pl.card;
+  if (side === "front") return pl.face === "back" && c.backName ? c.backName : c.name;
+  return pl.face === "front" && c.backName && !backFaceBeside(c, p.settings) ? c.backName : c.name;
+}
+
+const chosenPages = (p: PrintProject, pages?: number[]) => {
+  const all = paginate(p.cards, p.settings);
+  return pages ? pages.filter((i) => i >= 0 && i < all.length).map((i) => all[i]!) : all;
+};
+
 /** Every distinct picture a print needs, in first-use order. */
 export function imagesNeeded(p: PrintProject, mode: PrintMode, pages?: number[]): ImageRef[] {
   const out = new Map<string, ImageRef>();
-  const all = paginate(p.cards, p.settings);
-  const chosen = pages ? pages.filter((i) => i >= 0 && i < all.length).map((i) => all[i]!) : all;
-  for (const page of chosen) {
-    for (const { card } of page) {
-      if (mode !== "backs" && card.front) out.set(imageKey(card.front), card.front);
-      const back = backOf(p, card);
-      if (mode !== "fronts" && back) out.set(imageKey(back), back);
-    }
+  for (const pl of chosenPages(p, pages).flat()) {
+    const front = mode !== "backs" ? pictureAt(p, pl, "front") : null;
+    const back = mode !== "fronts" ? pictureAt(p, pl, "back") : null;
+    if (front) out.set(imageKey(front), front);
+    if (back) out.set(imageKey(back), back);
   }
   return [...out.values()];
 }
@@ -61,29 +80,38 @@ export function imagesNeeded(p: PrintProject, mode: PrintMode, pages?: number[])
 /** Card names with no picture for a face the print needs, on the sheets it prints (0-based; all when none given). */
 export function missingFaces(p: PrintProject, mode: PrintMode, pages?: number[]): string[] {
   const out = new Set<string>();
-  const all = paginate(p.cards, p.settings);
-  const chosen = pages ? pages.filter((i) => i >= 0 && i < all.length).map((i) => all[i]!) : all;
-  for (const { card: c } of chosen.flat()) {
-    if (mode !== "backs" && !c.front) out.add(c.name);
-    if (mode !== "fronts" && c.backName && !c.back) out.add(c.backName);
+  for (const pl of chosenPages(p, pages).flat()) {
+    const c = pl.card;
+    if (mode !== "backs" && !pictureAt(p, pl, "front")) out.add(pl.face === "back" ? (c.backName ?? c.name) : c.name);
+    // A back face behind its front, with no picture: the card back doesn't stand in for it.
+    if (mode !== "fronts" && pl.face === "front" && c.backName && !backFaceBeside(c, p.settings) && !c.back) out.add(c.backName);
   }
   return [...out];
 }
 
 const toPdf = (g: Grid, r: { x: number; y: number; w: number; h: number }) => ({ x: pt(r.x), y: pt(g.pageH - r.y - r.h), w: pt(r.w), h: pt(r.h) });
 
+/**
+ * Whether the backs print upside down on the sheet: when the printer turns it so the rows mirror
+ * (landscape on the long edge, portrait on the short), a back drawn upright would read upside down
+ * once the card is cut and turned over side to side, as cards are.
+ */
+export const backsTurned = (g: Grid) => !g.mirrorColumns;
+
 function cardOps(g: Grid, s: PrintSettings, placed: Placed[], side: "front" | "back", face: (pl: Placed) => ImageRef | null, prepared: (ref: ImageRef) => Prepared | null): PdfOp[] {
   const ops: PdfOp[] = [];
+  const turn = side === "back" && backsTurned(g);
   for (const pl of placed) {
     const ref = face(pl);
     const img = ref && prepared(ref);
     if (!img) continue;
     const trim = trimOf(cellOf(g, s, pl.slot, side), s);
     const bleed = Math.min(pl.card.bleed ?? s.bleed, s.bleed);
-    const e = img.extent;
+    // Turned half way round, the picture's left reach lands on the right.
+    const e = turn ? { l: img.extent.r, t: img.extent.b, r: img.extent.l, b: img.extent.t } : img.extent;
     const rect = { x: trim.x - e.l, y: trim.y - e.t, w: trim.w + e.l + e.r, h: trim.h + e.t + e.b };
     const clip = { x: trim.x - bleed, y: trim.y - bleed, w: trim.w + 2 * bleed, h: trim.h + 2 * bleed };
-    ops.push({ op: "image", image: img.key, ...toPdf(g, rect), clip: toPdf(g, clip) });
+    ops.push({ op: "image", image: img.key, ...toPdf(g, rect), clip: toPdf(g, clip), ...(turn ? { turn: true } : {}) });
   }
   return ops;
 }
@@ -103,6 +131,9 @@ function guideOps(g: Grid, s: PrintSettings, slots: number[], side: "front" | "b
   }));
 }
 
+/** The alignment test's ruler, mm. */
+const RULER = 50;
+
 /** A margin this wide, mm, holds a label clear of the cards and of most printers' unprintable edge. */
 const LABEL_ROOM = 7;
 
@@ -120,8 +151,13 @@ function labelOps(g: Grid, s: PrintSettings, text: string, side: "front" | "back
   const size = 7;
   // Clear of the registration marks' corners.
   const from = s.registration === "none" ? 8 : s.registrationInset + 12;
-  if (bottom >= LABEL_ROOM) return [{ op: "text", x: pt(from), y: pt(bottom / 2) - size / 3, size, text, color }];
-  if (left >= LABEL_ROOM) return [{ op: "text", x: pt(left / 2) + size / 3, y: pt(from), size, text, color, up: true }];
+  // Cut to the room it has (Helvetica averages about half its size a character), clear of the far corner's marks.
+  const fit = (room: number) => {
+    const most = Math.max(8, Math.floor(room / ((size * 0.52 * 25.4) / 72)));
+    return text.length <= most ? text : `${text.slice(0, most - 3).trimEnd()}...`;
+  };
+  if (bottom >= LABEL_ROOM) return [{ op: "text", x: pt(from), y: pt(bottom / 2) - size / 3, size, text: fit(g.pageW - 2 * from), color }];
+  if (left >= LABEL_ROOM) return [{ op: "text", x: pt(left / 2) + size / 3, y: pt(from), size, text: fit(g.pageH - 2 * from), color, up: true }];
   return [];
 }
 
@@ -146,10 +182,14 @@ export function sheetPages(p: PrintProject, mode: PrintMode, prepared: (ref: Ima
     const slots = placed.map((pl) => pl.slot);
     const label = (side: string) => `${p.name}, sheet ${(numbers[n] ?? n) + 1} of ${all.length}, ${side}`;
     if (mode !== "backs") {
-      out.push({ ...size, ops: [...cardOps(g, s, placed, "front", (pl) => pl.card.front, prepared), ...guideOps(g, s, slots, "front"), ...markOps(g, s), ...labelOps(g, s, label("fronts"), "front")] });
+      out.push({ ...size, ops: [...cardOps(g, s, placed, "front", (pl) => pictureAt(p, pl, "front"), prepared), ...guideOps(g, s, slots, "front"), ...markOps(g, s), ...labelOps(g, s, label("fronts"), "front")] });
     }
     if (mode !== "fronts") {
-      out.push({ ...size, ops: [...cardOps(g, s, placed, "back", (pl) => backOf(p, pl.card), prepared), ...guideOps(g, s, slots, "back"), ...labelOps(g, s, label("backs"), "back")] });
+      out.push({
+        ...size,
+        ops: [...cardOps(g, s, placed, "back", (pl) => pictureAt(p, pl, "back"), prepared), ...guideOps(g, s, slots, "back"), ...labelOps(g, s, label("backs"), "back")],
+        ...(s.backRotate ? { rotate: s.backRotate } : {}),
+      });
     }
   });
   return out;
@@ -180,7 +220,18 @@ export function alignmentPages(s: PrintSettings): PdfPage[] {
         ops.push(line(cx + d, cy - len, cx + d, cy + len, 0.2), line(cx - len, cy + d, cx + len, cy + d, 0.2));
       }
     }
-    return { ...size, ops };
+    // A 50 mm ruler in the first slot: measured on paper, it shows whether the page printed at
+    // actual size (a dialog left on "Fit" prints it a few percent short).
+    if (side === "front" && g.perPage) {
+      const t = trimOf(cellOf(g, s, 0, "front"), s);
+      const x = t.x + Math.max(1, (t.w - RULER) / 2);
+      const y = t.y + 8;
+      ops.push(line(x, y, x + RULER, y, 0.4));
+      for (let d = 0; d <= RULER; d += 5) ops.push(line(x + d, y - (d % 10 === 0 ? 2 : 1), x + d, y, 0.3));
+      const grey: [number, number, number] = [0.3, 0.3, 0.3];
+      ops.push({ op: "text", x: pt(x), y: pt(g.pageH - y - 4), size: 6, text: `This line is ${RULER} mm at actual size (100%).`, color: grey });
+    }
+    return { ...size, ops, ...(side === "back" && s.backRotate ? { rotate: s.backRotate } : {}) };
   };
   return [page("front"), page("back")];
 }

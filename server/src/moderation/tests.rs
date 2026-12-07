@@ -76,9 +76,10 @@ async fn anyone_can_report_a_shared_deck_or_a_profile_without_an_account() {
     let row: (String, String, Option<String>, String, Option<String>, Option<String>) =
         sqlx::query_as("SELECT kind, owner_id, deck_id, reason, details, resolved_at FROM content_reports").fetch_one(&pool).await.unwrap();
     assert_eq!(row, ("deck".into(), owner.clone(), Some(id.clone()), "spam".into(), Some("Sells cards\nin the description".into()), None));
-    // Nothing about the sender is stored: the table has no column for it.
+    // Nothing about the sender is stored: the table has no column for it. (`print_project` names
+    // the shared proxy sheets a report is about, 7 Dec 2026.)
     let columns: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('content_reports')").fetch_all(&pool).await.unwrap();
-    assert_eq!(columns, ["id", "kind", "owner_id", "deck_id", "reason", "details", "created_at", "resolved_at", "resolution", "resolved_by", "note"]);
+    assert_eq!(columns, ["id", "kind", "owner_id", "deck_id", "reason", "details", "created_at", "resolved_at", "resolution", "resolved_by", "note", "print_project"]);
 
     // The same report again adds nothing; a different one does. A profile report names no deck.
     report(&app, &[("kind", "deck"), ("target", &token), ("reason", "spam"), ("details", "Sells cards\nin the description")]).await;
@@ -409,4 +410,24 @@ async fn shared_proxy_sheets_can_be_reported_when_their_owner_has_no_handle() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (_, _, _) = report(&app, &[("kind", "print"), ("target", &token), ("reason", "spam")]).await;
     assert_eq!(reports(&pool).await, 1, "a report about sheets no longer shared isn't stored");
+}
+
+/// One shared proxy project's open reports, its owner's profile's and another project's are
+/// capped apart: a flood about one doesn't swallow reports about the others.
+#[tokio::test]
+async fn proxy_sheet_reports_are_capped_per_sheet() {
+    let (_app, pool) = crate::testutil::app().await;
+    let (owner, _) = crate::testutil::user(&pool, "sheets@example.com").await;
+    let count = |kind: &'static str| {
+        let pool = pool.clone();
+        async move { sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM content_reports WHERE kind = ?").bind(kind).fetch_one(&pool).await.unwrap() }
+    };
+    // A note may name another project's link: the cap goes by the project reported, not by the words.
+    let sheet = |i: usize| format!("Proxy sheets \u{201c}Blue\u{201d} at /print/s/tokenbbbb: flood {i}");
+    for i in 0..30 {
+        super::file_report(&pool, super::Target::Print { owner: &owner, project: "project-a" }, "spam", &sheet(i)).await.unwrap();
+    }
+    assert_eq!(count("profile").await, 20, "one project keeps twenty open");
+    assert!(super::file_report(&pool, super::Target::Print { owner: &owner, project: "project-b" }, "spam", &sheet(0)).await.unwrap(), "another project's report is kept");
+    assert!(super::file_report(&pool, super::Target::Profile { owner: &owner }, "spam", "their bio").await.unwrap(), "and the profile's own");
 }

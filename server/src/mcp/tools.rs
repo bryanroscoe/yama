@@ -370,6 +370,84 @@ pub(super) const TOOLS: &[Tool] = &[
         needs: Needs::Nothing,
     },
     Tool {
+        name: "get_print_projects",
+        aliases: &[],
+        title: "Their proxy print projects",
+        description: "Their proxy print projects (sheets printed at home): status (in progress or done), cards, source deck, times \
+                      printed. Give project (id or name) for each picture's maker and resolution (1200 dpi best), holo stamps, faces \
+                      without a picture, settings and its print log with their notes. deck or status filters the list.",
+        schema: || {
+            json!({"type":"object","properties":{
+                "project":{"type":"string","maxLength":200,"description":"Optional: a project's id or name, for the whole of it."},
+                "deck":{"type":"string","maxLength":200,"description":"Optional: only projects made from this deck of theirs (name or id)."},
+                "status":{"type":"string","enum":["in_progress","done"],"description":"Optional: only projects with this status."}
+            },"additionalProperties":false})
+        },
+        kind: Kind::Read,
+        offer: Offer::Everyone,
+        search: false,
+        handler: run!(super::print::get),
+        stages: None,
+        output: None,
+        untrusted: Some("project names, card names and print log notes they typed, and MPC Autofill makers' names"),
+        renamed: &[],
+        needs: Needs::Nothing,
+    },
+    Tool {
+        name: "make_print_project",
+        aliases: &[],
+        title: "Make a proxy print project",
+        description: "Make a proxy print project from one of their decks (commanders and main deck) or a list: each face gets MPC \
+                      Autofill's sharpest image of the card as printed (else Scryfall's), with their default print profile. It sends \
+                      MPC Autofill card names only, saves privately (in progress unless given) and changes no deck. They check it and \
+                      print it at /print/<id>. Make one only when they ask for proxies.",
+        schema: || {
+            json!({"type":"object","properties":{
+                "deck":{"type":"string","maxLength":200,"description":"One of their decks, by name or id. Give this or cards."},
+                "cards":{"type":"array","minItems":1,"maxItems":1000,"description":"Instead of deck: the cards to print.","items":{"type":"object","properties":{
+                    "card":{"type":"string","maxLength":150,"description":"The card's name."},
+                    "qty":{"type":"integer","minimum":1,"maximum":100},
+                    "set":{"type":"string","maxLength":10,"description":"Optional: a printing's set code, for its Scryfall picture."},
+                    "number":{"type":"string","maxLength":20,"description":"Optional: its collector number."}
+                },"required":["card"],"additionalProperties":false}},
+                "name":{"type":"string","maxLength":200,"description":"Optional: the project's name (default the deck's name and \"proxies\")."},
+                "status":{"type":"string","enum":["in_progress","done"],"description":"Optional: in_progress (default) or done."},
+                "op_id":{"type":"string","minLength":8,"maxLength":64,"pattern":"^[A-Za-z0-9_-]+$","description":"Optional: your own id for it, so a retry makes it once."}
+            },"additionalProperties":false})
+        },
+        kind: Kind::Write { destroys: false },
+        offer: Offer::Everyone,
+        search: false,
+        handler: run!(super::print::make),
+        stages: None,
+        output: None,
+        untrusted: Some("MPC Autofill makers' names and file names"),
+        renamed: &[],
+        needs: Needs::Nothing,
+    },
+    Tool {
+        name: "update_print_project",
+        aliases: &[],
+        title: "Mark a proxy print project in progress or done",
+        description: "Mark one of their proxy print projects in progress or done (when they say it's printed and cut), or rename it.",
+        schema: || {
+            json!({"type":"object","properties":{
+                "project":{"type":"string","maxLength":200,"description":"The project's id or name."},
+                "status":{"type":"string","enum":["in_progress","done"]},
+                "name":{"type":"string","maxLength":200,"description":"Optional: a new name."}
+            },"required":["project"],"additionalProperties":false})
+        },
+        kind: Kind::Write { destroys: false },
+        offer: Offer::Everyone,
+        search: false,
+        handler: run!(super::print::update),
+        stages: None,
+        output: None,
+        untrusted: None,
+        renamed: &[],
+        needs: Needs::Nothing,
+    },
+    Tool {
         name: "get_shopping_trip",
         aliases: &["shopping_trip"],
         title: "Which stores to visit",
