@@ -3,7 +3,7 @@
 // with which profile, and the note and verdict the person left afterwards. Bryan, 7 Dec 2026:
 // "maybe a log for prints as well as printer settings".
 import { fmtDate, fmtDateTime } from "@yama/core";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { ActionBar, BackLink, Button, EmptyState, ErrorText, Field, Loading, PageHeader, StatusPill } from "../components/ui";
@@ -58,8 +58,13 @@ function Entry({ e }: { e: LogEntry }) {
 }
 
 export function PrintLog() {
-  const q = useQuery({ queryKey: logKey(), queryFn: ({ signal }) => listLog(undefined, signal) });
-  const entries = q.data?.entries ?? [];
+  const q = useInfiniteQuery({
+    queryKey: logKey(),
+    queryFn: ({ signal, pageParam }) => listLog(undefined, signal, pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next ?? undefined,
+  });
+  const entries = q.data?.pages.flatMap((p) => p.entries) ?? [];
   return (
     <main className="page pp-projects">
       <BackLink to="/print" label="Back to print projects" text="Print proxies" />
@@ -82,7 +87,13 @@ export function PrintLog() {
               <Entry key={e.id} e={e} />
             ))}
           </ul>
-          {q.data?.next && <p className="small dim">Older prints aren't shown. Since {fmtDate(entries[entries.length - 1]!.printed_at)}.</p>}
+          {q.hasNextPage && (
+            <ActionBar>
+              <Button disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
+                {q.isFetchingNextPage ? "Loading…" : `Older prints (before ${fmtDate(entries[entries.length - 1]!.printed_at)})`}
+              </Button>
+            </ActionBar>
+          )}
         </>
       )}
     </main>

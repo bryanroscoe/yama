@@ -8,6 +8,9 @@ import { AI_GLUE, AI_MODEL, AI_RUNTIME, UPSCALE_CACHE, type Pinned, type Process
 
 const post = (m: WorkerReply, transfer: Transferable[] = []) => (self as DedicatedWorkerGlobalScope).postMessage(m, transfer);
 
+/** A download that isn't the pinned file: never retried on another runtime. */
+class Integrity extends Error {}
+
 async function sha256(bytes: Uint8Array): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
   return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -26,7 +29,7 @@ async function pinned(file: Pinned, say: (label: string) => void, what: string):
   const res = await fetch(file.url, { credentials: "omit" });
   if (!res.ok) throw new Error(`The ${what} didn't download (${res.status}).`);
   const bytes = new Uint8Array(await res.arrayBuffer());
-  if ((await sha256(bytes)) !== file.sha256) throw new Error(`The ${what} that downloaded isn't the one Yama checked, so it wasn't used.`);
+  if ((await sha256(bytes)) !== file.sha256) throw new Integrity(`The ${what} that downloaded isn't the one Yama checked, so it wasn't used.`);
   await cache?.put(file.url, new Response(bytes as BodyInit)).catch(() => undefined);
   return bytes;
 }
@@ -180,8 +183,10 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
     post({ id, done }, [done.pixels]);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    // The GPU runtime wouldn't start: say so, and the page moves the job to a CPU worker.
-    const gpuFailed = gpu && job.method === "ai" && !(await session?.then(() => true).catch(() => false));
+    // The GPU failed (its runtime wouldn't start, or the device was lost mid-picture): the page
+    // moves the job to a CPU worker. A download that isn't the pinned file fails as it is.
+    const gpuFailed = gpu && job.method === "ai" && !(err instanceof Integrity);
+    if (gpuFailed) session = null;
     post({ id, error: message, gpuFailed });
   }
 };

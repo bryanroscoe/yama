@@ -33,10 +33,15 @@ import { newLineId } from "./fill";
 import { getUpload } from "./images";
 import { alignmentPdf, buildPdf, buildZip, cutTemplate, fileName, type Progress, type Report } from "./render";
 
-/** A profile whose settings are the project's (its sheet order and empty slots aside, which "Use it" keeps): the one this print used. */
+/**
+ * The profile this project prints with: the one it last used (`profileId`) while its settings are
+ * still that profile's, else any whose settings they are (sheet order and empty slots aside, which
+ * "Use it" keeps).
+ */
 export function matchingProfile(s: PrintSettings, profiles: Profile[]): Profile | null {
-  const key = (x: PrintSettings) => JSON.stringify({ ...x, sort: "added", skip: [] });
-  return profiles.find((p) => key(cleanSettings(p.settings)) === key(s)) ?? null;
+  const key = (x: PrintSettings) => JSON.stringify({ ...x, sort: "added", skip: [], profileId: null });
+  const same = profiles.filter((p) => key(cleanSettings(p.settings)) === key(s));
+  return same.find((p) => p.id === s.profileId) ?? same[0] ?? null;
 }
 
 /** Megabytes a picture takes in the PDF at this resolution, roughly (MPC Autofill's JPEGs at quality 95). */

@@ -148,7 +148,8 @@ export function cardsFromMpcXml(order: MpcXmlOrder, newId: () => string): PrintC
   const out: PrintCard[] = [];
   for (const s of order.slots) {
     const last = out[out.length - 1];
-    const back = s.back ? { src: "mpc" as const, id: s.back } : undefined;
+    // The order's own images: the person's choices, which the holo stamp pass leaves alone.
+    const back = s.back ? { src: "mpc" as const, id: s.back, picked: true } : undefined;
     if (last && last.front?.src === "mpc" && last.front.id === s.front && (last.back?.src === "mpc" ? last.back.id : null) === (s.back ?? null) && last.count < MAX_COPIES) {
       last.count++;
       continue;
@@ -158,7 +159,7 @@ export function cardsFromMpcXml(order: MpcXmlOrder, newId: () => string): PrintC
     const query = s.query.replace(/^[tb]:\s*/i, "");
     // Each word's first letter up, not the letter after an apostrophe ("Urza's Saga").
     const name = query ? query.replace(/(^|[\s\-/(])(\p{L})/gu, (_, before: string, c: string) => before + c.toUpperCase()) : "Card";
-    const card: PrintCard = { id: newId(), name: name.slice(0, MAX_NAME), count: 1, front: { src: "mpc", id: s.front } };
+    const card: PrintCard = { id: newId(), name: name.slice(0, MAX_NAME), count: 1, front: { src: "mpc", id: s.front, picked: true } };
     if (back) card.back = back;
     if (token) card.token = true;
     out.push(card);

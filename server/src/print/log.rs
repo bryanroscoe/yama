@@ -170,7 +170,16 @@ async fn list_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, 
     let more = entries.len() as i64 > limit;
     let entries: Vec<Value> = entries.into_iter().take(limit as usize).collect();
     let next = if more { entries.last().map(|e| format!("{}|{}", e["printed_at"].as_str().unwrap_or(""), e["id"].as_str().unwrap_or(""))) } else { None };
-    Ok(Json(json!({"entries": entries, "next": next})))
+    // How often it was printed (alignment tests aside) and when last, over the whole log.
+    let (printed, last): (i64, Option<String>) = sqlx::query_as(
+        "SELECT COUNT(*), MAX(printed_at) FROM print_log WHERE owner_id = ? AND (? IS NULL OR project_id = ?) AND mode != 'alignment'",
+    )
+    .bind(&user.id)
+    .bind(q.project.as_deref())
+    .bind(q.project.as_deref())
+    .fetch_one(&st.pool)
+    .await?;
+    Ok(Json(json!({"entries": entries, "next": next, "printed": printed, "last_printed": last})))
 }
 
 async fn put_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(body): Json<Value>) -> AppResult<Json<Value>> {

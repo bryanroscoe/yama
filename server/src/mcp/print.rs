@@ -263,7 +263,8 @@ struct Wanted {
 }
 
 fn image_json(img: &Image) -> Value {
-    let mut v = json!({"src": "mpc", "id": img.id, "name": img.name, "source": img.source, "dpi": img.dpi, "size": img.size});
+    // Yama's own pick: the holo stamp pass may swap it when the page opens.
+    let mut v = json!({"src": "mpc", "id": img.id, "name": img.name, "source": img.source, "dpi": img.dpi, "size": img.size, "auto": true});
     if !img.tags.is_empty() {
         v["tags"] = json!(img.tags);
     }
@@ -288,16 +289,19 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     {
         return Err(AppError::bad("op_id: 8 to 64 letters, digits, - or _"));
     }
-    let id = match op {
-        Some(op) => format!("mcp-{}", op.chars().take(60).collect::<String>()),
-        None => uuid::Uuid::new_v4().simple().to_string(),
-    };
-    if op.is_some() && print::read(pool, &user.id, &id).await.is_ok() {
-        return Ok(format!("That print project was already made (id {id}); nothing new was made.\n{}", detail(pool, &user.id, &id).await?));
-    }
     let status = arg::opt_text(args, "status", 20)?.unwrap_or("in_progress");
     if !print::STATUSES.contains(&status) {
         return Err(AppError::bad("status: in_progress or done"));
+    }
+    // A retry's id: the account's and the whole op_id's, so it can't meet another account's or another call's.
+    let id = match op {
+        Some(op) => format!("mcp-{}", &crate::util::sha256_hex(&format!("{}\n{op}", user.id))[..32]),
+        None => uuid::Uuid::new_v4().simple().to_string(),
+    };
+    if op.is_some() && print::read(pool, &user.id, &id).await.is_ok() {
+        // Made before; the status asked for goes in if the first call stopped short of it.
+        print::set_status(pool, &user.id, &id, status).await?;
+        return Ok(format!("That print project was already made (id {id}); nothing new was made.\n{}", detail(pool, &user.id, &id).await?));
     }
     // What to print: a deck's commanders and main deck, or the list given.
     let (deck_id, default_name, wanted) = match (arg::opt_text(args, "deck", 200)?, args.get("cards")) {
@@ -363,21 +367,16 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         mpc_note = Some("MPC Autofill isn't reachable from this server, so pictures come from Scryfall.");
         None
     } else {
-        let misses = mpc::uncached(mpc::MPCFILL, &names, "CARD") + mpc::uncached(mpc::MPCFILL, &tokens, "TOKEN");
-        let mut allowed = Ok(());
-        for _ in 0..=misses / 100 {
-            allowed = allowed.and_then(|()| st.limits.mpc_images.check_user(user));
+        for _ in 0..=mpc::uncached(mpc::MPCFILL, &names, &tokens) / 100 {
+            st.limits.mpc_images.check_user(user)?;
         }
-        match allowed {
-            Err(e) => return Err(e),
-            Ok(()) => match mpc::answer(&st.http, mpc::MPCFILL, &names, &tokens, true).await {
-                Ok(a) => Some(a),
-                Err(e) => {
-                    tracing::warn!("make_print_project: MPC Autofill: {e:?}");
-                    mpc_note = Some("MPC Autofill didn't answer, so pictures come from Scryfall; pick MPC Autofill's in Yama later.");
-                    None
-                }
-            },
+        match mpc::answer_in_time(&st.http, mpc::MPCFILL, &names, &tokens, true).await {
+            Ok(a) => Some(a),
+            Err(e) => {
+                tracing::warn!("make_print_project: MPC Autofill: {e:?}");
+                mpc_note = Some("MPC Autofill didn't answer, so pictures come from Scryfall; pick MPC Autofill's in Yama later.");
+                None
+            }
         }
     };
     let images = |name: &str, token: bool| -> Vec<Image> {
@@ -462,6 +461,12 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let name = arg::opt_text(args, "name", print::MAX_TITLE)?;
     if status.is_none() && name.is_none() {
         return Err(AppError::bad("Give status (in_progress or done) or name."));
+    }
+    // Checked before anything is written, so a bad status doesn't leave a rename half done.
+    if let Some(s) = status
+        && !print::STATUSES.contains(&s)
+    {
+        return Err(AppError::bad("status: in_progress or done"));
     }
     st.limits.print_saves.check_user(user)?;
     let mut said = Vec::new();

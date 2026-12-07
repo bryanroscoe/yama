@@ -57,7 +57,8 @@ export function tierOf(dpi: number | null | undefined): Tier | null {
 export function pictureDpi(ref: ImageRef | null | undefined): number | null {
   if (!ref) return null;
   if (ref.src === "scryfall") return SCRYFALL_DPI;
-  return ref.dpi ?? null;
+  // A dpi of 0 (or less) is one nobody knows.
+  return ref.dpi && ref.dpi > 0 ? ref.dpi : null;
 }
 
 export const isUpscaledScan = (ref: { tags?: string[] } | null | undefined) => !!ref?.tags?.includes(UPSCALED_TAG);
@@ -75,7 +76,7 @@ export function qualityOf(ref: ImageRef | null | undefined): Quality {
   const dpi = pictureDpi(ref);
   const upscaledScan = ref?.src === "mpc" && isUpscaledScan(ref);
   const tier = upscaledScan ? tierOf(Math.min(dpi ?? UPSCALED_SCORE, UPSCALED_SCORE)) : tierOf(dpi);
-  const words = !ref ? "No picture" : dpi == null ? "Resolution unknown" : upscaledScan ? `${dpi} dpi, an upscaled scan` : `${dpi} dpi, ${TIERS[tier!].word.toLowerCase()}`;
+  const words = !ref ? "No picture" : dpi == null || !tier ? "Resolution unknown" : upscaledScan ? `${dpi} dpi, an upscaled scan` : `${dpi} dpi, ${TIERS[tier].word.toLowerCase()}`;
   return { dpi, tier, upscaledScan, words };
 }
 

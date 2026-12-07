@@ -71,8 +71,9 @@ describe("adding cards", () => {
 
   it("keeps a back named on a line, on any card", async () => {
     const [line] = await linesFromText("1 My Custom Card [mpc:aaaaaaaaaaaaaaaaaaaaaaaaa] [mpc-back:bbbbbbbbbbbbbbbbbbbbbbbbb]");
-    expect(line!.front).toEqual({ src: "mpc", id: "a".repeat(25) });
-    expect(line!.back).toEqual({ src: "mpc", id: "b".repeat(25) });
+    // Named on the line: the person's choice, which the holo stamp pass leaves alone.
+    expect(line!.front).toEqual({ src: "mpc", id: "a".repeat(25), picked: true });
+    expect(line!.back).toEqual({ src: "mpc", id: "b".repeat(25), picked: true });
   });
 
   it("adds a card already there with the same pictures to its count, and past 100 copies makes another line", () => {
@@ -120,8 +121,8 @@ describe("the holo stamp pass", () => {
   const project = () => {
     const p = newProject();
     p.cards = [
-      { id: "a", name: "Sol Ring", count: 1, front: { src: "mpc", id: "s".repeat(25), dpi: 1200 } },
-      { id: "b", name: "Island", count: 1, front: { src: "mpc", id: "i".repeat(25), dpi: 1200 } },
+      { id: "a", name: "Sol Ring", count: 1, front: { src: "mpc", id: "s".repeat(25), dpi: 1200, auto: true } },
+      { id: "b", name: "Island", count: 1, front: { src: "mpc", id: "i".repeat(25), dpi: 1200, auto: true } },
       { id: "c", name: "Arcane Signet", count: 1, front: { src: "mpc", id: "g".repeat(25), dpi: 1200, picked: true } },
     ];
     return p;
@@ -135,8 +136,8 @@ describe("the holo stamp pass", () => {
     const p = project();
     const found = await stampPass(p, images);
     // Sol Ring: both 1200s have one, the 800 hasn't: it takes the 800. Island: the only one without is 600, two steps down: it keeps its stamp.
-    expect(found.get("a:front")).toMatchObject({ id: "u".repeat(25), stamp: false });
-    expect(found.get("b:front")).toMatchObject({ id: "i".repeat(25), stamp: true });
+    expect(found.get("a:front")?.pick).toMatchObject({ id: "u".repeat(25), stamp: false });
+    expect(found.get("b:front")?.pick).toMatchObject({ id: "i".repeat(25), stamp: true });
     expect(found.has("c:front")).toBe(false);
     const looked = new Map([["a:front", "s".repeat(25)], ["b:front", "i".repeat(25)]]);
     const next = withStampPass(p, found, looked);
@@ -144,6 +145,20 @@ describe("the holo stamp pass", () => {
     // A face changed since it was looked at keeps its new picture.
     const moved = { ...p, cards: p.cards.map((c) => (c.id === "a" ? { ...c, front: { src: "mpc" as const, id: "z".repeat(25) } } : c)) };
     expect(withStampPass(moved, found, looked).cards[0]!.front).toMatchObject({ id: "z".repeat(25) });
+    // Stamps no longer avoided, or the card renamed, while the pass ran: only the stamp goes in.
+    const off = { ...p, settings: { ...p.settings, avoidStamp: false } };
+    expect(withStampPass(off, found, looked).cards[0]!.front).toMatchObject({ id: "s".repeat(25), stamp: true });
+    const renamed = { ...p, cards: p.cards.map((c) => (c.id === "a" ? { ...c, name: "Sol Talisman" } : c)) };
+    expect(withStampPass(renamed, found, looked).cards[0]!.front).toMatchObject({ id: "s".repeat(25), stamp: true });
+  });
+
+  it("never swaps a picture it didn't pick: one named on a list, an order's, or an older project's", async () => {
+    stamps.clear();
+    stamps.set("s".repeat(25), true).set("u".repeat(25), false);
+    const p = project();
+    p.cards[0]!.front = { src: "mpc", id: "s".repeat(25), dpi: 1200 };
+    const found = await stampPass(p, images);
+    expect(found.get("a:front")?.pick).toMatchObject({ id: "s".repeat(25), stamp: true });
   });
 
   it("only records stamps when the project doesn't avoid them", async () => {
@@ -151,7 +166,7 @@ describe("the holo stamp pass", () => {
     stamps.set("s".repeat(25), true).set("u".repeat(25), false);
     const p = { ...project(), settings: { ...project().settings, avoidStamp: false } };
     const found = await stampPass(p, images);
-    expect(found.get("a:front")).toMatchObject({ id: "s".repeat(25), stamp: true });
+    expect(found.get("a:front")?.pick).toMatchObject({ id: "s".repeat(25), stamp: true });
   });
 });
 

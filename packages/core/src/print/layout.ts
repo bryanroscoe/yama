@@ -56,7 +56,18 @@ export function grid(s: PrintSettings): Grid {
   const y0 = (pageH - gridH) / 2 + s.offsetY;
   const bx0 = (mirrorColumns ? pageW - (x0 + gridW) : x0) + s.backOffsetX;
   const by0 = (mirrorColumns ? y0 : pageH - (y0 + gridH)) + s.backOffsetY;
-  const onPage = (x: number, y: number) => x + s.bleed >= -0.01 && y + s.bleed >= -0.01 && x + gridW - s.bleed <= pageW + 0.01 && y + gridH - s.bleed <= pageH + 0.01;
+  const onPage = (x: number, y: number, turn = 0) => {
+    // The cards' cut corners, turned about the page's centre as the backs are (degrees clockwise).
+    const t = (turn * Math.PI) / 180;
+    const [cx, cy] = [pageW / 2, pageH / 2];
+    const corners = [
+      [x + s.bleed, y + s.bleed],
+      [x + gridW - s.bleed, y + s.bleed],
+      [x + s.bleed, y + gridH - s.bleed],
+      [x + gridW - s.bleed, y + gridH - s.bleed],
+    ].map(([px, py]) => [cx + (px! - cx) * Math.cos(t) - (py! - cy) * Math.sin(t), cy + (px! - cx) * Math.sin(t) + (py! - cy) * Math.cos(t)]);
+    return corners.every(([px, py]) => px! >= -0.01 && py! >= -0.01 && px! <= pageW + 0.01 && py! <= pageH + 0.01);
+  };
   const problem =
     cols < 1 || rows < 1
       ? "A card doesn't fit on the page."
@@ -67,7 +78,7 @@ export function grid(s: PrintSettings): Grid {
           : !onPage(x0, y0)
             ? "Moved that far, cards run off the page: bring the grid back (Move right, Move down)."
             : null;
-  const backProblem = problem ?? (!onPage(bx0, by0) ? "Moved that far, the backs run off the page: bring them back (Backs right, Backs down)." : null);
+  const backProblem = problem ?? (!onPage(bx0, by0, s.backRotate) ? "Moved or turned that far, the backs run off the page: bring them back (Backs right, Backs down, Turn the backs)." : null);
   return { pageW, pageH, cols: Math.max(cols, 0), rows: Math.max(rows, 0), perPage: Math.max(0, cols * rows), cellW, cellH, mirrorColumns, problem, backProblem };
 }
 

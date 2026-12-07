@@ -62,9 +62,16 @@ CREATE TABLE print_image_uses (
 ) WITHOUT ROWID;
 CREATE INDEX print_image_uses_image ON print_image_uses (image_id);
 
+-- Which shared print project a report is about (moderation.rs): its open reports are capped apart
+-- from the owner's profile's and their other projects'.
+ALTER TABLE content_reports ADD COLUMN print_project TEXT;
+
 INSERT OR IGNORE INTO print_image_uses (project_id, image_id)
 SELECT p.id, json_extract(c.value, '$.front.id') FROM print_projects p, json_each(p.doc, '$.cards') c
 WHERE json_extract(c.value, '$.front.src') = 'mpc' AND json_extract(c.value, '$.front.id') IS NOT NULL
 UNION
 SELECT p.id, json_extract(c.value, '$.back.id') FROM print_projects p, json_each(p.doc, '$.cards') c
-WHERE json_extract(c.value, '$.back.src') = 'mpc' AND json_extract(c.value, '$.back.id') IS NOT NULL;
+WHERE json_extract(c.value, '$.back.src') = 'mpc' AND json_extract(c.value, '$.back.id') IS NOT NULL
+UNION
+SELECT id, json_extract(doc, '$.back.id') FROM print_projects
+WHERE json_extract(doc, '$.back.src') = 'mpc' AND json_extract(doc, '$.back.id') IS NOT NULL;

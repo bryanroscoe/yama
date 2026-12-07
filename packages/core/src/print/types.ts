@@ -23,6 +23,8 @@ export type ImageRef =
       stamp?: boolean;
       /** Chosen by hand in the picker: Yama's own passes (holo stamps) leave it alone. */
       picked?: boolean;
+      /** Picked by Yama (its ranking): only these may be swapped by the holo stamp pass. */
+      auto?: boolean;
     }
   /** A Scryfall printing's own picture, by the printing's id; `face` picks a double-faced card's side. */
   | { src: "scryfall"; id: string; face?: "front" | "back"; set?: string; number?: string; picked?: boolean }
@@ -167,6 +169,8 @@ export interface PrintSettings {
   saturation: number;
   /** Above 1 lightens the shadows and mid tones. */
   gamma: number;
+  /** The print profile last used on it, if its settings are still that profile's (the print log names it). */
+  profileId: string | null;
   sort: Sort;
   /** Slots left empty on every page (0-based, row by row). */
   skip: number[];
@@ -230,6 +234,7 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   contrast: 0,
   saturation: 0,
   gamma: 1,
+  profileId: null,
   sort: "added",
   skip: [],
   roundCorners: true,
@@ -269,6 +274,7 @@ export function cleanImage(v: unknown): ImageRef | null {
     if (tags.length) out.tags = tags;
     if (typeof o.stamp === "boolean") out.stamp = o.stamp;
     if (o.picked === true) out.picked = true;
+    if (o.auto === true && !out.picked) out.auto = true;
     return out;
   }
   if (o.src === "scryfall" && isScryfallId(o.id)) {
@@ -324,7 +330,9 @@ export function cleanSettings(v: unknown): PrintSettings {
     registrationInset: num(o.registrationInset, 10, 30, d.registrationInset),
     flip: oneOf(o.flip, ["long", "short"] as const, d.flip),
     backRotate: num(o.backRotate, -3, 3, d.backRotate),
-    dfcBacks: oneOf(o.dfcBacks, ["beside", "behind"] as const, d.dfcBacks),
+    // A project saved before back faces could go beside (7 Dec 2026) printed them behind: kept so,
+    // so backs printed from it still land behind the fronts printed before.
+    dfcBacks: oneOf(o.dfcBacks, ["beside", "behind"] as const, Object.keys(o).length && !("dfcBacks" in o) ? "behind" : d.dfcBacks),
     dpi: oneOf<Dpi>(o.dpi, DPIS, d.dpi),
     upscale: oneOf(o.upscale, UPSCALERS, d.upscale),
     prefer: oneOf(o.prefer, ["mpc", "scryfall"] as const, d.prefer),
@@ -335,6 +343,7 @@ export function cleanSettings(v: unknown): PrintSettings {
     contrast: Math.round(num(o.contrast, -40, 40, d.contrast)),
     saturation: Math.round(num(o.saturation, -60, 60, d.saturation)),
     gamma: Math.round(num(o.gamma, 0.5, 2, d.gamma) * 100) / 100,
+    profileId: typeof o.profileId === "string" && /^[A-Za-z0-9_-]{8,32}$/.test(o.profileId) ? o.profileId : null,
     sort: oneOf(o.sort, SORTS, d.sort),
     skip: Array.isArray(o.skip) ? [...new Set(o.skip.filter((x): x is number => typeof x === "number" && Number.isInteger(x) && x >= 0 && x < 400))].sort((a, b) => a - b) : [],
     roundCorners: typeof o.roundCorners === "boolean" ? o.roundCorners : d.roundCorners,

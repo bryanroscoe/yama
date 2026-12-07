@@ -101,11 +101,11 @@ function Builder({ id }: { id: string }) {
         // A face looked at before keeps its picture: only its stamp is recorded.
         for (const f of faces) {
           const key = `${f.line}:${f.face}`;
-          const pick = found.get(key);
-          if (pick && pick.id !== f.ref.id && looked.current.has(`${key}:${f.ref.id}`)) found.set(key, { ...f.ref, stamp: true });
+          const got = found.get(key);
+          if (got && got.pick.id !== f.ref.id && looked.current.has(`${key}:${f.ref.id}`)) found.set(key, { ...got, pick: { ...f.ref, stamp: got.stamp } });
           looked.current.add(`${key}:${f.ref.id}`);
         }
-        const swapped = [...found].filter(([k, r]) => r.id !== was.get(k)).length;
+        const swapped = [...found].filter(([k, r]) => r.pick.id !== was.get(k)).length;
         // A swap is an undo step; learning that pictures have no stamp isn't.
         ed.change((p) => withStampPass(p, found, was), swapped ? "stamps" : null, { quiet: !swapped });
         setStampNote(swapped ? `Swapped ${swapped} ${swapped === 1 ? "picture" : "pictures"} with a holo stamp for ${swapped === 1 ? "one" : "ones"} without (Undo puts them back).` : null);
@@ -132,7 +132,20 @@ function Builder({ id }: { id: string }) {
     retry: false,
   });
   const [title, setTitle] = useState<string | null>(null);
-  const printed = (log.data?.entries ?? []).filter((e) => e.mode !== "alignment");
+
+  // Leaving with a change not saved yet: save it, then go. If it can't be saved, the prompt asks.
+  const asking = ed.guard.asking;
+  useEffect(() => {
+    if (!asking || ed.save === "error" || ed.save === "conflict") return;
+    let live = true;
+    void ed.saveNow().then((ok) => live && ok && ed.guard.leave());
+    return () => {
+      live = false;
+    };
+    // Once each time leaving is asked.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asking]);
+  const printed = log.data?.printed ?? 0;
 
   // `?deck=<id>` (Print proxies on a deck's page): add that deck's cards once.
   const deckId = search.get("deck");
@@ -238,13 +251,13 @@ function Builder({ id }: { id: string }) {
                 Made from <Link to={`/decks/${ed.head.deck_id}`}>{deckName.data}</Link>.
               </>
             ) : null}
-            {printed.length ? (
+            {printed && log.data?.last_printed ? (
               <>
                 {" "}
                 <Link to="/print/log">
-                  Printed {printed.length} {printed.length === 1 ? "time" : "times"}
+                  Printed {printed} {printed === 1 ? "time" : "times"}
                 </Link>
-                , last {fmtDate(printed[0]!.printed_at)}.
+                , last {fmtDate(log.data.last_printed)}.
               </>
             ) : null}
           </p>
@@ -303,7 +316,7 @@ function Builder({ id }: { id: string }) {
           {stampNote}
         </p>
       )}
-      <UnsavedPrompt guard={ed.guard} what="this project's changes (they couldn't be saved)" />
+      {(ed.save === "error" || ed.save === "conflict") && <UnsavedPrompt guard={ed.guard} what="this project's changes (they couldn't be saved)" />}
 
       <div className="pp-workspace">
         <div className="pp-side">

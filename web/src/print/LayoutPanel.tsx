@@ -83,7 +83,7 @@ function ProfileForm({ draft, onDone }: { draft: Draft; onDone: () => void }) {
   const qc = useQueryClient();
   const [d, setD] = useState(draft);
   const save = useMutation({
-    mutationFn: () => putProfile(d.id, { name: d.name.trim(), printer: d.printer.trim(), paper: d.paper.trim(), notes: d.notes, default: d.default, settings: d.settings }),
+    mutationFn: () => putProfile(d.id, { name: d.name.trim(), printer: d.printer.trim(), paper: d.paper.trim(), notes: d.notes, default: d.default, settings: { ...(d.settings as object), profileId: null } }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: profilesKey });
       void qc.invalidateQueries({ queryKey: defaultsKey });
@@ -157,7 +157,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
               </span>
               {p.notes && <span className="small dim pp-profile-notes">{p.notes}</span>}
               <ActionBar>
-                <Button size="small" disabled={using?.id === p.id} onClick={() => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip }), "profile")}>
+                <Button size="small" disabled={using?.id === p.id} onClick={() => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, profileId: p.id }), "profile")}>
                   Use it
                 </Button>
                 <Button size="small" variant="quiet" onClick={() => setDraft(edit(p, s))}>

@@ -421,11 +421,12 @@ async fn proxy_sheet_reports_are_capped_per_sheet() {
         let pool = pool.clone();
         async move { sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM content_reports WHERE kind = ?").bind(kind).fetch_one(&pool).await.unwrap() }
     };
-    let sheet = |token: &str, i: usize| format!("Proxy sheets \u{201c}Blue\u{201d}{}: flood {i}", super::print_marker(token));
+    // A note may name another project's link: the cap goes by the project reported, not by the words.
+    let sheet = |i: usize| format!("Proxy sheets \u{201c}Blue\u{201d} at /print/s/tokenbbbb: flood {i}");
     for i in 0..30 {
-        super::file_report(&pool, super::Target::Print { owner: &owner, token: "tokenaaaa" }, "spam", &sheet("tokenaaaa", i)).await.unwrap();
+        super::file_report(&pool, super::Target::Print { owner: &owner, project: "project-a" }, "spam", &sheet(i)).await.unwrap();
     }
-    assert_eq!(count("profile").await, 20, "one sheet keeps twenty open");
-    assert!(super::file_report(&pool, super::Target::Print { owner: &owner, token: "tokenbbbb" }, "spam", &sheet("tokenbbbb", 0)).await.unwrap(), "another sheet's report is kept");
+    assert_eq!(count("profile").await, 20, "one project keeps twenty open");
+    assert!(super::file_report(&pool, super::Target::Print { owner: &owner, project: "project-b" }, "spam", &sheet(0)).await.unwrap(), "another project's report is kept");
     assert!(super::file_report(&pool, super::Target::Profile { owner: &owner }, "spam", "their bio").await.unwrap(), "and the profile's own");
 }

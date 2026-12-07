@@ -117,6 +117,16 @@ describe("printing pitfalls", () => {
     expect(pdf).toMatch(/q 0\.99\d* -0\.017\d* 0\.017\d* 0\.99\d* [-\d.]+ [-\d.]+ cm/);
   });
 
+  it("counts a turn of the backs when it checks they stay on the page", () => {
+    // Codex's case: Letter, 3 x 3, no bleed, backs 7.5 mm up and turned 3 degrees.
+    expect(grid(settings({ bleed: 0, backOffsetY: -7.5 })).backProblem).toBeNull();
+    expect(grid(settings({ bleed: 0, backOffsetY: -7.5, backRotate: 3 })).backProblem).toMatch(/run off/);
+  });
+
+  it("treats a dpi of 0 as unknown", () => {
+    expect(qualityOf({ src: "mpc", id: id("z"), dpi: 0 }).words).toBe("Resolution unknown");
+  });
+
   it("still prints fronts when only the backs run off the page", () => {
     const g = grid(settings({ backOffsetY: -10 }));
     expect([printProblem(g, "fronts"), printProblem(g, "duplex")]).toEqual([null, expect.stringMatching(/backs run off/)]);

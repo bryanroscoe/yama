@@ -9,7 +9,7 @@ import { checkStamp, knownStamp } from "./stamps";
 
 export const newLineId = () => (crypto.randomUUID ? crypto.randomUUID() : `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`).replace(/[^A-Za-z0-9_-]/g, "");
 
-/** An MPC Autofill image as a picture; `picked` when the person chose it in the picker. */
+/** An MPC Autofill image as a picture: `picked` when the person chose it in the picker, else Yama's own pick (`auto`). */
 export function fromMpc(img: MpcImage, picked = false): MpcRef {
   const ref: MpcRef = { src: "mpc", id: img.id, name: img.name || undefined, source: img.source || undefined, dpi: img.dpi };
   if (img.size != null) ref.size = img.size;
@@ -17,6 +17,7 @@ export function fromMpc(img: MpcImage, picked = false): MpcRef {
   const stamp = knownStamp(img.id);
   if (typeof stamp === "boolean") ref.stamp = stamp;
   if (picked) ref.picked = true;
+  else ref.auto = true;
   return ref;
 }
 
@@ -30,9 +31,10 @@ export async function linesFor(lines: PrintLine[]): Promise<PrintCard[]> {
   const { cards: found } = await resolveCards(lines.map((l) => ({ name: l.name, set: l.set, number: l.number })));
   return lines.map((l, i) => {
     const r: Resolved = found[i] ?? { name: l.name, found: false };
-    const card: PrintCard = { id: newLineId(), name: r.found && r.card ? r.card : l.name, count: l.count, front: l.mpc ? { src: "mpc", id: l.mpc } : null };
+    // An image named on the line is the person's choice: the holo stamp pass leaves it.
+    const card: PrintCard = { id: newLineId(), name: r.found && r.card ? r.card : l.name, count: l.count, front: l.mpc ? { src: "mpc", id: l.mpc, picked: true } : null };
     // A back named on the line is kept whatever the card is: a double-faced card's back face, or a card's own back.
-    if (l.mpcBack) card.back = { src: "mpc", id: l.mpcBack };
+    if (l.mpcBack) card.back = { src: "mpc", id: l.mpcBack, picked: true };
     if (r.found) {
       card.oracleId = r.oracle_id ?? null;
       card.type = r.type;
@@ -163,21 +165,28 @@ export function unlookedFaces(p: PrintProject): Face[] {
 /** Candidates looked at for one face with a stamp, before settling for it. */
 const TRY = 8;
 
+/** What the pass found for one face: its picture's stamp, the picture it would use, and the name it searched. */
+export interface Looked {
+  stamp: boolean;
+  pick: MpcRef;
+  name: string;
+}
+
 /**
- * The holo stamp pass: each face's picture looked at; one with a stamp, when the project avoids
- * them, swapped for the best stamp-free image the project's order puts level with it or a step
- * below (a 1200 dpi picture with a stamp gives way to an 800 dpi one without). `images` gives a
- * card's MPC Autofill images, when they've been fetched. Returns each face's new picture by
- * "line:face" (its stamp recorded either way).
+ * The holo stamp pass: each face's picture looked at; one Yama picked (`auto`) that has a stamp,
+ * when the project avoids them, gets the best stamp-free image the project's order puts level with
+ * it or a step below (a 1200 dpi picture with a stamp gives way to an 800 dpi one without).
+ * `images` gives a card's MPC Autofill images, when they've been fetched. Returns what it found by
+ * "line:face"; `withStampPass` decides, against the project as it is then, what goes in.
  */
 export async function stampPass(
   p: PrintProject,
   images: (name: string, token: boolean) => MpcImage[] | undefined,
   onProgress?: (done: number, total: number) => void,
   signal?: AbortSignal,
-): Promise<Map<string, MpcRef>> {
+): Promise<Map<string, Looked>> {
   const faces = unlookedFaces(p);
-  const out = new Map<string, MpcRef>();
+  const out = new Map<string, Looked>();
   let done = 0;
   onProgress?.(0, faces.length);
   for (const f of faces) {
@@ -187,7 +196,7 @@ export async function stampPass(
     onProgress?.(done, faces.length);
     if (stamp === null) continue;
     let pick: MpcRef = { ...f.ref, stamp };
-    const list = stamp && p.settings.avoidStamp ? images(f.name, f.token) : undefined;
+    const list = stamp && p.settings.avoidStamp && f.ref.auto ? images(f.name, f.token) : undefined;
     if (list?.length) {
       // Look at the images ranked above a step down, best first, until one has no stamp.
       for (const img of rankImages(list, p.settings.imageOrder).slice(0, TRY)) {
@@ -198,21 +207,29 @@ export async function stampPass(
       const best = ranked(list, p.settings)[0];
       if (best && best.id !== f.ref.id && knownStamp(best.id) === false) pick = fromMpc(best);
     }
-    out.set(`${f.line}:${f.face}`, pick);
+    out.set(`${f.line}:${f.face}`, { stamp, pick, name: f.name });
   }
   return out;
 }
 
-/** The project with the stamp pass's pictures in, where each face still has the picture the pass looked at. */
-export function withStampPass(p: PrintProject, found: Map<string, MpcRef>, looked: Map<string, string>): PrintProject {
+/**
+ * The project with what the stamp pass found, checked against the project as it is now: a face
+ * whose picture changed meanwhile is left alone; a swap goes in only if the project still avoids
+ * stamps, the picture is still Yama's own pick and the card still has the name it was searched by.
+ * Otherwise only the picture's stamp is recorded.
+ */
+export function withStampPass(p: PrintProject, found: Map<string, Looked>, was: Map<string, string>): PrintProject {
   let changed = false;
   const cards = p.cards.map((c) => {
     let next = c;
     for (const face of ["front", "back"] as const) {
-      const pick = found.get(`${c.id}:${face}`);
+      const key = `${c.id}:${face}`;
+      const got = found.get(key);
       const now = c[face];
-      if (!pick || now?.src !== "mpc" || now.id !== looked.get(`${c.id}:${face}`) || now.picked) continue;
-      next = { ...next, [face]: pick };
+      if (!got || now?.src !== "mpc" || now.id !== was.get(key)) continue;
+      const name = face === "front" ? c.name : c.backName;
+      const swap = got.pick.id !== now.id && p.settings.avoidStamp && !!now.auto && !now.picked && name === got.name;
+      next = { ...next, [face]: swap ? got.pick : { ...now, stamp: got.stamp } };
       changed = true;
     }
     return next;

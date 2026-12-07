@@ -275,8 +275,16 @@ export async function prepare(ref: ImageRef, s: PrintSettings, opts: { signal?: 
 async function pool<T, R>(items: T[], work: (item: T, i: number, signal: AbortSignal) => Promise<R>, signal?: AbortSignal): Promise<R[]> {
   const out = new Array<R>(items.length);
   const stop = new AbortController();
-  const onAbort = () => stop.abort(signal?.reason);
+  // Stopped or failed: the picture worker goes at once (a long AI upscale or a stalled download
+  // would otherwise hold the print), and every job still waiting for it fails.
+  const end = (why: unknown) => {
+    if (stop.signal.aborted) return;
+    stop.abort(why);
+    stopWorker();
+  };
+  const onAbort = () => end(signal?.reason);
   signal?.addEventListener("abort", onAbort);
+  if (signal?.aborted) onAbort();
   let next = 0;
   let failure: unknown = null;
   const runners = Array.from({ length: Math.min(AT_ONCE, items.length) }, async () => {
@@ -285,21 +293,15 @@ async function pool<T, R>(items: T[], work: (item: T, i: number, signal: AbortSi
       try {
         out[i] = await work(items[i]!, i, stop.signal);
       } catch (e) {
-        if (!failure) failure = e;
-        stop.abort(e);
+        if (!failure && !stop.signal.aborted) failure = e;
+        end(e);
       }
     }
   });
   await Promise.allSettled(runners);
   signal?.removeEventListener("abort", onAbort);
-  if (signal?.aborted) {
-    stopWorker();
-    throw new DOMException("Stopped", "AbortError");
-  }
-  if (failure) {
-    stopWorker();
-    throw failure;
-  }
+  if (signal?.aborted) throw new DOMException("Stopped", "AbortError");
+  if (failure) throw failure;
   return out;
 }
 

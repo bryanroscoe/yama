@@ -136,7 +136,7 @@ pub fn clean_image(v: &Value) -> Option<Value> {
             if let Some(s) = o.get("source").and_then(|s| text(s, 200)) {
                 out.insert("source".into(), json!(s));
             }
-            if let Some(d) = o.get("dpi").and_then(Value::as_u64).filter(|d| *d <= 10_000) {
+            if let Some(d) = o.get("dpi").and_then(Value::as_u64).filter(|d| (1..=10_000).contains(d)) {
                 out.insert("dpi".into(), json!(d));
             }
             if let Some(n) = o.get("size").and_then(Value::as_u64).filter(|n| *n < 1 << 40) {
@@ -152,6 +152,9 @@ pub fn clean_image(v: &Value) -> Option<Value> {
             }
             if o.get("picked").and_then(Value::as_bool) == Some(true) {
                 out.insert("picked".into(), json!(true));
+            } else if o.get("auto").and_then(Value::as_bool) == Some(true) {
+                // Picked by Yama's ranking: the holo stamp pass may swap it.
+                out.insert("auto".into(), json!(true));
             }
         }
         "scryfall" if is_scryfall_id(id) => {
@@ -236,7 +239,7 @@ pub const SETTINGS: &[&str] = &[
     "page", "pageW", "pageH", "landscape", "card", "cardW", "cardH", "columns", "rows", "gapX", "gapY", "offsetX", "offsetY", "backOffsetX", "backOffsetY",
     "bleed", "bleedFill", "guides", "marginMarks", "guideStyle", "guideColor", "guideWidth", "guideLength", "guidesOnBacks", "registration",
     "registrationInset", "flip", "backRotate", "dfcBacks", "dpi", "upscale", "prefer", "imageOrder", "avoidStamp", "coverStamp", "brightness", "contrast",
-    "saturation", "gamma", "sort", "skip", "roundCorners", "pageLabels",
+    "saturation", "gamma", "profileId", "sort", "skip", "roundCorners", "pageLabels",
 ];
 
 /// Settings as stored: Yama's own settings only, each flat, short and plain (numbers, booleans,

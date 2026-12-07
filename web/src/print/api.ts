@@ -104,8 +104,13 @@ export interface LogEntry {
 }
 
 export const logKey = (project?: string) => ["print-log", project ?? "all"] as const;
-export const listLog = (project?: string, signal?: AbortSignal) =>
-  api<{ entries: LogEntry[]; next: string | null }>(`/api/print/log${project ? `?project=${encodeURIComponent(project)}` : ""}`, { signal });
+/** A page of the log, newest first (`before`: the last page's `next`), and the whole log's print count and last print. */
+export const listLog = (project?: string, signal?: AbortSignal, before?: string) => {
+  const q = new URLSearchParams();
+  if (project) q.set("project", project);
+  if (before) q.set("before", before);
+  return api<{ entries: LogEntry[]; next: string | null; printed: number; last_printed: string | null }>(`/api/print/log${q.size ? `?${q}` : ""}`, { signal });
+};
 export const putLog = (id: string, entry: Partial<Omit<LogEntry, "id" | "printed_at" | "project_name">> & { project_name?: string }) =>
   api<LogEntry>(`/api/print/log/${encodeURIComponent(id)}`, { method: "PUT", json: entry });
 export const deleteLog = (id: string) => api<{ deleted: string }>(`/api/print/log/${encodeURIComponent(id)}`, { method: "DELETE" });

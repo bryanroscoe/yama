@@ -164,7 +164,9 @@ export function useProjectEditor(id: string) {
       void flushRef.current();
     };
   }, []);
-  const guard = useUnsavedChanges(save === "error" || save === "conflict");
+  // Leaving inside the app waits for anything unsaved: the builder saves it first and asks only
+  // when that fails or meets a conflict.
+  const guard = useUnsavedChanges(save !== "saved");
 
   /** After a conflict: take the copy saved elsewhere, dropping this one's changes. */
   const takeSaved = useCallback(async () => {

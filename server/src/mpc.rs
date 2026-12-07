@@ -115,11 +115,21 @@ struct Cache {
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
 static UPSTREAM: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
-/// How many of `cards` (as `kind`) aren't kept: what a search would cost mpcfill.com.
-pub fn uncached(base: &str, cards: &[String], kind: &str) -> usize {
+/// How many names a search for `cards` and `tokens` would ask mpcfill.com about, as `answer`
+/// asks (a split card's first half too), that aren't kept: what it would cost.
+pub fn uncached(base: &str, cards: &[String], tokens: &[String]) -> usize {
     let cache = lock();
     let mut seen = std::collections::HashSet::new();
-    cards.iter().map(|c| query(c)).filter(|q| seen.insert(q.clone()) && fresh(&cache.cards, &format!("{base}\n{kind}\n{q}")).is_none()).count()
+    let asked = cards.iter().map(|c| ("CARD", c.clone())).chain(cards.iter().filter_map(|c| first_half(c)).map(|h| ("CARD", h))).chain(tokens.iter().map(|t| ("TOKEN", t.clone())));
+    asked.map(|(kind, c)| (kind, query(&c))).filter(|(kind, q)| seen.insert(format!("{kind}\n{q}")) && fresh(&cache.cards, &format!("{base}\n{kind}\n{q}")).is_none()).count()
+}
+
+/// How long one search may take, the whole of it, whoever asks.
+pub const DEADLINE: Duration = Duration::from_secs(150);
+
+/// `answer`, given up after `DEADLINE`.
+pub async fn answer_in_time(http: &reqwest::Client, base: &str, cards: &[String], tokens: &[String], want_backs: bool) -> AppResult<Value> {
+    tokio::time::timeout(DEADLINE, answer(http, base, cards, tokens, want_backs)).await.map_err(|_| upstream("image search", "took too long"))?
 }
 
 fn fresh<T: Clone>(m: &HashMap<String, (Instant, T)>, key: &str) -> Option<T> {
@@ -256,19 +266,32 @@ pub async fn search(http: &reqwest::Client, base: &str, cards: &[String], kind: 
     if wanted.is_empty() {
         return Ok(found);
     }
-    // One search goes to mpcfill.com at a time, server-wide: polite to it, and a second ask for
-    // the same names (another tab) waits and then finds them kept, instead of searching again.
-    let _turn = UPSTREAM.acquire().await.map_err(|e| upstream("image search", e))?;
-    look(&mut found, &mut wanted);
-    if wanted.is_empty() {
-        return Ok(found);
-    }
     let settings = settings(&sources(http, base).await?);
-    for chunk in wanted.chunks(MAX_QUERIES) {
+    // One batch goes to mpcfill.com at a time, server-wide: polite to it, and a second ask for the
+    // same names (another tab) waits and then finds them kept, instead of searching again. The
+    // turn is taken a batch at a time, so a small search isn't stuck behind a whole large one.
+    for batch in wanted.chunks(MAX_QUERIES) {
+        let _turn = UPSTREAM.acquire().await.map_err(|e| upstream("image search", e))?;
+        let chunk: Vec<String> = {
+            let cache = lock();
+            let mut left = Vec::new();
+            for q in batch {
+                match fresh(&cache.cards, &format!("{base}\n{kind}\n{q}")) {
+                    Some(hit) => {
+                        found.insert(q.clone(), hit);
+                    }
+                    None => left.push(q.clone()),
+                }
+            }
+            left
+        };
+        if chunk.is_empty() {
+            continue;
+        }
         let queries: Vec<Value> = chunk.iter().map(|q| json!({"query": q, "cardType": kind})).collect();
         let v = post_json(http, format!("{base}/2/editorSearch/"), &json!({"queries": queries, "searchSettings": settings}), "image search").await?;
         let mut ids: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-        for q in chunk {
+        for q in &chunk {
             let hits = v["results"][q.as_str()][kind].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).take(PER_CARD).collect()).unwrap_or_default();
             ids.insert(q, hits);
         }
@@ -289,6 +312,10 @@ pub async fn search(http: &reqwest::Client, base: &str, cards: &[String], kind: 
 
 /// Card backs MPC Autofill offers, its own order.
 pub async fn cardbacks(http: &reqwest::Client, base: &str) -> AppResult<Vec<Image>> {
+    if let Some(c) = fresh(&lock().cardbacks, base) {
+        return Ok(c);
+    }
+    let _turn = UPSTREAM.acquire().await.map_err(|e| upstream("card back search", e))?;
     if let Some(c) = fresh(&lock().cardbacks, base) {
         return Ok(c);
     }
@@ -369,13 +396,10 @@ async fn images_route(State(st): State<AppState>, CurrentUser(user): CurrentUser
         return Err(crate::error::offline("MPC Autofill"));
     }
     // A search costs by what mpcfill.com must be asked: one, and one more for every 100 names not kept.
-    let misses = uncached(MPCFILL, &body.cards, "CARD") + uncached(MPCFILL, &body.tokens, "TOKEN");
-    for _ in 0..=misses / 100 {
+    for _ in 0..=uncached(MPCFILL, &body.cards, &body.tokens) / 100 {
         st.limits.mpc_images.check_user(&user)?;
     }
-    let mut v = tokio::time::timeout(Duration::from_secs(150), answer(&st.http, MPCFILL, &body.cards, &body.tokens, body.cardbacks))
-        .await
-        .map_err(|_| upstream("image search", "took too long"))??;
+    let mut v = answer_in_time(&st.http, MPCFILL, &body.cards, &body.tokens, body.cardbacks).await?;
     add_picks(&st.pool, &mut v).await?;
     Ok(Json(v))
 }

@@ -98,6 +98,9 @@ describe("the grid", () => {
     expect(grid(settings({ offsetX: 4 })).problem).toBeNull();
     expect(grid(settings({ backOffsetY: -10 })).problem).toBeNull();
     expect(grid(settings({ backOffsetY: -10 })).backProblem).toMatch(/backs run off/);
+    // A project saved before back faces could go beside keeps them behind; a new one puts them beside.
+    expect(cleanProject({ settings: { page: "a4" } }).settings.dfcBacks).toBe("behind");
+    expect(cleanProject({}).settings.dfcBacks).toBe("beside");
   });
 
   it("pages the copies in print order past the empty slots", () => {
