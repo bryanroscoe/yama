@@ -369,7 +369,7 @@ Redo (Ctrl or Cmd Z).
   page, ticks in the margin, solid or dashed, any colour and width, on the backs too if asked;
   Silhouette registration marks (type 1) with a warning when a card covers one; duplex on the long
   or short edge with the backs' own offset; resolution 300, 600, 800 or 1200 dpi; the order on the
-  sheets (as added, name, type, colour, mana value). Save the layout as your defaults for new
+  sheets (as added, name, type, colour, mana value); a small label on each sheet (project, sheet, side) in the bottom or left margin. Save the layout as your defaults for new
   projects. The sheets show as they'll print, page by page, fronts or backs; tap a card to change
   its picture.
 - **Print.** The PDF is made in the browser: fronts only, each sheet's fronts then its mirrored
