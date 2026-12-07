@@ -55,6 +55,9 @@ describe("adding cards", () => {
     const scry = await fillPictures(await linesFromText("Delver of Secrets"), "scryfall");
     expect(scry.cards[0]!.front).toMatchObject({ src: "scryfall", face: "front" });
     expect(scry.mpc).toBeNull();
+    // Scryfall first, but it has no printing of a custom card: MPC Autofill fills it.
+    const custom = await fillPictures(await linesFromText("Delver of Secrets\nMy Custom Card"), "scryfall");
+    expect(custom.cards.map((c) => c.front?.src)).toEqual(["scryfall", "mpc"]);
   });
 
   it("keeps a back named on a line, on any card", async () => {

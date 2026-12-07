@@ -46,30 +46,31 @@ const scryfallBack = (c: WithPrinting): ImageRef | null => (c.printing && c.back
 const searchName = (c: PrintCard) => c.name;
 
 /**
- * Give every face that has no picture one: MPC Autofill's best scan, or Scryfall's printing,
- * whichever the project prefers first. Returns the lines (the ones it could fill, filled) and
+ * Give every face that has no picture one: MPC Autofill's best image, or Scryfall's printing,
+ * whichever the project prefers first, and the other when the first has none. Returns the lines (the ones it could fill, filled) and
  * the answer from MPC Autofill, for its card backs.
  */
 export async function fillPictures(cards: PrintCard[], prefer: "mpc" | "scryfall", wantBacks = false): Promise<{ cards: PrintCard[]; mpc: MpcAnswer | null }> {
-  const empty = cards.filter((c) => !c.front || needsBack(c));
-  let mpc: MpcAnswer | null = null;
-  if (prefer === "mpc" && (empty.length || wantBacks)) {
-    const names = new Set<string>();
-    const tokens = new Set<string>();
-    for (const c of empty) {
-      if (!c.front) (c.token ? tokens : names).add(searchName(c));
-      if (needsBack(c)) (c.token ? tokens : names).add(c.backName!);
-    }
-    mpc = await searchMpc([...names], [...tokens], wantBacks);
+  // The faces MPC Autofill is asked about: every empty one when it comes first, else only those
+  // Scryfall has no printing for (a custom card, a name Yama doesn't know).
+  const names = new Set<string>();
+  const tokens = new Set<string>();
+  for (const raw of cards) {
+    const c = raw as WithPrinting;
+    if (!c.front && (prefer === "mpc" || !scryfallFront(c))) (c.token ? tokens : names).add(searchName(c));
+    if (needsBack(c) && (prefer === "mpc" || !scryfallBack(c))) (c.token ? tokens : names).add(c.backName!);
   }
+  const mpc = names.size || tokens.size || wantBacks ? await searchMpc([...names], [...tokens], wantBacks) : null;
   const best = (name: string, token: boolean): ImageRef | null => {
     const list = (token ? mpc?.tokens?.[name] : mpc?.cards[name]) ?? [];
     return list[0] ? fromMpc(list[0]) : null;
   };
+  // The preferred source first, the other when it has nothing.
+  const pick = (viaMpc: () => ImageRef | null, viaScryfall: () => ImageRef | null) => (prefer === "mpc" ? (viaMpc() ?? viaScryfall()) : (viaScryfall() ?? viaMpc()));
   const out = cards.map((raw) => {
     const c = { ...raw } as WithPrinting;
-    if (!c.front) c.front = prefer === "mpc" ? (best(searchName(c), !!c.token) ?? scryfallFront(c)) : (scryfallFront(c) ?? null);
-    if (needsBack(c)) c.back = prefer === "mpc" ? (best(c.backName!, !!c.token) ?? scryfallBack(c)) : (scryfallBack(c) ?? null);
+    if (!c.front) c.front = pick(() => best(searchName(c), !!c.token), () => scryfallFront(c));
+    if (needsBack(c)) c.back = pick(() => best(c.backName!, !!c.token), () => scryfallBack(c));
     delete c.printing;
     return c as PrintCard;
   });
