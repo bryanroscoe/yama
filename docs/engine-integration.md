@@ -16,8 +16,9 @@ The original research spike below describes phase **v0.113.0** (tag commit `0571
   to last as the resolver registers it (`effects::animate::registered_duration`).
 - **bryanroscoe/yama-phase#21** (`4d181cb3`): the AI answers a "choose a card name" prompt
   (CR 201.4) by what the name is for, reading only what the chooser can see. The engine's name
-  sample now gives other players' permanents and the chooser's library their own shares and adds
-  a name the chooser owns no card of; the AI's decision contract admits any name the resolution
+  sample now gives other players' permanents and the chooser's library their own shares and,
+  where the name feeds a reveal of the chooser's own library, adds a name the chooser owns no
+  card of; the AI's decision contract admits any name the resolution
   seam accepts (`filter::is_oracle_card_name`, now also the secret-agenda check). On the fork's
   bench Thassa's Oracle with Demonic Consultation went from 0 of 4 to 4 of 4; Tainted Pact is
   still 0 of 4. New `ai_support` helpers (`name_reveals_own_library`,
