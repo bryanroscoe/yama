@@ -14,6 +14,8 @@ import {
   pictureDpi,
   printListText,
   printProblem,
+  scmFor,
+  scmProblem,
   slotsUnderMarks,
   upscaleFor,
   UPSCALE_WORDS,
@@ -125,6 +127,28 @@ export function mpcOrderOf(p: PrintProject, stock: MpcStock, foil: boolean): { o
             : null;
   if (problem || bracket == null || !common) return { order: null, problem: problem ?? "Choose an MPC Autofill card back first." };
   return { order: { v: 1, name: p.name, stock, foil, quantity, bracket, fronts: [...fronts.values()], backs: [...backs.values()], cardback: common }, problem: null };
+}
+
+/** Silhouette Card Maker's template for these sheets, or why they won't line up with one. */
+function ScmNote({ s }: { s: PrintSettings }) {
+  const found = scmFor(s);
+  const problem = "problem" in found ? found.problem : scmProblem(s);
+  if (problem)
+    return (
+      <p className="small">
+        <StatusPill tone="warn">Check</StatusPill> Silhouette Card Maker: {problem}
+      </p>
+    );
+  if ("problem" in found) return null;
+  return (
+    <p className="small dim">
+      Cut it with Silhouette Card Maker's{" "}
+      <a href={found.url} rel="noreferrer" target="_blank">
+        {found.template}
+      </a>{" "}
+      in Silhouette Studio ({s.scmMarks} registration corners).
+    </p>
+  );
 }
 
 /** How the print came out, said after: good, or a reprint, and a note for next time. */
@@ -301,6 +325,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           <StatusPill tone="warn">Check</StatusPill> {problem}
         </p>
       )}
+      {s.registration === "scm" && <ScmNote s={s} />}
       {underMarks.length > 0 && (
         <p className="small">
           <StatusPill tone="warn">Check</StatusPill> A registration mark would print on the card in slot {underMarks.map((i) => i + 1).join(", ")}. Leave {underMarks.length === 1 ? "it" : "them"} empty
