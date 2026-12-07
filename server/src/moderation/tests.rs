@@ -76,9 +76,10 @@ async fn anyone_can_report_a_shared_deck_or_a_profile_without_an_account() {
     let row: (String, String, Option<String>, String, Option<String>, Option<String>) =
         sqlx::query_as("SELECT kind, owner_id, deck_id, reason, details, resolved_at FROM content_reports").fetch_one(&pool).await.unwrap();
     assert_eq!(row, ("deck".into(), owner.clone(), Some(id.clone()), "spam".into(), Some("Sells cards\nin the description".into()), None));
-    // Nothing about the sender is stored: the table has no column for it.
+    // Nothing about the sender is stored: the table has no column for it. (`print_project` names
+    // the shared proxy sheets a report is about, 7 Dec 2026.)
     let columns: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('content_reports')").fetch_all(&pool).await.unwrap();
-    assert_eq!(columns, ["id", "kind", "owner_id", "deck_id", "reason", "details", "created_at", "resolved_at", "resolution", "resolved_by", "note"]);
+    assert_eq!(columns, ["id", "kind", "owner_id", "deck_id", "reason", "details", "created_at", "resolved_at", "resolution", "resolved_by", "note", "print_project"]);
 
     // The same report again adds nothing; a different one does. A profile report names no deck.
     report(&app, &[("kind", "deck"), ("target", &token), ("reason", "spam"), ("details", "Sells cards\nin the description")]).await;
