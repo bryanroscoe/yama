@@ -396,13 +396,21 @@ span.pp-slot {
   margin-top: var(--s-4);
 }
 
+.pp-side {
+  display: grid;
+  gap: var(--s-3);
+  min-width: 0;
+}
+
 @media (min-width: 900px) {
+  /* Cards and layout down the left, the sheet beside them, kept in view while either scrolls. */
   .pp-workspace {
-    grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+    grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
   }
 
-  .pp-panel-layout {
-    grid-column: 1 / -1;
+  .pp-panel-sheets {
+    position: sticky;
+    top: var(--s-3);
   }
 
   .pp-workspace-shared {
@@ -411,17 +419,7 @@ span.pp-slot {
 }
 
 @media (min-width: 1200px) {
-  .pp-workspace {
-    grid-template-columns: minmax(280px, 340px) minmax(0, 1fr) minmax(260px, 320px);
-  }
-
-  .pp-panel-layout {
-    grid-column: auto;
-  }
-
-  .pp-panel-cards,
-  .pp-panel-layout {
-    max-height: calc(100vh - 160px);
-    overflow: auto;
+  .pp-workspace:not(.pp-workspace-shared) {
+    grid-template-columns: minmax(320px, 400px) minmax(0, 1fr);
   }
 }

@@ -23,8 +23,9 @@ pub const MPCFILL: &str = "https://mpcfill.com";
 /// MPC Autofill takes at most 300 queries in one search, and 1,000 cards in one lookup.
 const MAX_QUERIES: usize = 300;
 const MAX_LOOKUP: usize = 1000;
-/// Images offered for each card, best first by MPC Autofill's own ranking.
-const PER_CARD: usize = 12;
+/// Images offered for each card, best first by MPC Autofill's own ranking. It ranks by source,
+/// so the first dozen or so are often one maker's; 40 reaches the next makers' versions too.
+const PER_CARD: usize = 40;
 /// How long an answer is reused. The index changes slowly; a day keeps repeat visits off mpcfill.com.
 const KEEP: Duration = Duration::from_secs(24 * 3600);
 /// Cached card names before the oldest go.

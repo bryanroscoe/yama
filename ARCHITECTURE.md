@@ -3071,7 +3071,7 @@ in the order in his own browser.
 - **Yama picks the images.** `/decks/plan/prints/mpc` (`web/src/plan/MpcPrint.tsx`, from "Print with
   MakePlayingCards" on the Prints page's next order) asks `POST /api/mpc/images` (`server/src/mpc.rs`)
   for each card name and each double-faced card's back face. The server asks mpcfill.com's public
-  search with its default settings (every source in its order, no NSFW) and returns up to 12 images
+  search with its default settings (every source in its order, no NSFW) and returns up to 12 images (40 since 6 Dec 2026, for Print proxies' picker)
   per name, best first, with their source and dpi, plus card backs; answers are kept in memory for a
   day, and only card names are sent. It goes through the server because mpcfill.com's API sends no
   CORS headers. Signed in, 30 searches per 10 minutes per account, off with `YAMA_OFFLINE`. The page

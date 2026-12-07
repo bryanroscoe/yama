@@ -197,18 +197,24 @@ function Builder({ id }: { id: string }) {
       {!!deckBusy && deckBusy !== true && <ErrorText error={deckBusy} small />}
 
       <div className="pp-workspace">
-        <section className="pp-panel pp-panel-cards" aria-label="Cards">
-          <CardsPanel project={project} change={ed.change} onPick={onPick} />
-          <div className="pp-back">
-            <Button className="pp-line-pic" onClick={() => setPicking({ kind: "back", current: project.back })} title="Change the card back">
-              <PrintImage image={project.back} name="Card back" />
-            </Button>
-            <span className="pp-line-text">
-              <b>Card back</b>
-              <span className="small dim">{project.back ? sourceLine(project.back) : "None: fronts only"}</span>
-            </span>
-          </div>
-        </section>
+        <div className="pp-side">
+          <section className="pp-panel pp-panel-cards" aria-label="Cards">
+            <CardsPanel project={project} change={ed.change} onPick={onPick} />
+            <div className="pp-back">
+              <Button className="pp-line-pic" onClick={() => setPicking({ kind: "back", current: project.back })} title="Change the card back">
+                <PrintImage image={project.back} name="Card back" />
+              </Button>
+              <span className="pp-line-text">
+                <b>Card back</b>
+                <span className="small dim">{project.back ? sourceLine(project.back) : "None: fronts only"}</span>
+              </span>
+            </div>
+          </section>
+
+          <section className="pp-panel pp-panel-layout" aria-label="Layout">
+            <LayoutPanel settings={s} set={set} savedDefaults={savedDefaults} />
+          </section>
+        </div>
 
         <section className="pp-panel pp-panel-sheets" aria-label="Sheets">
           <div className="pp-sheet-bar">
@@ -223,9 +229,6 @@ function Builder({ id }: { id: string }) {
           {side === "back" && <p className="small dim">The backs are mirrored here as they print, so each lands behind its front.</p>}
         </section>
 
-        <section className="pp-panel pp-panel-layout" aria-label="Layout">
-          <LayoutPanel settings={s} set={set} savedDefaults={savedDefaults} />
-        </section>
       </div>
 
       {picking && <ArtPicker target={picking} onPick={pick} onClose={() => setPicking(null)} />}
