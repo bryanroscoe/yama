@@ -8,7 +8,7 @@
 
 /** Where one face's picture comes from. */
 export type ImageRef =
-  /** A community scan MPC Autofill indexes, by its Google Drive file id. */
+  /** A community-made image MPC Autofill indexes (most are cards rebuilt from clean frames and art), by its Google Drive file id. */
   | { src: "mpc"; id: string; name?: string; source?: string; dpi?: number | null }
   /** A Scryfall printing's own picture, by the printing's id; `face` picks a double-faced card's side. */
   | { src: "scryfall"; id: string; face?: "front" | "back"; set?: string; number?: string }
@@ -32,6 +32,8 @@ export interface PrintCard {
   back?: ImageRef | null;
   /** A token: MPC Autofill files tokens apart from cards. */
   token?: boolean;
+  /** Named after an uploaded file: a shared project shows it as a custom card, since a file name can say anything. */
+  nameFromFile?: boolean;
   /** This card's bleed, when it isn't the project's (mm; 0 for none). */
   bleed?: number | null;
   /** For sorting and filtering: type line, mana value, colors (WUBRG letters). */
@@ -263,6 +265,7 @@ export function cleanCard(v: unknown): PrintCard | null {
   if (typeof o.backName === "string" && o.backName.trim()) card.backName = o.backName.trim().slice(0, MAX_NAME);
   if (o.back !== undefined) card.back = cleanImage(o.back);
   if (o.token === true) card.token = true;
+  if (o.nameFromFile === true) card.nameFromFile = true;
   if (typeof o.bleed === "number" && Number.isFinite(o.bleed)) card.bleed = Math.min(5, Math.max(0, o.bleed));
   if (typeof o.type === "string") card.type = o.type.slice(0, 200);
   if (typeof o.mv === "number" && Number.isFinite(o.mv)) card.mv = o.mv;

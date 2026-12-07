@@ -23,6 +23,7 @@ import {
   pdfString,
   parsePrintList,
   printListText,
+  registrationMarks,
   sheetPages,
   sorted,
   trimOf,
@@ -92,6 +93,12 @@ describe("the grid", () => {
     expect(frontCell(grid(moved), moved, 3)).toEqual(frontCell(g, settings(), 3));
   });
 
+  it("says when moving the grid or the backs takes cards off the page", () => {
+    expect(grid(settings({ offsetX: 30 })).problem).toMatch(/run off the page/);
+    expect(grid(settings({ offsetX: 4 })).problem).toBeNull();
+    expect(grid(settings({ backOffsetY: -10 })).problem).toMatch(/backs run off/);
+  });
+
   it("pages the copies in print order past the empty slots", () => {
     const s = settings({ skip: [4], sort: "name" });
     const pages = paginate([card("Zap", 3), card("Ant", 7)], s);
@@ -131,6 +138,23 @@ describe("cut guides", () => {
       });
     }
   }
+
+  it("keeps a line's width off the cards and off the registration marks, even with no bleed or gap", () => {
+    for (const over of [{ bleed: 0, guides: "lines" as const }, { guides: "lines" as const, registration: "silhouette" as const, landscape: true, columns: 3, rows: 2, registrationInset: 5, skip: [0] }, { registration: "silhouette" as const, landscape: true, columns: 3, rows: 2, registrationInset: 5, skip: [0] }]) {
+      const s = settings({ guideWidth: 2, ...over });
+      const g = grid(s);
+      const slots = Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !s.skip.includes(i));
+      const half = (2 * 25.4) / 72 / 2;
+      const keep = [...slots.map((i) => trimOf(frontCell(g, s, i), s)), ...registrationMarks(g, s).clear];
+      for (const l of guideLines(g, s, slots, "front")) {
+        const box = { x: Math.min(l.x1, l.x2) - (l.x1 === l.x2 ? half : 0), y: Math.min(l.y1, l.y2) - (l.y1 === l.y2 ? half : 0), x2: Math.max(l.x1, l.x2) + (l.x1 === l.x2 ? half : 0), y2: Math.max(l.y1, l.y2) + (l.y1 === l.y2 ? half : 0) };
+        for (const r of keep) {
+          const hits = box.x < r.x + r.w - 0.01 && box.x2 > r.x + 0.01 && box.y < r.y + r.h - 0.01 && box.y2 > r.y + 0.01;
+          expect(hits, `${JSON.stringify(l)} over ${JSON.stringify(r)} (${JSON.stringify(over)})`).toBe(false);
+        }
+      }
+    }
+  });
 
   it("leaves the backs bare unless asked", () => {
     const s = settings();
@@ -231,6 +255,14 @@ describe("the PDF", () => {
     const pages = alignmentPages(settings());
     expect(pages.length).toBe(2);
     expect(pages[0]!.ops.length).toBe(pages[1]!.ops.length);
+  });
+
+  it("asks for pictures only on the sheets being printed", () => {
+    const two = newProject();
+    two.cards = [card("Island", 9), card("Mountain", 1, { front: null })];
+    expect(missingFaces(two, "fronts")).toEqual(["Mountain"]);
+    expect(missingFaces(two, "fronts", [0])).toEqual([]);
+    expect(missingFaces(two, "fronts", [1])).toEqual(["Mountain"]);
   });
 
   it("asks only for the backs a print shows", () => {

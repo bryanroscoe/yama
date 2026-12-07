@@ -87,9 +87,12 @@ async fn saves_reads_and_refuses_a_stale_copy() {
     assert_eq!(made["visibility"], "private");
     assert_eq!(made["doc"]["cards"][0]["front"]["id"], SOL);
 
-    // A retried first save makes it once.
+    // A retried first save makes it once and changes nothing; a different one under its id is refused.
     let (s, again) = put(&app, &token, PID, json!({"name": "Sol Rings", "doc": doc(), "version": 0})).await;
     assert_eq!(s, StatusCode::OK, "{again}");
+    assert_eq!(again["version"], 1, "the replay finds the project as it was");
+    let (s, other_first) = put(&app, &token, PID, json!({"name": "Something else", "doc": doc(), "version": 0})).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{other_first}");
     let (_, listed) = testutil::send(&app, Method::GET, "/api/print/projects", Some(&token), None).await;
     assert_eq!(listed["projects"].as_array().unwrap().len(), 1);
     assert_eq!(listed["projects"][0]["lines"], 3);
@@ -133,6 +136,8 @@ async fn shares_by_link_and_publicly_without_saying_too_much() {
     sqlx::query("UPDATE users SET handle = 'proxyfan' WHERE id = ?").bind(&owner).execute(&pool).await.unwrap();
     let mut d = doc();
     d["cards"][0]["name"] = json!("Sol Ring https://spam.example");
+    d["cards"][2]["name"] = json!("Pat Smith - 123 Main Street");
+    d["cards"][2]["nameFromFile"] = json!(true);
     let (s, _) = put(&app, &token, PID, json!({"name": "Visit https://spam.example now", "doc": d, "version": 0})).await;
     assert_eq!(s, StatusCode::OK);
 
@@ -148,6 +153,7 @@ async fn shares_by_link_and_publicly_without_saying_too_much() {
     assert_eq!(seen["handle"], "proxyfan");
     assert_eq!(seen["name"], "Visit https://spam.example now", "a link share keeps its links for the friends it was sent to");
     assert!(seen["doc"]["cards"][2]["front"].get("name").is_none(), "an upload's file name isn't shown");
+    assert_eq!(seen["doc"]["cards"][2]["name"], "Custom card", "nor a card named after it");
     assert_eq!(seen["doc"]["cards"][2]["front"]["key"], "a".repeat(64));
     assert!(seen.get("id").is_none() && seen.get("owner_id").is_none());
 

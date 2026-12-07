@@ -564,6 +564,9 @@ async fn deleting_an_account_leaves_nothing_of_it() {
     fill(&pool, "checklist_steps", &[("owner_id", t(&v)), ("checklist_id", t(&v_checklist))]).await;
     let b_checklist = fill(&pool, "checklists", &[("owner_id", t(&b))]).await;
     fill(&pool, "checklist_steps", &[("owner_id", t(&b)), ("checklist_id", t(&b_checklist))]).await;
+    // Print projects (print.rs), one shared by link: its link ends with the account.
+    let v_print = fill(&pool, "print_projects", &[("owner_id", t(&v)), ("doc", t("{}")), ("visibility", t("link")), ("share_token", t("victimprinttoken"))]).await;
+    let b_print = fill(&pool, "print_projects", &[("owner_id", t(&b)), ("doc", t("{}"))]).await;
     // When each last used "Delete them" (scan_clears.rs).
     fill(&pool, "scan_clears", &[("owner_id", t(&v)), ("kind", t("samples"))]).await;
     fill(&pool, "scan_clears", &[("owner_id", t(&b)), ("kind", t("samples"))]).await;
@@ -798,6 +801,8 @@ async fn deleting_an_account_leaves_nothing_of_it() {
     assert_eq!(count(&pool, "checklist_steps", "checklist_id", &v_checklist).await, 0);
     assert_eq!(count(&pool, "checklists", "id", &b_checklist).await, 1);
     assert_eq!(count(&pool, "checklist_steps", "checklist_id", &b_checklist).await, 1);
+    assert_eq!(count(&pool, "print_projects", "id", &v_print).await, 0);
+    assert_eq!(count(&pool, "print_projects", "id", &b_print).await, 1);
     assert_eq!(count(&pool, "lab_runs", "id", &global_run).await, 1);
     assert_eq!(count(&pool, "lab_worker_jobs", "run_id", &execution).await, 0);
     for ((table, column), before) in USER_COLUMNS.iter().zip(bystander_before) {

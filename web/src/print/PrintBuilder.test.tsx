@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { Link, MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ api: vi.fn() }));
@@ -37,6 +37,7 @@ beforeEach(() => {
   mock.api.mockReset();
   mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { version?: number } }) => {
     if (path === "/api/print/projects/p1" && !init?.method) return project;
+    if (path === "/api/print/projects/p2" && !init?.method) return { ...project, id: "p2", name: "Red burn", version: 7, doc: { ...doc, cards: [doc.cards[0]] } };
     if (path === "/api/print/projects/p1" && init?.method === "PUT") return { ...project, version: (init.json?.version ?? 0) + 1 };
     if (path === "/api/print/defaults") return { settings: null };
     if (path === "/api/mpc/images") return { cards: { "Sol Ring": [{ id: SOL, name: "Sol Ring.png", source: "Chilli", dpi: 1200, size: null, ext: "png" }] }, tokens: {}, cardbacks: [], source: "MPC Autofill", fetched_at: "2026-12-06T10:00:00Z" };
@@ -56,15 +57,18 @@ afterEach(async () => {
 async function show(path: string) {
   await act(async () =>
     root.render(
-      <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={[path]}>
-          <Routes>
-            <Route path="/print" element={<PrintProjects />} />
-            <Route path="/print/s/:token" element={<SharedPrint />} />
-            <Route path="/print/:id" element={<PrintBuilder />} />
-          </Routes>
-        </MemoryRouter>
-      </QueryClientProvider>,
+      <StrictMode>
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={[path]}>
+            <Routes>
+              <Route path="/print" element={<PrintProjects />} />
+              <Route path="/print/s/:token" element={<SharedPrint />} />
+              <Route path="/print/:id" element={<PrintBuilder />} />
+            </Routes>
+            <Link to="/print/p2" className="test-next">Next project</Link>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </StrictMode>,
     ),
   );
 }
@@ -103,6 +107,34 @@ describe("the print builder", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("makes quick changes to one count one undo step, and undoes no further", async () => {
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+    await act(async () => button("One fewer Sol Ring").click());
+    await act(async () => {
+      button("One more Delver of Secrets // Insectile Aberration").click();
+      button("One more Delver of Secrets // Insectile Aberration").click();
+    });
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(6);
+    await act(async () => button("Undo").click());
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(4);
+    await act(async () => button("Undo").click());
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(5);
+  });
+
+  it("starts afresh on another project", async () => {
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector<HTMLInputElement>(".pp-name")?.value).toBe("Blue tricks"));
+    await act(async () => button("One more Sol Ring").click());
+    await act(async () => (host.querySelector(".test-next") as HTMLAnchorElement).click());
+    await settled(() => expect(host.querySelector<HTMLInputElement>(".pp-name")?.value).toBe("Red burn"));
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(4);
+    expect(button("Undo").disabled).toBe(true);
+    // Leaving the first project saved its change, against its own version.
+    await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT" && i.json.version === 3)).toBe(true));
+    expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p2" && i?.method === "PUT")).toBe(false);
   });
 
   it("opens the picture picker and the print dialog", async () => {

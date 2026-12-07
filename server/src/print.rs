@@ -14,7 +14,8 @@
 //!   its id, and an upload by the SHA-256 of its bytes, which stay in its owner's browser.
 //! - **Owner only, unless shared.** Every query binds the owner. Shared by link or publicly, the
 //!   project reads at `/api/public/print/<token>` (no account), its name and card names through
-//!   the public text filter, upload file names left out; public ones are listed on the owner's
+//!   the public text filter, upload file names left out (and a card named after one shows as a
+//!   custom card); public ones are listed on the owner's
 //!   profile, whose Report link covers them. They go with the account (admin/delete.rs).
 //! - **No lost work.** Each save names the version it was made from; a save from a stale copy is
 //!   refused (409) instead of overwriting newer work. A project's id is made by the client, so a
@@ -170,6 +171,10 @@ fn clean_card(v: &Value, at: usize) -> AppResult<Value> {
     if o.get("token").and_then(Value::as_bool) == Some(true) {
         out.insert("token".into(), json!(true));
     }
+    // Named after an uploaded file: a shared project doesn't show that name.
+    if o.get("nameFromFile").and_then(Value::as_bool) == Some(true) {
+        out.insert("nameFromFile".into(), json!(true));
+    }
     if let Some(b) = o.get("bleed").and_then(Value::as_f64).filter(|b| b.is_finite()) {
         out.insert("bleed".into(), json!(b.clamp(0.0, 5.0)));
     }
@@ -271,22 +276,13 @@ struct Row {
 }
 
 impl Row {
-    fn to_json(&self, with_doc: bool) -> Value {
-        let mut v = json!({
+    fn to_json(&self) -> Value {
+        json!({
             "id": self.id, "name": self.name, "copies": self.copies, "version": self.version,
             "visibility": self.visibility, "share_token": self.share_token, "deck_id": self.deck_id,
             "created_at": self.created_at, "updated_at": self.updated_at,
-        });
-        let doc: Value = serde_json::from_str(&self.doc).unwrap_or_else(|_| json!({}));
-        if with_doc {
-            v["doc"] = doc;
-        } else {
-            // The list's tile: how many lines, and the first card's front for its picture.
-            let cards = doc["cards"].as_array();
-            v["lines"] = json!(cards.map_or(0, Vec::len));
-            v["cover"] = cards.and_then(|c| c.iter().find(|c| !c["front"].is_null())).map_or(Value::Null, |c| json!({"name": c["name"], "front": c["front"]}));
-        }
-        v
+            "doc": serde_json::from_str::<Value>(&self.doc).unwrap_or_else(|_| json!({})),
+        })
     }
 }
 
@@ -296,20 +292,55 @@ async fn row(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<Option<Row>>
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_projects WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_optional(pool).await?)
 }
 
-/// The account's projects, newest first, without their documents.
+#[derive(sqlx::FromRow)]
+struct ListRow {
+    id: String,
+    name: String,
+    copies: i64,
+    version: i64,
+    visibility: String,
+    share_token: Option<String>,
+    deck_id: Option<String>,
+    created_at: String,
+    updated_at: String,
+    lines: i64,
+    cover: Option<String>,
+}
+
+/// The account's projects, newest first, without their documents: each one's line count and its
+/// first picture (for the tile) come from SQLite, so a long list doesn't parse every document here.
 pub async fn list(pool: &SqlitePool, owner: &str) -> AppResult<Vec<Value>> {
-    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_projects WHERE owner_id = ? ORDER BY updated_at DESC, id"))).bind(owner).fetch_all(pool).await?;
-    Ok(rows.iter().map(|r| r.to_json(false)).collect())
+    let rows: Vec<ListRow> = sqlx::query_as(
+        "SELECT id, name, copies, version, visibility, share_token, deck_id, created_at, updated_at,
+                COALESCE(json_array_length(doc, '$.cards'), 0) AS lines,
+                (SELECT json_object('name', json_extract(value, '$.name'), 'front', json(json_extract(value, '$.front')))
+                 FROM json_each(doc, '$.cards') WHERE json_type(value, '$.front') = 'object' ORDER BY key LIMIT 1) AS cover
+         FROM print_projects WHERE owner_id = ? ORDER BY updated_at DESC, id",
+    )
+    .bind(owner)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "id": r.id, "name": r.name, "copies": r.copies, "version": r.version, "visibility": r.visibility,
+                "share_token": r.share_token, "deck_id": r.deck_id, "created_at": r.created_at, "updated_at": r.updated_at,
+                "lines": r.lines, "cover": r.cover.and_then(|c| serde_json::from_str::<Value>(&c).ok()).unwrap_or(Value::Null),
+            })
+        })
+        .collect())
 }
 
 /// One project with its document.
 pub async fn read(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<Value> {
-    Ok(row(pool, owner, id).await?.ok_or(AppError::NotFound("print project"))?.to_json(true))
+    Ok(row(pool, owner, id).await?.ok_or(AppError::NotFound("print project"))?.to_json())
 }
 
 /// What a save says it was made from.
 pub enum Base {
-    /// A new project with this id (made by the client).
+    /// A new project with this id (made by the client); sent again with the same content, it
+    /// answers with the project as it is.
     New,
     /// An edit of this version.
     Version(i64),
@@ -321,35 +352,38 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
         return Err(bad("id: 8 to 64 letters, digits, - or _"));
     }
     let at = now();
-    let mut tx = pool.begin().await?;
-    let current: Option<(String, i64)> = sqlx::query_as("SELECT owner_id, version FROM print_projects WHERE id = ?").bind(id).fetch_optional(&mut *tx).await?;
-    match current {
-        Some((o, _)) if o != owner => return Err(AppError::NotFound("print project")),
-        Some((_, version)) => {
-            match base {
-                Base::Version(v) if v != version => {
-                    return Err(AppError::Conflict(format!("This project was changed somewhere else (it is at version {version}, this copy is version {v}). Load it again to keep working.")));
-                }
-                // A retried first save finds its own project: nothing new to make, and nothing to overwrite blindly.
-                Base::New if version != 1 => return Err(AppError::Conflict("A project with this id already exists.".into())),
-                _ => {}
+    let text = doc.to_string();
+    // The write lock from the start: the version check and the write can't interleave with another
+    // save (a deferred transaction that read first would fail with SQLITE_BUSY_SNAPSHOT instead).
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let current: Option<(String, i64, String, String)> =
+        sqlx::query_as("SELECT owner_id, version, name, doc FROM print_projects WHERE id = ?").bind(id).fetch_optional(&mut *tx).await?;
+    match (current, base) {
+        (Some((o, ..)), _) if o != owner => return Err(AppError::NotFound("print project")),
+        // A first save sent again (its answer was lost) finds its project as it left it: nothing to
+        // make or change. Anything else under that id is another project.
+        (Some((_, _, was_name, was_doc)), Base::New) => {
+            if was_name != name || was_doc != text {
+                return Err(AppError::Conflict("A project with this id already exists.".into()));
             }
-            sqlx::query("UPDATE print_projects SET name = ?, doc = ?, copies = ?, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ?")
+        }
+        (Some((_, version, ..)), Base::Version(v)) if v != version => {
+            return Err(AppError::Conflict(format!("This project was changed somewhere else (it is at version {version}, this copy is version {v}). Load it again to keep working.")));
+        }
+        (Some(_), Base::Version(v)) => {
+            sqlx::query("UPDATE print_projects SET name = ?, doc = ?, copies = ?, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ? AND version = ?")
                 .bind(name)
-                .bind(doc.to_string())
+                .bind(&text)
                 .bind(copies)
                 .bind(&at)
                 .bind(id)
                 .bind(owner)
+                .bind(v)
                 .execute(&mut *tx)
                 .await?;
         }
-        None => {
-            if let Base::Version(v) = base
-                && v > 0
-            {
-                return Err(AppError::NotFound("print project"));
-            }
+        (None, Base::Version(_)) => return Err(AppError::NotFound("print project")),
+        (None, Base::New) => {
             let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM print_projects WHERE owner_id = ?").bind(owner).fetch_one(&mut *tx).await?;
             if n >= MAX_PROJECTS {
                 return Err(bad(format!("You have {MAX_PROJECTS} print projects, the most an account keeps. Delete one first.")));
@@ -358,7 +392,7 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
                 .bind(id)
                 .bind(owner)
                 .bind(name)
-                .bind(doc.to_string())
+                .bind(&text)
                 .bind(copies)
                 .bind(deck_id)
                 .bind(&at)
@@ -367,8 +401,10 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
                 .await?;
         }
     }
+    // Read back inside the transaction: the answer is this save, not one made just after it.
+    let saved: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_projects WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
     tx.commit().await?;
-    read(pool, owner, id).await
+    Ok(saved.to_json())
 }
 
 pub async fn delete(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<bool> {
@@ -469,6 +505,10 @@ pub async fn shared(pool: &SqlitePool, token: &str) -> AppResult<Value> {
     };
     if let Some(cards) = doc["cards"].as_array_mut() {
         for c in cards {
+            // A card named after its uploaded file (which can say anything) shows as a custom card.
+            if c.get("nameFromFile").and_then(Value::as_bool) == Some(true) {
+                c["name"] = json!("Custom card");
+            }
             for key in ["name", "backName"] {
                 if let Some(n) = c[key].as_str().map(shown) {
                     c[key] = json!(n);

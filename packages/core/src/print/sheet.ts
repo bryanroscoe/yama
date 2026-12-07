@@ -58,10 +58,12 @@ export function imagesNeeded(p: PrintProject, mode: PrintMode, pages?: number[])
   return [...out.values()];
 }
 
-/** Card names with no picture for a face the print needs. */
-export function missingFaces(p: PrintProject, mode: PrintMode): string[] {
+/** Card names with no picture for a face the print needs, on the sheets it prints (0-based; all when none given). */
+export function missingFaces(p: PrintProject, mode: PrintMode, pages?: number[]): string[] {
   const out = new Set<string>();
-  for (const c of p.cards) {
+  const all = paginate(p.cards, p.settings);
+  const chosen = pages ? pages.filter((i) => i >= 0 && i < all.length).map((i) => all[i]!) : all;
+  for (const { card: c } of chosen.flat()) {
     if (mode !== "backs" && !c.front) out.add(c.name);
     if (mode !== "fronts" && c.backName && !c.back) out.add(c.backName);
   }

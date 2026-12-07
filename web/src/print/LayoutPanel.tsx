@@ -150,7 +150,7 @@ export function LayoutPanel({ settings: s, set, savedDefaults }: { settings: Pri
         <Num label="Bleed around each card" value={s.bleed} onChange={field("bleed")} min={0} max={5} step={0.25} />
         <Segmented label="Where a picture has too little" value={s.bleedFill} options={[["edge", "Stretch its edge"], ["mirror", "Mirror its edge"], ["black", "Black"]]} onChange={field("bleedFill")} />
         <p className="small dim">
-          Bleed is picture past the cut, so a cut a little off doesn't leave a white edge. MPC Autofill's scans come with about 3 mm; Scryfall's pictures have none, so
+          Bleed is picture past the cut, so a cut a little off doesn't leave a white edge. MPC Autofill's images come with about 3 mm; Scryfall's pictures have none, so
           Yama makes it. 1 mm suits a paper trimmer; 0 if you cut on the card's edge.
         </p>
       </Details>

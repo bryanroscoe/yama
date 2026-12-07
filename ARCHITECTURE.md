@@ -96,7 +96,7 @@ flowchart LR
 The home server runs three containers under Docker Compose: `yama`, and two sidecars that only
 `yama` can reach, each on its own private network. Three things are left out of the picture to
 keep it readable: card images go from Scryfall's CDN straight to the device (and, for Print
-proxies, MPC Autofill's scans from its image service; the server only asks mpcfill.com which
+proxies, MPC Autofill's images from its image service; the server only asks mpcfill.com which
 scans a card name has, as "deck and store sites" above); the advisor calls
 back into the server's own MCP tools; and releases arrive by a separate path, shown under
 [Delivery](#delivery).
@@ -476,8 +476,11 @@ Proxxied (proxxied.com, looked at the same day) lays proxy sheets out for a home
 list, Scryfall or MPC Autofill pictures per card, page and card sizes, grid, spacing and offsets,
 bleed (its own or made), cut guides, Silhouette marks, duplex with a back offset and alignment
 tool, PDF at a chosen dpi, card pictures as a ZIP, saved projects, and paid extras (cloud uploads,
-presets, AI upscaling). Yama already asked MPC Autofill for scans to fill a MakePlayingCards order
-(Printing with MakePlayingCards, 2026-11-05); this puts the same scans on a home printer's sheets.
+presets, AI upscaling). Yama already asked MPC Autofill for images to fill a MakePlayingCards order
+(Printing with MakePlayingCards, 2026-11-05); this puts the same images on a home printer's sheets. MPC Autofill makes none of them: it
+indexes about 280 community Google Drive folders, most of them cards rebuilt from clean frames and
+art (Proxyshop, Photoshop templates) at 800 to 1200 dpi, some alters, some upscaled; each image
+names its source.
 
 **What was decided.**
 
@@ -490,13 +493,13 @@ presets, AI upscaling). Yama already asked MPC Autofill for scans to fill a Make
   made from: a save from a stale copy is refused (409) and the page asks which copy to keep, so
   two tabs can't silently overwrite each other. Writes are online only (no outbox): a project is
   edited at a desk with the pictures loading from the internet anyway.
-- **No images stored, anywhere in Yama.** A picture is a name: an MPC Autofill scan's Google Drive
+- **No images stored, anywhere in Yama.** A picture is a name: an MPC Autofill image's Google Drive
   id, a Scryfall printing's id and face (its PNG, 745 × 1040, about 300 dpi, is derived from the
   id), or the SHA-256 of an upload. Uploads stay in the uploader's browser (IndexedDB) and are
   never sent; elsewhere they show as missing. This keeps Yama out of hosting card scans.
 - **The PDF is made in the browser.** `packages/core/src/print/` lays the sheets out (all in mm:
   grid, mirrored backs for a long- or short-edge duplex printer, cut guides that never cross a
-  card, Silhouette type 1 marks), finds a scan's own bleed from its shape (MPC Autofill's are
+  card, Silhouette type 1 marks), finds a picture's own bleed from its shape (MPC Autofill's are
   69 × 94 mm for a 63 × 88 card) and writes the PDF itself (`pdf.ts`, a small writer: JPEG
   images as DCTDecode, clipping, lines). A JPEG with enough bleed and not far above the asked dpi
   goes in untouched (MPC Autofill's image service resizes to the dpi asked, CORS open), clipped to
@@ -512,11 +515,11 @@ presets, AI upscaling). Yama already asked MPC Autofill for scans to fill a Make
 - **Where the pictures come from.** MPC Autofill's search goes through the server as before
   (`/api/mpc/images`, now with tokens searched as tokens), signed in and rate limited. Names are
   looked up in Yama's card data (`/api/print/resolve`): a double-faced card gets its back face, a
-  token is marked; a project prefers MPC Autofill (its best scan, else Scryfall's printing) or
+  token is marked; a project prefers MPC Autofill (its best image, else Scryfall's printing) or
   Scryfall. A deck's printing note is used only for Scryfall, since Moxfield exports name a
   printing on every line.
 - The same project can go to MakePlayingCards (`mpcOrder`, the Yama print helper or `order.xml`)
-  when every face is an MPC Autofill scan, and an `order.xml` can be read back into a project.
+  when every face is an MPC Autofill image, and an `order.xml` can be read back into a project.
 - Projects go with the account (admin/delete.rs); 200 projects, 1,000 lines and 100 copies a line
   at most. The layout an account saves as its defaults is `users.print_defaults`.
 

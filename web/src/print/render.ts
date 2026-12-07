@@ -108,42 +108,45 @@ function edgeColor(img: ImageBitmap): string {
  * it), a huge upload is brought down.
  */
 export async function redraw(blob: Blob, s: PrintSettings, bleed: number): Promise<{ data: Blob; info: JpegInfo; extent: Extent }> {
+  // The browser turns a photo the way its EXIF says.
   const img = await createImageBitmap(blob);
   try {
+    // The picture's own card, inside the bleed it already has. A picture of another shape (a
+    // square photo) is cropped, centred, to fill the card: the card's face is always picture.
     const b = detectBleedPx(img.width, img.height, s.cardW, s.cardH);
-    const trimW = img.width - 2 * b;
-    const own = trimW / s.cardW; // the picture's pixels per mm
-    const scale = Math.min(1, s.dpi / 25.4 / own);
-    const pxmm = own * scale;
+    const srcW = img.width - 2 * b;
+    const srcH = img.height - 2 * b;
+    const pxmm = Math.min(Math.min(srcW / s.cardW, srcH / s.cardH), s.dpi / 25.4);
     const pad = bleed * pxmm;
-    const c = canvasOf((s.cardW + 2 * bleed) * pxmm, (s.cardH + 2 * bleed) * pxmm);
+    const cw = s.cardW * pxmm;
+    const ch = s.cardH * pxmm;
+    const c = canvasOf(cw + 2 * pad, ch + 2 * pad);
+    const W = c.width;
+    const H = c.height;
     const ctx = c.getContext("2d")!;
     ctx.imageSmoothingQuality = "high";
     ctx.fillStyle = s.bleedFill === "black" ? "#000" : edgeColor(img);
-    ctx.fillRect(0, 0, c.width, c.height);
-    // The picture, its card on the cut and its own bleed around it (cut off where it's more than asked).
-    const x = pad - b * scale;
-    const y = pad - b * scale;
-    const w = img.width * scale;
-    const h = img.height * scale;
+    ctx.fillRect(0, 0, W, H);
+    const k = Math.max(cw / srcW, ch / srcH);
+    const x = pad + (cw - srcW * k) / 2 - b * k;
+    const y = pad + (ch - srcH * k) / 2 - b * k;
+    const w = img.width * k;
+    const h = img.height * k;
     ctx.drawImage(img, x, y, w, h);
-    // Grow the edge where the picture's own bleed runs out.
-    const gap = pad - b * scale;
-    if (gap > 0.5 && s.bleedFill !== "black") {
-      const L = Math.ceil(x) + 1;
-      const T = Math.ceil(y) + 1;
-      const R = Math.floor(x + w) - 1;
-      const B = Math.floor(y + h) - 1;
-      const W = c.width;
-      const H = c.height;
+    // Grow the edge on each side where the picture stops short of the bleed asked for.
+    if (s.bleedFill !== "black") {
+      const L = x > 0.5 ? Math.ceil(x) + 1 : 0;
+      const T = y > 0.5 ? Math.ceil(y) + 1 : 0;
+      const R = x + w < W - 0.5 ? Math.floor(x + w) - 1 : W;
+      const B = y + h < H - 0.5 ? Math.floor(y + h) - 1 : H;
       if (s.bleedFill === "edge") {
-        // Each side's last line of pixels, stretched to the sheet's edge; the corners take the corner pixel.
-        ctx.drawImage(c, L, T, R - L, 1, L, 0, R - L, T);
-        ctx.drawImage(c, L, B - 1, R - L, 1, L, B, R - L, H - B);
-        ctx.drawImage(c, L, 0, 1, H, 0, 0, L, H);
-        ctx.drawImage(c, R - 1, 0, 1, H, R, 0, W - R, H);
+        // Each short side's last line of pixels, stretched to the sheet's edge; the corners take the corner pixel.
+        if (T > 0) ctx.drawImage(c, L, T, R - L, 1, L, 0, R - L, T);
+        if (B < H) ctx.drawImage(c, L, B - 1, R - L, 1, L, B, R - L, H - B);
+        if (L > 0) ctx.drawImage(c, L, 0, 1, H, 0, 0, L, H);
+        if (R < W) ctx.drawImage(c, R - 1, 0, 1, H, R, 0, W - R, H);
       } else {
-        // Mirrored: the strip just inside each edge, flipped outward.
+        // Mirrored: the strip just inside each short side, flipped outward.
         const strip = (sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, flipX: boolean, flipY: boolean) => {
           if (sw <= 0 || sh <= 0) return;
           ctx.save();
@@ -152,10 +155,10 @@ export async function redraw(blob: Blob, s: PrintSettings, bleed: number): Promi
           ctx.drawImage(c, sx, sy, sw, sh, 0, 0, sw, sh);
           ctx.restore();
         };
-        strip(L, T, R - L, T, L, 0, false, true);
-        strip(L, B - (H - B), R - L, H - B, L, B, false, true);
-        strip(L, 0, L, H, 0, 0, true, false);
-        strip(R - (W - R), 0, W - R, H, R, 0, true, false);
+        if (T > 0) strip(L, T, R - L, Math.min(T, B - T), L, T - Math.min(T, B - T), false, true);
+        if (B < H) strip(L, B - Math.min(H - B, B - T), R - L, Math.min(H - B, B - T), L, B, false, true);
+        if (L > 0) strip(L, 0, Math.min(L, R - L), H, L - Math.min(L, R - L), 0, true, false);
+        if (R < W) strip(R - Math.min(W - R, R - L), 0, Math.min(W - R, R - L), H, R, 0, true, false);
       }
     }
     const data = await toJpeg(c);
@@ -168,16 +171,17 @@ export async function redraw(blob: Blob, s: PrintSettings, bleed: number): Promi
 }
 
 /**
- * A picture ready for the sheet. A JPEG with at least the bleed asked for, and not far above the
- * resolution asked for, goes in as it is (an MPC Autofill scan, usually): the PDF clips it. Any
- * other is redrawn.
+ * A picture ready for the sheet. An MPC Autofill JPEG with at least the bleed asked for, and not
+ * far above the resolution asked for, goes in as it is: the PDF clips it. Any other is redrawn.
  */
 export async function prepare(ref: ImageRef, s: PrintSettings, signal?: AbortSignal): Promise<Ready> {
   const blob = await fetchBytes(ref, s.dpi, signal);
   const key = imageKey(ref);
   const head = new Uint8Array(await blob.slice(0, 256 * 1024).arrayBuffer());
   const info = jpegInfo(head);
-  if (info) {
+  // Only MPC Autofill's JPEGs go in as they are: an upload may carry an EXIF turn a PDF wouldn't
+  // follow, and Scryfall's are PNGs.
+  if (info && ref.src === "mpc") {
     const own = bleedMm(info.width, info.height, s.cardW, s.cardH);
     const dpi = (info.width / (s.cardW + 2 * own)) * 25.4;
     if (own + 0.05 >= s.bleed && dpi <= s.dpi * 1.5) {
@@ -218,6 +222,7 @@ export async function buildPdf(p: PrintProject, mode: PrintMode, opts: { pages?:
     },
     opts.signal,
   );
+  opts.signal?.throwIfAborted();
   const byKey = new Map(ready.map((r) => [r.key, r]));
   const pages = sheetPages(p, mode, (ref) => byKey.get(imageKey(ref)) ?? null, opts.pages);
   opts.onProgress?.({ done, total, label: "Putting the PDF together" });
@@ -252,6 +257,7 @@ export async function buildZip(p: PrintProject, opts: { signal?: AbortSignal; on
     },
     opts.signal,
   );
+  opts.signal?.throwIfAborted();
   return new Blob(zipStore(files) as BlobPart[], { type: "application/zip" });
 }
 

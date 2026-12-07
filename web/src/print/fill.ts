@@ -15,6 +15,8 @@ export async function linesFor(lines: PrintLine[]): Promise<PrintCard[]> {
   return lines.map((l, i) => {
     const r: Resolved = found[i] ?? { name: l.name, found: false };
     const card: PrintCard = { id: newLineId(), name: r.found && r.card ? r.card : l.name, count: l.count, front: l.mpc ? { src: "mpc", id: l.mpc } : null };
+    // A back named on the line is kept whatever the card is: a double-faced card's back face, or a card's own back.
+    if (l.mpcBack) card.back = { src: "mpc", id: l.mpcBack };
     if (r.found) {
       card.oracleId = r.oracle_id ?? null;
       card.type = r.type;
@@ -23,12 +25,10 @@ export async function linesFor(lines: PrintLine[]): Promise<PrintCard[]> {
       if (r.token) card.token = true;
       if (r.back_name) {
         card.backName = r.back_name;
-        card.back = l.mpcBack ? { src: "mpc", id: l.mpcBack } : null;
+        if (!card.back) card.back = null;
       }
-      if (r.printing && !card.front) {
-        // Kept so the Scryfall printing named on the line is one step away; filled below.
-        (card as PrintCard & { printing?: Resolved["printing"] }).printing = r.printing;
-      }
+      // Kept until both faces have pictures: the Scryfall printing is the fallback for either.
+      if (r.printing) (card as PrintCard & { printing?: Resolved["printing"] }).printing = r.printing;
     }
     return card;
   });

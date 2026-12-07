@@ -45,6 +45,16 @@ export function grid(s: PrintSettings): Grid {
   const gridW = cols * cellW + Math.max(0, cols - 1) * s.gapX;
   const gridH = rows * cellH + Math.max(0, rows - 1) * s.gapY;
   const usable = cols * rows - s.skip.filter((i) => i < cols * rows).length;
+  // A duplex printer turning the sheet on its long edge mirrors a portrait page side to side.
+  const portrait = pageW <= pageH;
+  const mirrorColumns = (s.flip === "long") === portrait;
+  // Where the cards' cuts fall once the grid is moved, on the front and (mirrored, then moved by
+  // the back offset) on the back: a card's face must stay on the paper; its bleed may run off.
+  const x0 = (pageW - gridW) / 2 + s.offsetX;
+  const y0 = (pageH - gridH) / 2 + s.offsetY;
+  const bx0 = (mirrorColumns ? pageW - (x0 + gridW) : x0) + s.backOffsetX;
+  const by0 = (mirrorColumns ? y0 : pageH - (y0 + gridH)) + s.backOffsetY;
+  const onPage = (x: number, y: number) => x + s.bleed >= -0.01 && y + s.bleed >= -0.01 && x + gridW - s.bleed <= pageW + 0.01 && y + gridH - s.bleed <= pageH + 0.01;
   const problem =
     cols < 1 || rows < 1
       ? "A card doesn't fit on the page."
@@ -52,10 +62,11 @@ export function grid(s: PrintSettings): Grid {
         ? `${cols} × ${rows} cards need ${fmt(gridW)} × ${fmt(gridH)}, more than the page's ${fmt(pageW)} × ${fmt(pageH)}.`
         : usable < 1
           ? "Every slot on the page is left empty."
-          : null;
-  // A duplex printer turning the sheet on its long edge mirrors a portrait page side to side.
-  const portrait = pageW <= pageH;
-  const mirrorColumns = (s.flip === "long") === portrait;
+          : !onPage(x0, y0)
+            ? "Moved that far, cards run off the page: bring the grid back (Move right, Move down)."
+            : !onPage(bx0, by0)
+              ? "Moved that far, the backs run off the page: bring them back (Backs right, Backs down)."
+              : null;
   return { pageW, pageH, cols: Math.max(cols, 0), rows: Math.max(rows, 0), perPage: Math.max(0, cols * rows), cellW, cellH, mirrorColumns, problem };
 }
 
@@ -129,8 +140,41 @@ const PT = 25.4 / 72;
  * cut, so a cut on the line leaves none of it on the card, and runs only over bleed, gaps and
  * margin, never over another card.
  */
+/** `lines` with every stretch that would ink inside one of `keepOut` taken out (each line is across or down; `half` is half its width). */
+function clipLines(lines: Line[], keepOut: Rect[], half: number): Line[] {
+  const out: Line[] = [];
+  const e = 0.001;
+  for (const l of lines) {
+    const down = Math.abs(l.x1 - l.x2) < e;
+    const at = down ? l.x1 : l.y1;
+    const from = down ? Math.min(l.y1, l.y2) : Math.min(l.x1, l.x2);
+    const to = down ? Math.max(l.y1, l.y2) : Math.max(l.x1, l.x2);
+    const blocked = keepOut
+      .filter((r) => (down ? at + half > r.x + e && at - half < r.x + r.w - e : at + half > r.y + e && at - half < r.y + r.h - e))
+      .map((r) => (down ? [r.y, r.y + r.h] : [r.x, r.x + r.w]) as [number, number])
+      .sort((a, b) => a[0] - b[0]);
+    let start = from;
+    const pieces: [number, number][] = [];
+    for (const [a, b] of blocked) {
+      if (b <= start || a >= to) continue;
+      if (a > start) pieces.push([start, Math.min(a, to)]);
+      start = Math.max(start, b);
+    }
+    if (start < to) pieces.push([start, to]);
+    for (const [a, b] of pieces) {
+      if (b - a < 0.2) continue;
+      out.push(down ? { x1: at, y1: a, x2: at, y2: b } : { x1: a, y1: at, x2: b, y2: at });
+    }
+  }
+  return out;
+}
+
 export function guideLines(g: Grid, s: PrintSettings, slots: number[], side: "front" | "back"): Line[] {
   if (side === "back" && !s.guidesOnBacks) return [];
+  return clipLines(rawGuides(g, s, slots, side), [...slots.map((i) => trimOf(cellOf(g, s, i, side), s)), ...(side === "front" ? registrationMarks(g, s).clear : [])], (s.guideWidth * PT) / 2);
+}
+
+function rawGuides(g: Grid, s: PrintSettings, slots: number[], side: "front" | "back"): Line[] {
   const half = (s.guideWidth * PT) / 2;
   const trims = slots.map((i) => trimOf(cellOf(g, s, i, side), s));
   if (!trims.length) return [];

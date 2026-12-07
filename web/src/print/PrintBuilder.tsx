@@ -28,8 +28,13 @@ const SAVE_WORDS: Record<SaveState, string> = {
 
 const VISIBILITY: Record<string, string> = { private: "Private", link: "Shared by link", public: "Public" };
 
+/** The route: one editor per project, so nothing of one project's editing carries over to the next. */
 export function PrintBuilder() {
   const { id = "" } = useParams();
+  return <Builder key={id} id={id} />;
+}
+
+function Builder({ id }: { id: string }) {
   const [search, setSearch] = useSearchParams();
   const navigate = useNavigate();
   const ed = useProjectEditor(id);
@@ -227,7 +232,7 @@ export function PrintBuilder() {
       {exporting && <ExportDialog project={project} onClose={() => setExporting(false)} />}
       {sharing && <ShareDialog head={ed.head} hasUploads={hasUploads} onClose={() => setSharing(false)} />}
       <p className="small dim pp-credit">
-        Pictures from <a href="https://mpcfill.com" rel="noreferrer" target="_blank">MPC Autofill</a>, a community index of print-ready scans, and Scryfall. Yama stores none
+        Pictures from <a href="https://mpcfill.com" rel="noreferrer" target="_blank">MPC Autofill</a>, a community index of print-ready card images (most rebuilt from clean frames and art, each named with its maker), and Scryfall. Yama stores none
         of them. Proxies are for playing, not for selling. <Button variant="quiet" size="small" onClick={() => navigate("/print")}>All projects</Button>
       </p>
     </main>

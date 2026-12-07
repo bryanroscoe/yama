@@ -111,7 +111,7 @@ export function SharedPrint() {
       </div>
       {exporting && <ExportDialog project={project} onClose={() => setExporting(false)} />}
       <p className="small dim pp-credit">
-        Pictures from <a href="https://mpcfill.com" rel="noreferrer" target="_blank">MPC Autofill</a>, a community index of print-ready scans, and Scryfall. Yama stores none
+        Pictures from <a href="https://mpcfill.com" rel="noreferrer" target="_blank">MPC Autofill</a>, a community index of print-ready card images (most rebuilt from clean frames and art, each named with its maker), and Scryfall. Yama stores none
         of them. Proxies are for playing, not for selling.
         {q.data.handle && (
           <>

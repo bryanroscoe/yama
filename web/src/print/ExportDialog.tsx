@@ -1,8 +1,8 @@
 // Printing: the PDF for a home printer (fronts, fronts and backs for a duplex printer, or the
 // backs alone), every card's picture as a ZIP, a cutting machine's template, a duplex alignment
 // test, the list, and the same cards as a MakePlayingCards order. All made in this browser.
-import { MPC_DEFAULT_STOCK, MPC_STOCKS, mpcOrder, mpcXml, type MpcImage, type MpcStock } from "@yama/core/plan";
-import { backOf, cardCount, grid, missingFaces, paginate, printListText, type PrintMode, type PrintProject } from "@yama/core/print";
+import { isDriveId, MPC_DEFAULT_STOCK, MPC_MAX, MPC_STOCKS, mpcBracket, mpcQuery, mpcXml, type MpcOrder, type MpcSlotImage, type MpcStock } from "@yama/core/plan";
+import { backOf, cardCount, grid, missingFaces, paginate, printListText, type ImageRef, type PrintMode, type PrintProject } from "@yama/core/print";
 import { useRef, useState } from "react";
 import { ActionBar, Button, CheckRow, CopyButton, Details, Dialog, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
 import { saveFile } from "../download";
@@ -25,32 +25,51 @@ export function readRange(text: string, pages: number): number[] | null {
   return [...out].sort((x, y) => x - y);
 }
 
-/** The project as a MakePlayingCards order, when every face it prints is an MPC Autofill scan. */
-export function mpcOrderOf(p: PrintProject, stock: MpcStock, foil: boolean) {
-  const byName = new Map<string, MpcImage>();
-  const clash = new Set<string>();
-  const asImage = (id: string): MpcImage => ({ id, name: "", source: "", dpi: null, size: null, ext: "png" });
-  const keep = (key: string, ref: PrintProject["back"]) => {
-    if (ref?.src !== "mpc") return;
-    const had = byName.get(key);
-    if (had && had.id !== ref.id) clash.add(key.replace(/^back:/, ""));
-    else byName.set(key, asImage(ref.id));
+/**
+ * The project as a MakePlayingCards order: each copy in print order, with its own front and the
+ * back it actually prints (its back face or own back, else the card back), each an MPC Autofill
+ * image. Anything else (a Scryfall picture, an upload, no picture) is refused by name rather than
+ * swapped for another picture.
+ */
+export function mpcOrderOf(p: PrintProject, stock: MpcStock, foil: boolean): { order: MpcOrder | null; problem: string | null } {
+  const placed = paginate(p.cards, p.settings).flat();
+  const quantity = placed.length;
+  const bracket = mpcBracket(quantity);
+  const fronts = new Map<string, MpcSlotImage>();
+  const backs = new Map<string, MpcSlotImage>();
+  const notMpc = new Set<string>();
+  let usesCardBack = false;
+  const ext = (ref: ImageRef & { src: "mpc" }) => (ref.name && /\.(png|jpe?g)$/i.exec(ref.name)?.[1]) || "png";
+  const add = (into: Map<string, MpcSlotImage>, ref: ImageRef | null | undefined, name: string, slot: number) => {
+    if (ref?.src !== "mpc" || !isDriveId(ref.id)) {
+      notMpc.add(name);
+      return;
+    }
+    const at = into.get(ref.id);
+    if (at) at.slots.push(slot);
+    else into.set(ref.id, { id: ref.id, name: `${name.replace(/[\\/:*?"<>|]/g, "")}.${ext(ref)}`, query: mpcQuery(name), slots: [slot] });
   };
-  for (const c of p.cards) {
-    keep(c.name, c.front);
-    if (c.backName) keep(`back:${c.backName}`, c.back ?? null);
-  }
-  const cards = paginate(p.cards, p.settings).flat().map((pl) => ({ card: pl.card.name, back: pl.card.backName ?? null }));
-  const cardback = p.back?.src === "mpc" ? asImage(p.back.id) : null;
-  const build = mpcOrder(cards, (card, face) => byName.get(face === "back" ? `back:${card}` : card) ?? null, { stock, foil, cardback, name: p.name });
-  const problem = clash.size
-    ? `${[...clash].join(", ")} ${clash.size === 1 ? "has" : "have"} two different pictures; a MakePlayingCards order here takes one per card.`
-    : !cardback && !build.problem
-      ? "Choose an MPC Autofill card back first: MakePlayingCards prints a back on every card."
-      : build.problem?.startsWith("No image chosen")
-        ? `MakePlayingCards needs an MPC Autofill scan for every face: ${build.missing.join(", ")} ${build.missing.length === 1 ? "has" : "have"} another kind of picture or none.`
-        : build.problem;
-  return { order: problem ? null : build.order, problem };
+  placed.forEach((pl, slot) => {
+    add(fronts, pl.card.front, pl.card.name, slot);
+    if (pl.card.back) add(backs, pl.card.back, pl.card.backName ?? `${pl.card.name} back`, slot);
+    else if (pl.card.backName) notMpc.add(pl.card.backName);
+    else usesCardBack = true;
+  });
+  // MakePlayingCards prints a back on every card: the card back, or (when every card has its own) any of theirs.
+  const common = p.back?.src === "mpc" && isDriveId(p.back.id) ? p.back.id : !usesCardBack ? ([...backs.keys()][0] ?? null) : null;
+  const problem = !quantity
+    ? "No cards to print."
+    : bracket == null
+      ? `${quantity} cards is more than MakePlayingCards takes in one project (${MPC_MAX}).`
+      : notMpc.size
+        ? `MakePlayingCards needs an MPC Autofill picture for every face: ${[...notMpc].slice(0, 8).join(", ")}${notMpc.size > 8 ? ` and ${notMpc.size - 8} more` : ""} ${notMpc.size === 1 ? "has" : "have"} another kind of picture or none.`
+        : usesCardBack && !common
+          ? "Choose an MPC Autofill card back first: MakePlayingCards prints a back on every card."
+          : foil && stock === "(P10) Plastic"
+            ? "MakePlayingCards doesn't print foil on plastic."
+            : null;
+  if (problem || bracket == null || !common) return { order: null, problem: problem ?? "Choose an MPC Autofill card back first." };
+  return { order: { v: 1, name: p.name, stock, foil, quantity, bracket, fronts: [...fronts.values()], backs: [...backs.values()], cardback: common }, problem: null };
 }
 
 export function ExportDialog({ project, onClose }: { project: PrintProject; onClose: () => void }) {
@@ -65,7 +84,7 @@ export function ExportDialog({ project, onClose }: { project: PrintProject; onCl
   const [done, setDone] = useState<string | null>(null);
   const stop = useRef<AbortController | null>(null);
   const pages = readRange(range, sheets);
-  const missing = missingFaces(project, mode);
+  const missing = pages ? missingFaces(project, mode, pages) : [];
   const noBack = mode !== "fronts" && project.cards.some((c) => !backOf(project, c) && !c.backName);
   const [withIds, setWithIds] = useState(true);
   const [stock, setStock] = useState<MpcStock>(MPC_DEFAULT_STOCK);
@@ -81,6 +100,8 @@ export function ExportDialog({ project, onClose }: { project: PrintProject; onCl
     setBusy({ done: 0, total: 0, label: what });
     try {
       const blob = await make(ctl.signal, setBusy);
+      // Stop pressed while the last picture was being made: nothing to save.
+      if (ctl.signal.aborted) return;
       await saveFile(blob, name);
       setDone(`${name} is ready (${(blob.size / 1048576).toFixed(1)} MB).`);
     } catch (e) {
@@ -118,6 +139,11 @@ export function ExportDialog({ project, onClose }: { project: PrintProject; onCl
           <input value={range} onChange={(e) => setRange(e.target.value)} placeholder={`1-${sheets}`} inputMode="numeric" disabled={!!busy} />
         </Field>
       )}
+      {g.problem && (
+        <p className="small">
+          <StatusPill tone="warn">Check</StatusPill> {g.problem}
+        </p>
+      )}
       {missing.length > 0 && (
         <p className="small">
           <StatusPill tone="warn">Check</StatusPill> No picture yet for {missing.slice(0, 8).join(", ")}
@@ -136,7 +162,7 @@ export function ExportDialog({ project, onClose }: { project: PrintProject; onCl
         <ActionBar>
           <Button
             variant="primary"
-            disabled={!sheets || !pages?.length || missing.length > 0}
+            disabled={!sheets || !pages?.length || missing.length > 0 || !!g.problem}
             onClick={() => void run("Getting the pictures", (signal, onProgress) => buildPdf(project, mode, { pages: pages ?? undefined, signal, onProgress }), fileName({ name: project.name + suffix }, "pdf"))}
           >
             Make the PDF

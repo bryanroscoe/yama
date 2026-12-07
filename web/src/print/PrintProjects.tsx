@@ -87,7 +87,7 @@ export function PrintProjects() {
         }
       />
       <p className="dim pp-lede">
-        Proxy sheets to print at home and cut out. Paste a list or pick one of your decks, and each card gets MPC Autofill's sharpest community scan (Scryfall's
+        Proxy sheets to print at home and cut out. Paste a list or pick one of your decks, and each card gets MPC Autofill's sharpest community-made image (Scryfall's
         picture when there's none); lay the sheets out with bleed and cut guides, and Yama makes the PDF in your browser. Projects are saved to your account; share
         one by link or on your profile. Every deck's More menu has Print proxies too.
       </p>

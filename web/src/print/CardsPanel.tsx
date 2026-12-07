@@ -168,7 +168,8 @@ function AddCards({ project, change }: { project: PrintProject; change: Change }
               const lines: PrintCard[] = [];
               for (const f of files) {
                 const key = await putUpload(f, f.name);
-                lines.push({ id: newLineId(), name: f.name.replace(/\.[a-z0-9]+$/i, "").slice(0, 150) || "Card", count: 1, front: { src: "upload", key, name: f.name } });
+                // Named after the file for you; a shared project shows it as a custom card, since a file name can say anything.
+                lines.push({ id: newLineId(), name: f.name.replace(/\.[a-z0-9]+$/i, "").slice(0, 150) || "Card", nameFromFile: true, count: 1, front: { src: "upload", key, name: f.name } });
               }
               change((p) => addLines(p, lines));
               return `${added(lines)} Your pictures stay in this browser.`;
@@ -225,6 +226,9 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
         </Button>
       </span>
       <Details label="More" className="pp-line-more">
+        <Field label="Name">
+          <input value={card.name} maxLength={150} onChange={(e) => edit((c) => ({ ...c, name: e.target.value || " ", nameFromFile: undefined }), `name-${card.id}`)} />
+        </Field>
         <Field label="Bleed">
           <select value={card.bleed == null ? "" : String(card.bleed)} onChange={(e) => edit((c) => ({ ...c, bleed: e.target.value === "" ? null : Number(e.target.value) }))}>
             <option value="">The sheet's ({project.settings.bleed} mm)</option>

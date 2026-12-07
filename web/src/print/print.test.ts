@@ -57,6 +57,12 @@ describe("adding cards", () => {
     expect(scry.mpc).toBeNull();
   });
 
+  it("keeps a back named on a line, on any card", async () => {
+    const [line] = await linesFromText("1 My Custom Card [mpc:aaaaaaaaaaaaaaaaaaaaaaaaa] [mpc-back:bbbbbbbbbbbbbbbbbbbbbbbbb]");
+    expect(line!.front).toEqual({ src: "mpc", id: "a".repeat(25) });
+    expect(line!.back).toEqual({ src: "mpc", id: "b".repeat(25) });
+  });
+
   it("adds a card already there with the same pictures to its count", () => {
     const sol = (id: string, count: number): PrintCard => ({ id, name: "Sol Ring", count, front: { src: "mpc", id: "s".repeat(25) } });
     const p = { ...newProject(), cards: [sol("a", 1)] };
@@ -94,11 +100,30 @@ describe("a MakePlayingCards order from a project", () => {
   it("says why it can't be one", () => {
     const scry = base();
     scry.cards[0]!.front = { src: "scryfall", id: "11111111-1111-4111-8111-111111111111", face: "front" };
-    expect(mpcOrderOf(scry, "(S30) Standard Smooth", false).problem).toMatch(/MPC Autofill scan for every face: Sol Ring/);
+    expect(mpcOrderOf(scry, "(S30) Standard Smooth", false).problem).toMatch(/MPC Autofill picture for every face: Sol Ring/);
     const noBack = { ...base(), back: null };
     expect(mpcOrderOf(noBack, "(S30) Standard Smooth", false).problem).toMatch(/card back/);
-    const clash = base();
-    clash.cards.push({ id: "c", name: "Sol Ring", count: 1, front: { src: "mpc", id: "z".repeat(25) } });
-    expect(mpcOrderOf(clash, "(S30) Standard Smooth", false).problem).toMatch(/Sol Ring has two different pictures/);
+    const delverBack = base();
+    delverBack.cards[1]!.back = null;
+    expect(mpcOrderOf(delverBack, "(S30) Standard Smooth", false).problem).toMatch(/Insectile Aberration has another kind of picture or none/);
+  });
+
+  it("keeps each line's own pictures: a second Sol Ring's art, a plain card's own back", () => {
+    const p = base();
+    p.cards.push({ id: "c", name: "Sol Ring", count: 1, front: { src: "mpc", id: "z".repeat(25) }, back: { src: "mpc", id: "k".repeat(25) } });
+    const { order, problem } = mpcOrderOf(p, "(S30) Standard Smooth", false);
+    expect(problem).toBeNull();
+    expect(order!.fronts.map((f) => [f.id, f.slots])).toEqual([
+      ["s".repeat(25), [0, 1]],
+      ["d".repeat(25), [2]],
+      ["z".repeat(25), [3]],
+    ]);
+    expect(order!.backs.map((b) => [b.id, b.slots])).toEqual([
+      ["i".repeat(25), [2]],
+      ["k".repeat(25), [3]],
+    ]);
+    // Every card has its own back: one of them stands as MakePlayingCards' common back.
+    const own = { ...base(), back: null, cards: [{ id: "x", name: "Sol Ring", count: 1, front: { src: "mpc" as const, id: "s".repeat(25) }, back: { src: "mpc" as const, id: "k".repeat(25) } }] };
+    expect(mpcOrderOf(own, "(S30) Standard Smooth", false).order?.cardback).toBe("k".repeat(25));
   });
 });

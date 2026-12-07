@@ -1,4 +1,4 @@
-// Choosing a face's picture: MPC Autofill's community scans (the sharpest, best first), Scryfall's
+// Choosing a face's picture: MPC Autofill's community-made images (the sharpest, best first), Scryfall's
 // printings (every frame Wizards printed, at about 300 dpi), or your own upload. Also the card
 // back, from MPC Autofill's card backs or an upload.
 import type { MpcImage } from "@yama/core/plan";
@@ -75,7 +75,7 @@ function MpcChoices({ name, token, current, onPick, backs = false }: { name: str
       ) : q.error ? (
         <ErrorText error={q.error} retry={() => void q.refetch()} small />
       ) : !list.length ? (
-        <EmptyState variant="compact">MPC Autofill has no scan of {asked}. Try Scryfall, another name, or upload one.</EmptyState>
+        <EmptyState variant="compact">MPC Autofill has no image of {asked}. Try Scryfall, another name, or upload one.</EmptyState>
       ) : (
         <ul className="pp-choices">
           {list.map((img) => {
