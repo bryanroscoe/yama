@@ -1,14 +1,15 @@
 // The project's cards: adding them (a pasted list, one of your decks, an MPC Autofill order.xml,
 // your own pictures) and each line with its copies and pictures.
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { cardsFromMpcXml, MAX_COPIES, parseMpcXml, type ImageRef, type PrintCard, type PrintProject } from "@yama/core/print";
+import { cardsFromMpcXml, MAX_CARDS, MAX_COPIES, parseMpcXml, type ImageRef, type PrintCard, type PrintProject } from "@yama/core/print";
 import { useRef, useState } from "react";
 import { api, type DeckSummary, type DeckView } from "../api";
 import { ActionBar, Button, Details, EmptyState, ErrorText, Field, StatusPill } from "../components/ui";
 import { seedMpc } from "./ArtPicker";
 import { addLines, fillPictures, linesFor, linesFromText, newLineId } from "./fill";
-import { putUpload, sourceLine } from "./images";
+import { putUpload, sourceLine, uploadDpi } from "./images";
 import { PrintImage } from "./PrintImage";
+import { QualityLine, QualityPill, StampPill } from "./Quality";
 
 type Change = (f: (p: PrintProject) => PrintProject, group?: string | null) => void;
 
@@ -26,15 +27,31 @@ export async function deckLines(deckId: string, signal?: AbortSignal): Promise<P
   );
 }
 
-/** Lines, with their pictures chosen, added to the project. */
-export async function addCards(change: Change, project: PrintProject, lines: PrintCard[], qc?: QueryClient) {
-  const { cards, mpc } = await fillPictures(lines, project.settings.prefer, !project.back);
+/** The copies `lines` hold. */
+const copiesOf = (lines: PrintCard[]) => lines.reduce((k, c) => k + c.count, 0);
+
+/** What adding said: how many copies went in, and any that didn't fit. */
+export function addedWords(wanted: number, added: number): string {
+  const said = `Added ${added} ${added === 1 ? "card" : "cards"}.`;
+  return added < wanted ? `${said} ${wanted - added} more didn't fit: a project holds ${MAX_CARDS} lines of up to ${MAX_COPIES} copies.` : said;
+}
+
+/**
+ * Lines, with their pictures chosen, added to the project. Says how many went in; when MPC
+ * Autofill didn't answer, the lines still go in with Scryfall's pictures where Yama has them.
+ */
+export async function addCards(change: Change, project: PrintProject, lines: PrintCard[], qc?: QueryClient): Promise<string> {
+  const { cards, mpc, mpcError } = await fillPictures(lines, project.settings, !project.back);
   if (qc) seedMpc(qc, mpc);
+  const { added } = addLines(project, cards);
   change((p) => {
-    const next = addLines(p, cards);
+    const { added: _, ...next } = addLines(p, cards);
     // A first card back: MPC Autofill's first, unless one is already chosen.
-    return !next.back && mpc?.cardbacks[0] ? { ...next, back: { src: "mpc", id: mpc.cardbacks[0].id, name: mpc.cardbacks[0].name, source: mpc.cardbacks[0].source, dpi: mpc.cardbacks[0].dpi } } : next;
+    const back = mpc?.cardbacks[0];
+    return !next.back && back ? { ...next, back: { src: "mpc", id: back.id, name: back.name, source: back.source, dpi: back.dpi } } : next;
   });
+  const said = addedWords(copiesOf(lines), added);
+  return mpcError ? `${said} MPC Autofill didn't answer, so these have Scryfall's pictures where Yama has them: change any later.` : said;
 }
 
 function AddCards({ project, change }: { project: PrintProject; change: Change }) {
@@ -60,10 +77,6 @@ function AddCards({ project, change }: { project: PrintProject; change: Change }
       setBusy(null);
     }
   };
-  const added = (lines: PrintCard[]) => {
-    const n = lines.reduce((k, c) => k + c.count, 0);
-    return `Added ${n} ${n === 1 ? "card" : "cards"}.`;
-  };
 
   return (
     <div className="pp-add">
@@ -84,9 +97,9 @@ function AddCards({ project, change }: { project: PrintProject; change: Change }
             void work("Finding pictures", async () => {
               const lines = await linesFromText(text);
               if (!lines.length) return "No cards in that list.";
-              await addCards(change, project, lines, qc);
+              const said = await addCards(change, project, lines, qc);
               setText("");
-              return added(lines);
+              return said;
             })
           }
         >
@@ -111,9 +124,9 @@ function AddCards({ project, change }: { project: PrintProject; change: Change }
           onClick={() =>
             void work("Adding the deck", async () => {
               const lines = await deckLines(deck);
-              await addCards(change, project, lines, qc);
+              const said = await addCards(change, project, lines, qc);
               setDeck("");
-              return added(lines);
+              return said;
             })
           }
         >
@@ -138,15 +151,30 @@ function AddCards({ project, change }: { project: PrintProject; change: Change }
               const lines = cardsFromMpcXml(order, newLineId);
               // Its names come from MPC Autofill's search words: look each up for its card's own name and details.
               const found = await linesFor(lines.map((l) => ({ count: l.count, name: l.name })));
+              // The order's backs stay as it has them: a slot's own back as that card's back (a
+              // double-faced card's back face when the card has one), and the order's card back
+              // on every other card even when this project's card back is another.
+              const ownBack = !!order.cardback && !!project.back && !(project.back.src === "mpc" && project.back.id === order.cardback);
               const merged = lines.map((l, i) => {
                 const r = found[i];
-                return r && r.oracleId ? { ...r, id: l.id, count: l.count, front: l.front, back: l.back ?? r.back } : l;
+                const base: PrintCard = r && r.oracleId ? { ...r, id: l.id, count: l.count, front: l.front } : { ...l };
+                delete base.backName;
+                delete base.back;
+                if (l.back) {
+                  base.back = l.back;
+                  if (r?.backName) base.backName = r.backName;
+                } else if (ownBack) {
+                  base.back = { src: "mpc", id: order.cardback! };
+                }
+                if (l.token) base.token = true;
+                return base;
               });
+              const { added } = addLines(project, merged);
               change((p) => {
-                const next = addLines(p, merged);
+                const { added: _, ...next } = addLines(p, merged);
                 return !next.back && order.cardback ? { ...next, back: { src: "mpc", id: order.cardback } } : next;
               });
-              return added(merged);
+              return addedWords(copiesOf(merged), added);
             });
           }}
         />
@@ -168,11 +196,16 @@ function AddCards({ project, change }: { project: PrintProject; change: Change }
               const lines: PrintCard[] = [];
               for (const f of files) {
                 const key = await putUpload(f, f.name);
+                const dpi = await uploadDpi(f, project.settings.cardW, project.settings.cardH);
                 // Named after the file for you; a shared project shows it as a custom card, since a file name can say anything.
-                lines.push({ id: newLineId(), name: f.name.replace(/\.[a-z0-9]+$/i, "").slice(0, 150) || "Card", nameFromFile: true, count: 1, front: { src: "upload", key, name: f.name } });
+                lines.push({ id: newLineId(), name: f.name.replace(/\.[a-z0-9]+$/i, "").slice(0, 150) || "Card", nameFromFile: true, count: 1, front: { src: "upload", key, name: f.name, ...(dpi ? { dpi } : {}) } });
               }
-              change((p) => addLines(p, lines));
-              return `${added(lines)} Your pictures stay in this browser.`;
+              const { added } = addLines(project, lines);
+              change((p) => {
+                const { added: _, ...next } = addLines(p, lines);
+                return next;
+              });
+              return `${addedWords(copiesOf(lines), added)} Your pictures stay in this browser.`;
             });
           }}
         />
@@ -183,6 +216,25 @@ function AddCards({ project, change }: { project: PrintProject; change: Change }
       {note && <p className="small" role="status">{note}</p>}
       {!!error && <ErrorText error={error} small />}
     </div>
+  );
+}
+
+/** A card's name as typed: kept as it is while typing, saved trimmed, and put back if left empty. */
+function NameField({ card, edit }: { card: PrintCard; edit: (f: (c: PrintCard) => PrintCard, group: string | null) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <Field label="Name">
+      <input
+        value={text ?? card.name}
+        maxLength={150}
+        onChange={(e) => {
+          setText(e.target.value);
+          const name = e.target.value.trim();
+          if (name) edit((c) => ({ ...c, name, nameFromFile: undefined }), `name-${card.id}`);
+        }}
+        onBlur={() => setText(null)}
+      />
+    </Field>
   );
 }
 
@@ -198,18 +250,30 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
   const back: ImageRef | null = card.back ?? null;
   return (
     <li className="pp-line">
-      <Button className="pp-line-pic" onClick={() => onPick(card, "front")} title="Change its picture">
-        <PrintImage image={card.front} name={card.name} />
-      </Button>
-      {(card.backName || card.back) && (
-        <Button className="pp-line-pic is-back" onClick={() => onPick(card, "back")} title="Change its back">
-          <PrintImage image={back} name={card.backName ?? "Back"} />
+      <span className="pp-line-pics">
+        <Button className="pp-line-pic" onClick={() => onPick(card, "front")} aria-label={`Change the picture for ${card.name}`} title="Change its picture">
+          <PrintImage image={card.front} name={card.name} />
         </Button>
-      )}
+        {(card.backName || card.back) && (
+          <Button className="pp-line-pic is-back" onClick={() => onPick(card, "back")} aria-label={`Change the back of ${card.name}`} title="Change its back">
+            <PrintImage image={back} name={card.backName ?? "Back"} />
+          </Button>
+        )}
+      </span>
       <span className="pp-line-text">
         <b>{card.name}</b>
         {card.backName && <span className="small dim">Back: {card.backName}</span>}
-        <span className="small dim">{card.front ? sourceLine(card.front) : <><StatusPill tone="warn">Check</StatusPill> No picture</>}</span>
+        <span className="small dim pp-line-facts">
+          {card.front ? (
+            <>
+              <QualityPill image={card.front} /> <StampPill image={card.front} /> {sourceLine(card.front)}
+            </>
+          ) : (
+            <>
+              <StatusPill tone="warn">Check</StatusPill> No picture
+            </>
+          )}
+        </span>
         {card.backName && !card.back && (
           <span className="small">
             <StatusPill tone="warn">Check</StatusPill> No picture for its back face
@@ -226,9 +290,7 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
         </Button>
       </span>
       <Details label="More" className="pp-line-more">
-        <Field label="Name">
-          <input value={card.name} maxLength={150} onChange={(e) => edit((c) => ({ ...c, name: e.target.value || " ", nameFromFile: undefined }), `name-${card.id}`)} />
-        </Field>
+        <NameField card={card} edit={edit} />
         <Field label="Bleed">
           <select value={card.bleed == null ? "" : String(card.bleed)} onChange={(e) => edit((c) => ({ ...c, bleed: e.target.value === "" ? null : Number(e.target.value) }))}>
             <option value="">The sheet's ({project.settings.bleed} mm)</option>
@@ -252,7 +314,12 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
           <Button size="small" variant="quiet" disabled={index === total - 1} onClick={() => move(1)}>
             Move down
           </Button>
-          <Button size="small" variant="quiet" onClick={() => change((p) => ({ ...p, cards: [...p.cards.slice(0, index + 1), { ...card, id: newLineId() }, ...p.cards.slice(index + 1)] }))}>
+          <Button
+            size="small"
+            variant="quiet"
+            disabled={project.cards.length >= MAX_CARDS}
+            onClick={() => change((p) => (p.cards.length >= MAX_CARDS ? p : { ...p, cards: [...p.cards.slice(0, index + 1), { ...card, id: newLineId() }, ...p.cards.slice(index + 1)] }))}
+          >
             Duplicate
           </Button>
           <Button size="small" variant="quiet" danger onClick={() => change((p) => ({ ...p, cards: p.cards.filter((c) => c.id !== card.id) }))}>
@@ -272,6 +339,7 @@ export function CardsPanel({ project, change, onPick }: { project: PrintProject;
       <Details label="Add cards" className="pp-group" open={!project.cards.length}>
         <AddCards project={project} change={change} />
       </Details>
+      <QualityLine project={project} />
       {project.cards.length > 0 && (
         <Field label="Find a card">
           <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} />

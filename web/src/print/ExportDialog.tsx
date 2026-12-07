@@ -2,12 +2,60 @@
 // backs alone), every card's picture as a ZIP, a cutting machine's template, a duplex alignment
 // test, the list, and the same cards as a MakePlayingCards order. All made in this browser.
 import { isDriveId, MPC_DEFAULT_STOCK, MPC_MAX, MPC_STOCKS, mpcBracket, mpcQuery, mpcXml, type MpcOrder, type MpcSlotImage, type MpcStock } from "@yama/core/plan";
-import { backOf, cardCount, grid, missingFaces, paginate, printListText, type ImageRef, type PrintMode, type PrintProject } from "@yama/core/print";
-import { useRef, useState } from "react";
+import {
+  backOf,
+  cardCount,
+  cleanSettings,
+  grid,
+  imagesNeeded,
+  missingFaces,
+  paginate,
+  pictureDpi,
+  printListText,
+  printProblem,
+  slotsUnderMarks,
+  upscaleFor,
+  UPSCALE_WORDS,
+  type ImageRef,
+  type PrintMode,
+  type PrintProject,
+  type PrintSettings,
+  type Upscale,
+} from "@yama/core/print";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useMe } from "../auth";
 import { ActionBar, Button, CheckRow, CopyButton, Details, Dialog, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
 import { saveFile } from "../download";
 import { useHelper } from "../plan/mpcHelper";
-import { alignmentPdf, buildPdf, buildZip, cutTemplate, fileName, type Progress } from "./render";
+import { listProfiles, logKey, profilesKey, projectsKey, putLog, type LogEntry, type Profile } from "./api";
+import { newLineId } from "./fill";
+import { getUpload } from "./images";
+import { alignmentPdf, buildPdf, buildZip, cutTemplate, fileName, type Progress, type Report } from "./render";
+
+/** A profile whose settings are the project's (its sheet order aside): the one this print used. */
+export function matchingProfile(s: PrintSettings, profiles: Profile[]): Profile | null {
+  const key = (x: PrintSettings) => JSON.stringify({ ...x, sort: "added" });
+  return profiles.find((p) => key(cleanSettings(p.settings)) === key(s)) ?? null;
+}
+
+/** Megabytes a picture takes in the PDF at this resolution, roughly (MPC Autofill's JPEGs at quality 95). */
+const MB_PER_PICTURE: Record<number, number> = { 300: 0.2, 600: 0.7, 800: 1.2, 1200: 2.4 };
+
+/** What the print will do to its pictures, before it starts. */
+function plan(p: PrintProject, mode: PrintMode, pages: number[] | undefined) {
+  const s = p.settings;
+  const refs = imagesNeeded(p, mode, pages);
+  const by: Partial<Record<Upscale, number>> = {};
+  for (const r of refs) {
+    const dpi = pictureDpi(r);
+    const how = dpi ? upscaleFor(dpi, s) : "none";
+    if (how !== "none") by[how] = (by[how] ?? 0) + 1;
+  }
+  const stamps = refs.filter((r) => r.src === "mpc" && r.stamp).length;
+  return { pictures: refs.length, by, stamps, mb: Math.round(refs.length * (MB_PER_PICTURE[s.dpi] ?? 1.2)), uploads: refs.filter((r): r is Extract<ImageRef, { src: "upload" }> => r.src === "upload") };
+}
+
 
 /** "1-3, 5" as 0-based sheet numbers, or null when it can't be read. */
 export function readRange(text: string, pages: number): number[] | null {
@@ -32,7 +80,8 @@ export function readRange(text: string, pages: number): number[] | null {
  * swapped for another picture.
  */
 export function mpcOrderOf(p: PrintProject, stock: MpcStock, foil: boolean): { order: MpcOrder | null; problem: string | null } {
-  const placed = paginate(p.cards, p.settings).flat();
+  // MakePlayingCards prints both sides of every card: a double-faced card's back face goes behind it.
+  const placed = paginate(p.cards, { ...p.settings, dfcBacks: "behind" }).flat();
   const quantity = placed.length;
   const bracket = mpcBracket(quantity);
   const fronts = new Map<string, MpcSlotImage>();
@@ -72,38 +121,133 @@ export function mpcOrderOf(p: PrintProject, stock: MpcStock, foil: boolean): { o
   return { order: { v: 1, name: p.name, stock, foil, quantity, bracket, fronts: [...fronts.values()], backs: [...backs.values()], cardback: common }, problem: null };
 }
 
-export function ExportDialog({ project, onClose }: { project: PrintProject; onClose: () => void }) {
+/** How the print came out, said after: good, or a reprint, and a note for next time. */
+function HowItPrinted({ entry }: { entry: LogEntry }) {
+  const qc = useQueryClient();
+  const [note, setNote] = useState(entry.note);
+  const [saved, setSaved] = useState<LogEntry>(entry);
+  const [error, setError] = useState<unknown>(null);
+  const send = async (change: { outcome?: LogEntry["outcome"]; note?: string }) => {
+    setError(null);
+    try {
+      setSaved(await putLog(entry.id, change));
+      void qc.invalidateQueries({ queryKey: logKey() });
+      void qc.invalidateQueries({ queryKey: logKey(entry.project_id ?? undefined) });
+    } catch (e) {
+      setError(e);
+    }
+  };
+  return (
+    <div className="pp-printed">
+      <p className="small">In your print log. When it's printed: how did it come out?</p>
+      <ActionBar>
+        <Button size="small" aria-pressed={saved.outcome === "good"} onClick={() => void send({ outcome: "good" })}>
+          Came out well
+        </Button>
+        <Button size="small" aria-pressed={saved.outcome === "reprint"} onClick={() => void send({ outcome: "reprint" })}>
+          Needs a reprint
+        </Button>
+      </ActionBar>
+      <Field label="A note for next time (paper, printer settings, how it lined up)">
+        <textarea rows={2} value={note} maxLength={1000} onChange={(e) => setNote(e.target.value)} onBlur={() => note !== saved.note && void send({ note })} />
+      </Field>
+      {!!error && <ErrorText error={error} small />}
+    </div>
+  );
+}
+
+/**
+ * The print dialog. `projectId` is the owner's project: a PDF made from it goes in their print
+ * log. A shared project's viewer prints without one.
+ */
+export function ExportDialog({ project, projectId, onClose }: { project: PrintProject; projectId?: string; onClose: () => void }) {
   const s = project.settings;
   const g = grid(s);
-  const sheets = paginate(project.cards, s, g).length;
+  const all = paginate(project.cards, s, g);
+  const sheets = all.length;
   const hasBacks = !!project.back || project.cards.some((c) => c.backName || c.back);
   const [mode, setMode] = useState<PrintMode>("fronts");
   const [range, setRange] = useState("");
   const [busy, setBusy] = useState<Progress | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [logged, setLogged] = useState<LogEntry | null>(null);
   const stop = useRef<AbortController | null>(null);
   const pages = readRange(range, sheets);
   const missing = pages ? missingFaces(project, mode, pages) : [];
   const noBack = mode !== "fronts" && project.cards.some((c) => !backOf(project, c) && !c.backName);
   const [withIds, setWithIds] = useState(true);
+  const [zipBacks, setZipBacks] = useState(true);
   const [stock, setStock] = useState<MpcStock>(MPC_DEFAULT_STOCK);
   const [foil, setFoil] = useState(false);
   const helper = useHelper();
   const mpc = mpcOrderOf(project, stock, foil);
+  const me = useMe();
+  const qc = useQueryClient();
+  const mine = !!projectId && !!me.data;
+  const profiles = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), enabled: mine, staleTime: 60_000 });
+  const problem = printProblem(g, mode);
+  // A registration mark printing on a card: the cards on the chosen sheets, on the fronts.
+  const occupied = [...new Set((pages ?? []).flatMap((i) => all[i]?.map((pl) => pl.slot) ?? []))];
+  const underMarks = mode !== "backs" ? slotsUnderMarks(g, s, occupied) : [];
+  const ahead = plan(project, mode, pages ?? undefined);
+  // An upload this browser doesn't have can't print: said before anything downloads.
+  const [lostUploads, setLostUploads] = useState<string[]>([]);
+  const uploadKeys = ahead.uploads.map((u) => u.key).join(",");
+  useEffect(() => {
+    let live = true;
+    void Promise.all(ahead.uploads.map(async (u) => ((await getUpload(u.key)) ? null : u.name || "an upload"))).then((lost) => live && setLostUploads(lost.filter((x): x is string => !!x)));
+    return () => {
+      live = false;
+    };
+    // The uploads the print needs, by key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uploadKeys]);
+  const gpu = typeof navigator !== "undefined" && "gpu" in navigator;
 
-  const run = async (what: string, make: (signal: AbortSignal, onProgress: (p: Progress) => void) => Promise<Blob> | Blob, name: string) => {
+  const run = async (what: string, make: (signal: AbortSignal, onProgress: (p: Progress) => void) => Promise<Blob | { blob: Blob; report: Report }> | Blob, name: string, log?: LogEntry["mode"]) => {
     const ctl = new AbortController();
     stop.current = ctl;
     setError(null);
     setDone(null);
+    setLogged(null);
     setBusy({ done: 0, total: 0, label: what });
     try {
-      const blob = await make(ctl.signal, setBusy);
+      const made = await make(ctl.signal, (p) => !ctl.signal.aborted && setBusy(p));
       // Stop pressed while the last picture was being made: nothing to save.
       if (ctl.signal.aborted) return;
+      const blob = made instanceof Blob ? made : made.blob;
+      const report = made instanceof Blob ? null : made.report;
       await saveFile(blob, name);
-      setDone(`${name} is ready (${(blob.size / 1048576).toFixed(1)} MB).`);
+      const did = report
+        ? [
+            ...Object.entries(report.upscaled).map(([how, n]) => `${n} upscaled (${UPSCALE_WORDS[how as Upscale]}${how === "ai" && report.engine ? `, on the ${report.engine === "webgpu" ? "GPU" : "CPU"}` : ""})`),
+            report.covered ? `${report.covered} holo ${report.covered === 1 ? "stamp" : "stamps"} painted out` : null,
+          ].filter(Boolean)
+        : [];
+      setDone(`${name} is ready (${(blob.size / 1048576).toFixed(1)} MB)${did.length ? `: ${did.join(", ")}` : ""}. Print it at actual size (100%), not "Fit".`);
+      if (log && mine) {
+        const placed = (pages ?? []).flatMap((i) => all[i] ?? []);
+        const profile = matchingProfile(s, profiles.data?.profiles ?? []);
+        try {
+          const entry = await putLog(newLineId(), {
+            project_id: projectId,
+            mode: log,
+            sheets: log === "alignment" ? 1 : (pages ?? []).length,
+            cards: log === "alignment" ? 0 : placed.length,
+            pages: range.trim() || null,
+            dpi: s.dpi,
+            profile_name: profile?.name ?? null,
+            printer: profile?.printer ?? "",
+          });
+          setLogged(entry);
+          void qc.invalidateQueries({ queryKey: logKey() });
+          void qc.invalidateQueries({ queryKey: logKey(projectId) });
+          void qc.invalidateQueries({ queryKey: projectsKey });
+        } catch {
+          // The PDF is made; the log can miss one.
+        }
+      }
     } catch (e) {
       if (!ctl.signal.aborted) setError(e);
     } finally {
@@ -136,14 +280,34 @@ export function ExportDialog({ project, onClose }: { project: PrintProject; onCl
       {mode !== "fronts" && hasBacks && noBack && <p className="small dim">Cards with no back of their own and no card back chosen leave their backs blank.</p>}
       {sheets > 1 && (
         <Field label={`Sheets (1 to ${sheets}; blank for all)`} error={pages ? undefined : "Write sheets like 1-3, 5"}>
-          <input value={range} onChange={(e) => setRange(e.target.value)} placeholder={`1-${sheets}`} inputMode="numeric" disabled={!!busy} />
+          <input value={range} onChange={(e) => setRange(e.target.value)} placeholder={`1-${sheets}`} disabled={!!busy} />
         </Field>
       )}
-      {g.problem && (
+      {problem && (
         <p className="small">
-          <StatusPill tone="warn">Check</StatusPill> {g.problem}
+          <StatusPill tone="warn">Check</StatusPill> {problem}
         </p>
       )}
+      {underMarks.length > 0 && (
+        <p className="small">
+          <StatusPill tone="warn">Check</StatusPill> A registration mark would print on the card in slot {underMarks.map((i) => i + 1).join(", ")}. Leave {underMarks.length === 1 ? "it" : "them"} empty
+          (Layout, Page and card), use fewer columns or rows, or turn the marks off.
+        </p>
+      )}
+      {lostUploads.length > 0 && (
+        <p className="small">
+          <StatusPill tone="warn">Check</StatusPill> {lostUploads.slice(0, 5).join(", ")}
+          {lostUploads.length > 5 ? ` and ${lostUploads.length - 5} more` : ""}: an uploaded picture this browser doesn't have. Upload it again here, or choose another picture.
+        </p>
+      )}
+      <p className="small dim">
+        {ahead.pictures} {ahead.pictures === 1 ? "picture" : "pictures"}, about {ahead.mb} MB of PDF at {s.dpi} dpi.
+        {Object.entries(ahead.by).map(([how, n]) => ` ${n} below ${s.dpi} dpi will be upscaled (${UPSCALE_WORDS[how as Upscale]}).`)}
+        {ahead.by.ai
+          ? ` The first AI upscale downloads Real-ESRGAN (5 MB)${gpu ? " and a GPU runtime (6 MB)" : ""} once; then it takes ${gpu ? "a few seconds" : "about a minute (this browser has no GPU access)"} a picture.`
+          : ""}
+        {ahead.stamps ? (s.coverStamp ? ` ${ahead.stamps} with a holo stamp: painted out.` : ` ${ahead.stamps} still ${ahead.stamps === 1 ? "has" : "have"} a holo stamp (Layout, Pictures: paint them out).`) : ""}
+      </p>
       {missing.length > 0 && (
         <p className="small">
           <StatusPill tone="warn">Check</StatusPill> No picture yet for {missing.slice(0, 8).join(", ")}
@@ -162,31 +326,46 @@ export function ExportDialog({ project, onClose }: { project: PrintProject; onCl
         <ActionBar>
           <Button
             variant="primary"
-            disabled={!sheets || !pages?.length || missing.length > 0 || !!g.problem}
-            onClick={() => void run("Getting the pictures", (signal, onProgress) => buildPdf(project, mode, { pages: pages ?? undefined, signal, onProgress }), fileName({ name: project.name + suffix }, "pdf"))}
+            disabled={!sheets || !pages?.length || missing.length > 0 || !!problem || underMarks.length > 0 || lostUploads.length > 0}
+            onClick={() => void run("Getting the pictures", (signal, onProgress) => buildPdf(project, mode, { pages: pages ?? undefined, signal, onProgress }), fileName({ name: project.name + suffix }, "pdf"), mode)}
           >
             Make the PDF
           </Button>
         </ActionBar>
       )}
       {done && <p className="small" role="status">{done}</p>}
+      {logged && <HowItPrinted entry={logged} />}
       {!!error && <ErrorText error={error} small />}
+
+      <Details label="Printing tips">
+        <ul className="small pp-tips">
+          <li>Print at <b>actual size (100%)</b>. "Fit to page" shrinks the cards a few percent; the alignment test's 50 mm ruler shows it.</li>
+          <li>Set the paper type in the printer's own settings to your card stock or photo paper, at its best quality, and turn borderless printing off.</li>
+          <li>Print one sheet first. For duplex, print the alignment test, hold it to a light, and set the backs' offset (Layout, Duplex).</li>
+          <li>Let the ink dry a minute or two before cutting; a corner rounder at about 3 mm gives a card's corners.</li>
+          <li>If prints come out darker or duller than the screen, raise brightness or gamma (Layout, Pictures) and save it in a profile for that printer.</li>
+        </ul>
+      </Details>
 
       <Details label="More files">
         <ActionBar>
-          <Button disabled={!!busy || !project.cards.some((c) => c.front)} onClick={() => void run("Making the pictures", (signal, onProgress) => buildZip(project, { signal, onProgress }), fileName(project, "zip"))}>
+          <Button disabled={!!busy || !project.cards.some((c) => c.front)} onClick={() => void run("Making the pictures", (signal, onProgress) => buildZip(project, { signal, onProgress, backs: zipBacks }), fileName(project, "zip"))}>
             Card pictures (ZIP)
           </Button>
-          <Button disabled={!!busy} onClick={() => void run("Drawing the template", () => cutTemplate(project), fileName({ name: `${project.name} cut template` }, "svg"))}>
+          <Button disabled={!!busy || !!g.problem} onClick={() => void run("Drawing the template", () => cutTemplate(project), fileName({ name: `${project.name} cut template` }, "svg"))}>
             Cutting template (SVG)
           </Button>
-          <Button disabled={!!busy} onClick={() => void run("Drawing the test", () => alignmentPdf(s), "Duplex alignment test.pdf")}>
+          <Button disabled={!!busy || !!g.backProblem} onClick={() => void run("Drawing the test", () => alignmentPdf(s), "Duplex alignment test.pdf", "alignment")}>
             Duplex alignment test
           </Button>
         </ActionBar>
+        <CheckRow checked={zipBacks} onChange={(e) => setZipBacks(e.target.checked)}>
+          Backs in the ZIP too (each back face or own back beside its card, and the card back)
+        </CheckRow>
         <p className="small dim">
           The ZIP has each card's picture with the sheet's bleed, numbered in print order. The template outlines each card's cut on the first sheet, with the registration
-          marks, for a cutting machine. The alignment test prints a cross on each slot, front and back: held to a light, the distance between them is the back offset to set.
+          marks, for a cutting machine. The alignment test prints a cross on each slot, front and back, and a 50 mm ruler: held to a light, the distance between the
+          crosses is the back offset to set, and the ruler shows whether it printed at actual size.
         </p>
         <CheckRow checked={withIds} onChange={(e) => setWithIds(e.target.checked)}>
           With each MPC Autofill picture's id and each Scryfall printing

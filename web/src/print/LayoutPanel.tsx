@@ -1,12 +1,15 @@
 // How the sheets are laid out: page and card size, the grid, spacing and offsets, bleed, cut
-// guides, registration marks for a cutting machine, duplex, resolution and order. Each change
-// shows on the sheet at once and is saved with the project; "Save as my defaults" makes it what
-// new projects start with.
-import { CARD_SIZES, cleanSettings, DEFAULT_SETTINGS, DPIS, grid, layoutWarnings, PAGE_SIZES, type CardSize, type PageSize, type PrintSettings } from "@yama/core/print";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+// guides, registration marks for a cutting machine, duplex, the pictures (resolution, upscaling,
+// holo stamps, colour) and order. Each change shows on the sheet at once and is saved with the
+// project. Print profiles keep a printer's settings by name, with the printer and paper they're
+// for and notes; the default one is what new projects start with.
+import { CARD_SIZES, cleanSettings, DEFAULT_SETTINGS, DPIS, grid, IMAGE_ORDERS, layoutWarnings, PAGE_SIZES, type CardSize, type ImageOrder, type PageSize, type PrintSettings, type Upscaler } from "@yama/core/print";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ActionBar, Button, CheckRow, Details, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
-import { defaultsKey, putDefaults } from "./api";
+import { defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, type Profile } from "./api";
+import { matchingProfile } from "./ExportDialog";
+import { newLineId } from "./fill";
 
 type Update = (f: (s: PrintSettings) => PrintSettings, group?: string) => void;
 
@@ -16,7 +19,8 @@ function Num({ label, value, onChange, min, max, step = 0.5, unit = "mm" }: { la
     <Field label={`${label} (${unit})`} className="pp-num">
       <input
         type="number"
-        inputMode="decimal"
+        // iPhone's decimal keypad has no minus sign: fields that go below zero get the full one.
+        inputMode={min < 0 ? undefined : "decimal"}
         min={min}
         max={max}
         step={step}
@@ -49,14 +53,147 @@ function GridCount({ label, value, onChange }: { label: string; value: number | 
   );
 }
 
-export function LayoutPanel({ settings: s, set, savedDefaults }: { settings: PrintSettings; set: Update; savedDefaults: PrintSettings | null }) {
+const UPSCALE_OPTIONS: [Upscaler, string][] = [
+  ["ai", "AI"],
+  ["lanczos", "Lanczos"],
+  ["bicubic", "Bicubic"],
+  ["off", "Off"],
+];
+const UPSCALE_HELP: Record<Upscaler, string> = {
+  ai: "Real-ESRGAN, an AI upscaler, for pictures under 600 dpi (Scryfall's, small uploads); Lanczos for the rest. It runs in this browser: on the GPU when it can, slower on the CPU.",
+  lanczos: "Lanczos, the sharpest of the standard upscalers, for every picture below the resolution.",
+  bicubic: "The browser's own smoothing: quick, a little softer.",
+  off: "Pictures go in as they are; the printer scales them.",
+};
+const ORDER_WORDS: Record<ImageOrder, string> = { quality: "Best quality", popular: "Most picked on Yama", mpc: "MPC Autofill's order" };
+
+/** A profile being made or edited: its words, and whether it's the default. */
+interface Draft {
+  id: string;
+  name: string;
+  printer: string;
+  paper: string;
+  notes: string;
+  default: boolean;
+  /** Take the sheet's settings now (a new profile, or "update it"), or keep the profile's. */
+  settings: unknown;
+}
+
+function ProfileForm({ draft, onDone }: { draft: Draft; onDone: () => void }) {
+  const qc = useQueryClient();
+  const [d, setD] = useState(draft);
+  const save = useMutation({
+    mutationFn: () => putProfile(d.id, { name: d.name.trim(), printer: d.printer.trim(), paper: d.paper.trim(), notes: d.notes, default: d.default, settings: d.settings }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: profilesKey });
+      void qc.invalidateQueries({ queryKey: defaultsKey });
+      onDone();
+    },
+  });
+  const text = (key: "name" | "printer" | "paper", label: string, max: number) => (
+    <Field label={label}>
+      <input value={d[key]} maxLength={max} onChange={(e) => setD({ ...d, [key]: e.target.value })} />
+    </Field>
+  );
+  return (
+    <form
+      className="pp-profile-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (d.name.trim()) save.mutate();
+      }}
+    >
+      {text("name", "Profile name", 80)}
+      {text("printer", "Printer", 120)}
+      {text("paper", "Paper or card stock", 120)}
+      <Field label="Printer settings and notes (quality, paper type, color, what worked)">
+        <textarea rows={3} value={d.notes} maxLength={2000} onChange={(e) => setD({ ...d, notes: e.target.value })} />
+      </Field>
+      <CheckRow checked={d.default} onChange={(e) => setD({ ...d, default: e.target.checked })}>
+        New projects start with this profile
+      </CheckRow>
+      <ActionBar>
+        <Button type="submit" size="small" variant="primary" disabled={save.isPending || !d.name.trim()}>
+          Save profile
+        </Button>
+        <Button size="small" variant="quiet" onClick={onDone}>
+          Cancel
+        </Button>
+      </ActionBar>
+      {save.error && <ErrorText error={save.error} small />}
+    </form>
+  );
+}
+
+/** The account's print profiles: use one on this project, update one from it, make one the default. */
+function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const remove = useMutation({
+    mutationFn: (id: string) => deleteProfile(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: profilesKey });
+      void qc.invalidateQueries({ queryKey: defaultsKey });
+    },
+  });
+  const profiles = q.data?.profiles ?? [];
+  const using = matchingProfile(s, profiles);
+  const edit = (p: Profile, settings: unknown = p.settings): Draft => ({ id: p.id, name: p.name, printer: p.printer, paper: p.paper, notes: p.notes, default: p.default, settings });
+  return (
+    <>
+      <p className="small dim">
+        A profile keeps these settings for one printer and paper: page, grid, bleed, guides, duplex offsets, resolution, upscaling and colour, with the printer's own
+        settings in your words. {using ? `This project uses "${using.name}".` : "This project's settings aren't any profile's."}
+      </p>
+      {q.error && <ErrorText error={q.error} small />}
+      {profiles.length > 0 && (
+        <ul className="pp-profiles">
+          {profiles.map((p) => (
+            <li key={p.id} className="pp-profile">
+              <span>
+                <b>{p.name}</b> {p.default && <StatusPill tone="good">Default</StatusPill>}
+                {(p.printer || p.paper) && <span className="small dim"> {[p.printer, p.paper].filter(Boolean).join(", ")}</span>}
+              </span>
+              {p.notes && <span className="small dim pp-profile-notes">{p.notes}</span>}
+              <ActionBar>
+                <Button size="small" disabled={using?.id === p.id} onClick={() => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip }), "profile")}>
+                  Use it
+                </Button>
+                <Button size="small" variant="quiet" onClick={() => setDraft(edit(p, s))}>
+                  Update it from these settings
+                </Button>
+                <Button size="small" variant="quiet" onClick={() => setDraft(edit(p))}>
+                  Edit
+                </Button>
+                <Button size="small" variant="quiet" danger disabled={remove.isPending} onClick={() => remove.mutate(p.id)}>
+                  Delete
+                </Button>
+              </ActionBar>
+            </li>
+          ))}
+        </ul>
+      )}
+      {draft ? (
+        <ProfileForm key={draft.id} draft={draft} onDone={() => setDraft(null)} />
+      ) : (
+        <ActionBar>
+          <Button size="small" onClick={() => setDraft({ id: newLineId(), name: "", printer: "", paper: "", notes: "", default: !profiles.length, settings: s })}>
+            Save these settings as a profile
+          </Button>
+          <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...DEFAULT_SETTINGS, sort: x.sort }))}>
+            Use Yama's settings
+          </Button>
+        </ActionBar>
+      )}
+      {remove.error && <ErrorText error={remove.error} small />}
+    </>
+  );
+}
+
+export function LayoutPanel({ settings: s, set }: { settings: PrintSettings; set: Update }) {
   const g = grid(s);
   const warnings = layoutWarnings(g, s);
-  const qc = useQueryClient();
-  const defaults = useMutation({
-    mutationFn: (v: PrintSettings | null) => putDefaults(v),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: defaultsKey }),
-  });
   const field = <K extends keyof PrintSettings>(key: K) => (v: PrintSettings[K]) => set((x) => ({ ...x, [key]: v }), key);
   const skip = new Set(s.skip);
   return (
@@ -70,6 +207,11 @@ export function LayoutPanel({ settings: s, set, savedDefaults }: { settings: Pri
           `${g.cols} × ${g.rows}: ${g.perPage - s.skip.filter((i) => i < g.perPage).length} cards a sheet.`
         )}
       </p>
+      {!g.problem && g.backProblem && (
+        <p className="small">
+          <StatusPill tone="warn">Check</StatusPill> {g.backProblem} Fronts alone still print.
+        </p>
+      )}
       {warnings.map((w) => (
         <p key={w} className="small">
           <StatusPill tone="warn">Check</StatusPill> {w}
@@ -179,7 +321,7 @@ export function LayoutPanel({ settings: s, set, savedDefaults }: { settings: Pri
         <Segmented label="Registration marks" value={s.registration} options={[["none", "None"], ["silhouette", "Silhouette"]]} onChange={field("registration")} />
         {s.registration !== "none" && (
           <>
-            <Num label="Marks' distance from the edge" value={s.registrationInset} onChange={field("registrationInset")} min={5} max={30} />
+            <Num label="Marks' distance from the edge" value={s.registrationInset} onChange={field("registrationInset")} min={10} max={30} />
             <p className="small dim">
               Silhouette Studio's type 1 marks: a 5 mm square top left, corner brackets top right and bottom left, {s.registrationInset} mm in. Set the same in Studio
               (length 0.35 in, thickness 0.039 in). Use the cutting template (Print, More files) for the cut lines.
@@ -194,13 +336,43 @@ export function LayoutPanel({ settings: s, set, savedDefaults }: { settings: Pri
           <Num label="Backs right" value={s.backOffsetX} onChange={field("backOffsetX")} min={-50} max={50} step={0.1} />
           <Num label="Backs down" value={s.backOffsetY} onChange={field("backOffsetY")} min={-50} max={50} step={0.1} />
         </div>
-        <p className="small dim">Most duplex printers shift the back a little. Print the alignment test (Print, More files), measure, and move the backs here.</p>
+        <Num label="Turn the backs (clockwise)" value={s.backRotate} onChange={field("backRotate")} min={-3} max={3} step={0.1} unit="°" />
+        <Segmented
+          label="A double-faced card's back face"
+          value={s.dfcBacks}
+          options={[
+            ["beside", "Beside its front"],
+            ["behind", "Behind it"],
+          ]}
+          onChange={field("dfcBacks")}
+        />
+        <p className="small dim">
+          Most duplex printers shift the back a little, and some turn it a touch. Print the alignment test (Print, More files), measure, and move or turn the backs
+          here. A double-faced card's back face prints beside its front as a card of its own (to sleeve the two together, and with no duplex printer), or behind it.
+        </p>
       </Details>
 
-      <Details label="Pictures and order" className="pp-group">
+      <Details label="Pictures" className="pp-group">
         <Segmented label="Resolution (dots per inch)" value={s.dpi} options={DPIS.map((d) => [d, String(d)] as const)} onChange={field("dpi")} />
-        <p className="small dim">800 is MPC Autofill's print size and plenty for any home printer; 600 makes smaller files. Scryfall's pictures are about 300 whatever you pick.</p>
+        <p className="small dim">1200 is MPC Autofill's sharpest; 600 or 800 prints the same on most home printers and makes a much smaller file.</p>
+        <Segmented label="Pictures below that resolution" value={s.upscale} options={UPSCALE_OPTIONS} onChange={field("upscale")} />
+        <p className="small dim">{UPSCALE_HELP[s.upscale]}</p>
         <Segmented label="New cards' pictures come from" value={s.prefer} options={[["mpc", "MPC Autofill first"], ["scryfall", "Scryfall first"]]} onChange={field("prefer")} />
+        <Field label="Which MPC Autofill image a card gets">
+          <select value={s.imageOrder} onChange={(e) => field("imageOrder")(e.target.value as ImageOrder)}>
+            {IMAGE_ORDERS.map((o) => (
+              <option key={o} value={o}>
+                {ORDER_WORDS[o]}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <CheckRow checked={s.avoidStamp} onChange={(e) => field("avoidStamp")(e.target.checked)}>
+          Prefer pictures without a holo stamp (one a step less sharp, if need be)
+        </CheckRow>
+        <CheckRow checked={s.coverStamp} onChange={(e) => field("coverStamp")(e.target.checked)}>
+          Paint out any holo stamp left, when printing
+        </CheckRow>
         <Field label="Order on the sheets">
           <select value={s.sort} onChange={(e) => field("sort")(e.target.value as PrintSettings["sort"])}>
             <option value="added">As added</option>
@@ -218,23 +390,25 @@ export function LayoutPanel({ settings: s, set, savedDefaults }: { settings: Pri
         </CheckRow>
       </Details>
 
-      <Details label="Your defaults" className="pp-group">
-        <p className="small dim">New projects start with your defaults.</p>
+      <Details label="Colour" className="pp-group">
+        <p className="small dim">For a printer that prints darker or duller than the screen. Gamma above 1 lifts the shadows without washing out the blacks.</p>
+        <div className="pp-pair">
+          <Num label="Brightness" value={s.brightness} onChange={field("brightness")} min={-40} max={40} step={1} unit="%" />
+          <Num label="Contrast" value={s.contrast} onChange={field("contrast")} min={-40} max={40} step={1} unit="%" />
+        </div>
+        <div className="pp-pair">
+          <Num label="Saturation" value={s.saturation} onChange={field("saturation")} min={-60} max={60} step={1} unit="%" />
+          <Num label="Gamma" value={s.gamma} onChange={field("gamma")} min={0.5} max={2} step={0.05} unit="1 is none" />
+        </div>
         <ActionBar>
-          <Button size="small" disabled={defaults.isPending} onClick={() => defaults.mutate(s)}>
-            Save as my defaults
-          </Button>
-          {savedDefaults && (
-            <Button size="small" variant="quiet" onClick={() => set(() => cleanSettings(savedDefaults))}>
-              Use my defaults
-            </Button>
-          )}
-          <Button size="small" variant="quiet" onClick={() => set(() => ({ ...DEFAULT_SETTINGS }))}>
-            Use Yama's
+          <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...x, brightness: 0, contrast: 0, saturation: 0, gamma: 1 }))}>
+            As the pictures are
           </Button>
         </ActionBar>
-        {defaults.isSuccess && <p className="small" role="status">Saved as your defaults.</p>}
-        {defaults.error && <ErrorText error={defaults.error} small />}
+      </Details>
+
+      <Details label="Print profiles" className="pp-group">
+        <Profiles settings={s} set={set} />
       </Details>
     </div>
   );

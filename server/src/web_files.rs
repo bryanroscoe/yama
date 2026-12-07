@@ -90,7 +90,8 @@ impl WebFiles {
     }
 
     pub async fn serve(self, req: Request) -> Result<Response, Infallible> {
-        let kind = kind(req.uri().path());
+        let path = req.uri().path().to_string();
+        let kind = kind(&path);
         // For the shell, if this turns out to be an app route: the same conditional and
         // encoding headers.
         let (method, headers) = (req.method().clone(), req.headers().clone());
@@ -104,11 +105,23 @@ impl WebFiles {
         if kind != Kind::Route || !(method == Method::GET || method == Method::HEAD) {
             return Ok(missing());
         }
+        // Shared proxy sheets (/print/s/<token>) are the app's page too: a link share isn't for
+        // search engines, and a public one is listed on its owner's profile instead.
+        let unlisted = req_path_is_shared_print(&path);
         let mut shell = Request::builder().method(method).uri("/index.html").body(Body::empty()).expect("shell request");
         *shell.headers_mut() = headers;
         let res = vary(self.index.oneshot(shell).await?.map(Body::new));
-        Ok(if res.status() == StatusCode::NOT_FOUND { missing() } else { with_cache(res, REVALIDATE) })
+        let mut res = if res.status() == StatusCode::NOT_FOUND { missing() } else { with_cache(res, REVALIDATE) };
+        if unlisted {
+            res.headers_mut().insert(header::HeaderName::from_static("x-robots-tag"), HeaderValue::from_static("noindex"));
+        }
+        Ok(res)
     }
+}
+
+/// A shared print project's page, `/print/s/<token>` (print.rs).
+fn req_path_is_shared_print(path: &str) -> bool {
+    path.strip_prefix("/print/s/").is_some_and(|rest| !rest.is_empty())
 }
 
 #[cfg(test)]
@@ -183,6 +196,16 @@ mod tests {
             assert_eq!(cache(&res), NO_STORE, "{path}");
             assert!(!text(res).await.contains("<title>"), "{path} answered with the shell");
         }
+    }
+
+    #[tokio::test]
+    async fn a_shared_print_project_page_asks_not_to_be_indexed() {
+        let dir = dist();
+        let files = WebFiles::new(dir.path());
+        let shared = get(&files, "/print/s/0123456789abcdef", &[]).await;
+        assert_eq!(shared.status(), StatusCode::OK);
+        assert_eq!(shared.headers().get("x-robots-tag").map(|v| v.to_str().unwrap()), Some("noindex"));
+        assert!(get(&files, "/print", &[]).await.headers().get("x-robots-tag").is_none());
     }
 
     #[tokio::test]

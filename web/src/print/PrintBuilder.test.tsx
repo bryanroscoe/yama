@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { Link, MemoryRouter, Route, Routes } from "react-router";
+import { createMemoryRouter, Link, Outlet, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ api: vi.fn() }));
@@ -19,7 +19,8 @@ const doc = {
     { id: "b", name: "Delver of Secrets // Insectile Aberration", count: 1, backName: "Insectile Aberration", front: null, back: null },
   ],
   back: { src: "mpc", id: BACK },
-  settings: { page: "letter" },
+  // The back face behind its front, as these counts were written for; "beside" is core's to test.
+  settings: { page: "letter", dfcBacks: "behind" },
 };
 const project = { id: "p1", name: "Blue tricks", copies: 5, version: 3, visibility: "private", share_token: null, deck_id: null, created_at: "2026-12-06T10:00:00Z", updated_at: "2026-12-06T10:00:00Z", doc };
 
@@ -44,6 +45,8 @@ beforeEach(() => {
     if (path === "/api/print/projects") return { projects: [{ ...project, lines: 2, cover: { name: "Sol Ring", front: doc.cards[0]!.front } }], max: 200 };
     if (path === "/api/public/print/tok") return { name: "Blue tricks", doc, visibility: "link", copies: 5, updated_at: "2026-12-06T10:00:00Z", handle: "pat" };
     if (path === "/api/decks") return [];
+    if (path.startsWith("/api/print/log")) return { entries: [], next: null };
+    if (path === "/api/print/profiles") return { profiles: [], max: 50 };
     throw new Error(`unexpected ${path}`);
   });
 });
@@ -55,18 +58,31 @@ afterEach(async () => {
 });
 
 async function show(path: string) {
+  // A data router, as the app has: the builder asks before leaving work that couldn't be saved.
+  const router = createMemoryRouter(
+    [
+      {
+        path: "/",
+        element: (
+          <>
+            <Outlet />
+            <Link to="/print/p2" className="test-next">Next project</Link>
+          </>
+        ),
+        children: [
+          { path: "print", element: <PrintProjects /> },
+          { path: "print/s/:token", element: <SharedPrint /> },
+          { path: "print/:id", element: <PrintBuilder /> },
+        ],
+      },
+    ],
+    { initialEntries: [path] },
+  );
   await act(async () =>
     root.render(
       <StrictMode>
         <QueryClientProvider client={client}>
-          <MemoryRouter initialEntries={[path]}>
-            <Routes>
-              <Route path="/print" element={<PrintProjects />} />
-              <Route path="/print/s/:token" element={<SharedPrint />} />
-              <Route path="/print/:id" element={<PrintBuilder />} />
-            </Routes>
-            <Link to="/print/p2" className="test-next">Next project</Link>
-          </MemoryRouter>
+          <RouterProvider router={router} />
         </QueryClientProvider>
       </StrictMode>,
     ),

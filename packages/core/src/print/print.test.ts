@@ -199,8 +199,31 @@ describe("the PDF", () => {
     const proj = newProject("Ink & Paper");
     proj.cards = [card("Sol Ring", 2), card("Delver of Secrets", 1, { backName: "Insectile Aberration", back: { src: "mpc", id: "b".repeat(25) } })];
     proj.back = { src: "mpc", id: "c".repeat(25) };
+    // These print a double-faced card's back face behind it; "beside" is tested below.
+    proj.settings = { ...proj.settings, dfcBacks: "behind" };
     return proj;
   })();
+
+  it("prints a double-faced card's back face beside its front, the card back behind both", () => {
+    const beside = { ...p, settings: { ...p.settings, dfcBacks: "beside" as const } };
+    const placed = paginate(beside.cards, beside.settings).flat();
+    expect(placed.map((pl) => [pl.card.name, pl.face])).toEqual([["Sol Ring", "front"], ["Sol Ring", "front"], ["Delver of Secrets", "front"], ["Delver of Secrets", "back"]]);
+    expect(imagesNeeded(beside, "fronts").some((r) => r.src === "mpc" && r.id === "b".repeat(25))).toBe(true);
+    const fronts = sheetPages(beside, "duplex", (ref) => ({ key: JSON.stringify(ref), extent: { l: 0, t: 0, r: 0, b: 0 } }));
+    const images = (i: number) => fronts[i]!.ops.flatMap((o) => (o.op === "image" ? [JSON.parse(o.image).id[0]] : []));
+    expect(images(0).filter((k) => k === "b")).toHaveLength(1);
+    expect(images(1)).toEqual(["c", "c", "c", "c"]);
+    expect(missingFaces({ ...beside, cards: [card("Delver", 1, { backName: "Insectile Aberration" })] }, "fronts")).toEqual(["Insectile Aberration"]);
+  });
+
+  it("turns the backs half way round when the printer mirrors rows", () => {
+    const flat = { ...p, settings: { ...p.settings, landscape: true } };
+    const pages = sheetPages(flat, "duplex", (ref) => ({ key: JSON.stringify(ref), extent: { l: 1, t: 2, r: 3, b: 4 } }));
+    expect(pages[0]!.ops.some((o) => o.op === "image" && o.turn)).toBe(false);
+    expect(pages[1]!.ops.every((o) => o.op !== "image" || o.turn)).toBe(true);
+    const upright = sheetPages(p, "duplex", (ref) => ({ key: JSON.stringify(ref), extent: { l: 1, t: 2, r: 3, b: 4 } }));
+    expect(upright[1]!.ops.some((o) => o.op === "image" && o.turn)).toBe(false);
+  });
 
   it("writes a file whose cross-reference table points at every object", () => {
     const keys = imagesNeeded(p, "duplex");

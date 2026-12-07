@@ -354,30 +354,52 @@ Redo (Ctrl or Cmd Z).
   (its commanders and main deck), import an MPC Autofill `order.xml`, or upload your own pictures.
   Yama looks each name up: a double-faced card gets its back face, a token is searched as a token.
   A line with `[mpc:<id>]` keeps that image, so a list copied out comes back the same.
-- **Pictures.** Each face gets MPC Autofill's best image (its own ranking, every source, no NSFW),
-  or Scryfall's printing when MPC Autofill has none; a project can prefer Scryfall instead. Change
-  any face from MPC Autofill (search another name, each image with its source and dpi), from any
-  English Scryfall printing (frame and treatment named), or from your own upload, on one line or
-  every line of that card. A card back comes from MPC Autofill's backs or an upload; a card can
-  have its own back. Uploads stay in the browser (IndexedDB, keyed by their SHA-256) and show as
-  missing anywhere else.
+- **Pictures.** Each face gets MPC Autofill's sharpest English image of the card as printed (since
+  7 Dec 2026: other art, AI art, alternate names and textless versions after the rest, dpi up to
+  1200, an upscaled scan counted as 600, then the larger file), or Scryfall's printing when MPC
+  Autofill has none; a project can prefer Scryfall, or rank MPC Autofill's images by how many Yama
+  accounts picked each or in MPC Autofill's own order. Every picture shows its resolution (1200
+  dpi best, 800 great, 600 good, below that low), on its line, in the picker and summed up over
+  the cards. Holo stamps: each picture is looked at in the browser, and by default one with a stamp
+  gives way to the best without (as sharp, or a step down); the picker filters to "No holo stamp"
+  or "1200 dpi only" and marks other art. Change any face from MPC Autofill (search another name),
+  any English Scryfall printing (frame and treatment named), or your own upload, on one line or
+  every line of that card; a picture chosen by hand stays. A card back comes from MPC Autofill's
+  backs or an upload; a card can have its own back. Uploads stay in the browser (IndexedDB, keyed
+  by their SHA-256), are never shared, and show as missing anywhere else.
 - **Layout.** Letter, Legal, Tabloid, Super B, A4, A3 or any size, portrait or landscape; Magic
   (63 × 88 mm), poker (2.5 × 3.5 in), Japanese or any card size; columns and rows (as many as fit,
   or set), space between cards, moving the grid, slots left empty; bleed around each card (0 to
   5 mm, each card can have none) taken from the image's own (MPC Autofill's are about 3 mm) or made
   by stretching or mirroring the edge or black; cut guides at the corners or as lines across the
   page, ticks in the margin, solid or dashed, any colour and width, on the backs too if asked;
-  Silhouette registration marks (type 1) with a warning when a card covers one; duplex on the long
-  or short edge with the backs' own offset; resolution 300, 600, 800 or 1200 dpi; the order on the
-  sheets (as added, name, type, colour, mana value); a small label on each sheet (project, sheet, side) in the bottom or left margin. Save the layout as your defaults for new
-  projects. The sheets show as they'll print, page by page, fronts or backs; tap a card to change
-  its picture.
+  Silhouette registration marks (type 1, at least 10 mm in) with a warning when a card covers one;
+  duplex on the long or short edge with the backs' own offset and turn (backs printed upside down
+  on the sheet where the printer mirrors rows, so they read upright on the cut card); a
+  double-faced card's back face beside its front as a card of its own, or behind it; resolution 300,
+  600, 800 or 1200 dpi (1200 by default); pictures below it upscaled with AI (Real-ESRGAN, for those
+  under 600 dpi), Lanczos, bicubic or not at all; holo stamps painted out if asked; brightness,
+  contrast, saturation and gamma for a printer that prints dark; the order on the sheets (as added,
+  name, type, colour, mana value); a small label on each sheet (project, sheet, side) in the bottom
+  or left margin. The sheets show as they'll print, page by page, fronts or backs; tap a card to
+  change its picture.
+- **Print profiles.** Save the settings as a named profile with the printer, paper and the
+  printer's own settings in your words; use one on a project, update it, or make it the default
+  new projects start with.
 - **Print.** The PDF is made in the browser: fronts only, each sheet's fronts then its mirrored
   backs (duplex), or the backs alone, all sheets or a range. MPC Autofill's images go in as they
-  are, at the dpi chosen, clipped to the bleed; other pictures are redrawn with their bleed. A
-  card printed many times is stored once. More files: every card's picture with its bleed as a
-  ZIP, a cutting template (SVG, the first sheet's cuts with rounded corners and the registration
-  marks), a two-page duplex alignment test, and the list (with each scan's id and each printing).
+  are when nothing needs doing, clipped to the bleed; other pictures are redrawn: upscaled, colour
+  changed, stamp painted out, bleed made. The dialog says beforehand how many pictures will be
+  upscaled and how, and the PDF's rough size, and stops a print that would put a registration mark
+  on a card or needs an upload this browser doesn't have; the PDF asks the print dialog for actual
+  size. A card printed many times is stored once. Each PDF goes in the print log (`/print/log`)
+  with what it printed and the profile it used, and afterwards a note and "came out well" or
+  "needs a reprint". More files: every card's picture (and its back) with its bleed as a ZIP, a
+  cutting template (SVG, the first sheet's cuts with rounded corners and the registration marks),
+  a two-page duplex alignment test with a 50 mm ruler, printing tips, and the list (with each
+  scan's id and each printing).
+- **Status.** A project is in progress or done: on its page, the list (filtered by it) and the
+  More menu of the deck it was made from.
   The same cards can be ordered from MakePlayingCards instead (the Yama print helper or
   `order.xml`, as Print with MakePlayingCards does) when every face is an MPC Autofill image.
 - **Sharing.** Private, Link only (anyone with `/print/s/<token>` sees the sheets and can make the
@@ -391,10 +413,12 @@ folders (6 Dec 2026), most of them cards rebuilt from clean frames, text and art
 Photoshop templates) at 800 to 1200 dpi with 3 mm of bleed, some alters and some upscaled art;
 each image names its source, and quality follows its maker.
 
-No AI upscaling (Bryan: "We're not to add in our own AI upscaling"): MPC Autofill's images are
-already print resolution, and a small picture is scaled by the PDF reader rather than invented.
-Not yet: an assistant can't make or read print projects (docs/ui-mcp-parity.md), and printing
-without an account.
+AI upscaling (7 Dec 2026, Bryan: "I don't know why there's no AI upscaling"): Real-ESRGAN runs in
+the browser, on the GPU where it can; its model and GPU runtime download once on first use
+(about 11 MB, pinned and checked). An assistant can read print projects, make one from a deck or a
+list, and mark one in progress or done (`get_print_projects`, `make_print_project`,
+`update_print_project`). Not yet: printing without an account, Cricut layouts, deck links and CSV
+import, a deck's tokens added for it.
 
 ## Game night
 

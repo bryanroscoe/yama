@@ -27,6 +27,7 @@ import { planTabNote } from "../decks/deckPlanHub";
 import { PageTabs } from "../components/SectionTabs";
 import { AskClaudeButton, AskClaudeSheet, useAskClaudeOffered } from "../advisor/AskClaude";
 import { MenuSeparator, MoreMenu } from "../components/MoreMenu";
+import { listProjects, projectsKey } from "../print/api";
 import { ChangesBanner } from "../advisor/Changes";
 import { CardSheet } from "./Cards";
 import { CollectSheet } from "../decks/CollectSheet";
@@ -262,6 +263,7 @@ export function DeckPage() {
   usePageTitle(deck.data?.name);
   const prefetch = (other: string) => void qc.prefetchQuery({ queryKey: ["deck", other], queryFn: ({ signal }) => api<DeckView>(`/api/decks/${other}`, { signal }), staleTime: 30_000 });
   const decks = useQuery({ queryKey: ["decks"], queryFn: ({ signal }) => api<DeckSummary[]>("/api/decks", { signal }) });
+  const printProjects = useQuery({ queryKey: projectsKey, queryFn: ({ signal }) => listProjects(signal), staleTime: 60_000, retry: false });
   const cards = useCardControls();
   const [open, setOpen] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -325,6 +327,8 @@ export function DeckPage() {
   const commanderEntries = d.cards.filter((e) => e.board === "commander");
   const commander = commanderEntries.find((e) => e.card?.image_art_crop)?.card;
   const summary = decks.data?.find((x) => x.id === d.id);
+  // Its proxy print projects, in progress or done (print/), newest first: at most three in the menu.
+  const proxies = (printProjects.data?.projects ?? []).filter((p) => p.deck_id === d.id).slice(0, 3);
   const heroName = d.parent_id ? d.configurations.find((c) => c.id === d.parent_id)?.name ?? d.name : d.name;
   const openByName = (name: string) => {
     const hit = d.cards.find((c) => c.name === name);
@@ -358,7 +362,13 @@ export function DeckPage() {
     <Button onClick={() => setGoldfish(true)}>Sample hand</Button>
     <MenuSeparator />
     <Button onClick={() => setExporting(true)}>Copy or export</Button>
-    <Button onClick={() => navigate(`/print/new?deck=${encodeURIComponent(d.id)}`)}>Print proxies</Button>
+    {proxies.map((p) => (
+      <Button key={p.id} onClick={() => navigate(`/print/${encodeURIComponent(p.id)}`)}>
+        <span>Proxies: {p.status === "done" ? "done" : "in progress"}</span>
+        <span className="more-menu-note">{p.name}</span>
+      </Button>
+    ))}
+    <Button onClick={() => navigate(`/print/new?deck=${encodeURIComponent(d.id)}`)}>{proxies.length ? "Print more proxies" : "Print proxies"}</Button>
     <MythicSendButton className="" onClick={() => setMythic(true)} />
     <MenuSeparator />
     <Button onClick={() => setCollecting("asked")}>Add to collection</Button>

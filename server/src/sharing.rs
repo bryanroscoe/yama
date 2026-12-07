@@ -72,7 +72,10 @@ pub fn router() -> Router<AppState> {
 
 /// Only these GET APIs bypass view-as resolution: their output has no account context.
 pub fn is_public_api(path: &str) -> bool {
-    path == "/api/public/browse" || path.strip_prefix("/api/public/decks/").is_some_and(valid_token)
+    path == "/api/public/browse"
+        || path.strip_prefix("/api/public/decks/").is_some_and(valid_token)
+        // A shared print project (print.rs `shared`): its token is 32 hex digits.
+        || path.strip_prefix("/api/public/print/").is_some_and(|t| (1..=64).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 /// A deck's share token: 24 hex digits of a random UUID (about 92 random bits; the migration's

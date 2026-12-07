@@ -97,7 +97,8 @@ The home server runs three containers under Docker Compose: `yama`, and two side
 `yama` can reach, each on its own private network. Three things are left out of the picture to
 keep it readable: card images go from Scryfall's CDN straight to the device (and, for Print
 proxies, MPC Autofill's images from its image service; the server only asks mpcfill.com which
-scans a card name has, as "deck and store sites" above); the advisor calls
+scans a card name has, as "deck and store sites" above; the first AI upscale downloads its pinned
+model from Hugging Face and its GPU runtime from jsDelivr into the browser); the advisor calls
 back into the server's own MCP tools; and releases arrive by a separate path, shown under
 [Delivery](#delivery).
 
@@ -449,7 +450,7 @@ section 4 is the first sketch; the current system is [above](#the-system-at-a-gl
 - **Game night:** [Handing the shared table to another phone (27 November 2026)](#handing-the-shared-table-to-another-phone-27-november-2026), [Table and playgroup stats (2026-10-19)](#table-and-playgroup-stats-2026-10-19).
 - **The scanner:** [Surge foil art model, turn guard and surge sheen subtype (2 December 2026)](#surge-foil-art-model-turn-guard-and-surge-sheen-subtype-2-december-2026), [A training corpus from every card the scanner names (22 November 2026)](#a-training-corpus-from-every-card-the-scanner-names-22-november-2026), [Scan photos shared with the developer (15 November 2026)](#scan-photos-shared-with-the-developer-15-november-2026), [The scanner's own art supplement (15 November 2026)](#the-scanners-own-art-supplement-15-november-2026), [Yama's own query embedder for the scanner (18 November 2026)](#yamas-own-query-embedder-for-the-scanner-18-november-2026), [Scanner models you can switch (20 November 2026)](#scanner-models-you-can-switch-20-november-2026), [The scanner's printing look (20 November 2026)](#the-scanners-printing-look-20-november-2026), [The printing look's vectors from the server (21 November 2026)](#the-printing-looks-vectors-from-the-server-21-november-2026), [Scanner diagnostics (15 November 2026)](#scanner-diagnostics-15-november-2026), [Scanner timings and full-resolution crops (20 November 2026)](#scanner-timings-and-full-resolution-crops-20-november-2026), [The scanner speed test (21 November 2026)](#the-scanner-speed-test-21-november-2026), [A scanner's row before its printing, and a tie by price (22 November 2026)](#a-scanners-row-before-its-printing-and-a-tie-by-price-22-november-2026), [The scanner's faster models as the defaults, and the live finder's speed (22 November 2026)](#the-scanners-faster-models-as-the-defaults-and-the-live-finders-speed-22-november-2026).
 - **Cards, collection and prices:** [Mana symbols (2026-11-12)](#mana-symbols-2026-11-12), [Release calendar and What's new (2026-10-19)](#release-calendar-and-whats-new-2026-10-19), [A deck's cards in the collection, and Mythic re-imports (2026-10-23)](#a-decks-cards-in-the-collection-and-mythic-re-imports-2026-10-23), [Deck market values (2026-10-27)](#deck-market-values-2026-10-27), [Scan this deck (2026-10-29)](#scan-this-deck-2026-10-29), [Mythic Tools bridge (2026-10-31, proposal)](#mythic-tools-bridge-2026-10-31-proposal), [Store trips (2026-11-01)](#store-trips-2026-11-01), [Deleting collection containers (2026-11-02)](#deleting-collection-containers-2026-11-02), [Sell lists for store buylists (2026-11-02)](#sell-lists-for-store-buylists-2026-11-02), [Local buylist offers (2026-11-02)](#local-buylist-offers-2026-11-02), [Price history (2026-11-02)](#price-history-2026-11-02), [New cards' EDHREC rank history (2026-12-06)](#new-cards-edhrec-rank-history-2026-12-06), [Recording printed copies in a deck box (2026-11-02)](#recording-printed-copies-in-a-deck-box-2026-11-02), [Sections in boxes, and scanning a box (16 November 2026)](#sections-in-boxes-and-scanning-a-box-16-november-2026).
-- **Decks, plans and sharing:** [Printing proxies at home (6 December 2026)](#printing-proxies-at-home-6-december-2026), [Swap and sort checklists (4 December 2026)](#swap-and-sort-checklists-4-december-2026), [Where a plan came from (21 November 2026)](#where-a-plan-came-from-21-november-2026), [Plans don't wait for approval (20 November 2026)](#plans-dont-wait-for-approval-20-november-2026), [Swappable spares in the deck box (15 November 2026)](#swappable-spares-in-the-deck-box-15-november-2026), [Brackets, deck stats and exports (2026-10-19)](#brackets-deck-stats-and-exports-2026-10-19), [Deck import (2026-10-22)](#deck-import-2026-10-22), [Sharing and deck configurations (2026-10-28)](#sharing-and-deck-configurations-2026-10-28), [Review, installed decks and the Lab tab (2026-10-28)](#review-installed-decks-and-the-lab-tab-2026-10-28), [Check this deck (2026-11-01)](#check-this-deck-2026-11-01), [Deck configurations and quieter editing (2026-11-03)](#deck-configurations-and-quieter-editing-2026-11-03), [One plan page (2026-11-04)](#one-plan-page-2026-11-04), [Printing with MakePlayingCards (2026-11-05)](#printing-with-makeplayingcards-2026-11-05), [Plans: one plan per deck (2026-11-06)](#plans-one-plan-per-deck-2026-11-06), [Site design pass (2026-11-08)](#site-design-pass-2026-11-08), [Public by default and the navigation (2026-11-12)](#public-by-default-and-the-navigation-2026-11-12), [Check a deck without an account (2026-11-12)](#check-a-deck-without-an-account-2026-11-12).
+- **Decks, plans and sharing:** [Print proxies: quality, upscaling, holo stamps, profiles and the print log (7 December 2026)](#print-proxies-quality-upscaling-holo-stamps-profiles-and-the-print-log-7-december-2026), [Printing proxies at home (6 December 2026)](#printing-proxies-at-home-6-december-2026), [Swap and sort checklists (4 December 2026)](#swap-and-sort-checklists-4-december-2026), [Where a plan came from (21 November 2026)](#where-a-plan-came-from-21-november-2026), [Plans don't wait for approval (20 November 2026)](#plans-dont-wait-for-approval-20-november-2026), [Swappable spares in the deck box (15 November 2026)](#swappable-spares-in-the-deck-box-15-november-2026), [Brackets, deck stats and exports (2026-10-19)](#brackets-deck-stats-and-exports-2026-10-19), [Deck import (2026-10-22)](#deck-import-2026-10-22), [Sharing and deck configurations (2026-10-28)](#sharing-and-deck-configurations-2026-10-28), [Review, installed decks and the Lab tab (2026-10-28)](#review-installed-decks-and-the-lab-tab-2026-10-28), [Check this deck (2026-11-01)](#check-this-deck-2026-11-01), [Deck configurations and quieter editing (2026-11-03)](#deck-configurations-and-quieter-editing-2026-11-03), [One plan page (2026-11-04)](#one-plan-page-2026-11-04), [Printing with MakePlayingCards (2026-11-05)](#printing-with-makeplayingcards-2026-11-05), [Plans: one plan per deck (2026-11-06)](#plans-one-plan-per-deck-2026-11-06), [Site design pass (2026-11-08)](#site-design-pass-2026-11-08), [Public by default and the navigation (2026-11-12)](#public-by-default-and-the-navigation-2026-11-12), [Check a deck without an account (2026-11-12)](#check-a-deck-without-an-account-2026-11-12).
 - **Assistants:** [Ask Claude, the advisor (2026-10-22)](#ask-claude-the-advisor-2026-10-22), [Yama's tools for Claude (MCP, 2026-10-22)](#yamas-tools-for-claude-mcp-2026-10-22).
 - **Navigation:** [Navigation frame (2026-11-12)](#navigation-frame-2026-11-12).
 
@@ -529,7 +530,98 @@ names its source.
 **Not done yet:** MCP tools for print projects (docs/ui-mcp-parity.md), building a project without
 an account (the builder needs one for MPC Autofill's search and saving), Proxxied's other games'
 catalogues, and its Plus extras (cloud uploads, AI upscaling). Proxxied's "darken pixels" and
-non-AI resampling options were left out: the scans are print resolution already.
+non-AI resampling options were left out: the scans are print resolution already. (Superseded on 7
+December 2026: AI and standard upscaling, colour controls and the MCP tools are in; see the next
+section.)
+
+## Print proxies: quality, upscaling, holo stamps, profiles and the print log (7 December 2026)
+
+Bryan, the day after Print proxies shipped: "Can we make sure that we have an easy way to know the
+quality of the image? We also need to have good upscalers, including AI upscalers potentially, and
+all the standard upscalers ... Ideally we would stick to 1,200 ... figure out which ones don't have
+the stupid shiny sticker thing on there ... have a separate agent work on being able to cover up
+that shiny sticker thing ... store and save printing profiles ... guides and settings that I can
+save for prints, and maybe a log for prints as well as printer settings ... I don't know why
+there's no AI upscaling ... make proxies for this deck and record that they're in progress versus
+done ... the most important one I want is high quality." (The first request's "We're not to add in
+our own AI upscaling" was a mishearing of the opposite.) A review council (Codex, Gemini 4 Neon, and
+a Claude agent comparing Proxxied and MPC Autofill) read the shipped feature first; its findings
+are fixed in the same change.
+
+**What was decided.**
+
+- **Quality is a picture's dpi on the card**, shown everywhere a picture is (a pill on each line,
+  in the picker, a summary over the cards, the print dialog): 1200 and up best, 800 great, 600
+  good, below that low (`packages/core/src/print/quality.ts`). MPC Autofill's index gives each
+  image's dpi, size and tags (now kept: `mpc.rs`); Scryfall's PNG is about 300; an upload's is
+  measured from its pixels when it's added. An image MPC Autofill tags "Upscaled Scan" (a scan of
+  a printed card blown up) counts as 600, whatever its file says.
+- **The default pick is the sharpest, not MPC Autofill's first.** MPC Autofill ranks by source,
+  so its first image was often an odd one (a Gundam-themed Treasure). Yama ranks a card's images:
+  the card as printed before other art (tags such as Custom Art, AI Art, Alternate Name, Textless),
+  then dpi up to 1200, then the larger file, then MPC Autofill's order. "Most picked on Yama" (how
+  many accounts use an image in a project: `print_image_uses`, rewritten on each save, counts only)
+  and MPC Autofill's own order are the other choices; MPC Autofill publishes no popularity of its
+  own. The search asks for English images only. The server ranks the same way for the MCP tools
+  (`mpc::best_first`; a test reads the Rust tag list to keep the two in step).
+- **Holo stamps are found in the browser** (`stamp.ts`, built by a separate agent): a small copy of
+  each image (MPC Autofill's service at 100 dpi, 18 KB, CORS open) is scanned at the bottom centre
+  for an oval or triangle of the right size and place, with a frame edge running out on both sides.
+  On 157 held-out MPC Autofill images it found every stamp with no false alarm; about 4% of the
+  index has one at all. Answers are kept in the browser (IndexedDB, versioned by the detector). A
+  project prefers stamp-free images by default: a picked image with a stamp gives way to the best
+  without one if that's as sharp or one step down (1200 with a stamp loses to 800 without, not to
+  600), as one undo step; images chosen by hand (`picked`) are left alone. "Paint out" (off by
+  default) covers any stamp left when the PDF is made, re-finding it on the full picture and
+  filling the notch so the frame's edge runs straight.
+- **Upscaling to the PDF's resolution, 1200 dpi by default.** Below it, a picture is brought up
+  (`web/src/print/upscale.worker.ts`, off the page's thread): Lanczos (the standard sharp
+  resampler, `resample.ts`), the browser's bicubic, or AI (the default: Real-ESRGAN's
+  realesr-general-x4v3, BSD-3, for pictures under 600 dpi; Lanczos above). The AI runs in the
+  browser with onnxruntime-web, on the GPU (WebGPU) where it can, else on the CPU (about 40 s a
+  Scryfall picture). Neither the model (4.9 MB) nor the GPU runtime (28.7 MB, 6 MB compressed) is
+  in Yama's build, which would add them to every Android web update: the first AI upscale downloads
+  them from Hugging Face (a commit, not a branch) and jsDelivr (onnxruntime-web at the installed
+  version), checks each by SHA-256 and keeps it in the Cache API (`yama-upscale-v1`, kept by the
+  service worker). The model was checked when it was pinned: every tensor equals the official
+  release's weights exactly, and its output matches the PyTorch reference. A test keeps the pinned
+  runtime equal to node_modules' bytes.
+- **Colour** (brightness, contrast, saturation, gamma) is applied with the upscaling, for printers
+  that print darker than the screen. An MPC Autofill JPEG still goes into the PDF untouched when
+  nothing needs doing (its shape, bleed and dpi already right, no colour, no stamp to paint).
+- **Print profiles** (`print_profiles`, `print/profiles.rs`): named sheet settings with the
+  printer, paper and the printer's own settings in the owner's words; one is the default new
+  projects start with. The old `users.print_defaults` became each account's "My defaults" profile,
+  and `/api/print/defaults` reads and writes the default profile.
+- **The print log** (`print_log`, `print/log.rs`): each PDF the owner makes from a project, written
+  by the browser under its own id (a retry lands once), with mode, sheets, cards, dpi and the
+  profile used; the owner adds a note and "came out well" or "needs a reprint" afterwards. It keeps
+  a deleted project's name, at most 5,000 entries.
+- **Status**: a project is in progress or done (`print_projects.status`, `done_at`), on the page,
+  the list and the deck's More menu (a project made from a deck now keeps the deck's id and name).
+- **MCP**: `get_print_projects` (with pictures' quality, missing faces and the print log),
+  `make_print_project` (from a deck or a list, the server's own ranking; holo stamps are looked at
+  when the page opens) and `update_print_project` (status, name) save directly, like checklists.
+- **Layout fixes from the council**: a duplex back printed where the printer mirrors rows (landscape
+  on the long edge, portrait on the short) is turned half way round so it reads upright when the cut
+  card is turned over; the backs can be turned a fraction of a degree; a double-faced card's back
+  face prints beside its front by default (it was dropped from fronts-only prints); fronts still
+  print when only the backs' offset runs off the page; a registration mark that would print on a
+  card stops the PDF; Silhouette marks sit at least 10 mm in; the PDF tells the print dialog
+  actual size and the duplex edge, and the alignment test has a 50 mm ruler.
+- **Sharing fixes from the council**: sharing saves first and shares only that version (the server
+  refuses another), and reads and writes the link in one transaction, so a reset link can't come
+  back; a shared document carries no upload key at all (another account in the same browser could
+  have found the picture); every word a shared page shows, card types and settings included, goes
+  through the public text filter, and settings outside Yama's own are dropped; reports on one
+  shared project are capped apart from the owner's profile's and their other projects'.
+- **MPC Autofill politeness**: one upstream search at a time server-wide (a second tab's identical
+  search waits and then finds the answer kept), a search costs one rate-limit point per 100 names
+  not already kept, and a whole search gives up after 150 s.
+
+**Not done yet** (from the council, for later): Cricut layouts and Silhouette Card Maker's exact
+templates, deck links and CSV import, MPC Autofill's `t:`/`b:`/`name@id` list syntax, a deck's
+tokens added for it, drag and drop and bulk edits, margins and inches, a draft (thumbnail) PDF.
 
 ## Swap and sort checklists (4 December 2026)
 

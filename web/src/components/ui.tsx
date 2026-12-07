@@ -76,8 +76,10 @@ export { Button, ButtonLink, type ButtonLook, type ButtonVariant } from "./Butto
  * works with touch, keyboard and assistive technology without a hover dependency.
  */
 export function Details({ children, label = "Details", className = "", open }: { children: ReactNode; label?: string; className?: string; /** Open when first shown. */ open?: boolean }) {
+  // Only when first shown: a later change of `open` mustn't fold it under the reader.
+  const [first] = useState(open);
   return (
-    <details className={`details-fold${className ? ` ${className}` : ""}`} open={open || undefined}>
+    <details className={`details-fold${className ? ` ${className}` : ""}`} open={first || undefined}>
       <summary>{label}</summary>
       <div className="details-body">{children}</div>
     </details>

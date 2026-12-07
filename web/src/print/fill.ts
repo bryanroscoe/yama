@@ -1,12 +1,28 @@
-// Adding cards to a project and giving each face a picture: MPC Autofill's best scan first (or
-// Scryfall's printing, when the project prefers it), the other when the first has none.
+// Adding cards to a project and giving each face a picture: MPC Autofill's image the project
+// ranks first (the sharpest, by default), or Scryfall's printing when the project prefers it, the
+// other when the first has none. And the holo stamp pass: each MPC Autofill picture looked at,
+// and one with a stamp swapped for a stamp-free one as good, or a step down (stamps.ts).
 import type { MpcImage } from "@yama/core/plan";
-import { imageKey, MAX_CARDS, MAX_COPIES, needsBack, parsePrintList, type ImageRef, type PrintCard, type PrintLine, type PrintProject } from "@yama/core/print";
+import { imageKey, MAX_CARDS, MAX_COPIES, needsBack, parsePrintList, rankImages, type ImageRef, type MpcRef, type PrintCard, type PrintLine, type PrintProject, type PrintSettings } from "@yama/core/print";
 import { resolveCards, searchMpc, type MpcAnswer, type Resolved } from "./api";
+import { checkStamp, knownStamp } from "./stamps";
 
 export const newLineId = () => (crypto.randomUUID ? crypto.randomUUID() : `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`).replace(/[^A-Za-z0-9_-]/g, "");
 
-export const fromMpc = (img: MpcImage): ImageRef => ({ src: "mpc", id: img.id, name: img.name || undefined, source: img.source || undefined, dpi: img.dpi });
+/** An MPC Autofill image as a picture; `picked` when the person chose it in the picker. */
+export function fromMpc(img: MpcImage, picked = false): MpcRef {
+  const ref: MpcRef = { src: "mpc", id: img.id, name: img.name || undefined, source: img.source || undefined, dpi: img.dpi };
+  if (img.size != null) ref.size = img.size;
+  if (img.tags?.length) ref.tags = img.tags;
+  const stamp = knownStamp(img.id);
+  if (typeof stamp === "boolean") ref.stamp = stamp;
+  if (picked) ref.picked = true;
+  return ref;
+}
+
+/** A card's MPC Autofill images in the project's order. */
+export const ranked = (list: MpcImage[], s: Pick<PrintSettings, "imageOrder" | "avoidStamp">) =>
+  rankImages(list, s.imageOrder, { avoidStamp: s.avoidStamp, stamp: (id) => knownStamp(id) ?? undefined });
 
 /** Card lines for pasted list lines, looked up in Yama's card data. */
 export async function linesFor(lines: PrintLine[]): Promise<PrintCard[]> {
@@ -46,11 +62,18 @@ const scryfallBack = (c: WithPrinting): ImageRef | null => (c.printing && c.back
 const searchName = (c: PrintCard) => c.name;
 
 /**
- * Give every face that has no picture one: MPC Autofill's best image, or Scryfall's printing,
- * whichever the project prefers first, and the other when the first has none. Returns the lines (the ones it could fill, filled) and
- * the answer from MPC Autofill, for its card backs.
+ * Give every face that has no picture one: MPC Autofill's first image in the project's order, or
+ * Scryfall's printing, whichever the project prefers first, and the other when the first has none.
+ * Returns the lines (the ones it could fill, filled), the answer from MPC Autofill (for its card
+ * backs), and MPC Autofill's error when it didn't answer: the lines still come back, with
+ * Scryfall's pictures where Yama has them.
  */
-export async function fillPictures(cards: PrintCard[], prefer: "mpc" | "scryfall", wantBacks = false): Promise<{ cards: PrintCard[]; mpc: MpcAnswer | null }> {
+export async function fillPictures(
+  cards: PrintCard[],
+  s: Pick<PrintSettings, "prefer" | "imageOrder" | "avoidStamp">,
+  wantBacks = false,
+): Promise<{ cards: PrintCard[]; mpc: MpcAnswer | null; mpcError: unknown }> {
+  const prefer = s.prefer;
   // The faces MPC Autofill is asked about: every empty one when it comes first, else only those
   // Scryfall has no printing for (a custom card, a name Yama doesn't know).
   const names = new Set<string>();
@@ -60,10 +83,19 @@ export async function fillPictures(cards: PrintCard[], prefer: "mpc" | "scryfall
     if (!c.front && (prefer === "mpc" || !scryfallFront(c))) (c.token ? tokens : names).add(searchName(c));
     if (needsBack(c) && (prefer === "mpc" || !scryfallBack(c))) (c.token ? tokens : names).add(c.backName!);
   }
-  const mpc = names.size || tokens.size || wantBacks ? await searchMpc([...names], [...tokens], wantBacks) : null;
+  let mpc: MpcAnswer | null = null;
+  let mpcError: unknown = null;
+  if (names.size || tokens.size || wantBacks) {
+    try {
+      mpc = await searchMpc([...names], [...tokens], wantBacks);
+    } catch (e) {
+      mpcError = e;
+    }
+  }
   const best = (name: string, token: boolean): ImageRef | null => {
     const list = (token ? mpc?.tokens?.[name] : mpc?.cards[name]) ?? [];
-    return list[0] ? fromMpc(list[0]) : null;
+    const first = ranked(list, s)[0];
+    return first ? fromMpc(first) : null;
   };
   // The preferred source first, the other when it has nothing.
   const pick = (viaMpc: () => ImageRef | null, viaScryfall: () => ImageRef | null) => (prefer === "mpc" ? (viaMpc() ?? viaScryfall()) : (viaScryfall() ?? viaMpc()));
@@ -74,25 +106,115 @@ export async function fillPictures(cards: PrintCard[], prefer: "mpc" | "scryfall
     delete c.printing;
     return c as PrintCard;
   });
-  return { cards: out, mpc };
+  return { cards: out, mpc, mpcError };
 }
 
 const sameRef = (a: ImageRef | null | undefined, b: ImageRef | null | undefined) => (a && b ? imageKey(a) === imageKey(b) : !a && !b);
 
 /**
  * Add lines to a project: a line for a card already there with the same pictures adds to its
- * count, the rest go at the end. Stops at the project's limits.
+ * count (past 100 copies, the rest make a new line), the rest go at the end. Stops at the
+ * project's limits; `added` says how many copies went in.
  */
-export function addLines(p: PrintProject, add: PrintCard[]): PrintProject {
+export function addLines(p: PrintProject, add: PrintCard[]): PrintProject & { added: number } {
   const cards = [...p.cards];
+  let added = 0;
   for (const a of add) {
-    const same = cards.findIndex((c) => c.name === a.name && sameRef(c.front, a.front) && sameRef(c.back, a.back));
+    let left = a.count;
+    const same = cards.findIndex((c) => c.name === a.name && sameRef(c.front, a.front) && sameRef(c.back, a.back) && c.count < MAX_COPIES);
     if (same >= 0) {
       const c = cards[same]!;
-      cards[same] = { ...c, count: Math.min(MAX_COPIES, c.count + a.count) };
-    } else if (cards.length < MAX_CARDS) {
-      cards.push(a);
+      const fits = Math.min(left, MAX_COPIES - c.count);
+      cards[same] = { ...c, count: c.count + fits };
+      left -= fits;
+      added += fits;
+    }
+    let first = true;
+    while (left > 0 && cards.length < MAX_CARDS) {
+      const n = Math.min(left, MAX_COPIES);
+      cards.push({ ...a, id: first && same < 0 ? a.id : newLineId(), count: n });
+      first = false;
+      left -= n;
+      added += n;
     }
   }
-  return { ...p, cards };
+  return { ...p, cards, added };
+}
+
+/** A line's MPC Autofill face, and the name it's searched by. */
+interface Face {
+  line: string;
+  face: "front" | "back";
+  ref: MpcRef;
+  name: string;
+  token: boolean;
+}
+
+/** The faces the stamp pass still has to look at: MPC Autofill pictures Yama picked, stamp not known. */
+export function unlookedFaces(p: PrintProject): Face[] {
+  const out: Face[] = [];
+  for (const c of p.cards) {
+    if (c.front?.src === "mpc" && !c.front.picked && c.front.stamp === undefined) out.push({ line: c.id, face: "front", ref: c.front, name: c.name, token: !!c.token });
+    if (c.backName && c.back?.src === "mpc" && !c.back.picked && c.back.stamp === undefined) out.push({ line: c.id, face: "back", ref: c.back, name: c.backName, token: !!c.token });
+  }
+  return out;
+}
+
+/** Candidates looked at for one face with a stamp, before settling for it. */
+const TRY = 8;
+
+/**
+ * The holo stamp pass: each face's picture looked at; one with a stamp, when the project avoids
+ * them, swapped for the best stamp-free image the project's order puts level with it or a step
+ * below (a 1200 dpi picture with a stamp gives way to an 800 dpi one without). `images` gives a
+ * card's MPC Autofill images, when they've been fetched. Returns each face's new picture by
+ * "line:face" (its stamp recorded either way).
+ */
+export async function stampPass(
+  p: PrintProject,
+  images: (name: string, token: boolean) => MpcImage[] | undefined,
+  onProgress?: (done: number, total: number) => void,
+  signal?: AbortSignal,
+): Promise<Map<string, MpcRef>> {
+  const faces = unlookedFaces(p);
+  const out = new Map<string, MpcRef>();
+  let done = 0;
+  onProgress?.(0, faces.length);
+  for (const f of faces) {
+    if (signal?.aborted) break;
+    const stamp = await checkStamp(f.ref.id);
+    done++;
+    onProgress?.(done, faces.length);
+    if (stamp === null) continue;
+    let pick: MpcRef = { ...f.ref, stamp };
+    const list = stamp && p.settings.avoidStamp ? images(f.name, f.token) : undefined;
+    if (list?.length) {
+      // Look at the images ranked above a step down, best first, until one has no stamp.
+      for (const img of rankImages(list, p.settings.imageOrder).slice(0, TRY)) {
+        if (img.id === f.ref.id) continue;
+        if ((await checkStamp(img.id)) === false) break;
+      }
+      const best = ranked(list, p.settings)[0];
+      if (best && best.id !== f.ref.id) pick = fromMpc(best);
+    }
+    out.set(`${f.line}:${f.face}`, pick);
+  }
+  return out;
+}
+
+/** The project with the stamp pass's pictures in, where each face still has the picture the pass looked at. */
+export function withStampPass(p: PrintProject, found: Map<string, MpcRef>, looked: Map<string, string>): PrintProject {
+  let changed = false;
+  const cards = p.cards.map((c) => {
+    let next = c;
+    for (const face of ["front", "back"] as const) {
+      const pick = found.get(`${c.id}:${face}`);
+      const now = c[face];
+      if (!pick || now?.src !== "mpc" || now.id !== looked.get(`${c.id}:${face}`) || now.picked) continue;
+      next = { ...next, [face]: pick };
+      changed = true;
+    }
+    return next;
+  });
+  return changed ? { ...p, cards } : p;
 }

@@ -1,7 +1,7 @@
 // Where a print project's pictures come from. Yama stores none of them: an MPC Autofill scan
 // loads from MPC Autofill's own image service, a Scryfall printing from Scryfall, and an upload
 // from this browser's storage, where it stays (keyed by the SHA-256 of its bytes).
-import type { ImageRef } from "@yama/core/print";
+import { detectBleedPx, dpiFromPixels, qualityOf, type ImageRef } from "@yama/core/print";
 import { useEffect, useState } from "react";
 
 /** MPC Autofill's small thumbnail of a scan (its image bucket). */
@@ -10,14 +10,13 @@ export const mpcThumb = (id: string) => `https://img.mpcautofill.com/${encodeURI
 export const mpcLarge = (id: string) => `https://img.mpcautofill.com/${encodeURIComponent(id)}-large-google_drive`;
 /** The scan for printing, at `dpi` (MPC Autofill's image service resizes it; CORS open). */
 export const mpcFull = (id: string, dpi: number) => `https://cdn.mpcautofill.com/images/google_drive/full/${encodeURIComponent(id)}.jpg?dpi=${dpi}&jpgQuality=95`;
+/** A small copy (about 270 × 370 px, 18 KB) that the browser may read, for finding a holo stamp. */
+export const mpcSmall = (id: string) => `https://cdn.mpcautofill.com/images/google_drive/full/${encodeURIComponent(id)}.jpg?dpi=100&jpgQuality=80`;
 
 /** A Scryfall printing's picture: `normal` (488 × 680) to show, `png` (745 × 1040) to print. */
 export function scryfallImage(id: string, face: "front" | "back", kind: "normal" | "png" | "small"): string {
   return `https://cards.scryfall.io/${kind}/${face}/${id[0]}/${id[1]}/${id}.${kind === "png" ? "png" : "jpg"}`;
 }
-
-/** Scryfall's PNG is 745 px wide: about 300 dots per inch on a 63 mm card. */
-export const SCRYFALL_DPI = 300;
 
 // ── uploads, in this browser only ──────────────────────────────────────────
 
@@ -26,18 +25,23 @@ const STORE = "uploads";
 /** Kept for this visit when the browser has no IndexedDB (a private window). */
 const memory = new Map<string, { blob: Blob; name: string }>();
 
-function open(): Promise<IDBDatabase | null> {
+/** The print builder's own database in this browser: uploads, and which MPC Autofill images have a holo stamp (stamps.ts). */
+export function openPrintDb(): Promise<IDBDatabase | null> {
   return new Promise((resolve) => {
     try {
-      const req = indexedDB.open(DB, 1);
-      req.onupgradeneeded = () => req.result.createObjectStore(STORE);
+      const req = indexedDB.open(DB, 2);
+      req.onupgradeneeded = () => {
+        for (const store of [STORE, "stamps"]) if (!req.result.objectStoreNames.contains(store)) req.result.createObjectStore(store);
+      };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
     } catch {
       resolve(null);
     }
   });
 }
+const open = openPrintDb;
 
 async function hex(bytes: ArrayBuffer): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", bytes);
@@ -109,9 +113,24 @@ export function shownUrl(ref: ImageRef, size: "small" | "large" = "small"): stri
   return null;
 }
 
-/** Where a picture comes from, in a few words. */
+/** Where a picture comes from and how sharp it is, in a few words. */
 export function sourceLine(ref: ImageRef): string {
-  if (ref.src === "mpc") return ["MPC Autofill", ref.source, ref.dpi ? `${ref.dpi} dpi` : null].filter(Boolean).join(", ");
-  if (ref.src === "scryfall") return ["Scryfall", ref.set && ref.number ? `${ref.set.toUpperCase()} ${ref.number}` : null, `${SCRYFALL_DPI} dpi`].filter(Boolean).join(", ");
-  return ref.name ? `Your upload, ${ref.name}` : "Your upload";
+  const q = qualityOf(ref).words;
+  if (ref.src === "mpc") return ["MPC Autofill", ref.source, q].filter(Boolean).join(", ");
+  if (ref.src === "scryfall") return ["Scryfall", ref.set && ref.number ? `${ref.set.toUpperCase()} ${ref.number}` : null, q].filter(Boolean).join(", ");
+  return [ref.name ? `Your upload, ${ref.name}` : "Your upload", ref.dpi ? q : null].filter(Boolean).join(", ");
+}
+
+/** The resolution an uploaded picture prints at, from its size (with any bleed it carries). */
+export async function uploadDpi(file: Blob, cardW: number, cardH: number): Promise<number | null> {
+  try {
+    const img = await createImageBitmap(file);
+    let b = detectBleedPx(img.width, img.height, cardW, cardH);
+    if (b && (b * cardW) / (img.width - 2 * b) > 4.5) b = 0;
+    const dpi = dpiFromPixels(img.width, img.height, cardW, cardH, b);
+    img.close();
+    return dpi > 0 ? dpi : null;
+  } catch {
+    return null;
+  }
 }

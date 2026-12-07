@@ -20,8 +20,17 @@ vi.mock("./api", () => ({
   })),
 }));
 
+// Holo stamps, as stamps.ts would find them: by image id.
+const stamps = vi.hoisted(() => new Map<string, boolean>());
+vi.mock("./stamps", () => ({
+  checkStamp: vi.fn(async (id: string) => stamps.get(id) ?? false),
+  knownStamp: (id: string) => stamps.get(id),
+}));
+
 const { mpcOrderOf, readRange } = await import("./ExportDialog");
-const { addLines, fillPictures, linesFromText } = await import("./fill");
+const { addLines, fillPictures, linesFromText, stampPass, withStampPass } = await import("./fill");
+const api = await import("./api");
+const settingsOf = (prefer: "mpc" | "scryfall") => ({ prefer, imageOrder: "quality" as const, avoidStamp: true });
 
 describe("sheet ranges", () => {
   it("reads 1-3, 5 and refuses what isn't a sheet", () => {
@@ -43,7 +52,7 @@ describe("adding cards", () => {
       ["Treasure", 1, null, true],
       ["My Custom Card", 1, null, false],
     ]);
-    const { cards, mpc } = await fillPictures(lines, "mpc", true);
+    const { cards, mpc } = await fillPictures(lines, settingsOf("mpc"), true);
     expect(cards[0]!.front).toMatchObject({ src: "mpc", source: "Chilli", dpi: 1200 });
     // MPC Autofill has no scan of the back face: Scryfall's printing's back.
     expect(cards[0]!.back).toEqual({ src: "scryfall", id: "11111111-1111-4111-8111-111111111111", face: "back", set: "isd", number: "51" });
@@ -52,11 +61,11 @@ describe("adding cards", () => {
     expect(mpc?.cardbacks.length).toBe(1);
     expect(cards.some((c) => "printing" in c)).toBe(false);
 
-    const scry = await fillPictures(await linesFromText("Delver of Secrets"), "scryfall");
+    const scry = await fillPictures(await linesFromText("Delver of Secrets"), settingsOf("scryfall"));
     expect(scry.cards[0]!.front).toMatchObject({ src: "scryfall", face: "front" });
     expect(scry.mpc).toBeNull();
     // Scryfall first, but it has no printing of a custom card: MPC Autofill fills it.
-    const custom = await fillPictures(await linesFromText("Delver of Secrets\nMy Custom Card"), "scryfall");
+    const custom = await fillPictures(await linesFromText("Delver of Secrets\nMy Custom Card"), settingsOf("scryfall"));
     expect(custom.cards.map((c) => c.front?.src)).toEqual(["scryfall", "mpc"]);
   });
 
@@ -66,7 +75,7 @@ describe("adding cards", () => {
     expect(line!.back).toEqual({ src: "mpc", id: "b".repeat(25) });
   });
 
-  it("adds a card already there with the same pictures to its count", () => {
+  it("adds a card already there with the same pictures to its count, and past 100 copies makes another line", () => {
     const sol = (id: string, count: number): PrintCard => ({ id, name: "Sol Ring", count, front: { src: "mpc", id: "s".repeat(25) } });
     const p = { ...newProject(), cards: [sol("a", 1)] };
     const next = addLines(p, [sol("b", 2), { ...sol("c", 1), front: { src: "mpc", id: "x".repeat(25) } }]);
@@ -74,6 +83,75 @@ describe("adding cards", () => {
       ["a", 3],
       ["c", 1],
     ]);
+    expect(next.added).toBe(3);
+    const many = addLines(p, [sol("b", 60), sol("c", 60)]);
+    expect(many.cards.map((c) => c.count)).toEqual([100, 21]);
+    expect(many.added).toBe(120);
+  });
+
+  it("gives a card MPC Autofill's sharpest image of the card as printed, not its first", async () => {
+    vi.mocked(api.searchMpc).mockResolvedValueOnce({
+      cards: {
+        "Sol Ring": [
+          { id: "1".repeat(25), name: "a.png", source: "First maker", dpi: 800, size: 9, ext: "png" },
+          { id: "2".repeat(25), name: "b.png", source: "Alt art", dpi: 1200, size: 9, ext: "png", tags: ["Custom Art"] },
+          { id: "3".repeat(25), name: "c.png", source: "Sharp", dpi: 1200, size: 5, ext: "png" },
+        ],
+      },
+      tokens: {},
+      cardbacks: [],
+      source: "MPC Autofill",
+      fetched_at: "2026-12-07T00:00:00Z",
+    });
+    const { cards } = await fillPictures([{ id: "x", name: "Sol Ring", count: 1, front: null }], settingsOf("mpc"));
+    expect(cards[0]!.front).toMatchObject({ src: "mpc", id: "3".repeat(25), source: "Sharp" });
+  });
+
+  it("still adds the cards with Scryfall's pictures when MPC Autofill doesn't answer", async () => {
+    vi.mocked(api.searchMpc).mockRejectedValueOnce(new Error("MPC Autofill (mpcfill.com) didn't answer"));
+    const { cards, mpcError } = await fillPictures(await linesFromText("Delver of Secrets\nMy Custom Card"), settingsOf("mpc"), true);
+    expect(mpcError).toBeTruthy();
+    expect(cards.map((c) => c.front?.src ?? null)).toEqual(["scryfall", null]);
+  });
+});
+
+describe("the holo stamp pass", () => {
+  const img = (n: string, dpi: number) => ({ id: n.repeat(25), name: `${n}.png`, source: n, dpi, size: 1, ext: "png" });
+  const project = () => {
+    const p = newProject();
+    p.cards = [
+      { id: "a", name: "Sol Ring", count: 1, front: { src: "mpc", id: "s".repeat(25), dpi: 1200 } },
+      { id: "b", name: "Island", count: 1, front: { src: "mpc", id: "i".repeat(25), dpi: 1200 } },
+      { id: "c", name: "Arcane Signet", count: 1, front: { src: "mpc", id: "g".repeat(25), dpi: 1200, picked: true } },
+    ];
+    return p;
+  };
+  const images = (name: string) => (name === "Sol Ring" ? [img("s", 1200), img("t", 1200), img("u", 800)] : name === "Island" ? [img("i", 1200), img("j", 600)] : undefined);
+
+  it("swaps a stamped picture for one without, as sharp or a step down, and leaves hand-picked ones alone", async () => {
+    stamps.clear();
+    stamps.set("s".repeat(25), true).set("t".repeat(25), true).set("u".repeat(25), false);
+    stamps.set("i".repeat(25), true).set("j".repeat(25), false);
+    const p = project();
+    const found = await stampPass(p, images);
+    // Sol Ring: both 1200s have one, the 800 hasn't: it takes the 800. Island: the only one without is 600, two steps down: it keeps its stamp.
+    expect(found.get("a:front")).toMatchObject({ id: "u".repeat(25), stamp: false });
+    expect(found.get("b:front")).toMatchObject({ id: "i".repeat(25), stamp: true });
+    expect(found.has("c:front")).toBe(false);
+    const looked = new Map([["a:front", "s".repeat(25)], ["b:front", "i".repeat(25)]]);
+    const next = withStampPass(p, found, looked);
+    expect(next.cards.map((c) => (c.front?.src === "mpc" ? [c.front.id[0], c.front.stamp ?? null] : null))).toEqual([["u", false], ["i", true], ["g", null]]);
+    // A face changed since it was looked at keeps its new picture.
+    const moved = { ...p, cards: p.cards.map((c) => (c.id === "a" ? { ...c, front: { src: "mpc" as const, id: "z".repeat(25) } } : c)) };
+    expect(withStampPass(moved, found, looked).cards[0]!.front).toMatchObject({ id: "z".repeat(25) });
+  });
+
+  it("only records stamps when the project doesn't avoid them", async () => {
+    stamps.clear();
+    stamps.set("s".repeat(25), true).set("u".repeat(25), false);
+    const p = { ...project(), settings: { ...project().settings, avoidStamp: false } };
+    const found = await stampPass(p, images);
+    expect(found.get("a:front")).toMatchObject({ id: "s".repeat(25), stamp: true });
   });
 });
 

@@ -16,8 +16,9 @@ export async function saveFile(blob: Blob, name: string): Promise<void> {
   document.body.append(a);
   a.click();
   a.remove();
-  // Let the browser start saving before releasing the object URL.
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  // Let the browser start saving before releasing the object URL: a large file (a 300 MB PDF of
+  // proxies) or a "where to save?" question can take a while to begin.
+  setTimeout(() => URL.revokeObjectURL(url), 120_000);
 }
 
 /** An export from the API, with the app's sign-in, saved as `name`. */

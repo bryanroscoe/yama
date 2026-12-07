@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
 import { ocrVersion } from "./scripts/ocr-version.mjs";
@@ -118,6 +119,14 @@ function publicPages(): Plugin {
 
 export default defineConfig({
   plugins: [react(), precacheList(), precompress(), publicPages()],
+  resolve: {
+    alias: [
+      // onnxruntime-web's WebGPU build that loads its runtime from where it's told (src/print/
+      // upscale.worker.ts gives it pinned copies): its default build would put the 28 MB runtime
+      // in every build, and so in every Android web update.
+      { find: /^yama-ort-webgpu$/, replacement: fileURLToPath(new URL("../node_modules/onnxruntime-web/dist/ort.webgpu.min.mjs", import.meta.url)) },
+    ],
+  },
   define: {
     // A changed worker must reach browsers even when a CDN retains the old /sw.js.
     "import.meta.env.VITE_SW_VERSION": JSON.stringify(createHash("sha256").update(readFileSync(new URL("./public/sw.js", import.meta.url))).digest("hex").slice(0, 16)),

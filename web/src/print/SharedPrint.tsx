@@ -1,9 +1,9 @@
 // `/print/s/:token`: a print project someone shared. Anyone may look at its sheets and make the
 // PDF in their own browser; someone signed in can save a copy to their account and change it.
-// The owner's own uploads aren't shared (they stay in the owner's browser) and show as missing.
-import { cardCount, grid, paginate } from "@yama/core/print";
+// The owner's own uploads aren't shared at all (they stay in the owner's browser): those faces say so.
+import { cardCount, grid, paginate, printProblem } from "@yama/core/print";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ApiError } from "../api";
 import { useMe } from "../auth";
@@ -25,14 +25,19 @@ export function SharedPrint() {
   const [side, setSide] = useState<"front" | "back">("front");
   const [sheet, setSheet] = useState(0);
   const [exporting, setExporting] = useState(false);
+  // One id per copy: pressed again after a lost answer, it's the same copy.
+  const attempt = useRef<string | null>(null);
   const copy = useMutation({
     mutationFn: async () => {
       const p = projectOf(q.data!);
-      const id = newLineId();
+      const id = (attempt.current ??= newLineId());
       await saveProject(id, { ...p, name: `${p.name} (copy)` }, 0);
       return id;
     },
-    onSuccess: (id) => navigate(`/print/${id}`),
+    onSuccess: (id) => {
+      attempt.current = null;
+      navigate(`/print/${id}`);
+    },
   });
   if (q.isPending) return <Loading page>Loading the sheets…</Loading>;
   if (q.error) {
@@ -47,6 +52,10 @@ export function SharedPrint() {
     );
   }
   const project = projectOf(q.data);
+  // Faces the owner gave their own picture: not shared (it stays in their browser).
+  const own = new Map(
+    ((q.data.doc as { cards?: { id?: string; ownPicture?: string[] }[] } | null)?.cards ?? []).filter((c) => c.id && c.ownPicture?.length).map((c) => [c.id!, c.ownPicture!]),
+  );
   const s = project.settings;
   const g = grid(s);
   const pages = paginate(project.cards, s, g);
@@ -89,7 +98,11 @@ export function SharedPrint() {
             <Segmented label="Side" value={side} options={[["front", "Fronts"], ["back", "Backs"]]} onChange={setSide} compact />
             {pages.length > 1 && <Pager label="Sheets" page={page + 1} pages={pages.length} onPrevious={page > 0 ? () => setSheet(page - 1) : undefined} onNext={page < pages.length - 1 ? () => setSheet(page + 1) : undefined} />}
           </div>
-          {g.problem ? <EmptyState variant="boxed">{g.problem}</EmptyState> : <SheetPreview project={project} placed={pages[page] ?? []} side={side} label={`Sheet ${page + 1}`} />}
+          {printProblem(g, side === "front" ? "fronts" : "backs") ? (
+            <EmptyState variant="boxed">{printProblem(g, side === "front" ? "fronts" : "backs")}</EmptyState>
+          ) : (
+            <SheetPreview project={project} placed={pages[page] ?? []} side={side} label={`Sheet ${page + 1}`} />
+          )}
         </section>
         <section className="pp-panel pp-panel-cards" aria-label="Cards">
           <ul className="pp-lines">
@@ -102,7 +115,12 @@ export function SharedPrint() {
                   <b>
                     {c.count} {c.name}
                   </b>
-                  <span className="small dim">{c.front ? sourceLine(c.front) : "No picture"}</span>
+                  <span className="small dim">{c.front ? sourceLine(c.front) : own.get(c.id)?.includes("front") ? "The owner's own picture, not shared: choose one in your copy" : "No picture"}</span>
+                  {c.backName && (
+                    <span className="small dim">
+                      Back face {c.backName}: {c.back ? sourceLine(c.back) : own.get(c.id)?.includes("back") ? "the owner's own picture, not shared" : "no picture"}
+                    </span>
+                  )}
                 </span>
               </li>
             ))}

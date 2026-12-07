@@ -113,7 +113,12 @@ function xmlCards(block: string | null): { id: string; slots: number[]; query: s
   const out: { id: string; slots: number[]; query: string }[] = [];
   for (const m of block.matchAll(/<card>([\s\S]*?)<\/card>/g)) {
     const id = tag(m[1]!, "id")?.trim() ?? "";
-    const slots = (tag(m[1]!, "slots") ?? "").split(",").map((x) => Number(x.trim())).filter((x) => Number.isInteger(x) && x >= 0 && x < 5000);
+    const slots = (tag(m[1]!, "slots") ?? "")
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean)
+      .map(Number)
+      .filter((x) => Number.isInteger(x) && x >= 0 && x < 5000);
     const query = unescape((tag(m[1]!, "query") ?? tag(m[1]!, "name") ?? "").trim()).replace(/\.(png|jpe?g)$/i, "");
     if (isDriveId(id) && slots.length) out.push({ id, slots, query });
   }
@@ -148,9 +153,14 @@ export function cardsFromMpcXml(order: MpcXmlOrder, newId: () => string): PrintC
       last.count++;
       continue;
     }
-    const name = s.query ? s.query.replace(/\b\w/g, (c) => c.toUpperCase()) : "Card";
+    // MPC Autofill writes a token's search as "t:treasure" and a card back's as "b:...".
+    const token = /^t:/i.test(s.query);
+    const query = s.query.replace(/^[tb]:\s*/i, "");
+    // Each word's first letter up, not the letter after an apostrophe ("Urza's Saga").
+    const name = query ? query.replace(/(^|[\s\-/(])(\p{L})/gu, (_, before: string, c: string) => before + c.toUpperCase()) : "Card";
     const card: PrintCard = { id: newId(), name: name.slice(0, MAX_NAME), count: 1, front: { src: "mpc", id: s.front } };
     if (back) card.back = back;
+    if (token) card.token = true;
     out.push(card);
   }
   return out;
