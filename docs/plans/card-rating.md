@@ -29,8 +29,8 @@ card's cheapest paper printing in any finish: a dated market price, not a store 
 ## What Yama says about a card today
 
 The scanner's strip and `commander-decks`' sorting bar (`scripts/collection/piles.py`) both read
-Scryfall's `edhrec_rank`: Staple or Playables in the top 1,000, Played or Viable to 5,000, and a
-Game Changer mark. The rank counts decklists, so it has three known faults:
+Scryfall's `edhrec_rank`: Staple or Playables in the top 1,000, Played or Viable to 5,000 (until
+`commander-decks`' one-box re-sort, "The bars"), and a Game Changer mark. The rank counts decklists, so it has three known faults:
 
 - **It ignores who can play the card.** A colorless card can go in every deck and a two-color
   card in about a quarter of them, so Sol Ring and Command Tower lead and gold cards sink.
@@ -652,8 +652,9 @@ on keeping cuts out. And the rating counts cEDH and cube play, so a rating bar o
 toward the meta. At 55 it leaves out 35 of his 386 adds that EDHREC's top 10,000 keeps: theme
 cards casual decks play and tournament lists don't (Squirrel Nest, Thalia's Lieutenant, Lord of the
 Unreal; Tatyova, Steward of Tides). So `commander-decks`' bar is either route: rating 45 or more,
-or EDHREC's top 10,000, with the two-color land rule as before. On a dry run of its re-sort against
-his collection in Yama (Playables and its Dual Lands subsection afterwards):
+or EDHREC's top 10,000, with the two-color land rule as before. The last column counts a dry run
+of its re-sort against his collection in Yama on 6 Dec (Playables and its Dual Lands subsection
+afterwards), so it differs from the 13 Nov export's counts in the table above:
 
 | Bar | Adds kept | Cuts kept | Cards in Playables |
 |---|---|---|---|
@@ -668,8 +669,8 @@ and 0.82 times at 8 to 16 weeks. Of the new cards that ended in the top 10,000, 
 20,000 at under 8 weeks caught 98 to 100% (56 to 74% of what it let in came true). The top 15,000
 at 8 to 16 weeks caught all of them (72% true). With that, the dry run puts 516 cards in
 Playables, 33 of them by a climbing rank. Federation Resupply is one of those. The two adds still
-left out are Star Trek cards three weeks old at about #23,000 (Worf, Intelligence Contractor;
-L'Rell, Fierce Visionary), which Klingon Fury's plans keep in its spares anyway.
+left out are Star Trek cards three weeks old, at #22,761 and #23,659 in Yama on 6 Dec (Worf,
+Intelligence Contractor; L'Rell, Fierce Visionary). Both sit in Klingon Fury's spares box in Yama.
 
 ## Later inputs
 
