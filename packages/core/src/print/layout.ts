@@ -143,9 +143,9 @@ export function printedArea(g: Grid, s: PrintSettings, slot: number, side: "fron
 }
 
 /**
- * A full sheet's sizes to measure once printed, mm: the printed cards from outside edge to
- * outside edge (their bleed included) and, for Silhouette Card Maker's marks, the distance
- * between the marks' corners. A sheet printed scaled ("Fit to page", a borderless "expansion")
+ * A full sheet's sizes to measure once printed, mm: a sheet of fronts with every slot filled,
+ * its printed cards from outside edge to outside edge (the sheet's bleed included) and, for
+ * Silhouette Card Maker's marks, the distance between the middles of the marks' corner lines. A sheet printed scaled ("Fit to page", a borderless "expansion")
  * measures a few millimetres off, and its cuts drift further the further they are from the
  * marks.
  */
@@ -235,6 +235,9 @@ function clipLines(lines: Line[], keepOut: Rect[], half: number): Line[] {
 
 export function guideLines(g: Grid, s: PrintSettings, slots: number[], side: "front" | "back"): Line[] {
   if (side === "back" && !s.guidesOnBacks) return [];
+  // Silhouette Card Maker's fronts carry nothing but the cards and its marks: the machine could
+  // take a guide for a mark, and a Cameo 5 Alpha's scan bands run the sheet's whole width.
+  if (side === "front" && s.registration === "scm") return [];
   return clipLines(rawGuides(g, s, slots, side), [...slots.map((i) => trimOf(cellOf(g, s, i, side), s)), ...(side === "front" ? registrationMarks(g, s).clear : [])], (s.guideWidth * PT) / 2);
 }
 

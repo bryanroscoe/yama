@@ -296,24 +296,31 @@ export async function redraw(blob: Blob, s: PrintSettings, bleed: number, opts: 
  * card's shape, at least the bleed asked for, at the PDF's resolution, no colour change and no
  * stamp to paint out) goes in as it is: the PDF clips it. Any other is redrawn.
  */
+/**
+ * The bleed an MPC Autofill JPEG brings when it can go in as it is (the card's shape, at least
+ * `need` mm of bleed, no more resolution than the PDF uses and nothing to upscale), or null when
+ * it has to be redrawn.
+ */
+export function asIsBleed(info: { width: number; height: number }, s: PrintSettings, need: number): number | null {
+  const own = bleedMm(info.width, info.height, MAGIC.w, MAGIC.h);
+  const shape = Math.abs(info.width / info.height - (s.cardW + 2 * own) / (s.cardH + 2 * own));
+  const dpi = (info.width / (s.cardW + 2 * own)) * 25.4;
+  return own <= MAX_BLEED_MM && shape < 0.015 && own + 0.05 >= need && dpi <= s.dpi * 1.5 && upscaleFor(dpi, s) === "none" ? own : null;
+}
+
 export async function prepare(ref: ImageRef, s: PrintSettings, opts: { signal?: AbortSignal; onProgress?: (label: string) => void; bleed?: number } = {}): Promise<Ready> {
   const blob = await fetchBytes(ref, s.dpi, opts.signal);
   const key = imageKey(ref);
+  // The bleed it needs: more than the sheet's when it prints on the backs, for their outside edges.
+  const need = Math.max(s.bleed, opts.bleed ?? 0);
   // Painted out when asked, unless the picture is known to have none.
   const cover = s.coverStamp && !(ref.src === "mpc" && ref.stamp === false);
   // Only MPC Autofill's JPEGs go in as they are: an upload may carry an EXIF turn a PDF wouldn't
   // follow, and Scryfall's are PNGs.
   const info = ref.src === "mpc" ? jpegInfo(new Uint8Array(await blob.slice(0, 256 * 1024).arrayBuffer())) : null;
-  if (info && !cover && !changesColour(s)) {
-    const own = bleedMm(info.width, info.height, MAGIC.w, MAGIC.h);
-    const shape = Math.abs(info.width / info.height - (s.cardW + 2 * own) / (s.cardH + 2 * own));
-    const dpi = (info.width / (s.cardW + 2 * own)) * 25.4;
-    if (own <= MAX_BLEED_MM && shape < 0.015 && own + 0.05 >= s.bleed && dpi <= s.dpi * 1.5 && upscaleFor(dpi, s) === "none") {
-      return { key, info, data: blob, extent: { l: own, t: own, r: own, b: own }, upscaled: "none", covered: false, engine: null };
-    }
-  }
-  // Redrawn, it gets the bleed asked for: more than the sheet's when it prints on the backs, for their outside edges.
-  return { key, ...(await redraw(blob, s, Math.max(s.bleed, opts.bleed ?? 0), { source: ref.src, cover, signal: opts.signal, onProgress: opts.onProgress })) };
+  const own = info && !cover && !changesColour(s) ? asIsBleed(info, s, need) : null;
+  if (info && own != null) return { key, info, data: blob, extent: { l: own, t: own, r: own, b: own }, upscaled: "none", covered: false, engine: null };
+  return { key, ...(await redraw(blob, s, need, { source: ref.src, cover, signal: opts.signal, onProgress: opts.onProgress })) };
 }
 
 /**

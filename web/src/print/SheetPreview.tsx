@@ -46,9 +46,16 @@ export function SheetPreview({
         const face = pictureAt(project, pl, side);
         const trim = trimOf(cellOf(g, s, pl.slot, side), s);
         const bleed = Math.min(pl.card.bleed ?? s.bleed, s.bleed);
-        // As the PDF clips it: on the backs, the outer cards reach further past the sheet's edge.
-        const clip = printedArea(g, s, pl.slot, side, bleed);
         const ext = Math.max(thumbExtent(face?.src), 0);
+        // As the PDF clips it: on the backs, the outer cards reach further past the sheet's edge,
+        // shown here as far as the thumbnail itself reaches (the PDF's picture is made to reach).
+        const area = printedArea(g, s, pl.slot, side, bleed);
+        const reach = Math.max(bleed, ext);
+        const l = Math.min(trim.x - area.x, reach);
+        const t = Math.min(trim.y - area.y, reach);
+        const r = Math.min(area.x + area.w - trim.x - trim.w, reach);
+        const b = Math.min(area.y + area.h - trim.y - trim.h, reach);
+        const clip = { x: trim.x - l, y: trim.y - t, w: trim.w + l + r, h: trim.h + t + b };
         const img = { left: pct((trim.x - ext - clip.x) / clip.w), top: pct((trim.y - ext - clip.y) / clip.h), width: pct((trim.w + 2 * ext) / clip.w), height: pct((trim.h + 2 * ext) / clip.h) };
         const name = nameAt(project, pl, side);
         // Which picture a press changes: the face the slot shows, or on the backs the card's own

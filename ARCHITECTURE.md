@@ -651,20 +651,26 @@ reliability". The ordinary 8-card Letter sheet, which leaves 0.66 mm before the 
   these SCM sheets print in the bands: Letter's and Tabloid's borderless ones, Legal's Japanese
   ones, A4's ordinary Magic and poker ones, A3's ordinary Magic and Japanese ones and Arch B's
   Magic and poker ones (a test lists them). The rest are clear, Letter's ordinary 8-card sheet
-  included. 3 marks stay the default and are described as the Alpha's tested way.
+  included. 3 marks stay the default and are described as the Alpha's tested way. Only the top
+  and bottom bands are drawn: the screenshot shows none down the sides. An SCM sheet's fronts
+  never print cut guides, margin marks or labels (they would sit in the bands, and the machine can
+  read one as a mark); its backs still can.
 - The cutting steps (`web/src/print/ScmSteps.tsx`, in the layout panel and the print dialog): the
   machine to choose in Studio for the sheet's marks and what Studio should then show; the plain
-  paper size (not borderless) at 100%, Scale to Fit off; the sizes to measure before cutting
-  (`sheetSizes`: the printed cards edge to edge, and the marks' corners apart); fronts up on the
-  mat, long edge first for a landscape sheet, against the grid's corner or 6.5 mm in; Test Cut on a
-  scrap because it reads no marks; cancel when Studio reports a failed scan; sticky notes over the
-  cards near the Ls, or an empty slot, if it misreads.
+  paper size at 100%, Scale to Fit off (for a borderless template too, when it prints the marks
+  whole, and the printer's borderless mode only without enlarging); the sizes to measure before
+  cutting (`sheetSizes`: a full sheet of fronts' printed cards edge to edge, and the marks' corner
+  lines apart, middle to middle); fronts up on the mat, long edge first for a landscape sheet,
+  against the grid's corner or 6.5 mm in; a light sticky note over the card next to the bottom-left
+  L, peeled off once the marks are read (SCM's guide); Test Cut on a scrap because it reads no
+  marks; cancel when Studio reports a failed scan.
 - Cut settings that worked (Studio's material, blade, force, speed, passes) are settings like any
   other, so a print profile keeps them with its paper and the print dialog repeats them. Yama
   doesn't suggest numbers: the two reviews' starting points differed, and the paper decides.
 - The backs' outer edges get 2 mm more bleed by default (`backOuterBleed`, SCM's
   `--extend_bleed_backs`): the cut follows the fronts, so a back shifted on the second pass shows
-  white only there. Pictures printed on the backs are prepared with that much bleed when redrawn.
+  white only there. A picture printed on the backs needs that much bleed: an MPC Autofill JPEG
+  with less is redrawn rather than going in as it is. Saved projects and profiles pick up the 2 mm.
 - A redrawn picture is saved at JPEG 100 by default, as SCM saves (Bryan: "make sure it's at 100
   now not 95"), with 92 kept as a smaller choice. MPC Autofill's JPEGs that need nothing still go in
   as they are.

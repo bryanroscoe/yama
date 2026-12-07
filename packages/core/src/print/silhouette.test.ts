@@ -169,6 +169,19 @@ describe("Silhouette Card Maker", () => {
     ]);
   });
 
+  it("prints no guides or labels on its fronts, where the machine could take them for marks", () => {
+    // Turned back on after laying the sheet out (scmSettings turns them off).
+    const s: PrintSettings = { ...on("letter", "standard", { scmMarks: 4 }), guides: "lines", marginMarks: true, pageLabels: true, guidesOnBacks: true };
+    const project = { v: 1 as const, name: "Test", cards: [{ id: "a", name: "A", count: 8, front: null }], back: null, settings: s };
+    const [front, back] = sheetPages(project, "duplex", () => null);
+    expect(front!.ops.filter((o) => o.op === "line" || o.op === "text")).toEqual([]);
+    // Only the marks: 4 Ls, 2 rectangles each.
+    expect(front!.ops.filter((o) => o.op === "rect")).toHaveLength(8);
+    // The backs, which the machine never reads, can have them.
+    expect(back!.ops.some((o) => o.op === "line")).toBe(true);
+    expect(back!.ops.some((o) => o.op === "text")).toBe(true);
+  });
+
   it("gives the sizes to measure a printed sheet by", () => {
     const s = on("letter", "standard");
     const { cards, marks } = sheetSizes(grid(s), s);

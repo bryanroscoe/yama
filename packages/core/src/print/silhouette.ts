@@ -168,8 +168,8 @@ export function scmProblem(s: PrintSettings): string | null {
 
 /**
  * Where a Cameo 5 Alpha reading 4 marks needs nothing printed: Silhouette Studio hatches the
- * page's whole width from the top edge down to the end of the top marks' arms, the same at the
- * bottom, and the strips outside the marks at the sides. Silhouette's print-and-cut
+ * page's whole width from the top edge down to the end of the top marks' arms, and the same at the
+ * bottom (its screenshot shows no such band down the sides). Silhouette's print-and-cut
  * troubleshooting says artwork there can give a scan that looks right and a cut that lands wrong.
  * Bryan's test on 7 Dec 2026 did exactly that: SCM's borderless Letter sheet with 4 marks printed
  * its cards about 5 mm into the top and bottom bands, the Alpha read the marks, and the cuts
@@ -181,8 +181,6 @@ export function scmAlphaBands(pageW: number, pageH: number, s: Pick<PrintSetting
   return [
     { x: 0, y: 0, w: pageW, h: depth },
     { x: 0, y: pageH - depth, w: pageW, h: depth },
-    { x: 0, y: 0, w: i, h: pageH },
-    { x: pageW - i, y: 0, w: i, h: pageH },
   ];
 }
 

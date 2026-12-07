@@ -470,6 +470,7 @@ export function LayoutPanel({ settings: s, set }: { settings: PrintSettings; set
       </Details>
 
       <Details label="Cut guides" className="pp-group">
+        {s.registration === "scm" && <p className="small dim">Silhouette Card Maker's fronts print no guides or labels: the machine could take one for a mark. The backs can have them.</p>}
         <Segmented label="On each card" value={s.guides} options={[["none", "None"], ["corners", "Corners"], ["lines", "Lines across"]]} onChange={field("guides")} />
         {s.guides !== "lines" && (
           <CheckRow checked={s.marginMarks} onChange={(e) => field("marginMarks")(e.target.checked)}>

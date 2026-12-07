@@ -3,7 +3,7 @@
 // borderless print that enlarged the page and pushed the marks off it, Studio set to the other
 // mark pattern, a 4-mark sheet printing into the Alpha's scan bands, a test cut taken for a
 // registered one, settings too light for card stock, and fresh ink lifting on a new mat.
-import { grid, PAGE_SIZES, SCM_BORDERLESS_MAT, scmFor, sheetSizes, type PrintSettings } from "@yama/core/print";
+import { grid, PAGE_SIZES, SCM_BORDERLESS_INSET, SCM_BORDERLESS_MAT, scmFor, sheetSizes, type PrintSettings } from "@yama/core/print";
 
 const mm = (v: number) => `${Math.round(v * 10) / 10}`;
 
@@ -52,19 +52,21 @@ export function ScmSteps({ s }: { s: PrintSettings }) {
         cutter looks for marks that aren't there.
       </li>
       <li>
-        Print at <b>100%</b> on card stock,{" "}
-        {s.scmBorderless ? `${paper} borderless, with any enlarging (expansion, overspray) off` : `choosing the plain ${paper} paper size, not its borderless one, which enlarges the page and pushes the marks off it`}
+        Print at <b>100%</b> on {paper} card stock, choosing the plain {paper} paper size
+        {s.scmBorderless
+          ? ` if it prints the marks whole (they're ${SCM_BORDERLESS_INSET} mm from the edge); its borderless size only with any enlarging (expansion, overspray) off, as that enlarges the page and pushes the marks off it`
+          : ", not its borderless one, which enlarges the page and pushes the marks off it"}
         . In a Mac's print dialog choose Scale 100% and turn Scale to Fit off. Let the ink dry before the sheet goes on the mat: fresh ink lifts off on a sticky one.
       </li>
       <li>
-        Measure it before cutting. On a full sheet the printed cards measure{" "}
+        Measure the fronts before cutting. On a sheet with every slot filled, the printed cards measure{" "}
         <b>
           {mm(size.cards.w)} × {mm(size.cards.h)} mm
         </b>{" "}
         from outside edge to outside edge
         {size.marks && (
           <>
-            , and the marks' corners are {mm(size.marks.w)} × {mm(size.marks.h)} mm apart
+            , and the marks' corner lines are {mm(size.marks.w)} × {mm(size.marks.h)} mm apart, middle to middle
           </>
         )}
         . A few millimetres off means the print was scaled, and the cuts will drift.
@@ -74,15 +76,17 @@ export function ScmSteps({ s }: { s: PrintSettings }) {
         {three ? "square" : "Ls"} where Studio shows {three ? "it" : "them"},{" "}
         {s.scmBorderless
           ? `${SCM_BORDERLESS_MAT} mm in from the grid's top and left edges, not against them: the borderless template's page is 13 mm larger each way.`
-          : "against the grid's top left corner."}
+          : "against the grid's top left corner."}{" "}
+        Cover the card next to the bottom left L with a light-coloured sticky note, so the machine doesn't take the card's edge for the mark, and peel it off once the marks are read
+        (Silhouette Card Maker's guide).
       </li>
       <li>
         {cut ? <>Cut settings that worked for this paper: {cut}. </> : null}
         Test Cut doesn't read the marks, so try it on a scrap of the same paper: raise the force or add a pass until the shape drops out cleanly{cut ? "" : ", and note what worked under Cutting machine"}.
       </li>
       <li>
-        Send. Watch the scan: if Studio says it couldn't find a mark, or offers to cut anyway, cancel, as a cut after a failed read lands in the wrong place. If it keeps misreading,
-        cover the card nearest each L with a sticky note while it scans (Silhouette Card Maker's tip), or leave that slot empty.
+        Send. Watch the scan: if Studio says it couldn't find a mark, or offers to cut anyway, cancel, as a cut after a failed read lands in the wrong place. If it keeps misreading
+        the same mark, cover the card nearest that one too, or leave that slot empty (Layout).
       </li>
     </ol>
   );

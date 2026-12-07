@@ -146,6 +146,8 @@ const LABEL_ROOM = 7;
  */
 function labelOps(g: Grid, s: PrintSettings, text: string, side: "front" | "back"): PdfOp[] {
   if (!s.pageLabels || !g.perPage) return [];
+  // Nothing beside Silhouette Card Maker's marks on the fronts (guideLines says why).
+  if (side === "front" && s.registration === "scm") return [];
   // As far as the cards print: on the backs, the outer cards' extra bleed too.
   const cells = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, side, s.bleed));
   const bottom = g.pageH - Math.max(...cells.map((c) => c.y + c.h));

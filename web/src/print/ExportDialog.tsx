@@ -419,20 +419,23 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
       <Details label="Printing tips">
         <ul className="small pp-tips">
           <li>
-            Print at <b>actual size (100%)</b>. "Fit to page" shrinks the cards a few percent and a borderless paper size enlarges them; either way cuts drift. Measure a full
-            sheet: its printed cards are {Math.round(sizes.cards.w * 10) / 10} × {Math.round(sizes.cards.h * 10) / 10} mm from outside edge to outside edge. The alignment test's
-            50 mm ruler shows it too.
+            Print at <b>actual size (100%)</b>. "Fit to page" shrinks the cards a few percent and a borderless paper size enlarges them; either way cuts drift. On a sheet of
+            fronts with every slot filled, the printed cards measure {Math.round(sizes.cards.w * 10) / 10} × {Math.round(sizes.cards.h * 10) / 10} mm from outside edge to
+            outside edge. The alignment test's 50 mm ruler shows it too.
           </li>
           {s.registration === "scm" && s.scmBorderless ? (
-            <li>Set the paper type in the printer's own settings to your card stock or photo paper, at its best quality, and print borderless with any enlarging (overspray, expansion) off, so the marks 3.5 mm from the edge print where they should.</li>
+            <li>
+              Set the paper type in the printer's own settings to your card stock or photo paper, at its best quality. Print on the plain paper size if it prints the marks 3.5 mm
+              from the edge whole; borderless only with any enlarging (overspray, expansion) off, so they print where they should.
+            </li>
           ) : (
             <li>Set the paper type in the printer's own settings to your card stock or photo paper, at its best quality, and turn borderless printing off.</li>
           )}
           <li>Print one sheet first. For duplex, print the alignment test, hold it to a light, and set the backs' offset (Layout, Duplex).</li>
           <li>
-            No duplex printer? Print the fronts, let them dry, then put the sheets back turned over their {s.flip} edge
-            {s.flip === "long" ? " (the same short edge goes in first)" : " (the other short edge goes in first)"} and print the backs only. Try it with the alignment test on
-            plain paper first, to see which side your printer prints on.
+            No duplex printer? Print the fronts, let them dry, then put the sheets back turned over their {s.flip} edge and print the backs only
+            {s.flip === "long" ? " (on a printer that takes paper short edge first, the same edge goes in first again)" : ""}. Try it first with the alignment test on plain
+            paper, marking which edge went in first and which side printed.
           </li>
           <li>Let the ink dry before cutting, longer before it goes on a cutting mat; a corner rounder at about 3 mm gives a card's corners.</li>
           {s.registration !== "none" && cutWords(s) && <li>Cut settings noted for this paper: {cutWords(s)}.</li>}
