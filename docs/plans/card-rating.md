@@ -6,7 +6,8 @@ new card's rating is read ("Backtest"); TopDeck.gg's cEDH data and Playgroup.gg'
 measured the same day ("Sources measured"). A prototype exists outside the repository and is
 measured below. The only part built in Yama is the EDHREC rank history for new cards (6 Dec 2026),
 which can't be collected later. Five decisions wait on Bryan ("Decisions for Bryan"); the third is
-answered.
+answered, and the second is answered for `commander-decks`' boxes (6 Dec 2026: one Playables box
+with a wide bar, "The bars").
 
 Asked for by Bryan, 23 Nov 2026: "We need to come up with a good way to rank cards because there
 are a lot of cards that might be good but they're not in the cEDH meta. The meta is kind of hard
@@ -28,8 +29,8 @@ card's cheapest paper printing in any finish: a dated market price, not a store 
 ## What Yama says about a card today
 
 The scanner's strip and `commander-decks`' sorting bar (`scripts/collection/piles.py`) both read
-Scryfall's `edhrec_rank`: Staple or Playables in the top 1,000, Played or Viable to 5,000, and a
-Game Changer mark. The rank counts decklists, so it has three known faults:
+Scryfall's `edhrec_rank`: Staple or Playables in the top 1,000, Played or Viable to 5,000 (until
+`commander-decks`' one-box re-sort, "The bars"), and a Game Changer mark. The rank counts decklists, so it has three known faults:
 
 - **It ignores who can play the card.** A colorless card can go in every deck and a two-color
   card in about a quarter of them, so Sol Ring and Command Tower lead and gold cards sink.
@@ -482,14 +483,16 @@ early ranks.
   Open the Armory (Strong)". Held out, about half of such calls came true in the first four weeks
   (46% in the first fortnight, 53% at two to four weeks) and three in four from four weeks (73 to
   76%); about a quarter of all new cards end in the top 5,000.
-- **commander-decks.** A card marked Looks playable sorts into Viable, never bulk or the sell
-  pile, until it is 16 weeks old. For a box that only decides what to keep, holding a card that
-  stays middling for a few weeks costs less than selling or bulking one that becomes a staple, and
-  after 16 weeks the rating sorts it.
+- **commander-decks.** A card marked Looks playable sorts into Playables as a marked guess, never
+  bulk or the sell pile, until it is 16 weeks old. For a box that only decides what to keep,
+  holding a card that stays middling for a few weeks costs less than selling or bulking one that
+  becomes a staple, and after 16 weeks the rating sorts it. Until Yama has the mark,
+  `commander-decks` uses the rank alone at its wider bar ("The bars").
 
 Federation Resupply on 6 Dec: 3.3 weeks out, middle guess #6,600, so not marked Looks playable
-(the top 5,000 is inside its range but not its likeliest place). Bryan's two copies are already in
-Viable and the Berserk swap bag, and nothing needs to move; at 16 weeks its own rank decides.
+(the top 5,000 is inside its range but not its likeliest place). Under `commander-decks`' wider
+bar it goes into Playables as a new-card guess (EDHREC #15,961 at 3.3 weeks, inside the top 20,000);
+at 16 weeks its own rank decides.
 
 Star Trek on 23 Nov: of 462 cards first printed 13 Nov, 63 have an estimate of 45 or more and 37
 of 50 or more. Some of them, with what the estimate gets right and wrong:
@@ -558,8 +561,9 @@ history"). Nothing reads it yet. With about two months of it:
    23 Nov 2026: ramp, removal, sweeper, draw, tutor, counterspell, protection, recursion; stage 1
    already imports them). With them, "the best removal I own and am not using" is one query,
    which is what `commander-decks` needs for spares ("Use the spares and leftovers").
-4. **commander-decks.** `piles.py` reads the rating in place of the rank, a card marked Looks
-   playable sorts into Viable, and candidate lists for a slot sort by the rating within the role.
+4. **commander-decks.** `piles.py` reads the rating from Yama in place of its saved copy, a card
+   marked Looks playable sorts into Playables, and candidate lists for a slot sort by the rating
+   within the role.
 
 ## Sources measured, 6 Dec 2026
 
@@ -640,6 +644,34 @@ decks with the same commander or theme would find them without the cuts. EDHREC'
 theme pages show that share, and its terms rule out reading them by script; Playgroup.gg holds it
 per commander. Both are asks, not downloads.
 
+**Chosen for the boxes, 6 Dec 2026.** Bryan: "No we're getting one Playables box. We're getting
+rid of Viable. We're putting into all one super box." Then: "I want to know all cards that I might
+want to put into a deck. I'm afraid that only allowing for what you're saying is just going to
+reward Meta too much." A box to build decks from should be judged on the cards his plans add, not
+on keeping cuts out. And the rating counts cEDH and cube play, so a rating bar on its own leans
+toward the meta. At 55 it leaves out 35 of his 386 adds that EDHREC's top 10,000 keeps: theme
+cards casual decks play and tournament lists don't (Squirrel Nest, Thalia's Lieutenant, Lord of the
+Unreal; Tatyova, Steward of Tides). So `commander-decks`' bar is either route: rating 45 or more,
+or EDHREC's top 10,000, with the two-color land rule as before. The last column counts a dry run
+of its re-sort against his collection in Yama on 6 Dec (Playables and its Dual Lands subsection
+afterwards), so it differs from the 13 Nov export's counts in the table above:
+
+| Bar | Adds kept | Cuts kept | Cards in Playables |
+|---|---|---|---|
+| Rating 55 | 88% | 39% | 262 |
+| Rating 55 or EDHREC top 5,000 | 91% | 59% | 336 |
+| Rating 45 or EDHREC top 10,000 (chosen) | 98% | 79% | 489 |
+| Rating 45 or EDHREC top 15,000 | 99% | 88% | 598 |
+
+New cards also go in as marked guesses while their rank climbs. A new card's rank improves as decks
+catch up: in the backtest, its final rank was a median of 0.54 times its rank at under two weeks,
+and 0.82 times at 8 to 16 weeks. Of the new cards that ended in the top 10,000, a rank in the top
+20,000 at under 8 weeks caught 98 to 100% (56 to 74% of what it let in came true). The top 15,000
+at 8 to 16 weeks caught all of them (72% true). With that, the dry run puts 516 cards in
+Playables, 33 of them by a climbing rank. Federation Resupply is one of those. The two adds still
+left out are Star Trek cards three weeks old, at #22,761 and #23,659 in Yama on 6 Dec (Worf,
+Intelligence Contractor; L'Rell, Fierce Visionary). Both sit in Klingon Fury's spares box in Yama.
+
 ## Later inputs
 
 Each needs its terms read and its credit shown before any of its data is stored or displayed.
@@ -671,13 +703,9 @@ Each needs its terms read and its credit shown before any of its data is stored 
    Tutor rates 81 and Rampant Growth 79; with it, 100 and 77. The other way to go is two
    figures, a play share and the price, with no combined number.
 2. **The words and the bars.** Recommended: Top (80), Strong (68) and Playable (55) in place of
-   Staple and Played, with Game Changer still a separate mark. For the boxes: Playables takes
-   Strong and up, Viable takes Playable, and the two-color land rule stays a rule of its own. On
-   the 13 Nov export that moves 86 cards out of the Playables box and 27 in, before the
-   exceptions for cards a plan counts on or that are being sold. Since Bryan wants more cards in
-   view for theme decks (6 Dec 2026), the other way is Viable at 45 or more: 95% of the cards his
-   plans added and 64% of those they cut, 735 of his cards against 597 at EDHREC's top 5,000
-   ("The bars").
+   Staple and Played, with Game Changer still a separate mark. The boxes are answered (6 Dec
+   2026): one Playables box, no Viable, at rating 45 or EDHREC's top 10,000 ("The bars"). The
+   words are still open.
 3. **cEDH data.** Answered 6 Dec 2026: Bryan made a TopDeck.gg key. Recommended: a cEDH mark of
    its own, not a term in the rating ("Sources measured").
 4. **Playgroup.gg.** The Card Atlas isn't worth reading as it stands ("Sources measured").
@@ -687,6 +715,6 @@ Each needs its terms read and its credit shown before any of its data is stored 
 6. **New cards.** Recommended: read a new card's rank for its age with the backtest's lines (the
    estimate in them, and price from two weeks) for its first 16 weeks, the estimate alone before
    it has a rank, Card Kingdom's buylist shown as a reason, a Looks playable mark for a predicted
-   top 5,000, and those cards kept in Viable in `commander-decks`. The other way, since the first
+   top 5,000, and those cards kept in Playables in `commander-decks`. The other way, since the first
    four weeks' levels rest on two releases each: show a new card's rank beside its place in its
    own set ("42nd of Star Trek's 462") and no predicted number until it is four weeks old.
