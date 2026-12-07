@@ -64,6 +64,13 @@ describe("Silhouette Card Maker", () => {
     expect(borderless[0]).toMatchObject({ x: 3, y: 3 });
   });
 
+  it("draws no arm longer than 20 mm, as SCM clamps its larger papers' marks", () => {
+    // Tabloid's Magic layout asks for 26.84 mm; SCM draws 20.
+    const s = on("tabloid", "standard");
+    const marks = registrationMarks(grid(s), s).marks;
+    expect(Math.max(...marks.map((m) => Math.max(m.w, m.h)))).toBeCloseTo(20.5, 6);
+  });
+
   it("keeps every card clear of the marks on every layout it has", () => {
     for (const [page, cards] of Object.entries(SCM_LAYOUTS) as [ScmPaper, (typeof SCM_LAYOUTS)[ScmPaper]][]) {
       for (const [card, layouts] of Object.entries(cards) as [ScmCard, (typeof cards)[ScmCard]][]) {

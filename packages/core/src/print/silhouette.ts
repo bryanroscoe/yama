@@ -20,6 +20,9 @@ export const SCM_INSET = 10;
 export const SCM_BORDERLESS_INSET = 3.5;
 export const SCM_THICKNESS = 1;
 export const SCM_SQUARE = 5;
+/** SCM draws the marks' arms between these lengths, whatever its layout says (page_manager.py `MIN_REG_LENGTH_MM`, `MAX_REG_LENGTH_MM`). */
+export const SCM_MIN_LENGTH = 5;
+export const SCM_MAX_LENGTH = 20;
 /** The cutting templates' corner radius, mm (Japanese cards: 1). */
 export const SCM_RADIUS = 3;
 
@@ -33,7 +36,7 @@ export interface ScmLayout {
   landscape: boolean;
   rows: number;
   cols: number;
-  /** The marks' arms, mm. */
+  /** The marks' arms as layouts.json gives them, mm (drawn no shorter than 5 mm or longer than 20). */
   length: number;
   /** The template's version, in its file name. */
   version: number;
@@ -142,12 +145,14 @@ export function scmProblem(s: PrintSettings): string | null {
 
 /**
  * SCM's registration marks (page_manager.py `generate_reg_mark`), as filled rectangles in mm from
- * the page's top left. Each mark's corner is `inset` from both edges; an L's arms reach `length`
- * from it, 1 mm thick, centred on the corner's lines. Three marks (most machines): a filled 5 mm
+ * the page's top left. Each mark's corner is `inset` from both edges; an L's arms reach the
+ * layout's length from it (5 to 20 mm, as SCM clamps it), 1 mm thick, centred on the corner's lines. Three marks (most machines): a filled 5 mm
  * square top left, Ls bottom left and top right. Four (the Cameo 5 Alpha's): Ls at every corner.
  */
-export function scmMarks(pageW: number, pageH: number, s: Pick<PrintSettings, "scmMarks" | "scmBorderless">, length: number): Rect[] {
+export function scmMarks(pageW: number, pageH: number, s: Pick<PrintSettings, "scmMarks" | "scmBorderless">, layoutLength: number): Rect[] {
   const i = s.scmBorderless ? SCM_BORDERLESS_INSET : SCM_INSET;
+  // Clamped as SCM clamps it: its larger papers' layouts ask for more than it draws.
+  const length = Math.max(SCM_MIN_LENGTH, Math.min(layoutLength, SCM_MAX_LENGTH));
   const t = SCM_THICKNESS;
   const h = t / 2;
   /** An L with its corner `inset` in from the page's corner at (cornerX, cornerY), arms reaching inward. */
