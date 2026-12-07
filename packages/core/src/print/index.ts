@@ -7,3 +7,4 @@ export * from "./pdf";
 export * from "./sheet";
 export * from "./list";
 export * from "./zip";
+export * from "./stamp";
