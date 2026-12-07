@@ -2,7 +2,7 @@
 // the layout on the right; every change saves a moment later and can be undone.
 import { fmtDate } from "@yama/core";
 import type { MpcImage } from "@yama/core/plan";
-import { cleanSettings, grid, paginate, printProblem, type ImageRef, type PrintCard, type PrintProject, type PrintSettings } from "@yama/core/print";
+import { backsTurned, cleanSettings, grid, paginate, printProblem, type ImageRef, type PrintCard, type PrintProject, type PrintSettings } from "@yama/core/print";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
@@ -369,7 +369,13 @@ function Builder({ id }: { id: string }) {
           ) : (
             <SheetPreview project={project} placed={placed} side={side} onPick={onPickSheet} label={`Sheet ${page + 1} of ${Math.max(1, pages.length)}, ${side === "front" ? "fronts" : "backs, as they print"}`} />
           )}
-          {side === "back" && <p className="small dim">The backs are mirrored here as they print, so each lands behind its front.</p>}
+          {side === "back" && (
+            <p className="small dim">
+              The backs are mirrored here as they print, so each lands behind its front
+              {backsTurned(g) ? ", and upside down: turning the sheet over its edge turns them the right way up" : ""}. With no duplex printer, put the printed sheet back turned over its{" "}
+              {s.flip} edge.
+            </p>
+          )}
         </section>
 
       </div>

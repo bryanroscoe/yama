@@ -387,7 +387,18 @@ Redo (Ctrl or Cmd Z).
   the sheet takes Silhouette Card Maker's layout for its paper and card (Letter, Legal, Tabloid, A4,
   A3, Arch B; Magic, poker, Japanese; normal or borderless; 3- or 4-corner marks), with a link to
   the Silhouette Studio template that cuts it (free edition too). Or Silhouette type 1 marks on a
-  layout of your own, cut with Yama's SVG template.
+  layout of your own, cut with Yama's SVG template. Since 7 Dec 2026, from the first test cut on a
+  Cameo 5 Alpha: a 4-mark sheet whose cards print in the bands the Alpha scans (Studio hatches the
+  sheet's top and bottom down to the marks' ends) is stopped, with "Use 3 marks" (Studio set to
+  CAMEO 5) as the way out; the layout panel and the print dialog walk through the whole cut (which
+  machine to choose in Studio for the marks, the plain paper size at 100%, the sizes to measure
+  before cutting, fronts up on the mat, Test Cut on a scrap, cancelling a failed scan); and the cut
+  settings that worked for a paper (material, blade, force, speed, passes) can be noted and kept
+  in its print profile.
+- **Backs.** The outer cards' backs reach 2 mm further past the sheet's outside edges (Layout,
+  Bleed), so a back that shifts on the second pass through the printer shows no white there. On a
+  sheet whose backs print upside down (landscape on the long edge), the preview and the print
+  dialog say why, and how to put a printed sheet back with no duplex printer.
 - **Print profiles.** Save the settings as a named profile with the printer, paper and the
   printer's own settings in your words; use one on a project, update it, or make it the default
   new projects start with.
@@ -397,7 +408,8 @@ Redo (Ctrl or Cmd Z).
   changed, stamp painted out, bleed made. The dialog says beforehand how many pictures will be
   upscaled and how, and the PDF's rough size, and stops a print that would put a registration mark
   on a card or needs an upload this browser doesn't have; the PDF asks the print dialog for actual
-  size. A card printed many times is stored once. Each PDF goes in the print log (`/print/log`)
+  size. A redrawn picture is saved as JPEG at 100 (since 7 Dec 2026), or at 92 for a smaller file
+  (Layout, Pictures). A card printed many times is stored once. Each PDF goes in the print log (`/print/log`)
   with what it printed and the profile it used, and afterwards a note and "came out well" or
   "needs a reprint". More files: every card's picture (and its back) with its bleed as a ZIP, a
   cutting template (SVG, the first sheet's cuts with rounded corners and the registration marks),

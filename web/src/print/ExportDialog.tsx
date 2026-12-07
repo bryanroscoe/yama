@@ -14,12 +14,15 @@ import {
   pictureDpi,
   printListText,
   printProblem,
-  SCM_BORDERLESS_MAT,
   SCM_DISCORD,
   SCM_SITE,
   scmFor,
   scmProblem,
+  sheetSizes,
+  slotsInAlphaBands,
   slotsUnderMarks,
+  alphaBandWords,
+  backsTurned,
   upscaleFor,
   UPSCALE_WORDS,
   type ImageRef,
@@ -38,6 +41,7 @@ import { listProfiles, logKey, profilesKey, projectsKey, putLog, type LogEntry, 
 import { newLineId } from "./fill";
 import { getUpload } from "./images";
 import { alignmentPdf, buildPdf, buildZip, cutTemplate, fileName, type Progress, type Report } from "./render";
+import { cutWords, ScmSteps } from "./ScmSteps";
 
 /**
  * The profile this project prints with: the one it last used (`profileId`) while its settings are
@@ -64,7 +68,10 @@ function plan(p: PrintProject, mode: PrintMode, pages: number[] | undefined) {
     if (how !== "none") by[how] = (by[how] ?? 0) + 1;
   }
   const stamps = refs.filter((r) => r.src === "mpc" && r.stamp).length;
-  return { pictures: refs.length, by, stamps, mb: Math.round(refs.length * (MB_PER_PICTURE[s.dpi] ?? 1.2)), uploads: refs.filter((r): r is Extract<ImageRef, { src: "upload" }> => r.src === "upload") };
+  // An upscaled picture is saved again: at best quality, about twice the size.
+  const redrawn = Object.values(by).reduce((n, k) => n + (k ?? 0), 0);
+  const mb = Math.round((refs.length + (s.pictureQuality === "best" ? redrawn : 0)) * (MB_PER_PICTURE[s.dpi] ?? 1.2));
+  return { pictures: refs.length, by, stamps, mb, uploads: refs.filter((r): r is Extract<ImageRef, { src: "upload" }> => r.src === "upload") };
 }
 
 
@@ -132,34 +139,36 @@ export function mpcOrderOf(p: PrintProject, stock: MpcStock, foil: boolean): { o
   return { order: { v: 1, name: p.name, stock, foil, quantity, bracket, fronts: [...fronts.values()], backs: [...backs.values()], cardback: common }, problem: null };
 }
 
-/** Silhouette Card Maker's template for these sheets, or why they won't line up with one. */
+/** Why these sheets won't line up with Silhouette Card Maker's template, if they won't. */
 function ScmNote({ s }: { s: PrintSettings }) {
   const found = scmFor(s);
   const problem = "problem" in found ? found.problem : scmProblem(s);
-  if (problem)
-    return (
-      <p className="small">
-        <StatusPill tone="warn">Check</StatusPill> Silhouette Card Maker: {problem}
-      </p>
-    );
-  if ("problem" in found) return null;
+  if (!problem) return null;
   return (
-    <p className="small dim">
-      Cut it with{" "}
-      <a href={SCM_SITE} rel="noreferrer" target="_blank">
-        Silhouette Card Maker
-      </a>
-      's{" "}
-      <a href={found.url} rel="noreferrer" target="_blank">
-        {found.template}
-      </a>{" "}
-      in Silhouette Studio ({s.scmMarks} registration corners
-      {s.scmBorderless ? `; the sheet goes ${SCM_BORDERLESS_MAT} mm in from the mat grid's top and left edges` : ""}). Its{" "}
-      <a href={SCM_DISCORD} rel="noreferrer" target="_blank">
-        Discord
-      </a>{" "}
-      helps with cutting problems.
+    <p className="small">
+      <StatusPill tone="warn">Check</StatusPill> Silhouette Card Maker: {problem}
     </p>
+  );
+}
+
+/** How to print and cut the sheets with Silhouette Card Maker's template, once they line up with it. */
+function ScmCut({ s }: { s: PrintSettings }) {
+  const found = scmFor(s);
+  if ("problem" in found || scmProblem(s)) return null;
+  return (
+    <Details label="Cutting it with Silhouette Card Maker" open>
+      <ScmSteps s={s} />
+      <p className="small dim">
+        <a href={SCM_SITE} rel="noreferrer" target="_blank">
+          Silhouette Card Maker
+        </a>
+        's{" "}
+        <a href={SCM_DISCORD} rel="noreferrer" target="_blank">
+          Discord
+        </a>{" "}
+        helps with cutting problems.
+      </p>
+    </Details>
   );
 }
 
@@ -235,6 +244,9 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   // A registration mark printing on a card: the cards on the chosen sheets, on the fronts.
   const occupied = [...new Set((pages ?? []).flatMap((i) => all[i]?.map((pl) => pl.slot) ?? []))];
   const underMarks = mode !== "backs" ? slotsUnderMarks(g, s, occupied) : [];
+  // Cards in a Cameo 5 Alpha's scan bands (4 marks): the scan can pass and the cut still land off.
+  const banded = mode !== "backs" ? slotsInAlphaBands(g, s, occupied) : [];
+  const sizes = sheetSizes(g, s);
   const ahead = plan(project, mode, pages ?? undefined);
   // An upload this browser doesn't have can't print: said before anything downloads.
   const [lostUploads, setLostUploads] = useState<string[]>([]);
@@ -319,8 +331,17 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         onChange={setMode}
         disabled={!!busy}
       />
-      {mode === "duplex" && <p className="small dim">Each sheet's fronts, then its backs, mirrored to land behind them on a duplex printer turning on its {s.flip} edge. Print the alignment test first.</p>}
-      {mode === "backs" && <p className="small dim">The backs alone, mirrored, to print on the other side of sheets you've already printed.</p>}
+      {mode === "duplex" && (
+        <p className="small dim">
+          Each sheet's fronts, then its backs, mirrored to land behind them on a duplex printer turning on its {s.flip} edge{backsTurned(g) ? " (on this sheet, upside down too, so they come out upright once a card is turned over)" : ""}.
+          Print the alignment test first.
+        </p>
+      )}
+      {mode === "backs" && (
+        <p className="small dim">
+          The backs alone, mirrored{backsTurned(g) ? " and upside down" : ""}, to print on the other side of sheets you've already printed: put them back turned over their {s.flip} edge.
+        </p>
+      )}
       {blankBacks > 0 && (
         <p className="small">
           <StatusPill tone="warn">Check</StatusPill>{" "}
@@ -340,6 +361,11 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         </p>
       )}
       {s.registration === "scm" && <ScmNote s={s} />}
+      {banded.length > 0 && (
+        <p className="small">
+          <StatusPill tone="warn">Check</StatusPill> {alphaBandWords(banded)} (Layout, Cutting machine)
+        </p>
+      )}
       {underMarks.length > 0 && (
         <p className="small">
           <StatusPill tone="warn">Check</StatusPill> A registration mark would print on the card in slot {underMarks.map((i) => i + 1).join(", ")}. Leave {underMarks.length === 1 ? "it" : "them"} empty
@@ -378,7 +404,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         <ActionBar>
           <Button
             variant="primary"
-            disabled={!sheets || !pages?.length || missing.length > 0 || !!problem || underMarks.length > 0 || lostUploads.length > 0 || noScmTemplate}
+            disabled={!sheets || !pages?.length || missing.length > 0 || !!problem || underMarks.length > 0 || banded.length > 0 || lostUploads.length > 0 || noScmTemplate}
             onClick={() => void run("Getting the pictures", (signal, onProgress) => buildPdf(project, mode, { pages: pages ?? undefined, signal, onProgress }), fileName({ name: project.name + suffix }, "pdf"), mode)}
           >
             Make the PDF
@@ -388,17 +414,31 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
       {done && <p className="small" role="status">{done}</p>}
       {logged && <HowItPrinted entry={logged} />}
       {!!error && <ErrorText error={error} small />}
+      {s.registration === "scm" && <ScmCut s={s} />}
 
       <Details label="Printing tips">
         <ul className="small pp-tips">
-          <li>Print at <b>actual size (100%)</b>. "Fit to page" shrinks the cards a few percent; the alignment test's 50 mm ruler shows it.</li>
+          <li>
+            Print at <b>actual size (100%)</b>. "Fit to page" shrinks the cards a few percent and a borderless paper size enlarges them; either way cuts drift. On a sheet of
+            fronts with every slot filled, the printed cards measure {Math.round(sizes.cards.w * 10) / 10} × {Math.round(sizes.cards.h * 10) / 10} mm from outside edge to
+            outside edge. The alignment test's 50 mm ruler shows it too.
+          </li>
           {s.registration === "scm" && s.scmBorderless ? (
-            <li>Set the paper type in the printer's own settings to your card stock or photo paper, at its best quality, and print borderless with any enlarging (overspray, expansion) off, so the marks 3.5 mm from the edge print where they should.</li>
+            <li>
+              Set the paper type in the printer's own settings to your card stock or photo paper, at its best quality. Print on the plain paper size if it prints the marks 3.5 mm
+              from the edge whole; borderless only with any enlarging (overspray, expansion) off, so they print where they should.
+            </li>
           ) : (
             <li>Set the paper type in the printer's own settings to your card stock or photo paper, at its best quality, and turn borderless printing off.</li>
           )}
           <li>Print one sheet first. For duplex, print the alignment test, hold it to a light, and set the backs' offset (Layout, Duplex).</li>
-          <li>Let the ink dry a minute or two before cutting; a corner rounder at about 3 mm gives a card's corners.</li>
+          <li>
+            No duplex printer? Print the fronts, let them dry, then put the sheets back turned over their {s.flip} edge and print the backs only
+            {s.flip === "long" ? " (on a printer that takes paper short edge first, the same edge goes in first again)" : ""}. Try it first with the alignment test on plain
+            paper, marking which edge went in first and which side printed.
+          </li>
+          <li>Let the ink dry before cutting, longer before it goes on a cutting mat; a corner rounder at about 3 mm gives a card's corners.</li>
+          {s.registration !== "none" && cutWords(s) && <li>Cut settings noted for this paper: {cutWords(s)}.</li>}
           <li>If prints come out darker or duller than the screen, raise brightness or gamma (Layout, Pictures) and save it in a profile for that printer.</li>
         </ul>
       </Details>

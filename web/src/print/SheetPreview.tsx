@@ -1,6 +1,6 @@
 // A sheet as it will print: the page in proportion, each copy in its slot with its bleed, and
 // the cut guides and registration marks the PDF draws, from the same layout code.
-import { backFaceBeside, backsTurned, cellOf, grid, guideLines, nameAt, pictureAt, registrationMarks, trimOf, type Placed, type PrintCard, type PrintProject } from "@yama/core/print";
+import { backFaceBeside, backsTurned, cellOf, grid, guideLines, nameAt, pictureAt, printedArea, registrationMarks, trimOf, type Placed, type PrintCard, type PrintProject } from "@yama/core/print";
 import { Button } from "../components/ui";
 import { PrintImage } from "./PrintImage";
 
@@ -33,6 +33,7 @@ export function SheetPreview({
   // On the backs, as they print: turned half way round when the printer mirrors rows, and by the backs' own turn.
   const turned = side === "back" && backsTurned(g);
   const turn = side === "back" && s.backRotate ? { transform: `rotate(${s.backRotate}deg)` } : undefined;
+  const filled = new Set(placed.map((pl) => pl.slot));
   return (
     <figure className="pp-page" style={{ aspectRatio: `${W} / ${H}`, ...turn }} aria-label={label}>
       {/* Slots left empty, outlined faintly so the grid reads. */}
@@ -46,9 +47,17 @@ export function SheetPreview({
         const face = pictureAt(project, pl, side);
         const trim = trimOf(cellOf(g, s, pl.slot, side), s);
         const bleed = Math.min(pl.card.bleed ?? s.bleed, s.bleed);
-        const clip = { x: trim.x - bleed, y: trim.y - bleed, w: trim.w + 2 * bleed, h: trim.h + 2 * bleed };
         const ext = Math.max(thumbExtent(face?.src), 0);
-        const img = { left: pct((-ext + bleed) / clip.w), top: pct((-ext + bleed) / clip.h), width: pct((trim.w + 2 * ext) / clip.w), height: pct((trim.h + 2 * ext) / clip.h) };
+        // As the PDF clips it: on the backs, the outer cards reach further past the sheet's edge,
+        // shown here as far as the thumbnail itself reaches (the PDF's picture is made to reach).
+        const area = printedArea(g, s, pl.slot, side, bleed, filled);
+        const reach = Math.max(bleed, ext);
+        const l = Math.min(trim.x - area.x, reach);
+        const t = Math.min(trim.y - area.y, reach);
+        const r = Math.min(area.x + area.w - trim.x - trim.w, reach);
+        const b = Math.min(area.y + area.h - trim.y - trim.h, reach);
+        const clip = { x: trim.x - l, y: trim.y - t, w: trim.w + l + r, h: trim.h + t + b };
+        const img = { left: pct((trim.x - ext - clip.x) / clip.w), top: pct((trim.y - ext - clip.y) / clip.h), width: pct((trim.w + 2 * ext) / clip.w), height: pct((trim.h + 2 * ext) / clip.h) };
         const name = nameAt(project, pl, side);
         // Which picture a press changes: the face the slot shows, or on the backs the card's own
         // back (a back face behind it, or a back of its own), else the project's card back.

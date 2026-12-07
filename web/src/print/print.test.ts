@@ -29,7 +29,7 @@ vi.mock("./stamps", () => ({
 
 const { mpcOrderOf, readRange } = await import("./ExportDialog");
 const { addLines, fillPictures, linesFromText, stampPass, swappedFaces, withStampPass } = await import("./fill");
-const { uploadCrop, upscaleMethod } = await import("./render");
+const { asIsBleed, jpegQuality, uploadCrop, upscaleMethod } = await import("./render");
 const api = await import("./api");
 const settingsOf = (prefer: "mpc" | "scryfall") => ({ prefer, imageOrder: "quality" as const, avoidStamp: true });
 
@@ -272,5 +272,21 @@ describe("redrawing a picture", () => {
     expect(upscaleMethod(400, 1.2e6, s)).toBe("ai");
     expect(upscaleMethod(400, 6e6, s)).toBe("lanczos");
     expect(upscaleMethod(1200, 6e6, s)).toBe("none");
+  });
+
+  it("redraws an MPC Autofill picture whose bleed falls short of what the backs' outside edges need", async () => {
+    const { DEFAULT_SETTINGS } = await import("@yama/core/print");
+    const s = { ...DEFAULT_SETTINGS, bleed: 2 };
+    // 69 × 94 mm at 1200 dpi: a Magic card with 3 mm of bleed.
+    const jpeg = { width: 3260, height: 4441 };
+    expect(asIsBleed(jpeg, s, 2)).toBeCloseTo(3, 1);
+    // 2 mm of sheet bleed and 2 more on the backs' outside: 4 mm, more than it has.
+    expect(asIsBleed(jpeg, s, 4)).toBeNull();
+  });
+
+  it("saves redrawn pictures at JPEG 100 unless a smaller file is asked for", async () => {
+    const { DEFAULT_SETTINGS } = await import("@yama/core/print");
+    expect(jpegQuality(DEFAULT_SETTINGS)).toBe(1);
+    expect(jpegQuality({ pictureQuality: "smaller" })).toBe(0.92);
   });
 });
