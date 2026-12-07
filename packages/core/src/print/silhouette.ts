@@ -26,6 +26,9 @@ export const SCM_MAX_LENGTH = 20;
 /** The cutting templates' corner radius, mm (Japanese cards: 1). */
 export const SCM_RADIUS = 3;
 
+/** The marks' arms as SCM draws them: the layout's length, held between 5 and 20 mm. */
+const armOf = (layoutLength: number) => Math.max(SCM_MIN_LENGTH, Math.min(layoutLength, SCM_MAX_LENGTH));
+
 /** SCM's names for Yama's papers and cards. */
 export const SCM_PAPERS = { letter: "letter", legal: "legal", tabloid: "tabloid", a4: "a4", a3: "a3", archb: "arch_b" } as const;
 export const SCM_CARDS = { standard: "standard", poker: "poker", japanese: "japanese" } as const;
@@ -115,7 +118,7 @@ export function scmHasBorderless(s: Pick<PrintSettings, "page" | "card">): boole
 export function scmReach(s: Pick<PrintSettings, "page" | "card" | "scmBorderless">): number {
   const found = scmFor(s);
   const length = "layout" in found ? found.layout.length : SCM_MIN_LENGTH;
-  return (s.scmBorderless ? SCM_BORDERLESS_INSET : SCM_INSET) + Math.max(SCM_MIN_LENGTH, Math.min(length, SCM_MAX_LENGTH));
+  return (s.scmBorderless ? SCM_BORDERLESS_INSET : SCM_INSET) + armOf(length);
 }
 
 /**
@@ -164,6 +167,26 @@ export function scmProblem(s: PrintSettings): string | null {
 }
 
 /**
+ * Where a Cameo 5 Alpha reading 4 marks needs nothing printed: Silhouette Studio hatches the
+ * page's whole width from the top edge down to the end of the top marks' arms, the same at the
+ * bottom, and the strips outside the marks at the sides. Silhouette's print-and-cut
+ * troubleshooting says artwork there can give a scan that looks right and a cut that lands wrong.
+ * Bryan's test on 7 Dec 2026 did exactly that: SCM's borderless Letter sheet with 4 marks printed
+ * its cards about 5 mm into the top and bottom bands, the Alpha read the marks, and the cuts
+ * drifted up to 5.5 mm across the sheet. The 3-mark pattern hatches only around its marks.
+ */
+export function scmAlphaBands(pageW: number, pageH: number, s: Pick<PrintSettings, "scmBorderless">, layoutLength: number): Rect[] {
+  const i = s.scmBorderless ? SCM_BORDERLESS_INSET : SCM_INSET;
+  const depth = i + armOf(layoutLength);
+  return [
+    { x: 0, y: 0, w: pageW, h: depth },
+    { x: 0, y: pageH - depth, w: pageW, h: depth },
+    { x: 0, y: 0, w: i, h: pageH },
+    { x: pageW - i, y: 0, w: i, h: pageH },
+  ];
+}
+
+/**
  * SCM's registration marks (page_manager.py `generate_reg_mark`), as filled rectangles in mm from
  * the page's top left. Each mark's corner is `inset` from both edges; an L's arms reach the
  * layout's length from it (5 to 20 mm, as SCM clamps it), 1 mm thick, centred on the corner's lines. Three marks (most machines): a filled 5 mm
@@ -172,7 +195,7 @@ export function scmProblem(s: PrintSettings): string | null {
 export function scmMarks(pageW: number, pageH: number, s: Pick<PrintSettings, "scmMarks" | "scmBorderless">, layoutLength: number): Rect[] {
   const i = s.scmBorderless ? SCM_BORDERLESS_INSET : SCM_INSET;
   // Clamped as SCM clamps it: its larger papers' layouts ask for more than it draws.
-  const length = Math.max(SCM_MIN_LENGTH, Math.min(layoutLength, SCM_MAX_LENGTH));
+  const length = armOf(layoutLength);
   const t = SCM_THICKNESS;
   const h = t / 2;
   /** An L with its corner `inset` in from the page's corner at (cornerX, cornerY), arms reaching inward. */

@@ -1,7 +1,7 @@
 // A project's pages as PDF drawing: each copy's picture placed so its card fills the cut and its
 // bleed is clipped to the bleed asked for, the backs mirrored behind their fronts, then the cut
 // guides and registration marks on top.
-import { backFaceBeside, cellOf, grid, guideLines, paginate, registrationMarks, trimOf, type Grid, type Placed } from "./layout";
+import { backFaceBeside, cellOf, grid, guideLines, paginate, printedArea, registrationMarks, trimOf, type Grid, type Placed } from "./layout";
 import { pt, rgb, type PdfOp, type PdfPage } from "./pdf";
 import { scmReach } from "./silhouette";
 import { backOf, type ImageRef, type PrintProject, type PrintSettings } from "./types";
@@ -111,7 +111,8 @@ function cardOps(g: Grid, s: PrintSettings, placed: Placed[], side: "front" | "b
     // Turned half way round, the picture's left reach lands on the right.
     const e = turn ? { l: img.extent.r, t: img.extent.b, r: img.extent.l, b: img.extent.t } : img.extent;
     const rect = { x: trim.x - e.l, y: trim.y - e.t, w: trim.w + e.l + e.r, h: trim.h + e.t + e.b };
-    const clip = { x: trim.x - bleed, y: trim.y - bleed, w: trim.w + 2 * bleed, h: trim.h + 2 * bleed };
+    // Its bleed, and on the backs the outer cards' extra past the sheet's edge, as far as the picture reaches.
+    const clip = printedArea(g, s, pl.slot, side, bleed);
     ops.push({ op: "image", image: img.key, ...toPdf(g, rect), clip: toPdf(g, clip), ...(turn ? { turn: true } : {}) });
   }
   return ops;
@@ -145,7 +146,8 @@ const LABEL_ROOM = 7;
  */
 function labelOps(g: Grid, s: PrintSettings, text: string, side: "front" | "back"): PdfOp[] {
   if (!s.pageLabels || !g.perPage) return [];
-  const cells = Array.from({ length: g.perPage }, (_, i) => cellOf(g, s, i, side));
+  // As far as the cards print: on the backs, the outer cards' extra bleed too.
+  const cells = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, side, s.bleed));
   const bottom = g.pageH - Math.max(...cells.map((c) => c.y + c.h));
   const left = Math.min(...cells.map((c) => c.x));
   const color: [number, number, number] = [0.45, 0.45, 0.45];

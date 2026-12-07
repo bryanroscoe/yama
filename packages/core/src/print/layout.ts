@@ -1,6 +1,6 @@
 // Where every card goes on a sheet, and the cut guides and registration marks around them. All
 // lengths are millimetres, measured from the page's top left corner.
-import { SCM_RADIUS, scmFor, scmMarks } from "./silhouette";
+import { SCM_BORDERLESS_INSET, SCM_INSET, SCM_RADIUS, scmAlphaBands, scmFor, scmMarks } from "./silhouette";
 import { sorted, type PrintCard, type PrintSettings } from "./types";
 
 export interface Rect {
@@ -118,6 +118,43 @@ export const cellOf = (g: Grid, s: PrintSettings, slot: number, side: "front" | 
 
 /** A cell's card, without its bleed. */
 export const trimOf = (cell: Rect, s: PrintSettings): Rect => ({ x: cell.x + s.bleed, y: cell.y + s.bleed, w: s.cardW, h: s.cardH });
+
+/**
+ * What of a slot's picture prints: its card and `bleed` around it, and on the backs, where the
+ * card sits on the sheet's outside, `backOuterBleed` more past that edge. The cut follows the
+ * fronts, so a back that shifts when the sheet goes through the printer again would show white
+ * there; between cards the next card's back covers it.
+ */
+export function printedArea(g: Grid, s: PrintSettings, slot: number, side: "front" | "back", bleed: number): Rect {
+  const trim = trimOf(cellOf(g, s, slot, side), s);
+  const e = { l: bleed, t: bleed, r: bleed, b: bleed };
+  if (side === "back" && s.backOuterBleed > 0) {
+    const row = Math.floor(slot / g.cols);
+    const col = slot % g.cols;
+    // Where the slot lands on the back: its column mirrored, or its row.
+    const c = g.mirrorColumns ? g.cols - 1 - col : col;
+    const r = g.mirrorColumns ? row : g.rows - 1 - row;
+    if (c === 0) e.l += s.backOuterBleed;
+    if (c === g.cols - 1) e.r += s.backOuterBleed;
+    if (r === 0) e.t += s.backOuterBleed;
+    if (r === g.rows - 1) e.b += s.backOuterBleed;
+  }
+  return { x: trim.x - e.l, y: trim.y - e.t, w: trim.w + e.l + e.r, h: trim.h + e.t + e.b };
+}
+
+/**
+ * A full sheet's sizes to measure once printed, mm: the printed cards from outside edge to
+ * outside edge (their bleed included) and, for Silhouette Card Maker's marks, the distance
+ * between the marks' corners. A sheet printed scaled ("Fit to page", a borderless "expansion")
+ * measures a few millimetres off, and its cuts drift further the further they are from the
+ * marks.
+ */
+export function sheetSizes(g: Grid, s: PrintSettings): { cards: { w: number; h: number }; marks: { w: number; h: number } | null } {
+  const cards = { w: g.cols * g.cellW + Math.max(0, g.cols - 1) * s.gapX, h: g.rows * g.cellH + Math.max(0, g.rows - 1) * s.gapY };
+  if (s.registration !== "scm" || !("layout" in scmFor(s))) return { cards, marks: null };
+  const i = s.scmBorderless ? SCM_BORDERLESS_INSET : SCM_INSET;
+  return { cards, marks: { w: g.pageW - 2 * i, h: g.pageH - 2 * i } };
+}
 
 /** One printed copy and where it goes. */
 export interface Placed {
@@ -320,17 +357,38 @@ export function slotsUnderMarks(g: Grid, s: PrintSettings, slots: number[]): num
   return slots.filter((i) => marks.some((m) => overlaps(frontCell(g, s, i), m)));
 }
 
-/** Problems a layout has beyond fitting: cards over the registration marks. */
+/**
+ * Slots among `slots` whose card (with its bleed) prints in the bands a Cameo 5 Alpha scans for
+ * Silhouette Card Maker's 4 marks (scmAlphaBands): none with 3 marks or another kind.
+ */
+export function slotsInAlphaBands(g: Grid, s: PrintSettings, slots: number[]): number[] {
+  if (s.registration !== "scm" || s.scmMarks !== 4) return [];
+  const found = scmFor(s);
+  if (!("layout" in found)) return [];
+  const bands = scmAlphaBands(g.pageW, g.pageH, s, found.layout.length);
+  return slots.filter((i) => bands.some((b) => overlaps(frontCell(g, s, i), b)));
+}
+
+const slotList = (slots: number[]) => (slots.length === 1 ? `slot ${slots[0]! + 1}` : `slots ${slots.slice(0, -1).map((i) => i + 1).join(", ")} and ${slots[slots.length - 1]! + 1}`);
+
+/** What the Cameo 5 Alpha's bands mean for these slots, and the way out. */
+export const alphaBandWords = (slots: number[]) =>
+  `The cards in ${slotList(slots)} print in the bands a Cameo 5 Alpha scans for 4 marks (Silhouette Studio hatches the sheet's top and bottom down to the marks' ends), and printing there can make the cut land millimetres off. Use 3 marks and set Studio's machine to CAMEO 5: Silhouette Card Maker's tested way for the Alpha.`;
+
+/** Problems a layout has beyond fitting: cards over or too near the registration marks, or in a Cameo 5 Alpha's scan bands. */
 export function layoutWarnings(g: Grid, s: PrintSettings): string[] {
   const out: string[] = [];
   const { clear } = registrationMarks(g, s);
   const skip = new Set(s.skip);
-  const hit = Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !skip.has(i) && clear.some((c) => overlaps(frontCell(g, s, i), c)));
+  const used = Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !skip.has(i));
+  const banded = slotsInAlphaBands(g, s, used);
+  if (banded.length) out.push(alphaBandWords(banded));
+  const hit = used.filter((i) => !banded.includes(i) && clear.some((c) => overlaps(frontCell(g, s, i), c)));
   if (hit.length)
     out.push(
       s.registration === "scm"
-        ? `Cards in slot ${hit.map((i) => i + 1).join(", ")} come too near a registration mark: lay the sheet out for Silhouette Card Maker again (Cutting machine).`
-        : `Cards in slot ${hit.map((i) => i + 1).join(", ")} cover a registration mark: leave those slots empty, use fewer columns or rows, or lower the marks' inset.`,
+        ? `The cards in ${slotList(hit)} come too near a registration mark: lay the sheet out for Silhouette Card Maker again (Cutting machine).`
+        : `The cards in ${slotList(hit)} cover a registration mark: leave those slots empty, use fewer columns or rows, or lower the marks' inset.`,
     );
   return out;
 }

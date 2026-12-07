@@ -1,6 +1,6 @@
 // A sheet as it will print: the page in proportion, each copy in its slot with its bleed, and
 // the cut guides and registration marks the PDF draws, from the same layout code.
-import { backFaceBeside, backsTurned, cellOf, grid, guideLines, nameAt, pictureAt, registrationMarks, trimOf, type Placed, type PrintCard, type PrintProject } from "@yama/core/print";
+import { backFaceBeside, backsTurned, cellOf, grid, guideLines, nameAt, pictureAt, printedArea, registrationMarks, trimOf, type Placed, type PrintCard, type PrintProject } from "@yama/core/print";
 import { Button } from "../components/ui";
 import { PrintImage } from "./PrintImage";
 
@@ -46,9 +46,10 @@ export function SheetPreview({
         const face = pictureAt(project, pl, side);
         const trim = trimOf(cellOf(g, s, pl.slot, side), s);
         const bleed = Math.min(pl.card.bleed ?? s.bleed, s.bleed);
-        const clip = { x: trim.x - bleed, y: trim.y - bleed, w: trim.w + 2 * bleed, h: trim.h + 2 * bleed };
+        // As the PDF clips it: on the backs, the outer cards reach further past the sheet's edge.
+        const clip = printedArea(g, s, pl.slot, side, bleed);
         const ext = Math.max(thumbExtent(face?.src), 0);
-        const img = { left: pct((-ext + bleed) / clip.w), top: pct((-ext + bleed) / clip.h), width: pct((trim.w + 2 * ext) / clip.w), height: pct((trim.h + 2 * ext) / clip.h) };
+        const img = { left: pct((trim.x - ext - clip.x) / clip.w), top: pct((trim.y - ext - clip.y) / clip.h), width: pct((trim.w + 2 * ext) / clip.w), height: pct((trim.h + 2 * ext) / clip.h) };
         const name = nameAt(project, pl, side);
         // Which picture a press changes: the face the slot shows, or on the backs the card's own
         // back (a back face behind it, or a back of its own), else the project's card back.

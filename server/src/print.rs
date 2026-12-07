@@ -238,8 +238,9 @@ fn clean_card(v: &Value, at: usize) -> AppResult<Value> {
 pub const SETTINGS: &[&str] = &[
     "page", "pageW", "pageH", "landscape", "card", "cardW", "cardH", "columns", "rows", "gapX", "gapY", "offsetX", "offsetY", "backOffsetX", "backOffsetY",
     "bleed", "bleedFill", "guides", "marginMarks", "guideStyle", "guideColor", "guideWidth", "guideLength", "guidesOnBacks", "registration", "scmMarks", "scmBorderless",
-    "registrationInset", "flip", "backRotate", "dfcBacks", "dpi", "upscale", "prefer", "imageOrder", "avoidStamp", "coverStamp", "brightness", "contrast",
-    "saturation", "gamma", "profileId", "sort", "skip", "roundCorners", "pageLabels",
+    "registrationInset", "flip", "backRotate", "backOuterBleed", "cutMaterial", "cutDepth", "cutForce", "cutSpeed", "cutPasses", "dfcBacks", "dpi", "upscale",
+    "prefer", "imageOrder", "avoidStamp", "coverStamp", "brightness", "contrast", "saturation", "gamma", "pictureQuality", "profileId", "sort", "skip",
+    "roundCorners", "pageLabels",
 ];
 
 /// Settings as stored: Yama's own settings only, each flat, short and plain (numbers, booleans,

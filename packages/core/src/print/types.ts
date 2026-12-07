@@ -157,6 +157,23 @@ export interface PrintSettings {
   /** Turns the backs, degrees clockwise as you look at them, to match a printer that feeds the second side a little askew. */
   backRotate: number;
   /**
+   * Extra bleed on the backs' outside edges, mm: the outer cards' backs reach this much further
+   * past their cut (Silhouette Card Maker's `--extend_bleed_backs`). The cut follows the fronts,
+   * so a back that shifts when the sheet goes through again shows white at the sheet's edge
+   * without it; between cards the next card's back covers it.
+   */
+  backOuterBleed: number;
+  /**
+   * Silhouette Studio's cut settings that worked for this paper (its Send panel), noted to come
+   * back to: the material's name ("" when none), blade depth, force, speed and passes (null when
+   * not noted). Yama only shows them; Studio keeps its own.
+   */
+  cutMaterial: string;
+  cutDepth: number | null;
+  cutForce: number | null;
+  cutSpeed: number | null;
+  cutPasses: number | null;
+  /**
    * A double-faced card's back face: printed beside its front as a card of its own (for sleeving
    * the two together, and for printers without duplex), or behind it on a duplex sheet.
    */
@@ -178,6 +195,8 @@ export interface PrintSettings {
   saturation: number;
   /** Above 1 lightens the shadows and mid tones. */
   gamma: number;
+  /** How a picture Yama redraws is saved: JPEG at 100 ("best") or 92 ("smaller", a much smaller file). */
+  pictureQuality: "best" | "smaller";
   /** The print profile last used on it, if its settings are still that profile's (the print log names it). */
   profileId: string | null;
   sort: Sort;
@@ -234,6 +253,12 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   registrationInset: 10,
   flip: "long",
   backRotate: 0,
+  backOuterBleed: 2,
+  cutMaterial: "",
+  cutDepth: null,
+  cutForce: null,
+  cutSpeed: null,
+  cutPasses: null,
   dfcBacks: "beside",
   dpi: 1200,
   upscale: "ai",
@@ -245,6 +270,7 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   contrast: 0,
   saturation: 0,
   gamma: 1,
+  pictureQuality: "best",
   profileId: null,
   sort: "added",
   skip: [],
@@ -264,6 +290,8 @@ export const isScryfallId = (id: unknown): id is string => typeof id === "string
 export const isUploadKey = (k: unknown): k is string => typeof k === "string" && /^[0-9a-f]{64}$/.test(k);
 
 const num = (v: unknown, lo: number, hi: number, dflt: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt);
+/** A whole number in range, or null when it isn't one (a setting nobody has noted). */
+const optNum = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) ? Math.round(Math.min(hi, Math.max(lo, v))) : null);
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : undefined);
 const oneOf = <T extends string | number>(v: unknown, all: readonly T[], dflt: T): T => (all.includes(v as T) ? (v as T) : dflt);
 
@@ -343,6 +371,13 @@ export function cleanSettings(v: unknown): PrintSettings {
     registrationInset: num(o.registrationInset, 10, 30, d.registrationInset),
     flip: oneOf(o.flip, ["long", "short"] as const, d.flip),
     backRotate: num(o.backRotate, -3, 3, d.backRotate),
+    backOuterBleed: num(o.backOuterBleed, 0, 5, d.backOuterBleed),
+    // Silhouette Studio's ranges: blade 1 to 10, force 1 to 33, speed 1 to 30, up to 10 passes.
+    cutMaterial: typeof o.cutMaterial === "string" ? o.cutMaterial.trim().slice(0, 32) : d.cutMaterial,
+    cutDepth: optNum(o.cutDepth, 1, 10),
+    cutForce: optNum(o.cutForce, 1, 33),
+    cutSpeed: optNum(o.cutSpeed, 1, 30),
+    cutPasses: optNum(o.cutPasses, 1, 10),
     // A project saved before back faces could go beside (7 Dec 2026) printed them behind: kept so,
     // so backs printed from it still land behind the fronts printed before.
     dfcBacks: oneOf(o.dfcBacks, ["beside", "behind"] as const, Object.keys(o).length && !("dfcBacks" in o) ? "behind" : d.dfcBacks),
@@ -356,6 +391,7 @@ export function cleanSettings(v: unknown): PrintSettings {
     contrast: Math.round(num(o.contrast, -40, 40, d.contrast)),
     saturation: Math.round(num(o.saturation, -60, 60, d.saturation)),
     gamma: Math.round(num(o.gamma, 0.5, 2, d.gamma) * 100) / 100,
+    pictureQuality: oneOf(o.pictureQuality, ["best", "smaller"] as const, d.pictureQuality),
     profileId: typeof o.profileId === "string" && /^[A-Za-z0-9_-]{8,32}$/.test(o.profileId) ? o.profileId : null,
     sort: oneOf(o.sort, SORTS, d.sort),
     skip: Array.isArray(o.skip) ? [...new Set(o.skip.filter((x): x is number => typeof x === "number" && Number.isInteger(x) && x >= 0 && x < 400))].sort((a, b) => a - b) : [],

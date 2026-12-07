@@ -57,8 +57,12 @@ export interface Report {
 
 /** Pictures fetched at once. MPC Autofill's service answers each in a second or two. */
 const AT_ONCE = 4;
-/** JPEG quality for pictures Yama has to redraw (bleed added, upscaled, a PNG, a huge upload). */
-const QUALITY = 0.92;
+/**
+ * JPEG quality for pictures Yama has to redraw (bleed added, upscaled, a PNG, a huge upload): 100
+ * by default, as Silhouette Card Maker saves (Bryan, 7 Dec 2026, on a test sheet: "make sure
+ * it's at 100 now not 95"), or 92 for a much smaller file.
+ */
+export const jpegQuality = (s: Pick<PrintSettings, "pictureQuality">) => (s.pictureQuality === "smaller" ? 0.92 : 1);
 /** The card every MPC Autofill image shows (mm): a Magic card, whatever the sheet's card is. */
 const MAGIC = { w: 63, h: 88 };
 /** More bleed than this is a picture of another shape, not bleed. */
@@ -100,8 +104,10 @@ const release = (c: HTMLCanvasElement) => {
   c.height = 0;
 };
 
-function toJpeg(c: HTMLCanvasElement): Promise<Blob> {
-  return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error("The browser couldn't make a picture: it may be out of memory. Try fewer sheets at once, or a lower resolution."))), "image/jpeg", QUALITY));
+function toJpeg(c: HTMLCanvasElement, quality: number): Promise<Blob> {
+  return new Promise((resolve, reject) =>
+    c.toBlob((b) => (b ? resolve(b) : reject(new Error("The browser couldn't make a picture: it may be out of memory. Try fewer sheets at once, a lower resolution, or smaller files (Layout, Pictures)."))), "image/jpeg", quality),
+  );
 }
 
 /** The colour just inside a picture's edge, to fill a card photographed without bleed (its rounded corners too). */
@@ -273,7 +279,7 @@ export async function redraw(blob: Blob, s: PrintSettings, bleed: number, opts: 
           if (R < W) strip(R - Math.min(W - R, R - L), 0, Math.min(W - R, R - L), H, R, 0, true, false);
         }
       }
-      const data = await toJpeg(c);
+      const data = await toJpeg(c, jpegQuality(s));
       const info = jpegInfo(new Uint8Array(await data.slice(0, 256 * 1024).arrayBuffer()));
       if (!info) throw new Error("The browser made a picture the PDF can't hold.");
       return { data, info, extent: { l: bleed, t: bleed, r: bleed, b: bleed }, upscaled, covered, engine };
@@ -290,7 +296,7 @@ export async function redraw(blob: Blob, s: PrintSettings, bleed: number, opts: 
  * card's shape, at least the bleed asked for, at the PDF's resolution, no colour change and no
  * stamp to paint out) goes in as it is: the PDF clips it. Any other is redrawn.
  */
-export async function prepare(ref: ImageRef, s: PrintSettings, opts: { signal?: AbortSignal; onProgress?: (label: string) => void } = {}): Promise<Ready> {
+export async function prepare(ref: ImageRef, s: PrintSettings, opts: { signal?: AbortSignal; onProgress?: (label: string) => void; bleed?: number } = {}): Promise<Ready> {
   const blob = await fetchBytes(ref, s.dpi, opts.signal);
   const key = imageKey(ref);
   // Painted out when asked, unless the picture is known to have none.
@@ -306,7 +312,8 @@ export async function prepare(ref: ImageRef, s: PrintSettings, opts: { signal?: 
       return { key, info, data: blob, extent: { l: own, t: own, r: own, b: own }, upscaled: "none", covered: false, engine: null };
     }
   }
-  return { key, ...(await redraw(blob, s, s.bleed, { source: ref.src, cover, signal: opts.signal, onProgress: opts.onProgress })) };
+  // Redrawn, it gets the bleed asked for: more than the sheet's when it prints on the backs, for their outside edges.
+  return { key, ...(await redraw(blob, s, Math.max(s.bleed, opts.bleed ?? 0), { source: ref.src, cover, signal: opts.signal, onProgress: opts.onProgress })) };
 }
 
 /**
@@ -355,6 +362,9 @@ const summarise = (ready: { upscaled: Upscale; covered: boolean; engine: Ready["
 /** The project's PDF and what was done to its pictures. `pages` limits it to those sheets (0-based). */
 export async function buildPdf(p: PrintProject, mode: PrintMode, opts: { pages?: number[]; signal?: AbortSignal; onProgress?: (p: Progress) => void } = {}): Promise<{ blob: Blob; report: Report }> {
   const refs = imagesNeeded(p, mode, opts.pages);
+  // Pictures that print on the backs reach further, for the outer cards' extra bleed (printedArea).
+  const onBacks = mode === "fronts" ? new Set<string>() : new Set(imagesNeeded(p, "backs", opts.pages).map(imageKey));
+  const backBleed = p.settings.bleed + p.settings.backOuterBleed;
   let done = 0;
   const total = refs.length;
   let live = true;
@@ -364,7 +374,7 @@ export async function buildPdf(p: PrintProject, mode: PrintMode, opts: { pages?:
     const ready = await pool(
       refs,
       async (ref, _i, signal) => {
-        const r = await prepare(ref, p.settings, { signal, onProgress: (label) => say(`Picture ${done + 1} of ${total}: ${label}`) });
+        const r = await prepare(ref, p.settings, { signal, onProgress: (label) => say(`Picture ${done + 1} of ${total}: ${label}`), bleed: onBacks.has(imageKey(ref)) ? backBleed : undefined });
         done++;
         say(`Got ${done} of ${total} pictures`);
         return r;

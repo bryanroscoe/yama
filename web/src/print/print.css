@@ -470,6 +470,21 @@ span.pp-slot {
   gap: var(--s-2);
 }
 
+/* Silhouette Studio's cut settings for the paper, under Cutting machine. */
+.pp-cut {
+  display: grid;
+  gap: var(--s-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-tile);
+  padding: var(--s-2);
+  margin: 0;
+}
+
+.pp-cut legend {
+  padding: 0 var(--s-1);
+  font-weight: 700;
+}
+
 .pp-tips {
   margin: 0;
   padding-left: var(--s-4);
