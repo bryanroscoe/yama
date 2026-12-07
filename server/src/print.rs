@@ -13,8 +13,8 @@
 //!   id (it loads from MPC Autofill's image service when the PDF is made), a Scryfall printing by
 //!   its id, and an upload by the SHA-256 of its bytes, which stay in its owner's browser.
 //! - **Owner only, unless shared.** Every query binds the owner. Shared by link or publicly, the
-//!   project reads at `/api/public/print/<token>` (no account), its name and card names through
-//!   the public text filter, upload file names left out (and a card named after one shows as a
+//!   project reads at `/api/public/print/<token>` (no account), its name, card names and every
+//!   picture's words (file name, source, set, number) through the public text filter, upload file names left out (and a card named after one shows as a
 //!   custom card); public ones are listed on the owner's
 //!   profile, whose Report link covers them. They go with the account (admin/delete.rs).
 //! - **No lost work.** Each save names the version it was made from; a save from a stale copy is
@@ -496,11 +496,19 @@ pub async fn shared(pool: &SqlitePool, token: &str) -> AppResult<Value> {
     let links = visibility == "public";
     let shown = |s: &str| crate::moderation::text::public(s, links);
     let mut doc: Value = serde_json::from_str(&doc).unwrap_or_else(|_| json!({}));
+    // A picture's words are the owner's too (MPC Autofill's file name and source, a printing's set
+    // and number are saved as sent): each goes through the filter, and an upload's file name goes.
     let strip_upload = |img: &mut Value| {
-        if img["src"] == "upload"
-            && let Some(o) = img.as_object_mut()
-        {
-            o.remove("name");
+        let upload = img["src"] == "upload";
+        if let Some(o) = img.as_object_mut() {
+            if upload {
+                o.remove("name");
+            }
+            for key in ["name", "source", "set", "number"] {
+                if let Some(t) = o.get(key).and_then(Value::as_str).map(shown) {
+                    o.insert(key.into(), json!(t));
+                }
+            }
         }
     };
     if let Some(cards) = doc["cards"].as_array_mut() {

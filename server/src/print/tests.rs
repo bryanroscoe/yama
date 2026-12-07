@@ -137,6 +137,8 @@ async fn shares_by_link_and_publicly_without_saying_too_much() {
     let mut d = doc();
     d["cards"][0]["name"] = json!("Sol Ring https://spam.example");
     d["cards"][2]["name"] = json!("Pat Smith - 123 Main Street");
+    d["cards"][0]["front"]["source"] = json!("Buy at https://spam.example");
+    d["back"]["name"] = json!("Back from https://spam.example");
     d["cards"][2]["nameFromFile"] = json!(true);
     let (s, _) = put(&app, &token, PID, json!({"name": "Visit https://spam.example now", "doc": d, "version": 0})).await;
     assert_eq!(s, StatusCode::OK);
@@ -163,6 +165,9 @@ async fn shares_by_link_and_publicly_without_saying_too_much() {
     let (_, seen) = testutil::send(&app, Method::GET, &format!("/api/public/print/{link}"), None, None).await;
     assert!(!seen["name"].as_str().unwrap().contains("https://"), "{}", seen["name"]);
     assert!(!seen["doc"]["cards"][0]["name"].as_str().unwrap().contains("https://"));
+    assert!(!seen["doc"]["cards"][0]["front"]["source"].as_str().unwrap().contains("https://"), "a picture's source is filtered too");
+    assert!(!seen["doc"]["back"]["name"].as_str().unwrap().contains("https://"), "and the card back's file name");
+    assert_eq!(seen["doc"]["cards"][0]["front"]["id"], SOL, "its id is untouched");
     assert_eq!(profile_projects(&pool, &owner).await.unwrap().len(), 1);
 
     // A new link ends the old one; private ends both.

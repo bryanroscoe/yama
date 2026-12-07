@@ -508,7 +508,8 @@ names its source.
   joined as a Blob so a deck's scans aren't copied into one buffer. No AI upscaling.
 - **Sharing** follows plans: private, link (`/print/s/<token>`, read through
   `GET /api/public/print/<token>`, no account) or public (that, and listed on the profile under
-  Proxy sheets). Shared names and card names go through the public text filter, an upload's file
+  Proxy sheets). Shared names, card names and every picture's words (file name, source, set,
+  number: saved as the client sent them) go through the public text filter, an upload's file
   name is left out, the owner shows by handle only, and a disabled account shares nothing. A shared
   project's page links to its owner's profile report form (the profile lists the public ones);
   there is no takedown of one project, as for plans: an admin turns the account off. Anyone can make the PDF from a shared project; signed in, they can save a copy.
