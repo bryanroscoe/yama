@@ -382,8 +382,9 @@ Redo (Ctrl or Cmd Z).
   `order.xml`, as Print with MakePlayingCards does) when every face is an MPC Autofill image.
 - **Sharing.** Private, Link only (anyone with `/print/s/<token>` sees the sheets and can make the
   PDF or, signed in, save a copy) or Public (that, and listed on the profile under Proxy sheets).
-  Shared names go through the public text filter, an upload's file name isn't shown, and a new
-  link ends the old one.
+  Shared names and pictures' words go through the public text filter, an upload's file name isn't
+  shown, every shared project has a Report link (`/print/s/<token>/report`), and a new link ends
+  the old one.
 
 Where MPC Autofill's images come from: it makes none. It indexes about 280 community Google Drive
 folders (6 Dec 2026), most of them cards rebuilt from clean frames, text and art (Proxyshop,

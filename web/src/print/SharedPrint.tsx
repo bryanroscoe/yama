@@ -113,14 +113,11 @@ export function SharedPrint() {
       <p className="small dim pp-credit">
         Pictures from <a href="https://mpcfill.com" rel="noreferrer" target="_blank">MPC Autofill</a>, a community index of print-ready card images (most rebuilt from clean frames and art, each named with its maker), and Scryfall. Yama stores none
         of them. Proxies are for playing, not for selling.
-        {q.data.handle && (
-          <>
-            {" "}
-            <a href={`/u/${encodeURIComponent(q.data.handle)}/report`} rel="nofollow">
-              Report this
-            </a>
-          </>
-        )}
+        {" "}
+        {/* A page the server draws, whoever shared the sheets (with a handle or not). */}
+        <a href={`/print/s/${encodeURIComponent(token)}/report`} rel="nofollow">
+          Report this
+        </a>
       </p>
     </main>
   );

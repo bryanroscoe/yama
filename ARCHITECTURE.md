@@ -511,8 +511,10 @@ names its source.
   Proxy sheets). Shared names, card names and every picture's words (file name, source, set,
   number: saved as the client sent them) go through the public text filter, an upload's file
   name is left out, the owner shows by handle only, and a disabled account shares nothing. A shared
-  project's page links to its owner's profile report form (the profile lists the public ones);
-  there is no takedown of one project, as for plans: an admin turns the account off. Anyone can make the PDF from a shared project; signed in, they can save a copy.
+  project's page has its own Report link (`/print/s/<token>/report`, drawn by the server like a
+  deck's), whose report is filed against the owner naming the project and its link, since an
+  owner may have no handle and so no profile to report; there is no takedown of one project, as
+  for plans: an admin turns the account off. Anyone can make the PDF from a shared project; signed in, they can save a copy.
 - **Where the pictures come from.** MPC Autofill's search goes through the server as before
   (`/api/mpc/images`, now with tokens searched as tokens), signed in and rate limited. Names are
   looked up in Yama's card data (`/api/print/resolve`): a double-faced card gets its back face, a

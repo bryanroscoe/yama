@@ -203,6 +203,6 @@ describe("the other print pages", () => {
     await show("/print/s/tok");
     await settled(() => expect(host.textContent).toContain("Shared by @pat"));
     expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(5);
-    expect(host.querySelector('a[href="/u/pat/report"]')).not.toBeNull();
+    expect(host.querySelector('a[href="/print/s/tok/report"]')).not.toBeNull();
   });
 });
