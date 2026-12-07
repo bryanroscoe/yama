@@ -3452,7 +3452,9 @@ left and a right side version of this."
   rail would have been a fourth layout width (the conventions test allows 600, 900 and 1200), and
   three columns at 1200 px beside the full rail left the sheet 234 px wide. `container-type`
   doesn't make the builder the containing block of its fixed dialogs (checked in Chrome 158).
-  The DOM order is the reading order (cards, sheet, layout), so Tab follows the columns. The
+  The DOM order is the three columns' order (cards, sheet, layout), so Tab follows them there; in
+  two columns Tab goes from the cards to the sheet and back to the layout under the cards, and on
+  a phone (sheet first) from the cards up to the sheet, as it did before. The
   sticky sheet is sized to fit the window under its bar (`--pp-ratio`, the page's width over its
   height), and the layout column scrolls on its own when taller than the window.
 

@@ -22,6 +22,8 @@ function stored(): Rail | null {
 }
 
 let chosen: Rail | null = typeof window === "undefined" ? null : stored();
+/** The last choice couldn't be saved (storage blocked or full): only memory has it. */
+let unsaved = false;
 const listeners = new Set<() => void>();
 const emit = () => {
   for (const l of listeners) l();
@@ -35,7 +37,12 @@ function onStorage(e: StorageEvent) {
 }
 
 function subscribe(l: () => void) {
-  if (!listeners.size) window.addEventListener("storage", onStorage);
+  if (!listeners.size) {
+    // Nothing was listening (the frame was away: a followed table, the offline screen), so
+    // another tab may have chosen meanwhile. A choice only memory holds stays.
+    if (!unsaved) chosen = stored();
+    window.addEventListener("storage", onStorage);
+  }
   listeners.add(l);
   return () => {
     listeners.delete(l);
@@ -54,8 +61,10 @@ export function chooseRail(rail: Rail) {
   chosen = rail;
   try {
     localStorage.setItem(RAIL_KEY, rail);
+    unsaved = false;
   } catch {
     // Storage blocked or full: the choice lasts until the page closes.
+    unsaved = true;
   }
   emit();
 }
@@ -76,6 +85,7 @@ export function railFor(choice: Rail | null, pathname: string): Rail {
 
 /** For tests: forget the choice held in memory (as a fresh page load with nothing stored would). */
 export function resetRailForTests() {
+  unsaved = false;
   chosen = stored();
   emit();
 }

@@ -1269,10 +1269,13 @@ body::before {
   .shell[data-rail="slim"] {
     --rail-w: 72px;
   }
+  /* The items are centred, so no side padding: the column is 71 px inside its border, and a
+     classic scrollbar in a short window takes some of that. */
   .shell[data-rail="slim"] .nav-inner {
     align-items: center;
-    padding-left: 12px;
-    padding-right: 12px;
+    padding-left: 0;
+    padding-right: 0;
+    overflow-x: hidden;
   }
   .shell[data-rail="slim"] .nav .nav-top {
     flex-direction: column;

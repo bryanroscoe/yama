@@ -66,6 +66,12 @@ async function show(path: string) {
   );
 }
 
+/** The frame goes away (a followed table, the offline screen) and comes back. */
+async function away() {
+  await act(async () => root.unmount());
+  root = createRoot(host);
+}
+
 const shell = () => host.querySelector<HTMLElement>(".shell")!;
 const toggle = () => host.querySelector<HTMLButtonElement>(".nav-fold")!;
 const tabs = () => [...host.querySelectorAll<HTMLAnchorElement>(".nav-inner > a")];
@@ -117,6 +123,8 @@ describe("the laptop rail", () => {
     await act(async () => decks.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })));
     expect(host.querySelector(".rail-tip")?.textContent).toBe("Decks");
     expect(host.querySelector(".rail-tip")?.getAttribute("aria-hidden")).toBe("true");
+    // Drawn outside the nav, whose layer would put it under a page's sticky section tabs.
+    expect(host.querySelector(".nav .rail-tip")).toBeNull();
     // Escape puts it away.
     await act(async () => decks.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     expect(host.querySelector(".rail-tip")).toBeNull();
@@ -161,6 +169,15 @@ describe("the laptop rail", () => {
     expect(shell().dataset.rail).toBe("slim");
   });
 
+  it("picks up a choice another tab made while the frame was away", async () => {
+    await show("/decks");
+    expect(shell().dataset.rail).toBe("full");
+    await away();
+    localStorage.setItem(RAIL_KEY, "slim");
+    await show("/decks");
+    expect(shell().dataset.rail).toBe("slim");
+  });
+
   it("still toggles where this device's storage is blocked", async () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("blocked");
@@ -172,6 +189,10 @@ describe("the laptop rail", () => {
     await show("/decks");
     expect(shell().dataset.rail).toBe("full");
     await press(toggle());
+    expect(shell().dataset.rail).toBe("slim");
+    // Kept in memory while the page is open, even when the frame goes away and comes back.
+    await away();
+    await show("/decks");
     expect(shell().dataset.rail).toBe("slim");
   });
 });

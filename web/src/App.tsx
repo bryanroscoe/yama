@@ -216,8 +216,9 @@ export function Shell({ pending = false }: { pending?: boolean }) {
           ))}
           {!pending && <RailMe current={here?.id === "you"} slim={slim} />}
         </div>
-        <RailTip rail={navInner} />
       </nav>
+      {/* Outside the nav, whose z-index would put the tip under the page's sticky section tabs. */}
+      <RailTip rail={navInner} />
       {/* What's new is for people using Yama, not someone looking around. */}
       {me.data && <NewsNotice />}
       <AppUpdate />

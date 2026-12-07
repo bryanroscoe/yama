@@ -340,7 +340,7 @@ function Builder({ id }: { id: string }) {
       {(ed.save === "error" || ed.save === "conflict") && <UnsavedPrompt guard={ed.guard} what="this project's changes (they couldn't be saved)" />}
 
       {/* Left, middle, right on a wide screen: the cards, the sheet, the layout (print.css). */}
-      <div className="pp-workspace">
+      <div className="pp-workspace pp-workspace-edit">
         <div className="pp-side pp-side-start">
           <section className="pp-panel pp-panel-cards" aria-label="Cards">
             <CardsPanel project={project} change={ed.change} onPick={onPick} />
