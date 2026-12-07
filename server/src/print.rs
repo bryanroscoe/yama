@@ -696,7 +696,8 @@ pub async fn shared(pool: &SqlitePool, token: &str) -> AppResult<Value> {
     filter_image(&mut doc["back"]);
     // Yama's own settings only (an older document may hold others), words through the filter.
     if let Some(settings) = doc.get_mut("settings").and_then(Value::as_object_mut) {
-        settings.retain(|k, _| SETTINGS.contains(&k.as_str()));
+        // The owner's print profile is theirs: its id would tie their shared projects together.
+        settings.retain(|k, _| SETTINGS.contains(&k.as_str()) && k != "profileId");
         for v in settings.values_mut() {
             if let Some(t) = v.as_str().map(shown) {
                 *v = json!(t);

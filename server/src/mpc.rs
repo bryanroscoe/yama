@@ -271,7 +271,6 @@ pub async fn search(http: &reqwest::Client, base: &str, cards: &[String], kind: 
     if wanted.is_empty() {
         return Ok(found);
     }
-    let settings = settings(&sources(http, base).await?);
     // One batch goes to mpcfill.com at a time, server-wide: polite to it, and a second ask for the
     // same names (another tab) waits and then finds them kept, instead of searching again. The
     // turn is taken a batch at a time, so a small search isn't stuck behind a whole large one.
@@ -293,6 +292,8 @@ pub async fn search(http: &reqwest::Client, base: &str, cards: &[String], kind: 
         if chunk.is_empty() {
             continue;
         }
+        // Its list of sources too, inside the turn (kept for a day after the first).
+        let settings = settings(&sources(http, base).await?);
         let queries: Vec<Value> = chunk.iter().map(|q| json!({"query": q, "cardType": kind})).collect();
         let v = post_json(http, format!("{base}/2/editorSearch/"), &json!({"queries": queries, "searchSettings": settings}), "image search").await?;
         let mut ids: BTreeMap<&str, Vec<String>> = BTreeMap::new();
@@ -402,8 +403,10 @@ async fn images_route(State(st): State<AppState>, CurrentUser(user): CurrentUser
     }
     // A search costs by what mpcfill.com must be asked: one, and one more for every 100 names not kept.
     // A bad request is refused before it costs anything.
-    distinct(&body.cards)?;
-    distinct(&body.tokens)?;
+    let (cards, tokens) = (distinct(&body.cards)?, distinct(&body.tokens)?);
+    if cards.len() + tokens.len() > MAX_NAMES {
+        return Err(AppError::BadRequest(format!("At most {MAX_NAMES} different cards at once.")));
+    }
     st.limits.mpc_images.check_user_n(&user, search_cost(MPCFILL, &body.cards, &body.tokens))?;
     let mut v = answer_in_time(&st.http, MPCFILL, &body.cards, &body.tokens, body.cardbacks).await?;
     add_picks(&st.pool, &mut v).await?;

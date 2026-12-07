@@ -13,7 +13,7 @@ import { listLog, logKey, projectKey, projectsKey, searchMpc, setStatus, type Pr
 import { ArtPicker, mpcKey, seedMpc, type Target } from "./ArtPicker";
 import { addCards, CardsPanel, deckLines } from "./CardsPanel";
 import { ExportDialog } from "./ExportDialog";
-import { stampPass, unlookedFaces, withStampPass } from "./fill";
+import { stampPass, swappedFaces, unlookedFaces, withStampPass } from "./fill";
 import { sourceLine } from "./images";
 import { LayoutPanel } from "./LayoutPanel";
 import { PrintImage } from "./PrintImage";
@@ -117,7 +117,7 @@ function Builder({ id }: { id: string }) {
         // Swaps counted against the project as it is now (a face changed meanwhile is left alone).
         const live = now.current;
         const after = live ? withStampPass(live, found, was) : null;
-        const swapped = live && after ? after.cards.filter((c, i) => (["front", "back"] as const).some((f) => c[f]?.src === "mpc" && live.cards[i]?.[f]?.src === "mpc" && (c[f] as { id: string }).id !== (live.cards[i]![f] as { id: string }).id)).length : 0;
+        const swapped = live && after ? swappedFaces(live, after) : 0;
         // A swap is an undo step; learning that pictures have no stamp isn't.
         ed.change((p) => withStampPass(p, found, was), swapped ? "stamps" : null, { quiet: !swapped });
         setStampNote(swapped ? `Swapped ${swapped} ${swapped === 1 ? "picture" : "pictures"} with a holo stamp for ${swapped === 1 ? "one" : "ones"} without (Undo puts them back).` : null);
@@ -149,12 +149,17 @@ function Builder({ id }: { id: string }) {
   });
   const [title, setTitle] = useState<string | null>(null);
 
-  // Leaving with a change not saved yet: save it, then go. If it can't be saved, the prompt asks.
+  // Leaving with a change not saved yet: save it, then go. If it can't be saved, the prompt asks
+  // (the save's error shows it); if it's still changing, the way out is dropped, to try again.
   const asking = ed.guard.asking;
   useEffect(() => {
     if (!asking || ed.save === "error" || ed.save === "conflict") return;
     let live = true;
-    void ed.saveNow().then((ok) => live && ok && ed.guard.leave());
+    void ed.saveNow().then((ok) => {
+      if (!live) return;
+      if (ok) ed.guard.leave();
+      else if (!ed.saveFailed()) ed.guard.stay();
+    });
     return () => {
       live = false;
     };

@@ -53,9 +53,12 @@ async function startSession(gpu: boolean, say: (label: string) => void): Promise
   say("Starting the AI upscaler");
   if (gpu) {
     const ort = await import("yama-ort-webgpu");
-    // The runtime and its glue, checked, handed over from memory: nothing else is loaded.
-    const glue = await pinned(AI_GLUE, say, "GPU runtime's loader");
-    ort.env.wasm.wasmBinary = await pinned(AI_RUNTIME, say, "GPU runtime");
+    // The runtime and its glue, checked, handed over from memory: nothing else is loaded. Only the
+    // GPU needs them, so if either won't download (or isn't the pinned file) the CPU runtime,
+    // built into Yama, takes over: a plain error, which the page moves to the CPU.
+    const gpuOnly = <T,>(p: Promise<T>) => p.catch((e: unknown) => Promise.reject(new Error(e instanceof Error ? e.message : String(e))));
+    const glue = await gpuOnly(pinned(AI_GLUE, say, "GPU runtime's loader"));
+    ort.env.wasm.wasmBinary = await gpuOnly(pinned(AI_RUNTIME, say, "GPU runtime"));
     ort.env.wasm.wasmPaths = { mjs: URL.createObjectURL(new Blob([glue as BlobPart], { type: "text/javascript" })) };
     ort.env.wasm.numThreads = 1;
     ort.env.logLevel = "error";
@@ -190,8 +193,9 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
     post({ id, done }, [done.pixels]);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    // The GPU failed (its runtime wouldn't start, or the device was lost mid-picture): the page
-    // moves the job to a CPU worker. A download that isn't the pinned file fails as it is.
+    // The GPU failed (its runtime wouldn't start or download, or the device was lost
+    // mid-picture): the page moves the job to a CPU worker. The model, which the CPU needs too,
+    // failing to download (or not being the pinned file) fails as it is.
     const gpuFailed = gpu && job.method === "ai" && !(err instanceof Integrity) && !(err instanceof Download);
     // A session that failed is never reused: the next picture starts afresh.
     if (job.method === "ai") session = null;

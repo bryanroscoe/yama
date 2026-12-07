@@ -577,9 +577,11 @@ are fixed in the same change.
 - **Upscaling to the PDF's resolution, 1200 dpi by default.** Below it, a picture is brought up
   (`web/src/print/upscale.worker.ts`, off the page's thread): Lanczos (the standard sharp
   resampler, `resample.ts`), the browser's bicubic, or AI (the default: Real-ESRGAN's
-  realesr-general-x4v3, BSD-3, for pictures under 600 dpi; Lanczos above). The AI runs in the
-  browser with onnxruntime-web, on the GPU (WebGPU) where it can, else on the CPU (about 40 s a
-  Scryfall picture). Neither the model (4.9 MB) nor the GPU runtime (28.7 MB, 6 MB compressed) is
+  realesr-general-x4v3, BSD-3, for pictures under 600 dpi and 3 million pixels: it makes one four
+  times the size first, more memory than a phone's tab has past that; Lanczos for the rest). The AI
+  runs in the browser with onnxruntime-web, on the GPU (WebGPU) where it can, else on the CPU (about
+  40 s a Scryfall picture; also when the GPU runtime won't download, as the CPU's is in Yama's
+  build). Neither the model (4.9 MB) nor the GPU runtime (28.7 MB, 6 MB compressed) is
   in Yama's build, which would add them to every Android web update: the first AI upscale downloads
   them from Hugging Face (a commit, not a branch) and jsDelivr (onnxruntime-web at the installed
   version), checks each by SHA-256 and keeps it in the Cache API (`yama-upscale-v1`, kept by the

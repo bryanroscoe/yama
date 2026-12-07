@@ -28,7 +28,8 @@ vi.mock("./stamps", () => ({
 }));
 
 const { mpcOrderOf, readRange } = await import("./ExportDialog");
-const { addLines, fillPictures, linesFromText, stampPass, withStampPass } = await import("./fill");
+const { addLines, fillPictures, linesFromText, stampPass, swappedFaces, withStampPass } = await import("./fill");
+const { uploadCrop, upscaleMethod } = await import("./render");
 const api = await import("./api");
 const settingsOf = (prefer: "mpc" | "scryfall") => ({ prefer, imageOrder: "quality" as const, avoidStamp: true });
 
@@ -88,6 +89,17 @@ describe("adding cards", () => {
     const many = addLines(p, [sol("b", 60), sol("c", 60)]);
     expect(many.cards.map((c) => c.count)).toEqual([100, 21]);
     expect(many.added).toBe(120);
+  });
+
+  it("keeps the person's pick when a line adds to one Yama picked the same picture for", () => {
+    const ref = { src: "mpc" as const, id: "s".repeat(25) };
+    const p = { ...newProject(), cards: [{ id: "a", name: "Sol Ring", count: 1, front: { ...ref, auto: true, stamp: false } }] };
+    const next = addLines(p, [{ id: "b", name: "Sol Ring", count: 1, front: { ...ref, picked: true } }]);
+    expect(next.cards).toHaveLength(1);
+    expect(next.cards[0]!.front).toEqual({ ...ref, picked: true, stamp: false });
+    // Yama's own pick added to the person's: still theirs.
+    const theirs = { ...newProject(), cards: [{ id: "a", name: "Sol Ring", count: 1, front: { ...ref, picked: true } }] };
+    expect(addLines(theirs, [{ id: "b", name: "Sol Ring", count: 1, front: { ...ref, auto: true } }]).cards[0]!.front).toEqual({ ...ref, picked: true });
   });
 
   it("gives a card MPC Autofill's sharpest image of the card as printed, not its first", async () => {
@@ -161,6 +173,23 @@ describe("the holo stamp pass", () => {
     expect(found.get("a:front")?.pick).toMatchObject({ id: "s".repeat(25), stamp: true });
   });
 
+  it("never swaps for a picture more than a step below, even ranked by most picked", async () => {
+    stamps.clear();
+    stamps.set("s".repeat(25), true).set("p".repeat(25), false).set("u".repeat(25), false);
+    const p = { ...project(), settings: { ...project().settings, imageOrder: "popular" as const } };
+    const list = (name: string) => (name === "Sol Ring" ? [img("s", 1200), { ...img("p", 300), picks: 50 }, img("u", 800)] : undefined);
+    const found = await stampPass(p, list);
+    expect(found.get("a:front")?.pick).toMatchObject({ id: "u".repeat(25), stamp: false });
+  });
+
+  it("counts each face swapped", () => {
+    const p = project();
+    p.cards[0]!.back = { src: "mpc", id: "b".repeat(25) };
+    const after = { ...p, cards: p.cards.map((c, i) => (i === 0 ? { ...c, front: { src: "mpc" as const, id: "x".repeat(25) }, back: { src: "mpc" as const, id: "y".repeat(25) } } : c)) };
+    expect(swappedFaces(p, after)).toBe(2);
+    expect(swappedFaces(p, p)).toBe(0);
+  });
+
   it("only records stamps when the project doesn't avoid them", async () => {
     stamps.clear();
     stamps.set("s".repeat(25), true).set("u".repeat(25), false);
@@ -221,5 +250,27 @@ describe("a MakePlayingCards order from a project", () => {
     // Every card has its own back: one of them stands as MakePlayingCards' common back.
     const own = { ...base(), back: null, cards: [{ id: "x", name: "Sol Ring", count: 1, front: { src: "mpc" as const, id: "s".repeat(25) }, back: { src: "mpc" as const, id: "k".repeat(25) } }] };
     expect(mpcOrderOf(own, "(S30) Standard Smooth", false).order?.cardback).toBe("k".repeat(25));
+  });
+});
+
+describe("redrawing a picture", () => {
+  const magic = { cardW: 63, cardH: 88 };
+  it("never crops an upload shaped like the card, with or without its own bleed", () => {
+    expect(uploadCrop({ width: 630, height: 880 }, magic, 3)).toBeNull();
+    expect(uploadCrop({ width: 690, height: 940 }, magic, 0)).toBeNull();
+    expect(uploadCrop({ width: 720, height: 970 }, magic, 1)).toBeNull();
+  });
+  it("crops a photo of another shape to the card and the bleed asked for, centred", () => {
+    const c = uploadCrop({ width: 4000, height: 3000 }, magic, 3)!;
+    expect(c.h).toBe(3000);
+    expect(c.w / c.h).toBeCloseTo(69 / 94, 3);
+    expect(c.x).toBe(Math.round((4000 - c.w) / 2));
+    expect(c.y).toBe(0);
+  });
+  it("upscales a picture too big for the AI by Lanczos", () => {
+    const s = { dpi: 1200 as const, upscale: "ai" as const };
+    expect(upscaleMethod(400, 1.2e6, s)).toBe("ai");
+    expect(upscaleMethod(400, 6e6, s)).toBe("lanczos");
+    expect(upscaleMethod(1200, 6e6, s)).toBe("none");
   });
 });

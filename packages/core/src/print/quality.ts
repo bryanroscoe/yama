@@ -36,7 +36,7 @@ export const isOdd = (img: { tags?: string[]; name?: string | null }) => !!img.t
 /** What an upscaled scan ranks as. */
 const UPSCALED_SCORE = 600;
 /** What a holo stamp costs an image when the project avoids them: one step down (1200 to 800). */
-const STAMP_COST = 400;
+export const STAMP_COST = 400;
 
 export type Tier = "best" | "great" | "good" | "low";
 

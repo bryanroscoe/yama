@@ -161,6 +161,7 @@ async fn shares_by_link_and_publicly_without_saying_too_much() {
     d["cards"][0]["front"]["source"] = json!("Buy at https://spam.example");
     d["back"]["name"] = json!("Back from https://spam.example");
     d["cards"][2]["nameFromFile"] = json!(true);
+    d["settings"]["profileId"] = json!("profile-home-1");
     let (s, _) = put(&app, &token, PID, json!({"name": "Visit https://spam.example now", "doc": d, "version": 0})).await;
     assert_eq!(s, StatusCode::OK);
 
@@ -180,6 +181,8 @@ async fn shares_by_link_and_publicly_without_saying_too_much() {
     assert_eq!(seen["doc"]["cards"][2]["front"], Value::Null, "an upload isn't shared at all: its key would find it in another account's browser");
     assert_eq!(seen["doc"]["cards"][2]["ownPicture"], json!(["front"]));
     assert!(seen.get("id").is_none() && seen.get("owner_id").is_none());
+    assert_eq!(seen["doc"]["settings"]["page"], "a4", "the sheet's settings are shared");
+    assert!(seen["doc"]["settings"].get("profileId").is_none(), "the owner's profile isn't: its id would tie their shares together");
 
     // Public: listed on the profile, links taken out.
     let (_, shared) = testutil::send(&app, Method::POST, &format!("/api/print/projects/{PID}/share"), Some(&token), Some(json!({"visibility": "public"}))).await;
@@ -307,7 +310,8 @@ async fn keeps_the_accounts_layout_defaults() {
     let (s, v) = testutil::send(&app, Method::PUT, "/api/print/defaults", Some(&token), Some(json!({"settings": {"page": "a4", "bleed": 2}}))).await;
     assert_eq!(s, StatusCode::OK, "{v}");
     let (_, v) = testutil::send(&app, Method::GET, "/api/print/defaults", Some(&token), None).await;
-    assert_eq!(v["settings"], json!({"page": "a4", "bleed": 2}));
+    assert_eq!((&v["settings"]["page"], &v["settings"]["bleed"]), (&json!("a4"), &json!(2)), "{v}");
+    assert!(v["settings"]["profileId"].as_str().is_some_and(|id| id.len() <= 32), "they're the default profile's, naming it: {v}");
     let (s, _) = testutil::send(&app, Method::PUT, "/api/print/defaults", Some(&token), Some(json!({"settings": {"page": {"x": 1}}}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     testutil::send(&app, Method::PUT, "/api/print/defaults", Some(&token), Some(json!({"settings": null}))).await;
@@ -380,6 +384,7 @@ async fn keeps_print_profiles_with_one_default() {
     assert_eq!(home["default"], true);
     let (_, d) = testutil::send(&app, Method::GET, "/api/print/defaults", Some(&token), None).await;
     assert_eq!(d["settings"]["backOffsetX"], 0.8, "the default profile is what new projects start with");
+    assert_eq!(d["settings"]["profileId"], "profile-home-1", "naming it, for the print log");
     let (_, work) = put_profile("profile-work-2", json!({"name": "Office laser", "settings": {"page": "a4"}, "default": true})).await;
     assert_eq!(work["default"], true);
     let (_, list) = testutil::send(&app, Method::GET, "/api/print/profiles", Some(&token), None).await;

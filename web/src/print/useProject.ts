@@ -89,13 +89,19 @@ export function useProjectEditor(id: string) {
     setHistory((h) => (h && h.future.length ? { past: [...h.past, h.now].slice(-STEPS), now: h.future[0]!, future: h.future.slice(1), group: null, at: 0 } : h));
   }, []);
 
+  /** The last save failed (its error is on screen). */
+  const failed = useRef(false);
   /** A save to send once the one on its way is answered: a change (or an undo) made meanwhile. */
   const again = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  /** Save what's on screen, after any save already on its way (so it names the version that one made). */
-  const flush = useCallback(async () => {
+  /**
+   * Save what's on screen, after any save already on its way (so it names the version that one
+   * made). False when a save failed or meets a conflict.
+   */
+  const flush = useCallback(async (): Promise<boolean> => {
     while (saving.current) await saving.current;
-    if (!unsaved() || conflict.current || !latest.current) return;
+    if (conflict.current) return false;
+    if (!unsaved() || !latest.current) return true;
     const p = latest.current;
     setSave("saving");
     let ok = false;
@@ -109,7 +115,9 @@ export function useProjectEditor(id: string) {
         setSaveError(null);
         setSave(unsaved() ? "waiting" : "saved");
         ok = true;
+        failed.current = false;
       } catch (e) {
+        failed.current = true;
         setSaveError(e);
         conflict.current = e instanceof ApiError && e.status === 409;
         setSave(conflict.current ? "conflict" : "error");
@@ -126,6 +134,7 @@ export function useProjectEditor(id: string) {
       if (again.current) clearTimeout(again.current);
       again.current = setTimeout(() => void flushRef.current(), SAVE_MS);
     }
+    return ok;
   }, [id, qc]);
 
   // Save a moment after each change, unless a conflict is waiting for an answer. A failed save
@@ -176,6 +185,7 @@ export function useProjectEditor(id: string) {
       version.current = f.version;
       latest.current = stored.current = p;
       conflict.current = false;
+      failed.current = false;
       qc.setQueryData(projectKey(id), f);
       setHistory(fresh(p));
       setSave("saved");
@@ -199,11 +209,19 @@ export function useProjectEditor(id: string) {
     }
   }, [id, flush]);
 
-  /** Save now, and say whether everything on screen is saved (sharing shares only saved work). */
+  /**
+   * Save now, and say whether everything on screen is saved (sharing shares only saved work): a
+   * change made while a save was on its way is saved next, a few times at most.
+   */
   const saveNow = useCallback(async () => {
-    if (again.current) clearTimeout(again.current);
-    await flush();
-    return !unsaved() && !conflict.current;
+    for (let i = 0; i < 5; i++) {
+      if (again.current) clearTimeout(again.current);
+      if (!(await flush())) return false;
+      if (!unsaved()) return true;
+      // The change's render puts it in `latest`; let it.
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    return false;
   }, [flush]);
 
   return {
@@ -219,6 +237,8 @@ export function useProjectEditor(id: string) {
     saveError,
     retrySave: flush,
     saveNow,
+    /** The last save failed or met a conflict. */
+    saveFailed: () => failed.current || conflict.current,
     /** The saved version this copy builds on. */
     version: () => version.current,
     takeSaved,

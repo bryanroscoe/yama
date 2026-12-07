@@ -61,10 +61,19 @@ pub async fn list(pool: &SqlitePool, owner: &str) -> AppResult<Vec<Value>> {
     Ok(rows.iter().map(Row::to_json).collect())
 }
 
-/// The settings a new project starts with: the default profile's, else none (Yama's own).
+/// The settings a new project starts with: the default profile's, naming it (`profileId`, so the
+/// print log names the profile even if another later has the same settings), else none (Yama's own).
 pub async fn default_settings(pool: &SqlitePool, owner: &str) -> AppResult<Option<Value>> {
-    let found: Option<(String,)> = sqlx::query_as("SELECT settings FROM print_profiles WHERE owner_id = ? AND is_default = 1").bind(owner).fetch_optional(pool).await?;
-    Ok(found.and_then(|(s,)| serde_json::from_str(&s).ok()))
+    let found: Option<(String, String)> = sqlx::query_as("SELECT id, settings FROM print_profiles WHERE owner_id = ? AND is_default = 1").bind(owner).fetch_optional(pool).await?;
+    Ok(found.and_then(|(id, s)| {
+        let mut v: Value = serde_json::from_str(&s).ok()?;
+        if let Some(o) = v.as_object_mut()
+            && id.len() <= 32
+        {
+            o.insert("profileId".into(), json!(id));
+        }
+        Some(v)
+    }))
 }
 
 /// A profile as sent.
@@ -129,7 +138,14 @@ pub async fn put(pool: &SqlitePool, owner: &str, id: &str, p: &Profile) -> AppRe
     .bind(id)
     .bind(owner)
     .bind(&p.name)
-    .bind(p.settings.to_string())
+    .bind({
+        // A profile is the settings, never a pointer to a profile (a project's settings name theirs).
+        let mut settings = p.settings.clone();
+        if let Some(o) = settings.as_object_mut() {
+            o.remove("profileId");
+        }
+        settings.to_string()
+    })
     .bind(&p.printer)
     .bind(&p.paper)
     .bind(&p.notes)

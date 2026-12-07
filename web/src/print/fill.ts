@@ -3,7 +3,7 @@
 // other when the first has none. And the holo stamp pass: each MPC Autofill picture looked at,
 // and one with a stamp swapped for a stamp-free one as good, or a step down (stamps.ts).
 import type { MpcImage } from "@yama/core/plan";
-import { imageKey, MAX_CARDS, MAX_COPIES, needsBack, parsePrintList, rankImages, type ImageRef, type MpcRef, type PrintCard, type PrintLine, type PrintProject, type PrintSettings } from "@yama/core/print";
+import { imageKey, MAX_CARDS, MAX_COPIES, needsBack, parsePrintList, qualityScore, rankImages, STAMP_COST, type ImageRef, type MpcRef, type PrintCard, type PrintLine, type PrintProject, type PrintSettings } from "@yama/core/print";
 import { resolveCards, searchMpc, type MpcAnswer, type Resolved } from "./api";
 import { checkStamp, knownStamp } from "./stamps";
 
@@ -114,6 +114,20 @@ export async function fillPictures(
 const sameRef = (a: ImageRef | null | undefined, b: ImageRef | null | undefined) => (a && b ? imageKey(a) === imageKey(b) : !a && !b);
 
 /**
+ * The face a merged line keeps: the same picture either way, but when the added line's is the
+ * person's pick (chosen by hand, or in an MPC Autofill order), it stays theirs: the holo stamp
+ * pass may no longer swap it. What's known of its stamp is kept.
+ */
+function mergedRef<T extends ImageRef | null | undefined>(was: T, add: T): T {
+  if (!was || !add || add.src === "upload" || !add.picked || (was.src !== "upload" && was.picked)) return was;
+  if (was.src === "mpc" && add.src === "mpc") {
+    const { auto: _auto, ...rest } = was;
+    return { ...rest, ...add, stamp: add.stamp ?? was.stamp, picked: true } as T;
+  }
+  return add;
+}
+
+/**
  * Add lines to a project: a line for a card already there with the same pictures adds to its
  * count (past 100 copies, the rest make a new line), the rest go at the end. Stops at the
  * project's limits; `added` says how many copies went in.
@@ -127,7 +141,7 @@ export function addLines(p: PrintProject, add: PrintCard[]): PrintProject & { ad
     if (same >= 0) {
       const c = cards[same]!;
       const fits = Math.min(left, MAX_COPIES - c.count);
-      cards[same] = { ...c, count: c.count + fits };
+      cards[same] = { ...c, front: mergedRef(c.front, a.front), back: mergedRef(c.back, a.back), count: c.count + fits };
       left -= fits;
       added += fits;
     }
@@ -204,9 +218,11 @@ export async function stampPass(
         if ((await checkStamp(img.id)) === false) break;
       }
       // The best among those known to have no stamp, and the picture it has now: never one
-      // stamped image (or one that couldn't be looked at) for another.
+      // stamped image (or one that couldn't be looked at) for another, and never more than a
+      // step down from it, whatever the order (most picked could otherwise trade 1200 dpi for 300).
+      const floor = qualityScore(list.find((img) => img.id === f.ref.id) ?? f.ref) - STAMP_COST;
       const best = ranked(
-        list.filter((img) => img.id === f.ref.id || knownStamp(img.id) === false),
+        list.filter((img) => img.id === f.ref.id || (knownStamp(img.id) === false && qualityScore(img) >= floor)),
         p.settings,
       )[0];
       if (best && best.id !== f.ref.id) pick = fromMpc(best);
@@ -239,4 +255,17 @@ export function withStampPass(p: PrintProject, found: Map<string, Looked>, was: 
     return next;
   });
   return changed ? { ...p, cards } : p;
+}
+
+/** How many faces' MPC Autofill pictures differ between a project and a later copy of it (lines matched in order). */
+export function swappedFaces(before: PrintProject, after: PrintProject): number {
+  let n = 0;
+  after.cards.forEach((c, i) => {
+    for (const f of ["front", "back"] as const) {
+      const a = c[f];
+      const b = before.cards[i]?.[f];
+      if (a?.src === "mpc" && b?.src === "mpc" && a.id !== b.id) n++;
+    }
+  });
+  return n;
 }

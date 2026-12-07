@@ -299,8 +299,7 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         None => uuid::Uuid::new_v4().simple().to_string(),
     };
     if op.is_some() && print::read(pool, &user.id, &id).await.is_ok() {
-        // Made before; the status asked for goes in if the first call stopped short of it.
-        print::set_status(pool, &user.id, &id, status).await?;
+        // Made before: answered as it is now (a status changed since stays changed).
         return Ok(format!("That print project was already made (id {id}); nothing new was made.\n{}", detail(pool, &user.id, &id).await?));
     }
     // What to print: a deck's commanders and main deck, or the list given.
@@ -373,7 +372,11 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         mpc_note = Some("MPC Autofill isn't reachable from this server, so pictures come from Scryfall.");
         None
     } else {
-        // MPC Autofill takes so many names in one search; the rest get Scryfall's pictures.
+        // Each name once, then MPC Autofill's limit; the rest get Scryfall's pictures.
+        let mut seen = std::collections::HashSet::new();
+        names.retain(|n| seen.insert(n.to_lowercase()));
+        let mut seen = std::collections::HashSet::new();
+        tokens.retain(|n| seen.insert(n.to_lowercase()));
         names.truncate(mpc::MAX_NAMES);
         tokens.truncate(mpc::MAX_NAMES - names.len());
         st.limits.mpc_images.check_user_n(user, mpc::search_cost(mpc::MPCFILL, &names, &tokens))?;
@@ -439,7 +442,6 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     match print::save(pool, &user.id, &id, &name, &doc, copies, Base::New, deck_id.as_deref()).await {
         // The same op_id sent twice at once: the other call made it.
         Err(AppError::Conflict(_)) if op.is_some() => {
-            print::set_status(pool, &user.id, &id, status).await?;
             return Ok(format!("That print project was already made (id {id}); nothing new was made.\n{}", detail(pool, &user.id, &id).await?));
         }
         other => other?,
@@ -537,5 +539,28 @@ mod tests {
         assert!(err);
         let (err, _) = call(&app, &b_key, "get_print_projects", json!({"project": "proj-secret-1"})).await;
         assert!(err);
+    }
+
+    #[tokio::test]
+    async fn a_retried_make_makes_one_project_and_leaves_its_status_alone() {
+        // Offline: no search goes to MPC Autofill from a test.
+        let mut cfg = crate::testutil::config();
+        cfg.offline = true;
+        let st = crate::testutil::state_with(cfg, crate::db::test_pool().await).await;
+        let pool = st.pool.clone();
+        let app = crate::routes::app(st);
+        let (a, session) = power_user(&pool, "maker@example.com").await;
+        let key = super::super::tests::key(&app, &session, Some("mcp")).await;
+        let ask = json!({"op_id": "make-once-0001", "name": "Retry me", "cards": [{"card": "Sol Ring", "qty": 2}, {"card": "sol ring"}]});
+        let (err, made) = call(&app, &key, "make_print_project", ask.clone()).await;
+        assert!(!err, "{made}");
+        let (id,): (String,) = sqlx::query_as("SELECT id FROM print_projects WHERE owner_id = ?").bind(&a).fetch_one(&pool).await.unwrap();
+        let (err, _) = call(&app, &key, "update_print_project", json!({"project": id, "status": "done"})).await;
+        assert!(!err);
+        // The same call again (a client retrying after a lost answer): nothing new, and still done.
+        let (err, again) = call(&app, &key, "make_print_project", ask).await;
+        assert!(!err && again.contains("already made"), "{again}");
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, status FROM print_projects WHERE owner_id = ?").bind(&a).fetch_all(&pool).await.unwrap();
+        assert_eq!(rows, vec![(id, "done".to_string())]);
     }
 }

@@ -98,28 +98,26 @@ impl RateLimiter {
         if user.is_admin { Ok(()) } else { self.check(&user.id) }
     }
 
-    /// `n` hits at once for an account (admins left out): all counted, or none and a 429, so a
-    /// refused request doesn't use up what's left of the allowance.
+    /// `n` hits at once for an account (admins left out): all counted, or none and a 429, checked
+    /// and counted under one lock, so two requests at once can't both spend what's left.
     pub fn check_user_n(&self, user: &User, n: usize) -> AppResult<()> {
         if user.is_admin || n == 0 {
             return Ok(());
         }
         let now = Instant::now();
-        {
-            let hits = self.hits.lock().unwrap_or_else(|e| e.into_inner());
-            let used = hits.get(&user.id).map_or(0, |q| q.iter().filter(|t| now.saturating_duration_since(**t) < self.window).count());
-            if used + n > self.max {
-                drop(hits);
-                // Says how long to wait, as a single refused hit does.
-                return self.allows(&user.id).and(Err(AppError::TooManyRequests {
-                    message: format!("That needs {n} of your {} {} in {} minutes; try again later or with fewer cards.", self.max, self.what, self.window.as_secs() / 60),
-                    retry_after: self.window.as_secs(),
-                }));
-            }
+        let mut hits = self.hits.lock().unwrap_or_else(|e| e.into_inner());
+        let q = hits.entry(user.id.clone()).or_default();
+        while q.front().is_some_and(|t| now.saturating_duration_since(*t) >= self.window) {
+            q.pop_front();
         }
-        for _ in 0..n {
-            self.record(&user.id);
+        if q.len() + n > self.max {
+            let wait = q.front().map_or(self.window, |t| self.window.saturating_sub(now.saturating_duration_since(*t)));
+            return Err(AppError::TooManyRequests {
+                message: format!("That needs {n} of your {} {} in {} minutes; try again in {} minutes or with fewer cards.", self.max, self.what, self.window.as_secs() / 60, wait.as_secs().div_ceil(60).max(1)),
+                retry_after: wait.as_secs().max(1),
+            });
         }
+        q.extend(std::iter::repeat_n(now, n));
         Ok(())
     }
 
@@ -447,6 +445,21 @@ mod tests {
         l.check_at("a", t0 + Duration::from_secs(600), true).unwrap();
         assert!(l.check_at("a", t0 + Duration::from_secs(600), true).is_err());
         l.check_at("a", t0 + Duration::from_secs(602), true).unwrap();
+    }
+
+    #[test]
+    fn a_weighted_hit_counts_all_or_nothing() {
+        let l = RateLimiter::new("card searches", 10, Duration::from_secs(600));
+        let user = |admin: bool| crate::auth::User { id: "u1".into(), email: "u@example.com".into(), display_name: "U".into(), is_admin: admin, limited: false, power: false, guest: false };
+        l.check_user_n(&user(false), 6).unwrap();
+        // Five more don't fit in what's left (four): none of them are counted.
+        assert!(matches!(l.check_user_n(&user(false), 5), Err(AppError::TooManyRequests { .. })));
+        assert_eq!(l.used("u1"), 6);
+        l.check_user_n(&user(false), 4).unwrap();
+        assert_eq!(l.used("u1"), 10);
+        assert!(l.check_user_n(&user(false), 1).is_err());
+        l.check_user_n(&user(true), 50).unwrap();
+        assert_eq!(l.used("u1"), 10, "an admin's searches aren't counted");
     }
 
     #[test]

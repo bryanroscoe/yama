@@ -148,35 +148,59 @@ export interface RedrawOptions {
   onProgress?: (label: string) => void;
 }
 
+/** The most pixels a picture is brought up to (a 1200 dpi Magic card with 3 mm of bleed is about 14.5 million). */
+const MAX_PIXELS = 24e6;
+/**
+ * The largest picture the AI upscales: it makes one four times the size before it's brought down
+ * (48 million pixels, 192 MB, past which a phone's tab runs out of memory), and a picture that
+ * big upscales well by Lanczos. A 500 dpi Magic card is about 2.5 million.
+ */
+export const AI_MAX_PIXELS = 3e6;
+
+/**
+ * The part of an upload of another shape (a wide photo) that can land on the card and the bleed
+ * asked for, centred; null for one shaped like the card with up to MAX_BLEED_MM of bleed (within
+ * 1%), which is the card as it is: ownCard finds its bleed.
+ */
+export function uploadCrop(img: { width: number; height: number }, s: Pick<PrintSettings, "cardW" | "cardH">, bleed: number): { x: number; y: number; w: number; h: number } | null {
+  const shaped = (b: number) => (s.cardW + 2 * b) / (s.cardH + 2 * b);
+  const [lo, hi] = [shaped(0), shaped(MAX_BLEED_MM)].sort((a, b) => a - b) as [number, number];
+  const have = img.width / img.height;
+  if (have >= lo * 0.99 && have <= hi * 1.01) return null;
+  const want = shaped(Math.min(bleed, MAX_BLEED_MM));
+  const w = have > want ? Math.round(img.height * want) : img.width;
+  const h = have > want ? img.height : Math.round(img.width / want);
+  return { x: Math.round((img.width - w) / 2), y: Math.round((img.height - h) / 2), w, h };
+}
+
+/** How a picture is brought up: the project's way, but Lanczos for one too big for the AI. */
+export function upscaleMethod(dpi: number, pixels: number, s: Pick<PrintSettings, "dpi" | "upscale">): Upscale {
+  const asked = upscaleFor(dpi, s);
+  return asked === "ai" && pixels > AI_MAX_PIXELS ? "lanczos" : asked;
+}
+
 /**
  * Draw a picture with exactly `bleed` mm around its card: the picture's own bleed where it has
  * some, the rest made by stretching its edge pixels outward, mirroring them, or black. A picture
  * below the PDF's resolution is brought up to it the project's way (upscale.worker.ts); one above
  * is brought down. A picture of another shape is cropped, centred, to fill the card.
  */
-/** The most pixels a picture is brought up to (a 1200 dpi Magic card with 3 mm of bleed is about 14.5 million). */
-const MAX_PIXELS = 24e6;
-
 export async function redraw(blob: Blob, s: PrintSettings, bleed: number, opts: RedrawOptions): Promise<Omit<Ready, "key">> {
   // The browser turns a photo the way its EXIF says.
   let img = await createImageBitmap(blob);
   // A picture of another shape (a wide photo) is cropped first to what can land on the card and
-  // its bleed, so the rest isn't upscaled only to be thrown away.
-  if (opts.source === "upload") {
-    const want = (s.cardW + 2 * bleed) / (s.cardH + 2 * bleed);
-    const have = img.width / img.height;
-    if (Math.abs(have - want) / want > 0.02) {
-      const w = have > want ? Math.round(img.height * want) : img.width;
-      const h = have > want ? img.height : Math.round(img.width / want);
-      const cropped = await createImageBitmap(img, Math.round((img.width - w) / 2), Math.round((img.height - h) / 2), w, h);
-      img.close();
-      img = cropped;
-    }
+  // its bleed, so the rest isn't upscaled only to be thrown away. One shaped like the card with
+  // up to MAX_BLEED_MM of bleed is the card as it is (ownCard finds its bleed), never cropped.
+  const crop = opts.source === "upload" ? uploadCrop(img, s, bleed) : null;
+  if (crop) {
+    const cropped = await createImageBitmap(img, crop.x, crop.y, crop.w, crop.h);
+    img.close();
+    img = cropped;
   }
   try {
     const own = ownCard(img, opts.source, s);
     const fill = s.bleedFill === "black" ? "#000" : edgeColor(img);
-    const upscaled = upscaleFor(own.dpi, s);
+    const upscaled = upscaleMethod(own.dpi, img.width * img.height, s);
     const colour = changesColour(s) ? { brightness: s.brightness, contrast: s.contrast, saturation: s.saturation, gamma: s.gamma } : null;
     let covered = false;
     let engine: Ready["engine"] = null;

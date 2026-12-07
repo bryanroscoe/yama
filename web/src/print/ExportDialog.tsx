@@ -171,9 +171,6 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   const g = grid(s);
   const all = paginate(project.cards, s, g);
   const sheets = all.length;
-  // What the back pages actually show, slot by slot (a back face beside its front leaves the card back behind both).
-  const backs = all.flat().map((pl) => pictureAt(project, pl, "back"));
-  const hasBacks = backs.some(Boolean);
   const [mode, setMode] = useState<PrintMode>("fronts");
   const [range, setRange] = useState("");
   const [busy, setBusy] = useState<Progress | null>(null);
@@ -183,7 +180,9 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   const stop = useRef<AbortController | null>(null);
   const pages = readRange(range, sheets);
   const missing = pages ? missingFaces(project, mode, pages) : [];
-  const noBack = mode !== "fronts" && backs.some((b) => !b);
+  // What the chosen sheets' backs actually show, card by card (a back face beside its front leaves the card back behind both).
+  const backs = (pages ?? []).flatMap((i) => all[i] ?? []).map((pl) => pictureAt(project, pl, "back"));
+  const blankBacks = mode === "fronts" ? 0 : backs.filter((b) => !b).length;
   const [withIds, setWithIds] = useState(true);
   const [zipBacks, setZipBacks] = useState(true);
   const [stock, setStock] = useState<MpcStock>(MPC_DEFAULT_STOCK);
@@ -284,8 +283,14 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
       />
       {mode === "duplex" && <p className="small dim">Each sheet's fronts, then its backs, mirrored to land behind them on a duplex printer turning on its {s.flip} edge. Print the alignment test first.</p>}
       {mode === "backs" && <p className="small dim">The backs alone, mirrored, to print on the other side of sheets you've already printed.</p>}
-      {mode !== "fronts" && !hasBacks && <p className="small"><StatusPill tone="warn">Check</StatusPill> No card back is chosen and no card has a back face, so the backs come out blank.</p>}
-      {mode !== "fronts" && hasBacks && noBack && <p className="small dim">Cards with no back of their own and no card back chosen leave their backs blank.</p>}
+      {blankBacks > 0 && (
+        <p className="small">
+          <StatusPill tone="warn">Check</StatusPill>{" "}
+          {blankBacks === backs.length
+            ? `No card on ${pages!.length === sheets ? "these sheets" : "the sheets chosen"} has a back to print: choose a Card back under the card list, or their backs come out blank.`
+            : `${blankBacks} ${blankBacks === 1 ? "card has" : "cards have"} no back face of ${blankBacks === 1 ? "its" : "their"} own and no card back is chosen: ${blankBacks === 1 ? "its back comes" : "their backs come"} out blank. Choose a Card back under the card list to fill them.`}
+        </p>
+      )}
       {sheets > 1 && (
         <Field label={`Sheets (1 to ${sheets}; blank for all)`} error={pages ? undefined : "Write sheets like 1-3, 5"}>
           <input value={range} onChange={(e) => setRange(e.target.value)} placeholder={`1-${sheets}`} disabled={!!busy} />
