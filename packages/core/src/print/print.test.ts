@@ -96,7 +96,8 @@ describe("the grid", () => {
   it("says when moving the grid or the backs takes cards off the page", () => {
     expect(grid(settings({ offsetX: 30 })).problem).toMatch(/run off the page/);
     expect(grid(settings({ offsetX: 4 })).problem).toBeNull();
-    expect(grid(settings({ backOffsetY: -10 })).problem).toMatch(/backs run off/);
+    expect(grid(settings({ backOffsetY: -10 })).problem).toBeNull();
+    expect(grid(settings({ backOffsetY: -10 })).backProblem).toMatch(/backs run off/);
   });
 
   it("pages the copies in print order past the empty slots", () => {
@@ -213,7 +214,7 @@ describe("the PDF", () => {
     expect(pages[1]!.ops.filter((o) => o.op === "image").length).toBe(3);
     const bytes = join(writePdf(pages, images, { title: "Ink & Paper" }) as Uint8Array[]);
     const text = latin(bytes);
-    expect(text.startsWith("%PDF-1.4\n")).toBe(true);
+    expect(text.startsWith("%PDF-1.7\n")).toBe(true);
     const xref = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(text)![1]);
     expect(text.slice(xref, xref + 4)).toBe("xref");
     const entries = [...text.slice(xref).matchAll(/^(\d{10}) 00000 n $/gm)].map((m) => Number(m[1]));
@@ -254,7 +255,8 @@ describe("the PDF", () => {
   it("makes a two-page alignment test", () => {
     const pages = alignmentPages(settings());
     expect(pages.length).toBe(2);
-    expect(pages[0]!.ops.length).toBe(pages[1]!.ops.length);
+    // The front also has the 50 mm ruler: its line, 11 ticks and a caption.
+    expect(pages[0]!.ops.length).toBe(pages[1]!.ops.length + 13);
   });
 
   it("asks for pictures only on the sheets being printed", () => {
@@ -348,7 +350,7 @@ describe("storage", () => {
     ]);
     expect(clean.cards[1]!.colors).toBe("GU");
     expect(clean.back).toBeNull();
-    expect([clean.settings.pageW, clean.settings.dpi, clean.settings.guideColor, clean.settings.columns, clean.settings.skip]).toEqual([210, 800, "#808080", null, [1, 3]]);
+    expect([clean.settings.pageW, clean.settings.dpi, clean.settings.guideColor, clean.settings.columns, clean.settings.skip]).toEqual([210, 1200, "#808080", null, [1, 3]]);
     expect("extra" in clean).toBe(false);
   });
 

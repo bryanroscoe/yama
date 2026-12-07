@@ -62,6 +62,15 @@ const MAX_REASON: usize = 500;
 pub(crate) enum Target<'a> {
     Deck { id: &'a str, owner: &'a str },
     Profile { owner: &'a str },
+    /// Shared proxy sheets: filed as a profile report against the owner, its details naming the
+    /// sheets' link (`/print/s/<token>`), and capped per link, so one project's open reports don't
+    /// use up the allowance for the owner's profile or their other sheets.
+    Print { owner: &'a str, token: &'a str },
+}
+
+/// How a proxy sheets report's details name the sheets (sharing/report.rs writes them so).
+pub(crate) fn print_marker(token: &str) -> String {
+    format!(" at /print/s/{token}")
 }
 
 /// The reporter's note as stored: trimmed, without control characters (line breaks stay), cut
@@ -81,20 +90,25 @@ pub(crate) async fn file_report(pool: &SqlitePool, target: Target<'_>, reason: &
         return Err(AppError::bad("pick what's wrong with the page"));
     }
     let details = details_text(details);
-    let (kind, owner, deck) = match target {
-        Target::Deck { id, owner } => ("deck", owner, Some(id)),
-        Target::Profile { owner } => ("profile", owner, None),
+    let (kind, owner, deck, sheets) = match target {
+        Target::Deck { id, owner } => ("deck", owner, Some(id), None),
+        Target::Profile { owner } => ("profile", owner, None, None),
+        Target::Print { owner, token } => ("profile", owner, None, Some(print_marker(token))),
     };
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    // A profile's open reports and each shared sheet's are counted apart (Target::Print).
     let (open, same): (i64, i64) = sqlx::query_as(
         "SELECT COUNT(*), COALESCE(SUM(reason = ?1 AND COALESCE(details, '') = COALESCE(?2, '')), 0) FROM content_reports
-          WHERE resolved_at IS NULL AND kind = ?3 AND owner_id = ?4 AND COALESCE(deck_id, '') = COALESCE(?5, '')",
+          WHERE resolved_at IS NULL AND kind = ?3 AND owner_id = ?4 AND COALESCE(deck_id, '') = COALESCE(?5, '')
+            AND (?3 != 'profile' OR (CASE WHEN ?6 IS NULL THEN COALESCE(details, '') NOT LIKE 'Proxy sheets %' || ' at /print/s/%'
+                                          ELSE instr(COALESCE(details, ''), ?6) > 0 END))",
     )
     .bind(reason)
     .bind(&details)
     .bind(kind)
     .bind(owner)
     .bind(deck)
+    .bind(sheets)
     .fetch_one(&mut *tx)
     .await?;
     let store = open < MAX_OPEN_PER_TARGET && same == 0;

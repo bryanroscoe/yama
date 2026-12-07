@@ -28,6 +28,14 @@ async fn put(app: &axum::Router, token: &str, id: &str, body: Value) -> (StatusC
     testutil::send(app, Method::PUT, &format!("/api/print/projects/{id}"), Some(token), Some(body)).await
 }
 
+async fn share_req(app: &axum::Router, token: &str, body: Value) -> (StatusCode, Value) {
+    testutil::send(app, Method::POST, &format!("/api/print/projects/{PID}/share"), Some(token), Some(body)).await
+}
+
+async fn profile_req(app: &axum::Router, token: &str, id: &str, body: Value) -> (StatusCode, Value) {
+    testutil::send(app, Method::PUT, &format!("/api/print/profiles/{id}"), Some(token), Some(body)).await
+}
+
 #[test]
 fn a_document_keeps_only_what_a_project_may_hold() {
     let mut d = doc();
@@ -65,11 +73,22 @@ fn a_document_keeps_only_what_a_project_may_hold() {
     let mut d = doc();
     d["cards"][1]["id"] = json!("a");
     assert!(clean_doc(&d).is_err(), "a line id used twice");
-    for s in [json!({"page": {"nested": 1}}), json!({"bad key": 1}), json!({"page": "x".repeat(40)}), json!({"skip": [1, 9999]}), json!("letter")] {
+    for s in [json!({"page": {"nested": 1}}), json!({"page": "x".repeat(40)}), json!({"skip": [1, 9999]}), json!("letter")] {
         let mut d = doc();
         d["settings"] = s.clone();
         assert!(clean_doc(&d).is_err(), "{s}");
     }
+    // Only Yama's own settings are kept: anything else (free text a public page would show) goes.
+    let mut d = doc();
+    d["settings"] = json!({"page": "a4", "bad key": 1, "ad": "https://spam.example", "dpi": 1200, "upscale": "ai"});
+    assert_eq!(clean_doc(&d).unwrap().0["settings"], json!({"page": "a4", "dpi": 1200, "upscale": "ai"}));
+    // A picture's quality facts, its holo stamp and whether it was picked by hand are kept.
+    let mut d = doc();
+    d["cards"][0]["front"] = json!({"src": "mpc", "id": SOL, "dpi": 800, "size": 1234, "tags": ["Upscaled Scan", "Upscaled Scan", "x".repeat(41)], "stamp": false, "picked": true});
+    d["cards"][2]["front"]["dpi"] = json!(420);
+    let clean = clean_doc(&d).unwrap().0;
+    assert_eq!(clean["cards"][0]["front"], json!({"src": "mpc", "id": SOL, "dpi": 800, "size": 1234, "tags": ["Upscaled Scan"], "stamp": false, "picked": true}));
+    assert_eq!(clean["cards"][2]["front"]["dpi"], 420);
     let many: Vec<Value> = (0..=MAX_CARDS).map(|i| json!({"id": format!("c{i}"), "name": "Island", "count": 1})).collect();
     assert!(clean_doc(&json!({"cards": many})).is_err());
 }
@@ -136,6 +155,7 @@ async fn shares_by_link_and_publicly_without_saying_too_much() {
     sqlx::query("UPDATE users SET handle = 'proxyfan' WHERE id = ?").bind(&owner).execute(&pool).await.unwrap();
     let mut d = doc();
     d["cards"][0]["name"] = json!("Sol Ring https://spam.example");
+    d["cards"][0]["type"] = json!("Artifact https://spam.example");
     d["cards"][2]["name"] = json!("Pat Smith - 123 Main Street");
     d["cards"][0]["front"]["source"] = json!("Buy at https://spam.example");
     d["back"]["name"] = json!("Back from https://spam.example");
@@ -156,7 +176,8 @@ async fn shares_by_link_and_publicly_without_saying_too_much() {
     assert_eq!(seen["name"], "Visit https://spam.example now", "a link share keeps its links for the friends it was sent to");
     assert!(seen["doc"]["cards"][2]["front"].get("name").is_none(), "an upload's file name isn't shown");
     assert_eq!(seen["doc"]["cards"][2]["name"], "Custom card", "nor a card named after it");
-    assert_eq!(seen["doc"]["cards"][2]["front"]["key"], "a".repeat(64));
+    assert_eq!(seen["doc"]["cards"][2]["front"], Value::Null, "an upload isn't shared at all: its key would find it in another account's browser");
+    assert_eq!(seen["doc"]["cards"][2]["ownPicture"], json!(["front"]));
     assert!(seen.get("id").is_none() && seen.get("owner_id").is_none());
 
     // Public: listed on the profile, links taken out.
@@ -168,6 +189,7 @@ async fn shares_by_link_and_publicly_without_saying_too_much() {
     assert!(!seen["doc"]["cards"][0]["front"]["source"].as_str().unwrap().contains("https://"), "a picture's source is filtered too");
     assert!(!seen["doc"]["back"]["name"].as_str().unwrap().contains("https://"), "and the card back's file name");
     assert_eq!(seen["doc"]["cards"][0]["front"]["id"], SOL, "its id is untouched");
+    assert!(!seen["doc"]["cards"][0]["type"].as_str().unwrap().contains("https://"), "a card's type line is filtered too");
     assert_eq!(profile_projects(&pool, &owner).await.unwrap().len(), 1);
 
     // A new link ends the old one; private ends both.
@@ -290,4 +312,125 @@ async fn keeps_the_accounts_layout_defaults() {
     testutil::send(&app, Method::PUT, "/api/print/defaults", Some(&token), Some(json!({"settings": null}))).await;
     let (_, v) = testutil::send(&app, Method::GET, "/api/print/defaults", Some(&token), None).await;
     assert_eq!(v["settings"], Value::Null);
+}
+
+#[tokio::test]
+async fn sharing_publishes_only_what_was_saved_and_a_reset_link_stays_ended() {
+    let (app, pool) = testutil::app().await;
+    let (_, token) = testutil::user(&pool, "careful@example.com").await;
+    let (_, made) = put(&app, &token, PID, json!({"name": "Mine", "doc": doc(), "version": 0})).await;
+    let version = made["version"].as_i64().unwrap();
+    let share = |body: Value| share_req(&app, &token, body);
+    // A copy with changes not saved yet (or an older one) can't be shared.
+    let (s, _) = share(json!({"visibility": "link", "version": version + 1})).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, shared) = share(json!({"visibility": "link", "version": version})).await;
+    assert_eq!(s, StatusCode::OK, "{shared}");
+    let first = shared["share_token"].as_str().unwrap().to_string();
+    let (_, reset) = share(json!({"visibility": "link", "reset_link": true})).await;
+    // A share after the reset keeps the new link: the old one never comes back.
+    let (_, again) = share(json!({"visibility": "public"})).await;
+    assert_eq!(again["share_token"], reset["share_token"]);
+    assert_ne!(again["share_token"], first.as_str());
+    // Going private needs no version.
+    let (s, _) = share(json!({"visibility": "private", "version": 1})).await;
+    assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn marks_projects_done_and_counts_the_images_accounts_pick() {
+    let (app, pool) = testutil::app().await;
+    let (a, token) = testutil::user(&pool, "status@example.com").await;
+    let (_, other) = testutil::user(&pool, "status-other@example.com").await;
+    put(&app, &token, PID, json!({"name": "Mine", "doc": doc(), "version": 0})).await;
+    let (s, v) = testutil::send(&app, Method::POST, &format!("/api/print/projects/{PID}/status"), Some(&token), Some(json!({"status": "done"}))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["status"], "done");
+    assert!(v["done_at"].is_string());
+    let (_, listed) = testutil::send(&app, Method::GET, "/api/print/projects", Some(&token), None).await;
+    assert_eq!(listed["projects"][0]["status"], "done");
+    let (s, _) = testutil::send(&app, Method::POST, &format!("/api/print/projects/{PID}/status"), Some(&token), Some(json!({"status": "lost"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = testutil::send(&app, Method::POST, &format!("/api/print/projects/{PID}/status"), Some(&other), Some(json!({"status": "in_progress"}))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (_, v) = testutil::send(&app, Method::POST, &format!("/api/print/projects/{PID}/status"), Some(&token), Some(json!({"status": "in_progress"}))).await;
+    assert_eq!(v["done_at"], Value::Null);
+
+    // Two accounts using Sol Ring's image: two picks; the card back's, one. Deleting a project takes its picks.
+    put(&app, &other, "6f1c1a2e-0000-4000-8000-000000000002", json!({"name": "Theirs", "doc": doc(), "version": 0})).await;
+    put(&app, &token, "6f1c1a2e-0000-4000-8000-000000000003", json!({"name": "Mine too", "doc": doc(), "version": 0})).await;
+    let picks = picks(&pool, &[SOL.to_string(), BACK.to_string(), "1unknownxxxxxxxxxxxxxxxxxxx".to_string()]).await.unwrap();
+    assert_eq!((picks.get(SOL), picks.get(BACK), picks.len()), (Some(&2), Some(&2), 2));
+    testutil::send(&app, Method::DELETE, "/api/print/projects/6f1c1a2e-0000-4000-8000-000000000002", Some(&other), None).await;
+    let picks = super::picks(&pool, &[SOL.to_string()]).await.unwrap();
+    assert_eq!(picks.get(SOL), Some(&1));
+    let _ = a;
+}
+
+#[tokio::test]
+async fn keeps_print_profiles_with_one_default() {
+    let (app, pool) = testutil::app().await;
+    let (_, token) = testutil::user(&pool, "profiles@example.com").await;
+    let (_, other) = testutil::user(&pool, "profiles-other@example.com").await;
+    let put_profile = |id: &'static str, body: Value| profile_req(&app, &token, id, body);
+    let (s, home) = put_profile("profile-home-1", json!({"name": "Home Epson", "printer": "Epson ET-8550", "paper": "Matte 110 lb", "notes": "Best quality\nBorderless off", "settings": {"page": "letter", "backOffsetX": 0.8, "ad": "x"}, "default": true})).await;
+    assert_eq!(s, StatusCode::OK, "{home}");
+    assert_eq!(home["settings"], json!({"page": "letter", "backOffsetX": 0.8}));
+    assert_eq!(home["default"], true);
+    let (_, d) = testutil::send(&app, Method::GET, "/api/print/defaults", Some(&token), None).await;
+    assert_eq!(d["settings"]["backOffsetX"], 0.8, "the default profile is what new projects start with");
+    let (_, work) = put_profile("profile-work-2", json!({"name": "Office laser", "settings": {"page": "a4"}, "default": true})).await;
+    assert_eq!(work["default"], true);
+    let (_, list) = testutil::send(&app, Method::GET, "/api/print/profiles", Some(&token), None).await;
+    let names: Vec<(&str, bool)> = list["profiles"].as_array().unwrap().iter().map(|p| (p["name"].as_str().unwrap(), p["default"].as_bool().unwrap())).collect();
+    assert_eq!(names, vec![("Office laser", true), ("Home Epson", false)], "one default, listed first");
+    // The old "Save as my defaults" updates the default profile.
+    testutil::send(&app, Method::PUT, "/api/print/defaults", Some(&token), Some(json!({"settings": {"page": "a3"}}))).await;
+    let (_, list) = testutil::send(&app, Method::GET, "/api/print/profiles", Some(&token), None).await;
+    assert_eq!(list["profiles"][0]["settings"], json!({"page": "a3"}));
+    assert_eq!(list["profiles"].as_array().unwrap().len(), 2);
+    // Someone else can't see, change or delete them.
+    let (_, theirs) = testutil::send(&app, Method::GET, "/api/print/profiles", Some(&other), None).await;
+    assert_eq!(theirs["profiles"], json!([]));
+    let (s, _) = testutil::send(&app, Method::PUT, "/api/print/profiles/profile-home-1", Some(&other), Some(json!({"name": "Mine now"}))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = testutil::send(&app, Method::DELETE, "/api/print/profiles/profile-home-1", Some(&other), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = put_profile("profile-noname", json!({"name": " "})).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = testutil::send(&app, Method::DELETE, "/api/print/profiles/profile-home-1", Some(&token), None).await;
+    assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn logs_prints_once_each_with_notes_afterwards() {
+    let (app, pool) = testutil::app().await;
+    let (_, token) = testutil::user(&pool, "log@example.com").await;
+    let (_, other) = testutil::user(&pool, "log-other@example.com").await;
+    put(&app, &token, PID, json!({"name": "Blue", "doc": doc(), "version": 0})).await;
+    let entry = json!({"project_id": PID, "mode": "duplex", "sheets": 3, "cards": 27, "dpi": 1200, "profile_name": "Home Epson", "pages": "1-3"});
+    let (s, made) = testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0001", Some(&token), Some(entry.clone())).await;
+    assert_eq!(s, StatusCode::OK, "{made}");
+    assert_eq!((made["project_name"].as_str(), made["sheets"].as_i64(), made["mode"].as_str()), (Some("Blue"), Some(3), Some("duplex")));
+    // Sent again (a retry), it stays one entry; a note and verdict change only those.
+    testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0001", Some(&token), Some(entry.clone())).await;
+    let (_, noted) = testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0001", Some(&token), Some(json!({"note": "Backs 1 mm low", "outcome": "reprint", "sheets": 99}))).await;
+    assert_eq!((noted["note"].as_str(), noted["outcome"].as_str(), noted["sheets"].as_i64()), (Some("Backs 1 mm low"), Some("reprint"), Some(3)));
+    let (_, log) = testutil::send(&app, Method::GET, &format!("/api/print/log?project={PID}"), Some(&token), None).await;
+    assert_eq!(log["entries"].as_array().unwrap().len(), 1);
+    let (_, listed) = testutil::send(&app, Method::GET, "/api/print/projects", Some(&token), None).await;
+    assert_eq!(listed["projects"][0]["printed"], 1);
+    // Not someone else's project, entry or log.
+    let (s, _) = testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0002", Some(&other), Some(entry)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0001", Some(&other), Some(json!({"note": "mine"}))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (_, theirs) = testutil::send(&app, Method::GET, "/api/print/log", Some(&other), None).await;
+    assert_eq!(theirs["entries"], json!([]));
+    let (s, _) = testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0003", Some(&token), Some(json!({"mode": "sideways"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // The entry outlives its project, with the name it had.
+    testutil::send(&app, Method::DELETE, &format!("/api/print/projects/{PID}"), Some(&token), None).await;
+    let (_, log) = testutil::send(&app, Method::GET, "/api/print/log", Some(&token), None).await;
+    assert_eq!(log["entries"][0]["project_name"], "Blue");
 }

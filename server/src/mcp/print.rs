@@ -1,0 +1,521 @@
+//! `get_print_projects`, `make_print_project` and `update_print_project` (print.rs): an assistant
+//! reads their proxy print projects (pictures, their quality, what still needs one, the print log),
+//! makes one from a deck or a list with the sharpest MPC Autofill images, and marks one in progress
+//! or done. Bryan, 7 Dec 2026: "I do want to be able to make proxies for this deck and record that
+//! they're in progress versus done." Making and marking save directly, privately, and change no
+//! deck or card; the PDF is made in Yama's page, in their browser.
+
+use super::args as arg;
+use super::registry::Ctx;
+use crate::error::{AppError, AppResult};
+use crate::mpc::{self, Image};
+use crate::print::{self, Base};
+use serde_json::{Value, json};
+use sqlx::SqlitePool;
+use std::fmt::Write as _;
+
+/// Lines a list shows before the rest are counted.
+const SHOW_LINES: usize = 300;
+/// Cards one `cards` list may name.
+const MAX_LIST: usize = 1000;
+
+fn page(id: &str) -> String {
+    format!("/print/{id}")
+}
+
+/// The caller's project by id or (case-insensitive) exact name, else one whose name contains it.
+async fn project_id(pool: &SqlitePool, owner: &str, wanted: &str) -> AppResult<String> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, name FROM print_projects WHERE owner_id = ?1 AND (id = ?2 OR lower(name) = lower(?2) OR instr(lower(name), lower(?2)) > 0)
+         ORDER BY id = ?2 DESC, lower(name) = lower(?2) DESC, updated_at DESC LIMIT 10",
+    )
+    .bind(owner)
+    .bind(wanted)
+    .fetch_all(pool)
+    .await?;
+    match rows.as_slice() {
+        [] => Err(AppError::NotFound("print project")),
+        [(id, _), ..] if id == wanted => Ok(id.clone()),
+        [(id, _)] => Ok(id.clone()),
+        [(id, name), ..] if name.eq_ignore_ascii_case(wanted) => Ok(id.clone()),
+        many => Err(AppError::bad(format!("Several print projects match \"{wanted}\": {}. Say which.", many.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>().join(", ")))),
+    }
+}
+
+/// A picture's resolution and tier as the page names them (quality.ts).
+fn quality(img: &Value) -> (Option<u64>, &'static str) {
+    let dpi = match img["src"].as_str() {
+        Some("scryfall") => Some(300),
+        Some(_) => img["dpi"].as_u64(),
+        None => None,
+    };
+    let upscaled = img["tags"].as_array().is_some_and(|t| t.iter().any(|t| t == mpc::UPSCALED_TAG));
+    let rank = if upscaled { dpi.map(|d| d.min(600)) } else { dpi };
+    let tier = match rank {
+        None => "unknown",
+        Some(d) if d >= 1150 => "best",
+        Some(d) if d >= 780 => "great",
+        Some(d) if d >= 580 => "good",
+        Some(_) => "low",
+    };
+    (dpi, tier)
+}
+
+fn picture(img: &Value) -> String {
+    let (dpi, tier) = quality(img);
+    let at = dpi.map(|d| format!(", {d} dpi ({tier})")).unwrap_or_default();
+    let stamp = if img["stamp"] == true { ", has a holo stamp" } else { "" };
+    let upscaled = if img["tags"].as_array().is_some_and(|t| t.iter().any(|t| t == mpc::UPSCALED_TAG)) { ", an upscaled scan" } else { "" };
+    match img["src"].as_str() {
+        Some("mpc") => format!("MPC Autofill ({}){at}{upscaled}{stamp}", img["source"].as_str().unwrap_or("unknown maker")),
+        Some("scryfall") => format!("Scryfall {} {}{at}", img["set"].as_str().unwrap_or("").to_uppercase(), img["number"].as_str().unwrap_or("")),
+        Some("upload") => format!("their own upload{at}"),
+        _ => "no picture yet".into(),
+    }
+}
+
+fn status_word(s: &str) -> &'static str {
+    if s == "done" { "done" } else { "in progress" }
+}
+
+fn visibility_word(s: &str) -> &'static str {
+    match s {
+        "public" => "public",
+        "link" => "shared by link",
+        _ => "private",
+    }
+}
+
+async fn deck_name(pool: &SqlitePool, owner: &str, deck: Option<&str>) -> AppResult<Option<String>> {
+    let Some(deck) = deck else { return Ok(None) };
+    Ok(sqlx::query_scalar("SELECT name FROM decks WHERE id = ? AND owner_id = ?").bind(deck).bind(owner).fetch_optional(pool).await?)
+}
+
+async fn log_lines(pool: &SqlitePool, owner: &str, project: Option<&str>, limit: i64) -> AppResult<String> {
+    let mut out = String::new();
+    for e in print::log::list(pool, owner, project, limit, None).await? {
+        let mode = match e["mode"].as_str() {
+            Some("duplex") => "fronts and backs",
+            Some("backs") => "backs",
+            Some("alignment") => "the duplex alignment test",
+            _ => "fronts",
+        };
+        let _ = write!(out, "- {}: {} of \"{}\", {} sheets, {} cards", e["printed_at"].as_str().unwrap_or(""), mode, e["project_name"].as_str().unwrap_or(""), e["sheets"], e["cards"]);
+        if let Some(d) = e["dpi"].as_i64() {
+            let _ = write!(out, ", {d} dpi");
+        }
+        if let Some(p) = e["profile_name"].as_str() {
+            let _ = write!(out, ", profile \"{p}\"");
+        }
+        match e["outcome"].as_str() {
+            Some("good") => out.push_str(", came out well"),
+            Some("reprint") => out.push_str(", needs a reprint"),
+            _ => {}
+        }
+        if let Some(n) = e["note"].as_str().filter(|n| !n.is_empty()) {
+            let _ = write!(out, ". Their note: {n}");
+        }
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// One project in full: where it stands, its pictures and their quality, and its print log.
+async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
+    let p = print::read(pool, owner, id).await?;
+    let doc = &p["doc"];
+    let cards = doc["cards"].as_array().cloned().unwrap_or_default();
+    let mut out = String::new();
+    let _ = write!(out, "Print project \"{}\" (id {id}): {}", p["name"].as_str().unwrap_or(""), status_word(p["status"].as_str().unwrap_or("")));
+    if let Some(d) = p["done_at"].as_str() {
+        let _ = write!(out, " since {d}");
+    }
+    let _ = write!(out, ", {}. {} cards in {} lines.", visibility_word(p["visibility"].as_str().unwrap_or("")), p["copies"], cards.len());
+    if let Some(name) = deck_name(pool, owner, p["deck_id"].as_str()).await? {
+        let _ = write!(out, " Made from their deck \"{name}\".");
+    }
+    let _ = writeln!(out, " Page: {}.", page(id));
+    let s = &doc["settings"];
+    let _ = writeln!(
+        out,
+        "Prints at {} dpi on {} paper; pictures below that are {}; holo stamps {}.",
+        s["dpi"].as_u64().unwrap_or(1200),
+        s["page"].as_str().unwrap_or("letter"),
+        match s["upscale"].as_str().unwrap_or("ai") {
+            "off" => "left as they are",
+            "bicubic" => "upscaled (bicubic)",
+            "lanczos" => "upscaled (Lanczos)",
+            _ => "upscaled (AI below 600 dpi, Lanczos above)",
+        },
+        match (s["avoidStamp"].as_bool().unwrap_or(true), s["coverStamp"].as_bool().unwrap_or(false)) {
+            (_, true) => "painted out when printed",
+            (true, false) => "avoided where another picture has none",
+            (false, false) => "left alone",
+        }
+    );
+    let mut tiers = [0usize; 5];
+    let mut missing: Vec<String> = Vec::new();
+    let mut low: Vec<String> = Vec::new();
+    for c in &cards {
+        for (face, name) in [("front", c["name"].as_str()), ("back", c["backName"].as_str())] {
+            let img = &c[face];
+            if img.is_object() {
+                let (dpi, tier) = quality(img);
+                tiers[["best", "great", "good", "low", "unknown"].iter().position(|t| *t == tier).unwrap_or(4)] += 1;
+                if tier == "low" && face == "front" {
+                    low.push(format!("{} ({} dpi)", name.unwrap_or(""), dpi.unwrap_or(0)));
+                }
+            } else if face == "front" || name.is_some() {
+                missing.push(name.unwrap_or("").to_string());
+            }
+        }
+    }
+    let _ = writeln!(out, "Pictures: {} best (1200 dpi), {} great (800+), {} good (600+), {} low, {} unknown resolution.", tiers[0], tiers[1], tiers[2], tiers[3], tiers[4]);
+    if !missing.is_empty() {
+        let _ = writeln!(out, "No picture yet: {}.", missing.join(", "));
+    }
+    if !low.is_empty() {
+        let _ = writeln!(out, "Low resolution (upscaled when printed): {}.", low.join(", "));
+    }
+    let back = if doc["back"].is_object() { picture(&doc["back"]) } else { "none (fronts only)".into() };
+    let _ = writeln!(out, "Card back: {back}.\nCards:");
+    for c in cards.iter().take(SHOW_LINES) {
+        let _ = write!(out, "- {} {}: {}", c["count"], c["name"].as_str().unwrap_or(""), picture(&c["front"]));
+        if let Some(b) = c["backName"].as_str() {
+            let _ = write!(out, "; back face {b}: {}", picture(&c["back"]));
+        } else if c["back"].is_object() {
+            let _ = write!(out, "; own back: {}", picture(&c["back"]));
+        }
+        out.push('\n');
+    }
+    if cards.len() > SHOW_LINES {
+        let _ = writeln!(out, "... and {} more lines.", cards.len() - SHOW_LINES);
+    }
+    let log = log_lines(pool, owner, Some(id), 10).await?;
+    if log.is_empty() {
+        out.push_str("Not printed yet.\n");
+    } else {
+        let _ = write!(out, "Printed (newest first):\n{log}");
+    }
+    Ok(out)
+}
+
+/// `get_print_projects`: their projects (filtered by deck or status), or one in full.
+pub(super) async fn get(c: Ctx<'_>, args: &Value) -> AppResult<String> {
+    let Ctx { st, user, .. } = c;
+    let pool = &st.pool;
+    if let Some(wanted) = arg::opt_text(args, "project", 200)? {
+        let id = project_id(pool, &user.id, wanted).await?;
+        return detail(pool, &user.id, &id).await;
+    }
+    let deck = match arg::opt_text(args, "deck", 200)? {
+        Some(d) => Some(super::tools::deck_id(pool, &user.id, d).await?),
+        None => None,
+    };
+    let status = arg::opt_text(args, "status", 20)?;
+    if let Some(s) = status
+        && !print::STATUSES.contains(&s)
+    {
+        return Err(AppError::bad("status: in_progress or done"));
+    }
+    let rows: Vec<Value> = print::list(pool, &user.id)
+        .await?
+        .into_iter()
+        .filter(|p| deck.as_deref().is_none_or(|d| p["deck_id"].as_str() == Some(d)) && status.is_none_or(|s| p["status"].as_str() == Some(s)))
+        .collect();
+    if rows.is_empty() {
+        let mut text = String::from("They have no print projects");
+        if deck.is_some() || status.is_some() {
+            text.push_str(" like that");
+        }
+        text.push_str(". make_print_project makes one from a deck or a list.");
+        let log = log_lines(pool, &user.id, None, 5).await?;
+        if !log.is_empty() {
+            let _ = write!(text, "\nRecent prints:\n{log}");
+        }
+        return Ok(text);
+    }
+    let mut out = format!("{} print projects (newest change first):\n", rows.len());
+    for p in &rows {
+        let id = p["id"].as_str().unwrap_or("");
+        let _ = write!(out, "- \"{}\" (id {id}): {}, {} cards, {}", p["name"].as_str().unwrap_or(""), status_word(p["status"].as_str().unwrap_or("")), p["copies"], visibility_word(p["visibility"].as_str().unwrap_or("")));
+        if let Some(name) = deck_name(pool, &user.id, p["deck_id"].as_str()).await? {
+            let _ = write!(out, ", from deck \"{name}\"");
+        }
+        match p["printed"].as_i64() {
+            Some(n) if n > 0 => {
+                let _ = write!(out, ", printed {n} {} (last {})", if n == 1 { "time" } else { "times" }, p["last_printed"].as_str().unwrap_or(""));
+            }
+            _ => out.push_str(", not printed yet"),
+        }
+        let _ = writeln!(out, ", changed {}. {}", p["updated_at"].as_str().unwrap_or(""), page(id));
+    }
+    out.push_str("Give project for its pictures, their quality and its print log.");
+    Ok(out)
+}
+
+/// One line to make, as asked.
+struct Wanted {
+    name: String,
+    qty: i64,
+    set: Option<String>,
+    number: Option<String>,
+}
+
+fn image_json(img: &Image) -> Value {
+    let mut v = json!({"src": "mpc", "id": img.id, "name": img.name, "source": img.source, "dpi": img.dpi, "size": img.size});
+    if !img.tags.is_empty() {
+        v["tags"] = json!(img.tags);
+    }
+    v
+}
+
+fn scryfall(printing: &Value, face: &str) -> Value {
+    if printing["id"].as_str().is_none() {
+        return Value::Null;
+    }
+    json!({"src": "scryfall", "id": printing["id"], "face": face, "set": printing["set"], "number": printing["number"]})
+}
+
+/// `make_print_project`: a project from one of their decks or a list, each face given MPC
+/// Autofill's sharpest image (Scryfall's printing when it has none), saved privately.
+pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
+    let Ctx { st, user, .. } = c;
+    let pool = &st.pool;
+    let op = arg::opt_text(args, "op_id", 64)?;
+    if let Some(op) = op
+        && (op.len() < 8 || !op.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
+    {
+        return Err(AppError::bad("op_id: 8 to 64 letters, digits, - or _"));
+    }
+    let id = match op {
+        Some(op) => format!("mcp-{}", op.chars().take(60).collect::<String>()),
+        None => uuid::Uuid::new_v4().simple().to_string(),
+    };
+    if op.is_some() && print::read(pool, &user.id, &id).await.is_ok() {
+        return Ok(format!("That print project was already made (id {id}); nothing new was made.\n{}", detail(pool, &user.id, &id).await?));
+    }
+    let status = arg::opt_text(args, "status", 20)?.unwrap_or("in_progress");
+    if !print::STATUSES.contains(&status) {
+        return Err(AppError::bad("status: in_progress or done"));
+    }
+    // What to print: a deck's commanders and main deck, or the list given.
+    let (deck_id, default_name, wanted) = match (arg::opt_text(args, "deck", 200)?, args.get("cards")) {
+        (Some(_), Some(_)) => return Err(AppError::bad("Give deck or cards, not both.")),
+        (Some(d), None) => {
+            let deck = super::tools::deck_id(pool, &user.id, d).await?;
+            let (name, version): (String, Option<String>) = sqlx::query_as("SELECT name, current_version_id FROM decks WHERE id = ? AND owner_id = ?").bind(&deck).bind(&user.id).fetch_one(pool).await?;
+            let cards = match version {
+                Some(v) => crate::decks::load_version_cards(pool, &v).await?,
+                None => Vec::new(),
+            };
+            let mut lines: Vec<Wanted> = Vec::new();
+            for board in [crate::decks::Board::Commander, crate::decks::Board::Main] {
+                for c in cards.iter().filter(|c| c.board == board) {
+                    lines.push(Wanted { name: c.name.clone(), qty: c.qty.clamp(1, print::MAX_COPIES), set: None, number: None });
+                }
+            }
+            (Some(deck), format!("{name} proxies"), lines)
+        }
+        (None, Some(list)) => {
+            let list = list.as_array().ok_or_else(|| AppError::bad("cards: a list of {card, qty}"))?;
+            if list.is_empty() || list.len() > MAX_LIST {
+                return Err(AppError::bad(format!("cards: 1 to {MAX_LIST} cards")));
+            }
+            let mut lines = Vec::new();
+            for (i, c) in list.iter().enumerate() {
+                let name = c["card"].as_str().map(str::trim).filter(|n| !n.is_empty() && n.chars().count() <= print::MAX_NAME).ok_or_else(|| AppError::bad(format!("cards[{i}].card: a card's name")))?;
+                let qty = c.get("qty").and_then(Value::as_i64).unwrap_or(1);
+                if !(1..=print::MAX_COPIES).contains(&qty) {
+                    return Err(AppError::bad(format!("cards[{i}].qty: 1 to {}", print::MAX_COPIES)));
+                }
+                let text = |k: &str| c[k].as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 20).map(str::to_string);
+                lines.push(Wanted { name: name.to_string(), qty, set: text("set"), number: text("number") });
+            }
+            (None, "Proxies".to_string(), lines)
+        }
+        (None, None) => return Err(AppError::bad("Give deck (one of theirs) or cards (a list).")),
+    };
+    if wanted.is_empty() {
+        return Err(AppError::bad("That deck has no cards to print."));
+    }
+    if wanted.len() > print::MAX_CARDS {
+        return Err(AppError::bad(format!("At most {} card lines in a project.", print::MAX_CARDS)));
+    }
+    let name = arg::opt_text(args, "name", print::MAX_TITLE)?.map(str::to_string).unwrap_or(default_name);
+    st.limits.print_saves.check_user(user)?;
+    st.limits.print_lookups.check_user(user)?;
+    let resolved = print::resolve(pool, &wanted.iter().map(|w| print::Wanted { name: w.name.clone(), set: w.set.clone(), number: w.number.clone() }).collect::<Vec<_>>()).await?;
+
+    // MPC Autofill's images for every face: one search, its card backs too.
+    let mut names: Vec<String> = Vec::new();
+    let mut tokens: Vec<String> = Vec::new();
+    for (w, r) in wanted.iter().zip(&resolved) {
+        let front = r["card"].as_str().unwrap_or(&w.name).to_string();
+        let into = if r["token"] == true { &mut tokens } else { &mut names };
+        into.push(front);
+        if let Some(b) = r["back_name"].as_str() {
+            into.push(b.to_string());
+        }
+    }
+    let mut mpc_note = None;
+    let answer = if st.cfg.offline {
+        mpc_note = Some("MPC Autofill isn't reachable from this server, so pictures come from Scryfall.");
+        None
+    } else {
+        let misses = mpc::uncached(mpc::MPCFILL, &names, "CARD") + mpc::uncached(mpc::MPCFILL, &tokens, "TOKEN");
+        let mut allowed = Ok(());
+        for _ in 0..=misses / 100 {
+            allowed = allowed.and_then(|()| st.limits.mpc_images.check_user(user));
+        }
+        match allowed {
+            Err(e) => return Err(e),
+            Ok(()) => match mpc::answer(&st.http, mpc::MPCFILL, &names, &tokens, true).await {
+                Ok(a) => Some(a),
+                Err(e) => {
+                    tracing::warn!("make_print_project: MPC Autofill: {e:?}");
+                    mpc_note = Some("MPC Autofill didn't answer, so pictures come from Scryfall; pick MPC Autofill's in Yama later.");
+                    None
+                }
+            },
+        }
+    };
+    let images = |name: &str, token: bool| -> Vec<Image> {
+        answer.as_ref().and_then(|a| a[if token { "tokens" } else { "cards" }].get(name)).and_then(|v| serde_json::from_value::<Vec<Image>>(v.clone()).ok()).unwrap_or_default()
+    };
+    let best = |name: &str, token: bool| -> Option<Value> {
+        let list = images(name, token);
+        mpc::best_first(&list).first().map(|i| image_json(i))
+    };
+    let (mut from_mpc, mut from_scryfall, mut none) = (0, 0, Vec::new());
+    let mut cards = Vec::new();
+    for (w, r) in wanted.iter().zip(&resolved) {
+        let token = r["token"] == true;
+        let front_name = r["card"].as_str().unwrap_or(&w.name).to_string();
+        let mut card = json!({"id": uuid::Uuid::new_v4().simple().to_string(), "name": front_name, "count": w.qty});
+        if r["found"] == true {
+            card["oracleId"] = r["oracle_id"].clone();
+            card["type"] = r["type"].clone();
+            card["mv"] = r["mv"].clone();
+            card["colors"] = r["colors"].clone();
+            if token {
+                card["token"] = json!(true);
+            }
+        }
+        let mut pick = |face_name: &str, face: &str| -> Value {
+            if let Some(img) = best(face_name, token) {
+                from_mpc += 1;
+                return img;
+            }
+            let s = scryfall(&r["printing"], face);
+            if s.is_null() {
+                none.push(face_name.to_string());
+            } else {
+                from_scryfall += 1;
+            }
+            s
+        };
+        card["front"] = pick(&front_name, "front");
+        if let Some(b) = r["back_name"].as_str() {
+            card["backName"] = json!(b);
+            card["back"] = pick(b, "back");
+        }
+        cards.push(card);
+    }
+    let back = answer
+        .as_ref()
+        .and_then(|a| a["cardbacks"].as_array().and_then(|l| l.first()).cloned())
+        .and_then(|v| serde_json::from_value::<Image>(v).ok())
+        .map(|i| image_json(&i))
+        .unwrap_or(Value::Null);
+    let settings = print::profiles::default_settings(pool, &user.id).await?.unwrap_or_else(|| json!({}));
+    let (doc, copies) = print::clean_doc(&json!({"cards": cards, "back": back, "settings": settings}))?;
+    print::save(pool, &user.id, &id, &name, &doc, copies, Base::New, deck_id.as_deref()).await?;
+    if status == "done" {
+        print::set_status(pool, &user.id, &id, "done").await?;
+    }
+    let mut out = format!("Made print project \"{name}\" (id {id}), {}, private: {copies} cards in {} lines. ", status_word(status), wanted.len());
+    let _ = write!(out, "Pictures: {from_mpc} faces from MPC Autofill (the sharpest each has, the card as printed before other art), {from_scryfall} from Scryfall (about 300 dpi; upscaled when printed)");
+    if none.is_empty() {
+        out.push_str(". ");
+    } else {
+        let _ = write!(out, ", and none yet for {}. ", none.join(", "));
+    }
+    if let Some(n) = mpc_note {
+        let _ = write!(out, "{n} ");
+    }
+    let _ = write!(
+        out,
+        "Card back: {}. They check pictures, holo stamps (looked at when the page opens), the layout and print at {}: the PDF is made in their browser. Mark it done with update_print_project.",
+        if back.is_null() { "none (fronts only)".to_string() } else { picture(&doc["back"]) },
+        page(&id)
+    );
+    Ok(out)
+}
+
+/// `update_print_project`: mark a project in progress or done, or rename it.
+pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
+    let Ctx { st, user, .. } = c;
+    let pool = &st.pool;
+    let id = project_id(pool, &user.id, arg::text(args, "project")?).await?;
+    let status = arg::opt_text(args, "status", 20)?;
+    let name = arg::opt_text(args, "name", print::MAX_TITLE)?;
+    if status.is_none() && name.is_none() {
+        return Err(AppError::bad("Give status (in_progress or done) or name."));
+    }
+    st.limits.print_saves.check_user(user)?;
+    let mut said = Vec::new();
+    if let Some(n) = name {
+        // A rename is a change to the project: an open page with older changes is asked which to keep.
+        sqlx::query("UPDATE print_projects SET name = ?, version = version + 1, updated_at = ? WHERE id = ? AND owner_id = ?").bind(n).bind(crate::util::now()).bind(&id).bind(&user.id).execute(pool).await?;
+        said.push(format!("renamed it \"{n}\""));
+    }
+    if let Some(s) = status {
+        let v = print::set_status(pool, &user.id, &id, s).await?;
+        said.push(format!("marked it {}", status_word(v["status"].as_str().unwrap_or(""))));
+    }
+    Ok(format!("Print project {id}: {}. Page: {}.", said.join(" and "), page(&id)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::call;
+    use crate::testutil::{app, power_user};
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn reads_and_marks_print_projects_and_keeps_them_to_their_owner() {
+        let (app, pool) = app().await;
+        let (a, a_session) = power_user(&pool, "owner@example.com").await;
+        let (_, b_session) = power_user(&pool, "other@example.com").await;
+        let a_key = super::super::tests::key(&app, &a_session, Some("mcp")).await;
+        let b_key = super::super::tests::key(&app, &b_session, Some("mcp")).await;
+        let doc = json!({"cards": [
+            {"id": "a", "name": "Sol Ring", "count": 2, "front": {"src": "mpc", "id": "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE", "source": "MrTeferi", "dpi": 1200, "stamp": true}},
+            {"id": "b", "name": "Delver of Secrets", "count": 1, "backName": "Insectile Aberration", "front": {"src": "scryfall", "id": "6ad8011d-3471-4369-9d68-b264cc027487", "set": "isd", "number": "51"}, "back": null}
+        ], "settings": {"dpi": 1200}});
+        let (doc, copies) = crate::print::clean_doc(&doc).unwrap();
+        crate::print::save(&pool, &a, "proj-secret-1", "SECRET blue", &doc, copies, crate::print::Base::New, None).await.unwrap();
+
+        let (err, list) = call(&app, &a_key, "get_print_projects", json!({})).await;
+        assert!(!err && list.contains("SECRET blue") && list.contains("in progress") && list.contains("not printed yet"), "{list}");
+        let (err, one) = call(&app, &a_key, "get_print_projects", json!({"project": "secret blue"})).await;
+        assert!(!err, "{one}");
+        assert!(one.contains("1 best (1200 dpi)") && one.contains("1 low") && one.contains("has a holo stamp"), "{one}");
+        assert!(one.contains("No picture yet: Insectile Aberration"), "{one}");
+        assert!(one.contains("Low resolution (upscaled when printed): Delver of Secrets (300 dpi)"), "{one}");
+
+        let (err, done) = call(&app, &a_key, "update_print_project", json!({"project": "proj-secret-1", "status": "done"})).await;
+        assert!(!err && done.contains("marked it done"), "{done}");
+        let (_, list) = call(&app, &a_key, "get_print_projects", json!({"status": "done"})).await;
+        assert!(list.contains("SECRET blue") && list.contains(": done"), "{list}");
+
+        // Another account sees none of it and can't mark it.
+        let (_, theirs) = call(&app, &b_key, "get_print_projects", json!({})).await;
+        assert!(!theirs.contains("SECRET"), "{theirs}");
+        let (err, _) = call(&app, &b_key, "update_print_project", json!({"project": "proj-secret-1", "status": "in_progress"})).await;
+        assert!(err);
+        let (err, _) = call(&app, &b_key, "get_print_projects", json!({"project": "proj-secret-1"})).await;
+        assert!(err);
+    }
+}

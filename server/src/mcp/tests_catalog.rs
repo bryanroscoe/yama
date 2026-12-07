@@ -289,7 +289,7 @@ async fn every_tool_answers_empty_and_wrong_arguments_cleanly() {
 /// `deck`.) A tool with one of these must be in
 /// `isolation_cases` (or `ISOLATION_ELSEWHERE`), so a new tool that takes an id can't ship
 /// without its two-account check.
-const OWNED: [&str; 17] = ["id", "run_id", "deck", "plan", "key", "store", "stores", "container", "from", "to", "other", "entrants", "left", "right", "wish", "playgroup", "checklist"];
+const OWNED: [&str; 18] = ["id", "run_id", "deck", "plan", "key", "store", "stores", "container", "from", "to", "other", "entrants", "left", "right", "wish", "playgroup", "checklist", "project"];
 
 /// Tools with an owned argument whose isolation is tested where their fixtures live.
 const ISOLATION_ELSEWHERE: [(&str, &str); 1] = [("dataset", "datasets/tests.rs, mcp_reads_are_owner_scoped_and_never_offer_dataset_import_permissions")];
@@ -304,6 +304,7 @@ struct Fixture {
     deck: String,
     change: String,
     checklist: String,
+    print: String,
 }
 
 /// One of everything for account A, each carrying `SECRET` in text that only reading A's rows
@@ -385,7 +386,9 @@ async fn one_of_everything(app: &axum::Router, pool: &SqlitePool, owner: &str, t
         {"role": "out", "card": "Forest", "from": "SECRET elves", "to": "Box A"}, {"role": "in", "card": "Sol Ring", "from": "Box A", "to": "SECRET elves"}]}]});
     let new = crate::checklists::parse_new(&sheet).unwrap();
     let (checklist, _) = crate::checklists::create(pool, owner, &new, "assistant", None).await.unwrap();
-    Fixture { deck, change, checklist }
+    let (doc, copies) = crate::print::clean_doc(&json!({"cards": [{"id": "l1", "name": "Sol Ring", "count": 1, "front": null}]})).unwrap();
+    crate::print::save(pool, owner, "print-a-0001", "SECRET proxies", &doc, copies, crate::print::Base::New, Some(&deck)).await.unwrap();
+    Fixture { deck, change, checklist, print: "print-a-0001".into() }
 }
 
 /// What account A must get from a call, so a case can't pass only because its arguments are wrong.
@@ -472,6 +475,11 @@ fn isolation_cases(f: &Fixture) -> Vec<(&'static str, Value, ForOwner)> {
         ("get_checklist", json!({"checklist": f.checklist}), Shows),
         ("make_checklist", json!({"checklist": f.checklist, "title": "Swaps", "steps": [{"cards": [{"card": "Sol Ring"}]}]}), Works),
         ("mark_checklist", json!({"checklist": f.checklist, "mark": "done", "all_open": true}), Works),
+        ("get_print_projects", json!({"project": f.print}), Shows),
+        ("get_print_projects", json!({"deck": deck}), Works),
+        ("update_print_project", json!({"project": f.print, "status": "done"}), Works),
+        // It asks MPC Autofill: the owner's call is in print.rs's own tests, offline.
+        ("make_print_project", json!({"deck": deck}), Unchecked),
     ]
 }
 

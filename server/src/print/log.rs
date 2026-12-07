@@ -1,0 +1,186 @@
+//! The print log: each PDF made for printing, what it held and how, with the owner's note and
+//! verdict afterwards ("Fronts came out 1 mm low", reprint or good). The browser writes an entry
+//! when a PDF is made, under an id it chooses, so a retried write lands once. Private to the
+//! owner; an entry keeps its project's name when the project goes.
+
+use super::{bad, text};
+use crate::auth::CurrentUser;
+use crate::error::{AppError, AppResult};
+use crate::routes::AppState;
+use crate::util::now;
+use axum::extract::{Path, Query, State};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sqlx::SqlitePool;
+
+/// Entries an account keeps: the oldest go.
+pub const MAX_ENTRIES: i64 = 5000;
+pub const MODES: &[&str] = &["fronts", "duplex", "backs", "alignment"];
+pub const OUTCOMES: &[&str] = &["good", "reprint"];
+const NOTE_MAX: usize = 1000;
+
+pub fn router() -> Router<AppState> {
+    use axum::routing::{get, put};
+    Router::new().route("/api/print/log", get(list_route)).route("/api/print/log/{id}", put(put_route).delete(delete_route))
+}
+
+#[derive(sqlx::FromRow)]
+struct Row {
+    id: String,
+    project_id: Option<String>,
+    project_name: String,
+    profile_name: Option<String>,
+    mode: String,
+    sheets: i64,
+    cards: i64,
+    pages: Option<String>,
+    dpi: Option<i64>,
+    printer: String,
+    outcome: Option<String>,
+    note: String,
+    printed_at: String,
+}
+
+impl Row {
+    fn to_json(&self) -> Value {
+        json!({
+            "id": self.id, "project_id": self.project_id, "project_name": self.project_name, "profile_name": self.profile_name,
+            "mode": self.mode, "sheets": self.sheets, "cards": self.cards, "pages": self.pages, "dpi": self.dpi,
+            "printer": self.printer, "outcome": self.outcome, "note": self.note, "printed_at": self.printed_at,
+        })
+    }
+}
+
+const COLUMNS: &str = "id, project_id, project_name, profile_name, mode, sheets, cards, pages, dpi, printer, outcome, note, printed_at";
+
+/// The account's log, newest first; one project's when `project` is given. `before` (a printed_at
+/// and id from the last page, "<at>|<id>") pages on.
+pub async fn list(pool: &SqlitePool, owner: &str, project: Option<&str>, limit: i64, before: Option<(&str, &str)>) -> AppResult<Vec<Value>> {
+    let (at, id) = before.unwrap_or(("\u{10ffff}", ""));
+    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {COLUMNS} FROM print_log WHERE owner_id = ? AND (? IS NULL OR project_id = ?) AND (printed_at < ? OR (printed_at = ? AND id < ?))
+         ORDER BY printed_at DESC, id DESC LIMIT ?"
+    )))
+    .bind(owner)
+    .bind(project)
+    .bind(project)
+    .bind(at)
+    .bind(at)
+    .bind(if id.is_empty() { "\u{10ffff}" } else { id })
+    .bind(limit.clamp(1, 500))
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.iter().map(Row::to_json).collect())
+}
+
+fn is_id(id: &str) -> bool {
+    (8..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn note_text(v: &Value) -> Option<String> {
+    let s: String = v.as_str()?.chars().filter(|c| *c == '\n' || !c.is_control()).take(NOTE_MAX).collect();
+    Some(s.trim().to_string())
+}
+
+/// Write an entry, or change one's note and outcome. A new entry names its project (it must be
+/// the owner's), what it printed and how; sent again, an existing entry changes only its note
+/// and outcome.
+pub async fn put(pool: &SqlitePool, owner: &str, id: &str, v: &Value) -> AppResult<Value> {
+    if !is_id(id) {
+        return Err(bad("id: 8 to 64 letters, digits, - or _"));
+    }
+    let outcome = match v.get("outcome") {
+        None | Some(Value::Null) => None,
+        Some(o) => Some(o.as_str().filter(|o| OUTCOMES.contains(o)).ok_or_else(|| bad("outcome: good or reprint"))?.to_string()),
+    };
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let found: Option<(String,)> = sqlx::query_as("SELECT owner_id FROM print_log WHERE id = ?").bind(id).fetch_optional(&mut *tx).await?;
+    match found {
+        Some((o,)) if o != owner => return Err(AppError::NotFound("print log entry")),
+        Some(_) => {
+            if let Some(note) = v.get("note").and_then(note_text) {
+                sqlx::query("UPDATE print_log SET note = ? WHERE id = ? AND owner_id = ?").bind(note).bind(id).bind(owner).execute(&mut *tx).await?;
+            }
+            if v.get("outcome").is_some() {
+                sqlx::query("UPDATE print_log SET outcome = ? WHERE id = ? AND owner_id = ?").bind(&outcome).bind(id).bind(owner).execute(&mut *tx).await?;
+            }
+        }
+        None => {
+            let mode = v.get("mode").and_then(Value::as_str).filter(|m| MODES.contains(m)).ok_or_else(|| bad("mode: fronts, duplex, backs or alignment"))?;
+            let project_id = v.get("project_id").and_then(Value::as_str);
+            let project_name = match project_id {
+                Some(p) => {
+                    let found: Option<(String,)> = sqlx::query_as("SELECT name FROM print_projects WHERE id = ? AND owner_id = ?").bind(p).bind(owner).fetch_optional(&mut *tx).await?;
+                    found.ok_or(AppError::NotFound("print project"))?.0
+                }
+                None => v.get("project_name").and_then(|n| text(n, 200)).unwrap_or_else(|| "Proxies".into()),
+            };
+            let count = |k: &str| v.get(k).and_then(Value::as_i64).unwrap_or(0).clamp(0, 1_000_000);
+            sqlx::query(
+                "INSERT INTO print_log (id, owner_id, project_id, project_name, profile_name, mode, sheets, cards, pages, dpi, printer, outcome, note, printed_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(owner)
+            .bind(project_id)
+            .bind(project_name)
+            .bind(v.get("profile_name").and_then(|n| text(n, 80)))
+            .bind(mode)
+            .bind(count("sheets"))
+            .bind(count("cards"))
+            .bind(v.get("pages").and_then(|p| text(p, 200)))
+            .bind(v.get("dpi").and_then(Value::as_i64).filter(|d| (1..=10_000).contains(d)))
+            .bind(v.get("printer").and_then(|p| text(p, 120)).unwrap_or_default())
+            .bind(&outcome)
+            .bind(v.get("note").and_then(note_text).unwrap_or_default())
+            .bind(now())
+            .execute(&mut *tx)
+            .await?;
+            // Past the cap, the oldest go.
+            sqlx::query(
+                "DELETE FROM print_log WHERE owner_id = ?1 AND id IN (SELECT id FROM print_log WHERE owner_id = ?1 ORDER BY printed_at DESC, id DESC LIMIT -1 OFFSET ?2)",
+            )
+            .bind(owner)
+            .bind(MAX_ENTRIES)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_log WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(row.to_json())
+}
+
+pub async fn delete(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<bool> {
+    Ok(sqlx::query("DELETE FROM print_log WHERE id = ? AND owner_id = ?").bind(id).bind(owner).execute(pool).await?.rows_affected() > 0)
+}
+
+#[derive(Deserialize)]
+struct ListQuery {
+    project: Option<String>,
+    limit: Option<i64>,
+    before: Option<String>,
+}
+
+async fn list_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Query(q): Query<ListQuery>) -> AppResult<Json<Value>> {
+    let limit = q.limit.unwrap_or(100).clamp(1, 200);
+    let before = q.before.as_deref().and_then(|b| b.split_once('|'));
+    let entries = list(&st.pool, &user.id, q.project.as_deref(), limit + 1, before).await?;
+    let more = entries.len() as i64 > limit;
+    let entries: Vec<Value> = entries.into_iter().take(limit as usize).collect();
+    let next = if more { entries.last().map(|e| format!("{}|{}", e["printed_at"].as_str().unwrap_or(""), e["id"].as_str().unwrap_or(""))) } else { None };
+    Ok(Json(json!({"entries": entries, "next": next})))
+}
+
+async fn put_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(body): Json<Value>) -> AppResult<Json<Value>> {
+    st.limits.print_saves.check_user(&user)?;
+    Ok(Json(put(&st.pool, &user.id, &id, &body).await?))
+}
+
+async fn delete_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
+    if !delete(&st.pool, &user.id, &id).await? {
+        return Err(AppError::NotFound("print log entry"));
+    }
+    Ok(Json(json!({"deleted": id})))
+}

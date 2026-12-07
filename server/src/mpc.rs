@@ -39,7 +39,7 @@ pub fn router() -> Router<AppState> {
     Router::new().route("/api/mpc/images", post(images_route).layer(axum::extract::DefaultBodyLimit::max(512 * 1024)))
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Image {
     /// The Google Drive file id, which MPC Autofill uses as the image's id.
     pub id: String,
@@ -48,6 +48,40 @@ pub struct Image {
     pub dpi: Option<u32>,
     pub size: Option<u64>,
     pub ext: Option<String>,
+    /// MPC Autofill's tags ("Upscaled Scan", "Extended-Art", "AI Art", ...).
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+/// MPC Autofill's tag for a scan of a printed card blown up to print size (quality.ts `UPSCALED_TAG`).
+pub const UPSCALED_TAG: &str = "Upscaled Scan";
+
+/// Tags of an image that isn't the card as printed: other art, another name, no text. An
+/// automatic pick puts them after the rest (quality.ts `ODD_TAGS`; keep the two in step).
+pub const ODD_TAGS: &[&str] = &[
+    "Altered Art", "Pixel Art", "Pop-Out Art", "Sketch Art", "Custom Art", "AI Art", "AI Remaster", "Artist Art", "Switched Art",
+    "Alternate Name", "Nickname", "Textless", "NSFW",
+];
+
+impl Image {
+    /// The resolution it ranks by: its dpi up to 1200, an upscaled scan as 600 (quality.ts `qualityScore`).
+    pub fn score(&self) -> u32 {
+        let dpi = self.dpi.unwrap_or(0).min(1200);
+        if self.tags.iter().any(|t| t == UPSCALED_TAG) { dpi.min(600) } else { dpi }
+    }
+
+    pub fn odd(&self) -> bool {
+        self.tags.iter().any(|t| ODD_TAGS.contains(&t.as_str()))
+    }
+}
+
+/// A card's images, the one an automatic pick takes first: the card as printed before other art,
+/// then the sharpest, then the larger file, then MPC Autofill's order (quality.ts `rankImages`,
+/// "quality"; holo stamps are the browser's to judge).
+pub fn best_first(images: &[Image]) -> Vec<&Image> {
+    let mut v: Vec<(usize, &Image)> = images.iter().enumerate().collect();
+    v.sort_by(|(i, a), (j, b)| a.odd().cmp(&b.odd()).then(b.score().cmp(&a.score())).then(b.size.unwrap_or(0).cmp(&a.size.unwrap_or(0))).then(i.cmp(j)));
+    v.into_iter().map(|(_, img)| img).collect()
 }
 
 #[derive(Deserialize)]
@@ -73,6 +107,14 @@ struct Cache {
 }
 
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
+static UPSTREAM: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+/// How many of `cards` (as `kind`) aren't kept: what a search would cost mpcfill.com.
+pub fn uncached(base: &str, cards: &[String], kind: &str) -> usize {
+    let cache = lock();
+    let mut seen = std::collections::HashSet::new();
+    cards.iter().map(|c| query(c)).filter(|q| seen.insert(q.clone()) && fresh(&cache.cards, &format!("{base}\n{kind}\n{q}")).is_none()).count()
+}
 
 fn fresh<T: Clone>(m: &HashMap<String, (Instant, T)>, key: &str) -> Option<T> {
     m.get(key).filter(|(at, _)| at.elapsed() < KEEP).map(|(_, v)| v.clone())
@@ -143,10 +185,11 @@ async fn sources(http: &reqwest::Client, base: &str) -> AppResult<Vec<i64>> {
     Ok(pks)
 }
 
-/// MPC Autofill's default search settings: every source, any DPI, up to 30 MB, no NSFW.
+/// MPC Autofill's default search settings: every source, any DPI, up to 30 MB, no NSFW, and
+/// English (another language's card isn't the card for an English deck list).
 fn settings(sources: &[i64]) -> Value {
     json!({
-        "filterSettings": {"excludesTags": ["NSFW"], "includesTags": [], "languages": [], "maximumDPI": 1500, "maximumSize": 30, "minimumDPI": 0},
+        "filterSettings": {"excludesTags": ["NSFW"], "includesTags": [], "languages": ["EN"], "maximumDPI": 1500, "maximumSize": 30, "minimumDPI": 0},
         "searchTypeSettings": {"filterCardbacks": false, "fuzzySearch": false},
         "sourceSettings": {"sources": sources.iter().map(|pk| json!([pk, true])).collect::<Vec<_>>()},
     })
@@ -163,6 +206,7 @@ fn image(id: &str, v: &Value) -> Option<Image> {
         dpi: v["dpi"].as_u64().and_then(|d| u32::try_from(d).ok()),
         size: v["size"].as_u64(),
         ext: s("extension"),
+        tags: v["tags"].as_array().map(|a| a.iter().filter_map(Value::as_str).filter(|t| !t.is_empty() && t.len() <= 40).take(12).map(str::to_string).collect()).unwrap_or_default(),
     })
 }
 
@@ -187,7 +231,8 @@ async fn details(http: &reqwest::Client, base: &str, ids: &[String]) -> AppResul
 pub async fn search(http: &reqwest::Client, base: &str, cards: &[String], kind: &str) -> AppResult<HashMap<String, Vec<Image>>> {
     let mut found = HashMap::new();
     let mut wanted = Vec::new();
-    {
+    let look = |found: &mut HashMap<String, Vec<Image>>, wanted: &mut Vec<String>| {
+        wanted.clear();
         let cache = lock();
         for q in cards.iter().map(|c| query(c)) {
             if found.contains_key(&q) || wanted.contains(&q) {
@@ -200,7 +245,15 @@ pub async fn search(http: &reqwest::Client, base: &str, cards: &[String], kind: 
                 None => wanted.push(q),
             }
         }
+    };
+    look(&mut found, &mut wanted);
+    if wanted.is_empty() {
+        return Ok(found);
     }
+    // One search goes to mpcfill.com at a time, server-wide: polite to it, and a second ask for
+    // the same names (another tab) waits and then finds them kept, instead of searching again.
+    let _turn = UPSTREAM.acquire().await.map_err(|e| upstream("image search", e))?;
+    look(&mut found, &mut wanted);
     if wanted.is_empty() {
         return Ok(found);
     }
@@ -309,8 +362,43 @@ async fn images_route(State(st): State<AppState>, CurrentUser(user): CurrentUser
     if st.cfg.offline {
         return Err(crate::error::offline("MPC Autofill"));
     }
-    st.limits.mpc_images.check_user(&user)?;
-    Ok(Json(answer(&st.http, MPCFILL, &body.cards, &body.tokens, body.cardbacks).await?))
+    // A search costs by what mpcfill.com must be asked: one, and one more for every 100 names not kept.
+    let misses = uncached(MPCFILL, &body.cards, "CARD") + uncached(MPCFILL, &body.tokens, "TOKEN");
+    for _ in 0..=misses / 100 {
+        st.limits.mpc_images.check_user(&user)?;
+    }
+    let mut v = tokio::time::timeout(Duration::from_secs(150), answer(&st.http, MPCFILL, &body.cards, &body.tokens, body.cardbacks))
+        .await
+        .map_err(|_| upstream("image search", "took too long"))??;
+    add_picks(&st.pool, &mut v).await?;
+    Ok(Json(v))
+}
+
+/// Each image's `picks`: how many Yama accounts use it in a project (print.rs), for "most picked".
+async fn add_picks(pool: &sqlx::SqlitePool, v: &mut Value) -> AppResult<()> {
+    let mut ids: Vec<String> = Vec::new();
+    for group in ["cards", "tokens"] {
+        for list in v[group].as_object().into_iter().flat_map(|m| m.values()) {
+            ids.extend(list.as_array().into_iter().flatten().filter_map(|i| i["id"].as_str().map(str::to_string)));
+        }
+    }
+    ids.extend(v["cardbacks"].as_array().into_iter().flatten().filter_map(|i| i["id"].as_str().map(str::to_string)));
+    ids.sort();
+    ids.dedup();
+    let picks = crate::print::picks(pool, &ids).await?;
+    let mut mark = |list: &mut Value| {
+        for img in list.as_array_mut().into_iter().flatten() {
+            let n = img["id"].as_str().and_then(|id| picks.get(id)).copied().unwrap_or(0);
+            img["picks"] = json!(n);
+        }
+    };
+    for group in ["cards", "tokens"] {
+        if let Some(m) = v[group].as_object_mut() {
+            m.values_mut().for_each(&mut mark);
+        }
+    }
+    mark(&mut v["cardbacks"]);
+    Ok(())
 }
 
 #[cfg(test)]

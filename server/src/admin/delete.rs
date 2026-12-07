@@ -57,6 +57,8 @@ pub const USER_COLUMNS: &[(&str, &str)] = &[
     ("checklist_steps", "owner_id"),
     ("checklists", "owner_id"),
     ("client_builds", "user_id"),
+    ("print_log", "owner_id"),
+    ("print_profiles", "owner_id"),
     ("print_projects", "owner_id"),
     ("collection_items", "owner_id"),
     ("commander_evidence_sources", "owner_id"),
@@ -160,8 +162,11 @@ const OWNED_DELETES: &[(&str, &str)] = &[
     // Its swap and sort checklists (checklists.rs): steps before their checklists.
     ("checklist_steps", "owner_id"),
     ("checklists", "owner_id"),
-    // Its print projects (print.rs); their share links end with them.
+    // Its print projects (print.rs); their share links end with them, and the images they used
+    // (print_image_uses) go with them. Its print profiles and print log.
     ("print_projects", "owner_id"),
+    ("print_profiles", "owner_id"),
+    ("print_log", "owner_id"),
     // Scan photos it kept for improving the scanner, and its scanner diagnostics.
     ("scan_diagnostics", "owner_id"),
     ("scan_samples", "owner_id"),

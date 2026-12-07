@@ -21,6 +21,8 @@
 //!   refused (409) instead of overwriting newer work. A project's id is made by the client, so a
 //!   retried first save makes it once.
 
+pub mod log;
+pub mod profiles;
 #[cfg(test)]
 mod tests;
 
@@ -60,10 +62,13 @@ pub fn router() -> Router<AppState> {
         .route("/api/print/projects", get(list_route))
         .route("/api/print/projects/{id}", get(get_route).put(put_route).delete(delete_route))
         .route("/api/print/projects/{id}/share", post(share_route))
+        .route("/api/print/projects/{id}/status", post(status_route))
         .route("/api/print/defaults", get(get_defaults).put(put_defaults))
         .route("/api/print/resolve", post(resolve_route))
         .route("/api/print/printings/{oracle_id}", get(printings_route))
         .route("/api/public/print/{token}", get(shared_route))
+        .merge(profiles::router())
+        .merge(log::router())
         .layer(DefaultBodyLimit::max(MAX_BODY))
 }
 
@@ -102,6 +107,20 @@ fn text(v: &Value, max: usize) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
+/// MPC Autofill's tags on an image ("Upscaled Scan", "Extended-Art"): at most 12, each short.
+fn clean_tags(v: Option<&Value>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in v.and_then(Value::as_array).into_iter().flatten() {
+        if let Some(t) = text(t, 40)
+            && !out.contains(&t)
+            && out.len() < 12
+        {
+            out.push(t);
+        }
+    }
+    out
+}
+
 /// A picture as stored, or None when it isn't one Yama accepts.
 pub fn clean_image(v: &Value) -> Option<Value> {
     let o = v.as_object()?;
@@ -120,6 +139,20 @@ pub fn clean_image(v: &Value) -> Option<Value> {
             if let Some(d) = o.get("dpi").and_then(Value::as_u64).filter(|d| *d <= 10_000) {
                 out.insert("dpi".into(), json!(d));
             }
+            if let Some(n) = o.get("size").and_then(Value::as_u64).filter(|n| *n < 1 << 40) {
+                out.insert("size".into(), json!(n));
+            }
+            let tags = clean_tags(o.get("tags"));
+            if !tags.is_empty() {
+                out.insert("tags".into(), json!(tags));
+            }
+            // Whether it has a holo stamp, once the browser has looked (stamp.ts).
+            if let Some(b) = o.get("stamp").and_then(Value::as_bool) {
+                out.insert("stamp".into(), json!(b));
+            }
+            if o.get("picked").and_then(Value::as_bool) == Some(true) {
+                out.insert("picked".into(), json!(true));
+            }
         }
         "scryfall" if is_scryfall_id(id) => {
             out.insert("src".into(), json!("scryfall"));
@@ -132,6 +165,9 @@ pub fn clean_image(v: &Value) -> Option<Value> {
             if let Some(n) = o.get("number").and_then(|n| text(n, 20)) {
                 out.insert("number".into(), json!(n));
             }
+            if o.get("picked").and_then(Value::as_bool) == Some(true) {
+                out.insert("picked".into(), json!(true));
+            }
         }
         "upload" => {
             let key = o.get("key").and_then(Value::as_str).filter(|k| is_upload_key(k))?;
@@ -139,6 +175,9 @@ pub fn clean_image(v: &Value) -> Option<Value> {
             out.insert("key".into(), json!(key));
             if let Some(n) = o.get("name").and_then(|n| text(n, 300)) {
                 out.insert("name".into(), json!(n));
+            }
+            if let Some(d) = o.get("dpi").and_then(Value::as_u64).filter(|d| (1..=10_000).contains(d)) {
+                out.insert("dpi".into(), json!(d));
             }
         }
         _ => return None,
@@ -191,10 +230,19 @@ fn clean_card(v: &Value, at: usize) -> AppResult<Value> {
     Ok(Value::Object(out))
 }
 
-/// Settings as stored: flat, short and plain (numbers, booleans, short words, the list of
-/// slots left empty). The web reads them back through its own `cleanSettings`, which puts each
-/// in range and fills in the rest.
-fn clean_settings(v: Option<&Value>) -> AppResult<Value> {
+/// Every setting a project, a profile or the defaults may hold: `PrintSettings` in
+/// packages/core/src/print/types.ts (a test there checks the two lists agree). Others are dropped.
+pub const SETTINGS: &[&str] = &[
+    "page", "pageW", "pageH", "landscape", "card", "cardW", "cardH", "columns", "rows", "gapX", "gapY", "offsetX", "offsetY", "backOffsetX", "backOffsetY",
+    "bleed", "bleedFill", "guides", "marginMarks", "guideStyle", "guideColor", "guideWidth", "guideLength", "guidesOnBacks", "registration",
+    "registrationInset", "flip", "backRotate", "dfcBacks", "dpi", "upscale", "prefer", "imageOrder", "avoidStamp", "coverStamp", "brightness", "contrast",
+    "saturation", "gamma", "sort", "skip", "roundCorners", "pageLabels",
+];
+
+/// Settings as stored: Yama's own settings only, each flat, short and plain (numbers, booleans,
+/// short words, the list of slots left empty). The web reads them back through its own
+/// `cleanSettings`, which puts each in range and fills in the rest.
+pub fn clean_settings(v: Option<&Value>) -> AppResult<Value> {
     let Some(v) = v.filter(|v| !v.is_null()) else { return Ok(json!({})) };
     let o = v.as_object().ok_or_else(|| bad("settings is not an object"))?;
     if o.len() > 64 {
@@ -202,8 +250,8 @@ fn clean_settings(v: Option<&Value>) -> AppResult<Value> {
     }
     let mut out = Map::new();
     for (k, val) in o {
-        if k.is_empty() || k.len() > 32 || !k.bytes().all(|b| b.is_ascii_alphanumeric()) {
-            return Err(bad(format!("settings.{k}: not a setting")));
+        if !SETTINGS.contains(&k.as_str()) {
+            continue;
         }
         let ok = match val {
             Value::Null | Value::Bool(_) => true,
@@ -271,6 +319,8 @@ struct Row {
     visibility: String,
     share_token: Option<String>,
     deck_id: Option<String>,
+    status: String,
+    done_at: Option<String>,
     created_at: String,
     updated_at: String,
 }
@@ -280,13 +330,17 @@ impl Row {
         json!({
             "id": self.id, "name": self.name, "copies": self.copies, "version": self.version,
             "visibility": self.visibility, "share_token": self.share_token, "deck_id": self.deck_id,
+            "status": self.status, "done_at": self.done_at,
             "created_at": self.created_at, "updated_at": self.updated_at,
             "doc": serde_json::from_str::<Value>(&self.doc).unwrap_or_else(|_| json!({})),
         })
     }
 }
 
-const COLUMNS: &str = "id, name, doc, copies, version, visibility, share_token, deck_id, created_at, updated_at";
+const COLUMNS: &str = "id, name, doc, copies, version, visibility, share_token, deck_id, status, done_at, created_at, updated_at";
+
+/// Where a project stands.
+pub const STATUSES: &[&str] = &["in_progress", "done"];
 
 async fn row(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<Option<Row>> {
     Ok(sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_projects WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_optional(pool).await?)
@@ -301,21 +355,27 @@ struct ListRow {
     visibility: String,
     share_token: Option<String>,
     deck_id: Option<String>,
+    status: String,
+    done_at: Option<String>,
     created_at: String,
     updated_at: String,
     lines: i64,
     cover: Option<String>,
+    printed: i64,
+    last_printed: Option<String>,
 }
 
 /// The account's projects, newest first, without their documents: each one's line count and its
 /// first picture (for the tile) come from SQLite, so a long list doesn't parse every document here.
 pub async fn list(pool: &SqlitePool, owner: &str) -> AppResult<Vec<Value>> {
     let rows: Vec<ListRow> = sqlx::query_as(
-        "SELECT id, name, copies, version, visibility, share_token, deck_id, created_at, updated_at,
-                COALESCE(json_array_length(doc, '$.cards'), 0) AS lines,
+        "SELECT p.id, p.name, p.copies, p.version, p.visibility, p.share_token, p.deck_id, p.status, p.done_at, p.created_at, p.updated_at,
+                COALESCE(json_array_length(p.doc, '$.cards'), 0) AS lines,
                 (SELECT json_object('name', json_extract(value, '$.name'), 'front', json(json_extract(value, '$.front')))
-                 FROM json_each(doc, '$.cards') WHERE json_type(value, '$.front') = 'object' ORDER BY key LIMIT 1) AS cover
-         FROM print_projects WHERE owner_id = ? ORDER BY updated_at DESC, id",
+                 FROM json_each(p.doc, '$.cards') WHERE json_type(value, '$.front') = 'object' ORDER BY key LIMIT 1) AS cover,
+                (SELECT COUNT(*) FROM print_log l WHERE l.owner_id = p.owner_id AND l.project_id = p.id AND l.mode != 'alignment') AS printed,
+                (SELECT MAX(printed_at) FROM print_log l WHERE l.owner_id = p.owner_id AND l.project_id = p.id AND l.mode != 'alignment') AS last_printed
+         FROM print_projects p WHERE p.owner_id = ? ORDER BY p.updated_at DESC, p.id",
     )
     .bind(owner)
     .fetch_all(pool)
@@ -325,11 +385,69 @@ pub async fn list(pool: &SqlitePool, owner: &str) -> AppResult<Vec<Value>> {
         .map(|r| {
             json!({
                 "id": r.id, "name": r.name, "copies": r.copies, "version": r.version, "visibility": r.visibility,
-                "share_token": r.share_token, "deck_id": r.deck_id, "created_at": r.created_at, "updated_at": r.updated_at,
+                "share_token": r.share_token, "deck_id": r.deck_id, "status": r.status, "done_at": r.done_at,
+                "created_at": r.created_at, "updated_at": r.updated_at,
                 "lines": r.lines, "cover": r.cover.and_then(|c| serde_json::from_str::<Value>(&c).ok()).unwrap_or(Value::Null),
+                "printed": r.printed, "last_printed": r.last_printed,
             })
         })
         .collect())
+}
+
+/// Mark a project in progress or done.
+pub async fn set_status(pool: &SqlitePool, owner: &str, id: &str, status: &str) -> AppResult<Value> {
+    if !STATUSES.contains(&status) {
+        return Err(bad("status: in_progress or done"));
+    }
+    let done_at = (status == "done").then(now);
+    let changed = sqlx::query("UPDATE print_projects SET status = ?, done_at = CASE WHEN ? IS NULL THEN NULL ELSE COALESCE(done_at, ?) END WHERE id = ? AND owner_id = ?")
+        .bind(status)
+        .bind(&done_at)
+        .bind(&done_at)
+        .bind(id)
+        .bind(owner)
+        .execute(pool)
+        .await?
+        .rows_affected();
+    if changed == 0 {
+        return Err(AppError::NotFound("print project"));
+    }
+    let (status, done_at): (String, Option<String>) = sqlx::query_as("SELECT status, done_at FROM print_projects WHERE id = ? AND owner_id = ?").bind(id).bind(owner).fetch_one(pool).await?;
+    Ok(json!({"status": status, "done_at": done_at}))
+}
+
+/// The MPC Autofill images a document names (fronts, backs, the card back), once each.
+fn mpc_images(doc: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut add = |img: &Value| {
+        if img["src"] == "mpc"
+            && let Some(id) = img["id"].as_str()
+            && !out.iter().any(|x| x == id)
+        {
+            out.push(id.to_string());
+        }
+    };
+    for c in doc["cards"].as_array().into_iter().flatten() {
+        add(&c["front"]);
+        add(&c["back"]);
+    }
+    add(&doc["back"]);
+    out
+}
+
+/// How many accounts use each of `ids` in a project: "most picked" for the picker.
+pub async fn picks(pool: &SqlitePool, ids: &[String]) -> AppResult<std::collections::HashMap<String, i64>> {
+    if ids.is_empty() {
+        return Ok(Default::default());
+    }
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT u.image_id, COUNT(DISTINCT p.owner_id) FROM print_image_uses u JOIN print_projects p ON p.id = u.project_id
+         WHERE u.image_id IN (SELECT value FROM json_each(?)) GROUP BY u.image_id",
+    )
+    .bind(json!(ids).to_string())
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
 }
 
 /// One project with its document.
@@ -401,6 +519,11 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
                 .await?;
         }
     }
+    // The images it uses, for "most picked".
+    sqlx::query("DELETE FROM print_image_uses WHERE project_id = ?").bind(id).execute(&mut *tx).await?;
+    for image in mpc_images(doc) {
+        sqlx::query("INSERT OR IGNORE INTO print_image_uses (project_id, image_id) VALUES (?, ?)").bind(id).bind(image).execute(&mut *tx).await?;
+    }
     // Read back inside the transaction: the answer is this save, not one made just after it.
     let saved: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_projects WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
     tx.commit().await?;
@@ -452,30 +575,56 @@ struct ShareBody {
     visibility: String,
     #[serde(default)]
     reset_link: bool,
+    /// The version the sharer is looking at: sharing an older one than is saved, or a newer one
+    /// not yet saved, is refused (409), so what's published is what they saw.
+    #[serde(default)]
+    version: Option<i64>,
 }
 
 fn new_token() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 
-/// Share a project (or stop): its visibility, and a new link when asked (the old one ends).
-pub async fn share(pool: &SqlitePool, owner: &str, id: &str, visibility: &str, reset_link: bool) -> AppResult<Value> {
+/// Share a project (or stop): its visibility, and a new link when asked (the old one ends). With
+/// `version`, only that saved version may be shared. The token is read and written in one write
+/// transaction, so a share racing a reset can't bring back the link the reset ended.
+pub async fn share(pool: &SqlitePool, owner: &str, id: &str, visibility: &str, reset_link: bool, version: Option<i64>) -> AppResult<Value> {
     if !["private", "link", "public"].contains(&visibility) {
         return Err(bad("visibility: private, link or public"));
     }
-    let r = row(pool, owner, id).await?.ok_or(AppError::NotFound("print project"))?;
-    let token = match (&r.share_token, reset_link) {
-        (Some(t), false) => Some(t.clone()),
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let found: Option<(Option<String>, i64)> =
+        sqlx::query_as("SELECT share_token, version FROM print_projects WHERE id = ? AND owner_id = ?").bind(id).bind(owner).fetch_optional(&mut *tx).await?;
+    let (current, at) = found.ok_or(AppError::NotFound("print project"))?;
+    if let Some(v) = version
+        && v != at
+        && visibility != "private"
+    {
+        return Err(AppError::Conflict(format!("This project has changes not saved yet (saved version {at}, this copy {v}). Let it save, then share it.")));
+    }
+    let token = match (current, reset_link) {
+        (Some(t), false) => Some(t),
         (None, false) if visibility == "private" => None,
         _ => Some(new_token()),
     };
-    sqlx::query("UPDATE print_projects SET visibility = ?, share_token = ? WHERE id = ? AND owner_id = ?").bind(visibility).bind(&token).bind(id).bind(owner).execute(pool).await?;
+    sqlx::query("UPDATE print_projects SET visibility = ?, share_token = ? WHERE id = ? AND owner_id = ?").bind(visibility).bind(&token).bind(id).bind(owner).execute(&mut *tx).await?;
+    tx.commit().await?;
     Ok(json!({"visibility": visibility, "share_token": token}))
 }
 
 async fn share_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(body): Json<ShareBody>) -> AppResult<Json<Value>> {
     st.limits.print_saves.check_user(&user)?;
-    Ok(Json(share(&st.pool, &user.id, &id, &body.visibility, body.reset_link).await?))
+    Ok(Json(share(&st.pool, &user.id, &id, &body.visibility, body.reset_link, body.version).await?))
+}
+
+#[derive(Deserialize)]
+struct StatusBody {
+    status: String,
+}
+
+async fn status_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(body): Json<StatusBody>) -> AppResult<Json<Value>> {
+    st.limits.print_saves.check_user(&user)?;
+    Ok(Json(set_status(&st.pool, &user.id, &id, &body.status).await?))
 }
 
 /// A shared project as anyone may read it: names through the public text filter (links out of
@@ -498,18 +647,25 @@ pub async fn shared(pool: &SqlitePool, token: &str) -> AppResult<Value> {
     let mut doc: Value = serde_json::from_str(&doc).unwrap_or_else(|_| json!({}));
     // A picture's words are the owner's too (MPC Autofill's file name and source, a printing's set
     // and number are saved as sent): each goes through the filter, and an upload's file name goes.
-    let strip_upload = |img: &mut Value| {
-        let upload = img["src"] == "upload";
+    // An upload isn't shared at all: its key would find the picture in any browser that has it
+    // (another account's, on a shared computer), so the face shows as the owner's own picture.
+    let filter_image = |img: &mut Value| -> bool {
+        if img["src"] == "upload" {
+            *img = Value::Null;
+            return true;
+        }
         if let Some(o) = img.as_object_mut() {
-            if upload {
-                o.remove("name");
-            }
             for key in ["name", "source", "set", "number"] {
                 if let Some(t) = o.get(key).and_then(Value::as_str).map(shown) {
                     o.insert(key.into(), json!(t));
                 }
             }
+            if let Some(tags) = o.get("tags").and_then(Value::as_array) {
+                let tags: Vec<Value> = tags.iter().filter_map(Value::as_str).map(|t| json!(shown(t))).collect();
+                o.insert("tags".into(), json!(tags));
+            }
         }
+        false
     };
     if let Some(cards) = doc["cards"].as_array_mut() {
         for c in cards {
@@ -517,18 +673,33 @@ pub async fn shared(pool: &SqlitePool, token: &str) -> AppResult<Value> {
             if c.get("nameFromFile").and_then(Value::as_bool) == Some(true) {
                 c["name"] = json!("Custom card");
             }
-            for key in ["name", "backName"] {
+            for key in ["name", "backName", "type"] {
                 if let Some(n) = c[key].as_str().map(shown) {
                     c[key] = json!(n);
                 }
             }
-            strip_upload(&mut c["front"]);
-            if c.get("back").is_some() {
-                strip_upload(&mut c["back"]);
+            let mut hidden = Vec::new();
+            if filter_image(&mut c["front"]) {
+                hidden.push("front");
+            }
+            if c.get("back").is_some() && filter_image(&mut c["back"]) {
+                hidden.push("back");
+            }
+            if !hidden.is_empty() {
+                c["ownPicture"] = json!(hidden);
             }
         }
     }
-    strip_upload(&mut doc["back"]);
+    filter_image(&mut doc["back"]);
+    // Yama's own settings only (an older document may hold others), words through the filter.
+    if let Some(settings) = doc.get_mut("settings").and_then(Value::as_object_mut) {
+        settings.retain(|k, _| SETTINGS.contains(&k.as_str()));
+        for v in settings.values_mut() {
+            if let Some(t) = v.as_str().map(shown) {
+                *v = json!(t);
+            }
+        }
+    }
     Ok(json!({"name": shown(&name), "doc": doc, "visibility": visibility, "copies": copies, "updated_at": updated_at, "handle": handle}))
 }
 
@@ -548,11 +719,11 @@ pub async fn profile_projects(pool: &SqlitePool, owner: &str) -> AppResult<Vec<(
     .await?)
 }
 
-// ── the account's layout defaults ───────────────────────────────────────────
+// ── the account's defaults: its default print profile ───────────────────────
 
+/// What new projects start with: the default print profile's settings (profiles.rs), or null for Yama's.
 async fn get_defaults(State(st): State<AppState>, CurrentUser(user): CurrentUser) -> AppResult<Json<Value>> {
-    let (d,): (Option<String>,) = sqlx::query_as("SELECT print_defaults FROM users WHERE id = ?").bind(&user.id).fetch_one(&st.pool).await?;
-    Ok(Json(json!({"settings": d.and_then(|d| serde_json::from_str::<Value>(&d).ok())})))
+    Ok(Json(json!({"settings": profiles::default_settings(&st.pool, &user.id).await?})))
 }
 
 #[derive(Deserialize)]
@@ -563,11 +734,10 @@ struct DefaultsBody {
 async fn put_defaults(State(st): State<AppState>, CurrentUser(user): CurrentUser, Json(body): Json<DefaultsBody>) -> AppResult<Json<Value>> {
     st.limits.print_saves.check_user(&user)?;
     let settings = match body.settings.filter(|s| !s.is_null()) {
-        Some(s) => Some(clean_settings(Some(&s))?.to_string()),
+        Some(s) => Some(clean_settings(Some(&s))?),
         None => None,
     };
-    sqlx::query("UPDATE users SET print_defaults = ? WHERE id = ?").bind(&settings).bind(&user.id).execute(&st.pool).await?;
-    Ok(Json(json!({"settings": settings.and_then(|s| serde_json::from_str::<Value>(&s).ok())})))
+    Ok(Json(json!({"settings": profiles::set_defaults(&st.pool, &user.id, settings).await?})))
 }
 
 // ── card lookups for the builder ────────────────────────────────────────────

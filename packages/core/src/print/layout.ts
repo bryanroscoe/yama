@@ -24,8 +24,10 @@ export interface Grid {
   cellH: number;
   /** Whether a duplex back mirrors the columns (else the rows). */
   mirrorColumns: boolean;
-  /** Why it can't print as set, if it can't. */
+  /** Why the fronts can't print as set, if they can't. */
   problem: string | null;
+  /** Why the backs can't (the back offset runs them off the page), if they can't; fronts alone still print. */
+  backProblem: string | null;
 }
 
 export function pageSize(s: PrintSettings): { w: number; h: number } {
@@ -64,10 +66,14 @@ export function grid(s: PrintSettings): Grid {
           ? "Every slot on the page is left empty."
           : !onPage(x0, y0)
             ? "Moved that far, cards run off the page: bring the grid back (Move right, Move down)."
-            : !onPage(bx0, by0)
-              ? "Moved that far, the backs run off the page: bring them back (Backs right, Backs down)."
-              : null;
-  return { pageW, pageH, cols: Math.max(cols, 0), rows: Math.max(rows, 0), perPage: Math.max(0, cols * rows), cellW, cellH, mirrorColumns, problem };
+            : null;
+  const backProblem = problem ?? (!onPage(bx0, by0) ? "Moved that far, the backs run off the page: bring them back (Backs right, Backs down)." : null);
+  return { pageW, pageH, cols: Math.max(cols, 0), rows: Math.max(rows, 0), perPage: Math.max(0, cols * rows), cellW, cellH, mirrorColumns, problem, backProblem };
+}
+
+/** What stops a print in `mode` (fronts, duplex or backs), if anything. */
+export function printProblem(g: Grid, mode: "fronts" | "duplex" | "backs"): string | null {
+  return mode === "fronts" ? g.problem : g.backProblem;
 }
 
 /** A slot's cell on a front page. */
@@ -107,7 +113,12 @@ export interface Placed {
   /** Which copy of its line (0-based). */
   copy: number;
   slot: number;
+  /** Which face fills the slot's front: a double-faced card's back face gets a slot of its own when it prints beside its front. */
+  face: "front" | "back";
 }
+
+/** Whether a card's back face prints beside its front, in a slot of its own. */
+export const backFaceBeside = (card: PrintCard, s: Pick<PrintSettings, "dfcBacks">) => !!card.backName && s.dfcBacks === "beside";
 
 /** The project's copies, page by page, in print order, past the slots left empty. */
 export function paginate(cards: PrintCard[], s: PrintSettings, g: Grid = grid(s)): Placed[][] {
@@ -116,11 +127,15 @@ export function paginate(cards: PrintCard[], s: PrintSettings, g: Grid = grid(s)
   if (!slots.length) return [];
   const pages: Placed[][] = [];
   let at = 0;
+  const place = (card: PrintCard, copy: number, face: Placed["face"]) => {
+    if (at % slots.length === 0) pages.push([]);
+    pages[pages.length - 1]!.push({ card, copy, slot: slots[at % slots.length]!, face });
+    at++;
+  };
   for (const card of sorted(cards, s.sort)) {
     for (let copy = 0; copy < card.count; copy++) {
-      if (at % slots.length === 0) pages.push([]);
-      pages[pages.length - 1]!.push({ card, copy, slot: slots[at % slots.length]! });
-      at++;
+      place(card, copy, "front");
+      if (backFaceBeside(card, s)) place(card, copy, "back");
     }
   }
   return pages;
@@ -276,6 +291,12 @@ export function registrationMarks(g: Grid, s: PrintSettings): { marks: Rect[]; c
 }
 
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** Slots among `slots` whose card (with its bleed) a registration mark would print on. */
+export function slotsUnderMarks(g: Grid, s: PrintSettings, slots: number[]): number[] {
+  const { marks } = registrationMarks(g, s);
+  return slots.filter((i) => marks.some((m) => overlaps(frontCell(g, s, i), m)));
+}
 
 /** Problems a layout has beyond fitting: cards over the registration marks. */
 export function layoutWarnings(g: Grid, s: PrintSettings): string[] {

@@ -218,7 +218,7 @@ pub(super) async fn submit(State(st): State<AppState>, address: ClientAddress, a
         },
         "print" => match print_ref(&st.pool, &sent.target).await {
             Ok(p) => {
-                about = Some(format!("Proxy sheets \u{201c}{}\u{201d} at /print/s/{}", p.name.chars().take(200).collect::<String>(), sent.target));
+                about = Some(format!("Proxy sheets \u{201c}{}\u{201d}{}", p.name.chars().take(200).collect::<String>(), crate::moderation::print_marker(&sent.target)));
                 (format!("/print/s/{}/report", sent.target), None, p.owner_id)
             }
             Err(AppError::NotFound(_)) => return Ok(not_found(&st, "Proxy sheets")),
@@ -229,9 +229,10 @@ pub(super) async fn submit(State(st): State<AppState>, address: ClientAddress, a
     if !REASONS.iter().any(|(r, _)| *r == sent.reason) {
         return Ok(Redirect::to(&format!("{back}?missing=1")).into_response());
     }
-    let target = match &target_deck {
-        Some(id) => Target::Deck { id, owner: &owner },
-        None => Target::Profile { owner: &owner },
+    let target = match (&target_deck, sent.kind.as_str()) {
+        (Some(id), _) => Target::Deck { id, owner: &owner },
+        (None, "print") => Target::Print { owner: &owner, token: &sent.target },
+        (None, _) => Target::Profile { owner: &owner },
     };
     let details = match about {
         Some(about) if sent.details.trim().is_empty() => about,

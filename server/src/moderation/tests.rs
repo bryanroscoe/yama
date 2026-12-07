@@ -410,3 +410,22 @@ async fn shared_proxy_sheets_can_be_reported_when_their_owner_has_no_handle() {
     let (_, _, _) = report(&app, &[("kind", "print"), ("target", &token), ("reason", "spam")]).await;
     assert_eq!(reports(&pool).await, 1, "a report about sheets no longer shared isn't stored");
 }
+
+/// One shared proxy project's open reports, its owner's profile's and another project's are
+/// capped apart: a flood about one doesn't swallow reports about the others.
+#[tokio::test]
+async fn proxy_sheet_reports_are_capped_per_sheet() {
+    let (_app, pool) = crate::testutil::app().await;
+    let (owner, _) = crate::testutil::user(&pool, "sheets@example.com").await;
+    let count = |kind: &'static str| {
+        let pool = pool.clone();
+        async move { sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM content_reports WHERE kind = ?").bind(kind).fetch_one(&pool).await.unwrap() }
+    };
+    let sheet = |token: &str, i: usize| format!("Proxy sheets \u{201c}Blue\u{201d}{}: flood {i}", super::print_marker(token));
+    for i in 0..30 {
+        super::file_report(&pool, super::Target::Print { owner: &owner, token: "tokenaaaa" }, "spam", &sheet("tokenaaaa", i)).await.unwrap();
+    }
+    assert_eq!(count("profile").await, 20, "one sheet keeps twenty open");
+    assert!(super::file_report(&pool, super::Target::Print { owner: &owner, token: "tokenbbbb" }, "spam", &sheet("tokenbbbb", 0)).await.unwrap(), "another sheet's report is kept");
+    assert!(super::file_report(&pool, super::Target::Profile { owner: &owner }, "spam", "their bio").await.unwrap(), "and the profile's own");
+}

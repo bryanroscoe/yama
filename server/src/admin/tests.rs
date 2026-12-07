@@ -567,6 +567,10 @@ async fn deleting_an_account_leaves_nothing_of_it() {
     // Print projects (print.rs), one shared by link: its link ends with the account.
     let v_print = fill(&pool, "print_projects", &[("owner_id", t(&v)), ("doc", t("{}")), ("visibility", t("link")), ("share_token", t("victimprinttoken"))]).await;
     let b_print = fill(&pool, "print_projects", &[("owner_id", t(&b)), ("doc", t("{}"))]).await;
+    let v_profile = fill(&pool, "print_profiles", &[("owner_id", t(&v)), ("settings", t("{}"))]).await;
+    let b_profile = fill(&pool, "print_profiles", &[("owner_id", t(&b)), ("settings", t("{}"))]).await;
+    let v_log = fill(&pool, "print_log", &[("owner_id", t(&v)), ("project_id", t(&v_print)), ("mode", t("fronts"))]).await;
+    let v_use = fill(&pool, "print_image_uses", &[("project_id", t(&v_print)), ("image_id", t("1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE"))]).await;
     // When each last used "Delete them" (scan_clears.rs).
     fill(&pool, "scan_clears", &[("owner_id", t(&v)), ("kind", t("samples"))]).await;
     fill(&pool, "scan_clears", &[("owner_id", t(&b)), ("kind", t("samples"))]).await;
@@ -803,6 +807,11 @@ async fn deleting_an_account_leaves_nothing_of_it() {
     assert_eq!(count(&pool, "checklist_steps", "checklist_id", &b_checklist).await, 1);
     assert_eq!(count(&pool, "print_projects", "id", &v_print).await, 0);
     assert_eq!(count(&pool, "print_projects", "id", &b_print).await, 1);
+    assert_eq!(count(&pool, "print_profiles", "id", &v_profile).await, 0);
+    assert_eq!(count(&pool, "print_profiles", "id", &b_profile).await, 1);
+    assert_eq!(count(&pool, "print_log", "id", &v_log).await, 0);
+    assert_eq!(count(&pool, "print_image_uses", "project_id", &v_print).await, 0);
+    let _ = v_use;
     assert_eq!(count(&pool, "lab_runs", "id", &global_run).await, 1);
     assert_eq!(count(&pool, "lab_worker_jobs", "run_id", &execution).await, 0);
     for ((table, column), before) in USER_COLUMNS.iter().zip(bystander_before) {

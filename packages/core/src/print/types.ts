@@ -9,11 +9,29 @@
 /** Where one face's picture comes from. */
 export type ImageRef =
   /** A community-made image MPC Autofill indexes (most are cards rebuilt from clean frames and art), by its Google Drive file id. */
-  | { src: "mpc"; id: string; name?: string; source?: string; dpi?: number | null }
+  | {
+      src: "mpc";
+      id: string;
+      name?: string;
+      source?: string;
+      dpi?: number | null;
+      /** Bytes of the full image, when MPC Autofill knows: a larger file at the same dpi usually has more detail. */
+      size?: number | null;
+      /** MPC Autofill's tags for it ("Upscaled Scan", "Extended-Art", "AI Art", ...). */
+      tags?: string[];
+      /** Whether it has a holo stamp, once looked at (stamp.ts); missing until then. */
+      stamp?: boolean;
+      /** Chosen by hand in the picker: Yama's own passes (holo stamps) leave it alone. */
+      picked?: boolean;
+    }
   /** A Scryfall printing's own picture, by the printing's id; `face` picks a double-faced card's side. */
-  | { src: "scryfall"; id: string; face?: "front" | "back"; set?: string; number?: string }
-  /** An image the person uploaded, kept in their browser only, by the SHA-256 of its bytes. */
-  | { src: "upload"; key: string; name?: string };
+  | { src: "scryfall"; id: string; face?: "front" | "back"; set?: string; number?: string; picked?: boolean }
+  /** An image the person uploaded, kept in their browser only, by the SHA-256 of its bytes. `dpi`: its resolution on the card, measured when it was added. */
+  | { src: "upload"; key: string; name?: string; dpi?: number | null };
+
+export type MpcRef = Extract<ImageRef, { src: "mpc" }>;
+export type ScryfallRef = Extract<ImageRef, { src: "scryfall" }>;
+export type UploadRef = Extract<ImageRef, { src: "upload" }>;
 
 /** One card line of a project: a card, how many copies, and the image for each face. */
 export interface PrintCard {
@@ -62,6 +80,18 @@ export type CardSize = keyof typeof CARD_SIZES | "custom";
 /** Resolutions a PDF can be built at, dots per inch of the card. MPC Autofill serves each. */
 export const DPIS = [300, 600, 800, 1200] as const;
 export type Dpi = (typeof DPIS)[number];
+
+/**
+ * How a picture below the PDF's resolution is brought up to it: not at all (the printer scales
+ * it), bicubic (the browser's own smoothing), Lanczos (sharper), or AI (Real-ESRGAN, in the
+ * browser, for pictures under AI_BELOW dpi; Lanczos for the rest).
+ */
+export const UPSCALERS = ["off", "bicubic", "lanczos", "ai"] as const;
+export type Upscaler = (typeof UPSCALERS)[number];
+
+/** How MPC Autofill's images for a card are ranked: sharpest first, most picked on Yama, or MPC Autofill's own order. */
+export const IMAGE_ORDERS = ["quality", "popular", "mpc"] as const;
+export type ImageOrder = (typeof IMAGE_ORDERS)[number];
 
 /** How missing bleed is made: the edge pixels stretched outward, mirrored, or plain black. */
 export const BLEED_FILLS = ["edge", "mirror", "black"] as const;
@@ -113,9 +143,30 @@ export interface PrintSettings {
   registrationInset: number;
   /** Which edge a duplex printer turns the sheet on. */
   flip: "long" | "short";
+  /** Turns the backs, degrees clockwise as you look at them, to match a printer that feeds the second side a little askew. */
+  backRotate: number;
+  /**
+   * A double-faced card's back face: printed beside its front as a card of its own (for sleeving
+   * the two together, and for printers without duplex), or behind it on a duplex sheet.
+   */
+  dfcBacks: "beside" | "behind";
   dpi: Dpi;
+  /** How pictures below `dpi` are brought up to it. */
+  upscale: Upscaler;
   /** The source tried first for a card without a picture. */
   prefer: "mpc" | "scryfall";
+  /** Which of MPC Autofill's images a card gets first, and the picker's order. */
+  imageOrder: ImageOrder;
+  /** Prefer images without a holo stamp (looked at in the browser; stamp.ts). */
+  avoidStamp: boolean;
+  /** Paint out the holo stamp of any picture that still has one, when the PDF is made. */
+  coverStamp: boolean;
+  /** Colour, for a printer that prints darker or duller than the screen: each 0 (or gamma 1) leaves the pictures as they are. Percent. */
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  /** Above 1 lightens the shadows and mid tones. */
+  gamma: number;
   sort: Sort;
   /** Slots left empty on every page (0-based, row by row). */
   skip: number[];
@@ -167,8 +218,18 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   registration: "none",
   registrationInset: 10,
   flip: "long",
-  dpi: 800,
+  backRotate: 0,
+  dfcBacks: "beside",
+  dpi: 1200,
+  upscale: "ai",
   prefer: "mpc",
+  imageOrder: "quality",
+  avoidStamp: true,
+  coverStamp: false,
+  brightness: 0,
+  contrast: 0,
+  saturation: 0,
+  gamma: 1,
   sort: "added",
   skip: [],
   roundCorners: true,
@@ -190,18 +251,36 @@ const num = (v: unknown, lo: number, hi: number, dflt: number) => (typeof v === 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : undefined);
 const oneOf = <T extends string | number>(v: unknown, all: readonly T[], dflt: T): T => (all.includes(v as T) ? (v as T) : dflt);
 
+/** MPC Autofill's tags on an image: at most 12 short words. */
+export function cleanTags(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return [...new Set(v.filter((t): t is string => typeof t === "string").map((t) => t.trim().slice(0, 40)).filter(Boolean))].slice(0, 12);
+}
+
 /** An image reference as stored, or null when it isn't one. */
 export function cleanImage(v: unknown): ImageRef | null {
   if (!v || typeof v !== "object") return null;
   const o = v as Record<string, unknown>;
   if (o.src === "mpc" && isDriveId(o.id)) {
     const dpi = typeof o.dpi === "number" && Number.isFinite(o.dpi) ? Math.round(o.dpi) : null;
-    return { src: "mpc", id: o.id, name: str(o.name, 300), source: str(o.source, 200), dpi };
+    const out: MpcRef = { src: "mpc", id: o.id, name: str(o.name, 300), source: str(o.source, 200), dpi };
+    if (typeof o.size === "number" && Number.isFinite(o.size) && o.size >= 0) out.size = Math.round(o.size);
+    const tags = cleanTags(o.tags);
+    if (tags.length) out.tags = tags;
+    if (typeof o.stamp === "boolean") out.stamp = o.stamp;
+    if (o.picked === true) out.picked = true;
+    return out;
   }
   if (o.src === "scryfall" && isScryfallId(o.id)) {
-    return { src: "scryfall", id: o.id, face: o.face === "back" ? "back" : "front", set: str(o.set, 10), number: str(o.number, 20) };
+    const out: ScryfallRef = { src: "scryfall", id: o.id, face: o.face === "back" ? "back" : "front", set: str(o.set, 10), number: str(o.number, 20) };
+    if (o.picked === true) out.picked = true;
+    return out;
   }
-  if (o.src === "upload" && isUploadKey(o.key)) return { src: "upload", key: o.key, name: str(o.name, 300) };
+  if (o.src === "upload" && isUploadKey(o.key)) {
+    const out: UploadRef = { src: "upload", key: o.key, name: str(o.name, 300) };
+    if (typeof o.dpi === "number" && Number.isFinite(o.dpi) && o.dpi > 0 && o.dpi <= 10_000) out.dpi = Math.round(o.dpi);
+    return out;
+  }
   return null;
 }
 
@@ -241,10 +320,21 @@ export function cleanSettings(v: unknown): PrintSettings {
     guideLength: num(o.guideLength, 1, 20, d.guideLength),
     guidesOnBacks: o.guidesOnBacks === true,
     registration: oneOf(o.registration, ["none", "silhouette"] as const, d.registration),
-    registrationInset: num(o.registrationInset, 5, 30, d.registrationInset),
+    // Silhouette Studio reads marks no nearer the edge than 10 mm (MPC Autofill's Silhouette layout says the same).
+    registrationInset: num(o.registrationInset, 10, 30, d.registrationInset),
     flip: oneOf(o.flip, ["long", "short"] as const, d.flip),
+    backRotate: num(o.backRotate, -3, 3, d.backRotate),
+    dfcBacks: oneOf(o.dfcBacks, ["beside", "behind"] as const, d.dfcBacks),
     dpi: oneOf<Dpi>(o.dpi, DPIS, d.dpi),
+    upscale: oneOf(o.upscale, UPSCALERS, d.upscale),
     prefer: oneOf(o.prefer, ["mpc", "scryfall"] as const, d.prefer),
+    imageOrder: oneOf(o.imageOrder, IMAGE_ORDERS, d.imageOrder),
+    avoidStamp: typeof o.avoidStamp === "boolean" ? o.avoidStamp : d.avoidStamp,
+    coverStamp: o.coverStamp === true,
+    brightness: Math.round(num(o.brightness, -40, 40, d.brightness)),
+    contrast: Math.round(num(o.contrast, -40, 40, d.contrast)),
+    saturation: Math.round(num(o.saturation, -60, 60, d.saturation)),
+    gamma: Math.round(num(o.gamma, 0.5, 2, d.gamma) * 100) / 100,
     sort: oneOf(o.sort, SORTS, d.sort),
     skip: Array.isArray(o.skip) ? [...new Set(o.skip.filter((x): x is number => typeof x === "number" && Number.isInteger(x) && x >= 0 && x < 400))].sort((a, b) => a - b) : [],
     roundCorners: typeof o.roundCorners === "boolean" ? o.roundCorners : d.roundCorners,
