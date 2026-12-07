@@ -4,7 +4,7 @@ import { fmtDate } from "@yama/core";
 import type { MpcImage } from "@yama/core/plan";
 import { cleanSettings, grid, paginate, printProblem, type ImageRef, type PrintCard, type PrintProject, type PrintSettings } from "@yama/core/print";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, ApiError, type DeckView } from "../api";
 import { ActionBar, BackLink, Button, EmptyState, ErrorText, Loading, PageHeader, Pager, Segmented, StatusPill } from "../components/ui";
@@ -339,8 +339,9 @@ function Builder({ id }: { id: string }) {
       )}
       {(ed.save === "error" || ed.save === "conflict") && <UnsavedPrompt guard={ed.guard} what="this project's changes (they couldn't be saved)" />}
 
+      {/* Left, middle, right on a wide screen: the cards, the sheet, the layout (print.css). */}
       <div className="pp-workspace">
-        <div className="pp-side">
+        <div className="pp-side pp-side-start">
           <section className="pp-panel pp-panel-cards" aria-label="Cards">
             <CardsPanel project={project} change={ed.change} onPick={onPick} />
             <div className="pp-back">
@@ -353,13 +354,9 @@ function Builder({ id }: { id: string }) {
               </span>
             </div>
           </section>
-
-          <section className="pp-panel pp-panel-layout" aria-label="Layout">
-            <LayoutPanel settings={s} set={set} />
-          </section>
         </div>
 
-        <section className="pp-panel pp-panel-sheets" aria-label="Sheets">
+        <section className="pp-panel pp-panel-sheets" aria-label="Sheets" style={{ "--pp-ratio": g.pageW / g.pageH } as CSSProperties}>
           <div className="pp-sheet-bar">
             <Segmented label="Side" value={side} options={[["front", "Fronts"], ["back", "Backs"]]} onChange={setSide} compact />
             {pages.length > 1 && <Pager label="Sheets" page={page + 1} pages={pages.length} onPrevious={page > 0 ? () => setSheet(page - 1) : undefined} onNext={page < pages.length - 1 ? () => setSheet(page + 1) : undefined} />}
@@ -372,6 +369,11 @@ function Builder({ id }: { id: string }) {
           {side === "back" && <p className="small dim">The backs are mirrored here as they print, so each lands behind its front.</p>}
         </section>
 
+        <div className="pp-side pp-side-end">
+          <section className="pp-panel pp-panel-layout" aria-label="Layout">
+            <LayoutPanel settings={s} set={set} />
+          </section>
+        </div>
       </div>
 
       {picking && <ArtPicker target={picking} onPick={pick} onClose={() => setPicking(null)} settings={s} />}

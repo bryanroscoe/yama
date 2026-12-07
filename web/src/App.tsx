@@ -12,14 +12,16 @@ import { AppUpdate } from "./components/AppUpdate";
 import { SITE_FOOT } from "./components/siteFrame";
 import { SiteNotice } from "./components/SiteNotice";
 import { StandIn } from "./components/StandIn";
-import { SearchIcon } from "./components/icons";
+import { SearchIcon, SidebarIcon } from "./components/icons";
+import { RailTip } from "./components/RailTip";
 import { Button, ButtonLink, ErrorText } from "./components/ui";
-import { Wordmark } from "./components/Wordmark";
+import { Wordmark, YamaMark } from "./components/Wordmark";
 import { ViewBanner } from "./components/ViewBanner";
 import { VIEWING_KEY } from "./viewingFlag";
 import { area, Framed, Paged } from "./lazyPages";
 import { FRAME_TABS, tab, tabOf, titleOf } from "./nav";
 import { useFrameTitle, usePageTitle } from "./pageTitle";
+import { chooseRail, isWorkspace, railFor, useRailChoice } from "./rail";
 import { CardsPage } from "./pages/Cards";
 import { OldLabRedirect } from "./lab/OldLabRedirect";
 import { OldPlanRedirect } from "./plan/OldPlanRedirect";
@@ -162,11 +164,14 @@ function useOpenAtTop() {
  * you at its foot; on a phone a top bar with the wordmark, search and you, and five tabs along
  * the bottom. Under it, the strip of the current tab's pages, then the page.
  *
+ * The laptop rail is full or slim (rail.ts): slim, a column of icons named on hover, so a
+ * workspace page such as the print builder has the window. Its toggle sits beside the wordmark.
+ *
  * `pending` while a device that has no saved account waits for Yama's server to say who's signed
  * in: the frame and a stand-in, so the screen isn't blank, with nothing yet that depends on an
  * account.
  */
-function Shell({ pending = false }: { pending?: boolean }) {
+export function Shell({ pending = false }: { pending?: boolean }) {
   const me = useMe();
   const { pathname } = useLocation();
   const here = tabOf(pathname);
@@ -174,8 +179,11 @@ function Shell({ pending = false }: { pending?: boolean }) {
   // page on a phone (five tabs there).
   // Both bars' tabs in one list (FRAME_TABS): the stylesheet hides Scan on a laptop and Cards on a phone.
   const tabs = [...FRAME_TABS.map(tab), ...(!pending && advancedOf(me.data) ? [tab("workshop")] : [])];
+  const rail = railFor(useRailChoice(), pathname);
+  const slim = rail === "slim";
+  const navInner = useRef<HTMLDivElement>(null);
   return (
-    <div className="shell">
+    <div className="shell" data-rail={rail} data-workspace={isWorkspace(pathname) || undefined}>
       <header className="topbar">
         <Link to="/" className="topbar-home" aria-label="Yama home">
           <Wordmark />
@@ -188,19 +196,27 @@ function Shell({ pending = false }: { pending?: boolean }) {
       <nav className="nav" aria-label="Main">
         {/* Laptops: the nav is a full-height column (its border runs the whole page) and this
             block sticks to the window, so the account chip always sits at the window's foot. */}
-        <div className="nav-inner">
-          <Link to="/" className="nav-home" aria-label="Yama home">
-            <Wordmark className="wordmark" />
-          </Link>
+        <div className="nav-inner" ref={navInner}>
+          <div className="nav-top">
+            <Link to="/" className="nav-home" aria-label="Yama home" data-tip={slim ? "Home" : undefined}>
+              <Wordmark className="wordmark" />
+              <YamaMark className="nav-mark" />
+            </Link>
+            <Button variant="quiet" className="nav-fold" aria-expanded={!slim} aria-label={slim ? "Expand sidebar" : "Collapse sidebar"} data-tip={slim ? "Expand sidebar" : "Collapse sidebar"} onClick={() => chooseRail(slim ? "full" : "slim")}>
+              <SidebarIcon open={!slim} />
+            </Button>
+          </div>
           {tabs.map((t) => (
             // Lit on every page that belongs to the tab; only the tab's own address is "the page".
-            <Link key={t.id} to={t.to} className={[t.id === here?.id && "active", `nav-${t.id}`].filter(Boolean).join(" ")} aria-current={t.id === here?.id ? (pathname === t.to ? "page" : "true") : undefined}>
+            // Slim, the name is for a screen reader and the tooltip (styles.css hides it from view).
+            <Link key={t.id} to={t.to} className={[t.id === here?.id && "active", `nav-${t.id}`].filter(Boolean).join(" ")} aria-current={t.id === here?.id ? (pathname === t.to ? "page" : "true") : undefined} data-tip={slim ? t.label : undefined}>
               {t.icon}
               <span>{t.label}</span>
             </Link>
           ))}
-          {!pending && <RailMe current={here?.id === "you"} />}
+          {!pending && <RailMe current={here?.id === "you"} slim={slim} />}
         </div>
+        <RailTip rail={navInner} />
       </nav>
       {/* What's new is for people using Yama, not someone looking around. */}
       {me.data && <NewsNotice />}

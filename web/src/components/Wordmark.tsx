@@ -14,3 +14,17 @@ export function Wordmark({ className, title = "Yama" }: { className?: string; ti
     </svg>
   );
 }
+
+/**
+ * The Yama mark (design/logo/yama-icon.svg without its ground): the two peaks, the near one in
+ * currentColor over the far one in --dim, with a stroke of the ground between them. For the slim
+ * laptop rail, where the wordmark doesn't fit. Size it by height.
+ */
+export function YamaMark({ className, title = "Yama" }: { className?: string; title?: string }) {
+  return (
+    <svg className={className} viewBox="13 23 74 54" role="img" aria-label={title} focusable="false">
+      <path d="M46 76L66 40L86 76H74L66 61.6L58 76Z" fill="var(--dim)" />
+      <path d="M14 76L38 24L62 76H49L38 52.2L27 76Z" fill="currentColor" stroke="var(--ground)" strokeWidth="4" paintOrder="stroke" />
+    </svg>
+  );
+}

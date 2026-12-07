@@ -8,6 +8,7 @@ import { artCredit } from "./ArtPanel";
 import { ButtonLink } from "./Button";
 import { BugLink } from "../bugs/BugButton";
 import { CardThumb } from "./CardThumb";
+import { SignInIcon } from "./icons";
 
 const subscribeOnline = (onChange: () => void) => {
   window.addEventListener("online", onChange);
@@ -43,8 +44,12 @@ function initialsOf(name: string): string {
 }
 
 /** The foot of the laptop rail: you. Your commander's art (or your initials) and the sync status,
- *  opening the You page; signed out, the way in. `current` on the You pages. */
-export function RailMe({ current = false }: { current?: boolean }) {
+ *  opening the You page; signed out, the way in. `current` on the You pages.
+ *
+ *  `slim` (rail.ts): the avatar alone, with your initials (no room for the artist's credit beside
+ *  art, as in the phone's top bar), a dot for the sync status, and your name and the status
+ *  beside the rail on hover; the words stay for a screen reader. */
+export function RailMe({ current = false, slim = false }: { current?: boolean; slim?: boolean }) {
   const me = useMe();
   const decks = useQuery({ queryKey: ["decks"], queryFn: ({ signal }) => api<DeckSummary[]>("/api/decks", { signal }), enabled: !!me.data });
   const sync = useSyncLine();
@@ -53,16 +58,28 @@ export function RailMe({ current = false }: { current?: boolean }) {
     // Signed out, the rail's foot is the way in; the sign-in page comes back here afterwards.
     return (
       <div className="rail-foot">
-        <ButtonLink to={signInPath(pathname + search)} className="rail-signin">Sign in</ButtonLink>
+        {slim ? (
+          <ButtonLink to={signInPath(pathname + search)} className="rail-signin" aria-label="Sign in" data-tip="Sign in">
+            <SignInIcon />
+          </ButtonLink>
+        ) : (
+          <ButtonLink to={signInPath(pathname + search)} className="rail-signin">Sign in</ButtonLink>
+        )}
       </div>
     );
   }
   const name = me.data.display_name || me.data.email;
-  const deck = decks.data?.find((d) => d.commander_image);
+  const deck = slim ? undefined : decks.data?.find((d) => d.commander_image);
   return (
     <div className="rail-foot">
-      <BugLink className="rail-bug" />
-      <Link to="/profile" className={`rail-me${current ? " active" : ""}`} aria-current={current ? (pathname === "/profile" ? "page" : "true") : undefined} title="You: your profile, sharing and settings">
+      <BugLink className="rail-bug" tip={slim ? "Report a bug" : undefined} />
+      <Link
+        to="/profile"
+        className={`rail-me${current ? " active" : ""}`}
+        aria-current={current ? (pathname === "/profile" ? "page" : "true") : undefined}
+        title={slim ? undefined : "You: your profile, sharing and settings"}
+        data-tip={slim ? `${name}: ${sync.text}` : undefined}
+      >
         <span className="avatar"><CardThumb src={deck?.commander_image} eager fallback={initialsOf(name)} /></span>
         <span className="rail-me-text">
           <span className="rail-me-name">{name}</span>

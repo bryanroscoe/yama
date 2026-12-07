@@ -22,12 +22,13 @@ export function BugButton({ className }: { className?: string }) {
   );
 }
 
-/** "Report a bug" in words, for the laptop rail. */
-export function BugLink({ className }: { className?: string }) {
+/** "Report a bug" in words, for the laptop rail. `tip` names it beside the slim rail, where the
+ *  words are for a screen reader only (components/RailTip.tsx). */
+export function BugLink({ className, tip }: { className?: string; tip?: string }) {
   const report = useContext(ReportBug);
   if (!report) return null;
   return (
-    <Button className={className} onClick={(e) => report(e.currentTarget)}>
+    <Button className={className} data-tip={tip} onClick={(e) => report(e.currentTarget)}>
       <BugIcon />
       <span>Report a bug</span>
     </Button>

@@ -49,6 +49,14 @@ Privacy, Terms, the assistant guide and the sign-in page) carry the same frame: 
 as a row of words on a laptop and along the bottom on a phone, with You where the app has your
 avatar, and the Decks pages listed under the header of the precon and commander reference.
 
+Since 7 Dec 2026 (Bryan: "we don't always need the nav for the app shown in full glory ... It's
+meant to be more full-page") the laptop rail folds to a slim column of icons: the button beside
+the wordmark (Collapse sidebar, then Expand sidebar under the mark) switches it. Slim, each tab,
+the bug and your avatar are named in a tooltip beside the rail, your avatar shows your initials
+with a dot for the sync status, and the page takes the room. The device remembers the choice. A
+workspace page, one that wants the whole window (for now a print project's builder), opens with
+the rail slim until you choose, and has no column cap. A phone keeps its bottom tab bar either way.
+
 ## Accounts, sign-in and sharing
 
 ### Sign-in
@@ -348,6 +356,13 @@ Workshop, Print proxies (`/print`, and Print proxies in every deck's More menu) 
 to print on a home printer and cut out, the way Proxxied does, with MPC Autofill's community-made images
 first. A project is saved to the account and changes save a moment after each edit, with Undo and
 Redo (Ctrl or Cmd Z).
+
+Since 7 Dec 2026 the builder uses the whole window, laid out like a design tool: the cards and the
+card back on the left, the sheet in the middle and the layout on the right, with the sheet and the
+layout staying in view while the cards scroll. It needs about 1,060 px beside the rail, so from
+about 1180 px wide with the rail slim (as the builder opens) or 1350 px with it full; narrower it
+keeps two columns (cards then layout, the sheet beside them), and a phone shows the sheet first.
+The sheet is sized to fit the window.
 
 - **Cards in.** Paste a list (Moxfield, Archidekt and Arena lines, `Sol Ring x2`, a bare name,
   headings and comments skipped, Maybeboard and Considering left out), add one of your decks
