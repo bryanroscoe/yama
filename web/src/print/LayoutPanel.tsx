@@ -3,7 +3,30 @@
 // holo stamps, colour) and order. Each change shows on the sheet at once and is saved with the
 // project. Print profiles keep a printer's settings by name, with the printer and paper they're
 // for and notes; the default one is what new projects start with.
-import { CARD_SIZES, cleanSettings, DEFAULT_SETTINGS, DPIS, grid, IMAGE_ORDERS, layoutWarnings, PAGE_SIZES, type CardSize, type ImageOrder, type PageSize, type PrintSettings, type Upscaler } from "@yama/core/print";
+import {
+  CARD_SIZES,
+  cleanSettings,
+  DEFAULT_SETTINGS,
+  DPIS,
+  grid,
+  IMAGE_ORDERS,
+  layoutWarnings,
+  PAGE_SIZES,
+  SCM_SITE,
+  SCM_BORDERLESS_GUIDE,
+  SCM_BORDERLESS_MAT,
+  SCM_DISCORD,
+  SCM_REPO,
+  scmFor,
+  scmHasBorderless,
+  scmProblem,
+  scmSettings,
+  type CardSize,
+  type ImageOrder,
+  type PageSize,
+  type PrintSettings,
+  type Upscaler,
+} from "@yama/core/print";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ActionBar, Button, CheckRow, Details, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
@@ -27,7 +50,7 @@ function Num({ label, value, onChange, min, max, step = 0.5, unit = "mm" }: { la
         min={min}
         max={max}
         step={step}
-        value={text ?? String(Math.round(value * 100) / 100)}
+        value={text ?? String(Math.round(value * 1000) / 1000)}
         onChange={(e) => {
           setText(e.target.value);
           const v = Number(e.target.value);
@@ -196,9 +219,87 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
   );
 }
 
+/**
+ * Silhouette Card Maker: its layout for the project's paper and card, the template that cuts it
+ * and how to use it (silhouette.ts).
+ */
+function ScmPanel({ settings: s, set }: { settings: PrintSettings; set: Update }) {
+  const found = scmFor(s);
+  // What doesn't line up is said at the top of the panel (LayoutPanel), with Lay it out again.
+  const problem = scmProblem(s);
+  const borderless = scmHasBorderless(s);
+  return (
+    <div className="pp-scm">
+      <Segmented
+        label="Marks"
+        value={s.scmMarks}
+        options={[
+          [3, "3 corners"],
+          [4, "4 corners (Cameo 5 Alpha)"],
+        ]}
+        onChange={(v) => set((x) => ({ ...x, scmMarks: v }), "scmMarks")}
+      />
+      <CheckRow checked={s.scmBorderless && borderless} disabled={!borderless} onChange={(e) => set((x) => scmSettings({ ...x, scmBorderless: e.target.checked }), "scmBorderless")}>
+        My printer prints borderless (marks 3.5 mm from the edge){borderless ? "" : ": Silhouette Card Maker has no borderless template for this paper and card"}
+      </CheckRow>
+      {"layout" in found && (
+        <>
+          {!problem && (
+            <p className="small">
+              <StatusPill tone="good">Lined up</StatusPill> {found.layout.cols} × {found.layout.rows} cards, {found.layout.landscape ? "landscape" : "portrait"}, as Silhouette Card Maker's{" "}
+              <a href={found.url} rel="noreferrer" target="_blank">
+                {found.template}
+              </a>{" "}
+              cuts them.
+            </p>
+          )}
+          <ol className="small pp-tips">
+            <li>
+              Download the template, <a href={found.url} rel="noreferrer" target="_blank">{found.template}</a>, and open it in Silhouette Studio (any edition, the free
+              one too).
+            </li>
+            <li>{s.scmMarks === 4 ? "Set the machine to Cameo 5 Alpha with 4-corner registration." : "Choose your machine; a Cameo 5 Alpha works with 3 corners when set to Cameo 5."}</li>
+            <li>Print the PDF at actual size (100%) on card stock. For backs, print the alignment test first and set the backs' offset (Duplex).</li>
+            {s.scmBorderless ? (
+              <li>
+                Put the printed sheet on the mat {SCM_BORDERLESS_MAT} mm in from the grid's top and left edges, not against them: the borderless template's page is 13 mm larger
+                each way (
+                <a href={SCM_BORDERLESS_GUIDE} rel="noreferrer" target="_blank">
+                  its guide
+                </a>
+                ). Send it to cut.
+              </li>
+            ) : (
+              <li>Put the printed sheet on the mat against the grid's top left corner, as the template shows, and send it to cut.</li>
+            )}
+          </ol>
+          <p className="small dim">
+            The layouts and templates are{" "}
+            <a href={SCM_SITE} rel="noreferrer" target="_blank">
+              Silhouette Card Maker
+            </a>
+            's, by Alan Cha (MIT License;{" "}
+            <a href={SCM_REPO} rel="noreferrer" target="_blank">
+              source
+            </a>
+            ); its{" "}
+            <a href={SCM_DISCORD} rel="noreferrer" target="_blank">
+              Discord
+            </a>{" "}
+            helps with cutting problems. Save these settings as a print profile to use them again.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function LayoutPanel({ settings: s, set }: { settings: PrintSettings; set: Update }) {
   const g = grid(s);
   const warnings = layoutWarnings(g, s);
+  // Silhouette Card Maker's: no template for these settings, or settings its template doesn't match.
+  const scm = s.registration === "scm" ? scmFor(s) : null;
+  const scmIssue = s.registration === "scm" ? scmProblem(s) : null;
   const field = <K extends keyof PrintSettings>(key: K) => (v: PrintSettings[K]) => set((x) => ({ ...x, [key]: v }), key);
   const skip = new Set(s.skip);
   return (
@@ -217,6 +318,16 @@ export function LayoutPanel({ settings: s, set }: { settings: PrintSettings; set
           <StatusPill tone="warn">Check</StatusPill> {g.backProblem} Fronts alone still print.
         </p>
       )}
+      {scmIssue && (
+        <p className="small">
+          <StatusPill tone="warn">Check</StatusPill> Silhouette Card Maker: {scmIssue}{" "}
+          {scm && "layout" in scm && (
+            <Button size="small" variant="quiet" onClick={() => set((x) => scmSettings(x), "scm")}>
+              Lay it out again
+            </Button>
+          )}
+        </p>
+      )}
       {warnings.map((w) => (
         <p key={w} className="small">
           <StatusPill tone="warn">Check</StatusPill> {w}
@@ -229,7 +340,11 @@ export function LayoutPanel({ settings: s, set }: { settings: PrintSettings; set
             value={s.page}
             onChange={(e) => {
               const page = e.target.value as PageSize;
-              set((x) => (page === "custom" ? { ...x, page } : { ...x, page, pageW: PAGE_SIZES[page].w, pageH: PAGE_SIZES[page].h }));
+              // With Silhouette Card Maker's marks, the new paper gets its layout too.
+              set((x) => {
+                const next = page === "custom" ? { ...x, page } : { ...x, page, pageW: PAGE_SIZES[page].w, pageH: PAGE_SIZES[page].h };
+                return next.registration === "scm" ? scmSettings(next) : next;
+              });
             }}
           >
             {Object.entries(PAGE_SIZES).map(([k, v]) => (
@@ -252,7 +367,10 @@ export function LayoutPanel({ settings: s, set }: { settings: PrintSettings; set
             value={s.card}
             onChange={(e) => {
               const card = e.target.value as CardSize;
-              set((x) => (card === "custom" ? { ...x, card } : { ...x, card, cardW: CARD_SIZES[card].w, cardH: CARD_SIZES[card].h }));
+              set((x) => {
+                const next = card === "custom" ? { ...x, card } : { ...x, card, cardW: CARD_SIZES[card].w, cardH: CARD_SIZES[card].h };
+                return next.registration === "scm" ? scmSettings(next) : next;
+              });
             }}
           >
             {Object.entries(CARD_SIZES).map(([k, v]) => (
@@ -294,7 +412,7 @@ export function LayoutPanel({ settings: s, set }: { settings: PrintSettings; set
       </Details>
 
       <Details label="Bleed" className="pp-group">
-        <Num label="Bleed around each card" value={s.bleed} onChange={field("bleed")} min={0} max={5} step={0.25} />
+        <Num label="Bleed around each card" value={s.bleed} onChange={field("bleed")} min={0} max={5} step={0.125} />
         <Segmented label="Where a picture has too little" value={s.bleedFill} options={[["edge", "Stretch its edge"], ["mirror", "Mirror its edge"], ["black", "Black"]]} onChange={field("bleedFill")} />
         <p className="small dim">
           Bleed is picture past the cut, so a cut a little off doesn't leave a white edge. MPC Autofill's images come with about 3 mm; Scryfall's pictures have none, so
@@ -322,14 +440,25 @@ export function LayoutPanel({ settings: s, set }: { settings: PrintSettings; set
         </CheckRow>
       </Details>
 
-      <Details label="Cutting machine" className="pp-group">
-        <Segmented label="Registration marks" value={s.registration} options={[["none", "None"], ["silhouette", "Silhouette"]]} onChange={field("registration")} />
-        {s.registration !== "none" && (
+      <Details label="Cutting machine" className="pp-group" open={s.registration !== "none"}>
+        <Segmented
+          label="Registration marks"
+          value={s.registration}
+          options={[
+            ["none", "None"],
+            ["scm", "Silhouette Card Maker"],
+            ["silhouette", "Silhouette, my own layout"],
+          ]}
+          onChange={(v) => set((x) => (v === "scm" ? scmSettings({ ...x, registration: "scm" }) : { ...x, registration: v }), "registration")}
+        />
+        {s.registration === "scm" && <ScmPanel settings={s} set={set} />}
+        {s.registration === "silhouette" && (
           <>
             <Num label="Marks' distance from the edge" value={s.registrationInset} onChange={field("registrationInset")} min={10} max={30} />
             <p className="small dim">
               Silhouette Studio's type 1 marks: a 5 mm square top left, corner brackets top right and bottom left, {s.registrationInset} mm in. Set the same in Studio
-              (length 0.35 in, thickness 0.039 in). Use the cutting template (Print, More files) for the cut lines.
+              (length 0.35 in, thickness 0.039 in). Use the cutting template (Print, More files) for the cut lines; Silhouette Studio's free edition can't open it,
+              so Silhouette Card Maker's layout is the easier way.
             </p>
           </>
         )}

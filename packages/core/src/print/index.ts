@@ -10,3 +10,4 @@ export * from "./zip";
 export * from "./quality";
 export * from "./resample";
 export * from "./stamp";
+export * from "./silhouette";

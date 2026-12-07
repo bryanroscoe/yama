@@ -1,0 +1,189 @@
+// Silhouette Card Maker's layouts, so a sheet lines up with its ready-made Silhouette Studio
+// cutting templates (Bryan, 7 Dec 2026: "a silhouette card profile cutter thingy with something
+// like Silhouette Card Maker").
+//
+// Silhouette Card Maker (SCM) is Alan Cha's open-source tool for cutting cards with a Silhouette
+// machine (github.com/Alan-Cha/silhouette-card-maker, MIT License, Copyright (c) Alan Cha). Its
+// SPECIFICATION.md is written for tools like this one: cards centred on the page 1.25 mm apart,
+// at most 0.625 mm of bleed, its registration marks, and per paper and card size the page's
+// turn, the grid and the marks' length (assets/layouts.json, copied here on 7 December 2026 for
+// Yama's papers and card sizes). Its templates (cutting_templates/) open in every edition of
+// Silhouette Studio, which Yama's own SVG template doesn't (the free edition reads no SVG).
+import type { Rect } from "./layout";
+import type { PrintSettings } from "./types";
+
+/** Space between cards' cuts, mm; each card's bleed is at most half of it. */
+export const SCM_GAP = 1.25;
+export const SCM_BLEED = SCM_GAP / 2;
+/** The marks: their corner's distance from the paper's edges (3.5 mm for a borderless printer), line thickness, the square's side (mm). */
+export const SCM_INSET = 10;
+export const SCM_BORDERLESS_INSET = 3.5;
+export const SCM_THICKNESS = 1;
+export const SCM_SQUARE = 5;
+/** SCM draws the marks' arms between these lengths, whatever its layout says (page_manager.py `MIN_REG_LENGTH_MM`, `MAX_REG_LENGTH_MM`). */
+export const SCM_MIN_LENGTH = 5;
+export const SCM_MAX_LENGTH = 20;
+/** The cutting templates' corner radius, mm (Japanese cards: 1). */
+export const SCM_RADIUS = 3;
+
+/** SCM's names for Yama's papers and cards. */
+export const SCM_PAPERS = { letter: "letter", legal: "legal", tabloid: "tabloid", a4: "a4", a3: "a3", archb: "arch_b" } as const;
+export const SCM_CARDS = { standard: "standard", poker: "poker", japanese: "japanese" } as const;
+export type ScmPaper = keyof typeof SCM_PAPERS;
+export type ScmCard = keyof typeof SCM_CARDS;
+
+export interface ScmLayout {
+  landscape: boolean;
+  rows: number;
+  cols: number;
+  /** The marks' arms as layouts.json gives them, mm (drawn no shorter than 5 mm or longer than 20). */
+  length: number;
+  /** The template's version, in its file name. */
+  version: number;
+}
+
+const L = (landscape: boolean, rows: number, cols: number, length: number, version: number): ScmLayout => ({ landscape, rows, cols, length, version });
+const LAND = true;
+const PORT = false;
+
+/** SCM's layouts.json, for Yama's papers and cards: the default layout and, where SCM has a template for it, the borderless one. */
+export const SCM_LAYOUTS: Record<ScmPaper, Record<ScmCard, { normal: ScmLayout; borderless: ScmLayout | null }>> = {
+  letter: {
+    standard: { normal: L(LAND, 2, 4, 8.04, 6), borderless: L(PORT, 3, 3, 7.45, 2) },
+    poker: { normal: L(LAND, 2, 4, 7.2, 4), borderless: L(PORT, 3, 3, 6.69, 2) },
+    japanese: { normal: L(LAND, 2, 4, 10.08, 3), borderless: L(PORT, 3, 3, 13.38, 2) },
+  },
+  legal: {
+    standard: { normal: L(LAND, 2, 5, 8.04, 1), borderless: L(LAND, 2, 5, 14.56, 1) },
+    poker: { normal: L(LAND, 2, 5, 7.2, 1), borderless: L(LAND, 2, 5, 13.72, 1) },
+    japanese: { normal: L(LAND, 2, 5, 16.51, 1), borderless: L(PORT, 4, 3, 13.38, 1) },
+  },
+  tabloid: {
+    standard: { normal: L(PORT, 4, 4, 26.84, 5), borderless: L(LAND, 3, 6, 18.97, 2) },
+    poker: { normal: L(PORT, 4, 4, 24.98, 3), borderless: L(LAND, 3, 6, 17.44, 2) },
+    japanese: { normal: L(PORT, 4, 4, 30.73, 2), borderless: L(LAND, 3, 6, 30.99, 2) },
+  },
+  a4: {
+    standard: { normal: L(LAND, 2, 4, 9.4, 5), borderless: L(PORT, 3, 3, 10.5, 2) },
+    poker: { normal: L(LAND, 2, 4, 8.38, 3), borderless: L(PORT, 3, 3, 9.14, 2) },
+    japanese: { normal: L(PORT, 3, 3, 6.94, 4), borderless: L(PORT, 3, 3, 13.46, 2) },
+  },
+  a3: {
+    standard: { normal: L(LAND, 3, 6, 6.6, 5), borderless: null },
+    poker: { normal: L(PORT, 4, 4, 19.05, 2), borderless: null },
+    japanese: { normal: L(LAND, 3, 6, 18.54, 2), borderless: null },
+  },
+  archb: {
+    standard: { normal: L(LAND, 3, 6, 25.15, 4), borderless: null },
+    poker: { normal: L(LAND, 3, 6, 23.62, 2), borderless: null },
+    japanese: { normal: L(LAND, 3, 7, 10.84, 2), borderless: null },
+  },
+};
+
+export const SCM_SITE = "https://alan-cha.github.io/silhouette-card-maker/";
+export const SCM_REPO = "https://github.com/Alan-Cha/silhouette-card-maker";
+export const SCM_DISCORD = "https://discord.gg/jhsKmAgbXc";
+export const SCM_BORDERLESS_GUIDE = "https://alan-cha.github.io/silhouette-card-maker/miscellaneous/borderless/";
+/** A borderless sheet goes this far in from the mat's grid, top and left (its template's page is 13 mm larger each way). */
+export const SCM_BORDERLESS_MAT = 6.5;
+
+const PAPER_NAMES: Record<ScmPaper, string> = { letter: "Letter", legal: "Legal", tabloid: "Tabloid", a4: "A4", a3: "A3", archb: "Arch B" };
+
+const isPaper = (p: string): p is ScmPaper => p in SCM_PAPERS;
+const isCard = (c: string): c is ScmCard => c in SCM_CARDS;
+
+/** The SCM layout and template a project's settings call for, or why there's none. */
+export function scmFor(s: Pick<PrintSettings, "page" | "card" | "scmBorderless">): { layout: ScmLayout; template: string; url: string } | { problem: string } {
+  if (!isPaper(s.page)) return { problem: "Silhouette Card Maker's templates are for Letter, Legal, Tabloid, A4, A3 and Arch B paper." };
+  if (!isCard(s.card)) return { problem: "Silhouette Card Maker's templates are for Magic (63 × 88 mm), poker and Japanese cards." };
+  const sizes = SCM_LAYOUTS[s.page][s.card];
+  const layout = s.scmBorderless ? sizes.borderless : sizes.normal;
+  if (!layout) return { problem: `Silhouette Card Maker has no borderless template for ${PAPER_NAMES[s.page]} paper.` };
+  const paper = SCM_PAPERS[s.page];
+  const card = SCM_CARDS[s.card];
+  const template = s.scmBorderless ? `${paper}-${card}-borderless-v${layout.version}.studio3` : `${paper}-${card}-v${layout.version}.studio3`;
+  const url = `${SCM_REPO}/raw/main/cutting_templates/${s.scmBorderless ? "borderless/" : ""}${template}`;
+  return { layout, template, url };
+}
+
+/** Whether SCM has a borderless template for the settings' paper and card. */
+export function scmHasBorderless(s: Pick<PrintSettings, "page" | "card">): boolean {
+  return isPaper(s.page) && isCard(s.card) && !!SCM_LAYOUTS[s.page][s.card].borderless;
+}
+
+/** How far the marks reach in from the page's sides: their inset and arms, as SCM draws them. */
+export function scmReach(s: Pick<PrintSettings, "page" | "card" | "scmBorderless">): number {
+  const found = scmFor(s);
+  const length = "layout" in found ? found.layout.length : SCM_MIN_LENGTH;
+  return (s.scmBorderless ? SCM_BORDERLESS_INSET : SCM_INSET) + Math.max(SCM_MIN_LENGTH, Math.min(length, SCM_MAX_LENGTH));
+}
+
+/**
+ * The settings laid out as SCM lays its sheets: its turn of the page and grid, cards 1.25 mm apart
+ * with 0.625 mm of bleed, centred, its marks, long-edge duplex, no cut guides or labels (nothing
+ * near the marks for the machine to misread). The page and card stay the project's.
+ */
+export function scmSettings(given: PrintSettings): PrintSettings {
+  // Borderless asked for on paper SCM has no borderless template for: its ordinary layout.
+  const s = given.scmBorderless && !scmHasBorderless(given) && isPaper(given.page) && isCard(given.card) ? { ...given, scmBorderless: false } : given;
+  const found = scmFor(s);
+  if ("problem" in found) return { ...s, registration: "scm" };
+  const { layout } = found;
+  return {
+    ...s,
+    landscape: layout.landscape,
+    columns: layout.cols,
+    rows: layout.rows,
+    bleed: SCM_BLEED,
+    gapX: 0,
+    gapY: 0,
+    offsetX: 0,
+    offsetY: 0,
+    skip: [],
+    guides: "none",
+    marginMarks: false,
+    pageLabels: false,
+    registration: "scm",
+    flip: "long",
+  };
+}
+
+/** How the settings differ from SCM's layout, or null when a sheet will line up with its template. */
+export function scmProblem(s: PrintSettings): string | null {
+  const found = scmFor(s);
+  if ("problem" in found) return found.problem;
+  const { layout } = found;
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.01;
+  const differs = [
+    s.landscape !== layout.landscape && (layout.landscape ? "a landscape page" : "a portrait page"),
+    (s.columns !== layout.cols || s.rows !== layout.rows) && `${layout.cols} × ${layout.rows} cards`,
+    (s.bleed > SCM_BLEED + 0.001 || !near(2 * s.bleed + s.gapX, SCM_GAP) || !near(2 * s.bleed + s.gapY, SCM_GAP)) && "cards 1.25 mm apart with at most 0.625 mm of bleed",
+    (s.offsetX !== 0 || s.offsetY !== 0) && "the grid centred (no Move right or down)",
+  ].filter(Boolean);
+  return differs.length ? `Its template has ${differs.join(", ")}: lay the sheet out for it again (Cutting machine).` : null;
+}
+
+/**
+ * SCM's registration marks (page_manager.py `generate_reg_mark`), as filled rectangles in mm from
+ * the page's top left. Each mark's corner is `inset` from both edges; an L's arms reach the
+ * layout's length from it (5 to 20 mm, as SCM clamps it), 1 mm thick, centred on the corner's lines. Three marks (most machines): a filled 5 mm
+ * square top left, Ls bottom left and top right. Four (the Cameo 5 Alpha's): Ls at every corner.
+ */
+export function scmMarks(pageW: number, pageH: number, s: Pick<PrintSettings, "scmMarks" | "scmBorderless">, layoutLength: number): Rect[] {
+  const i = s.scmBorderless ? SCM_BORDERLESS_INSET : SCM_INSET;
+  // Clamped as SCM clamps it: its larger papers' layouts ask for more than it draws.
+  const length = Math.max(SCM_MIN_LENGTH, Math.min(layoutLength, SCM_MAX_LENGTH));
+  const t = SCM_THICKNESS;
+  const h = t / 2;
+  /** An L with its corner `inset` in from the page's corner at (cornerX, cornerY), arms reaching inward. */
+  const ell = (right: boolean, bottom: boolean): Rect[] => {
+    const x = right ? pageW - i : i;
+    const y = bottom ? pageH - i : i;
+    // Arms run from just outside the corner (half the thickness) to `length` inward.
+    const across: Rect = right ? { x: x - length, y: y - h, w: length + h, h: t } : { x: x - h, y: y - h, w: length + h, h: t };
+    const down: Rect = bottom ? { x: x - h, y: y - length, w: t, h: length + h } : { x: x - h, y: y - h, w: t, h: length + h };
+    return [across, down];
+  };
+  const square: Rect = { x: i - h, y: i - h, w: SCM_SQUARE + t, h: SCM_SQUARE + t };
+  return [...(s.scmMarks === 4 ? ell(false, false) : [square]), ...ell(false, true), ...ell(true, false), ...(s.scmMarks === 4 ? ell(true, true) : [])];
+}

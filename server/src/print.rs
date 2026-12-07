@@ -237,7 +237,7 @@ fn clean_card(v: &Value, at: usize) -> AppResult<Value> {
 /// packages/core/src/print/types.ts (a test there checks the two lists agree). Others are dropped.
 pub const SETTINGS: &[&str] = &[
     "page", "pageW", "pageH", "landscape", "card", "cardW", "cardH", "columns", "rows", "gapX", "gapY", "offsetX", "offsetY", "backOffsetX", "backOffsetY",
-    "bleed", "bleedFill", "guides", "marginMarks", "guideStyle", "guideColor", "guideWidth", "guideLength", "guidesOnBacks", "registration",
+    "bleed", "bleedFill", "guides", "marginMarks", "guideStyle", "guideColor", "guideWidth", "guideLength", "guidesOnBacks", "registration", "scmMarks", "scmBorderless",
     "registrationInset", "flip", "backRotate", "dfcBacks", "dpi", "upscale", "prefer", "imageOrder", "avoidStamp", "coverStamp", "brightness", "contrast",
     "saturation", "gamma", "profileId", "sort", "skip", "roundCorners", "pageLabels",
 ];

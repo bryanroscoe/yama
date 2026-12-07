@@ -24,6 +24,7 @@ export const NEWS: NewsEntry[] = [
       "Pictures below the print's resolution are upscaled when the PDF is made: with AI (Real-ESRGAN, in your browser) for small ones such as Scryfall's, or Lanczos or bicubic. Brightness, contrast, saturation and gamma fix a printer that prints dark.",
       "Save your printer's settings as print profiles, mark each project in progress or done (a deck's More menu shows its proxies), and keep a print log with notes on how each print came out.",
       "Double-faced cards print their back face beside the front unless you choose behind it, duplex backs come out the right way up on landscape sheets, and the PDF asks your printer for actual size.",
+      "Cutting with a Silhouette? Choose Silhouette Card Maker under Cutting machine: the sheet takes its layout and marks, and Yama links the Silhouette Studio template that cuts it.",
     ],
     link: { to: "/print", label: "Open Print proxies" },
   },

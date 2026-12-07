@@ -383,6 +383,11 @@ Redo (Ctrl or Cmd Z).
   name, type, colour, mana value); a small label on each sheet (project, sheet, side) in the bottom
   or left margin. The sheets show as they'll print, page by page, fronts or backs; tap a card to
   change its picture.
+- **Cutting machines.** Silhouette Card Maker (since 7 Dec 2026): pick it under Cutting machine and
+  the sheet takes Silhouette Card Maker's layout for its paper and card (Letter, Legal, Tabloid, A4,
+  A3, Arch B; Magic, poker, Japanese; normal or borderless; 3- or 4-corner marks), with a link to
+  the Silhouette Studio template that cuts it (free edition too). Or Silhouette type 1 marks on a
+  layout of your own, cut with Yama's SVG template.
 - **Print profiles.** Save the settings as a named profile with the printer, paper and the
   printer's own settings in your words; use one on a project, update it, or make it the default
   new projects start with.

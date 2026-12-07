@@ -69,6 +69,7 @@ export const PAGE_SIZES = {
   superb: { label: "Super B (13 × 19 in)", w: 330.2, h: 482.6 },
   a4: { label: "A4 (210 × 297 mm)", w: 210, h: 297 },
   a3: { label: "A3 (297 × 420 mm)", w: 297, h: 420 },
+  archb: { label: "Arch B (12 × 18 in)", w: 304.8, h: 457.2 },
 } as const;
 export type PageSize = keyof typeof PAGE_SIZES | "custom";
 
@@ -139,8 +140,16 @@ export interface PrintSettings {
   guideLength: number;
   /** Guides on the back pages too. */
   guidesOnBacks: boolean;
-  /** Registration marks for a cutting machine. */
-  registration: "none" | "silhouette";
+  /**
+   * Registration marks for a cutting machine: Silhouette Card Maker's (its layout, so its
+   * ready-made Silhouette Studio templates cut the sheet; silhouette.ts), or Silhouette's type 1
+   * marks for a layout of your own (cut with the SVG template).
+   */
+  registration: "none" | "silhouette" | "scm";
+  /** Silhouette Card Maker's marks: 3 corners (most Silhouette machines) or 4 (the Cameo 5 Alpha's own). */
+  scmMarks: 3 | 4;
+  /** Its borderless layouts, for a printer that prints to the paper's edge (marks 3.5 mm in). */
+  scmBorderless: boolean;
   /** The marks' distance from the page edge, mm. */
   registrationInset: number;
   /** Which edge a duplex printer turns the sheet on. */
@@ -220,6 +229,8 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   guideLength: 4,
   guidesOnBacks: false,
   registration: "none",
+  scmMarks: 3,
+  scmBorderless: false,
   registrationInset: 10,
   flip: "long",
   backRotate: 0,
@@ -325,7 +336,9 @@ export function cleanSettings(v: unknown): PrintSettings {
     guideWidth: num(o.guideWidth, 0.1, 4, d.guideWidth),
     guideLength: num(o.guideLength, 1, 20, d.guideLength),
     guidesOnBacks: o.guidesOnBacks === true,
-    registration: oneOf(o.registration, ["none", "silhouette"] as const, d.registration),
+    registration: oneOf(o.registration, ["none", "silhouette", "scm"] as const, d.registration),
+    scmMarks: o.scmMarks === 4 ? 4 : 3,
+    scmBorderless: o.scmBorderless === true,
     // Silhouette Studio reads marks no nearer the edge than 10 mm (MPC Autofill's Silhouette layout says the same).
     registrationInset: num(o.registrationInset, 10, 30, d.registrationInset),
     flip: oneOf(o.flip, ["long", "short"] as const, d.flip),

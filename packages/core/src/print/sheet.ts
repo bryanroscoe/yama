@@ -3,6 +3,7 @@
 // guides and registration marks on top.
 import { backFaceBeside, cellOf, grid, guideLines, paginate, registrationMarks, trimOf, type Grid, type Placed } from "./layout";
 import { pt, rgb, type PdfOp, type PdfPage } from "./pdf";
+import { scmReach } from "./silhouette";
 import { backOf, type ImageRef, type PrintProject, type PrintSettings } from "./types";
 
 /** How far a picture reaches past its card's cut on each side, mm. */
@@ -150,7 +151,7 @@ function labelOps(g: Grid, s: PrintSettings, text: string, side: "front" | "back
   const color: [number, number, number] = [0.45, 0.45, 0.45];
   const size = 7;
   // Clear of the registration marks' corners.
-  const from = s.registration === "none" ? 8 : s.registrationInset + 12;
+  const from = s.registration === "none" ? 8 : s.registration === "scm" ? scmReach(s) + 3 : s.registrationInset + 12;
   // Cut to the room it has (Helvetica averages about half its size a character), clear of the far corner's marks.
   const fit = (room: number) => {
     const most = Math.max(8, Math.floor(room / ((size * 0.52 * 25.4) / 72)));

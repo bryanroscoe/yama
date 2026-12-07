@@ -1,5 +1,6 @@
 // Where every card goes on a sheet, and the cut guides and registration marks around them. All
 // lengths are millimetres, measured from the page's top left corner.
+import { SCM_RADIUS, scmFor, scmMarks } from "./silhouette";
 import { sorted, type PrintCard, type PrintSettings } from "./types";
 
 export interface Rect {
@@ -281,6 +282,16 @@ export const SILHOUETTE = { square: 5, length: 8.89, thickness: 1 } as const;
 /** The registration marks as filled rectangles, and the areas cards must keep clear of. */
 export function registrationMarks(g: Grid, s: PrintSettings): { marks: Rect[]; clear: Rect[] } {
   if (s.registration === "none") return { marks: [], clear: [] };
+  if (s.registration === "scm") {
+    // Silhouette Card Maker's, at its length for this paper and card; none where it has no
+    // template (marks no template matches would only mislead the machine). Its layouts leave
+    // about 0.6 mm between a mark and the nearest card's bleed: cards keep 0.5 mm clear.
+    const found = scmFor(s);
+    if (!("layout" in found)) return { marks: [], clear: [] };
+    const marks = scmMarks(g.pageW, g.pageH, s, found.layout.length);
+    const pad = 0.5;
+    return { marks, clear: marks.map((m) => ({ x: m.x - pad, y: m.y - pad, w: m.w + 2 * pad, h: m.h + 2 * pad })) };
+  }
   const i = s.registrationInset;
   const { square, length, thickness: t } = SILHOUETTE;
   const W = g.pageW;
@@ -315,7 +326,12 @@ export function layoutWarnings(g: Grid, s: PrintSettings): string[] {
   const { clear } = registrationMarks(g, s);
   const skip = new Set(s.skip);
   const hit = Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !skip.has(i) && clear.some((c) => overlaps(frontCell(g, s, i), c)));
-  if (hit.length) out.push(`Cards in slot ${hit.map((i) => i + 1).join(", ")} cover a registration mark: leave those slots empty, use fewer columns or rows, or lower the marks' inset.`);
+  if (hit.length)
+    out.push(
+      s.registration === "scm"
+        ? `Cards in slot ${hit.map((i) => i + 1).join(", ")} come too near a registration mark: lay the sheet out for Silhouette Card Maker again (Cutting machine).`
+        : `Cards in slot ${hit.map((i) => i + 1).join(", ")} cover a registration mark: leave those slots empty, use fewer columns or rows, or lower the marks' inset.`,
+    );
   return out;
 }
 
@@ -326,7 +342,8 @@ const n = (v: number) => (Math.round(v * 1000) / 1000).toString();
  * real card's corners if asked) and the registration marks, at the page's size in mm.
  */
 export function cutTemplateSvg(g: Grid, s: PrintSettings, slots: number[]): string {
-  const radius = s.roundCorners ? Math.min(3.2, s.cardW / 10) : 0;
+  // Silhouette Card Maker's corners (Japanese cards' are smaller), else about a real card's.
+  const radius = !s.roundCorners ? 0 : s.registration === "scm" ? (s.card === "japanese" ? 1 : SCM_RADIUS) : Math.min(3.2, s.cardW / 10);
   const rects = slots
     .map((i) => trimOf(frontCell(g, s, i), s))
     .map((t) => `  <rect x="${n(t.x)}" y="${n(t.y)}" width="${n(t.w)}" height="${n(t.h)}"${radius ? ` rx="${n(radius)}" ry="${n(radius)}"` : ""} fill="none" stroke="#ff0000" stroke-width="0.2"/>`)
