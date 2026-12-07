@@ -22,7 +22,7 @@ async function pinned(file: Pinned, say: (label: string) => void, what: string):
     if ((await sha256(bytes)) === file.sha256) return bytes;
     await cache?.delete(file.url);
   }
-  say(`Downloading the ${what} (${Math.round(file.size / 1048576)} MB, once)`);
+  say(`Downloading the ${what} (once)`);
   const res = await fetch(file.url, { credentials: "omit" });
   if (!res.ok) throw new Error(`The ${what} didn't download (${res.status}).`);
   const bytes = new Uint8Array(await res.arrayBuffer());
