@@ -8,11 +8,10 @@ import {
   printPlan,
   type MpcCard,
   type MpcImage,
-  type MpcOrder,
   type MpcStock,
   inForceBundle,
 } from "@yama/core/plan";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import { api, errorMessage } from "../api";
 import { PlansHead, usePlanOutlet } from "./PlanLayout";
