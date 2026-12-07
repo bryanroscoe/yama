@@ -309,7 +309,13 @@ function CutSettings({ settings: s, set }: { settings: PrintSettings; set: Updat
     <fieldset className="pp-cut">
       <legend>Cut settings that worked (Silhouette Studio's Send panel)</legend>
       <Field label="Material">
-        <input value={s.cutMaterial} maxLength={32} placeholder="Cardstock, Plain" onChange={(e) => set((x) => ({ ...x, cutMaterial: e.target.value }), "cutMaterial")} />
+        <input
+          value={s.cutMaterial}
+          maxLength={32}
+          placeholder="Cardstock, Plain"
+          onChange={(e) => set((x) => ({ ...x, cutMaterial: e.target.value }), "cutMaterial")}
+          onBlur={(e) => e.target.value !== e.target.value.trim() && set((x) => ({ ...x, cutMaterial: x.cutMaterial.trim() }), "cutMaterial")}
+        />
       </Field>
       <div className="pp-pair">
         {opt("cutDepth", "Blade", 10)}

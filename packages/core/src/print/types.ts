@@ -373,7 +373,9 @@ export function cleanSettings(v: unknown): PrintSettings {
     backRotate: num(o.backRotate, -3, 3, d.backRotate),
     backOuterBleed: num(o.backOuterBleed, 0, 5, d.backOuterBleed),
     // Silhouette Studio's ranges: blade 1 to 10, force 1 to 33, speed 1 to 30, up to 10 passes.
-    cutMaterial: typeof o.cutMaterial === "string" ? o.cutMaterial.trim().slice(0, 32) : d.cutMaterial,
+    // Not trimmed here: this runs on every keystroke, and would eat the space typed between two
+    // words. The field trims it when it loses focus.
+    cutMaterial: typeof o.cutMaterial === "string" ? o.cutMaterial.slice(0, 32) : d.cutMaterial,
     cutDepth: optNum(o.cutDepth, 1, 10),
     cutForce: optNum(o.cutForce, 1, 33),
     cutSpeed: optNum(o.cutSpeed, 1, 30),

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { CARD_SIZES, DEFAULT_SETTINGS, PAGE_SIZES, scmSettings, type PrintSettings } from "@yama/core/print";
+import { CARD_SIZES, cleanSettings, DEFAULT_SETTINGS, PAGE_SIZES, scmSettings, type PrintSettings } from "@yama/core/print";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -81,5 +81,29 @@ describe("cutting with Silhouette Card Maker", () => {
     expect(s.scmMarks).toBe(3);
     await show(<LayoutPanel settings={s} set={set} />);
     expect(host.textContent).not.toContain("scans for 4 marks");
+  });
+
+  it("keeps the space typed between words of the material's name, and trims it when the field is left", async () => {
+    let s = letter();
+    const set = vi.fn((f: (x: PrintSettings) => PrintSettings) => {
+      s = cleanSettings(f(s));
+    });
+    await show(<LayoutPanel settings={s} set={set} />);
+    const input = host.querySelector<HTMLInputElement>('input[placeholder="Cardstock, Plain"]')!;
+    const type = async (value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await show(<LayoutPanel settings={s} set={set} />);
+    };
+    await type("Cardstock ");
+    expect(s.cutMaterial).toBe("Cardstock ");
+    await type("Cardstock Plain ");
+    await act(async () => {
+      input.focus();
+      input.blur();
+    });
+    expect(s.cutMaterial).toBe("Cardstock Plain");
   });
 });

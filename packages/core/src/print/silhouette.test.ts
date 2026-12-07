@@ -228,8 +228,10 @@ describe("the backs' outer bleed", () => {
   });
 
   it("keeps the noted cut settings, in Silhouette Studio's ranges", () => {
-    const s = cleanSettings({ cutMaterial: "  Koala 66 lb matte  ", cutDepth: 6.4, cutForce: 50, cutSpeed: 0, cutPasses: "two", backOuterBleed: 9, pictureQuality: "huge" });
-    expect([s.cutMaterial, s.cutDepth, s.cutForce, s.cutSpeed, s.cutPasses]).toEqual(["Koala 66 lb matte", 6, 33, 1, null]);
+    const s = cleanSettings({ cutMaterial: "Koala 66 lb matte card stock, the heavy one", cutDepth: 6.4, cutForce: 50, cutSpeed: 0, cutPasses: "two", backOuterBleed: 9, pictureQuality: "huge" });
+    expect([s.cutMaterial, s.cutDepth, s.cutForce, s.cutSpeed, s.cutPasses]).toEqual(["Koala 66 lb matte card stock, th", 6, 33, 1, null]);
+    // A space typed at the end of a word survives (the field trims when it loses focus).
+    expect(cleanSettings({ cutMaterial: "Cardstock " }).cutMaterial).toBe("Cardstock ");
     expect(s.backOuterBleed).toBe(5);
     expect(s.pictureQuality).toBe("best");
     expect(cleanSettings({}).cutDepth).toBeNull();

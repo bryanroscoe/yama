@@ -10,7 +10,7 @@ const mm = (v: number) => `${Math.round(v * 10) / 10}`;
 /** The cut settings noted for this paper, as Studio's Send panel names them, or null when none are. */
 export function cutWords(s: Pick<PrintSettings, "cutMaterial" | "cutDepth" | "cutForce" | "cutSpeed" | "cutPasses">): string | null {
   const parts = [
-    s.cutMaterial || null,
+    s.cutMaterial.trim() || null,
     s.cutDepth != null ? `blade ${s.cutDepth}` : null,
     s.cutForce != null ? `force ${s.cutForce}` : null,
     s.cutSpeed != null ? `speed ${s.cutSpeed}` : null,
