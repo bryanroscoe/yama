@@ -2,6 +2,45 @@
 
 The original research spike below describes phase **v0.113.0** (tag commit `0571ee32f08c`, released 2026-10-18). Its file references are into that tag of <https://github.com/phase-rs/phase>. Current source composition is recorded first; dated evidence below remains historical.
 
+## Re-pin for card-name prompts, 7 December 2026
+
+`deploy/phase-rev` moves to `4d181cb3f8d75ccad007be8d6580e8bbbec95945`: the 6 December pin
+(`23500ca2`) plus two fork pull requests, still on upstream v0.141.0.
+
+- **bryanroscoe/yama-phase#20** (`577f1b2f`): review follow-ups to the sync. A combo line's
+  search hands the declaration it accepted straight to the next step, and in a multiplayer game
+  probes once per search pass whether a take eliminates a player. Also engine fixes to what a
+  cast may offer: a creature tapped for harmonize, a card exiled for delve and a required life
+  or sacrifice cost are each reserved for one cost of the cast (CR 601.2h, CR 118.3), and a
+  target discount is priced with the cost it is paired with. A man-land's animation is predicted
+  to last as the resolver registers it (`effects::animate::registered_duration`).
+- **bryanroscoe/yama-phase#21** (`4d181cb3`): the AI answers a "choose a card name" prompt
+  (CR 201.4) by what the name is for, reading only what the chooser can see. The engine's name
+  sample now gives other players' permanents and the chooser's library their own shares and,
+  where the name feeds a reveal of the chooser's own library, adds a name the chooser owns no
+  card of; the AI's decision contract admits any name the resolution
+  seam accepts (`filter::is_oracle_card_name`, now also the secret-agenda check). On the fork's
+  bench Thassa's Oracle with Demonic Consultation went from 0 of 4 to 4 of 4; Tainted Pact is
+  still 0 of 4. New `ai_support` helpers (`name_reveals_own_library`,
+  `revealed_library_may_hold`, `absent_card_name`) and `AiSession::certified_steps_issued`.
+  Yama already seeds `all_card_names` from its card database, so its seats get the names.
+- **Card data is unchanged.** No parser, database, generator or `data/` file changed between the
+  pins, and no public item Yama calls was removed or changed. Checked by running the
+  generator built at `4d181cb3` (`--profile tool`, the recipe in "Yama's own build") on the 6
+  December inputs archive (`card-data-6a00b5b62e6c206e-inputs.tar.zst`, SHA-256 `aa508d70…`, from
+  saget): it wrote the same 103,263,154 bytes, SHA-256 `6a00b5b62e6c206e…`, and the validator
+  passed (36,406 faces; 32,485 of 35,606 cards fully implemented). `deploy/engine-data.json`
+  and the play crate's card fixtures stay as they are.
+- **Runtime identity** becomes `phase-v0.141.0+4d181cb3…-yama/cards-6a00b5b6`, and the lab's
+  label `phase-rs v0.141.0+yama-4d181cb3…`, so lab results are not pooled across the pins. A live
+  game saved at the 6 December identity is replayed on this engine at startup and moves over if
+  its actions and log check out; one that doesn't (for example a cast the new reservation rules
+  no longer offer) is closed without a winner, its original record kept.
+- The fork's CI passed on `4d181cb3` (Rust shards, Clippy and the parser gate, card-data
+  generation, WASM and browser tests). As since 13 November, Yama's `candidate_v0122_*` seeded
+  scenarios were not rerun; `candidate-v0122.json` still names `273ad56c`, so they refuse to run
+  at this pin.
+
 ## Engine v0.141.0 sync, 6 December 2026
 
 `deploy/phase-rev` moves to `23500ca24ce7a0967f10eacc50e8fa1b14f82b44`: the fork's main rebased
