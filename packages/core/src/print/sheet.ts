@@ -101,6 +101,28 @@ function guideOps(g: Grid, s: PrintSettings, slots: number[], side: "front" | "b
   }));
 }
 
+/** A margin this wide, mm, holds a label clear of the cards and of most printers' unprintable edge. */
+const LABEL_ROOM = 7;
+
+/**
+ * The page's label: the project's name, which sheet and which side, small in the bottom margin,
+ * or reading up the left one when the bottom is too tight (Letter's 3 × 3 leaves 4.7 mm there and
+ * 10 mm at the sides). Left off when neither has room.
+ */
+function labelOps(g: Grid, s: PrintSettings, text: string, side: "front" | "back"): PdfOp[] {
+  if (!s.pageLabels || !g.perPage) return [];
+  const cells = Array.from({ length: g.perPage }, (_, i) => cellOf(g, s, i, side));
+  const bottom = g.pageH - Math.max(...cells.map((c) => c.y + c.h));
+  const left = Math.min(...cells.map((c) => c.x));
+  const color: [number, number, number] = [0.45, 0.45, 0.45];
+  const size = 7;
+  // Clear of the registration marks' corners.
+  const from = s.registration === "none" ? 8 : s.registrationInset + 12;
+  if (bottom >= LABEL_ROOM) return [{ op: "text", x: pt(from), y: pt(bottom / 2) - size / 3, size, text, color }];
+  if (left >= LABEL_ROOM) return [{ op: "text", x: pt(left / 2) + size / 3, y: pt(from), size, text, color, up: true }];
+  return [];
+}
+
 function markOps(g: Grid, s: PrintSettings): PdfOp[] {
   return registrationMarks(g, s).marks.map((m) => ({ op: "rect" as const, ...toPdf(g, m), color: [0, 0, 0] as [number, number, number] }));
 }
@@ -117,15 +139,17 @@ export function sheetPages(p: PrintProject, mode: PrintMode, prepared: (ref: Ima
   const chosen = pages ? pages.filter((i) => i >= 0 && i < all.length).map((i) => all[i]!) : all;
   const size = { width: pt(g.pageW), height: pt(g.pageH) };
   const out: PdfPage[] = [];
-  for (const placed of chosen) {
+  const numbers = pages ? pages.filter((i) => i >= 0 && i < all.length) : all.map((_, i) => i);
+  chosen.forEach((placed, n) => {
     const slots = placed.map((pl) => pl.slot);
+    const label = (side: string) => `${p.name}, sheet ${(numbers[n] ?? n) + 1} of ${all.length}, ${side}`;
     if (mode !== "backs") {
-      out.push({ ...size, ops: [...cardOps(g, s, placed, "front", (pl) => pl.card.front, prepared), ...guideOps(g, s, slots, "front"), ...markOps(g, s)] });
+      out.push({ ...size, ops: [...cardOps(g, s, placed, "front", (pl) => pl.card.front, prepared), ...guideOps(g, s, slots, "front"), ...markOps(g, s), ...labelOps(g, s, label("fronts"), "front")] });
     }
     if (mode !== "fronts") {
-      out.push({ ...size, ops: [...cardOps(g, s, placed, "back", (pl) => backOf(p, pl.card), prepared), ...guideOps(g, s, slots, "back")] });
+      out.push({ ...size, ops: [...cardOps(g, s, placed, "back", (pl) => backOf(p, pl.card), prepared), ...guideOps(g, s, slots, "back"), ...labelOps(g, s, label("backs"), "back")] });
     }
-  }
+  });
   return out;
 }
 

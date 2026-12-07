@@ -20,6 +20,7 @@ import {
   newProject,
   paginate,
   parseMpcXml,
+  pdfString,
   parsePrintList,
   printListText,
   sheetPages,
@@ -192,11 +193,15 @@ describe("the PDF", () => {
     const xref = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(text)![1]);
     expect(text.slice(xref, xref + 4)).toBe("xref");
     const entries = [...text.slice(xref).matchAll(/^(\d{10}) 00000 n $/gm)].map((m) => Number(m[1]));
-    expect(entries.length).toBe(3 + 4 + 2 * 2);
+    expect(entries.length).toBe(4 + 4 + 2 * 2);
     entries.forEach((off, i) => expect(text.slice(off).startsWith(`${i + 1} 0 obj\n`)).toBe(true));
     expect(text).toContain("/Filter /DCTDecode");
     expect(text).toContain("re W n");
     expect(text).toContain("/Title <FEFF0049006E006B");
+    // Each page says which sheet and side it is, small in the margin.
+    expect(text).toContain("(Ink & Paper, sheet 1 of 1, fronts) Tj");
+    expect(text).toContain("(Ink & Paper, sheet 1 of 1, backs) Tj");
+    expect(text).toContain("/BaseFont /Helvetica");
   });
 
   it("clips each card to its bleed and leaves out a face with no picture", () => {
@@ -212,6 +217,10 @@ describe("the PDF", () => {
     // No bleed on this card: the clip is the card itself, the picture reaches 3 mm past it.
     expect(im.clip!.w).toBeCloseTo((63 * 72) / 25.4, 3);
     expect(im.w).toBeCloseTo((69 * 72) / 25.4, 3);
+  });
+
+  it("writes any name as Helvetica can show it", () => {
+    expect(pdfString("Jötun (Grunt) \\ ✓")).toBe("(J\\366tun \\(Grunt\\) \\\\ ?)");
   });
 
   it("refuses a page that draws an image it wasn't given", () => {

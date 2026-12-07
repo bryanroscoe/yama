@@ -213,6 +213,9 @@ export function LayoutPanel({ settings: s, set, savedDefaults }: { settings: Pri
         <CheckRow checked={s.roundCorners} onChange={(e) => field("roundCorners")(e.target.checked)}>
           Round corners on the cutting template
         </CheckRow>
+        <CheckRow checked={s.pageLabels} onChange={(e) => field("pageLabels")(e.target.checked)}>
+          Label each sheet in its margin (the project, sheet number, fronts or backs)
+        </CheckRow>
       </Details>
 
       <Details label="Your defaults" className="pp-group">

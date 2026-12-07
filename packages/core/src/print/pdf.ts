@@ -64,7 +64,9 @@ export interface PdfImage<T> extends JpegInfo {
 export type PdfOp =
   | { op: "image"; image: string; x: number; y: number; w: number; h: number; clip?: { x: number; y: number; w: number; h: number } }
   | { op: "line"; x1: number; y1: number; x2: number; y2: number; width: number; color: [number, number, number]; dash?: number[] }
-  | { op: "rect"; x: number; y: number; w: number; h: number; color: [number, number, number] };
+  | { op: "rect"; x: number; y: number; w: number; h: number; color: [number, number, number] }
+  /** A line of small text in Helvetica (a PDF reader's own font, nothing embedded), from its baseline's left end. */
+  | { op: "text"; x: number; y: number; size: number; text: string; color: [number, number, number]; /** Reading upward, a quarter turn. */ up?: boolean };
 
 export interface PdfPage {
   /** Points. */
@@ -86,6 +88,19 @@ function pdfText(s: string): string {
   return `<${hex}>`;
 }
 
+/** Text as a PDF string in Helvetica's own encoding: Latin-1 as octal escapes, anything else a question mark. */
+export function pdfString(text: string): string {
+  let out = "(";
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!;
+    if (ch === "(" || ch === ")" || ch === "\\") out += `\\${ch}`;
+    else if (c >= 32 && c < 127) out += ch;
+    else if (c >= 160 && c <= 255) out += `\\${c.toString(8).padStart(3, "0")}`;
+    else out += "?";
+  }
+  return `${out})`;
+}
+
 function contentOf(page: PdfPage, names: Map<string, string>): string {
   const out: string[] = [];
   for (const o of page.ops) {
@@ -98,6 +113,10 @@ function contentOf(page: PdfPage, names: Map<string, string>): string {
       const [r, g, b] = o.color;
       const dash = o.dash?.length ? `[${o.dash.map(num).join(" ")}] 0 d ` : "";
       out.push(`q ${num(r)} ${num(g)} ${num(b)} RG ${num(o.width)} w ${dash}${num(o.x1)} ${num(o.y1)} m ${num(o.x2)} ${num(o.y2)} l S Q`);
+    } else if (o.op === "text") {
+      const [r, g, b] = o.color;
+      const at = o.up ? `0 1 -1 0 ${num(o.x)} ${num(o.y)} Tm` : `${num(o.x)} ${num(o.y)} Td`;
+      out.push(`q ${num(r)} ${num(g)} ${num(b)} rg BT /F1 ${num(o.size)} Tf ${at} ${pdfString(o.text)} Tj ET Q`);
     } else {
       const [r, g, b] = o.color;
       out.push(`q ${num(r)} ${num(g)} ${num(b)} rg ${num(o.x)} ${num(o.y)} ${num(o.w)} ${num(o.h)} re f Q`);
@@ -121,9 +140,9 @@ export function writePdf<T>(pages: PdfPage[], images: Map<string, PdfImage<T>>, 
   };
   const used = [...new Set(pages.flatMap((p) => p.ops.flatMap((o) => (o.op === "image" ? [o.image] : []))))];
   for (const key of used) if (!images.has(key)) throw new Error(`No image ${key} for the PDF.`);
-  // Object numbers: 1 catalog, 2 page tree, 3 info, then each image, then each page and its content.
-  const imageObj = new Map(used.map((k, i) => [k, 4 + i]));
-  const firstPage = 4 + used.length;
+  // Object numbers: 1 catalog, 2 page tree, 3 info, 4 the font, then each image, then each page and its content.
+  const imageObj = new Map(used.map((k, i) => [k, 5 + i]));
+  const firstPage = 5 + used.length;
   const pageObj = (i: number) => firstPage + 2 * i;
   const total = firstPage + 2 * pages.length - 1;
   const start = (n: number) => {
@@ -138,6 +157,8 @@ export function writePdf<T>(pages: PdfPage[], images: Map<string, PdfImage<T>>, 
   put(`<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${pageObj(i)} 0 R`).join(" ")}] >>\nendobj\n`);
   start(3);
   put(`<< /Producer ${pdfText(meta.producer ?? "Yama")}${meta.title ? ` /Title ${pdfText(meta.title)}` : ""} >>\nendobj\n`);
+  start(4);
+  put(`<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n`);
   for (const key of used) {
     const img = images.get(key)!;
     start(imageObj.get(key)!);
@@ -154,7 +175,7 @@ export function writePdf<T>(pages: PdfPage[], images: Map<string, PdfImage<T>>, 
     const xobjects = [...names.entries()].map(([k, n]) => `/${n} ${imageObj.get(k)} 0 R`).join(" ");
     start(pageObj(i));
     put(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(page.width)} ${num(page.height)}] /Resources << /XObject << ${xobjects} >> >> /Contents ${pageObj(i) + 1} 0 R >>\nendobj\n`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(page.width)} ${num(page.height)}] /Resources << /Font << /F1 4 0 R >> /XObject << ${xobjects} >> >> /Contents ${pageObj(i) + 1} 0 R >>\nendobj\n`,
     );
     const content = enc.encode(contentOf(page, names));
     start(pageObj(i) + 1);

@@ -119,6 +119,8 @@ export interface PrintSettings {
   skip: number[];
   /** Rounded corners on the cut template, as a real card has. */
   roundCorners: boolean;
+  /** The project's name and "sheet 2 of 5, fronts" small in the bottom margin. */
+  pageLabels: boolean;
 }
 
 export interface PrintProject {
@@ -168,6 +170,7 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   sort: "added",
   skip: [],
   roundCorners: true,
+  pageLabels: true,
 };
 
 export function newProject(name = "Untitled proxies"): PrintProject {
@@ -243,6 +246,7 @@ export function cleanSettings(v: unknown): PrintSettings {
     sort: oneOf(o.sort, SORTS, d.sort),
     skip: Array.isArray(o.skip) ? [...new Set(o.skip.filter((x): x is number => typeof x === "number" && Number.isInteger(x) && x >= 0 && x < 400))].sort((a, b) => a - b) : [],
     roundCorners: typeof o.roundCorners === "boolean" ? o.roundCorners : d.roundCorners,
+    pageLabels: typeof o.pageLabels === "boolean" ? o.pageLabels : d.pageLabels,
   };
 }
 
