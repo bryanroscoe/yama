@@ -41,6 +41,8 @@ export function useProjectEditor(id: string) {
   const lastChange = useRef<{ at: number; group: string | null }>({ at: 0, group: null });
   const latest = useRef<PrintProject | null>(null);
   const saving = useRef<Promise<void> | null>(null);
+  /** A save was refused as stale: nothing saves until the person picks a copy. */
+  const conflict = useRef(false);
 
   useEffect(() => {
     if (q.data && !history) {
@@ -105,7 +107,8 @@ export function useProjectEditor(id: string) {
       } catch (e) {
         dirty.current = true;
         setSaveError(e);
-        setSave(e instanceof ApiError && e.status === 409 ? "conflict" : "error");
+        conflict.current = e instanceof ApiError && e.status === 409;
+        setSave(conflict.current ? "conflict" : "error");
       }
     })();
     saving.current = run;
@@ -113,19 +116,20 @@ export function useProjectEditor(id: string) {
     saving.current = null;
   }, [id, qc]);
 
-  // Save a moment after the last change, unless a conflict is waiting for an answer.
+  // Save a moment after each change, unless a conflict is waiting for an answer. A failed save
+  // isn't retried on a timer: the next change tries again, or Try again does.
   const now = history?.now;
   useEffect(() => {
-    if (!now || !dirty.current || save === "conflict") return;
+    if (!now || !dirty.current || conflict.current) return;
     setSave((s) => (s === "saving" ? s : "waiting"));
     const t = setTimeout(() => void flush(), SAVE_MS);
     return () => clearTimeout(t);
-  }, [now, flush, save]);
+  }, [now, flush]);
 
   // Leaving the page saves what's waiting.
   useEffect(
     () => () => {
-      if (dirty.current && latest.current) void saveProject(id, latest.current, version.current).catch(() => undefined);
+      if (dirty.current && !conflict.current && latest.current) void saveProject(id, latest.current, version.current).catch(() => undefined);
     },
     [id],
   );
@@ -137,6 +141,7 @@ export function useProjectEditor(id: string) {
     version.current = fresh.version;
     latest.current = p;
     dirty.current = false;
+    conflict.current = false;
     qc.setQueryData(projectKey(id), fresh);
     setHistory({ past: [], now: p, future: [] });
     setSave("saved");
@@ -148,6 +153,7 @@ export function useProjectEditor(id: string) {
     const fresh = await getProject(id);
     version.current = fresh.version;
     dirty.current = true;
+    conflict.current = false;
     setSave("waiting");
     await flush();
   }, [id, flush]);

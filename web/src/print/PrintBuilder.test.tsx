@@ -1,0 +1,136 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mock = vi.hoisted(() => ({ api: vi.fn() }));
+vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), api: mock.api }));
+import { PrintBuilder } from "./PrintBuilder";
+import { PrintProjects } from "./PrintProjects";
+import { SharedPrint } from "./SharedPrint";
+
+const SOL = "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE";
+const BACK = "1LrVX0pUcye9n_0RtaDNVl2xPrQgn7CYf";
+const doc = {
+  cards: [
+    { id: "a", name: "Sol Ring", count: 4, front: { src: "mpc", id: SOL, source: "Chilli", dpi: 1200 } },
+    { id: "b", name: "Delver of Secrets // Insectile Aberration", count: 1, backName: "Insectile Aberration", front: null, back: null },
+  ],
+  back: { src: "mpc", id: BACK },
+  settings: { page: "letter" },
+};
+const project = { id: "p1", name: "Blue tricks", copies: 5, version: 3, visibility: "private", share_token: null, deck_id: null, created_at: "2026-12-06T10:00:00Z", updated_at: "2026-12-06T10:00:00Z", doc };
+
+let host: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+let client: QueryClient;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(["me"], { id: "u1", email: "pat@example.com", display_name: "Pat", is_admin: false });
+  mock.api.mockReset();
+  mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { version?: number } }) => {
+    if (path === "/api/print/projects/p1" && !init?.method) return project;
+    if (path === "/api/print/projects/p1" && init?.method === "PUT") return { ...project, version: (init.json?.version ?? 0) + 1 };
+    if (path === "/api/print/defaults") return { settings: null };
+    if (path === "/api/mpc/images") return { cards: { "Sol Ring": [{ id: SOL, name: "Sol Ring.png", source: "Chilli", dpi: 1200, size: null, ext: "png" }] }, tokens: {}, cardbacks: [], source: "MPC Autofill", fetched_at: "2026-12-06T10:00:00Z" };
+    if (path === "/api/print/projects") return { projects: [{ ...project, lines: 2, cover: { name: "Sol Ring", front: doc.cards[0]!.front } }], max: 200 };
+    if (path === "/api/public/print/tok") return { name: "Blue tricks", doc, visibility: "link", copies: 5, updated_at: "2026-12-06T10:00:00Z", handle: "pat" };
+    if (path === "/api/decks") return [];
+    throw new Error(`unexpected ${path}`);
+  });
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  client.clear();
+});
+
+async function show(path: string) {
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/print" element={<PrintProjects />} />
+            <Route path="/print/s/:token" element={<SharedPrint />} />
+            <Route path="/print/:id" element={<PrintBuilder />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    ),
+  );
+}
+
+const settled = (check: () => void) => vi.waitFor(async () => { await act(async () => {}); check(); }, { timeout: 3000 });
+const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label || b.getAttribute("aria-label") === label)!;
+
+describe("the print builder", () => {
+  it("shows the project's cards, its sheet and what still needs a picture", async () => {
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector<HTMLInputElement>(".pp-name")?.value).toBe("Blue tricks"));
+    const text = host.textContent!;
+    expect(text).toContain("Sol Ring");
+    expect(text).toContain("MPC Autofill, Chilli, 1200 dpi");
+    expect(text).toContain("No picture for its back face");
+    // Five copies on one Letter sheet of nine.
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(5);
+    expect(host.querySelector(".pp-guides line")).not.toBeNull();
+    expect(host.querySelector(`img[src*="${SOL}"]`)).not.toBeNull();
+  });
+
+  it("saves a change against the version it was made from, and undoes it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await show("/print/p1");
+      await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+      await act(async () => button("One more Sol Ring").click());
+      expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(6);
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")).toBe(true));
+      const put = mock.api.mock.calls.find(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")!;
+      expect(put[1].json.version).toBe(3);
+      expect(put[1].json.doc.cards[0].count).toBe(5);
+      await act(async () => button("Undo").click());
+      expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens the picture picker and the print dialog", async () => {
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+    await act(async () => (host.querySelector(".pp-line-pic") as HTMLButtonElement).click());
+    await settled(() => expect(document.body.textContent).toContain("Picture for Sol Ring"));
+    expect(document.body.textContent).toContain("Use it on every line of Sol Ring");
+    await act(async () => button("Close").click());
+    await act(async () => button("Print").click());
+    await settled(() => expect(document.body.textContent).toContain("Make the PDF"));
+    // The Delver has no picture yet: the PDF waits for one.
+    expect(document.body.textContent).toContain("No picture yet for Delver of Secrets // Insectile Aberration");
+    expect(button("Make the PDF").disabled).toBe(true);
+  });
+});
+
+describe("the other print pages", () => {
+  it("lists the account's projects", async () => {
+    await show("/print");
+    await settled(() => expect(host.textContent).toContain("Blue tricks"));
+    expect(host.textContent).toContain("5 cards, Private.");
+  });
+
+  it("shows a shared project to anyone, with who shared it", async () => {
+    await show("/print/s/tok");
+    await settled(() => expect(host.textContent).toContain("Shared by @pat"));
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(5);
+    expect(host.querySelector('a[href="/u/pat/report"]')).not.toBeNull();
+  });
+});
