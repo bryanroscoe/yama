@@ -1,7 +1,7 @@
 // Lists the server keeps in step with packages/core: read from its Rust source.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SETTINGS, ODD_TAGS } from "./index";
+import { DEFAULT_SETTINGS, ODD_TAGS, ODD_WORDS } from "./index";
 
 const rust = (file: string) => readFileSync(new URL(`../../../../server/src/${file}`, import.meta.url), "utf8");
 const list = (source: string, name: string) => {
@@ -17,5 +17,6 @@ describe("the server's copies", () => {
 
   it("ranks the same tags after the rest", () => {
     expect(list(rust("mpc.rs"), "ODD_TAGS")).toEqual([...ODD_TAGS]);
+    expect(list(rust("mpc.rs"), "ODD_WORDS")).toEqual([...ODD_WORDS]);
   });
 });

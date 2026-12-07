@@ -23,7 +23,15 @@ export const ODD_TAGS = [
   "Altered Art", "Pixel Art", "Pop-Out Art", "Sketch Art", "Custom Art", "AI Art", "AI Remaster", "Artist Art", "Switched Art",
   "Alternate Name", "Nickname", "Textless", "NSFW",
 ] as const;
-export const isOdd = (img: { tags?: string[] }) => !!img.tags?.some((t) => (ODD_TAGS as readonly string[]).includes(t));
+/**
+ * Words in an image's file name that mean other art, since MPC Autofill's makers tag few of
+ * their images ("Treasure (Gundam)", "Arcane Signet (Sketch Dan Scott)"). Matched as whole
+ * words, ignoring case (server/src/mpc.rs `ODD_WORDS`; keep the two in step).
+ */
+export const ODD_WORDS = ["sketch", "sketchified", "gundam", "anime", "manga", "chibi", "cartoon", "pixel", "pixelated", "textless", "altered", "custom", "midjourney", "godzilla", "popout", "pop-out", "fanart"] as const;
+const ODD_NAME = new RegExp(`(^|[^a-z])(${ODD_WORDS.map((w) => w.replace("-", "\\-")).join("|")})([^a-z]|$)`, "i");
+
+export const isOdd = (img: { tags?: string[]; name?: string | null }) => !!img.tags?.some((t) => (ODD_TAGS as readonly string[]).includes(t)) || ODD_NAME.test(img.name ?? "");
 
 /** What an upscaled scan ranks as. */
 const UPSCALED_SCORE = 600;
@@ -80,6 +88,7 @@ export function qualityScore(img: { dpi?: number | null; tags?: string[] }): num
 /** An MPC Autofill image as it's ranked: the server's answer, and how many Yama accounts picked it. */
 export interface RankImage {
   id: string;
+  name?: string | null;
   dpi: number | null;
   size: number | null;
   tags?: string[];
@@ -95,16 +104,16 @@ export interface RankOptions {
 
 /**
  * MPC Autofill's images for a card, the one to use first. "quality": the card as printed before
- * other art (ODD_TAGS), then the sharpest (dpi up to 1200, an upscaled scan as 600, a holo stamp a
- * step down when avoided; ties to the stamp-free one, then the larger file, then MPC Autofill's
- * order). "popular": the most picked on Yama, then as "quality". "mpc": MPC Autofill's own order,
- * images with a stamp after the rest when avoided.
+ * other art (ODD_TAGS, ODD_WORDS), then the sharpest (dpi up to 1200, an upscaled scan as 600, a
+ * holo stamp a step down when avoided; ties to the stamp-free one, then MPC Autofill's order,
+ * which follows its curated ranking of makers: a bigger file is more often busier art than
+ * sharper). "popular": the most picked on Yama, then as "quality". "mpc": MPC Autofill's own
+ * order, images with a stamp after the rest when avoided.
  */
 export function rankImages<T extends RankImage>(list: readonly T[], order: ImageOrder, opts: RankOptions = {}): T[] {
   const stamped = (img: T) => !!opts.avoidStamp && opts.stamp?.(img.id) === true;
   const rows = list.map((img, i) => ({ img, i, odd: isOdd(img), stamp: stamped(img), score: qualityScore(img) - (stamped(img) ? STAMP_COST : 0) }));
-  const byQuality = (a: (typeof rows)[number], b: (typeof rows)[number]) =>
-    b.score - a.score || Number(a.stamp) - Number(b.stamp) || (b.img.size ?? 0) - (a.img.size ?? 0) || a.i - b.i;
+  const byQuality = (a: (typeof rows)[number], b: (typeof rows)[number]) => b.score - a.score || Number(a.stamp) - Number(b.stamp) || a.i - b.i;
   const sorters: Record<ImageOrder, (a: (typeof rows)[number], b: (typeof rows)[number]) => number> = {
     quality: (a, b) => Number(a.odd) - Number(b.odd) || byQuality(a, b),
     popular: (a, b) => (b.img.picks ?? 0) - (a.img.picks ?? 0) || Number(a.odd) - Number(b.odd) || byQuality(a, b),

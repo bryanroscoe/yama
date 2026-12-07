@@ -63,6 +63,10 @@ pub const ODD_TAGS: &[&str] = &[
     "Alternate Name", "Nickname", "Textless", "NSFW",
 ];
 
+/// Words in an image's file name that mean other art, since makers tag few images (quality.ts
+/// `ODD_WORDS`; keep the two in step). Whole words, any case.
+pub const ODD_WORDS: &[&str] = &["sketch", "sketchified", "gundam", "anime", "manga", "chibi", "cartoon", "pixel", "pixelated", "textless", "altered", "custom", "midjourney", "godzilla", "popout", "pop-out", "fanart"];
+
 impl Image {
     /// The resolution it ranks by: its dpi up to 1200, an upscaled scan as 600 (quality.ts `qualityScore`).
     pub fn score(&self) -> u32 {
@@ -71,16 +75,18 @@ impl Image {
     }
 
     pub fn odd(&self) -> bool {
-        self.tags.iter().any(|t| ODD_TAGS.contains(&t.as_str()))
+        let name = self.name.to_lowercase();
+        let words: Vec<&str> = name.split(|c: char| !(c.is_ascii_alphabetic() || c == '-')).filter(|w| !w.is_empty()).collect();
+        self.tags.iter().any(|t| ODD_TAGS.contains(&t.as_str())) || words.iter().any(|w| ODD_WORDS.contains(w))
     }
 }
 
 /// A card's images, the one an automatic pick takes first: the card as printed before other art,
-/// then the sharpest, then the larger file, then MPC Autofill's order (quality.ts `rankImages`,
-/// "quality"; holo stamps are the browser's to judge).
+/// then the sharpest, then MPC Autofill's order (quality.ts `rankImages`, "quality"; holo stamps
+/// are the browser's to judge).
 pub fn best_first(images: &[Image]) -> Vec<&Image> {
     let mut v: Vec<(usize, &Image)> = images.iter().enumerate().collect();
-    v.sort_by(|(i, a), (j, b)| a.odd().cmp(&b.odd()).then(b.score().cmp(&a.score())).then(b.size.unwrap_or(0).cmp(&a.size.unwrap_or(0))).then(i.cmp(j)));
+    v.sort_by(|(i, a), (j, b)| a.odd().cmp(&b.odd()).then(b.score().cmp(&a.score())).then(i.cmp(j)));
     v.into_iter().map(|(_, img)| img).collect()
 }
 
@@ -489,6 +495,30 @@ mod tests {
         assert_eq!(searches.load(Ordering::SeqCst), 2, "a repeat comes from the cache");
         answer(&http, &base, &cards[2..3], &[], false).await.unwrap();
         assert_eq!(searches.load(Ordering::SeqCst), 3, "no image isn't kept: it's asked again");
+    }
+
+    #[test]
+    fn an_automatic_pick_is_the_sharpest_card_as_printed_in_mpc_autofills_order() {
+        let img = |id: &str, name: &str, dpi: u32, tags: &[&str]| Image {
+            id: id.into(),
+            name: name.into(),
+            source: "s".into(),
+            dpi: Some(dpi),
+            size: Some(if name.contains("Gundam") { 99 } else { 1 }),
+            ext: None,
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+        };
+        let list = vec![
+            img("a", "Treasure (Gundam)", 1210, &[]),
+            img("b", "Treasure (Scan)", 1200, &[UPSCALED_TAG]),
+            img("c", "Treasure (Rachta Lin)", 800, &[]),
+            img("d", "Treasure (Andrew Mar)", 1200, &[]),
+            img("e", "Treasure (Mark Behm)", 1200, &[]),
+            img("f", "Treasure", 1200, &["AI Art"]),
+        ];
+        let order: Vec<&str> = best_first(&list).iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(order, ["d", "e", "c", "b", "a", "f"], "sharpest first in MPC Autofill's order, an upscaled scan as 600, other art last");
+        assert!(!img("x", "Customs Depot", 1200, &[]).odd());
     }
 
     #[tokio::test]

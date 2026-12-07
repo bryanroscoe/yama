@@ -4,6 +4,7 @@ import {
   alignmentPages,
   DEFAULT_SETTINGS,
   grid,
+  isOdd,
   lanczosResize,
   newProject,
   printProblem,
@@ -36,13 +37,21 @@ describe("picture quality", () => {
 
   it("ranks the sharpest first, a holo stamp a step down when avoided, then most picked or MPC Autofill's order", () => {
     const list = [img("mid", 800), img("scan", 1200, { tags: ["Upscaled Scan"] }), img("best", 1200, { size: 10 }), img("bestbig", 1200, { size: 20 }), img("low", 300, { picks: 9 })];
-    expect(ids(rankImages(list, "quality"))).toEqual(["bestbig", "best", "mid", "scan", "low"]);
+    // Equally sharp: MPC Autofill's order, not the bigger file.
+    expect(ids(rankImages(list, "quality"))).toEqual(["best", "bestbig", "mid", "scan", "low"]);
     const stamp = (i: string) => (i === id("bestbig") || i === id("best") ? true : i === id("mid") ? false : undefined);
     // Stamped 1200s count as 800, and tie with the stamp-free 800, which wins the tie.
-    expect(ids(rankImages(list, "quality", { avoidStamp: true, stamp }))).toEqual(["mid", "bestbig", "best", "scan", "low"]);
-    expect(ids(rankImages(list, "quality", { avoidStamp: false, stamp }))).toEqual(["bestbig", "best", "mid", "scan", "low"]);
+    expect(ids(rankImages(list, "quality", { avoidStamp: true, stamp }))).toEqual(["mid", "best", "bestbig", "scan", "low"]);
+    expect(ids(rankImages(list, "quality", { avoidStamp: false, stamp }))).toEqual(["best", "bestbig", "mid", "scan", "low"]);
     expect(ids(rankImages(list, "popular"))[0]).toBe("low");
     expect(ids(rankImages(list, "mpc", { avoidStamp: true, stamp }))).toEqual(["mid", "scan", "low", "best", "bestbig"]);
+  });
+
+  it("puts other art after the card as printed, by its tags or its file name", () => {
+    const list = [img("gundam", 1210, { name: "Treasure (Gundam)" }), img("sketch", 1200, { name: "Arcane Signet (Sketch Dan Scott)" }), img("ai", 1200, { tags: ["AI Art"] }), img("plain", 1200, { name: "Treasure (Rachta Lin)" })];
+    expect(ids(rankImages(list, "quality"))).toEqual(["plain", "gundam", "sketch", "ai"]);
+    expect(isOdd({ name: "Sol Ring (Dom)" })).toBe(false);
+    expect(isOdd({ name: "Customs Depot" })).toBe(false);
   });
 
   it("upscales only below the PDF's resolution: AI for small pictures, Lanczos for the rest", () => {
