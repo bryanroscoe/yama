@@ -377,3 +377,36 @@ async fn public_pages_mask_slurs_and_take_links_out_of_public_decks() {
     assert_eq!(send(&app, Method::PUT, "/api/me/sharing", Some(&auth), Some(json!({ "handle": "old-n1gger-handle" }))).await.0, StatusCode::OK);
     assert_eq!(send(&app, Method::PUT, "/api/me/sharing", Some(&auth), Some(json!({ "handle": "fire-retardant" }))).await.0, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn shared_proxy_sheets_can_be_reported_when_their_owner_has_no_handle() {
+    let (app, pool) = app().await;
+    let (owner, auth) = user(&pool, "printer@example.com").await;
+    let project = "6f1c1a2e-0000-4000-8000-0000000000aa";
+    let doc = json!({"cards": [{"id": "a", "name": "Sol Ring", "count": 1}], "back": null, "settings": {}});
+    let (status, _) = send(&app, Method::PUT, &format!("/api/print/projects/{project}"), Some(&auth), Some(json!({"name": "Odd sheets", "doc": doc, "version": 0}))).await;
+    assert_eq!(status, StatusCode::OK);
+    // Shared by link, by an owner with no handle (no profile to report).
+    let (status, _) = send(&app, Method::POST, &format!("/api/print/projects/{project}/share"), Some(&auth), Some(json!({"visibility": "link"}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let token: String = sqlx::query_scalar("SELECT share_token FROM print_projects WHERE id = ?").bind(project).fetch_one(&pool).await.unwrap();
+
+    let (status, _, form) = page(&app, &format!("/print/s/{token}/report")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(form.contains("Report these proxy sheets"), "{form}");
+    assert!(form.contains("name=\"kind\" value=\"print\""));
+
+    let (status, to, _) = report(&app, &[("kind", "print"), ("target", &token), ("reason", "spam"), ("details", "Ads on every card")]).await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "sent back to the form");
+    assert_eq!(to, format!("/print/s/{token}/report?sent=1"));
+    let (kind, filed_owner, details): (String, String, String) = sqlx::query_as("SELECT kind, owner_id, details FROM content_reports").fetch_one(&pool).await.unwrap();
+    assert_eq!((kind.as_str(), filed_owner.as_str()), ("profile", owner.as_str()), "filed against the owner");
+    assert!(details.contains(&format!("/print/s/{token}")) && details.contains("Odd sheets") && details.ends_with("Ads on every card"), "{details}");
+
+    // Unshared, the link is gone and so is its form.
+    send(&app, Method::POST, &format!("/api/print/projects/{project}/share"), Some(&auth), Some(json!({"visibility": "private"}))).await;
+    let (status, _, _) = page(&app, &format!("/print/s/{token}/report")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, _, _) = report(&app, &[("kind", "print"), ("target", &token), ("reason", "spam")]).await;
+    assert_eq!(reports(&pool).await, 1, "a report about sheets no longer shared isn't stored");
+}

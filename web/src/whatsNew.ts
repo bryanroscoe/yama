@@ -15,6 +15,18 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-06-print-proxies",
+    date: "2026-12-06",
+    title: "Print proxies at home",
+    items: [
+      "Workshop, Print proxies (and Print proxies in any deck's More menu): proxy sheets to print on your own printer and cut out. Paste a list, add one of your decks or import an MPC Autofill order.xml, and each card gets MPC Autofill's sharpest community-made image, or Scryfall's picture when there's none. Change any card's picture, from MPC Autofill, any Scryfall printing or your own upload.",
+      "Lay the sheets out your way: Letter, A4 or any size, Magic, poker or your own card size, the grid, spacing and offsets, bleed (MPC's own, or made by stretching or mirroring the edge), cut guides at the corners, across the page or in the margin, and Silhouette registration marks with a cutting template.",
+      "Print fronts, or fronts and backs for a duplex printer with a card back and double-faced cards' own backs, at up to 1200 dpi. Yama makes the PDF in your browser; an alignment test helps line the backs up.",
+      "Projects are saved to your account, with undo; share one by link or on your profile, and anyone can make the PDF from it or save a copy. The same cards can go to MakePlayingCards instead.",
+    ],
+    link: { to: "/print", label: "Open Print proxies" },
+  },
+  {
     id: "2026-12-05-printings-while-scanning",
     date: "2026-12-05",
     title: "Fix printings while you scan a box or deck",

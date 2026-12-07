@@ -44,6 +44,7 @@ mod perf;
 mod playgroups;
 mod precon_evidence;
 mod prices;
+mod print;
 mod public_page;
 mod public_commanders;
 mod public_precons;

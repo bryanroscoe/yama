@@ -1,8 +1,9 @@
 //! Moderation of what people make public. Public by default (Bryan, 12 Nov 2026) puts decks in
 //! front of people who don't know their builders, so three things come with it:
 //!
-//! - **Reports.** Every shared deck and every profile has a Report link (`sharing/report.rs`
-//!   draws the form). Anyone may send one, with no account; nothing about the sender is kept.
+//! - **Reports.** Every shared deck, every profile and every shared print project has a Report
+//!   link (`sharing/report.rs` draws the form; a print project's report is filed against its
+//!   owner, naming the project and its link, since its owner may have no profile). Anyone may send one, with no account; nothing about the sender is kept.
 //!   Sending is limited per address and for the whole server, and one page can only pile up so
 //!   many open reports.
 //! - **Takedown.** An admin makes a deck private and says why (`deck_takedowns`: who, why, when).

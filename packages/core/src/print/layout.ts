@@ -1,0 +1,310 @@
+// Where every card goes on a sheet, and the cut guides and registration marks around them. All
+// lengths are millimetres, measured from the page's top left corner.
+import { sorted, type PrintCard, type PrintSettings } from "./types";
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** The margin a page is assumed to need when the grid fits itself, mm: most printers can't ink the last 3 mm or so. */
+export const MARGIN = 3;
+
+/** The sheet's grid: one cell per card, each the card with its bleed around it. */
+export interface Grid {
+  /** The page as printed (landscape swaps the sides). */
+  pageW: number;
+  pageH: number;
+  cols: number;
+  rows: number;
+  perPage: number;
+  cellW: number;
+  cellH: number;
+  /** Whether a duplex back mirrors the columns (else the rows). */
+  mirrorColumns: boolean;
+  /** Why it can't print as set, if it can't. */
+  problem: string | null;
+}
+
+export function pageSize(s: PrintSettings): { w: number; h: number } {
+  const [a, b] = [Math.min(s.pageW, s.pageH), Math.max(s.pageW, s.pageH)];
+  return s.landscape ? { w: b, h: a } : { w: a, h: b };
+}
+
+const fmt = (mm: number) => `${Math.round(mm * 10) / 10} mm`;
+
+export function grid(s: PrintSettings): Grid {
+  const { w: pageW, h: pageH } = pageSize(s);
+  const cellW = s.cardW + 2 * s.bleed;
+  const cellH = s.cardH + 2 * s.bleed;
+  const fit = (room: number, cell: number, gap: number) => Math.max(0, Math.floor((room - 2 * MARGIN + gap) / (cell + gap)));
+  const cols = s.columns ?? fit(pageW, cellW, s.gapX);
+  const rows = s.rows ?? fit(pageH, cellH, s.gapY);
+  const gridW = cols * cellW + Math.max(0, cols - 1) * s.gapX;
+  const gridH = rows * cellH + Math.max(0, rows - 1) * s.gapY;
+  const usable = cols * rows - s.skip.filter((i) => i < cols * rows).length;
+  // A duplex printer turning the sheet on its long edge mirrors a portrait page side to side.
+  const portrait = pageW <= pageH;
+  const mirrorColumns = (s.flip === "long") === portrait;
+  // Where the cards' cuts fall once the grid is moved, on the front and (mirrored, then moved by
+  // the back offset) on the back: a card's face must stay on the paper; its bleed may run off.
+  const x0 = (pageW - gridW) / 2 + s.offsetX;
+  const y0 = (pageH - gridH) / 2 + s.offsetY;
+  const bx0 = (mirrorColumns ? pageW - (x0 + gridW) : x0) + s.backOffsetX;
+  const by0 = (mirrorColumns ? y0 : pageH - (y0 + gridH)) + s.backOffsetY;
+  const onPage = (x: number, y: number) => x + s.bleed >= -0.01 && y + s.bleed >= -0.01 && x + gridW - s.bleed <= pageW + 0.01 && y + gridH - s.bleed <= pageH + 0.01;
+  const problem =
+    cols < 1 || rows < 1
+      ? "A card doesn't fit on the page."
+      : gridW > pageW + 0.01 || gridH > pageH + 0.01
+        ? `${cols} × ${rows} cards need ${fmt(gridW)} × ${fmt(gridH)}, more than the page's ${fmt(pageW)} × ${fmt(pageH)}.`
+        : usable < 1
+          ? "Every slot on the page is left empty."
+          : !onPage(x0, y0)
+            ? "Moved that far, cards run off the page: bring the grid back (Move right, Move down)."
+            : !onPage(bx0, by0)
+              ? "Moved that far, the backs run off the page: bring them back (Backs right, Backs down)."
+              : null;
+  return { pageW, pageH, cols: Math.max(cols, 0), rows: Math.max(rows, 0), perPage: Math.max(0, cols * rows), cellW, cellH, mirrorColumns, problem };
+}
+
+/** A slot's cell on a front page. */
+export function frontCell(g: Grid, s: PrintSettings, slot: number): Rect {
+  const gridW = g.cols * g.cellW + Math.max(0, g.cols - 1) * s.gapX;
+  const gridH = g.rows * g.cellH + Math.max(0, g.rows - 1) * s.gapY;
+  const r = Math.floor(slot / g.cols);
+  const c = slot % g.cols;
+  return {
+    x: (g.pageW - gridW) / 2 + s.offsetX + c * (g.cellW + s.gapX),
+    y: (g.pageH - gridH) / 2 + s.offsetY + r * (g.cellH + s.gapY),
+    w: g.cellW,
+    h: g.cellH,
+  };
+}
+
+/**
+ * The same slot's cell on the back of the sheet: the front's place mirrored the way the printer
+ * turns the sheet (so it lands behind its front, offsets included), then moved by the back
+ * offset, which corrects the printer's own drift.
+ */
+export function backCell(g: Grid, s: PrintSettings, slot: number): Rect {
+  const f = frontCell(g, s, slot);
+  const x = g.mirrorColumns ? g.pageW - f.x - f.w : f.x;
+  const y = g.mirrorColumns ? f.y : g.pageH - f.y - f.h;
+  return { x: x + s.backOffsetX, y: y + s.backOffsetY, w: f.w, h: f.h };
+}
+
+export const cellOf = (g: Grid, s: PrintSettings, slot: number, side: "front" | "back") => (side === "front" ? frontCell(g, s, slot) : backCell(g, s, slot));
+
+/** A cell's card, without its bleed. */
+export const trimOf = (cell: Rect, s: PrintSettings): Rect => ({ x: cell.x + s.bleed, y: cell.y + s.bleed, w: s.cardW, h: s.cardH });
+
+/** One printed copy and where it goes. */
+export interface Placed {
+  card: PrintCard;
+  /** Which copy of its line (0-based). */
+  copy: number;
+  slot: number;
+}
+
+/** The project's copies, page by page, in print order, past the slots left empty. */
+export function paginate(cards: PrintCard[], s: PrintSettings, g: Grid = grid(s)): Placed[][] {
+  const skip = new Set(s.skip);
+  const slots = Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !skip.has(i));
+  if (!slots.length) return [];
+  const pages: Placed[][] = [];
+  let at = 0;
+  for (const card of sorted(cards, s.sort)) {
+    for (let copy = 0; copy < card.count; copy++) {
+      if (at % slots.length === 0) pages.push([]);
+      pages[pages.length - 1]!.push({ card, copy, slot: slots[at % slots.length]! });
+      at++;
+    }
+  }
+  return pages;
+}
+
+export interface Line {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+const PT = 25.4 / 72;
+
+/**
+ * The cut guides for one side of a page with cards in `slots`. Every line sits just outside the
+ * cut, so a cut on the line leaves none of it on the card, and runs only over bleed, gaps and
+ * margin, never over another card.
+ */
+/** `lines` with every stretch that would ink inside one of `keepOut` taken out (each line is across or down; `half` is half its width). */
+function clipLines(lines: Line[], keepOut: Rect[], half: number): Line[] {
+  const out: Line[] = [];
+  const e = 0.001;
+  for (const l of lines) {
+    const down = Math.abs(l.x1 - l.x2) < e;
+    const at = down ? l.x1 : l.y1;
+    const from = down ? Math.min(l.y1, l.y2) : Math.min(l.x1, l.x2);
+    const to = down ? Math.max(l.y1, l.y2) : Math.max(l.x1, l.x2);
+    const blocked = keepOut
+      .filter((r) => (down ? at + half > r.x + e && at - half < r.x + r.w - e : at + half > r.y + e && at - half < r.y + r.h - e))
+      .map((r) => (down ? [r.y, r.y + r.h] : [r.x, r.x + r.w]) as [number, number])
+      .sort((a, b) => a[0] - b[0]);
+    let start = from;
+    const pieces: [number, number][] = [];
+    for (const [a, b] of blocked) {
+      if (b <= start || a >= to) continue;
+      if (a > start) pieces.push([start, Math.min(a, to)]);
+      start = Math.max(start, b);
+    }
+    if (start < to) pieces.push([start, to]);
+    for (const [a, b] of pieces) {
+      if (b - a < 0.2) continue;
+      out.push(down ? { x1: at, y1: a, x2: at, y2: b } : { x1: a, y1: at, x2: b, y2: at });
+    }
+  }
+  return out;
+}
+
+export function guideLines(g: Grid, s: PrintSettings, slots: number[], side: "front" | "back"): Line[] {
+  if (side === "back" && !s.guidesOnBacks) return [];
+  return clipLines(rawGuides(g, s, slots, side), [...slots.map((i) => trimOf(cellOf(g, s, i, side), s)), ...(side === "front" ? registrationMarks(g, s).clear : [])], (s.guideWidth * PT) / 2);
+}
+
+function rawGuides(g: Grid, s: PrintSettings, slots: number[], side: "front" | "back"): Line[] {
+  const half = (s.guideWidth * PT) / 2;
+  const trims = slots.map((i) => trimOf(cellOf(g, s, i, side), s));
+  if (!trims.length) return [];
+  const cells = Array.from({ length: g.perPage }, (_, i) => cellOf(g, s, i, side));
+  const out: Line[] = [];
+  // The columns' and rows' cut lines on this side.
+  const xs = [...new Set(trims.flatMap((t) => [t.x, t.x + t.w]).map((v) => Math.round(v * 1000) / 1000))].sort((a, b) => a - b);
+  const ys = [...new Set(trims.flatMap((t) => [t.y, t.y + t.h]).map((v) => Math.round(v * 1000) / 1000))].sort((a, b) => a - b);
+  const left = Math.min(...cells.map((c) => c.x));
+  const right = Math.max(...cells.map((c) => c.x + c.w));
+  const top = Math.min(...cells.map((c) => c.y));
+  const bottom = Math.max(...cells.map((c) => c.y + c.h));
+  const faces = cells.map((c) => trimOf(c, s));
+  // How far a line may run from a cut outward before it would reach another card's face.
+  const room = (t: Rect, dir: "l" | "r" | "u" | "d") => {
+    let free = dir === "l" ? t.x : dir === "r" ? g.pageW - (t.x + t.w) : dir === "u" ? t.y : g.pageH - (t.y + t.h);
+    for (const f of faces) {
+      if (f === t) continue;
+      const overlapY = f.y < t.y + t.h && f.y + f.h > t.y;
+      const overlapX = f.x < t.x + t.w && f.x + f.w > t.x;
+      if (dir === "l" && f.x + f.w <= t.x + 0.001 && overlapY) free = Math.min(free, t.x - (f.x + f.w));
+      if (dir === "r" && f.x >= t.x + t.w - 0.001 && overlapY) free = Math.min(free, f.x - (t.x + t.w));
+      if (dir === "u" && f.y + f.h <= t.y + 0.001 && overlapX) free = Math.min(free, t.y - (f.y + f.h));
+      if (dir === "d" && f.y >= t.y + t.h - 0.001 && overlapX) free = Math.min(free, f.y - (t.y + t.h));
+    }
+    return Math.max(0, free);
+  };
+  if (s.guides === "corners") {
+    for (const t of trims) {
+      const [l, r, u, d] = (["l", "r", "u", "d"] as const).map((dir) => Math.min(s.guideLength, room(t, dir)));
+      const x0 = t.x - half;
+      const x1 = t.x + t.w + half;
+      const y0 = t.y - half;
+      const y1 = t.y + t.h + half;
+      // Each corner: a mark along the top or bottom edge's line, and one along the side's.
+      if (l! > 0) out.push({ x1: t.x - l!, y1: y0, x2: t.x, y2: y0 }, { x1: t.x - l!, y1: y1, x2: t.x, y2: y1 });
+      if (r! > 0) out.push({ x1: t.x + t.w, y1: y0, x2: t.x + t.w + r!, y2: y0 }, { x1: t.x + t.w, y1: y1, x2: t.x + t.w + r!, y2: y1 });
+      if (u! > 0) out.push({ x1: x0, y1: t.y - u!, x2: x0, y2: t.y }, { x1: x1, y1: t.y - u!, x2: x1, y2: t.y });
+      if (d! > 0) out.push({ x1: x0, y1: t.y + t.h, x2: x0, y2: t.y + t.h + d! }, { x1: x1, y1: t.y + t.h, x2: x1, y2: t.y + t.h + d! });
+    }
+  } else if (s.guides === "lines") {
+    // A line along every cut, across the page: in a grid it crosses only bleed and gaps.
+    // Each sits half its width outside the cut where there's room; where two cards touch (no
+    // bleed, no gap) it sits on the cut.
+    const before = (v: number, ends: number[]) => v - Math.max(0, ...ends.filter((e) => e <= v + 0.001));
+    const after = (v: number, starts: number[], end: number) => Math.min(end, ...starts.filter((st) => st >= v - 0.001)) - v;
+    for (const x of xs) {
+      const isLeft = trims.some((t) => Math.abs(t.x - x) < 0.001);
+      const free = isLeft ? before(x, faces.map((f) => f.x + f.w)) : after(x, faces.map((f) => f.x), g.pageW);
+      const at = isLeft ? x - Math.min(half, free / 2) : x + Math.min(half, free / 2);
+      out.push({ x1: at, y1: 0, x2: at, y2: g.pageH });
+    }
+    for (const y of ys) {
+      const isTop = trims.some((t) => Math.abs(t.y - y) < 0.001);
+      const free = isTop ? before(y, faces.map((f) => f.y + f.h)) : after(y, faces.map((f) => f.y), g.pageH);
+      const at = isTop ? y - Math.min(half, free / 2) : y + Math.min(half, free / 2);
+      out.push({ x1: 0, y1: at, x2: g.pageW, y2: at });
+    }
+  }
+  if (s.marginMarks && s.guides !== "lines") {
+    // Ticks in the margin, in line with each cut, for a paper trimmer.
+    const gap = 1;
+    for (const x of xs) {
+      if (top - gap > 1) out.push({ x1: x, y1: 0, x2: x, y2: top - gap });
+      if (g.pageH - bottom - gap > 1) out.push({ x1: x, y1: bottom + gap, x2: x, y2: g.pageH });
+    }
+    for (const y of ys) {
+      if (left - gap > 1) out.push({ x1: 0, y1: y, x2: left - gap, y2: y });
+      if (g.pageW - right - gap > 1) out.push({ x1: right + gap, y1: y, x2: g.pageW, y2: y });
+    }
+  }
+  return out;
+}
+
+/** Silhouette Studio's registration marks (type 1): a square top left, corner brackets top right and bottom left. */
+export const SILHOUETTE = { square: 5, length: 8.89, thickness: 1 } as const;
+
+/** The registration marks as filled rectangles, and the areas cards must keep clear of. */
+export function registrationMarks(g: Grid, s: PrintSettings): { marks: Rect[]; clear: Rect[] } {
+  if (s.registration === "none") return { marks: [], clear: [] };
+  const i = s.registrationInset;
+  const { square, length, thickness: t } = SILHOUETTE;
+  const W = g.pageW;
+  const H = g.pageH;
+  const marks: Rect[] = [
+    { x: i, y: i, w: square, h: square },
+    { x: W - i - length, y: i, w: length, h: t },
+    { x: W - i - t, y: i, w: t, h: length },
+    { x: i, y: H - i - t, w: length, h: t },
+    { x: i, y: H - i - length, w: t, h: length },
+  ];
+  const pad = 2;
+  const clear: Rect[] = [
+    { x: i - pad, y: i - pad, w: square + 2 * pad, h: square + 2 * pad },
+    { x: W - i - length - pad, y: i - pad, w: length + 2 * pad, h: length + 2 * pad },
+    { x: i - pad, y: H - i - length - pad, w: length + 2 * pad, h: length + 2 * pad },
+  ];
+  return { marks, clear };
+}
+
+const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** Problems a layout has beyond fitting: cards over the registration marks. */
+export function layoutWarnings(g: Grid, s: PrintSettings): string[] {
+  const out: string[] = [];
+  const { clear } = registrationMarks(g, s);
+  const skip = new Set(s.skip);
+  const hit = Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !skip.has(i) && clear.some((c) => overlaps(frontCell(g, s, i), c)));
+  if (hit.length) out.push(`Cards in slot ${hit.map((i) => i + 1).join(", ")} cover a registration mark: leave those slots empty, use fewer columns or rows, or lower the marks' inset.`);
+  return out;
+}
+
+const n = (v: number) => (Math.round(v * 1000) / 1000).toString();
+
+/**
+ * A cutting machine's template for one page: an outline around every card's cut (rounded like a
+ * real card's corners if asked) and the registration marks, at the page's size in mm.
+ */
+export function cutTemplateSvg(g: Grid, s: PrintSettings, slots: number[]): string {
+  const radius = s.roundCorners ? Math.min(3.2, s.cardW / 10) : 0;
+  const rects = slots
+    .map((i) => trimOf(frontCell(g, s, i), s))
+    .map((t) => `  <rect x="${n(t.x)}" y="${n(t.y)}" width="${n(t.w)}" height="${n(t.h)}"${radius ? ` rx="${n(radius)}" ry="${n(radius)}"` : ""} fill="none" stroke="#ff0000" stroke-width="0.2"/>`)
+    .join("\n");
+  const marks = registrationMarks(g, s)
+    .marks.map((m) => `  <rect x="${n(m.x)}" y="${n(m.y)}" width="${n(m.w)}" height="${n(m.h)}" fill="#000000"/>`)
+    .join("\n");
+  return (
+    `<?xml version="1.0" encoding="UTF-8"?>\n` +
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${n(g.pageW)}mm" height="${n(g.pageH)}mm" viewBox="0 0 ${n(g.pageW)} ${n(g.pageH)}">\n` +
+    `${rects}${marks ? `\n${marks}` : ""}\n</svg>\n`
+  );
+}

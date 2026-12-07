@@ -136,7 +136,7 @@ export default defineConfig({
     // The Rust server; run it with `cargo run -p yama-server -- serve`.
     proxy: {
       "/api": { target: "http://127.0.0.1:8787", ws: true },
-      "^/(precons(?:/|$)|commanders(?:/|$)|[udr]/|sitemap\\.xml$)": { target: "http://127.0.0.1:8787" },
+      "^/(precons(?:/|$)|commanders(?:/|$)|[udr]/|print/s/[^/]+/report|sitemap\\.xml$)": { target: "http://127.0.0.1:8787" },
       // The scanner's recognition bundle (server/src/scan.rs).
       "/scan-bundle": { target: "http://127.0.0.1:8787" },
       // phase's own board (deploy/build-board.sh, served by the server from YAMA_BOARD_DIST).

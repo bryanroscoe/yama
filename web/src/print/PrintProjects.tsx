@@ -1,0 +1,126 @@
+// `/print`: your print projects, newest first, and a new one. `/print/new` makes one straight
+// away (from a deck's page with `?deck=`) and opens it.
+import { cleanSettings, newProject } from "@yama/core/print";
+import { fmtDate } from "@yama/core";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
+import { ActionBar, Button, Dialog, EmptyState, ErrorText, Loading, PageHeader } from "../components/ui";
+import { deleteProject, getDefaults, listProjects, projectsKey, saveProject, type ProjectRow } from "./api";
+import { newLineId } from "./fill";
+import { PrintImage } from "./PrintImage";
+import "./print.css";
+
+const VISIBILITY: Record<string, string> = { private: "Private", link: "Shared by link", public: "Public" };
+
+/** Make an empty project with the account's defaults; its id. */
+export async function createProject(name?: string): Promise<string> {
+  const p = newProject(name);
+  try {
+    const d = await getDefaults();
+    if (d.settings) p.settings = cleanSettings(d.settings);
+  } catch {
+    // Yama's defaults, then.
+  }
+  const id = newLineId();
+  await saveProject(id, p, 0);
+  return id;
+}
+
+export function NewPrintProject() {
+  const [search] = useSearchParams();
+  const navigate = useNavigate();
+  const [error, setError] = useState<unknown>(null);
+  const started = useRef(false);
+  const deck = search.get("deck");
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    createProject()
+      .then((id) => navigate(`/print/${id}${deck ? `?deck=${encodeURIComponent(deck)}` : ""}`, { replace: true }))
+      .catch(setError);
+  }, [deck, navigate]);
+  return <main className="page">{error ? <ErrorText error={error} /> : <Loading>Starting a print project…</Loading>}</main>;
+}
+
+function Row({ p, onDelete }: { p: ProjectRow; onDelete: () => void }) {
+  return (
+    <li className="pp-row">
+      <Link to={`/print/${encodeURIComponent(p.id)}`} className="pp-row-link">
+        <PrintImage image={p.cover?.front} name={p.cover?.name ?? p.name} className="pp-row-pic" />
+        <span className="pp-row-text">
+          <b>{p.name}</b>
+          <span className="small dim">
+            {p.copies} {p.copies === 1 ? "card" : "cards"}, {VISIBILITY[p.visibility] ?? p.visibility}. Changed {fmtDate(p.updated_at)}.
+          </span>
+        </span>
+      </Link>
+      <Button size="small" variant="quiet" danger onClick={onDelete} aria-label={`Delete ${p.name}`}>
+        Delete
+      </Button>
+    </li>
+  );
+}
+
+export function PrintProjects() {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const q = useQuery({ queryKey: projectsKey, queryFn: ({ signal }) => listProjects(signal) });
+  const [deleting, setDeleting] = useState<ProjectRow | null>(null);
+  const make = useMutation({ mutationFn: () => createProject(), onSuccess: (id) => navigate(`/print/${id}`) });
+  const remove = useMutation({
+    mutationFn: (id: string) => deleteProject(id),
+    onSuccess: () => {
+      setDeleting(null);
+      void qc.invalidateQueries({ queryKey: projectsKey });
+    },
+  });
+  const rows = q.data?.projects ?? [];
+  return (
+    <main className="page pp-projects">
+      <PageHeader
+        title="Print proxies"
+        actions={
+          <Button variant="primary" disabled={make.isPending} onClick={() => make.mutate()}>
+            New project
+          </Button>
+        }
+      />
+      <p className="dim pp-lede">
+        Proxy sheets to print at home and cut out. Paste a list or pick one of your decks, and each card gets MPC Autofill's sharpest community-made image (Scryfall's
+        picture when there's none); lay the sheets out with bleed and cut guides, and Yama makes the PDF in your browser. Projects are saved to your account; share
+        one by link or on your profile. Every deck's More menu has Print proxies too.
+      </p>
+      {make.error && <ErrorText error={make.error} />}
+      {q.isPending ? (
+        <Loading>Loading your projects…</Loading>
+      ) : q.error ? (
+        <ErrorText error={q.error} retry={() => void q.refetch()} />
+      ) : !rows.length ? (
+        <EmptyState variant="panel" title="No print projects yet" action={<Button onClick={() => make.mutate()}>New project</Button>}>
+          Start one, or open a deck and choose Print proxies from its More menu.
+        </EmptyState>
+      ) : (
+        <ul className="pp-rows">
+          {rows.map((p) => (
+            <Row key={p.id} p={p} onDelete={() => setDeleting(p)} />
+          ))}
+        </ul>
+      )}
+      {deleting && (
+        <Dialog title={`Delete ${deleting.name}?`} onClose={() => setDeleting(null)} centered alert>
+          <p>The project and its layout go for good{deleting.visibility !== "private" ? ", and its link stops working" : ""}. Your uploaded pictures stay in this browser.</p>
+          {remove.error && <ErrorText error={remove.error} small />}
+          <ActionBar align="end">
+            <Button variant="quiet" onClick={() => setDeleting(null)}>
+              Keep it
+            </Button>
+            <Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(deleting.id)}>
+              Delete
+            </Button>
+          </ActionBar>
+        </Dialog>
+      )}
+    </main>
+  );
+}

@@ -1,0 +1,208 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { Link, MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mock = vi.hoisted(() => ({ api: vi.fn() }));
+vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), api: mock.api }));
+import { PrintBuilder } from "./PrintBuilder";
+import { PrintProjects } from "./PrintProjects";
+import { SharedPrint } from "./SharedPrint";
+
+const SOL = "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE";
+const BACK = "1LrVX0pUcye9n_0RtaDNVl2xPrQgn7CYf";
+const doc = {
+  cards: [
+    { id: "a", name: "Sol Ring", count: 4, front: { src: "mpc", id: SOL, source: "Chilli", dpi: 1200 } },
+    { id: "b", name: "Delver of Secrets // Insectile Aberration", count: 1, backName: "Insectile Aberration", front: null, back: null },
+  ],
+  back: { src: "mpc", id: BACK },
+  settings: { page: "letter" },
+};
+const project = { id: "p1", name: "Blue tricks", copies: 5, version: 3, visibility: "private", share_token: null, deck_id: null, created_at: "2026-12-06T10:00:00Z", updated_at: "2026-12-06T10:00:00Z", doc };
+
+let host: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+let client: QueryClient;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(["me"], { id: "u1", email: "pat@example.com", display_name: "Pat", is_admin: false });
+  mock.api.mockReset();
+  mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { version?: number } }) => {
+    if (path === "/api/print/projects/p1" && !init?.method) return project;
+    if (path === "/api/print/projects/p2" && !init?.method) return { ...project, id: "p2", name: "Red burn", version: 7, doc: { ...doc, cards: [doc.cards[0]] } };
+    if (path === "/api/print/projects/p1" && init?.method === "PUT") return { ...project, version: (init.json?.version ?? 0) + 1 };
+    if (path === "/api/print/defaults") return { settings: null };
+    if (path === "/api/mpc/images") return { cards: { "Sol Ring": [{ id: SOL, name: "Sol Ring.png", source: "Chilli", dpi: 1200, size: null, ext: "png" }] }, tokens: {}, cardbacks: [], source: "MPC Autofill", fetched_at: "2026-12-06T10:00:00Z" };
+    if (path === "/api/print/projects") return { projects: [{ ...project, lines: 2, cover: { name: "Sol Ring", front: doc.cards[0]!.front } }], max: 200 };
+    if (path === "/api/public/print/tok") return { name: "Blue tricks", doc, visibility: "link", copies: 5, updated_at: "2026-12-06T10:00:00Z", handle: "pat" };
+    if (path === "/api/decks") return [];
+    throw new Error(`unexpected ${path}`);
+  });
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  client.clear();
+});
+
+async function show(path: string) {
+  await act(async () =>
+    root.render(
+      <StrictMode>
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={[path]}>
+            <Routes>
+              <Route path="/print" element={<PrintProjects />} />
+              <Route path="/print/s/:token" element={<SharedPrint />} />
+              <Route path="/print/:id" element={<PrintBuilder />} />
+            </Routes>
+            <Link to="/print/p2" className="test-next">Next project</Link>
+          </MemoryRouter>
+        </QueryClientProvider>
+      </StrictMode>,
+    ),
+  );
+}
+
+const settled = (check: () => void) => vi.waitFor(async () => { await act(async () => {}); check(); }, { timeout: 3000 });
+const button = (label: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === label || b.getAttribute("aria-label") === label)!;
+
+describe("the print builder", () => {
+  it("shows the project's cards, its sheet and what still needs a picture", async () => {
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector<HTMLInputElement>(".pp-name")?.value).toBe("Blue tricks"));
+    const text = host.textContent!;
+    expect(text).toContain("Sol Ring");
+    expect(text).toContain("MPC Autofill, Chilli, 1200 dpi");
+    expect(text).toContain("No picture for its back face");
+    // Five copies on one Letter sheet of nine.
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(5);
+    expect(host.querySelector(".pp-guides line")).not.toBeNull();
+    expect(host.querySelector(`img[src*="${SOL}"]`)).not.toBeNull();
+  });
+
+  it("saves a change against the version it was made from, and undoes it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await show("/print/p1");
+      await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+      await act(async () => button("One more Sol Ring").click());
+      expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(6);
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")).toBe(true));
+      const put = mock.api.mock.calls.find(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")!;
+      expect(put[1].json.version).toBe(3);
+      expect(put[1].json.doc.cards[0].count).toBe(5);
+      await act(async () => button("Undo").click());
+      expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("makes quick changes to one count one undo step, and undoes no further", async () => {
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+    await act(async () => button("One fewer Sol Ring").click());
+    await act(async () => {
+      button("One more Delver of Secrets // Insectile Aberration").click();
+      button("One more Delver of Secrets // Insectile Aberration").click();
+    });
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(6);
+    await act(async () => button("Undo").click());
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(4);
+    await act(async () => button("Undo").click());
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(5);
+  });
+
+  it("starts afresh on another project", async () => {
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector<HTMLInputElement>(".pp-name")?.value).toBe("Blue tricks"));
+    await act(async () => button("One more Sol Ring").click());
+    await act(async () => (host.querySelector(".test-next") as HTMLAnchorElement).click());
+    await settled(() => expect(host.querySelector<HTMLInputElement>(".pp-name")?.value).toBe("Red burn"));
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(4);
+    expect(button("Undo").disabled).toBe(true);
+    // Leaving the first project saved its change, against its own version.
+    await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT" && i.json.version === 3)).toBe(true));
+    expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p2" && i?.method === "PUT")).toBe(false);
+  });
+
+  it("gives a plain card's own back to that card's lines only", async () => {
+    const plain = {
+      ...project,
+      doc: {
+        ...doc,
+        cards: [
+          { id: "a", name: "Sol Ring", count: 1, front: { src: "mpc", id: SOL } },
+          { id: "c", name: "Sol Ring", count: 1, front: { src: "mpc", id: SOL } },
+          { id: "d", name: "Island", count: 1, front: { src: "mpc", id: SOL } },
+        ],
+      },
+    };
+    const base = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { version?: number } }) => (path === "/api/print/projects/p1" && !init?.method ? plain : base(path, init)));
+    const back = `${"k".repeat(25)}`;
+    client.setQueryData(["print-mpc-backs"], [{ id: back, name: "Back.png", source: "Backs", dpi: 800, size: null, ext: "png" }]);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await show("/print/p1");
+      await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+      // Sol Ring's More, then Give it its own back.
+      await act(async () => button("Give it its own back").click());
+      await settled(() => expect(document.body.textContent).toContain("Use it on every line of Sol Ring"));
+      await act(async () => (document.querySelector('[role=dialog] input[type=checkbox]') as HTMLInputElement).click());
+      await settled(() => expect(document.querySelector('[role=dialog] .pp-choice')).not.toBeNull());
+      await act(async () => (document.querySelector('[role=dialog] .pp-choice') as HTMLButtonElement).click());
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")).toBe(true));
+      const put = mock.api.mock.calls.find(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")!;
+      const backs = put[1].json.doc.cards.map((c: { name: string; back?: { id: string } | null }) => [c.name, c.back?.id ?? null]);
+      expect(backs).toEqual([
+        ["Sol Ring", back],
+        ["Sol Ring", back],
+        ["Island", null],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens the picture picker and the print dialog", async () => {
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+    await act(async () => (host.querySelector(".pp-line-pic") as HTMLButtonElement).click());
+    await settled(() => expect(document.body.textContent).toContain("Picture for Sol Ring"));
+    expect(document.body.textContent).toContain("Use it on every line of Sol Ring");
+    await act(async () => button("Close").click());
+    await act(async () => button("Print").click());
+    await settled(() => expect(document.body.textContent).toContain("Make the PDF"));
+    // The Delver has no picture yet: the PDF waits for one.
+    expect(document.body.textContent).toContain("No picture yet for Delver of Secrets // Insectile Aberration");
+    expect(button("Make the PDF").disabled).toBe(true);
+  });
+});
+
+describe("the other print pages", () => {
+  it("lists the account's projects", async () => {
+    await show("/print");
+    await settled(() => expect(host.textContent).toContain("Blue tricks"));
+    expect(host.textContent).toContain("5 cards, Private.");
+  });
+
+  it("shows a shared project to anyone, with who shared it", async () => {
+    await show("/print/s/tok");
+    await settled(() => expect(host.textContent).toContain("Shared by @pat"));
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(5);
+    expect(host.querySelector('a[href="/print/s/tok/report"]')).not.toBeNull();
+  });
+});

@@ -358,6 +358,7 @@ export function DeckPage() {
     <Button onClick={() => setGoldfish(true)}>Sample hand</Button>
     <MenuSeparator />
     <Button onClick={() => setExporting(true)}>Copy or export</Button>
+    <Button onClick={() => navigate(`/print/new?deck=${encodeURIComponent(d.id)}`)}>Print proxies</Button>
     <MythicSendButton className="" onClick={() => setMythic(true)} />
     <MenuSeparator />
     <Button onClick={() => setCollecting("asked")}>Add to collection</Button>

@@ -58,6 +58,7 @@ pub fn router() -> Router<AppState> {
         // Before the downloads: a fixed part of a path wins over `{file}`.
         .route("/d/{token}/report", get(report::deck_form))
         .route("/u/{handle}/report", get(report::profile_form))
+        .route("/print/s/{token}/report", get(report::print_form))
         .route("/report", post(report::submit).layer(axum::extract::DefaultBodyLimit::max(16 * 1024)))
         .route("/d/{token}/{file}", get(download))
         .route("/r/{token}", get(research::note))

@@ -1,0 +1,365 @@
+import { describe, expect, it } from "vitest";
+import { mpcOrder, mpcXml, type MpcImage } from "../plan/mpc";
+import {
+  alignmentPages,
+  backCell,
+  bleedMm,
+  cardsFromMpcXml,
+  cleanProject,
+  crc32,
+  cutTemplateSvg,
+  DEFAULT_SETTINGS,
+  detectBleedPx,
+  frontCell,
+  grid,
+  guideLines,
+  imagesNeeded,
+  jpegInfo,
+  layoutWarnings,
+  missingFaces,
+  newProject,
+  paginate,
+  parseMpcXml,
+  pdfString,
+  parsePrintList,
+  printListText,
+  registrationMarks,
+  sheetPages,
+  sorted,
+  trimOf,
+  writePdf,
+  zipStore,
+  type PrintCard,
+  type PrintSettings,
+} from "./index";
+
+const settings = (over: Partial<PrintSettings> = {}): PrintSettings => ({ ...DEFAULT_SETTINGS, ...over });
+const card = (name: string, count = 1, over: Partial<PrintCard> = {}): PrintCard => ({ id: name.replace(/\W/g, "") || "x", name, count, front: { src: "mpc", id: `${"a".repeat(20)}${name.length}` }, ...over });
+const join = (parts: Uint8Array[]) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+};
+const latin = (b: Uint8Array) => Array.from(b, (c) => String.fromCharCode(c)).join("");
+
+/** A JPEG's header up to its frame: enough for `jpegInfo`. */
+function jpegHeader(width: number, height: number, components = 3, marker = 0xc0, adobe = false): Uint8Array {
+  const app14 = adobe ? [0xff, 0xee, 0x00, 0x0e, 0x41, 0x64, 0x6f, 0x62, 0x65, 0, 100, 0, 0, 0, 0, 0] : [];
+  const sof = [0xff, marker, 0x00, 8 + 3 * components, 8, height >> 8, height & 255, width >> 8, width & 255, components, ...Array(3 * components).fill(1)];
+  return new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x4a, 0x46, ...app14, ...sof, 0xff, 0xd9]);
+}
+
+describe("the grid", () => {
+  it("fits nine Magic cards with 1 mm bleed on Letter and A4, centred", () => {
+    for (const page of ["letter", "a4"] as const) {
+      const s = settings({ page, pageW: page === "a4" ? 210 : 215.9, pageH: page === "a4" ? 297 : 279.4 });
+      const g = grid(s);
+      expect([g.cols, g.rows, g.problem]).toEqual([3, 3, null]);
+      const first = frontCell(g, s, 0);
+      const last = frontCell(g, s, 8);
+      expect(first.x).toBeCloseTo(g.pageW - (last.x + last.w), 6);
+      expect(first.y).toBeCloseTo(g.pageH - (last.y + last.h), 6);
+    }
+  });
+
+  it("turns landscape and says when a set grid doesn't fit", () => {
+    const g = grid(settings({ landscape: true }));
+    expect([g.pageW, g.pageH, g.cols, g.rows]).toEqual([279.4, 215.9, 4, 2]);
+    expect(grid(settings({ columns: 4, rows: 3 })).problem).toMatch(/more than the page/);
+    expect(grid(settings({ skip: [0, 1, 2, 3, 4, 5, 6, 7, 8] })).problem).toMatch(/empty/);
+  });
+
+  it("puts each back behind its front: columns mirrored on a portrait page's long edge, rows on its short edge", () => {
+    const s = settings({ offsetX: 2, offsetY: 1 });
+    const g = grid(s);
+    expect(g.mirrorColumns).toBe(true);
+    const f = frontCell(g, s, 0);
+    const b = backCell(g, s, 0);
+    expect(b.x).toBeCloseTo(g.pageW - f.x - f.w, 6);
+    expect(b.y).toBeCloseTo(f.y, 6);
+    const short = settings({ flip: "short" });
+    const gs = grid(short);
+    expect(gs.mirrorColumns).toBe(false);
+    expect(backCell(gs, short, 0).y).toBeCloseTo(gs.pageH - frontCell(gs, short, 0).y - gs.cellH, 6);
+    // A landscape page turned on its long edge flips top to bottom.
+    expect(grid(settings({ landscape: true })).mirrorColumns).toBe(false);
+    // The back offset moves the backs alone.
+    const moved = settings({ backOffsetX: 1.5, backOffsetY: -0.5 });
+    expect(backCell(grid(moved), moved, 3).x - backCell(g, settings(), 3).x).toBeCloseTo(1.5, 6);
+    expect(frontCell(grid(moved), moved, 3)).toEqual(frontCell(g, settings(), 3));
+  });
+
+  it("says when moving the grid or the backs takes cards off the page", () => {
+    expect(grid(settings({ offsetX: 30 })).problem).toMatch(/run off the page/);
+    expect(grid(settings({ offsetX: 4 })).problem).toBeNull();
+    expect(grid(settings({ backOffsetY: -10 })).problem).toMatch(/backs run off/);
+  });
+
+  it("pages the copies in print order past the empty slots", () => {
+    const s = settings({ skip: [4], sort: "name" });
+    const pages = paginate([card("Zap", 3), card("Ant", 7)], s);
+    expect(pages.map((p) => p.length)).toEqual([8, 2]);
+    expect(pages[0]!.map((p) => p.slot)).toEqual([0, 1, 2, 3, 5, 6, 7, 8]);
+    expect(pages[0]![0]!.card.name).toBe("Ant");
+    expect(pages[1]!.map((p) => [p.card.name, p.copy])).toEqual([["Zap", 1], ["Zap", 2]]);
+  });
+
+  it("sorts by type, colour and mana value", () => {
+    const cs = [card("Forest", 1, { type: "Basic Land — Forest", colors: "" }), card("Bear", 1, { type: "Creature — Bear", colors: "G", mv: 2 }), card("Bolt", 1, { type: "Instant", colors: "R", mv: 1 })];
+    expect(sorted(cs, "type").map((c) => c.name)).toEqual(["Bear", "Bolt", "Forest"]);
+    expect(sorted(cs, "color").map((c) => c.name)).toEqual(["Bolt", "Bear", "Forest"]);
+    expect(sorted(cs, "mv").map((c) => c.name)).toEqual(["Forest", "Bolt", "Bear"]);
+    expect(sorted(cs, "added")).toBe(cs);
+  });
+});
+
+describe("cut guides", () => {
+  const inside = (x: number, y: number, r: { x: number; y: number; w: number; h: number }) => x > r.x + 1e-6 && x < r.x + r.w - 1e-6 && y > r.y + 1e-6 && y < r.y + r.h - 1e-6;
+  for (const guides of ["corners", "lines"] as const) {
+    for (const over of [{}, { bleed: 0 }, { gapX: 3, gapY: 3 }, { bleed: 3, columns: 3, rows: 2 }]) {
+      it(`never runs over a card (${guides}, ${JSON.stringify(over)})`, () => {
+        const s = settings({ guides, ...over });
+        const g = grid(s);
+        const slots = Array.from({ length: g.perPage }, (_, i) => i);
+        const faces = slots.map((i) => trimOf(frontCell(g, s, i), s));
+        const lines = guideLines(g, s, slots, "front");
+        expect(lines.length).toBeGreaterThan(0);
+        for (const l of lines) {
+          for (let k = 0; k <= 20; k++) {
+            const x = l.x1 + ((l.x2 - l.x1) * k) / 20;
+            const y = l.y1 + ((l.y2 - l.y1) * k) / 20;
+            expect(faces.some((f) => inside(x, y, f))).toBe(false);
+          }
+        }
+      });
+    }
+  }
+
+  it("keeps a line's width off the cards and off the registration marks, even with no bleed or gap", () => {
+    for (const over of [{ bleed: 0, guides: "lines" as const }, { guides: "lines" as const, registration: "silhouette" as const, landscape: true, columns: 3, rows: 2, registrationInset: 5, skip: [0] }, { registration: "silhouette" as const, landscape: true, columns: 3, rows: 2, registrationInset: 5, skip: [0] }]) {
+      const s = settings({ guideWidth: 2, ...over });
+      const g = grid(s);
+      const slots = Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !s.skip.includes(i));
+      const half = (2 * 25.4) / 72 / 2;
+      const keep = [...slots.map((i) => trimOf(frontCell(g, s, i), s)), ...registrationMarks(g, s).clear];
+      for (const l of guideLines(g, s, slots, "front")) {
+        const box = { x: Math.min(l.x1, l.x2) - (l.x1 === l.x2 ? half : 0), y: Math.min(l.y1, l.y2) - (l.y1 === l.y2 ? half : 0), x2: Math.max(l.x1, l.x2) + (l.x1 === l.x2 ? half : 0), y2: Math.max(l.y1, l.y2) + (l.y1 === l.y2 ? half : 0) };
+        for (const r of keep) {
+          const hits = box.x < r.x + r.w - 0.01 && box.x2 > r.x + 0.01 && box.y < r.y + r.h - 0.01 && box.y2 > r.y + 0.01;
+          expect(hits, `${JSON.stringify(l)} over ${JSON.stringify(r)} (${JSON.stringify(over)})`).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("leaves the backs bare unless asked", () => {
+    const s = settings();
+    expect(guideLines(grid(s), s, [0, 1], "back")).toEqual([]);
+    expect(guideLines(grid(settings({ guidesOnBacks: true })), settings({ guidesOnBacks: true }), [0, 1], "back").length).toBeGreaterThan(0);
+  });
+
+  it("draws Silhouette marks and warns when a card covers one", () => {
+    const s = settings({ registration: "silhouette" });
+    expect(layoutWarnings(grid(s), s)[0]).toMatch(/registration mark/);
+    const roomy = settings({ registration: "silhouette", landscape: true, columns: 3, rows: 2, registrationInset: 5 });
+    expect(layoutWarnings(grid(roomy), roomy)).toEqual([]);
+    const svg = cutTemplateSvg(grid(roomy), roomy, [0, 1]);
+    expect(svg.match(/<rect /g)?.length).toBe(2 + 5);
+    expect(svg).toContain('width="279.4mm"');
+    expect(svg).toContain('rx="3.2"');
+  });
+});
+
+describe("bleed", () => {
+  it("finds MPC Autofill's 3 mm and none on a Scryfall picture", () => {
+    expect(detectBleedPx(816, 1110, 63, 88)).toBeCloseTo(37.56, 1);
+    expect(bleedMm(2176, 2960, 63, 88)).toBeCloseTo(3.18, 1);
+    expect(detectBleedPx(745, 1040, 63, 88)).toBe(0);
+    expect(detectBleedPx(488, 680, 63, 88)).toBe(0);
+  });
+});
+
+describe("JPEG headers", () => {
+  it("reads a baseline and a progressive frame, and refuses what a PDF can't hold", () => {
+    expect(jpegInfo(jpegHeader(2176, 2960))).toEqual({ width: 2176, height: 2960, components: 3, adobeInverted: false });
+    expect(jpegInfo(jpegHeader(10, 20, 1, 0xc2))?.components).toBe(1);
+    expect(jpegInfo(jpegHeader(10, 20, 4, 0xc0, true))?.adobeInverted).toBe(true);
+    expect(jpegInfo(jpegHeader(10, 20, 3, 0xc3))).toBeNull();
+    expect(jpegInfo(new Uint8Array([0x89, 0x50, 0x4e, 0x47]))).toBeNull();
+  });
+});
+
+describe("the PDF", () => {
+  const p = (() => {
+    const proj = newProject("Ink & Paper");
+    proj.cards = [card("Sol Ring", 2), card("Delver of Secrets", 1, { backName: "Insectile Aberration", back: { src: "mpc", id: "b".repeat(25) } })];
+    proj.back = { src: "mpc", id: "c".repeat(25) };
+    return proj;
+  })();
+
+  it("writes a file whose cross-reference table points at every object", () => {
+    const keys = imagesNeeded(p, "duplex");
+    expect(keys.length).toBe(4);
+    const img = jpegHeader(100, 140);
+    const images = new Map(keys.map((k, i) => [`k${i}`, { ...jpegInfo(img)!, length: img.length, data: img }] as const));
+    const byRef = new Map(keys.map((k, i) => [JSON.stringify(k), `k${i}`]));
+    const pages = sheetPages(p, "duplex", (ref) => ({ key: byRef.get(JSON.stringify(ref))!, extent: { l: 3, t: 3, r: 3, b: 3 } }));
+    expect(pages.length).toBe(2);
+    expect(pages[0]!.ops.filter((o) => o.op === "image").length).toBe(3);
+    expect(pages[1]!.ops.filter((o) => o.op === "image").length).toBe(3);
+    const bytes = join(writePdf(pages, images, { title: "Ink & Paper" }) as Uint8Array[]);
+    const text = latin(bytes);
+    expect(text.startsWith("%PDF-1.4\n")).toBe(true);
+    const xref = Number(/startxref\n(\d+)\n%%EOF\n$/.exec(text)![1]);
+    expect(text.slice(xref, xref + 4)).toBe("xref");
+    const entries = [...text.slice(xref).matchAll(/^(\d{10}) 00000 n $/gm)].map((m) => Number(m[1]));
+    expect(entries.length).toBe(4 + 4 + 2 * 2);
+    entries.forEach((off, i) => expect(text.slice(off).startsWith(`${i + 1} 0 obj\n`)).toBe(true));
+    expect(text).toContain("/Filter /DCTDecode");
+    expect(text).toContain("re W n");
+    expect(text).toContain("/Title <FEFF0049006E006B");
+    // Each page says which sheet and side it is, small in the margin.
+    expect(text).toContain("(Ink & Paper, sheet 1 of 1, fronts) Tj");
+    expect(text).toContain("(Ink & Paper, sheet 1 of 1, backs) Tj");
+    expect(text).toContain("/BaseFont /Helvetica");
+  });
+
+  it("clips each card to its bleed and leaves out a face with no picture", () => {
+    const one = newProject();
+    one.cards = [card("Sol Ring", 1, { bleed: 0 }), card("Island", 1, { front: null })];
+    one.settings = settings({ bleed: 2 });
+    expect(missingFaces(one, "fronts")).toEqual(["Island"]);
+    const [page] = sheetPages(one, "fronts", (ref) => ({ key: ref.src, extent: { l: 3, t: 3, r: 3, b: 3 } }));
+    const images = page!.ops.filter((o) => o.op === "image");
+    expect(images.length).toBe(1);
+    const im = images[0]!;
+    if (im.op !== "image") throw new Error();
+    // No bleed on this card: the clip is the card itself, the picture reaches 3 mm past it.
+    expect(im.clip!.w).toBeCloseTo((63 * 72) / 25.4, 3);
+    expect(im.w).toBeCloseTo((69 * 72) / 25.4, 3);
+  });
+
+  it("writes any name as Helvetica can show it", () => {
+    expect(pdfString("Jötun (Grunt) \\ ✓")).toBe("(J\\366tun \\(Grunt\\) \\\\ ?)");
+  });
+
+  it("refuses a page that draws an image it wasn't given", () => {
+    expect(() => writePdf([{ width: 10, height: 10, ops: [{ op: "image", image: "nope", x: 0, y: 0, w: 1, h: 1 }] }], new Map())).toThrow(/No image/);
+  });
+
+  it("makes a two-page alignment test", () => {
+    const pages = alignmentPages(settings());
+    expect(pages.length).toBe(2);
+    expect(pages[0]!.ops.length).toBe(pages[1]!.ops.length);
+  });
+
+  it("asks for pictures only on the sheets being printed", () => {
+    const two = newProject();
+    two.cards = [card("Island", 9), card("Mountain", 1, { front: null })];
+    expect(missingFaces(two, "fronts")).toEqual(["Mountain"]);
+    expect(missingFaces(two, "fronts", [0])).toEqual([]);
+    expect(missingFaces(two, "fronts", [1])).toEqual(["Mountain"]);
+  });
+
+  it("asks only for the backs a print shows", () => {
+    expect(imagesNeeded(p, "fronts").length).toBe(2);
+    expect(missingFaces({ ...p, cards: [card("Delver", 1, { backName: "Insectile Aberration" })] }, "duplex")).toEqual(["Insectile Aberration"]);
+  });
+});
+
+describe("lists", () => {
+  it("reads the common list shapes and skips what isn't printed", () => {
+    const text = [
+      "Commander",
+      "1 Atraxa, Praetors' Voice",
+      "",
+      "Deck (99)",
+      "1x Sol Ring (C19) 221 *F*",
+      "Island x4",
+      "2 Delver of Secrets // Insectile Aberration",
+      "3 Lightning Bolt [mpc:1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE]",
+      "// Considering",
+      "1 Black Lotus",
+      "Sideboard:",
+      "1 Abrade",
+    ].join("\n");
+    expect(parsePrintList(text)).toEqual([
+      { count: 1, name: "Atraxa, Praetors' Voice" },
+      { count: 1, name: "Sol Ring", set: "c19", number: "221" },
+      { count: 4, name: "Island" },
+      { count: 2, name: "Delver of Secrets // Insectile Aberration" },
+      { count: 3, name: "Lightning Bolt", mpc: "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE" },
+      { count: 1, name: "Abrade" },
+    ]);
+  });
+
+  it("writes the project back as a list that reads the same", () => {
+    const cards = [card("Sol Ring", 2, { front: { src: "scryfall", id: "6ad8011d-3471-4369-9d68-b264cc027487", set: "c19", number: "221" } }), card("Bolt", 1, { front: { src: "mpc", id: "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE" } })];
+    const text = printListText({ cards }, { images: true });
+    expect(text).toBe("2 Sol Ring (C19) 221\n1 Bolt [mpc:1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE]");
+    expect(parsePrintList(text)).toEqual([
+      { count: 2, name: "Sol Ring", set: "c19", number: "221" },
+      { count: 1, name: "Bolt", mpc: "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE" },
+    ]);
+  });
+
+  it("reads MPC Autofill's order.xml back into card lines", () => {
+    const img = (id: string): MpcImage => ({ id, name: "x.png", source: "s", dpi: 1200, size: null, ext: "png" });
+    const ids: Record<string, string> = { "Sol Ring": "S".repeat(25), "Delver of Secrets": "D".repeat(25), "Insectile Aberration": "I".repeat(25) };
+    const built = mpcOrder(
+      [{ card: "Sol Ring", back: null }, { card: "Sol Ring", back: null }, { card: "Delver of Secrets", back: "Insectile Aberration" }],
+      (c) => img(ids[c]!),
+      { stock: "(S30) Standard Smooth", foil: false, cardback: img("B".repeat(25)), name: "x" },
+    );
+    const order = parseMpcXml(mpcXml(built.order!))!;
+    expect(order.cardback).toBe("B".repeat(25));
+    let n = 0;
+    const cards = cardsFromMpcXml(order, () => `c${n++}`);
+    expect(cards.map((c) => [c.name, c.count, c.front?.src === "mpc" && c.front.id, c.back?.src === "mpc" ? c.back.id : null])).toEqual([
+      ["Sol Ring", 2, "S".repeat(25), null],
+      ["Delver Of Secrets", 1, "D".repeat(25), "I".repeat(25)],
+    ]);
+    expect(parseMpcXml("<html></html>")).toBeNull();
+  });
+});
+
+describe("storage", () => {
+  it("keeps only what a project may hold", () => {
+    const clean = cleanProject({
+      name: "  ",
+      cards: [
+        { id: "a", name: "Sol Ring", count: 500, front: { src: "mpc", id: "short" } },
+        { id: "a", name: "Duplicate id", count: 1 },
+        { id: "b", name: "", count: 1 },
+        { id: "c", name: "Island", count: 2, front: { src: "scryfall", id: "6ad8011d-3471-4369-9d68-b264cc027487", face: "sideways" }, colors: "Gx<U" },
+      ],
+      back: { src: "upload", key: "not-a-hash" },
+      settings: { page: "a4", pageW: 1, dpi: 999, guideColor: "red", columns: 0, skip: [3, 3, -1, 2.5, 1] },
+      extra: true,
+    });
+    expect(clean.name).toBe("Untitled proxies");
+    expect(clean.cards.map((c) => [c.id, c.count, c.front])).toEqual([
+      ["a", 100, null],
+      ["c", 2, { src: "scryfall", id: "6ad8011d-3471-4369-9d68-b264cc027487", face: "front", set: undefined, number: undefined }],
+    ]);
+    expect(clean.cards[1]!.colors).toBe("GU");
+    expect(clean.back).toBeNull();
+    expect([clean.settings.pageW, clean.settings.dpi, clean.settings.guideColor, clean.settings.columns, clean.settings.skip]).toEqual([210, 800, "#808080", null, [1, 3]]);
+    expect("extra" in clean).toBe(false);
+  });
+
+  it("zips files a reader can find again", () => {
+    expect(crc32(new TextEncoder().encode("123456789"))).toBe(0xcbf43926);
+    const bytes = join(zipStore([{ name: "001 Sol Ring.jpg", data: new Uint8Array([1, 2, 3]) }], new Date(2026, 11, 6, 12, 0, 0)));
+    const view = new DataView(bytes.buffer);
+    expect(view.getUint32(0, true)).toBe(0x04034b50);
+    const end = bytes.length - 22;
+    expect(view.getUint32(end, true)).toBe(0x06054b50);
+    expect(view.getUint16(end + 10, true)).toBe(1);
+    expect(view.getUint32(view.getUint32(end + 16, true), true)).toBe(0x02014b50);
+  });
+});

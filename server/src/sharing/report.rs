@@ -1,5 +1,6 @@
-//! The Report link's page for a shared deck (`/d/<token>/report`) and a profile
-//! (`/u/<handle>/report`): one short form drawn by the server, no script, no account. It posts
+//! The Report link's page for a shared deck (`/d/<token>/report`), a profile
+//! (`/u/<handle>/report`) and a shared print project (`/print/s/<token>/report`): one short form
+//! drawn by the server, no script, no account. It posts
 //! to `/report`, which stores the report (`moderation.rs`) and sends the browser back to the
 //! form's address with a thank-you. The deck's token travels in the form's body, never in the
 //! address of the write, so it stays out of the write log (`request_log.rs`).
@@ -100,6 +101,44 @@ fn deck_subject(token: &str, d: &DeckRef) -> Subject {
     Subject { back: format!("/d/{token}"), title: "Report this deck".into(), line: format!("the owner of \u{201c}{name}\u{201d}"), kind: "deck", target: token.to_string() }
 }
 
+/// A shared print project as a report needs it: its owner and its name (print.rs). Its owner may
+/// have no handle, so it can't lean on the profile's form; a report about it is filed against its
+/// owner, naming the project and its link for the moderator.
+struct PrintRef {
+    owner_id: String,
+    name: String,
+    public: bool,
+}
+
+async fn print_ref(pool: &SqlitePool, token: &str) -> AppResult<PrintRef> {
+    if !valid_token(token) {
+        return Err(AppError::NotFound("print project"));
+    }
+    let row: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT p.owner_id, p.name, p.visibility FROM print_projects p JOIN users u ON u.id = p.owner_id
+          WHERE p.share_token = ? AND p.visibility IN ('link', 'public') AND u.disabled_at IS NULL",
+    )
+    .bind(token)
+    .fetch_optional(pool)
+    .await?;
+    let (owner_id, name, visibility) = row.ok_or(AppError::NotFound("print project"))?;
+    Ok(PrintRef { owner_id, name, public: visibility == "public" })
+}
+
+fn print_subject(token: &str, p: &PrintRef) -> Subject {
+    let name = crate::moderation::text::public(&p.name, p.public);
+    Subject { back: format!("/print/s/{token}"), title: "Report these proxy sheets".into(), line: format!("the owner of \u{201c}{name}\u{201d}"), kind: "print", target: token.to_string() }
+}
+
+pub(super) async fn print_form(State(st): State<AppState>, address: ClientAddress, headers: HeaderMap, Path(token): Path<String>, Query(shown): Query<Shown>) -> AppResult<Response> {
+    limit(&st, &address)?;
+    match print_ref(&st.pool, &token).await {
+        Ok(p) => Ok(form(&st, &headers, &print_subject(&token, &p), &shown)),
+        Err(AppError::NotFound(_)) => Ok(not_found(&st, "Proxy sheets")),
+        Err(err) => Err(err),
+    }
+}
+
 fn profile_subject(handle: &str) -> Subject {
     Subject { back: format!("/u/{handle}"), title: "Report this profile".into(), line: format!("@{handle}"), kind: "profile", target: handle.to_string() }
 }
@@ -164,6 +203,8 @@ pub(super) async fn submit(State(st): State<AppState>, address: ClientAddress, a
     if let Err(AppError::TooManyRequests { message, .. }) = st.limits.reports_address.allows(&key).and_then(|()| st.limits.reports.allows("all")) {
         return Ok(refused(&st, StatusCode::TOO_MANY_REQUESTS, "Too many reports", &message));
     }
+    // A print project's report goes to its owner, saying which sheets and where they are.
+    let mut about = None;
     let (back, target_deck, owner) = match sent.kind.as_str() {
         "deck" => match deck_ref(&st.pool, &sent.target).await {
             Ok(d) => (format!("/d/{}/report", sent.target), Some(d.id), d.owner_id),
@@ -175,6 +216,14 @@ pub(super) async fn submit(State(st): State<AppState>, address: ClientAddress, a
             Err(AppError::NotFound(_)) => return Ok(not_found(&st, "Profile")),
             Err(err) => return Err(err),
         },
+        "print" => match print_ref(&st.pool, &sent.target).await {
+            Ok(p) => {
+                about = Some(format!("Proxy sheets \u{201c}{}\u{201d} at /print/s/{}", p.name.chars().take(200).collect::<String>(), sent.target));
+                (format!("/print/s/{}/report", sent.target), None, p.owner_id)
+            }
+            Err(AppError::NotFound(_)) => return Ok(not_found(&st, "Proxy sheets")),
+            Err(err) => return Err(err),
+        },
         _ => return Ok(not_found(&st, "Page")),
     };
     if !REASONS.iter().any(|(r, _)| *r == sent.reason) {
@@ -184,7 +233,12 @@ pub(super) async fn submit(State(st): State<AppState>, address: ClientAddress, a
         Some(id) => Target::Deck { id, owner: &owner },
         None => Target::Profile { owner: &owner },
     };
-    let stored = file_report(&st.pool, target, &sent.reason, &sent.details).await?;
+    let details = match about {
+        Some(about) if sent.details.trim().is_empty() => about,
+        Some(about) => format!("{about}: {}", sent.details),
+        None => sent.details.clone(),
+    };
+    let stored = file_report(&st.pool, target, &sent.reason, &details).await?;
     st.limits.reports_address.record(&key);
     if stored {
         st.limits.reports.record("all");

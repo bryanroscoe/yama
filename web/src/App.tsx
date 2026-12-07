@@ -55,6 +55,7 @@ const guestTable = area(() => import("./table/GuestTable"));
 const gameDetail = area(() => import("./table/GameDetail"));
 const gameHistory = area(() => import("./table/GameHistory"));
 const browse = area(() => import("./browse/Browse"));
+const print = area(() => import("./print/pages"));
 
 const PlayHome = play.page("PlayHome");
 const GuestPlayHome = play.page("GuestPlayHome");
@@ -118,6 +119,10 @@ const BoxCheckPage = boxCheck.page("BoxCheckPage");
 const CheckPage = checkDeck.page("CheckPage");
 const OAuthConsent = consent.page("OAuthConsent");
 const GuestTable = guestTable.page("GuestTable");
+const PrintProjects = print.page("PrintProjects");
+const NewPrintProject = print.page("NewPrintProject");
+const PrintBuilder = print.page("PrintBuilder");
+const SharedPrint = print.page("SharedPrint");
 const GameDetailPage = gameDetail.page("GameDetailPage");
 const GameHistoryPage = gameHistory.page("GameHistoryPage");
 const TablePlay = tablePlay.page("TablePlay");
@@ -324,6 +329,8 @@ export function App() {
         <Route path="play" element={signedIn ? <Paged page={PlayHome} title="Play online" /> : <Paged page={GuestPlayHome} title="Play online" />} />
         {/* Open to everyone: check a pasted list; it stays in the browser until it's saved (check/). */}
         <Route path="check" element={<Paged page={CheckPage} title="Check a deck" />} />
+        {/* Open to everyone: a print project someone shared, to look at and print. "s" outranks ":id". */}
+        <Route path="print/s/:token" element={<Paged page={SharedPrint} title="Print proxies" kind="detail" />} />
         <Route element={<RequireAccount />}>
           <Route path="table/games" element={<Paged page={GameHistoryPage} title="Game history" />} />
           <Route path="table/games/:id" element={<Paged page={GameDetailPage} kind="detail" />} />
@@ -335,6 +342,10 @@ export function App() {
           <Route path="decks/builds" element={<Paged page={BuildChoicesPage} />} />
           <Route path="decks/checklists" element={<Paged page={ChecklistsPage} title="Checklists" />} />
           <Route path="decks/checklists/:id" element={<Paged page={ChecklistPage} kind="detail" />} />
+          {/* Print proxies (6 Dec 2026): proxy sheets printed at home. "new" outranks ":id". */}
+          <Route path="print" element={<Paged page={PrintProjects} title="Print proxies" />} />
+          <Route path="print/new" element={<Paged page={NewPrintProject} title="Print proxies" />} />
+          <Route path="print/:id" element={<Paged page={PrintBuilder} title="Print proxies" kind="detail" />} />
           {/* `/decks/research` keeps `?copy=` for shared plans' Save a copy; a note is an archived plan. */}
           <Route path="decks/research" element={<Paged page={ResearchPage} />} />
           <Route path="decks/research/*" element={<OldPlanRedirect />} />

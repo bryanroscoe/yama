@@ -75,9 +75,9 @@ export { Button, ButtonLink, type ButtonLook, type ButtonVariant } from "./Butto
  * Optional explanation behind a concise, descriptive disclosure. Native details
  * works with touch, keyboard and assistive technology without a hover dependency.
  */
-export function Details({ children, label = "Details", className = "" }: { children: ReactNode; label?: string; className?: string }) {
+export function Details({ children, label = "Details", className = "", open }: { children: ReactNode; label?: string; className?: string; /** Open when first shown. */ open?: boolean }) {
   return (
-    <details className={`details-fold${className ? ` ${className}` : ""}`}>
+    <details className={`details-fold${className ? ` ${className}` : ""}`} open={open || undefined}>
       <summary>{label}</summary>
       <div className="details-body">{children}</div>
     </details>

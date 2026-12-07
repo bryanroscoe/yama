@@ -23,8 +23,9 @@ pub const MPCFILL: &str = "https://mpcfill.com";
 /// MPC Autofill takes at most 300 queries in one search, and 1,000 cards in one lookup.
 const MAX_QUERIES: usize = 300;
 const MAX_LOOKUP: usize = 1000;
-/// Images offered for each card, best first by MPC Autofill's own ranking.
-const PER_CARD: usize = 12;
+/// Images offered for each card, best first by MPC Autofill's own ranking. It ranks by source,
+/// so the first dozen or so are often one maker's; 40 reaches the next makers' versions too.
+const PER_CARD: usize = 40;
 /// How long an answer is reused. The index changes slowly; a day keeps repeat visits off mpcfill.com.
 const KEEP: Duration = Duration::from_secs(24 * 3600);
 /// Cached card names before the oldest go.
@@ -52,6 +53,9 @@ pub struct Image {
 #[derive(Deserialize)]
 struct ImagesBody {
     cards: Vec<String>,
+    /// Token names: MPC Autofill files tokens apart from cards (the print builder's tokens).
+    #[serde(default)]
+    tokens: Vec<String>,
     #[serde(default)]
     cardbacks: bool,
 }
@@ -178,8 +182,9 @@ async fn details(http: &reqwest::Client, base: &str, ids: &[String]) -> AppResul
     Ok(out)
 }
 
-/// The images MPC Autofill has for each card name (by its search key), best first.
-pub async fn search(http: &reqwest::Client, base: &str, cards: &[String]) -> AppResult<HashMap<String, Vec<Image>>> {
+/// The images MPC Autofill has for each card name (by its search key), best first. `kind` is
+/// its card type: "CARD", or "TOKEN" for tokens, which it indexes apart.
+pub async fn search(http: &reqwest::Client, base: &str, cards: &[String], kind: &str) -> AppResult<HashMap<String, Vec<Image>>> {
     let mut found = HashMap::new();
     let mut wanted = Vec::new();
     {
@@ -188,7 +193,7 @@ pub async fn search(http: &reqwest::Client, base: &str, cards: &[String]) -> App
             if found.contains_key(&q) || wanted.contains(&q) {
                 continue;
             }
-            match fresh(&cache.cards, &format!("{base}\n{q}")) {
+            match fresh(&cache.cards, &format!("{base}\n{kind}\n{q}")) {
                 Some(hit) => {
                     found.insert(q, hit);
                 }
@@ -201,11 +206,11 @@ pub async fn search(http: &reqwest::Client, base: &str, cards: &[String]) -> App
     }
     let settings = settings(&sources(http, base).await?);
     for chunk in wanted.chunks(MAX_QUERIES) {
-        let queries: Vec<Value> = chunk.iter().map(|q| json!({"query": q, "cardType": "CARD"})).collect();
+        let queries: Vec<Value> = chunk.iter().map(|q| json!({"query": q, "cardType": kind})).collect();
         let v = post_json(http, format!("{base}/2/editorSearch/"), &json!({"queries": queries, "searchSettings": settings}), "image search").await?;
         let mut ids: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for q in chunk {
-            let hits = v["results"][q.as_str()]["CARD"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).take(PER_CARD).collect()).unwrap_or_default();
+            let hits = v["results"][q.as_str()][kind].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).take(PER_CARD).collect()).unwrap_or_default();
             ids.insert(q, hits);
         }
         let all: Vec<String> = ids.values().flatten().cloned().collect();
@@ -215,7 +220,7 @@ pub async fn search(http: &reqwest::Client, base: &str, cards: &[String]) -> App
             let imgs: Vec<Image> = hits.iter().filter_map(|id| known.get(id).cloned()).collect();
             // "Nothing" isn't kept: a name MPC Autofill adds later, or a short answer, shows next time.
             if !imgs.is_empty() {
-                keep(&mut cache.cards, format!("{base}\n{q}"), imgs.clone());
+                keep(&mut cache.cards, format!("{base}\n{kind}\n{q}"), imgs.clone());
             }
             found.insert(q.to_string(), imgs);
         }
@@ -243,15 +248,15 @@ fn first_half(name: &str) -> Option<String> {
     name.split_once(" // ").map(|(a, _)| a.trim().to_string()).filter(|a| !a.is_empty())
 }
 
-/// The answer for `cards` (each name as sent) and, when asked, the card backs.
-pub async fn answer(http: &reqwest::Client, base: &str, body_cards: &[String], want_backs: bool) -> AppResult<Value> {
+/// Each name of `body` once, trimmed and checked, in the order given.
+fn distinct(body: &[String]) -> AppResult<Vec<String>> {
     let too_many = || AppError::BadRequest(format!("At most {MAX_NAMES} different cards at once."));
-    if body_cards.len() > 2 * MAX_NAMES {
+    if body.len() > 2 * MAX_NAMES {
         return Err(too_many());
     }
     let mut names: Vec<String> = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for c in body_cards {
+    for c in body {
         let c = c.trim();
         if c.is_empty() || c.chars().count() > NAME_MAX {
             return Err(AppError::BadRequest(format!("Card names are 1 to {NAME_MAX} characters.")));
@@ -263,10 +268,22 @@ pub async fn answer(http: &reqwest::Client, base: &str, body_cards: &[String], w
             }
         }
     }
+    Ok(names)
+}
+
+/// The answer for `cards` (each name as sent), `tokens` (searched as tokens) and, when asked,
+/// the card backs.
+pub async fn answer(http: &reqwest::Client, base: &str, body_cards: &[String], body_tokens: &[String], want_backs: bool) -> AppResult<Value> {
+    let names = distinct(body_cards)?;
+    let tokens = distinct(body_tokens)?;
+    if names.len() + tokens.len() > MAX_NAMES {
+        return Err(AppError::BadRequest(format!("At most {MAX_NAMES} different cards at once.")));
+    }
     // A split or adventure card ("Fire // Ice") may be indexed by its first half alone.
     let mut asked = names.clone();
     asked.extend(names.iter().filter_map(|n| first_half(n)));
-    let found = if names.is_empty() { HashMap::new() } else { search(http, base, &asked).await? };
+    let found = if names.is_empty() { HashMap::new() } else { search(http, base, &asked, "CARD").await? };
+    let found_tokens = if tokens.is_empty() { HashMap::new() } else { search(http, base, &tokens, "TOKEN").await? };
     let none = Vec::new();
     let cards: BTreeMap<&str, &Vec<Image>> = names
         .iter()
@@ -276,22 +293,24 @@ pub async fn answer(http: &reqwest::Client, base: &str, body_cards: &[String], w
             (n.as_str(), whole.or(half).unwrap_or(&none))
         })
         .collect();
+    let token_images: BTreeMap<&str, &Vec<Image>> = tokens.iter().map(|n| (n.as_str(), found_tokens.get(&query(n)).unwrap_or(&none))).collect();
     let backs = if want_backs { cardbacks(http, base).await? } else { Vec::new() };
     Ok(json!({
         "cards": cards,
+        "tokens": token_images,
         "cardbacks": backs,
         "source": "MPC Autofill (mpcfill.com)",
         "fetched_at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
     }))
 }
 
-/// `POST /api/mpc/images` `{cards: [name], cardbacks?: bool}`: MPC Autofill's images for each name.
+/// `POST /api/mpc/images` `{cards: [name], tokens?: [name], cardbacks?: bool}`: MPC Autofill's images for each name.
 async fn images_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Json(body): Json<ImagesBody>) -> AppResult<Json<Value>> {
     if st.cfg.offline {
         return Err(crate::error::offline("MPC Autofill"));
     }
     st.limits.mpc_images.check_user(&user)?;
-    Ok(Json(answer(&st.http, MPCFILL, &body.cards, body.cardbacks).await?))
+    Ok(Json(answer(&st.http, MPCFILL, &body.cards, &body.tokens, body.cardbacks).await?))
 }
 
 #[cfg(test)]
@@ -323,13 +342,15 @@ mod tests {
                         assert_eq!(b["searchSettings"]["filterSettings"]["excludesTags"], json!(["NSFW"]));
                         let mut results = serde_json::Map::new();
                         for q in b["queries"].as_array().unwrap() {
+                            let kind = q["cardType"].as_str().unwrap();
                             let q = q["query"].as_str().unwrap();
-                            let hits = match q {
-                                "sol ring" => json!([SOL, SOL2, "not/an id"]),
-                                "fire" => json!([SOL2]),
+                            let hits = match (kind, q) {
+                                ("CARD", "sol ring") => json!([SOL, SOL2, "not/an id"]),
+                                ("CARD", "fire") => json!([SOL2]),
+                                ("TOKEN", "treasure") => json!([SOL2]),
                                 _ => json!([]),
                             };
-                            results.insert(q.to_string(), json!({"CARD": hits}));
+                            results.insert(q.to_string(), json!({ kind: hits }));
                         }
                         Json(json!({"results": results}))
                     }
@@ -362,7 +383,7 @@ mod tests {
         let (base, searches) = fake().await;
         let http = crate::routes::http_client();
         let cards = vec!["Sol Ring".to_string(), "  sol   RING ".to_string(), "Unknown Card".to_string(), "Fire // Ice".to_string()];
-        let v = answer(&http, &base, &cards, true).await.unwrap();
+        let v = answer(&http, &base, &cards, &["Treasure".to_string(), "Sol Ring".to_string()], true).await.unwrap();
         let sol = v["cards"]["Sol Ring"].as_array().unwrap();
         assert_eq!(sol.iter().map(|i| i["id"].as_str().unwrap()).collect::<Vec<_>>(), [SOL, SOL2], "ranked as mpcfill gave them; a bad id is dropped");
         assert_eq!(sol[0]["name"], "Sol Ring (Dom).png");
@@ -372,23 +393,27 @@ mod tests {
         assert_eq!(v["cards"]["Unknown Card"], json!([]));
         assert_eq!(v["cards"]["Fire // Ice"][0]["id"], SOL2, "a split card falls back to its first half");
         assert_eq!(v["cardbacks"][0]["id"], BACK);
+        assert_eq!(v["tokens"]["Treasure"][0]["id"], SOL2, "a token is searched as a token");
+        assert_eq!(v["tokens"]["Sol Ring"], json!([]), "a card's name finds no token");
         assert_eq!(v["source"], "MPC Autofill (mpcfill.com)");
-        assert_eq!(searches.load(Ordering::SeqCst), 1);
-        answer(&http, &base, &cards[..2], false).await.unwrap();
-        assert_eq!(searches.load(Ordering::SeqCst), 1, "a repeat comes from the cache");
-        answer(&http, &base, &cards[2..3], false).await.unwrap();
-        assert_eq!(searches.load(Ordering::SeqCst), 2, "no image isn't kept: it's asked again");
+        assert_eq!(searches.load(Ordering::SeqCst), 2, "one search for the cards, one for the tokens");
+        answer(&http, &base, &cards[..2], &["Treasure".to_string()], false).await.unwrap();
+        assert_eq!(searches.load(Ordering::SeqCst), 2, "a repeat comes from the cache");
+        answer(&http, &base, &cards[2..3], &[], false).await.unwrap();
+        assert_eq!(searches.load(Ordering::SeqCst), 3, "no image isn't kept: it's asked again");
     }
 
     #[tokio::test]
     async fn refuses_bad_names() {
         let http = crate::routes::http_client();
         let long = "x".repeat(NAME_MAX + 1);
-        assert!(matches!(answer(&http, "http://127.0.0.1:9", &[long], false).await, Err(AppError::BadRequest(_))));
-        assert!(matches!(answer(&http, "http://127.0.0.1:9", &[" ".into()], false).await, Err(AppError::BadRequest(_))));
+        assert!(matches!(answer(&http, "http://127.0.0.1:9", &[long], &[], false).await, Err(AppError::BadRequest(_))));
+        assert!(matches!(answer(&http, "http://127.0.0.1:9", &[" ".into()], &[], false).await, Err(AppError::BadRequest(_))));
         let many: Vec<String> = (0..=MAX_NAMES).map(|i| format!("Card {i}")).collect();
-        assert!(matches!(answer(&http, "http://127.0.0.1:9", &many, false).await, Err(AppError::BadRequest(_))), "refused before any request");
+        assert!(matches!(answer(&http, "http://127.0.0.1:9", &many, &[], false).await, Err(AppError::BadRequest(_))), "refused before any request");
         let repeats = vec!["Card".to_string(); 2 * MAX_NAMES + 1];
-        assert!(matches!(answer(&http, "http://127.0.0.1:9", &repeats, false).await, Err(AppError::BadRequest(_))));
+        assert!(matches!(answer(&http, "http://127.0.0.1:9", &repeats, &[], false).await, Err(AppError::BadRequest(_))));
+        let (half_cards, half_tokens): (Vec<String>, Vec<String>) = ((0..MAX_NAMES / 2 + 1).map(|i| format!("Card {i}")).collect(), (0..MAX_NAMES / 2 + 1).map(|i| format!("Token {i}")).collect());
+        assert!(matches!(answer(&http, "http://127.0.0.1:9", &half_cards, &half_tokens, false).await, Err(AppError::BadRequest(_))), "cards and tokens count together");
     }
 }

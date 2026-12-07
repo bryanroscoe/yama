@@ -95,7 +95,9 @@ flowchart LR
 
 The home server runs three containers under Docker Compose: `yama`, and two sidecars that only
 `yama` can reach, each on its own private network. Three things are left out of the picture to
-keep it readable: card images go from Scryfall's CDN straight to the device; the advisor calls
+keep it readable: card images go from Scryfall's CDN straight to the device (and, for Print
+proxies, MPC Autofill's images from its image service; the server only asks mpcfill.com which
+scans a card name has, as "deck and store sites" above); the advisor calls
 back into the server's own MCP tools; and releases arrive by a separate path, shown under
 [Delivery](#delivery).
 
@@ -447,7 +449,7 @@ section 4 is the first sketch; the current system is [above](#the-system-at-a-gl
 - **Game night:** [Handing the shared table to another phone (27 November 2026)](#handing-the-shared-table-to-another-phone-27-november-2026), [Table and playgroup stats (2026-10-19)](#table-and-playgroup-stats-2026-10-19).
 - **The scanner:** [Surge foil art model, turn guard and surge sheen subtype (2 December 2026)](#surge-foil-art-model-turn-guard-and-surge-sheen-subtype-2-december-2026), [A training corpus from every card the scanner names (22 November 2026)](#a-training-corpus-from-every-card-the-scanner-names-22-november-2026), [Scan photos shared with the developer (15 November 2026)](#scan-photos-shared-with-the-developer-15-november-2026), [The scanner's own art supplement (15 November 2026)](#the-scanners-own-art-supplement-15-november-2026), [Yama's own query embedder for the scanner (18 November 2026)](#yamas-own-query-embedder-for-the-scanner-18-november-2026), [Scanner models you can switch (20 November 2026)](#scanner-models-you-can-switch-20-november-2026), [The scanner's printing look (20 November 2026)](#the-scanners-printing-look-20-november-2026), [The printing look's vectors from the server (21 November 2026)](#the-printing-looks-vectors-from-the-server-21-november-2026), [Scanner diagnostics (15 November 2026)](#scanner-diagnostics-15-november-2026), [Scanner timings and full-resolution crops (20 November 2026)](#scanner-timings-and-full-resolution-crops-20-november-2026), [The scanner speed test (21 November 2026)](#the-scanner-speed-test-21-november-2026), [A scanner's row before its printing, and a tie by price (22 November 2026)](#a-scanners-row-before-its-printing-and-a-tie-by-price-22-november-2026), [The scanner's faster models as the defaults, and the live finder's speed (22 November 2026)](#the-scanners-faster-models-as-the-defaults-and-the-live-finders-speed-22-november-2026).
 - **Cards, collection and prices:** [Mana symbols (2026-11-12)](#mana-symbols-2026-11-12), [Release calendar and What's new (2026-10-19)](#release-calendar-and-whats-new-2026-10-19), [A deck's cards in the collection, and Mythic re-imports (2026-10-23)](#a-decks-cards-in-the-collection-and-mythic-re-imports-2026-10-23), [Deck market values (2026-10-27)](#deck-market-values-2026-10-27), [Scan this deck (2026-10-29)](#scan-this-deck-2026-10-29), [Mythic Tools bridge (2026-10-31, proposal)](#mythic-tools-bridge-2026-10-31-proposal), [Store trips (2026-11-01)](#store-trips-2026-11-01), [Deleting collection containers (2026-11-02)](#deleting-collection-containers-2026-11-02), [Sell lists for store buylists (2026-11-02)](#sell-lists-for-store-buylists-2026-11-02), [Local buylist offers (2026-11-02)](#local-buylist-offers-2026-11-02), [Price history (2026-11-02)](#price-history-2026-11-02), [New cards' EDHREC rank history (2026-12-06)](#new-cards-edhrec-rank-history-2026-12-06), [Recording printed copies in a deck box (2026-11-02)](#recording-printed-copies-in-a-deck-box-2026-11-02), [Sections in boxes, and scanning a box (16 November 2026)](#sections-in-boxes-and-scanning-a-box-16-november-2026).
-- **Decks, plans and sharing:** [Swap and sort checklists (4 December 2026)](#swap-and-sort-checklists-4-december-2026), [Where a plan came from (21 November 2026)](#where-a-plan-came-from-21-november-2026), [Plans don't wait for approval (20 November 2026)](#plans-dont-wait-for-approval-20-november-2026), [Swappable spares in the deck box (15 November 2026)](#swappable-spares-in-the-deck-box-15-november-2026), [Brackets, deck stats and exports (2026-10-19)](#brackets-deck-stats-and-exports-2026-10-19), [Deck import (2026-10-22)](#deck-import-2026-10-22), [Sharing and deck configurations (2026-10-28)](#sharing-and-deck-configurations-2026-10-28), [Review, installed decks and the Lab tab (2026-10-28)](#review-installed-decks-and-the-lab-tab-2026-10-28), [Check this deck (2026-11-01)](#check-this-deck-2026-11-01), [Deck configurations and quieter editing (2026-11-03)](#deck-configurations-and-quieter-editing-2026-11-03), [One plan page (2026-11-04)](#one-plan-page-2026-11-04), [Printing with MakePlayingCards (2026-11-05)](#printing-with-makeplayingcards-2026-11-05), [Plans: one plan per deck (2026-11-06)](#plans-one-plan-per-deck-2026-11-06), [Site design pass (2026-11-08)](#site-design-pass-2026-11-08), [Public by default and the navigation (2026-11-12)](#public-by-default-and-the-navigation-2026-11-12), [Check a deck without an account (2026-11-12)](#check-a-deck-without-an-account-2026-11-12).
+- **Decks, plans and sharing:** [Printing proxies at home (6 December 2026)](#printing-proxies-at-home-6-december-2026), [Swap and sort checklists (4 December 2026)](#swap-and-sort-checklists-4-december-2026), [Where a plan came from (21 November 2026)](#where-a-plan-came-from-21-november-2026), [Plans don't wait for approval (20 November 2026)](#plans-dont-wait-for-approval-20-november-2026), [Swappable spares in the deck box (15 November 2026)](#swappable-spares-in-the-deck-box-15-november-2026), [Brackets, deck stats and exports (2026-10-19)](#brackets-deck-stats-and-exports-2026-10-19), [Deck import (2026-10-22)](#deck-import-2026-10-22), [Sharing and deck configurations (2026-10-28)](#sharing-and-deck-configurations-2026-10-28), [Review, installed decks and the Lab tab (2026-10-28)](#review-installed-decks-and-the-lab-tab-2026-10-28), [Check this deck (2026-11-01)](#check-this-deck-2026-11-01), [Deck configurations and quieter editing (2026-11-03)](#deck-configurations-and-quieter-editing-2026-11-03), [One plan page (2026-11-04)](#one-plan-page-2026-11-04), [Printing with MakePlayingCards (2026-11-05)](#printing-with-makeplayingcards-2026-11-05), [Plans: one plan per deck (2026-11-06)](#plans-one-plan-per-deck-2026-11-06), [Site design pass (2026-11-08)](#site-design-pass-2026-11-08), [Public by default and the navigation (2026-11-12)](#public-by-default-and-the-navigation-2026-11-12), [Check a deck without an account (2026-11-12)](#check-a-deck-without-an-account-2026-11-12).
 - **Assistants:** [Ask Claude, the advisor (2026-10-22)](#ask-claude-the-advisor-2026-10-22), [Yama's tools for Claude (MCP, 2026-10-22)](#yamas-tools-for-claude-mcp-2026-10-22).
 - **Navigation:** [Navigation frame (2026-11-12)](#navigation-frame-2026-11-12).
 
@@ -461,6 +463,73 @@ A free Magic app, on Android phones and in the browser (iOS shelved: no Apple ac
 Status: proposal written 2026-10-17; building started 2026-10-18. See [docs/features.md](docs/features.md) for what works today. Repo and app-store facts below were checked on 2026-10-17.
 
 **Changed 2026-10-18:** the database is SQLite (WAL mode), not Postgres. At friend-group scale one file next to one server process is simpler to run and back up (e.g. Litestream to object storage), and this machine has no Docker. The schema avoids Postgres-only features, so moving later is a migration, not a rewrite.
+
+## Printing proxies at home (6 December 2026)
+
+Bryan: "We're going to need a tool that's like Proxied but uses the high-quality cards from Make
+MPC because that one has much higher cards. We're not to add in our own AI upscaling because that
+guy's trying to charge $1/month for his shit ... Just go to Proxied and basically copy every
+feature and we'll make our own printer thingy ... The data will be attached to your user account
+but it can be publicly available too."
+
+Proxxied (proxxied.com, looked at the same day) lays proxy sheets out for a home printer: a pasted
+list, Scryfall or MPC Autofill pictures per card, page and card sizes, grid, spacing and offsets,
+bleed (its own or made), cut guides, Silhouette marks, duplex with a back offset and alignment
+tool, PDF at a chosen dpi, card pictures as a ZIP, saved projects, and paid extras (cloud uploads,
+presets, AI upscaling). Yama already asked MPC Autofill for images to fill a MakePlayingCards order
+(Printing with MakePlayingCards, 2026-11-05); this puts the same images on a home printer's sheets. MPC Autofill makes none of them: it
+indexes about 280 community Google Drive folders, most of them cards rebuilt from clean frames and
+art (Proxyshop, Photoshop templates) at 800 to 1200 dpi, some alters, some upscaled; each image
+names its source.
+
+**What was decided.**
+
+- **A print project** (`print_projects`, migration 0111; `server/src/print.rs`) is one JSON
+  document (`doc`: card lines, each face's picture, the card back, the layout; shape in
+  `packages/core/src/print/types.ts`) with a name, a version and a visibility. The server checks
+  the document's shape (known fields only, pictures named only as Yama names them, sizes and
+  counts bounded) rather than its meaning; the web cleans it again on read. A project's id is made
+  by the client, so a retried first save makes it once, and each save names the version it was
+  made from: a save from a stale copy is refused (409) and the page asks which copy to keep, so
+  two tabs can't silently overwrite each other. Writes are online only (no outbox): a project is
+  edited at a desk with the pictures loading from the internet anyway.
+- **No images stored, anywhere in Yama.** A picture is a name: an MPC Autofill image's Google Drive
+  id, a Scryfall printing's id and face (its PNG, 745 × 1040, about 300 dpi, is derived from the
+  id), or the SHA-256 of an upload. Uploads stay in the uploader's browser (IndexedDB) and are
+  never sent; elsewhere they show as missing. This keeps Yama out of hosting card scans.
+- **The PDF is made in the browser.** `packages/core/src/print/` lays the sheets out (all in mm:
+  grid, mirrored backs for a long- or short-edge duplex printer, cut guides that never cross a
+  card, Silhouette type 1 marks), finds a picture's own bleed from its shape (MPC Autofill's are
+  69 × 94 mm for a 63 × 88 card) and writes the PDF itself (`pdf.ts`, a small writer: JPEG
+  images as DCTDecode, clipping, lines). A JPEG with enough bleed and not far above the asked dpi
+  goes in untouched (MPC Autofill's image service resizes to the dpi asked, CORS open), clipped to
+  the bleed; anything else is redrawn on a canvas with its edge stretched, mirrored or black
+  (`web/src/print/render.ts`). A picture printed many times is stored once, and the file is
+  joined as a Blob so a deck's scans aren't copied into one buffer. No AI upscaling.
+- **Sharing** follows plans: private, link (`/print/s/<token>`, read through
+  `GET /api/public/print/<token>`, no account) or public (that, and listed on the profile under
+  Proxy sheets). Shared names, card names and every picture's words (file name, source, set,
+  number: saved as the client sent them) go through the public text filter, an upload's file
+  name is left out, the owner shows by handle only, and a disabled account shares nothing. A shared
+  project's page has its own Report link (`/print/s/<token>/report`, drawn by the server like a
+  deck's), whose report is filed against the owner naming the project and its link, since an
+  owner may have no handle and so no profile to report; there is no takedown of one project, as
+  for plans: an admin turns the account off. Anyone can make the PDF from a shared project; signed in, they can save a copy.
+- **Where the pictures come from.** MPC Autofill's search goes through the server as before
+  (`/api/mpc/images`, now with tokens searched as tokens), signed in and rate limited. Names are
+  looked up in Yama's card data (`/api/print/resolve`): a double-faced card gets its back face, a
+  token is marked; a project prefers MPC Autofill (its best image, else Scryfall's printing) or
+  Scryfall. A deck's printing note is used only for Scryfall, since Moxfield exports name a
+  printing on every line.
+- The same project can go to MakePlayingCards (`mpcOrder`, the Yama print helper or `order.xml`)
+  when every face is an MPC Autofill image, and an `order.xml` can be read back into a project.
+- Projects go with the account (admin/delete.rs); 200 projects, 1,000 lines and 100 copies a line
+  at most. The layout an account saves as its defaults is `users.print_defaults`.
+
+**Not done yet:** MCP tools for print projects (docs/ui-mcp-parity.md), building a project without
+an account (the builder needs one for MPC Autofill's search and saving), Proxxied's other games'
+catalogues, and its Plus extras (cloud uploads, AI upscaling). Proxxied's "darken pixels" and
+non-AI resampling options were left out: the scans are print resolution already.
 
 ## Swap and sort checklists (4 December 2026)
 
@@ -3005,7 +3074,7 @@ in the order in his own browser.
 - **Yama picks the images.** `/decks/plan/prints/mpc` (`web/src/plan/MpcPrint.tsx`, from "Print with
   MakePlayingCards" on the Prints page's next order) asks `POST /api/mpc/images` (`server/src/mpc.rs`)
   for each card name and each double-faced card's back face. The server asks mpcfill.com's public
-  search with its default settings (every source in its order, no NSFW) and returns up to 12 images
+  search with its default settings (every source in its order, no NSFW) and returns up to 12 images (40 since 6 Dec 2026, for Print proxies' picker)
   per name, best first, with their source and dpi, plus card backs; answers are kept in memory for a
   day, and only card names are sent. It goes through the server because mpcfill.com's API sends no
   CORS headers. Signed in, 30 searches per 10 minutes per account, off with `YAMA_OFFLINE`. The page
