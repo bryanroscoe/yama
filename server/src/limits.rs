@@ -98,6 +98,31 @@ impl RateLimiter {
         if user.is_admin { Ok(()) } else { self.check(&user.id) }
     }
 
+    /// `n` hits at once for an account (admins left out): all counted, or none and a 429, so a
+    /// refused request doesn't use up what's left of the allowance.
+    pub fn check_user_n(&self, user: &User, n: usize) -> AppResult<()> {
+        if user.is_admin || n == 0 {
+            return Ok(());
+        }
+        let now = Instant::now();
+        {
+            let hits = self.hits.lock().unwrap_or_else(|e| e.into_inner());
+            let used = hits.get(&user.id).map_or(0, |q| q.iter().filter(|t| now.saturating_duration_since(**t) < self.window).count());
+            if used + n > self.max {
+                drop(hits);
+                // Says how long to wait, as a single refused hit does.
+                return self.allows(&user.id).and(Err(AppError::TooManyRequests {
+                    message: format!("That needs {n} of your {} {} in {} minutes; try again later or with fewer cards.", self.max, self.what, self.window.as_secs() / 60),
+                    retry_after: self.window.as_secs(),
+                }));
+            }
+        }
+        for _ in 0..n {
+            self.record(&user.id);
+        }
+        Ok(())
+    }
+
     fn check_at(&self, key: &str, now: Instant, count: bool) -> AppResult<()> {
         let mut hits = self.hits.lock().unwrap_or_else(|e| e.into_inner());
         if hits.len() >= SWEEP_AT {

@@ -32,7 +32,7 @@ const KEEP: Duration = Duration::from_secs(24 * 3600);
 const CACHE_MAX: usize = 5000;
 const NAME_MAX: usize = 150;
 /// A full 612-card project with a different back face on every card.
-const MAX_NAMES: usize = 2 * 612;
+pub const MAX_NAMES: usize = 2 * 612;
 
 pub fn router() -> Router<AppState> {
     // Card names only: 2 × 1,224 names of up to 150 characters fit well inside 512 KB.
@@ -122,6 +122,11 @@ pub fn uncached(base: &str, cards: &[String], tokens: &[String]) -> usize {
     let mut seen = std::collections::HashSet::new();
     let asked = cards.iter().map(|c| ("CARD", c.clone())).chain(cards.iter().filter_map(|c| first_half(c)).map(|h| ("CARD", h))).chain(tokens.iter().map(|t| ("TOKEN", t.clone())));
     asked.map(|(kind, c)| (kind, query(&c))).filter(|(kind, q)| seen.insert(format!("{kind}\n{q}")) && fresh(&cache.cards, &format!("{base}\n{kind}\n{q}")).is_none()).count()
+}
+
+/// What a search costs against the account's allowance: one, and one more for every 100 names not kept.
+pub fn search_cost(base: &str, cards: &[String], tokens: &[String]) -> usize {
+    1 + uncached(base, cards, tokens) / 100
 }
 
 /// How long one search may take, the whole of it, whoever asks.
@@ -396,9 +401,10 @@ async fn images_route(State(st): State<AppState>, CurrentUser(user): CurrentUser
         return Err(crate::error::offline("MPC Autofill"));
     }
     // A search costs by what mpcfill.com must be asked: one, and one more for every 100 names not kept.
-    for _ in 0..=uncached(MPCFILL, &body.cards, &body.tokens) / 100 {
-        st.limits.mpc_images.check_user(&user)?;
-    }
+    // A bad request is refused before it costs anything.
+    distinct(&body.cards)?;
+    distinct(&body.tokens)?;
+    st.limits.mpc_images.check_user_n(&user, search_cost(MPCFILL, &body.cards, &body.tokens))?;
     let mut v = answer_in_time(&st.http, MPCFILL, &body.cards, &body.tokens, body.cardbacks).await?;
     add_picks(&st.pool, &mut v).await?;
     Ok(Json(v))

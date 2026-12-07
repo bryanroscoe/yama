@@ -117,7 +117,7 @@ export function rankImages<T extends RankImage>(list: readonly T[], order: Image
   const byQuality = (a: (typeof rows)[number], b: (typeof rows)[number]) => b.score - a.score || Number(a.stamp) - Number(b.stamp) || a.i - b.i;
   const sorters: Record<ImageOrder, (a: (typeof rows)[number], b: (typeof rows)[number]) => number> = {
     quality: (a, b) => Number(a.odd) - Number(b.odd) || byQuality(a, b),
-    popular: (a, b) => (b.img.picks ?? 0) - (a.img.picks ?? 0) || Number(a.odd) - Number(b.odd) || byQuality(a, b),
+    popular: (a, b) => Number(a.stamp) - Number(b.stamp) || (b.img.picks ?? 0) - (a.img.picks ?? 0) || Number(a.odd) - Number(b.odd) || byQuality(a, b),
     mpc: (a, b) => Number(a.stamp) - Number(b.stamp) || a.i - b.i,
   };
   return rows.sort(sorters[order]).map((r) => r.img);

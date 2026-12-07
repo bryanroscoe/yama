@@ -69,6 +69,8 @@ const ORDER_WORDS: Record<ImageOrder, string> = { quality: "Best quality", popul
 
 /** A profile being made or edited: its words, and whether it's the default. */
 interface Draft {
+  /** A new one each time a form opens, so opening another over it starts afresh. */
+  nonce: number;
   id: string;
   name: string;
   printer: string;
@@ -139,7 +141,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
   });
   const profiles = q.data?.profiles ?? [];
   const using = matchingProfile(s, profiles);
-  const edit = (p: Profile, settings: unknown = p.settings): Draft => ({ id: p.id, name: p.name, printer: p.printer, paper: p.paper, notes: p.notes, default: p.default, settings });
+  const edit = (p: Profile, settings: unknown = p.settings): Draft => ({ nonce: Date.now(), id: p.id, name: p.name, printer: p.printer, paper: p.paper, notes: p.notes, default: p.default, settings });
   return (
     <>
       <p className="small dim">
@@ -175,10 +177,10 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
         </ul>
       )}
       {draft ? (
-        <ProfileForm key={draft.id} draft={draft} onDone={() => setDraft(null)} />
+        <ProfileForm key={draft.nonce} draft={draft} onDone={() => setDraft(null)} />
       ) : (
         <ActionBar>
-          <Button size="small" onClick={() => setDraft({ id: newLineId(), name: "", printer: "", paper: "", notes: "", default: !profiles.length, settings: s })}>
+          <Button size="small" onClick={() => setDraft({ nonce: Date.now(), id: newLineId(), name: "", printer: "", paper: "", notes: "", default: !profiles.length, settings: s })}>
             Save these settings as a profile
           </Button>
           <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...DEFAULT_SETTINGS, sort: x.sort }))}>

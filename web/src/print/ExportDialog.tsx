@@ -5,6 +5,7 @@ import { isDriveId, MPC_DEFAULT_STOCK, MPC_MAX, MPC_STOCKS, mpcBracket, mpcQuery
 import {
   backOf,
   cardCount,
+  pictureAt,
   cleanSettings,
   grid,
   imagesNeeded,
@@ -170,7 +171,9 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   const g = grid(s);
   const all = paginate(project.cards, s, g);
   const sheets = all.length;
-  const hasBacks = !!project.back || project.cards.some((c) => c.backName || c.back);
+  // What the back pages actually show, slot by slot (a back face beside its front leaves the card back behind both).
+  const backs = all.flat().map((pl) => pictureAt(project, pl, "back"));
+  const hasBacks = backs.some(Boolean);
   const [mode, setMode] = useState<PrintMode>("fronts");
   const [range, setRange] = useState("");
   const [busy, setBusy] = useState<Progress | null>(null);
@@ -180,7 +183,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   const stop = useRef<AbortController | null>(null);
   const pages = readRange(range, sheets);
   const missing = pages ? missingFaces(project, mode, pages) : [];
-  const noBack = mode !== "fronts" && project.cards.some((c) => !backOf(project, c) && !c.backName);
+  const noBack = mode !== "fronts" && backs.some((b) => !b);
   const [withIds, setWithIds] = useState(true);
   const [zipBacks, setZipBacks] = useState(true);
   const [stock, setStock] = useState<MpcStock>(MPC_DEFAULT_STOCK);

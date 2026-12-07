@@ -346,7 +346,7 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     if wanted.len() > print::MAX_CARDS {
         return Err(AppError::bad(format!("At most {} card lines in a project.", print::MAX_CARDS)));
     }
-    let name = arg::opt_text(args, "name", print::MAX_TITLE)?.map(str::to_string).unwrap_or(default_name);
+    let name = arg::opt_text(args, "name", print::MAX_TITLE)?.map(|n| n.chars().filter(|c| !c.is_control()).collect::<String>()).filter(|n| !n.trim().is_empty()).unwrap_or(default_name);
     st.limits.print_saves.check_user(user)?;
     st.limits.print_lookups.check_user(user)?;
     let resolved = print::resolve(pool, &wanted.iter().map(|w| print::Wanted { name: w.name.clone(), set: w.set.clone(), number: w.number.clone() }).collect::<Vec<_>>()).await?;
@@ -367,9 +367,10 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         mpc_note = Some("MPC Autofill isn't reachable from this server, so pictures come from Scryfall.");
         None
     } else {
-        for _ in 0..=mpc::uncached(mpc::MPCFILL, &names, &tokens) / 100 {
-            st.limits.mpc_images.check_user(user)?;
-        }
+        // MPC Autofill takes so many names in one search; the rest get Scryfall's pictures.
+        names.truncate(mpc::MAX_NAMES);
+        tokens.truncate(mpc::MAX_NAMES - names.len());
+        st.limits.mpc_images.check_user_n(user, mpc::search_cost(mpc::MPCFILL, &names, &tokens))?;
         match mpc::answer_in_time(&st.http, mpc::MPCFILL, &names, &tokens, true).await {
             Ok(a) => Some(a),
             Err(e) => {
@@ -429,7 +430,14 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         .unwrap_or(Value::Null);
     let settings = print::profiles::default_settings(pool, &user.id).await?.unwrap_or_else(|| json!({}));
     let (doc, copies) = print::clean_doc(&json!({"cards": cards, "back": back, "settings": settings}))?;
-    print::save(pool, &user.id, &id, &name, &doc, copies, Base::New, deck_id.as_deref()).await?;
+    match print::save(pool, &user.id, &id, &name, &doc, copies, Base::New, deck_id.as_deref()).await {
+        // The same op_id sent twice at once: the other call made it.
+        Err(AppError::Conflict(_)) if op.is_some() => {
+            print::set_status(pool, &user.id, &id, status).await?;
+            return Ok(format!("That print project was already made (id {id}); nothing new was made.\n{}", detail(pool, &user.id, &id).await?));
+        }
+        other => other?,
+    };
     if status == "done" {
         print::set_status(pool, &user.id, &id, "done").await?;
     }
@@ -458,7 +466,8 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let pool = &st.pool;
     let id = project_id(pool, &user.id, arg::text(args, "project")?).await?;
     let status = arg::opt_text(args, "status", 20)?;
-    let name = arg::opt_text(args, "name", print::MAX_TITLE)?;
+    let name = arg::opt_text(args, "name", print::MAX_TITLE)?.map(|n| n.chars().filter(|c| !c.is_control()).collect::<String>()).filter(|n| !n.trim().is_empty());
+    let name = name.as_deref();
     if status.is_none() && name.is_none() {
         return Err(AppError::bad("Give status (in_progress or done) or name."));
     }

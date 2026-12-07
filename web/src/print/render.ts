@@ -154,9 +154,25 @@ export interface RedrawOptions {
  * below the PDF's resolution is brought up to it the project's way (upscale.worker.ts); one above
  * is brought down. A picture of another shape is cropped, centred, to fill the card.
  */
+/** The most pixels a picture is brought up to (a 1200 dpi Magic card with 3 mm of bleed is about 14.5 million). */
+const MAX_PIXELS = 24e6;
+
 export async function redraw(blob: Blob, s: PrintSettings, bleed: number, opts: RedrawOptions): Promise<Omit<Ready, "key">> {
   // The browser turns a photo the way its EXIF says.
   let img = await createImageBitmap(blob);
+  // A picture of another shape (a wide photo) is cropped first to what can land on the card and
+  // its bleed, so the rest isn't upscaled only to be thrown away.
+  if (opts.source === "upload") {
+    const want = (s.cardW + 2 * bleed) / (s.cardH + 2 * bleed);
+    const have = img.width / img.height;
+    if (Math.abs(have - want) / want > 0.02) {
+      const w = have > want ? Math.round(img.height * want) : img.width;
+      const h = have > want ? img.height : Math.round(img.width / want);
+      const cropped = await createImageBitmap(img, Math.round((img.width - w) / 2), Math.round((img.height - h) / 2), w, h);
+      img.close();
+      img = cropped;
+    }
+  }
   try {
     const own = ownCard(img, opts.source, s);
     const fill = s.bleedFill === "black" ? "#000" : edgeColor(img);
@@ -173,7 +189,8 @@ export async function redraw(blob: Blob, s: PrintSettings, bleed: number, opts: 
       fctx.drawImage(img, 0, 0);
       const pixels = fctx.getImageData(0, 0, flat.width, flat.height).data.buffer as ArrayBuffer;
       release(flat);
-      const k = upscaled === "none" ? 1 : s.dpi / own.dpi;
+      // Never past MAX_PIXELS, however small the picture began.
+      const k = upscaled === "none" ? 1 : Math.min(s.dpi / own.dpi, Math.sqrt(MAX_PIXELS / (img.width * img.height)));
       const done = await processPicture(
         { pixels, width: img.width, height: img.height, cover: !!opts.cover, cardW: own.card.w, cardH: own.card.h, method: upscaled, target: upscaled === "none" ? null : { width: Math.round(img.width * k), height: Math.round(img.height * k) }, colour },
         opts.onProgress,

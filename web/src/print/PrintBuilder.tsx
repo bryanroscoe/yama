@@ -79,6 +79,11 @@ function Builder({ id }: { id: string }) {
   // without (as sharp, or a step down). One undo step.
   const [stampNote, setStampNote] = useState<string | null>(null);
   const passing = useRef(false);
+  /** The project changed while a pass ran: look again when it ends (cards added meanwhile). */
+  const again = useRef(false);
+  const [rerun, setRerun] = useState(0);
+  const now = useRef(project);
+  now.current = project;
   /** Faces the pass has looked at this visit, by "line:face:image": never swapped twice (an undone swap stays undone). */
   const looked = useRef(new Set<string>());
   // Stopped when the page goes (made in the effect, so a remount gets a fresh one).
@@ -89,7 +94,11 @@ function Builder({ id }: { id: string }) {
     return () => stop.abort();
   }, []);
   useEffect(() => {
-    if (!project || !ready || passing.current) return;
+    if (!project || !ready) return;
+    if (passing.current) {
+      again.current = true;
+      return;
+    }
     const faces = unlookedFaces(project);
     if (!faces.length) return;
     passing.current = true;
@@ -105,7 +114,10 @@ function Builder({ id }: { id: string }) {
           if (got && got.pick.id !== f.ref.id && looked.current.has(`${key}:${f.ref.id}`)) found.set(key, { ...got, pick: { ...f.ref, stamp: got.stamp } });
           looked.current.add(`${key}:${f.ref.id}`);
         }
-        const swapped = [...found].filter(([k, r]) => r.pick.id !== was.get(k)).length;
+        // Swaps counted against the project as it is now (a face changed meanwhile is left alone).
+        const live = now.current;
+        const after = live ? withStampPass(live, found, was) : null;
+        const swapped = live && after ? after.cards.filter((c, i) => (["front", "back"] as const).some((f) => c[f]?.src === "mpc" && live.cards[i]?.[f]?.src === "mpc" && (c[f] as { id: string }).id !== (live.cards[i]![f] as { id: string }).id)).length : 0;
         // A swap is an undo step; learning that pictures have no stamp isn't.
         ed.change((p) => withStampPass(p, found, was), swapped ? "stamps" : null, { quiet: !swapped });
         setStampNote(swapped ? `Swapped ${swapped} ${swapped === 1 ? "picture" : "pictures"} with a holo stamp for ${swapped === 1 ? "one" : "ones"} without (Undo puts them back).` : null);
@@ -113,8 +125,12 @@ function Builder({ id }: { id: string }) {
       .catch(() => setStampNote(null))
       .finally(() => {
         passing.current = false;
+        if (again.current) {
+          again.current = false;
+          setRerun((n) => n + 1);
+        }
       });
-  }, [project, ready, qc, ed]);
+  }, [project, ready, qc, ed, rerun]);
 
   const status = useMutation({
     mutationFn: (s: Status) => setStatus(id, s),

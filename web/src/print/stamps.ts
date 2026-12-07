@@ -86,13 +86,20 @@ async function look(id: string): Promise<Answer> {
   }
 }
 
+/** A copy that didn't load is tried again after this long, not on every change meanwhile. */
+const RETRY_MS = 5 * 60_000;
+const failed = new Map<string, number>();
+
 /** Whether an image has a holo stamp: kept, or looked at (a few at a time). */
 export function checkStamp(id: string): Promise<Answer> {
   if (known.has(id)) return Promise.resolve(known.get(id)!);
+  const at = failed.get(id);
+  if (at && Date.now() - at < RETRY_MS) return Promise.resolve(null);
   let p = pending.get(id);
   if (!p) {
     p = look(id).then((a) => {
-      known.set(id, a);
+      if (a === null) failed.set(id, Date.now());
+      else known.set(id, a);
       pending.delete(id);
       for (const l of listeners) l();
       return a;

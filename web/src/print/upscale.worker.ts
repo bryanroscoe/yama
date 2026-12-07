@@ -8,8 +8,9 @@ import { AI_GLUE, AI_MODEL, AI_RUNTIME, UPSCALE_CACHE, type Pinned, type Process
 
 const post = (m: WorkerReply, transfer: Transferable[] = []) => (self as DedicatedWorkerGlobalScope).postMessage(m, transfer);
 
-/** A download that isn't the pinned file: never retried on another runtime. */
+/** A download that failed or isn't the pinned file: not the GPU's fault, so never retried on the CPU runtime. */
 class Integrity extends Error {}
+class Download extends Error {}
 
 async function sha256(bytes: Uint8Array): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
@@ -18,7 +19,8 @@ async function sha256(bytes: Uint8Array): Promise<string> {
 
 /** A pinned file from the cache, or downloaded, checked and cached. Refuses any other bytes. */
 async function pinned(file: Pinned, say: (label: string) => void, what: string): Promise<Uint8Array> {
-  const cache = await caches.open(UPSCALE_CACHE).catch(() => null);
+  // No Cache API (some private windows): downloaded each time.
+  const cache = (await self.caches?.open(UPSCALE_CACHE).catch(() => null)) ?? null;
   const hit = await cache?.match(file.url);
   if (hit) {
     const bytes = new Uint8Array(await hit.arrayBuffer());
@@ -26,9 +28,14 @@ async function pinned(file: Pinned, say: (label: string) => void, what: string):
     await cache?.delete(file.url);
   }
   say(`Downloading the ${what} (once)`);
-  const res = await fetch(file.url, { credentials: "omit" });
-  if (!res.ok) throw new Error(`The ${what} didn't download (${res.status}).`);
-  const bytes = new Uint8Array(await res.arrayBuffer());
+  let bytes: Uint8Array;
+  try {
+    const res = await fetch(file.url, { credentials: "omit" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    bytes = new Uint8Array(await res.arrayBuffer());
+  } catch (e) {
+    throw new Download(`The ${what} didn't download (${e instanceof Error ? e.message : String(e)}). Try again, or upscale with Lanczos.`);
+  }
   if ((await sha256(bytes)) !== file.sha256) throw new Integrity(`The ${what} that downloaded isn't the one Yama checked, so it wasn't used.`);
   await cache?.put(file.url, new Response(bytes as BodyInit)).catch(() => undefined);
   return bytes;
@@ -185,8 +192,9 @@ self.onmessage = async (e: MessageEvent<WorkerRequest>) => {
     const message = err instanceof Error ? err.message : String(err);
     // The GPU failed (its runtime wouldn't start, or the device was lost mid-picture): the page
     // moves the job to a CPU worker. A download that isn't the pinned file fails as it is.
-    const gpuFailed = gpu && job.method === "ai" && !(err instanceof Integrity);
-    if (gpuFailed) session = null;
+    const gpuFailed = gpu && job.method === "ai" && !(err instanceof Integrity) && !(err instanceof Download);
+    // A session that failed is never reused: the next picture starts afresh.
+    if (job.method === "ai") session = null;
     post({ id, error: message, gpuFailed });
   }
 };
