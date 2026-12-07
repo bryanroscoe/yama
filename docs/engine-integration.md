@@ -21,10 +21,13 @@ of the new pin, so the fork's main was not rebased.
   (CR 709.4d); a Room on the battlefield has only its unlocked doors' names (CR 709.5c); a
   double-faced card only its front face's outside the battlefield and stack (CR 712.8a). Tainted
   Pact's same-name stop and its "unless it has the same name" rider compare every name
-  (`some_two_share_a_name`, `objects_share_a_name`), and "a card with the chosen name" among
-  objects reads it too, so Demonic Consultation or Unmoored Ego naming Trouble finds Toil //
-  Trouble. Protection, last-known names (Runed Halo) and a spell being cast keep their own
-  readings.
+  (`some_two_share_a_name`, `objects_share_a_name`). Every object filter for "the chosen name"
+  (`TargetFilter::HasChosenName`: a reveal or search until the name, a discard of cards with
+  it, a Pithing Needle-style prohibition, a damage source, a static's filter) reads it too, so
+  Demonic Consultation or Unmoored Ego naming Trouble finds Toil // Trouble. The AI's
+  `revealed_library_may_hold` reads it as well, so a double-faced card's back face is no longer
+  a name the library may hold. Protection (Runed Halo), a source's last-known name and a spell
+  being cast keep their own readings.
 - **bryanroscoe/yama-phase#24** (`0fad31bf`): the AI's pursuit view. A seat's rehearsed combos
   (what it tutors for and holds back) steer only that seat's own decisions: an opponent's node
   in its search and a turn another player controls (CR 723.5) see none. Before, an opponent's
@@ -35,7 +38,8 @@ of the new pin, so the fork's main was not rebased.
   (`candidates.rs`, `context.rs`, `mod.rs`), `crates/engine/src/game/filter.rs`,
   `crates/engine/src/game/exile_links.rs`, a doc comment in `crates/engine/src/types/game_state.rs`,
   engine integration tests, `crates/phase-ai/` and `docs/AI-COMBOS.md`. Nothing under
-  `crates/engine/src/parser/`, `crates/engine/src/database/`, `crates/engine/src/bin/`
+  `crates/phase-parser/` (the parser; the engine re-exports it), `crates/phase-ast/`,
+  `crates/engine/src/database/`, `crates/engine/src/bin/`
   (`oracle_gen`, `card_data_validate`), `crates/engine/src/game/coverage.rs`, `data/`,
   `scripts/` or any Cargo manifest or lock file changed. The `filter.rs` change adds the name
   functions and switches one runtime arm (`TargetFilter::HasChosenName` against a game object)
@@ -47,11 +51,11 @@ of the new pin, so the fork's main was not rebased.
 - **Runtime identity** becomes `phase-v0.141.0+0fad31bf…-yama/cards-6a00b5b6`, and the lab's
   label `phase-rs v0.141.0+yama-0fad31bf…`, so lab results are not pooled across the pins.
   Learned combo plans are kept per engine version, so each list is rehearsed again on this one.
-- **Saved games:** a live game saved at the earlier 7 December identity (`4d181cb3`) is replayed on this engine at
-  startup and moves over if its actions and log check out. The name changes can make a replay
-  differ only where a split card, a Room or a double-faced card meets a name comparison (a
-  chosen-name reveal or search, Tainted Pact); such a game is closed without a winner, its
-  original record kept.
+- **Saved games:** a live game saved at the earlier 7 December identity (`4d181cb3`) is
+  replayed on this engine at startup and moves over if its actions and log check out. The name
+  changes can make a replay differ only where a split card, a Room or a double-faced card meets
+  a chosen-name filter or Tainted Pact's same-name check; such a game is closed without a
+  winner, its original record kept.
 - The fork's CI passed on `0fad31bf` (run 47934955467). As since 13 November, Yama's
   `candidate_v0122_*` seeded scenarios were not rerun; `candidate-v0122.json` still names
   `273ad56c`, so they refuse to run at this pin.
