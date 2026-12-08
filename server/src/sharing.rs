@@ -514,7 +514,10 @@ pub(crate) struct SharedDetails {
     /// The commander's public record over every list recorded under it (/commanders).
     pub(crate) commander: Option<crate::public_commanders::Record>,
     pub(crate) stats: crate::deck_stats::DeckStats,
+    /// The list at the cheapest printings, and at the printings this page shows for its cards
+    /// (basis "shared": nothing the page doesn't already show).
     pub(crate) singles: crate::deck_prices::SinglesValue,
+    pub(crate) printings: crate::deck_prices::PrintingsValue,
     /// The run and the plan's key, when the plan has a paired run with a list this deck or a
     /// listed configuration stands for.
     pub(crate) sim: Option<(crate::lab::RunListItem, String)>,
@@ -561,6 +564,10 @@ pub(crate) async fn shared_details(pool: &SqlitePool, d: &SharedDeck) -> AppResu
         None => None,
     };
     let prices = crate::deck_prices::prices_for(pool, &d.list.iter().map(|c| c.oracle_id.as_str()).collect::<Vec<_>>()).await?;
+    // `cards` is `list` as the page shows it, card for card.
+    let wanted: Vec<(&str, &PrintRef)> = d.list.iter().zip(&d.cards).filter_map(|(l, c)| Some((l.oracle_id.as_str(), c.printing.as_ref()?))).collect();
+    let shown = crate::deck_prices::printing_prices(pool, &wanted).await?;
+    let printings = crate::deck_prices::at_printings(d.list.iter().zip(&d.cards).map(|(l, c)| (c.qty, &c.board, l.oracle_id.as_str(), c.printing.as_ref())), &shown, "shared");
     // Only when the owner chose to show them (Sharing).
     let shares_lab: bool = sqlx::query_scalar("SELECT share_lab_results FROM users WHERE id = ?").bind(&d.sharer.id).fetch_one(pool).await?;
     // A deck's own plan comes first: a configuration linked to its own plan is that plan's "now"
@@ -668,6 +675,7 @@ pub(crate) async fn shared_details(pool: &SqlitePool, d: &SharedDeck) -> AppResu
         commander: crate::public_commanders::record_for(pool, &d.list).await,
         stats: crate::deck_stats::stats(pool, &d.list, &info).await?,
         singles: crate::deck_prices::singles(&serde_json::to_value(&d.list).map_err(anyhow::Error::from)?, &prices),
+        printings,
         sim,
         sim_matches,
         sim_current: states.first().map(|s| s.0.clone()),

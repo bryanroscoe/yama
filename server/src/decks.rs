@@ -348,8 +348,11 @@ async fn parse_preview(State(st): State<AppState>, CurrentUser(user): CurrentUse
 
 #[derive(Serialize, sqlx::FromRow)]
 struct DeckSummary {
+    /// The current list at the cheapest printings, and at its printings (as on the deck page).
     #[sqlx(skip)]
     singles_value: crate::deck_prices::SinglesValue,
+    #[sqlx(skip)]
+    printings_value: crate::deck_prices::PrintingsValue,
     id: String,
     name: String,
     folder: Option<String>,
@@ -450,7 +453,23 @@ async fn list_decks(State(st): State<AppState>, CurrentUser(user): CurrentUser) 
     .map(|(id, ci, art, artist)| (id, (ci, art, artist)))
     .collect();
     let precons = crate::sharing::browse::precon_lists(&st.pool).await?;
+    let empty = Vec::new();
+    let mut at_printings = printings_values(
+        &st.pool,
+        &user.id,
+        &decks
+            .iter()
+            .map(|d| OwnDeck {
+                id: &d.id,
+                container_id: d.container_id.as_deref(),
+                cards: d.current_version_id.as_ref().and_then(|v| cards_by_version.get(v)).unwrap_or(&empty),
+            })
+            .collect::<Vec<_>>(),
+    )
+    .await?
+    .into_iter();
     for d in &mut decks {
+        d.printings_value = at_printings.next().unwrap_or_default();
         d.estimate = d.current_version_id.as_ref().and_then(|v| estimates.remove(v));
         (d.games, d.wins, d.draws) = results.get(&d.id).copied().unwrap_or_default();
         let Some(cards) = d.current_version_id.as_ref().and_then(|v| cards_by_version.get(v)) else { continue };
@@ -796,7 +815,10 @@ pub(crate) async fn owned_deck(pool: &SqlitePool, owner: &str, id: &str) -> AppR
 
 #[derive(Serialize)]
 struct DeckView {
+    /// The deck at the cheapest printings (`deck_prices::singles`).
     singles_value: crate::deck_prices::SinglesValue,
+    /// The deck at its printings, each card's `printing` (`deck_prices::at_printings`, basis "deck").
+    printings_value: crate::deck_prices::PrintingsValue,
     id: String,
     name: String,
     container_id: Option<String>,
@@ -990,9 +1012,13 @@ struct DeckEntry {
     /// The printing that price is for, so the page can say which version to buy.
     cheapest_printing: Option<CheapestPrinting>,
     /// The printing to name in exports: your own copy (real before proxy, the one in this deck's
-    /// container first), else a paper printing (see [`paper_printing`]). `None` if neither is
-    /// known, so the export names the card alone.
+    /// container first), else the printing the imported list named, else a paper printing (see
+    /// [`deck_printing`]). `None` if none is known, so the export names the card alone.
     printing: Option<PrintRef>,
+    /// The market price of one copy at `printing`, in its finish (`deck_prices::printing_prices`),
+    /// and that price's date. `None` with no price for it (unknown, never 0) and for the sideboard.
+    printing_usd: Option<f64>,
+    printing_price_date: Option<String>,
     /// Colors of mana the card makes (Scryfall's produced_mana, "WUBRGC" order); "" for none,
     /// `None` until the card data import that reads it has run.
     produced_mana: Option<String>,
@@ -1017,6 +1043,105 @@ pub(crate) struct PrintRef {
     pub(crate) finish: String,
     /// "owned", "chosen" (the printing an import named) or "default"
     pub(crate) from: &'static str,
+}
+
+/// The printing a deck names for a card, as its page shows it and its exports name it: your copy
+/// ([`owned_printing`]), else the printing its imported list named (with a collector number:
+/// exports need one), else the paper printing Yama picks ([`paper_printing`], from `choices`, the
+/// card's printings, needed only when neither of the first two is there).
+pub(crate) fn deck_printing(
+    mine: &[&crate::collection::Item],
+    container_id: Option<&str>,
+    chosen: Option<&crate::deck_import::DeckPrint>,
+    choices: &[PrintingChoice],
+) -> Option<PrintRef> {
+    let named = || chosen.and_then(|p| Some(PrintRef { set_code: p.set_code.clone(), collector_number: p.collector_number.clone()?, finish: p.finish.clone(), from: "chosen" }));
+    owned_printing(mine, container_id).or_else(named).or_else(|| paper_printing(choices))
+}
+
+/// One of the owner's decks to price at its printings ([`printings_values`]).
+pub(crate) struct OwnDeck<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) container_id: Option<&'a str>,
+    pub(crate) cards: &'a [DeckCard],
+}
+
+/// Each card's printing in the owner's decks, as its deck page names it ([`deck_printing`]), and
+/// those printings' prices ([`deck_printings`]).
+pub(crate) struct Printed {
+    /// By deck, in the order given, then by card, in the deck's order.
+    pub(crate) printings: Vec<Vec<Option<PrintRef>>>,
+    pub(crate) prices: crate::deck_prices::PrintingPrices,
+}
+
+/// The owner's decks at their printings (`deck_prices::at_printings`, basis "deck"), in the same
+/// order as `decks`.
+pub(crate) async fn printings_values(pool: &SqlitePool, owner: &str, decks: &[OwnDeck<'_>]) -> AppResult<Vec<crate::deck_prices::PrintingsValue>> {
+    let printed = deck_printings(pool, owner, decks).await?;
+    Ok(decks
+        .iter()
+        .zip(&printed.printings)
+        .map(|(d, prints)| crate::deck_prices::at_printings(d.cards.iter().zip(prints).map(|(c, p)| (c.qty, &c.board, c.oracle_id.as_str(), p.as_ref())), &printed.prices, "deck"))
+        .collect())
+}
+
+/// One of the owner's decks at the cheapest printings and at its printings, as its page shows them.
+pub(crate) async fn deck_values(pool: &SqlitePool, owner: &str, deck_id: &str, cards: &[DeckCard]) -> AppResult<(crate::deck_prices::SinglesValue, crate::deck_prices::PrintingsValue)> {
+    let container: Option<String> = sqlx::query_scalar("SELECT container_id FROM decks WHERE id = ? AND owner_id = ?")
+        .bind(deck_id)
+        .bind(owner)
+        .fetch_optional(pool)
+        .await?
+        .flatten();
+    let prices = crate::deck_prices::prices_for(pool, &cards.iter().map(|c| c.oracle_id.as_str()).collect::<Vec<_>>()).await?;
+    let cheapest = crate::deck_prices::singles(&serde_json::to_value(cards).map_err(anyhow::Error::from)?, &prices);
+    let at = printings_values(pool, owner, &[OwnDeck { id: deck_id, container_id: container.as_deref(), cards }]).await?.pop().unwrap_or_default();
+    Ok((cheapest, at))
+}
+
+/// Each card's printing in the owner's decks, as its deck page names it ([`deck_printing`]), and
+/// their prices. A fixed number of queries however many decks: their copies, named printings,
+/// the printings of cards with neither, and the prices.
+pub(crate) async fn deck_printings(pool: &SqlitePool, owner: &str, decks: &[OwnDeck<'_>]) -> AppResult<Printed> {
+    let ids: std::collections::BTreeSet<&str> = decks.iter().flat_map(|d| d.cards.iter().map(|c| c.oracle_id.as_str())).collect();
+    let ids: Vec<&str> = ids.into_iter().collect();
+    let items = crate::collection::items_for_cards(pool, owner, &ids).await?;
+    let mut by_oracle: HashMap<&str, Vec<&crate::collection::Item>> = HashMap::new();
+    for i in &items {
+        if let Some(o) = i.oracle_id.as_deref() {
+            by_oracle.entry(o).or_default().push(i);
+        }
+    }
+    let chosen = crate::deck_import::deck_prints_for(pool, &decks.iter().map(|d| d.id).collect::<Vec<_>>()).await?;
+    let none = HashMap::new();
+    let mut unprinted = std::collections::BTreeSet::new();
+    for d in decks {
+        let named = chosen.get(d.id).unwrap_or(&none);
+        for c in d.cards {
+            let mine = by_oracle.get(c.oracle_id.as_str()).map(Vec::as_slice).unwrap_or_default();
+            if deck_printing(mine, d.container_id, named.get(&c.oracle_id), &[]).is_none() {
+                unprinted.insert(c.oracle_id.as_str());
+            }
+        }
+    }
+    let choices = printing_choices_for(pool, &unprinted.into_iter().collect::<Vec<_>>()).await?;
+    let printings: Vec<Vec<Option<PrintRef>>> = decks
+        .iter()
+        .map(|d| {
+            let named = chosen.get(d.id).unwrap_or(&none);
+            d.cards
+                .iter()
+                .map(|c| {
+                    let mine = by_oracle.get(c.oracle_id.as_str()).map(Vec::as_slice).unwrap_or_default();
+                    deck_printing(mine, d.container_id, named.get(&c.oracle_id), choices.get(&c.oracle_id).map(Vec::as_slice).unwrap_or_default())
+                })
+                .collect()
+        })
+        .collect();
+    let wanted: Vec<(&str, &PrintRef)> =
+        decks.iter().zip(&printings).flat_map(|(d, prints)| d.cards.iter().zip(prints).filter_map(|(c, p)| Some((c.oracle_id.as_str(), p.as_ref()?)))).collect();
+    let prices = crate::deck_prices::printing_prices(pool, &wanted).await?;
+    Ok(Printed { printings, prices })
 }
 
 /// The printing an export should name for a card: a real copy (the one in the deck's container
@@ -1065,8 +1190,15 @@ impl PrintingChoice {
 
     /// The finish a copy of this printing has unless said otherwise: nonfoil if it comes that way.
     pub(crate) fn plain_finish(&self) -> &'static str {
-        ["nonfoil", "foil", "etched"].into_iter().find(|f| self.has(f)).unwrap_or("nonfoil")
+        plain_finish_of(&self.finishes)
     }
+}
+
+/// [`PrintingChoice::plain_finish`] from a printing's `finishes` (a JSON array): nonfoil if it
+/// comes that way, else foil, else etched.
+pub(crate) fn plain_finish_of(finishes: &str) -> &'static str {
+    let has: Vec<String> = serde_json::from_str(finishes).unwrap_or_default();
+    ["nonfoil", "foil", "etched"].into_iter().find(|f| has.iter().any(|x| x == f)).unwrap_or("nonfoil")
 }
 
 #[derive(sqlx::FromRow)]
@@ -1248,9 +1380,20 @@ async fn get_deck(State(st): State<AppState>, CurrentUser(user): CurrentUser, Pa
     let choices = printing_choices_for(&st.pool, &unprinted).await?;
     let mana = produced_mana(&st.pool, &cards.iter().map(|c| c.oracle_id.as_str()).collect::<Vec<_>>()).await?;
     let buylist = buylist_value(&st.pool, &cards, &by_oracle, container_id.as_deref()).await?;
+    // Each card's printing, as the page shows it and exports name it, and that printing's price.
+    let printings: Vec<Option<PrintRef>> = cards
+        .iter()
+        .map(|c| {
+            let mine = by_oracle.get(c.oracle_id.as_str()).map(Vec::as_slice).unwrap_or_default();
+            deck_printing(mine, container_id.as_deref(), chosen.get(&c.oracle_id), choices.get(&c.oracle_id).map(Vec::as_slice).unwrap_or_default())
+        })
+        .collect();
+    let wanted: Vec<(&str, &PrintRef)> = cards.iter().zip(&printings).filter_map(|(c, p)| Some((c.oracle_id.as_str(), p.as_ref()?))).collect();
+    let printing_prices = crate::deck_prices::printing_prices(&st.pool, &wanted).await?;
+    let printings_value = crate::deck_prices::at_printings(cards.iter().zip(&printings).map(|(c, p)| (c.qty, &c.board, c.oracle_id.as_str(), p.as_ref())), &printing_prices, "deck");
     let mut entries = Vec::new();
     let mut totals = OwnershipTotals::default();
-    for c in cards {
+    for (c, printing) in cards.into_iter().zip(printings) {
         let mine: Vec<&crate::collection::Item> = by_oracle.get(c.oracle_id.as_str()).cloned().unwrap_or_default();
         let owned: i64 = mine.iter().filter(|i| !i.proxy).map(|i| i.qty).sum();
         let proxies: i64 = mine.iter().filter(|i| i.proxy).map(|i| i.qty).sum();
@@ -1317,19 +1460,27 @@ async fn get_deck(State(st): State<AppState>, CurrentUser(user): CurrentUser, Pa
             }
         }
         let card = card_info.get(&c.oracle_id).cloned();
-        // Exports need a collector number, so a set alone doesn't count.
-        let chosen_print = chosen.get(&c.oracle_id).and_then(|p| p.collector_number.clone().map(|n| (p, n))).map(|(p, n)| PrintRef {
-            set_code: p.set_code.clone(),
-            collector_number: n,
-            finish: p.finish.clone(),
-            from: "chosen",
-        });
-        let printing = match owned_printing(&mine, container_id.as_deref()).or(chosen_print) {
-            Some(p) => Some(p),
-            None => paper_printing(choices.get(&c.oracle_id).map(Vec::as_slice).unwrap_or_default()),
+        // Like the cheapest price, the sideboard's printings aren't priced.
+        let (printing_usd, printing_price_date) = match printing.as_ref().filter(|_| c.board != Board::Side).and_then(|p| crate::deck_prices::printing_price(&printing_prices, &c.oracle_id, p)) {
+            Some((usd, date)) => (Some(usd), Some(date)),
+            None => (None, None),
         };
         let produced_mana = mana.get(&c.oracle_id).cloned().flatten();
-        entries.push(DeckEntry { entry: c, card, owned, in_deck_container, proxies, locations, needed, cheapest_usd, cheapest_printing, printing, produced_mana });
+        entries.push(DeckEntry {
+            entry: c,
+            card,
+            owned,
+            in_deck_container,
+            proxies,
+            locations,
+            needed,
+            cheapest_usd,
+            cheapest_printing,
+            printing,
+            printing_usd,
+            printing_price_date,
+            produced_mana,
+        });
     }
     // The Considering list: each card's facts and whether you own it, and nothing more.
     let maybe = if maybe.is_empty() {
@@ -1354,6 +1505,7 @@ async fn get_deck(State(st): State<AppState>, CurrentUser(user): CurrentUser, Pa
     }
     Ok(Json(DeckView {
         singles_value,
+        printings_value,
         id,
         name,
         container_id,

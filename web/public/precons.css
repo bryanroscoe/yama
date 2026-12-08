@@ -665,6 +665,12 @@ textarea {
 .price-pair .result-value {
   font-size:40px
 }
+.price-trio {
+  grid-template-columns:repeat(3, minmax(0, 1fr))
+}
+.price-trio .result-value {
+  font-size:32px
+}
 details {
   border-top:1px solid var(--line);
   padding:16px 0
@@ -1131,6 +1137,15 @@ dd {
   }
   .price-pair .result-value {
     font-size:36px
+  }
+  .price-trio {
+    grid-template-columns:1fr 1fr
+  }
+  .price-trio > :first-child {
+    grid-column:1 / -1
+  }
+  .price-trio .result-value {
+    font-size:30px
   }
   .price-pair small {
     font-size:10px

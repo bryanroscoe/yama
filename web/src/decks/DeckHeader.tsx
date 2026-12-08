@@ -42,6 +42,24 @@ export function deckStatus(d: Pick<DeckView, "id" | "parent_id" | "configuration
   return { tone: "good", pill: "Ready to play", line: `Commander-legal. ${real}` };
 }
 
+/** The Value tile: the deck at its printings, with what it costs at the cheapest printings in the
+ *  note (Bryan, 8 Dec 2026: "$2,000 but it might only cost like $100 if it was cheaper printings").
+ *  A server from before both totals gives the cheapest alone, labelled so. */
+export function valueTile(deck: Pick<DeckView, "singles_value" | "printings_value">): { big: string; note: string } {
+  const cheap = deck.singles_value;
+  const at = deck.printings_value;
+  const partial = (v: { usd: number | null; unpriced_copies: number } | undefined) => (v?.usd != null && v.unpriced_copies > 0 ? `, partial (${v.unpriced_copies} without a price)` : "");
+  const day = at?.newest_date ?? cheap?.newest_date;
+  const source = day ? `${cheap?.source || at?.source}, ${shortDate(day)}` : "Market, singles";
+  if (!at) {
+    return { big: cheap?.usd != null ? usd(cheap.usd) : "No price", note: [`At the cheapest printings${partial(cheap)}`, source].join(". ") };
+  }
+  return {
+    big: at.usd != null ? usd(at.usd) : "No price",
+    note: [`At its printings${partial(at)}`, `${cheap?.usd != null ? usd(cheap.usd) : "No price"} at the cheapest${partial(cheap)}`, source].join(". "),
+  };
+}
+
 /** "3 wins in 7 games", or null before the first game. */
 export function recordLine(s: Pick<DeckSummary, "games" | "wins"> | undefined): { big: string; line: string } {
   if (!s?.games) return { big: "0", line: "No games yet" };
@@ -51,7 +69,7 @@ export function recordLine(s: Pick<DeckSummary, "games" | "wins"> | undefined): 
 
 /** The three tiles on the hero's right (under it on a phone). Each opens its detail. */
 export function DeckTiles({ deck, summary, measures, hrefFor }: { deck: DeckView; summary: DeckSummary | undefined; measures: number | null; hrefFor: (tab: string) => string }) {
-  const value = deck.singles_value;
+  const value = valueTile(deck);
   const rec = recordLine(summary);
   const declared = deck.bracket;
   const measured = measures != null ? `measures ${measures}` : null;
@@ -66,10 +84,8 @@ export function DeckTiles({ deck, summary, measures, hrefFor }: { deck: DeckView
       </Link>
       <Link className="deck-head-tile" to={hrefFor("stats")}>
         <span className="deck-head-tile-label">Value</span>
-        <b className="num">{value?.usd != null ? usd(value.usd) : "No price"}</b>
-        <span className="deck-head-tile-note">
-          {[value?.usd != null && value.unpriced_copies > 0 ? `Partial, ${value.unpriced_copies} without a price` : null, value?.newest_date ? `${value.source}, ${shortDate(value.newest_date)}` : "Market, singles"].filter(Boolean).join(". ")}
-        </span>
+        <b className="num">{value.big}</b>
+        <span className="deck-head-tile-note">{value.note}</span>
       </Link>
       <Link className="deck-head-tile" to={hrefFor("history")}>
         <span className="deck-head-tile-label">Record</span>

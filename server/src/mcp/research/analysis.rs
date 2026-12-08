@@ -132,7 +132,27 @@ pub async fn analyze(st: &AppState, user: &User, args: &Value) -> AppResult<Valu
             *target.entry(id.clone()).or_default() += i.qty;
         }
     }
-    for c in list.cards.iter().filter(|c| c.board != Board::Side) {
+    // A saved deck's printings, as its page names them (your copy, the list's, else Yama's); a
+    // pasted list is read by name only, so it has none of its own.
+    let printed = match &list.deck_id {
+        Some(id) => {
+            let container: Option<String> = sqlx::query_scalar("SELECT container_id FROM decks WHERE id = ? AND owner_id = ?")
+                .bind(id)
+                .bind(&user.id)
+                .fetch_one(&st.pool)
+                .await?;
+            let deck = crate::decks::OwnDeck { id, container_id: container.as_deref(), cards: &list.cards };
+            Some(crate::decks::deck_printings(&st.pool, &user.id, std::slice::from_ref(&deck)).await?)
+        }
+        None => None,
+    };
+    let its_printing = |at: usize| printed.as_ref().and_then(|p| p.printings.first()?.get(at)?.as_ref());
+    for (at, c) in list.cards.iter().enumerate().filter(|(_, c)| c.board != Board::Side) {
+        let its = its_printing(at).map(|p| {
+            let price = printed.as_ref().and_then(|x| crate::deck_prices::printing_price(&x.prices, &c.oracle_id, p));
+            json!({"set": p.set_code, "collector_number": p.collector_number, "finish": p.finish, "from": p.from,
+                "usd": price.as_ref().map(|x| x.0), "price_date": price.map(|x| x.1)})
+        });
         let Some(card) = info.get(&c.oracle_id) else {
             missing += c.qty;
             needed_missing += c.qty;
@@ -162,8 +182,24 @@ pub async fn analyze(st: &AppState, user: &User, args: &Value) -> AppResult<Valu
             needed_missing += needed;
         }
         rows.push(json!({"name": c.name, "quantity": c.qty, "board": c.board, "owned_real": owned, "covered_by_proxies": proxies,
-            "needed": needed, "cheapest_nonfoil_usd": usd, "price_date": date, "printing": printing}));
+            "needed": needed, "cheapest_nonfoil_usd": usd, "price_date": date, "printing": printing, "its_printing": its}));
     }
+    let at_printings = printed.as_ref().map(|p| {
+        crate::deck_prices::at_printings(
+            list.cards.iter().zip(p.printings.first().map(Vec::as_slice).unwrap_or_default()).map(|(c, x)| (c.qty, &c.board, c.oracle_id.as_str(), x.as_ref())),
+            &p.prices,
+            "deck",
+        )
+    });
+    let cheapest_value = crate::deck_prices::SinglesValue {
+        usd: (priced > 0).then(|| round(total)),
+        priced_copies: priced,
+        unpriced_copies: missing,
+        oldest_date: dates.first().cloned(),
+        newest_date: dates.last().cloned(),
+        source: crate::deck_prices::MARKET_SOURCE,
+    };
+    let summary = crate::deck_prices::totals_text(at_printings.as_ref(), &cheapest_value);
     let total_cards: i64 = list
         .cards
         .iter()
@@ -214,18 +250,19 @@ pub async fn analyze(st: &AppState, user: &User, args: &Value) -> AppResult<Valu
         "commander_record": commander_record,
         "computer_plan": computer_plan,
         "commander_record_note": "The commander's record over every list recorded under it on the public sources Yama reads (/commanders): share of games won, stock and tuned lists and all pod sizes together, so compare it with `typical` (the middle placed commander), not 25%. `place` ranks it among the `placed` commanders with `min_games` or more games. It describes the commander, not this list, and isn't part of the power level.",
-        "analysis": power, "analysis_note": "Yama's unofficial deck analysis, as the deck page and shared deck page show it: each card earns points for what its text does in categories under five vectors (Speed, Consistency, Interaction, Mana base, Threats; 0-100, about 40 a typical stock precon and 75 a typical Bracket 4 build), Commander Spellbook's combos from the stored check add to Threats (a saved version only; combos.checked says whether there was one), and the weighted vectors map to the older 1-10 power-level scale with a ± margin and caps. Card quality (`quality`: how widely Commander decks play the nonland cards, from Scryfall's EDHREC rank, with the deck's colors) moves the level up to a point toward its own `reading`; `moved` says how far. Popularity isn't proof a card is strong. The margin starts at a measured ±0.7; `confidence` says how complete the inputs were (high: every card read with a combo check), not how right the score is. `bracket` holds two readings kept apart: `plays_like` [low, high], the brackets power ± margin reaches, and `rules`, the least bracket Wizards' card rules allow (Game Changers, and what the Spellbook check flags, listed in `flags`; null when it can't be read). A list can be Bracket 3 by the rules and still play like Bracket 2. Card-text signals, not played performance; other sites' numbers aren't directly comparable.",
+        "analysis": power, "analysis_note": "The deck's market value is in market.summary (at its printings and at the cheapest printings); say it beside the power level when asked what a deck is. Yama's unofficial deck analysis, as the deck page and shared deck page show it: each card earns points for what its text does in categories under five vectors (Speed, Consistency, Interaction, Mana base, Threats; 0-100, about 40 a typical stock precon and 75 a typical Bracket 4 build), Commander Spellbook's combos from the stored check add to Threats (a saved version only; combos.checked says whether there was one), and the weighted vectors map to the older 1-10 power-level scale with a ± margin and caps. Card quality (`quality`: how widely Commander decks play the nonland cards, from Scryfall's EDHREC rank, with the deck's colors) moves the level up to a point toward its own `reading`; `moved` says how far. Popularity isn't proof a card is strong. The margin starts at a measured ±0.7; `confidence` says how complete the inputs were (high: every card read with a combo check), not how right the score is. `bracket` holds two readings kept apart: `plays_like` [low, high], the brackets power ± margin reaches, and `rules`, the least bracket Wizards' card rules allow (Game Changers, and what the Spellbook check flags, listed in `flags`; null when it can't be read). A list can be Bracket 3 by the rules and still play like Bracket 2. Card-text signals, not played performance; other sites' numbers aren't directly comparable.",
         "statistics": {"cards": total_cards,"lands": stats.lands,"nonlands": stats.nonlands,"curve_0_through_7_plus": stats.curve.map(|(c, o)| c + o),
             "average_mana_value": stats.average_mana_value().map(round),
             "average_nonland_mana_value": stats.average_nonland_mana_value().map(round), "colored_pips": stats.pips,
             "potential_land_access": stats.sources.as_ref().map_or(Value::Null, |s| json!(s)), "lands_without_mana_data": stats.lands_without_mana_data,
             "mana_note": "Pips count hybrid colors separately. Land access includes land faces and fetch targets; these are descriptive counts, not a castability verdict."},
         "inferred_roles": roles, "role_note": "Text-based hints may overlap or miss conditional effects. Review Oracle text; absence here is not proof of a role gap.",
-        "market": {"source": "Scryfall / TCGplayer market", "known_subtotal_usd": (priced>0).then(|| round(total)), "priced_copies":priced,
+        "market": {"summary": summary, "source": "Scryfall / TCGplayer market", "known_subtotal_usd": (priced>0).then(|| round(total)), "priced_copies":priced,
             "missing_copies":missing,"cost_to_finish_known_usd": (needed_priced>0).then(|| round(needed_total)),"needed_without_price":needed_missing,
             "oldest_price_date":dates.first(),"newest_price_date":dates.last(),"budget_usd":budget,
             "budget_status": budget.map(|b| if total > b {"over_budget"} else if missing > 0 || !list.unknown.is_empty() {"unknown_missing_prices"} else {"within_budget"}),
-            "note":"Nonfoil paper market references, including basics. Ownership across the collection is not proof that copies are free to move. Missing prices stay unknown; no store stock or quote is implied."},
+            "at_its_printings": at_printings,
+            "note":"Two market totals of the commander and main deck. known_subtotal_usd (with priced_copies, missing_copies and the dates) is the list at the cheapest printings: each card at its cheapest eligible nonfoil paper printing, basics included; cost_to_finish_known_usd and budget_status use it. at_its_printings is the list at its own printings, each card at the printing the deck names in that printing's finish (each card's its_printing: your copy's printing, then the printing the imported list named, then the printing Yama shows; own_copies, listed_copies and default_copies count which), null for a pasted list, which is read by name only. Say both when stating what a deck costs: a deck can cost far more at its printings than at the cheapest. Ownership across the collection is not proof that copies are free to move. Missing prices stay unknown; these are market references, not store quotes, buylist offers or resale value."},
         "cards": rows, "list": exported(&list.cards)}),
     )
 }

@@ -85,6 +85,8 @@ export function DeckCardsTab({
   const counts = showCounts(rows);
   const groups = useMemo(() => cardGroups(rows, show, groupBy, sort), [rows, show, groupBy, sort]);
   const total = priceOf(rows, show);
+  // Your deck's own printings have their own prices (not the Check a deck page's pasted list).
+  const ownPrinting = rows.some((r) => r.entry.printing_usd !== undefined);
   // A phone keeps the layout, grouping and sort behind one "View" button, so the cards start
   // near the top; a laptop shows them all (cards-tab.css).
   const [viewOpen, setViewOpen] = useState(false);
@@ -157,7 +159,7 @@ export function DeckCardsTab({
           {groups.length > 0 && !(valueShown && show === "all") && (
             <span className="cards-total">
               <b className="num">{total.usd != null ? usd(total.usd) : "No price"}</b>
-              <span className="dim">{total.unpriced ? `${copies(total.unpriced)} without a price. ` : ""}{priceLine}</span>
+              <span className="dim">At the cheapest printings. {total.unpriced ? `${copies(total.unpriced)} without a price. ` : ""}{priceLine}</span>
             </span>
           )}
           <CopyButton text={shownText(rows, show)} label="Copy the list" className="cards-copy" />
@@ -279,7 +281,8 @@ export function DeckCardsTab({
                   <th scope="col">Mana value</th>
                   {!plain && <th scope="col">Copy</th>}
                   <th scope="col">Cheapest printing</th>
-                  <th scope="col" className="num">Price</th>
+                  <th scope="col" className="num">{ownPrinting ? "At the cheapest" : "Price"}</th>
+                  {ownPrinting && <th scope="col" className="num">At its printing</th>}
                 </tr>
               </thead>
               <tbody>
@@ -308,6 +311,18 @@ export function DeckCardsTab({
                         {r.entry.cheapest_usd != null ? usd(r.entry.cheapest_usd * n) : <span className="dim">No price</span>}
                         {older(r) && <span className="dim cards-older"> {older(r)}</span>}
                       </td>
+                      {ownPrinting && (
+                        <td className="num">
+                          {r.entry.printing_usd != null ? usd(r.entry.printing_usd * n) : <span className="dim">No price</span>}
+                          {r.entry.printing && r.entry.board !== "side" && (
+                            <span className="dim cards-older">
+                              {" "}
+                              {printingLabel(r.entry.printing)}
+                              {r.entry.printing.finish !== "nonfoil" ? `, ${r.entry.printing.finish}` : ""}
+                            </span>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

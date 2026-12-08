@@ -61,7 +61,7 @@ describe("the Cards tab's total", () => {
     renderToStaticMarkup(<DeckCardsTab deck={deck} controls={{ ...controls("list"), show }} outAt={new Set()} atBracket={null} status={() => null} onOpen={() => {}} valueShown={valueShown} />);
 
   it("prices what is showing, with the source and date", () => {
-    expect(tab("all")).toMatch(/class="cards-total"><b class="num">\$25\.00<\/b><span class="dim">TCGplayer market via Scryfall, Nov 11</);
+    expect(tab("all")).toMatch(/class="cards-total"><b class="num">\$25\.00<\/b><span class="dim">At the cheapest printings\. TCGplayer market via Scryfall, Nov 11</);
     expect(tab("proxy")).toMatch(/class="cards-total"><b class="num">\$1\.00</);
   });
 

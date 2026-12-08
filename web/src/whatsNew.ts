@@ -15,6 +15,18 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-08-deck-price-two-ways",
+    date: "2026-12-08",
+    title: "A deck's price at its printings and at the cheapest printings",
+    items: [
+      "Wherever Yama prices a deck it now gives two totals: the deck at its own printings and the deck at the cheapest printings. A deck can cost $2,000 at its printings and $100 at the cheapest.",
+      "Your deck's printings are your own copies', else the printings the list you imported named, else the printing Yama shows for the card, each in its own finish. The Table view on a deck's Cards tab prices each card both ways.",
+      "Precons are priced at the box's printings (each card's printing in the precon's own set) beside the cheapest printings and the sealed deck. A shared deck's page prices the printings it shows. A list you paste into Check a deck has no printings of its own, so it gets the cheapest printings alone.",
+      "Both are TCGplayer market prices via Scryfall, dated: a card with no price is counted, never $0. Neither is a store quote or a buylist offer.",
+    ],
+    link: { to: "/decks", label: "Open Decks" },
+  },
+  {
     id: "2026-12-08-reserve-list",
     date: "2026-12-08",
     title: "See which cards won't be reprinted, and when each was printed",

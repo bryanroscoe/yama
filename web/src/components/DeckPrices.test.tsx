@@ -1,15 +1,17 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { BuylistReferences, DeckPrices, OwnershipValue } from "./DeckPrices";
-import type { SinglesValue } from "../api";
+import { BuylistReferences, DeckPrices, OwnershipValue, SinglesAmount, SinglesPrice, singlesSourceLine } from "./DeckPrices";
+import { valueTile } from "../decks/DeckHeader";
+import type { PrintingsValue, SinglesValue } from "../api";
 
 const value: SinglesValue = { usd: 4.25, priced_copies: 31, unpriced_copies: 2, oldest_date: "2026-10-25", newest_date: "2026-10-26", source: "TCGplayer market via Scryfall" };
+const atIts: PrintingsValue = { usd: 2009, priced_copies: 33, unpriced_copies: 0, oldest_date: "2026-10-26", newest_date: "2026-10-26", source: "TCGplayer market via Scryfall", basis: "deck", own_copies: 1, listed_copies: 2, default_copies: 30 };
 
 describe("deck market prices", () => {
   it("shows partial singles value with its contributing date range and separate sealed price", () => {
     const html = renderToStaticMarkup(<DeckPrices singles={value} precon sealed={{ product_id: 488296, product_name: "Riders of Rohan", usd: 81.13, price_date: "2026-10-26", source: "TCGplayer market via TCGCSV", url: "https://www.tcgplayer.com/product/488296" }} />);
     expect(html).toContain("$4.25");
-    expect(html).toContain("partial: 2 copies without a price");
+    expect(html).toContain("Partial: 2 copies without a price");
     expect(html).toContain("Oct 25 to Oct 26");
     expect(html).toContain("$81.13");
     expect(html).toContain("TCGplayer market via TCGCSV");
@@ -42,6 +44,41 @@ describe("deck market prices", () => {
   });
 });
 
+
+describe("a deck's two totals", () => {
+  it("says the deck at its printings beside the cheapest printings, each labelled", () => {
+    const html = renderToStaticMarkup(<DeckPrices singles={value} printings={atIts} />);
+    expect(html).toContain("At its printings");
+    expect(html).toContain("$2,009.00");
+    expect(html).toContain("Your copies&#x27; printings for 1 copy, the printings the list names for 2 copies, Yama&#x27;s usual printing for 30 copies.");
+    expect(html).toContain("At the cheapest printings");
+    expect(html).toContain("$4.25");
+    expect(html).toContain("not store quotes or buylist offers");
+    const box = renderToStaticMarkup(<DeckPrices singles={value} printings={{ ...atIts, basis: "box", own_copies: 0 }} precon />);
+    expect(box).toContain("At the box&#x27;s printings");
+    expect(box).toContain("The printing in the precon&#x27;s own set for 2 copies");
+  });
+
+  it("gives a pasted list the cheapest printings alone and says why", () => {
+    const html = renderToStaticMarkup(<DeckPrices singles={value} pasted />);
+    expect(html).not.toContain("At its printings");
+    expect(html).toContain("A pasted list is read by name");
+  });
+
+  it("labels both on a line, a tile and the deck's Value tile", () => {
+    expect(renderToStaticMarkup(<SinglesPrice value={value} at={{ ...atIts, basis: "box" }} />)).toContain("in singles at the box&#x27;s printings, <b>$4.25</b> (partial: 2 copies without a price) at the cheapest printings");
+    expect(renderToStaticMarkup(<SinglesPrice value={value} />)).toContain("in singles at the cheapest printings");
+    const tile = renderToStaticMarkup(<SinglesAmount value={value} at={atIts} />);
+    expect(tile).toContain("<b>$2,009.00</b>");
+    expect(tile).toContain("$4.25, partial cheapest");
+    expect(singlesSourceLine([value], [atIts])).toBe("Deck prices are what the singles cost at each deck's printings, then at the cheapest printings: TCGplayer market via Scryfall, Oct 25 to Oct 26. Partial means some cards have no price.");
+    expect(valueTile({ singles_value: value, printings_value: atIts })).toEqual({ big: "$2,009.00", note: "At its printings. $4.25 at the cheapest, partial (2 without a price). TCGplayer market via Scryfall, Oct 26" });
+    // A server from before both totals: the cheapest alone, labelled so.
+    expect(valueTile({ singles_value: value })).toEqual({ big: "$4.25", note: "At the cheapest printings, partial (2 without a price). TCGplayer market via Scryfall, Oct 26" });
+    // Unknown stays unknown, never $0.
+    expect(valueTile({ singles_value: { ...value, usd: null }, printings_value: { ...atIts, usd: null } }).big).toBe("No price");
+  });
+});
 
 describe("BuylistReferences", () => {
   const b = {

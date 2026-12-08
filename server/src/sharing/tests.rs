@@ -1048,7 +1048,10 @@ async fn a_shared_deck_page_says_what_the_deck_page_says() {
     assert!(body.contains("Bracket 3 declared") && body.contains("Upgraded"));
     assert!(body.contains("Not checked yet"));
     assert!(body.contains("Deck stats") && body.contains("Mana curve"));
-    assert!(body.contains("$3.75") && body.contains("in singles"), "{body}");
+    // Both totals: these cards have no printing Yama can name (no default printing here), so at
+    // these printings they're unknown, never $0; at the cheapest printings they're $3.75.
+    assert!(body.contains("At these printings</span><span class=\"result-value\">No price</span><small>2 copies without a price."), "{body}");
+    assert!(body.contains("At the cheapest printings</span><span class=\"result-value\">$3.75</span>"), "{body}");
     assert!(body.contains("id=\"layout-stacks\"") && body.contains("public-stack-card"));
     assert!(!body.contains("Simulated games"), "no plan, no lab results");
     assert!(body.contains("Reserve List flags aren't loaded"), "unknown flags aren't read as none");

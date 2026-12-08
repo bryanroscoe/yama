@@ -43,7 +43,7 @@ export function DeckStatsTab({ deck: d, onCard }: { deck: DeckView; onCard: OnCa
       <OnlineSection deckId={d.id} versionId={d.version_id} onCard={onCard} />
       {analysis.data && <PowerOverTime view={analysis.data} />}
       <div className="stats-panel stats-value">
-        <DeckPrices singles={d.singles_value} ownership={d.ownership} buylist={d.buylist} />
+        <DeckPrices singles={d.singles_value} printings={d.printings_value} ownership={d.ownership} buylist={d.buylist} />
         <BuyDeck cards={d.cards} />
       </div>
       <DeckResults deckId={d.id} versionId={d.version_id} />

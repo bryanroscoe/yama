@@ -1,11 +1,26 @@
 //! List replacement values and separately identified sealed products. No seller/stock claims.
+//!
+//! A deck's singles have two market totals (Bryan, 8 Dec 2026: "I want to make sure that we say
+//! a deck costs $2,000 but it might only cost like $100 if it was cheaper printings"):
+//! - [`singles`], **at the cheapest printings**: each card at its cheapest eligible printing
+//!   ([`query_cheapest`]), the same whoever owns the list. What the list costs to put together.
+//! - [`at_printings`], **at its printings**: each card at the printing the deck names for it, in
+//!   that printing's finish ([`PrintingsValue::basis`] says whose printings those are).
+//!
+//! Both are TCGplayer market prices via Scryfall, dated, with unpriced copies counted (a missing
+//! price stays missing, never $0). Neither is a store quote or a buylist offer (AGENTS.md, deck
+//! valuation).
+use crate::decks::{Board, PrintRef};
 use crate::error::AppResult;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::SqlitePool;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
-#[derive(Debug, Clone, Default, Serialize)]
+/// The source both singles totals name.
+pub const MARKET_SOURCE: &str = "TCGplayer market via Scryfall";
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct SinglesValue {
     pub usd: Option<f64>,
     pub priced_copies: i64,
@@ -97,33 +112,298 @@ async fn query_cheapest(pool: &SqlitePool, only: Option<String>) -> AppResult<Ha
         .collect())
 }
 
+/// The list at the cheapest printings: each commander and main-deck copy at its card's cheapest
+/// eligible printing (`prices`, from [`prices_for`]).
 pub fn singles(cards: &Value, prices: &Prices) -> SinglesValue {
-    let mut result = SinglesValue {
-        source: "TCGplayer market via Scryfall",
-        ..Default::default()
-    };
-    let mut total = 0.0;
+    let mut total = Total::default();
     if let Ok(lines) = serde_json::from_value::<Vec<Line>>(cards.clone()) {
         for c in lines.into_iter().filter(|c| c.board != "side" && c.qty > 0) {
             match c.oracle_id.as_ref().and_then(|id| prices.get(id)) {
-                Some((usd, date)) => {
-                    result.priced_copies += c.qty;
-                    total += usd * c.qty as f64;
-                    if result.oldest_date.as_ref().is_none_or(|d| date < d) {
-                        result.oldest_date = Some(date.clone());
-                    }
-                    if result.newest_date.as_ref().is_none_or(|d| date > d) {
-                        result.newest_date = Some(date.clone());
-                    }
-                }
-                None => result.unpriced_copies += c.qty,
+                Some((usd, date)) => total.add(c.qty, *usd, date),
+                None => total.value.unpriced_copies += c.qty,
             }
         }
     }
-    if result.priced_copies > 0 {
-        result.usd = Some((total * 100.0).round() / 100.0);
+    total.finish()
+}
+
+/// A running singles total: the sum, the copies with and without a price and the dates.
+#[derive(Default)]
+struct Total {
+    value: SinglesValue,
+    sum: f64,
+}
+
+impl Total {
+    fn add(&mut self, qty: i64, usd: f64, date: &str) {
+        let v = &mut self.value;
+        v.priced_copies += qty;
+        self.sum += usd * qty as f64;
+        if v.oldest_date.as_deref().is_none_or(|d| date < d) {
+            v.oldest_date = Some(date.to_string());
+        }
+        if v.newest_date.as_deref().is_none_or(|d| date > d) {
+            v.newest_date = Some(date.to_string());
+        }
     }
-    result
+
+    fn finish(mut self) -> SinglesValue {
+        self.value.source = MARKET_SOURCE;
+        if self.value.priced_copies > 0 {
+            self.value.usd = Some((self.sum * 100.0).round() / 100.0);
+        }
+        self.value
+    }
+}
+
+/// A deck at its own printings: each commander and main-deck copy at the market price of the
+/// printing the deck names for it, in that printing's finish. Shown beside [`SinglesValue`] (the
+/// cheapest printings), never in place of it.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct PrintingsValue {
+    #[serde(flatten)]
+    pub value: SinglesValue,
+    /// Whose printings these are:
+    /// - "deck": the owner's own deck. A card's printing is their copy's (a real one before a
+    ///   proxy, the one in the deck's box first), else the printing the imported list named, else
+    ///   the paper printing Yama names for it (`decks::paper_printing`). The deck page and its
+    ///   exports name the same printing.
+    /// - "shared": a shared deck's page, the printing it shows for each card: the one the list
+    ///   names, else the owner's real copy when their collection is shared, else Yama's.
+    /// - "box": a precon, the printing in the box: the card's printing in the precon's own set
+    ///   (the English one with the lowest collector number, in its usual finish), else Yama's.
+    pub basis: &'static str,
+    /// Copies priced at the printing of a copy the owner has.
+    pub own_copies: i64,
+    /// Copies priced at the printing the list names: an imported list's, or a precon's own set.
+    pub listed_copies: i64,
+    /// Copies priced at the printing Yama picks for a card the deck names none for.
+    pub default_copies: i64,
+}
+
+/// One printing's market prices by finish, from Scryfall's newest file, with that file's date.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrintingPrice {
+    pub usd: Option<f64>,
+    pub usd_foil: Option<f64>,
+    pub usd_etched: Option<f64>,
+    pub date: String,
+}
+
+impl PrintingPrice {
+    /// The price for a copy in this finish. No price in that finish is unknown: another finish's
+    /// price never stands in for it.
+    pub fn for_finish(&self, finish: &str) -> Option<f64> {
+        match finish {
+            "foil" => self.usd_foil,
+            "etched" => self.usd_etched,
+            _ => self.usd,
+        }
+        .filter(|p| p.is_finite() && *p >= 0.0)
+    }
+}
+
+/// Printing prices by (oracle id, set code in lower case, collector number).
+pub type PrintingPrices = HashMap<(String, String, String), PrintingPrice>;
+
+/// The market prices of these printings of these cards (oracle id, set code, collector number).
+/// Where Scryfall has a set and number in several languages, the English printing's price (a
+/// price reference for the printing; a copy's language and condition aren't priced), else another
+/// language's that has one. A printing Yama has no price for is left out.
+///
+/// A slice, not an iterator: a borrowing closure held across the query fails axum's Send check.
+pub async fn printing_prices(pool: &SqlitePool, printings: &[(&str, &PrintRef)]) -> AppResult<PrintingPrices> {
+    let keys: BTreeSet<(String, String, String)> = printings.iter().map(|(oracle, p)| key(oracle, p)).collect();
+    if keys.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let keys = serde_json::to_string(&keys.iter().map(|(o, s, n)| [o, s, n]).collect::<Vec<_>>()).map_err(anyhow::Error::from)?;
+    let rows: Vec<(String, String, String, Option<f64>, Option<f64>, Option<f64>, String)> = sqlx::query_as(
+        "SELECT p.oracle_id, p.set_code, p.collector_number, pl.usd, pl.usd_foil, pl.usd_etched, pl.date
+         FROM json_each(?) j
+         JOIN printings p ON p.set_code = json_extract(j.value, '$[1]') AND p.collector_number = json_extract(j.value, '$[2]')
+           AND p.oracle_id = json_extract(j.value, '$[0]')
+         JOIN price_latest pl ON pl.scryfall_id = p.scryfall_id
+         ORDER BY (pl.usd IS NULL AND pl.usd_foil IS NULL AND pl.usd_etched IS NULL), p.lang <> 'en', p.scryfall_id",
+    )
+    .bind(keys)
+    .fetch_all(pool)
+    .await?;
+    let mut out = HashMap::new();
+    for (oracle, set, number, usd, usd_foil, usd_etched, date) in rows {
+        out.entry((oracle, set.to_lowercase(), number)).or_insert(PrintingPrice { usd, usd_foil, usd_etched, date });
+    }
+    Ok(out)
+}
+
+fn key(oracle: &str, p: &PrintRef) -> (String, String, String) {
+    (oracle.to_string(), p.set_code.to_lowercase(), p.collector_number.clone())
+}
+
+/// The price of one copy of a card at the printing named for it, with the price's date.
+pub fn printing_price(prices: &PrintingPrices, oracle: &str, p: &PrintRef) -> Option<(f64, String)> {
+    let found = prices.get(&key(oracle, p))?;
+    Some((found.for_finish(&p.finish)?, found.date.clone()))
+}
+
+/// One line of a list for [`at_printings`]: its copies, board, card and the printing named for it.
+pub type PricedLine<'a> = (i64, &'a Board, &'a str, Option<&'a PrintRef>);
+
+/// The list at its printings: each commander and main-deck line's copies at the price of the
+/// printing named for it (with `from` saying whose printing it is), from [`printing_prices`]. A
+/// line with no printing, or whose printing has no price in its finish, counts as unpriced.
+pub fn at_printings<'a>(lines: impl IntoIterator<Item = PricedLine<'a>>, prices: &PrintingPrices, basis: &'static str) -> PrintingsValue {
+    let mut total = Total::default();
+    let (mut own, mut listed, mut default) = (0, 0, 0);
+    for (qty, board, oracle, print) in lines {
+        if *board == Board::Side || qty <= 0 {
+            continue;
+        }
+        match print.map(|p| p.from) {
+            Some("owned") => own += qty,
+            Some("chosen" | "box") => listed += qty,
+            Some(_) => default += qty,
+            None => {}
+        }
+        match print.and_then(|p| printing_price(prices, oracle, p)) {
+            Some((usd, date)) => total.add(qty, usd, &date),
+            None => total.value.unpriced_copies += qty,
+        }
+    }
+    PrintingsValue { value: total.finish(), basis, own_copies: own, listed_copies: listed, default_copies: default }
+}
+
+/// Whose printings a [`PrintingsValue`] priced, in words: "your copies' printings for 60 copies,
+/// the printings the list names for 10, Yama's usual printing for 30".
+pub fn printings_basis_text(v: &PrintingsValue) -> String {
+    let copies = |n: i64| if n == 1 { "1 copy".to_string() } else { format!("{n} copies") };
+    let parts: Vec<String> = [
+        (v.own_copies, "your copies' printings"),
+        (v.listed_copies, if v.basis == "box" { "the box's printings (its own set)" } else { "the printings the list names" }),
+        (v.default_copies, "Yama's usual printing (the one it shows and exports)"),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, what)| format!("{what} for {}", copies(n)))
+    .collect();
+    parts.join(", ")
+}
+
+/// Both totals in a sentence for an assistant, each with what it counts:
+/// "$2,012.40 at its printings (...) and $104.10 at the cheapest printings (...). TCGplayer
+/// market via Scryfall, 2026-12-06 to 2026-12-08; market references, not store quotes or
+/// buylist offers." `at` is `None` where a list has no printings of its own (a pasted list).
+pub fn totals_text(at: Option<&PrintingsValue>, cheapest: &SinglesValue) -> String {
+    let amount = |v: &SinglesValue| v.usd.map_or_else(|| "no price".to_string(), |u| format!("${u:.2}"));
+    let copies = |n: i64| if n == 1 { "1 copy".to_string() } else { format!("{n} copies") };
+    let counted = |v: &SinglesValue| match (v.priced_copies, v.unpriced_copies) {
+        (_, 0) => "every copy priced".to_string(),
+        (0, n) => format!("no price for any of {}", copies(n)),
+        (p, n) => format!("partial: {} priced, {n} without a price", copies(p)),
+    };
+    let mut out = String::new();
+    let mut dates: Vec<&str> = vec![];
+    if let Some(at) = at {
+        out.push_str(&format!("{} at its printings ({}; {})", amount(&at.value), counted(&at.value), printings_basis_text(at)));
+        dates.extend(at.value.oldest_date.as_deref());
+        dates.extend(at.value.newest_date.as_deref());
+        out.push_str(" and ");
+    }
+    out.push_str(&format!("{} at the cheapest printings ({})", amount(cheapest), counted(cheapest)));
+    dates.extend(cheapest.oldest_date.as_deref());
+    dates.extend(cheapest.newest_date.as_deref());
+    dates.sort_unstable();
+    let when = match (dates.first(), dates.last()) {
+        (Some(a), Some(b)) if a != b => format!(", {a} to {b}"),
+        (Some(a), _) => format!(", {a}"),
+        _ => String::new(),
+    };
+    out.push_str(&format!(". {MARKET_SOURCE}{when}; market references, not store quotes or buylist offers."));
+    out
+}
+
+/// A precon list's cards, for [`box_printings`].
+pub struct BoxList<'a> {
+    pub set_code: &'a str,
+    pub cards: &'a [crate::lab::PreconCard],
+}
+
+/// Each precon card's printing in the box, by (precon set code in lower case, oracle id): the
+/// card's printing in the precon's own set (Yama's stock lists keep no printings; a Commander
+/// precon's cards are printed in its set): the English one with the lowest collector number, in
+/// its usual finish (nonfoil when it has one). A card the set doesn't print in English (basics
+/// from the main set, say) gets the paper printing Yama names for it, as a deck that names none
+/// does.
+pub async fn box_printings(pool: &SqlitePool, lists: &[BoxList<'_>]) -> AppResult<HashMap<(String, String), PrintRef>> {
+    let wanted: BTreeSet<(String, String)> = lists
+        .iter()
+        .flat_map(|l| l.cards.iter().filter_map(|c| c.oracle_id.clone()).map(|o| (l.set_code.to_lowercase(), o)))
+        .collect();
+    let mut out: HashMap<(String, String), PrintRef> = HashMap::new();
+    if wanted.is_empty() {
+        return Ok(out);
+    }
+    let sets: BTreeSet<&str> = wanted.iter().map(|(s, _)| s.as_str()).collect();
+    let rows: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT p.set_code, p.oracle_id, p.collector_number, p.finishes FROM printings p
+         WHERE p.set_code IN (SELECT value FROM json_each(?)) AND p.lang = 'en'",
+    )
+    .bind(serde_json::to_string(&sets).map_err(anyhow::Error::from)?)
+    .fetch_all(pool)
+    .await?;
+    // The lowest collector number by its digits first ("9" before "10"), then as written.
+    let order = |n: &str| {
+        let digits: String = n.chars().take_while(char::is_ascii_digit).collect();
+        (digits.parse::<u64>().unwrap_or(u64::MAX), n.len(), n.to_string())
+    };
+    let mut best: HashMap<(String, String), (String, String)> = HashMap::new();
+    for (set, oracle, number, finishes) in rows {
+        let key = (set.to_lowercase(), oracle);
+        if !wanted.contains(&key) {
+            continue;
+        }
+        match best.get(&key) {
+            Some((n, _)) if order(n) <= order(&number) => {}
+            _ => {
+                best.insert(key, (number, finishes));
+            }
+        }
+    }
+    for ((set, oracle), (number, finishes)) in best {
+        let finish = crate::decks::plain_finish_of(&finishes).to_string();
+        out.insert((set.clone(), oracle), PrintRef { set_code: set, collector_number: number, finish, from: "box" });
+    }
+    let missing: BTreeSet<&str> = wanted.iter().filter(|k| !out.contains_key(*k)).map(|(_, o)| o.as_str()).collect();
+    let choices = crate::decks::printing_choices_for(pool, &missing.into_iter().collect::<Vec<_>>()).await?;
+    for key in &wanted {
+        if !out.contains_key(key)
+            && let Some(p) = crate::decks::paper_printing(choices.get(&key.1).map(Vec::as_slice).unwrap_or_default())
+        {
+            out.insert(key.clone(), p);
+        }
+    }
+    Ok(out)
+}
+
+/// The precon lists at the box's printings ([`box_printings`]), by the index in `lists`.
+pub async fn box_values(pool: &SqlitePool, lists: &[BoxList<'_>]) -> AppResult<Vec<PrintingsValue>> {
+    let prints = box_printings(pool, lists).await?;
+    let wanted: Vec<(&str, &PrintRef)> = prints.iter().map(|((_, oracle), p)| (oracle.as_str(), p)).collect();
+    let prices = printing_prices(pool, &wanted).await?;
+    Ok(lists
+        .iter()
+        .map(|l| {
+            let set = l.set_code.to_lowercase();
+            at_printings(
+                l.cards.iter().map(|c| {
+                    let oracle = c.oracle_id.as_deref().unwrap_or_default();
+                    (i64::from(c.qty), &c.board, oracle, c.oracle_id.as_ref().and_then(|o| prints.get(&(set.clone(), o.clone()))))
+                }),
+                &prices,
+                "box",
+            )
+        })
+        .collect())
 }
 
 pub async fn sealed(pool: &SqlitePool) -> AppResult<HashMap<String, SealedPrice>> {
@@ -483,6 +763,160 @@ mod tests {
         let (_, list) =
             crate::testutil::send(&app, Method::GET, "/api/decks", Some(&other), None).await;
         assert_eq!(list, json!([]));
+    }
+
+    #[test]
+    fn at_printings_prices_each_copy_at_its_own_printing_and_finish() {
+        let print = |set: &str, n: &str, finish: &str, from: &'static str| PrintRef { set_code: set.into(), collector_number: n.into(), finish: finish.into(), from };
+        let prices: PrintingPrices = HashMap::from([
+            (("a".into(), "ltc".into(), "1".into()), PrintingPrice { usd: Some(1.0), usd_foil: Some(40.0), usd_etched: None, date: "2026-12-07".into() }),
+            (("b".into(), "cmd".into(), "2".into()), PrintingPrice { usd: Some(0.5), usd_foil: None, usd_etched: None, date: "2026-12-08".into() }),
+        ]);
+        // A set code in capitals finds its printing; a finish with no price is unknown, never
+        // another finish's price; the sideboard and a card with no printing aren't priced.
+        let foil = print("LTC", "1", "foil", "owned");
+        let etched = print("ltc", "1", "etched", "chosen");
+        let plain = print("cmd", "2", "nonfoil", "default");
+        let v = at_printings(
+            [
+                (1, &Board::Commander, "a", Some(&foil)),
+                (2, &Board::Main, "a", Some(&etched)),
+                (30, &Board::Main, "b", Some(&plain)),
+                (4, &Board::Side, "b", Some(&plain)),
+                (1, &Board::Main, "c", None),
+                // Another card's printing number is never this card's price.
+                (1, &Board::Main, "c", Some(&plain)),
+            ],
+            &prices,
+            "deck",
+        );
+        assert_eq!(v.value.usd, Some(55.0));
+        assert_eq!((v.value.priced_copies, v.value.unpriced_copies), (31, 4));
+        assert_eq!((v.own_copies, v.listed_copies, v.default_copies), (1, 2, 31));
+        assert_eq!((v.value.oldest_date.as_deref(), v.value.newest_date.as_deref()), (Some("2026-12-07"), Some("2026-12-08")));
+        assert_eq!((v.basis, v.value.source), ("deck", MARKET_SOURCE));
+        let none = at_printings([(100, &Board::Main, "a", None)], &prices, "deck");
+        assert_eq!((none.value.usd, none.value.unpriced_copies), (None, 100));
+        let text = totals_text(Some(&v), &SinglesValue { usd: Some(3.0), priced_copies: 34, unpriced_copies: 0, oldest_date: Some("2026-12-08".into()), newest_date: Some("2026-12-08".into()), source: MARKET_SOURCE });
+        assert!(text.starts_with("$55.00 at its printings (partial: 31 copies priced, 4 without a price; your copies' printings for 1 copy, the printings the list names for 2 copies, Yama's usual printing"), "{text}");
+        assert!(text.contains("and $3.00 at the cheapest printings (every copy priced). TCGplayer market via Scryfall, 2026-12-07 to 2026-12-08; market references, not store quotes or buylist offers."), "{text}");
+    }
+
+    /// A card, its printings and their prices, for the tests below: (scryfall id, oracle id, set,
+    /// number, language, finishes, nonfoil price, foil price).
+    async fn seed_printings(pool: &SqlitePool, rows: &[(&str, &str, &str, &str, &str, &str, Option<f64>, Option<f64>)]) {
+        for (id, oracle, set, number, lang, finishes, usd, foil) in rows {
+            sqlx::query("INSERT OR IGNORE INTO cards (oracle_id, name, layout, color_identity, colors, cmc, updated_at) VALUES (?, ?, 'normal', '', '', 0, '2026-12-01')")
+                .bind(oracle)
+                .bind(oracle)
+                .execute(pool)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, finishes, digital, set_type, released_at, updated_at) VALUES (?, ?, ?, ?, 'Set', ?, ?, ?, 0, 'commander', '2026-01-01', '2026-12-01')")
+                .bind(id)
+                .bind(oracle)
+                .bind(oracle)
+                .bind(set)
+                .bind(number)
+                .bind(lang)
+                .bind(finishes)
+                .execute(pool)
+                .await
+                .unwrap();
+            if usd.is_some() || foil.is_some() {
+                sqlx::query("INSERT INTO price_snapshots (scryfall_id, date, usd, usd_foil) VALUES (?, '2026-12-08', ?, ?)").bind(id).bind(usd).bind(foil).execute(pool).await.unwrap();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_precon_is_priced_at_its_own_set_and_at_the_cheapest_printings() {
+        let pool = crate::db::test_pool().await;
+        seed_printings(
+            &pool,
+            &[
+                ("sol-ltc", "sol", "ltc", "10", "en", r#"["nonfoil","foil"]"#, Some(1.5), Some(3.0)),
+                // The collector-booster variant numbers higher; a Japanese printing shares the number.
+                ("sol-ltc-ext", "sol", "ltc", "350", "en", r#"["nonfoil","foil"]"#, Some(9.0), Some(20.0)),
+                ("sol-ltc-ja", "sol", "ltc", "10", "ja", r#"["nonfoil"]"#, Some(50.0), None),
+                ("sol-cmd", "sol", "cmd", "1", "en", r#"["nonfoil"]"#, Some(0.8), None),
+                // A face commander printed foil only in the box.
+                ("cmdr-ltc", "cmdr", "ltc", "2", "en", r#"["foil"]"#, None, Some(12.0)),
+                ("cmdr-c99", "cmdr", "c99", "5", "en", r#"["nonfoil"]"#, Some(4.0), None),
+                // A basic the set doesn't print: Yama's usual printing.
+                ("island-ltr", "island", "ltr", "262", "en", r#"["nonfoil","foil"]"#, Some(0.25), Some(1.0)),
+            ],
+        )
+        .await;
+        let card = |id: Option<&str>, qty: u32, board: Board| crate::lab::PreconCard { name: id.unwrap_or("Unknown").into(), oracle_id: id.map(String::from), qty, board };
+        let cards = vec![card(Some("cmdr"), 1, Board::Commander), card(Some("sol"), 1, Board::Main), card(Some("island"), 30, Board::Main), card(None, 1, Board::Main)];
+        let at_box = box_values(&pool, &[BoxList { set_code: "LTC", cards: &cards }]).await.unwrap().remove(0);
+        assert_eq!(at_box.value.usd, Some(21.0), "12 for the foil commander, 1.50 for LTC 10 in English, 30 at 0.25");
+        assert_eq!((at_box.value.priced_copies, at_box.value.unpriced_copies), (32, 1));
+        assert_eq!((at_box.basis, at_box.listed_copies, at_box.default_copies, at_box.own_copies), ("box", 2, 30, 0));
+        let cheapest = singles(&serde_json::to_value(&cards).unwrap(), &prices(&pool).await.unwrap());
+        assert_eq!(cheapest.usd, Some(12.3), "4 + 0.80 + 30 at 0.25");
+        // The English printing's price for a set and number, never a missing finish's neighbour.
+        let print = |set: &str, n: &str| PrintRef { set_code: set.into(), collector_number: n.into(), finish: "nonfoil".into(), from: "box" };
+        let (sol, cmdr, none) = (print("LTC", "10"), print("ltc", "2"), print("ltc", "999"));
+        let p = printing_prices(&pool, &[("sol", &sol), ("cmdr", &cmdr), ("sol", &none), ("sol", &cmdr)]).await.unwrap();
+        assert_eq!(printing_price(&p, "sol", &sol), Some((1.5, "2026-12-08".into())));
+        assert_eq!(printing_price(&p, "cmdr", &cmdr), None, "no nonfoil price for a foil-only printing");
+        assert_eq!(p.len(), 2, "no price for a printing Yama doesn't have, or another card's number");
+    }
+
+    #[tokio::test]
+    async fn a_deck_is_priced_at_its_printings_beside_the_cheapest() {
+        use crate::decks::{Board, DeckCard};
+        use axum::http::{Method, StatusCode};
+        let (app, pool) = crate::testutil::app().await;
+        let (owner, token) = crate::testutil::user(&pool, "owner@example.com").await;
+        let (_, other) = crate::testutil::user(&pool, "other@example.com").await;
+        seed_printings(
+            &pool,
+            &[
+                ("sol-cmd", "sol", "cmd", "1", "en", r#"["nonfoil"]"#, Some(0.8), None),
+                ("sol-lea", "sol", "lea", "270", "en", r#"["nonfoil"]"#, Some(2000.0), None),
+                ("bolt-m10", "bolt", "m10", "146", "en", r#"["nonfoil","foil"]"#, Some(1.0), Some(5.0)),
+                ("bolt-2x2", "bolt", "2x2", "117", "en", r#"["nonfoil","foil"]"#, Some(0.5), Some(2.5)),
+                ("cmdr-c99", "cmdr", "c99", "5", "en", r#"["nonfoil"]"#, Some(4.0), None),
+            ],
+        )
+        .await;
+        let line = |id: &str, qty: i64, board: Board| DeckCard { oracle_id: id.into(), name: id.into(), qty, board };
+        let cards = vec![line("cmdr", 1, Board::Commander), line("sol", 1, Board::Main), line("bolt", 1, Board::Main), line("sol", 1, Board::Side)];
+        let id = crate::decks::create_deck_with_cards(&pool, &owner, "Pricey", None, cards.clone()).await.unwrap();
+        // Their own Sol Ring is an Alpha one; the list names a foil Bolt; the commander has neither.
+        sqlx::query("INSERT INTO collection_items (id, owner_id, scryfall_id, qty, condition, finish, lang, altered, signed, misprint, proxy, created_at, updated_at) VALUES ('alpha', ?, 'sol-lea', 1, 'NM', 'nonfoil', 'en', 0, 0, 0, 0, 'now', 'now')")
+            .bind(&owner)
+            .execute(&pool)
+            .await
+            .unwrap();
+        crate::deck_import::save_prints(&pool, &id, &[crate::deck_import::DeckPrint { oracle_id: "bolt".into(), set_code: "M10".into(), collector_number: Some("146".into()), finish: "foil".into(), proxy: false }])
+            .await
+            .unwrap();
+        let (status, detail) = crate::testutil::send(&app, Method::GET, &format!("/api/decks/{id}"), Some(&token), None).await;
+        assert_eq!(status, StatusCode::OK);
+        let at = &detail["printings_value"];
+        assert_eq!(at["usd"], 2009.0, "2000 for their Alpha Sol Ring, 5 for the foil Bolt, 4 for the commander");
+        assert_eq!((at["basis"].as_str(), at["own_copies"].as_i64(), at["listed_copies"].as_i64(), at["default_copies"].as_i64()), (Some("deck"), Some(1), Some(1), Some(1)));
+        assert_eq!(detail["singles_value"]["usd"], 5.3, "0.80 + 0.50 + 4 at the cheapest printings");
+        let bolt = detail["cards"].as_array().unwrap().iter().find(|c| c["oracle_id"] == "bolt").unwrap();
+        assert_eq!((bolt["printing_usd"].as_f64(), bolt["printing_price_date"].as_str()), (Some(5.0), Some("2026-12-08")));
+        let side = detail["cards"].as_array().unwrap().iter().find(|c| c["oracle_id"] == "sol" && c["board"] == "side").unwrap();
+        assert!(side["printing_usd"].is_null(), "the sideboard isn't priced");
+        // The deck list says the same, and nobody else sees either.
+        let (_, list) = crate::testutil::send(&app, Method::GET, "/api/decks", Some(&token), None).await;
+        assert_eq!(list[0]["printings_value"], detail["printings_value"]);
+        assert_eq!(list[0]["singles_value"], detail["singles_value"]);
+        let (status, _) = crate::testutil::send(&app, Method::GET, &format!("/api/decks/{id}"), Some(&other), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        // What the assistant's get_deck says: both, from the same prices.
+        let (cheapest, at) = crate::decks::deck_values(&pool, &owner, &id, &cards).await.unwrap();
+        assert_eq!((cheapest.usd, at.value.usd), (Some(5.3), Some(2009.0)));
+        let text = totals_text(Some(&at), &cheapest);
+        assert!(text.starts_with("$2009.00 at its printings (every copy priced; your copies' printings for 1 copy"), "{text}");
+        assert!(text.contains("and $5.30 at the cheapest printings (every copy priced)"), "{text}");
     }
 
     #[tokio::test]

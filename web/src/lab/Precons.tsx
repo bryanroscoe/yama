@@ -417,7 +417,7 @@ export function PreconsPage() {
                     <b>{p.name}</b> <Pips identity={p.color_identity} />
                   </Link>
                   <span className="dim small">Upgradeability: <UpgradeabilitySummary value={p.upgradeability} /></span>
-                  <span className="dim small"><SinglesPrice value={p.singles_value} />. Sealed: {usd(p.sealed_price?.usd)}{p.sealed_price ? `, ${p.sealed_price.source}, ${shortDate(p.sealed_price.price_date)}` : ""}</span>
+                  <span className="dim small"><SinglesPrice value={p.singles_value} at={p.printings_value} />. Sealed: {usd(p.sealed_price?.usd)}{p.sealed_price ? `, ${p.sealed_price.source}, ${shortDate(p.sealed_price.price_date)}` : ""}</span>
                   {r?.p4_field != null && <WinBar value={r.p4_field} lo={r.p4_lo} hi={r.p4_hi} max={max} few={isFew} label={rateAria(p.name, r, level)} />}
                   <span className={`lab-card-games${isFew ? " few" : ""}`}>
                     <ConfidenceMark confidence={r?.confidence} name={p.name} method={run?.confidence?.method} />
@@ -576,7 +576,7 @@ function TableRow({ p, max, level, method }: { p: PreconItem; max: number; level
           {p.commanders.join(" and ")}. {p.set_name ?? p.set_code}
           {p.set_name ? ` (${p.set_code})` : ""}, {year(p.released) ?? "no date"}
         </span>
-        <span className="sub"><SinglesPrice value={p.singles_value} />. Sealed: {usd(p.sealed_price?.usd)}{p.sealed_price ? `, ${p.sealed_price.source}, ${shortDate(p.sealed_price.price_date)}` : ""}</span>
+        <span className="sub"><SinglesPrice value={p.singles_value} at={p.printings_value} />. Sealed: {usd(p.sealed_price?.usd)}{p.sealed_price ? `, ${p.sealed_price.source}, ${shortDate(p.sealed_price.price_date)}` : ""}</span>
       </td>
       <td className="bar">
         {r?.p4_field != null ? (

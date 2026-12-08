@@ -101,6 +101,19 @@ async fn analysis_keeps_prices_unknown_and_ownership_private() {
             .await
             .is_err()
     );
+    // A pasted list is read by name only: the cheapest printings alone, said so. A saved deck
+    // also has its own printings (here Yama's usual printing for each card), and get_deck says both.
+    assert!(result["market"]["at_its_printings"].is_null());
+    assert!(result["market"]["summary"].as_str().unwrap().starts_with("$2.00 at the cheapest printings (partial: 1 copy priced, 99 without a price)"), "{}", result["market"]["summary"]);
+    let saved = analysis::analyze(&st, &me, &json!({"deck":mine})).await.unwrap();
+    let at = &saved["market"]["at_its_printings"];
+    assert_eq!((at["usd"].as_f64(), at["basis"].as_str(), at["default_copies"].as_i64(), at["unpriced_copies"].as_i64()), (Some(2.0), Some("deck"), Some(100), Some(99)));
+    let commander = saved["cards"].as_array().unwrap().iter().find(|c| c["name"] == "Test Commander").unwrap();
+    assert_eq!((commander["its_printing"]["set"].as_str(), commander["its_printing"]["usd"].as_f64()), (Some("tst"), Some(2.0)));
+    assert!(saved["market"]["summary"].as_str().unwrap().contains("at its printings"));
+    let text = tools::call(&st, &me, &Via::Key, "get_deck", &json!({"deck": mine})).await.unwrap();
+    assert!(text.contains("Market value of the commander and main deck: $2.00 at its printings"), "{text}");
+    assert!(text.contains("and $2.00 at the cheapest printings"), "{text}");
 }
 
 #[tokio::test]

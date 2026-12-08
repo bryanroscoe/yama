@@ -76,7 +76,7 @@ function PreconDetailBody({ id }: { id: string | undefined }) {
       </ArtPanel>
       <Actions precon={p} />
       <UpgradeabilitySection value={p.upgradeability} />
-      <DeckPrices singles={p.singles_value} sealed={p.sealed_price} precon />
+      <DeckPrices singles={p.singles_value} printings={p.printings_value} sealed={p.sealed_price} precon />
 
       <section>
         <h2>Simulated rating</h2>

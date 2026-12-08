@@ -214,7 +214,7 @@ pub(super) async fn deck(State(st): State<AppState>, address: ClientAddress, hea
         body.push_str(&crate::public_page::sim_panel(run, key, &x.sim_states, x.sim_matches));
     }
     body.push_str(&crate::public_page::stats_panel(&x.stats));
-    body.push_str(&crate::public_page::singles_panel(&x.singles));
+    body.push_str(&crate::public_page::singles_panel(&x.printings, &x.singles));
     body.push_str("</div>");
     write!(body, "<p class=\"report-link\"><a href=\"/d/{}/report\" rel=\"nofollow\">Report this deck</a></p>", e(&d.token)).unwrap();
     let description = format!("{}{}, a Commander deck shared on Yama.", d.name, if d.commanders.is_empty() { String::new() } else { format!(" ({})", d.commanders.join(" and ")) });
