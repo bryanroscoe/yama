@@ -20,6 +20,10 @@ export function ratingInputs(d: RatingDetail): string[] {
     out.push(d.price_usd != null ? `Price read: ${usd(d.price_usd)}, its cheapest paper printing's market price on ${shortDate(d.price_date) ?? "an unknown date"} (TCGplayer, through Scryfall).` : "No market price recorded, so it's read as $0.50.");
     out.push(`${d.combos === 1 ? "1 two-card combo" : `${count(d.combos)} two-card combos`} on Commander Spellbook; ${d.precon_printings === 1 ? "1 printing" : `${count(d.precon_printings)} printings`} in Commander precons.`);
   }
+  if (d.estimate != null) {
+    const near = (d.looks_like ?? []).map((l) => `${l.name} (${Math.round(l.closeness * 100)}% alike, rated ${Math.floor(l.rating)})`);
+    out.push(`Estimate from what it plays like: ${Math.floor(d.estimate)}${near.length ? `. Closest established cards: ${near.join(", ")}` : ""}.`);
+  }
   out.push(`Rated ${shortDate(d.computed_at.slice(0, 10)) ?? d.computed_at.slice(0, 10)}, method ${d.method}.`);
   return out;
 }
@@ -39,7 +43,8 @@ export function CardRating({ mark, rank, detail }: { mark: Mark | null | undefin
           </p>
           <p>
             For its first 16 weeks a card's rank is read for its age: where cards of that rank and age ended up. Looks playable marks a new card whose rank points into
-            the top 5,000. It's demand, not a test of strength, and it doesn't know your deck.
+            the top 5,000. Before a card has a rank, it gets an estimate instead: what the established cards it plays most like (Scryfall's role tags and its rules
+            text) and cards of its kind rate. It's demand, not a test of strength, and it doesn't know your deck.
           </p>
           {detail && (
             <ul>
@@ -51,7 +56,7 @@ export function CardRating({ mark, rank, detail }: { mark: Mark | null | undefin
         </HelpPopover>
       </div>
       {mark?.why && <p className="cp-rating-why">{mark.why}</p>}
-      {mark?.rating != null && <RatingCredit className="cp-rating-credit" />}
+      {(mark?.rating != null || mark?.estimate != null) && <RatingCredit className="cp-rating-credit" />}
     </section>
   );
 }

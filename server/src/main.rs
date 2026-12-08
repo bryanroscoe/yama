@@ -261,7 +261,8 @@ async fn main() -> anyhow::Result<()> {
             let oracle = flag_value(&args, "--oracle").map(PathBuf::from);
             let default = flag_value(&args, "--default").map(PathBuf::from);
             let rulings = flag_value(&args, "--rulings").map(PathBuf::from);
-            cards::import::run(&pool, &cfg, oracle, default, rulings).await?;
+            let tags = flag_value(&args, "--tags").map(PathBuf::from);
+            cards::import::run(&pool, &cfg, oracle, default, rulings, tags).await?;
             // New artworks for the scanner, once its bundle is here (scan_art.rs).
             if cfg.scan_supplement && !cfg.offline && scan::is_ready(&scan::bundle_dir(&cfg.data_dir)) {
                 match scan_art::run(&pool, &cfg.data_dir, scan_art::scryfall_fetch(routes::http_client()), None, &Default::default()).await {

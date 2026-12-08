@@ -28,7 +28,7 @@ Running Yama needs the permission described in [LICENSE](../LICENSE).
 ```sh
 cp .env.example .env                         # set YAMA_ADMIN_EMAILS to your email; keep YAMA_DEV_LOGIN=1
 cargo build -p yama-server
-./target/debug/yama-server import-cards      # about 2 minutes: Scryfall bulk data and rulings (~110 MB, deleted after)
+./target/debug/yama-server import-cards      # about 2 minutes: Scryfall bulk data, role tags and rulings (~120 MB, deleted after)
 ./target/debug/yama-server serve             # API on http://127.0.0.1:8787
 
 npm install

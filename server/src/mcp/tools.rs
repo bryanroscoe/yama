@@ -2846,10 +2846,13 @@ pub(super) fn rating_fields(row: &mut Value, mark: Option<&crate::rating::Mark>)
     if let Some(d) = &m.releases_on {
         o.insert("releases_on".into(), json!(d));
     }
+    if let Some(e) = m.estimate {
+        o.insert("estimate".into(), json!(e));
+    }
 }
 
 /// The rating note every answer that carries ratings ends with.
-pub(super) const RATING_NOTE: &str = "rating (0-100) is Yama's card rating: how much players want the card in the decks that can run it, from Scryfall's EDHREC rank, color identity and market price, Commander Spellbook's two-card combos and the public commander records (tiers: top 80, strong 68, playable 55). A card under 16 weeks out (rating_status new) has its rank read for its age; looks_playable marks one whose rank points into the top 5,000. It is demand, not a test of strength, and it doesn't know the deck.";
+pub(super) const RATING_NOTE: &str = "rating (0-100) is Yama's card rating: how much players want the card in the decks that can run it, from Scryfall's EDHREC rank, color identity and market price, Commander Spellbook's two-card combos and the public commander records (tiers: top 80, strong 68, playable 55). A card under 16 weeks out (rating_status new) has its rank read for its age; looks_playable marks one whose rank points into the top 5,000. A card not out yet or not ranked yet has no rating but an estimate from the established cards it plays most like. It is demand, not a test of strength, and it doesn't know the deck.";
 
 async fn find_cards(pool: &SqlitePool, user: &User, args: &Value) -> AppResult<String> {
     let query = arg::text_max(args, "query", 1000)?;
@@ -2889,7 +2892,11 @@ fn rating_line(r: &crate::rating::Row) -> String {
     };
     let mut line = format!("{head}. {}", r.why);
     if r.looks_playable {
-        line.push_str(" Looks playable: read for its age, its rank points into the top 5,000.");
+        line.push_str(if r.rating.is_some() { " Looks playable: read for its age, its rank points into the top 5,000." } else { " Looks playable: its estimate is 55 or more." });
+    }
+    if let Some(e) = r.estimate {
+        let near: Vec<String> = r.looks_like.iter().flatten().map(|l| format!("{} ({:.2} close, rated {:.1})", l.name, l.closeness, l.rating)).collect();
+        line.push_str(&format!(" Look-alike estimate {e:.1}{}.", if near.is_empty() { String::new() } else { format!("; closest established cards: {}", near.join(", ")) }));
     }
     if let (Some(share), Some(read)) = (r.play_share, r.read_rank) {
         let price = match (r.price_usd, &r.price_date) {

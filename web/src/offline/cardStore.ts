@@ -213,6 +213,7 @@ export function ratingOf(q: OfflineRating): RatingMark {
     provisional: q.p === true,
     ...(q.wk != null ? { weeks_out: q.wk } : {}),
     ...(q.d ? { releases_on: q.d } : {}),
+    ...(q.es != null ? { estimate: q.es } : {}),
   };
 }
 

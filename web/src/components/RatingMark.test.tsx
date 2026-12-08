@@ -28,6 +28,11 @@ describe("the card rating's mark (8 Dec 2026)", () => {
     expect(markText(soon, true)).toBe("Not out yet");
     expect(markLabel(soon, null)).toBe("Not released yet, out Feb 5, 2027.");
     expect(markText({ status: "unranked", rating: null, tier: null, why: "" })).toBe("New");
+    // Before a rank, the look-alike estimate, said as one.
+    const estimated: Mark = { ...soon, estimate: 49.6, why: "Not released yet (Feb 5, 2027); plays like Open the Armory (Strong), so an estimate of 49." };
+    expect(markText(estimated, true)).toBe("Not out yet, estimate 49");
+    expect(markLabel(estimated, null)).toBe("Not released yet, out Feb 5, 2027. Estimated 49 of 100 from the cards it plays like.");
+    expect(markText({ ...estimated, looks_playable: true })).toBe("Looks playable");
   });
 
   it("tells a screen reader the rating, the rank and why", () => {

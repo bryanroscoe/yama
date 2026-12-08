@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashMap;
 
 fn day(s: &str) -> NaiveDate {
     NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
@@ -38,13 +39,14 @@ fn familiar(i: usize) -> Facts {
         usd_date: Some("2026-11-23".into()),
         precon_printings: precon,
         combos,
+        ..Facts::default()
     }
 }
 
 #[test]
 fn reproduces_the_prototype_on_its_own_inputs() {
     let facts: Vec<Facts> = (0..FAMILIAR.len()).map(familiar).collect();
-    let rows = compute(&facts, &ColorShares::fallback(), day("2026-11-23"), "now");
+    let rows = compute(&facts, &ColorShares::fallback(), &HashMap::new(), day("2026-11-23"), "now");
     for (i, row) in rows.iter().enumerate() {
         let (name, .., want) = FAMILIAR[i];
         let got = row.rating.unwrap();
@@ -144,17 +146,19 @@ fn a_hyped_first_week_card_isnt_rated_over_sol_ring() {
     f.rank = Some(1_000);
     f.usd = Some(5.0);
     f.first = Some(day("2026-12-03"));
-    let rows = compute(&[f, familiar(2)], &ColorShares::fallback(), day("2026-12-08"), "now");
+    let rows = compute(&[f, familiar(2)], &ColorShares::fallback(), &HashMap::new(), day("2026-12-08"), "now");
     assert_eq!(rows[0].status, "new");
-    assert!(rows[0].read_rank.unwrap() > 150, "{:?}", rows[0].read_rank);
-    assert!(rows[0].rating.unwrap() < rows[1].rating.unwrap(), "{:?} against Sol Ring's {:?}", rows[0].rating, rows[1].rating);
+    // Without the edge it read as #20 and rated 96.5. Here its only look-alike to read is Sol
+    // Ring, which lifts its estimate, and it still reads past #100 and under 90.
+    assert!(rows[0].read_rank.unwrap() > 100, "{:?}", rows[0].read_rank);
+    assert!(rows[0].rating.unwrap() < 90.0, "{:?} against Sol Ring's {:?}", rows[0].rating, rows[1].rating);
 }
 
 #[test]
 fn the_tier_goes_with_the_number_shown() {
     // Whatever the rounding, a rating of 80.0 or more is Top and one under it isn't.
     let facts: Vec<Facts> = (0..FAMILIAR.len()).map(familiar).collect();
-    for r in compute(&facts, &ColorShares::fallback(), day("2026-11-23"), "now") {
+    for r in compute(&facts, &ColorShares::fallback(), &HashMap::new(), day("2026-11-23"), "now") {
         let v = r.rating.unwrap();
         assert_eq!((v * 10.0).round() / 10.0, v, "one decimal");
         assert_eq!(r.tier.as_deref(), tier_of(v));
@@ -193,7 +197,7 @@ fn new_cards_get_their_place_in_their_release() {
     };
     let mut cards = vec![star_trek(0, 15_961), star_trek(1, 10_099), star_trek(2, 30_000), star_trek(3, 8_000)];
     cards[3].first_set = Some("Star Trek Commander".into());
-    let rows = compute(&cards, &ColorShares::fallback(), today, "now");
+    let rows = compute(&cards, &ColorShares::fallback(), &HashMap::new(), today, "now");
     let r = rows.iter().find(|r| r.oracle_id == "t0").unwrap();
     assert_eq!(r.status, "new");
     assert_eq!((r.set_place, r.set_size), (Some(3), Some(4)));
@@ -217,7 +221,7 @@ fn a_card_not_out_yet_says_when() {
     f.first = Some(day("2027-02-05"));
     f.rank = None;
     f.commander = Some("not_legal".into());
-    let rows = compute(&[f], &ColorShares::fallback(), day("2026-12-08"), "now");
+    let rows = compute(&[f], &ColorShares::fallback(), &HashMap::new(), day("2026-12-08"), "now");
     assert_eq!(rows[0].status, "prerelease");
     assert_eq!(rows[0].rating, None);
     assert_eq!(rows[0].why, "Not released yet (Feb 5, 2027).");
@@ -230,7 +234,7 @@ fn a_missing_price_stays_missing() {
     let mut f = familiar(9);
     f.usd = None;
     f.usd_date = None;
-    let rows = compute(&[f, familiar(9)], &ColorShares::fallback(), day("2026-11-23"), "now");
+    let rows = compute(&[f, familiar(9)], &ColorShares::fallback(), &HashMap::new(), day("2026-11-23"), "now");
     assert_eq!(rows[0].price_usd, None);
     assert_eq!(rows[0].price_date, None);
     assert!(rows[0].why.contains("no price"), "{}", rows[0].why);
@@ -254,7 +258,7 @@ fn the_reasons_read_as_people_say_them() {
     assert_eq!(ordinal(463), "463rd");
     assert_eq!(thousands(15961), "15,961");
     assert_eq!(thousands(462), "462");
-    let rows = compute(&[familiar(0), familiar(7), familiar(10)], &ColorShares::fallback(), day("2026-11-23"), "now");
+    let rows = compute(&[familiar(0), familiar(7), familiar(10)], &ColorShares::fallback(), &HashMap::new(), day("2026-11-23"), "now");
     assert_eq!(rows[0].why, "In about a quarter of blue decks.");
     assert_eq!(rows[1].why, "In about 22% of all decks; 33 precon printings count against it.");
     assert_eq!(rows[2].why, "In under 1% of all decks; its price counts as $60.");
@@ -327,4 +331,69 @@ async fn rebuilds_the_table_and_lists_carry_the_mark() {
     refresh(&pool).await.unwrap();
     let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM card_ratings").fetch_one(&pool).await.unwrap();
     assert_eq!(n, 3);
+}
+
+#[test]
+fn a_card_not_out_yet_is_estimated_from_what_it_plays_like() {
+    let today = day("2026-12-08");
+    let sorcery = |id: &str, name: &str, rank: i64, text: &str, first: &str| Facts {
+        oracle_id: id.into(),
+        name: name.into(),
+        type_line: "Sorcery".into(),
+        identity: identity_bits("W"),
+        commander: Some("legal".into()),
+        layout: Some("normal".into()),
+        rank: Some(rank),
+        first: Some(day(first)),
+        usd: Some(1.0),
+        usd_date: Some("2026-12-07".into()),
+        text: text.into(),
+        cmc: 2.0,
+        rarity: 2,
+        ..Facts::default()
+    };
+    let mut cards = vec![
+        sorcery("armory", "Open the Armory", 646, "Search your library for an Aura or Equipment card, reveal it, put it into your hand, then shuffle.", "2021-07-23"),
+        sorcery("bolt", "Lightning Bolt", 9000, "Lightning Bolt deals 3 damage to any target.", "1993-08-05"),
+        sorcery("shock", "Shock", 12000, "Shock deals 2 damage to any target.", "1997-10-14"),
+        sorcery("growth", "Rampant Growth", 30, "Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.", "2000-10-02"),
+    ];
+    let mut soon = sorcery("soon", "Federation Resupply", 1, "Search your library for an Aura, Equipment or Spacecraft card, reveal it, put it into your hand, then shuffle.", "2027-02-05");
+    soon.rank = None;
+    soon.commander = Some("not_legal".into());
+    cards.push(soon);
+    let mut tags = HashMap::new();
+    for (id, t) in [("armory", ["tutor-equipment", "tutor-to-hand"]), ("soon", ["tutor-equipment", "tutor-to-hand"]), ("growth", ["ramp", "tutor-to-battlefield"]), ("bolt", ["burn", "removal"]), ("shock", ["burn", "removal"])] {
+        tags.insert(id.to_string(), t.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    }
+    let rows = compute(&cards, &ColorShares::fallback(), &tags, today, "now");
+    let r = rows.iter().find(|r| r.oracle_id == "soon").unwrap();
+    assert_eq!((r.status.as_str(), r.rating), ("prerelease", None));
+    let near = &r.looks_like.as_ref().unwrap()[0];
+    assert_eq!(near.name, "Open the Armory");
+    assert!(near.closeness > 0.5, "{near:?}");
+    let armory = rows.iter().find(|r| r.oracle_id == "armory").unwrap();
+    assert_eq!(near.rating, armory.rating.unwrap());
+    // Half its near twin's rating, half its kind's (the four established two-mana rare sorceries).
+    let est = r.estimate.unwrap();
+    assert!(est > 40.0 && est < armory.rating.unwrap(), "{est}");
+    assert!(r.why.starts_with("Not released yet (Feb 5, 2027); plays like Open the Armory ("), "{}", r.why);
+    assert!(r.why.contains(", so an estimate of "), "{}", r.why);
+    let mark: Mark = serde_json::from_str(&r.mark).unwrap();
+    assert_eq!(mark.estimate, Some(est));
+}
+
+#[test]
+fn a_new_cards_line_reads_its_estimate_and_price() {
+    // Federation Resupply on 6 Dec 2026: #15,961 at 3.3 weeks, estimate 49 (index -2.25), $1.75:
+    // the plan's two-to-four-week line with all three says #6,649.
+    let read = predict_final_rank_with(3.3, 15_961, (49.0 - 94.0) / 20.0, Some(1.75));
+    assert!((6_550..6_800).contains(&read), "{read}");
+    // No price reads as the line's -1, a little lower than a real one.
+    assert!(predict_final_rank_with(3.3, 15_961, -2.25, None) > read);
+    // In the first fortnight price isn't in the line.
+    assert_eq!(predict_final_rank_with(1.0, 15_961, -2.25, None), predict_final_rank_with(1.0, 15_961, -2.25, Some(50.0)));
+    // Past the best early rank seen, the edge's factor holds, as without the estimate.
+    let hyped = predict_final_rank_with(1.0, 1_000, -1.0, Some(5.0));
+    assert!(hyped > 100, "{hyped}");
 }

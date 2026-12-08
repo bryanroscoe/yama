@@ -4,9 +4,10 @@ Status: stages 1 and 2 approved and built, 8 Dec 2026 (Bryan: "Every card that w
 should have the EDHrex in there probably too. I think that those news rules you said are probably
 pretty good. Can you go ahead?"). What was built, and how it measured on production's data, is in
 [docs/card-rating.md](../card-rating.md); ARCHITECTURE.md, "A rating for every card (8 December
-2026)", records the decision. This page stays as the research and the history. Still to build: the
-look-alike estimate ("The estimate", for cards not out yet and inside the new-card lines), Card
-Kingdom's buylist as a reason, and stages 3 and 4. Earlier: proposed, 23 Nov 2026; new cards added
+2026)", records the decision. This page stays as the research and the history. The look-alike
+estimate ("The estimate") was built the same day in a second PR, for cards not out yet or not
+ranked yet and inside the new-card lines. Still to build: Card Kingdom's buylist as a reason, and
+stages 3 and 4. Earlier: proposed, 23 Nov 2026; new cards added
 6 Dec 2026 ("New cards: rated by what they play like"), then backtested the same day on four years
 of archived Scryfall files, which changed how a new card's rating is read ("Backtest"); TopDeck.gg's
 cEDH data and Playgroup.gg's Card Atlas measured the same day ("Sources measured"); the EDHREC rank
@@ -724,6 +725,6 @@ useful to know too." That is his go on 5 and his yes to the recommendations on 1
    ([docs/card-rating.md](../card-rating.md)); stages 3 and 4 next.
 6. **New cards.** Answered 8 Dec 2026, as recommended: read a new card's rank for its age with the
    backtest's lines for its first 16 weeks, show its place in its own set, a Looks playable mark for
-   a predicted top 5,000, and "Not released yet" for a card still to come. Built with the lines on
-   the rank alone; the estimate inside them (and alone before a card has a rank), price from two
-   weeks, and Card Kingdom's buylist as a reason come with the look-alike estimate.
+   a predicted top 5,000, and "Not released yet" for a card still to come. Built that day, with the
+   estimate inside the lines (and alone before a card has a rank) and price from two weeks; Card
+   Kingdom's buylist as a reason is still to come.
