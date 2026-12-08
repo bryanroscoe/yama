@@ -619,7 +619,7 @@ pub(crate) fn singles_panel(at: &crate::deck_prices::PrintingsValue, cheapest: &
         )
     };
     format!(
-        "<section class=\"public-panel\" aria-labelledby=\"value-head\"><h2 id=\"value-head\">Market value</h2><div class=\"dstat-row\">{}{}</div><p class=\"dim\">At these printings, each card is priced at the printing this page names for it, in its finish. At the cheapest printings, each card is its cheapest eligible nonfoil paper printing: what the list costs to put together. Commanders and basics included, sideboard excluded. Market references, not a store quote or resale offer.</p></section>",
+        "<section class=\"public-panel\" aria-labelledby=\"value-head\"><h2 id=\"value-head\">Market value</h2><div class=\"dstat-row\">{}{}</div><p class=\"dim\">At these printings, each card is priced at the printing its list names, else at its owner’s own copies when they share their collection, each in its finish; a copy with neither counts at its cheapest printing. At the cheapest printings, each card is its cheapest eligible nonfoil paper printing: what the list costs to put together. Commanders and basics included, sideboard excluded. Market references, not a store quote or resale offer.</p></section>",
         figure("At these printings", &at.value),
         figure("At the cheapest printings", cheapest),
     )
