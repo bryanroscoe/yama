@@ -221,9 +221,10 @@ Looks playable when that reading points into the top 5,000; a card from a set st
 "Not released yet" with its date. A card with no rank yet (not out, or just out) gets an estimate
 from the established cards it plays most like, by Scryfall's role tags and its rules text, and from
 cards of its kind: "Not released yet (Feb 5, 2027); plays like Lion's Eye Diamond (Top), so an
-estimate of 64" (since 8 Dec 2026; the role tags are read daily). A card keeps that estimate until
-it is six months out: past 16 weeks it stands beside the rating without changing it, and the card
-page says "Still settling: under six months out; estimate 49 from the cards it plays like". Search
+estimate of 64" (since 8 Dec 2026; the role tags are read daily). A rated card keeps that estimate
+until it is six months out: past 16 weeks it stands beside the rating without changing it, and its
+reason says it as one ("In under 1% of white decks; estimate 49 from what it plays like, Open the
+Armory (Strong)."). Search
 and the collection sort by rating, and the MCP card and collection tools return it and sort by it.
 
 ### Release calendar

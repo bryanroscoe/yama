@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { RatingDetail, RatingMark } from "../api";
-import { CardRating, ratingInputs, settlingNote } from "./CardRating";
+import { CardRating, ratingInputs } from "./CardRating";
 
 // A card 22 weeks out (Kang the Conqueror's age on 8 Dec 2026): rated from its own rank, still
 // settling, with its look-alike estimate beside the rating.
@@ -9,7 +9,7 @@ const mark: RatingMark = {
   status: "rated",
   rating: 61.4,
   tier: "playable",
-  why: "In about a third of blue-black decks; plays like Open the Armory (Strong).",
+  why: "In under 1% of white decks; estimate 49 from what it plays like, Open the Armory (Strong).",
   provisional: true,
   estimate: 49.6,
 };
@@ -43,21 +43,19 @@ const detail = {
 
 describe("a rated card under six months out (8 Dec 2026)", () => {
   it("shows its estimate beside its own rating, said as an estimate", () => {
-    expect(settlingNote(mark)).toBe("Still settling: under six months out; estimate 49 from the cards it plays like");
     const html = renderToStaticMarkup(<CardRating mark={mark} rank={9000} detail={detail} />);
     expect(html).toContain("Playable 61");
-    expect(html).toContain("estimate 49 from the cards it plays like");
-    expect(html).toContain("plays like Open the Armory (Strong)");
+    expect(html).toContain("Still settling: under six months out");
+    expect(html).toContain('<p class="cp-rating-why">In under 1% of white decks; estimate 49 from what it plays like, Open the Armory (Strong).</p>');
   });
 
   it("says in its inputs that the estimate isn't part of the rating", () => {
     expect(ratingInputs(detail)).toContain("Estimate from what it plays like, beside its rating and not part of it: 49. Closest established cards: Open the Armory (62% alike, rated 70).");
   });
 
-  it("says only that it's settling when it has no estimate, and nothing past six months", () => {
-    expect(settlingNote({ ...mark, estimate: undefined })).toBe("Still settling: under six months out");
-    expect(settlingNote({ ...mark, provisional: false, estimate: undefined })).toBeNull();
-    // A new card's estimate is read into its rating already; its page says so in its reason.
-    expect(settlingNote({ ...mark, status: "new" })).toBeNull();
+  it("doesn't say a new card's estimate is apart from its rating: it is read into it", () => {
+    expect(ratingInputs({ ...detail, status: "new" }).find((l) => l.startsWith("Estimate"))).toBe(
+      "Estimate from what it plays like: 49. Closest established cards: Open the Armory (62% alike, rated 70).",
+    );
   });
 });

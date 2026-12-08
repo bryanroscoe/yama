@@ -24,9 +24,9 @@
 //! reached in the backtest on four years of archived Scryfall files ([`predict_final_rank`])
 //! takes the place of today's rank and the age share. Such a card is marked Looks playable when
 //! that rank is in the top 5,000 and today's isn't, and its place in its own release is kept.
-//! A card not out yet is marked so, with its release date. Every card under six months out, and
-//! every card not out yet, keeps the look-alike estimate ([`estimate`]); past 16 weeks it stands
-//! beside the rating and doesn't feed it.
+//! A card not out yet is marked so, with its release date. Every card with a row that is under six
+//! months out, and every card not out yet, has the look-alike estimate ([`estimate`]); past 16
+//! weeks it stands beside the rating and doesn't feed it.
 //!
 //! The table is derived: [`refresh`] rebuilds it whole after each card import and price update,
 //! and at startup when [`METHOD`] changed. Bump [`METHOD`] whenever a number in here changes;
@@ -70,8 +70,8 @@ pub const PLAYABLE: f64 = 55.0;
 pub const NEW_CARD_WEEKS: f64 = 16.0;
 /// Under this many months a rating is marked provisional: still settling.
 pub const PROVISIONAL_MONTHS: f64 = 6.0;
-/// A card this many months out or less keeps its look-alike estimate, beside its rating once
-/// it is past [`NEW_CARD_WEEKS`] (the plan's stage 1: "the estimate for every card under six
+/// A rated card under this many months out keeps its look-alike estimate, beside its rating
+/// once it is past [`NEW_CARD_WEEKS`] (the same six months as [`PROVISIONAL_MONTHS`]) (the plan's stage 1: "the estimate for every card under six
 /// months old"). `commander-decks`' box rule reads a new card's estimate as long
 /// (`piles.NEW_CARD_MONTHS`, months of 30.4375 days, as here).
 pub const ESTIMATE_MONTHS: f64 = 6.0;
@@ -578,7 +578,7 @@ fn blank_row(f: &Facts, status: Status, today: NaiveDate, at: &str) -> Row {
 fn rate(row: &mut Row, f: &Facts, shares: &ColorShares, rank: i64, today: NaiveDate, estimate: Option<f64>) {
     let days = f.first.map(|d| (today - d).num_days() as f64);
     let weeks = days.map(|d| d / 7.0);
-    let months = days.map(|d| d / 365.25 * 12.0);
+    let months = months_out(f, today);
     let color = shares.share(f.identity);
     let new = row.status == "new";
     let (read_rank, age) = match (new, weeks, estimate) {
@@ -789,9 +789,12 @@ pub fn why(row: &Row, identity: u8) -> String {
             } else if row.combos >= 5 {
                 s.push_str(&format!("; half of {} two-card combos", row.combos));
             }
-            // Under six months out it keeps its estimate, said as new cards say it.
-            if let Some(like) = row.estimate.and(row.plays_like()) {
-                s.push_str(&format!("; plays like {like}"));
+            // Under six months out it keeps its estimate, said as one: it isn't what the rating
+            // above reads.
+            match (row.estimate, row.plays_like()) {
+                (Some(e), Some(like)) => s.push_str(&format!("; estimate {} from what it plays like, {like}", e.floor())),
+                (Some(e), None) => s.push_str(&format!("; estimate {} from cards of its kind", e.floor())),
+                _ => {}
             }
             s.push('.');
             s

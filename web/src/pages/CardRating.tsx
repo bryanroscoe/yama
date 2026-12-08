@@ -5,7 +5,7 @@
 import { count, shortDate, usd } from "@yama/core";
 import type { RatingDetail, RatingMark as Mark } from "../api";
 import { HelpPopover } from "../components/HelpPopover";
-import { RatingCredit, RatingMark, whole } from "../components/RatingMark";
+import { RatingCredit, RatingMark } from "../components/RatingMark";
 
 const pct = (p: number) => (p >= 0.1 ? `${Math.round(p * 100)}%` : p >= 0.01 ? `${(p * 100).toFixed(1)}%` : "under 1%");
 
@@ -29,22 +29,13 @@ export function ratingInputs(d: RatingDetail): string[] {
   return out;
 }
 
-/** A rated card under six months out keeps its look-alike estimate beside its own rating: said as
- *  an estimate, never in place of the rating. */
-export function settlingNote(mark: Mark | null | undefined, detail?: RatingDetail | null): string | null {
-  if (!mark?.provisional || mark.status !== "rated") return null;
-  const est = whole(mark.estimate ?? detail?.estimate);
-  return `Still settling: under six months out${est != null ? `; estimate ${est} from the cards it plays like` : ""}`;
-}
-
 export function CardRating({ mark, rank, detail }: { mark: Mark | null | undefined; rank: number | null; detail?: RatingDetail | null }) {
   if (!mark && rank == null) return null;
-  const settling = settlingNote(mark, detail);
   return (
     <section className="cp-rating" aria-label="Rating">
       <div className="cp-rating-head">
         <RatingMark mark={mark} rank={rank} words />
-        {settling && <span className="dim">{settling}</span>}
+        {mark?.provisional && mark.status === "rated" && <span className="dim">Still settling: under six months out</span>}
         <HelpPopover label="how cards are rated">
           <p>
             Yama's rating says how much players want a card in the decks that can run it, from 0 to 100. Its EDHREC rank is turned into a share of the decks whose

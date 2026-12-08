@@ -462,7 +462,8 @@ fn a_rated_card_keeps_its_estimate_beside_its_rating_for_six_months() {
     assert!(!kang.looks_playable);
     // Said as new cards say it, and carried in the mark the lists, the offline copy and the
     // MCP read.
-    assert!(kang.why.starts_with("In ") && kang.why.contains(" decks; plays like Open the Armory (") && kang.why.ends_with(")."), "{}", kang.why);
+    let said = format!(" decks; estimate {} from what it plays like, Open the Armory (", est.floor());
+    assert!(kang.why.starts_with("In ") && kang.why.contains(&said) && kang.why.ends_with(")."), "{}", kang.why);
     let mark: Mark = serde_json::from_str(&kang.mark).unwrap();
     assert_eq!((mark.rating, mark.estimate), (kang.rating, Some(est)));
 
@@ -474,7 +475,7 @@ fn a_rated_card_keeps_its_estimate_beside_its_rating_for_six_months() {
     assert!(row("last").estimate.is_some());
     let past = row("past");
     assert_eq!((past.estimate.as_ref(), past.looks_like.as_ref(), past.provisional), (None, None, false));
-    assert!(!past.why.contains("plays like"), "{}", past.why);
+    assert!(!past.why.contains("estimate"), "{}", past.why);
     assert_eq!(serde_json::from_str::<Mark>(&past.mark).unwrap().estimate, None);
     // Established cards never carry one.
     assert_eq!(row("armory").estimate, None);
