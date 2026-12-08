@@ -742,7 +742,7 @@ pub(super) const TOOLS: &[Tool] = &[
         description: "Search Magic cards with Yama's Scryfall-style syntax: o:\"draw a card\", t:artifact, id<=rw \
                       (fits a Boros commander), mv<=3, f:commander (legal), is:gamechanger, -t:creature, or, \
                       parentheses, !\"Exact Name\". 60 cards at a time (next_cursor continues), each with cost, type, color \
-                      identity, Commander legality, Game Changer, Reserve List, printing history, EDHREC rank, card rating, a dated \
+                      identity, Commander legality, Game Changer, Reserve List, printing history, card rating, a dated \
                       market price (null when none is recorded) and how many copies they own.",
         schema: || {
             json!({

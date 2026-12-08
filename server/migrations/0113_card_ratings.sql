@@ -9,7 +9,7 @@ CREATE TABLE card_ratings (
     -- 'rated': out 16 weeks or more, rated from its EDHREC rank; 'new': under 16 weeks, its rank
     -- read for its age; 'unranked': out under 16 weeks with no rank yet; 'prerelease': not out yet.
     status TEXT NOT NULL,
-    -- 0 to 100. NULL while there is nothing to rate it by (unranked, not out yet).
+    -- 0 to 100, to one decimal. NULL while there is nothing to rate it by (unranked, not out yet).
     rating REAL,
     -- 'top' (80 and up), 'strong' (68), 'playable' (55); NULL under 55 or unrated.
     tier TEXT,
@@ -57,5 +57,3 @@ CREATE TABLE card_ratings (
     method TEXT NOT NULL,
     computed_at TEXT NOT NULL
 ) WITHOUT ROWID;
-
-CREATE INDEX card_ratings_rating ON card_ratings (rating DESC);

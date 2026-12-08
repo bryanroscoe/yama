@@ -40,7 +40,8 @@ rating     = 94 + 20 × index, held to 0–100
 - **Precon printings** count printings in sets Scryfall types `commander`.
 
 Tiers (Bryan's decision 2): **Top** 80 and up, **Strong** 68, **Playable** 55. Game Changer stays a
-mark of its own. A rating under six months old is marked provisional. Basic lands, banned cards,
+mark of its own. The rating is kept to one decimal and the tier read from that; the marks show
+the whole number rounded down, so "80" always goes with Top. A rating under six months old is marked provisional. Basic lands, banned cards,
 and cards out 16 weeks or more without a rank get no rating.
 
 ## New cards and cards not out yet
@@ -55,9 +56,15 @@ come out before release so that'd be useful to know too."
   log10(final) = slope × log10(rank) − intercept, fitted by age band (up to 2, 4, 8 and 16 weeks)
   on 6,148 readings of 20 releases. Held out one archived file at a time, those lines put cards in
   their final order at 0.58, 0.67, 0.89 and 0.92; the first two bands rest on two releases each,
-  so their level is the fragile part. The lines use the rank alone for now: the plan's look-alike
-  estimate (which adds a little in the first four weeks) and price are the next step, and the
-  lines are refit from `card_rank_history` as it grows.
+  so their level is the fragile part. Their slopes are over 1, so they aren't carried past the
+  best early rank the backtest saw in each band (#6,859, #3,380, #1,476 and #1,007): a card ranked
+  better than that improves by the same factor as the best of them did (a card at #1,000 in its
+  first week reads as about #194, not #20). The lines use the rank alone for now: the plan's
+  look-alike estimate (which adds a little in the first four weeks) and price are the next step,
+  and the lines are refit from `card_rank_history` as it grows.
+- **At 16 weeks** a card goes from that reading to its own rank with the age share, as the plan
+  has it. The age share's floor of 25% counts for more than the line took off, so a card at
+  #5,000 gains about 5 points the day it turns 16 weeks old.
 - **Its place in its own release.** A new card's place by EDHREC rank among the ranked cards first
   printed the same day, named for the set most of them came in: "3 weeks out and 41st of Star
   Trek's 462 by EDHREC rank; cards at its rank and age ended near #10,469."
@@ -66,8 +73,9 @@ come out before release so that'd be useful to know too."
   in four from four weeks. Every such card is inside `commander-decks`' new-card bar (the top
   20,000 under 8 weeks, 15,000 at 8 to 16), which a test holds.
 - **Not out yet.** A card whose every paper printing is dated after today is marked "Not released
-  yet (Feb 5, 2027)". It has no rating until it has a rank: the look-alike estimate that rates a
-  card from what it plays like is the next step.
+  yet (Feb 5, 2027)". It isn't rated before release, even when EDHREC already ranks it from
+  previews (all 17 such cards on 8 Dec 2026 had a rank, shown beside the mark): the look-alike
+  estimate that rates a card from what it plays like is the next step.
 
 ## Where it shows
 

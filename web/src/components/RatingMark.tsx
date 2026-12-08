@@ -24,7 +24,7 @@ export const releaseDay = (day: string): string => fmtDate(day);
  * `words` the tier is said too ("Strong 74", "Looks playable, 66").
  */
 export function markText(mark: Mark, words = false): string {
-  const n = mark.rating == null ? null : Math.round(mark.rating);
+  const n = whole(mark.rating);
   const tier = mark.tier ? TIER_WORD[mark.tier] : null;
   switch (mark.status) {
     case "prerelease":
@@ -42,17 +42,35 @@ export function markText(mark: Mark, words = false): string {
   }
 }
 
-/** What a screen reader hears, and the pointer's title: the rating, the rank and why. */
-export function markLabel(mark: Mark | null | undefined, rank: number | null | undefined): string {
+/**
+ * The rating as a whole number, rounded down: the server keeps one decimal and decides the tier
+ * from it, so "80" is always Top and "79" never is.
+ */
+export const whole = (rating: number | null | undefined): number | null => (rating == null ? null : Math.floor(rating + 1e-9));
+
+/**
+ * What a screen reader hears: the rating, the rank and, with `why`, the reason. A list leaves the
+ * reason to the card's own page, so a row's name stays short.
+ */
+export function markLabel(mark: Mark | null | undefined, rank: number | null | undefined, why = true): string {
   const parts: string[] = [];
   if (mark) {
     if (mark.status === "prerelease") parts.push(mark.releases_on ? `Not released yet, out ${releaseDay(mark.releases_on)}.` : "Not released yet.");
-    else if (mark.rating != null) parts.push(`Rated ${Math.round(mark.rating)} of 100${mark.tier ? `, ${TIER_WORD[mark.tier]}` : ""}${mark.looks_playable ? ", looks playable" : ""}.`);
+    else if (mark.rating != null) parts.push(`Rated ${whole(mark.rating)} of 100${mark.tier ? `, ${TIER_WORD[mark.tier]}` : ""}${mark.looks_playable ? ", looks playable" : ""}.`);
     else if (mark.status === "unranked") parts.push("New, not ranked on EDHREC yet.");
   }
   if (rank != null) parts.push(`EDHREC rank ${count(rank)}.`);
-  if (mark?.why && mark.status !== "prerelease") parts.push(mark.why);
+  if (why && mark?.why && mark.status !== "prerelease") parts.push(mark.why);
   return parts.join(" ");
+}
+
+/** ", rated 74, Strong": a card's rating for a label that names the card already. */
+export function ratingWords(mark: Mark | null | undefined): string {
+  if (!mark) return "";
+  if (mark.status === "prerelease") return ", not out yet";
+  const n = whole(mark.rating);
+  if (n == null) return "";
+  return `, rated ${n}${mark.tier ? `, ${TIER_WORD[mark.tier]}` : ""}${mark.looks_playable ? ", looks playable" : ""}`;
 }
 
 /** The three bars, filled to the tier. */
@@ -87,11 +105,13 @@ export function RatingMark({
   const r = showRank ? (rank ?? null) : null;
   const text = mark ? markText(mark, words) : "";
   if (!text && r == null) return null;
-  const label = markLabel(mark, r);
+  // The pointer's title has the reason too; a screen reader gets it only where it's spelled out.
+  const label = markLabel(mark, r, words);
+  const title = markLabel(mark, r);
   const tier = mark?.tier ?? "none";
   const cls = ["rating-mark", `is-${tier}`, words && "is-words", mark?.looks_playable && "is-looks-playable", mark?.status === "prerelease" && "is-prerelease", className].filter(Boolean).join(" ");
   return (
-    <span className={cls} title={label}>
+    <span className={cls} title={title}>
       <span className="visually-hidden">{label}</span>
       <span className="rating-mark-shown" aria-hidden="true">
         {mark && mark.status !== "prerelease" && mark.status !== "unranked" && <RatingBars n={barsOf(mark)} />}

@@ -133,8 +133,8 @@
       <h2>The complete tool catalog</h2>
       <p>90 tools, checked December 7, 2026. Availability depends on the caller and the account: Ask Claude omits apply and discard, a read-only connection omits everything that writes, and the store, dataset and lab tools are listed once your account has stores, a dataset or lab runs. Expand a group for the tool names your client may display.</p>
       <details><summary>Cards, rules and sources (7)</summary><dl>
-        <dt><code>search_cards</code></dt><dd>Search Yama's local card catalog with its supported Scryfall-style grammar; answers with rows of data, a page at a time.</dd>
-        <dt><code>get_cards</code></dt><dd>Read Oracle text, legality, the Reserve List, printing history (first, last and announced printings), rulings, dated prices and your owned copies.</dd>
+        <dt><code>search_cards</code></dt><dd>Search Yama's local card catalog with its supported Scryfall-style grammar; answers with rows of data, a page at a time, each with Yama's card rating, and sorts by it.</dd>
+        <dt><code>get_cards</code></dt><dd>Read Oracle text, legality, the Reserve List, printing history (first, last and announced printings), Yama's card rating and why, rulings, dated prices and your owned copies.</dd>
         <dt><code>search_scryfall</code></dt><dd>Search online with full Scryfall syntax and paginated results.</dd>
         <dt><code>list_card_printings</code></dt><dd>Find paper printings, market observations and original image links.</dd>
         <dt><code>get_price_history</code></dt><dd>Read one printing's dated price over time from TCGplayer market, Card Kingdom retail or buylist, or Mana Pool.</dd>
@@ -175,7 +175,7 @@
       </dl></details>
       <details><summary>Collection (14)</summary><dl>
         <dt><code>get_collection_summary</code></dt><dd>Read collection totals, dated market value, what you paid and each binder, deck box and list.</dd>
-        <dt><code>list_collection_cards</code></dt><dd>Read quantities, proxies and containers, with optional filters (the Reserve List among them).</dd>
+        <dt><code>list_collection_cards</code></dt><dd>Read quantities, proxies and containers, with each card's rating, optional filters (the Reserve List among them) and a sort by rating.</dd>
         <dt><code>add_to_collection</code></dt><dd>Stage adding copies to a container.</dd>
         <dt><code>move_cards</code></dt><dd>Stage moving copies between your containers, or up to 500 moves at once as one change.</dd>
         <dt><code>set_condition</code></dt><dd>Stage condition updates.</dd>

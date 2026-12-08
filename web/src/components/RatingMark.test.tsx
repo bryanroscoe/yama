@@ -1,13 +1,16 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { RatingMark as Mark } from "../api";
-import { barsOf, markLabel, markText, RatingMark } from "./RatingMark";
+import { barsOf, markLabel, markText, RatingMark, ratingWords } from "./RatingMark";
 
 const rated = (rating: number, tier: Mark["tier"], why = "In about a quarter of blue decks."): Mark => ({ status: "rated", rating, tier, why });
 
 describe("the card rating's mark (8 Dec 2026)", () => {
   it("fills a bar for each tier and says the number", () => {
     expect([rated(100, "top"), rated(74, "strong"), rated(61, "playable"), rated(40, null)].map(barsOf)).toEqual([3, 2, 1, 0]);
+    // Rounded down, so the number never reads as the tier above: 79.9 is Strong and says 79.
+    expect(markText(rated(79.9, "strong"))).toBe("79");
+    expect(markText(rated(80, "top"))).toBe("80");
     expect(markText(rated(74.4, "strong"))).toBe("74");
     expect(markText(rated(74.4, "strong"), true)).toBe("Strong 74");
     expect(markText(rated(41, null), true)).toBe("Rated 41");
@@ -15,8 +18,8 @@ describe("the card rating's mark (8 Dec 2026)", () => {
 
   it("reads a new card for its age, and says when a card comes out", () => {
     const fed: Mark = { status: "new", rating: 44.6, tier: null, why: "3 weeks out and 41st of Star Trek's 462 by EDHREC rank.", weeks_out: 3.6 };
-    expect(markText(fed)).toBe("New 45");
-    expect(markText(fed, true)).toBe("New, rated 45");
+    expect(markText(fed)).toBe("New 44");
+    expect(markText(fed, true)).toBe("New, rated 44");
     const ds9: Mark = { status: "new", rating: 72.1, tier: "strong", why: "", looks_playable: true };
     expect(markText(ds9)).toBe("Looks playable");
     expect(markText(ds9, true)).toBe("Looks playable, 72");
@@ -29,6 +32,10 @@ describe("the card rating's mark (8 Dec 2026)", () => {
 
   it("tells a screen reader the rating, the rank and why", () => {
     expect(markLabel(rated(100, "top"), 46)).toBe("Rated 100 of 100, Top. EDHREC rank 46. In about a quarter of blue decks.");
+    expect(markLabel(rated(100, "top"), 46, false)).toBe("Rated 100 of 100, Top. EDHREC rank 46.");
+    expect(ratingWords(rated(74.4, "strong"))).toBe(", rated 74, Strong");
+    // In a list the screen reader hears the rating and rank, not the reason.
+    expect(renderToStaticMarkup(<RatingMark mark={rated(61.4, "playable")} rank={2400} />)).toContain('<span class="visually-hidden">Rated 61 of 100, Playable. EDHREC rank 2,400.</span>');
     const html = renderToStaticMarkup(<RatingMark mark={rated(61.4, "playable")} rank={2400} />);
     expect(html).toContain('class="rating-mark is-playable"');
     expect(html).toContain('<span class="rating-mark-text num">61</span><span class="rating-mark-rank num">#2,400</span>');

@@ -92,12 +92,19 @@ pub fn age_share(months: f64) -> f64 {
 /// out one archived file at a time they rank cards' final order at 0.58, 0.67, 0.89 and 0.92;
 /// the first two bands rest on two releases each, so their level is the fragile part. The rank
 /// history (`card_rank_history`) is what they are refit from as it grows.
-pub const NEW_CARD_LINES: [(f64, f64, f64); 4] = [(2.0, 5.2677, 2.1874), (4.0, 3.26, 1.7343), (8.0, 3.8062, 1.8721), (16.0, 2.7605, 1.6519)];
+///
+/// (weeks out up to, intercept, slope, the best early rank the backtest saw in that band). A
+/// slope over 1 bends the line away from the middle, so past the best early rank seen it isn't
+/// extended: a card ranked better than any of them improves by the same factor as the best did
+/// on the line (about 5× in the first fortnight), not by more.
+pub const NEW_CARD_LINES: [(f64, f64, f64, f64); 4] = [(2.0, 5.2677, 2.1874, 6859.0), (4.0, 3.26, 1.7343, 3380.0), (8.0, 3.8062, 1.8721, 1476.0), (16.0, 2.7605, 1.6519, 1007.0)];
 
 pub fn predict_final_rank(weeks_out: f64, rank: i64) -> i64 {
-    let &(_, intercept, slope) = NEW_CARD_LINES.iter().find(|(upto, _, _)| weeks_out <= *upto).unwrap_or(&NEW_CARD_LINES[3]);
-    let log = slope * (rank.max(1) as f64).log10() - intercept;
-    10f64.powf(log).round().max(1.0) as i64
+    let &(_, intercept, slope, best_seen) = NEW_CARD_LINES.iter().find(|(upto, ..)| weeks_out <= *upto).unwrap_or(&NEW_CARD_LINES[3]);
+    let line = |r: f64| 10f64.powf(slope * r.log10() - intercept);
+    let rank = rank.max(1) as f64;
+    let read = if rank < best_seen { line(best_seen) * rank / best_seen } else { line(rank) };
+    read.round().max(1.0) as i64
 }
 
 // ── color share ────────────────────────────────────────────────────────────
@@ -385,7 +392,7 @@ impl Row {
         let status = self.status.as_str();
         Mark {
             status: self.status.clone(),
-            rating: self.rating.map(|r| (r * 10.0).round() / 10.0),
+            rating: self.rating,
             tier: self.tier.clone(),
             why: self.why.clone(),
             looks_playable: self.looks_playable,
@@ -444,7 +451,9 @@ pub fn compute(cards: &[Facts], shares: &ColorShares, today: NaiveDate, at: &str
                 _ => (rank, months.map_or(1.0, age_share)),
             };
             let t = terms(read_rank, color, age, f.usd, f.combos, f.precon_printings, row.land);
-            let rating = t.rating();
+            // Kept to one decimal, and the tier read from that, so a mark that shows the whole
+            // number (rounded down) never shows 80 beside Strong.
+            let rating = (t.rating() * 10.0).round() / 10.0;
             row.rating = Some(rating);
             row.tier = tier_of(rating).map(str::to_string);
             row.read_rank = Some(read_rank);
@@ -760,49 +769,53 @@ async fn rebuild(pool: &SqlitePool, today: NaiveDate) -> anyhow::Result<Summary>
     })
 }
 
-/// Replace the table in one transaction, so a reader sees one rebuild or the other.
+/// Rows per INSERT: 30 values each, well under SQLite's 32,766 bound parameters.
+const WRITE_CHUNK: usize = 500;
+
+/// Replace the table in one transaction, so a reader sees one rebuild or the other. Many rows
+/// to a statement, so the write lock is held briefly.
 pub async fn write(pool: &SqlitePool, rows: &[Row]) -> sqlx::Result<()> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query("DELETE FROM card_ratings").execute(&mut *tx).await?;
-    for r in rows {
-        sqlx::query(
+    for chunk in rows.chunks(WRITE_CHUNK) {
+        let mut q = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
             "INSERT INTO card_ratings (oracle_id, status, rating, tier, edhrec_rank, read_rank, play_share, color_share, age_share,
                 price_usd, price_date, combos, precon_printings, land, play_term, price_term, combo_term, precon_term, land_term,
-                first_printed, weeks_out, set_name, set_place, set_size, looks_playable, provisional, why, mark, method, computed_at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        )
-        .bind(&r.oracle_id)
-        .bind(&r.status)
-        .bind(r.rating)
-        .bind(&r.tier)
-        .bind(r.edhrec_rank)
-        .bind(r.read_rank)
-        .bind(r.play_share)
-        .bind(r.color_share)
-        .bind(r.age_share)
-        .bind(r.price_usd)
-        .bind(&r.price_date)
-        .bind(r.combos)
-        .bind(r.precon_printings)
-        .bind(r.land)
-        .bind(r.play_term)
-        .bind(r.price_term)
-        .bind(r.combo_term)
-        .bind(r.precon_term)
-        .bind(r.land_term)
-        .bind(&r.first_printed)
-        .bind(r.weeks_out)
-        .bind(&r.set_name)
-        .bind(r.set_place)
-        .bind(r.set_size)
-        .bind(r.looks_playable)
-        .bind(r.provisional)
-        .bind(&r.why)
-        .bind(&r.mark)
-        .bind(&r.method)
-        .bind(&r.computed_at)
-        .execute(&mut *tx)
-        .await?;
+                first_printed, weeks_out, set_name, set_place, set_size, looks_playable, provisional, why, mark, method, computed_at) ",
+        );
+        q.push_values(chunk, |mut b, r| {
+            b.push_bind(&r.oracle_id)
+                .push_bind(&r.status)
+                .push_bind(r.rating)
+                .push_bind(&r.tier)
+                .push_bind(r.edhrec_rank)
+                .push_bind(r.read_rank)
+                .push_bind(r.play_share)
+                .push_bind(r.color_share)
+                .push_bind(r.age_share)
+                .push_bind(r.price_usd)
+                .push_bind(&r.price_date)
+                .push_bind(r.combos)
+                .push_bind(r.precon_printings)
+                .push_bind(r.land)
+                .push_bind(r.play_term)
+                .push_bind(r.price_term)
+                .push_bind(r.combo_term)
+                .push_bind(r.precon_term)
+                .push_bind(r.land_term)
+                .push_bind(&r.first_printed)
+                .push_bind(r.weeks_out)
+                .push_bind(&r.set_name)
+                .push_bind(r.set_place)
+                .push_bind(r.set_size)
+                .push_bind(r.looks_playable)
+                .push_bind(r.provisional)
+                .push_bind(&r.why)
+                .push_bind(&r.mark)
+                .push_bind(&r.method)
+                .push_bind(&r.computed_at);
+        });
+        q.build().execute(&mut *tx).await?;
     }
     tx.commit().await
 }

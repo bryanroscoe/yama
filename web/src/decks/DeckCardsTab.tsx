@@ -5,7 +5,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { type DeckEntry, type DeckView, type LinePrice } from "../api";
 import { artCredits } from "../components/ArtPanel";
 import { CardHover } from "../components/CardRef";
-import { RatingMark } from "../components/RatingMark";
+import { RatingMark, ratingWords } from "../components/RatingMark";
 import { Crop } from "../components/Crop";
 import { RESERVE_LIST_MEANS } from "../components/ReserveList";
 import { Button, CardImage, CopyButton, EmptyState, Segmented } from "../components/ui";
@@ -153,7 +153,7 @@ export function DeckCardsTab({
   };
   const label = (r: CardRow) => {
     const n = copiesShown(r, show);
-    return `${n > 1 ? `${n} ` : ""}${r.entry.name}${r.need && !plain ? `, need ${r.need}` : ""}${r.proxy && !r.real ? ", proxy" : ""}${outAt.has(r.entry.name) ? `, out at Bracket ${atBracket}` : ""}${r.entry.card?.reserved === true ? ", Reserve List" : ""}`;
+    return `${n > 1 ? `${n} ` : ""}${r.entry.name}${r.need && !plain ? `, need ${r.need}` : ""}${r.proxy && !r.real ? ", proxy" : ""}${outAt.has(r.entry.name) ? `, out at Bracket ${atBracket}` : ""}${r.entry.card?.reserved === true ? ", Reserve List" : ""}${ratingWords(r.entry.card?.rating)}`;
   };
 
   return (

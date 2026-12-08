@@ -48,7 +48,8 @@ fn reproduces_the_prototype_on_its_own_inputs() {
     for (i, row) in rows.iter().enumerate() {
         let (name, .., want) = FAMILIAR[i];
         let got = row.rating.unwrap();
-        assert!((got - want).abs() < 0.01, "{name}: {got:.3}, the prototype gave {want}");
+        // Kept to one decimal.
+        assert!((got - want).abs() <= 0.05 + 1e-9, "{name}: {got:.3}, the prototype gave {want}");
         assert_eq!(row.status, "rated");
     }
     let tier = |i: usize| rows[i].tier.clone();
@@ -126,6 +127,38 @@ fn a_new_cards_rank_is_read_for_its_age() {
     assert!((4_700..5_000).contains(&ds9), "{ds9}");
     // Older bands bend less.
     assert!(predict_final_rank(12.0, 10_099) > predict_final_rank(1.0, 10_099));
+    // Ranked better than any card the backtest saw at its age, a card improves by the factor the
+    // best of them did, not by the line carried on: #1,000 in its first week reads near #194,
+    // not #20; at the edge the two agree.
+    let hyped = predict_final_rank(1.0, 1_000);
+    assert!((180..210).contains(&hyped), "{hyped}");
+    assert!((predict_final_rank(1.0, 6_859) - predict_final_rank(1.0, 6_860)).abs() <= 1);
+    for weeks in [1.0, 3.0, 6.0, 12.0] {
+        assert!(predict_final_rank(weeks, 50) >= 5, "{weeks} weeks: {}", predict_final_rank(weeks, 50));
+    }
+}
+
+#[test]
+fn a_hyped_first_week_card_isnt_rated_over_sol_ring() {
+    let mut f = familiar(0);
+    f.rank = Some(1_000);
+    f.usd = Some(5.0);
+    f.first = Some(day("2026-12-03"));
+    let rows = compute(&[f, familiar(2)], &ColorShares::fallback(), day("2026-12-08"), "now");
+    assert_eq!(rows[0].status, "new");
+    assert!(rows[0].read_rank.unwrap() > 150, "{:?}", rows[0].read_rank);
+    assert!(rows[0].rating.unwrap() < rows[1].rating.unwrap(), "{:?} against Sol Ring's {:?}", rows[0].rating, rows[1].rating);
+}
+
+#[test]
+fn the_tier_goes_with_the_number_shown() {
+    // Whatever the rounding, a rating of 80.0 or more is Top and one under it isn't.
+    let facts: Vec<Facts> = (0..FAMILIAR.len()).map(familiar).collect();
+    for r in compute(&facts, &ColorShares::fallback(), day("2026-11-23"), "now") {
+        let v = r.rating.unwrap();
+        assert_eq!((v * 10.0).round() / 10.0, v, "one decimal");
+        assert_eq!(r.tier.as_deref(), tier_of(v));
+    }
 }
 
 #[test]
@@ -175,7 +208,7 @@ fn new_cards_get_their_place_in_their_release() {
     // Read at the rank it points to, with no age share: that reading stands in for both.
     assert_eq!(ds9.age_share, Some(1.0));
     let read = terms(ds9.read_rank.unwrap(), ds9.color_share.unwrap(), 1.0, Some(1.75), 0, 0, false).rating();
-    assert!((ds9.rating.unwrap() - read).abs() < 1e-9);
+    assert_eq!(ds9.rating, Some((read * 10.0).round() / 10.0));
 }
 
 #[test]
