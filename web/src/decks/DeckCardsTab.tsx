@@ -6,6 +6,7 @@ import { type DeckEntry, type DeckView } from "../api";
 import { artCredits } from "../components/ArtPanel";
 import { CardHover } from "../components/CardRef";
 import { Crop } from "../components/Crop";
+import { RESERVE_LIST_MEANS } from "../components/ReserveList";
 import { Button, CardImage, CopyButton, EmptyState, Segmented } from "../components/ui";
 import { cardGroups, cardRows, copiesShown, copyChip, copyKinds, priceOf, rowPriceDates, showCounts, shownText, stackColumns, type CardGroupBy, type CardRow, type CardShow, type CardSort } from "./cardList";
 import { printingLabel } from "./priceList";
@@ -117,6 +118,9 @@ export function DeckCardsTab({
     const c = copyChip(r, show);
     return c ? <span className={`card-chip ${c.tone}`}>{c.text}</span> : null;
   };
+  // A card Wizards won't reprint says so in every view but the stacks (their name bars have no
+  // room; the card's label says it there).
+  const rl = (r: CardRow) => (r.entry.card?.reserved === true ? <span className="card-chip rl" title={RESERVE_LIST_MEANS}>Reserve List</span> : null);
   // Each card's price has its own date: the line names the range, and an older one its own day.
   const { oldest, newest } = rowPriceDates(rows);
   const priceLine = newest
@@ -128,7 +132,7 @@ export function DeckCardsTab({
   };
   const label = (r: CardRow) => {
     const n = copiesShown(r, show);
-    return `${n > 1 ? `${n} ` : ""}${r.entry.name}${r.need && !plain ? `, need ${r.need}` : ""}${r.proxy && !r.real ? ", proxy" : ""}${outAt.has(r.entry.name) ? `, out at Bracket ${atBracket}` : ""}`;
+    return `${n > 1 ? `${n} ` : ""}${r.entry.name}${r.need && !plain ? `, need ${r.need}` : ""}${r.proxy && !r.real ? ", proxy" : ""}${outAt.has(r.entry.name) ? `, out at Bracket ${atBracket}` : ""}${r.entry.card?.reserved === true ? ", Reserve List" : ""}`;
   };
 
   return (
@@ -221,6 +225,7 @@ export function DeckCardsTab({
                 </CardHover>
                 {copiesShown(r, show) > 1 && <span className="qty-badge num">×{copiesShown(r, show)}</span>}
                 {chip(r)}
+                {rl(r)}
               </Button>
             ))}
           </div>
@@ -256,6 +261,7 @@ export function DeckCardsTab({
                   {/* The chip sits under the name, not beside it, so the name keeps the row's width. */}
                   <span className="cards-row-sub">
                     {chip(r)}
+                    {rl(r)}
                     {status(r.entry)}
                   </span>
                 </span>
@@ -287,6 +293,7 @@ export function DeckCardsTab({
                           {n > 1 ? `${n} ` : ""}
                           <CardHover name={r.entry.name} oracleId={r.entry.oracle_id} image={r.entry.card?.image_normal} />
                         </Button>
+                        {rl(r) && <> {rl(r)}</>}
                       </td>
                       <td className="num">{r.type === "Lands" ? "" : r.mv}</td>
                       {!plain && <td>{outAt.has(r.entry.name) ? chip(r) : copyKinds(r, show)}</td>}

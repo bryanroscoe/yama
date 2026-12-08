@@ -1,6 +1,7 @@
 // Which scanned cards see play in Commander (Bryan, 16 Nov 2026: "It'd be great to have those
-// flagged"), so a playable card stands out from bulk while scanning. Read from the offline card
-// list the scanner already keeps (its Game Changer flag and Scryfall's EDHREC rank), on the
+// flagged"), so a playable card stands out from bulk while scanning, and which are on the Reserve
+// List (8 Dec 2026), so a card Wizards won't reprint does too. Read from the offline card
+// list the scanner already keeps (its Game Changer and Reserve List flags and Scryfall's EDHREC rank), on the
 // device, with no request per card. The rank says how many Commander decks on EDHREC run the
 // card, against every other card: popularity, not power, and the labels say so.
 //
@@ -15,6 +16,8 @@ export interface Playability {
   rank: number | null;
   /** On the Game Changer list; null when the saved card list doesn't carry the flags. */
   gameChanger: boolean | null;
+  /** On the Reserve List (Wizards won't reprint it); null when the saved list doesn't carry the flags. */
+  reserved?: boolean | null;
 }
 
 /** In the top thousand: a staple, in a large share of all decks. */
@@ -54,7 +57,7 @@ export function playabilityOf(oracleId: string): Promise<Playability | null> {
   let p = known.get(oracleId);
   if (!p) {
     p = offlineCard(oracleId).then(
-      (c) => (c ? { rank: c.edhrec_rank ?? null, gameChanger: c.game_changer ?? null } : null),
+      (c) => (c ? { rank: c.edhrec_rank ?? null, gameChanger: c.game_changer ?? null, reserved: c.reserved ?? null } : null),
       () => null,
     );
     // A miss (no saved list yet) is asked again next time, rather than remembered.

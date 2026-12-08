@@ -107,6 +107,12 @@ export function fmtDate(v: DateInput, style: DateStyle = {}): string {
   return p ? dateWords(p, style) : unread(v);
 }
 
+/** "Jun 2019": the month a printing came out, where the day doesn't matter; null when there is no date. */
+export function monthYear(v: DateInput): string | null {
+  const p = partsOf(v);
+  return p ? `${MONTHS[p.month]} ${p.year}` : null;
+}
+
 /** "Oct 19", for a date whose year is plain from where it sits; null when there is no date. */
 export function shortDate(v: DateInput): string | null {
   const p = partsOf(v);

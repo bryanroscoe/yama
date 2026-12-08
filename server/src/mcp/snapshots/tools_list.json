@@ -1405,7 +1405,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Search Magic cards with Yama's Scryfall-style syntax: o:\"draw a card\", t:artifact, id<=rw (fits a Boros commander), mv<=3, f:commander (legal), is:gamechanger, -t:creature, or, parentheses, !\"Exact Name\". 60 cards at a time (next_cursor continues), each with cost, type, color identity, Commander legality, Game Changer, a dated market price (null when none is recorded) and how many copies they own.",
+      "description": "Search Magic cards with Yama's Scryfall-style syntax: o:\"draw a card\", t:artifact, id<=rw (fits a Boros commander), mv<=3, f:commander (legal), is:gamechanger, -t:creature, or, parentheses, !\"Exact Name\". 60 cards at a time (next_cursor continues), each with cost, type, color identity, Commander legality, Game Changer, Reserve List, printing history, a dated market price (null when none is recorded) and how many copies they own.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -1470,7 +1470,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Full details for up to 20 cards by name: Oracle text, cost, type, color identity, Commander legality, Game Changer, EDHREC rank, the latest market price with its date, and the copies they own (where, and which are proxies). Optionally the official rulings.",
+      "description": "Full details for up to 20 cards by name: Oracle text, cost, type, color identity, Commander legality, Game Changer, EDHREC rank, Reserve List, printing history, the latest market price with its date, and the copies they own (where, and which are proxies). Optionally the official rulings.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -4555,7 +4555,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Read your collection, including quantities, proxies and containers (container_path for a section). Filter by card-name text, one container or copies outside deck containers. spares_of_deck names the deck whose swappable spares a copy is (in its box, outside the 100); outside_decks leaves those out. Outside a deck box does not establish that a copy is unreserved in an upgrade plan.",
+      "description": "Read your collection, including quantities, proxies and containers (container_path for a section). Filter by card-name text, one container, Reserve List or copies outside deck containers. spares_of_deck names the deck whose swappable spares a copy is (in its box, outside the 100); outside_decks leaves those out. Outside a deck box does not establish that a copy is unreserved in an upgrade plan.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -4609,6 +4609,10 @@
             "description": "Optional card-name substring",
             "maxLength": 1000,
             "type": "string"
+          },
+          "reserved": {
+            "description": "true: only cards on the Reserve List; false: only cards that aren't.",
+            "type": "boolean"
           }
         },
         "type": "object"

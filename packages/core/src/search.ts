@@ -2,10 +2,10 @@
 // compiled to a predicate over the compact card list the app keeps on the device.
 // Keep the two in step.
 //
-// The device keeps each card once, with no printings, no prices and no Reserve List. So `set:`,
-// `a:`, `year`, `usd` and `is:reserved` are read as the server reads them (a bad value or
-// operator is the same error) and then refused with a reason (`needsConnection`), instead of
-// quietly finding nothing. The orders by price and first release fall back to the name order
+// The device keeps each card once, with no printings and no prices. So `set:`, `a:`, `year` and
+// `usd` are read as the server reads them (a bad value or operator is the same error) and then
+// refused with a reason (`needsConnection`), instead of quietly finding nothing. `is:reserved`
+// is refused the same way by a copy saved before it carried the Reserve List (8 Dec 2026). The orders by price and first release fall back to the name order
 // (`orderUsed`), which the page says.
 
 export interface OfflineCard {
@@ -41,6 +41,8 @@ export interface OfflineCard {
   e: number | null;
   /** On the Commander Game Changers list. The server only sends it when true. */
   g?: boolean;
+  /** On Wizards' Reserve List. The server only sends it when true. */
+  rs?: boolean;
 }
 
 export interface SearchOptions {
@@ -50,6 +52,11 @@ export interface SearchOptions {
    * Defaults to true.
    */
   gameChangers?: boolean;
+  /**
+   * Whether the card list carries Reserve List flags. Unless it does, `is:reserved` throws: a
+   * copy saved before it carried them says nothing either way. Defaults to false.
+   */
+  reserved?: boolean;
 }
 
 export const GAME_CHANGERS_NOT_LOADED = "The Game Changer list isn't loaded yet, so is:gamechanger can't be searched.";
@@ -290,7 +297,8 @@ function term(key: string | null, op: string, value: string, exact: boolean, opt
           if (opts.gameChangers === false) throw new Error(GAME_CHANGERS_NOT_LOADED);
           return (c) => c.g === true;
         case "reserved":
-          throw new Error(needsConnection("the Reserve List"));
+          if (opts.reserved !== true) throw new Error(needsConnection("the Reserve List"));
+          return (c) => c.rs === true;
         case "partner":
           return (c) => c.k.some((k) => PARTNER_KEYWORDS.includes(k));
         case "companion":

@@ -5,7 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Card, Printing } from "../api";
 import type { Added, Fix } from "./session";
 
-vi.mock("../offline/cards", () => ({ offlineCard: async () => ({ oracle_id: "o-westvale", edhrec_rank: 2400, game_changer: false }) as Card }));
+vi.mock("../offline/cards", () => ({ offlineCard: async () => ({ oracle_id: "o-westvale", edhrec_rank: 2400, game_changer: false, reserved: false }) as Card }));
+// The server's printing history for the card (asked once, when its sheet opens).
+vi.mock("./history", () => ({
+  useCardFacts: (id: string | null | undefined) =>
+    id === "o-westvale"
+      ? { reserved: false, history: { printings: 3, sets: 3, first: { set_code: "soi", set_name: "Shadows over Innistrad", released_at: "2016-04-08" }, last: { set_code: "cmm", set_name: "Commander Masters", released_at: "2023-08-04" }, next: null } }
+      : id === "o-cradle"
+        ? { reserved: true, history: { printings: 1, sets: 1, first: { set_code: "usg", set_name: "Urza's Saga", released_at: "1998-10-12" }, last: { set_code: "usg", set_name: "Urza's Saga", released_at: "1998-10-12" }, next: null } }
+        : null,
+}));
 const { ScannedCard } = await import("./AddedList");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -47,6 +56,16 @@ describe("a scanned card, large (Bryan, 16 Nov 2026)", () => {
     expect(host.textContent).toContain("Foil $3.20");
     expect(host.querySelector(".scan-play-tag")?.textContent).toBe("Played");
     expect(host.querySelector(".scan-big-play")?.textContent).toBe("Played EDHREC #2,400");
+    // Its printings, first and last; not on the Reserve List, so no mark.
+    expect(host.querySelector(".scan-big-history")?.textContent).toBe("3 printings in 3 sets. First printed Apr 2016, Shadows over Innistrad. Last printed Aug 2023, Commander Masters.");
+    expect(host.querySelector(".tag.rl")).toBeNull();
+  });
+
+  it("says plainly that a Reserve List card won't be reprinted", async () => {
+    act(() => root.render(<ScannedCard a={{ ...entry, name: "Gaea's Cradle", oracle_id: "o-cradle" }} onFix={async () => undefined} onRetry={async () => undefined} onClose={() => undefined} />));
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    expect(host.querySelector(".scan-big-rl")?.textContent).toBe("Reserve List Wizards has promised never to reprint it.");
+    expect(host.querySelector(".scan-big-history")?.textContent).toBe("1 printing in 1 set. Printed Oct 1998, Urza's Saga.");
   });
 
   it("changes the finish of the copies added here with one tap", async () => {

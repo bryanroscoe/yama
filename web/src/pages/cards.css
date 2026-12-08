@@ -233,6 +233,10 @@
   flex: none;
   color: var(--dim);
 }
+/* The Reserve List mark under a result's price, starting at the left like the rest of its line. */
+.cards-rl {
+  display: flex;
+}
 @media (min-width: 900px) {
   .cards-page {
     gap: 22px;
@@ -507,6 +511,29 @@
 .cp-fact-note {
   font-size: var(--t-12);
   color: var(--dim);
+}
+/* The printing history spans the row under the two facts: the count, then first, last and
+   announced printings as label and value. */
+.cp-history {
+  grid-column: 1 / -1;
+}
+.cp-history-rows {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 4px 0;
+  font-size: var(--t-sm);
+}
+.cp-history-rows dt {
+  color: var(--dim);
+}
+.cp-history-rows dd {
+  margin: 0;
+}
+/* The Reserve List's meaning, in white like its mark. */
+.cp-history-rl {
+  font-size: var(--t-sm);
+  font-weight: 700;
 }
 .cp-spark {
   display: block;
@@ -837,7 +864,9 @@
     font-size: var(--t-xl);
     line-height: 1;
   }
-  .cp-fact-note {
+  .cp-fact-note,
+  .cp-history-rows,
+  .cp-history-rl {
     font-size: var(--t-label);
   }
   .cp-fact .cp-spark + .cp-fact-note {

@@ -23,6 +23,8 @@ const atraxa = item({ name: "Atraxa, Praetors' Voice", type_line: "Legendary Cre
 const bolt = item({ name: "Lightning Bolt", type_line: "Instant", color_identity: "R", rarity: "common", set_code: "lea", set_name: "Limited Edition Alpha", unit_price_usd: null });
 const dryad = item({ name: "Dryad Arbor", type_line: "Land Creature — Forest Dryad", color_identity: "G", rarity: "rare", finish: "etched", proxy: true, unit_price_usd: 9 });
 const unknown = item({ name: "?", oracle_id: null, set_code: null, set_name: null, rarity: null, type_line: null, color_identity: null, unit_price_usd: null });
+for (const i of [ring, atraxa, dryad]) i.reserved = false;
+bolt.reserved = true;
 const all = [ring, atraxa, bolt, dryad, unknown];
 const names = (f: Partial<typeof NO_FILTERS>) => all.filter((i) => passes(i, { ...NO_FILTERS, ...f })).map((i) => i.name);
 
@@ -40,6 +42,9 @@ describe("collection filters", () => {
     expect(names({ rarity: "rare" })).toEqual(["Dryad Arbor"]);
     expect(names({ finish: "foil" })).toEqual(["Atraxa, Praetors' Voice"]);
     expect(names({ color: "G", type: "Creature", finish: "etched" })).toEqual(["Dryad Arbor"]);
+    // The Reserve List, or the cards that aren't on it; a card whose flag isn't known is neither.
+    expect(names({ reserved: "yes" })).toEqual(["Lightning Bolt"]);
+    expect(names({ reserved: "no" })).toEqual(["Sol Ring", "Atraxa, Praetors' Voice", "Dryad Arbor"]);
     expect(names({ set: "cmm", rarity: "common" })).toEqual([]);
     // A printing Yama doesn't know passes no card filter, and still shows with none set.
     expect(names({ color: "C" })).not.toContain("?");
@@ -54,8 +59,12 @@ describe("collection filters", () => {
     expect(o.types).toEqual(["Creature", "Instant", "Artifact", "Land"]);
     expect(o.rarities).toEqual(["common", "uncommon", "rare", "mythic"]);
     expect(o.finishes).toEqual(["nonfoil", "foil", "etched"]);
+    expect(o.reserved).toBe(true);
     const box = filterOptions([ring]);
-    expect(clampFilters({ set: "lea", color: "R", type: "Instant", rarity: "uncommon", finish: "foil" }, box)).toEqual({ set: "", color: "R", type: "", rarity: "uncommon", finish: "" });
+    // No Reserve List card in view: the filter isn't offered, and a choice made elsewhere goes.
+    expect(box.reserved).toBe(false);
+    expect(clampFilters({ set: "lea", color: "R", type: "Instant", rarity: "uncommon", finish: "foil", reserved: "yes" }, box)).toEqual({ set: "", color: "R", type: "", rarity: "uncommon", finish: "", reserved: "" });
+    expect(clampFilters({ ...NO_FILTERS, reserved: "no" }, o).reserved).toBe("no");
   });
 
   it("adds up what is left: proxies and copies with no price are counted, never as $0", () => {
@@ -82,6 +91,8 @@ describe("the collection as pictures", () => {
     expect(html).toContain(">Foil<");
     expect(html).toContain(">Etched<");
     expect(html).toContain(">Proxy<");
+    // A card Wizards won't reprint is marked, once.
+    expect(html.match(/class="tag rl"/g)).toHaveLength(1);
     expect(html).toContain("$30.00");
     // No price is said, not shown as $0.
     expect(html).toContain("No price");
@@ -102,7 +113,8 @@ describe("the Collection page", () => {
         <MemoryRouter initialEntries={["/collection"]}><CollectionPage /></MemoryRouter>
       </QueryClientProvider>,
     );
-    for (const label of ["Set", "Color", "Card type", "Rarity", "Finish"]) expect(html).toContain(`<select aria-label="${label}"`);
+    for (const label of ["Set", "Color", "Card type", "Rarity", "Finish", "Reserve List"]) expect(html).toContain(`<select aria-label="${label}"`);
+    expect(html).toContain(">Reserve List only<");
     expect(html).toContain("Commander Masters (CMM)");
     expect(html).toContain(">Multicolor<");
     expect(html).toContain(">Etched<");

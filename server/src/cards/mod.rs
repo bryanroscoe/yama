@@ -1,3 +1,4 @@
+pub mod history;
 pub mod import;
 pub mod search;
 pub mod treatment;
@@ -416,6 +417,8 @@ struct CardDetail {
     /// Oldest first, as Scryfall lists them. `None` (null) when no rulings import has
     /// succeeded yet, so an empty list really means the card has no rulings.
     rulings: Option<Vec<Ruling>>,
+    /// Its paper printings for play, first, last and announced (`history.rs`).
+    printing_history: history::PrintingHistory,
 }
 
 /// One ruling from Scryfall's rulings file. `source` is "wotc" (Wizards) or "scryfall".
@@ -455,7 +458,8 @@ async fn card_detail(
         Some(_) => Some(rulings_for(&st.pool, &oracle_id).await?),
         None => None,
     };
-    Ok(Json(CardDetail { card, printings, rulings }))
+    let printing_history = history::printing_history(&st.pool, &[oracle_id.as_str()]).await?.remove(&oracle_id).unwrap_or_default();
+    Ok(Json(CardDetail { card, printings, rulings, printing_history }))
 }
 
 /// A deck of the caller's whose current list has the card.
@@ -691,6 +695,10 @@ struct OfflineCard {
     /// bundle says whether a missing value means false or not loaded.
     #[serde(skip_serializing_if = "not_true")]
     g: Option<bool>,
+    /// On the Reserve List, sent only when true; `reserved` on the bundle says whether a missing
+    /// value means false or not loaded (8 Dec 2026, for the scanner's mark).
+    #[serde(skip_serializing_if = "not_true")]
+    rs: Option<bool>,
 }
 
 fn not_true(v: &Option<bool>) -> bool {
@@ -698,7 +706,9 @@ fn not_true(v: &Option<bool>) -> bool {
 }
 
 /// Shape of the offline bundle. The app downloads again when its saved copy has another
-/// format. 2: `game_changers` and `g`.
+/// format. 2: `game_changers` and `g`. `reserved` and `rs` (8 Dec 2026) are additions an older
+/// app ignores, so the format stays 2; the ETag changes with them, so every device takes the
+/// list again once.
 const OFFLINE_FORMAT: u32 = 2;
 
 #[derive(Serialize)]
@@ -709,13 +719,16 @@ struct OfflineBundle {
     /// Whether the Game Changer flags were loaded when this bundle was made. If not, the app
     /// treats every card's flag as unknown.
     game_changers: bool,
+    /// The same for the Reserve List flags.
+    reserved: bool,
     cards: Vec<OfflineCard>,
 }
 
 /// The offline bundle's validator (web PR #111): its format, the card data's version and whether
-/// the Game Changer flags were loaded, which is everything that changes the bundle.
-fn offline_etag(version: &str, game_changers: bool) -> String {
-    format!("\"{OFFLINE_FORMAT}-{version}-{}\"", u8::from(game_changers))
+/// the Game Changer and Reserve List flags were loaded, which is everything that changes the bundle.
+/// "r" marks a bundle that carries the Reserve List, so a copy saved before it is never a match.
+fn offline_etag(version: &str, game_changers: bool, reserved: bool) -> String {
+    format!("\"{OFFLINE_FORMAT}-{version}-{}-r{}\"", u8::from(game_changers), u8::from(reserved))
 }
 
 /// The last bundle sent, encoded, by its ETag: building one reads every card (24 MB of JSON).
@@ -738,7 +751,8 @@ async fn offline_cards(State(st): State<AppState>, CurrentUser(user): CurrentUse
     use axum::response::IntoResponse;
     let version = import::cards_changed_at(&st.pool).await?.unwrap_or_default();
     let game_changers = import::game_changers_date(&st.pool).await?.is_some();
-    let etag = offline_etag(&version, game_changers);
+    let reserved = import::reserved_list_date(&st.pool).await?.is_some();
+    let etag = offline_etag(&version, game_changers, reserved);
     let validators = [(header::ETAG, etag.clone()), (header::CACHE_CONTROL, "private, no-cache".to_string())];
     if crate::util::etag_matches(&headers, &etag) {
         return Ok((StatusCode::NOT_MODIFIED, validators).into_response());
@@ -751,7 +765,7 @@ async fn offline_cards(State(st): State<AppState>, CurrentUser(user): CurrentUse
             match offline_kept(&etag) {
                 Some(b) => b,
                 None => {
-                    let bundle = offline_bundle(&st.pool, version, game_changers).await?;
+                    let bundle = offline_bundle(&st.pool, version, game_changers, reserved).await?;
                     let b = axum::body::Bytes::from(serde_json::to_vec(&bundle).map_err(anyhow::Error::from)?);
                     *OFFLINE.lock().unwrap_or_else(|e| e.into_inner()) = Some((etag.clone(), b.clone()));
                     b
@@ -762,7 +776,7 @@ async fn offline_cards(State(st): State<AppState>, CurrentUser(user): CurrentUse
     Ok((validators, [(header::CONTENT_TYPE, "application/json".to_string())], body).into_response())
 }
 
-async fn offline_bundle(pool: &SqlitePool, version: String, game_changers: bool) -> AppResult<OfflineBundle> {
+async fn offline_bundle(pool: &SqlitePool, version: String, game_changers: bool, reserved: bool) -> AppResult<OfflineBundle> {
     let cards = sqlx::query_as::<_, OfflineCard>(
         "SELECT oracle_id AS i, name AS n, mana_cost AS m, cmc AS v, type_line AS t, oracle_text AS o, colors AS c,
                 color_identity AS ci, power AS p, toughness AS th, loyalty AS l, rarity AS r,
@@ -775,12 +789,12 @@ async fn offline_bundle(pool: &SqlitePool, version: String, game_changers: bool)
                             'vintage', json_extract(legalities, '$.vintage'),
                             'pauper', json_extract(legalities, '$.pauper'),
                             'brawl', json_extract(legalities, '$.brawl')) AS f,
-                layout AS y, image_normal AS img, edhrec_rank AS e, game_changer AS g
+                layout AS y, image_normal AS img, edhrec_rank AS e, game_changer AS g, reserved AS rs
          FROM cards ORDER BY name",
     )
     .fetch_all(pool)
     .await?;
-    Ok(OfflineBundle { format: OFFLINE_FORMAT, version, game_changers, cards })
+    Ok(OfflineBundle { format: OFFLINE_FORMAT, version, game_changers, reserved, cards })
 }
 
 #[derive(Deserialize)]
@@ -926,7 +940,7 @@ mod tests {
         let res = get(None).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         let etag = res.headers()[header::ETAG].to_str().unwrap().to_string();
-        assert_eq!(etag, format!("\"{OFFLINE_FORMAT}-2026-11-01T00:02:00Z-0\""));
+        assert_eq!(etag, format!("\"{OFFLINE_FORMAT}-2026-11-01T00:02:00Z-0-r0\""));
         assert_eq!(res.headers()[header::CACHE_CONTROL], "private, no-cache");
         let body: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
         assert_eq!((body["version"].as_str(), body["cards"][0]["n"].as_str()), (Some("2026-11-01T00:02:00Z"), Some("Sol Ring")));
@@ -942,6 +956,27 @@ mod tests {
         let res = get(Some(etag.clone())).await.unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         assert_ne!(res.headers()[header::ETAG], etag.as_str());
+        // Before the flags are loaded, the bundle says so and no card is marked.
+        let body: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!((body["reserved"].as_bool(), body["cards"][0].get("rs")), (Some(false), None));
+        // An import that reads the Reserve List (importer version 4): the bundle carries it, a
+        // card on it says so (and only such a card), and a copy saved without the flags is
+        // never a match for the new one, even on the same card data.
+        sqlx::query("INSERT INTO cards (oracle_id, name, type_line, legalities, reserved, updated_at)
+             SELECT 'o2', 'Gaea''s Cradle', 'Legendary Land', legalities, 1, 'now' FROM cards WHERE oracle_id = 'o1'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE cards SET reserved = 0 WHERE oracle_id = 'o1'").execute(&pool).await.unwrap();
+        sqlx::query("UPDATE import_runs SET importer_version = 4").execute(&pool).await.unwrap();
+        let res = get(None).await.unwrap();
+        let flagged = res.headers()[header::ETAG].to_str().unwrap().to_string();
+        assert_eq!(flagged, format!("\"{OFFLINE_FORMAT}-2026-11-02T00:02:00Z-0-r1\""));
+        let body: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert_eq!(body["reserved"], serde_json::json!(true));
+        let cards = body["cards"].as_array().unwrap();
+        let rs = |name: &str| cards.iter().find(|c| c["n"] == name).and_then(|c| c.get("rs")).cloned();
+        assert_eq!((rs("Gaea's Cradle"), rs("Sol Ring")), (Some(serde_json::json!(true)), None));
     }
 
     #[tokio::test]

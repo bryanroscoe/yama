@@ -29,6 +29,9 @@ export interface Meta {
   version: string;
   /** Whether the server had loaded the Game Changer flags when the copy was made. */
   game_changers?: boolean;
+  /** The same for the Reserve List flags. Absent on a copy saved before the list carried them
+   *  (8 Dec 2026): that copy is due a check at once. */
+  reserved?: boolean;
   count: number;
   /** When the list was last downloaded. */
   savedAt: string;
@@ -42,6 +45,7 @@ interface Bundle {
   format?: number;
   version: string;
   game_changers?: boolean;
+  reserved?: boolean;
   cards: OfflineCard[];
 }
 
@@ -94,6 +98,8 @@ function readList(): Promise<OfflineCard[] | null> {
 /** Whether a saved copy is due a check with the server. */
 export function due(m: Meta | null, now = Date.now()): boolean {
   if (!m || m.format !== FORMAT) return true;
+  // Saved before the list said which cards are on the Reserve List: the server's copy does now.
+  if (m.reserved === undefined) return true;
   if (m.etag || m.lastModified) return now - Date.parse(m.checkedAt) > DAY;
   return now - Date.parse(m.savedAt) > WEEK;
 }
@@ -134,13 +140,14 @@ export async function refresh(access: Access, force = false, now = () => new Dat
     format: b.format,
     version: b.version,
     game_changers: b.game_changers,
+    reserved: b.reserved === true,
     count: b.cards.length,
     savedAt: at,
     checkedAt: at,
     etag: res.headers.get("etag"),
     lastModified: res.headers.get("last-modified"),
   };
-  const same = current && current.version === next.version && current.game_changers === next.game_changers && current.count === next.count;
+  const same = current && current.version === next.version && current.game_changers === next.game_changers && current.reserved === next.reserved && current.count === next.count;
   // The same cards as already saved (a server without validators): only the dates change.
   await idbPutMany(same ? [[META_KEY, next]] : [[LIST_KEY, b.cards], [META_KEY, next]]);
   meta = next;
@@ -150,10 +157,12 @@ export async function refresh(access: Access, force = false, now = () => new Dat
 
 /** A saved copy's Game Changer flags mean something only if the server had loaded them. */
 const hasGameChangers = (m: Meta | null) => m?.format === FORMAT && m.game_changers === true;
+/** The same for its Reserve List flags. */
+const hasReserved = (m: Meta | null) => m?.format === FORMAT && m.reserved === true;
 
-/** Shape an offline card like the server's, for the shared card views. `gameChangers` says
- *  whether the copy carries the flags; without them a card's flag is unknown (null). */
-export function toCard(c: OfflineCard, gameChangers: boolean): Card {
+/** Shape an offline card like the server's, for the shared card views. `gameChangers` and
+ *  `reserved` say whether the copy carries those flags; without them a card's flag is unknown (null). */
+export function toCard(c: OfflineCard, gameChangers: boolean, reserved = false): Card {
   return {
     oracle_id: c.i,
     name: c.n,
@@ -177,8 +186,7 @@ export function toCard(c: OfflineCard, gameChangers: boolean): Card {
     default_printing: null,
     edhrec_rank: c.e,
     game_changer: gameChangers ? c.g === true : null,
-    // The offline copy doesn't carry Reserve List flags.
-    reserved: null,
+    reserved: reserved ? c.rs === true : null,
   };
 }
 
@@ -188,14 +196,15 @@ export async function search(q: string, order: string, page: number, pageSize = 
   const cards = await readList();
   if (!cards) throw new Error(NO_LIST);
   const gameChangers = hasGameChangers(meta ?? null);
-  const hits = searchOffline(cards, q, order as "name", { gameChangers });
-  return { total: hits.length, page, page_size: pageSize, cards: hits.slice((page - 1) * pageSize, page * pageSize).map((c) => toCard(c, gameChangers)), offline: true as const };
+  const reserved = hasReserved(meta ?? null);
+  const hits = searchOffline(cards, q, order as "name", { gameChangers, reserved });
+  return { total: hits.length, page, page_size: pageSize, cards: hits.slice((page - 1) * pageSize, page * pageSize).map((c) => toCard(c, gameChangers, reserved)), offline: true as const };
 }
 
 export async function card(oracleId: string): Promise<Card | null> {
   const cards = await readList();
   const c = cards?.find((x) => x.i === oracleId);
-  return c ? toCard(c, hasGameChangers(meta ?? null)) : null;
+  return c ? toCard(c, hasGameChangers(meta ?? null), hasReserved(meta ?? null)) : null;
 }
 
 /** Every card's name, id and layout, for the scanner's name matching. */

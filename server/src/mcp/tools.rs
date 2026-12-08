@@ -741,8 +741,8 @@ pub(super) const TOOLS: &[Tool] = &[
         description: "Search Magic cards with Yama's Scryfall-style syntax: o:\"draw a card\", t:artifact, id<=rw \
                       (fits a Boros commander), mv<=3, f:commander (legal), is:gamechanger, -t:creature, or, \
                       parentheses, !\"Exact Name\". 60 cards at a time (next_cursor continues), each with cost, type, color \
-                      identity, Commander legality, Game Changer, a dated market price (null when none is recorded) and how \
-                      many copies they own.",
+                      identity, Commander legality, Game Changer, Reserve List, printing history, a dated market price \
+                      (null when none is recorded) and how many copies they own.",
         schema: || {
             json!({
                 "type": "object",
@@ -771,8 +771,8 @@ pub(super) const TOOLS: &[Tool] = &[
         aliases: &["card"],
         title: "Card details",
         description: "Full details for up to 20 cards by name: Oracle text, cost, type, color identity, Commander legality, \
-                      Game Changer, EDHREC rank, the latest market price with its date, and the copies they own (where, \
-                      and which are proxies). Optionally the official rulings.",
+                      Game Changer, EDHREC rank, Reserve List, printing history, the latest market price with its date, \
+                      and the copies they own (where, and which are proxies). Optionally the official rulings.",
         schema: || {
             json!({
                 "type": "object",
@@ -2803,7 +2803,7 @@ async fn check_list(pool: &SqlitePool, args: &Value) -> AppResult<String> {
 
 /// One card of a search as data. A price that isn't recorded is null, never 0, beside the date
 /// Yama read it and found none (null too when the printing was never read).
-fn search_row(c: &SearchCard) -> Value {
+fn search_row(c: &SearchCard, history: Option<&crate::cards::history::PrintingHistory>) -> Value {
     let card = &c.card;
     json!({
         "name": card.name,
@@ -2812,6 +2812,8 @@ fn search_row(c: &SearchCard) -> Value {
         "color_identity": card.color_identity,
         "commander": card.legalities.get("commander"),
         "game_changer": card.game_changer,
+        "reserved": card.reserved,
+        "printing_history": history,
         "price_usd": c.usd,
         "price_date": c.price_date,
         "owned": c.owned,
@@ -2835,12 +2837,14 @@ async fn find_cards(pool: &SqlitePool, user: &User, args: &Value) -> AppResult<S
     let r = crate::cards::search(pool, &user.id, query, order, page).await?;
     let shown = (r.page as usize - 1) * r.page_size as usize + r.cards.len();
     let more = usize::try_from(r.total).is_ok_and(|total| shown < total) && !r.cards.is_empty();
+    let ids: Vec<&str> = r.cards.iter().map(|c| c.card.oracle_id.as_str()).collect();
+    let histories = crate::cards::history::printing_history(pool, &ids).await?;
     let out = json!({
         "query": query,
         "total": r.total,
-        "cards": r.cards.iter().map(search_row).collect::<Vec<_>>(),
+        "cards": r.cards.iter().map(|c| search_row(c, histories.get(&c.card.oracle_id))).collect::<Vec<_>>(),
         "next_cursor": more.then(|| super::page::cursor(&scope, shown)),
-        "note": "price_usd is a market reference dated by price_date, not a store quote. A null price is unknown, never zero; a date beside it is the day Yama read the price and found none. commander is Scryfall's Commander legality as of Yama's last card import. owned counts their copies.",
+        "note": "price_usd is a market reference dated by price_date, not a store quote. A null price is unknown, never zero; a date beside it is the day Yama read the price and found none. commander is Scryfall's Commander legality as of Yama's last card import. owned counts their copies. reserved: on Wizards' Reserve List, which Wizards has promised never to reprint (null: not loaded). printing_history counts paper printings made for play (no Arena or MTGO, gold-bordered or other memorabilia), the first and last out, and next: one announced for a later date. It says what was printed, not whether a card is in print now.",
     });
     Ok(out.to_string())
 }
@@ -2878,6 +2882,8 @@ async fn card(pool: &SqlitePool, user: &User, args: &Value) -> AppResult<String>
     }
     let with_rulings = args.get("rulings").and_then(Value::as_bool).unwrap_or(false);
     let ids = crate::cards::resolve_names(pool, &names).await?;
+    let found: Vec<&str> = ids.values().map(String::as_str).collect();
+    let histories = crate::cards::history::printing_history(pool, &found).await?;
     let items = crate::collection::items_for_owner(pool, &user.id).await?;
     let mut out = String::new();
     for name in &names {
@@ -2906,6 +2912,14 @@ async fn card(pool: &SqlitePool, user: &User, args: &Value) -> AppResult<String>
         }
         let rank = card.edhrec_rank.map(|r| format!(", EDHREC rank {r}")).unwrap_or_default();
         let _ = writeln!(out, "Color identity {}; {}{}{}", identity(&card.color_identity), legality(&card), game_changer(&card), rank);
+        match card.reserved {
+            Some(true) => out.push_str("Reserve List: yes. Wizards has promised never to reprint it.\n"),
+            Some(false) => out.push_str("Reserve List: no.\n"),
+            None => out.push_str("Reserve List: not loaded on this server yet.\n"),
+        }
+        if let Some(h) = histories.get(oid) {
+            let _ = writeln!(out, "Printings (paper, made for play): {}", crate::cards::history::history_text(h));
+        }
         let latest: Option<(Option<f64>, String, String, String)> = sqlx::query_as(
             "SELECT COALESCE(ps.usd, ps.usd_foil, ps.usd_etched), ps.date, p.set_name, p.collector_number
              FROM printings p JOIN price_latest ps ON ps.scryfall_id = p.scryfall_id

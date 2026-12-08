@@ -1319,6 +1319,18 @@ button.scan-count {
   line-height: 1.1;
   color: var(--on-art-dim);
 }
+/* A Reserve List card (Wizards won't reprint it): said under the price on every tile, in white
+   and bold, the one accent. It may wrap on a small tile. */
+.scan-tile-rl {
+  font-size: var(--t-xs);
+  font-weight: 700;
+  line-height: 1.1;
+  color: #fff;
+}
+.scan-tray-rl {
+  font-weight: 700;
+  color: #fff;
+}
 .scan-tile-copies,
 .scan-tile-finish {
   position: absolute;
@@ -1434,6 +1446,15 @@ button.scan-count {
 .scan-result .scan-play-tag {
   align-self: flex-start;
   margin-top: 4px;
+}
+/* A Reserve List card says so on its sheet: the mark, then what it means. */
+.scan-big-rl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: var(--t-sm);
 }
 .scan-big-play {
   font-size: var(--t-sm);

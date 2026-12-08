@@ -15,12 +15,15 @@ import { CardView } from "./CardView";
 import "./cards.css";
 import { orderUsed, priceSource, usd, plural } from "@yama/core";
 import { BugButton } from "../bugs/BugButton";
+import { ReserveMark } from "../components/ReserveList";
 
 const EXAMPLES = [
   { q: "id<=ug is:commander", label: "Simic commanders" },
   { q: 't:land o:"enters tapped" -o:"unless" id<=wr', label: "Boros taplands" },
   { q: 'o:"draw a card" mv<=2 id<=ub', label: "Cheap Dimir draw" },
   { q: "kw:flying t:creature pow>=4", label: "Big flyers" },
+  // Cards Wizards has promised never to reprint (8 Dec 2026).
+  { q: "is:reserved", label: "Reserve List" },
 ];
 
 /** A search hit with what the grid shows under it. Offline hits have no price or ownership. */
@@ -323,6 +326,8 @@ export function CardsPage() {
                         <span className="num price">{usd(c.usd)}</span>
                       </span>
                     )}
+                    {/* Under the price, on its own line: a card Wizards won't reprint (online, or a saved list that carries the flags). */}
+                    {c.reserved === true && <span className="cards-rl"><ReserveMark /></span>}
                   </li>
                 );
               })}

@@ -272,9 +272,31 @@ export interface Card {
   /** On the Commander Game Changers list, per Scryfall. null until the server has loaded the
    *  flags (or the saved offline list lacks them): unknown, not false. */
   game_changer: boolean | null;
-  /** On Wizards' Reserve List, per Scryfall. null until the server has loaded the flags, and
-   *  in the offline copy on this device, which doesn't carry them: unknown, not false. */
+  /** On Wizards' Reserve List, per Scryfall: Wizards has promised never to reprint it. null until
+   *  the server has loaded the flags, and in an offline copy on this device saved before it
+   *  carried them: unknown, not false. */
   reserved?: boolean | null;
+}
+
+/** One printing's set and the day it came out (YYYY-MM-DD). */
+export interface Release {
+  set_code: string;
+  set_name: string;
+  released_at: string;
+}
+
+/**
+ * What a card's printings say (server/src/cards/history.rs): its paper printings made for play
+ * (no Arena or MTGO, gold-bordered or other memorabilia), out on or before today, in how many
+ * sets, the first and the last of them, and the next one already announced. It says what was
+ * printed, never whether a card is "in print": Scryfall doesn't publish that.
+ */
+export interface PrintingHistory {
+  printings: number;
+  sets: number;
+  first: Release | null;
+  last: Release | null;
+  next: Release | null;
 }
 
 /** A ruling from Scryfall's rulings file. */
@@ -292,6 +314,8 @@ export interface CardDetail {
   /** null when the server hasn't loaded rulings yet; missing when the card came from the
    *  offline copy on this device. */
   rulings?: Ruling[] | null;
+  /** Servers from 8 Dec 2026 on; missing from the offline copy on this device. */
+  printing_history?: PrintingHistory;
 }
 
 export interface Printing {
@@ -361,6 +385,8 @@ export interface CollectionItem {
   image_normal: string | null;
   type_line: string | null;
   color_identity: string | null;
+  /** The card is on the Reserve List (servers from 8 Dec 2026 on). null: not loaded, or a printing Yama doesn't know. */
+  reserved?: boolean | null;
   /** The printing's special treatment, as on `Printing` (absent when none). */
   promo_types?: string[];
   frame_effects?: string[];

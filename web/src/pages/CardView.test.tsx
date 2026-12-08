@@ -23,14 +23,15 @@ const copy = (over: Partial<CollectionItem>): CollectionItem => ({
   image_small: null, image_normal: null, type_line: "Creature — Bird", color_identity: "G", ...over,
 } as CollectionItem);
 
-function view(printings: Printing[], readOnly = false, mine: CollectionItem[] = [], wants?: { kind: "card" | "sealed"; name: string }[]) {
+function view(printings: Printing[], readOnly = false, mine: CollectionItem[] = [], wants?: { kind: "card" | "sealed"; name: string }[], extra: Partial<CardDetail> & { reserved?: boolean } = {}) {
   const qc = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   if (wants) {
     qc.setQueryData(["me"], { id: "u1", email: "a@example.com", display_name: "A", power: false });
     qc.setQueryData(["plan-cache", "u1"], null);
     qc.setQueryData(["plan", "u1"], { shopping_wants: wants });
   }
-  qc.setQueryData<CardDetail>(["card", oracleId], { card, printings, rulings: [] });
+  const { reserved, ...more } = extra;
+  qc.setQueryData<CardDetail>(["card", oracleId], { card: { ...card, reserved: reserved ?? false }, printings, rulings: [], ...more });
   qc.setQueryData(["collection", "card", oracleId], mine);
   qc.setQueryData(["card-in-decks", oracleId], { decks: [], combos: [], more_combos: 0 });
   return renderToStaticMarkup(
@@ -133,5 +134,31 @@ describe("a card's printings", () => {
     expect(html).not.toContain("Add a proxy with");
     expect(html).not.toContain("Add to wish list");
     expect(html).toContain('src="https://img/small/rvr.jpg"');
+  });
+});
+
+describe("whether a card will be printed again (8 Dec 2026)", () => {
+  const history = {
+    printings: 14, sets: 9,
+    first: { set_code: "lea", set_name: "Limited Edition Alpha", released_at: "1993-08-05" },
+    last: { set_code: "rvr", set_name: "Ravnica Remastered", released_at: "2024-01-12" },
+    next: { set_code: "fdn", set_name: "Foundations", released_at: "2027-02-05" },
+  };
+
+  it("shows the printing history: how many, the first, the last and one announced", () => {
+    const html = view([printing({ scryfall_id: "p-rvr" })], false, [], undefined, { printing_history: history });
+    expect(html).toContain('<b class="cp-fact-big">14 printings in 9 sets</b>');
+    expect(html).toContain("<dt>First printed</dt><dd>Aug 1993, Limited Edition Alpha</dd>");
+    expect(html).toContain("<dt>Last printed</dt><dd>Jan 2024, Ravnica Remastered</dd>");
+    expect(html).toContain("<dt>Announced</dt><dd>Feb 5, 2027, Foundations</dd>");
+    // What the printings show, never whether it's in print; and no Reserve List mark on a card that isn't.
+    expect(html).not.toMatch(/in print|out of print/i);
+    expect(html).not.toContain("tag rl");
+  });
+
+  it("says a Reserve List card won't be reprinted, beside its Commander legality and in its history", () => {
+    const html = view([printing({ scryfall_id: "p-rvr" })], false, [], undefined, { printing_history: history, reserved: true });
+    expect(html).toMatch(/class="cp-chips">.*Commander: legal.*class="tag rl"[^>]*>Reserve List: won&#x27;t be reprinted</);
+    expect(html).toContain('class="cp-history-rl">On the Reserve List: Wizards has promised never to reprint it.</span>');
   });
 });

@@ -1,7 +1,7 @@
 import { count, plural, usd, usdWhole } from "@yama/core";
 import type { CollectionItem } from "../api";
-// The Collection page's filters (set, color, type, rarity, finish) and the totals of what they
-// leave. The page has every row of the current view already, so filtering happens on the device.
+// The Collection page's filters (set, color, type, rarity, finish, the Reserve List) and the
+// totals of what they leave. The page has every row of the current view already, so filtering happens on the device.
 
 export interface Filters {
   /** A set code, or "" for any. */
@@ -14,9 +14,15 @@ export interface Filters {
   rarity: string;
   /** nonfoil, foil or etched, or "". */
   finish: string;
+  /** "yes": only cards on the Reserve List (Wizards won't reprint them); "no": only cards that
+   *  aren't; "" for any. A card whose flag isn't known passes neither. */
+  reserved: string;
 }
 
-export const NO_FILTERS: Filters = { set: "", color: "", type: "", rarity: "", finish: "" };
+export const NO_FILTERS: Filters = { set: "", color: "", type: "", rarity: "", finish: "", reserved: "" };
+
+/** The Reserve List filter's choices. */
+export const RESERVED_OPTIONS: [string, string][] = [["yes", "Reserve List only"], ["no", "Not on the Reserve List"]];
 
 export const COLOR_OPTIONS: [string, string][] = [["W", "White"], ["U", "Blue"], ["B", "Black"], ["R", "Red"], ["G", "Green"], ["C", "Colorless"], ["M", "Multicolor"]];
 /** The card types offered, in the order players list them. */
@@ -25,7 +31,7 @@ const RARITIES = ["common", "uncommon", "rare", "mythic", "special", "bonus"];
 const FINISHES = ["nonfoil", "foil", "etched"];
 export const FINISH_LABEL: Record<string, string> = { nonfoil: "Regular", foil: "Foil", etched: "Etched" };
 
-type Row = Pick<CollectionItem, "set_code" | "set_name" | "color_identity" | "type_line" | "rarity" | "finish" | "qty" | "proxy" | "unit_price_usd">;
+type Row = Pick<CollectionItem, "set_code" | "set_name" | "color_identity" | "type_line" | "rarity" | "finish" | "qty" | "proxy" | "unit_price_usd" | "reserved">;
 
 export function activeFilters(f: Filters): number {
   return Object.values(f).filter(Boolean).length;
@@ -42,6 +48,7 @@ export function passes(i: Row, f: Filters): boolean {
   if (f.type && !(i.type_line ?? "").includes(f.type)) return false;
   if (f.rarity && i.rarity !== f.rarity) return false;
   if (f.finish && i.finish !== f.finish) return false;
+  if (f.reserved && i.reserved !== (f.reserved === "yes")) return false;
   return true;
 }
 
@@ -51,6 +58,8 @@ export interface FilterOptions {
   types: string[];
   rarities: string[];
   finishes: string[];
+  /** Some row in view is on the Reserve List: the filter is offered only then. */
+  reserved: boolean;
 }
 
 /** What can be chosen: only what the rows in view hold, so no choice leads to an empty list on its own. */
@@ -59,7 +68,9 @@ export function filterOptions(items: Row[]): FilterOptions {
   const types = new Set<string>();
   const rarities = new Set<string>();
   const finishes = new Set<string>();
+  let reserved = false;
   for (const i of items) {
+    if (i.reserved === true) reserved = true;
     if (i.set_code) sets.set(i.set_code, i.set_name ?? i.set_code.toUpperCase());
     for (const t of TYPES) if ((i.type_line ?? "").includes(t)) types.add(t);
     if (i.rarity) rarities.add(i.rarity);
@@ -71,6 +82,7 @@ export function filterOptions(items: Row[]): FilterOptions {
     // Known rarities in their order, then anything new Scryfall adds.
     rarities: [...RARITIES.filter((r) => rarities.has(r)), ...[...rarities].filter((r) => !RARITIES.includes(r)).sort()],
     finishes: FINISHES.filter((x) => finishes.has(x)),
+    reserved,
   };
 }
 
@@ -106,6 +118,7 @@ export function clampFilters(f: Filters, o: FilterOptions): Filters {
     type: o.types.includes(f.type) ? f.type : "",
     rarity: o.rarities.includes(f.rarity) ? f.rarity : "",
     finish: o.finishes.includes(f.finish) ? f.finish : "",
+    reserved: o.reserved ? f.reserved : "",
   };
 }
 
