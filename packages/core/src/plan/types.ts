@@ -587,7 +587,10 @@ export interface SealedItem {
   why: string | null;
   precon: { id: string; name: string; set_name: string | null; released: string | null } | null;
   market: { usd: number | null; price_date: string; source: string; url: string; product_name: string } | null;
+  /** The singles inside at the cheapest printings. */
   singles: { usd: number | null; priced_copies: number; unpriced_copies: number; oldest_date: string | null; newest_date: string | null; source: string } | null;
+  /** The singles inside at the box's printings (servers from 2026-12-08 on). */
+  singles_at_box?: { usd: number | null; priced_copies: number; unpriced_copies: number; oldest_date: string | null; newest_date: string | null; source: string } | null;
   /** Each store's newest price, cheapest first. */
   quotes: SealedQuote[];
   /** The cheapest in stock at a store you're going to (along the way: one the trip visits), within the cap when one is set. */

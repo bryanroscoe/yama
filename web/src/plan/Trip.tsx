@@ -49,6 +49,14 @@ import "./wishlist.css";
 
 const CHOICES: StorePreference[] = ["favorite", "ok", "maybe", "never"];
 
+/** The dates behind a sealed product's singles totals, both of them: ", Nov 1" or ", Nov 1 to Nov 3". */
+export function singlesDates(it: Pick<SealedItem, "singles" | "singles_at_box">): string {
+  const dates = [it.singles, it.singles_at_box].flatMap((v) => [v?.oldest_date, v?.newest_date]).filter((d): d is string => !!d).sort();
+  if (!dates.length) return "";
+  const [first, last] = [dates[0]!, dates[dates.length - 1]!];
+  return first === last ? `, ${fmtDate(first)}` : `, ${fmtDate(first)} to ${fmtDate(last)}`;
+}
+
 const SKIP_TEXT: Record<SkipReason, string> = { never: "you won't go", "not-local": "not local, and your rule says buy local", "left-out": "left off this trip" };
 
 /** Why a needed card isn't on the trip, in words. */
@@ -703,14 +711,12 @@ function SealedRow({ it, stores, userId, today, capped, trip }: { it: SealedItem
       {it.precon && (
         <p className="small">
           Sealed market {it.market ? `${it.market.usd != null ? usd(it.market.usd) : "unknown"}, ${fmtDate(it.market.price_date)} (${it.market.source})` : "unknown"}. Singles inside{" "}
-          {it.singles?.usd != null ? usd(it.singles.usd) : "unknown"}
-          {it.singles
-            ? ` (${it.singles.priced_copies} priced${it.singles.unpriced_copies ? `, ${it.singles.unpriced_copies} without a price` : ""}; ${it.singles.source}${
-                it.singles.oldest_date
-                  ? `, ${fmtDate(it.singles.oldest_date)}${it.singles.newest_date && it.singles.newest_date !== it.singles.oldest_date ? ` to ${fmtDate(it.singles.newest_date)}` : ""}`
-                  : ""
-              })`
+          {it.singles_at_box
+            ? `${it.singles_at_box.usd != null ? usd(it.singles_at_box.usd) : "unknown"} at the box's printings${it.singles_at_box.unpriced_copies ? ` (${it.singles_at_box.unpriced_copies} without a price)` : ""}, `
             : ""}
+          {it.singles?.usd != null ? usd(it.singles.usd) : "unknown"}
+          {it.singles_at_box ? " at the cheapest printings" : ""}
+          {it.singles ? ` (${it.singles.priced_copies} priced${it.singles.unpriced_copies ? `, ${it.singles.unpriced_copies} without a price` : ""}; ${it.singles_at_box ? "both " : ""}${it.singles.source}${singlesDates(it)})` : ""}
           .
         </p>
       )}

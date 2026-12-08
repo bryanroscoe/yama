@@ -612,26 +612,51 @@ fn real(p: &Precon, detailed: bool) -> String {
     out
 }
 fn price(p: &Precon, detailed: bool) -> String {
-    let singles = &p.singles_value;
-    let dates = match (&singles.oldest_date, &singles.newest_date) {
-        (Some(a), Some(b)) if a != b => format!("{}–{}", when(a), when(b)),
-        (_, Some(b)) => when(b),
-        _ => "Date unavailable".into(),
-    };
     let sealed=p.sealed_price.as_ref().map(|s|format!("<a class=\"result-value\" href=\"{}\">{}</a><small>TCGplayer / TCGCSV</small><small>{}</small>",e(&s.url),usd(s.usd),when(&s.price_date))).unwrap_or_else(||"<span class=\"dim\">No sealed price</span>".into());
     if !detailed {
         return sealed;
     }
+    // The singles two ways (Bryan, 8 Dec 2026): at the box's printings and at the cheapest.
+    let dates = |v: &crate::deck_prices::SinglesValue| match (&v.oldest_date, &v.newest_date) {
+        (Some(a), Some(b)) if a != b => format!("{}–{}", when(a), when(b)),
+        (_, Some(b)) => when(b),
+        _ => "Date unavailable".into(),
+    };
+    let figure = |title: &str, v: &crate::deck_prices::SinglesValue| {
+        format!(
+            "<div><h3>{title}</h3><span class=\"result-value\">{}</span><small>TCGplayer / Scryfall</small><small>{}</small></div>",
+            usd(v.usd),
+            dates(v)
+        )
+    };
+    let counted = |v: &crate::deck_prices::SinglesValue| {
+        format!(
+            "{} priced {}; {} without a price{}",
+            v.priced_copies,
+            if v.priced_copies == 1 { "copy" } else { "copies" },
+            v.unpriced_copies,
+            if v.unpriced_copies > 0 { ", so the total is partial" } else { "" }
+        )
+    };
+    let at_box = &p.printings_value;
+    let set = e(&p.set_code.to_uppercase());
+    let fallback = if at_box.cheapest_copies > 0 {
+        format!(
+            " {} {} the set doesn’t print {} priced at {} cheapest printing.",
+            at_box.cheapest_copies,
+            if at_box.cheapest_copies == 1 { "copy" } else { "copies" },
+            if at_box.cheapest_copies == 1 { "is" } else { "are" },
+            if at_box.cheapest_copies == 1 { "its" } else { "their" }
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "<section class=\"public-panel\"><h2>Market prices</h2><div class=\"price-pair\"><div><h3>Sealed deck</h3>{sealed}</div><div><h3>Singles replacement</h3><span class=\"result-value\">{}</span><small>TCGplayer / Scryfall</small><small>{dates}</small></div></div><p class=\"dim\">{} priced copies; {} without a price{}.</p><details><summary>About market prices</summary><p>Market references are not store quotes, proof of availability or resale offers. Singles estimate the cost of replacing the list, rather than what you could sell it for.</p></details></section>",
-        usd(singles.usd),
-        singles.priced_copies,
-        singles.unpriced_copies,
-        if singles.unpriced_copies > 0 {
-            "; total is partial"
-        } else {
-            ""
-        }
+        "<section class=\"public-panel\"><h2>Market prices</h2><div class=\"price-pair price-trio\"><div><h3>Sealed deck</h3>{sealed}</div>{}{}</div><p class=\"dim\">At the box’s printings: {}. At the cheapest printings: {}.</p><details><summary>About market prices</summary><p>The singles are priced two ways. At the box’s printings, each card is its printing in the precon’s own set ({set}), in that printing’s usual finish.{fallback} At the cheapest printings, each card is its cheapest eligible nonfoil paper printing: what the list costs to put together. A list can cost far more at the box’s printings than at the cheapest.</p><p>Market references are not store quotes, proof of availability or resale offers. Singles estimate the cost of replacing the list, rather than what you could sell it for.</p></details></section>",
+        figure("Singles at the box’s printings", &at_box.value),
+        figure("Singles at the cheapest printings", &p.singles_value),
+        counted(&at_box.value),
+        counted(&p.singles_value),
     )
 }
 fn run_line(publication: Option<&Publication>) -> String {

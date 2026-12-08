@@ -196,7 +196,7 @@ pub(super) const TOOLS: &[Tool] = &[
         name: "get_deck_analysis",
         aliases: &["deck_analysis"],
         title: "Deck health, ownership and budget",
-        description: "Analyze their saved deck or a pasted list without saving: Commander checks, curve, land access, role hints, Game Changers, Reserve List cards, an unofficial power level with its margin, themes, combos from the saved version's stored check, what they own and still need, and the cheapest dated market references. Missing names and prices stay unknown. Nothing leaves Yama. Role and mana counts describe the list; they are not a power or castability score.",
+        description: "Analyze their saved deck or a pasted list without saving: Commander checks, curve, land access, role hints, Game Changers, Reserve List cards, an unofficial power level with its margin, themes, combos from the saved version's stored check, what they own and still need, and dated market value two ways (market.summary). Missing names and prices stay unknown. Nothing leaves Yama. Role and mana counts describe the list; they are not a power or castability score.",
         kind: Kind::Read,
         offer: Offer::Everyone,
         search: true,

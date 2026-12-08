@@ -8,6 +8,30 @@ export interface SinglesValue {
   newest_date: string | null;
   source: string;
 }
+/** A deck at its own printings (servers from 2026-12-08 on): each copy at the market price of
+ *  the printing the deck has for it, in that printing's finish; a copy with no printing of its own
+ *  at its card's cheapest. `singles_value` beside it is the same list at the cheapest printings. */
+export interface PrintingsValue extends SinglesValue {
+  /** Whose printings: "deck" (your deck: your real copies', then the list's), "shared" (a shared
+   *  page: the list's, else the owner's real copies when their collection is shared) or "box" (a
+   *  precon: its own set's). */
+  basis: "deck" | "shared" | "box";
+  /** Copies priced at your real copies' printings, at the ones the list names (or the box's), and
+   *  at the cheapest printing for copies with no printing of their own (proxies, unnamed cards). */
+  own_copies: number;
+  listed_copies: number;
+  cheapest_copies: number;
+}
+/** One deck line at its printings: its copies with a price together (null when none has one),
+ *  how many have none, the newest price date, each printing of its own with one copy's price, and
+ *  how many copies count at the cheapest printing. */
+export interface LinePrice {
+  usd: number | null;
+  unpriced: number;
+  date: string | null;
+  printings: { qty: number; set_code: string; collector_number: string; finish: string; from: string; usd_each: number | null }[];
+  cheapest_copies: number;
+}
 export interface SealedPrice {
   product_id: number;
   product_name: string;
@@ -450,7 +474,9 @@ export interface DeckCard {
 export interface DeckSummary {
   /** Owner-confirmed deck acquisition, independent of collection overlap. Private. */
   acquisition_status?: "owned" | "planned" | null;
+  /** The current list at the cheapest printings, and at its printings. */
   singles_value?: SinglesValue;
+  printings_value?: PrintingsValue;
   id: string;
   name: string;
   folder: string | null;
@@ -586,7 +612,8 @@ export interface PrintRef {
   set_code: string;
   collector_number: string;
   finish: string;
-  from: "owned" | "default";
+  /** Your copy's, the one the imported list named, or Yama's usual paper printing. */
+  from: "owned" | "chosen" | "default";
 }
 
 /** The printing behind a card's cheapest market price. */
@@ -623,6 +650,9 @@ export interface DeckEntry extends DeckCard {
   /** Servers from 2026-11-07 on; null with no price. */
   cheapest_printing?: CheapestPrinting | null;
   printing: PrintRef | null;
+  /** The line at its printings (servers from 2026-12-08 on), as `printings_value` counts it; null
+   *  for the sideboard. */
+  at_printings?: LinePrice | null;
   /** Colors of mana the card makes ("WUBRGC" letters), "" for none, null until loaded. */
   produced_mana: string | null;
 }
@@ -643,7 +673,9 @@ export interface BuylistValue {
 
 export interface DeckView {
   acquisition_status?: "owned" | "planned" | null;
+  /** The deck at the cheapest printings, and at its printings (each card's `printing`). */
   singles_value?: SinglesValue;
+  printings_value?: PrintingsValue;
   id: string;
   name: string;
   container_id: string | null;

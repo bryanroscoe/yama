@@ -401,7 +401,7 @@ function CheckedDeck({ deck, kept, setDeck, onEdit }: { deck: GuestDeck; kept: b
             {a && a.themes.length > 0 && <ThemesSection analysis={a} images={images} inDeck={inDeck} onCard={openByName} />}
             <FlagsSection deck={view} onCard={openByName} />
             <div className="stats-panel stats-value" id="check-value">
-              <DeckPrices singles={view.singles_value} />
+              <DeckPrices singles={view.singles_value} pasted />
             </div>
             {(v.warnings.length > 0 || !!v.prerelease?.length) && (
               <section className="stats-panel" aria-labelledby="check-legal">
@@ -478,7 +478,7 @@ function CheckTiles({ view, analysis: a, hrefFor }: { view: DeckView; analysis: 
         <span className="deck-head-tile-label">Value</span>
         <b className="num">{value?.usd != null ? usd(value.usd) : "No price"}</b>
         <span className="deck-head-tile-note">
-          {[value?.usd != null && value.unpriced_copies > 0 ? `Partial, ${value.unpriced_copies} without a price` : null, value?.newest_date ? `${value.source}, ${shortDate(value.newest_date)}` : "Market, singles"].filter(Boolean).join(". ")}
+          {["At the cheapest printings", value?.usd != null && value.unpriced_copies > 0 ? `Partial, ${value.unpriced_copies} without a price` : null, value?.newest_date ? `${value.source}, ${shortDate(value.newest_date)}` : "Market, singles"].filter(Boolean).join(". ")}
         </span>
       </Link>
       <Link className="deck-head-tile" to={hrefFor("stats")}>

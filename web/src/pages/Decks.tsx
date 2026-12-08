@@ -154,7 +154,7 @@ export function DecksPage() {
   // list is all on screen already: the tools wait until there are enough decks to need them.
   const tools = useRef(false);
   if (groups.length >= TOOLS_FROM || isFiltered(filter)) tools.current = true;
-  const priceLine = singlesSourceLine(shown.map((g) => g.main.singles_value));
+  const priceLine = singlesSourceLine(shown.map((g) => g.main.singles_value), shown.map((g) => g.main.printings_value));
   const none = decks.data?.length === 0;
   // The router moves the address before React renders it. One change is laid over the filter the
   // address holds now, not the one last rendered, so quick typing never drops a letter and a
@@ -241,7 +241,7 @@ function DeckTile({ d, folder = null, collects, precon = null }: { d: DeckSummar
             <BracketChips declared={d.bracket} estimate={d.estimate} />
           </span>
         )}
-        {d.singles_value && <span className="deck-tile-meta num"><SinglesAmount value={d.singles_value} /></span>}
+        {d.singles_value && <span className="deck-tile-meta num"><SinglesAmount value={d.singles_value} at={d.printings_value} /></span>}
         <span className="deck-tile-foot num">
           {status.tone ? (
             <span className={`deck-own ${status.tone}`}>

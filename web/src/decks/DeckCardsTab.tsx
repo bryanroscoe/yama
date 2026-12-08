@@ -2,7 +2,7 @@
 // (Show, View, Group by, Sort, the total and Copy the list), the type bar that jumps to a group,
 // and collapsible groups with their count and price.
 import { useMemo, useState, type ReactNode } from "react";
-import { type DeckEntry, type DeckView } from "../api";
+import { type DeckEntry, type DeckView, type LinePrice } from "../api";
 import { artCredits } from "../components/ArtPanel";
 import { CardHover } from "../components/CardRef";
 import { Crop } from "../components/Crop";
@@ -14,6 +14,16 @@ import "./cards-tab.css";
 import { shortDate, usd } from "@yama/core";
 
 export type CardView = "pictures" | "stacks" | "list" | "table";
+
+/** Which printings a line's price at its printings counts: "UNF 235, foil", "the cheapest",
+ *  "UNF 235, foil and 29 at the cheapest", or "3 printings". */
+export function linePrintings(p: LinePrice): string {
+  const one = (x: LinePrice["printings"][number]) => `${printingLabel(x)}${x.finish !== "nonfoil" ? `, ${x.finish}` : ""}`;
+  const partial = p.unpriced ? `, ${p.unpriced} without a price` : "";
+  if (!p.printings.length) return `the cheapest${partial}`;
+  if (p.printings.length === 1) return `${one(p.printings[0]!)}${p.cheapest_copies ? ` and ${p.cheapest_copies} at the cheapest` : ""}${partial}`;
+  return `${p.printings.length + (p.cheapest_copies ? 1 : 0)} printings${partial}`;
+}
 
 /** A choice kept on this device (the layout you like), read safely. */
 function stored<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
@@ -85,6 +95,9 @@ export function DeckCardsTab({
   const counts = showCounts(rows);
   const groups = useMemo(() => cardGroups(rows, show, groupBy, sort), [rows, show, groupBy, sort]);
   const total = priceOf(rows, show);
+  // Your deck's own printings have their own prices (not the Check a deck page's pasted list),
+  // shown for the whole deck: a filter's copies aren't split by printing.
+  const ownPrinting = show === "all" && rows.some((r) => r.entry.at_printings !== undefined);
   // A phone keeps the layout, grouping and sort behind one "View" button, so the cards start
   // near the top; a laptop shows them all (cards-tab.css).
   const [viewOpen, setViewOpen] = useState(false);
@@ -130,6 +143,13 @@ export function DeckCardsTab({
     const d = r.entry.cheapest_printing?.date;
     return d && newest && d < newest ? shortDate(d) : null;
   };
+  // A line at its printings names its own date when it's older than the newest of the deck's
+  // prices (both totals), as a cheapest price older than the rest does.
+  const newestOfAll = [newest, ...rows.map((r) => r.entry.at_printings?.date)].filter((d): d is string => !!d).sort().at(-1) ?? null;
+  const olderAt = (r: CardRow) => {
+    const d = r.entry.at_printings?.date;
+    return d && newestOfAll && d < newestOfAll ? shortDate(d) : null;
+  };
   const label = (r: CardRow) => {
     const n = copiesShown(r, show);
     return `${n > 1 ? `${n} ` : ""}${r.entry.name}${r.need && !plain ? `, need ${r.need}` : ""}${r.proxy && !r.real ? ", proxy" : ""}${outAt.has(r.entry.name) ? `, out at Bracket ${atBracket}` : ""}${r.entry.card?.reserved === true ? ", Reserve List" : ""}`;
@@ -157,7 +177,7 @@ export function DeckCardsTab({
           {groups.length > 0 && !(valueShown && show === "all") && (
             <span className="cards-total">
               <b className="num">{total.usd != null ? usd(total.usd) : "No price"}</b>
-              <span className="dim">{total.unpriced ? `${copies(total.unpriced)} without a price. ` : ""}{priceLine}</span>
+              <span className="dim">At the cheapest printings. {total.unpriced ? `${copies(total.unpriced)} without a price. ` : ""}{priceLine}</span>
             </span>
           )}
           <CopyButton text={shownText(rows, show)} label="Copy the list" className="cards-copy" />
@@ -279,7 +299,8 @@ export function DeckCardsTab({
                   <th scope="col">Mana value</th>
                   {!plain && <th scope="col">Copy</th>}
                   <th scope="col">Cheapest printing</th>
-                  <th scope="col" className="num">Price</th>
+                  <th scope="col" className="num">{ownPrinting ? "At the cheapest" : "Price"}</th>
+                  {ownPrinting && <th scope="col" className="num">At its printing</th>}
                 </tr>
               </thead>
               <tbody>
@@ -308,6 +329,16 @@ export function DeckCardsTab({
                         {r.entry.cheapest_usd != null ? usd(r.entry.cheapest_usd * n) : <span className="dim">No price</span>}
                         {older(r) && <span className="dim cards-older"> {older(r)}</span>}
                       </td>
+                      {ownPrinting && (
+                        <td className="num">
+                          {r.entry.at_printings ? (
+                            <>
+                              {r.entry.at_printings.usd != null ? usd(r.entry.at_printings.usd) : <span className="dim">No price</span>}
+                              <span className="dim cards-older"> {linePrintings(r.entry.at_printings)}{olderAt(r) ? `, ${olderAt(r)}` : ""}</span>
+                            </>
+                          ) : null}
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

@@ -810,6 +810,16 @@ async fn precon(pool: &SqlitePool, id: &str) -> AppResult<String> {
         commanders.join(" and "),
         s(p, "color_identity"),
     );
+    // The sealed deck and its singles both ways (Bryan, 8 Dec 2026: say what a deck costs at the
+    // cheapest printings beside its own printings).
+    let sealed = match &d.precon.sealed_price {
+        Some(sp) => match sp.usd {
+            Some(u) => format!("the sealed deck ${u:.2} ({}, {}, {})", sp.source, sp.price_date, sp.product_name),
+            None => format!("the sealed deck has no price ({}, {})", sp.source, sp.price_date),
+        },
+        None => "no sealed market price".into(),
+    };
+    let _ = writeln!(out, "Market value: {sealed}; its singles {}", crate::deck_prices::totals_text(Some(&d.precon.printings_value), &d.precon.singles_value));
     if let Some(u) = p.get("upgradeability") {
         let _ = writeln!(out, "Upgradeability evidence (separate commander options and comparison lists; raw commander rates are never an upgrade delta): {u}");
     }

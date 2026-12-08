@@ -5,8 +5,9 @@
 //! - each store's newest dated price (a sealed quote typed in Yama: never a purchase or proof of
 //!   stock now), judged by the sealed cap in force today (`sealed_max_usd`, $51 a deck for Bryan);
 //! - the sealed market (`deck_prices::sealed`, TCGplayer via TCGCSV, dated);
-//! - the singles inside at market (`deck_prices::singles`, priced and unpriced copies apart). That
-//!   is an estimate of the cards, not what they would sell for, and gameplay value is separate.
+//! - the singles inside at market, at the box's printings (`deck_prices::box_values`) and at the
+//!   cheapest printings (`deck_prices::singles`), priced and unpriced copies apart. That is an
+//!   estimate of the cards, not what they would sell for, and gameplay value is separate.
 //!
 //! A missing price is unknown, never $0, and never summed.
 
@@ -110,21 +111,24 @@ pub async fn view(pool: &SqlitePool, owner: &str, date: &str, scope: &Scope) -> 
             sqlx::query("UPDATE shopping_wants SET precon_id = ? WHERE id = ? AND owner_id = ?").bind(&found).bind(&id).bind(owner).execute(pool).await?;
             precon = found;
         }
-        let p: Option<(String, String, Option<String>, Option<String>, String)> = match &precon {
-            Some(pid) => sqlx::query_as("SELECT id, name, set_name, released, cards FROM precons WHERE id = ?").bind(pid).fetch_optional(pool).await?,
+        let p: Option<(String, String, Option<String>, Option<String>, String, String)> = match &precon {
+            Some(pid) => sqlx::query_as("SELECT id, name, set_name, released, cards, set_code FROM precons WHERE id = ?").bind(pid).fetch_optional(pool).await?,
             None => None,
         };
-        let (precon_json, singles, sealed) = match &p {
-            None => (Value::Null, Value::Null, Value::Null),
-            Some((pid, pname, set, released, cards)) => {
+        let (precon_json, singles, singles_at_box, sealed) = match &p {
+            None => (Value::Null, Value::Null, Value::Null, Value::Null),
+            Some((pid, pname, set, released, cards, set_code)) => {
                 let list: Value = serde_json::from_str(cards).unwrap_or(json!([]));
                 let ids: Vec<String> = list.as_array().into_iter().flatten().filter_map(|c| c["oracle_id"].as_str().map(String::from)).collect();
                 let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
                 let prices = crate::deck_prices::prices_for(pool, &refs).await?;
                 let singles = crate::deck_prices::singles(&list, &prices);
+                let stock: Vec<crate::lab::PreconCard> = serde_json::from_value(list).unwrap_or_default();
+                let at_box = crate::deck_prices::box_values(pool, &[crate::deck_prices::BoxList { set_code, cards: &stock }], &prices).await?.pop().unwrap_or_default();
                 (
                     json!({"id": pid, "name": pname, "set_name": set, "released": released}),
                     json!(singles),
+                    json!(at_box),
                     market.get(pid).map(|m| json!(m)).unwrap_or(Value::Null),
                 )
             }
@@ -184,7 +188,7 @@ pub async fn view(pool: &SqlitePool, owner: &str, date: &str, scope: &Scope) -> 
             .map(|q| q["id"].clone());
         out.push(json!({
             "want": id, "name": name, "qty": qty, "priority": priority, "why": why,
-            "precon": precon_json, "market": sealed, "singles": singles, "quotes": quotes, "best": best,
+            "precon": precon_json, "market": sealed, "singles": singles, "singles_at_box": singles_at_box, "quotes": quotes, "best": best,
         }));
     }
     Ok(json!({"date": date, "cap_usd": cap, "items": out}))
@@ -374,14 +378,23 @@ pub fn text(v: &Value) -> String {
         } else {
             let m = &it["market"];
             let s = &it["singles"];
-            let range = match (s["oldest_date"].as_str(), s["newest_date"].as_str()) {
+            let b = &it["singles_at_box"];
+            // Both totals' dates, so the box's printings carry theirs too.
+            let mut dates: Vec<&str> = [s, b].iter().flat_map(|v| [v["oldest_date"].as_str(), v["newest_date"].as_str()]).flatten().collect();
+            dates.sort_unstable();
+            let range = match (dates.first(), dates.last()) {
                 (Some(a), Some(b)) if a != b => format!(", prices {a} to {b}"),
                 (Some(a), _) => format!(", prices of {a}"),
                 _ => String::new(),
             };
+            let at_box = if b.is_object() {
+                format!("{} at the box's printings ({} priced copies, {} unpriced) and ", usd(b["usd"].as_f64()), b["priced_copies"], b["unpriced_copies"])
+            } else {
+                String::new()
+            };
             let _ = writeln!(
                 out,
-                ": sealed market {}{}{}; singles inside {} ({} priced copies, {} unpriced; {}{range}).",
+                ": sealed market {}{}{}; singles inside {at_box}{} at the cheapest printings ({} priced copies, {} unpriced; both {}{range}).",
                 usd(m["usd"].as_f64()),
                 m["price_date"].as_str().map(|d| format!(" on {d}")).unwrap_or_default(),
                 m["source"].as_str().map(|x| format!(" ({x})")).unwrap_or_default(),

@@ -5,7 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { PlanBundle } from "@yama/core/plan";
 import fixture from "../../../packages/core/src/plan/fixtures/trip.json";
 import { planView } from "./view";
-import { Trip } from "./Trip";
+import { singlesDates, Trip } from "./Trip";
+import { fmtDate } from "@yama/core";
 
 const outlet = vi.hoisted(() => ({ value: null as unknown }));
 vi.mock("./PlanLayout", () => ({ usePlanOutlet: () => outlet.value, PlansHead: ({ title }: { title: string }) => <h1>{title}</h1> }));
@@ -68,5 +69,14 @@ describe("the Trip page", () => {
     expect(only).toContain("Over your limit ($90.00 at Pat&#x27;s Games).");
     expect(only).toContain("which you left off this trip");
     expect(page("2026-11-01", "?going=1")).toContain("No store has a card you need under your rule.");
+  });
+});
+
+describe("a sealed product's singles dates", () => {
+  const v = (oldest: string, newest: string) => ({ usd: 1, priced_copies: 1, unpriced_copies: 0, oldest_date: oldest, newest_date: newest, source: "TCGplayer market via Scryfall" });
+  it("covers both totals, so the box's printings carry their dates too", () => {
+    expect(singlesDates({ singles: v("2026-11-02", "2026-11-02"), singles_at_box: v("2026-11-01", "2026-11-03") })).toBe(`, ${fmtDate("2026-11-01")} to ${fmtDate("2026-11-03")}`);
+    expect(singlesDates({ singles: v("2026-11-02", "2026-11-02") })).toBe(`, ${fmtDate("2026-11-02")}`);
+    expect(singlesDates({ singles: null, singles_at_box: null })).toBe("");
   });
 });

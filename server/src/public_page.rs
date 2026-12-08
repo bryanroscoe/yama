@@ -596,18 +596,32 @@ pub(crate) fn sim_panel(run: &RunListItem, key: &str, shown: &[String], matches:
     s
 }
 
-/// The list's market value: each card's cheapest eligible nonfoil paper printing.
-pub(crate) fn singles_panel(v: &SinglesValue) -> String {
-    let dates = match (&v.oldest_date, &v.newest_date) {
+/// The list's market value two ways (Bryan, 8 Dec 2026: "a deck costs $2,000 but it might only
+/// cost like $100 if it was cheaper printings"): at the printings this page shows for its cards,
+/// and at each card's cheapest eligible nonfoil paper printing.
+pub(crate) fn singles_panel(at: &crate::deck_prices::PrintingsValue, cheapest: &SinglesValue) -> String {
+    let dates = |v: &SinglesValue| match (&v.oldest_date, &v.newest_date) {
         (Some(a), Some(b)) if a != b => format!("{} to {}", when(a), when(b)),
         (_, Some(b)) => when(b),
         _ => "date unavailable".into(),
     };
+    let figure = |title: &str, v: &SinglesValue| {
+        format!(
+            "<div><span class=\"label\">{title}</span><span class=\"result-value\">{}</span><small>{}{}, {}</small></div>",
+            usd(v.usd),
+            match (v.usd, v.unpriced_copies) {
+                (_, 0) => String::new(),
+                (None, n) => format!("{} without a price. ", plural(n, "copy", "copies")),
+                (Some(_), n) => format!("Partial: {} without a price. ", plural(n, "copy", "copies")),
+            },
+            e(v.source),
+            dates(v),
+        )
+    };
     format!(
-        "<section class=\"public-panel\" aria-labelledby=\"value-head\"><h2 id=\"value-head\">Market value</h2><span class=\"result-value\">{}</span><small>in singles{}. {}, {dates}</small><p class=\"dim\">Cheapest eligible nonfoil printings; commanders and basics included, sideboard excluded. Replacement market value, not a store quote or resale offer.</p></section>",
-        usd(v.usd),
-        if v.unpriced_copies > 0 { format!(" (partial: {} without a price)", plural(v.unpriced_copies, "copy", "copies")) } else { String::new() },
-        e(v.source),
+        "<section class=\"public-panel\" aria-labelledby=\"value-head\"><h2 id=\"value-head\">Market value</h2><div class=\"dstat-row\">{}{}</div><p class=\"dim\">At these printings, each card is priced at the printing this page names for it, in its finish. At the cheapest printings, each card is its cheapest eligible nonfoil paper printing: what the list costs to put together. Commanders and basics included, sideboard excluded. Market references, not a store quote or resale offer.</p></section>",
+        figure("At these printings", &at.value),
+        figure("At the cheapest printings", cheapest),
     )
 }
 

@@ -143,7 +143,9 @@ pub struct Precon {
     pub color_identity: String,
     pub card_count: i64,
     pub art: Option<crate::lab::Art>,
+    /// The stock list at the cheapest printings, and at the box's printings (basis "box").
     pub singles_value: crate::deck_prices::SinglesValue,
+    pub printings_value: crate::deck_prices::PrintingsValue,
     pub sealed_price: Option<crate::deck_prices::SealedPrice>,
     pub real_games: Option<RealGames>,
     pub rating: Option<Rating>,
@@ -545,8 +547,13 @@ async fn build(pool: &SqlitePool) -> AppResult<Built> {
     let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
     let prices = crate::deck_prices::prices_for(pool, &ids).await?;
     let mut sealed = crate::deck_prices::sealed(pool).await?;
+    // Each list at the box's printings, in catalog order (a list that doesn't read prices as none).
+    let stocks: Vec<Vec<crate::lab::PreconCard>> = catalog.iter().map(|p| serde_json::from_str(&p.cards).unwrap_or_default()).collect();
+    let boxes: Vec<crate::deck_prices::BoxList> = catalog.iter().zip(&stocks).map(|(p, cards)| crate::deck_prices::BoxList { set_code: &p.set_code, cards }).collect();
+    let mut at_box = crate::deck_prices::box_values(pool, &boxes, &prices).await?.into_iter();
     let mut rows = Vec::new();
     for p in catalog {
+        let printings_value = at_box.next().unwrap_or_default();
         if !valid_slug(&p.id) {
             continue;
         }
@@ -657,6 +664,7 @@ async fn build(pool: &SqlitePool) -> AppResult<Built> {
                 &serde_json::from_str(cards).map_err(anyhow::Error::from)?,
                 &prices,
             ),
+            printings_value,
             sealed_price,
             real_games,
             rating,

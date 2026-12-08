@@ -241,7 +241,13 @@ describe("Check a deck", () => {
     expect(text()).toContain("Themes");
     expect(text()).toContain("Game Changers and Reserve List");
     expect(text()).toContain("Market value (estimate)");
-    expect(document.getElementById("check-value")!.textContent).toContain("$1.50 in singles (partial: 99 copies without a price). TCGplayer market via Scryfall, Nov 10");
+    // A pasted list has no printings of its own: the cheapest printings alone, said so.
+    const value = document.getElementById("check-value")!.textContent;
+    expect(value).toContain("At the cheapest printings$1.50");
+    expect(value).toContain("Partial: 99 copies without a price.");
+    expect(value).toContain("A pasted list is read by name, so it has no printings of its own.");
+    expect(value).toContain("TCGplayer market via Scryfall, Nov 10");
+    expect(value).not.toContain("At its printings");
     // Nothing that needs an account: no other decks to compare with, no ownership split.
     expect(text()).not.toContain("Another deck");
     expect(text()).not.toContain("Real cards you own");
