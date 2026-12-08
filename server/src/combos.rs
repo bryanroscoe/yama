@@ -297,7 +297,11 @@ pub fn spawn_scheduler(pool: SqlitePool, data_dir: PathBuf) {
                 let job = crate::perf::Job::start("Spellbook combos", Duration::from_secs(600));
                 let result = refresh(&pool, &http, VARIANTS_URL, &data_dir).await;
                 match &result {
-                    Ok(n) => tracing::info!(combos = *n, "imported Commander Spellbook's combos"),
+                    Ok(n) => {
+                        tracing::info!(combos = *n, "imported Commander Spellbook's combos");
+                        // A card's two-card combos are a term of its rating (rating/).
+                        crate::rating::refresh_or_warn(&pool).await;
+                    }
                     Err(e) => tracing::warn!(error = %format!("{e:#}"), "couldn't import Commander Spellbook's combos"),
                 }
                 job.finish(&result, "weekly import");
@@ -311,6 +315,7 @@ pub fn spawn_scheduler(pool: SqlitePool, data_dir: PathBuf) {
 pub async fn run_once(pool: &SqlitePool, data_dir: &Path) -> anyhow::Result<()> {
     let n = refresh(pool, &client(), VARIANTS_URL, data_dir).await?;
     println!("Commander Spellbook combos stored: {n}");
+    crate::rating::refresh_or_warn(pool).await;
     Ok(())
 }
 

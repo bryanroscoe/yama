@@ -300,6 +300,55 @@ export interface Card {
    *  the server has loaded the flags, and in an offline copy on this device saved before it
    *  carried them: unknown, not false. */
   reserved?: boolean | null;
+  /** Yama's card rating (server rating/): null for a card it leaves out (basic lands, banned
+   *  cards, old cards without a rank), and missing from an offline copy saved before ratings. */
+  rating?: RatingMark | null;
+}
+
+/** What every card list shows beside a card: its rating, tier and the one sentence why. */
+export interface RatingMark {
+  /** rated: out 16 weeks or more; new: under 16 weeks, its rank read for its age; unranked:
+   *  new and not ranked on EDHREC yet; prerelease: not out yet. */
+  status: "rated" | "new" | "unranked" | "prerelease";
+  /** 0–100, one decimal; null while there's nothing to rate it by. */
+  rating: number | null;
+  tier: "top" | "strong" | "playable" | null;
+  why: string;
+  looks_playable?: boolean;
+  /** Under six months out: still settling. */
+  provisional?: boolean;
+  weeks_out?: number;
+  /** A card not out yet: its release date, YYYY-MM-DD. */
+  releases_on?: string;
+}
+
+/** A card's whole rating row, for its page (server `rating::Row`). */
+export interface RatingDetail {
+  status: RatingMark["status"];
+  rating: number | null;
+  tier: RatingMark["tier"];
+  edhrec_rank: number | null;
+  /** The rank its play share was read from: today's, or a new card's rank read for its age. */
+  read_rank: number | null;
+  play_share: number | null;
+  color_share: number | null;
+  age_share: number | null;
+  /** The cheapest paper printing's market price in any finish, and its date; null is none. */
+  price_usd: number | null;
+  price_date: string | null;
+  combos: number;
+  precon_printings: number;
+  land: boolean;
+  first_printed: string | null;
+  weeks_out: number | null;
+  set_name: string | null;
+  set_place: number | null;
+  set_size: number | null;
+  looks_playable: boolean;
+  provisional: boolean;
+  why: string;
+  method: string;
+  computed_at: string;
 }
 
 /** One printing's set and the day it came out (YYYY-MM-DD). */
@@ -340,6 +389,8 @@ export interface CardDetail {
   rulings?: Ruling[] | null;
   /** Servers from 8 Dec 2026 on; missing from the offline copy on this device. */
   printing_history?: PrintingHistory;
+  /** The card's whole rating row; null when the rating leaves it out, missing offline. */
+  rating_detail?: RatingDetail | null;
 }
 
 export interface Printing {
@@ -418,6 +469,9 @@ export interface CollectionItem {
   full_art?: boolean;
   unit_price_usd: number | null;
   price_date: string | null;
+  /** The card's EDHREC rank and rating, for the mark beside it; missing from older servers. */
+  edhrec_rank?: number | null;
+  rating?: RatingMark | null;
 }
 
 export interface Container {

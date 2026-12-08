@@ -47,6 +47,7 @@ mod prices;
 mod print;
 mod public_page;
 mod public_commanders;
+mod rating;
 mod public_precons;
 mod request_log;
 #[cfg(test)]
@@ -334,6 +335,13 @@ async fn main() -> anyhow::Result<()> {
         Some("commander-evidence") => public_commanders::cli(&pool, &args[1..]).await,
         // Scores the precon catalog and a folder of lists; changes no data (docs/deck-analysis.md).
         Some("power-eval") => analysis::eval::cli(&pool, &args[1..]).await,
+        // The card rating's checks, from the card data in memory; writes nothing (rating/eval.rs).
+        Some("card-rating-eval") => rating::eval::cli(&pool, &args[1..]).await,
+        // Rebuild the card rating table now (it also rebuilds after each import).
+        Some("card-ratings") => {
+            println!("{}", serde_json::to_string_pretty(&rating::refresh(&pool).await?)?);
+            Ok(())
+        }
         Some("import-research") => {
             let file = args.get(1).filter(|a| !a.starts_with("--")).context("usage: yama-server import-research FILE --owner EMAIL [--dry-run]")?;
             let email = flag_value(&args, "--owner").context("--owner EMAIL is required")?;

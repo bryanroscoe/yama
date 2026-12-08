@@ -43,6 +43,29 @@ export interface OfflineCard {
   g?: boolean;
   /** On Wizards' Reserve List. The server only sends it when true. */
   rs?: boolean;
+  /** The card's rating mark (the server's `rating::Mark` in short keys); missing for a card the
+   *  rating leaves out, and in a copy saved before the server had ratings. */
+  q?: OfflineRating;
+}
+
+/** A card's rating as the offline list carries it. */
+export interface OfflineRating {
+  /** rated | new | unranked | prerelease */
+  s: string;
+  /** 0–100; missing while there's nothing to rate it by. */
+  r?: number;
+  /** top | strong | playable; missing under 55. */
+  t?: string;
+  /** Why, in one sentence. */
+  w: string;
+  /** Looks playable (a new card whose rank, read for its age, points into the top 5,000). */
+  l?: boolean;
+  /** Provisional: under six months out. */
+  p?: boolean;
+  /** Weeks out, for a card under 16 weeks. */
+  wk?: number;
+  /** Release date of a card not out yet. */
+  d?: string;
 }
 
 export interface SearchOptions {
@@ -448,13 +471,14 @@ export function nameRank(name: string, phrase: string): 0 | 1 | 2 {
 
 /**
  * The server also orders by price and by first release ("usd", "usd_asc", "released",
- * "released_asc"). The device has neither, so those fall back to the order by name.
+ * "released_asc"). The device has neither, so those fall back to the order by name. The rating
+ * order needs a copy saved with ratings; without them every card ties, so it reads by EDHREC rank.
  */
-export type SearchOrder = "name" | "edhrec" | "mv" | "color" | "usd" | "usd_asc" | "released" | "released_asc";
+export type SearchOrder = "name" | "edhrec" | "rating" | "mv" | "color" | "usd" | "usd_asc" | "released" | "released_asc";
 
 /** The order an offline search really runs in: the name order for the ones the device can't do. */
-export function orderUsed(order: string): "name" | "edhrec" | "mv" | "color" {
-  return order === "edhrec" || order === "mv" || order === "color" ? order : "name";
+export function orderUsed(order: string): "name" | "edhrec" | "rating" | "mv" | "color" {
+  return order === "edhrec" || order === "rating" || order === "mv" || order === "color" ? order : "name";
 }
 
 export function searchOffline(
@@ -473,6 +497,9 @@ export function searchOffline(
       return hits.sort((a, b) => a.v - b.v || byName(a, b));
     case "edhrec":
       return hits.sort((a, b) => (a.e ?? Infinity) - (b.e ?? Infinity) || byName(a, b));
+    case "rating":
+      // Best first; unrated cards after, by EDHREC rank, as the server sorts.
+      return hits.sort((a, b) => (b.q?.r ?? -1) - (a.q?.r ?? -1) || (a.e ?? Infinity) - (b.e ?? Infinity) || byName(a, b));
     case "color":
       return hits.sort((a, b) => a.c.length - b.c.length || a.c.localeCompare(b.c) || byName(a, b));
     default: {

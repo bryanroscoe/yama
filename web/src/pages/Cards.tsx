@@ -1,5 +1,6 @@
 import { HelpPopover } from "../components/HelpPopover";
 import { CardHover } from "../components/CardRef";
+import { RatingMark } from "../components/RatingMark";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
@@ -31,6 +32,7 @@ type Hit = Card & { usd?: number | null; price_date?: string | null; owned?: num
 
 const ORDERS = [
   { value: "edhrec", label: "Most played" },
+  { value: "rating", label: "Rating" },
   { value: "name", label: "Name" },
   { value: "mv", label: "Mana value" },
   { value: "color", label: "Color" },
@@ -328,6 +330,7 @@ export function CardsPage() {
                     )}
                     {/* Under the price, on its own line: a card Wizards won't reprint (online, or a saved list that carries the flags). */}
                     {c.reserved === true && <span className="cards-rl"><ReserveMark /></span>}
+                    <RatingMark className="cards-rating" mark={c.rating} rank={c.edhrec_rank} />
                   </li>
                 );
               })}

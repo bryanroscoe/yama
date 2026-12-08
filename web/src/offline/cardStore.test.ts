@@ -81,7 +81,7 @@ describe("the offline card list", () => {
   });
 
   it("checks a copy with a validator daily, and one without weekly", () => {
-    const base = { format: 2, version: "v", reserved: false, count: 1, savedAt: "2026-11-01T00:00:00Z", checkedAt: "2026-11-01T00:00:00Z", lastModified: null };
+    const base = { format: 2, version: "v", reserved: false, ratings: null, count: 1, savedAt: "2026-11-01T00:00:00Z", checkedAt: "2026-11-01T00:00:00Z", lastModified: null };
     const now = Date.parse("2026-11-02T06:00:00Z");
     expect(due({ ...base, etag: '"v"' }, now)).toBe(true);
     expect(due({ ...base, etag: '"v"' }, Date.parse("2026-11-01T20:00:00Z"))).toBe(false);
@@ -91,6 +91,31 @@ describe("the offline card list", () => {
     expect(due(null, now)).toBe(true);
     // A copy saved before the list said which cards are on the Reserve List is due at once.
     expect(due({ ...base, etag: '"v"', reserved: undefined }, Date.parse("2026-11-01T00:05:00Z"))).toBe(true);
+    // A copy saved before the server sent ratings is asked about once, so the scanner gets them.
+    const { ratings: _, ...beforeRatings } = base;
+    expect(due({ ...beforeRatings, etag: '"v"' }, Date.parse("2026-11-01T20:00:00Z"))).toBe(true);
+  });
+
+  it("asks for the whole list once when a saved copy's details don't say whether it carries ratings", async () => {
+    // Saved by an app from before the ratings, maybe from the new list (its ETag current): a 304
+    // would leave the marks unread, and the copy due again on every load.
+    db.set(META_KEY, { format: 2, version: "v1", game_changers: true, reserved: true, count: 2, savedAt: "2026-12-08T00:00:00Z", checkedAt: "2026-12-08T00:00:00Z", etag: '"v1"', lastModified: null } satisfies Meta);
+    db.set(LIST_KEY, [solRing, tower]);
+    const calls = serve(() => new Response(JSON.stringify({ format: 2, version: "v1", game_changers: true, reserved: true, ratings: null, cards: [solRing, tower] }), { headers: { etag: '"v1"' } }));
+    await refresh(access, false, at("2026-12-08T00:10:00Z"));
+    expect(calls[0]!.has("if-none-match")).toBe(false);
+    // A server without ratings yet is remembered as such: not due again until tomorrow.
+    expect((await readMeta())?.ratings).toBeNull();
+    expect(due((await readMeta())!, Date.parse("2026-12-08T12:00:00Z"))).toBe(false);
+  });
+
+  it("carries each card's rating mark", async () => {
+    const rated = { ...solRing, q: { s: "new", r: 61.2, t: "playable", w: "3 weeks out.", l: true, wk: 3.3 } };
+    serve(() => new Response(JSON.stringify({ format: 2, version: "v1", game_changers: true, ratings: "2026-12-08T10:00:00Z", cards: [rated, tower] }), { headers: { etag: '"v1"' } }));
+    const meta = await refresh(access, true, at("2026-12-08T11:00:00Z"));
+    expect(meta?.ratings).toBe("2026-12-08T10:00:00Z");
+    expect((await card(solRing.i))?.rating).toEqual({ status: "new", rating: 61.2, tier: "playable", why: "3 weeks out.", looks_playable: true, provisional: false, weeks_out: 3.3 });
+    expect((await card(tower.i))?.rating).toBeNull();
   });
 
   it("asks for the whole list once when a saved copy's details don't say whether it carries the Reserve List", async () => {

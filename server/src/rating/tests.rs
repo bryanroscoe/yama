@@ -1,0 +1,330 @@
+use super::*;
+
+fn day(s: &str) -> NaiveDate {
+    NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+}
+
+/// The prototype's inputs for the plan's familiar cards (Scryfall's bulk files of 23 Nov 2026,
+/// `~/Developer/.agent-tasks/yama-card-power-20261123/work/final.py`), and the rating it gave.
+/// (name, rank, cheapest price, identity, first printing, two-card combos, precon printings, land, rating)
+const FAMILIAR: [(&str, i64, f64, &str, &str, i64, i64, bool, f64); 12] = [
+    ("Rhystic Study", 46, 63.18, "U", "2000-06-05", 0, 0, false, 100.0),
+    ("Eladamri's Call", 788, 10.45, "GW", "2001-02-05", 0, 0, false, 88.584),
+    ("Sol Ring", 1, 1.16, "", "1993-08-05", 1, 72, false, 88.547),
+    ("Assassin's Trophy", 121, 1.17, "BG", "2018-10-05", 0, 2, false, 84.744),
+    ("Culling the Weak", 489, 8.03, "B", "1998-06-15", 0, 0, false, 82.89),
+    ("Cultivate", 20, 0.32, "G", "2010-07-16", 0, 32, false, 77.775),
+    ("Command Tower", 2, 0.2, "", "2011-06-17", 0, 67, true, 75.348),
+    ("Path of Ancestry", 15, 0.22, "", "2017-08-25", 0, 33, true, 67.787),
+    ("Commander's Sphere", 57, 0.15, "", "2014-11-07", 0, 36, false, 66.739),
+    ("Murder", 906, 0.11, "B", "2012-07-13", 0, 2, false, 61.704),
+    ("The Tabernacle at Pendrell Vale", 8784, 3619.5, "", "1994-06-01", 0, 0, true, 57.971),
+    ("Batterskull", 5092, 3.42, "", "2011-05-13", 0, 0, false, 53.628),
+];
+
+fn familiar(i: usize) -> Facts {
+    let (name, rank, usd, ci, first, combos, precon, land, _) = FAMILIAR[i];
+    Facts {
+        oracle_id: format!("o{i}"),
+        name: name.into(),
+        type_line: if land { "Land".into() } else { "Sorcery".into() },
+        identity: identity_bits(ci),
+        commander: Some("legal".into()),
+        layout: Some("normal".into()),
+        rank: Some(rank),
+        first: Some(day(first)),
+        first_set: Some("Alpha".into()),
+        usd: Some(usd),
+        usd_date: Some("2026-11-23".into()),
+        precon_printings: precon,
+        combos,
+    }
+}
+
+#[test]
+fn reproduces_the_prototype_on_its_own_inputs() {
+    let facts: Vec<Facts> = (0..FAMILIAR.len()).map(familiar).collect();
+    let rows = compute(&facts, &ColorShares::fallback(), day("2026-11-23"), "now");
+    for (i, row) in rows.iter().enumerate() {
+        let (name, .., want) = FAMILIAR[i];
+        let got = row.rating.unwrap();
+        // Kept to one decimal.
+        assert!((got - want).abs() <= 0.05 + 1e-9, "{name}: {got:.3}, the prototype gave {want}");
+        assert_eq!(row.status, "rated");
+    }
+    let tier = |i: usize| rows[i].tier.clone();
+    assert_eq!(tier(0).as_deref(), Some("top"));
+    assert_eq!(tier(5).as_deref(), Some("strong"));
+    assert_eq!(tier(7).as_deref(), Some("playable"));
+    assert_eq!(tier(11), None, "Batterskull is just under Playable");
+}
+
+#[test]
+fn the_deck_curve_passes_through_its_anchors() {
+    for (rank, log) in ANCHORS {
+        assert!((decks(rank as i64).log10() - log).abs() < 1e-9);
+    }
+    assert!(decks(40_000) == 10f64.powf(1.5));
+    assert!(decks(100) > decks(101));
+}
+
+#[test]
+fn color_shares_count_every_commander_that_can_run_the_card() {
+    let s = ColorShares::from_games([("U", 10), ("UB", 30), ("WUBRG", 60), ("R", 100)], "test");
+    assert!((s.share(identity_bits("")) - 1.0).abs() < 1e-12);
+    assert!((s.share(identity_bits("U")) - 0.5).abs() < 1e-12);
+    assert!((s.share(identity_bits("UB")) - 0.45).abs() < 1e-12);
+    assert!((s.share(identity_bits("G")) - 0.3).abs() < 1e-12);
+    // About a quarter of games for a pair, an eighth for three colors, in the 23 Nov records.
+    let f = ColorShares::fallback();
+    assert!((0.2..0.3).contains(&f.share(identity_bits("UB"))));
+    assert!((0.1..0.17).contains(&f.share(identity_bits("WUB"))));
+}
+
+#[test]
+fn which_cards_get_a_row() {
+    let today = day("2026-12-08");
+    let base = familiar(2);
+    let with = |g: &dyn Fn(&mut Facts)| {
+        let mut f = base.clone();
+        g(&mut f);
+        status_of(&f, today)
+    };
+    assert_eq!(with(&|_| {}), Some(Status::Rated));
+    assert_eq!(with(&|f| f.type_line = "Basic Land — Forest".into()), None);
+    assert_eq!(with(&|f| f.commander = Some("banned".into())), None);
+    assert_eq!(with(&|f| f.commander = Some("not_legal".into())), None);
+    assert_eq!(with(&|f| f.rank = None), None, "an old card without a rank isn't rated");
+    assert_eq!(with(&|f| f.first = Some(day("2026-11-13"))), Some(Status::New));
+    assert_eq!(with(&|f| f.first = Some(day("2026-08-01"))), Some(Status::Rated), "16 weeks or more");
+    assert_eq!(
+        with(&|f| {
+            f.first = Some(day("2026-11-13"));
+            f.rank = None
+        }),
+        Some(Status::Unranked)
+    );
+    // Not out yet: Scryfall calls it not legal until release, and it has no rank.
+    assert_eq!(
+        with(&|f| {
+            f.first = Some(day("2027-02-05"));
+            f.commander = Some("not_legal".into());
+            f.rank = None
+        }),
+        Some(Status::Prerelease)
+    );
+    assert_eq!(with(&|f| f.layout = Some("token".into())), None);
+}
+
+#[test]
+fn a_new_cards_rank_is_read_for_its_age() {
+    // Federation Resupply on 6 Dec 2026: #15,961 at 3.3 weeks. The plan's two-to-four-week line
+    // on the rank alone says about #10,700.
+    let read = predict_final_rank(3.3, 15_961);
+    assert!((10_500..10_900).contains(&read), "{read}");
+    // Deep Space 9: #10,099 then, the line alone about #4,838.
+    let ds9 = predict_final_rank(3.3, 10_099);
+    assert!((4_700..5_000).contains(&ds9), "{ds9}");
+    // Older bands bend less.
+    assert!(predict_final_rank(12.0, 10_099) > predict_final_rank(1.0, 10_099));
+    // Ranked better than any card the backtest saw at its age, a card improves by the factor the
+    // best of them did, not by the line carried on: #1,000 in its first week reads near #194,
+    // not #20; at the edge the two agree.
+    let hyped = predict_final_rank(1.0, 1_000);
+    assert!((180..210).contains(&hyped), "{hyped}");
+    assert!((predict_final_rank(1.0, 6_859) - predict_final_rank(1.0, 6_860)).abs() <= 1);
+    for weeks in [1.0, 3.0, 6.0, 12.0] {
+        assert!(predict_final_rank(weeks, 50) >= 5, "{weeks} weeks: {}", predict_final_rank(weeks, 50));
+    }
+}
+
+#[test]
+fn a_hyped_first_week_card_isnt_rated_over_sol_ring() {
+    let mut f = familiar(0);
+    f.rank = Some(1_000);
+    f.usd = Some(5.0);
+    f.first = Some(day("2026-12-03"));
+    let rows = compute(&[f, familiar(2)], &ColorShares::fallback(), day("2026-12-08"), "now");
+    assert_eq!(rows[0].status, "new");
+    assert!(rows[0].read_rank.unwrap() > 150, "{:?}", rows[0].read_rank);
+    assert!(rows[0].rating.unwrap() < rows[1].rating.unwrap(), "{:?} against Sol Ring's {:?}", rows[0].rating, rows[1].rating);
+}
+
+#[test]
+fn the_tier_goes_with_the_number_shown() {
+    // Whatever the rounding, a rating of 80.0 or more is Top and one under it isn't.
+    let facts: Vec<Facts> = (0..FAMILIAR.len()).map(familiar).collect();
+    for r in compute(&facts, &ColorShares::fallback(), day("2026-11-23"), "now") {
+        let v = r.rating.unwrap();
+        assert_eq!((v * 10.0).round() / 10.0, v, "one decimal");
+        assert_eq!(r.tier.as_deref(), tier_of(v));
+    }
+}
+
+#[test]
+fn looks_playable_never_leaves_commander_decks_box_bar() {
+    // commander-decks keeps a new card in Playables when its rank is in the top 20,000 under
+    // 8 weeks, or the top 15,000 at 8 to 16 (scripts/collection/piles.py). Every card Yama
+    // marks Looks playable must be inside that bar.
+    for tenths in 0..160 {
+        let weeks = tenths as f64 / 10.0;
+        let bar = if weeks < 8.0 { 20_000 } else { 15_000 };
+        let first_out = (1..60_000).find(|r| predict_final_rank(weeks, *r) > LOOKS_PLAYABLE_RANK).unwrap();
+        assert!(first_out <= bar, "at {weeks} weeks a card at #{first_out} would still look playable");
+    }
+}
+
+#[test]
+fn new_cards_get_their_place_in_their_release() {
+    let today = day("2026-12-06");
+    let star_trek = |i: usize, rank: i64| Facts {
+        oracle_id: format!("t{i}"),
+        name: format!("Trek {i}"),
+        type_line: "Sorcery".into(),
+        identity: identity_bits("W"),
+        commander: Some("legal".into()),
+        layout: Some("normal".into()),
+        rank: Some(rank),
+        first: Some(day("2026-11-13")),
+        first_set: Some("Star Trek".into()),
+        usd: Some(1.75),
+        usd_date: Some("2026-12-06".into()),
+        ..Facts::default()
+    };
+    let mut cards = vec![star_trek(0, 15_961), star_trek(1, 10_099), star_trek(2, 30_000), star_trek(3, 8_000)];
+    cards[3].first_set = Some("Star Trek Commander".into());
+    let rows = compute(&cards, &ColorShares::fallback(), today, "now");
+    let r = rows.iter().find(|r| r.oracle_id == "t0").unwrap();
+    assert_eq!(r.status, "new");
+    assert_eq!((r.set_place, r.set_size), (Some(3), Some(4)));
+    assert_eq!(r.set_name.as_deref(), Some("Star Trek"));
+    assert!(r.why.starts_with("3 weeks out and 3rd of Star Trek's 4 by EDHREC rank; cards at its rank and age ended near #10,"), "{}", r.why);
+    assert!(!r.looks_playable, "#10,700 isn't in the top 5,000");
+    let ds9 = rows.iter().find(|r| r.oracle_id == "t1").unwrap();
+    assert!(ds9.looks_playable, "read for its age it points to about #4,838");
+    let mark: Mark = serde_json::from_str(&ds9.mark).unwrap();
+    assert_eq!(mark.weeks_out, Some(3.3));
+    assert!(mark.looks_playable);
+    // Read at the rank it points to, with no age share: that reading stands in for both.
+    assert_eq!(ds9.age_share, Some(1.0));
+    let read = terms(ds9.read_rank.unwrap(), ds9.color_share.unwrap(), 1.0, Some(1.75), 0, 0, false).rating();
+    assert_eq!(ds9.rating, Some((read * 10.0).round() / 10.0));
+}
+
+#[test]
+fn a_card_not_out_yet_says_when() {
+    let mut f = familiar(0);
+    f.first = Some(day("2027-02-05"));
+    f.rank = None;
+    f.commander = Some("not_legal".into());
+    let rows = compute(&[f], &ColorShares::fallback(), day("2026-12-08"), "now");
+    assert_eq!(rows[0].status, "prerelease");
+    assert_eq!(rows[0].rating, None);
+    assert_eq!(rows[0].why, "Not released yet (Feb 5, 2027).");
+    let mark: Mark = serde_json::from_str(&rows[0].mark).unwrap();
+    assert_eq!(mark.releases_on.as_deref(), Some("2027-02-05"));
+}
+
+#[test]
+fn a_missing_price_stays_missing() {
+    let mut f = familiar(9);
+    f.usd = None;
+    f.usd_date = None;
+    let rows = compute(&[f, familiar(9)], &ColorShares::fallback(), day("2026-11-23"), "now");
+    assert_eq!(rows[0].price_usd, None);
+    assert_eq!(rows[0].price_date, None);
+    assert!(rows[0].why.contains("no price"), "{}", rows[0].why);
+    // Read at the $0.50 floor, which Murder's $0.11 already sits under.
+    assert!((rows[0].rating.unwrap() - rows[1].rating.unwrap()).abs() < 1e-9);
+}
+
+#[test]
+fn the_reasons_read_as_people_say_them() {
+    assert_eq!(share_words(0.26), "about a quarter");
+    assert_eq!(share_words(0.34), "about a third");
+    assert_eq!(share_words(0.09), "about 9%");
+    assert_eq!(share_words(0.005), "under 1%");
+    assert_eq!(share_words(0.97), "nearly all");
+    assert_eq!(decks_words(identity_bits("U")), "blue decks");
+    assert_eq!(decks_words(identity_bits("WG")), "green-white decks");
+    assert_eq!(decks_words(identity_bits("")), "all decks");
+    assert_eq!(decks_words(identity_bits("WUB")), "the decks that can run it");
+    assert_eq!(ordinal(42), "42nd");
+    assert_eq!(ordinal(11), "11th");
+    assert_eq!(ordinal(463), "463rd");
+    assert_eq!(thousands(15961), "15,961");
+    assert_eq!(thousands(462), "462");
+    let rows = compute(&[familiar(0), familiar(7), familiar(10)], &ColorShares::fallback(), day("2026-11-23"), "now");
+    assert_eq!(rows[0].why, "In about a quarter of blue decks.");
+    assert_eq!(rows[1].why, "In about 22% of all decks; 33 precon printings count against it.");
+    assert_eq!(rows[2].why, "In under 1% of all decks; its price counts as $60.");
+}
+
+#[tokio::test]
+async fn rebuilds_the_table_and_lists_carry_the_mark() {
+    let pool = crate::db::test_pool().await;
+    for (id, name, rank, ci, legal) in [("rs", "Rhystic Study", Some(46), "U", "legal"), ("plains", "Plains", None, "", "legal"), ("fed", "Federation Resupply", Some(15_961), "W", "legal"), ("soon", "Coming Soon", None, "R", "not_legal")] {
+        sqlx::query("INSERT INTO cards (oracle_id, name, type_line, color_identity, legalities, edhrec_rank, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'now')")
+            .bind(id)
+            .bind(name)
+            .bind(if id == "plains" { "Basic Land — Plains" } else { "Enchantment" })
+            .bind(ci)
+            .bind(format!("{{\"commander\":\"{legal}\"}}"))
+            .bind(rank)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let today = chrono::Utc::now().date_naive();
+    let ago = |weeks: i64| (today - chrono::Duration::weeks(weeks)).format("%Y-%m-%d").to_string();
+    let later = (today + chrono::Duration::days(60)).format("%Y-%m-%d").to_string();
+    for (sid, oid, set, set_type, released, usd, foil, digital) in [
+        ("rs1", "rs", "Prophecy", "expansion", "2000-06-05".to_string(), Some(63.18), None, 0),
+        ("rs2", "rs", "Mystery Booster", "masters", "2019-11-07".to_string(), Some(70.0), Some(62.0), 0),
+        ("rs3", "rs", "Arena", "expansion", "2021-01-01".to_string(), Some(1.0), None, 1),
+        ("fed1", "fed", "Star Trek", "expansion", ago(3), Some(1.75), None, 0),
+        ("soon1", "soon", "Next Set", "expansion", later.clone(), None, None, 0),
+    ] {
+        sqlx::query(
+            "INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, released_at, set_type, digital, updated_at)
+             VALUES (?, ?, 'x', 'x', ?, '1', 'en', ?, ?, ?, 'now')",
+        )
+        .bind(sid)
+        .bind(oid)
+        .bind(set)
+        .bind(&released)
+        .bind(set_type)
+        .bind(digital)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd, usd_foil) VALUES (?, '2026-12-07', ?, ?)").bind(sid).bind(usd).bind(foil).execute(&pool).await.unwrap();
+    }
+    let s = refresh(&pool).await.unwrap();
+    assert_eq!(s.rows, 3, "Rhystic Study, Federation Resupply and the card not out yet; no basic");
+    assert_eq!(s.prerelease, 1);
+    assert_eq!(s.color_source, "commander records of 23 Nov 2026");
+    let rs = row_for(&pool, "rs").await.unwrap().unwrap();
+    // The cheapest paper printing in any finish: the masters foil, never the Arena one.
+    assert_eq!(rs.price_usd, Some(62.0));
+    assert_eq!(rs.tier.as_deref(), Some("top"));
+    let fed = row_for(&pool, "fed").await.unwrap().unwrap();
+    assert_eq!(fed.status, "new");
+    assert_eq!(fed.set_name.as_deref(), Some("Star Trek"));
+    assert_eq!((fed.set_place, fed.set_size), (Some(1), Some(1)));
+
+    // Every card list reads the mark beside the card.
+    let card: crate::cards::Card = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {} FROM cards WHERE oracle_id = 'rs'", crate::cards::CARD_COLUMNS))).fetch_one(&pool).await.unwrap();
+    let mark = card.rating.unwrap();
+    assert_eq!(mark.tier.as_deref(), Some("top"));
+    assert_eq!(mark.status, "rated");
+    let soon: crate::cards::Card = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {} FROM cards WHERE oracle_id = 'soon'", crate::cards::CARD_COLUMNS))).fetch_one(&pool).await.unwrap();
+    assert_eq!(soon.rating.unwrap().releases_on.as_deref(), Some(later.as_str()));
+    let plains: crate::cards::Card = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {} FROM cards WHERE oracle_id = 'plains'", crate::cards::CARD_COLUMNS))).fetch_one(&pool).await.unwrap();
+    assert!(plains.rating.is_none());
+
+    // A second rebuild replaces the rows rather than adding to them.
+    refresh(&pool).await.unwrap();
+    let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM card_ratings").fetch_one(&pool).await.unwrap();
+    assert_eq!(n, 3);
+}

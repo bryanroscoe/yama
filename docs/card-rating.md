@@ -1,0 +1,163 @@
+# The card rating
+
+Built 8 December 2026 from stages 1 and 2 of [the plan](plans/card-rating.md), which holds the
+research, the backtest and the measurements behind every number here. Bryan, 8 Dec 2026: "Every
+card that we scan or have should have the EDHrex in there probably too. I think that those news
+rules you said are probably pretty good. Can you go ahead?", and "It'd be nice to be able to have
+a little rank symbol or power symbol or something next to every card in Yama as we're not only
+scanning them but looking at them so we kind of understand."
+
+Every Commander card Yama knows gets a rating from 0 to 100: how much players want it in the decks
+that can run it. It is demand, read from public data, not a test of strength, and it doesn't know
+the deck in front of you.
+
+## The formula
+
+```
+play share = decks(rank) / (7.8 million × color share × age share), held between 0.000001 and 1
+index      = log10(play share)
+           + 0.75 × log10(price + 0.25)        price held between $0.50 and $60
+           + 0.2  × log10(1 + two-card combos)
+           − 0.2  × log10(1 + precon printings)
+           − 0.25 for a land
+rating     = 94 + 20 × index, held to 0–100
+```
+
+- **decks(rank)** is a curve through five deck counts read by hand from public EDHREC pages on
+  23 Nov 2026, straight between them on log scales and guessed past rank 5,092
+  (`rating::ANCHORS`). The rank is Scryfall's `edhrec_rank`. EDHREC's terms rule out reading its
+  pages by script, so the anchors are read again by hand once or twice a year.
+- **Color share** is the share of the public commander records' reported games (`/commanders`,
+  from Playgroup.gg and Mythic Tools) played by commanders whose color identity holds the card's.
+  While the server holds fewer than 100,000 games, the records of 23 Nov 2026 stand in
+  (`rating::RECORDS_23_NOV`).
+- **Age share** is months since the first paper printing over 18, between 25% and 100%.
+- **Price** is the cheapest paper printing's market price in any finish (Scryfall's, from
+  TCGplayer), leaving out gold-bordered, token and minigame printings. A missing price stays
+  missing: the card is read at the $0.50 floor and its reason says "no price".
+- **Combos** are Commander Spellbook's two-card combos the card is half of, as Yama keeps them
+  (OK, legal in Commander, named cards only, none needing a card as the commander).
+- **Precon printings** count printings in sets Scryfall types `commander`.
+
+Tiers (Bryan's decision 2): **Top** 80 and up, **Strong** 68, **Playable** 55. Game Changer stays a
+mark of its own. The rating is kept to one decimal and the tier read from that; the marks show
+the whole number rounded down, so "80" always goes with Top. A rating under six months old is marked provisional. Basic lands, banned cards,
+and cards out 16 weeks or more without a rank get no rating.
+
+## New cards and cards not out yet
+
+Bryan's decision 6, 8 Dec 2026, and "What about pre-release, by the way, too? Some of these cards
+come out before release so that'd be useful to know too."
+
+- **Read for its age.** For its first 16 weeks a card's EDHREC rank is low for every card of its
+  age, so it isn't read against cards that have had years. The rating uses the final rank cards of
+  its rank and weeks out reached in the backtest on four years of archived Scryfall files, in place
+  of today's rank and the age share (`rating::predict_final_rank`, `NEW_CARD_LINES`):
+  log10(final) = slope × log10(rank) − intercept, fitted by age band (up to 2, 4, 8 and 16 weeks)
+  on 6,148 readings of 20 releases. Held out one archived file at a time, those lines put cards in
+  their final order at 0.58, 0.67, 0.89 and 0.92; the first two bands rest on two releases each,
+  so their level is the fragile part. Their slopes are over 1, so they aren't carried past the
+  best early rank the backtest saw in each band (#6,859, #3,380, #1,476 and #1,007): a card ranked
+  better than that improves by the same factor as the best of them did (a card at #1,000 in its
+  first week reads as about #194, not #20). The lines use the rank alone for now: the plan's
+  look-alike estimate (which adds a little in the first four weeks) and price are the next step,
+  and the lines are refit from `card_rank_history` as it grows.
+- **At 16 weeks** a card goes from that reading to its own rank with the age share, as the plan
+  has it. The age share's floor of 25% counts for more than the line took off, so a card at
+  #5,000 gains about 5 points the day it turns 16 weeks old.
+- **Its place in its own release.** A new card's place by EDHREC rank among the ranked cards first
+  printed the same day, named for the set most of them came in: "3 weeks out and 41st of Star
+  Trek's 462 by EDHREC rank; cards at its rank and age ended near #10,469."
+- **Looks playable** marks a new card whose rank, read for its age, points into the top 5,000 while
+  today's rank doesn't. Held out, about half such calls came true in the first four weeks and three
+  in four from four weeks. Every such card is inside `commander-decks`' new-card bar (the top
+  20,000 under 8 weeks, 15,000 at 8 to 16), which a test holds.
+- **Not out yet.** A card whose every paper printing is dated after today is marked "Not released
+  yet (Feb 5, 2027)". It isn't rated before release, even when EDHREC already ranks it from
+  previews (all 17 such cards on 8 Dec 2026 had a rank, shown beside the mark): the look-alike
+  estimate that rates a card from what it plays like is the next step.
+
+## Where it shows
+
+- **Every card list**: a small mark beside the card, with three bars filled to its tier (Top three,
+  Strong two, Playable one), its rating and its EDHREC rank (`web/src/components/RatingMark.tsx`).
+  Card search results (which also sort by Rating), collection rows and pictures (and By rating),
+  deck lists (the list view, and a Rating column in the table).
+- **The card page and the scanned card's sheet** spell the tier out and say why in one sentence
+  ("In about a quarter of blue decks."), with Scryfall, Commander Spellbook and the commander
+  records credited and linked. The card page's "?" says how it's made and lists the card's own
+  inputs.
+- **The scanner**: the tray's tags (on the newest card) and the scan result read the offline card
+  list, with no request per card: Top, Strong or Playable in place of Staple and Played, Looks
+  playable, Not out yet, and GC.
+- **MCP**: `search_cards` and `list_collection_cards` give `rating`, `tier`, `rating_status`,
+  `rating_why`, the EDHREC rank and, for new cards, `looks_playable` and `weeks_out` (for a card
+  not out yet, `releases_on`), and sort by `rating`. `get_cards` adds a rating line with the
+  card's inputs.
+
+## The table
+
+`card_ratings` (migration 0113, `server/src/rating/`) is derived: rebuilt whole in one transaction
+after each Scryfall card or price import, after each Commander Spellbook import, and at startup
+when it's over a day old or was written by another method (about 1.5 s for 32,600 rows on a copy
+of production). `yama-server card-ratings` rebuilds it by hand. Public card data only; no account
+appears. One row per card it rates:
+
+| Column | Meaning |
+|---|---|
+| `oracle_id` | The card. |
+| `status` | `rated` (out 16 weeks or more), `new` (under 16 weeks, its rank read for its age), `unranked` (new, no rank yet), `prerelease` (not out yet). |
+| `rating`, `tier` | 0–100 and `top`, `strong` or `playable` (NULL under 55); NULL rating while unranked or not out. |
+| `edhrec_rank`, `read_rank` | Scryfall's rank, and the rank the play share was read from (the same, or a new card's predicted final rank). |
+| `play_share`, `color_share`, `age_share` | The play share (0–1) and the two shares under it. |
+| `price_usd`, `price_date` | The price read and its day; NULL is no price, never 0. |
+| `combos`, `precon_printings`, `land` | The other inputs. |
+| `play_term`, `price_term`, `combo_term`, `precon_term`, `land_term` | The index's terms; their sum is the index. |
+| `first_printed`, `weeks_out` | First paper printing and weeks since, as of `computed_at`. |
+| `set_name`, `set_place`, `set_size` | A new card's place in its release. |
+| `looks_playable`, `provisional` | The two marks, 0 or 1. |
+| `why` | The one sentence. |
+| `mark` | What lists show, as JSON. |
+| `method`, `computed_at` | The formula (`card-rating-v1`) and when the row was written. |
+
+Bump `rating::METHOD` whenever a number changes, and run the checks before and after.
+
+## Measured
+
+`yama-server card-rating-eval [--lists DIR] [--cedh FILE] [--json]` rates every card in memory, as
+the rebuild would today, and writes nothing. `--lists` takes `commander-decks/decks/compare`;
+`--cedh` a JSON object of card name to cEDH play share (Yama stores none). On a copy of production
+of 8 Dec 2026 (32,584 cards rated: Top 480, Strong 1,122, Playable 2,835; 821 new cards, 28 Looks
+playable; 17 not out yet; color share from 5.1 million games of commander records):
+
+| Card | EDHREC rank | Price | Rating | The plan (23 Nov) |
+|---|---|---|---|---|
+| Rhystic Study | 46 | $61.99 | 100.0 | 100 |
+| Eladamri's Call | 789 | $11.16 | 89.0 | 89 |
+| Sol Ring | 1 | $1.21 | 88.8 | 89 |
+| Assassin's Trophy | 121 | $1.25 | 85.1 | 85 |
+| Culling the Weak | 486 | $10.21 | 84.4 | 83 |
+| Cultivate | 20 | $0.37 | 77.8 | 78 |
+| Command Tower | 2 | $0.23 | 75.3 | 75 |
+| Path of Ancestry | 15 | $0.22 | 67.8 | 67.8 |
+| Commander's Sphere | 58 | $0.20 | 66.7 | 67 |
+| Murder | 920 | $0.10 | 61.6 | 62 |
+| The Tabernacle at Pendrell Vale | 8,771 | $3,619.50 | 58.0 | 58 |
+| Batterskull | 5,116 | $3.30 | 53.3 | 54 |
+
+Every card is within a point of the plan's figure but Culling the Weak (84.4 against 83), whose
+cheapest price rose from $8.03 to $10.21. The two differences the plan expected don't touch these
+cards: the color shares from the server's records (5.14 million games on 8 Dec) match the 23 Nov
+figures to the third decimal, and their two-card combo counts are the prototype's (Yama's
+Spellbook import keeps fewer combos overall, 3,955 two-card ones). What moved is their ranks and
+prices since 23 Nov. On the prototype's own inputs the formula gives its ratings to within 0.01
+(`rating/tests.rs`).
+
+| Check | Cards | EDHREC rank | Rating | The plan |
+|---|---|---|---|---|
+| Cards the plans add against the cards they cut | 386 / 608 | 0.76 | 0.88 | 0.76, 0.88 |
+| Added only for Bracket 4 against only for Bracket 2 | 104 / 84 | 0.69 | 0.87 | 0.69, 0.87 |
+| Stock cards kept against stock cards cut, nonland | 336 / 267 | 0.59 | 0.64 | 0.59, 0.63 |
+| Game Changers against the rest of the top 5,000 | 53 / 4,941 | 0.76 | 0.90 | 0.76, 0.89 |
+| cEDH 10% or more against under 1% (the prototype's EDHTop16 figures) | 230 / 6,215 | 0.90 | 0.93 | 0.91, 0.93 |
+| cEDH 3% or more against under 1% | 512 / 6,215 | 0.80 | 0.83 | 0.81, 0.83 |

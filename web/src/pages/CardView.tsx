@@ -19,6 +19,7 @@ import { usePageTitle } from "../pageTitle";
 import { addWant } from "../plan/api";
 import { usePlan } from "../plan/store";
 import { CardInDecks } from "./CardInDecks";
+import { CardRating } from "./CardRating";
 import { opIds, ownedFinishes } from "./collectionEdit";
 import "./cards.css";
 import { foilKind, plural, priceSource, shortDate, treatmentLabel, usd } from "@yama/core";
@@ -305,6 +306,7 @@ export function CardView({ oracleId, onBack, backLabel, readOnly = false, close 
               {card.game_changer === true && <Tag className="gc" title="On the Commander Game Changers list, per Scryfall">Game Changer</Tag>}
               {card.reserved === true && <ReserveMark long />}
             </div>
+            <CardRating mark={card.rating} rank={card.edhrec_rank} detail={detail.data?.rating_detail} />
 
             {guest ? (
               <p className="cp-signin">

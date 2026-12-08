@@ -1,5 +1,6 @@
 import { HelpPopover } from "../components/HelpPopover";
 import { CardHover } from "../components/CardRef";
+import { RatingMark } from "../components/RatingMark";
 import { CollectionItemSheet } from "./CollectionItemSheet";
 import { ImportCollectionSheet } from "./ImportCollectionSheet";
 import { CollectionGrid, CopyPrice } from "./CollectionGrid";
@@ -22,7 +23,7 @@ import { ActionBar, BackLink, Button, ButtonLink, CardImage, CardThumb, Details,
 import "./collection.css";
 import "../decks/collect.css";
 import { changeText, keptText, missingLabel, missingText, previewLines, resultLines, type MythicReport } from "./mythicImport";
-import { activeFilters, byValue, cardsAndProxies, clampFilters, COLOR_OPTIONS, filterOptions, FINISH_LABEL, foundText, money, NO_FILTERS, passes, rarityLabel, RESERVED_OPTIONS, totals, totalsText, type Filters } from "./collectionFilters";
+import { activeFilters, byRating, byValue, cardsAndProxies, clampFilters, COLOR_OPTIONS, filterOptions, FINISH_LABEL, foundText, money, NO_FILTERS, passes, rarityLabel, RESERVED_OPTIONS, totals, totalsText, type Filters } from "./collectionFilters";
 import { ReserveMark } from "../components/ReserveList";
 
 const KIND_LABEL: Record<string, string> = { binder: "Binder", box: "Box", deck: "Deck box", list: "List" };
@@ -108,7 +109,7 @@ export function CollectionPage() {
   const [open, setOpen] = useState<Item | null>(null);
   /** What the last change in a card's sheet did ("Mount Doom is now …"). */
   const [done, setDone] = useState<string | null>(null);
-  const [sort, setSort] = useState<"value" | "name">("value");
+  const [sort, setSort] = useState<"value" | "name" | "rating">("value");
   const [limit, setLimit] = useState(SHOW);
   const [kind, setKind] = useState<"all" | "real" | "proxy">("all");
   const [chosenFilters, setFilters] = useState<Filters>(NO_FILTERS);
@@ -224,7 +225,7 @@ export function CollectionPage() {
   if (items.data && !items.isPlaceholderData && Object.values(filters).join("|") !== Object.values(chosenFilters).join("|")) setFilters(filters);
   const filtering = activeFilters(filters) > 0;
   const sorted = useMemo(
-    () => (items.data ?? []).filter((i) => passes(i, filters)).sort(sort === "value" ? byValue : (a, b) => (a.name ?? "").localeCompare(b.name ?? "")),
+    () => (items.data ?? []).filter((i) => passes(i, filters)).sort(sort === "value" ? byValue : sort === "rating" ? byRating : (a, b) => (a.name ?? "").localeCompare(b.name ?? "")),
     [items.data, sort, filters],
   );
   const filter1 = (patch: Partial<Filters>) => setFilters({ ...filters, ...patch });
@@ -250,7 +251,9 @@ export function CollectionPage() {
       ? "Cards"
       : sort === "value"
         ? "Most valuable"
-        : "Every card";
+        : sort === "rating"
+          ? "Best rated"
+          : "Every card";
   // The list shows art crops (credited under it); the pictures are whole cards, which name their artist.
   const thumbArtists = show === "list" ? shown.filter((i) => i.image_art_crop).map((i) => i.artist) : [];
   const places = tiles.length + (loose > 0 ? 1 : 0);
@@ -472,7 +475,7 @@ export function CollectionPage() {
                 <span>Include its sections</span>
               </label>
             )}
-            <Segmented className="coll-sort" label="Order" value={sort} onChange={setSort} options={[["value", "By value"], ["name", "By name"]]} />
+            <Segmented className="coll-sort" label="Order" value={sort} onChange={setSort} options={[["value", "By value"], ["rating", "By rating"], ["name", "By name"]]} />
             {/* On a laptop these two sit in the heading's row; a phone has them in its Filter fold. */}
             {(proxies > 0 || kind !== "all") && (
               <Segmented className="coll-kind coll-only-wide" label="Real cards or proxies" value={kind} onChange={setKind} options={[["all", "All"], ["real", "Real"], ["proxy", "Proxies"]]} />
@@ -563,6 +566,7 @@ export function CollectionPage() {
                       {/* What makes this row its own beside another of the same printing. */}
                       {markWords(i).map((w) => <Tag key={w}>{w[0]!.toUpperCase() + w.slice(1)}</Tag>)}
                       {i.reserved === true && <ReserveMark />}
+                      <RatingMark mark={i.rating} rank={i.edhrec_rank} />
                     </span>
                     <span className="coll-row-where coll-wide">
                       {place}, {i.set_name ?? "unknown set"} #{i.collector_number}{special ? `, ${special}` : ""}, {cond}

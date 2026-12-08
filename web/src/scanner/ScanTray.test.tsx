@@ -5,12 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Card } from "../api";
 import type { RecentCard } from "./price";
 
+const rated = (rating: number, tier: "top" | "strong" | "playable" | null, why = "") => ({ status: "rated" as const, rating, tier, why });
 const ranks: Record<string, Partial<Card>> = {
-  "o-sol": { edhrec_rank: 1, game_changer: false },
-  "o-rhystic": { edhrec_rank: 40, game_changer: true },
-  "o-westvale": { edhrec_rank: 2400, game_changer: false },
-  "o-bulk": { edhrec_rank: 24000, game_changer: false },
-  "o-cradle": { edhrec_rank: 300, game_changer: true, reserved: true },
+  "o-sol": { edhrec_rank: 1, game_changer: false, rating: rated(89, "top") },
+  "o-rhystic": { edhrec_rank: 40, game_changer: true, rating: rated(100, "top") },
+  "o-westvale": { edhrec_rank: 2400, game_changer: false, rating: rated(61, "playable") },
+  "o-bulk": { edhrec_rank: 24000, game_changer: false, rating: rated(30, null) },
+  "o-cradle": { edhrec_rank: 300, game_changer: true, reserved: true, rating: rated(97, "top") },
 };
 vi.mock("../offline/cards", () => ({ offlineCard: async (id: string) => (ranks[id] ? ({ oracle_id: id, ...ranks[id] } as Card) : null) }));
 
@@ -56,7 +57,7 @@ describe("the strip of cards scanned (Bryan, 16 Nov 2026)", () => {
     expect(host.querySelector(".scan-tray-total")?.textContent).toBe("5 cards, $6.20 market, Nov 14 to Nov 15, 1 unpriced");
     // A failed save turns Review all into how many weren't saved, which opens the same list.
     expect(host.querySelector(".scan-tray-review")?.textContent).toBe("1 to try again");
-    expect(tiles[1]!.getAttribute("aria-label")).toBe("Sol Ring, ECC 57, $1.50, 2 copies, Staple, saving. Show it larger");
+    expect(tiles[1]!.getAttribute("aria-label")).toBe("Sol Ring, ECC 57, $1.50, 2 copies, Top, saving. Show it larger");
     act(() => tiles[2]!.click());
     expect(open).toHaveBeenCalledWith("c");
   });
@@ -65,9 +66,10 @@ describe("the strip of cards scanned (Bryan, 16 Nov 2026)", () => {
     act(() => root.render(<ScanTray cards={cards} worth={2} />));
     await settle();
     // Only the newest shows its tag (16 Nov 2026: the strip was too busy); every tile still says it.
-    expect([...host.querySelectorAll(".scan-tile")].map((t) => t.querySelector(".scan-tile-tag")?.textContent ?? null)).toEqual(["Played", null, null, null]);
+    expect([...host.querySelectorAll(".scan-tile")].map((t) => t.querySelector(".scan-tile-tag")?.textContent ?? null)).toEqual(["Playable", null, null, null]);
     const labels = [...host.querySelectorAll(".scan-tile")].map((t) => t.getAttribute("aria-label") ?? "");
-    expect(labels[1]).toContain("Staple");
+    expect(labels[1]).toContain("Top");
+    expect(labels[2]).not.toMatch(/Top|Strong|Playable/);
     expect(labels[3]).toMatch(/Game Changer|GC/);
     // Without onOpen the tiles are pictures, not buttons.
     expect(host.querySelector("button.scan-tile")).toBeNull();
@@ -103,15 +105,18 @@ describe("the strip of cards scanned (Bryan, 16 Nov 2026)", () => {
 
 describe("playability", () => {
   it("tags the strongest reason, and says where it comes from", () => {
-    expect(playTag({ rank: 50, gameChanger: true })).toBe("game-changer");
-    expect(playTag({ rank: 1000, gameChanger: false })).toBe("staple");
-    expect(playTag({ rank: 5000, gameChanger: null })).toBe("played");
-    expect(playTag({ rank: 5001, gameChanger: false })).toBeNull();
-    expect(playTag({ rank: null, gameChanger: null })).toBeNull();
+    // The rating's tier since 8 Dec 2026, not the raw rank: a top-1,000 card can be a mere Playable.
+    expect(playTag({ rank: 50, gameChanger: true, mark: rated(100, "top") })).toBe("game-changer");
+    expect(playTag({ rank: 15, gameChanger: false, mark: rated(67.8, "playable") })).toBe("playable");
+    expect(playTag({ rank: 646, gameChanger: false, mark: rated(74, "strong") })).toBe("strong");
+    expect(playTag({ rank: 5092, gameChanger: false, mark: rated(54, null) })).toBeNull();
+    expect(playTag({ rank: 10_099, gameChanger: false, mark: { status: "new", rating: 52, tier: null, why: "", looks_playable: true } })).toBe("looks-playable");
+    expect(playTag({ rank: null, gameChanger: false, mark: { status: "prerelease", rating: null, tier: null, why: "", releases_on: "2027-02-05" } })).toBe("not-out");
+    expect(playTag({ rank: 1000, gameChanger: false })).toBeNull();
     expect(playTag(null)).toBeNull();
-    expect(playLine({ rank: 2400, gameChanger: false })).toBe("Ranked by how many Commander decks run it.");
-    expect(playLine({ rank: 24000, gameChanger: false })).toBe("Rarely in Commander decks.");
-    expect(playLine({ rank: 40, gameChanger: true })).toBe("On the Game Changer list. Ranked by how many Commander decks run it.");
+    expect(playLine({ rank: 2400, gameChanger: false, mark: rated(61, "playable", "In about 6% of black decks.") })).toBe("In about 6% of black decks.");
+    expect(playLine({ rank: 24000, gameChanger: false })).toBeNull();
+    expect(playLine({ rank: 40, gameChanger: true, mark: rated(100, "top", "In about a quarter of blue decks.") })).toBe("On the Game Changer list. In about a quarter of blue decks.");
     expect(playLine({ rank: null, gameChanger: null })).toBeNull();
   });
 });

@@ -34,7 +34,8 @@ pub fn router() -> Router<AppState> {
 pub const CARD_COLUMNS: &str = "cards.oracle_id, cards.name, cards.mana_cost, cards.cmc, cards.type_line, \
     cards.oracle_text, cards.colors, cards.color_identity, cards.power, cards.toughness, cards.loyalty, \
     cards.rarity, cards.layout, cards.legalities, cards.image_small, cards.image_normal, cards.image_art_crop, \
-    cards.back_image_normal, cards.artist, cards.default_printing, cards.edhrec_rank, cards.game_changer, cards.reserved";
+    cards.back_image_normal, cards.artist, cards.default_printing, cards.edhrec_rank, cards.game_changer, cards.reserved, \
+    (SELECT r.mark FROM card_ratings r WHERE r.oracle_id = cards.oracle_id) AS rating";
 
 /// `Card::releases_on`, to select after [`CARD_COLUMNS`] from `cards`: the card's first release
 /// date when every printing is dated on or after the date of the Scryfall data its legality came
@@ -91,6 +92,11 @@ pub struct Card {
     #[sqlx(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub releases_on: Option<String>,
+    /// Its rating, tier and the one sentence why (rating/, `card_ratings.mark`); `None` for a
+    /// card the rating leaves out (basic lands, banned cards, old cards without a rank).
+    #[sqlx(json(nullable))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rating: Option<crate::rating::Mark>,
 }
 
 #[derive(Deserialize)]
@@ -128,6 +134,8 @@ pub struct SearchCard {
 }
 
 const PAGE_SIZE: u32 = 60;
+/// A card's rating, for sorting by it (rating/).
+const RATING_SQL: &str = "(SELECT r.rating FROM card_ratings r WHERE r.oracle_id = cards.oracle_id)";
 const GAME_CHANGERS_NOT_LOADED: &str =
     "The Game Changer list isn't loaded on this server yet, so is:gamechanger can't be searched. It comes with the next card data import.";
 const RESERVED_NOT_LOADED: &str = "The Reserve List isn't loaded on this server yet, so is:reserved can't be searched. It comes with the next card data import.";
@@ -190,6 +198,8 @@ pub async fn search(pool: &SqlitePool, owner: &str, query: &str, order: Option<&
         Some("usd_asc") => format!("{0} IS NULL, {0}, cards.name COLLATE NOCASE", search::PRICE_SQL),
         Some("released") => format!("{0} IS NULL, {0} DESC, cards.name COLLATE NOCASE", search::FIRST_RELEASE_SQL),
         Some("released_asc") => format!("{0} IS NULL, {0}, cards.name COLLATE NOCASE", search::FIRST_RELEASE_SQL),
+        // By the card rating, best first; unrated cards last, by EDHREC rank (rating/).
+        Some("rating") => format!("{0} IS NULL, {0} DESC, cards.edhrec_rank IS NULL, cards.edhrec_rank, cards.name COLLATE NOCASE", RATING_SQL),
         // By name. When the query types a name ("sol ring"), the card of exactly that name comes
         // first, then names that start with it, then the rest (which only contain its words:
         // Searing Soloist). That ranks every match instead of walking the name index, which is
@@ -419,6 +429,9 @@ struct CardDetail {
     rulings: Option<Vec<Ruling>>,
     /// Its paper printings for play, first, last and announced (`history.rs`).
     printing_history: history::PrintingHistory,
+    /// The card's whole rating row (its terms, play share, price read, new-card reading), for
+    /// the card page; `None` for a card the rating leaves out.
+    rating_detail: Option<crate::rating::Row>,
 }
 
 /// One ruling from Scryfall's rulings file. `source` is "wotc" (Wizards) or "scryfall".
@@ -459,7 +472,8 @@ async fn card_detail(
         None => None,
     };
     let printing_history = history::printing_history(&st.pool, &[oracle_id.as_str()]).await?.remove(&oracle_id).unwrap_or_default();
-    Ok(Json(CardDetail { card, printings, rulings, printing_history }))
+    let rating_detail = crate::rating::row_for(&st.pool, &oracle_id).await?;
+    Ok(Json(CardDetail { card, printings, rulings, printing_history, rating_detail }))
 }
 
 /// A deck of the caller's whose current list has the card.
@@ -699,10 +713,40 @@ struct OfflineCard {
     /// value means false or not loaded (8 Dec 2026, for the scanner's mark).
     #[serde(skip_serializing_if = "not_true")]
     rs: Option<bool>,
+    /// The card's rating mark (rating/), in short keys, so the scanner shows it with no request.
+    #[sqlx(json(nullable))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    q: Option<OfflineMark>,
 }
 
 fn not_true(v: &Option<bool>) -> bool {
     *v != Some(true)
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+/// `rating::Mark` as the offline list carries it: read from `card_ratings.mark`, written in
+/// short keys (`OfflineCard.q` in packages/core/src/search.ts).
+#[derive(Serialize, Deserialize)]
+struct OfflineMark {
+    #[serde(rename(deserialize = "status", serialize = "s"))]
+    status: String,
+    #[serde(rename(deserialize = "rating", serialize = "r"), default, skip_serializing_if = "Option::is_none")]
+    rating: Option<f64>,
+    #[serde(rename(deserialize = "tier", serialize = "t"), default, skip_serializing_if = "Option::is_none")]
+    tier: Option<String>,
+    #[serde(rename(deserialize = "why", serialize = "w"))]
+    why: String,
+    #[serde(rename(deserialize = "looks_playable", serialize = "l"), default, skip_serializing_if = "is_false")]
+    looks_playable: bool,
+    #[serde(rename(deserialize = "provisional", serialize = "p"), default, skip_serializing_if = "is_false")]
+    provisional: bool,
+    #[serde(rename(deserialize = "weeks_out", serialize = "wk"), default, skip_serializing_if = "Option::is_none")]
+    weeks_out: Option<f64>,
+    #[serde(rename(deserialize = "releases_on", serialize = "d"), default, skip_serializing_if = "Option::is_none")]
+    releases_on: Option<String>,
 }
 
 /// Shape of the offline bundle. The app downloads again when its saved copy has another
@@ -721,6 +765,9 @@ struct OfflineBundle {
     game_changers: bool,
     /// The same for the Reserve List flags.
     reserved: bool,
+    /// When the card ratings in it were computed; none before the server has any. An app that
+    /// saved a copy before ratings existed downloads again once.
+    ratings: Option<String>,
     cards: Vec<OfflineCard>,
 }
 
@@ -749,7 +796,7 @@ fn offline_kept(etag: &str) -> Option<axum::body::Bytes> {
 async fn offline_cards(State(st): State<AppState>, CurrentUser(user): CurrentUser, headers: axum::http::HeaderMap) -> AppResult<axum::response::Response> {
     use axum::http::{StatusCode, header};
     use axum::response::IntoResponse;
-    let version = import::cards_changed_at(&st.pool).await?.unwrap_or_default();
+    let (version, ratings) = offline_version(&st.pool).await?;
     let game_changers = import::game_changers_date(&st.pool).await?.is_some();
     let reserved = import::reserved_list_date(&st.pool).await?.is_some();
     let etag = offline_etag(&version, game_changers, reserved);
@@ -765,7 +812,7 @@ async fn offline_cards(State(st): State<AppState>, CurrentUser(user): CurrentUse
             match offline_kept(&etag) {
                 Some(b) => b,
                 None => {
-                    let bundle = offline_bundle(&st.pool, version, game_changers, reserved).await?;
+                    let bundle = offline_bundle(&st.pool, version, game_changers, reserved, ratings).await?;
                     let b = axum::body::Bytes::from(serde_json::to_vec(&bundle).map_err(anyhow::Error::from)?);
                     *OFFLINE.lock().unwrap_or_else(|e| e.into_inner()) = Some((etag.clone(), b.clone()));
                     b
@@ -776,7 +823,18 @@ async fn offline_cards(State(st): State<AppState>, CurrentUser(user): CurrentUse
     Ok((validators, [(header::CONTENT_TYPE, "application/json".to_string())], body).into_response())
 }
 
-async fn offline_bundle(pool: &SqlitePool, version: String, game_changers: bool, reserved: bool) -> AppResult<OfflineBundle> {
+/// The card data's version: the last card import, and the card ratings' last rebuild (which
+/// follows every price update too), with that rebuild's time for the bundle to carry.
+async fn offline_version(pool: &SqlitePool) -> AppResult<(String, Option<String>)> {
+    let cards = import::cards_changed_at(pool).await?.unwrap_or_default();
+    let ratings: Option<String> = sqlx::query_scalar("SELECT MAX(computed_at) FROM card_ratings").fetch_one(pool).await?;
+    Ok(match ratings {
+        Some(r) => (format!("{cards}~{r}"), Some(r)),
+        None => (cards, None),
+    })
+}
+
+async fn offline_bundle(pool: &SqlitePool, version: String, game_changers: bool, reserved: bool, ratings: Option<String>) -> AppResult<OfflineBundle> {
     let cards = sqlx::query_as::<_, OfflineCard>(
         "SELECT oracle_id AS i, name AS n, mana_cost AS m, cmc AS v, type_line AS t, oracle_text AS o, colors AS c,
                 color_identity AS ci, power AS p, toughness AS th, loyalty AS l, rarity AS r,
@@ -789,12 +847,13 @@ async fn offline_bundle(pool: &SqlitePool, version: String, game_changers: bool,
                             'vintage', json_extract(legalities, '$.vintage'),
                             'pauper', json_extract(legalities, '$.pauper'),
                             'brawl', json_extract(legalities, '$.brawl')) AS f,
-                layout AS y, image_normal AS img, edhrec_rank AS e, game_changer AS g, reserved AS rs
+                layout AS y, image_normal AS img, edhrec_rank AS e, game_changer AS g, reserved AS rs,
+                (SELECT r.mark FROM card_ratings r WHERE r.oracle_id = cards.oracle_id) AS q
          FROM cards ORDER BY name",
     )
     .fetch_all(pool)
     .await?;
-    Ok(OfflineBundle { format: OFFLINE_FORMAT, version, game_changers, reserved, cards })
+    Ok(OfflineBundle { format: OFFLINE_FORMAT, version, game_changers, reserved, ratings, cards })
 }
 
 #[derive(Deserialize)]
@@ -978,6 +1037,23 @@ mod tests {
         let cards = body["cards"].as_array().unwrap();
         let rs = |name: &str| cards.iter().find(|c| c["n"] == name).and_then(|c| c.get("rs")).cloned();
         assert_eq!((rs("Gaea's Cradle"), rs("Sol Ring")), (Some(serde_json::json!(true)), None));
+
+        // Rebuilt card ratings are new card data too, and the list carries each card's mark.
+        assert!(body["ratings"].is_null() && cards.iter().all(|c| c.get("q").is_none()), "no ratings yet");
+        sqlx::query("UPDATE cards SET edhrec_rank = 1").execute(&pool).await.unwrap();
+        crate::rating::refresh(&pool).await.unwrap();
+        let res = get(Some(flagged.clone())).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let rated = res.headers()[header::ETAG].to_str().unwrap().to_string();
+        let body: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
+        assert!(body["ratings"].is_string());
+        assert!(body["version"].as_str().unwrap().starts_with("2026-11-02T00:02:00Z~"));
+        let sol = body["cards"].as_array().unwrap().iter().find(|c| c["n"] == "Sol Ring").unwrap();
+        let q = &sol["q"];
+        assert_eq!((q["s"].as_str(), q["t"].as_str()), (Some("rated"), Some("top")));
+        assert!(q["w"].as_str().unwrap().starts_with("In about"), "{q}");
+        assert!(q.get("l").is_none() && q.get("d").is_none(), "false and missing fields are left out: {q}");
+        assert_eq!(get(Some(rated)).await.unwrap().status(), StatusCode::NOT_MODIFIED);
     }
 
     #[tokio::test]
@@ -1154,6 +1230,16 @@ mod tests {
         assert_eq!(names(&pool, "t:artifact", Some("usd_asc")).await, ["Sol Ring", "Swiftfoot Boots", "Black Lotus", "Mana Crypt"]);
         assert_eq!(names(&pool, "t:artifact", Some("released")).await, ["Mana Crypt", "Swiftfoot Boots", "Black Lotus", "Sol Ring"]);
         assert_eq!(names(&pool, "t:artifact", Some("released_asc")).await, ["Black Lotus", "Sol Ring", "Swiftfoot Boots", "Mana Crypt"]);
+        // By rating, best first; cards without one last, by EDHREC rank then name.
+        for (name, rating) in [("Swiftfoot Boots", 70.0), ("Sol Ring", 88.5)] {
+            sqlx::query("INSERT INTO card_ratings (oracle_id, status, rating, why, mark, method, computed_at) SELECT oracle_id, 'rated', ?1, '', json_object('status', 'rated', 'rating', ?1, 'why', ''), 'test', 'now' FROM cards WHERE name = ?2")
+                .bind(rating)
+                .bind(name)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        assert_eq!(names(&pool, "t:artifact", Some("rating")).await[..2], ["Sol Ring", "Swiftfoot Boots"]);
         assert_eq!(search(&pool, "", "t:artifact", Some("usd"), 1).await.unwrap().total, 4);
 
         // The Reserve List isn't loaded: say so, rather than find nothing.

@@ -113,7 +113,13 @@ describe("offline search", () => {
       expect(searchOffline(cards, "t:artifact", order).map((c) => c.n)).toEqual(["Jeweled Lotus", "Sol Ring"]);
       expect(orderUsed(order)).toBe("name");
     }
-    expect(["name", "edhrec", "mv", "color", "anything"].map(orderUsed)).toEqual(["name", "edhrec", "mv", "color", "name"]);
+    expect(["name", "edhrec", "rating", "mv", "color", "anything"].map(orderUsed)).toEqual(["name", "edhrec", "rating", "mv", "color", "name"]);
+  });
+
+  it("orders by rating, best first, then unrated cards by EDHREC rank", () => {
+    const card = (n: string, e: number | null, r?: number): OfflineCard => ({ i: n, n, m: null, v: 1, t: "Artifact", o: "", c: "", ci: "", p: null, th: null, l: null, r: null, k: [], f: { commander: "legal" }, y: "normal", img: null, e, ...(r == null ? {} : { q: { s: "rated", r, w: "" } }) });
+    const list = [card("Unranked", null), card("Ranked", 9000), card("Good", 20, 78), card("Best", 46, 100)];
+    expect(searchOffline(list, "t:artifact", "rating").map((c) => c.n)).toEqual(["Best", "Good", "Ranked", "Unranked"]);
   });
 
   it("hides tokens unless asked", () => {

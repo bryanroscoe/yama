@@ -253,8 +253,8 @@ async fn every_tool_answers_empty_and_wrong_arguments_cleanly() {
     }
     // A closed set of values is checked, not quietly replaced by the default.
     let (err, text) = clean_call(&app, &plain, "find_cards", json!({"query": "t:artifact", "order": "price"})).await;
-    assert!(err && text.contains("isn't name, mv, edhrec, color, usd, usd_asc, released or released_asc"), "{text}");
-    for order in ["name", "mv", "cmc", "edhrec", "color", "usd", "usd_asc", "released", "released_asc"] {
+    assert!(err && text.contains("isn't name, mv, edhrec, rating, color, usd, usd_asc, released or released_asc"), "{text}");
+    for order in ["name", "mv", "cmc", "edhrec", "rating", "color", "usd", "usd_asc", "released", "released_asc"] {
         let (err, text) = clean_call(&app, &plain, "find_cards", json!({"query": "t:artifact", "order": order})).await;
         assert!(!err, "{order}: {text}");
     }
@@ -759,8 +759,10 @@ fn descriptions_are_short_and_written_for_anyone() {
     // finished sheet) about 550, to about 31,800; get_print_projects, make_print_project and
     // update_print_project (7 Dec 2026, Bryan: "make proxies for this deck and record that they're
     // in progress versus done") about 850, to about 32,650; the Reserve List and printing history
-    // on search_cards, get_cards and list_collection_cards (8 Dec 2026) about 80, to about 32,730.
-    assert!(total <= 32_800, "the descriptions are {total} characters in all");
+    // on search_cards, get_cards and list_collection_cards (8 Dec 2026) about 80, to about 32,730;
+    // the card rating on the same three (8 Dec 2026, Bryan: "a little rank symbol or power symbol
+    // or something next to every card") about 60, to about 32,790.
+    assert!(total <= 32_850, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {

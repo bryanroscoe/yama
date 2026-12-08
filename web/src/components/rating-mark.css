@@ -1,0 +1,72 @@
+/* The card rating's mark (RatingMark.tsx): three bars for the tier, the rating, the EDHREC rank.
+   Quiet beside a card's name: secondary text, white only for Top and Strong, no hue. */
+.rating-mark {
+  display: inline-flex;
+  max-width: 100%;
+  vertical-align: middle;
+  color: var(--dim);
+  font-size: var(--t-xs);
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.rating-mark-shown {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.rating-mark-text,
+.rating-mark-rank {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rating-mark.is-top,
+.rating-mark.is-strong,
+.rating-mark.is-looks-playable {
+  color: var(--text);
+}
+.rating-mark.is-top .rating-mark-text {
+  font-weight: 700;
+}
+.rating-mark-rank {
+  color: var(--dim);
+}
+/* Spelled out ("Not out until Feb 5, 2027", "Strong 74"), the rank stands apart from the words. */
+.rating-mark.is-words .rating-mark-rank {
+  margin-left: 8px;
+}
+
+/* Three bars rising left to right, filled to the tier; the empty ones are hairlines. */
+.rating-bars {
+  display: inline-flex;
+  flex: none;
+  align-items: flex-end;
+  gap: 2px;
+  height: 10px;
+}
+.rating-bars i {
+  width: 3px;
+  border-radius: 1px;
+  background: var(--line);
+}
+.rating-bars i:nth-child(1) {
+  height: 40%;
+}
+.rating-bars i:nth-child(2) {
+  height: 70%;
+}
+.rating-bars i:nth-child(3) {
+  height: 100%;
+}
+.rating-bars i.on {
+  background: currentColor;
+}
+
+/* The source line under a rating's reason. */
+.rating-credit {
+  color: var(--dim);
+  font-size: var(--t-xs);
+}
+.rating-credit a {
+  color: inherit;
+}

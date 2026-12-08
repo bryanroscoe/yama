@@ -157,6 +157,10 @@
   grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
   gap: 12px;
 }
+/* The card's rating mark under its picture (RatingMark.tsx), never over it. */
+.cards-tab .cards-picture-rating {
+  align-self: flex-start;
+}
 .cards-tab .cards-picture {
   position: relative;
   display: flex;

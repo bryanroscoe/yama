@@ -44,6 +44,8 @@ pub async fn run(
     rulings: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     let result = run_from(pool, &cfg.data_dir, BULK_INDEX, oracle, default, rulings).await;
+    // Ranks and prices moved: the card ratings are rebuilt from them (rating/).
+    crate::rating::refresh_or_warn(pool).await;
     crate::db::after_import(pool).await;
     result
 }
@@ -231,6 +233,8 @@ pub fn spawn_scheduler(pool: SqlitePool, data_dir: PathBuf) {
     tokio::spawn(async move {
         let mut early: HashMap<&str, (u32, chrono::DateTime<chrono::Utc>)> = HashMap::new();
         loop {
+            // Whether ranks or prices changed this pass, so the card ratings are rebuilt once.
+            let mut rerate = false;
             for (kind, max_age_hours) in [("default_cards", 20), ("oracle_cards", 20), ("rulings", 24 * 6)] {
                 if !retry_due(&pool, kind, early.get(kind)).await {
                     tracing::debug!(kind, "Scryfall import failed recently; waiting before trying again");
@@ -263,6 +267,7 @@ pub fn spawn_scheduler(pool: SqlitePool, data_dir: PathBuf) {
                     match result {
                         Ok(true) => {
                             tracing::info!(kind, "imported fresh Scryfall data");
+                            rerate |= kind != "rulings";
                             crate::db::after_import(&pool).await;
                             // New printings may bring artworks the scanner's bundle lacks (scan_art.rs).
                             // And printings whose look vectors aren't made yet (scan_look.rs).
@@ -281,6 +286,10 @@ pub fn spawn_scheduler(pool: SqlitePool, data_dir: PathBuf) {
                         }
                     }
                 }
+            }
+            if rerate {
+                crate::rating::refresh_or_warn(&pool).await;
+                crate::derived::nudge();
             }
             // MTGJSON's Card Kingdom and Mana Pool prices: a 113-byte Meta.json says whether there's
             // a new day, so this asks every hour (prices/mtgjson.rs).

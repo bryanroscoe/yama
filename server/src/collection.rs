@@ -738,6 +738,12 @@ pub struct Item {
     /// Market price for this item's finish from the latest snapshot. `None` = no price, never 0.
     pub unit_price_usd: Option<f64>,
     pub price_date: Option<String>,
+    /// The card's EDHREC rank and rating mark (rating/), for the mark beside it in lists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edhrec_rank: Option<i64>,
+    #[sqlx(json(nullable))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rating: Option<crate::rating::Mark>,
 }
 
 /// A row of the collection list: the item, plus its printing's art crop and artist for the
@@ -758,7 +764,8 @@ const ITEM_SELECT: &str = "SELECT i.id, i.scryfall_id, i.qty, i.condition, i.fin
     p.rarity, p.image_small, p.image_normal, p.image_art_crop, p.artist, c.type_line, c.color_identity, c.reserved,
     p.promo_types, p.frame_effects, p.border_color, p.full_art,
     CASE i.finish WHEN 'foil' THEN ps.usd_foil WHEN 'etched' THEN ps.usd_etched ELSE ps.usd END AS unit_price_usd,
-    ps.date AS price_date
+    ps.date AS price_date, c.edhrec_rank,
+    (SELECT r.mark FROM card_ratings r WHERE r.oracle_id = p.oracle_id) AS rating
     FROM collection_items i
     LEFT JOIN containers ct ON ct.id = i.container_id
     LEFT JOIN decks sd ON sd.spares_container_id = i.container_id AND sd.owner_id = i.owner_id AND sd.archived = 0

@@ -206,6 +206,8 @@ pub async fn serve(cfg: Config, pool: SqlitePool) -> anyhow::Result<()> {
     // request waits for one (derived.rs), then kept up to date.
     crate::derived::prewarm(&pool).await;
     crate::derived::spawn_prewarmer(pool.clone());
+    // The card ratings, when the formula changed or they're over a day old (rating/).
+    crate::rating::spawn_if_stale(pool.clone());
     // Table statistics for SQLite's planner now, then daily (db.rs).
     let stats = pool.clone();
     tokio::spawn(async move {
