@@ -31,6 +31,6 @@ describe("the Reserve List mark and a card's printing history", () => {
   it("says a card printed once once, and a card not out yet as such", () => {
     expect(historyLine({ printings: 1, sets: 1, first: alpha, last: alpha, next: null })).toBe("1 printing in 1 set. Printed Aug 1993, Limited Edition Alpha.");
     expect(historyLine({ printings: 0, sets: 0, first: null, last: null, next: coming })).toBe("None out yet. Announced: Feb 5, 2027, Foundations.");
-    expect(historyLine({ printings: 0, sets: 0, first: null, last: null, next: null })).toBe("No paper printing.");
+    expect(historyLine({ printings: 0, sets: 0, first: null, last: null, next: null })).toBe("No paper printing for play.");
   });
 });

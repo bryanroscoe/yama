@@ -120,8 +120,12 @@ pub async fn printing_history(pool: &SqlitePool, oracle_ids: &[&str]) -> AppResu
 /// The history in a sentence, for Claude's tools: "14 paper printings in 9 sets; first Limited
 /// Edition Alpha (1993-08-05); last Masters 25 (2018-03-16); announced: Foundations (2027-02-05)."
 pub fn history_text(h: &PrintingHistory) -> String {
-    let mut parts = vec![if h.printings == 0 {
+    // "Yet" only when one is announced: a card printed only for Arena, or only in collectors'
+    // sets, has none coming that Yama knows of.
+    let mut parts = vec![if h.printings == 0 && h.next.is_some() {
         "no paper printing out yet".to_string()
+    } else if h.printings == 0 {
+        "no paper printing for play".to_string()
     } else {
         format!("{} paper printing{} in {} set{}", h.printings, if h.printings == 1 { "" } else { "s" }, h.sets, if h.sets == 1 { "" } else { "s" })
     }];
@@ -179,14 +183,15 @@ mod tests {
         printing(&pool, "k", "o", "fdn", Some("expansion"), Some("2027-02-05"), Some(false)).await;
         let all = printing_history_on(&pool, &["o", "none"], "2026-12-08").await.unwrap();
         let h = &all["o"];
-        assert_eq!((h.printings, h.sets), (6, 4));
+        // Six printings out (the undated one too) in five sets: lea, 2ed, pm25, a25 and plst.
+        assert_eq!((h.printings, h.sets), (6, 5));
         assert_eq!(h.first.as_ref().map(|r| (r.set_code.as_str(), r.released_at.as_str())), Some(("lea", "1993-08-05")));
         assert_eq!(h.last.as_ref().map(|r| (r.set_code.as_str(), r.set_name.as_str())), Some(("a25", "Set A25")));
         assert_eq!(h.next.as_ref().map(|r| r.set_code.as_str()), Some("fdn"));
-        assert_eq!(history_text(h), "6 paper printings in 4 sets; first Set LEA (1993-08-05); last Set A25 (2018-03-16); announced: Set FDN (2027-02-05).");
+        assert_eq!(history_text(h), "6 paper printings in 5 sets; first Set LEA (1993-08-05); last Set A25 (2018-03-16); announced: Set FDN (2027-02-05).");
         // A card with nothing printed for play is empty, not missing.
         assert_eq!(all["none"], PrintingHistory::default());
-        assert_eq!(history_text(&all["none"]), "no paper printing out yet.");
+        assert_eq!(history_text(&all["none"]), "no paper printing for play.");
         // On the day it comes out, the announced set is the last printing.
         let later = printing_history_on(&pool, &["o"], "2027-02-05").await.unwrap();
         assert_eq!(later["o"].last.as_ref().map(|r| r.set_code.as_str()), Some("fdn"));
@@ -203,5 +208,9 @@ mod tests {
         assert_eq!(history_text(h), "1 paper printing in 1 set; first Set USG (1998-10-12).");
         // Nothing asked, nothing read.
         assert!(printing_history_on(&pool, &[], "2026-12-08").await.unwrap().is_empty());
+        // Printed only for a later day: nothing out yet, and that one announced.
+        printing(&pool, "b", "new", "zzz", Some("expansion"), Some("2027-02-05"), Some(false)).await;
+        let h = &printing_history_on(&pool, &["new"], "2026-12-08").await.unwrap()["new"];
+        assert_eq!(history_text(h), "no paper printing out yet; announced: Set ZZZ (2027-02-05).");
     }
 }

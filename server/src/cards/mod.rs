@@ -971,9 +971,10 @@ mod tests {
         sqlx::query("UPDATE import_runs SET importer_version = 4").execute(&pool).await.unwrap();
         let res = get(None).await.unwrap();
         let flagged = res.headers()[header::ETAG].to_str().unwrap().to_string();
-        assert_eq!(flagged, format!("\"{OFFLINE_FORMAT}-2026-11-02T00:02:00Z-0-r1\""));
+        // Version 4 also read the Game Changer flags (version 2 on), so both are loaded now.
+        assert_eq!(flagged, format!("\"{OFFLINE_FORMAT}-2026-11-02T00:02:00Z-1-r1\""));
         let body: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap()).unwrap();
-        assert_eq!(body["reserved"], serde_json::json!(true));
+        assert_eq!((&body["reserved"], &body["game_changers"]), (&serde_json::json!(true), &serde_json::json!(true)));
         let cards = body["cards"].as_array().unwrap();
         let rs = |name: &str| cards.iter().find(|c| c["n"] == name).and_then(|c| c.get("rs")).cloned();
         assert_eq!((rs("Gaea's Cradle"), rs("Sol Ring")), (Some(serde_json::json!(true)), None));

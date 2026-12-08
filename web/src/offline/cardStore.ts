@@ -115,8 +115,12 @@ export async function refresh(access: Access, force = false, now = () => new Dat
   const headers = new Headers();
   if (access.token) headers.set("Authorization", `Bearer ${access.token}`);
   const current = m?.format === FORMAT ? m : null;
-  if (current?.etag) headers.set("If-None-Match", current.etag);
-  else if (current?.lastModified) headers.set("If-Modified-Since", current.lastModified);
+  // A copy whose details don't say whether it carries the Reserve List (saved by an app from
+  // before 8 Dec 2026, perhaps from the new list itself) asks for the whole list once: a 304
+  // would leave its flags unread for good.
+  const conditional = current && current.reserved !== undefined ? current : null;
+  if (conditional?.etag) headers.set("If-None-Match", conditional.etag);
+  else if (conditional?.lastModified) headers.set("If-Modified-Since", conditional.lastModified);
   // no-store: the browser's own cache would turn a 304 into the full 24 MB again.
   const res = await fetch(`${access.apiBase}/api/cards/offline`, { headers, credentials: access.credentials, cache: "no-store" });
   const at = now().toISOString();

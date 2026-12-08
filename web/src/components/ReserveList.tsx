@@ -37,7 +37,7 @@ export interface HistoryRow {
 /** How many printings, in how many sets: "14 printings in 9 sets". */
 export function historyCount(h: PrintingHistory): string {
   if (h.printings > 0) return `${plural(h.printings, "printing")} in ${plural(h.sets, "set")}`;
-  return h.next ? "None out yet" : "No paper printing";
+  return h.next ? "None out yet" : "No paper printing for play";
 }
 
 /**

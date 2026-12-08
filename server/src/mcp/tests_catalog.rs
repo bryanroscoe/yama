@@ -758,7 +758,8 @@ fn descriptions_are_short_and_written_for_anyone() {
     // about 950, to about 31,250; mark_checklist (5 Dec 2026, an assistant couldn't close out a
     // finished sheet) about 550, to about 31,800; get_print_projects, make_print_project and
     // update_print_project (7 Dec 2026, Bryan: "make proxies for this deck and record that they're
-    // in progress versus done") about 850, to about 32,650.
+    // in progress versus done") about 850, to about 32,650; the Reserve List and printing history
+    // on search_cards, get_cards and list_collection_cards (8 Dec 2026) about 80, to about 32,730.
     assert!(total <= 32_800, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
