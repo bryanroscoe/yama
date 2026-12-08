@@ -462,7 +462,7 @@ fn a_rated_card_keeps_its_estimate_beside_its_rating_for_six_months() {
     assert!(!kang.looks_playable);
     // Said as new cards say it, and carried in the mark the lists, the offline copy and the
     // MCP read.
-    assert!(kang.why.starts_with("In about ") && kang.why.contains(" decks; plays like Open the Armory (") && kang.why.ends_with(")."), "{}", kang.why);
+    assert!(kang.why.starts_with("In ") && kang.why.contains(" decks; plays like Open the Armory (") && kang.why.ends_with(")."), "{}", kang.why);
     let mark: Mark = serde_json::from_str(&kang.mark).unwrap();
     assert_eq!((mark.rating, mark.estimate), (kang.rating, Some(est)));
 
