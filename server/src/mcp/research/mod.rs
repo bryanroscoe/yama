@@ -320,13 +320,13 @@ pub(super) const TOOLS: &[Tool] = &[
         name: "list_collection_cards",
         aliases: &["collection_cards"],
         title: "Owned cards and locations",
-        description: "Read your collection, including quantities, proxies and containers (container_path for a section). Filter by card-name text, one container, Reserve List or copies outside deck containers. spares_of_deck names the deck whose swappable spares a copy is (in its box, outside the 100); outside_decks leaves those out. Outside a deck box does not establish that a copy is unreserved in an upgrade plan.",
+        description: "Read your collection, including quantities, proxies and containers (container_path for a section), with each card's EDHREC rank and rating. Filter by card-name text, one container, Reserve List or copies outside deck containers; sort by name or rating. spares_of_deck names the deck whose swappable spares a copy is (in its box, outside the 100); outside_decks leaves those out. Outside a deck box does not establish that a copy is unreserved in an upgrade plan.",
         kind: Kind::Read,
         offer: Offer::Everyone,
         search: true,
         schema: || {
             schema(
-                json!({"query":string("Optional card-name substring"),"outside_decks":{"type":"boolean","default":false},"reserved":{"type":"boolean","description":"true: only cards on the Reserve List; false: only cards that aren't."},"container":string("Only copies in this container: a name or path (\"Big box/Bulk Basic\"), or \"Loose\""),"include_sections":{"type":"boolean","default":true,"description":"With container: its sections' copies too."},"page":number("The older way to continue: page number. cursor is preferred.",1,1,10000),"limit":number("Rows",20,1,100),"cursor": {"type": "string", "maxLength": 200, "description": "next_cursor from the answer before, with the same other arguments."},"detail": {"type": "string", "enum": ["summary", "full"], "description": "summary: fewer fields a row, for a shorter answer. full (default): every field."}}),
+                json!({"query":string("Optional card-name substring"),"outside_decks":{"type":"boolean","default":false},"reserved":{"type":"boolean","description":"true: only cards on the Reserve List; false: only cards that aren't."},"container":string("Only copies in this container: a name or path (\"Big box/Bulk Basic\"), or \"Loose\""),"include_sections":{"type":"boolean","default":true,"description":"With container: its sections' copies too."},"page":number("The older way to continue: page number. cursor is preferred.",1,1,10000),"limit":number("Rows",20,1,100),"cursor": {"type": "string", "maxLength": 200, "description": "next_cursor from the answer before, with the same other arguments."},"detail": {"type": "string", "enum": ["summary", "full"], "description": "summary: fewer fields a row, for a shorter answer. full (default): every field."},"order": {"type": "string", "enum": ["name", "rating"], "description": "name (default) or rating (best first)."}}),
                 &[],
             )
         },
@@ -1190,7 +1190,19 @@ async fn collection(st: &AppState, user: &User, args: &Value) -> AppResult<Value
             && place.as_ref().is_none_or(|(ids, _)| ids.contains(i.container_id.as_deref().unwrap_or("")))
             && reserved.is_none_or(|want| i.reserved == Some(want))
     });
+    let by_rating = match arg::opt_text(args, "order", 20)? {
+        None | Some("name") => false,
+        Some("rating") => true,
+        Some(o) => return Err(AppError::bad(format!("order: \"{o}\" isn't name or rating"))),
+    };
     rows.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    if by_rating {
+        // Best first; unrated cards after, by EDHREC rank (none last); names keep ties in order.
+        let rating = |i: &crate::collection::Item| i.rating.as_ref().and_then(|m| m.rating);
+        rows.sort_by(|a, b| {
+            rating(b).partial_cmp(&rating(a)).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.edhrec_rank.unwrap_or(i64::MAX).cmp(&b.edhrec_rank.unwrap_or(i64::MAX)))
+        });
+    }
     let total = rows.len();
     // A cursor continues one listing; the older page argument still works.
     let within = place.as_ref().map(|(ids, shown)| format!("{shown}|{}", ids.len())).unwrap_or_default();
@@ -1199,7 +1211,7 @@ async fn collection(st: &AppState, user: &User, args: &Value) -> AppResult<Value
         Some(false) => "not reserved",
         None => "",
     };
-    let scope = super::page::scope("collection_cards", &[&query, if outside { "outside decks" } else { "all" }, &within, on_list]);
+    let scope = super::page::scope("collection_cards", &[&query, if outside { "outside decks" } else { "all" }, &within, on_list, if by_rating { "rating" } else { "name" }]);
     let offset = super::page::start(args, &scope, (page - 1) * limit)?;
     let summary = arg::summary(args)?;
     let rows: Vec<_> = rows.into_iter().skip(offset).take(limit).collect();
@@ -1216,6 +1228,13 @@ async fn collection(st: &AppState, user: &User, args: &Value) -> AppResult<Value
         if let Some(o) = item.as_object_mut() {
             o.remove("image_small");
             o.remove("image_normal");
+            // The rating flat beside the copy, as search_cards gives it.
+            let mark = o.remove("rating").and_then(|m| serde_json::from_value::<crate::rating::Mark>(m).ok());
+            let mut flat = Value::Object(std::mem::take(o));
+            crate::mcp::tools::rating_fields(&mut flat, mark.as_ref());
+            if let Value::Object(back) = flat {
+                *o = back;
+            }
             // A section's place in full: "Big box › Bulk Basic › Plains".
             let path = o.get("container_id").and_then(Value::as_str).filter(|id| tree.depth(id) > 0).map(|id| tree.shown(id));
             if let Some(path) = path {
@@ -1223,7 +1242,7 @@ async fn collection(st: &AppState, user: &User, args: &Value) -> AppResult<Value
             }
             if summary {
                 // A missing price stays null, beside the date it was read and found missing.
-                o.retain(|k, _| ["name", "set_code", "collector_number", "qty", "finish", "condition", "proxy", "container_name", "container_path", "container_kind", "spares_of_deck", "reserved", "unit_price_usd", "price_date"].contains(&k.as_str()));
+                o.retain(|k, _| ["name", "set_code", "collector_number", "qty", "finish", "condition", "proxy", "container_name", "container_path", "container_kind", "spares_of_deck", "reserved", "unit_price_usd", "price_date", "edhrec_rank", "rating", "tier", "rating_status", "looks_playable"].contains(&k.as_str()));
             } else if let Some(h) = o.get("oracle_id").and_then(Value::as_str).and_then(|id| histories.get(id)) {
                 o.insert("printing_history".into(), json!(h));
             }
@@ -1235,7 +1254,7 @@ async fn collection(st: &AppState, user: &User, args: &Value) -> AppResult<Value
     let end = offset + rows.len();
     let items = Value::Array(rows);
     Ok(json!({"total_rows":total,"page":offset/limit+1,"has_more":end<total,"next_cursor":(end<total).then(|| super::page::cursor(&scope, end)),"items":items,
-        "note":"Only your copies. A copy elsewhere in your collection may be committed to another deck or plan. reserved: the card is on Wizards' Reserve List, never to be reprinted (null: not loaded). printing_history counts the card's paper printings made for play, with the first, the last and next (one announced for a later date); it says what was printed, not whether it is in print."}))
+        "note":format!("{} {}", "Only your copies. A copy elsewhere in your collection may be committed to another deck or plan. reserved: the card is on Wizards' Reserve List, never to be reprinted (null: not loaded). printing_history counts the card's paper printings made for play, with the first, the last and next (one announced for a later date); it says what was printed, not whether it is in print.", crate::mcp::tools::RATING_NOTE)}))
 }
 
 async fn sources(st: &AppState) -> AppResult<Value> {

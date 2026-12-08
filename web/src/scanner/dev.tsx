@@ -14,6 +14,7 @@ import { Dialog } from "../components/ui";
 import { ScannedCard } from "./AddedList";
 import { rememberPlayability } from "./playable";
 import { ScannerView } from "./ScannerView";
+import type { RatingMark } from "../api";
 import type { Added } from "./session";
 import type { ScanCandidate } from "./types";
 
@@ -29,7 +30,16 @@ const DEMO: (Added & { rank: number; gc: boolean })[] = [
   { key: "5", name: "Llanowar Elves", oracle_id: "o-elves", scryfall_id: "s5", set: "fdn", number: "227", image: img("6/a/6a0b230b-d391-4998-a3f7-7b158a0ec2cd.jpg"), finish: "nonfoil", finishes: ["nonfoil", "foil"], container: null, copies: 1, auto: true, prices: price(0.32, 0.68), rank: 54, gc: false, pending: { ops: [], fix: null, error: "Network error" } },
   { key: "6", name: "Arcane Signet", oracle_id: "o-signet", scryfall_id: "s6", set: "trc", number: "485", image: img("7/9/795df2ee-fbfc-4961-852c-e3ec50cc52da.jpg"), finish: "nonfoil", finishes: ["nonfoil", "foil"], container: null, copies: 1, auto: true, prices: price(null), rank: 3, gc: false },
 ];
-if (params.get("demo") === "1") for (const d of DEMO) rememberPlayability(d.oracle_id!, { rank: d.rank, gameChanger: d.gc });
+/** Their ratings as the server gave them on 8 Dec 2026 (rounded), for the tags and the sheet's why. */
+const MARKS: Record<string, RatingMark> = {
+  "o-rhystic": { status: "rated", rating: 100, tier: "top", why: "In about a quarter of blue decks." },
+  "o-bears": { status: "rated", rating: 31, tier: null, why: "In under 1% of green decks." },
+  "o-sol": { status: "rated", rating: 89, tier: "top", why: "In about 85% of all decks; 72 precon printings count against it." },
+  "o-unicorn": { status: "rated", rating: 24, tier: null, why: "In under 1% of white decks." },
+  "o-elves": { status: "rated", rating: 71, tier: "strong", why: "In about a fifth of green decks." },
+  "o-signet": { status: "rated", rating: 77, tier: "strong", why: "In about 79% of all decks; 60 precon printings count against it." },
+};
+if (params.get("demo") === "1") for (const d of DEMO) rememberPlayability(d.oracle_id!, { rank: d.rank, gameChanger: d.gc, mark: MARKS[d.oracle_id!] ?? null });
 
 function Dev() {
   const [ready, setReady] = useState(false);

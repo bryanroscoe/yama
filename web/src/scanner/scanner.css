@@ -1379,6 +1379,9 @@ button.scan-count {
   position: absolute;
   left: 50%;
   bottom: 4px;
+  max-width: calc(100% - 6px);
+  overflow: hidden;
+  text-overflow: ellipsis;
   transform: translateX(-50%);
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.6);
 }
@@ -1413,8 +1416,9 @@ button.scan-count {
   }
 }
 
-/* Whether a card sees play in Commander (playable.ts): Played, Staple, Game Changer. */
-/* White is the only accent: Played outlined dim, Staple outlined white, Game Changer filled. */
+/* Whether a card sees play in Commander (playable.ts): its rating's tier, Looks playable, Not out
+   yet, Game Changer. White is the only accent: Playable and the new-card marks outlined dim, Top
+   and Strong outlined white, Game Changer filled. */
 .scan-tile-tag,
 .scan-play-tag {
   display: inline-block;
@@ -1428,8 +1432,10 @@ button.scan-count {
   line-height: 1.45;
   white-space: nowrap;
 }
-.scan-tile-tag.is-staple,
-.scan-play-tag.is-staple {
+.scan-tile-tag.is-top,
+.scan-play-tag.is-top,
+.scan-tile-tag.is-strong,
+.scan-play-tag.is-strong {
   border-color: #fff;
   color: #fff;
 }
@@ -1457,7 +1463,18 @@ button.scan-count {
   font-size: var(--t-sm);
 }
 .scan-big-play {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   font-size: var(--t-sm);
+}
+.scan-big-play .rating-mark {
+  font-size: var(--t-sm);
+}
+.scan-big-why .rating-credit {
+  display: block;
+  margin-top: 4px;
 }
 .scan-big-play .dim {
   white-space: nowrap;

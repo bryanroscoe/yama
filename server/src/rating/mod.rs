@@ -1,0 +1,846 @@
+//! A rating for every card: how much players want it in the decks that can run it (8 Dec 2026;
+//! docs/card-rating.md, built from stages 1 and 2 of docs/plans/card-rating.md).
+//!
+//! ```text
+//! play share = decks(rank) / (7.8 million × color share × age share), held between 0.000001 and 1
+//! index      = log10(play share)
+//!            + 0.75 × log10(price + 0.25)        price held between $0.50 and $60, missing = $0.50
+//!            + 0.2  × log10(1 + two-card combos)
+//!            − 0.2  × log10(1 + precon printings)
+//!            − 0.25 for a land
+//! rating     = 94 + 20 × index, held to 0–100
+//! ```
+//!
+//! - `decks(rank)` is a curve through five deck counts read by hand from public EDHREC pages on
+//!   23 Nov 2026, guessed past rank 5,000 ([`ANCHORS`]). EDHREC's terms rule out fetching them.
+//! - Color share: the share of the public commander records' games (/commanders) played by
+//!   commanders whose color identity holds the card's ([`ColorShares`]).
+//! - Age share: months since the first paper printing over 18, between 25% and 100%.
+//! - Price: the cheapest paper printing's market price in any finish (Scryfall's, from
+//!   TCGplayer). A missing price stays missing: rated at the $0.50 floor and shown as no price.
+//!
+//! New cards (Bryan's decision 6, 8 Dec 2026): for its first 16 weeks a card's rank is read for its
+//! age, not against cards that have had years. The final rank cards of its rank and weeks out
+//! reached in the backtest on four years of archived Scryfall files ([`predict_final_rank`])
+//! takes the place of today's rank and the age share. Such a card is marked Looks playable when
+//! that rank is in the top 5,000 and today's isn't, and its place in its own release is kept.
+//! A card not out yet is marked so, with its release date.
+//!
+//! The table is derived: [`refresh`] rebuilds it whole after each card import and price update,
+//! and at startup when [`METHOD`] changed. Bump [`METHOD`] whenever a number in here changes;
+//! `yama-server card-rating-eval` prints the plan's checks to compare before and after.
+
+pub mod eval;
+
+use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
+use std::collections::HashMap;
+
+/// The formula that wrote a row. Bump on any change to a number below.
+pub const METHOD: &str = "card-rating-v1";
+
+/// Sol Ring's EDHREC page on 23 Nov 2026: 6.54 million decks, 83.8% of the decks that could.
+pub const TOTAL_DECKS: f64 = 7.8e6;
+/// (rank, log10 decks): Sol Ring, Swords to Plowshares, Assassin's Trophy, Narset, Parter of
+/// Veils and Batterskull read from EDHREC on 23 Nov 2026 (the last two from older snapshots);
+/// the tail past 5,092 is a guess.
+pub const ANCHORS: [(f64, f64); 8] = [(1.0, 6.82), (11.0, 6.30), (121.0, 5.77), (993.0, 5.15), (5092.0, 4.45), (10000.0, 3.9), (20000.0, 3.0), (32800.0, 1.5)];
+
+const PRICE_W: f64 = 0.75;
+const PRICE_FLOOR: f64 = 0.5;
+const PRICE_CAP: f64 = 60.0;
+const COMBO_W: f64 = 0.2;
+const PRECON_W: f64 = 0.2;
+const LAND_OFF: f64 = 0.25;
+
+/// The tiers (Bryan's decision 2, 8 Dec 2026): Top, Strong and Playable, in place of Staple and
+/// Played. Game Changer stays a separate mark.
+pub const TOP: f64 = 80.0;
+pub const STRONG: f64 = 68.0;
+pub const PLAYABLE: f64 = 55.0;
+
+/// A card's first weeks, when its rank is read for its age.
+pub const NEW_CARD_WEEKS: f64 = 16.0;
+/// Under this many months a rating is marked provisional: still settling.
+pub const PROVISIONAL_MONTHS: f64 = 6.0;
+/// Looks playable: a new card whose rank, read for its age, points inside this.
+pub const LOOKS_PLAYABLE_RANK: i64 = 5000;
+
+/// Decks running the card at this EDHREC rank: straight between [`ANCHORS`] on log scales.
+pub fn decks(rank: i64) -> f64 {
+    let rank = rank.max(1) as f64;
+    let lr = rank.log10();
+    for w in ANCHORS.windows(2) {
+        let ((r0, y0), (r1, y1)) = (w[0], w[1]);
+        if rank <= r1 {
+            let t = (lr - r0.log10()) / (r1.log10() - r0.log10());
+            return 10f64.powf(y0 + t * (y1 - y0));
+        }
+    }
+    10f64.powf(ANCHORS[ANCHORS.len() - 1].1)
+}
+
+/// The age allowance: a card out under 18 months has had fewer decks to be in.
+pub fn age_share(months: f64) -> f64 {
+    (months / 18.0).clamp(0.25, 1.0)
+}
+
+/// For a new card, the final EDHREC rank cards of its rank and weeks out reached, from lines
+/// fitted on the backtest's 6,148 readings of 20 releases (September 2022 to August 2025, final
+/// rank read 6 Dec 2026): log10(final) = slope × log10(rank) − intercept, by weeks out. Held
+/// out one archived file at a time they rank cards' final order at 0.58, 0.67, 0.89 and 0.92;
+/// the first two bands rest on two releases each, so their level is the fragile part. The rank
+/// history (`card_rank_history`) is what they are refit from as it grows.
+pub const NEW_CARD_LINES: [(f64, f64, f64); 4] = [(2.0, 5.2677, 2.1874), (4.0, 3.26, 1.7343), (8.0, 3.8062, 1.8721), (16.0, 2.7605, 1.6519)];
+
+pub fn predict_final_rank(weeks_out: f64, rank: i64) -> i64 {
+    let &(_, intercept, slope) = NEW_CARD_LINES.iter().find(|(upto, _, _)| weeks_out <= *upto).unwrap_or(&NEW_CARD_LINES[3]);
+    let log = slope * (rank.max(1) as f64).log10() - intercept;
+    10f64.powf(log).round().max(1.0) as i64
+}
+
+// ── color share ────────────────────────────────────────────────────────────
+
+/// A color identity as bits: W 1, U 2, B 4, R 8, G 16.
+pub fn identity_bits(identity: &str) -> u8 {
+    identity.chars().fold(0, |m, c| {
+        m | match c.to_ascii_uppercase() {
+            'W' => 1,
+            'U' => 2,
+            'B' => 4,
+            'R' => 8,
+            'G' => 16,
+            _ => 0,
+        }
+    })
+}
+
+/// Reported games by commanders' exact color identity in the public commander records of
+/// 23 Nov 2026 (4,082 commanders, 5.1 million games), used when the records the server holds
+/// have fewer than [`MIN_RECORD_GAMES`] (a new or test server).
+const RECORDS_23_NOV: [(&str, u64); 32] = [
+    ("RW", 165565), ("GU", 206076), ("BR", 194257), ("", 32934), ("G", 142754), ("RU", 183642), ("B", 162772), ("R", 182998),
+    ("GW", 149353), ("W", 138072), ("BGRUW", 399513), ("BUW", 230853), ("GR", 182084), ("U", 93849), ("UW", 111673), ("BGU", 182529),
+    ("GRU", 155109), ("BW", 195023), ("RUW", 245913), ("BU", 171562), ("BG", 250519), ("BRU", 238773), ("BRUW", 27869), ("GUW", 186661),
+    ("BGR", 184820), ("GRW", 271388), ("BGUW", 32339), ("BGW", 115162), ("GRUW", 38045), ("BRW", 234122), ("BGRU", 2106), ("BGRW", 2551),
+];
+/// Fewer games than this in the records and the 23 Nov 2026 figures are used instead.
+pub const MIN_RECORD_GAMES: u64 = 100_000;
+
+/// Games by commanders' exact color identity, and where they came from.
+#[derive(Debug, Clone)]
+pub struct ColorShares {
+    games: [u64; 32],
+    total: u64,
+    /// "commander records" (the server's own, live) or "commander records of 23 Nov 2026".
+    pub source: String,
+}
+
+impl ColorShares {
+    pub fn from_games<'a>(rows: impl IntoIterator<Item = (&'a str, u64)>, source: &str) -> Self {
+        let mut games = [0u64; 32];
+        for (identity, g) in rows {
+            games[identity_bits(identity) as usize] += g;
+        }
+        Self { total: games.iter().sum(), games, source: source.to_string() }
+    }
+
+    pub fn fallback() -> Self {
+        Self::from_games(RECORDS_23_NOV, "commander records of 23 Nov 2026")
+    }
+
+    /// Share of games by commanders whose identity holds `identity` (every game for colorless).
+    pub fn share(&self, identity: u8) -> f64 {
+        if self.total == 0 {
+            return 1.0;
+        }
+        let allowed: u64 = (0..32usize).filter(|k| (*k as u8) & identity == identity).map(|k| self.games[k]).sum();
+        // A color combination nobody's commander has (none today) isn't divided by zero.
+        (allowed as f64 / self.total as f64).max(1e-4)
+    }
+
+    pub fn total(&self) -> u64 {
+        self.total
+    }
+}
+
+/// The server's public commander records (/commanders), or the 23 Nov 2026 figures when it has
+/// too few games.
+pub async fn color_shares(pool: &SqlitePool) -> ColorShares {
+    match crate::public_commanders::derive(pool).await {
+        Ok(r) => {
+            let live = ColorShares::from_games(r.commanders.iter().map(|c| (c.color_identity.as_str(), c.win_rate_games)), "commander records");
+            if live.total >= MIN_RECORD_GAMES { live } else { ColorShares::fallback() }
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "couldn't read the commander records for the card rating; using 23 Nov 2026's");
+            ColorShares::fallback()
+        }
+    }
+}
+
+// ── one card ───────────────────────────────────────────────────────────────
+
+/// What the rating reads about one card.
+#[derive(Debug, Clone, Default)]
+pub struct Facts {
+    pub oracle_id: String,
+    pub name: String,
+    pub type_line: String,
+    pub identity: u8,
+    /// Commander legality as Scryfall gives it ("legal", "banned", "not_legal").
+    pub commander: Option<String>,
+    pub layout: Option<String>,
+    pub rank: Option<i64>,
+    /// First paper printing, and the set it came in.
+    pub first: Option<NaiveDate>,
+    pub first_set: Option<String>,
+    /// Cheapest paper printing's market price, any finish, and its day.
+    pub usd: Option<f64>,
+    pub usd_date: Option<String>,
+    pub precon_printings: i64,
+    pub combos: i64,
+}
+
+impl Facts {
+    fn front_type(&self) -> &str {
+        self.type_line.split("//").next().unwrap_or("")
+    }
+    fn is_land(&self) -> bool {
+        self.front_type().contains("Land")
+    }
+}
+
+/// Layouts that aren't cards in a deck.
+const NOT_CARDS: [&str; 8] = ["token", "double_faced_token", "emblem", "art_series", "vanguard", "scheme", "planar", "reversible_card_token"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    /// Out 16 weeks or more: rated from its EDHREC rank.
+    Rated,
+    /// Under 16 weeks: its rank read for its age.
+    New,
+    /// Out under 16 weeks, no EDHREC rank yet.
+    Unranked,
+    /// Not out yet.
+    Prerelease,
+}
+
+impl Status {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Status::Rated => "rated",
+            Status::New => "new",
+            Status::Unranked => "unranked",
+            Status::Prerelease => "prerelease",
+        }
+    }
+}
+
+/// Which kind of row a card gets, if any. Basic lands, banned cards, cards not legal in
+/// Commander (other than those not out yet), and established cards without a rank get none.
+pub fn status_of(f: &Facts, today: NaiveDate) -> Option<Status> {
+    if f.front_type().contains("Basic") || f.layout.as_deref().is_some_and(|l| NOT_CARDS.contains(&l)) {
+        return None;
+    }
+    if f.commander.as_deref() == Some("banned") {
+        return None;
+    }
+    if f.first.is_some_and(|d| d > today) {
+        return Some(Status::Prerelease);
+    }
+    if f.commander.as_deref() != Some("legal") {
+        return None;
+    }
+    let weeks = f.first.map(|d| (today - d).num_days() as f64 / 7.0);
+    match (f.rank, weeks) {
+        (None, Some(w)) if w < NEW_CARD_WEEKS => Some(Status::Unranked),
+        (None, _) => None,
+        (Some(_), Some(w)) if w < NEW_CARD_WEEKS => Some(Status::New),
+        (Some(_), _) => Some(Status::Rated),
+    }
+}
+
+/// The index's terms for a card read at `read_rank`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Terms {
+    pub play_share: f64,
+    pub play: f64,
+    pub price: f64,
+    pub combo: f64,
+    pub precon: f64,
+    pub land: f64,
+}
+
+impl Terms {
+    pub fn index(&self) -> f64 {
+        self.play + self.price + self.combo + self.precon + self.land
+    }
+    pub fn rating(&self) -> f64 {
+        rating_of(self.index())
+    }
+}
+
+pub fn rating_of(index: f64) -> f64 {
+    (94.0 + 20.0 * index).clamp(0.0, 100.0)
+}
+
+pub fn terms(read_rank: i64, color_share: f64, age_share: f64, usd: Option<f64>, combos: i64, precon_printings: i64, land: bool) -> Terms {
+    let play_share = (decks(read_rank) / (TOTAL_DECKS * color_share * age_share)).clamp(1e-6, 1.0);
+    let price = usd.unwrap_or(PRICE_FLOOR).clamp(PRICE_FLOOR, PRICE_CAP);
+    Terms {
+        play_share,
+        play: play_share.log10(),
+        price: PRICE_W * (price + 0.25).log10(),
+        combo: COMBO_W * (1.0 + combos.max(0) as f64).log10(),
+        precon: -PRECON_W * (1.0 + precon_printings.max(0) as f64).log10(),
+        land: if land { -LAND_OFF } else { 0.0 },
+    }
+}
+
+pub fn tier_of(rating: f64) -> Option<&'static str> {
+    if rating >= TOP {
+        Some("top")
+    } else if rating >= STRONG {
+        Some("strong")
+    } else if rating >= PLAYABLE {
+        Some("playable")
+    } else {
+        None
+    }
+}
+
+/// A tier as it reads: "Top", "Strong", "Playable".
+pub fn tier_word(tier: &str) -> &'static str {
+    match tier {
+        "top" => "Top",
+        "strong" => "Strong",
+        "playable" => "Playable",
+        _ => "",
+    }
+}
+
+/// One row of `card_ratings`.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, PartialEq)]
+pub struct Row {
+    pub oracle_id: String,
+    pub status: String,
+    pub rating: Option<f64>,
+    pub tier: Option<String>,
+    pub edhrec_rank: Option<i64>,
+    pub read_rank: Option<i64>,
+    pub play_share: Option<f64>,
+    pub color_share: Option<f64>,
+    pub age_share: Option<f64>,
+    pub price_usd: Option<f64>,
+    pub price_date: Option<String>,
+    pub combos: i64,
+    pub precon_printings: i64,
+    pub land: bool,
+    pub play_term: Option<f64>,
+    pub price_term: Option<f64>,
+    pub combo_term: Option<f64>,
+    pub precon_term: Option<f64>,
+    pub land_term: Option<f64>,
+    pub first_printed: Option<String>,
+    pub weeks_out: Option<f64>,
+    pub set_name: Option<String>,
+    pub set_place: Option<i64>,
+    pub set_size: Option<i64>,
+    pub looks_playable: bool,
+    pub provisional: bool,
+    pub why: String,
+    #[serde(skip)]
+    pub mark: String,
+    pub method: String,
+    pub computed_at: String,
+}
+
+/// What every card list shows beside a card (`card_ratings.mark`, and `rating` on a card).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Mark {
+    /// rated | new | unranked | prerelease
+    pub status: String,
+    /// 0–100, one decimal; none while there's nothing to rate it by.
+    pub rating: Option<f64>,
+    /// top | strong | playable; none under 55.
+    pub tier: Option<String>,
+    pub why: String,
+    #[serde(default)]
+    pub looks_playable: bool,
+    #[serde(default)]
+    pub provisional: bool,
+    /// Weeks since its first paper printing, for a card under 16 weeks out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weeks_out: Option<f64>,
+    /// A card not out yet: its first release date (YYYY-MM-DD).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub releases_on: Option<String>,
+}
+
+impl Row {
+    pub fn mark(&self) -> Mark {
+        let status = self.status.as_str();
+        Mark {
+            status: self.status.clone(),
+            rating: self.rating.map(|r| (r * 10.0).round() / 10.0),
+            tier: self.tier.clone(),
+            why: self.why.clone(),
+            looks_playable: self.looks_playable,
+            provisional: self.provisional,
+            weeks_out: self.weeks_out.filter(|_| status == "new" || status == "unranked").map(|w| (w * 10.0).round() / 10.0),
+            releases_on: self.first_printed.clone().filter(|_| status == "prerelease"),
+        }
+    }
+}
+
+/// Every card's row, as of `today`. `at` is the computed-at stamp.
+pub fn compute(cards: &[Facts], shares: &ColorShares, today: NaiveDate, at: &str) -> Vec<Row> {
+    let mut rows: Vec<(Row, u8)> = Vec::new();
+    for f in cards {
+        let Some(status) = status_of(f, today) else { continue };
+        let days = f.first.map(|d| (today - d).num_days() as f64);
+        let weeks = days.map(|d| d / 7.0);
+        let months = days.map(|d| d / 365.25 * 12.0);
+        let mut row = Row {
+            oracle_id: f.oracle_id.clone(),
+            status: status.as_str().to_string(),
+            rating: None,
+            tier: None,
+            edhrec_rank: f.rank,
+            read_rank: None,
+            play_share: None,
+            color_share: None,
+            age_share: None,
+            price_usd: f.usd,
+            price_date: f.usd.and(f.usd_date.clone()),
+            combos: f.combos,
+            precon_printings: f.precon_printings,
+            land: f.is_land(),
+            play_term: None,
+            price_term: None,
+            combo_term: None,
+            precon_term: None,
+            land_term: None,
+            first_printed: f.first.map(|d| d.format("%Y-%m-%d").to_string()),
+            weeks_out: weeks.filter(|w| *w >= 0.0),
+            set_name: None,
+            set_place: None,
+            set_size: None,
+            looks_playable: false,
+            provisional: false,
+            why: String::new(),
+            mark: String::new(),
+            method: METHOD.to_string(),
+            computed_at: at.to_string(),
+        };
+        if let (Some(rank), Status::Rated | Status::New) = (f.rank, status) {
+            let color = shares.share(f.identity);
+            let (read_rank, age) = match (status, weeks) {
+                (Status::New, Some(w)) => (predict_final_rank(w, rank), 1.0),
+                // An undated card (no paper printing on file) counts as long out.
+                _ => (rank, months.map_or(1.0, age_share)),
+            };
+            let t = terms(read_rank, color, age, f.usd, f.combos, f.precon_printings, row.land);
+            let rating = t.rating();
+            row.rating = Some(rating);
+            row.tier = tier_of(rating).map(str::to_string);
+            row.read_rank = Some(read_rank);
+            row.play_share = Some(t.play_share);
+            row.color_share = Some(color);
+            row.age_share = Some(age);
+            row.play_term = Some(t.play);
+            row.price_term = Some(t.price);
+            row.combo_term = Some(t.combo);
+            row.precon_term = Some(t.precon);
+            row.land_term = Some(t.land);
+            row.provisional = months.is_some_and(|m| m < PROVISIONAL_MONTHS);
+            row.looks_playable = status == Status::New && read_rank <= LOOKS_PLAYABLE_RANK && rank > LOOKS_PLAYABLE_RANK;
+        }
+        rows.push((row, f.identity));
+    }
+    place_new_cards(&mut rows, cards);
+    rows.into_iter()
+        .map(|(mut row, identity)| {
+            row.why = why(&row, identity);
+            row.mark = serde_json::to_string(&row.mark()).unwrap_or_default();
+            row
+        })
+        .collect()
+}
+
+/// A new card's place by EDHREC rank among the ranked new cards first printed the same day,
+/// named for the set most of that day's cards first came in.
+fn place_new_cards(rows: &mut [(Row, u8)], cards: &[Facts]) {
+    let set_of: HashMap<&str, &str> = cards.iter().filter_map(|f| f.first_set.as_deref().map(|s| (f.oracle_id.as_str(), s))).collect();
+    let mut days: HashMap<String, (Vec<i64>, HashMap<String, usize>)> = HashMap::new();
+    for (r, _) in rows.iter().filter(|(r, _)| r.status == "new" || r.status == "unranked") {
+        let Some(day) = &r.first_printed else { continue };
+        let e = days.entry(day.clone()).or_default();
+        if r.status == "new"
+            && let Some(rank) = r.edhrec_rank
+        {
+            e.0.push(rank);
+        }
+        if let Some(s) = set_of.get(r.oracle_id.as_str()) {
+            *e.1.entry((*s).to_string()).or_default() += 1;
+        }
+    }
+    for (ranks, _) in days.values_mut() {
+        ranks.sort_unstable();
+    }
+    for (r, _) in rows.iter_mut().filter(|(r, _)| r.status == "new" || r.status == "unranked") {
+        let Some((ranks, sets)) = r.first_printed.as_ref().and_then(|d| days.get(d)) else { continue };
+        r.set_name = sets.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))).map(|(s, _)| s.clone());
+        if let (Some(rank), "new") = (r.edhrec_rank, r.status.as_str()) {
+            r.set_place = Some(ranks.partition_point(|x| *x < rank) as i64 + 1);
+            r.set_size = Some(ranks.len() as i64);
+        }
+    }
+}
+
+// ── words ──────────────────────────────────────────────────────────────────
+
+/// "a quarter", "9%": a share as people say it.
+pub fn share_words(p: f64) -> String {
+    if p >= 0.95 {
+        return "nearly all".into();
+    }
+    if p < 0.01 {
+        return "under 1%".into();
+    }
+    const FRACTIONS: [(f64, &str); 7] = [(0.75, "three quarters"), (2.0 / 3.0, "two thirds"), (0.5, "half"), (0.4, "two fifths"), (1.0 / 3.0, "a third"), (0.25, "a quarter"), (0.2, "a fifth")];
+    if p >= 0.18
+        && let Some((_, w)) = FRACTIONS.iter().find(|(f, _)| (p / f - 1.0).abs() <= 0.08)
+    {
+        return format!("about {w}");
+    }
+    format!("about {}%", (p * 100.0).round() as i64)
+}
+
+/// "blue decks", "green-white decks": whose decks can run a card of this identity.
+pub fn decks_words(identity: u8) -> String {
+    const ONE: [(u8, &str); 5] = [(1, "white"), (2, "blue"), (4, "black"), (8, "red"), (16, "green")];
+    // The usual order of each pair's colors.
+    const TWO: [(u8, &str); 10] = [
+        (1 | 2, "white-blue"),
+        (2 | 4, "blue-black"),
+        (4 | 8, "black-red"),
+        (8 | 16, "red-green"),
+        (16 | 1, "green-white"),
+        (1 | 4, "white-black"),
+        (2 | 8, "blue-red"),
+        (4 | 16, "black-green"),
+        (8 | 1, "red-white"),
+        (16 | 2, "green-blue"),
+    ];
+    if identity == 0 {
+        return "all decks".into();
+    }
+    if let Some((_, w)) = ONE.iter().chain(TWO.iter()).find(|(b, _)| *b == identity) {
+        return format!("{w} decks");
+    }
+    "the decks that can run it".into()
+}
+
+pub fn ordinal(n: i64) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
+}
+
+/// 12,345
+pub fn thousands(n: i64) -> String {
+    let s = n.abs().to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if n < 0 { format!("-{out}") } else { out }
+}
+
+/// "Feb 5, 2027", as the app writes dates (`fmtDate` in packages/core).
+pub fn day_words(day: &str) -> String {
+    NaiveDate::parse_from_str(day, "%Y-%m-%d").map(|d| d.format("%b %-d, %Y").to_string()).unwrap_or_else(|_| day.to_string())
+}
+
+fn weeks_words(w: f64) -> String {
+    if w < 1.0 {
+        "under a week out".into()
+    } else {
+        let n = w.floor() as i64;
+        format!("{n} week{} out", if n == 1 { "" } else { "s" })
+    }
+}
+
+/// The one sentence that says why a card rates as it does.
+pub fn why(row: &Row, identity: u8) -> String {
+    match row.status.as_str() {
+        "prerelease" => match &row.first_printed {
+            Some(d) => format!("Not released yet ({}).", day_words(d)),
+            None => "Not released yet.".into(),
+        },
+        "unranked" => format!("{}, not ranked on EDHREC yet.", capitalize(&weeks_words(row.weeks_out.unwrap_or(0.0)))),
+        "new" => {
+            let mut s = capitalize(&weeks_words(row.weeks_out.unwrap_or(0.0)));
+            if let (Some(place), Some(size)) = (row.set_place, row.set_size) {
+                let set = row.set_name.as_deref().map(|n| format!("{n}'s")).unwrap_or_else(|| "its release's".into());
+                s.push_str(&format!(" and {} of {set} {} by EDHREC rank", ordinal(place), thousands(size)));
+            }
+            if let Some(read) = row.read_rank {
+                s.push_str(&format!("; cards at its rank and age ended near #{}", thousands(read)));
+            }
+            s.push('.');
+            s
+        }
+        _ => {
+            let share = row.play_share.unwrap_or(0.0);
+            let mut s = format!("In {} of {}", share_words(share), decks_words(identity));
+            if row.price_usd.is_none() {
+                s.push_str("; no price, so read as $0.50");
+            } else if row.price_usd.is_some_and(|p| p >= 100.0) {
+                // Far over the cap, so the price shown isn't the one that counts.
+                s.push_str("; its price counts as $60");
+            } else if row.precon_printings >= 10 {
+                s.push_str(&format!("; {} precon printings count against it", row.precon_printings));
+            } else if row.combos >= 5 {
+                s.push_str(&format!("; half of {} two-card combos", row.combos));
+            }
+            s.push('.');
+            s
+        }
+    }
+}
+
+fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+// ── reading the database ───────────────────────────────────────────────────
+
+/// Set types whose printings aren't cards for a deck: their prices and dates aren't the card's.
+const NOT_DECK_SETS: &str = "('memorabilia','token','minigame')";
+/// Set types a card's first printing is named after only when nothing else came out that day.
+const SIDE_SETS: [&str; 2] = ["promo", "funny"];
+
+/// Every card's facts from the card data, prices and Spellbook's combos.
+pub async fn load_facts(pool: &SqlitePool) -> sqlx::Result<Vec<Facts>> {
+    let cards: Vec<(String, String, String, String, Option<String>, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT oracle_id, name, type_line, color_identity, json_extract(legalities, '$.commander'), layout, edhrec_rank FROM cards",
+    )
+    .fetch_all(pool)
+    .await?;
+    // Paper printings, with each one's latest market prices.
+    let printings: Vec<(String, Option<String>, String, Option<String>, Option<f64>, Option<f64>, Option<f64>, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT p.oracle_id, p.released_at, p.set_name, p.set_type, l.usd, l.usd_foil, l.usd_etched, l.date
+           FROM printings p LEFT JOIN price_latest l ON l.scryfall_id = p.scryfall_id
+          WHERE p.digital IS NOT 1 AND IFNULL(p.set_type, '') NOT IN {NOT_DECK_SETS}"
+    )))
+    .fetch_all(pool)
+    .await?;
+    let combos: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT sc.oracle_id, COUNT(*) FROM spellbook_combo_cards cc
+           JOIN spellbook_combos s ON s.n = cc.combo JOIN spellbook_cards sc ON sc.n = cc.card
+          WHERE s.cards = 2 GROUP BY sc.oracle_id",
+    )
+    .fetch_all(pool)
+    .await?;
+    let combos: HashMap<String, i64> = combos.into_iter().collect();
+
+    #[derive(Default)]
+    struct Agg {
+        first: Option<NaiveDate>,
+        first_sets: Vec<(String, bool)>,
+        usd: Option<(f64, Option<String>)>,
+        precon: i64,
+    }
+    let mut agg: HashMap<String, Agg> = HashMap::new();
+    for (oracle_id, released, set_name, set_type, usd, foil, etched, date) in printings {
+        let a = agg.entry(oracle_id).or_default();
+        if set_type.as_deref() == Some("commander") {
+            a.precon += 1;
+        }
+        for price in [usd, foil, etched].into_iter().flatten() {
+            if a.usd.as_ref().is_none_or(|(p, _)| price < *p) {
+                a.usd = Some((price, date.clone()));
+            }
+        }
+        let Some(day) = released.as_deref().and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()) else { continue };
+        let side = set_type.as_deref().is_some_and(|t| SIDE_SETS.contains(&t));
+        match a.first {
+            Some(f) if day > f => {}
+            Some(f) if day == f => a.first_sets.push((set_name, side)),
+            _ => {
+                a.first = Some(day);
+                a.first_sets = vec![(set_name, side)];
+            }
+        }
+    }
+    Ok(cards
+        .into_iter()
+        .map(|(oracle_id, name, type_line, identity, commander, layout, rank)| {
+            let a = agg.remove(&oracle_id).unwrap_or_default();
+            let mut sets = a.first_sets;
+            // A deck set over a promo of the same day; then the first by name, so it's stable.
+            sets.sort_by(|x, y| x.1.cmp(&y.1).then(x.0.cmp(&y.0)));
+            Facts {
+                combos: combos.get(&oracle_id).copied().unwrap_or(0),
+                oracle_id,
+                name,
+                type_line,
+                identity: identity_bits(&identity),
+                commander,
+                layout,
+                rank: rank.filter(|r| *r > 0),
+                first: a.first,
+                first_set: sets.into_iter().next().map(|(s, _)| s),
+                usd: a.usd.as_ref().map(|(p, _)| *p),
+                usd_date: a.usd.and_then(|(_, d)| d),
+                precon_printings: a.precon,
+            }
+        })
+        .collect())
+}
+
+/// What a rebuild did.
+#[derive(Debug, Serialize)]
+pub struct Summary {
+    pub rows: usize,
+    pub rated: usize,
+    pub top: usize,
+    pub strong: usize,
+    pub playable: usize,
+    pub new_cards: usize,
+    pub looks_playable: usize,
+    pub prerelease: usize,
+    pub color_source: String,
+    pub method: &'static str,
+}
+
+/// One rebuild at a time in this process.
+static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Rebuild `card_ratings` whole from the card data, prices and combos, as of today (UTC).
+pub async fn refresh(pool: &SqlitePool) -> anyhow::Result<Summary> {
+    let _one = REFRESH.lock().await;
+    let job = crate::perf::Job::start("card ratings", std::time::Duration::from_secs(30));
+    let result = rebuild(pool, chrono::Utc::now().date_naive()).await;
+    job.finish(&result, "");
+    result
+}
+
+async fn rebuild(pool: &SqlitePool, today: NaiveDate) -> anyhow::Result<Summary> {
+    let facts = load_facts(pool).await?;
+    let shares = color_shares(pool).await;
+    let rows = compute(&facts, &shares, today, &crate::util::now());
+    write(pool, &rows).await?;
+    let count = |f: &dyn Fn(&Row) -> bool| rows.iter().filter(|r| f(r)).count();
+    Ok(Summary {
+        rows: rows.len(),
+        rated: count(&|r| r.rating.is_some()),
+        top: count(&|r| r.tier.as_deref() == Some("top")),
+        strong: count(&|r| r.tier.as_deref() == Some("strong")),
+        playable: count(&|r| r.tier.as_deref() == Some("playable")),
+        new_cards: count(&|r| r.status == "new"),
+        looks_playable: count(&|r| r.looks_playable),
+        prerelease: count(&|r| r.status == "prerelease"),
+        color_source: shares.source,
+        method: METHOD,
+    })
+}
+
+/// Replace the table in one transaction, so a reader sees one rebuild or the other.
+pub async fn write(pool: &SqlitePool, rows: &[Row]) -> sqlx::Result<()> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query("DELETE FROM card_ratings").execute(&mut *tx).await?;
+    for r in rows {
+        sqlx::query(
+            "INSERT INTO card_ratings (oracle_id, status, rating, tier, edhrec_rank, read_rank, play_share, color_share, age_share,
+                price_usd, price_date, combos, precon_printings, land, play_term, price_term, combo_term, precon_term, land_term,
+                first_printed, weeks_out, set_name, set_place, set_size, looks_playable, provisional, why, mark, method, computed_at)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        )
+        .bind(&r.oracle_id)
+        .bind(&r.status)
+        .bind(r.rating)
+        .bind(&r.tier)
+        .bind(r.edhrec_rank)
+        .bind(r.read_rank)
+        .bind(r.play_share)
+        .bind(r.color_share)
+        .bind(r.age_share)
+        .bind(r.price_usd)
+        .bind(&r.price_date)
+        .bind(r.combos)
+        .bind(r.precon_printings)
+        .bind(r.land)
+        .bind(r.play_term)
+        .bind(r.price_term)
+        .bind(r.combo_term)
+        .bind(r.precon_term)
+        .bind(r.land_term)
+        .bind(&r.first_printed)
+        .bind(r.weeks_out)
+        .bind(&r.set_name)
+        .bind(r.set_place)
+        .bind(r.set_size)
+        .bind(r.looks_playable)
+        .bind(r.provisional)
+        .bind(&r.why)
+        .bind(&r.mark)
+        .bind(&r.method)
+        .bind(&r.computed_at)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
+}
+
+/// [`refresh`], logging rather than failing: the imports that call it have already succeeded.
+pub async fn refresh_or_warn(pool: &SqlitePool) {
+    match refresh(pool).await {
+        Ok(s) => tracing::info!(rows = s.rows, rated = s.rated, looks_playable = s.looks_playable, "rebuilt the card ratings"),
+        Err(e) => tracing::warn!(error = %format!("{e:#}"), "couldn't rebuild the card ratings"),
+    }
+}
+
+/// At startup: rebuild in the background when the table is empty while cards exist, was written
+/// by another method, or is over a day old (weeks out and new cards move with the date).
+pub fn spawn_if_stale(pool: SqlitePool) {
+    tokio::spawn(async move {
+        let state: Result<(i64, i64, Option<String>), _> = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM cards),
+                    (SELECT COUNT(*) FROM card_ratings WHERE method <> ?),
+                    (SELECT MIN(computed_at) FROM card_ratings)",
+        )
+        .bind(METHOD)
+        .fetch_one(&pool)
+        .await;
+        let Ok((cards, other_method, oldest)) = state else { return };
+        let old = oldest.as_deref().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).is_none_or(|t| chrono::Utc::now() - t.with_timezone(&chrono::Utc) > chrono::Duration::hours(24));
+        if cards > 0 && (other_method > 0 || old) {
+            refresh_or_warn(&pool).await;
+            crate::derived::nudge();
+        }
+    });
+}
+
+
+/// A card's whole row, for its page and the MCP tools.
+pub async fn row_for(pool: &SqlitePool, oracle_id: &str) -> sqlx::Result<Option<Row>> {
+    sqlx::query_as("SELECT * FROM card_ratings WHERE oracle_id = ?").bind(oracle_id).fetch_optional(pool).await
+}
+
+#[cfg(test)]
+mod tests;

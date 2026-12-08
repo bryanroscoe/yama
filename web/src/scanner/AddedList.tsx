@@ -6,9 +6,10 @@
 import { useState, type ReactNode } from "react";
 import { copyWords, count, finishesOf, finishName, pickFinish, shortDate, treatmentLabel, usd } from "@yama/core";
 import type { Printing } from "../api";
-import { playLine, PLAY_WORD, playTag, usePlayability } from "./playable";
+import { usePlayability } from "./playable";
 import { useCardFacts } from "./history";
 import { historyLine, ReserveMark } from "../components/ReserveList";
+import { RatingCredit, RatingMark } from "../components/RatingMark";
 import { filedFinish, priceFor, pricesOf } from "./price";
 import { laterLabel } from "./later";
 import { printingOptions } from "./printings";
@@ -340,8 +341,6 @@ export function ScannedCard({ a, onFix, onRetry, onClose }: { a: Added; onFix: A
 function SettledCard({ a, onFix, onRetry, onClose }: { a: Added; onFix: AddedListProps["onFix"]; onRetry: AddedListProps["onRetry"]; onClose: () => void }) {
   const f = useFixes(a, onFix, onRetry);
   const play = usePlayability([a.oracle_id]).get(a.oracle_id ?? "");
-  const tag = playTag(play);
-  const line = playLine(play);
   // Whether it will be printed again: the Reserve List from the saved card list (or the server's
   // answer, for a list saved before it carried the flags), and its printings from the server.
   const facts = useCardFacts(a.oracle_id);
@@ -383,13 +382,18 @@ function SettledCard({ a, onFix, onRetry, onClose }: { a: Added; onFix: AddedLis
                 .join(", ")}
             </p>
           )}
-          {(tag || play?.rank != null) && (
+          {/* Its rating and EDHREC rank, and why, from the saved card list (playable.ts). */}
+          {(play?.gameChanger || play?.mark || play?.rank != null) && (
             <p className="scan-big-play">
-              {tag && <span className={`scan-play-tag is-${tag}`}>{PLAY_WORD[tag]}</span>}
-              {play?.rank != null && <span className="dim"> EDHREC #{count(play.rank)}</span>}
+              {play.gameChanger && <span className="scan-play-tag is-game-changer">Game Changer</span>}
+              {play.mark ? <RatingMark mark={play.mark} rank={play.rank} words /> : play.rank != null && <span className="dim">EDHREC #{count(play.rank)}</span>}
             </p>
           )}
-          {line && <p className="scan-note">{line}</p>}
+          {play?.mark?.why && (
+            <p className="scan-note scan-big-why">
+              {play.mark.why} {play.mark.rating != null && <RatingCredit />}
+            </p>
+          )}
           {reserved && (
             <p className="scan-big-rl">
               <ReserveMark /> <span>Wizards has promised never to reprint it.</span>

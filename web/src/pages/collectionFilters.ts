@@ -144,6 +144,18 @@ export function money(v: number): string {
  * is the real card's), so proxies come after every priced real card, the dearest to replace
  * first; copies with no price at all go last, by name.
  */
+/**
+ * By the card rating, best first (8 Dec 2026); cards without one after, by EDHREC rank, then
+ * by name. A proxy sorts with its card: the rating is the card's, not the copy's.
+ */
+export function byRating(a: Pick<CollectionItem, "name" | "rating" | "edhrec_rank">, b: Pick<CollectionItem, "name" | "rating" | "edhrec_rank">): number {
+  const r = (i: typeof a) => i.rating?.rating ?? -1;
+  if (r(a) !== r(b)) return r(b) - r(a);
+  const e = (i: typeof a) => i.edhrec_rank ?? Infinity;
+  if (e(a) !== e(b)) return e(a) - e(b);
+  return (a.name ?? "").localeCompare(b.name ?? "");
+}
+
 export function byValue(a: Pick<CollectionItem, "name" | "proxy" | "unit_price_usd">, b: Pick<CollectionItem, "name" | "proxy" | "unit_price_usd">): number {
   const rank = (i: typeof a) => (i.unit_price_usd == null ? 2 : i.proxy ? 1 : 0);
   if (rank(a) !== rank(b)) return rank(a) - rank(b);

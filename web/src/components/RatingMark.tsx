@@ -1,0 +1,123 @@
+// The card rating's mark (Bryan, 8 Dec 2026: "a little rank symbol or power symbol or something
+// next to every card in Yama as we're not only scanning them but looking at them so we kind of
+// understand"). Beside a card wherever it's listed: three small bars for its tier (Top fills
+// three, Strong two, Playable one), its rating, and its EDHREC rank. The rating is the server's
+// (rating/, docs/card-rating.md): how much players want the card in the decks that can run it.
+// Quiet on purpose: no color, white only where the tier is high.
+
+import { count, fmtDate } from "@yama/core";
+import type { RatingMark as Mark } from "../api";
+import "./rating-mark.css";
+
+export const TIER_WORD = { top: "Top", strong: "Strong", playable: "Playable" } as const;
+
+/** How many of the three bars a mark fills. */
+export function barsOf(mark: Mark | null | undefined): 0 | 1 | 2 | 3 {
+  return mark?.tier === "top" ? 3 : mark?.tier === "strong" ? 2 : mark?.tier === "playable" ? 1 : 0;
+}
+
+/** "Feb 5, 2027", as the server's reason says it. */
+export const releaseDay = (day: string): string => fmtDate(day);
+
+/**
+ * The mark's words. Short in a list ("74", "New 61", "Looks playable", "Not out yet"); with
+ * `words` the tier is said too ("Strong 74", "Looks playable, 66").
+ */
+export function markText(mark: Mark, words = false): string {
+  const n = mark.rating == null ? null : Math.round(mark.rating);
+  const tier = mark.tier ? TIER_WORD[mark.tier] : null;
+  switch (mark.status) {
+    case "prerelease":
+      // Its reason gives the date beside the spelled-out mark.
+      return "Not out yet";
+    case "unranked":
+      return words ? "New, not ranked yet" : "New";
+    case "new":
+      if (mark.looks_playable) return words && n != null ? `Looks playable, ${n}` : "Looks playable";
+      if (!words) return n == null ? "New" : `New ${n}`;
+      return n == null ? "New" : `New, ${tier ? `${tier} ` : "rated "}${n}`;
+    default:
+      if (n == null) return "";
+      return words ? `${tier ?? "Rated"} ${n}` : String(n);
+  }
+}
+
+/** What a screen reader hears, and the pointer's title: the rating, the rank and why. */
+export function markLabel(mark: Mark | null | undefined, rank: number | null | undefined): string {
+  const parts: string[] = [];
+  if (mark) {
+    if (mark.status === "prerelease") parts.push(mark.releases_on ? `Not released yet, out ${releaseDay(mark.releases_on)}.` : "Not released yet.");
+    else if (mark.rating != null) parts.push(`Rated ${Math.round(mark.rating)} of 100${mark.tier ? `, ${TIER_WORD[mark.tier]}` : ""}${mark.looks_playable ? ", looks playable" : ""}.`);
+    else if (mark.status === "unranked") parts.push("New, not ranked on EDHREC yet.");
+  }
+  if (rank != null) parts.push(`EDHREC rank ${count(rank)}.`);
+  if (mark?.why && mark.status !== "prerelease") parts.push(mark.why);
+  return parts.join(" ");
+}
+
+/** The three bars, filled to the tier. */
+export function RatingBars({ n }: { n: 0 | 1 | 2 | 3 }) {
+  return (
+    <span className="rating-bars" aria-hidden="true">
+      {[1, 2, 3].map((i) => (
+        <i key={i} className={i <= n ? "on" : undefined} />
+      ))}
+    </span>
+  );
+}
+
+/**
+ * A card's rating mark. Shows nothing for a card with neither a rating nor a rank. `words`
+ * spells the tier out (the card page, the scanned card's sheet); `rank` off leaves the EDHREC
+ * rank to the page around it.
+ */
+export function RatingMark({
+  mark,
+  rank,
+  words = false,
+  showRank = true,
+  className,
+}: {
+  mark: Mark | null | undefined;
+  rank?: number | null;
+  words?: boolean;
+  showRank?: boolean;
+  className?: string;
+}) {
+  const r = showRank ? (rank ?? null) : null;
+  const text = mark ? markText(mark, words) : "";
+  if (!text && r == null) return null;
+  const label = markLabel(mark, r);
+  const tier = mark?.tier ?? "none";
+  const cls = ["rating-mark", `is-${tier}`, words && "is-words", mark?.looks_playable && "is-looks-playable", mark?.status === "prerelease" && "is-prerelease", className].filter(Boolean).join(" ");
+  return (
+    <span className={cls} title={label}>
+      <span className="visually-hidden">{label}</span>
+      <span className="rating-mark-shown" aria-hidden="true">
+        {mark && mark.status !== "prerelease" && mark.status !== "unranked" && <RatingBars n={barsOf(mark)} />}
+        {text && <span className="rating-mark-text num">{text}</span>}
+        {r != null && <span className="rating-mark-rank num">{words ? "EDHREC " : ""}#{count(r)}</span>}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * Where the rating comes from, beside it wherever its reason is shown (the plan: credit
+ * Scryfall and Commander Spellbook with a link, as the combo pages do).
+ */
+export function RatingCredit({ className }: { className?: string }) {
+  return (
+    <span className={["rating-credit", className].filter(Boolean).join(" ")}>
+      Yama's rating, from{" "}
+      <a href="https://scryfall.com" target="_blank" rel="noreferrer">
+        Scryfall
+      </a>
+      's EDHREC rank and market prices,{" "}
+      <a href="https://commanderspellbook.com" target="_blank" rel="noreferrer">
+        Commander Spellbook
+      </a>
+      's combos and the <a href="/commanders">commander records</a>.
+    </span>
+  );
+}

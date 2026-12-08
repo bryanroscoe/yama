@@ -39,6 +39,7 @@ Four kinds of page live in this folder, and it helps to know which you are readi
 
 | Page | What it covers |
 |---|---|
+| [card-rating.md](card-rating.md) | The card rating: its formula, new cards, where it shows, the `card_ratings` table and its checks. |
 | [scanner.md](scanner.md) | How the camera scanner recognises a card and picks its printing. |
 | [scanner-models.md](scanner-models.md) | The scanner's own models in one place: what each is, what it was trained on, and where its file, training code and data are. |
 | [mythic-bridge.md](mythic-bridge.md) | Notes on Mythic Tools' API for the import bridge. |

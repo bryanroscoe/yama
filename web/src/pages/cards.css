@@ -480,6 +480,32 @@
 .cp-chip {
   background: var(--raised);
 }
+/* The card's rating (CardRating.tsx): its mark, why, and where it comes from. */
+.cp-rating {
+  display: grid;
+  gap: 4px;
+}
+.cp-rating p {
+  margin: 0;
+}
+.cp-rating-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.cp-rating-head .rating-mark {
+  font-size: var(--t-base);
+}
+.cp-rating-head .rating-bars {
+  height: 14px;
+}
+.cp-rating-head .rating-bars i {
+  width: 4px;
+}
+.cp-rating-why {
+  color: var(--text);
+}
 .cp-facts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

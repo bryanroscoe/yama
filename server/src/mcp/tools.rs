@@ -742,14 +742,14 @@ pub(super) const TOOLS: &[Tool] = &[
         description: "Search Magic cards with Yama's Scryfall-style syntax: o:\"draw a card\", t:artifact, id<=rw \
                       (fits a Boros commander), mv<=3, f:commander (legal), is:gamechanger, -t:creature, or, \
                       parentheses, !\"Exact Name\". 60 cards at a time (next_cursor continues), each with cost, type, color \
-                      identity, Commander legality, Game Changer, Reserve List, printing history, a dated market price \
-                      (null when none is recorded) and how many copies they own.",
+                      identity, Commander legality, Game Changer, Reserve List, printing history, EDHREC rank, card rating, a dated \
+                      market price (null when none is recorded) and how many copies they own.",
         schema: || {
             json!({
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "maxLength": 1000, "description": "The search, for example: id<=rw t:artifact o:treasure f:commander. Also set:cmm, a:\"rebecca guay\" (artist), year>=2020, usd<5 (a card with no price never matches a price), is:reserved, is:partner, is:mdfc."},
-                    "order": {"type": "string", "enum": ["name", "mv", "edhrec", "color", "usd", "usd_asc", "released", "released_asc"], "description": "name (default), mv (mana value), edhrec (most played first), color, usd (dearest first; usd_asc cheapest first; no price last) or released (newest first; released_asc oldest first)."},
+                    "order": {"type": "string", "enum": ["name", "mv", "edhrec", "rating", "color", "usd", "usd_asc", "released", "released_asc"], "description": "name (default), mv (mana value), edhrec (most played first), rating (best first), color, usd (dearest first; usd_asc cheapest first; no price last) or released (newest first; released_asc oldest first)."},
                     "page": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "The older way to continue: page number, from 1. cursor is preferred."},
                     "cursor": {"type": "string", "maxLength": 200, "description": "next_cursor from the answer before, with the same other arguments."},
                 },
@@ -772,7 +772,7 @@ pub(super) const TOOLS: &[Tool] = &[
         aliases: &["card"],
         title: "Card details",
         description: "Full details for up to 20 cards by name: Oracle text, cost, type, color identity, Commander legality, \
-                      Game Changer, EDHREC rank, Reserve List, printing history, the latest market price with its date, \
+                      Game Changer, EDHREC rank, Reserve List, printing history, card rating and why, the latest market price with its date, \
                       and the copies they own (where, and which are proxies). Optionally the official rulings.",
         schema: || {
             json!({
@@ -2810,7 +2810,7 @@ async fn check_list(pool: &SqlitePool, args: &Value) -> AppResult<String> {
 /// Yama read it and found none (null too when the printing was never read).
 fn search_row(c: &SearchCard, history: Option<&crate::cards::history::PrintingHistory>) -> Value {
     let card = &c.card;
-    json!({
+    let mut row = json!({
         "name": card.name,
         "mana_cost": card.mana_cost,
         "type_line": card.type_line,
@@ -2819,19 +2819,44 @@ fn search_row(c: &SearchCard, history: Option<&crate::cards::history::PrintingHi
         "game_changer": card.game_changer,
         "reserved": card.reserved,
         "printing_history": history,
+        "edhrec_rank": card.edhrec_rank,
         "price_usd": c.usd,
         "price_date": c.price_date,
         "owned": c.owned,
         "owned_in": c.owned_in,
-    })
+    });
+    rating_fields(&mut row, card.rating.as_ref());
+    row
 }
+
+/// A card's rating as the tools give it, flat beside the card's other fields: `rating` (0–100,
+/// null when unrated), `tier`, `rating_status` (rated, new, unranked or prerelease),
+/// `rating_why`, and for new cards `looks_playable` and `weeks_out`, for a card not out yet
+/// `releases_on`. Nothing for a card the rating leaves out.
+pub(super) fn rating_fields(row: &mut Value, mark: Option<&crate::rating::Mark>) {
+    let (Some(o), Some(m)) = (row.as_object_mut(), mark) else { return };
+    o.insert("rating".into(), json!(m.rating));
+    o.insert("tier".into(), json!(m.tier));
+    o.insert("rating_status".into(), json!(m.status));
+    o.insert("rating_why".into(), json!(m.why));
+    if m.status == "new" || m.status == "unranked" {
+        o.insert("looks_playable".into(), json!(m.looks_playable));
+        o.insert("weeks_out".into(), json!(m.weeks_out));
+    }
+    if let Some(d) = &m.releases_on {
+        o.insert("releases_on".into(), json!(d));
+    }
+}
+
+/// The rating note every answer that carries ratings ends with.
+pub(super) const RATING_NOTE: &str = "rating (0-100) is Yama's card rating: how much players want the card in the decks that can run it, from Scryfall's EDHREC rank, color identity and market price, Commander Spellbook's two-card combos and the public commander records (tiers: top 80, strong 68, playable 55). A card under 16 weeks out (rating_status new) has its rank read for its age; looks_playable marks one whose rank points into the top 5,000. It is demand, not a test of strength, and it doesn't know the deck.";
 
 async fn find_cards(pool: &SqlitePool, user: &User, args: &Value) -> AppResult<String> {
     let query = arg::text_max(args, "query", 1000)?;
     let order = arg::opt_text(args, "order", 20)?;
     // "cmc" is Scryfall's word for mv and has always been taken.
-    if let Some(o) = order.filter(|o| !["name", "mv", "cmc", "edhrec", "color", "usd", "usd_asc", "released", "released_asc"].contains(o)) {
-        return Err(AppError::bad(format!("order: \"{o}\" isn't name, mv, edhrec, color, usd, usd_asc, released or released_asc")));
+    if let Some(o) = order.filter(|o| !["name", "mv", "cmc", "edhrec", "rating", "color", "usd", "usd_asc", "released", "released_asc"].contains(o)) {
+        return Err(AppError::bad(format!("order: \"{o}\" isn't name, mv, edhrec, rating, color, usd, usd_asc, released or released_asc")));
     }
     // The search pages by sixty. A cursor continues one search; the older page argument still
     // works, and out of range it is the nearest page, as it always was (a page 0 is an easy slip).
@@ -2849,9 +2874,39 @@ async fn find_cards(pool: &SqlitePool, user: &User, args: &Value) -> AppResult<S
         "total": r.total,
         "cards": r.cards.iter().map(|c| search_row(c, histories.get(&c.card.oracle_id))).collect::<Vec<_>>(),
         "next_cursor": more.then(|| super::page::cursor(&scope, shown)),
-        "note": "price_usd is a market reference dated by price_date, not a store quote. A null price is unknown, never zero; a date beside it is the day Yama read the price and found none. commander is Scryfall's Commander legality as of Yama's last card import. owned counts their copies. reserved: on Wizards' Reserve List, which Wizards has promised never to reprint (null: not loaded). printing_history counts paper printings made for play (no Arena or MTGO, gold-bordered or other memorabilia), the first and last out, and next: one announced for a later date. It says what was printed, not whether a card is in print now.",
+        "note": format!("price_usd is a market reference dated by price_date, not a store quote. A null price is unknown, never zero; a date beside it is the day Yama read the price and found none. commander is Scryfall's Commander legality as of Yama's last card import. owned counts their copies. reserved: on Wizards' Reserve List, which Wizards has promised never to reprint (null: not loaded). printing_history counts paper printings made for play (no Arena or MTGO, gold-bordered or other memorabilia), the first and last out, and next: one announced for a later date. It says what was printed, not whether a card is in print now. {RATING_NOTE}"),
     });
     Ok(out.to_string())
+}
+
+/// `get_cards`' line on a card's rating: the number and tier, the reason, and the inputs.
+fn rating_line(r: &crate::rating::Row) -> String {
+    let tier = r.tier.as_deref().map(|t| format!(", {}", crate::rating::tier_word(t))).unwrap_or_default();
+    let head = match (r.status.as_str(), r.rating) {
+        ("prerelease", _) => "Rating: none yet".to_string(),
+        (_, Some(v)) => format!("Rating (Yama's, 0-100): {v:.1}{tier}{}", if r.provisional { ", provisional (under six months out)" } else { "" }),
+        _ => "Rating: none yet".to_string(),
+    };
+    let mut line = format!("{head}. {}", r.why);
+    if r.looks_playable {
+        line.push_str(" Looks playable: read for its age, its rank points into the top 5,000.");
+    }
+    if let (Some(share), Some(read)) = (r.play_share, r.read_rank) {
+        let price = match (r.price_usd, &r.price_date) {
+            (Some(p), Some(d)) => format!("${p:.2} (cheapest paper printing, Scryfall market, {d})"),
+            (Some(p), None) => format!("${p:.2} (cheapest paper printing)"),
+            _ => "none recorded (read as $0.50)".into(),
+        };
+        line.push_str(&format!(
+            " Inputs: play share {:.1}% read at rank {read}; price {price}; {} two-card combos (Commander Spellbook); {} precon printings; {}.",
+            share * 100.0,
+            r.combos,
+            r.precon_printings,
+            r.method
+        ));
+    }
+    line.push('\n');
+    line
 }
 
 /// Close names for one Yama doesn't know, for "did you mean": the whole name inside a longer one,
@@ -2924,6 +2979,9 @@ async fn card(pool: &SqlitePool, user: &User, args: &Value) -> AppResult<String>
         }
         if let Some(h) = histories.get(oid) {
             let _ = writeln!(out, "Printings (paper, made for play): {}", crate::cards::history::history_text(h));
+        }
+        if let Some(r) = crate::rating::row_for(pool, oid).await? {
+            out.push_str(&rating_line(&r));
         }
         let latest: Option<(Option<f64>, String, String, String)> = sqlx::query_as(
             "SELECT COALESCE(ps.usd, ps.usd_foil, ps.usd_etched), ps.date, p.set_name, p.collector_number

@@ -5,6 +5,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { type DeckEntry, type DeckView, type LinePrice } from "../api";
 import { artCredits } from "../components/ArtPanel";
 import { CardHover } from "../components/CardRef";
+import { RatingMark } from "../components/RatingMark";
 import { Crop } from "../components/Crop";
 import { RESERVE_LIST_MEANS } from "../components/ReserveList";
 import { Button, CardImage, CopyButton, EmptyState, Segmented } from "../components/ui";
@@ -246,6 +247,7 @@ export function DeckCardsTab({
                 {copiesShown(r, show) > 1 && <span className="qty-badge num">×{copiesShown(r, show)}</span>}
                 {chip(r)}
                 {rl(r)}
+                <RatingMark className="cards-picture-rating" mark={r.entry.card?.rating} rank={r.entry.card?.edhrec_rank} />
               </Button>
             ))}
           </div>
@@ -283,6 +285,7 @@ export function DeckCardsTab({
                     {chip(r)}
                     {rl(r)}
                     {status(r.entry)}
+                    <RatingMark mark={r.entry.card?.rating} rank={r.entry.card?.edhrec_rank} />
                   </span>
                 </span>
                 <span className="cards-row-price dim num">{r.entry.cheapest_usd != null ? usd(r.entry.cheapest_usd * copiesShown(r, show)) : "No price"}</span>
@@ -299,6 +302,7 @@ export function DeckCardsTab({
                   <th scope="col">Mana value</th>
                   {!plain && <th scope="col">Copy</th>}
                   <th scope="col">Cheapest printing</th>
+                  <th scope="col">Rating</th>
                   <th scope="col" className="num">{ownPrinting ? "At the cheapest" : "Price"}</th>
                   {ownPrinting && <th scope="col" className="num">At its printing</th>}
                 </tr>
@@ -324,6 +328,9 @@ export function DeckCardsTab({
                             {p.set_name} ({printingLabel(p)})
                           </a>
                         ) : null}
+                      </td>
+                      <td>
+                        <RatingMark mark={r.entry.card?.rating} rank={r.entry.card?.edhrec_rank} />
                       </td>
                       <td className="num">
                         {r.entry.cheapest_usd != null ? usd(r.entry.cheapest_usd * n) : <span className="dim">No price</span>}

@@ -3054,6 +3054,7 @@ mod tests {
             game_changer: Some(false),
             reserved: Some(false),
             releases_on: None,
+            rating: None,
         }
     }
 
@@ -3136,6 +3137,8 @@ mod tests {
             treatment: Default::default(),
             unit_price_usd: None,
             price_date: None,
+            edhrec_rank: None,
+            rating: None,
         }
     }
 

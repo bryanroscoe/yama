@@ -1,13 +1,16 @@
 # A rating for every card: how good it is, not how many decks list it
 
-Status: proposed, 23 Nov 2026; new cards added 6 Dec 2026 ("New cards: rated by what they play
-like"), then backtested the same day on four years of archived Scryfall files, which changed how a
-new card's rating is read ("Backtest"); TopDeck.gg's cEDH data and Playgroup.gg's Card Atlas
-measured the same day ("Sources measured"). A prototype exists outside the repository and is
-measured below. The only part built in Yama is the EDHREC rank history for new cards (6 Dec 2026),
-which can't be collected later. Five decisions wait on Bryan ("Decisions for Bryan"); the third is
-answered, and the second is answered for `commander-decks`' boxes (6 Dec 2026: one Playables box
-with a wide bar, "The bars").
+Status: stages 1 and 2 approved and built, 8 Dec 2026 (Bryan: "Every card that we scan or have
+should have the EDHrex in there probably too. I think that those news rules you said are probably
+pretty good. Can you go ahead?"). What was built, and how it measured on production's data, is in
+[docs/card-rating.md](../card-rating.md); ARCHITECTURE.md, "A rating for every card (8 December
+2026)", records the decision. This page stays as the research and the history. Still to build: the
+look-alike estimate ("The estimate", for cards not out yet and inside the new-card lines), Card
+Kingdom's buylist as a reason, and stages 3 and 4. Earlier: proposed, 23 Nov 2026; new cards added
+6 Dec 2026 ("New cards: rated by what they play like"), then backtested the same day on four years
+of archived Scryfall files, which changed how a new card's rating is read ("Backtest"); TopDeck.gg's
+cEDH data and Playgroup.gg's Card Atlas measured the same day ("Sources measured"); the EDHREC rank
+history for new cards built 6 Dec 2026.
 
 Asked for by Bryan, 23 Nov 2026: "We need to come up with a good way to rank cards because there
 are a lot of cards that might be good but they're not in the cEDH meta. The meta is kind of hard
@@ -699,22 +702,28 @@ Each needs its terms read and its credit shown before any of its data is stored 
 
 ## Decisions for Bryan
 
-1. **Does price belong in the rating?** Recommended: yes, at this weight. Without it Demonic
-   Tutor rates 81 and Rampant Growth 79; with it, 100 and 77. The other way to go is two
-   figures, a play share and the price, with no combined number.
-2. **The words and the bars.** Recommended: Top (80), Strong (68) and Playable (55) in place of
-   Staple and Played, with Game Changer still a separate mark. The boxes are answered (6 Dec
-   2026): one Playables box, no Viable, at rating 45 or EDHREC's top 10,000 ("The bars"). The
-   words are still open.
-3. **cEDH data.** Answered 6 Dec 2026: Bryan made a TopDeck.gg key. Recommended: a cEDH mark of
-   its own, not a term in the rating ("Sources measured").
-4. **Playgroup.gg.** The Card Atlas isn't worth reading as it stands ("Sources measured").
+Bryan answered on 8 Dec 2026: "Every card that we scan or have should have the EDHrex in there
+probably too. I think that those news rules you said are probably pretty good. Can you go ahead?";
+"It'd be nice to be able to have a little rank symbol or power symbol or something next to every
+card in Yama as we're not only scanning them but looking at them so we kind of understand."; and
+"What about pre-release, by the way, too? Some of these cards come out before release so that'd be
+useful to know too." That is his go on 5 and his yes to the recommendations on 1, 2 and 6.
+
+1. **Does price belong in the rating?** Answered 8 Dec 2026: yes, at this weight, as recommended.
+   Without it Demonic Tutor rates 81 and Rampant Growth 79; with it, 100 and 77.
+2. **The words and the bars.** Answered 8 Dec 2026: Top (80), Strong (68) and Playable (55) in
+   place of Staple and Played, with Game Changer still a separate mark, as recommended. The boxes
+   were answered 6 Dec 2026: one Playables box, no Viable, at rating 45 or EDHREC's top 10,000
+   ("The bars").
+3. **cEDH data.** Answered 6 Dec 2026: Bryan made a TopDeck.gg key. cEDH play is not a term in
+   the rating ("Sources measured"); a cEDH mark of its own is left for later.
+4. **Playgroup.gg.** Open. The Card Atlas isn't worth reading as it stands ("Sources measured").
    Recommended: ask them for their commander-matched win-rate lift for every card they measure,
    and card inclusion by commander; and ask EDHREC the same for its commander and theme pages.
-5. **Go.** Build stages 1 and 2, then 3 and 4.
-6. **New cards.** Recommended: read a new card's rank for its age with the backtest's lines (the
-   estimate in them, and price from two weeks) for its first 16 weeks, the estimate alone before
-   it has a rank, Card Kingdom's buylist shown as a reason, a Looks playable mark for a predicted
-   top 5,000, and those cards kept in Playables in `commander-decks`. The other way, since the first
-   four weeks' levels rest on two releases each: show a new card's rank beside its place in its
-   own set ("42nd of Star Trek's 462") and no predicted number until it is four weeks old.
+5. **Go.** Answered 8 Dec 2026: build stages 1 and 2. Built the same day
+   ([docs/card-rating.md](../card-rating.md)); stages 3 and 4 next.
+6. **New cards.** Answered 8 Dec 2026, as recommended: read a new card's rank for its age with the
+   backtest's lines for its first 16 weeks, show its place in its own set, a Looks playable mark for
+   a predicted top 5,000, and "Not released yet" for a card still to come. Built with the lines on
+   the rank alone; the estimate inside them (and alone before a card has a rank), price from two
+   weeks, and Card Kingdom's buylist as a reason come with the look-alike estimate.

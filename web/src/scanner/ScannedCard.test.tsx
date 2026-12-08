@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Card, Printing } from "../api";
 import type { Added, Fix } from "./session";
 
-vi.mock("../offline/cards", () => ({ offlineCard: async () => ({ oracle_id: "o-westvale", edhrec_rank: 2400, game_changer: false, reserved: false }) as Card }));
+vi.mock("../offline/cards", () => ({ offlineCard: async () => ({ oracle_id: "o-westvale", edhrec_rank: 2400, game_changer: false, reserved: false, rating: { status: "rated", rating: 61.4, tier: "playable", why: "In about 2% of all decks." } }) as Card }));
 // The server's printing history for the card (asked once, when its sheet opens).
 vi.mock("./history", () => ({
   useCardFacts: (id: string | null | undefined) =>
@@ -54,8 +54,12 @@ describe("a scanned card, large (Bryan, 16 Nov 2026)", () => {
     expect(host.querySelector<HTMLImageElement>(".scan-big-card img")?.src).toContain("/normal/");
     expect(host.querySelector(".scan-big-price")?.textContent).toBe("$1.10 market each, Nov 14");
     expect(host.textContent).toContain("Foil $3.20");
-    expect(host.querySelector(".scan-play-tag")?.textContent).toBe("Played");
-    expect(host.querySelector(".scan-big-play")?.textContent).toBe("Played EDHREC #2,400");
+    // Its rating, tier and EDHREC rank, and why, with the sources credited (8 Dec 2026).
+    const play = host.querySelector(".scan-big-play .rating-mark-shown")?.textContent;
+    expect(play).toBe("Playable 61EDHREC #2,400");
+    expect(host.querySelector(".scan-big-play .visually-hidden")?.textContent).toBe("Rated 61 of 100, Playable. EDHREC rank 2,400. In about 2% of all decks.");
+    expect(host.querySelector(".scan-big-why")?.textContent).toContain("In about 2% of all decks.");
+    expect(host.querySelector(".scan-big-why a[href='https://commanderspellbook.com']")).not.toBeNull();
     // Its printings, first and last; not on the Reserve List, so no mark.
     expect(host.querySelector(".scan-big-history")?.textContent).toBe("3 printings in 3 sets. First printed Apr 2016, Shadows over Innistrad. Last printed Aug 2023, Commander Masters.");
     expect(host.querySelector(".tag.rl")).toBeNull();

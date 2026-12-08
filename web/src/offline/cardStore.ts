@@ -7,8 +7,8 @@
 // validator the server sent (ETag or Last-Modified) that check is a conditional request and the
 // list comes down only when it changed. Without one, a copy over a week old is downloaded again.
 
-import { searchOffline, type OfflineCard } from "@yama/core";
-import type { Card } from "../api";
+import { searchOffline, type OfflineCard, type OfflineRating } from "@yama/core";
+import type { Card, RatingMark } from "../api";
 import { idbGet, idbPutMany } from "./idb";
 
 /** Bundle shape this app reads (the server's OFFLINE_FORMAT). A saved copy in another format is
@@ -32,6 +32,9 @@ export interface Meta {
   /** The same for the Reserve List flags. Absent on a copy saved before the list carried them
    *  (8 Dec 2026): that copy is due a check at once. */
   reserved?: boolean;
+  /** When the card ratings in the copy were computed; null when the server had none, missing
+   *  for a copy saved before ratings existed (which is downloaded again once). */
+  ratings?: string | null;
   count: number;
   /** When the list was last downloaded. */
   savedAt: string;
@@ -46,6 +49,7 @@ interface Bundle {
   version: string;
   game_changers?: boolean;
   reserved?: boolean;
+  ratings?: string | null;
   cards: OfflineCard[];
 }
 
@@ -100,6 +104,8 @@ export function due(m: Meta | null, now = Date.now()): boolean {
   if (!m || m.format !== FORMAT) return true;
   // Saved before the list said which cards are on the Reserve List: the server's copy does now.
   if (m.reserved === undefined) return true;
+  // Saved before the server sent ratings: ask once, so the scanner's marks come in.
+  if (m.ratings === undefined) return true;
   if (m.etag || m.lastModified) return now - Date.parse(m.checkedAt) > DAY;
   return now - Date.parse(m.savedAt) > WEEK;
 }
@@ -115,10 +121,10 @@ export async function refresh(access: Access, force = false, now = () => new Dat
   const headers = new Headers();
   if (access.token) headers.set("Authorization", `Bearer ${access.token}`);
   const current = m?.format === FORMAT ? m : null;
-  // A copy whose details don't say whether it carries the Reserve List (saved by an app from
-  // before 8 Dec 2026, perhaps from the new list itself) asks for the whole list once: a 304
-  // would leave its flags unread for good.
-  const conditional = current && current.reserved !== undefined ? current : null;
+  // A copy whose details don't say whether it carries the Reserve List or the ratings (saved by
+  // an app from before 8 Dec 2026, perhaps from the new list itself) asks for the whole list
+  // once: a 304 would leave them unread for good, and the copy asking again on every load.
+  const conditional = current && current.reserved !== undefined && current.ratings !== undefined ? current : null;
   if (conditional?.etag) headers.set("If-None-Match", conditional.etag);
   else if (conditional?.lastModified) headers.set("If-Modified-Since", conditional.lastModified);
   // no-store: the browser's own cache would turn a 304 into the full 24 MB again.
@@ -145,13 +151,14 @@ export async function refresh(access: Access, force = false, now = () => new Dat
     version: b.version,
     game_changers: b.game_changers,
     reserved: b.reserved === true,
+    ratings: b.ratings ?? null,
     count: b.cards.length,
     savedAt: at,
     checkedAt: at,
     etag: res.headers.get("etag"),
     lastModified: res.headers.get("last-modified"),
   };
-  const same = current && current.version === next.version && current.game_changers === next.game_changers && current.reserved === next.reserved && current.count === next.count;
+  const same = current && current.version === next.version && current.game_changers === next.game_changers && current.reserved === next.reserved && current.ratings === next.ratings && current.count === next.count;
   // The same cards as already saved (a server without validators): only the dates change.
   await idbPutMany(same ? [[META_KEY, next]] : [[LIST_KEY, b.cards], [META_KEY, next]]);
   meta = next;
@@ -191,6 +198,21 @@ export function toCard(c: OfflineCard, gameChangers: boolean, reserved = false):
     edhrec_rank: c.e,
     game_changer: gameChangers ? c.g === true : null,
     reserved: reserved ? c.rs === true : null,
+    rating: c.q ? ratingOf(c.q) : null,
+  };
+}
+
+/** The offline list's short rating keys as the server's mark. */
+export function ratingOf(q: OfflineRating): RatingMark {
+  return {
+    status: q.s as RatingMark["status"],
+    rating: q.r ?? null,
+    tier: (q.t ?? null) as RatingMark["tier"],
+    why: q.w,
+    looks_playable: q.l === true,
+    provisional: q.p === true,
+    ...(q.wk != null ? { weeks_out: q.wk } : {}),
+    ...(q.d ? { releases_on: q.d } : {}),
   };
 }
 

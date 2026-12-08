@@ -2,6 +2,7 @@ import { plural, usd } from "@yama/core";
 import type { CollectionItem } from "../api";
 import { Button, CardImage, Tag } from "../components/ui";
 import { ReserveMark } from "../components/ReserveList";
+import { RatingMark } from "../components/RatingMark";
 import { markWords } from "./collectionEdit";
 import { FINISH_LABEL } from "./collectionFilters";
 
@@ -28,6 +29,7 @@ export function CollectionGrid<T extends CollectionItem>({ items, onOpen }: { it
             </span>
             <CopyPrice item={i} className="coll-tile-price" />
           </span>
+          <RatingMark className="coll-tile-rating" mark={i.rating} rank={i.edhrec_rank} />
         </li>
       ))}
     </ul>

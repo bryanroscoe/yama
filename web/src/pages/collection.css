@@ -468,6 +468,14 @@
   font-size: var(--t-12);
   padding: 0 8px;
 }
+/* The card's rating mark beside its name (RatingMark.tsx): quiet, not bold like the name. */
+.coll-row-name .rating-mark {
+  font-weight: 400;
+}
+.coll-tile-rating {
+  display: flex;
+  margin-top: 2px;
+}
 .coll-row-where {
   font-size: var(--t-sm);
   color: var(--dim);
