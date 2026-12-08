@@ -218,12 +218,12 @@ Since 8 Dec 2026 a deck's singles have two totals wherever Yama prices a deck, e
 
 | Where | At its printings | At the cheapest printings |
 |---|---|---|
-| Your deck's page (Value tile, Stats tab, the Cards tab's Table view per card), the Decks list tiles, MCP `get_deck`, `get_deck_analysis` and `compare_decks` for a saved deck | Each card's printing as the deck page names it: your copy's (a real one before a proxy, the one in the deck's box first), else the printing the imported list named, else the printing Yama shows and exports, in that printing's finish | Each card's cheapest eligible nonfoil paper printing |
-| A shared deck's page (`/d/...`) | The printing the page shows for each card (the list's, the owner's real copy only when their collection is shared, else Yama's) | The same |
-| Precons: the Lab's Precons table and page, the public `/precons` page, MCP `get_precon`, the shopping list's sealed products | The box's printings: each card's English printing in the precon's own set with the lowest collector number, in its usual finish (a foil-only face commander as foil); a card the set doesn't print, such as a basic from the main set, at Yama's printing | The same, beside the sealed deck's market price |
+| Your deck's page (Value tile, Stats tab, the Cards tab's Table view per card), the Decks list tiles, MCP `get_deck`, `get_deck_analysis` and `compare_decks` for a saved deck | Your real copies one by one, each at its own printing and finish (the deck's box first; a copy counts once in the deck), then the printing the imported list named for the rest | Each card's cheapest eligible nonfoil paper printing |
+| A shared deck's page (`/d/...`) | The printing the list names, else the owner's real copies when their collection is shared (as the page shows them) | The same |
+| Precons: the Lab's Precons table and page, the public `/precons` page, MCP `get_precon`, the shopping list's sealed products | The box's printings: each card's English printing in the precon's own set with the lowest collector number, in its usual finish (a foil-only face commander as foil) | The same, beside the sealed deck's market price |
 | Check a deck (`/check`) and a pasted list in the MCP tools | None: a pasted list is read by name, so it has no printings of its own, and says so | The same |
 
-Both are TCGplayer market prices via Scryfall (`deck_prices.rs`). A printing's price is its English printing's in the copy's finish; another finish's price never stands in, condition and language aren't priced, and neither total is a store quote or a buylist offer. The owner's split (real cards you own, proxies, still to get) stays at the cheapest printings.
+Copies with no printing of their own (proxies, cards the list names none for, a precon card its set doesn't print) count at their cheapest printing within "at its printings", and the total says how many. Both are TCGplayer market prices via Scryfall (`deck_prices.rs`). A printing's price is its English printing's in the copy's finish (another language's when the English one has none); another finish's price never stands in, condition and language aren't priced, and neither total is a store quote or a buylist offer. The owner's split (real cards you own, proxies, still to get) stays at the cheapest printings.
 
 ### Scanner
 

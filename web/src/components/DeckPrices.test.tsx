@@ -5,7 +5,7 @@ import { valueTile } from "../decks/DeckHeader";
 import type { PrintingsValue, SinglesValue } from "../api";
 
 const value: SinglesValue = { usd: 4.25, priced_copies: 31, unpriced_copies: 2, oldest_date: "2026-10-25", newest_date: "2026-10-26", source: "TCGplayer market via Scryfall" };
-const atIts: PrintingsValue = { usd: 2009, priced_copies: 33, unpriced_copies: 0, oldest_date: "2026-10-26", newest_date: "2026-10-26", source: "TCGplayer market via Scryfall", basis: "deck", own_copies: 1, listed_copies: 2, default_copies: 30 };
+const atIts: PrintingsValue = { usd: 2009, priced_copies: 33, unpriced_copies: 0, oldest_date: "2026-10-26", newest_date: "2026-10-26", source: "TCGplayer market via Scryfall", basis: "deck", own_copies: 1, listed_copies: 2, cheapest_copies: 30 };
 
 describe("deck market prices", () => {
   it("shows partial singles value with its contributing date range and separate sealed price", () => {
@@ -50,13 +50,13 @@ describe("a deck's two totals", () => {
     const html = renderToStaticMarkup(<DeckPrices singles={value} printings={atIts} />);
     expect(html).toContain("At its printings");
     expect(html).toContain("$2,009.00");
-    expect(html).toContain("Your copies&#x27; printings for 1 copy, the printings the list names for 2 copies, Yama&#x27;s usual printing for 30 copies.");
+    expect(html).toContain("Your copies&#x27; printings for 1 copy, the printings the list names for 2 copies, the cheapest printing for 30 copies with no printing of their own.");
     expect(html).toContain("At the cheapest printings");
     expect(html).toContain("$4.25");
     expect(html).toContain("not store quotes or buylist offers");
     const box = renderToStaticMarkup(<DeckPrices singles={value} printings={{ ...atIts, basis: "box", own_copies: 0 }} precon />);
     expect(box).toContain("At the box&#x27;s printings");
-    expect(box).toContain("The printing in the precon&#x27;s own set for 2 copies");
+    expect(box).toContain("The printing in the precon&#x27;s own set for 2 copies, the cheapest printing for 30 copies its set doesn&#x27;t print.");
   });
 
   it("gives a pasted list the cheapest printings alone and says why", () => {

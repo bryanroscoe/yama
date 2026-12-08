@@ -490,15 +490,17 @@ pub async fn save_prints_in(conn: &mut SqliteConnection, deck_id: &str, prints: 
     Ok(())
 }
 
-/// [`deck_prints`] for several decks in one query, by deck id.
-pub async fn deck_prints_for(pool: &SqlitePool, deck_ids: &[&str]) -> AppResult<HashMap<String, HashMap<String, DeckPrint>>> {
+/// [`deck_prints`] for several of one owner's decks in one query, by deck id.
+pub async fn deck_prints_for(pool: &SqlitePool, owner: &str, deck_ids: &[&str]) -> AppResult<HashMap<String, HashMap<String, DeckPrint>>> {
     let mut out: HashMap<String, HashMap<String, DeckPrint>> = HashMap::new();
     if deck_ids.is_empty() {
         return Ok(out);
     }
     let rows: Vec<(String, String, String, Option<String>, String, bool)> = sqlx::query_as(
-        "SELECT deck_id, oracle_id, set_code, collector_number, finish, proxy FROM deck_prints WHERE deck_id IN (SELECT value FROM json_each(?))",
+        "SELECT p.deck_id, p.oracle_id, p.set_code, p.collector_number, p.finish, p.proxy FROM deck_prints p JOIN decks d ON d.id = p.deck_id
+         WHERE d.owner_id = ? AND p.deck_id IN (SELECT value FROM json_each(?))",
     )
+    .bind(owner)
     .bind(serde_json::to_string(deck_ids).map_err(anyhow::Error::from)?)
     .fetch_all(pool)
     .await?;

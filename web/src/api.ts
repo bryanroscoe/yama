@@ -8,18 +8,29 @@ export interface SinglesValue {
   newest_date: string | null;
   source: string;
 }
-/** A deck at its own printings (servers from 2026-12-08 on): each card at the market price of
- *  the printing the deck names for it, in that printing's finish. `singles_value` beside it is the
- *  same list at the cheapest printings. */
+/** A deck at its own printings (servers from 2026-12-08 on): each copy at the market price of
+ *  the printing the deck has for it, in that printing's finish; a copy with no printing of its own
+ *  at its card's cheapest. `singles_value` beside it is the same list at the cheapest printings. */
 export interface PrintingsValue extends SinglesValue {
-  /** Whose printings: "deck" (your deck: your copy's, else the list's, else Yama's usual),
-   *  "shared" (the printings a shared page shows) or "box" (a precon: its own set's). */
+  /** Whose printings: "deck" (your deck: your real copies', then the list's), "shared" (a shared
+   *  page: the list's, else the owner's real copies when their collection is shared) or "box" (a
+   *  precon: its own set's). */
   basis: "deck" | "shared" | "box";
-  /** Copies priced at a printing of your copies, at one the list names (or the box's), and at
-   *  Yama's usual printing for a card the deck names none for. */
+  /** Copies priced at your real copies' printings, at the ones the list names (or the box's), and
+   *  at the cheapest printing for copies with no printing of their own (proxies, unnamed cards). */
   own_copies: number;
   listed_copies: number;
-  default_copies: number;
+  cheapest_copies: number;
+}
+/** One deck line at its printings: its copies with a price together (null when none has one),
+ *  how many have none, the newest price date, each printing of its own with one copy's price, and
+ *  how many copies count at the cheapest printing. */
+export interface LinePrice {
+  usd: number | null;
+  unpriced: number;
+  date: string | null;
+  printings: { qty: number; set_code: string; collector_number: string; finish: string; from: string; usd_each: number | null }[];
+  cheapest_copies: number;
 }
 export interface SealedPrice {
   product_id: number;
@@ -639,10 +650,9 @@ export interface DeckEntry extends DeckCard {
   /** Servers from 2026-11-07 on; null with no price. */
   cheapest_printing?: CheapestPrinting | null;
   printing: PrintRef | null;
-  /** One copy's market price at `printing`, in its finish, and its date (servers from
-   *  2026-12-08 on). null with no price for it (unknown, never $0) and for the sideboard. */
-  printing_usd?: number | null;
-  printing_price_date?: string | null;
+  /** The line at its printings (servers from 2026-12-08 on), as `printings_value` counts it; null
+   *  for the sideboard. */
+  at_printings?: LinePrice | null;
   /** Colors of mana the card makes ("WUBRGC" letters), "" for none, null until loaded. */
   produced_mana: string | null;
 }

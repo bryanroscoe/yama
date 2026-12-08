@@ -732,13 +732,13 @@ async fn a_shared_deck_names_its_owners_printings_only_when_the_collection_is_sh
 #[test]
 fn a_csv_cell_a_spreadsheet_would_run_is_defused() {
     let printing = |number: &str| Some(crate::decks::PrintRef { set_code: "plst".into(), collector_number: number.into(), finish: "nonfoil".into(), from: "default" });
-    let cards = vec![SharedCard { name: "Sol Ring".into(), qty: 1, board: Board::Main, type_line: None, cmc: 0.0, layout: None, image: None, printing: printing("-12") }];
+    let cards = vec![SharedCard { name: "Sol Ring".into(), qty: 1, board: Board::Main, type_line: None, cmc: 0.0, layout: None, image: None, printing: printing("-12"), pieces: vec![] }];
     assert_eq!(export_file(&cards, "csv", ""), "Quantity,Name,Board,Set code,Collector number,Finish\n1,Sol Ring,Main,PLST,'-12,nonfoil\n");
 }
 
 #[test]
 fn file_exports_escape_names_and_leave_the_sideboard_out_of_program_files() {
-    let card = |name: &str, board: Board| SharedCard { name: name.into(), qty: 2, board, type_line: None, cmc: 0.0, layout: None, image: None, printing: None };
+    let card = |name: &str, board: Board| SharedCard { name: name.into(), qty: 2, board, type_line: None, cmc: 0.0, layout: None, image: None, printing: None, pieces: vec![] };
     let mut cards = vec![card("Ach! Hans, Run! <\"&\">", Board::Main), card("Negate", Board::Side), card("Nothing", Board::Main)];
     cards[2].qty = 0;
 
@@ -1048,9 +1048,9 @@ async fn a_shared_deck_page_says_what_the_deck_page_says() {
     assert!(body.contains("Bracket 3 declared") && body.contains("Upgraded"));
     assert!(body.contains("Not checked yet"));
     assert!(body.contains("Deck stats") && body.contains("Mana curve"));
-    // Both totals: these cards have no printing Yama can name (no default printing here), so at
-    // these printings they're unknown, never $0; at the cheapest printings they're $3.75.
-    assert!(body.contains("At these printings</span><span class=\"result-value\">No price</span><small>2 copies without a price."), "{body}");
+    // Both totals: the list names no printings and the collection isn't shared, so these
+    // printings are the cheapest ones too.
+    assert!(body.contains("At these printings</span><span class=\"result-value\">$3.75</span>"), "{body}");
     assert!(body.contains("At the cheapest printings</span><span class=\"result-value\">$3.75</span>"), "{body}");
     assert!(body.contains("id=\"layout-stacks\"") && body.contains("public-stack-card"));
     assert!(!body.contains("Simulated games"), "no plan, no lab results");

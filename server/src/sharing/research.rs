@@ -114,7 +114,7 @@ async fn cards_of(pool: &SqlitePool, list: &str) -> AppResult<(Vec<SharedCard>, 
                 Some((_, t, cmc, layout, image, _)) => (t.clone(), *cmc, layout.clone(), scryfall_image(image.clone())),
                 None => (None, 0.0, None, None),
             };
-            SharedCard { name: line.name, qty: line.qty, board: line.board, type_line, cmc, layout, image, printing: None }
+            SharedCard { name: line.name, qty: line.qty, board: line.board, type_line, cmc, layout, image, printing: None, pieces: vec![] }
         })
         .collect();
     Ok((out, cut))
@@ -1113,7 +1113,7 @@ async fn note_shopping(pool: &SqlitePool, token: &str, decks: &[Value], choices:
 fn plain_list(b: &Value) -> String {
     let cards: Vec<SharedCard> = crate::decks::parse_list(text(b, "list"), true)
         .into_iter()
-        .map(|l| SharedCard { name: l.name, qty: l.qty, board: l.board, type_line: None, cmc: 0.0, layout: None, image: None, printing: None })
+        .map(|l| SharedCard { name: l.name, qty: l.qty, board: l.board, type_line: None, cmc: 0.0, layout: None, image: None, printing: None, pieces: vec![] })
         .collect();
     export(&cards, "names")
 }
@@ -1471,7 +1471,7 @@ pub(super) async fn download(
     // The whole list, with no card lookups: these formats need only names, counts and sections.
     let cards: Vec<SharedCard> = crate::decks::parse_list(text(b, "list"), true)
         .into_iter()
-        .map(|l| SharedCard { name: l.name, qty: l.qty, board: l.board, type_line: None, cmc: 0.0, layout: None, image: None, printing: None })
+        .map(|l| SharedCard { name: l.name, qty: l.qty, board: l.board, type_line: None, cmc: 0.0, layout: None, image: None, printing: None, pieces: vec![] })
         .collect();
     let res = fresh(&headers, export(&cards, format), "text/plain; charset=utf-8");
     Ok(attachment(res, &file_name(&format!("{} {}", text(d, "name"), text(b, "label")), format)))

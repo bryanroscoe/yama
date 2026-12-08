@@ -20,8 +20,8 @@ export const NEWS: NewsEntry[] = [
     title: "A deck's price at its printings and at the cheapest printings",
     items: [
       "Wherever Yama prices a deck it now gives two totals: the deck at its own printings and the deck at the cheapest printings. A deck can cost $2,000 at its printings and $100 at the cheapest.",
-      "Your deck's printings are your own copies', else the printings the list you imported named, else the printing Yama shows for the card, each in its own finish. The Table view on a deck's Cards tab prices each card both ways.",
-      "Precons are priced at the box's printings (each card's printing in the precon's own set) beside the cheapest printings and the sealed deck. A shared deck's page prices the printings it shows. A list you paste into Check a deck has no printings of its own, so it gets the cheapest printings alone.",
+      "At its printings, each of your real copies counts at its own printing and finish (the deck's box first), then the printings the list you imported named. Proxies and cards with no printing of their own count at the cheapest printing, and the deck page says how many. The Table view on a deck's Cards tab prices each card both ways.",
+      "Precons are priced at the box's printings (each card's printing in the precon's own set) beside the cheapest printings and the sealed deck. A shared deck's page prices the printings its list names (and its owner's copies when their collection is shared). A list you paste into Check a deck has no printings of its own, so it gets the cheapest printings alone.",
       "Both are TCGplayer market prices via Scryfall, dated: a card with no price is counted, never $0. Neither is a store quote or a buylist offer.",
     ],
     link: { to: "/decks", label: "Open Decks" },

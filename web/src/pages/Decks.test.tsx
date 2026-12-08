@@ -138,7 +138,7 @@ describe("finding a deck on the Decks list", () => {
     expect(html.match(/TCGplayer market via Scryfall/g)).toHaveLength(1);
     expect(html).toContain("Deck prices are what the singles cost at the cheapest printings: TCGplayer market via Scryfall, Nov 19 to Nov 20. Partial means some cards have no price.");
     // With each deck at its own printings too, the tile leads with that and the line says both.
-    const at = { ...value, usd: 2000, basis: "deck" as const, own_copies: 60, listed_copies: 10, default_copies: 30 };
+    const at = { ...value, usd: 2000, basis: "deck" as const, own_copies: 60, listed_copies: 10, cheapest_copies: 30 };
     const both = page("/decks", [deck("Krenko", { commanders: ["Krenko, Mob Boss"], singles_value: { ...value, usd: 100 }, printings_value: at })]);
     expect(both).toContain("<b>$2,000.00</b><span class=\"dim\">, $100.00 cheapest</span>");
     expect(both).toContain("Deck prices are what the singles cost at each deck&#x27;s printings, then at the cheapest printings: TCGplayer market via Scryfall, Nov 19 to Nov 20.");

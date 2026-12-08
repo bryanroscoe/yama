@@ -640,12 +640,13 @@ fn price(p: &Precon, detailed: bool) -> String {
     };
     let at_box = &p.printings_value;
     let set = e(&p.set_code.to_uppercase());
-    let fallback = if at_box.default_copies > 0 {
+    let fallback = if at_box.cheapest_copies > 0 {
         format!(
-            " {} {} the set doesn’t print {} priced at Yama’s usual printing.",
-            at_box.default_copies,
-            if at_box.default_copies == 1 { "copy" } else { "copies" },
-            if at_box.default_copies == 1 { "is" } else { "are" }
+            " {} {} the set doesn’t print {} priced at {} cheapest printing.",
+            at_box.cheapest_copies,
+            if at_box.cheapest_copies == 1 { "copy" } else { "copies" },
+            if at_box.cheapest_copies == 1 { "is" } else { "are" },
+            if at_box.cheapest_copies == 1 { "its" } else { "their" }
         )
     } else {
         String::new()

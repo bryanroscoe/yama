@@ -461,6 +461,11 @@ pub(crate) struct SharedCard {
     pub(crate) layout: Option<String>,
     pub(crate) image: Option<String>,
     pub(crate) printing: Option<PrintRef>,
+    /// The copies at printings of their own, for the deck's market value at these printings: the
+    /// printing the list names, else the owner's real copies when their collection is shared
+    /// (`decks::line_pieces`); the rest count at the cheapest printing. Never sent.
+    #[serde(skip)]
+    pub(crate) pieces: Vec<crate::deck_prices::Piece>,
 }
 
 /// One of a deck's shared configurations, for the switcher on its page.
@@ -565,9 +570,9 @@ pub(crate) async fn shared_details(pool: &SqlitePool, d: &SharedDeck) -> AppResu
     };
     let prices = crate::deck_prices::prices_for(pool, &d.list.iter().map(|c| c.oracle_id.as_str()).collect::<Vec<_>>()).await?;
     // `cards` is `list` as the page shows it, card for card.
-    let wanted: Vec<(&str, &PrintRef)> = d.list.iter().zip(&d.cards).filter_map(|(l, c)| Some((l.oracle_id.as_str(), c.printing.as_ref()?))).collect();
-    let shown = crate::deck_prices::printing_prices(pool, &wanted).await?;
-    let printings = crate::deck_prices::at_printings(d.list.iter().zip(&d.cards).map(|(l, c)| (c.qty, &c.board, l.oracle_id.as_str(), c.printing.as_ref())), &shown, "shared");
+    let want = crate::deck_prices::wanted(d.list.iter().zip(&d.cards).map(|(l, c)| (l.oracle_id.as_str(), c.pieces.as_slice())));
+    let shown = crate::deck_prices::printing_prices(pool, &want).await?;
+    let printings = crate::deck_prices::at_printings(d.list.iter().zip(&d.cards).map(|(l, c)| (c.qty, &c.board, l.oracle_id.as_str(), c.pieces.as_slice())), &shown, &prices, "shared");
     // Only when the owner chose to show them (Sharing).
     let shares_lab: bool = sqlx::query_scalar("SELECT share_lab_results FROM users WHERE id = ?").bind(&d.sharer.id).fetch_one(pool).await?;
     // A deck's own plan comes first: a configuration linked to its own plan is that plan's "now"
@@ -802,6 +807,8 @@ pub(crate) async fn shared_deck(pool: &SqlitePool, token: &str) -> AppResult<Sha
     let choices = crate::decks::printing_choices_for(pool, &unprinted).await?;
     let mut cards = Vec::new();
     let (mut commanders, mut identity, mut art) = (vec![], String::new(), None);
+    // Each real copy counts once across the deck's lines.
+    let mut used = HashMap::new();
     for c in list.iter().cloned() {
         let (type_line, cmc, layout, image, ci, art_crop, artist) = infos.get(&c.oracle_id).cloned().unwrap_or((None, 0.0, None, None, String::new(), None, None));
         if c.board == Board::Commander {
@@ -820,6 +827,11 @@ pub(crate) async fn shared_deck(pool: &SqlitePool, token: &str) -> AppResult<Sha
         let chosen_print = chosen.get(&c.oracle_id).filter(|p| plain_print(p) && !p.proxy).and_then(|p| {
             p.collector_number.clone().map(|n| PrintRef { set_code: p.set_code.clone(), collector_number: n, finish: p.finish.clone(), from: "chosen" })
         });
+        let pieces = match &chosen_print {
+            Some(p) if c.board != Board::Side && c.qty > 0 => vec![crate::deck_prices::Piece { qty: c.qty, print: p.clone() }],
+            Some(_) => vec![],
+            None => crate::decks::line_pieces(&c, mine, None, None, &mut used),
+        };
         let printing = match chosen_print.or_else(|| crate::decks::owned_printing(mine, None)) {
             Some(p) => Some(p),
             None => crate::decks::paper_printing(choices.get(&c.oracle_id).map(Vec::as_slice).unwrap_or_default()),
@@ -833,6 +845,7 @@ pub(crate) async fn shared_deck(pool: &SqlitePool, token: &str) -> AppResult<Sha
             layout,
             image: image.filter(|u| u.starts_with("https://cards.scryfall.io/")),
             printing,
+            pieces,
         });
     }
     let public = row.visibility == "public";

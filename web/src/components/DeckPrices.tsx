@@ -68,13 +68,15 @@ export function singlesSourceLine(values: (SinglesValue | undefined)[], ats: (Pr
 }
 
 /** Whose printings a total counted: "Your copies' printings for 60 copies, the printings the list
- *  names for 10, Yama's usual printing for 30." */
+ *  names for 10, the cheapest printing for 30 with no printing of their own." */
 export function basisLine(at: PrintingsValue): string {
   const listed = at.basis === "box" ? "the printing in the precon's own set" : "the printings the list names";
+  // Servers before per-copy pricing (8 Dec 2026) sent `default_copies` instead.
+  const rest = at.cheapest_copies ?? 0;
   const parts = [
     at.own_copies ? `your copies' printings for ${copies(at.own_copies)}` : "",
     at.listed_copies ? `${listed} for ${copies(at.listed_copies)}` : "",
-    at.default_copies ? `Yama's usual printing for ${copies(at.default_copies)}` : "",
+    rest ? `the cheapest printing for ${copies(rest)} ${at.basis === "box" ? "its set doesn't print" : "with no printing of their own"}` : "",
   ].filter(Boolean);
   if (!parts.length) return "";
   const text = parts.join(", ");
@@ -169,10 +171,10 @@ export function DeckPrices({ singles, printings, sealed, precon = false, pasted 
     <Details label="How market value is estimated">
       {precon && !sealed && <p>No matching sealed market price yet.</p>}
       {printings && <p>{printings.basis === "box"
-        ? "At the box's printings: each card at its printing in the precon's own set, in that printing's usual finish (nonfoil when it comes that way); a card the set doesn't print, such as a basic from the main set, at Yama's usual printing for it."
+        ? "At the box's printings: each card at its printing in the precon's own set, in that printing's usual finish (nonfoil when it comes that way); a card the set doesn't print, such as a basic from the main set, at its cheapest printing."
         : printings.basis === "shared"
-          ? "At these printings: each card at the printing this page names for it, in its finish."
-          : "At its printings: each card at the printing the deck names for it, in that printing's finish: your own copy's (a real one before a proxy, the one in the deck's box first), else the printing the imported list named, else the printing Yama shows and exports for it. A printing with no price in its finish counts as without a price."}</p>}
+          ? "At these printings: each card at the printing the list names, else at the owner's own copies when they share their collection, in each printing's finish; any other copy at its cheapest printing."
+          : "At its printings: your real copies of each card, each at its own printing and finish (the deck's box first, each copy counted once), then the printing the imported list named for the rest. Copies with no printing of their own, proxies and cards the list names none for, count at their cheapest printing. A printing with no price in its finish counts as without a price."}</p>}
       <p>At the cheapest printings: each card at its cheapest eligible nonfoil paper printing, what the list costs to put together. A deck can cost far more at its printings than at the cheapest.</p>
       <p>Both include commanders, basics and cards played as proxies, and exclude sideboards. Condition and language aren't priced. Market references aren't store quotes or resale offers{buylist ? ", and separate from the buylist references above" : ""}.</p>
     </Details>

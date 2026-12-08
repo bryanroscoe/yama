@@ -132,8 +132,9 @@ pub async fn analyze(st: &AppState, user: &User, args: &Value) -> AppResult<Valu
             *target.entry(id.clone()).or_default() += i.qty;
         }
     }
-    // A saved deck's printings, as its page names them (your copy, the list's, else Yama's); a
-    // pasted list is read by name only, so it has none of its own.
+    // A saved deck's copies at printings of their own, as its page counts them (your real copies,
+    // then the printing the imported list named); a pasted list is read by name only, so it has
+    // none of its own.
     let printed = match &list.deck_id {
         Some(id) => {
             let container: Option<String> = sqlx::query_scalar("SELECT container_id FROM decks WHERE id = ? AND owner_id = ?")
@@ -146,13 +147,11 @@ pub async fn analyze(st: &AppState, user: &User, args: &Value) -> AppResult<Valu
         }
         None => None,
     };
-    let its_printing = |at: usize| printed.as_ref().and_then(|p| p.printings.first()?.get(at)?.as_ref());
+    let no_pieces = Vec::new();
+    let pieces_at = |at: usize| printed.as_ref().and_then(|p| p.pieces.first()?.get(at)).unwrap_or(&no_pieces);
+    // This answer's own cheapest prices, so its two totals agree on the copies with no printing.
+    let mut cheapest_prices = crate::deck_prices::Prices::new();
     for (at, c) in list.cards.iter().enumerate().filter(|(_, c)| c.board != Board::Side) {
-        let its = its_printing(at).map(|p| {
-            let price = printed.as_ref().and_then(|x| crate::deck_prices::printing_price(&x.prices, &c.oracle_id, p));
-            json!({"set": p.set_code, "collector_number": p.collector_number, "finish": p.finish, "from": p.from,
-                "usd": price.as_ref().map(|x| x.0), "price_date": price.map(|x| x.1)})
-        });
         let Some(card) = info.get(&c.oracle_id) else {
             missing += c.qty;
             needed_missing += c.qty;
@@ -169,6 +168,10 @@ pub async fn analyze(st: &AppState, user: &User, args: &Value) -> AppResult<Valu
         *proxy -= proxies;
         let needed = c.qty - owned - proxies;
         let (usd, date, printing) = cheapest(st, &c.oracle_id).await?;
+        if let (Some(u), Some(d)) = (usd, &date) {
+            cheapest_prices.insert(c.oracle_id.clone(), (u, d.clone()));
+        }
+        let its = printed.as_ref().and_then(|p| crate::deck_prices::line_price(c.qty, &c.board, &c.oracle_id, pieces_at(at), &p.prices, &cheapest_prices));
         if let Some(usd) = usd {
             priced += c.qty;
             total += usd * c.qty as f64;
@@ -182,12 +185,13 @@ pub async fn analyze(st: &AppState, user: &User, args: &Value) -> AppResult<Valu
             needed_missing += needed;
         }
         rows.push(json!({"name": c.name, "quantity": c.qty, "board": c.board, "owned_real": owned, "covered_by_proxies": proxies,
-            "needed": needed, "cheapest_nonfoil_usd": usd, "price_date": date, "printing": printing, "its_printing": its}));
+            "needed": needed, "cheapest_nonfoil_usd": usd, "price_date": date, "printing": printing, "at_its_printings": its}));
     }
     let at_printings = printed.as_ref().map(|p| {
         crate::deck_prices::at_printings(
-            list.cards.iter().zip(p.printings.first().map(Vec::as_slice).unwrap_or_default()).map(|(c, x)| (c.qty, &c.board, c.oracle_id.as_str(), x.as_ref())),
+            list.cards.iter().enumerate().map(|(at, c)| (c.qty, &c.board, c.oracle_id.as_str(), pieces_at(at).as_slice())),
             &p.prices,
+            &cheapest_prices,
             "deck",
         )
     });
@@ -262,7 +266,7 @@ pub async fn analyze(st: &AppState, user: &User, args: &Value) -> AppResult<Valu
             "oldest_price_date":dates.first(),"newest_price_date":dates.last(),"budget_usd":budget,
             "budget_status": budget.map(|b| if total > b {"over_budget"} else if missing > 0 || !list.unknown.is_empty() {"unknown_missing_prices"} else {"within_budget"}),
             "at_its_printings": at_printings,
-            "note":"Two market totals of the commander and main deck. known_subtotal_usd (with priced_copies, missing_copies and the dates) is the list at the cheapest printings: each card at its cheapest eligible nonfoil paper printing, basics included; cost_to_finish_known_usd and budget_status use it. at_its_printings is the list at its own printings, each card at the printing the deck names in that printing's finish (each card's its_printing: your copy's printing, then the printing the imported list named, then the printing Yama shows; own_copies, listed_copies and default_copies count which), null for a pasted list, which is read by name only. Say both when stating what a deck costs: a deck can cost far more at its printings than at the cheapest. Ownership across the collection is not proof that copies are free to move. Missing prices stay unknown; these are market references, not store quotes, buylist offers or resale value."},
+            "note":"Two market totals of the commander and main deck. known_subtotal_usd (with priced_copies, missing_copies and the dates) is the list at the cheapest printings: each card at its cheapest eligible nonfoil paper printing, basics included; cost_to_finish_known_usd and budget_status use it. at_its_printings is the list at its own printings: your real copies each at its own printing and finish (the deck's box first), the rest at the printing the imported list named, and copies with no printing of their own (proxies, cards the list names none for) at the cheapest printing; own_copies, listed_copies and cheapest_copies count which, and each card's at_its_printings shows its share. It is null for a pasted list, which is read by name only. Say both when stating what a deck costs: a deck can cost far more at its printings than at the cheapest. Ownership across the collection is not proof that copies are free to move. Missing prices stay unknown; these are market references, not store quotes, buylist offers or resale value."},
         "cards": rows, "list": exported(&list.cards)}),
     )
 }

@@ -774,9 +774,10 @@ pub async fn precon_list(pool: &SqlitePool) -> AppResult<PreconList> {
         .collect();
     let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
     let prices = crate::deck_prices::prices_for(pool, &ids).await?;
-    let parsed: Vec<Vec<PreconCard>> = precons.iter().map(|p| serde_json::from_str(&lists[&p.id]).map_err(anyhow::Error::from)).collect::<Result<_, _>>()?;
+    // A list that doesn't read prices as none here, as the ids above skip it.
+    let parsed: Vec<Vec<PreconCard>> = precons.iter().map(|p| serde_json::from_str(&lists[&p.id]).unwrap_or_default()).collect();
     let boxes: Vec<crate::deck_prices::BoxList> = precons.iter().zip(&parsed).map(|(p, cards)| crate::deck_prices::BoxList { set_code: &p.set_code, cards }).collect();
-    let at_box = crate::deck_prices::box_values(pool, &boxes).await?;
+    let at_box = crate::deck_prices::box_values(pool, &boxes, &prices).await?;
     let mut evidence = crate::precon_evidence::load(pool, chrono::Utc::now()).await?.by_precon;
     for (p, at_box) in precons.iter_mut().zip(at_box) {
         // The list carries each precon's summary; its page has the full history.
@@ -938,7 +939,7 @@ pub async fn precon_detail_with(pool: &SqlitePool, id: &str, evidence: &crate::p
     let market_prices = crate::deck_prices::prices_for(pool, &ids.iter().map(String::as_str).collect::<Vec<_>>()).await?;
     precon.singles_value = crate::deck_prices::singles(&serde_json::from_str(&cards_json).map_err(anyhow::Error::from)?, &market_prices);
     let stock: Vec<PreconCard> = serde_json::from_str(&cards_json).map_err(anyhow::Error::from)?;
-    precon.printings_value = crate::deck_prices::box_values(pool, &[crate::deck_prices::BoxList { set_code: &precon.set_code, cards: &stock }]).await?.pop().unwrap_or_default();
+    precon.printings_value = crate::deck_prices::box_values(pool, &[crate::deck_prices::BoxList { set_code: &precon.set_code, cards: &stock }], &market_prices).await?.pop().unwrap_or_default();
     precon.sealed_price = crate::deck_prices::sealed(pool).await?.remove(id);
     precon.evidence = evidence.by_precon.get(id).cloned();
 

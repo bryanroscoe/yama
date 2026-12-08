@@ -124,7 +124,7 @@ pub async fn view(pool: &SqlitePool, owner: &str, date: &str, scope: &Scope) -> 
                 let prices = crate::deck_prices::prices_for(pool, &refs).await?;
                 let singles = crate::deck_prices::singles(&list, &prices);
                 let stock: Vec<crate::lab::PreconCard> = serde_json::from_value(list).unwrap_or_default();
-                let at_box = crate::deck_prices::box_values(pool, &[crate::deck_prices::BoxList { set_code, cards: &stock }]).await?.pop().unwrap_or_default();
+                let at_box = crate::deck_prices::box_values(pool, &[crate::deck_prices::BoxList { set_code, cards: &stock }], &prices).await?.pop().unwrap_or_default();
                 (
                     json!({"id": pid, "name": pname, "set_name": set, "released": released}),
                     json!(singles),
@@ -379,7 +379,10 @@ pub fn text(v: &Value) -> String {
             let m = &it["market"];
             let s = &it["singles"];
             let b = &it["singles_at_box"];
-            let range = match (s["oldest_date"].as_str(), s["newest_date"].as_str()) {
+            // Both totals' dates, so the box's printings carry theirs too.
+            let mut dates: Vec<&str> = [s, b].iter().flat_map(|v| [v["oldest_date"].as_str(), v["newest_date"].as_str()]).flatten().collect();
+            dates.sort_unstable();
+            let range = match (dates.first(), dates.last()) {
                 (Some(a), Some(b)) if a != b => format!(", prices {a} to {b}"),
                 (Some(a), _) => format!(", prices of {a}"),
                 _ => String::new(),
@@ -391,7 +394,7 @@ pub fn text(v: &Value) -> String {
             };
             let _ = writeln!(
                 out,
-                ": sealed market {}{}{}; singles inside {at_box}{} at the cheapest printings ({} priced copies, {} unpriced; {}{range}).",
+                ": sealed market {}{}{}; singles inside {at_box}{} at the cheapest printings ({} priced copies, {} unpriced; both {}{range}).",
                 usd(m["usd"].as_f64()),
                 m["price_date"].as_str().map(|d| format!(" on {d}")).unwrap_or_default(),
                 m["source"].as_str().map(|x| format!(" ({x})")).unwrap_or_default(),
