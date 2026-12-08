@@ -24,7 +24,9 @@
 //! reached in the backtest on four years of archived Scryfall files ([`predict_final_rank`])
 //! takes the place of today's rank and the age share. Such a card is marked Looks playable when
 //! that rank is in the top 5,000 and today's isn't, and its place in its own release is kept.
-//! A card not out yet is marked so, with its release date.
+//! A card not out yet is marked so, with its release date. Every card under six months out, and
+//! every card not out yet, keeps the look-alike estimate ([`estimate`]); past 16 weeks it stands
+//! beside the rating and doesn't feed it.
 //!
 //! The table is derived: [`refresh`] rebuilds it whole after each card import and price update,
 //! and at startup when [`METHOD`] changed. Bump [`METHOD`] whenever a number in here changes;
@@ -39,8 +41,10 @@ use sqlx::SqlitePool;
 use std::collections::HashMap;
 
 /// The formula that wrote a row. Bump on any change to a number below. v2 (8 Dec 2026): the
-/// look-alike estimate, and the new-card lines that read it.
-pub const METHOD: &str = "card-rating-v2";
+/// look-alike estimate, and the new-card lines that read it. v3 (8 Dec 2026): the estimate for
+/// every card under six months out ([`ESTIMATE_MONTHS`]), not only under 16 weeks; ratings
+/// unchanged.
+pub const METHOD: &str = "card-rating-v3";
 
 /// Sol Ring's EDHREC page on 23 Nov 2026: 6.54 million decks, 83.8% of the decks that could.
 pub const TOTAL_DECKS: f64 = 7.8e6;
@@ -66,6 +70,11 @@ pub const PLAYABLE: f64 = 55.0;
 pub const NEW_CARD_WEEKS: f64 = 16.0;
 /// Under this many months a rating is marked provisional: still settling.
 pub const PROVISIONAL_MONTHS: f64 = 6.0;
+/// A card this many months out or less keeps its look-alike estimate, beside its rating once
+/// it is past [`NEW_CARD_WEEKS`] (the plan's stage 1: "the estimate for every card under six
+/// months old"). `commander-decks`' box rule reads a new card's estimate as long
+/// (`piles.NEW_CARD_MONTHS`, months of 30.4375 days, as here).
+pub const ESTIMATE_MONTHS: f64 = 6.0;
 /// Looks playable: a new card whose rank, read for its age, points inside this.
 pub const LOOKS_PLAYABLE_RANK: i64 = 5000;
 /// Looks playable before a card has a rank: an estimate this high. In the plan's check on cards
@@ -390,7 +399,8 @@ pub struct Row {
     pub mark: String,
     pub method: String,
     pub computed_at: String,
-    /// The look-alike estimate on the 0–100 scale, for a card under 16 weeks or not out yet.
+    /// The look-alike estimate on the 0–100 scale, for a card under six months out or not out
+    /// yet. Past 16 weeks it stands beside the rating and doesn't feed it.
     #[sqlx(default)]
     pub estimate: Option<f64>,
     /// Its closest established cards, closest first, up to three.
@@ -428,7 +438,8 @@ pub struct Mark {
     /// A card not out yet: its first release date (YYYY-MM-DD).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub releases_on: Option<String>,
-    /// For a card with no rank yet (not out, or just out): the look-alike estimate, 0–100.
+    /// The look-alike estimate, 0–100, for a card under six months out or not out yet: alone
+    /// before a card has a rank, beside its rating after.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub estimate: Option<f64>,
 }
@@ -445,7 +456,7 @@ impl Row {
             provisional: self.provisional,
             weeks_out: self.weeks_out.filter(|_| status == "new" || status == "unranked").map(|w| (w * 10.0).round() / 10.0),
             releases_on: self.first_printed.clone().filter(|_| status == "prerelease"),
-            estimate: self.estimate.filter(|_| status == "prerelease" || status == "unranked"),
+            estimate: self.estimate,
         }
     }
 }
@@ -454,19 +465,19 @@ impl Row {
 /// look-alike estimate. `at` is the computed-at stamp.
 pub fn compute(cards: &[Facts], shares: &ColorShares, tags: &HashMap<String, Vec<String>>, today: NaiveDate, at: &str) -> Vec<Row> {
     let mut rows: Vec<(Row, u8)> = Vec::new();
-    // Which rows wait for the estimate, by their card.
+    // Which rows wait for the estimate, by their card: every card not rated from its own rank
+    // yet, and rated ones still under six months out, which keep theirs beside the rating.
     let mut waiting: Vec<(usize, &Facts, Status)> = Vec::new();
     for f in cards {
         let Some(status) = status_of(f, today) else { continue };
-        let row = blank_row(f, status, today, at);
+        let mut row = blank_row(f, status, today, at);
         if let (Some(rank), Status::Rated) = (f.rank, status) {
-            let mut row = row;
             rate(&mut row, f, shares, rank, today, None);
-            rows.push((row, f.identity));
-        } else {
-            waiting.push((rows.len(), f, status));
-            rows.push((row, f.identity));
         }
+        if status != Status::Rated || months_out(f, today).is_some_and(|m| m < ESTIMATE_MONTHS) {
+            waiting.push((rows.len(), f, status));
+        }
+        rows.push((row, f.identity));
     }
 
     // The look-alike estimate, from the cards rated above that were first printed two years
@@ -498,6 +509,8 @@ pub fn compute(cards: &[Facts], shares: &ColorShares, tags: &HashMap<String, Vec
         let row = &mut rows[at_row].0;
         match (status, f.rank) {
             (Status::New, Some(rank)) => rate(row, f, shares, rank, today, est),
+            // Rated from its own rank already: the estimate only stands beside it.
+            (Status::Rated, _) => {}
             // No rank to read: the estimate stands alone, and marks a card that looks playable.
             _ => row.looks_playable = row.estimate.is_some_and(|e| e >= LOOKS_PLAYABLE_ESTIMATE),
         }
@@ -515,6 +528,11 @@ pub fn compute(cards: &[Facts], shares: &ColorShares, tags: &HashMap<String, Vec
 
 fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
+}
+
+/// Months since a card's first paper printing (of 30.4375 days), as of `today`.
+fn months_out(f: &Facts, today: NaiveDate) -> Option<f64> {
+    f.first.map(|d| (today - d).num_days() as f64 / 365.25 * 12.0)
 }
 
 fn blank_row(f: &Facts, status: Status, today: NaiveDate, at: &str) -> Row {
@@ -771,6 +789,10 @@ pub fn why(row: &Row, identity: u8) -> String {
             } else if row.combos >= 5 {
                 s.push_str(&format!("; half of {} two-card combos", row.combos));
             }
+            // Under six months out it keeps its estimate, said as new cards say it.
+            if let Some(like) = row.estimate.and(row.plays_like()) {
+                s.push_str(&format!("; plays like {like}"));
+            }
             s.push('.');
             s
         }
@@ -909,6 +931,9 @@ pub struct Summary {
     pub new_cards: usize,
     pub looks_playable: usize,
     pub prerelease: usize,
+    /// Rows with a look-alike estimate: every card under six months out or not out yet that an
+    /// established card can be read for.
+    pub estimated: usize,
     pub color_source: String,
     pub method: &'static str,
 }
@@ -944,6 +969,7 @@ async fn rebuild(pool: &SqlitePool, today: NaiveDate) -> anyhow::Result<Summary>
         new_cards: count(&|r| r.status == "new"),
         looks_playable: count(&|r| r.looks_playable),
         prerelease: count(&|r| r.status == "prerelease"),
+        estimated: count(&|r| r.estimate.is_some()),
         color_source,
         method: METHOD,
     })

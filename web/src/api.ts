@@ -320,8 +320,9 @@ export interface RatingMark {
   weeks_out?: number;
   /** A card not out yet: its release date, YYYY-MM-DD. */
   releases_on?: string;
-  /** A card with no rank yet (not out, or just out): what the established cards it plays most
-   *  like, and cards of its kind, rate. An estimate, not a rating. */
+  /** A card under six months out or not out yet: what the established cards it plays most
+   *  like, and cards of its kind, rate. An estimate, not a rating: alone before a card has a
+   *  rank, beside its rating after. */
   estimate?: number;
 }
 
@@ -361,7 +362,7 @@ export interface RatingDetail {
   why: string;
   method: string;
   computed_at: string;
-  /** The look-alike estimate (0–100), for a card under 16 weeks or not out yet. */
+  /** The look-alike estimate (0–100), for a card under six months out or not out yet. */
   estimate?: number | null;
   looks_like?: LookAlike[] | null;
 }

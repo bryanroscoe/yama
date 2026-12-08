@@ -2832,7 +2832,8 @@ fn search_row(c: &SearchCard, history: Option<&crate::cards::history::PrintingHi
 /// A card's rating as the tools give it, flat beside the card's other fields: `rating` (0–100,
 /// null when unrated), `tier`, `rating_status` (rated, new, unranked or prerelease),
 /// `rating_why`, and for new cards `looks_playable` and `weeks_out`, for a card not out yet
-/// `releases_on`. Nothing for a card the rating leaves out.
+/// `releases_on`, and for one under six months out or not out yet its look-alike `estimate`.
+/// Nothing for a card the rating leaves out.
 pub(super) fn rating_fields(row: &mut Value, mark: Option<&crate::rating::Mark>) {
     let (Some(o), Some(m)) = (row.as_object_mut(), mark) else { return };
     o.insert("rating".into(), json!(m.rating));
@@ -2854,7 +2855,7 @@ pub(super) fn rating_fields(row: &mut Value, mark: Option<&crate::rating::Mark>)
 }
 
 /// The rating note every answer that carries ratings ends with.
-pub(super) const RATING_NOTE: &str = "rating (0-100) is Yama's card rating: how much players want the card in the decks that can run it, from Scryfall's EDHREC rank, color identity and market price, Commander Spellbook's two-card combos and the public commander records (tiers: top 80, strong 68, playable 55). A card under 16 weeks out (rating_status new) has its rank read for its age; looks_playable marks one whose rank points into the top 5,000. A card not out yet or not ranked yet has no rating but an estimate from the established cards it plays most like (looks_playable at 55 or more). It is demand, not a test of strength, and it doesn't know the deck.";
+pub(super) const RATING_NOTE: &str = "rating (0-100) is Yama's card rating: how much players want the card in the decks that can run it, from Scryfall's EDHREC rank, color identity and market price, Commander Spellbook's two-card combos and the public commander records (tiers: top 80, strong 68, playable 55). A card under 16 weeks out (rating_status new) has its rank read for its age; looks_playable marks one whose rank points into the top 5,000. A card not out yet or not ranked yet has no rating but an estimate from the established cards it plays most like (looks_playable at 55 or more); a card under six months out has that estimate beside its rating, which it doesn't change. It is demand, not a test of strength, and it doesn't know the deck.";
 
 async fn find_cards(pool: &SqlitePool, user: &User, args: &Value) -> AppResult<String> {
     let query = arg::text_max(args, "query", 1000)?;

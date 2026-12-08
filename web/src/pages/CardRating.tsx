@@ -5,7 +5,7 @@
 import { count, shortDate, usd } from "@yama/core";
 import type { RatingDetail, RatingMark as Mark } from "../api";
 import { HelpPopover } from "../components/HelpPopover";
-import { RatingCredit, RatingMark } from "../components/RatingMark";
+import { RatingCredit, RatingMark, whole } from "../components/RatingMark";
 
 const pct = (p: number) => (p >= 0.1 ? `${Math.round(p * 100)}%` : p >= 0.01 ? `${(p * 100).toFixed(1)}%` : "under 1%");
 
@@ -22,19 +22,29 @@ export function ratingInputs(d: RatingDetail): string[] {
   }
   if (d.estimate != null) {
     const near = (d.looks_like ?? []).map((l) => `${l.name} (${Math.round(l.closeness * 100)}% alike, rated ${Math.floor(l.rating)})`);
-    out.push(`Estimate from what it plays like: ${Math.floor(d.estimate)}${near.length ? `. Closest established cards: ${near.join(", ")}` : ""}.`);
+    const beside = d.status === "rated" ? ", beside its rating and not part of it" : "";
+    out.push(`Estimate from what it plays like${beside}: ${Math.floor(d.estimate)}${near.length ? `. Closest established cards: ${near.join(", ")}` : ""}.`);
   }
   out.push(`Rated ${shortDate(d.computed_at.slice(0, 10)) ?? d.computed_at.slice(0, 10)}, method ${d.method}.`);
   return out;
 }
 
+/** A rated card under six months out keeps its look-alike estimate beside its own rating: said as
+ *  an estimate, never in place of the rating. */
+export function settlingNote(mark: Mark | null | undefined, detail?: RatingDetail | null): string | null {
+  if (!mark?.provisional || mark.status !== "rated") return null;
+  const est = whole(mark.estimate ?? detail?.estimate);
+  return `Still settling: under six months out${est != null ? `; estimate ${est} from the cards it plays like` : ""}`;
+}
+
 export function CardRating({ mark, rank, detail }: { mark: Mark | null | undefined; rank: number | null; detail?: RatingDetail | null }) {
   if (!mark && rank == null) return null;
+  const settling = settlingNote(mark, detail);
   return (
     <section className="cp-rating" aria-label="Rating">
       <div className="cp-rating-head">
         <RatingMark mark={mark} rank={rank} words />
-        {mark?.provisional && mark.status === "rated" && <span className="dim">Still settling: under six months out</span>}
+        {settling && <span className="dim">{settling}</span>}
         <HelpPopover label="how cards are rated">
           <p>
             Yama's rating says how much players want a card in the decks that can run it, from 0 to 100. Its EDHREC rank is turned into a share of the decks whose
@@ -44,7 +54,8 @@ export function CardRating({ mark, rank, detail }: { mark: Mark | null | undefin
           <p>
             For its first 16 weeks a card's rank is read for its age: where cards of that rank and age ended up. Looks playable marks a new card whose rank points into
             the top 5,000. Before a card has a rank, it gets an estimate instead: what the established cards it plays most like (Scryfall's role tags and its rules
-            text) and cards of its kind rate. It's demand, not a test of strength, and it doesn't know your deck.
+            text) and cards of its kind rate. A card keeps that estimate beside its rating until it is six months out. It's demand, not a test of strength, and it
+            doesn't know your deck.
           </p>
           {detail && (
             <ul>

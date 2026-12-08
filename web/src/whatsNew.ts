@@ -23,7 +23,7 @@ export const NEWS: NewsEntry[] = [
       "A small mark beside each card in search, your collection and your decks shows its tier as three bars, its rating and its EDHREC rank. The card page and the scanner's card sheet say why in one sentence.",
       "The scanner tags cards Top, Strong or Playable in place of Staple and Played, with no connection needed.",
       "New cards are read for their age for their first 16 weeks, with their place in their set (\"41st of Star Trek's 462\") and Looks playable when they're headed for the top 5,000.",
-      "Cards from a set still to come say when they're out, with an estimate from the cards they play most like (\"plays like Lion's Eye Diamond\").",
+      "Cards from a set still to come say when they're out, with an estimate from the cards they play most like (\"plays like Lion's Eye Diamond\"). A card keeps that estimate beside its rating until it's six months out.",
       "Search and your collection sort by rating.",
     ],
     link: { to: "/cards", label: "Open Cards" },
