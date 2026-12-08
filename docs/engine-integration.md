@@ -2,6 +2,63 @@
 
 The original research spike below describes phase **v0.113.0** (tag commit `0571ee32f08c`, released 2026-10-18). Its file references are into that tag of <https://github.com/phase-rs/phase>. Current source composition is recorded first; dated evidence below remains historical.
 
+## Re-pin for token loops and keeping combo pieces, 8 December 2026
+
+`deploy/phase-rev` moves to `0ec5c3c1b0cb964990c6a7655a5325a160c04796`: the 7 December pin
+(`0fad31bf`) plus two fork pull requests, still on upstream v0.141.0. `0fad31bf` is an ancestor
+of the new pin, so the fork's main was not rebased.
+
+- **bryanroscoe/yama-phase#25** (`e430b97e`): combo token loops win by attacking. When the AI's
+  line search finds no line in its own passes, it tries an attack from the unbounded offers it
+  took in its precombat main phase of a two-seat game (`combo/certify.rs`,
+  `Search::attack_trials_after`), on a quarter of the search's work and only in the time left.
+  The take must leave a closed window: from it to the declaration of attackers players only pass
+  priority on an empty stack (CR 117.4), no prompt comes up and nothing hidden changes. The
+  engine's combat witness then replays the attack through every legal block (CR 508.1 + CR 509.1
+  + CR 510.1), and only a guaranteed win (CR 104.2a) is played. Like every certified line, it
+  assumes the opponent passes priority. On the fork's catalogued bench Kiki-Jiki with Felidar
+  Guardian, Zealous Conscripts or Deceiver Exarch, and Splinter Twin on Pestermite, went from
+  0 of 4 to 4 of 4 each (44 of 56 overall). Kiki-Jiki with Restoration Angel stays 0 of 4: its
+  loop is offered with the last Angel trigger on the stack, so the window declines it. Still
+  missing: more than one untapped blocker against a wide attack (past the witness's cap), more
+  than two seats, and tokens without haste.
+  **Engine additions in `ai_support`** (AI support only, no game rule changes):
+  `adversarial_swarm_witness_within` with a `SwarmWitnessBudget` (reducer applies and a
+  deadline), a typed verdict on `SwarmWitnessResult` (`GuaranteedAttackerWin`,
+  `Counterexample { witness, block }`, `Indeterminate`, with a new `Budget` reason), and
+  `hidden_information_footprint` (CR 400.2 + CR 401.2 + CR 402.3: libraries in order, hands,
+  private looks, reveals and the random stream). The old variant `SwarmWitnessResult::Certified`
+  is renamed `GuaranteedAttackerWin`; Yama doesn't use the witness. **Ordinary play:** phase-ai's
+  `is_lethal_attack_available` now sums attack power in `i64`, fixing an overflow with very large
+  token armies.
+- **bryanroscoe/yama-phase#26** (`0ec5c3c1`): a seat with a live rehearsed winning combo keeps
+  that combo's pieces, payoff and tutors at the points where it has to give cards up: the
+  cleanup discard (CR 514.1), dig, surveil (CR 701.25a), forced sacrifice (CR 701.21a), cost
+  give-ups (CR 118.1, ward) and the London mulligan's bottom. Before, the card scalar ranked them
+  lowest (Power Artifact or Demonic Tutor in hand below a 2/2). Liveness and tutors are read from
+  the seat's registered deck list and what it can see, never a hidden card's identity. A seat
+  without a rehearsed win orders exactly as before. phase-ai only.
+- **Card data is unchanged, checked from the diff** (no regeneration this time).
+  `git diff --stat 0fad31bfc4 0ec5c3c1b0` touches 16 files: `crates/engine/src/ai_support/`
+  (`mod.rs`, `swarm.rs`), engine integration tests (`hidden_information_footprint.rs`,
+  `shard_3.rs`, `swarm_combat_witness.rs`), `crates/phase-ai/` and `docs/AI-COMBOS.md`.
+  `git diff --name-only 0fad31bfc4 0ec5c3c1b0 -- Cargo.toml Cargo.lock '**/Cargo.toml' data/
+  crates/phase-parser crates/phase-ast crates/engine/src/database crates/engine/src/bin
+  crates/engine/src/game/coverage.rs scripts/` is empty, and nothing under `crates/engine/src`
+  outside `ai_support/` changed. Neither the generator (`oracle_gen`, `card_data_validate`),
+  coverage nor the database synthesis imports `ai_support`. So `card-data-6a00b5b62e6c206e.json`
+  stays, with `deploy/engine-data.json` and the play crate's card fixtures.
+- **Runtime identity** becomes `phase-v0.141.0+0ec5c3c1…-yama/cards-6a00b5b6`, and the lab's
+  label `phase-rs v0.141.0+yama-0ec5c3c1…`, so lab results are not pooled across the pins.
+  Learned combo plans are kept per engine version, so each list is rehearsed again on this one.
+- **Saved games:** a live game saved at the `0fad31bf` identity is replayed on this engine at
+  startup and moves over if its actions and log check out. The engine's rules code did not
+  change between the pins (only `ai_support` and phase-ai), so a replay should not diverge.
+- The fork's CI passed on `0ec5c3c1` (run 48037207786, on a rerun of the known
+  `mandatory_loop_draws` timeout). As since 13 November, Yama's `candidate_v0122_*` seeded
+  scenarios were not rerun; `candidate-v0122.json` still names `273ad56c`, so they refuse to run
+  at this pin.
+
 ## Re-pin for long combo laps, 7 December 2026 (later)
 
 `deploy/phase-rev` moves to `0fad31bfc483b0f47ee14f933eb734260d672afb`: the earlier 7 December pin
