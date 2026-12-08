@@ -175,9 +175,9 @@ pub(super) const TOOLS: &[Tool] = &[
         aliases: &["deck"],
         title: "One deck",
         description: "One of their Yama decks: the current list, the bracket they declared, Commander legality problems \
-                      (size, singleton, color identity, banned cards), Game Changers, its market value at its printings and the \
-                      cheapest, real game results and its swappable spares (kept in its box outside the 100). Give the deck's \
-                      name (as `get_overview` lists it) or its id.",
+                      (size, singleton, color identity, banned cards), Game Changers, its market value two ways, real game \
+                      results and its swappable spares (kept in its box outside the 100). Give the deck's name (as \
+                      `get_overview` lists it) or its id.",
         schema: || obj(&[("deck", "string", "The deck's name or id.")], &["deck"]),
         kind: Kind::Read,
         offer: Offer::Everyone,
@@ -1066,7 +1066,7 @@ pub(super) const TOOLS: &[Tool] = &[
         name: "get_precon",
         aliases: &["precon"],
         title: "A precon",
-        description: "A Commander precon from Yama's catalog, by name (or part of it) or id: its list, its sealed and singles market value, real results from playgroup.gg with their dated history, the simulated rating and matchups, and source-backed upgradeability grades (1 to 5) with card examples and named reviews. Each commander configuration has its own grade and list: compare them as separate lists. An unsupported grade is null. Commander win rates mix stock and modified lists, so never read an upgrade gain from them.",
+        description: "A Commander precon from Yama's catalog, by name (or part of it) or id: its list, market value, real results from playgroup.gg with their dated history, the simulated rating and matchups, and source-backed upgradeability grades (1 to 5) with card examples and named reviews. Each commander configuration has its own grade and list: compare them as separate lists. An unsupported grade is null. Commander win rates mix stock and modified lists, so never read an upgrade gain from them.",
         schema: || obj(&[("precon", "string", "The precon's name, part of it, or its id.")], &["precon"]),
         kind: Kind::Read,
         offer: Offer::Everyone,
