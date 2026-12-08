@@ -15,6 +15,16 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-07-precon-filters",
+    date: "2026-12-07",
+    title: "Precons by set and the ones you own, decks by their precon's win rate",
+    items: [
+      "The Precons table filters by set, and to the precons you own: the ones your decks were started from.",
+      "Decks sort by Precon win rate: the simulated win rate of the stock precon each deck was started from.",
+    ],
+    link: { to: "/lab", label: "Open Precons" },
+  },
+  {
     id: "2026-12-07-print-proxies-quality",
     date: "2026-12-07",
     title: "Print proxies: sharper pictures, profiles and a print log",

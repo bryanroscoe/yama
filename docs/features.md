@@ -252,6 +252,8 @@ Since 21 Nov 2026: proxies sort after priced real cards in Most valuable and sho
 
 - Browse (`/decks/browse`, no account needed): decks people have made public, the most recently saved list first, with a search by deck or commander name and filters for commander, colors, declared bracket and "started from a precon" (worked out from the list: it still holds at least half of a precon's own cards). Open one for its full page, or save a copy to your own decks
 - The Decks list has folders (set in a deck's settings; imports set one too), a search by name or commander, filters by folder, color and declared bracket, and a sort by name, most recently changed or record (the Mythic Tools folder stays with the decks that import keeps up to date)
+- Since 7 Dec 2026 the Decks list also sorts by "Precon win rate": the model win rate, from the Precons table, of the stock precon each deck was started from (at least half that precon's own cards, basic lands aside, still in the list: the rule Browse uses for "started from a precon"), shown on each tile while sorted that way; decks not started from a rated precon go last. It rates the stock list, not yours. The option shows once a deck reads as started from a precon; `/api/decks` gives each deck's `precon_id`
+- Since 7 Dec 2026 the Precons table filters by set (each set with how many precons it has, newest first) and, signed in, to "Only precons you own": the precons your decks were started from, by the same rule, leaving out decks marked as planned
 - Paste any common list format
 - Edit as text with versions, with a card search on the edit page that adds or removes a card in one press and says whether it fits the commander's colors and whether you own it
 - Version history with a diff between any two versions

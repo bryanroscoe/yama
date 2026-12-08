@@ -5,11 +5,14 @@ import { identityKeys } from "@yama/core";
 import type { DeckSummary } from "../api";
 import { suggestedBracket } from "../components/deckCheck";
 
-export type DeckSort = "name" | "recent" | "record";
+export type DeckSort = "name" | "recent" | "record" | "precon";
 export const SORTS: { value: DeckSort; label: string }[] = [
   { value: "name", label: "Name" },
   { value: "recent", label: "Recently changed" },
   { value: "record", label: "Record" },
+  // The simulated win rate of the stock precon each deck was started from (the Precons table's
+  // model win rate): decks that weren't started from a rated precon go last.
+  { value: "precon", label: "Precon win rate" },
 ];
 
 /** Stands for "decks in no folder" where a folder name goes. Folder names are trimmed, so none starts with a space. */
@@ -137,10 +140,20 @@ function changed(g: DeckGroup): string {
   return [g.main, ...g.configurations].map((d) => d.updated_at).sort().at(-1) ?? "";
 }
 
-/** The decks the filter keeps, in the order asked for. Every sort falls back to the name. */
-export function arrangeDecks<T extends Deck>(groups: DeckGroup<T>[], f: DeckFilter): DeckGroup<T>[] {
+/** The decks the filter keeps, in the order asked for. Every sort falls back to the name.
+ *  `preconRate`: for the "precon" sort, the simulated win rate of the precon a deck was started
+ *  from, or null when it wasn't started from one (or that precon isn't rated, or the rates aren't in). */
+export function arrangeDecks<T extends Deck>(groups: DeckGroup<T>[], f: DeckFilter, preconRate: (d: T) => number | null = () => null): DeckGroup<T>[] {
   const kept = groups.filter((g) => matches(g, f));
   if (f.sort === "recent") return kept.sort((a, b) => changed(b).localeCompare(changed(a)) || byName(a, b));
+  if (f.sort === "precon") {
+    // Best first; decks with no rate last, by name.
+    return kept.sort((a, b) => {
+      const [x, y] = [preconRate(a.main), preconRate(b.main)];
+      if (x === null || y === null) return Number(x === null) - Number(y === null) || byName(a, b);
+      return y - x || byName(a, b);
+    });
+  }
   if (f.sort === "record") {
     // Best win rate first; between equal rates the deck with more games; unplayed decks last.
     return kept.sort((a, b) => {

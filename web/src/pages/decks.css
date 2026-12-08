@@ -543,6 +543,11 @@
   margin: 12px 0 0;
   max-width: 70ch;
 }
+/* Sorted by the precon's simulated win rate: what that number is, once, above the tiles. */
+.deck-tiles-note {
+  margin: 0 0 12px;
+  max-width: 70ch;
+}
 
 /* The deck's name on its page: at most three lines, stepped down when it is long (the full name
    is the title's tooltip and the sheet titles). styles.css sets the size after this file loads,

@@ -446,6 +446,9 @@ export interface DeckSummary {
   games?: number;
   wins?: number;
   draws?: number;
+  /** The precon the current list reads as started from (at least half its own cards still in
+   *  it), by the id that precon's list is filed under (`preconKey`). */
+  precon_id?: string | null;
   /** The bracket the owner declares (1-5). */
   bracket: number | null;
   /** Commander Spellbook's estimate for the current version, once it has answered. */
