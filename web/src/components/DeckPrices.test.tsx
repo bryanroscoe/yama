@@ -72,9 +72,10 @@ describe("a deck's two totals", () => {
     expect(tile).toContain("<b>$2,009.00</b>");
     expect(tile).toContain("$4.25, partial cheapest");
     expect(singlesSourceLine([value], [atIts])).toBe("Deck prices are what the singles cost at each deck's printings, then at the cheapest printings: TCGplayer market via Scryfall, Oct 25 to Oct 26. Partial means some cards have no price.");
-    expect(valueTile({ singles_value: value, printings_value: atIts })).toEqual({ big: "$2,009.00", note: "At its printings. $4.25 at the cheapest, partial (2 without a price). TCGplayer market via Scryfall, Oct 26" });
+    // Both totals' dates, the older one's too.
+    expect(valueTile({ singles_value: value, printings_value: { ...atIts, oldest_date: "2026-10-20" } })).toEqual({ big: "$2,009.00", note: "At its printings. $4.25 at the cheapest, partial (2 without a price). TCGplayer market via Scryfall, Oct 20 to Oct 26" });
     // A server from before both totals: the cheapest alone, labelled so.
-    expect(valueTile({ singles_value: value })).toEqual({ big: "$4.25", note: "At the cheapest printings, partial (2 without a price). TCGplayer market via Scryfall, Oct 26" });
+    expect(valueTile({ singles_value: value })).toEqual({ big: "$4.25", note: "At the cheapest printings, partial (2 without a price). TCGplayer market via Scryfall, Oct 25 to Oct 26" });
     // Unknown stays unknown, never $0.
     expect(valueTile({ singles_value: { ...value, usd: null }, printings_value: { ...atIts, usd: null } }).big).toBe("No price");
   });

@@ -143,6 +143,13 @@ export function DeckCardsTab({
     const d = r.entry.cheapest_printing?.date;
     return d && newest && d < newest ? shortDate(d) : null;
   };
+  // A line at its printings names its own date when it's older than the newest of the deck's
+  // prices (both totals), as a cheapest price older than the rest does.
+  const newestOfAll = [newest, ...rows.map((r) => r.entry.at_printings?.date)].filter((d): d is string => !!d).sort().at(-1) ?? null;
+  const olderAt = (r: CardRow) => {
+    const d = r.entry.at_printings?.date;
+    return d && newestOfAll && d < newestOfAll ? shortDate(d) : null;
+  };
   const label = (r: CardRow) => {
     const n = copiesShown(r, show);
     return `${n > 1 ? `${n} ` : ""}${r.entry.name}${r.need && !plain ? `, need ${r.need}` : ""}${r.proxy && !r.real ? ", proxy" : ""}${outAt.has(r.entry.name) ? `, out at Bracket ${atBracket}` : ""}${r.entry.card?.reserved === true ? ", Reserve List" : ""}`;
@@ -327,7 +334,7 @@ export function DeckCardsTab({
                           {r.entry.at_printings ? (
                             <>
                               {r.entry.at_printings.usd != null ? usd(r.entry.at_printings.usd) : <span className="dim">No price</span>}
-                              <span className="dim cards-older"> {linePrintings(r.entry.at_printings)}</span>
+                              <span className="dim cards-older"> {linePrintings(r.entry.at_printings)}{olderAt(r) ? `, ${olderAt(r)}` : ""}</span>
                             </>
                           ) : null}
                         </td>

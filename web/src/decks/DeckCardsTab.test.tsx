@@ -65,6 +65,21 @@ describe("the Cards tab's total", () => {
     expect(tab("proxy")).toMatch(/class="cards-total"><b class="num">\$1\.00</);
   });
 
+  it("prices each line at its printings in the Table view, naming an older date", () => {
+    const line = (usd: number, date: string) => ({ usd, unpriced: 0, date, printings: [{ qty: 1, set_code: "lea", collector_number: "270", finish: "nonfoil", from: "owned", usd_each: usd }], cheapest_copies: 0 });
+    const priced = {
+      ...deck,
+      cards: [
+        entry("Sol Ring", "Artifact", 1, { cheapest_printing: { scryfall_id: "x", set_code: "cmm", set_name: "Commander Masters", collector_number: "1", date: "2026-11-11" }, at_printings: line(2000, "2026-11-11") }),
+        entry("Mox Pearl", "Artifact", 0, { cheapest_printing: { scryfall_id: "x", set_code: "cmm", set_name: "Commander Masters", collector_number: "1", date: "2026-11-11" }, at_printings: line(4000, "2026-11-09") }),
+      ],
+    } as unknown as DeckView;
+    const html = renderToStaticMarkup(<DeckCardsTab deck={priced} controls={controls("table")} outAt={new Set()} atBracket={null} status={() => null} onOpen={() => {}} />);
+    expect(html).toContain(">At its printing</th>");
+    expect(html).toContain("$2,000.00<span class=\"dim cards-older\"> LEA 270</span>");
+    expect(html).toContain("$4,000.00<span class=\"dim cards-older\"> LEA 270, Nov 9</span>");
+  });
+
   it("names the printings a line's price at its printings counts", () => {
     const p = (set: string, n: string, finish = "nonfoil") => ({ qty: 1, set_code: set, collector_number: n, finish, from: "owned", usd_each: 1 });
     expect(linePrintings({ usd: 19.25, unpriced: 0, date: "2026-12-08", printings: [p("unf", "235", "foil")], cheapest_copies: 29 })).toBe("UNF 235, foil and 29 at the cheapest");

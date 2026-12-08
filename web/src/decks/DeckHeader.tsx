@@ -6,7 +6,7 @@ import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { api, type ConfigurationRef, type DeckSummary, type DeckView } from "../api";
 import { bracketName } from "../components/Bracket";
-import { neededCost } from "../components/DeckPrices";
+import { neededCost, priceDates } from "../components/DeckPrices";
 import { MenuSeparator, MoreMenu } from "../components/MoreMenu";
 import { Button, ErrorText } from "../components/ui";
 import { configurationLabel, legacyConfiguration } from "./buildCatalog";
@@ -49,8 +49,9 @@ export function valueTile(deck: Pick<DeckView, "singles_value" | "printings_valu
   const cheap = deck.singles_value;
   const at = deck.printings_value;
   const partial = (v: { usd: number | null; unpriced_copies: number } | undefined) => (v?.usd != null && v.unpriced_copies > 0 ? `, partial (${v.unpriced_copies} without a price)` : "");
-  const day = at?.newest_date ?? cheap?.newest_date;
-  const source = day ? `${cheap?.source || at?.source}, ${shortDate(day)}` : "Market, singles";
+  // Both totals' dates: either may be older than the other.
+  const dates = priceDates([cheap, at]);
+  const source = dates ? `${cheap?.source || at?.source}, ${dates}` : "Market, singles";
   if (!at) {
     return { big: cheap?.usd != null ? usd(cheap.usd) : "No price", note: [`At the cheapest printings${partial(cheap)}`, source].join(". ") };
   }
