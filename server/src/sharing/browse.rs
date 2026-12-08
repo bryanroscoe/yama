@@ -130,9 +130,73 @@ struct PreconList {
     cards: Vec<(Option<String>, String)>,
 }
 
-async fn precon_lists(pool: &SqlitePool) -> AppResult<Vec<PreconList>> {
+/// Every precon's own cards, with an index from each card (by oracle id and by lower-case name)
+/// to the precon cards it is, so matching a list costs its own hundred lookups rather than one
+/// per card of every precon.
+pub(crate) struct PreconLists {
+    lists: Vec<PreconList>,
+    by_id: HashMap<String, Vec<(usize, usize)>>,
+    by_name: HashMap<String, Vec<(usize, usize)>>,
+}
+
+impl PreconLists {
+    fn new(lists: Vec<PreconList>) -> Self {
+        let mut by_id: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
+        let mut by_name: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
+        // Lists too short to tell a precon from a pile of staples never match, so they aren't indexed.
+        for (p, list) in lists.iter().enumerate().filter(|(_, l)| l.cards.len() >= 30) {
+            for (c, (id, name)) in list.cards.iter().enumerate() {
+                if let Some(id) = id {
+                    by_id.entry(id.clone()).or_default().push((p, c));
+                }
+                by_name.entry(name.clone()).or_default().push((p, c));
+            }
+        }
+        Self { lists, by_id, by_name }
+    }
+
+    /// The precon a list reads as started from: the one with the most of its own cards still in
+    /// the list, if that is at least [`PRECON_SHARE`] of them. A brew that merely shares staples
+    /// with a precon doesn't reach it; a precon with its upgrades swapped in does. The answer is
+    /// the id the precon is filed under (`same_list_as`, else its own).
+    pub(crate) fn started_from(&self, cards: &[DeckCard]) -> Option<String> {
+        // Each precon card the list holds, once, whether found by its oracle id or its name.
+        let mut kept_cards: HashSet<(usize, usize)> = HashSet::new();
+        for c in cards.iter().filter(|c| c.board != Board::Side && c.qty > 0) {
+            kept_cards.extend(self.by_id.get(&c.oracle_id).into_iter().flatten().copied());
+            kept_cards.extend(self.by_name.get(&c.name.to_lowercase()).into_iter().flatten().copied());
+        }
+        let mut kept: HashMap<usize, usize> = HashMap::new();
+        for (p, _) in kept_cards {
+            *kept.entry(p).or_default() += 1;
+        }
+        kept.into_iter()
+            .map(|(p, n)| (n, &self.lists[p]))
+            .filter(|(n, p)| *n as f64 >= p.cards.len() as f64 * PRECON_SHARE)
+            // The most kept; between equals, the first by id, so the answer doesn't move.
+            .max_by(|(a, pa), (b, pb)| a.cmp(b).then_with(|| pb.id.cmp(&pa.id)))
+            .map(|(_, p)| p.id.clone())
+    }
+}
+
+/// The precon lists as last read, and what they were read from (see [`precon_lists`]).
+static PRECON_LISTS: std::sync::Mutex<Option<(String, std::sync::Arc<PreconLists>)>> = std::sync::Mutex::new(None);
+
+/// Every precon's own cards, indexed. Read again only when the precon table has changed (its
+/// rows, their import times or the size of their lists), since the Decks page asks on every load.
+pub(crate) async fn precon_lists(pool: &SqlitePool) -> AppResult<std::sync::Arc<PreconLists>> {
+    let (rows, imported, size, ids): (i64, String, i64, String) = sqlx::query_as(
+        "SELECT COUNT(*), IFNULL(MAX(imported_at), ''), IFNULL(SUM(length(cards)), 0), IFNULL(group_concat(id || '=' || IFNULL(same_list_as, ''), ','), '') FROM precons",
+    )
+    .fetch_one(pool)
+    .await?;
+    let key = format!("{rows}/{imported}/{size}/{}", crate::util::sha256_hex(&ids));
+    let kept = PRECON_LISTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, _)| *k == key).map(|(_, lists)| lists.clone());
+    if let Some(lists) = kept {
+        return Ok(lists);
+    }
     let rows: Vec<(String, String, Option<String>)> = sqlx::query_as("SELECT id, cards, same_list_as FROM precons ORDER BY id").fetch_all(pool).await?;
-    Ok(rows
+    let lists = rows
         .into_iter()
         .filter_map(|(id, cards, same)| {
             let cards: Vec<serde_json::Value> = serde_json::from_str(&cards).ok()?;
@@ -145,27 +209,10 @@ async fn precon_lists(pool: &SqlitePool) -> AppResult<Vec<PreconList>> {
                 .collect();
             Some(PreconList { id: same.unwrap_or(id), cards })
         })
-        .collect())
-}
-
-/// The precon a list reads as started from: the one with the most of its own cards still in the
-/// list, if that is at least [`PRECON_SHARE`] of them. A brew that merely shares staples with a
-/// precon doesn't reach it; a precon with its upgrades swapped in does.
-fn started_from(cards: &[DeckCard], precons: &[PreconList]) -> Option<String> {
-    let in_deck: Vec<&DeckCard> = cards.iter().filter(|c| c.board != Board::Side && c.qty > 0).collect();
-    let ids: HashSet<&str> = in_deck.iter().map(|c| c.oracle_id.as_str()).collect();
-    let names: HashSet<String> = in_deck.iter().map(|c| c.name.to_lowercase()).collect();
-    precons
-        .iter()
-        .filter(|p| p.cards.len() >= 30)
-        .map(|p| {
-            let kept = p.cards.iter().filter(|(id, name)| id.as_deref().is_some_and(|id| ids.contains(id)) || names.contains(name)).count();
-            (kept, p)
-        })
-        .filter(|(kept, p)| *kept as f64 >= p.cards.len() as f64 * PRECON_SHARE)
-        // The most kept; between equals, the first by id, so the answer doesn't move.
-        .max_by(|(a, pa), (b, pb)| a.cmp(b).then_with(|| pb.id.cmp(&pa.id)))
-        .map(|(_, p)| p.id.clone())
+        .collect();
+    let lists = std::sync::Arc::new(PreconLists::new(lists));
+    *PRECON_LISTS.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, lists.clone()));
+    Ok(lists)
 }
 
 /// Make (or make again) the kept face of every listed deck's current version that has none, or
@@ -206,7 +253,7 @@ async fn faces_due(pool: &SqlitePool, old: &str) -> AppResult<Vec<String>> {
 }
 
 /// Read one version's face from its cards and keep it.
-async fn make_face(pool: &SqlitePool, version: &str, precons: &[PreconList]) -> AppResult<()> {
+async fn make_face(pool: &SqlitePool, version: &str, precons: &PreconLists) -> AppResult<()> {
     {
         let face = deck_face(pool, Some(version)).await?;
         let cards = crate::decks::load_version_cards(pool, version).await?;
@@ -228,7 +275,7 @@ async fn make_face(pool: &SqlitePool, version: &str, precons: &[PreconList]) -> 
         .bind(art_url)
         .bind(art_artist)
         .bind(art_card)
-        .bind(started_from(&cards, precons))
+        .bind(precons.started_from(&cards))
         .bind(now())
         .execute(pool)
         .await?;

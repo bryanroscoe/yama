@@ -112,6 +112,15 @@ describe("sorting", () => {
     expect(names(DECKS, { sort: "record" })).toEqual(["Omo Lands", "atraxa counters", "Éowyn Humans", "Krenko"]);
   });
 
+  it("sorts by the simulated win rate of the precon each deck was started from, decks without one last", () => {
+    const rates: Record<string, number> = { "Omo Lands": 0.21, Krenko: 0.3 };
+    const byPrecon = arrangeDecks(DECKS, { ...ANY, sort: "precon" }, (d) => rates[d.name] ?? null).map((g) => g.main.name);
+    expect(byPrecon).toEqual(["Krenko", "Omo Lands", "atraxa counters", "Éowyn Humans"]);
+    // With no rates in yet, the sort is by name.
+    expect(names(DECKS, { sort: "precon" })).toEqual(["atraxa counters", "Éowyn Humans", "Krenko", "Omo Lands"]);
+    expect(readFilter(new URLSearchParams("sort=precon")).sort).toBe("precon");
+  });
+
   it("doesn't reorder the list it was given", () => {
     const before = DECKS.map((g) => g.main.name);
     arrangeDecks(DECKS, { ...ANY, sort: "record" });

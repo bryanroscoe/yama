@@ -11,7 +11,7 @@ const COLORS = ["W", "U", "B", "R", "G"] as const;
 /** The change that takes every filter off and leaves the sort. */
 export const CLEARED: Partial<DeckFilter> = { q: "", folder: null, colors: "", bracket: "" };
 
-export function DeckIndexTools({ filter, onChange, folders, hasUnfiled, shown, total }: {
+export function DeckIndexTools({ filter, onChange, folders, hasUnfiled, shown, total, sorts = SORTS }: {
   filter: DeckFilter;
   /** What changed. `typing`: a keystroke in the search, which shouldn't add a step to Back. */
   onChange: (change: Partial<DeckFilter>, typing?: boolean) => void;
@@ -21,6 +21,8 @@ export function DeckIndexTools({ filter, onChange, folders, hasUnfiled, shown, t
   hasUnfiled: boolean;
   shown: number;
   total: number;
+  /** The sorts offered (all of them unless the page leaves one out). */
+  sorts?: typeof SORTS;
 }) {
   const toggle = (k: string) => {
     const on = filter.colors.includes(k) ? filter.colors.replace(k, "") : filter.colors + k;
@@ -82,7 +84,7 @@ export function DeckIndexTools({ filter, onChange, folders, hasUnfiled, shown, t
         </Field>
         <div className="deck-index-sort">
           <span className="deck-index-label" id="deck-index-sort">Sort by</span>
-          <Segmented<DeckSort> compact labelledBy="deck-index-sort" value={filter.sort} onChange={(sort) => onChange({ sort })} options={SORTS} />
+          <Segmented<DeckSort> compact labelledBy="deck-index-sort" value={filter.sort} onChange={(sort) => onChange({ sort })} options={sorts} />
         </div>
       </div>
       {/* Always here, so a screen reader hears the count when a filter first narrows the list. */}

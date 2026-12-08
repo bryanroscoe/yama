@@ -37,7 +37,8 @@ import { PublicDefaultBanner } from "../decks/PublicDefaultPrompt";
 import { MythicSend, MythicSendButton } from "../bridges/mythic/MythicDeck";
 import { copiesWhere } from "../decks/checkTargets";
 import { groupConfigurations } from "../decks/configurations";
-import { arrangeDecks, folderOf, foldersOf, isFiltered, readFilter, writeFilter, type DeckFilter } from "../decks/deckIndex";
+import { arrangeDecks, folderOf, foldersOf, isFiltered, readFilter, SORTS, writeFilter, type DeckFilter } from "../decks/deckIndex";
+import { usePreconRates, type PreconRate } from "../decks/preconRates";
 import { CLEARED, DeckIndexTools } from "../decks/DeckIndexTools";
 import { DeckSettings } from "../decks/DeckSettings";
 import { DeckAbout, EditDescription } from "../decks/DeckDescription";
@@ -141,7 +142,12 @@ export function DecksPage() {
   const groups = useMemo(() => groupConfigurations(decks.data ?? []), [decks.data]);
   const mains = useMemo(() => groups.map((g) => g.main), [groups]);
   const folders = useMemo(() => foldersOf(mains), [mains]);
-  const shown = useMemo(() => arrangeDecks(groups, filter), [groups, filter]);
+  const byPrecon = filter.sort === "precon";
+  const rates = usePreconRates(byPrecon);
+  const rateOf = (d: Pick<DeckSummary, "precon_id">): PreconRate | null => (d.precon_id ? rates.get(d.precon_id) ?? null : null);
+  const shown = useMemo(() => arrangeDecks(groups, filter, (d) => (d.precon_id ? rates.get(d.precon_id)?.rate ?? null : null)), [groups, filter, rates]);
+  // Offered once a deck reads as started from a precon (or while the address asks for it).
+  const sorts = useMemo(() => SORTS.filter((s) => s.value !== "precon" || byPrecon || mains.some((d) => d.precon_id)), [mains, byPrecon]);
   const { collects } = useCollects(!!decks.data?.some((d) => (d.owned ?? 0) + (d.proxies ?? 0) > 0));
   if (precon) return <Navigate to={`/decks/import?precon=${encodeURIComponent(precon)}`} replace />;
   // Once shown the tools stay, so clearing a search doesn't take the box away mid-typing. A short
@@ -186,7 +192,13 @@ export function DecksPage() {
         </EmptyState>
       )}
       {decks.data && tools.current && (
-        <DeckIndexTools filter={filter} onChange={change} folders={folders} hasUnfiled={mains.some((d) => folderOf(d) === null)} shown={shown.length} total={groups.length} />
+        <DeckIndexTools filter={filter} onChange={change} folders={folders} hasUnfiled={mains.some((d) => folderOf(d) === null)} shown={shown.length} total={groups.length} sorts={sorts} />
+      )}
+      {byPrecon && shown.length > 0 && (
+        <p className="small dim deck-tiles-note">
+          By the model win rate of the stock precon each deck was started from, as the Precons table rates it, not of your own list. Decks not started from a rated
+          precon are last.
+        </p>
       )}
       {groups.length > 0 && shown.length === 0 && (
         <EmptyState variant="boxed" action={<Button onClick={() => change(CLEARED)}>Clear filters</Button>}>
@@ -199,7 +211,7 @@ export function DecksPage() {
         {shown.map(({ main }) => (
           <li key={main.id}>
             {/* The folder shows on each tile unless the list is already down to one folder. */}
-            <DeckTile d={main} folder={filter.folder === null ? folderOf(main) : null} collects={collects} />
+            <DeckTile d={main} folder={filter.folder === null ? folderOf(main) : null} collects={collects} precon={byPrecon ? rateOf(main) : null} />
           </li>
         ))}
       </ul>
@@ -214,7 +226,7 @@ export function DecksPage() {
 
 const SHARED_LABEL: Record<string, string> = { link: "Link only", public: "Public" };
 
-function DeckTile({ d, folder = null, collects }: { d: DeckSummary; folder?: string | null; collects: boolean }) {
+function DeckTile({ d, folder = null, collects, precon = null }: { d: DeckSummary; folder?: string | null; collects: boolean; precon?: PreconRate | null }) {
   const status = tileStatus(d, collects);
   const played = record(d);
   return (
@@ -240,6 +252,11 @@ function DeckTile({ d, folder = null, collects }: { d: DeckSummary; folder?: str
             <span>{status.text}</span>
           )}
           {played && <span className="deck-record">{played}</span>}
+          {precon && (
+            <span className="deck-precon-rate" title={`${precon.name}, stock list: ${pct(precon.rate, 1)} model win rate in 4-player pods, ${plural(precon.games, "simulated game")}`}>
+              Precon {pct(precon.rate, 1)}
+            </span>
+          )}
           {folder && <span className="deck-folder">In {folder}</span>}
           {SHARED_LABEL[d.visibility] && <span className="deck-shared">{SHARED_LABEL[d.visibility]}</span>}
         </span>

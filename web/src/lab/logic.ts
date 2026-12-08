@@ -504,6 +504,10 @@ export interface PreconFilter {
   colors: string;
   mode: ColorMode;
   year: number | null;
+  /** One set's code, or null for every set. */
+  set?: string | null;
+  /** Only these precons (by `preconKey`): the ones you own. Null or missing for all of them. */
+  owned?: ReadonlySet<string> | null;
 }
 
 /** Whether a colour identity fits the chosen colours ("C" = colourless). */
@@ -526,6 +530,8 @@ export function filterPrecons(list: PreconItem[], f: PreconFilter): PreconItem[]
   const q = f.q.trim().toLowerCase();
   return list.filter((p) => {
     if (f.year != null && year(p.released) !== f.year) return false;
+    if (f.set && p.set_code !== f.set) return false;
+    if (f.owned && !f.owned.has(preconKey(p))) return false;
     if (!identityMatches(p.color_identity, f.colors, f.mode)) return false;
     if (!q) return true;
     const alternatives = p.upgradeability?.alternatives ?? [];
@@ -585,6 +591,32 @@ export const DEFAULT_DESC: Record<SortKey, boolean> = {
 
 export function yearsOf(list: PreconItem[]): number[] {
   return [...new Set(list.map((p) => year(p.released)).filter((y): y is number => y != null))].sort((a, b) => b - a);
+}
+
+/** Every set the precons come from, newest first (then by name): its code, name and how many precons. */
+export function setsOf(list: PreconItem[]): { code: string; name: string; count: number }[] {
+  const sets = new Map<string, { code: string; name: string; count: number; released: string }>();
+  for (const p of list) {
+    const s = sets.get(p.set_code) ?? { code: p.set_code, name: p.set_name ?? p.set_code, count: 0, released: "" };
+    s.count += 1;
+    if (p.released && p.released > s.released) s.released = p.released;
+    sets.set(p.set_code, s);
+  }
+  return [...sets.values()]
+    .sort((a, b) => b.released.localeCompare(a.released) || a.name.localeCompare(b.name))
+    .map(({ code, name, count }) => ({ code, name, count }));
+}
+
+/** The id a precon's list is filed under: an earlier precon with the same hundred cards, else its
+ *  own. A deck reads as started from this id (the server's `started_from`, `precon_id` on a deck). */
+export function preconKey(p: Pick<PreconItem, "id" | "same_list_as">): string {
+  return p.same_list_as ?? p.id;
+}
+
+/** The precons your decks read as started from (by `preconKey`). A deck marked as planned isn't
+ *  one you own, so its precon isn't either. */
+export function ownedPrecons(decks: { precon_id?: string | null; acquisition_status?: string | null }[]): Set<string> {
+  return new Set(decks.filter((d) => d.acquisition_status !== "planned").flatMap((d) => (d.precon_id ? [d.precon_id] : [])));
 }
 
 // ── deck lists ───────────────────────────────────────────────────────────────

@@ -310,6 +310,33 @@ async fn a_precons_page_lists_the_public_decks_started_from_it() {
 }
 
 #[tokio::test]
+async fn your_decks_say_which_precon_they_started_from_whoever_can_see_them() {
+    let (app, pool) = app().await;
+    seed_cards(&pool).await;
+    let ann = user(&pool, "ann@example.com").await;
+    // Private decks too: this is for their owner's own lists (the Precons page's "Only precons
+    // you own", the Decks page's sort by the precon's simulated win rate), not the public listing.
+    deck(&app, &pool, &ann, "Upgraded goblins", krenko_list(29), "private", "2026-11-02T00:00:00Z").await;
+    deck(&app, &pool, &ann, "Goblin brew", krenko_list(5), "private", "2026-11-03T00:00:00Z").await;
+    let started = async || {
+        let (status, body) = send(&app, Method::GET, "/api/decks", Some(&ann.1), None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let mut out: Vec<(String, Value)> = body.as_array().unwrap().iter().map(|d| (d["name"].as_str().unwrap().to_string(), d["precon_id"].clone())).collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    };
+    assert_eq!(started().await, [("Goblin brew".to_string(), Value::Null), ("Upgraded goblins".to_string(), json!("goblin-precon"))]);
+    // A new import of the precon lists is read again: the same cards filed under another precon
+    // (an earlier printing with the same hundred cards) answer with that one.
+    sqlx::query("INSERT INTO precons(id,lab_id,name,set_code,commanders,color_identity,cards,source,content_sha256,imported_at) SELECT 'goblin-first','precons/goblin-first','Goblin First',set_code,commanders,color_identity,cards,source,content_sha256,imported_at FROM precons WHERE id = 'goblin-precon'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE precons SET same_list_as = 'goblin-first' WHERE id = 'goblin-precon'").execute(&pool).await.unwrap();
+    assert_eq!(started().await[1], ("Upgraded goblins".to_string(), json!("goblin-first")));
+}
+
+#[tokio::test]
 async fn the_commander_ranking_counts_public_decks_per_commander() {
     let (app, pool) = app().await;
     seed_cards(&pool).await;

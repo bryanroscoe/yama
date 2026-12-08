@@ -394,6 +394,10 @@ struct DeckSummary {
     wins: i64,
     #[sqlx(skip)]
     draws: i64,
+    /// The precon the current list reads as started from (the same rule as Browse's "started
+    /// from": at least half the precon's own cards still in it), by the id it is filed under.
+    #[sqlx(skip)]
+    precon_id: Option<String>,
 }
 
 async fn list_decks(State(st): State<AppState>, CurrentUser(user): CurrentUser) -> AppResult<Json<Vec<DeckSummary>>> {
@@ -445,12 +449,14 @@ async fn list_decks(State(st): State<AppState>, CurrentUser(user): CurrentUser) 
     .into_iter()
     .map(|(id, ci, art, artist)| (id, (ci, art, artist)))
     .collect();
+    let precons = crate::sharing::browse::precon_lists(&st.pool).await?;
     for d in &mut decks {
         d.estimate = d.current_version_id.as_ref().and_then(|v| estimates.remove(v));
         (d.games, d.wins, d.draws) = results.get(&d.id).copied().unwrap_or_default();
         let Some(cards) = d.current_version_id.as_ref().and_then(|v| cards_by_version.get(v)) else { continue };
         d.singles_value = crate::deck_prices::singles(&serde_json::to_value(cards).map_err(anyhow::Error::from)?, &market_prices);
         d.card_count = cards.iter().filter(|c| c.board != Board::Side).map(|c| c.qty).sum();
+        d.precon_id = precons.started_from(cards);
         for c in cards.iter().filter(|c| c.board != Board::Side) {
             let (have, proxies) = owned.get(&c.oracle_id).copied().unwrap_or_default();
             let real = c.qty.min(have);

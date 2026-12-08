@@ -34,11 +34,13 @@ import {
   identityQuery,
   logScale,
   moreOften,
+  ownedPrecons,
   pct,
   points,
   pointsRange,
   pointsWord,
   rateCeiling,
+  setsOf,
   simDetails,
   simLabel,
   sortPrecons,
@@ -193,6 +195,31 @@ describe("the precon table", () => {
     expect(filterPrecons(list, { q: "spores", colors: "", mode: "includes", year: null }).map((p) => p.id)).toEqual(["spore-tide"]);
     expect(filterPrecons(list, { q: "", colors: "G", mode: "includes", year: 2024 }).map((p) => p.id)).toEqual(["spore-tide"]);
     expect(yearsOf(list)).toEqual([2025, 2024]);
+  });
+
+  it("filters by set and by the precons you own, a reprint by the list it is filed under", () => {
+    const list = [
+      precon("counterpunch", { set_code: "PIP", set_name: "Fallout", released: "2024-03-08" }),
+      precon("spore-tide", { set_code: "MOC", set_name: "March of the Machine", released: "2023-04-21" }),
+      precon("spore-tide-reprint", { set_code: "PIP", set_name: "Fallout", released: "2024-03-08", same_list_as: "spore-tide" }),
+    ];
+    const f = { q: "", colors: "", mode: "includes" as const, year: null };
+    expect(filterPrecons(list, { ...f, set: "PIP" }).map((p) => p.id)).toEqual(["counterpunch", "spore-tide-reprint"]);
+    expect(filterPrecons(list, { ...f, set: null }).length).toBe(3);
+    const owned = ownedPrecons([
+      { precon_id: "spore-tide", acquisition_status: null },
+      { precon_id: "counterpunch", acquisition_status: "planned" },
+      { precon_id: null, acquisition_status: "owned" },
+      {},
+    ]);
+    expect([...owned]).toEqual(["spore-tide"]);
+    expect(filterPrecons(list, { ...f, owned }).map((p) => p.id)).toEqual(["spore-tide", "spore-tide-reprint"]);
+    expect(filterPrecons(list, { ...f, owned, set: "PIP" }).map((p) => p.id)).toEqual(["spore-tide-reprint"]);
+    expect(filterPrecons(list, { ...f, owned: new Set() })).toEqual([]);
+    expect(setsOf(list)).toEqual([
+      { code: "PIP", name: "Fallout", count: 2 },
+      { code: "MOC", name: "March of the Machine", count: 1 },
+    ]);
   });
 
   it("sorts with missing values last either way", () => {

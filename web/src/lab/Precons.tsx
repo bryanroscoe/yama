@@ -10,6 +10,7 @@ import { WinBar, winCeiling } from "../components/Crop";
 import { Button, CheckRow, Details, EmptyState, ErrorText, Loading, Pips } from "../components/ui";
 import { usePlan } from "../plan/store";
 import type { PreconItem, PreconList, Rating, RunLabel, RunListItem } from "./api";
+import type { DeckSummary } from "../api";
 import { LabHead } from "./LabLayout";
 import { ConfidenceMark } from "./confidence";
 import {
@@ -20,6 +21,7 @@ import {
   engineName,
   filterPrecons,
   identityMatches,
+  ownedPrecons,
   pct,
   pctRange,
   shortHash,
@@ -29,6 +31,7 @@ import {
   sortPrecons,
   splitUnjudged,
   strengthText,
+  setsOf,
   year,
   yearsOf,
   type ColorMode,
@@ -125,14 +128,27 @@ function useMyLists(): MyList[] {
   }, [runs.data, plan.bundle]);
 }
 
+/** The precons your decks were started from, or null until your decks are in (or when signed out). */
+function useOwnedPrecons(): Set<string> | null {
+  const signedIn = !!useMe().data;
+  const decks = useQuery({ queryKey: ["decks"], queryFn: ({ signal }) => api<DeckSummary[]>("/api/decks", { signal }), enabled: signedIn });
+  return useMemo(() => (decks.data ? ownedPrecons(decks.data) : null), [decks.data]);
+}
+
 export function PreconsPage() {
   const precons = usePrecons();
   const myLists = useMyLists();
+  const ownedSet = useOwnedPrecons();
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   const colors = params.get("c") ?? "";
   const mode = (params.get("m") ?? "includes") as ColorMode;
   const yr = params.get("y") ? Number(params.get("y")) : null;
+  const setCode = params.get("set") || null;
+  // "Only precons you own": the ones your decks were started from. Until your decks are in, none
+  // are known, so the filter shows nothing rather than every precon.
+  const onlyOwned = params.get("own") === "1";
+  const owned = onlyOwned ? (ownedSet ?? new Set<string>()) : null;
   const sort = (params.get("s") ?? "rank") as SortKey;
   const desc = params.has("d") ? params.get("d") === "1" : DEFAULT_DESC[sort];
   const tenPlus = params.get("g") === "10";
@@ -144,7 +160,7 @@ export function PreconsPage() {
   const starting = params.get("start") === "1";
   // Phones keep the colour, year and sort controls folded until asked for (or in use).
   const [moreOpen, setMoreOpen] = useState(false);
-  const filtering = !!colors || yr != null || tenPlus || hideUnjudged || params.has("s") || params.has("d");
+  const filtering = !!colors || yr != null || !!setCode || onlyOwned || tenPlus || hideUnjudged || params.has("s") || params.has("d");
 
   const set = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params);
@@ -161,10 +177,10 @@ export function PreconsPage() {
   const run = precons.data?.run ?? null;
   const rows = useMemo(
     () =>
-      sortPrecons(filterPrecons(all, { q, colors, mode, year: yr }), sort, desc).filter(
+      sortPrecons(filterPrecons(all, { q, colors, mode, year: yr, set: setCode, owned }), sort, desc).filter(
         (p) => (!tenPlus || (p.rating?.games ?? 0) >= FEW) && (!hideUnjudged || !cantJudge(p.rating?.confidence)),
       ),
-    [all, q, colors, mode, yr, sort, desc, tenPlus, hideUnjudged],
+    [all, q, colors, mode, yr, setCode, owned, sort, desc, tenPlus, hideUnjudged],
   );
   // Sorted by what the simulation says, the decks it can't judge go last, under their own heading.
   const simSort = SIM_SORTS.includes(sort);
@@ -178,17 +194,20 @@ export function PreconsPage() {
       (!colors || (m.identity != null && identityMatches(m.identity, colors, mode))) &&
       (!tenPlus || m.rating.games >= FEW) &&
       (!hideUnjudged || !cantJudge(m.rating.confidence)) &&
-      yr == null,
+      yr == null &&
+      !setCode,
   );
   // One axis for every row, so filtering never rescales the bars.
   const max = useMemo(() => winCeiling([...all.map((p) => p.rating?.p4_hi), ...myLists.map((m) => m.rating.p4_hi)], 0.5), [all, myLists]);
   const years = useMemo(() => yearsOf(all), [all]);
+  const sets = useMemo(() => setsOf(all), [all]);
+  const setName = setCode ? (sets.find((x) => x.code === setCode)?.name ?? setCode) : null;
   const rated = all.filter((p) => p.rating).length;
   const few = all.filter((p) => p.rating && p.rating.games < FEW).length;
   const real = all.find((p) => p.playgroup?.source)?.playgroup;
   const unjudgedAll = all.filter((p) => cantJudge(p.rating?.confidence)).length;
   const doubtfulAll = all.filter((p) => p.rating?.confidence?.level === "doubtful").length;
-  const hidden = hideUnjudged ? sortPrecons(filterPrecons(all, { q, colors, mode, year: yr }), sort, desc).length - rows.length : 0;
+  const hidden = hideUnjudged ? filterPrecons(all, { q, colors, mode, year: yr, set: setCode, owned }).length - rows.length : 0;
 
   // No count, filters or table until the list is in: a count from nothing would be made up.
   if (!precons.data) {
@@ -248,6 +267,15 @@ export function PreconsPage() {
             </option>
           ))}
         </select>
+        <select className="lab-select" value={setCode ?? ""} onChange={(e) => set({ set: e.target.value })} aria-label="Set">
+          <option value="">Any set</option>
+          {sets.map((x) => (
+            <option key={x.code} value={x.code}>
+              {x.name} ({x.count})
+            </option>
+          ))}
+          {setCode && !sets.some((x) => x.code === setCode) && <option value={setCode}>{setCode}</option>}
+        </select>
         <select className="lab-select" value={sort} onChange={(e) => set({ s: e.target.value, d: null })} aria-label="Sort by">
           {SORTS.map((s) => (
             <option key={s.key} value={s.key}>
@@ -258,6 +286,9 @@ export function PreconsPage() {
         <Button className="lab-reverse" aria-pressed={desc !== DEFAULT_DESC[sort]} onClick={() => set({ d: desc ? "0" : "1" })}>
           Reverse
         </Button>
+        {(ownedSet != null || onlyOwned) && (
+          <CheckRow className="lab-ten" checked={onlyOwned} onChange={(e) => set({ own: e.target.checked ? "1" : null })}>Only precons you own</CheckRow>
+        )}
         <label className="lab-ten">
           <input type="checkbox" checked={tenPlus} onChange={(e) => set({ g: e.target.checked ? "10" : null })} />
           Only {FEW}+ games
@@ -273,9 +304,17 @@ export function PreconsPage() {
       </div>
       <p className="lab-count">
         {rows.length === all.length ? `${all.length} precons` : `${rows.length} of ${all.length} precons`}
+        {setName && ` from ${setName}`}
+        {onlyOwned && ", the ones your decks were started from"}
         {colors && `, ${mode === "exactly" ? "exactly" : mode === "within" ? "within" : "including"} ${identityName(colors.replace("C", "")).toLowerCase()}`}
         {hidden > 0 && `, without the ${hidden} the simulation can't judge`}
       </p>
+      {onlyOwned && ownedSet != null && rows.length === 0 && (
+        <p className="area-note">
+          {ownedSet.size === 0 ? "None of your decks reads as started from a precon." : "None of the precons your decks were started from matches the other filters."}{" "}
+          A deck counts when at least half the precon's own cards, basic lands aside, are still in it.
+        </p>
+      )}
 
       <div className="lab-table-wrap">
         <table className="lab-table">
