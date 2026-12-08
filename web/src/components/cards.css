@@ -29,6 +29,15 @@
   border-color: color-mix(in srgb, var(--cf-warn) 45%, transparent);
 }
 
+/* ── Reserve List mark (ReserveList.tsx) ─────────────────────────────────
+   White, the one accent: a card Wizards won't reprint reads apart from the dim copy tags and
+   the amber Game Changer beside it. */
+
+.tag.rl {
+  color: var(--text);
+  border-color: var(--text);
+}
+
 /* ── rulings ────────────────────────────────────────────────────────────── */
 
 .rulings {

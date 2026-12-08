@@ -15,6 +15,17 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-08-reserve-list",
+    date: "2026-12-08",
+    title: "See which cards won't be reprinted, and when each was printed",
+    items: [
+      "A card on the Reserve List, which Wizards has promised never to reprint, is marked wherever it shows: on its card page, in search results, your collection's list and pictures, a deck's list, and the scanner's strip and card sheet.",
+      "A card's page and the scanner's card sheet show its printing history: how many printings, the first and the last (\"Last printed Mar 2018, Masters 25\") and one already announced, with its date.",
+      "The Collection's filters have Reserve List only, and card search has a Reserve List chip. is:reserved works offline too.",
+    ],
+    link: { to: "/cards?q=is%3Areserved", label: "Search the Reserve List" },
+  },
+  {
     id: "2026-12-07-precon-filters",
     date: "2026-12-07",
     title: "Precons by set and the ones you own, decks by their precon's win rate",

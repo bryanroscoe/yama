@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { ago, count, fmtDate, fmtDateTime, fmtMonth, fmtTime, fmtWeekday, fmtWhen, NO_PRICE, percent, plural, priceSource, shortDate, usd, usdWhole } from "./format";
+import { ago, count, fmtDate, fmtDateTime, fmtMonth, fmtTime, fmtWeekday, fmtWhen, monthYear, NO_PRICE, percent, plural, priceSource, shortDate, usd, usdWhole } from "./format";
 
 describe("money", () => {
   it("writes dollars with cents, grouped", () => {
@@ -57,6 +57,9 @@ describe("dates", () => {
     expect(fmtDate("2026-10-08", { weekday: "short" })).toBe("Thu, Oct 8, 2026");
     expect(fmtDate("2026-10-08", { weekday: "long", year: false })).toBe("Thursday, Oct 8");
     expect(shortDate("2026-10-19")).toBe("Oct 19");
+    // A printing's month: always with its year, and nothing for no date.
+    expect(monthYear("2019-06-14")).toBe("Jun 2019");
+    expect(monthYear(null)).toBeNull();
     expect(fmtWeekday("2026-10-19")).toBe("Mon");
     expect(fmtWeekday("2026-10-19", "long")).toBe("Monday");
   });

@@ -103,6 +103,11 @@ describe("offline search", () => {
     expect(() => searchOffline(cards, "a!=guay")).toThrow("a takes : or =, not !=");
     // The Reserve List isn't a printing or a price: its reason says what is missing.
     expect(needsConnection("the Reserve List")).toBe("Searching by the Reserve List needs a connection: the copy on this device doesn't say which cards are on it.");
+    // A copy that carries the flags searches them, on or off the list.
+    const flagged = cards.map((c) => (c.n === "Sol Ring" ? { ...c, rs: true } : c));
+    expect(searchOffline(flagged, "is:reserved", "name", { reserved: true }).map((c) => c.n)).toEqual(["Sol Ring"]);
+    expect(searchOffline(flagged, "-is:reserved t:artifact", "name", { reserved: true }).map((c) => c.n)).toEqual(["Jeweled Lotus"]);
+    expect(() => searchOffline(flagged, "is:reserved", "name", { reserved: false })).toThrow(needsConnection("the Reserve List"));
     // The device has no prices or dates to sort by: those orders are the order by name.
     for (const order of ["usd", "usd_asc", "released", "released_asc"] as const) {
       expect(searchOffline(cards, "t:artifact", order).map((c) => c.n)).toEqual(["Jeweled Lotus", "Sol Ring"]);

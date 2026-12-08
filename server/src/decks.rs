@@ -2949,6 +2949,7 @@ mod tests {
             image_normal: None,
             type_line: None,
             color_identity: None,
+            reserved: None,
             treatment: Default::default(),
             unit_price_usd: None,
             price_date: None,

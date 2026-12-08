@@ -7,6 +7,8 @@ import { useState, type ReactNode } from "react";
 import { copyWords, count, finishesOf, finishName, pickFinish, shortDate, treatmentLabel, usd } from "@yama/core";
 import type { Printing } from "../api";
 import { playLine, PLAY_WORD, playTag, usePlayability } from "./playable";
+import { useCardFacts } from "./history";
+import { historyLine, ReserveMark } from "../components/ReserveList";
 import { filedFinish, priceFor, pricesOf } from "./price";
 import { laterLabel } from "./later";
 import { printingOptions } from "./printings";
@@ -325,8 +327,9 @@ function LaterCard({ a, onClose }: { a: Added; onClose: () => void }) {
 
 /**
  * One scanned card large, from its tile in the strip: the picture (tap it for full size), its
- * printing, its price in each finish it comes in, whether it sees play, and the same fixes as its
- * row in the Added list. Removing it closes the view.
+ * printing, its price in each finish it comes in, whether it sees play, whether it's on the
+ * Reserve List and its printing history, and the same fixes as its row in the Added list.
+ * Removing it closes the view.
  */
 export function ScannedCard({ a, onFix, onRetry, onClose }: { a: Added; onFix: AddedListProps["onFix"]; onRetry: AddedListProps["onRetry"]; onClose: () => void }) {
   // Card first, printing after: a row whose printing isn't settled has only that to do.
@@ -339,6 +342,10 @@ function SettledCard({ a, onFix, onRetry, onClose }: { a: Added; onFix: AddedLis
   const play = usePlayability([a.oracle_id]).get(a.oracle_id ?? "");
   const tag = playTag(play);
   const line = playLine(play);
+  // Whether it will be printed again: the Reserve List from the saved card list (or the server's
+  // answer, for a list saved before it carried the flags), and its printings from the server.
+  const facts = useCardFacts(a.oracle_id);
+  const reserved = play?.reserved === true || facts?.reserved === true;
   const price = priceFor(a.prices, a.finish);
   // Only when its finishes are known: otherwise every finish would read "no price".
   const others = a.finishes?.length ? (finishesOf({ finishes: a.finishes }) as Finish[]).filter((x) => x !== a.finish && x !== "proxy") : [];
@@ -383,6 +390,12 @@ function SettledCard({ a, onFix, onRetry, onClose }: { a: Added; onFix: AddedLis
             </p>
           )}
           {line && <p className="scan-note">{line}</p>}
+          {reserved && (
+            <p className="scan-big-rl">
+              <ReserveMark /> <span>Wizards has promised never to reprint it.</span>
+            </p>
+          )}
+          {facts?.history && <p className="scan-note scan-big-history">{historyLine(facts.history)}</p>}
         </div>
       </div>
       <EntryState a={a} f={f} />

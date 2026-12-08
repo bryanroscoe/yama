@@ -12,6 +12,7 @@ import { signInPath, useMe } from "../auth";
 import { cardDetailQuery } from "../cardDetail";
 import { isGuest } from "../guest";
 import { PriceHistory } from "../components/PriceHistory";
+import { HISTORY_COUNTS, historyCount, historyDates, RESERVE_LIST_MEANS, ReserveMark } from "../components/ReserveList";
 import { Rulings } from "../components/Rulings";
 import { Button, ButtonLink, CardThumb, ErrorText, Loading, ManaCost, Pips, ShowMore, StatusPill, Tag, ZoomableCard } from "../components/ui";
 import { usePageTitle } from "../pageTitle";
@@ -213,6 +214,7 @@ export function CardView({ oracleId, onBack, backLabel, readOnly = false, close 
   }
 
   const printings = detail.data?.printings ?? [];
+  const history = detail.data?.printing_history;
   const low = cheapest(printings);
   const mine = owned.data ?? [];
   // A proxy isn't a card you own: counted apart.
@@ -301,6 +303,7 @@ export function CardView({ oracleId, onBack, backLabel, readOnly = false, close 
               <Legality status={card.legalities.commander} />
               {canBeCommander(card) && <span className="cp-chip">Can be your commander</span>}
               {card.game_changer === true && <Tag className="gc" title="On the Commander Game Changers list, per Scryfall">Game Changer</Tag>}
+              {card.reserved === true && <ReserveMark long />}
             </div>
 
             {guest ? (
@@ -342,6 +345,25 @@ export function CardView({ oracleId, onBack, backLabel, readOnly = false, close 
                   <span className="cp-fact-note">{printings.length ? `No printing has a market price on ${shortDate(priceDate) ?? "the latest date"}` : "No printings saved on this device"}</span>
                 )}
               </div>
+              {/* Whether it will be printed again, and when it was: the first, the last and one announced. */}
+              {history && (
+                <div className="cp-fact cp-history">
+                  <span className="cp-fact-label">Printing history</span>
+                  <b className="cp-fact-big">{historyCount(history)}</b>
+                  {historyDates(history).length > 0 && (
+                    <dl className="cp-history-rows">
+                      {historyDates(history).map((r) => (
+                        <Fragment key={r.label}>
+                          <dt>{r.label}</dt>
+                          <dd>{r.value}</dd>
+                        </Fragment>
+                      ))}
+                    </dl>
+                  )}
+                  {card.reserved === true && <span className="cp-history-rl">{RESERVE_LIST_MEANS}</span>}
+                  <span className="cp-fact-note">{HISTORY_COUNTS}</span>
+                </div>
+              )}
             </div>
 
             )}

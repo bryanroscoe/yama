@@ -81,3 +81,16 @@ describe("the Cards tab's total", () => {
     expect(tab("all")).toMatch(/aria-expanded="false"[^>]*>View: List<\/button>/);
   });
 });
+
+describe("a Reserve List card in the deck's list (8 Dec 2026)", () => {
+  const cradle = entry("Gaea's Cradle", "Legendary Land", 0, { card: { type_line: "Legendary Land", cmc: 0, image_normal: null, reserved: true } as never });
+  const flagged = { ...deck, cards: [...deck.cards, cradle] } as DeckView;
+  const tab = (view: CardView) => renderToStaticMarkup(<DeckCardsTab deck={flagged} controls={controls(view)} outAt={new Set()} atBracket={null} status={() => null} onOpen={() => {}} />);
+
+  it("is marked in the pictures, list and table, and named in every card's label", () => {
+    for (const view of ["pictures", "list", "table"] as const) expect(tab(view).match(/card-chip rl"[^>]*>Reserve List</g), view).toHaveLength(1);
+    // The stacks show only name bars: there the label says it.
+    expect(tab("stacks")).not.toContain("card-chip rl");
+    expect(tab("stacks")).toContain(`aria-label="Gaea&#x27;s Cradle, Reserve List"`);
+  });
+});

@@ -81,7 +81,7 @@ describe("the offline card list", () => {
   });
 
   it("checks a copy with a validator daily, and one without weekly", () => {
-    const base = { format: 2, version: "v", count: 1, savedAt: "2026-11-01T00:00:00Z", checkedAt: "2026-11-01T00:00:00Z", lastModified: null };
+    const base = { format: 2, version: "v", reserved: false, count: 1, savedAt: "2026-11-01T00:00:00Z", checkedAt: "2026-11-01T00:00:00Z", lastModified: null };
     const now = Date.parse("2026-11-02T06:00:00Z");
     expect(due({ ...base, etag: '"v"' }, now)).toBe(true);
     expect(due({ ...base, etag: '"v"' }, Date.parse("2026-11-01T20:00:00Z"))).toBe(false);
@@ -89,6 +89,41 @@ describe("the offline card list", () => {
     expect(due({ ...base, etag: null }, Date.parse("2026-11-09T00:00:00Z"))).toBe(true);
     expect(due({ ...base, etag: null, format: 1 }, now)).toBe(true);
     expect(due(null, now)).toBe(true);
+    // A copy saved before the list said which cards are on the Reserve List is due at once.
+    expect(due({ ...base, etag: '"v"', reserved: undefined }, Date.parse("2026-11-01T00:05:00Z"))).toBe(true);
+  });
+
+  it("asks for the whole list once when a saved copy's details don't say whether it carries the Reserve List", async () => {
+    // Saved by an app from before 8 Dec 2026, maybe from the new list (its ETag current): a
+    // conditional request would be a 304 and leave the flags unread.
+    db.set(META_KEY, { format: 2, version: "v1", game_changers: true, count: 2, savedAt: "2026-11-01T00:00:00Z", checkedAt: "2026-11-01T00:00:00Z", etag: '"v1-true"', lastModified: null } satisfies Meta);
+    db.set(LIST_KEY, [solRing, tower]);
+    const calls = serve(() => new Response(JSON.stringify({ format: 2, version: "v1", game_changers: true, reserved: true, cards: [solRing, tower] }), { headers: { etag: '"v1-true"' } }));
+    await refresh(access, false, at("2026-11-01T00:10:00Z"));
+    expect(calls[0]!.has("if-none-match")).toBe(false);
+    expect(writes).toEqual([LIST_KEY, META_KEY]);
+    expect((await readMeta())?.reserved).toBe(true);
+    // From then on it asks conditionally again.
+    await refresh(access, true, at("2026-11-02T01:00:00Z"));
+    expect(calls[1]!.get("if-none-match")).toBe('"v1-true"');
+  });
+
+  it("carries the Reserve List when the server's copy says it has it, and only then", async () => {
+    const cradle = { ...tower, i: "gc", n: "Gaea's Cradle", t: "Legendary Land", rs: true };
+    let flags = false;
+    serve(() => new Response(JSON.stringify({ format: 2, version: "v1", game_changers: true, reserved: flags, cards: [solRing, cradle] }), { headers: { etag: `"v1-${flags}"` } }));
+    await refresh(access, true, at("2026-11-01T00:00:00Z"));
+    // Not loaded on the server: unknown, never false, and is:reserved says it can't search.
+    expect((await card("gc"))?.reserved).toBeNull();
+    await expect(search("is:reserved", "name", 1)).rejects.toThrow("Searching by the Reserve List needs a connection");
+    // Loaded: the same cards, but the flags are new, so the list is saved again.
+    flags = true;
+    writes.length = 0;
+    await refresh(access, true, at("2026-11-01T01:00:00Z"));
+    expect(writes).toEqual([LIST_KEY, META_KEY]);
+    expect((await card("gc"))?.reserved).toBe(true);
+    expect((await card("sol"))?.reserved).toBe(false);
+    expect((await search("is:reserved", "name", 1)).cards.map((c) => c.name)).toEqual(["Gaea's Cradle"]);
   });
 
   it("downloads the list only when the server says it changed", async () => {

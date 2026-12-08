@@ -320,13 +320,13 @@ pub(super) const TOOLS: &[Tool] = &[
         name: "list_collection_cards",
         aliases: &["collection_cards"],
         title: "Owned cards and locations",
-        description: "Read your collection, including quantities, proxies and containers (container_path for a section). Filter by card-name text, one container or copies outside deck containers. spares_of_deck names the deck whose swappable spares a copy is (in its box, outside the 100); outside_decks leaves those out. Outside a deck box does not establish that a copy is unreserved in an upgrade plan.",
+        description: "Read your collection, including quantities, proxies and containers (container_path for a section). Filter by card-name text, one container, Reserve List or copies outside deck containers. spares_of_deck names the deck whose swappable spares a copy is (in its box, outside the 100); outside_decks leaves those out. Outside a deck box does not establish that a copy is unreserved in an upgrade plan.",
         kind: Kind::Read,
         offer: Offer::Everyone,
         search: true,
         schema: || {
             schema(
-                json!({"query":string("Optional card-name substring"),"outside_decks":{"type":"boolean","default":false},"container":string("Only copies in this container: a name or path (\"Big box/Bulk Basic\"), or \"Loose\""),"include_sections":{"type":"boolean","default":true,"description":"With container: its sections' copies too."},"page":number("The older way to continue: page number. cursor is preferred.",1,1,10000),"limit":number("Rows",20,1,100),"cursor": {"type": "string", "maxLength": 200, "description": "next_cursor from the answer before, with the same other arguments."},"detail": {"type": "string", "enum": ["summary", "full"], "description": "summary: fewer fields a row, for a shorter answer. full (default): every field."}}),
+                json!({"query":string("Optional card-name substring"),"outside_decks":{"type":"boolean","default":false},"reserved":{"type":"boolean","description":"true: only cards on the Reserve List; false: only cards that aren't."},"container":string("Only copies in this container: a name or path (\"Big box/Bulk Basic\"), or \"Loose\""),"include_sections":{"type":"boolean","default":true,"description":"With container: its sections' copies too."},"page":number("The older way to continue: page number. cursor is preferred.",1,1,10000),"limit":number("Rows",20,1,100),"cursor": {"type": "string", "maxLength": 200, "description": "next_cursor from the answer before, with the same other arguments."},"detail": {"type": "string", "enum": ["summary", "full"], "description": "summary: fewer fields a row, for a shorter answer. full (default): every field."}}),
                 &[],
             )
         },
@@ -1154,6 +1154,15 @@ async fn collection(st: &AppState, user: &User, args: &Value) -> AppResult<Value
         .unwrap_or("")
         .to_lowercase();
     let outside = arg::flag(args, "outside_decks", false)?;
+    // The Reserve List, or everything else; unknown flags (not loaded) match neither.
+    let reserved = match args.get("reserved") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(_) => return Err(AppError::bad("reserved must be true or false")),
+    };
+    if reserved.is_some() && crate::cards::import::reserved_list_date(&st.pool).await?.is_none() {
+        return Err(AppError::Conflict("The Reserve List isn't loaded on this server yet. It comes with the next card data import.".into()));
+    }
     let limit = arg::int(args, "limit", 20, 1, 100)? as usize;
     let page = arg::int(args, "page", 1, 1, 10000)? as usize;
     let tree = crate::collection::sections::Tree::load(&mut *st.pool.acquire().await?, &user.id).await?;
@@ -1179,15 +1188,29 @@ async fn collection(st: &AppState, user: &User, args: &Value) -> AppResult<Value
             .contains(&query)
             && (!outside || (i.container_kind.as_deref() != Some("deck") && i.spares_of_deck.is_none()))
             && place.as_ref().is_none_or(|(ids, _)| ids.contains(i.container_id.as_deref().unwrap_or("")))
+            && reserved.is_none_or(|want| i.reserved == Some(want))
     });
     rows.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
     let total = rows.len();
     // A cursor continues one listing; the older page argument still works.
     let within = place.as_ref().map(|(ids, shown)| format!("{shown}|{}", ids.len())).unwrap_or_default();
-    let scope = super::page::scope("collection_cards", &[&query, if outside { "outside decks" } else { "all" }, &within]);
+    let on_list = match reserved {
+        Some(true) => "reserved",
+        Some(false) => "not reserved",
+        None => "",
+    };
+    let scope = super::page::scope("collection_cards", &[&query, if outside { "outside decks" } else { "all" }, &within, on_list]);
     let offset = super::page::start(args, &scope, (page - 1) * limit)?;
     let summary = arg::summary(args)?;
-    let mut items = json!(rows.into_iter().skip(offset).take(limit).collect::<Vec<_>>());
+    let rows: Vec<_> = rows.into_iter().skip(offset).take(limit).collect();
+    // Each card's printing history, once for the cards on this page (not in a summary).
+    let histories = if summary {
+        HashMap::new()
+    } else {
+        let ids: Vec<&str> = rows.iter().filter_map(|i| i.oracle_id.as_deref()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+        crate::cards::history::printing_history(&st.pool, &ids).await?
+    };
+    let mut items = json!(rows);
     // Image links are two long URLs a row; list_card_printings has them for the printing that needs one.
     for item in items.as_array_mut().into_iter().flatten() {
         if let Some(o) = item.as_object_mut() {
@@ -1200,7 +1223,9 @@ async fn collection(st: &AppState, user: &User, args: &Value) -> AppResult<Value
             }
             if summary {
                 // A missing price stays null, beside the date it was read and found missing.
-                o.retain(|k, _| ["name", "set_code", "collector_number", "qty", "finish", "condition", "proxy", "container_name", "container_path", "container_kind", "spares_of_deck", "unit_price_usd", "price_date"].contains(&k.as_str()));
+                o.retain(|k, _| ["name", "set_code", "collector_number", "qty", "finish", "condition", "proxy", "container_name", "container_path", "container_kind", "spares_of_deck", "reserved", "unit_price_usd", "price_date"].contains(&k.as_str()));
+            } else if let Some(h) = o.get("oracle_id").and_then(Value::as_str).and_then(|id| histories.get(id)) {
+                o.insert("printing_history".into(), json!(h));
             }
         }
     }
@@ -1210,7 +1235,7 @@ async fn collection(st: &AppState, user: &User, args: &Value) -> AppResult<Value
     let end = offset + rows.len();
     let items = Value::Array(rows);
     Ok(json!({"total_rows":total,"page":offset/limit+1,"has_more":end<total,"next_cursor":(end<total).then(|| super::page::cursor(&scope, end)),"items":items,
-        "note":"Only your copies. A copy elsewhere in your collection may be committed to another deck or plan."}))
+        "note":"Only your copies. A copy elsewhere in your collection may be committed to another deck or plan. reserved: the card is on Wizards' Reserve List, never to be reprinted (null: not loaded). printing_history counts the card's paper printings made for play, with the first, the last and next (one announced for a later date); it says what was printed, not whether it is in print."}))
 }
 
 async fn sources(st: &AppState) -> AppResult<Value> {

@@ -22,7 +22,8 @@ import { ActionBar, BackLink, Button, ButtonLink, CardImage, CardThumb, Details,
 import "./collection.css";
 import "../decks/collect.css";
 import { changeText, keptText, missingLabel, missingText, previewLines, resultLines, type MythicReport } from "./mythicImport";
-import { activeFilters, byValue, cardsAndProxies, clampFilters, COLOR_OPTIONS, filterOptions, FINISH_LABEL, foundText, money, NO_FILTERS, passes, rarityLabel, totals, totalsText, type Filters } from "./collectionFilters";
+import { activeFilters, byValue, cardsAndProxies, clampFilters, COLOR_OPTIONS, filterOptions, FINISH_LABEL, foundText, money, NO_FILTERS, passes, rarityLabel, RESERVED_OPTIONS, totals, totalsText, type Filters } from "./collectionFilters";
+import { ReserveMark } from "../components/ReserveList";
 
 const KIND_LABEL: Record<string, string> = { binder: "Binder", box: "Box", deck: "Deck box", list: "List" };
 
@@ -511,6 +512,13 @@ export function CollectionPage() {
                   <option value="">Any finish</option>
                   {options.finishes.map((x) => <option key={x} value={x}>{FINISH_LABEL[x] ?? x}</option>)}
                 </select>
+                {/* Offered once a card in view is on it: the cards Wizards won't reprint, or every other. */}
+                {options.reserved && (
+                  <select aria-label="Reserve List" value={filters.reserved} onChange={(e) => filter1({ reserved: e.target.value })}>
+                    <option value="">Reserve List or not</option>
+                    {RESERVED_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                  </select>
+                )}
                 {filtering && <Button variant="quiet" size="small" onClick={() => setFilters(NO_FILTERS)}>Clear filters</Button>}
                 {!!items.data?.length && settled && (
                   <Button variant="outline" className="coll-sell coll-only-narrow" onClick={() => setSelling(true)}>Sell list</Button>
@@ -554,6 +562,7 @@ export function CollectionPage() {
                       {i.proxy && <Tag>Proxy</Tag>}
                       {/* What makes this row its own beside another of the same printing. */}
                       {markWords(i).map((w) => <Tag key={w}>{w[0]!.toUpperCase() + w.slice(1)}</Tag>)}
+                      {i.reserved === true && <ReserveMark />}
                     </span>
                     <span className="coll-row-where coll-wide">
                       {place}, {i.set_name ?? "unknown set"} #{i.collector_number}{special ? `, ${special}` : ""}, {cond}

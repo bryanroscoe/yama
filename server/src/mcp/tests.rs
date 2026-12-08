@@ -2413,3 +2413,88 @@ async fn mythic_import_stages_only_then_applies_with_owner_isolation() {
     assert!(!err, "{result}");
     assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM games WHERE created_by=?").bind(&owner).fetch_one(&pool).await.unwrap(), 1);
 }
+
+/// Whether a card will be printed again (8 Dec 2026): `get_cards`, `search_cards` and
+/// `list_collection_cards` say whether it is on the Reserve List and give its printing history
+/// (paper printings for play, first, last and announced), and the collection listing filters by
+/// the Reserve List once the flags are loaded.
+#[tokio::test]
+async fn card_tools_say_the_reserve_list_and_the_printing_history() {
+    let (app, pool) = app().await;
+    seed_cards(&pool).await;
+    let (a, session) = user(&pool, "bryan@example.com").await;
+    sqlx::query("INSERT INTO collection_items (id, owner_id, scryfall_id, qty, created_at, updated_at) VALUES ('sol', ?1, 'p-o-sol', 1, 'now', 'now'), ('sig', ?1, 'p-o-sig', 1, 'now', 'now')")
+        .bind(&a)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mcp = key(&app, &session, Some("mcp")).await;
+    // Before an oracle import has read the flags, a filter by them can't be answered.
+    let (err, text) = call(&app, &mcp, "list_collection_cards", json!({"reserved": true})).await;
+    assert!(err && text.contains("isn't loaded"), "{text}");
+    let (err, text) = call(&app, &mcp, "get_cards", json!({"names": ["Arcane Signet"]})).await;
+    assert!(!err && text.contains("Reserve List: not loaded on this server yet."), "{text}");
+
+    sqlx::query("INSERT INTO import_runs (id, kind, started_at, finished_at, rows, importer_version) VALUES ('r', 'oracle_cards', '2026-12-01T00:00:00Z', '2026-12-01T00:00:01Z', 4, 4)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE cards SET reserved = (oracle_id = 'o-sol')").execute(&pool).await.unwrap();
+    sqlx::query("UPDATE printings SET released_at = '2023-08-04', set_type = 'masters', digital = 0 WHERE scryfall_id = 'p-o-sol'").execute(&pool).await.unwrap();
+    for (id, set, name, set_type, day, digital) in [
+        ("p-sol-lea", "lea", "Limited Edition Alpha", "core", "1993-08-05", false),
+        ("p-sol-next", "fdn", "Foundations", "expansion", "2099-01-01", false),
+        ("p-sol-arena", "ha1", "Historic Anthology", "alchemy", "2025-01-01", true),
+    ] {
+        sqlx::query(
+            "INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, released_at, set_type, digital, updated_at)
+             VALUES (?, 'o-sol', 'Sol Ring', ?, ?, '1', 'en', ?, ?, ?, 'now')",
+        )
+        .bind(id)
+        .bind(set)
+        .bind(name)
+        .bind(day)
+        .bind(set_type)
+        .bind(digital)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let (err, text) = call(&app, &mcp, "get_cards", json!({"names": ["Sol Ring", "Arcane Signet"]})).await;
+    assert!(!err, "{text}");
+    assert!(text.contains("Reserve List: yes. Wizards has promised never to reprint it."), "{text}");
+    assert!(
+        text.contains("Printings (paper, made for play): 2 paper printings in 2 sets; first Limited Edition Alpha (1993-08-05); last Test Set (2023-08-04); announced: Foundations (2099-01-01)."),
+        "{text}"
+    );
+    assert!(text.contains("Reserve List: no."), "{text}");
+
+    let (err, text) = call(&app, &mcp, "search_cards", json!({"query": "is:reserved"})).await;
+    assert!(!err, "{text}");
+    let found: Value = serde_json::from_str(&text).unwrap();
+    let sol = &found["cards"][0];
+    assert_eq!((sol["name"].as_str(), sol["reserved"].as_bool()), (Some("Sol Ring"), Some(true)), "{found}");
+    assert_eq!(sol["printing_history"]["printings"], 2, "{found}");
+    assert_eq!(sol["printing_history"]["first"]["set_code"], "lea", "{found}");
+    assert_eq!(sol["printing_history"]["next"], json!({"set_code": "fdn", "set_name": "Foundations", "released_at": "2099-01-01"}), "{found}");
+
+    let rows = |text: &str| -> Vec<(String, Value)> {
+        let v: Value = serde_json::from_str(text).unwrap();
+        v["items"].as_array().unwrap().iter().map(|r| (r["name"].as_str().unwrap_or("").to_string(), r["reserved"].clone())).collect()
+    };
+    let (err, text) = call(&app, &mcp, "list_collection_cards", json!({"reserved": true})).await;
+    assert!(!err, "{text}");
+    assert_eq!(rows(&text), [("Sol Ring".to_string(), json!(true))]);
+    let full: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(full["items"][0]["printing_history"]["last"]["set_name"], "Test Set", "{full}");
+    let (_, text) = call(&app, &mcp, "list_collection_cards", json!({"reserved": false})).await;
+    assert_eq!(rows(&text), [("Arcane Signet".to_string(), json!(false))]);
+    // A summary keeps the flag and leaves the history out.
+    let (_, text) = call(&app, &mcp, "list_collection_cards", json!({"detail": "summary"})).await;
+    let summary: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(summary["total_rows"], 2, "{summary}");
+    assert!(summary["items"].as_array().unwrap().iter().all(|r| r.get("reserved").is_some() && r.get("printing_history").is_none()), "{summary}");
+    let (err, text) = call(&app, &mcp, "list_collection_cards", json!({"reserved": "yes"})).await;
+    assert!(err && text.contains("true or false"), "{text}");
+}

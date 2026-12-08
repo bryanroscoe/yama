@@ -2,7 +2,7 @@
 // you just scanned … I kind of like how Mythic Tools does it. It keeps it out of the scrollable
 // thing at the bottom"). Between the camera and the sheet, never scrolled away: each card's
 // picture with its price in the finish filed, newest first and largest, a tag for a card that
-// sees play in Commander (playable.ts), and the session's total. Tapping a card opens it large,
+// sees play in Commander (playable.ts), a line for a Reserve List card, and the session's total. Tapping a card opens it large,
 // to check the printing and fix it (the host's ScannedCard dialog).
 
 import { shortDate, usd } from "@yama/core";
@@ -14,7 +14,7 @@ import { priceFor, sessionTotal, unsettledTile, worthIt, type RecentCard } from 
 const FINISH_SHORT = { nonfoil: null, foil: "Foil", etched: "Etched", proxy: "Proxy" } as const;
 
 /** What a screen reader hears for a tile: the card, its printing, finish, price and state. */
-export function tileLabel(c: RecentCard, tag: string | null): string {
+export function tileLabel(c: RecentCard, tag: string | null, reserved = false): string {
   const parts = [c.name];
   if (c.set) parts.push(`${c.set.toUpperCase()}${c.number ? ` ${c.number}` : ""}`);
   if (c.finish !== "nonfoil") parts.push(FINISH_SHORT[c.finish]!);
@@ -27,6 +27,7 @@ export function tileLabel(c: RecentCard, tag: string | null): string {
   if (c.byPrice) parts.push("printing by price");
   if (c.copies > 1) parts.push(`${c.copies} copies`);
   if (tag) parts.push(tag);
+  if (reserved) parts.push("Reserve List, won't be reprinted");
   if (c.state === "saving") parts.push("saving");
   if (c.state === "failed") parts.push("not saved");
   if (c.state === "change-failed") parts.push("change not saved");
@@ -115,6 +116,7 @@ export function ScanTray({
               {last.set && <span className="scan-tray-note"> {last.set.toUpperCase()}{last.number ? ` #${last.number}` : ""}</span>}
               {unsettledTile(last) && <span className="scan-tray-note"> {last.state === "pick" ? "pick the printing" : "finding the printing"}</span>}
               {last.byPrice && <span className="scan-tray-note"> by price</span>}
+              {play.get(last.oracleId ?? "")?.reserved === true && <span className="scan-tray-rl"> Reserve List</span>}
             </p>
           )}
           {actions && (
@@ -149,6 +151,8 @@ export function ScanTray({
           const price = c.finish === "proxy" || unsettledTile(c) ? null : priceFor(c.prices, c.finish);
           const tag = playTag(play.get(c.oracleId ?? ""));
           const word = tag ? PLAY_WORD[tag] : null;
+          // Every tile says it, not just the newest: Reserve List cards are few, and the ones to keep apart.
+          const reserved = play.get(c.oracleId ?? "")?.reserved === true;
           const cls = ["scan-tile", i === 0 && "is-newest", worthIt(price, worth) && "is-worth", c.state && `is-${c.state === "change-failed" ? "failed" : c.state}`].filter(Boolean).join(" ");
           // What goes where the price does: the state that matters more than a price.
           const under =
@@ -169,16 +173,17 @@ export function ScanTray({
                 {under}
               </span>
               {c.byPrice && <span className="scan-tile-by">By price</span>}
+              {reserved && <span className="scan-tile-rl">Reserve List</span>}
             </>
           );
           return (
             <li key={c.key}>
               {onOpen ? (
-                <Button className={cls} onClick={() => onOpen(c.key)} aria-label={`${tileLabel(c, word)}. Show it larger`}>
+                <Button className={cls} onClick={() => onOpen(c.key)} aria-label={`${tileLabel(c, word, reserved)}. Show it larger`}>
                   {body}
                 </Button>
               ) : (
-                <span className={cls} role="img" aria-label={tileLabel(c, word)}>
+                <span className={cls} role="img" aria-label={tileLabel(c, word, reserved)}>
                   {body}
                 </span>
               )}

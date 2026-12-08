@@ -1,13 +1,14 @@
 import { plural, usd } from "@yama/core";
 import type { CollectionItem } from "../api";
 import { Button, CardImage, Tag } from "../components/ui";
+import { ReserveMark } from "../components/ReserveList";
 import { markWords } from "./collectionEdit";
 import { FINISH_LABEL } from "./collectionFilters";
 
 /**
  * The collection as pictures: each row's own printing, whole and as printed (the image loads
- * from Scryfall; nothing is laid over it or done to it). How many copies, the finish, proxy and
- * the price of one copy sit under the picture. A tap opens the same sheet as the list's row.
+ * from Scryfall; nothing is laid over it or done to it). How many copies, the finish, proxy, the
+ * Reserve List and the price of one copy sit under the picture. A tap opens the same sheet as the list's row.
  */
 export function CollectionGrid<T extends CollectionItem>({ items, onOpen }: { items: T[]; onOpen: (item: T) => void }) {
   return (
@@ -23,6 +24,7 @@ export function CollectionGrid<T extends CollectionItem>({ items, onOpen }: { it
               {i.finish !== "nonfoil" && <Tag>{FINISH_LABEL[i.finish] ?? i.finish}</Tag>}
               {i.proxy && <Tag>Proxy</Tag>}
               {markWords(i).map((w) => <Tag key={w}>{w[0]!.toUpperCase() + w.slice(1)}</Tag>)}
+              {i.reserved === true && <ReserveMark />}
             </span>
             <CopyPrice item={i} className="coll-tile-price" />
           </span>

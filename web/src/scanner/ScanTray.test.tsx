@@ -10,6 +10,7 @@ const ranks: Record<string, Partial<Card>> = {
   "o-rhystic": { edhrec_rank: 40, game_changer: true },
   "o-westvale": { edhrec_rank: 2400, game_changer: false },
   "o-bulk": { edhrec_rank: 24000, game_changer: false },
+  "o-cradle": { edhrec_rank: 300, game_changer: true, reserved: true },
 };
 vi.mock("../offline/cards", () => ({ offlineCard: async (id: string) => (ranks[id] ? ({ oracle_id: id, ...ranks[id] } as Card) : null) }));
 
@@ -70,6 +71,19 @@ describe("the strip of cards scanned (Bryan, 16 Nov 2026)", () => {
     expect(labels[3]).toMatch(/Game Changer|GC/);
     // Without onOpen the tiles are pictures, not buttons.
     expect(host.querySelector("button.scan-tile")).toBeNull();
+  });
+
+  it("says on every tile, and in the head for the card just added, that a Reserve List card won't be reprinted (8 Dec 2026)", async () => {
+    const cradle: RecentCard = { key: "r", name: "Gaea's Cradle", set: "usg", number: "321", finish: "nonfoil", copies: 1, prices: prices(900), oracleId: "o-cradle" };
+    act(() => root.render(<ScanTray cards={[cards[0]!, cradle, ...cards.slice(1)]} worth={2} onOpen={() => undefined} />));
+    await settle();
+    const tiles = [...host.querySelectorAll(".scan-tile")];
+    expect(tiles.map((t) => t.querySelector(".scan-tile-rl")?.textContent ?? null)).toEqual([null, "Reserve List", null, null, null]);
+    expect(tiles[1]!.getAttribute("aria-label")).toBe("Gaea's Cradle, USG 321, $900.00, Game Changer, Reserve List, won't be reprinted. Show it larger");
+    expect(host.querySelector(".scan-tray-rl")).toBeNull();
+    act(() => root.render(<ScanTray cards={[cradle, ...cards]} worth={2} onOpen={() => undefined} />));
+    await settle();
+    expect(host.querySelector(".scan-tray-last")?.textContent).toBe("Gaea's Cradle USG #321 Reserve List");
   });
 
   it("says nothing with no cards", () => {
