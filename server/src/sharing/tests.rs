@@ -1052,6 +1052,7 @@ async fn a_shared_deck_page_says_what_the_deck_page_says() {
     // printings are the cheapest ones too.
     assert!(body.contains("At these printings</span><span class=\"result-value\">$3.75</span>"), "{body}");
     assert!(body.contains("At the cheapest printings</span><span class=\"result-value\">$3.75</span>"), "{body}");
+    assert!(body.contains("a copy with neither counts at its cheapest printing"), "the panel says how a copy with no printing counts");
     assert!(body.contains("id=\"layout-stacks\"") && body.contains("public-stack-card"));
     assert!(!body.contains("Simulated games"), "no plan, no lab results");
     assert!(body.contains("Reserve List flags aren't loaded"), "unknown flags aren't read as none");
