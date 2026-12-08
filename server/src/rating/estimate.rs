@@ -244,6 +244,10 @@ impl<'a> Estimator<'a> {
 pub struct Kinds {
     means: HashMap<(&'static str, i64, u8), f64>,
     overall: f64,
+    /// Each kind's sum and count, and the whole set's, to leave one card out.
+    sums: HashMap<(&'static str, i64, u8), (f64, f64)>,
+    total: f64,
+    n: f64,
 }
 
 impl Kinds {
@@ -261,12 +265,25 @@ impl Kinds {
             return None;
         }
         let overall = total / n;
-        let means = sums.into_iter().map(|(k, (s, c))| (k, (s + KIND_PRIOR * overall) / (c + KIND_PRIOR))).collect();
-        Some(Self { means, overall })
+        let means = sums.iter().map(|(k, (s, c))| (*k, (s + KIND_PRIOR * overall) / (c + KIND_PRIOR))).collect();
+        Some(Self { means, overall, sums, total, n })
     }
 
     pub fn of(&self, f: &Facts) -> f64 {
         self.means.get(&kind_of(f)).copied().unwrap_or(self.overall)
+    }
+
+    /// Its kind's average without the card itself (index `ix`), for a check that rates an
+    /// established card from the others: its own rating mustn't feed its estimate.
+    pub fn without(&self, f: &Facts, ix: f64) -> f64 {
+        if self.n <= 1.0 {
+            return self.overall;
+        }
+        let overall = (self.total - ix) / (self.n - 1.0);
+        match self.sums.get(&kind_of(f)) {
+            Some((s, c)) => (s - ix + KIND_PRIOR * overall) / (c - 1.0 + KIND_PRIOR),
+            None => overall,
+        }
     }
 }
 
@@ -331,5 +348,10 @@ mod tests {
         let est = estimate(&nb, &ix, kinds.of(&cards[1]));
         // Half its near twin's -1.0 (pulled a little to its kind), half its kind's average.
         assert!(est > -1.7 && est < -0.9, "{est}");
+        // Left out of its kind, a card's own rating doesn't count: Open the Armory's kind is then
+        // Rampant Growth's -1.5 alone, pulled to the average of the other three.
+        let all = Kinds::new(cards.iter().enumerate().map(|(i, f)| (f, ix(i)))).unwrap();
+        let rest = Kinds::new(cards.iter().enumerate().filter(|(i, _)| *i != 0).map(|(i, f)| (f, ix(i)))).unwrap();
+        assert!((all.without(&cards[0], ix(0)) - rest.of(&cards[0])).abs() < 1e-12);
     }
 }

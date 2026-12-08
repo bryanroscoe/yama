@@ -372,11 +372,14 @@ fn estimate_checks(facts: &[Facts], rows: &[Row], tags: &HashMap<String, Vec<Str
     let a: Vec<usize> = a.into_iter().step_by(4).collect();
     let (from, to) = (today - chrono::Duration::days(548), today - chrono::Duration::days(183));
     let b: Vec<usize> = (0..pool.len()).filter(|i| pool[*i].first.is_some_and(|d| d >= from && d <= to)).collect();
+    // A card in check A is established itself: its kind's average leaves it out, as its
+    // look-alikes do, so it is rated only from the other established cards (the prototype's
+    // check.py let it count in its kind, which flattered A a little).
     let run = |name: &str, targets: &[usize]| {
         let (mut k, mut l, mut e, mut y) = (vec![], vec![], vec![], vec![]);
         for &i in targets {
             let nb = estimator.neighbours(i, &|o| established[o]);
-            let kind = kinds.of(&pool[i]);
+            let kind = if established[i] { kinds.without(&pool[i], ix[i]) } else { kinds.of(&pool[i]) };
             let get = |o: usize| ix[o];
             k.push(kind);
             l.push(lookalikes(&nb, &get, kind));

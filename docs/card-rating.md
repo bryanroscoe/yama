@@ -201,8 +201,11 @@ isn't, against the plan's.
 
 | Check | Cards (Playable) | Its kind | Look-alikes | Estimate | The plan's estimate |
 |---|---|---|---|---|---|
-| A. Every fourth established card, rated from the others | 7,031 (916) | 0.58, 0.85 | 0.74, 0.87 | 0.75, 0.90 | 0.75, 0.90 |
+| A. Every fourth established card, rated from the others | 7,031 (916) | 0.56, 0.84 | 0.73, 0.87 | 0.75, 0.90 | 0.75, 0.90 |
 | B. First printed 6 to 18 months ago, rated only from cards two years older | 2,197 (410) | 0.62, 0.82 | 0.65, 0.83 | 0.71, 0.86 | 0.70, 0.85 |
+
+In A each card's kind's average leaves the card out, as its look-alikes do (the prototype let it
+count in its own kind, which flattered its kind column by 0.02 and moved the estimate under 0.01).
 
 With the estimate in the new-card lines, Federation Resupply (3.6 weeks out, #15,762, estimate 49)
 reads as about #6,400 (the plan had #6,649 on 6 Dec at #15,961) and is 41st of Star Trek's 462;
