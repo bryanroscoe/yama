@@ -66,7 +66,8 @@ export interface OfflineRating {
   wk?: number;
   /** Release date of a card not out yet. */
   d?: string;
-  /** The look-alike estimate (0–100) of a card with no rank yet. */
+  /** The look-alike estimate (0–100) of a card under six months out or not out yet: alone before
+   *  it has a rank, beside its rating after. */
   es?: number;
 }
 

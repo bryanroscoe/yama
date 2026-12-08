@@ -6,7 +6,9 @@ pretty good. Can you go ahead?"). What was built, and how it measured on product
 [docs/card-rating.md](../card-rating.md); ARCHITECTURE.md, "A rating for every card (8 December
 2026)", records the decision. This page stays as the research and the history. The look-alike
 estimate ("The estimate") was built the same day in a second PR, for cards not out yet or not
-ranked yet and inside the new-card lines. Still to build: Card Kingdom's buylist as a reason, and
+ranked yet and inside the new-card lines; a third the same day kept it for every rated card under six
+months old, as stage 1 below says, beside the rating once a card is past 16 weeks (the second PR
+had stopped at 16 weeks; a card out 16 weeks or more without a rank still has no row). Still to build: Card Kingdom's buylist as a reason, and
 stages 3 and 4. Earlier: proposed, 23 Nov 2026; new cards added
 6 Dec 2026 ("New cards: rated by what they play like"), then backtested the same day on four years
 of archived Scryfall files, which changed how a new card's rating is read ("Backtest"); TopDeck.gg's

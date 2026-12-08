@@ -22,7 +22,8 @@ export function ratingInputs(d: RatingDetail): string[] {
   }
   if (d.estimate != null) {
     const near = (d.looks_like ?? []).map((l) => `${l.name} (${Math.round(l.closeness * 100)}% alike, rated ${Math.floor(l.rating)})`);
-    out.push(`Estimate from what it plays like: ${Math.floor(d.estimate)}${near.length ? `. Closest established cards: ${near.join(", ")}` : ""}.`);
+    const beside = d.status === "rated" ? ", beside its rating and not part of it" : "";
+    out.push(`Estimate from what it plays like${beside}: ${Math.floor(d.estimate)}${near.length ? `. Closest established cards: ${near.join(", ")}` : ""}.`);
   }
   out.push(`Rated ${shortDate(d.computed_at.slice(0, 10)) ?? d.computed_at.slice(0, 10)}, method ${d.method}.`);
   return out;
@@ -44,7 +45,8 @@ export function CardRating({ mark, rank, detail }: { mark: Mark | null | undefin
           <p>
             For its first 16 weeks a card's rank is read for its age: where cards of that rank and age ended up. Looks playable marks a new card whose rank points into
             the top 5,000. Before a card has a rank, it gets an estimate instead: what the established cards it plays most like (Scryfall's role tags and its rules
-            text) and cards of its kind rate. It's demand, not a test of strength, and it doesn't know your deck.
+            text) and cards of its kind rate. A card keeps that estimate beside its rating until it is six months out. It's demand, not a test of strength, and it
+            doesn't know your deck.
           </p>
           {detail && (
             <ul>

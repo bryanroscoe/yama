@@ -410,3 +410,73 @@ fn a_new_cards_line_reads_its_estimate_and_price() {
     let hyped = predict_final_rank_with(1.0, 1_000, -1.0, Some(5.0));
     assert!(hyped > 100, "{hyped}");
 }
+
+#[test]
+fn a_rated_card_keeps_its_estimate_beside_its_rating_for_six_months() {
+    // Kang the Conqueror, Baxter Building and Alicia Masters were about 5.4 months out on 8 Dec
+    // 2026, past the 16 weeks their rank is read for their age, and had no estimate. The plan's
+    // stage 1 and commander-decks' box rule read a new card's estimate for six months.
+    let today = day("2026-12-08");
+    let shares = ColorShares::fallback();
+    let tutor = "Search your library for an Aura or Equipment card, reveal it, put it into your hand, then shuffle.";
+    let card = |id: &str, name: &str, rank: i64, text: &str, first: NaiveDate| Facts {
+        oracle_id: id.into(),
+        name: name.into(),
+        type_line: "Sorcery".into(),
+        identity: identity_bits("W"),
+        commander: Some("legal".into()),
+        layout: Some("normal".into()),
+        rank: Some(rank),
+        first: Some(first),
+        usd: Some(1.0),
+        usd_date: Some("2026-12-07".into()),
+        text: text.into(),
+        cmc: 2.0,
+        rarity: 2,
+        ..Facts::default()
+    };
+    let ago = |days: i64| today - chrono::Duration::days(days);
+    let cards = vec![
+        card("armory", "Open the Armory", 646, tutor, day("2021-07-23")),
+        card("bolt", "Lightning Bolt", 9000, "Lightning Bolt deals 3 damage to any target.", day("1993-08-05")),
+        card("growth", "Rampant Growth", 30, "Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.", day("2000-10-02")),
+        card("fresh", "Fresh Tutor", 9000, tutor, ago(70)),
+        card("kang", "Kang Tutor", 9000, tutor, ago(164)),
+        // Six months is 182.6 days: one day either side of it.
+        card("last", "Last Day Tutor", 9000, tutor, ago(182)),
+        card("past", "Past Tutor", 9000, tutor, ago(183)),
+    ];
+    let rows = compute(&cards, &shares, &HashMap::new(), today, "now");
+    let row = |id: &str| rows.iter().find(|r| r.oracle_id == id).unwrap();
+
+    let kang = row("kang");
+    assert_eq!((kang.status.as_str(), kang.provisional), ("rated", true));
+    let est = kang.estimate.expect("an estimate under six months out");
+    let near = &kang.looks_like.as_ref().unwrap()[0];
+    assert_eq!(near.name, "Open the Armory");
+    // The rating is its own rank's with the age share, as without the estimate.
+    let f = cards.iter().find(|f| f.oracle_id == "kang").unwrap();
+    let alone = terms(9000, shares.share(f.identity), age_share(164.0 / 365.25 * 12.0), f.usd, f.combos, f.precon_printings, false);
+    assert_eq!(kang.rating, Some(round1(alone.rating())));
+    assert_eq!(kang.read_rank, Some(9000));
+    assert!(!kang.looks_playable);
+    // Said as new cards say it, and carried in the mark the lists, the offline copy and the
+    // MCP read.
+    let said = format!(" decks; estimate {} from what it plays like, Open the Armory (", est.floor());
+    assert!(kang.why.starts_with("In ") && kang.why.contains(&said) && kang.why.ends_with(")."), "{}", kang.why);
+    let mark: Mark = serde_json::from_str(&kang.mark).unwrap();
+    assert_eq!((mark.rating, mark.estimate), (kang.rating, Some(est)));
+
+    // A new card's estimate is unchanged: read into its rating.
+    let fresh = row("fresh");
+    assert_eq!(fresh.status, "new");
+    assert_eq!(fresh.estimate, Some(est));
+
+    assert!(row("last").estimate.is_some());
+    let past = row("past");
+    assert_eq!((past.estimate.as_ref(), past.looks_like.as_ref(), past.provisional), (None, None, false));
+    assert!(!past.why.contains("estimate"), "{}", past.why);
+    assert_eq!(serde_json::from_str::<Mark>(&past.mark).unwrap().estimate, None);
+    // Established cards never carry one.
+    assert_eq!(row("armory").estimate, None);
+}

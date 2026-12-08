@@ -81,12 +81,26 @@ come out before release so that'd be useful to know too."
   "Not released yet (Feb 5, 2027); plays like Open the Armory (Strong), so an estimate of 49." An
   estimate of 55 or more marks it Looks playable: in the plan's check, 82% of cards estimated that
   high became Playable.
+- **To six months.** A rated card keeps its estimate until it is six months out (months of
+  30.4375 days, `rating::ESTIMATE_MONTHS`, the same six months as the provisional mark), as the
+  plan's stage 1 has it and as `commander-decks`' box rule reads a new card
+  (`piles.NEW_CARD_MONTHS`). From 16 weeks to six months it stands beside the rating and doesn't
+  change it: the rating is the card's own rank with the age share, and Looks playable stays a mark
+  of the first 16 weeks. Its reason, under the rating on the card page (marked "Still settling:
+  under six months out") and the scanned card's sheet, says it as an estimate: "In under 1% of
+  white decks; estimate 49 from what it plays like, Open the Armory (Strong)." (or "from cards of
+  its kind" when no look-alike is close enough to name). A card out 16 weeks or more with no
+  EDHREC rank still gets no row, so no estimate either. Added 8 Dec 2026 (`card-rating-v3`), after
+  a review found Kang the Conqueror, Baxter Building and Alicia Masters, Skilled Sculptor (5.4
+  months out) without one: on production that day 862 rated cards were under six months out with
+  no estimate.
 
 ## The estimate
 
 What the established cards that play most like a card rate, and cards of its kind
 (`server/src/rating/estimate.rs`, a port of the plan's `near.py`; "New cards: rated by what they
-play like"). Established means first printed two years or more before today.
+play like"), for every card not out yet and every card with a row under six months out.
+Established means first printed two years or more before today.
 
 - **Closeness** is half how many of Scryfall's role tags two cards share and half how much Oracle
   text they share, times e^(−¼ × the difference in mana value). Both halves are cosines of TF-IDF
@@ -117,14 +131,16 @@ Scryfall's role tags arrive days after release, so text carries the closeness al
 - **The card page and the scanned card's sheet** spell the tier out and say why in one sentence
   ("In about a quarter of blue decks."), with Scryfall, Commander Spellbook and the commander
   records credited and linked. The card page's "?" says how it's made and lists the card's own
-  inputs.
+  inputs. A rated card under six months out is marked "Still settling", and its reason gives its
+  estimate as one.
 - **The scanner**: the tray's tags (on the newest card) and the scan result read the offline card
   list, with no request per card: Top, Strong or Playable in place of Staple and Played, Looks
   playable, Not out yet, and GC.
 - **MCP**: `search_cards` and `list_collection_cards` give `rating`, `tier`, `rating_status`,
   `rating_why`, the EDHREC rank and, for new cards, `looks_playable` and `weeks_out` (for a card
-  not out yet, `releases_on`; for one with no rank, `estimate`), and sort by `rating`. `get_cards`
-  adds a rating line with the card's inputs, its estimate and its closest established cards.
+  not out yet, `releases_on`; for one not out yet or under six months out, `estimate`), and sort
+  by `rating`. `get_cards` adds a rating line with the card's inputs, its estimate and its closest
+  established cards.
 
 ## The table
 
@@ -150,8 +166,8 @@ appears. One row per card it rates:
 | `looks_playable`, `provisional` | The two marks, 0 or 1. |
 | `why` | The one sentence. |
 | `mark` | What lists show, as JSON. |
-| `estimate`, `looks_like` | For a card under 16 weeks or not out yet: the look-alike estimate (0–100), and its three closest established cards as JSON (`oracle_id`, `name`, `closeness`, `rating`). |
-| `method`, `computed_at` | The formula (`card-rating-v2` since the estimate) and when the row was written. |
+| `estimate`, `looks_like` | For a card with a row under six months out, or not out yet: the look-alike estimate (0–100), and its three closest established cards as JSON (`oracle_id`, `name`, `closeness`, `rating`). Past 16 weeks it stands beside the rating and doesn't feed it. |
+| `method`, `computed_at` | The formula (`card-rating-v2` with the estimate; `card-rating-v3` since it covers six months) and when the row was written. |
 
 Bump `rating::METHOD` whenever a number changes, and run the checks before and after.
 
