@@ -183,14 +183,16 @@ impl PreconLists {
 static PRECON_LISTS: std::sync::Mutex<Option<(String, std::sync::Arc<PreconLists>)>> = std::sync::Mutex::new(None);
 
 /// Every precon's own cards, indexed. Read again only when the precon table has changed (its
-/// rows, their import times or the size of their lists), since the Decks page asks on every load.
+/// rows, their import times, their content hashes or what they are filed under), since the Decks
+/// page asks on every load; the check reads no card list.
 pub(crate) async fn precon_lists(pool: &SqlitePool) -> AppResult<std::sync::Arc<PreconLists>> {
-    let (rows, imported, size, ids): (i64, String, i64, String) = sqlx::query_as(
-        "SELECT COUNT(*), IFNULL(MAX(imported_at), ''), IFNULL(SUM(length(cards)), 0), IFNULL(group_concat(id || '=' || IFNULL(same_list_as, ''), ','), '') FROM precons",
+    let (rows, imported, ids): (i64, String, String) = sqlx::query_as(
+        "SELECT COUNT(*), IFNULL(MAX(imported_at), ''), IFNULL(group_concat(row, ','), '')
+           FROM (SELECT imported_at, id || '=' || IFNULL(same_list_as, '') || '=' || content_sha256 AS row FROM precons ORDER BY id)",
     )
     .fetch_one(pool)
     .await?;
-    let key = format!("{rows}/{imported}/{size}/{}", crate::util::sha256_hex(&ids));
+    let key = format!("{rows}/{imported}/{}", crate::util::sha256_hex(&ids));
     let kept = PRECON_LISTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(k, _)| *k == key).map(|(_, lists)| lists.clone());
     if let Some(lists) = kept {
         return Ok(lists);
