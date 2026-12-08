@@ -20,8 +20,9 @@ of the new pin, so the fork's main was not rebased.
   Guardian, Zealous Conscripts or Deceiver Exarch, and Splinter Twin on Pestermite, went from
   0 of 4 to 4 of 4 each (44 of 56 overall). Kiki-Jiki with Restoration Angel stays 0 of 4: its
   loop is offered with the last Angel trigger on the stack, so the window declines it. Still
-  missing: more than one untapped blocker against a wide attack (past the witness's cap), more
-  than two seats, and tokens without haste.
+  missing: more than one untapped blocker against a wide attack (two are past the trial's work
+  allowance, three or more past the witness's 4,096-declaration cap), more than two seats, and
+  tokens without haste.
   **Engine additions in `ai_support`** (AI support only, no game rule changes):
   `adversarial_swarm_witness_within` with a `SwarmWitnessBudget` (reducer applies and a
   deadline), a typed verdict on `SwarmWitnessResult` (`GuaranteedAttackerWin`,
