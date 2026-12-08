@@ -1125,12 +1125,12 @@ const MIN_TAGGINGS: usize = 50_000;
 pub async fn import_oracle_tags(pool: &SqlitePool, path: &Path, meta: Option<&BulkItem>) -> anyhow::Result<usize> {
     let job = crate::perf::Job::start("Scryfall import", SLOW_IMPORT);
     let run = start_run(pool, "oracle_tags", meta).await?;
-    let result = import_tags_inner(pool, path).await;
+    let result = import_tags_inner(pool, path, MIN_TAGGINGS).await;
     finish_timed(pool, &run, "oracle_tags", job, &result).await?;
     result
 }
 
-async fn import_tags_inner(pool: &SqlitePool, path: &Path) -> anyhow::Result<usize> {
+async fn import_tags_inner(pool: &SqlitePool, path: &Path, min: usize) -> anyhow::Result<usize> {
     let mut rx = stream_cards::<ScryTag>(path.to_path_buf());
     let mut rows: Vec<(String, String)> = Vec::new();
     while let Some(batch) = rx.recv().await {
@@ -1140,7 +1140,7 @@ async fn import_tags_inner(pool: &SqlitePool, path: &Path) -> anyhow::Result<usi
     }
     rows.sort_unstable();
     rows.dedup();
-    if rows.len() < MIN_TAGGINGS {
+    if rows.len() < min {
         bail!("only {} role taggings in {}; kept the ones stored", rows.len(), path.display());
     }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -1298,6 +1298,33 @@ mod tests {
         let touched: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM printings WHERE updated_at != 'before'").fetch_one(&pool).await.unwrap();
         assert_eq!(touched, 0);
         assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM price_point").fetch_one(&pool).await.unwrap(), points);
+    }
+
+    #[tokio::test]
+    async fn role_tags_replace_the_stored_ones_and_a_short_file_changes_nothing() {
+        let pool = crate::db::test_pool().await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tags.jsonl");
+        std::fs::write(
+            &path,
+            concat!(
+                r#"{"object":"tag","slug":"tutor-equipment","type":"oracle","taggings":[{"oracle_id":"o1","weight":"median"},{"oracle_id":"o2"}]}"#,
+                "\n",
+                r#"{"object":"tag","slug":"ramp","type":"oracle","taggings":[{"oracle_id":"o3"},{"oracle_id":"o3"}]}"#,
+                "\n",
+                r#"{"object":"tag","slug":"restock","type":"oracle","taggings":[]}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        sqlx::query("INSERT INTO card_tags (slug, oracle_id) VALUES ('old', 'o9')").execute(&pool).await.unwrap();
+        assert_eq!(import_tags_inner(&pool, &path, 1).await.unwrap(), 3, "a repeat counts once");
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT slug, oracle_id FROM card_tags ORDER BY slug, oracle_id").fetch_all(&pool).await.unwrap();
+        assert_eq!(rows, [("ramp".to_string(), "o3".to_string()), ("tutor-equipment".into(), "o1".into()), ("tutor-equipment".into(), "o2".into())]);
+        // A file with too few taggings is taken for a broken one: what is stored stays.
+        assert!(import_tags_inner(&pool, &path, 4).await.is_err());
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM card_tags").fetch_one(&pool).await.unwrap();
+        assert_eq!(n, 3);
     }
 
     #[tokio::test]

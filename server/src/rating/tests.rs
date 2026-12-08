@@ -169,13 +169,26 @@ fn the_tier_goes_with_the_number_shown() {
 fn looks_playable_never_leaves_commander_decks_box_bar() {
     // commander-decks keeps a new card in Playables when its rank is in the top 20,000 under
     // 8 weeks, or the top 15,000 at 8 to 16 (scripts/collection/piles.py). Every card Yama
-    // marks Looks playable must be inside that bar.
-    for tenths in 0..160 {
+    // marks Looks playable must be inside that bar, whatever its estimate and price.
+    for tenths in (0..160).step_by(5) {
         let weeks = tenths as f64 / 10.0;
-        let bar = if weeks < 8.0 { 20_000 } else { 15_000 };
+        for estimate in [-6.0, -2.25, 0.0, 0.3] {
+            for usd in [None, Some(0.1), Some(5.0), Some(200.0)] {
+                for rank in (1_000..60_000).step_by(500) {
+                    let read = predict_final_rank_with(weeks, rank, estimate, usd);
+                    if new_card_looks_playable(weeks, rank, read) {
+                        assert!(rank <= box_bar(weeks), "{weeks} weeks, #{rank}, estimate {estimate}, {usd:?}");
+                    }
+                }
+            }
+        }
+        // The rank-alone lines stay inside it by themselves.
         let first_out = (1..60_000).find(|r| predict_final_rank(weeks, *r) > LOOKS_PLAYABLE_RANK).unwrap();
-        assert!(first_out <= bar, "at {weeks} weeks a card at #{first_out} would still look playable");
+        assert!(first_out <= box_bar(weeks), "at {weeks} weeks a card at #{first_out} would still look playable");
     }
+    // A high estimate and price can carry the line past the bar; the mark doesn't follow it.
+    assert!(predict_final_rank_with(3.0, 21_000, 0.3, Some(200.0)) <= LOOKS_PLAYABLE_RANK);
+    assert!(!new_card_looks_playable(3.0, 21_000, 4_000));
 }
 
 #[test]

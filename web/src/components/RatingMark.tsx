@@ -29,12 +29,13 @@ export function markText(mark: Mark, words = false): string {
   const est = whole(mark.estimate);
   switch (mark.status) {
     case "prerelease":
-      // Its reason gives the date beside the spelled-out mark.
-      if (mark.looks_playable && !words) return "Looks playable";
-      return words && est != null ? `Not out yet, estimate ${est}` : "Not out yet";
-    case "unranked":
-      if (mark.looks_playable && !words) return "Looks playable";
-      return words ? (est != null ? `New, estimate ${est}` : "New, not ranked yet") : "New";
+    case "unranked": {
+      // A card not out yet: its reason gives the date beside the spelled-out mark.
+      const head = mark.status === "prerelease" ? "Not out yet" : "New";
+      if (!words) return mark.looks_playable ? "Looks playable" : head;
+      if (est == null) return mark.status === "prerelease" ? head : "New, not ranked yet";
+      return `${head}, ${mark.looks_playable ? "looks playable, " : ""}estimate ${est}`;
+    }
     case "new":
       if (mark.looks_playable) return words && n != null ? `Looks playable, ${n}` : "Looks playable";
       if (!words) return n == null ? "New" : `New ${n}`;
@@ -72,7 +73,7 @@ export function markLabel(mark: Mark | null | undefined, rank: number | null | u
 /** ", rated 74, Strong": a card's rating for a label that names the card already. */
 export function ratingWords(mark: Mark | null | undefined): string {
   if (!mark) return "";
-  if (mark.status === "prerelease") return `, not out yet${mark.looks_playable ? ", looks playable" : ""}`;
+  if (mark.status === "prerelease" || mark.status === "unranked") return `, ${mark.status === "prerelease" ? "not out yet" : "new"}${mark.looks_playable ? ", looks playable" : ""}`;
   const n = whole(mark.rating);
   if (n == null) return "";
   return `, rated ${n}${mark.tier ? `, ${TIER_WORD[mark.tier]}` : ""}${mark.looks_playable ? ", looks playable" : ""}`;

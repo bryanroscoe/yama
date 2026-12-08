@@ -473,7 +473,8 @@ pub fn compute(cards: &[Facts], shares: &ColorShares, tags: &HashMap<String, Vec
     // or more ago, for every card that waits on it.
     let established_by = today - chrono::Duration::days(estimate::ESTABLISHED_DAYS);
     let index_of: HashMap<&str, f64> = rows.iter().filter_map(|(r, _)| Some((r.oracle_id.as_str(), r.index()?))).collect();
-    let pool: Vec<Facts> = cards.iter().filter(|f| index_of.contains_key(f.oracle_id.as_str()) || waiting.iter().any(|(_, w, _)| w.oracle_id == f.oracle_id)).cloned().collect();
+    let waits: std::collections::HashSet<&str> = waiting.iter().map(|(_, f, _)| f.oracle_id.as_str()).collect();
+    let pool: Vec<Facts> = cards.iter().filter(|f| index_of.contains_key(f.oracle_id.as_str()) || waits.contains(f.oracle_id.as_str())).cloned().collect();
     let established: Vec<Option<f64>> = pool.iter().map(|f| f.first.filter(|d| *d <= established_by).and(index_of.get(f.oracle_id.as_str()).copied())).collect();
     let kinds = estimate::Kinds::new(pool.iter().zip(&established).filter_map(|(f, ix)| Some((f, (*ix)?))));
     let at_pool: HashMap<&str, usize> = pool.iter().enumerate().map(|(i, f)| (f.oracle_id.as_str(), i)).collect();
@@ -584,7 +585,20 @@ fn rate(row: &mut Row, f: &Facts, shares: &ColorShares, rank: i64, today: NaiveD
     row.precon_term = Some(t.precon);
     row.land_term = Some(t.land);
     row.provisional = months.is_some_and(|m| m < PROVISIONAL_MONTHS);
-    row.looks_playable = new && read_rank <= LOOKS_PLAYABLE_RANK && rank > LOOKS_PLAYABLE_RANK;
+    row.looks_playable = new && weeks.is_some_and(|w| new_card_looks_playable(w, rank, read_rank));
+}
+
+/// `commander-decks`' bar for a new card in its Playables box (scripts/collection/piles.py):
+/// a rank in the top 20,000 under 8 weeks out, or the top 15,000 at 8 to 16.
+pub fn box_bar(weeks_out: f64) -> i64 {
+    if weeks_out < 8.0 { 20_000 } else { 15_000 }
+}
+
+/// Looks playable, for a ranked new card: read for its age its rank points into the top 5,000
+/// while today's doesn't, and it is inside `commander-decks`' new-card bar, so the two never
+/// disagree about a card Yama calls playable.
+pub fn new_card_looks_playable(weeks_out: f64, rank: i64, read_rank: i64) -> bool {
+    read_rank <= LOOKS_PLAYABLE_RANK && rank > LOOKS_PLAYABLE_RANK && rank <= box_bar(weeks_out)
 }
 
 impl Row {

@@ -1242,7 +1242,7 @@ async fn collection(st: &AppState, user: &User, args: &Value) -> AppResult<Value
             }
             if summary {
                 // A missing price stays null, beside the date it was read and found missing.
-                o.retain(|k, _| ["name", "set_code", "collector_number", "qty", "finish", "condition", "proxy", "container_name", "container_path", "container_kind", "spares_of_deck", "reserved", "unit_price_usd", "price_date", "edhrec_rank", "rating", "tier", "rating_status", "looks_playable"].contains(&k.as_str()));
+                o.retain(|k, _| ["name", "set_code", "collector_number", "qty", "finish", "condition", "proxy", "container_name", "container_path", "container_kind", "spares_of_deck", "reserved", "unit_price_usd", "price_date", "edhrec_rank", "rating", "tier", "rating_status", "looks_playable", "estimate"].contains(&k.as_str()));
             } else if let Some(h) = o.get("oracle_id").and_then(Value::as_str).and_then(|id| histories.get(id)) {
                 o.insert("printing_history".into(), json!(h));
             }
