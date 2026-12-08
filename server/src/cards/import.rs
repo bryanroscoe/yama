@@ -42,8 +42,9 @@ pub async fn run(
     oracle: Option<PathBuf>,
     default: Option<PathBuf>,
     rulings: Option<PathBuf>,
+    tags: Option<PathBuf>,
 ) -> anyhow::Result<()> {
-    let result = run_from(pool, &cfg.data_dir, BULK_INDEX, oracle, default, rulings).await;
+    let result = run_from(pool, &cfg.data_dir, BULK_INDEX, oracle, default, rulings, tags).await;
     // Ranks and prices moved: the card ratings are rebuilt from them (rating/).
     crate::rating::refresh_or_warn(pool).await;
     crate::db::after_import(pool).await;
@@ -61,6 +62,7 @@ async fn run_from(
     oracle: Option<PathBuf>,
     default: Option<PathBuf>,
     rulings: Option<PathBuf>,
+    tags: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     let http = crate::routes::http_client();
     // Given both card files, stay offline: rulings come only from --rulings then.
@@ -86,6 +88,24 @@ async fn run_from(
     // Cards new to this database had no printings when their ranks were first recorded.
     if let Some(day) = oracle_day {
         record_ranks_or_warn(pool, &day).await;
+    }
+
+    // The role tags only feed the card rating's estimate: a failure there doesn't fail the cards.
+    let tags_file = match (tags, &index) {
+        (Some(p), _) => Some(Ok(BulkFile::given(p))),
+        (None, Some(index)) => Some(match index.find("oracle_tags") {
+            Ok(item) => download(&http, item, data_dir).await,
+            Err(e) => Err(e),
+        }),
+        (None, None) => None,
+    };
+    match tags_file.map(|f| f.map(|f| (f.path.clone(), f.meta.clone(), f))) {
+        Some(Ok((path, meta, _file))) => match import_oracle_tags(pool, &path, meta.as_ref()).await {
+            Ok(n) => println!("role tags: {n}"),
+            Err(e) => eprintln!("role tags: {e:#}"),
+        },
+        Some(Err(e)) => eprintln!("role tags: {e:#}"),
+        None => {}
     }
 
     let file = match (rulings, &index) {
@@ -187,6 +207,7 @@ pub async fn refresh(pool: &SqlitePool, data_dir: &Path, kind: &str, force: bool
     let file = download(&http, item, data_dir).await?;
     match kind {
         "oracle_cards" => import_oracle(pool, &file.path, Some(item)).await?,
+        "oracle_tags" => import_oracle_tags(pool, &file.path, Some(item)).await?,
         "rulings" => import_rulings(pool, &file.path, Some(item)).await?,
         _ => import_default(pool, &file.path, Some(item)).await?,
     };
@@ -235,7 +256,7 @@ pub fn spawn_scheduler(pool: SqlitePool, data_dir: PathBuf) {
         loop {
             // Whether ranks or prices changed this pass, so the card ratings are rebuilt once.
             let mut rerate = false;
-            for (kind, max_age_hours) in [("default_cards", 20), ("oracle_cards", 20), ("rulings", 24 * 6)] {
+            for (kind, max_age_hours) in [("default_cards", 20), ("oracle_cards", 20), ("oracle_tags", 20), ("rulings", 24 * 6)] {
                 if !retry_due(&pool, kind, early.get(kind)).await {
                     tracing::debug!(kind, "Scryfall import failed recently; waiting before trying again");
                     continue;
@@ -1082,6 +1103,59 @@ struct ScryRuling {
     comment: String,
 }
 
+/// One of Scryfall's role tags, as its `oracle_tags` bulk file has it.
+#[derive(Deserialize)]
+struct ScryTag {
+    slug: String,
+    #[serde(default)]
+    taggings: Vec<Tagging>,
+}
+
+#[derive(Deserialize)]
+struct Tagging {
+    oracle_id: String,
+}
+
+/// A file with fewer taggings than this is taken for a broken one, and what is stored stays
+/// (241,478 on 23 Nov 2026).
+const MIN_TAGGINGS: usize = 50_000;
+
+/// Replace `card_tags` with Scryfall's role tags (migration 0114), for the card rating's
+/// look-alike estimate (rating/estimate.rs). Returns how many card–tag rows were stored.
+pub async fn import_oracle_tags(pool: &SqlitePool, path: &Path, meta: Option<&BulkItem>) -> anyhow::Result<usize> {
+    let job = crate::perf::Job::start("Scryfall import", SLOW_IMPORT);
+    let run = start_run(pool, "oracle_tags", meta).await?;
+    let result = import_tags_inner(pool, path, MIN_TAGGINGS).await;
+    finish_timed(pool, &run, "oracle_tags", job, &result).await?;
+    result
+}
+
+async fn import_tags_inner(pool: &SqlitePool, path: &Path, min: usize) -> anyhow::Result<usize> {
+    let mut rx = stream_cards::<ScryTag>(path.to_path_buf());
+    let mut rows: Vec<(String, String)> = Vec::new();
+    while let Some(batch) = rx.recv().await {
+        for t in batch? {
+            rows.extend(t.taggings.into_iter().map(|g| (t.slug.clone(), g.oracle_id)));
+        }
+    }
+    rows.sort_unstable();
+    rows.dedup();
+    if rows.len() < min {
+        bail!("only {} role taggings in {}; kept the ones stored", rows.len(), path.display());
+    }
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query("DELETE FROM card_tags").execute(&mut *tx).await?;
+    for chunk in rows.chunks(5_000) {
+        let mut q = sqlx::QueryBuilder::<sqlx::Sqlite>::new("INSERT INTO card_tags (slug, oracle_id) ");
+        q.push_values(chunk, |mut b, (slug, oracle_id)| {
+            b.push_bind(slug).push_bind(oracle_id);
+        });
+        q.build().execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(rows.len())
+}
+
 pub async fn import_rulings(pool: &SqlitePool, path: &Path, meta: Option<&BulkItem>) -> anyhow::Result<usize> {
     let job = crate::perf::Job::start("Scryfall import", SLOW_IMPORT);
     let run = start_run(pool, "rulings", meta).await?;
@@ -1224,6 +1298,33 @@ mod tests {
         let touched: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM printings WHERE updated_at != 'before'").fetch_one(&pool).await.unwrap();
         assert_eq!(touched, 0);
         assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM price_point").fetch_one(&pool).await.unwrap(), points);
+    }
+
+    #[tokio::test]
+    async fn role_tags_replace_the_stored_ones_and_a_short_file_changes_nothing() {
+        let pool = crate::db::test_pool().await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tags.jsonl");
+        std::fs::write(
+            &path,
+            concat!(
+                r#"{"object":"tag","slug":"tutor-equipment","type":"oracle","taggings":[{"oracle_id":"o1","weight":"median"},{"oracle_id":"o2"}]}"#,
+                "\n",
+                r#"{"object":"tag","slug":"ramp","type":"oracle","taggings":[{"oracle_id":"o3"},{"oracle_id":"o3"}]}"#,
+                "\n",
+                r#"{"object":"tag","slug":"restock","type":"oracle","taggings":[]}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        sqlx::query("INSERT INTO card_tags (slug, oracle_id) VALUES ('old', 'o9')").execute(&pool).await.unwrap();
+        assert_eq!(import_tags_inner(&pool, &path, 1).await.unwrap(), 3, "a repeat counts once");
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT slug, oracle_id FROM card_tags ORDER BY slug, oracle_id").fetch_all(&pool).await.unwrap();
+        assert_eq!(rows, [("ramp".to_string(), "o3".to_string()), ("tutor-equipment".into(), "o1".into()), ("tutor-equipment".into(), "o2".into())]);
+        // A file with too few taggings is taken for a broken one: what is stored stays.
+        assert!(import_tags_inner(&pool, &path, 4).await.is_err());
+        let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM card_tags").fetch_one(&pool).await.unwrap();
+        assert_eq!(n, 3);
     }
 
     #[tokio::test]
@@ -1578,7 +1679,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let index = bulk_server_with_broken_rulings().await;
 
-        assert!(run_from(&pool, dir.path(), &index, None, None, None).await.is_err());
+        assert!(run_from(&pool, dir.path(), &index, None, None, None, None).await.is_err());
         // Both card files were downloaded and imported…
         let cards: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM cards").fetch_one(&pool).await.unwrap();
         let printings: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM printings").fetch_one(&pool).await.unwrap();
@@ -1602,7 +1703,7 @@ mod tests {
         std::fs::write(&rulings, r#"[{"oracle_id":"o1","source":"wotc","published_at":"2004-10-04","comment":"First."}]"#).unwrap();
 
         // Both card files given: no network at all (the index URL is never fetched).
-        run_from(&pool, dir.path(), "http://127.0.0.1:9/unused", Some(cards.clone()), Some(cards.clone()), Some(rulings.clone()))
+        run_from(&pool, dir.path(), "http://127.0.0.1:9/unused", Some(cards.clone()), Some(cards.clone()), Some(rulings.clone()), None)
             .await
             .unwrap();
         assert!(cards.exists() && rulings.exists());

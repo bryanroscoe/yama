@@ -26,12 +26,16 @@ export const releaseDay = (day: string): string => fmtDate(day);
 export function markText(mark: Mark, words = false): string {
   const n = whole(mark.rating);
   const tier = mark.tier ? TIER_WORD[mark.tier] : null;
+  const est = whole(mark.estimate);
   switch (mark.status) {
     case "prerelease":
-      // Its reason gives the date beside the spelled-out mark.
-      return "Not out yet";
-    case "unranked":
-      return words ? "New, not ranked yet" : "New";
+    case "unranked": {
+      // A card not out yet: its reason gives the date beside the spelled-out mark.
+      const head = mark.status === "prerelease" ? "Not out yet" : "New";
+      if (!words) return mark.looks_playable ? "Looks playable" : head;
+      if (est == null) return mark.status === "prerelease" ? head : "New, not ranked yet";
+      return `${head}, ${mark.looks_playable ? "looks playable, " : ""}estimate ${est}`;
+    }
     case "new":
       if (mark.looks_playable) return words && n != null ? `Looks playable, ${n}` : "Looks playable";
       if (!words) return n == null ? "New" : `New ${n}`;
@@ -56,8 +60,10 @@ export function markLabel(mark: Mark | null | undefined, rank: number | null | u
   const parts: string[] = [];
   if (mark) {
     if (mark.status === "prerelease") parts.push(mark.releases_on ? `Not released yet, out ${releaseDay(mark.releases_on)}.` : "Not released yet.");
-    else if (mark.rating != null) parts.push(`Rated ${whole(mark.rating)} of 100${mark.tier ? `, ${TIER_WORD[mark.tier]}` : ""}${mark.looks_playable ? ", looks playable" : ""}.`);
     else if (mark.status === "unranked") parts.push("New, not ranked on EDHREC yet.");
+    const lp = mark.looks_playable ? ", looks playable" : "";
+    if (mark.rating != null) parts.push(`Rated ${whole(mark.rating)} of 100${mark.tier ? `, ${TIER_WORD[mark.tier]}` : ""}${lp}.`);
+    else if (mark.estimate != null) parts.push(`Estimated ${whole(mark.estimate)} of 100 from the cards it plays like${lp}.`);
   }
   if (rank != null) parts.push(`EDHREC rank ${count(rank)}.`);
   if (why && mark?.why && mark.status !== "prerelease") parts.push(mark.why);
@@ -67,7 +73,7 @@ export function markLabel(mark: Mark | null | undefined, rank: number | null | u
 /** ", rated 74, Strong": a card's rating for a label that names the card already. */
 export function ratingWords(mark: Mark | null | undefined): string {
   if (!mark) return "";
-  if (mark.status === "prerelease") return ", not out yet";
+  if (mark.status === "prerelease" || mark.status === "unranked") return `, ${mark.status === "prerelease" ? "not out yet" : "new"}${mark.looks_playable ? ", looks playable" : ""}`;
   const n = whole(mark.rating);
   if (n == null) return "";
   return `, rated ${n}${mark.tier ? `, ${TIER_WORD[mark.tier]}` : ""}${mark.looks_playable ? ", looks playable" : ""}`;

@@ -92,6 +92,9 @@ pub struct Report {
     pub prerelease: usize,
     pub familiar: Vec<Familiar>,
     pub checks: Vec<Check>,
+    /// Cards with Scryfall role tags, and the estimate's checks.
+    pub tagged_cards: usize,
+    pub estimates: Vec<EstimateCheck>,
 }
 
 /// One card as the checks read it.
@@ -205,8 +208,9 @@ pub async fn cli(pool: &SqlitePool, args: &[String]) -> anyhow::Result<()> {
 pub async fn run(pool: &SqlitePool, lists: Option<&Path>, cedh: Option<&HashMap<String, f64>>) -> anyhow::Result<Report> {
     let today = chrono::Utc::now().date_naive();
     let facts = load_facts(pool).await?;
+    let tags = load_tags(pool).await?;
     let shares = color_shares(pool).await;
-    let rows = compute(&facts, &shares, today, &crate::util::now());
+    let rows = compute(&facts, &shares, &tags, today, &crate::util::now());
     let gc: HashSet<String> = sqlx::query_scalar("SELECT oracle_id FROM cards WHERE game_changer = 1").fetch_all(pool).await?.into_iter().collect();
 
     let by_id: HashMap<&str, &Row> = rows.iter().map(|r| (r.oracle_id.as_str(), r)).collect();
@@ -278,6 +282,8 @@ pub async fn run(pool: &SqlitePool, lists: Option<&Path>, cedh: Option<&HashMap<
         })
         .collect();
 
+    let estimates = estimate_checks(&facts, &rows, &tags, today);
+
     let count = |f: &dyn Fn(&Row) -> bool| rows.iter().filter(|r| f(r)).count();
     Ok(Report {
         method: METHOD,
@@ -297,7 +303,100 @@ pub async fn run(pool: &SqlitePool, lists: Option<&Path>, cedh: Option<&HashMap<
         prerelease: count(&|r| r.status == "prerelease"),
         familiar,
         checks,
+        tagged_cards: tags.len(),
+        estimates,
     })
+}
+
+/// One check of the look-alike estimate: how its parts rank cards against their own rating
+/// (Spearman), and how often a Playable card scores above one that isn't.
+#[derive(Debug, Serialize)]
+pub struct EstimateCheck {
+    pub name: String,
+    pub cards: usize,
+    pub playable: usize,
+    pub kind: (f64, f64),
+    pub lookalikes: (f64, f64),
+    pub estimate: (f64, f64),
+}
+
+/// Rank correlation, ties at their average rank.
+pub fn spearman(xs: &[f64], ys: &[f64]) -> f64 {
+    fn ranks(v: &[f64]) -> Vec<f64> {
+        let mut o: Vec<usize> = (0..v.len()).collect();
+        o.sort_by(|a, b| v[*a].total_cmp(&v[*b]));
+        let mut r = vec![0.0; v.len()];
+        let mut i = 0;
+        while i < o.len() {
+            let mut j = i;
+            while j + 1 < o.len() && v[o[j + 1]] == v[o[i]] {
+                j += 1;
+            }
+            for k in i..=j {
+                r[o[k]] = (i + j) as f64 / 2.0;
+            }
+            i = j + 1;
+        }
+        r
+    }
+    let (a, b) = (ranks(xs), ranks(ys));
+    let n = a.len() as f64;
+    if n < 2.0 {
+        return f64::NAN;
+    }
+    let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
+    let cov: f64 = a.iter().zip(&b).map(|(x, y)| (x - ma) * (y - mb)).sum();
+    let va: f64 = a.iter().map(|x| (x - ma).powi(2)).sum();
+    let vb: f64 = b.iter().map(|y| (y - mb).powi(2)).sum();
+    cov / (va * vb).sqrt()
+}
+
+/// The plan's two checks of the estimate ("The estimate", "Measured"), as of `today`:
+/// A, every fourth established card (first printed two years or more ago) rated from the other
+/// established cards; B, cards first printed 6 to 18 months ago, rated only from cards printed two
+/// years or more ago, as on their release day. The answer is each card's own rating today.
+fn estimate_checks(facts: &[Facts], rows: &[Row], tags: &HashMap<String, Vec<String>>, today: chrono::NaiveDate) -> Vec<EstimateCheck> {
+    use super::estimate::{Estimator, Kinds, ESTABLISHED_DAYS, estimate, lookalikes};
+    let index: HashMap<&str, f64> = rows.iter().filter(|r| r.status == "rated").filter_map(|r| Some((r.oracle_id.as_str(), r.index()?))).collect();
+    let pool: Vec<Facts> = facts.iter().filter(|f| index.contains_key(f.oracle_id.as_str()) && f.first.is_some()).cloned().collect();
+    if pool.is_empty() {
+        return vec![];
+    }
+    let ix: Vec<f64> = pool.iter().map(|f| index[f.oracle_id.as_str()]).collect();
+    let est_by = today - chrono::Duration::days(ESTABLISHED_DAYS);
+    let established: Vec<bool> = pool.iter().map(|f| f.first.is_some_and(|d| d <= est_by)).collect();
+    let estimator = Estimator::new(&pool, tags);
+    let Some(kinds) = Kinds::new(pool.iter().zip(&ix).zip(&established).filter(|(_, e)| **e).map(|((f, x), _)| (f, *x))) else { return vec![] };
+    let mut a: Vec<usize> = (0..pool.len()).filter(|i| established[*i]).collect();
+    a.sort_by(|x, y| pool[*x].oracle_id.cmp(&pool[*y].oracle_id));
+    let a: Vec<usize> = a.into_iter().step_by(4).collect();
+    let (from, to) = (today - chrono::Duration::days(548), today - chrono::Duration::days(183));
+    let b: Vec<usize> = (0..pool.len()).filter(|i| pool[*i].first.is_some_and(|d| d >= from && d <= to)).collect();
+    // A card in check A is established itself: its kind's average leaves it out, as its
+    // look-alikes do, so it is rated only from the other established cards (the prototype's
+    // check.py let it count in its kind, which flattered A a little).
+    let run = |name: &str, targets: &[usize]| {
+        let (mut k, mut l, mut e, mut y) = (vec![], vec![], vec![], vec![]);
+        for &i in targets {
+            let nb = estimator.neighbours(i, &|o| established[o]);
+            let kind = if established[i] { kinds.without(&pool[i], ix[i]) } else { kinds.of(&pool[i]) };
+            let get = |o: usize| ix[o];
+            k.push(kind);
+            l.push(lookalikes(&nb, &get, kind));
+            e.push(estimate(&nb, &get, kind));
+            y.push(ix[i]);
+        }
+        let playable: Vec<bool> = y.iter().map(|v| rating_of(*v) >= PLAYABLE).collect();
+        let score = |xs: &[f64]| {
+            let (pos, neg): (Vec<f64>, Vec<f64>) = (xs.iter().zip(&playable).filter(|(_, p)| **p).map(|(x, _)| *x).collect(), xs.iter().zip(&playable).filter(|(_, p)| !**p).map(|(x, _)| *x).collect());
+            (spearman(xs, &y), auc(&pos, &neg))
+        };
+        EstimateCheck { name: name.into(), cards: targets.len(), playable: playable.iter().filter(|p| **p).count(), kind: score(&k), lookalikes: score(&l), estimate: score(&e) }
+    };
+    vec![
+        run("A. every fourth established card, rated from the others", &a),
+        run("B. first printed 6 to 18 months ago, rated from cards two years older", &b),
+    ]
 }
 
 fn money(v: Option<f64>) -> String {
@@ -342,6 +441,18 @@ pub fn text(r: &Report) -> String {
             _ => String::new(),
         };
         let _ = writeln!(s, "| {} | {} / {} | {:.3} | {:.3} | {:.3} | {:.3} | {plan} |", c.name, c.better, c.other, c.edhrec_rank, c.rating, c.price_alone, c.without_price);
+    }
+    if !r.estimates.is_empty() {
+        let _ = writeln!(
+            s,
+            "\nThe look-alike estimate ({} cards with role tags): rank correlation with each card's rating, then how often a Playable card scores above one that isn't. The plan's on B: kind 0.60, 0.80; look-alikes 0.64, 0.82; estimate 0.70, 0.85.\n",
+            thousands(r.tagged_cards as i64)
+        );
+        let _ = writeln!(s, "| Check | Cards (Playable) | Its kind | Look-alikes | Estimate |\n|---|---|---|---|---|");
+        for c in &r.estimates {
+            let f = |(a, b): (f64, f64)| format!("{a:.2}, {b:.2}");
+            let _ = writeln!(s, "| {} | {} ({}) | {} | {} | {} |", c.name, thousands(c.cards as i64), thousands(c.playable as i64), f(c.kind), f(c.lookalikes), f(c.estimate));
+        }
     }
     if r.checks.len() < 4 {
         let _ = writeln!(s, "\n(Pass --lists DIR for the plans' checks and --cedh FILE for the cEDH ones.)");

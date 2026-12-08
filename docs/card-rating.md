@@ -59,9 +59,11 @@ come out before release so that'd be useful to know too."
   so their level is the fragile part. Their slopes are over 1, so they aren't carried past the
   best early rank the backtest saw in each band (#6,859, #3,380, #1,476 and #1,007): a card ranked
   better than that improves by the same factor as the best of them did (a card at #1,000 in its
-  first week reads as about #194, not #20). The lines use the rank alone for now: the plan's
-  look-alike estimate (which adds a little in the first four weeks) and price are the next step,
-  and the lines are refit from `card_rank_history` as it grows.
+  first week reads as about #194, not #20). The lines read the card's look-alike estimate too
+  (below), and from two weeks its price, as the plan recommends (`NEW_CARD_LINES_ESTIMATE`; held
+  out, they lift the first fortnight from 0.58 to 0.60 and two to four weeks from 0.67 to 0.74);
+  the rank-alone lines stand in only when no established card can be read. They are refit from
+  `card_rank_history` as it grows.
 - **At 16 weeks** a card goes from that reading to its own rank with the age share, as the plan
   has it. The age share's floor of 25% counts for more than the line took off, so a card at
   #5,000 gains about 5 points the day it turns 16 weeks old.
@@ -72,10 +74,39 @@ come out before release so that'd be useful to know too."
   today's rank doesn't. Held out, about half such calls came true in the first four weeks and three
   in four from four weeks. Every such card is inside `commander-decks`' new-card bar (the top
   20,000 under 8 weeks, 15,000 at 8 to 16), which a test holds.
-- **Not out yet.** A card whose every paper printing is dated after today is marked "Not released
-  yet (Feb 5, 2027)". It isn't rated before release, even when EDHREC already ranks it from
-  previews (all 17 such cards on 8 Dec 2026 had a rank, shown beside the mark): the look-alike
-  estimate that rates a card from what it plays like is the next step.
+- **Not out yet, or not ranked yet.** A card whose every paper printing is dated after today is
+  marked "Not released yet (Feb 5, 2027)", and one out under 16 weeks without a rank says so. It
+  has no rating, even when EDHREC already ranks it from previews (all 17 such cards on 8 Dec 2026
+  had a rank, shown beside the mark); it has the look-alike estimate instead, said as one:
+  "Not released yet (Feb 5, 2027); plays like Open the Armory (Strong), so an estimate of 49." An
+  estimate of 55 or more marks it Looks playable: in the plan's check, 82% of cards estimated that
+  high became Playable.
+
+## The estimate
+
+What the established cards that play most like a card rate, and cards of its kind
+(`server/src/rating/estimate.rs`, a port of the plan's `near.py`; "New cards: rated by what they
+play like"). Established means first printed two years or more before today.
+
+- **Closeness** is half how many of Scryfall's role tags two cards share and half how much Oracle
+  text they share, times e^(−¼ × the difference in mana value). Both halves are cosines of TF-IDF
+  vectors, so rarer features count for more. Text features are runs of one to three words, after
+  writing `~` for the card's own name, dropping reminder text and writing colored mana as `{c}`;
+  the card types and a few subtypes (Equipment, Aura, Vehicle, Spacecraft, Saga) count three
+  times over. A tag on more than 4,000 cards or a run in more than 1,500 doesn't make two cards
+  close. The role tags are Scryfall's `oracle_tags` bulk file, read daily with the oracle file into
+  `card_tags` (migration 0114); a card without tags is compared by text alone.
+- **Its kind's rating:** the average of established cards of the same main type, mana value (6
+  and up together) and rarest printing, pulled toward the average of all of them as if each kind
+  had five more cards at it.
+- **Its look-alikes' rating:** the ten closest, each weighted by closeness to the fourth power,
+  plus its kind at a weight of 0.02.
+- **Estimate** = half its look-alikes' rating + half its kind's. Its closest three established
+  cards are kept with it, and the closest is named when it is 0.25 or closer.
+
+It can't see what the words don't say (costs inside the text, drawbacks, conditions such as
+Federation or Borg), a new kind of card has no look-alikes and gets its kind's average, and
+Scryfall's role tags arrive days after release, so text carries the closeness alone until then.
 
 ## Where it shows
 
@@ -92,15 +123,16 @@ come out before release so that'd be useful to know too."
   playable, Not out yet, and GC.
 - **MCP**: `search_cards` and `list_collection_cards` give `rating`, `tier`, `rating_status`,
   `rating_why`, the EDHREC rank and, for new cards, `looks_playable` and `weeks_out` (for a card
-  not out yet, `releases_on`), and sort by `rating`. `get_cards` adds a rating line with the
-  card's inputs.
+  not out yet, `releases_on`; for one with no rank, `estimate`), and sort by `rating`. `get_cards`
+  adds a rating line with the card's inputs, its estimate and its closest established cards.
 
 ## The table
 
 `card_ratings` (migration 0113, `server/src/rating/`) is derived: rebuilt whole in one transaction
-after each Scryfall card or price import, after each Commander Spellbook import, and at startup
-when it's over a day old or was written by another method (about 1.5 s for 32,600 rows on a copy
-of production). `yama-server card-ratings` rebuilds it by hand. Public card data only; no account
+after each Scryfall card, price or role-tag import, after each Commander Spellbook import, and at
+startup when it's over a day old or was written by another method (1.5 s for 32,600 rows on a
+debug build without the estimate, 6.7 s with it; the estimate's text work runs off the server's
+request threads). `yama-server card-ratings` rebuilds it by hand. Public card data only; no account
 appears. One row per card it rates:
 
 | Column | Meaning |
@@ -118,7 +150,8 @@ appears. One row per card it rates:
 | `looks_playable`, `provisional` | The two marks, 0 or 1. |
 | `why` | The one sentence. |
 | `mark` | What lists show, as JSON. |
-| `method`, `computed_at` | The formula (`card-rating-v1`) and when the row was written. |
+| `estimate`, `looks_like` | For a card under 16 weeks or not out yet: the look-alike estimate (0–100), and its three closest established cards as JSON (`oracle_id`, `name`, `closeness`, `rating`). |
+| `method`, `computed_at` | The formula (`card-rating-v2` since the estimate) and when the row was written. |
 
 Bump `rating::METHOD` whenever a number changes, and run the checks before and after.
 
@@ -161,3 +194,20 @@ prices since 23 Nov. On the prototype's own inputs the formula gives its ratings
 | Game Changers against the rest of the top 5,000 | 53 / 4,941 | 0.76 | 0.90 | 0.76, 0.89 |
 | cEDH 10% or more against under 1% (the prototype's EDHTop16 figures) | 230 / 6,215 | 0.90 | 0.93 | 0.91, 0.93 |
 | cEDH 3% or more against under 1% | 512 / 6,215 | 0.80 | 0.83 | 0.81, 0.83 |
+
+The look-alike estimate, with Scryfall's role tags of 8 Dec 2026 (36,575 tagged cards): rank
+correlation with each card's own rating, then how often a Playable card scores above one that
+isn't, against the plan's.
+
+| Check | Cards (Playable) | Its kind | Look-alikes | Estimate | The plan's estimate |
+|---|---|---|---|---|---|
+| A. Every fourth established card, rated from the others | 7,031 (916) | 0.56, 0.84 | 0.73, 0.87 | 0.75, 0.90 | 0.75, 0.90 |
+| B. First printed 6 to 18 months ago, rated only from cards two years older | 2,197 (410) | 0.62, 0.82 | 0.65, 0.83 | 0.71, 0.86 | 0.70, 0.85 |
+
+In A each card's kind's average leaves the card out, as its look-alikes do (the prototype let it
+count in its own kind, which flattered its kind column by 0.02 and moved the estimate under 0.01).
+
+With the estimate in the new-card lines, Federation Resupply (3.6 weeks out, #15,762, estimate 49)
+reads as about #6,400 (the plan had #6,649 on 6 Dec at #15,961) and is 41st of Star Trek's 462;
+Deep Space 9 reads as about #2,300 and Looks playable; 36 new cards Look playable. Of the 17 cards
+not out yet, Abyssal Lotus is estimated 64 from Lion's Eye Diamond.

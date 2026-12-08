@@ -218,8 +218,11 @@ Commander Spellbook and the commander records; the card page's "?" lists the car
 For its first 16 weeks a card's rank is read for its age (where cards of its rank and weeks out
 ended in a four-year backtest), with its place in its own release ("41st of Star Trek's 462") and
 Looks playable when that reading points into the top 5,000; a card from a set still to come says
-"Not released yet" with its date. Search and the collection sort by rating, and the MCP card and
-collection tools return it and sort by it.
+"Not released yet" with its date. A card with no rank yet (not out, or just out) gets an estimate
+from the established cards it plays most like, by Scryfall's role tags and its rules text, and from
+cards of its kind: "Not released yet (Feb 5, 2027); plays like Lion's Eye Diamond (Top), so an
+estimate of 64" (since 8 Dec 2026; the role tags are read daily). Search and the collection sort by
+rating, and the MCP card and collection tools return it and sort by it.
 
 ### Release calendar
 

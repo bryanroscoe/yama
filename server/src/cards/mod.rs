@@ -747,6 +747,8 @@ struct OfflineMark {
     weeks_out: Option<f64>,
     #[serde(rename(deserialize = "releases_on", serialize = "d"), default, skip_serializing_if = "Option::is_none")]
     releases_on: Option<String>,
+    #[serde(rename(deserialize = "estimate", serialize = "es"), default, skip_serializing_if = "Option::is_none")]
+    estimate: Option<f64>,
 }
 
 /// Shape of the offline bundle. The app downloads again when its saved copy has another

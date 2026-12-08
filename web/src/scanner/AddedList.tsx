@@ -391,7 +391,7 @@ function SettledCard({ a, onFix, onRetry, onClose }: { a: Added; onFix: AddedLis
           )}
           {play?.mark?.why && (
             <p className="scan-note scan-big-why">
-              {play.mark.why} {play.mark.rating != null && <RatingCredit />}
+              {play.mark.why} {(play.mark.rating != null || play.mark.estimate != null) && <RatingCredit />}
             </p>
           )}
           {reserved && (
