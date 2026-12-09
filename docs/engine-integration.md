@@ -21,17 +21,20 @@ of the new pin, so the fork's main was not rebased.
   collection-driven random site declares its choices. The generator advances exactly as before, so
   the random stream and `outcome_draws` are unchanged. `boosters::possible_packs` and
   `ai_support::this_way_cause` are new. **Behaviour change:** a seat without a registered deck list
-  rehearses no win. Yama's games and the practice game of `learn_combos` load decks through the
+  gets no rehearsal at all (no plan, so it pursues nothing). Yama's games and the practice game of `learn_combos` load decks through the
   engine's deck loading, which registers each seat's list, so Yama's seats keep rehearsing.
 - **bryanroscoe/yama-phase#28** (`546c1e9e`): the rehearsal tries payoffs that aren't X spells.
-  When a combo's loop makes something without bound and no X spell wins with it, the rehearsal sets
-  the deck's permanents that could spend it out on the battlefield ahead of the loop, one at a time
+  When a combo's loop runs and no search wins, X spells included, the rehearsal sets the deck's
+  permanents that could spend what it made out on the battlefield ahead of the loop, one at a time
   (a drain on deaths, damage as a creature enters, a repeatable mana sink), up to six in a host's
   rehearsal and two in a game's own. The candidates come from the engine's ability graph and from
-  what the seat knows. `phase_ai::combo::Rehearsal::Wins` gains `setup` (the permanent that had to
+  what the seat knows. A loop the engine offers only as a plain repeat, naming nothing unbounded
+  because nothing in play listens yet (Phyrexian Altar + Gravecrawler), gets the pass too, with the
+  events its own cards make (a sacrifice makes a death). `phase_ai::combo::Rehearsal::Wins` gains `setup` (the permanent that had to
   be out first: the seat tutors for it and plays it, never holds it) and `makes` (the axes the line
   made without bound, `AxisKey`), and a new `Rehearsal::Makes { makes }` replaces `NoWin` when the
-  loop ran but no payoff it tried won. On the fork's gates Phyrexian Altar + Gravecrawler + Walking
+  loop made something without bound but no payoff it tried won (a plain repeat that finds no payoff
+  stays `NoWin`). On the fork's gates Phyrexian Altar + Gravecrawler + Walking
   Corpse goes from no win to a win with Zulaport Cutthroat set out, and Kiki-Jiki + Felidar Guardian
   in a four-seat game to a win with Impact Tremors. **Engine additions (analysis API, no rules
   change):** `AxisKey` derives serde, `ability_nodes`, `axis_matches`,
@@ -57,7 +60,11 @@ of the new pin, so the fork's main was not rebased.
   Old values in the last two still read: every new field is optional, and `makes` reading drops an
   axis the engine no longer names instead of failing the whole record (`known_axes`; `makes` is
   only reported, the AI plays from `with`, `cast` and `setup`). A rollback to an engine before this
-  one could not read a record that holds a `makes` plan.
+  one could not read anything that holds a `ComboPlan::Makes`: a game record (its replay metadata
+  fails to parse, `yama_combos_version` stays 1), a lab run made under this pin (its spec fails to
+  parse, so its detail, rerun and add-games fail) and a `<deck>.combos.json` exported for the
+  command-line runners. The extra `setup` and `makes` fields on `Wins` alone are ignored by older
+  code.
 - **Card data is unchanged, checked from the diff** (no regeneration). `git diff --stat
   0ec5c3c1b0 546c1e9e35` touches 29 files. `git diff --name-only 0ec5c3c1b0 546c1e9e35 --
   Cargo.toml Cargo.lock '**/Cargo.toml' data/ crates/phase-parser crates/phase-ast
@@ -66,9 +73,12 @@ of the new pin, so the fork's main was not rebased.
   `crates/engine/src/game/` (only the `draw_among` choice counts at random sites, and
   `boosters::possible_packs`), `types/game_state.rs` (the `GameRng` counter, not serialized) and
   `analysis/ability_graph.rs`. The export (`oracle_gen`) reads the parser, `database` and
-  `game/coverage.rs`; of the changed files it reaches only `ability_graph.rs`, through
-  `collect_effects` (old lines 1494–1678), and no hunk of the diff falls in that function (the
-  hunks are at old lines 37, 85, 203–331, 685, 812–823 and 1691 on). So
+  `game/coverage.rs`; of the changed files it reaches `ability_graph.rs`, through
+  `collect_effects` (old lines 1494–1678), and `ability_utils.rs`, through
+  `build_resolved_from_def`. No hunk falls in `collect_effects` or its helper (the hunks start at
+  old lines 37, 85, 203–331, 685, 812–823 and 1692 on), and the `ability_utils.rs` hunks are only
+  in `random_select_targets_for_ability` and `random_select_modal_indices`, which the export never
+  runs. So
   `card-data-6a00b5b62e6c206e.json` stays, with `deploy/engine-data.json` and the play crate's
   card fixtures.
 - **Runtime identity** becomes `phase-v0.141.0+546c1e9e…-yama/cards-6a00b5b6`, and the lab's
