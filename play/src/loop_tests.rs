@@ -8,6 +8,7 @@
 //! gain life, you gain 1 life", Sanguine Bond's trigger with Soul Warden's effect), since no
 //! printed card loops on its own without anyone losing.
 
+use engine::analysis::ability_graph::AxisKey;
 use engine::game::layers::evaluate_layers;
 use engine::types::game_state::{LoopDetectionMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
@@ -452,7 +453,7 @@ fn a_decks_combos_are_rehearsed_before_any_game() {
         let bolt = crate::SeatCombo { id: "bolt".into(), cards: vec!["Lightning Bolt".into(), "Plains".into()], plan: None };
         let combos = vec![drain_combo(), bolt];
         let learned = e.learn_combos(&deck, &combos, 7).unwrap();
-        let drain = crate::ComboPlan::Wins { with: vec![], cast: vec!["Chaplain's Blessing".into()] };
+        let drain = crate::ComboPlan::Wins { with: vec![], cast: vec!["Chaplain's Blessing".into()], setup: vec![], makes: vec![] };
         assert_eq!(learned, vec![("drain".to_string(), drain), ("bolt".to_string(), crate::ComboPlan::NoWin)]);
         assert_eq!(e.learn_combos(&deck, &combos, 7).unwrap(), learned);
     });
@@ -466,13 +467,39 @@ fn a_seat_given_its_combos_plans_starts_the_game_knowing_them() {
     let deck = || SeatDeck { commander: vec!["Combat Celebrant".into()], main: vec!["Plains".into(); 99], ..Default::default() };
     let setup = Setup { first: Some(0), loops: LoopDetectionMode::Interactive };
     let mut m = e.new_match_with(9, vec![deck(), deck()], &[(1, Difficulty::Easy)], setup).unwrap();
-    let planned = crate::SeatCombo { plan: Some(crate::ComboPlan::Wins { with: vec!["Fireball".into()], cast: vec![] }), ..drain_combo() };
+    let plan = crate::ComboPlan::Wins { with: vec!["Fireball".into()], cast: vec![], setup: vec!["Zulaport Cutthroat".into()], makes: vec![AxisKey::Death] };
+    let planned = crate::SeatCombo { plan: Some(plan), ..drain_combo() };
     m.set_seat_combos([(1, vec![planned.clone()])].into());
-    let known = vec![("drain".to_string(), phase_ai::combo::Rehearsal::Wins { with: vec!["Fireball".into()], cast: vec![] })];
+    let known = vec![(
+        "drain".to_string(),
+        phase_ai::combo::Rehearsal::Wins { with: vec!["Fireball".into()], cast: vec![], setup: vec!["Zulaport Cutthroat".into()], makes: vec![AxisKey::Death] },
+    )];
     assert_eq!(m.session.rehearsals(PlayerId(1)), known);
     let resumed = e.resume(&m.replay_json(), &[(1, Difficulty::Easy)]).unwrap();
     assert_eq!(resumed.seat_combos(1), [planned]);
     assert_eq!(resumed.session.rehearsals(PlayerId(1)), known);
+}
+
+/// Plans outlive the engine that learned them (a game's record, a lab run's lists): one saved
+/// before rehearsals named payoffs or what a loop makes still reads, a loop that made something no
+/// payoff spent reads back as `makes`, and an axis this engine doesn't name is left out rather
+/// than making the record unreadable.
+#[test]
+fn combo_plans_read_from_older_and_newer_engines() {
+    let read = |json: &str| serde_json::from_str::<crate::ComboPlan>(json).unwrap();
+    assert_eq!(read(r#"{"outcome":"wins","with":["Fireball"]}"#), crate::ComboPlan::Wins { with: vec!["Fireball".into()], cast: vec![], setup: vec![], makes: vec![] });
+    assert_eq!(read(r#"{"outcome":"no_win"}"#), crate::ComboPlan::NoWin);
+    let makes = crate::ComboPlan::Makes { makes: vec![AxisKey::Tokens, AxisKey::Death] };
+    let json = serde_json::to_string(&makes).unwrap();
+    assert_eq!(json, r#"{"outcome":"makes","makes":["Tokens","Death"]}"#);
+    assert_eq!(read(&json), makes);
+    let wins = crate::ComboPlan::Wins { with: vec![], cast: vec![], setup: vec!["Zulaport Cutthroat".into()], makes: vec![AxisKey::Death] };
+    assert_eq!(read(&serde_json::to_string(&wins).unwrap()), wins);
+    assert_eq!(read(r#"{"outcome":"makes","makes":["Tokens","SomethingRenamed",{"Gone":1}]}"#), crate::ComboPlan::Makes { makes: vec![AxisKey::Tokens] });
+    assert_eq!(
+        read(r#"{"outcome":"wins","setup":["Blood Artist"],"makes":["SomethingRenamed","Death"]}"#),
+        crate::ComboPlan::Wins { with: vec![], cast: vec![], setup: vec!["Blood Artist".into()], makes: vec![AxisKey::Death] }
+    );
 }
 
 #[test]

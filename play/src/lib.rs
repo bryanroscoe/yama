@@ -43,6 +43,7 @@ use engine::types::log::{LogImportance, LogSegment, LogVisibility};
 use engine::types::match_config::MatchConfig;
 use engine::types::player::PlayerId;
 use engine::types::replay::{RecordedActionKind, ReplayHeader, ReplayLog};
+use engine::analysis::ability_graph::AxisKey;
 use phase_ai::auto_play::eligible_ai_decision;
 use phase_ai::combo::{CatalogCombo, Rehearsal};
 use phase_ai::config::{AiConfig, AiDifficulty, Platform, create_config_for_players};
@@ -151,7 +152,12 @@ pub struct SeatCombo {
 
 /// What a computer's seat learned by rehearsing one of its deck's combos before playing the deck
 /// (phase-ai's `combo::rehearse`): the combo's cards are set out on a copy of a game of the deck,
-/// as though earlier turns had played them, and the AI looks for a line that wins there.
+/// as though earlier turns had played them, and the AI looks for a line that wins there. The
+/// rehearsal reads only what the seat knows: its own deck list fills the library it can't see.
+///
+/// Kept with a game's record and a lab run's lists, so it outlives the engine that learned it:
+/// every field added since the first plans is optional, and old values still read. Yama's store
+/// of plans (`server/src/combo_plans.rs`) is keyed by the engine, so a new engine learns afresh.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum ComboPlan {
@@ -164,16 +170,43 @@ pub enum ComboPlan {
         with: Vec<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         cast: Vec<String>,
+        /// Cards outside the combo the win needed on the battlefield before the loop ran: a
+        /// permanent whose ability spent what the loop made (a drain on deaths, damage as a
+        /// creature enters, a repeatable mana sink). The seat looks for them like the combo's
+        /// cards and plays them like any other permanent, so they are not held.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        setup: Vec<String>,
+        /// What the winning line made without bound on the way, as the engine's loop
+        /// certificates name it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "known_axes")]
+        makes: Vec<AxisKey>,
     },
-    /// It found no win: the seat does not look for this combo, though it still plays it if it
-    /// happens to hold every card.
+    /// The combo's loop ran and made `makes` without bound, but no payoff the rehearsal tried (an
+    /// X spell, a permanent of the deck's set out on the battlefield) turned that into a win.
+    /// The seat doesn't look for it, as with [`ComboPlan::NoWin`].
+    Makes {
+        #[serde(default, deserialize_with = "known_axes")]
+        makes: Vec<AxisKey>,
+    },
+    /// It found no win, and the combo made nothing without bound: the seat does not look for
+    /// this combo, though it still plays it if it happens to hold every card.
     NoWin,
+}
+
+/// Read a plan's `makes`, leaving out any axis this engine doesn't name. A plan is kept with a
+/// game's record and a lab run's lists, which outlive the engine that learned it; `makes` is only
+/// reported (the AI plays from `with`, `cast` and `setup`), so a renamed axis must not make the
+/// whole record unreadable.
+fn known_axes<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<AxisKey>, D::Error> {
+    let saved = Vec::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(saved.into_iter().filter_map(|axis| serde_json::from_value(axis).ok()).collect())
 }
 
 impl From<Rehearsal> for ComboPlan {
     fn from(rehearsal: Rehearsal) -> Self {
         match rehearsal {
-            Rehearsal::Wins { with, cast } => ComboPlan::Wins { with, cast },
+            Rehearsal::Wins { with, cast, setup, makes } => ComboPlan::Wins { with, cast, setup, makes },
+            Rehearsal::Makes { makes } => ComboPlan::Makes { makes },
             Rehearsal::NoWin => ComboPlan::NoWin,
         }
     }
@@ -182,7 +215,10 @@ impl From<Rehearsal> for ComboPlan {
 impl From<&ComboPlan> for Rehearsal {
     fn from(plan: &ComboPlan) -> Self {
         match plan {
-            ComboPlan::Wins { with, cast } => Rehearsal::Wins { with: with.clone(), cast: cast.clone() },
+            ComboPlan::Wins { with, cast, setup, makes } => {
+                Rehearsal::Wins { with: with.clone(), cast: cast.clone(), setup: setup.clone(), makes: makes.clone() }
+            }
+            ComboPlan::Makes { makes } => Rehearsal::Makes { makes: makes.clone() },
             ComboPlan::NoWin => Rehearsal::NoWin,
         }
     }

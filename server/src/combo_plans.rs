@@ -117,7 +117,8 @@ impl Planner {
                 match learn(&pool, engine, &list_hash, deck, combos).await {
                     Ok(planned) => {
                         let wins = planned.iter().filter(|c| matches!(c.plan, Some(ComboPlan::Wins { .. }))).count();
-                        tracing::info!(list = %list_hash, combos = count, wins, secs = started.elapsed().as_secs_f32(), "rehearsed a list's combos");
+                        let makes = planned.iter().filter(|c| matches!(c.plan, Some(ComboPlan::Makes { .. }))).count();
+                        tracing::info!(list = %list_hash, combos = count, wins, makes, secs = started.elapsed().as_secs_f32(), "rehearsed a list's combos");
                     }
                     Err(error) => {
                         tracing::warn!(list = %list_hash, error = %format!("{error:#}"), "couldn't rehearse a list's combos");
@@ -137,11 +138,17 @@ impl Planner {
 pub async fn for_analysis(st: &crate::routes::AppState, cards: &[DeckCard], saved: bool) -> Value {
     let note = "What Yama's computer opponent learned about this list's combos before playing it: each \
         combo Commander Spellbook lists in it is set out on a practice game of the list, as though earlier \
-        turns had drawn and played it, and the computer looks for a line that wins. `wins` it can play: in \
-        a game it fetches their missing cards with its tutors and holds back the cards the winning line \
-        casts (`holds`, and `with`: the spell outside the combo that finishes it). `no_win` it doesn't chase (it still plays one if it happens to hold all of it). A miss \
-        can be the engine's: a card it can't yet run, a choice it can't make, a win that comes from \
-        attacking. Worked out once per list and engine version, in the background.";
+        turns had drawn and played it, and the computer looks for a line that wins. It knows only what \
+        the seat would: the rest of its library is filled from the list. `wins` it can play: in a game \
+        it fetches their missing cards with its tutors and holds back the cards the winning line casts \
+        (`holds`, and `with`: the spell outside the combo that finishes it); `setup` names a permanent \
+        outside the combo that has to be out first (a drain on deaths, a repeatable mana sink), and \
+        `makes` what the loop made without bound, in the engine's terms. `makes` lists combos whose \
+        loop ran but made something no payoff the rehearsal tried turned into a win (an X spell, a \
+        permanent of the list set out first): the list may lack a payoff the engine can play. Neither \
+        those nor `no_win` it chases (it still plays one if it happens to hold all of it). A miss can be \
+        the engine's: a card it can't yet run, a choice it can't make, a win that comes from attacking. \
+        Worked out once per list and engine version, in the background.";
     if !st.cfg.ai_combos {
         return json!({"status": "off", "note": note});
     }
@@ -177,7 +184,16 @@ pub async fn for_analysis(st: &crate::routes::AppState, cards: &[DeckCard], save
     let wins: Vec<Value> = found
         .iter()
         .filter_map(|c| match &c.plan {
-            Some(ComboPlan::Wins { with, cast }) => Some(json!({"id": c.id, "cards": c.cards, "with": with, "holds": cast, "link": link(&c.id)})),
+            Some(ComboPlan::Wins { with, cast, setup, makes }) => {
+                Some(json!({"id": c.id, "cards": c.cards, "with": with, "holds": cast, "setup": setup, "makes": makes, "link": link(&c.id)}))
+            }
+            _ => None,
+        })
+        .collect();
+    let makes: Vec<Value> = found
+        .iter()
+        .filter_map(|c| match &c.plan {
+            Some(ComboPlan::Makes { makes }) => Some(json!({"id": c.id, "cards": c.cards, "makes": makes, "link": link(&c.id)})),
             _ => None,
         })
         .collect();
@@ -192,6 +208,7 @@ pub async fn for_analysis(st: &crate::routes::AppState, cards: &[DeckCard], save
         "engine": yama_play::ENGINE_VERSION,
         "combos": found.len(),
         "wins": wins,
+        "makes": makes,
         "no_win": no_win,
         "not_rehearsed": not_rehearsed,
         "note": note,
