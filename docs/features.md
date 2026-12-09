@@ -415,9 +415,11 @@ scrolls. The Cards and Layout panels each have Close sections and Hide (the shee
 kept on the device), an open section's heading stays in view, and long choices sit in even cells.
 The card back picker lists every MPC Autofill back (487 that day; only the first 40 before, which
 left out Proxy the Gathering) with a filter, and Magic's own back from Scryfall first (about
-300 dpi, upscaled when printed: MPC Autofill indexes none). A card's MPC Autofill images can be
-narrowed by file name, maker or tag, which finds a printing when its maker named the file with a
-set code, artist or frame. The top of the layout says which print profile the settings follow, or
+300 dpi, upscaled when printed: MPC Autofill indexes none); "New projects start with the back I
+pick" keeps it in the default print profile (`cardBack`), for the page and the MCP's
+make_print_project alike. A card's MPC Autofill images can be narrowed by file name, maker or tag,
+which finds a printing when its maker named the file with a set code, artist or frame, and "Search
+all of its images" asks for every one MPC Autofill has (up to 400, not the usual first 40). The top of the layout says which print profile the settings follow, or
 what they were changed from, with Save into it and Back to it; the header has Save now. The four
 upscalers are described side by side, with what this project's pictures get. The sheet draws the
 cut line with the corners the cutter cuts; with Silhouette Card Maker its template's corners are
