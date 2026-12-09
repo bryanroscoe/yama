@@ -100,7 +100,8 @@ describe("the print builder", () => {
     await settled(() => expect(host.querySelector<HTMLInputElement>(".pp-name")?.value).toBe("Blue tricks"));
     const text = host.textContent!;
     expect(text).toContain("Sol Ring");
-    expect(text).toContain("MPC Autofill, Chilli, 1200 dpi");
+    // The resolution in its badge, the source beside it (not said twice).
+    expect(text).toContain("1200 dpi  MPC Autofill, Chilli");
     expect(text).toContain("No picture for its back face");
     // Five copies on one Letter sheet of nine.
     expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(5);
@@ -175,12 +176,14 @@ describe("the print builder", () => {
     try {
       await show("/print/p1");
       await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
-      // Sol Ring's More, then Give it its own back.
-      await act(async () => button("Give it its own back").click());
-      await settled(() => expect(document.body.textContent).toContain("Use it on every line of Sol Ring"));
+      // Sol Ring's More, then Give this card a different back.
+      await act(async () => button("Give this card a different back").click());
+      await settled(() => expect(document.body.textContent).toContain("Use for every Sol Ring in this project"));
       await act(async () => (document.querySelector('[role=dialog] input[type=checkbox]') as HTMLInputElement).click());
-      await settled(() => expect(document.querySelector('[role=dialog] .pp-choice')).not.toBeNull());
-      await act(async () => (document.querySelector('[role=dialog] .pp-choice') as HTMLButtonElement).click());
+      // Magic's own back comes first, then MPC Autofill's backs: this picks MPC Autofill's.
+      await settled(() => expect(document.querySelector('[role=dialog] .pp-choice[title*="Backs"]')).not.toBeNull());
+      expect((document.querySelector("[role=dialog] .pp-choice") as HTMLElement).title).toContain("Official Magic card back");
+      await act(async () => (document.querySelector('[role=dialog] .pp-choice[title*="Backs"]') as HTMLButtonElement).click());
       await act(async () => vi.advanceTimersByTimeAsync(1500));
       await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")).toBe(true));
       const put = mock.api.mock.calls.find(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")!;
@@ -214,12 +217,50 @@ describe("the print builder", () => {
     }
   });
 
+  it("makes a card back the one new projects start with", async () => {
+    client.setQueryData(["print-mpc-backs"], [{ id: "k".repeat(25), name: "Proxy The Gathering.png", source: "JuxT Cardbacks", dpi: 1210, size: null, ext: "png" }]);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await show("/print/p1");
+      await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+      await act(async () => (host.querySelector(".pp-back .pp-line-pic") as HTMLButtonElement).click());
+      await settled(() => expect(document.body.textContent).toContain("New projects start with the back I pick"));
+      await act(async () => (document.querySelector('[role=dialog] input[type=checkbox]') as HTMLInputElement).click());
+      // Magic's own, first in the list.
+      await act(async () => (document.querySelector("[role=dialog] .pp-choice") as HTMLButtonElement).click());
+      await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/defaults" && i?.method === "PUT")).toBe(true));
+      const put = mock.api.mock.calls.find(([p, i]) => p === "/api/print/defaults" && i?.method === "PUT")!;
+      expect(put[1].json.settings.cardBack).toBe("magic");
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")).toBe(true));
+      const saved = mock.api.mock.calls.find(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")!;
+      expect(saved[1].json.doc.back.id).toBe("0aeebaf5-8c7d-4636-9e82-8c27447861f7");
+      expect(saved[1].json.doc.settings.cardBack).toBe("magic");
+      expect(document.body.textContent).toContain("New projects will start with this card back.");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers the official back when MPC Autofill doesn't answer", async () => {
+    const base = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { cardbacks?: boolean } }) => {
+      if (path === "/api/mpc/images" && init?.json?.cardbacks) throw new Error("MPC Autofill didn't answer");
+      return base(path, init);
+    });
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+    await act(async () => (host.querySelector(".pp-back .pp-line-pic") as HTMLButtonElement).click());
+    await settled(() => expect(document.body.textContent).toContain("MPC Autofill didn't answer"));
+    expect((document.querySelector("[role=dialog] .pp-choice") as HTMLElement).title).toContain("Official Magic card back");
+  });
+
   it("opens the picture picker and the print dialog", async () => {
     await show("/print/p1");
     await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
-    await act(async () => (host.querySelector(".pp-line-pic") as HTMLButtonElement).click());
+    await act(async () => (host.querySelector(".pp-lines .pp-line-pic") as HTMLButtonElement).click());
     await settled(() => expect(document.body.textContent).toContain("Picture for Sol Ring"));
-    expect(document.body.textContent).toContain("Use it on every line of Sol Ring");
+    expect(document.body.textContent).toContain("Use for every Sol Ring in this project");
     await act(async () => button("Close").click());
     await act(async () => button("Print").click());
     await settled(() => expect(document.body.textContent).toContain("Make the PDF"));

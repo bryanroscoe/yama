@@ -32,7 +32,7 @@ describe("picture quality", () => {
     expect(qualityOf({ src: "scryfall", id: "00000000-0000-0000-0000-000000000000" }).tier).toBe("low");
     const scan = qualityOf({ src: "mpc", id: id("b"), dpi: 1200, tags: ["Upscaled Scan"] });
     expect([scan.tier, scan.upscaledScan, scan.words]).toEqual(["good", true, "1200 dpi, an upscaled scan"]);
-    expect(qualityOf({ src: "upload", key: "a".repeat(64) }).words).toBe("Resolution unknown");
+    expect(qualityOf({ src: "upload", key: "a".repeat(64) }).words).toBe("resolution unknown");
   });
 
   it("ranks the sharpest first, a holo stamp a step down when avoided, then most picked or MPC Autofill's order", () => {
@@ -124,7 +124,7 @@ describe("printing pitfalls", () => {
   });
 
   it("treats a dpi of 0 as unknown", () => {
-    expect(qualityOf({ src: "mpc", id: id("z"), dpi: 0 }).words).toBe("Resolution unknown");
+    expect(qualityOf({ src: "mpc", id: id("z"), dpi: 0 }).words).toBe("resolution unknown");
   });
 
   it("still prints fronts when only the backs run off the page", () => {

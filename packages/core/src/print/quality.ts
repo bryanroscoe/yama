@@ -76,7 +76,7 @@ export function qualityOf(ref: ImageRef | null | undefined): Quality {
   const dpi = pictureDpi(ref);
   const upscaledScan = ref?.src === "mpc" && isUpscaledScan(ref);
   const tier = upscaledScan ? tierOf(Math.min(dpi ?? UPSCALED_SCORE, UPSCALED_SCORE)) : tierOf(dpi);
-  const words = !ref ? "No picture" : dpi == null || !tier ? "Resolution unknown" : upscaledScan ? `${dpi} dpi, an upscaled scan` : `${dpi} dpi, ${TIERS[tier].word.toLowerCase()}`;
+  const words = !ref ? "No picture" : dpi == null || !tier ? "resolution unknown" : upscaledScan ? `${dpi} dpi, an upscaled scan` : `${dpi} dpi, ${TIERS[tier].word.toLowerCase()}`;
   return { dpi, tier, upscaledScan, words };
 }
 
@@ -132,7 +132,8 @@ export function upscaleFor(dpi: number, s: Pick<PrintSettings, "dpi" | "upscale"
   return s.upscale;
 }
 
-export const UPSCALE_WORDS: Record<Upscale, string> = { none: "as it is", bicubic: "bicubic", lanczos: "Lanczos", ai: "AI (Real-ESRGAN)" };
+/** The upscalers by the names the layout gives them (LayoutPanel.tsx): AI is Real-ESRGAN, Standard is Lanczos, Fast is the browser's bicubic. */
+export const UPSCALE_WORDS: Record<Upscale, string> = { none: "as it is", bicubic: "Fast", lanczos: "Standard", ai: "AI" };
 
 /** One face's picture in the project, for the quality summary. */
 export interface FacePicture {

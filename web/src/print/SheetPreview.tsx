@@ -1,11 +1,22 @@
 // A sheet as it will print: the page in proportion, each copy in its slot with its bleed, and
 // the cut guides and registration marks the PDF draws, from the same layout code.
-import { backFaceBeside, backsTurned, cellOf, cornerClearing, grid, guideLines, nameAt, pictureAt, printedArea, registrationMarks, trimOf, type Placed, type PrintCard, type PrintProject, type RoundRect } from "@yama/core/print";
+import { backFaceBeside, backsTurned, cellOf, cornerClearing, grid, guideLines, nameAt, pictureAt, printedArea, registrationMarks, SCM_RADIUS, trimOf, type Placed, type PrintCard, type PrintProject, type PrintSettings, type RoundRect } from "@yama/core/print";
 import { useId } from "react";
 import { Button } from "../components/ui";
 import { PrintImage } from "./PrintImage";
 
 const pct = (v: number) => `${v * 100}%`;
+
+/**
+ * The corner radius a cutting machine cuts, mm, as the cutting templates draw it (layout.ts
+ * `cutTemplate`): Silhouette Card Maker's own (3 mm, 1 for Japanese cards) whatever the setting,
+ * else about a real card's when Round corners is on. Null with no cutting machine.
+ */
+export function cutRadius(s: PrintSettings): number | null {
+  if (s.registration === "none") return null;
+  if (s.registration === "scm") return s.card === "japanese" ? 1 : SCM_RADIUS;
+  return s.roundCorners ? Math.min(3.2, s.cardW / 10) : 0;
+}
 
 /** A rounded rectangle as an SVG path. */
 const roundRect = ({ x, y, w, h, r }: RoundRect) => `M${x + r} ${y}H${x + w - r}A${r} ${r} 0 0 1 ${x + w} ${y + r}V${y + h - r}A${r} ${r} 0 0 1 ${x + w - r} ${y + h}H${x + r}A${r} ${r} 0 0 1 ${x} ${y + h - r}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`;
@@ -19,6 +30,7 @@ export function SheetPreview({
   side,
   onPick,
   label,
+  size = "small",
 }: {
   project: PrintProject;
   placed: Placed[];
@@ -26,6 +38,8 @@ export function SheetPreview({
   /** A slot pressed: which of the card's pictures it shows ("cardBack": the project's card back). */
   onPick?: (card: PrintCard, face: "front" | "back" | "cardBack") => void;
   label: string;
+  /** "large" when the sheet is zoomed in: the larger previews, so the cards stay sharp. */
+  size?: "small" | "large";
 }) {
   const s = project.settings;
   const g = grid(s);
@@ -41,6 +55,9 @@ export function SheetPreview({
   const turned = side === "back" && backsTurned(g);
   const turn = side === "back" && s.backRotate ? { transform: `rotate(${s.backRotate}deg)` } : undefined;
   const filled = new Set(placed.map((pl) => pl.slot));
+  // Where a cutting machine cuts each card, corners as it rounds them, on the fronts.
+  const radius = side === "front" ? cutRadius(s) : null;
+  const cuts = radius == null ? [] : placed.map((pl) => trimOf(cellOf(g, s, pl.slot, side), s));
   return (
     <figure className="pp-page" style={{ aspectRatio: `${W} / ${H}`, ...turn }} aria-label={label}>
       {/* Slots left empty, outlined faintly so the grid reads. */}
@@ -70,7 +87,7 @@ export function SheetPreview({
         // back (a back face behind it, or a back of its own), else the project's card back.
         const which = side === "front" ? pl.face : pl.face === "front" && !backFaceBeside(pl.card, s) && (pl.card.backName || pl.card.back) ? "back" : "cardBack";
         const style = { left: pct(clip.x / W), top: pct(clip.y / H), width: pct(clip.w / W), height: pct(clip.h / H) };
-        const picture = <PrintImage image={face} name={side === "back" && !face ? "Card back" : name} className={`pp-slot-img${turned ? " is-turned" : ""}`} style={img} />;
+        const picture = <PrintImage image={face} size={size} name={side === "back" && !face ? "Card back" : name} className={`pp-slot-img${turned ? " is-turned" : ""}`} style={img} />;
         const key = `${pl.card.id}-${pl.copy}-${pl.face}`;
         return onPick ? (
           <Button key={key} className="pp-slot" style={style} onClick={() => onPick(pl.card, which)} title={`${name}: change its picture`}>
@@ -96,6 +113,9 @@ export function SheetPreview({
         ))}
         {marks.map((m, i) => (
           <rect key={`m${i}`} x={m.x} y={m.y} width={m.w} height={m.h} fill="#000" />
+        ))}
+        {cuts.map((t, i) => (
+          <rect key={`cut${i}`} className="pp-cut-line" x={t.x} y={t.y} width={t.w} height={t.h} rx={radius ?? 0} ry={radius ?? 0} fill="none" />
         ))}
       </svg>
     </figure>

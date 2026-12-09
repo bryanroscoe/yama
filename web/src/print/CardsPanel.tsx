@@ -1,7 +1,7 @@
 // The project's cards: adding them (a pasted list, one of your decks, an MPC Autofill order.xml,
 // your own pictures) and each line with its copies and pictures.
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { cardsFromMpcXml, MAX_CARDS, MAX_COPIES, parseMpcXml, type ImageRef, type PrintCard, type PrintProject } from "@yama/core/print";
+import { backFromSetting, cardsFromMpcXml, MAX_CARDS, MAX_COPIES, parseMpcXml, type ImageRef, type PrintCard, type PrintProject } from "@yama/core/print";
 import { useRef, useState } from "react";
 import { api, type DeckSummary, type DeckView } from "../api";
 import { ActionBar, Button, Details, EmptyState, ErrorText, Field, StatusPill } from "../components/ui";
@@ -10,6 +10,7 @@ import { addLines, fillPictures, linesFor, linesFromText, newLineId } from "./fi
 import { putUpload, sourceLine, uploadDpi } from "./images";
 import { PrintImage } from "./PrintImage";
 import { QualityLine, QualityPill, StampPill } from "./Quality";
+import { ZoomButton, ZoomDialog } from "./Zoom";
 
 type Change = (f: (p: PrintProject) => PrintProject, group?: string | null) => void;
 
@@ -41,14 +42,25 @@ export function addedWords(wanted: number, added: number): string {
  * Autofill didn't answer, the lines still go in with Scryfall's pictures where Yama has them.
  */
 export async function addCards(change: Change, project: PrintProject, lines: PrintCard[], qc?: QueryClient): Promise<string> {
-  const { cards, mpc, mpcError } = await fillPictures(lines, project.settings, !project.back);
+  // MPC Autofill's card backs too when there's none yet, or the default one's details are missing.
+  const wantBacks = !project.back || (project.back.src === "mpc" && project.back.dpi == null && project.back.id === project.settings.cardBack);
+  const { cards, mpc, mpcError } = await fillPictures(lines, project.settings, wantBacks);
   if (qc) seedMpc(qc, mpc);
   const { added } = addLines(project, cards);
   change((p) => {
     const { added: _, ...next } = addLines(p, cards);
-    // A first card back: MPC Autofill's first, unless one is already chosen.
-    const back = mpc?.cardbacks[0];
-    return !next.back && back ? { ...next, back: { src: "mpc", id: back.id, name: back.name, source: back.source, dpi: back.dpi } } : next;
+    // A first card back, unless one is already chosen: the one the settings name (the default
+    // profile's), else MPC Autofill's first. A project made with its default back gets that back's
+    // details (maker, resolution) once MPC Autofill has answered.
+    if (next.back?.src === "mpc" && next.back.id === next.settings.cardBack && next.back.dpi == null) {
+      const known = backFromSetting(next.settings.cardBack, mpc?.cardbacks);
+      return known ? { ...next, back: known } : next;
+    }
+    if (next.back) return next;
+    const mine = backFromSetting(next.settings.cardBack, mpc?.cardbacks);
+    const first = mpc?.cardbacks[0];
+    const back: ImageRef | null = mine ?? (first ? { src: "mpc", id: first.id, name: first.name, source: first.source, dpi: first.dpi } : null);
+    return back ? { ...next, back } : next;
   });
   const said = addedWords(copiesOf(lines), added);
   return mpcError ? `${said} MPC Autofill didn't answer, so these have Scryfall's pictures where Yama has them: change any later.` : said;
@@ -248,25 +260,32 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
       return { ...p, cards };
     });
   const back: ImageRef | null = card.back ?? null;
+  const [look, setLook] = useState<"front" | "back" | null>(null);
   return (
     <li className="pp-line">
       <span className="pp-line-pics">
-        <Button className="pp-line-pic" onClick={() => onPick(card, "front")} aria-label={`Change the picture for ${card.name}`} title="Change its picture">
-          <PrintImage image={card.front} name={card.name} />
-        </Button>
-        {(card.backName || card.back) && (
-          <Button className="pp-line-pic is-back" onClick={() => onPick(card, "back")} aria-label={`Change the back of ${card.name}`} title="Change its back">
-            <PrintImage image={back} name={card.backName ?? "Back"} />
+        <span className="pp-line-pic-wrap">
+          <Button className="pp-line-pic" onClick={() => onPick(card, "front")} aria-label={`Change the picture for ${card.name}`} title="Change its picture">
+            <PrintImage image={card.front} name={card.name} />
           </Button>
+          {card.front && <ZoomButton name={card.name} onClick={() => setLook("front")} className="is-small" />}
+        </span>
+        {(card.backName || card.back) && (
+          <span className="pp-line-pic-wrap">
+            <Button className="pp-line-pic is-back" onClick={() => onPick(card, "back")} aria-label={`Change the back of ${card.name}`} title="Change its back">
+              <PrintImage image={back} name={card.backName ?? "Back"} />
+            </Button>
+            {back && <ZoomButton name={card.backName ?? `${card.name}'s back`} onClick={() => setLook("back")} className="is-small" />}
+          </span>
         )}
       </span>
       <span className="pp-line-text">
         <b>{card.name}</b>
-        {card.backName && <span className="small dim">Back: {card.backName}</span>}
+        {card.backName && <span className="small dim">Back face: {card.backName}</span>}
         <span className="small dim pp-line-facts">
           {card.front ? (
             <>
-              <QualityPill image={card.front} /> <StampPill image={card.front} /> {sourceLine(card.front)}
+              <QualityPill image={card.front} /> <StampPill image={card.front} /> {sourceLine(card.front, { quality: false })}
             </>
           ) : (
             <>
@@ -289,6 +308,8 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
           +
         </Button>
       </span>
+      {look === "front" && card.front && <ZoomDialog image={card.front} name={card.name} onClose={() => setLook(null)} />}
+      {look === "back" && back && <ZoomDialog image={back} name={card.backName ?? `${card.name}'s back`} onClose={() => setLook(null)} />}
       <Details label="More" className="pp-line-more">
         <NameField card={card} edit={edit} />
         <Field label="Bleed">
@@ -300,7 +321,7 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
         <ActionBar>
           {!card.backName && (
             <Button size="small" variant="quiet" onClick={() => onPick(card, "back")}>
-              {card.back ? "Change its own back" : "Give it its own back"}
+              {card.back ? "Change this card's back" : "Give this card a different back"}
             </Button>
           )}
           {!card.backName && card.back && (

@@ -1,6 +1,6 @@
 // `/print`: your print projects, newest first, and a new one. `/print/new` makes one straight
 // away (from a deck's page with `?deck=`) and opens it.
-import { cleanSettings, newProject } from "@yama/core/print";
+import { backFromSetting, cleanSettings, newProject } from "@yama/core/print";
 import { fmtDate } from "@yama/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -23,6 +23,8 @@ export async function createProject(opts: { name?: string; deckId?: string | nul
   try {
     const d = await getDefaults();
     if (d.settings) p.settings = cleanSettings(d.settings);
+    // The card back new projects start with (the default profile's), whatever cards come in.
+    p.back = backFromSetting(p.settings.cardBack);
   } catch {
     // Yama's defaults, then.
   }

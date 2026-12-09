@@ -307,15 +307,140 @@ span.pp-slot {
   grid-column: 1 / -1;
 }
 
-/* Layout: groups that fold, pairs of number fields side by side. A choice too wide for the panel
-   wraps onto a second row rather than hiding its last segments (its track rounds to fit). */
+/* Layout: groups that fold, pairs of number fields side by side. A choice in a side panel is a
+   grid of equal cells, so long choices ("Silhouette, my own layout") sit side by side or stack
+   evenly instead of wrapping into ragged rows (Bryan, 8 Dec 2026: "the verticalization of some of
+   the stuff looks a little wonky on this laptop"). */
 .pp-panel-layout .segmented {
-  flex-wrap: wrap;
-  border-radius: calc(var(--target) / 2 + 3px);
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  width: 100%;
+  border-radius: var(--r-tile);
+  overflow: visible;
 }
 
 .pp-panel-layout .segmented > button {
-  padding-inline: 0.75rem;
+  justify-content: center;
+  padding: 6px 4px;
+  border-radius: calc(var(--r-tile) - 3px);
+  white-space: normal;
+  text-align: center;
+  line-height: 1.25;
+}
+
+/* A side panel's heading: its name, then Close sections and Hide, kept in view while the panel scrolls. */
+.pp-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: calc(-1 * var(--s-1)) 0 var(--s-1);
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  min-height: 44px;
+  background: var(--surface);
+}
+
+.pp-panel-head > button {
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+
+.pp-panel-title {
+  flex: 1;
+  margin: 0;
+  font-size: var(--t-md, 1rem);
+}
+
+/* A hidden panel's way back: a button where it was (a slim upright one in the wide layout). */
+.pp-panel-stub {
+  border-radius: var(--r-panel);
+}
+
+/* An open section's heading stays in view while its section scrolls, so it can be closed from anywhere. */
+.pp-panel .pp-group[open] > summary {
+  position: sticky;
+  top: 44px;
+  z-index: 2;
+  width: 100%;
+  background: var(--surface);
+}
+
+.pp-profile-bar {
+  display: grid;
+  gap: var(--s-1);
+  padding-bottom: var(--s-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.pp-profile-bar p {
+  margin: 0;
+}
+
+/* The upscalers, side by side in words: the chosen one bright. */
+.pp-upscalers {
+  display: grid;
+  gap: var(--s-1);
+  margin: 0;
+}
+
+.pp-upscalers > div {
+  padding-left: var(--s-2);
+  border-left: 2px solid transparent;
+}
+
+.pp-upscalers > div.is-chosen {
+  border-left-color: var(--text);
+}
+
+.pp-upscalers dt {
+  font-weight: 700;
+}
+
+.pp-upscalers dd {
+  margin: 0;
+}
+
+/* The sheet zoomed in: wider than its panel, scrolled. */
+.pp-page-scroll {
+  width: 100%;
+  display: grid;
+  justify-items: center;
+}
+
+.pp-page-scroll.is-zoomed {
+  justify-items: start;
+  overflow: auto;
+  max-height: calc(100dvh - 9rem);
+  overscroll-behavior: contain;
+}
+
+/* Zoomed from the sheet as it fits: its fitted width (as .pp-workspace-edit .pp-page caps it) times the zoom. */
+.pp-panel-sheets .pp-page-scroll.is-zoomed .pp-page {
+  width: calc(min(100%, 960px, (100dvh - 9rem) * var(--pp-ratio, 0.77)) * var(--pp-sheet-zoom, 1));
+  max-width: none;
+  flex: none;
+}
+
+/* The magnifier on a card line's picture: smaller, in its corner. */
+.pp-line-pic-wrap {
+  position: relative;
+  display: block;
+}
+
+.pp-zoom-button.is-small {
+  top: auto;
+  right: -4px;
+  bottom: -4px;
+  width: 24px;
+  min-width: 24px;
+  min-height: 24px;
+}
+
+.pp-zoom-button.is-small svg {
+  width: 14px;
+  height: 14px;
 }
 
 .pp-group .details-body {
@@ -359,7 +484,8 @@ span.pp-slot {
   margin-bottom: var(--s-2);
 }
 
-.pp-picker-current {
+.pp-picker-current,
+.pp-picker-none {
   width: 120px;
   flex: none;
 }
@@ -599,4 +725,166 @@ span.pp-slot {
     overflow-y: auto;
     overscroll-behavior: contain;
   }
+}
+
+/* A close look (Zoom.tsx): the picture as tall as the window allows, scrolled when zoomed in. */
+.pp-choice-item {
+  position: relative;
+}
+
+.pp-zoom-button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.65);
+  color: #fff;
+  z-index: 1;
+}
+
+.pp-zoom-button svg {
+  width: 18px;
+  height: 18px;
+}
+
+.pp-zoom {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.pp-zoom-level {
+  min-width: 6ch;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.pp-zoom-view {
+  height: min(72dvh, 900px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--raised);
+  border-radius: var(--r-tile);
+  cursor: zoom-in;
+}
+
+/* The whole card: as large as fits both ways (a phone's narrow window too). */
+.pp-zoom-img.is-fit {
+  height: auto;
+  width: auto;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.pp-zoom-img {
+  display: block;
+  height: calc(100% * var(--pp-zoom, 1));
+  width: auto;
+  max-width: none;
+  margin: 0 auto;
+  border-radius: var(--card-radius);
+}
+
+button.pp-picker-current {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  min-height: 0;
+  border-radius: var(--card-radius);
+  cursor: zoom-in;
+}
+
+.pp-picker-narrow {
+  flex: 1 1 14rem;
+}
+
+.pp-picker-narrow input {
+  width: 100%;
+}
+
+
+/* A hidden side panel leaves only its slim button: the sheet takes the room. */
+@container pp-builder (min-width: 1060px) {
+  .pp-workspace-edit.no-cards {
+    grid-template-columns: auto minmax(0, 1fr) clamp(300px, 22%, 360px);
+  }
+
+  .pp-workspace-edit.no-layout {
+    grid-template-columns: clamp(320px, 26%, 400px) minmax(0, 1fr) auto;
+  }
+
+  .pp-workspace-edit.no-cards.no-layout {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  /* With room to spare, the sheet grows past its usual 960 px. */
+  .pp-workspace-edit:is(.no-cards, .no-layout) .pp-page {
+    max-width: min(100%, 1400px, calc((100dvh - 9rem) * var(--pp-ratio, 0.77)));
+  }
+}
+
+/* Where a cutting machine cuts each card, its corners rounded as the template cuts them. */
+.pp-cut-line {
+  stroke: #ff3b30;
+  stroke-width: 0.3;
+  stroke-dasharray: 1.2 0.8;
+}
+
+/* A side-panel choice whose options are phrases: one a line, read from the left. */
+.pp-panel-layout .segmented.is-list {
+  grid-auto-flow: row;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pp-panel-layout .segmented.is-list > button {
+  justify-content: flex-start;
+  text-align: left;
+}
+
+/* On a laptop the picker and the close look open wide, so pictures can be compared. */
+@media (min-width: 900px) {
+  .sheet.pp-picker {
+    width: min(980px, 100%);
+  }
+
+  .sheet.pp-picker .pp-choices {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  }
+
+  .sheet.pp-zoom-dialog {
+    width: min(1100px, 100%);
+  }
+}
+
+/* A card's whole name, on two lines if it needs them, rather than "Teferi, Hero of ...". */
+.pp-line .pp-line-text b {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@container pp-builder (min-width: 1060px) {
+  .pp-panel-stub {
+    writing-mode: vertical-rl;
+    min-width: var(--target);
+    padding: var(--s-2) 0;
+  }
+}
+
+/* Two columns (a narrower laptop): with both side panels hidden, the sheet takes the width. */
+@media (min-width: 900px) {
+  .pp-workspace-edit.no-cards.no-layout {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+}
+
+/* The upscalers' four choices: two by two. */
+.pp-panel-layout .segmented.is-grid2 {
+  grid-auto-flow: row;
+  grid-template-columns: 1fr 1fr;
 }

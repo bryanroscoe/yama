@@ -240,7 +240,7 @@ pub const SETTINGS: &[&str] = &[
     "bleed", "bleedFill", "guides", "marginMarks", "guideStyle", "guideColor", "guideWidth", "guideLength", "guidesOnBacks", "registration", "scmMarks", "scmBorderless", "scmClearCorners",
     "registrationInset", "flip", "backRotate", "backOuterBleed", "cutMaterial", "cutDepth", "cutForce", "cutSpeed", "cutPasses", "dfcBacks", "dpi", "upscale",
     "prefer", "imageOrder", "avoidStamp", "coverStamp", "brightness", "contrast", "saturation", "gamma", "pictureQuality", "profileId", "sort", "skip",
-    "roundCorners", "pageLabels",
+    "roundCorners", "pageLabels", "cardBack",
 ];
 
 /// Settings as stored: Yama's own settings only, each flat, short and plain (numbers, booleans,
@@ -260,6 +260,8 @@ pub fn clean_settings(v: Option<&Value>) -> AppResult<Value> {
         let ok = match val {
             Value::Null | Value::Bool(_) => true,
             Value::Number(n) => n.as_f64().is_some_and(f64::is_finite),
+            // The default card back is a Drive id (up to 80 characters) or "magic".
+            Value::String(s) if k == "cardBack" => s == "magic" || ((20..=80).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')),
             Value::String(s) => s.chars().count() <= 32,
             Value::Array(a) => a.len() <= 400 && a.iter().all(|x| x.as_u64().is_some_and(|n| n < 400)),
             Value::Object(_) => false,
