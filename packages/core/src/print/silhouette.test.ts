@@ -9,6 +9,7 @@ import {
   cutTemplateSvg,
   cleanSettings,
   DEFAULT_SETTINGS,
+  FILL_PAST,
   frontCell,
   grid,
   HAND_NOTE,
@@ -403,6 +404,14 @@ describe("the fronts' corners around Silhouette Card Maker's marks", () => {
     const pdf = new TextDecoder("latin1").decode(Uint8Array.from(writePdf([front!], new Map([["k", { width: 10, height: 10, components: 3 as const, adobeInverted: false, length: 1, data: new Uint8Array([0]) }]])).flatMap((p) => [...(p as Uint8Array)])));
     expect(pdf).toContain("1 1 1 rg");
     expect(pdf).toContain(" c h f* Q");
+    // The fill's outer edge lies outside the clip, never on it: an edge on the clip's own line drew
+    // a white hairline across the corner cards in a viewer (Bryan, 9 Dec 2026).
+    const n = (v: number) => String(Math.round(v * 1000) / 1000);
+    const a = zone.area;
+    const clip = `${n(a.x)} ${n(a.y)} ${n(a.w)} ${n(a.h)} re W n`;
+    const fill = `rg ${n(a.x - FILL_PAST)} ${n(a.y - FILL_PAST)} ${n(a.w + 2 * FILL_PAST)} ${n(a.h + 2 * FILL_PAST)} re `;
+    expect(pdf).toContain(`${clip} 1 1 1 ${fill}`);
+    expect(pdf).not.toContain(`1 1 1 rg ${n(a.x)} ${n(a.y)} ${n(a.w)} ${n(a.h)} re `);
   });
 });
 

@@ -105,6 +105,9 @@ export interface PdfPage {
 /** The page's size as printed, points: turned to portrait if it is. */
 export const mediaSize = (page: PdfPage) => (page.portrait ? { width: page.height, height: page.width } : { width: page.width, height: page.height });
 
+/** How far a fillAround's fill reaches past its clip, points: well past any smoothing at any zoom. */
+export const FILL_PAST = 36;
+
 /** A rectangle with rounded corners as a PDF path, drawn anticlockwise from its bottom left (a Bézier quarter circle at each corner). */
 function roundRectPath(x: number, y: number, w: number, h: number, r: number): string {
   const q = Math.max(0, Math.min(r, w / 2, h / 2));
@@ -175,9 +178,13 @@ function contentOf(page: PdfPage, names: Map<string, string>): string {
     } else if (o.op === "fillAround") {
       const [r, g, b] = o.color;
       const a = o.area;
-      // Clipped to the area, filled even-odd: inside a keep shape the area's fill is cancelled.
+      // Clipped to the area, filled even-odd: inside a keep shape the fill is cancelled. The fill's
+      // outer rectangle reaches FILL_PAST beyond the clip: one that ended on the clip's own edge
+      // left a white hairline along it across the cards (Bryan, 9 Dec 2026), where a viewer's or
+      // printer's smoothing of the two coincident edges let the fill through inside a keep shape.
       const keep = o.keep.map((k) => roundRectPath(k.x, k.y, k.w, k.h, k.r)).join(" ");
-      out.push(`q ${num(a.x)} ${num(a.y)} ${num(a.w)} ${num(a.h)} re W n ${num(r)} ${num(g)} ${num(b)} rg ${num(a.x)} ${num(a.y)} ${num(a.w)} ${num(a.h)} re ${keep} f* Q`);
+      const f = { x: a.x - FILL_PAST, y: a.y - FILL_PAST, w: a.w + 2 * FILL_PAST, h: a.h + 2 * FILL_PAST };
+      out.push(`q ${num(a.x)} ${num(a.y)} ${num(a.w)} ${num(a.h)} re W n ${num(r)} ${num(g)} ${num(b)} rg ${num(f.x)} ${num(f.y)} ${num(f.w)} ${num(f.h)} re ${keep} f* Q`);
     } else {
       const [r, g, b] = o.color;
       out.push(`q ${num(r)} ${num(g)} ${num(b)} rg ${num(o.x)} ${num(o.y)} ${num(o.w)} ${num(o.h)} re f Q`);
