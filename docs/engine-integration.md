@@ -2,6 +2,58 @@
 
 The original research spike below describes phase **v0.113.0** (tag commit `0571ee32f08c`, released 2026-10-18). Its file references are into that tag of <https://github.com/phase-rs/phase>. Current source composition is recorded first; dated evidence below remains historical.
 
+## Re-pin for combo progress in the search, 9 December 2026 (later)
+
+`deploy/phase-rev` moves to `84040acd691ec19536f285b9cd50fed6d4675c5d`: the earlier 9 December
+pin (`546c1e9e`) plus one fork pull request, still on upstream v0.141.0. `546c1e9e` is an ancestor
+of the new pin, so the fork's main was not rebased.
+
+- **bryanroscoe/yama-phase#29** (`84040acd`): the AI's position score counts progress toward a
+  rehearsed winning combo (`combo/progress.rs`, new). A seat pursuing a combo it rehearsed and won
+  with adds `16 × 2^-steps` for its nearest combo, where a step is a card not in reach (hand,
+  command zone, its battlefield), half a step when a tutor in hand can find it, and none when a
+  tutor cast in the line found it. A combo with a piece that can no longer be in the library is
+  worth nothing, so losing a sole copy costs the whole share and the seat keeps it through a
+  discard it chooses. The term reads only what the seat saw where it began deciding (CR 401.2):
+  a card it couldn't see scores by where it is, never by what it is. Quiescence answers the seat's
+  own prompts with its pursuit, so a simulated tutor takes the missing piece, and a leaf where the
+  seat's own library search is still resolving is resolved before it is scored. On the fork's
+  whole-game bench (800 paired games against `546c1e9e`) 86 games turned into wins and 51 into
+  losses (sign test p = 0.004); the weight was chosen on 320 of those games, and the 480 held out
+  gained 50 and lost 33 (p = 0.078). A seat with no combo catalog, or whose rehearsal found no
+  win, scores exactly as before. On a 30-seed timing run of the round-1 code, game time per turn
+  rose about 8% because the pursuing seat played more combos, time per game fell (games ended
+  sooner), and where neither side assembled a combo time per turn was flat. phase-ai only: no engine,
+  protocol or public type change (every new item is `pub(crate)` or `pub(super)`;
+  `phase_ai::combo::Rehearsal` is untouched).
+- **Yama's code** is unchanged. `yama_play::ComboPlan` still mirrors `Rehearsal` one to one, and
+  `cargo +stable check -p yama-play --tests` passes against the new pin.
+- **Plans kept under older engines.** As on the last re-pin: Yama's store (`combo_plans`) is keyed
+  by list hash and `ENGINE_VERSION`, which carries the pin, so every list is rehearsed again on
+  this engine in the background and the `546c1e9e` rows are deleted when it is. #29 leaves the
+  rehearsal alone (`rehearse` in `combo/plan.rs` and the line search in `certify.rs`, `line.rs`
+  and `payoff.rs` are unchanged), so the new answers should match the old ones. A game's record and
+  a lab run's lists keep what their seats were told; the `ComboPlan` shape is the same, so they
+  read as before.
+- **Card data is unchanged, checked from the diff** (no regeneration). `git diff --stat
+  546c1e9e35 84040acd69` touches 7 files, all in `crates/phase-ai/` (`combo/mod.rs`,
+  `combo/plan.rs`, `combo/progress.rs`, `planner/mod.rs`, `search.rs`,
+  `tests/combo_execution.rs`) and `docs/AI-COMBOS.md`. `git diff --name-only 546c1e9e35 84040acd69
+  -- . ':!crates/phase-ai' ':!docs'` is empty, and so is the same diff over `Cargo.toml
+  Cargo.lock '**/Cargo.toml' data/ crates/phase-parser crates/phase-ast crates/engine scripts/`.
+  The export (`oracle_gen`) lives in the engine crate, which does not depend on phase-ai. So
+  `card-data-6a00b5b62e6c206e.json` stays, with `deploy/engine-data.json` and the play crate's
+  card fixtures.
+- **Runtime identity** becomes `phase-v0.141.0+84040acd…-yama/cards-6a00b5b6`, and the lab's
+  label `phase-rs v0.141.0+yama-84040acd…`, so lab results are not pooled across the pins.
+- **Saved games:** a live game saved at the `546c1e9e` identity is replayed on this engine at
+  startup and moves over if its actions and log check out. No rules code changed and replays
+  re-apply recorded actions, so the AI's new choices cannot make a replay diverge; only the
+  game's remaining AI decisions change.
+- The fork's CI passed on `84040acd` (run 48371406069). As since 13 November, Yama's
+  `candidate_v0122_*` seeded scenarios were not rerun; `candidate-v0122.json` still names
+  `273ad56c`, so they refuse to run at this pin.
+
 ## Re-pin for combo payoffs on the battlefield, 9 December 2026
 
 `deploy/phase-rev` moves to `546c1e9e35c61adc9f9b32374cf8a9ee38439a52`: the 8 December pin
