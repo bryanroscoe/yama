@@ -2,6 +2,84 @@
 
 The original research spike below describes phase **v0.113.0** (tag commit `0571ee32f08c`, released 2026-10-18). Its file references are into that tag of <https://github.com/phase-rs/phase>. Current source composition is recorded first; dated evidence below remains historical.
 
+## Re-pin for combo payoffs on the battlefield, 9 December 2026
+
+`deploy/phase-rev` moves to `546c1e9e35c61adc9f9b32374cf8a9ee38439a52`: the 8 December pin
+(`0ec5c3c1`) plus two fork pull requests, still on upstream v0.141.0. `0ec5c3c1` is an ancestor
+of the new pin, so the fork's main was not rebased.
+
+- **bryanroscoe/yama-phase#27** (`841f3be2`): the combo rehearsal reads only what the seat knows.
+  It starts from `engine::ai_support::known_position` (the seat's hidden view: its library, other
+  hands, face-down exile and face-down permanents another player controls are blank, CR 401.2 +
+  CR 400.2 + CR 406.3 + CR 708.5), fills the blank library cards with printed cards of the seat's
+  registered deck list (CR 401.1, keeping the library's size), uses a fixed-seed generator instead
+  of the live game's, and clears commander marks on blanked cards. A line whose win rests on an
+  uncertain random outcome (a coin, a die, a random discard among two or more) is no longer
+  certified. Tutor delivery is stricter: a searched card counts as delivered only when the spell
+  moves or casts that card, and a split destination counts (Final Parting and Cultivate are tutors
+  now). **Engine additions:** `GameRng::draw_among` and an `uncertain_outcome_draws` counter; every
+  collection-driven random site declares its choices. The generator advances exactly as before, so
+  the random stream and `outcome_draws` are unchanged. `boosters::possible_packs` and
+  `ai_support::this_way_cause` are new. **Behaviour change:** a seat without a registered deck list
+  rehearses no win. Yama's games and the practice game of `learn_combos` load decks through the
+  engine's deck loading, which registers each seat's list, so Yama's seats keep rehearsing.
+- **bryanroscoe/yama-phase#28** (`546c1e9e`): the rehearsal tries payoffs that aren't X spells.
+  When a combo's loop makes something without bound and no X spell wins with it, the rehearsal sets
+  the deck's permanents that could spend it out on the battlefield ahead of the loop, one at a time
+  (a drain on deaths, damage as a creature enters, a repeatable mana sink), up to six in a host's
+  rehearsal and two in a game's own. The candidates come from the engine's ability graph and from
+  what the seat knows. `phase_ai::combo::Rehearsal::Wins` gains `setup` (the permanent that had to
+  be out first: the seat tutors for it and plays it, never holds it) and `makes` (the axes the line
+  made without bound, `AxisKey`), and a new `Rehearsal::Makes { makes }` replaces `NoWin` when the
+  loop ran but no payoff it tried won. On the fork's gates Phyrexian Altar + Gravecrawler + Walking
+  Corpse goes from no win to a win with Zulaport Cutthroat set out, and Kiki-Jiki + Felidar Guardian
+  in a four-seat game to a win with Impact Tremors. **Engine additions (analysis API, no rules
+  change):** `AxisKey` derives serde, `ability_nodes`, `axis_matches`,
+  `AbilityNode::presses_an_opponent` and `damage_reach`.
+- **Yama's code.** `yama_play::ComboPlan` mirrors the new `Rehearsal`: `Wins` carries `setup` and
+  `makes`, and `ComboPlan::Makes { makes }` is new, both ways through the `From` impls. The deck
+  analysis (MCP `get_deck_analysis`, `computer_plan`) now lists each winning combo's `setup` and
+  `makes`, and a `makes` list of combos whose loop ran but found no payoff (for example tokens
+  without bound and nothing in the list to spend them).
+- **Plans kept under older engines.** A plan is stored in three places; each is decided here.
+  - *Yama's store* (`combo_plans`, `server/src/combo_plans.rs`) is keyed by list hash **and**
+    `ENGINE_VERSION`, which carries the phase pin. Under this engine no older row is read, the
+    list is rehearsed again in the background, and the older rows are deleted when it is. An old
+    `NoWin` therefore can't outlive its engine here; no change was needed.
+  - *A game's record* (`yama_combos`) keeps what its seats were told when it started, so a game
+    resumed on this engine plays on with the older plans. That is one game's remainder, and
+    replays re-apply recorded actions, so the AI's plans never change a replay. Kept as is.
+  - *A lab run's lists* (`LabCombo::plan`) freeze the plans with the run so every game of it is
+    told the same. A run that spans the deploy plays its remaining games on the new build with the
+    plans it froze; results are labelled per build and a pod is never split across builds. A rerun
+    attaches the plans known under the running engine afresh. Kept as is.
+
+  Old values in the last two still read: every new field is optional, and `makes` reading drops an
+  axis the engine no longer names instead of failing the whole record (`known_axes`; `makes` is
+  only reported, the AI plays from `with`, `cast` and `setup`). A rollback to an engine before this
+  one could not read a record that holds a `makes` plan.
+- **Card data is unchanged, checked from the diff** (no regeneration). `git diff --stat
+  0ec5c3c1b0 546c1e9e35` touches 29 files. `git diff --name-only 0ec5c3c1b0 546c1e9e35 --
+  Cargo.toml Cargo.lock '**/Cargo.toml' data/ crates/phase-parser crates/phase-ast
+  crates/engine/src/database crates/engine/src/bin crates/engine/src/game/coverage.rs scripts/` is
+  empty. Unlike the last re-pin, engine code outside `ai_support/` changed: 16 files under
+  `crates/engine/src/game/` (only the `draw_among` choice counts at random sites, and
+  `boosters::possible_packs`), `types/game_state.rs` (the `GameRng` counter, not serialized) and
+  `analysis/ability_graph.rs`. The export (`oracle_gen`) reads the parser, `database` and
+  `game/coverage.rs`; of the changed files it reaches only `ability_graph.rs`, through
+  `collect_effects` (old lines 1494–1678), and no hunk of the diff falls in that function (the
+  hunks are at old lines 37, 85, 203–331, 685, 812–823 and 1691 on). So
+  `card-data-6a00b5b62e6c206e.json` stays, with `deploy/engine-data.json` and the play crate's
+  card fixtures.
+- **Runtime identity** becomes `phase-v0.141.0+546c1e9e…-yama/cards-6a00b5b6`, and the lab's
+  label `phase-rs v0.141.0+yama-546c1e9e…`, so lab results are not pooled across the pins.
+- **Saved games:** a live game saved at the `0ec5c3c1` identity is replayed on this engine at
+  startup and moves over if its actions and log check out. #27 changed which draws are counted as
+  uncertain but not the generator, and #28 changed no rules code, so a replay should not diverge.
+- The fork's CI passed on `546c1e9e` (run 48237812602). As since 13 November, Yama's
+  `candidate_v0122_*` seeded scenarios were not rerun; `candidate-v0122.json` still names
+  `273ad56c`, so they refuse to run at this pin.
+
 ## Re-pin for token loops and keeping combo pieces, 8 December 2026
 
 `deploy/phase-rev` moves to `0ec5c3c1b0cb964990c6a7655a5325a160c04796`: the 7 December pin

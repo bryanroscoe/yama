@@ -69,7 +69,7 @@ fn frozen() -> Vec<lab::LabCombo> {
         lab::LabCombo {
             id: "drain".into(),
             cards: cards(&["Marauding Blight-Priest", "Bloodthirsty Conqueror", "Chaplain's Blessing"]),
-            plan: Some(ComboPlan::Wins { with: vec![], cast: cards(&["Chaplain's Blessing"]) }),
+            plan: Some(ComboPlan::Wins { with: vec![], cast: cards(&["Chaplain's Blessing"]), setup: vec![], makes: vec![] }),
         },
         lab::LabCombo { id: "elsewhere".into(), cards: cards(&["Lightning Bolt", "Swamp"]), plan: None },
     ]
