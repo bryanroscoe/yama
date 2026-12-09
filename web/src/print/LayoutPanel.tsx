@@ -25,8 +25,14 @@ import {
   type CardSize,
   type ImageOrder,
   type PageSize,
+  type PrintProject,
   type PrintSettings,
+  type Upscale,
   type Upscaler,
+  imagesNeeded,
+  pictureDpi,
+  upscaleFor,
+  UPSCALE_WORDS,
 } from "@yama/core/print";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -87,12 +93,31 @@ const UPSCALE_OPTIONS: [Upscaler, string][] = [
   ["bicubic", "Bicubic"],
   ["off", "Off"],
 ];
+/** What each upscaler is, all shown at once so they can be compared (Bryan, 8 Dec 2026: "What's the difference between these ... Do we use AI?"). */
 const UPSCALE_HELP: Record<Upscaler, string> = {
-  ai: "Real-ESRGAN, an AI upscaler, for pictures under 600 dpi (Scryfall's, small uploads); Lanczos for the rest. It runs in this browser: on the GPU when it can, slower on the CPU.",
-  lanczos: "Lanczos, the sharpest of the standard upscalers, for every picture below the resolution.",
-  bicubic: "The browser's own smoothing: quick, a little softer.",
-  off: "Pictures go in as they are; the printer scales them.",
+  ai: "AI (Real-ESRGAN, run in this browser) for pictures under 600 dpi, such as Scryfall's and small uploads, which it redraws with real detail; Lanczos for the rest. Slower: a few seconds a card on a graphics card, about 40 seconds without.",
+  lanczos: "Lanczos for every picture below the resolution: the sharpest ordinary enlargement, quick. It adds no detail, so a 300 dpi picture still looks soft.",
+  bicubic: "The browser's own smoothing: quickest, a little softer than Lanczos.",
+  off: "Pictures go in as they are and the printer enlarges them.",
 };
+
+/** For this project: how many pictures each way of upscaling would touch. Most MPC Autofill pictures are 1200 dpi and need none. */
+export function upscaleSummary(p: PrintProject): string {
+  const refs = imagesNeeded(p, "duplex");
+  if (!refs.length) return "";
+  const by = new Map<Upscale, number>();
+  for (const r of refs) {
+    const dpi = pictureDpi(r);
+    const how = dpi ? upscaleFor(dpi, p.settings) : "none";
+    by.set(how, (by.get(how) ?? 0) + 1);
+  }
+  const n = (k: number) => `${k} ${k === 1 ? "picture" : "pictures"}`;
+  const none = by.get("none") ?? 0;
+  if (none === refs.length) return `All ${n(refs.length)} in this project are already at ${p.settings.dpi} dpi or more (or upscaling is off), so none is upscaled, by AI or otherwise.`;
+  const parts = (["ai", "lanczos", "bicubic"] as const).filter((k) => by.get(k)).map((k) => `${n(by.get(k)!)} by ${UPSCALE_WORDS[k]}`);
+  return `In this project: ${parts.join(", ")}${none ? `; ${n(none)} already sharp enough` : ""}.`;
+}
+
 const ORDER_WORDS: Record<ImageOrder, string> = { quality: "Best quality", popular: "Most picked on Yama", mpc: "MPC Autofill's order" };
 
 /** A profile being made or edited: its words, and whether it's the default. */
@@ -348,7 +373,60 @@ function CutSettings({ settings: s, set }: { settings: PrintSettings; set: Updat
   );
 }
 
-export function LayoutPanel({ settings: s, set }: { settings: PrintSettings; set: Update }) {
+/**
+ * Which profile this project's settings follow, at the top of the layout (Bryan, 8 Dec 2026: his
+ * changes never reached his profile, and "Need to be able to set the default back easily"): the
+ * one it matches, or what it was changed from, with the changes saved into that profile or put
+ * back to it in one press.
+ */
+export function ProfileBar({ settings: s, set }: { settings: PrintSettings; set: Update }) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
+  const profiles = q.data?.profiles ?? [];
+  const same = matchingProfile(s, profiles);
+  // What the settings came from: the profile last used, else the default one.
+  const base = profiles.find((p) => p.id === s.profileId) ?? profiles.find((p) => p.default) ?? null;
+  const save = useMutation({
+    mutationFn: (p: Profile) => putProfile(p.id, { name: p.name, printer: p.printer, paper: p.paper, notes: p.notes, default: p.default, settings: { ...s, profileId: null } }),
+    onSuccess: (_, p) => {
+      void qc.invalidateQueries({ queryKey: profilesKey });
+      void qc.invalidateQueries({ queryKey: defaultsKey });
+      set((x) => ({ ...x, profileId: p.id }), "profile");
+    },
+  });
+  const putBack = (p: Profile) => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, profileId: p.id }), "profile");
+  if (!q.data) return null;
+  return (
+    <div className="pp-profile-bar">
+      {same ? (
+        <p className="small">
+          <StatusPill tone="good">Profile</StatusPill> These are the settings of <b>{same.name}</b>
+          {same.default ? ", your default." : "."}
+        </p>
+      ) : base ? (
+        <>
+          <p className="small">
+            <StatusPill tone="warn">Changed</StatusPill> Changed from <b>{base.name}</b>
+            {base.default ? ", your default" : ""}. The project keeps its changes; the profile doesn't have them yet.
+          </p>
+          <ActionBar>
+            <Button size="small" variant="primary" disabled={save.isPending} onClick={() => save.mutate(base)}>
+              {save.isPending ? "Saving…" : `Save into ${base.name}`}
+            </Button>
+            <Button size="small" onClick={() => putBack(base)}>
+              Back to {base.name}
+            </Button>
+          </ActionBar>
+        </>
+      ) : (
+        <p className="small dim">No print profile yet: save these settings as one under Print profiles, and new projects start with it.</p>
+      )}
+      {save.error && <ErrorText error={save.error} small />}
+    </div>
+  );
+}
+
+export function LayoutPanel({ settings: s, set, project }: { settings: PrintSettings; set: Update; project?: PrintProject }) {
   const g = grid(s);
   const warnings = layoutWarnings(g, s);
   // Silhouette Card Maker's: no template for these settings, or settings its template doesn't match.
@@ -364,6 +442,7 @@ export function LayoutPanel({ settings: s, set }: { settings: PrintSettings; set
   );
   return (
     <div className="pp-layout">
+      <ProfileBar settings={s} set={set} />
       <p className="small dim">
         {g.problem ? (
           <>
@@ -562,7 +641,15 @@ export function LayoutPanel({ settings: s, set }: { settings: PrintSettings; set
         <Segmented label="Resolution (dots per inch)" value={s.dpi} options={DPIS.map((d) => [d, String(d)] as const)} onChange={field("dpi")} />
         <p className="small dim">1200 is MPC Autofill's sharpest; 600 or 800 prints the same on most home printers and makes a much smaller file.</p>
         <Segmented label="Pictures below that resolution" value={s.upscale} options={UPSCALE_OPTIONS} onChange={field("upscale")} />
-        <p className="small dim">{UPSCALE_HELP[s.upscale]}</p>
+        <dl className="pp-upscalers small">
+          {UPSCALE_OPTIONS.map(([k, label]) => (
+            <div key={k} className={k === s.upscale ? "is-chosen" : undefined}>
+              <dt>{label}</dt>
+              <dd className="dim">{UPSCALE_HELP[k]}</dd>
+            </div>
+          ))}
+        </dl>
+        {project && upscaleSummary(project) && <p className="small">{upscaleSummary(project)}</p>}
         <Segmented
           label="Pictures Yama redraws are saved"
           value={s.pictureQuality}
@@ -602,9 +689,14 @@ export function LayoutPanel({ settings: s, set }: { settings: PrintSettings; set
             <option value="mv">By mana value</option>
           </select>
         </Field>
-        <CheckRow checked={s.roundCorners} onChange={(e) => field("roundCorners")(e.target.checked)}>
-          Round corners on the cutting template
-        </CheckRow>
+        {/* Silhouette Card Maker's own templates cut its corners, whatever this says: say so rather than offer a switch that does nothing. */}
+        {s.registration === "scm" ? (
+          <p className="small dim">Corners: Silhouette Card Maker's template cuts them round ({s.card === "japanese" ? 1 : 3} mm), as the red line on the sheet shows.</p>
+        ) : (
+          <CheckRow checked={s.roundCorners} onChange={(e) => field("roundCorners")(e.target.checked)}>
+            Round corners where the cutting machine cuts{s.registration === "none" ? " (with a cutting machine)" : " (the red line on the sheet)"}
+          </CheckRow>
+        )}
         <CheckRow checked={s.pageLabels} onChange={(e) => field("pageLabels")(e.target.checked)}>
           Label each sheet in its margin (the project, sheet number, fronts or backs)
         </CheckRow>

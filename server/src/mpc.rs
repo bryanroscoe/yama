@@ -26,6 +26,10 @@ const MAX_LOOKUP: usize = 1000;
 /// Images offered for each card, best first by MPC Autofill's own ranking. It ranks by source,
 /// so the first dozen or so are often one maker's; 40 reaches the next makers' versions too.
 const PER_CARD: usize = 40;
+/// Card backs offered: all MPC Autofill has (487 on 8 Dec 2026). Taking only the first 40, as for a
+/// card, left out whole makers' backs, Proxy the Gathering among them (Bryan, 8 Dec 2026: "We're
+/// missing a bunch of the backs from MPC autofill ... including the one that I like to use").
+const MAX_BACKS: usize = MAX_LOOKUP;
 /// How long an answer is reused. The index changes slowly; a day keeps repeat visits off mpcfill.com.
 const KEEP: Duration = Duration::from_secs(24 * 3600);
 /// Cached card names before the oldest go.
@@ -327,7 +331,7 @@ pub async fn cardbacks(http: &reqwest::Client, base: &str) -> AppResult<Vec<Imag
     }
     let settings = settings(&sources(http, base).await?);
     let v = post_json(http, format!("{base}/2/cardbacks/"), &json!({"searchSettings": settings}), "card back search").await?;
-    let ids: Vec<String> = v["cardbacks"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).take(PER_CARD).collect()).unwrap_or_default();
+    let ids: Vec<String> = v["cardbacks"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).take(MAX_BACKS).collect()).unwrap_or_default();
     let known = details(http, base, &ids).await?;
     let backs: Vec<Image> = ids.iter().filter_map(|id| known.get(id).cloned()).collect();
     if !backs.is_empty() {
@@ -503,6 +507,32 @@ mod tests {
             .route("/2/cardbacks/", post(|| async { Json(json!({"cardbacks": [BACK]})) }));
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         (base, searches)
+    }
+
+    #[tokio::test]
+    async fn offers_every_card_back_not_just_the_first_forty() {
+        // 60 backs, each a Drive-shaped id: all come back, in MPC Autofill's order.
+        let ids: Vec<String> = (0..60).map(|i| format!("1BackBackBackBackBack{i:04}")).collect();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let listed = ids.clone();
+        let app = axum::Router::new()
+            .route("/2/sources/", axum_get(|| async { Json(json!({"results": {"1": {"pk": 1}}})) }))
+            .route("/2/cardbacks/", post(move || async move { Json(json!({ "cardbacks": listed })) }))
+            .route(
+                "/2/cards/",
+                post(|Json(b): Json<Value>| async move {
+                    let mut results = serde_json::Map::new();
+                    for id in b["cardIdentifiers"].as_array().unwrap() {
+                        results.insert(id.as_str().unwrap().into(), json!({"name": "Proxy The Gathering", "sourceVerbose": "JuxT Cardbacks", "dpi": 1210, "sourceType": "Google Drive"}));
+                    }
+                    Json(json!({"results": results}))
+                }),
+            );
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let backs = cardbacks(&crate::routes::http_client(), &base).await.unwrap();
+        assert_eq!(backs.len(), 60);
+        assert_eq!(backs.iter().map(|b| b.id.clone()).collect::<Vec<_>>(), ids);
     }
 
     #[tokio::test]

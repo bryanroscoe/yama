@@ -31,6 +31,17 @@ export type ImageRef =
   /** An image the person uploaded, kept in their browser only, by the SHA-256 of its bytes. `dpi`: its resolution on the card, measured when it was added. */
   | { src: "upload"; key: string; name?: string; dpi?: number | null };
 
+/**
+ * Magic's own card back, as Scryfall serves it (backs.scryfall.io, 745 × 1040, about 300 dpi):
+ * a Scryfall picture by this id is the back, not a printing. MPC Autofill indexes no official
+ * back (MakePlayingCards refuses them), and Bryan asked for one (8 Dec 2026: "an official Magic:
+ * The Gathering back"). Yama stores none of it; it loads from Scryfall when shown or printed.
+ */
+export const MAGIC_BACK_ID = "0aeebaf5-8c7d-4636-9e82-8c27447861f7";
+export const MAGIC_BACK: ImageRef = { src: "scryfall", id: MAGIC_BACK_ID, face: "front", picked: true };
+/** Whether a picture is Magic's own card back (MAGIC_BACK). */
+export const isMagicBack = (ref: ImageRef | null | undefined) => ref?.src === "scryfall" && ref.id === MAGIC_BACK_ID;
+
 export type MpcRef = Extract<ImageRef, { src: "mpc" }>;
 export type ScryfallRef = Extract<ImageRef, { src: "scryfall" }>;
 export type UploadRef = Extract<ImageRef, { src: "upload" }>;

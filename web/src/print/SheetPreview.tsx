@@ -1,10 +1,21 @@
 // A sheet as it will print: the page in proportion, each copy in its slot with its bleed, and
 // the cut guides and registration marks the PDF draws, from the same layout code.
-import { backFaceBeside, backsTurned, cellOf, grid, guideLines, nameAt, pictureAt, printedArea, registrationMarks, trimOf, type Placed, type PrintCard, type PrintProject } from "@yama/core/print";
+import { backFaceBeside, backsTurned, cellOf, grid, guideLines, nameAt, pictureAt, printedArea, registrationMarks, SCM_RADIUS, trimOf, type Placed, type PrintCard, type PrintProject, type PrintSettings } from "@yama/core/print";
 import { Button } from "../components/ui";
 import { PrintImage } from "./PrintImage";
 
 const pct = (v: number) => `${v * 100}%`;
+
+/**
+ * The corner radius a cutting machine cuts, mm, as the cutting templates draw it (layout.ts
+ * `cutTemplate`): Silhouette Card Maker's own (3 mm, 1 for Japanese cards) whatever the setting,
+ * else about a real card's when Round corners is on. Null with no cutting machine.
+ */
+export function cutRadius(s: PrintSettings): number | null {
+  if (s.registration === "none") return null;
+  if (s.registration === "scm") return s.card === "japanese" ? 1 : SCM_RADIUS;
+  return s.roundCorners ? Math.min(3.2, s.cardW / 10) : 0;
+}
 
 /** How far a thumbnail reaches past its card, mm: MPC Autofill's scans carry about 3 mm of bleed. */
 const thumbExtent = (src: string | undefined) => (src === "mpc" ? 3.2 : 0);
@@ -34,6 +45,9 @@ export function SheetPreview({
   const turned = side === "back" && backsTurned(g);
   const turn = side === "back" && s.backRotate ? { transform: `rotate(${s.backRotate}deg)` } : undefined;
   const filled = new Set(placed.map((pl) => pl.slot));
+  // Where a cutting machine cuts each card, corners as it rounds them, on the fronts.
+  const radius = side === "front" ? cutRadius(s) : null;
+  const cuts = radius == null ? [] : placed.map((pl) => trimOf(cellOf(g, s, pl.slot, side), s));
   return (
     <figure className="pp-page" style={{ aspectRatio: `${W} / ${H}`, ...turn }} aria-label={label}>
       {/* Slots left empty, outlined faintly so the grid reads. */}
@@ -81,6 +95,9 @@ export function SheetPreview({
         ))}
         {marks.map((m, i) => (
           <rect key={`m${i}`} x={m.x} y={m.y} width={m.w} height={m.h} fill="#000" />
+        ))}
+        {cuts.map((t, i) => (
+          <rect key={`c${i}`} className="pp-cut-line" x={t.x} y={t.y} width={t.w} height={t.h} rx={radius ?? 0} ry={radius ?? 0} fill="none" />
         ))}
       </svg>
     </figure>

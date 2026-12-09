@@ -2,7 +2,7 @@
 // printings (every frame Wizards printed, at about 300 dpi), or your own upload. Also the card
 // back, from MPC Autofill's card backs or an upload.
 import type { MpcImage } from "@yama/core/plan";
-import { imageKey, isOdd, qualityOf, rankImages, type ImageOrder, type ImageRef, type PrintCard, type PrintSettings } from "@yama/core/print";
+import { imageKey, isMagicBack, isOdd, MAGIC_BACK, qualityOf, rankImages, type ImageOrder, type ImageRef, type PrintCard, type PrintSettings } from "@yama/core/print";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
 import { Button, CheckRow, Dialog, EmptyState, ErrorText, Field, Loading, Segmented, StatusPill } from "../components/ui";
@@ -12,6 +12,7 @@ import { putUpload, sourceLine, uploadDpi } from "./images";
 import { PrintImage } from "./PrintImage";
 import { QualityPill } from "./Quality";
 import { knownStamp, useStamp } from "./stamps";
+import { ZoomButton, ZoomDialog } from "./Zoom";
 
 type Source = "mpc" | "scryfall" | "upload";
 
@@ -32,26 +33,50 @@ export function seedMpc(qc: QueryClient, a: MpcAnswer | null) {
   if (a.cardbacks.length) qc.setQueryData(backsKey, a.cardbacks);
 }
 
-function Choice({ image, name, chosen, onPick, facts, pills }: { image: ImageRef; name: string; chosen: boolean; onPick: () => void; facts: string; pills?: ReactNode }) {
+/** A picture being looked at closely, and how to choose it from there. */
+type Look = { image: ImageRef; name: string; facts: string; pick?: () => void };
+
+function Choice({ image, name, chosen, onPick, facts, pills, onLook }: { image: ImageRef; name: string; chosen: boolean; onPick: () => void; facts: string; pills?: ReactNode; onLook: (l: Look) => void }) {
   return (
-    <li>
+    <li className="pp-choice-item">
       <Button className={["pp-choice", chosen && "is-chosen"].filter(Boolean).join(" ")} aria-pressed={chosen} onClick={onPick} title={facts}>
         <PrintImage image={image} name={name} className="pp-choice-img" />
         {pills && <span className="pp-choice-pills">{pills}</span>}
         <span className="pp-choice-facts small">{facts}</span>
       </Button>
+      <ZoomButton name={name} onClick={() => onLook({ image, name, facts, pick: onPick })} />
     </li>
   );
 }
 
+/** An MPC Autofill file's name without its extension: makers often put the set, artist or treatment in it. */
+const fileName = (name: string) => name.replace(/\.(png|jpe?g|webp)$/i, "").trim();
+
+/** Whether every word typed is in the image's file name, maker or tags. */
+export function narrows(img: Pick<MpcImage, "name" | "source" | "tags">, typed: string): boolean {
+  const hay = [img.name, img.source, ...(img.tags ?? [])].join(" ").toLowerCase();
+  return typed
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((w) => hay.includes(w));
+}
+
+/** Words that find Magic's own back in the backs' filter. */
+const MAGIC_BACK_WORDS = "magic the gathering official real wizards card back";
+
 /** One of MPC Autofill's images: its resolution, tags, holo stamp (looked at as it shows) and how many on Yama picked it. */
-function MpcChoice({ img, asked, current, onPick }: { img: MpcImage; asked: string; current: ImageRef | null; onPick: (r: ImageRef) => void }) {
+function MpcChoice({ img, asked, current, onPick, onLook }: { img: MpcImage; asked: string; current: ImageRef | null; onPick: (r: ImageRef) => void; onLook: (l: Look) => void }) {
   const stamp = useStamp(img.id);
   const ref = fromMpc(img, true);
   const tags = (img.tags ?? []).filter((t) => t !== "Upscaled Scan").slice(0, 3);
-  const facts = [img.source, qualityOf(ref).words, ...tags, img.picks ? `picked ${img.picks}× on Yama` : null].filter(Boolean).join(", ");
+  // The file's own name when it says more than the card's (a set code, an artist, "borderless").
+  const file = fileName(img.name);
+  const named = file && file.toLowerCase() !== asked.toLowerCase() ? `"${file}"` : null;
+  const facts = [named, img.source, qualityOf(ref).words, ...tags, img.picks ? `picked ${img.picks}× on Yama` : null].filter(Boolean).join(", ");
   return (
     <Choice
+      onLook={onLook}
       image={ref}
       name={img.name || asked}
       chosen={current?.src === "mpc" && current.id === img.id}
@@ -75,9 +100,26 @@ const ORDERS: [ImageOrder, string][] = [
   ["mpc", "MPC Autofill's order"],
 ];
 
-function MpcChoices({ name, token, current, onPick, backs = false, settings }: { name: string; token: boolean; current: ImageRef | null; onPick: (r: ImageRef) => void; backs?: boolean; settings: Pick<PrintSettings, "imageOrder" | "avoidStamp"> }) {
+function MpcChoices({
+  name,
+  token,
+  current,
+  onPick,
+  backs = false,
+  settings,
+  onLook,
+}: {
+  name: string;
+  token: boolean;
+  current: ImageRef | null;
+  onPick: (r: ImageRef) => void;
+  backs?: boolean;
+  settings: Pick<PrintSettings, "imageOrder" | "avoidStamp">;
+  onLook: (l: Look) => void;
+}) {
   const [asked, setAsked] = useState(name.trim());
   const [typed, setTyped] = useState(name.trim());
+  const [narrow, setNarrow] = useState("");
   const [order, setOrder] = useState<ImageOrder>(settings.imageOrder);
   const [noStamp, setNoStamp] = useState(false);
   const [sharpest, setSharpest] = useState(false);
@@ -94,8 +136,10 @@ function MpcChoices({ name, token, current, onPick, backs = false, settings }: {
   useStamp(null);
   const all: MpcImage[] = q.data ?? [];
   const list = rankImages(all, order, { avoidStamp: settings.avoidStamp, stamp: (id) => knownStamp(id) ?? undefined }).filter(
-    (img) => (!noStamp || knownStamp(img.id) !== true) && (!sharpest || (img.dpi ?? 0) >= 1150),
+    (img) => (!noStamp || knownStamp(img.id) !== true) && (!sharpest || (img.dpi ?? 0) >= 1150) && narrows(img, narrow),
   );
+  // Card backs: Magic's own first (from Scryfall: MPC Autofill has none), while the filter fits it.
+  const magic = backs && narrows({ name: MAGIC_BACK_WORDS, source: "Scryfall", tags: [] }, narrow);
   return (
     <>
       {!backs && (
@@ -112,6 +156,19 @@ function MpcChoices({ name, token, current, onPick, backs = false, settings }: {
           <Button type="submit">Search</Button>
         </form>
       )}
+      {magic && (
+        <ul className="pp-choices">
+          <Choice
+            image={MAGIC_BACK}
+            name="Magic's own card back"
+            chosen={isMagicBack(current)}
+            onPick={() => onPick(MAGIC_BACK)}
+            onLook={onLook}
+            facts="Magic's own card back, from Scryfall, about 300 dpi (Yama sharpens it when printing)"
+            pills={<StatusPill tone="good">Official</StatusPill>}
+          />
+        </ul>
+      )}
       {q.isPending ? (
         <Loading small>Asking MPC Autofill…</Loading>
       ) : q.error ? (
@@ -121,6 +178,15 @@ function MpcChoices({ name, token, current, onPick, backs = false, settings }: {
       ) : (
         <>
           <div className="pp-picker-filters">
+            <Field label={backs ? `Find a back (${all.length})` : `Narrow these ${all.length} down`} className="pp-picker-narrow">
+              <input
+                type="search"
+                value={narrow}
+                onChange={(e) => setNarrow(e.target.value)}
+                placeholder={backs ? "Proxy the Gathering, a maker, a colour" : "A set code, an artist, a maker, a tag"}
+                maxLength={100}
+              />
+            </Field>
             <Field label="Order" className="pp-num">
               <select value={order} onChange={(e) => setOrder(e.target.value as ImageOrder)}>
                 {ORDERS.map(([v, label]) => (
@@ -140,11 +206,17 @@ function MpcChoices({ name, token, current, onPick, backs = false, settings }: {
           {list.length ? (
             <ul className="pp-choices">
               {list.map((img) => (
-                <MpcChoice key={img.id} img={img} asked={asked} current={current} onPick={onPick} />
+                <MpcChoice key={img.id} img={img} asked={asked} current={current} onPick={onPick} onLook={onLook} />
               ))}
             </ul>
           ) : (
             <EmptyState variant="compact">None of its {all.length} images fit those filters.</EmptyState>
+          )}
+          {!backs && (
+            <p className="small dim">
+              MPC Autofill finds a card by name only. Its makers name their files, and many add the set code, the artist or the frame (borderless, showcase): type
+              one above to find that printing.
+            </p>
           )}
         </>
       )}
@@ -157,7 +229,7 @@ const treatment = (p: Printing) =>
     .filter(Boolean)
     .join(", ");
 
-function ScryfallChoices({ oracleId, face, current, onPick, digital }: { oracleId: string; face: "front" | "back"; current: ImageRef | null; onPick: (r: ImageRef) => void; digital: boolean }) {
+function ScryfallChoices({ oracleId, face, current, onPick, digital, onLook }: { oracleId: string; face: "front" | "back"; current: ImageRef | null; onPick: (r: ImageRef) => void; digital: boolean; onLook: (l: Look) => void }) {
   const q = useQuery({ queryKey: printingsKey(oracleId), queryFn: ({ signal }) => getPrintings(oracleId, signal), staleTime: 30 * 60_000 });
   const list = (q.data?.printings ?? []).filter((p) => (digital || !p.digital) && (face === "front" ? p.image : p.back_image));
   if (q.isPending) return <Loading small>Loading its printings…</Loading>;
@@ -171,6 +243,7 @@ function ScryfallChoices({ oracleId, face, current, onPick, digital }: { oracleI
         return (
           <Choice
             key={p.id}
+            onLook={onLook}
             image={ref}
             name={`${p.set_name} ${p.number}`}
             chosen={current?.src === "scryfall" && current.id === p.id && (current.face ?? "front") === face}
@@ -245,19 +318,27 @@ export function ArtPicker({
   const face = target.kind === "face" ? target.face : "front";
   const name = card ? (face === "back" && card.backName ? card.backName : card.name) : "Card back";
   const current = target.kind === "face" ? (face === "front" ? target.card.front : (target.card.back ?? null)) : target.current;
-  const [source, setSource] = useState<Source>(current?.src ?? (isBack ? "mpc" : "mpc"));
   const [everyLine, setEveryLine] = useState(false);
+  const [look, setLook] = useState<Look | null>(null);
   const pick = (r: ImageRef | null) => {
     onPick(r, everyLine);
     onClose();
   };
   // A card back, or a plain card's own back, has no Scryfall picture.
   const ownBack = isBack || (face === "back" && !card?.backName);
-  const sources: [Source, string][] = ownBack ? [["mpc", "MPC Autofill"], ["upload", "Upload"]] : [["mpc", "MPC Autofill"], ["scryfall", "Scryfall"], ["upload", "Upload"]];
-  return (
+  // A back's list holds MPC Autofill's backs and Magic's own (a Scryfall picture), so it has no Scryfall tab.
+  const sources: [Source, string][] = ownBack ? [["mpc", "Card backs"], ["upload", "Upload"]] : [["mpc", "MPC Autofill"], ["scryfall", "Scryfall"], ["upload", "Upload"]];
+  const [source, setSource] = useState<Source>(current?.src === "upload" ? "upload" : current?.src === "scryfall" && !ownBack ? "scryfall" : "mpc");
+  const picker = (
     <Dialog title={isBack ? "Card back" : face === "back" && !card?.backName ? `Own back for ${name}` : `Picture for ${name}`} onClose={onClose} className="pp-picker">
       <div className="pp-picker-head">
-        <PrintImage image={current} name={name} size="large" className="pp-picker-current" />
+        {current ? (
+          <Button className="pp-picker-current" onClick={() => setLook({ image: current, name, facts: sourceLine(current) })} title="Look closer" aria-label={`Look closer at the picture now: ${name}`}>
+            <PrintImage image={current} name={name} size="large" />
+          </Button>
+        ) : (
+          <PrintImage image={current} name={name} size="large" className="pp-picker-current" />
+        )}
         <div className="pp-picker-now">
           <p className="small dim">{current ? sourceLine(current) : isBack ? "No card back: the sheets print fronts only, and double-faced cards their own backs." : "No picture yet."}</p>
           {card && (
@@ -275,16 +356,36 @@ export function ArtPicker({
       <Segmented label="Where the picture comes from" value={source} options={sources} onChange={setSource} />
       <div className="pp-picker-body">
         {/* A card back, or a plain card's own back: MPC Autofill's card backs. A double-faced card's back face: its own images. */}
-        {source === "mpc" && <MpcChoices key={name} name={name} token={!!card?.token} current={current} onPick={pick} backs={ownBack} settings={settings} />}
+        {source === "mpc" && <MpcChoices key={name} name={name} token={!!card?.token} current={current} onPick={pick} backs={ownBack} settings={settings} onLook={setLook} />}
         {source === "scryfall" &&
           (card?.oracleId ? (
-            <ScryfallChoices oracleId={card.oracleId} face={face} current={current} onPick={pick} digital={digital} />
+            <ScryfallChoices oracleId={card.oracleId} face={face} current={current} onPick={pick} digital={digital} onLook={setLook} />
           ) : (
             <EmptyState variant="compact">Yama doesn't know this card, so it has no Scryfall printings for it.</EmptyState>
           ))}
         {source === "upload" && <UploadChoice onPick={pick} card={{ w: settings.cardW, h: settings.cardH }} />}
       </div>
     </Dialog>
+  );
+  return (
+    <>
+      {picker}
+      {look && (
+        <ZoomDialog
+          image={look.image}
+          name={look.name}
+          facts={look.facts}
+          onClose={() => setLook(null)}
+          action={
+            look.pick && (
+              <Button variant="primary" onClick={look.pick}>
+                Use this picture
+              </Button>
+            )
+          }
+        />
+      )}
+    </>
   );
 }
 

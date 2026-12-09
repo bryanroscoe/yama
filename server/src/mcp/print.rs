@@ -42,6 +42,9 @@ async fn project_id(pool: &SqlitePool, owner: &str, wanted: &str) -> AppResult<S
     }
 }
 
+/// Magic's own card back as a Scryfall picture's id (packages/core types.ts `MAGIC_BACK_ID`).
+const MAGIC_BACK_ID: &str = "0aeebaf5-8c7d-4636-9e82-8c27447861f7";
+
 /// A picture's resolution and tier as the page names them (quality.ts).
 fn quality(img: &Value) -> (Option<u64>, &'static str) {
     let dpi = match img["src"].as_str() {
@@ -68,6 +71,8 @@ fn picture(img: &Value) -> String {
     let upscaled = if img["tags"].as_array().is_some_and(|t| t.iter().any(|t| t == mpc::UPSCALED_TAG)) { ", an upscaled scan" } else { "" };
     match img["src"].as_str() {
         Some("mpc") => format!("MPC Autofill ({}){at}{upscaled}{stamp}", img["source"].as_str().unwrap_or("unknown maker")),
+        // Magic's own card back (types.ts MAGIC_BACK_ID), from Scryfall's backs host.
+        Some("scryfall") if img["id"] == MAGIC_BACK_ID => format!("Magic's own card back from Scryfall{at}"),
         Some("scryfall") => format!("Scryfall {} {}{at}", img["set"].as_str().unwrap_or("").to_uppercase(), img["number"].as_str().unwrap_or("")),
         Some("upload") => format!("their own upload{at}"),
         _ => "no picture yet".into(),
@@ -504,6 +509,12 @@ mod tests {
     use super::super::tests::call;
     use crate::testutil::{app, power_user};
     use serde_json::json;
+
+    #[test]
+    fn names_magics_own_card_back() {
+        assert_eq!(super::picture(&json!({"src": "scryfall", "id": super::MAGIC_BACK_ID, "face": "front"})), "Magic's own card back from Scryfall, 300 dpi (low)");
+        assert!(super::picture(&json!({"src": "scryfall", "id": "6ad8011d-3471-4369-9d68-b264cc027487", "set": "isd", "number": "51"})).starts_with("Scryfall ISD 51"));
+    }
 
     #[tokio::test]
     async fn reads_and_marks_print_projects_and_keeps_them_to_their_owner() {

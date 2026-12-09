@@ -10,6 +10,7 @@ import { addLines, fillPictures, linesFor, linesFromText, newLineId } from "./fi
 import { putUpload, sourceLine, uploadDpi } from "./images";
 import { PrintImage } from "./PrintImage";
 import { QualityLine, QualityPill, StampPill } from "./Quality";
+import { ZoomButton, ZoomDialog } from "./Zoom";
 
 type Change = (f: (p: PrintProject) => PrintProject, group?: string | null) => void;
 
@@ -248,12 +249,14 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
       return { ...p, cards };
     });
   const back: ImageRef | null = card.back ?? null;
+  const [look, setLook] = useState(false);
   return (
     <li className="pp-line">
       <span className="pp-line-pics">
         <Button className="pp-line-pic" onClick={() => onPick(card, "front")} aria-label={`Change the picture for ${card.name}`} title="Change its picture">
           <PrintImage image={card.front} name={card.name} />
         </Button>
+        {card.front && <ZoomButton name={card.name} onClick={() => setLook(true)} className="is-small" />}
         {(card.backName || card.back) && (
           <Button className="pp-line-pic is-back" onClick={() => onPick(card, "back")} aria-label={`Change the back of ${card.name}`} title="Change its back">
             <PrintImage image={back} name={card.backName ?? "Back"} />
@@ -266,7 +269,7 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
         <span className="small dim pp-line-facts">
           {card.front ? (
             <>
-              <QualityPill image={card.front} /> <StampPill image={card.front} /> {sourceLine(card.front)}
+              <QualityPill image={card.front} /> <StampPill image={card.front} /> {sourceLine(card.front, { quality: false })}
             </>
           ) : (
             <>
@@ -289,6 +292,7 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
           +
         </Button>
       </span>
+      {look && card.front && <ZoomDialog image={card.front} name={card.name} onClose={() => setLook(false)} />}
       <Details label="More" className="pp-line-more">
         <NameField card={card} edit={edit} />
         <Field label="Bleed">

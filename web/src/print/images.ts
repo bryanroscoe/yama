@@ -1,7 +1,7 @@
 // Where a print project's pictures come from. Yama stores none of them: an MPC Autofill scan
 // loads from MPC Autofill's own image service, a Scryfall printing from Scryfall, and an upload
 // from this browser's storage, where it stays (keyed by the SHA-256 of its bytes).
-import { detectBleedPx, dpiFromPixels, qualityOf, type ImageRef } from "@yama/core/print";
+import { detectBleedPx, dpiFromPixels, isMagicBack, MAGIC_BACK_ID, qualityOf, type ImageRef } from "@yama/core/print";
 import { useEffect, useState } from "react";
 
 /** MPC Autofill's small thumbnail of a scan (its image bucket). */
@@ -15,6 +15,8 @@ export const mpcSmall = (id: string) => `https://cdn.mpcautofill.com/images/goog
 
 /** A Scryfall printing's picture: `normal` (488 × 680) to show, `png` (745 × 1040) to print. */
 export function scryfallImage(id: string, face: "front" | "back", kind: "normal" | "png" | "small"): string {
+  // Magic's own card back lives on Scryfall's backs host, in the same sizes.
+  if (id === MAGIC_BACK_ID) return `https://backs.scryfall.io/${kind}/${id[0]}/${id[1]}/${id}.${kind === "png" ? "png" : "jpg"}`;
   return `https://cards.scryfall.io/${kind}/${face}/${id[0]}/${id[1]}/${id}.${kind === "png" ? "png" : "jpg"}`;
 }
 
@@ -113,9 +115,13 @@ export function shownUrl(ref: ImageRef, size: "small" | "large" = "small"): stri
   return null;
 }
 
-/** Where a picture comes from and how sharp it is, in a few words. */
-export function sourceLine(ref: ImageRef): string {
-  const q = qualityOf(ref).words;
+/**
+ * Where a picture comes from and how sharp it is, in a few words. `quality: false` leaves the
+ * sharpness out, for a line that shows it in its own badge beside.
+ */
+export function sourceLine(ref: ImageRef, { quality = true }: { quality?: boolean } = {}): string {
+  const q = quality ? qualityOf(ref).words : null;
+  if (isMagicBack(ref)) return ["Magic's own card back, from Scryfall", q].filter(Boolean).join(", ");
   if (ref.src === "mpc") return ["MPC Autofill", ref.source, q].filter(Boolean).join(", ");
   if (ref.src === "scryfall") return ["Scryfall", ref.set && ref.number ? `${ref.set.toUpperCase()} ${ref.number}` : null, q].filter(Boolean).join(", ");
   return [ref.name ? `Your upload, ${ref.name}` : "Your upload", ref.dpi ? q : null].filter(Boolean).join(", ");

@@ -179,8 +179,10 @@ describe("the print builder", () => {
       await act(async () => button("Give it its own back").click());
       await settled(() => expect(document.body.textContent).toContain("Use it on every line of Sol Ring"));
       await act(async () => (document.querySelector('[role=dialog] input[type=checkbox]') as HTMLInputElement).click());
-      await settled(() => expect(document.querySelector('[role=dialog] .pp-choice')).not.toBeNull());
-      await act(async () => (document.querySelector('[role=dialog] .pp-choice') as HTMLButtonElement).click());
+      // Magic's own back comes first, then MPC Autofill's backs: this picks MPC Autofill's.
+      await settled(() => expect(document.querySelector('[role=dialog] .pp-choice[title*="Backs"]')).not.toBeNull());
+      expect((document.querySelector("[role=dialog] .pp-choice") as HTMLElement).title).toContain("Magic's own card back");
+      await act(async () => (document.querySelector('[role=dialog] .pp-choice[title*="Backs"]') as HTMLButtonElement).click());
       await act(async () => vi.advanceTimersByTimeAsync(1500));
       await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")).toBe(true));
       const put = mock.api.mock.calls.find(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")!;
