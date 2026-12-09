@@ -129,6 +129,19 @@ pub fn singles(cards: &Value, prices: &Prices) -> SinglesValue {
     total.finish()
 }
 
+/// Same as [`singles`], directly over parsed [`crate::decks::DeckCard`] slices without a
+/// `serde_json::Value` round-trip.
+pub fn singles_cards(cards: &[crate::decks::DeckCard], prices: &Prices) -> SinglesValue {
+    let mut total = Total::default();
+    for c in cards.iter().filter(|c| c.board != Board::Side && c.qty > 0) {
+        match prices.get(&c.oracle_id) {
+            Some((usd, date)) => total.add(c.qty, *usd, date),
+            None => total.value.unpriced_copies += c.qty,
+        }
+    }
+    total.finish()
+}
+
 /// A running singles total: the sum, the copies with and without a price and the dates.
 #[derive(Default)]
 struct Total {
@@ -803,7 +816,7 @@ mod tests {
         .unwrap();
         sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, updated_at) VALUES ('p', 'a', 'Commander', 'cmd', 'Commander', '1', 'en', '2026-10-27')").execute(&pool).await.unwrap();
         sqlx::query(
-            "INSERT INTO price_snapshots (scryfall_id, date, usd) VALUES ('p', '2026-10-26', 2.5)",
+            "INSERT INTO price_latest (scryfall_id, date, usd) VALUES ('p', '2026-10-26', 2.5)",
         )
         .execute(&pool)
         .await
@@ -904,7 +917,7 @@ mod tests {
                 .await
                 .unwrap();
             if usd.is_some() || foil.is_some() {
-                sqlx::query("INSERT INTO price_snapshots (scryfall_id, date, usd, usd_foil) VALUES (?, '2026-12-08', ?, ?)").bind(id).bind(usd).bind(foil).execute(pool).await.unwrap();
+                sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd, usd_foil) VALUES (?, '2026-12-08', ?, ?)").bind(id).bind(usd).bind(foil).execute(pool).await.unwrap();
             }
         }
     }
@@ -1029,7 +1042,7 @@ mod tests {
         ] {
             sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, updated_at) VALUES (?, 'a', 'A', ?, 'Set', '1', 'en', '2026-10-27')")
                 .bind(id).bind(set).execute(&pool).await.unwrap();
-            sqlx::query("INSERT INTO price_snapshots (scryfall_id, date, usd) VALUES (?, ?, ?)")
+            sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd) VALUES (?, ?, ?)")
                 .bind(id)
                 .bind(date)
                 .bind(usd)

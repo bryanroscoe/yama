@@ -458,7 +458,7 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query("INSERT INTO price_snapshots (scryfall_id, date, usd) VALUES ('p-sol', '2026-10-31', 1.5)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd) VALUES ('p-sol', '2026-10-31', 1.5)").execute(&pool).await.unwrap();
         let cards = json!([{"name": "Sol Ring", "oracle_id": "o-sol", "qty": 1, "board": "main"}, {"name": "Mystery", "oracle_id": null, "qty": 1, "board": "main"}]);
         sqlx::query(
             "INSERT INTO precons (id, lab_id, name, set_code, released, commanders, cards, source, content_sha256, imported_at)

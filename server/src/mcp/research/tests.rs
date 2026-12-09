@@ -39,7 +39,7 @@ async fn seed(st: &AppState) {
         sqlx::query("INSERT INTO printings (scryfall_id,oracle_id,name,set_code,set_name,collector_number,lang,finishes,digital,updated_at) VALUES (?,?,?,'tst','Test','1','en','[\"nonfoil\"]',0,'2026-10-27')")
             .bind(id).bind(id).bind(name).execute(&st.pool).await.unwrap();
     }
-    sqlx::query("INSERT INTO price_snapshots (scryfall_id,date,usd) VALUES ('commander','2026-10-27',2.0),('island','2026-10-27',NULL)")
+    sqlx::query("INSERT INTO price_latest (scryfall_id,date,usd) VALUES ('commander','2026-10-27',2.0),('island','2026-10-27',NULL)")
         .execute(&st.pool).await.unwrap();
 }
 
@@ -615,7 +615,7 @@ async fn market_never_substitutes_stale_foil_or_collectible_prices() {
     ] {
         sqlx::query("INSERT INTO printings (scryfall_id,oracle_id,name,set_code,set_name,collector_number,lang,finishes,digital,updated_at) VALUES (?,'commander','Test Commander',?,'Test','2','en',?,0,'now')")
             .bind(id).bind(set).bind(json!([finish]).to_string()).execute(&st.pool).await.unwrap();
-        sqlx::query("INSERT INTO price_snapshots (scryfall_id,date,usd) VALUES (?,?,?)")
+        sqlx::query("INSERT INTO price_latest (scryfall_id,date,usd) VALUES (?,?,?)")
             .bind(id)
             .bind(date)
             .bind(usd)
@@ -632,7 +632,7 @@ async fn market_never_substitutes_stale_foil_or_collectible_prices() {
         )
     );
     sqlx::query(
-        "INSERT INTO price_snapshots (scryfall_id,date,usd) VALUES ('commander','2026-10-28',NULL)",
+        "INSERT OR REPLACE INTO price_latest (scryfall_id,date,usd) VALUES ('commander','2026-10-28',NULL)",
     )
     .execute(&st.pool)
     .await
@@ -737,7 +737,7 @@ async fn card_printings_come_from_local_data_with_dated_prices() {
     for (id, set, digital, usd) in [("ring2", "cmm", 0, Some(1.25)), ("ring-mtgo", "prm", 1, Some(0.1))] {
         sqlx::query("INSERT INTO printings (scryfall_id,oracle_id,name,set_code,set_name,collector_number,lang,finishes,digital,updated_at) VALUES (?,'ring','Sol Ring',?,'Set','2','en','[\"nonfoil\",\"foil\"]',?,'2026-10-27')")
             .bind(id).bind(set).bind(digital).execute(&st.pool).await.unwrap();
-        sqlx::query("INSERT INTO price_snapshots (scryfall_id,date,usd) VALUES (?,'2026-10-28',?)").bind(id).bind(usd).execute(&st.pool).await.unwrap();
+        sqlx::query("INSERT INTO price_latest (scryfall_id,date,usd) VALUES (?,'2026-10-28',?)").bind(id).bind(usd).execute(&st.pool).await.unwrap();
     }
     let out: Value = serde_json::from_str(&tools::call(&st, &me, &Via::Key, "card_printings", &json!({"name":"Sol Ring"})).await.unwrap()).unwrap();
     assert_eq!(out["card"]["oracle_id"], "ring");

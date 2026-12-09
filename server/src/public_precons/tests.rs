@@ -829,10 +829,16 @@ async fn rating_v2_ranks_the_public_pages_once_a_real_game_source_is_enabled() {
 
 #[tokio::test]
 async fn a_card_data_import_refreshes_rating_v2() {
-    // A commander record named only by printing or name may resolve after a card data import.
+    // A commander record named only by printing or name may resolve after a card data import,
+    // while unrelated imports (rulings, tags, calendar sets, MTGJSON prices) don't rebuild v2.
     let pool = crate::db::test_pool().await;
     let before = v2::key(&pool).await.unwrap();
-    sqlx::query("INSERT INTO import_runs (id, kind, source_url, started_at, finished_at) VALUES ('run', 'scryfall', 'https://example.com', '2026-11-08T00:00:00Z', '2026-11-08T00:05:00Z')")
+    sqlx::query("INSERT INTO import_runs (id, kind, source_url, started_at, finished_at) VALUES ('r1', 'rulings', 'https://example.com', '2026-11-08T00:00:00Z', '2026-11-08T00:02:00Z')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(v2::key(&pool).await.unwrap(), before);
+    sqlx::query("INSERT INTO import_runs (id, kind, source_url, started_at, finished_at) VALUES ('r2', 'default_cards', 'https://example.com', '2026-11-08T00:03:00Z', '2026-11-08T00:05:00Z')")
         .execute(&pool)
         .await
         .unwrap();

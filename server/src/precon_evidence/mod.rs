@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 /// The accepted recency default for dataset evidence (Bryan, 28 Oct 2026).
 pub const HALF_LIFE_DAYS: u32 = 180;
@@ -169,7 +170,7 @@ pub struct Report {
     pub catalog_without_real_games: usize,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Evidence {
     pub by_precon: HashMap<String, PreconEvidence>,
     pub report: Report,
@@ -1409,6 +1410,50 @@ fn real_estimate(recent: Option<&history::Recent>, all_time_rate: f64, all_time_
     }
 }
 
+/// Shared dataset evidence kept in memory until its inputs change (keyed by
+/// `public_precons::v2::key`), so per-precon routes, MCP `get_precon`, and catalog rebuilds don't
+/// rescan `evidence_dataset_records` on every call.
+static CACHED_EVIDENCE: crate::derived::Kept<Evidence> = crate::derived::Kept::new("precon evidence rebuild");
+static CACHED_RATING_V2: crate::derived::Kept<RatingV2> = crate::derived::Kept::new("precon rating v2 rebuild");
+
+/// Shared precon evidence as of today, kept until its inputs change (derived.rs).
+pub async fn cached_load(pool: &SqlitePool) -> AppResult<Arc<Evidence>> {
+    let key = crate::public_precons::v2::key(pool).await?;
+    CACHED_EVIDENCE.get(pool, key, |pool| async move { load(&pool, Utc::now()).await }).await
+}
+
+/// Shared precon evidence guaranteed to match `key` (awaited rather than stale-while-revalidate),
+/// for dependent caches (`CACHED_RATING_V2`, `public_precons::v2`, `lab::PRECON_LIST`) so they
+/// never store output computed from an older revision under a new key.
+pub(crate) async fn cached_load_exact(pool: &SqlitePool, key: String) -> AppResult<Arc<Evidence>> {
+    CACHED_EVIDENCE.get_exact(pool, key, |pool| async move { load(&pool, Utc::now()).await }).await
+}
+
+/// Rating v2 as of today, kept until its inputs change (derived.rs).
+pub async fn cached_rating_v2(pool: &SqlitePool) -> AppResult<Arc<RatingV2>> {
+    let key = crate::public_precons::v2::key(pool).await?;
+    let ev_key = key.clone();
+    CACHED_RATING_V2
+        .get(pool, key, |pool| async move {
+            let loaded = cached_load_exact(&pool, ev_key).await?;
+            rating_v2_with(&pool, Utc::now(), (*loaded).clone()).await
+        })
+        .await
+}
+
+/// Build the cached evidence and rating v2 now if their inputs changed (derived.rs).
+pub async fn prewarm(pool: &SqlitePool) -> AppResult<()> {
+    let key = crate::public_precons::v2::key(pool).await?;
+    CACHED_EVIDENCE.refresh(pool, key.clone(), |pool| async move { load(&pool, Utc::now()).await }).await?;
+    let ev_key = key.clone();
+    CACHED_RATING_V2
+        .refresh(pool, key, |pool| async move {
+            let loaded = cached_load_exact(&pool, ev_key).await?;
+            rating_v2_with(&pool, Utc::now(), (*loaded).clone()).await
+        })
+        .await
+}
+
 /// Rating v2 for every catalog precon with evidence, from the newest global run and the datasets.
 pub async fn rating_v2(pool: &SqlitePool, as_of: DateTime<Utc>) -> AppResult<RatingV2> {
     let loaded = load(pool, as_of).await?;
@@ -1639,7 +1684,7 @@ pub async fn set_link(
 }
 
 async fn rating_v2_route(State(st): State<AppState>, _u: CurrentUser) -> AppResult<Json<RatingV2>> {
-    Ok(Json(rating_v2(&st.pool, Utc::now()).await?))
+    Ok(Json((*cached_rating_v2(&st.pool).await?).clone()))
 }
 
 async fn report_route(State(st): State<AppState>, _a: AdminUser) -> AppResult<Json<Report>> {

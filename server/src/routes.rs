@@ -191,10 +191,6 @@ pub async fn serve(cfg: Config, pool: SqlitePool) -> anyhow::Result<()> {
             tracing::info!("open sign-up: anyone with a verified Google account can make an account");
         }
     }
-    // The old daily table's newer days into the price history before anything reads the latest
-    // prices (prices/backfill.rs; under a minute, the first start after migration 0060). A
-    // failure stops the start.
-    crate::prices::backfill::run_before_serving(&pool).await?;
     // Plans don't wait for approval (plan/versions.rs, 20 Nov 2026): take in any proposals still
     // waiting, from before that or from a write that failed. A failure is logged; pages still work.
     match crate::plan::versions::settle_all(&pool).await {

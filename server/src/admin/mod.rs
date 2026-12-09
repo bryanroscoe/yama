@@ -464,16 +464,9 @@ async fn server(State(st): State<AppState>, AdminUser(_): AdminUser) -> AppResul
         sqlx::query_as("SELECT COUNT(*), MAX(list_fetched_at) FROM calendar_precons").fetch_one(pool).await?;
     let days: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM price_observation").fetch_one(pool).await?;
     let newest_day = crate::prices::latest_date(pool).await?;
-    let meta = |key: String| async move {
-        let text: Option<String> = sqlx::query_scalar("SELECT value FROM price_meta WHERE key = ?").bind(key).fetch_optional(pool).await?;
-        AppResult::Ok(text.and_then(|t| serde_json::from_str(&t).ok()))
-    };
     let prices = PricesInfo {
-        backfill: meta("backfill".into()).await?,
-        newest_check: match &newest_day {
-            Some(d) => meta(format!("verify:{d}")).await?,
-            None => None,
-        },
+        backfill: None,
+        newest_check: None,
         newest_day,
         days,
     };

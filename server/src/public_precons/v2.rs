@@ -108,7 +108,7 @@ async fn fingerprint(pool: &SqlitePool) -> AppResult<String> {
                     WHERE id IN (SELECT experiment_id FROM precon_evidence_simulation) ORDER BY k))
              || '#' || (SELECT IFNULL(group_concat(k, '|'), '') FROM (SELECT id || ':' || name || ':' || imported_at || ':' || IFNULL(analysed_at, '') AS k
                     FROM lab_runs WHERE owner_id IS NULL AND kind = 'precon-ratings' ORDER BY created_at DESC LIMIT 10))
-             || '#' || (SELECT IFNULL(max(finished_at), '') FROM import_runs)",
+             || '#' || (SELECT IFNULL(max(finished_at), '') FROM import_runs WHERE kind IN ('oracle_cards', 'default_cards') AND finished_at IS NOT NULL)",
     )
     .fetch_one(pool)
     .await?;
@@ -120,9 +120,9 @@ pub(crate) async fn key(pool: &SqlitePool) -> AppResult<String> {
     fingerprint(pool).await
 }
 
-async fn derive(pool: &SqlitePool) -> AppResult<Table> {
+async fn derive(pool: &SqlitePool, evidence_key: String) -> AppResult<Table> {
     let as_of = Utc::now();
-    let loaded = precon_evidence::load(pool, as_of).await?;
+    let loaded = (*precon_evidence::cached_load_exact(pool, evidence_key).await?).clone();
     let rating_sources: std::collections::HashSet<&str> = loaded
         .by_precon
         .values()
@@ -239,14 +239,16 @@ async fn derive(pool: &SqlitePool) -> AppResult<Table> {
 
 async fn table(pool: &SqlitePool) -> AppResult<Table> {
     let key = fingerprint(pool).await?;
-    let t = TABLE.get(pool, key, |pool| async move { derive(&pool).await }).await?;
+    let ev_key = key.clone();
+    let t = TABLE.get(pool, key, |pool| async move { derive(&pool, ev_key).await }).await?;
     Ok(Table::clone(&t))
 }
 
 /// Build the rating now if its inputs changed (derived.rs).
 pub(super) async fn prewarm(pool: &SqlitePool) -> AppResult<()> {
     let key = fingerprint(pool).await?;
-    TABLE.refresh(pool, key, |pool| async move { derive(&pool).await }).await
+    let ev_key = key.clone();
+    TABLE.refresh(pool, key, |pool| async move { derive(&pool, ev_key).await }).await
 }
 
 /// Each ranked precon's rating v2 rank and the number ranked, for links from other public pages.

@@ -67,7 +67,7 @@ async fn seed_cards(pool: &SqlitePool) {
         .await
         .unwrap();
     }
-    sqlx::query("INSERT INTO price_snapshots (scryfall_id, date, usd, usd_foil) VALUES ('p-prop', '2026-10-18', 0.6, NULL), ('p-prop-old', '2026-06-01', 0.1, NULL)")
+    sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd, usd_foil) VALUES ('p-prop', '2026-10-18', 0.6, NULL), ('p-prop-old', '2026-06-01', 0.1, NULL)")
         .execute(pool)
         .await
         .unwrap();
@@ -1042,12 +1042,12 @@ async fn the_commander_decks_exporters_extra_fields_import_cleanly() {
 }
 
 #[tokio::test]
-async fn missing_prices_stay_null_and_nothing_writes_price_snapshots() {
+async fn missing_prices_stay_null_and_nothing_writes_price_latest() {
     let (app, pool, _owner, token) = setup().await;
-    let snapshots = count(&pool, "price_snapshots").await;
+    let latest = count(&pool, "price_latest").await;
     import(&app, &token, &doc()).await;
     let b = bundle(&app, &token).await;
-    assert_eq!(count(&pool, "price_snapshots").await, snapshots);
+    assert_eq!(count(&pool, "price_latest").await, latest);
 
     let shop = find(&b["orders"], "key", "shop-1");
     assert_eq!(shop["tax"], Value::Null);
@@ -1113,7 +1113,7 @@ async fn the_market_price_counts_only_real_paper_cards() {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query("INSERT INTO price_snapshots (scryfall_id, date, usd) VALUES (?, '2026-10-18', ?)").bind(sid).bind(usd).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd) VALUES (?, '2026-10-18', ?)").bind(sid).bind(usd).execute(&pool).await.unwrap();
     }
 
     let mut d = doc();
@@ -1141,7 +1141,7 @@ async fn the_bundle_cache_key_follows_price_imports() {
     assert_eq!(same, json!({"unchanged": true, "rev": rev}));
 
     // The next day's price import.
-    sqlx::query("INSERT INTO price_snapshots (scryfall_id, date, usd) VALUES ('p-prop', '2026-10-19', 0.7)").execute(&pool).await.unwrap();
+    sqlx::query("INSERT OR REPLACE INTO price_latest (scryfall_id, date, usd) VALUES ('p-prop', '2026-10-19', 0.7)").execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO import_runs (id, kind, started_at, finished_at, rows) VALUES ('run-3', 'default_cards', '2026-10-19T20:00:00Z', '2026-10-19T20:09:00Z', 1)")
         .execute(&pool)
         .await

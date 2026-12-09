@@ -738,7 +738,7 @@ async fn fingerprint(pool: &SqlitePool) -> AppResult<String> {
              || '#' || (SELECT IFNULL(group_concat(k, '|'), '') FROM (SELECT id || ':' || IFNULL(current_revision_id, '') AS k FROM evidence_datasets
                     WHERE owner_id IN (SELECT owner_id FROM commander_evidence_sources) ORDER BY k))
              || '#' || (SELECT IFNULL(max(imported_at), '') || ':' || count(*) FROM precons)
-             || '#' || (SELECT IFNULL(max(finished_at), '') FROM import_runs)",
+             || '#' || (SELECT IFNULL(max(finished_at), '') FROM import_runs WHERE kind IN ('oracle_cards', 'default_cards') AND finished_at IS NOT NULL)",
     )
     .fetch_one(pool)
     .await?;

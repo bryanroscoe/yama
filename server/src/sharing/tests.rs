@@ -1034,7 +1034,7 @@ async fn a_shared_deck_page_says_what_the_deck_page_says() {
     card(&pool, "o-bolt", "Lightning Bolt", "Instant", "p-bolt", "lea", "161").await;
     sqlx::query("UPDATE cards SET cmc = 1, mana_cost = '{1}' WHERE oracle_id = 'o-sol'").execute(&pool).await.unwrap();
     sqlx::query("UPDATE cards SET cmc = 1, mana_cost = '{R}' WHERE oracle_id = 'o-bolt'").execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO price_snapshots (scryfall_id, date, usd) VALUES ('p-sol', '2026-10-26', 1.5), ('p-bolt', '2026-10-26', 2.25)").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd) VALUES ('p-sol', '2026-10-26', 1.5), ('p-bolt', '2026-10-26', 2.25)").execute(&pool).await.unwrap();
     let text = "Commander\n1 Sol Ring\nDeck\n1 Lightning Bolt";
     let (_, made) = send(&app, Method::POST, "/api/decks", Some(&bt), Some(json!({ "name": "Shared", "text": text }))).await;
     let id = made["id"].as_str().unwrap().to_string();
@@ -1393,7 +1393,7 @@ async fn shared_notes_price_the_cards_to_get() {
     let (bryan, bt) = user(&pool, "bryan@example.com").await;
     card(&pool, "o-stp", "Swords to Plowshares", "Instant", "p-stp", "sta", "10").await;
     card(&pool, "o-signet", "Arcane Signet", "Artifact", "p-signet", "cmm", "20").await;
-    sqlx::query("INSERT INTO price_snapshots (scryfall_id, date, usd) VALUES ('p-stp', '2026-10-30', 4.25), ('p-signet', '2026-10-30', 0.5)").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd) VALUES ('p-stp', '2026-10-30', 4.25), ('p-signet', '2026-10-30', 0.5)").execute(&pool).await.unwrap();
     let mut doc = note();
     doc["decks"][0]["builds"][0]["swaps"] = json!([
         {"id": "stp", "card_in": "Swords to Plowshares", "card_out": "Stick Together", "why": "One-mana exile."},
@@ -1539,7 +1539,7 @@ async fn the_owners_plan_pages_get_what_the_shared_pages_work_out() {
     card(&pool, "o-signet", "Arcane Signet", "Artifact", "p-signet", "cmm", "20").await;
     card(&pool, "o-nalia", "Nalia de'Arnise", "Legendary Creature — Human Fighter", "p-nalia", "clb", "30").await;
     sqlx::query("UPDATE cards SET image_art_crop = 'https://cards.scryfall.io/art_crop/nalia.jpg', artist = 'John Stanko', color_identity = 'WB' WHERE oracle_id = 'o-nalia'").execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO price_snapshots (scryfall_id, date, usd) VALUES ('p-stp', '2026-10-30', 4.25), ('p-signet', '2026-10-30', 0.5)").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd) VALUES ('p-stp', '2026-10-30', 4.25), ('p-signet', '2026-10-30', 0.5)").execute(&pool).await.unwrap();
     let mut doc = note();
     doc["decks"][0]["builds"][0]["swaps"] = json!([
         {"id": "stp", "card_in": "Swords to Plowshares", "card_out": "Stick Together", "why": "One-mana exile."},

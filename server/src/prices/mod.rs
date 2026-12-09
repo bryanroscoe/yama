@@ -11,11 +11,10 @@
 //!   last price as current).
 //! - A file is published whole, in one transaction, or not at all ([`write`]).
 //! - Days are written in order, never into the past, by one writer at a time across processes
-//!   ([`Writer`]), except the replay of the old table's newer days ([`backfill`]).
-//! - `price_snapshots` is still written beside these until a later migration drops it, so a
-//!   rollback finds every day there; each import checks its day against it ([`backfill::verify`]).
+//!   ([`Writer`]).
+//! - The legacy `price_snapshots` and `price_dates` tables were dropped in migration 0116 after
+//!   52 consecutive clean daily checks.
 
-pub mod backfill;
 pub mod history;
 pub mod mtgjson;
 pub mod write;
@@ -43,7 +42,7 @@ const RENEW: Duration = Duration::from_secs(20);
 const WAIT: Duration = Duration::from_secs(20 * 60);
 
 /// The one price writer, so days are written in order: this process's lock, then a lease in
-/// `price_meta` that a writer in another process (`yama-server import-cards` or `prices backfill`
+/// `price_meta` that a writer in another process (`yama-server import-cards` or `prices import-mtgjson`
 /// beside the server) waits for. A writer that stops without releasing it holds it for a minute
 /// at most. [`write::publish`] checks the lease in its transaction, so a writer that lost it
 /// publishes nothing.

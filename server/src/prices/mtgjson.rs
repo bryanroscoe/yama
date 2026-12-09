@@ -322,12 +322,19 @@ async fn publish_day(pool: &SqlitePool, writer: &Writer, feed: (&str, i64, i64),
 
 /// Abandoned backfill batches must never become visible when either a replay or a first daily
 /// import publishes the feed. Called inside the fenced writer transaction, preserving any feed
-/// that already has observed days.
+/// that already has observed days. Check `price_observation` first so observed feeds skip a
+/// full-table scan of `price_point` (PK `(printing, series, day)` does not lead with `series`).
 async fn clear_unpublished(conn: &mut sqlx::SqliteConnection, feed: (&str, i64, i64)) -> sqlx::Result<()> {
-    sqlx::query("DELETE FROM price_point WHERE series BETWEEN ? AND ? AND NOT EXISTS (SELECT 1 FROM price_observation WHERE feed = ?)")
+    let observed: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM price_observation WHERE feed = ?)")
+        .bind(feed.0)
+        .fetch_one(&mut *conn)
+        .await?;
+    if observed {
+        return Ok(());
+    }
+    sqlx::query("DELETE FROM price_point WHERE series BETWEEN ? AND ?")
         .bind(feed.1)
         .bind(feed.2)
-        .bind(feed.0)
         .execute(conn)
         .await?;
     Ok(())

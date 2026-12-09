@@ -754,6 +754,11 @@ pub struct PreconList {
 }
 
 pub async fn precon_list(pool: &SqlitePool) -> AppResult<PreconList> {
+    let ev_key = crate::public_precons::v2::key(pool).await?;
+    precon_list_with_key(pool, ev_key).await
+}
+
+async fn precon_list_with_key(pool: &SqlitePool, ev_key: String) -> AppResult<PreconList> {
     let run = latest_global_ratings_run(pool).await?;
     let ratings = match &run {
         Some(r) => ratings_for(pool, &r.id).await?,
@@ -778,10 +783,10 @@ pub async fn precon_list(pool: &SqlitePool) -> AppResult<PreconList> {
     let parsed: Vec<Vec<PreconCard>> = precons.iter().map(|p| serde_json::from_str(&lists[&p.id]).unwrap_or_default()).collect();
     let boxes: Vec<crate::deck_prices::BoxList> = precons.iter().zip(&parsed).map(|(p, cards)| crate::deck_prices::BoxList { set_code: &p.set_code, cards }).collect();
     let at_box = crate::deck_prices::box_values(pool, &boxes, &prices).await?;
-    let mut evidence = crate::precon_evidence::load(pool, chrono::Utc::now()).await?.by_precon;
+    let evidence = crate::precon_evidence::cached_load_exact(pool, ev_key).await?;
     for (p, at_box) in precons.iter_mut().zip(at_box) {
         // The list carries each precon's summary; its page has the full history.
-        p.evidence = evidence.remove(&p.id).map(crate::precon_evidence::PreconEvidence::summary);
+        p.evidence = evidence.by_precon.get(&p.id).cloned().map(crate::precon_evidence::PreconEvidence::summary);
         p.singles_value = crate::deck_prices::singles(&serde_json::from_str(&lists[&p.id]).map_err(anyhow::Error::from)?, &prices);
         p.printings_value = at_box;
         p.sealed_price = sealed.remove(&p.id);
@@ -801,31 +806,28 @@ static PRECON_LIST: crate::derived::Kept<Bytes> = crate::derived::Kept::new("Lab
 /// Everything the list reads: the catalog, prices and imports (the public catalog's fingerprint),
 /// the evidence behind rating v2 and the day (its fingerprint), and the latest ratings run with
 /// every field its label shows (an admin can rename it).
-async fn precon_list_key(pool: &SqlitePool) -> AppResult<String> {
+async fn precon_list_key(pool: &SqlitePool) -> AppResult<(String, String)> {
     let run = serde_json::to_string(&latest_global_ratings_run(pool).await?).map_err(anyhow::Error::from)?;
-    Ok(format!(
-        "{}#{}#{}",
-        crate::public_precons::fingerprint(pool).await?,
-        crate::public_precons::v2::key(pool).await?,
-        run
-    ))
+    let ev_key = crate::public_precons::v2::key(pool).await?;
+    let key = format!("{}#{}#{}", crate::public_precons::fingerprint(pool).await?, ev_key, run);
+    Ok((key, ev_key))
 }
 
-async fn encoded_precon_list(pool: SqlitePool) -> AppResult<Bytes> {
-    Ok(Bytes::from(serde_json::to_vec(&precon_list(&pool).await?).map_err(anyhow::Error::from)?))
+async fn encoded_precon_list(pool: SqlitePool, ev_key: String) -> AppResult<Bytes> {
+    Ok(Bytes::from(serde_json::to_vec(&precon_list_with_key(&pool, ev_key).await?).map_err(anyhow::Error::from)?))
 }
 
 async fn list_precons(State(st): State<AppState>, _u: crate::guests::Player) -> AppResult<axum::response::Response> {
     use axum::response::IntoResponse;
-    let key = precon_list_key(&st.pool).await?;
-    let body = PRECON_LIST.get(&st.pool, key, encoded_precon_list).await?;
+    let (key, ev_key) = precon_list_key(&st.pool).await?;
+    let body = PRECON_LIST.get(&st.pool, key, |pool| encoded_precon_list(pool, ev_key)).await?;
     Ok(([(axum::http::header::CONTENT_TYPE, "application/json")], Bytes::clone(&body)).into_response())
 }
 
 /// Build `/api/precons`'s answer now if its inputs changed (derived.rs).
 pub async fn prewarm_precon_list(pool: &SqlitePool) -> AppResult<()> {
-    let key = precon_list_key(pool).await?;
-    PRECON_LIST.refresh(pool, key, encoded_precon_list).await
+    let (key, ev_key) = precon_list_key(pool).await?;
+    PRECON_LIST.refresh(pool, key, |pool| encoded_precon_list(pool, ev_key)).await
 }
 
 /// A card of a precon's list with what the deck list page shows about it.
@@ -915,7 +917,7 @@ async fn matchups(pool: &SqlitePool, run_id: &str, lab_id: &str) -> AppResult<Op
 }
 
 pub async fn precon_detail(pool: &SqlitePool, id: &str) -> AppResult<PreconDetail> {
-    let evidence = crate::precon_evidence::load(pool, chrono::Utc::now()).await?;
+    let evidence = crate::precon_evidence::cached_load(pool).await?;
     precon_detail_with(pool, id, &evidence).await
 }
 

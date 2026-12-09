@@ -939,8 +939,8 @@ mod tests {
             .await
             .unwrap();
         }
-        // An older and a newer snapshot; the newer one has no foil price.
-        sqlx::query("INSERT INTO price_snapshots (scryfall_id, date, usd, usd_foil) VALUES ('p-en', '2026-10-17', 1.25, 9.0), ('p-en', '2026-10-18', 1.5, NULL)")
+        // Latest snapshot has no foil price.
+        sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd, usd_foil) VALUES ('p-en', '2026-10-18', 1.5, NULL)")
             .execute(pool)
             .await
             .unwrap();
@@ -1187,14 +1187,14 @@ mod tests {
                 .unwrap();
             sqlx::query(printing).bind(pid).bind(oid).bind(name).bind(set).bind(released).bind(artist).execute(&pool).await.unwrap();
             if let Some(usd) = usd {
-                sqlx::query("INSERT INTO price_snapshots (scryfall_id, date, usd) VALUES (?, '2026-11-01', ?)").bind(pid).bind(usd).execute(&pool).await.unwrap();
+                sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd) VALUES (?, '2026-11-01', ?)").bind(pid).bind(usd).execute(&pool).await.unwrap();
             }
         }
         // Sol Ring's first printing: another set, another artist, thirty years earlier. The
         // Boots' older printing, which has a price.
         sqlx::query(printing).bind("p-ring-lea").bind("o-ring").bind("Sol Ring").bind("lea").bind("1993-08-05").bind("Mark Tedin").execute(&pool).await.unwrap();
         sqlx::query(printing).bind("p-boots-old").bind("o-boots").bind("Swiftfoot Boots").bind("c21").bind("2021-04-23").bind("Svetlin Velinov").execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO price_snapshots (scryfall_id, date, usd) VALUES ('p-boots-old', '2026-10-30', 1.87)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd) VALUES ('p-boots-old', '2026-10-30', 1.87)").execute(&pool).await.unwrap();
         async fn names(pool: &SqlitePool, query: &str, order: Option<&str>) -> Vec<String> {
             search(pool, "", query, order, 1).await.unwrap().cards.into_iter().map(|c| c.card.name).collect()
         }
