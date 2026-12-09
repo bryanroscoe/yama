@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import type { DeckSummary } from "../api";
-import { cardCount, collectsFrom, DecksPage, heroTitleSize, tileStatus } from "./Decks";
+import { cardCount, collectsFrom, DeckPage, DecksPage, heroTitleSize, tileStatus } from "./Decks";
 
 vi.mock("../plan/store", () => ({ usePlan: () => ({ bundle: null }) }));
 vi.mock("../plan/outbox", () => ({ outbox: { localOps: () => [] }, useOutbox: () => ({}) }));
@@ -179,5 +179,25 @@ describe("whether the account keeps a collection", () => {
     expect(collectsFrom({ isError: true }, false)).toBe(true);
     // A refresh that failed keeps the answer it had.
     expect(collectsFrom({ ...owns(0), isError: true }, true)).toBe(false);
+  });
+});
+
+describe("a deck page whose deck is still on its way", () => {
+  it("shows the deck page's stand-in, not an empty page", () => {
+    // A busy server took seconds to send a deck, and the page showed only the site's footer
+    // (Bryan, 8 Dec 2026).
+    const client = new QueryClient();
+    client.setQueryData(["me"], { id: "u1" });
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={["/decks/d1"]}>
+          <Routes>
+            <Route path="decks/:id" element={<DeckPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('aria-busy="true"');
+    expect(html).toContain("si-page");
   });
 });

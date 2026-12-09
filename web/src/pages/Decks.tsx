@@ -8,6 +8,7 @@ import { api, type CollectionSummary, type DeckEntry, type DeckSummary, type Dec
 import { useMe } from "../auth";
 import { AreaHead } from "../components/DeckTabs";
 import { LoadFailed, queryFailure, RefreshFailed } from "../components/QueryError";
+import { StandIn } from "../components/StandIn";
 import { usePageTitle } from "../pageTitle";
 import { BackLink, Button, ButtonLink, CardImage, EmptyState, ErrorText, Pips, StatusPill, toneOf } from "../components/ui";
 import { pct } from "../lab/logic";
@@ -338,7 +339,9 @@ export function DeckPage() {
   // Only with no deck to show: a refresh that failed leaves the page, and any sheet open on it.
   if (queryFailure(deck) === "page") return <main className="page"><LoadFailed query={deck} /></main>;
   const d = deck.data;
-  if (!d) return <main className="page" />;
+  // Still on its way: the deck page's own stand-in (the one its code showed), not an empty page
+  // with the site's footer at the top. A busy server can take seconds (Bryan, 8 Dec 2026).
+  if (!d) return <StandIn kind="detail" />;
   const v = d.validation;
   const o = d.ownership;
   const commanderEntries = d.cards.filter((e) => e.board === "commander");
