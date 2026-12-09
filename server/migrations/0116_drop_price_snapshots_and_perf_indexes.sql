@@ -4,7 +4,10 @@
 
 -- Refuse to drop legacy price tables if any completed legacy Scryfall day was never replayed into
 -- price_observation (e.g., an old pre-0060 backup upgraded directly without running a pre-0116
--- build's startup replay first). A failing CHECK aborts and rolls back the entire migration.
+-- build's startup replay first). Matches the retired backfill rule: only a day whose latest
+-- default_cards import finished cleanly counts as replayable. A failing CHECK aborts and rolls
+-- back the entire migration.
+CREATE TABLE IF NOT EXISTS price_dates (date TEXT PRIMARY KEY) WITHOUT ROWID;
 CREATE TEMP TABLE _m0116_legacy_price_check (
     unreplayed INTEGER NOT NULL CHECK (unreplayed = 0)
 );
@@ -16,17 +19,19 @@ SELECT COUNT(*)
         WHERE po.feed = 'scryfall'
           AND date(po.day * 86400, 'unixepoch') = pd.date
    )
-   AND EXISTS (
-       SELECT 1 FROM import_runs r
+   AND (
+       SELECT r.error IS NULL AND r.finished_at IS NOT NULL
+         FROM import_runs r
         WHERE r.kind = 'default_cards'
-          AND r.error IS NULL
-          AND r.finished_at IS NOT NULL
           AND substr(COALESCE(r.source_updated_at, r.started_at), 1, 10) = pd.date
-   );
+        ORDER BY r.started_at DESC
+        LIMIT 1
+   ) = 1;
 DROP TABLE _m0116_legacy_price_check;
 
 DROP TABLE IF EXISTS price_snapshots;
 DROP TABLE IF EXISTS price_dates;
+DELETE FROM price_meta WHERE key = 'backfill' OR key LIKE 'verify:%';
 
 -- Covering metadata indexes for tables where metadata columns follow large blobs (document_gz,
 -- document, spec/summary, combos/estimate, cards): SQLite otherwise walks the entire 4 KiB

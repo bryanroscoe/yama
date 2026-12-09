@@ -4336,8 +4336,11 @@ storage. Decided:
 - **Idle JVM reaping in `forge-worker` (`FORGE_IDLE_SECONDS`, default 1800 s).** Long-lived Forge
   JVMs now start lazily on first game and stop after 30 minutes idle so `yama-forge` no longer parks
   ~3.5 GiB in `saget`'s spinning-disk swap between Lab runs.
-- **Stay on SQLite; defragment on `chattr +C` (`NOCOW`) and bypass Unraid FUSE.** All observed
-  stalls came from BTRFS CoW fragmentation (236,812 extents without `+C`), Unraid `shfs` FUSE
-  overhead past the 1 GiB mmap cap, self-inflicted batch locks, uncached endpoints and host swap
-  contention rather than SQLite limits. Keeping SQLite preserves single-file online backups, local
-  prod snapshots (`npm run local`) and zero extra database-server RAM on `saget`.
+- **SQLite kept for now; defragment on `chattr +C` (`NOCOW`) and bypass Unraid FUSE.** Bryan asked
+  whether Yama should move off SQLite to a full database server; we recommended keeping SQLite
+  first because every observed stall came from BTRFS CoW fragmentation (236,812 extents without
+  `+C`), Unraid `shfs` FUSE overhead past the 1 GiB mmap cap, self-inflicted batch locks, uncached
+  hot paths and host swap contention rather than SQLite limits. Keeping SQLite preserves
+  single-file online backups, local prod snapshots (`npm run local`) and zero extra database-server
+  RAM on `saget`; compaction (`VACUUM INTO`) runs during the host `chattr +C` defragmentation
+  window so the file shrinks from ~1.71 GiB to ~850 MiB.

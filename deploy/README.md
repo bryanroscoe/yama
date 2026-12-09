@@ -253,10 +253,12 @@ log back in after an import without blocking writers (`SQLite optimize` and `SQL
 job lines). Each connection has a 32 MB page cache, `temp_store = MEMORY`, and reads through a
 2 GiB memory map (`0x7fff0000`, bundled SQLite's default ceiling; `server/src/db.rs`), with the
 pool keeping 2 warm connections, a 1-hour idle timeout, and no 30-minute max-lifetime churn. On
-`saget`, the data directory lives on the NVMe cache pool with BTRFS `chattr +C`
-(`NOCOW`) set so writes don't fragment `yama.db` into hundreds of thousands of CoW extents, and is
-bind-mounted directly from `/mnt/cache/appdata/yama/data` (matching the backup scripts' source path
-so every reader shares the same WAL inode without going through Unraid's `/mnt/user` FUSE layer).
+`saget`, the data directory lives on the NVMe cache pool with BTRFS `chattr +C` (`NOCOW`) set so
+writes don't fragment `yama.db` into hundreds of thousands of CoW extents; `compose.override.yaml`
+on the host (which `host.py` preserves across releases, overriding `deploy/compose.yaml`'s
+portable `./data:/data` default) bind-mounts `/mnt/cache/appdata/yama/data:/data` directly,
+matching the host backup scripts' source path so every reader shares the same WAL inode without
+going through Unraid's `/mnt/user` FUSE layer.
 
 ## Debugging with real data
 

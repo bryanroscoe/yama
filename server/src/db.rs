@@ -145,19 +145,22 @@ mod tests {
             ..migrator
         };
         before_0116.run(&pool).await.unwrap();
-        // Seed a completed Scryfall legacy day that has no price_observation yet.
-        sqlx::query("INSERT INTO price_snapshots (scryfall_id, date, usd) VALUES ('p1', '2026-10-25', 1.5)").execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO price_dates (date) VALUES ('2026-10-25')").execute(&pool).await.unwrap();
-        sqlx::query("INSERT INTO import_runs (id, kind, source_updated_at, started_at, finished_at) VALUES ('r1', 'default_cards', '2026-10-25T09:00:00Z', '2026-10-25T10:00:00Z', '2026-10-25T10:05:00Z')")
+        // Seed a completed Scryfall legacy day that has no price_observation yet, plus a day whose
+        // latest run stopped part way (left as a gap by the retired replay rule) and old meta rows.
+        sqlx::query("INSERT INTO price_snapshots (scryfall_id, date, usd) VALUES ('p1', '2026-10-25', 1.5), ('p1', '2026-10-26', 1.5)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO price_dates (date) VALUES ('2026-10-25'), ('2026-10-26')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO import_runs (id, kind, source_updated_at, started_at, finished_at) VALUES ('r1', 'default_cards', '2026-10-25T09:00:00Z', '2026-10-25T10:00:00Z', '2026-10-25T10:05:00Z'), ('r2', 'default_cards', '2026-10-26T09:00:00Z', '2026-10-26T10:00:00Z', '2026-10-26T10:05:00Z'), ('r3', 'default_cards', '2026-10-26T12:00:00Z', '2026-10-26T12:00:00Z', NULL)")
             .execute(&pool)
             .await
             .unwrap();
+        sqlx::query("INSERT INTO price_meta (key, value) VALUES ('backfill', '{}'), ('verify:2026-10-25', '{}')").execute(&pool).await.unwrap();
         // Full migrator (including 0116) must refuse and roll back, keeping price_snapshots intact.
         let err = sqlx::migrate!("./migrations").run(&pool).await.unwrap_err();
         assert!(err.to_string().contains("unreplayed"), "{err}");
         let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM price_snapshots").fetch_one(&pool).await.unwrap();
-        assert_eq!(kept, 1);
-        // Once the day is observed in price_observation, migration 0116 succeeds and drops legacy tables.
+        assert_eq!(kept, 2);
+        // Once the completed day is observed (the interrupted 10-26 day stays an allowed gap),
+        // migration 0116 succeeds, drops the legacy tables, and clears obsolete verify meta rows.
         let day = crate::prices::day_of("2026-10-25").unwrap();
         sqlx::query("INSERT INTO price_observation (feed, day, observed_at, printings) VALUES ('scryfall', ?, '2026-10-25T10:05:00Z', 1)")
             .bind(day)
@@ -170,5 +173,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(legacy, 0);
+        let stale_meta: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM price_meta WHERE key = 'backfill' OR key LIKE 'verify:%'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(stale_meta, 0);
     }
 }
