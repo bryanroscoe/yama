@@ -1,13 +1,75 @@
-# Lab workers on saget, the laptop and GitHub
+# Lab workers on saget, your own machines and GitHub
 
-This is an opt-in, admin-only Phase pilot. Existing experiments keep the built-in saget
-worker unless explicitly routed before their first Phase game starts. Forge continues through
-its existing separate worker. Nothing here launches a game, GitHub workflow or deployment on install.
+Saget keeps the database, frozen experiment inputs, scheduling and ratings. Workers make outbound
+HTTPS requests, receive only the assigned decks, run credential-free child processes and upload
+results. A worker key accesses only its owner's jobs, including for an admin owner; it never gains
+access to other users' jobs. The worker needs no incoming port or database copy. Forge continues
+through its existing separate worker on saget.
 
-Saget retains the database, frozen experiment inputs, scheduling and ratings. Workers make
-outbound HTTPS requests, receive only the assigned decks, run credential-free child processes
-and upload results. A laptop key accesses only its owner's jobs, including for an admin owner;
-it never gains access to other users' jobs. The worker needs no incoming port or database copy.
+Since 9 December 2026 an admin's Phase runs go to their own machine's worker by default whenever
+it is online (next section). Bryan, that day: "set up the longer, heavier runs on that computer
+instead of the other server because it's a lot faster". Saget plays one game at a time; a build
+host playing 16 at once finishes a 19,000-game tournament in a fraction of the time.
+
+## A machine of your own (since 9 December 2026)
+
+- **Where a run plays** is decided when it is made, in the transaction that stores it, so saget's
+  own worker never starts one of its games (`remote::route_new`). An experiment request (and MCP
+  `start_lab_run`) takes `runner`: `auto` (the default), `saget` or `workers`. Auto sends an
+  admin's run to their workers when one of their own-machine workers (not GitHub's) asked for
+  work in the last two minutes, else it stays on saget. `workers` routes it even with none online.
+  Anyone else's run always plays on saget. LLM pilots stay on saget. "Run again" uses auto.
+- **More games** on a routed run get jobs on the same route (`remote::add_jobs`).
+- **Back to saget:** once a minute saget checks routed runs. When none of the owner's routed jobs
+  was leased, finished or held for ten minutes (the worker stopped, lost its key or can't match
+  the server's build), each such run is given back: its unfinished leases are fenced (a late
+  upload is refused and kept as `.stale` on the worker), its report says `returned_to_saget`, and
+  saget's own worker plays the rest. A run queued behind another routed run isn't given back while
+  the worker is busy with the first.
+- **No deck copies per game:** a routed job stores no requests until a worker leases it. They are
+  built then from the frozen experiment (`remote::requests_for`, the parsed lists cached for the
+  experiment leased last), stored with the lease for validation, and cleared once the result is
+  in. A comparison sample keeps its requests as before.
+- **Many games at once:** `work --slots N` runs N worker processes, each with its own spool
+  directory (`slot-K/`) and one shared, hash-checked runtime (`runtime/`). Idle slots of one key
+  are interchangeable for auto work: any of them may take a pod when its machine is the fastest.
+  The supervisor restarts a slot that stops (15 s, doubling to at most 10 minutes while it keeps
+  failing) and stops them all on SIGTERM. Workers run at nice 10 by default (`--nice`) and stop
+  claiming while the machine is busy (`--max-load`, `--min-free-mb`).
+- **Following deploys:** a `--continuous` worker checks the server's runtime every five minutes;
+  after a deploy it downloads and verifies the new binary and card export, and deletes the old
+  ones once no slot holds them (a shared lock on each file). Claims and checks that fail on the
+  network or a 5xx wait and retry instead of stopping the worker. Idle slots ask for work every
+  10 s, slowing to once a minute.
+- **Clean up:** uploaded pods leave nothing behind; `.stale` and `.partial` leftovers are kept a
+  day for diagnosis, then deleted.
+- **The key never travels:** `lab_worker.py --token-file PATH new-key` makes a key on the worker
+  machine (mode 600, never overwritten) and prints only its SHA-256. An admin registers that hash
+  on the server: `yama-server user worker-key EMAIL --hash SHA256 --days 30` (a `lab:worker:laptop`
+  key, at most 90 days; it shows in the account's key list and is revoked there). Renew before it
+  expires: make a new key, register it, restart the worker.
+
+Setting one up on a Linux machine (the server's binary runs there, so nothing is built):
+
+```sh
+git clone https://github.com/bryanroscoe/yama.git ~/src/yama        # the worker script only
+python3 ~/src/yama/tools/lab_worker.py --server https://yama.ing \
+  --token-file ~/yama-lab/worker-key new-key --email you@example.com
+# On saget: docker exec yama yama-server user worker-key you@example.com --hash <SHA-256> --days 30
+python3 ~/src/yama/tools/lab_worker.py --server https://yama.ing \
+  --token-file ~/yama-lab/worker-key work --work-dir ~/yama-lab/work --slots 16 --continuous
+```
+
+Run the last command under a service manager (a systemd user unit with `Restart=always`, or
+whatever the machine uses) so it survives logouts and reboots. Stopping it returns the pods in
+play to the queue when their leases expire (three minutes). Each slot needs up to 2 GiB for a
+game (`--max-game-mb`); 16 slots fit a 32-core, 64 GB machine with room for other builds.
+
+## The pilot (27 October 2026)
+
+The pilot's explicit routes and comparisons still work as below. Existing experiments keep the
+built-in saget worker unless routed before their first Phase game starts. Nothing here launches a
+game, GitHub workflow or deployment on install.
 
 ## Execution choices
 

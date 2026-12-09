@@ -72,6 +72,7 @@ async fn worker_online(conn: &mut SqliteConnection, owner: &str) -> AppResult<bo
 
 /// Route a new experiment's Phase games to its owner's workers, in the transaction that stores
 /// it, so saget's own worker never starts one of them. Returns whether it was routed.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn route_new(
     conn: &mut SqliteConnection,
     owner: &str,
@@ -156,10 +157,9 @@ struct Frozen {
 static FROZEN: std::sync::Mutex<Option<(String, std::sync::Arc<Frozen>)>> = std::sync::Mutex::new(None);
 
 async fn frozen(conn: &mut SqliteConnection, experiment: &str) -> AppResult<std::sync::Arc<Frozen>> {
-    if let Some((id, f)) = FROZEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
-        && id == experiment
-    {
-        return Ok(f.clone());
+    let cached = FROZEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(id, _)| id == experiment).map(|(_, f)| f.clone());
+    if let Some(f) = cached {
+        return Ok(f);
     }
     let text: String = sqlx::query_scalar("SELECT spec FROM lab_experiments WHERE id=?")
         .bind(experiment)

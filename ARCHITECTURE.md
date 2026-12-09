@@ -316,7 +316,7 @@ flowchart LR
   exp["Experiment<br/>deck lists, seeds,<br/>games per deck"] --> sched["Scheduler in yama-server<br/>frozen inputs, pods of four"]
   sched --> phase["Phase games<br/>isolated child processes"]
   sched --> forge["Forge games<br/>yama-forge container"]
-  sched -.->|opt-in pilot| remote["Remote workers<br/>a laptop or GitHub Actions"]
+  sched -.->|an admin's runs, when online| remote["Lab workers<br/>the owner's own machines,<br/>or GitHub Actions"]
   phase --> results["Results, each with its engine,<br/>card-data and runner identity"]
   forge --> results
   remote --> results
@@ -324,7 +324,8 @@ flowchart LR
 ```
 
 Every game runs outside the server process, so a game that hangs or crashes cannot take the
-site down. Results carry the identity of the build that produced them, and results from
+site down. An admin's Phase games play on their own machine's worker whenever it is online (many
+at once, over outbound HTTPS, with leases), and come back to saget if it goes quiet. Results carry the identity of the build that produced them, and results from
 different builds are never pooled silently. A change is judged on paired games (the same seeds
 with and without it), not on a single win rate. Phase and Forge are kept as separate evidence;
 `referee/` runs scripted rules scenarios through both to find where they disagree. Details:
@@ -444,7 +445,7 @@ section 4 is the first sketch; the current system is [above](#the-system-at-a-gl
 - **The proposal, section by section:** [1. What we're building](#1-what-were-building), [2. Apps and code layout](#2-apps-and-code-layout), [3. Rules engine (Play)](#3-rules-engine-play), [4. Backend](#4-backend), [5. Offline-first data (Table, Collection, Cards)](#5-offline-first-data-table-collection-cards), [6. Scanner](#6-scanner), [7. AI opponents (Play)](#7-ai-opponents-play), [8. Table mode (life counter)](#8-table-mode-life-counter), [9. Data model (first cut)](#9-data-model-first-cut), [10. Milestones](#10-milestones), [Progress (2026-10-18)](#progress-2026-10-18), [11. Risks](#11-risks), [12. Questions for Bryan](#12-questions-for-bryan), [Sources](#sources).
 - **Repository, releases and operations:** [Repository and licence (11 November 2026)](#repository-and-licence-11-november-2026), [Open sign-up (2026-10-20)](#open-sign-up-2026-10-20), [Admin area (2026-10-22)](#admin-area-2026-10-22), [Bug reports (12 November 2026)](#bug-reports-12-november-2026), [View as (2026-10-22)](#view-as-2026-10-22), [Power users and the semi-public release (2026-10-31)](#power-users-and-the-semi-public-release-2026-10-31), [More for signed-in accounts (2026-11-12)](#more-for-signed-in-accounts-2026-11-12), [Polish runs (2026-10-31)](#polish-runs-2026-10-31), [Database backups (2026-11-02)](#database-backups-2026-11-02), [Faster first load, caching and cache busting (2026-11-02)](#faster-first-load-caching-and-cache-busting-2026-11-02), [Performance and operations (2026-11-02)](#performance-and-operations-2026-11-02), [CI runs only what a change needs (15 November 2026)](#ci-runs-only-what-a-change-needs-15-november-2026).
 - **Online play and the engine:** [How online play ended up working](#how-online-play-ended-up-working), [Watch the AIs play (2026-10-22)](#watch-the-ais-play-2026-10-22), [Drag and drop on the online board (2026-10-22)](#drag-and-drop-on-the-online-board-2026-10-22), [Board motion (2026-10-22)](#board-motion-2026-10-22), [phase's own board (2026-10-29)](#phases-own-board-2026-10-29), [Engine choice and direct restoration (2026-10-30)](#engine-choice-and-direct-restoration-2026-10-30), [PR 29 historical runtime supervision and provenance follow-up (30 October 2026)](#pr-29-historical-runtime-supervision-and-provenance-follow-up-30-october-2026), [Phase board release integration (1 November 2026)](#phase-board-release-integration-1-november-2026), [Online game startup isolation (2026-11-10)](#online-game-startup-isolation-2026-11-10), [Playing mode recovery and presentation (2026-11-10)](#playing-mode-recovery-and-presentation-2026-11-10), [Games left on an old engine (2026-11-12)](#games-left-on-an-old-engine-2026-11-12).
-- **Lab and evidence:** [Simulation lab (2026-10-19)](#simulation-lab-2026-10-19), [Forge as a second Lab engine (2026-10-22)](#forge-as-a-second-lab-engine-2026-10-22), [Lab time-outs (2026-10-23)](#lab-time-outs-2026-10-23), [Referee: phase checked against Forge (2026-10-24)](#referee-phase-checked-against-forge-2026-10-24), [Shared-field tournaments (2026-10-26)](#shared-field-tournaments-2026-10-26), [Lab execution targets (2026-10-27)](#lab-execution-targets-2026-10-27), [Phase retry-tail progress (2026-10-28)](#phase-retry-tail-progress-2026-10-28), [Lab: off the write lock, and its cost (2026-11-02)](#lab-off-the-write-lock-and-its-cost-2026-11-02), [Historical evidence datasets (2026-10-28)](#historical-evidence-datasets-2026-10-28), [Precon evidence from datasets (2026-10-29)](#precon-evidence-from-datasets-2026-10-29), [Public precon reference (2026-10-27)](#public-precon-reference-2026-10-27), [Precon upgradeability (2026-10-27)](#precon-upgradeability-2026-10-27), [Public commander ranking (2026-11-01)](#public-commander-ranking-2026-11-01), [Precon power comparison (2026-11-09)](#precon-power-comparison-2026-11-09), [Star Trek stock catalog (2026-11-09)](#star-trek-stock-catalog-2026-11-09).
+- **Lab and evidence:** [Simulation lab (2026-10-19)](#simulation-lab-2026-10-19), [Forge as a second Lab engine (2026-10-22)](#forge-as-a-second-lab-engine-2026-10-22), [Lab time-outs (2026-10-23)](#lab-time-outs-2026-10-23), [Referee: phase checked against Forge (2026-10-24)](#referee-phase-checked-against-forge-2026-10-24), [Shared-field tournaments (2026-10-26)](#shared-field-tournaments-2026-10-26), [Lab execution targets (2026-10-27)](#lab-execution-targets-2026-10-27), [Lab runs on your own machine (9 December 2026)](#lab-runs-on-your-own-machine-9-december-2026), [Phase retry-tail progress (2026-10-28)](#phase-retry-tail-progress-2026-10-28), [Lab: off the write lock, and its cost (2026-11-02)](#lab-off-the-write-lock-and-its-cost-2026-11-02), [Historical evidence datasets (2026-10-28)](#historical-evidence-datasets-2026-10-28), [Precon evidence from datasets (2026-10-29)](#precon-evidence-from-datasets-2026-10-29), [Public precon reference (2026-10-27)](#public-precon-reference-2026-10-27), [Precon upgradeability (2026-10-27)](#precon-upgradeability-2026-10-27), [Public commander ranking (2026-11-01)](#public-commander-ranking-2026-11-01), [Precon power comparison (2026-11-09)](#precon-power-comparison-2026-11-09), [Star Trek stock catalog (2026-11-09)](#star-trek-stock-catalog-2026-11-09).
 - **Shopping:** [Live store stock (13 November 2026)](#live-store-stock-13-november-2026).
 - **The Android app:** [The Android app, sideloaded (13 November 2026)](#the-android-app-sideloaded-13-november-2026), [Which build each device runs (15 November 2026)](#which-build-each-device-runs-15-november-2026).
 - **Game night:** [Handing the shared table to another phone (27 November 2026)](#handing-the-shared-table-to-another-phone-27-november-2026), [Table and playgroup stats (2026-10-19)](#table-and-playgroup-stats-2026-10-19).
@@ -1998,6 +1999,33 @@ a cold Rust build per batch. GitHub work admission requires a positive minute re
 account spending controls and authorized workflow dispatch remain separate. This is local source
 implementation until checked, published, deployed and witnessed. Contract, controls, platform limits
 and operating steps are in [lab workers](docs/lab-workers.md).
+
+### Lab runs on your own machine (9 December 2026)
+
+Bryan, with a 32-core build host newly reachable: "set up the longer, heavier runs on that
+computer instead of the other server because it's a lot faster." Asked how, he chose: his runs
+go there automatically whenever its worker is online ("Prefer it, and clean up after the jobs"),
+one scoped worker key on that machine, 16 games at once, always on.
+
+- **Routed at creation.** The pilot routed a run only before saget's worker started it, which in
+  practice meant pausing saget's lab. Now an experiment's route is decided in the transaction that
+  stores it: an admin's run goes to their own-machine workers when one asked for work in the last
+  two minutes (`runner`: auto, the default; saget; workers). Other accounts' runs never leave
+  saget, since worker keys see only their owner's jobs.
+- **Given back when quiet.** A routed run whose owner's workers leased, finished or held nothing
+  for ten minutes returns to saget, its open leases fenced. A stopped or broken worker therefore
+  delays a run by ten minutes instead of stalling it.
+- **Built at lease time.** A routed job stores no copy of its decks until it is leased and drops
+  it once its result is stored: a 19,000-game run would otherwise have stored about four deck
+  lists per game in the database.
+- **Slots and deploys.** One machine runs many worker processes under one key, sharing one
+  downloaded runtime; the scheduler treats a key's idle slots as one machine. A long-running
+  worker follows each deploy by checking the server's runtime and swapping in the new one.
+- **The key stays on the machine.** The worker makes its own key and the server registers only
+  its SHA-256 (`yama-server user worker-key`), so no secret crosses chat, SSH or the agents.
+- **Not changed:** Forge stays on saget's Forge worker; LLM pilots stay on saget; results keep the
+  runner label of the machine that played them (`.../worker-rss-2048m-v1`), so builds are never
+  pooled silently. Contract and operation: [lab workers](docs/lab-workers.md).
 
 ### Public precon reference (2026-10-27)
 

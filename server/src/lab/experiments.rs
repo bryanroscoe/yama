@@ -2411,6 +2411,11 @@ pub struct Progress {
     /// Games earlier experiments (anyone's) still have to play before this one's turn (FIFO).
     /// Admins only: for anyone else it is null, because it would show other users' queues.
     pub games_ahead: Option<i64>,
+    /// Where Phase plays the run when not on saget's own worker alone: "workers" (the owner's lab
+    /// workers, `remote::Route`) or "returned" (they went quiet and saget plays the rest). The
+    /// ETA and queue position are saget's, so a run on workers has neither.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub played_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2516,6 +2521,7 @@ struct ExpRow {
     forge_done: i64,
     phase_pending: i64,
     phase_retries: i64,
+    played_by: Option<String>,
 }
 
 /// An experiment's columns. Every count reads an index (`lab_experiment_games_engine`, and the
@@ -2527,7 +2533,8 @@ const EXP_COLUMNS: &str = "e.id, e.name, e.status, e.games_total, e.games_done, 
     (SELECT COUNT(*) FROM lab_experiment_games g WHERE g.experiment_id = e.id AND g.engine = 'forge')
       - (SELECT COUNT(*) FROM lab_experiment_games g WHERE g.engine = 'forge' AND g.experiment_id = e.id AND g.result IS NULL) AS forge_done, \
     (SELECT COUNT(*) FROM lab_experiment_games g WHERE g.experiment_id=e.id AND g.engine='phase' AND g.result IS NULL) AS phase_pending, \
-    (SELECT COUNT(*) FROM lab_experiment_games g WHERE g.experiment_id=e.id AND g.engine='phase' AND g.result IS NULL AND g.retried=1) AS phase_retries";
+    (SELECT COUNT(*) FROM lab_experiment_games g WHERE g.experiment_id=e.id AND g.engine='phase' AND g.result IS NULL AND g.retried=1) AS phase_retries, \
+    (SELECT CASE WHEN r.returned_at IS NULL THEN 'workers' ELSE 'returned' END FROM lab_execution_runs r WHERE r.experiment_id=e.id AND r.comparison=0) AS played_by";
 
 /// The lab's queue as `viewer` may see it: its recent pace and, per unfinished experiment, the
 /// games ahead of it and its own.
@@ -2647,7 +2654,7 @@ impl ExpRow {
                 finished_at: self.finished_at,
                 updated_at: self.updated_at,
             },
-            progress: Progress { done: self.games_done, total: self.games_total, eta_seconds: eta, games_ahead, phase_pending: self.phase_pending, phase_retries: self.phase_retries },
+            progress: Progress { done: self.games_done, total: self.games_total, eta_seconds: eta, games_ahead, phase_pending: self.phase_pending, phase_retries: self.phase_retries, played_by: self.played_by },
             summary,
             engines,
             summary_forge,
