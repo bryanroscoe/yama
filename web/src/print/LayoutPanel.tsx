@@ -287,8 +287,8 @@ function ScmPanel({ settings: s, set }: { settings: PrintSettings; set: Update }
       />
       <p className="small dim">
         {s.scmMarks === 3
-          ? "A square top left and Ls top right and bottom left. A Cameo 5 Alpha reads them too, set to CAMEO 5 in Silhouette Studio: Silhouette Card Maker's tested way, and the one most Alpha owners use."
-          : "An L in every corner, for a Cameo 5 Alpha set to CAMEO 5α. It scans bands across the sheet's top and bottom that nothing may print in, so only some layouts suit it."}
+          ? "Works on every Silhouette, a Cameo 5 Alpha too (choose CAMEO 5 in Studio). Recommended."
+          : "Cameo 5 Alpha only (choose CAMEO 5α in Studio). It needs empty bands at the sheet's top and bottom, so fewer layouts fit."}
       </p>
       <CheckRow checked={s.scmBorderless && borderless} disabled={!borderless} onChange={(e) => set((x) => scmSettings({ ...x, scmBorderless: e.target.checked }), "scmBorderless")}>
         My printer prints borderless (marks 3.5 mm from the edge){borderless ? "" : ": Silhouette Card Maker has no borderless template for this paper and card"}
@@ -297,8 +297,7 @@ function ScmPanel({ settings: s, set }: { settings: PrintSettings; set: Update }
         Leave the fronts white around the marks
       </CheckRow>
       <p className="small dim">
-        Near each mark, nothing prints further than half a millimetre past a card's rounded cut, so the machine can't take a card's black border for a mark (a Cameo 5 Alpha did,
-        with the border 1 mm away). The cut takes the rest off anyway.
+        So the machine can't take a card's black border for a mark. Only what the cut removes is left white.
       </p>
       {"layout" in found && (
         <>
@@ -391,9 +390,8 @@ function CutSettings({ settings: s, set }: { settings: PrintSettings; set: Updat
         {opt("cutPasses", "Passes", 10)}
       </div>
       <p className="small dim">
-        Start from Studio's material for your paper, run Test Cut on a scrap of it, and raise the force or add a pass until the shape drops out cleanly without scoring the mat.
-        Note what worked here and save it in a print profile with that paper; Yama shows it when you print. Each try, and whether it went through, goes in the print log. A
-        light-tack mat lets card stock go and keeps ink on the back.
+        Start from Studio's setting for your paper, run Test Cut on a scrap, and raise the force or add a pass until it cuts cleanly. Saved with your print profile; log each try
+        in the print log.
       </p>
     </fieldset>
   );
@@ -597,16 +595,10 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
 
       <Details label="Bleed" className="pp-group">
         <Num label="Bleed around each card" value={s.bleed} onChange={field("bleed")} min={0} max={5} step={0.125} />
-        <Segmented label="Where a picture has too little" className="is-list" value={s.bleedFill} options={[["edge", "Stretch its edge"], ["mirror", "Mirror its edge"], ["black", "Black"]]} onChange={field("bleedFill")} />
-        <p className="small dim">
-          Bleed is picture past the cut, so a cut a little off doesn't leave a white edge. MPC Autofill's images come with about 3 mm; Scryfall's pictures have none, so
-          Yama makes it. 1 mm suits a paper trimmer; 0 if you cut on the card's edge.
-        </p>
-        <Num label="More on the backs' outside edges" value={s.backOuterBleed} onChange={field("backOuterBleed")} min={0} max={5} step={0.5} />
-        <p className="small dim">
-          The cut follows the fronts, so a back that shifts when the sheet goes through the printer again shows white along the sheet's outside edges. The outer cards' backs
-          reach this much further there; between cards the next card's back covers it.
-        </p>
+        <Segmented label="Missing bleed" className="is-list" value={s.bleedFill} options={[["edge", "Stretch the edge"], ["mirror", "Mirror the edge"], ["black", "Black"]]} onChange={field("bleedFill")} />
+        <p className="small dim">Picture past the cut, so a cut a little off shows no white. 1 mm suits a paper trimmer; 0 if you cut on the card's edge.</p>
+        <Num label="Extra bleed on outer backs" value={s.backOuterBleed} onChange={field("backOuterBleed")} min={0} max={5} step={0.5} />
+        <p className="small dim">Hides white slivers along the sheet's edges if the back shifts on its second pass.</p>
       </Details>
 
       <Details label="Cut guides" className="pp-group">
@@ -648,9 +640,8 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
           <>
             <Num label="Marks' distance from the edge" value={s.registrationInset} onChange={field("registrationInset")} min={10} max={30} />
             <p className="small dim">
-              Silhouette Studio's type 1 marks: a 5 mm square top left, corner brackets top right and bottom left, {s.registrationInset} mm in. Set the same in Studio
-              (length 0.35 in, thickness 0.039 in). Use the cutting template (Print, More files) for the cut lines; Silhouette Studio's free edition can't open it,
-              so Silhouette Card Maker's layout is the easier way.
+              In Silhouette Studio choose Type 1 marks, {s.registrationInset} mm in, length 0.35 in, thickness 0.039 in, then open the cutting template (Print, More files).
+              Needs Studio's paid edition: Silhouette Card Maker's layout is easier.
             </p>
           </>
         )}
@@ -689,7 +680,7 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
           onChange={field("dfcBacks")}
         />
         <p className="small dim">
-          Most printers shift the back a little, and some turn it a touch. Print the alignment test (Print, More files), measure, and move or turn the backs here. A double-faced card's back face prints beside its front as a card of its own (to sleeve the two together, and with no duplex printer), or behind it.
+          Print the alignment test (Print, More files) and set what it measures above. Beside: the back face prints as a card of its own, to sleeve with its front. Behind: on its back.
         </p>
       </Details>
 

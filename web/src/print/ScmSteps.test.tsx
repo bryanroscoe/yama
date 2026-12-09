@@ -117,7 +117,7 @@ describe("cutting with Silhouette Card Maker", () => {
       s = f(s);
     });
     await show(<LayoutPanel settings={s} set={set} />);
-    expect(host.textContent).toContain("print in the bands a Cameo 5 Alpha scans for 4 marks");
+    expect(host.textContent).toContain("sit where a Cameo 5 Alpha scans for 4 marks");
     const button = [...host.querySelectorAll("button")].find((b) => b.textContent === "Use 3 marks")!;
     await act(async () => button.click());
     expect(s.scmMarks).toBe(3);

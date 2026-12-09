@@ -31,7 +31,7 @@ const SAVE_WORDS: Record<SaveState, string> = {
   conflict: "Changed elsewhere",
 };
 
-const VISIBILITY: Record<string, string> = { private: "Private", link: "Shared by link", public: "Public" };
+const VISIBILITY: Record<string, string> = { private: "Private", link: "Link only", public: "Public" };
 
 /** The sheet's zooms: the whole sheet in the window, then closer (scrolled). */
 const SHEET_ZOOMS: [number, string][] = [
@@ -403,10 +403,10 @@ function Builder({ id }: { id: string }) {
           </span>
           <ActionBar>
             <Button size="small" onClick={() => void ed.takeSaved()}>
-              Load that version
+              Use the other version
             </Button>
             <Button size="small" variant="quiet" onClick={() => void ed.keepMine()}>
-              Keep this one
+              Keep mine
             </Button>
           </ActionBar>
         </div>
