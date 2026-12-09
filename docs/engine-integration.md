@@ -19,9 +19,11 @@ of the new pin, so the fork's main was not rebased.
   own prompts with its pursuit, so a simulated tutor takes the missing piece, and a leaf where the
   seat's own library search is still resolving is resolved before it is scored. On the fork's
   whole-game bench (800 paired games against `546c1e9e`) 86 games turned into wins and 51 into
-  losses (sign test p = 0.004). A seat with no combo catalog, or whose rehearsal found no win,
-  scores exactly as before. A pursuing seat spends about 8% more time per turn, from playing more
-  combos; where neither side assembled one, the cost per turn is flat. phase-ai only: no engine,
+  losses (sign test p = 0.004); the weight was chosen on 320 of those games, and the 480 held out
+  gained 50 and lost 33 (p = 0.078). A seat with no combo catalog, or whose rehearsal found no
+  win, scores exactly as before. On a 30-seed timing run of the round-1 code, game time per turn
+  rose about 8% because the pursuing seat played more combos, time per game fell (games ended
+  sooner), and where neither side assembled a combo time per turn was flat. phase-ai only: no engine,
   protocol or public type change (every new item is `pub(crate)` or `pub(super)`;
   `phase_ai::combo::Rehearsal` is untouched).
 - **Yama's code** is unchanged. `yama_play::ComboPlan` still mirrors `Rehearsal` one to one, and
