@@ -242,6 +242,19 @@ describe("the print builder", () => {
     }
   });
 
+  it("offers the official back when MPC Autofill doesn't answer", async () => {
+    const base = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { cardbacks?: boolean } }) => {
+      if (path === "/api/mpc/images" && init?.json?.cardbacks) throw new Error("MPC Autofill didn't answer");
+      return base(path, init);
+    });
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+    await act(async () => (host.querySelector(".pp-back .pp-line-pic") as HTMLButtonElement).click());
+    await settled(() => expect(document.body.textContent).toContain("MPC Autofill didn't answer"));
+    expect((document.querySelector("[role=dialog] .pp-choice") as HTMLElement).title).toContain("Official Magic card back");
+  });
+
   it("opens the picture picker and the print dialog", async () => {
     await show("/print/p1");
     await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());

@@ -172,6 +172,23 @@ function MpcChoices({
   // Card backs: Magic's own first (from Scryfall: MPC Autofill has none), while the filter fits it.
   const magic = backs && narrows({ name: MAGIC_BACK_WORDS, source: "Scryfall", tags: [] }, narrow);
   const isDefault = (id: string) => settings.cardBack === id;
+  // From Scryfall, so offered whatever MPC Autofill answers (or doesn't).
+  const magicChoice = (
+    <Choice
+      image={MAGIC_BACK}
+      name="Official Magic card back"
+      chosen={isMagicBack(current)}
+      onPick={() => onPick(MAGIC_BACK)}
+      onLook={onLook}
+      facts="Official Magic card back, from Scryfall, 300 dpi"
+      pills={
+        <>
+          <StatusPill tone="good">Official</StatusPill>
+          {isDefault("magic") && <StatusPill>Your default</StatusPill>}
+        </>
+      }
+    />
+  );
   return (
     <>
       {!backs && (
@@ -188,6 +205,7 @@ function MpcChoices({
           <Button type="submit">Search</Button>
         </form>
       )}
+      {backs && (q.isPending || q.error) && <ul className="pp-choices">{magicChoice}</ul>}
       {q.isPending ? (
         <Loading small>Asking MPC Autofill…</Loading>
       ) : q.error ? (
@@ -226,22 +244,7 @@ function MpcChoices({
           </div>
           {list.length || magic ? (
             <ul className="pp-choices">
-              {magic && (
-                <Choice
-                  image={MAGIC_BACK}
-                  name="Official Magic card back"
-                  chosen={isMagicBack(current)}
-                  onPick={() => onPick(MAGIC_BACK)}
-                  onLook={onLook}
-                  facts="Official Magic card back, from Scryfall, 300 dpi"
-                  pills={
-                    <>
-                      <StatusPill tone="good">Official</StatusPill>
-                      {isDefault("magic") && <StatusPill>Your default</StatusPill>}
-                    </>
-                  }
-                />
-              )}
+              {magic && magicChoice}
               {list.slice(0, shown).map((img) => (
                 <MpcChoice key={img.id} img={img} asked={asked} current={current} onPick={onPick} onLook={onLook} back={backs} isDefault={isDefault(img.id)} />
               ))}
