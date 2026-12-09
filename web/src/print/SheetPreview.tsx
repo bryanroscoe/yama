@@ -1,11 +1,13 @@
 // A sheet as it will print: the page in proportion, each copy in its slot with its bleed, and
 // the cut guides and registration marks the PDF draws, from the same layout code.
-import { backFaceBeside, backsTurned, cellOf, cornerClearing, grid, guideLines, nameAt, pictureAt, printedArea, registrationMarks, SCM_RADIUS, trimOf, type Placed, type PrintCard, type PrintProject, type PrintSettings, type RoundRect } from "@yama/core/print";
+import { backFaceBeside, backsTurned, cellOf, cornerClearing, FILL_PAST, grid, guideLines, nameAt, pictureAt, printedArea, registrationMarks, SCM_RADIUS, trimOf, type Placed, type PrintCard, type PrintProject, type PrintSettings, type RoundRect } from "@yama/core/print";
 import { useId } from "react";
 import { Button } from "../components/ui";
 import { PrintImage } from "./PrintImage";
 
 const pct = (v: number) => `${v * 100}%`;
+/** The PDF's FILL_PAST in mm, this drawing's unit. */
+const PAST_MM = (FILL_PAST * 25.4) / 72;
 
 /**
  * The corner radius a cutting machine cuts, mm, as the cutting templates draw it (layout.ts
@@ -108,7 +110,8 @@ export function SheetPreview({
             <clipPath id={`${clipId}-${i}`}>
               <rect x={z.x} y={z.y} width={z.w} height={z.h} />
             </clipPath>
-            <path clipPath={`url(#${clipId}-${i})`} fill="#fff" fillRule="evenodd" d={`M${z.x} ${z.y}h${z.w}v${z.h}h${-z.w}Z ${clearing.keep.map(roundRect).join(" ")}`} />
+            {/* The fill reaches past its clip, as the PDF's does (FILL_PAST): ending on the clip's edge drew a white hairline across the cards. */}
+            <path clipPath={`url(#${clipId}-${i})`} fill="#fff" fillRule="evenodd" d={`M${z.x - PAST_MM} ${z.y - PAST_MM}h${z.w + 2 * PAST_MM}v${z.h + 2 * PAST_MM}h${-z.w - 2 * PAST_MM}Z ${clearing.keep.map(roundRect).join(" ")}`} />
           </g>
         ))}
         {marks.map((m, i) => (
