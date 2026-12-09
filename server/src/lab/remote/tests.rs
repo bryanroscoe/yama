@@ -901,3 +901,24 @@ async fn more_games_on_an_explicit_pilot_route_stay_on_its_target() {
     let targets: Vec<String> = sqlx::query_scalar("SELECT target FROM lab_worker_jobs ORDER BY unit").fetch_all(&mut *conn).await.unwrap();
     assert_eq!(targets, vec!["laptop", "laptop"]);
 }
+
+#[tokio::test]
+async fn games_added_long_after_a_routed_run_finished_get_ten_minutes_too() {
+    let (pool, worker, experiment) = fixture().await;
+    assert!(route(&pool, &worker, &experiment, true, Route::Workers).await.unwrap());
+    let lease = claim(&pool, &worker, offer(&new_id())).await.unwrap().unwrap();
+    submit(&pool, &worker, &lease.id, &submission(&lease)).await.unwrap();
+    // Finished an hour ago; then two more games are added.
+    let old = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    sqlx::query("UPDATE lab_execution_runs SET created_at=?,queued_at=?").bind(&old).bind(&old).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE lab_worker_jobs SET leased_at=?,finished_at=?").bind(&old).bind(&old).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE lab_experiments SET status='queued'").execute(&pool).await.unwrap();
+    let spec = json!({"game":"game-2","seed":8,"decks":["base","field"],"difficulty":"Easy","max_turns":10,"max_actions":100,"max_seconds":5});
+    sqlx::query("INSERT INTO lab_experiment_games(experiment_id,game,ord,spec,engine) VALUES (?,'game-2',2,?,'phase'),(?,'game-3',3,?,'phase')")
+        .bind(&experiment).bind(spec.to_string()).bind(&experiment).bind(spec.to_string()).execute(&pool).await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    let run = routed_run(&mut conn, &experiment).await.unwrap().unwrap();
+    assert_eq!(add_jobs(&mut conn, &run, &experiment, Mode::Compare, &build("isolated-linux-2g-v2")).await.unwrap(), 1);
+    drop(conn);
+    assert!(return_stalled(&pool).await.unwrap().is_empty());
+}

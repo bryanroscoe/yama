@@ -146,6 +146,9 @@ pub(crate) async fn add_jobs(
             .execute(&mut *conn)
             .await?;
     }
+    if !units.is_empty() {
+        sqlx::query("UPDATE lab_execution_runs SET queued_at=? WHERE id=?").bind(now()).bind(run).execute(&mut *conn).await?;
+    }
     Ok(units.len())
 }
 
@@ -227,7 +230,7 @@ pub(crate) async fn return_stalled(pool: &SqlitePool) -> AppResult<Vec<String>> 
     let stalled: Vec<(String, String)> = sqlx::query_as(
         "SELECT r.id, r.experiment_id FROM lab_execution_runs r JOIN lab_experiments e ON e.id=r.experiment_id
          WHERE r.comparison=0 AND r.fallback=1 AND r.cancelled_at IS NULL AND r.returned_at IS NULL AND e.status IN ('queued','running')
-           AND r.created_at<=?
+           AND COALESCE(r.queued_at,r.created_at)<=?
            AND EXISTS (SELECT 1 FROM lab_worker_jobs j WHERE j.run_id=r.id AND j.result IS NULL)
            AND NOT EXISTS (SELECT 1 FROM lab_execution_runs o JOIN lab_worker_jobs j ON j.run_id=o.id
                            JOIN lab_worker_instances w ON w.id=j.worker_id
