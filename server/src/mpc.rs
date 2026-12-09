@@ -336,6 +336,19 @@ async fn search_n(http: &reqwest::Client, base: &str, cards: &[String], kind: &s
     Ok(found)
 }
 
+/// Every image of one name (up to `WIDE_PER_CARD`), a split or adventure card's first half's
+/// when MPC Autofill files it only by that, as `answer` does.
+async fn wide(http: &reqwest::Client, base: &str, name: &str, kind: &str) -> AppResult<Vec<Image>> {
+    let mut asked = vec![name.to_string()];
+    if kind == "CARD" {
+        asked.extend(first_half(name));
+    }
+    let found = search_n(http, base, &asked, kind, WIDE_PER_CARD).await?;
+    let whole = found.get(&query(name)).filter(|v| !v.is_empty());
+    let half = first_half(name).and_then(|h| found.get(&query(&h)).cloned());
+    Ok(whole.cloned().or(half).unwrap_or_default())
+}
+
 /// Card backs MPC Autofill offers, its own order.
 pub async fn cardbacks(http: &reqwest::Client, base: &str) -> AppResult<Vec<Image>> {
     if let Some(c) = fresh(&lock().cardbacks, base) {
@@ -435,8 +448,7 @@ async fn images_route(State(st): State<AppState>, CurrentUser(user): CurrentUser
             _ => return Err(AppError::BadRequest("Show all takes one card's name.".into())),
         };
         st.limits.mpc_images.check_user_n(&user, 1)?;
-        let found = tokio::time::timeout(DEADLINE, search_n(&st.http, MPCFILL, std::slice::from_ref(&name), kind, WIDE_PER_CARD)).await.map_err(|_| upstream("image search", "took too long"))??;
-        let list = found.get(&query(&name)).cloned().unwrap_or_default();
+        let list = tokio::time::timeout(DEADLINE, wide(&st.http, MPCFILL, &name, kind)).await.map_err(|_| upstream("image search", "took too long"))??;
         let group = if kind == "CARD" { "cards" } else { "tokens" };
         let mut v = json!({"cards": {}, "tokens": {}, "cardbacks": [], "source": "MPC Autofill (mpcfill.com)", "fetched_at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)});
         v[group][&name] = json!(list);
@@ -567,6 +579,8 @@ mod tests {
         assert_eq!(search_n(&http, &base, &names, "CARD", WIDE_PER_CARD).await.unwrap()["arcane signet"].len(), 90);
         // The usual search still answers 40 from its own key.
         assert_eq!(search(&http, &base, &names, "CARD").await.unwrap()["arcane signet"].len(), PER_CARD);
+        // A split card found by its first half, as the usual search finds it.
+        assert_eq!(wide(&http, &base, "Arcane Signet // Something Else", "CARD").await.unwrap().len(), 90);
     }
 
     #[tokio::test]
