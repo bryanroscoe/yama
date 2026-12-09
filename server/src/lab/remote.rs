@@ -110,8 +110,9 @@ pub(crate) async fn routed_run(conn: &mut SqliteConnection, experiment: &str) ->
     .await?)
 }
 
-/// A job for each of the experiment's unplayed Phase units that has none yet. Its requests are
-/// built when a worker leases it (`requests_for`), not stored up front.
+/// A job for each of the experiment's unplayed Phase units that has none yet, for the execution's
+/// own target (an explicit pilot route stays on its target). Its requests are built when a worker
+/// leases it (`requests_for`), not stored up front.
 pub(crate) async fn add_jobs(
     conn: &mut SqliteConnection,
     run: &str,
@@ -131,14 +132,16 @@ pub(crate) async fn add_jobs(
     .bind(experiment)
     .fetch_all(&mut *conn)
     .await?;
+    let target: String = sqlx::query_scalar("SELECT target FROM lab_execution_runs WHERE id=?").bind(run).fetch_one(&mut *conn).await?;
     let have: std::collections::HashSet<i64> =
         sqlx::query_scalar("SELECT unit FROM lab_worker_jobs WHERE run_id=?").bind(run).fetch_all(&mut *conn).await?.into_iter().collect();
     let units: std::collections::BTreeSet<i64> = ords.into_iter().map(|o| unit_of(mode, o)).filter(|u| !have.contains(u)).collect();
     for unit in &units {
-        sqlx::query("INSERT INTO lab_worker_jobs (id,run_id,unit,target,requests,expected_build) VALUES (?,?,?,'auto','',?)")
+        sqlx::query("INSERT INTO lab_worker_jobs (id,run_id,unit,target,requests,expected_build) VALUES (?,?,?,?,'',?)")
             .bind(new_id())
             .bind(run)
             .bind(unit)
+            .bind(&target)
             .bind(&expected)
             .execute(&mut *conn)
             .await?;

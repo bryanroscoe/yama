@@ -887,3 +887,17 @@ async fn a_busy_slot_heartbeating_keeps_its_machine_online_and_its_runs_routed()
     sqlx::query("UPDATE lab_worker_jobs SET expires=?").bind(clock - 600).execute(&pool).await.unwrap();
     assert_eq!(return_stalled(&pool).await.unwrap(), vec![experiment]);
 }
+
+#[tokio::test]
+async fn more_games_on_an_explicit_pilot_route_stay_on_its_target() {
+    let (pool, worker, experiment) = fixture().await;
+    let body = execution(&experiment);
+    create(&pool, &worker.owner, &body).await.unwrap();
+    let spec = json!({"game":"game-2","seed":8,"decks":["base","field"],"difficulty":"Easy","max_turns":10,"max_actions":100,"max_seconds":5});
+    sqlx::query("INSERT INTO lab_experiment_games(experiment_id,game,ord,spec,engine) VALUES (?,'game-2',2,?,'phase'),(?,'game-3',3,?,'phase')")
+        .bind(&experiment).bind(spec.to_string()).bind(&experiment).bind(spec.to_string()).execute(&pool).await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    assert_eq!(add_jobs(&mut conn, &body.id, &experiment, Mode::Compare, &build("isolated-linux-2g-v2")).await.unwrap(), 1);
+    let targets: Vec<String> = sqlx::query_scalar("SELECT target FROM lab_worker_jobs ORDER BY unit").fetch_all(&mut *conn).await.unwrap();
+    assert_eq!(targets, vec!["laptop", "laptop"]);
+}
