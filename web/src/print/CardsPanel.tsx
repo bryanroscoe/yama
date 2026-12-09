@@ -42,13 +42,20 @@ export function addedWords(wanted: number, added: number): string {
  * Autofill didn't answer, the lines still go in with Scryfall's pictures where Yama has them.
  */
 export async function addCards(change: Change, project: PrintProject, lines: PrintCard[], qc?: QueryClient): Promise<string> {
-  const { cards, mpc, mpcError } = await fillPictures(lines, project.settings, !project.back);
+  // MPC Autofill's card backs too when there's none yet, or the default one's details are missing.
+  const wantBacks = !project.back || (project.back.src === "mpc" && project.back.dpi == null && project.back.id === project.settings.cardBack);
+  const { cards, mpc, mpcError } = await fillPictures(lines, project.settings, wantBacks);
   if (qc) seedMpc(qc, mpc);
   const { added } = addLines(project, cards);
   change((p) => {
     const { added: _, ...next } = addLines(p, cards);
     // A first card back, unless one is already chosen: the one the settings name (the default
-    // profile's), else MPC Autofill's first.
+    // profile's), else MPC Autofill's first. A project made with its default back gets that back's
+    // details (maker, resolution) once MPC Autofill has answered.
+    if (next.back?.src === "mpc" && next.back.id === next.settings.cardBack && next.back.dpi == null) {
+      const known = backFromSetting(next.settings.cardBack, mpc?.cardbacks);
+      return known ? { ...next, back: known } : next;
+    }
     if (next.back) return next;
     const mine = backFromSetting(next.settings.cardBack, mpc?.cardbacks);
     const first = mpc?.cardbacks[0];

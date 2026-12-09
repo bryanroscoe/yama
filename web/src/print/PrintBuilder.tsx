@@ -288,7 +288,13 @@ function Builder({ id }: { id: string }) {
   const pick = (image: ImageRef | null, everyLine: boolean) => {
     if (!picking) return;
     if (picking.kind === "back") {
-      // "New projects start with the back I pick": into the project's settings, and the default profile's.
+      // "New projects start with the back I pick": into the project's settings, and the default
+      // profile's. An upload stays in one browser, so it can't be one: the default stays as it was.
+      if (everyLine && image?.src === "upload") {
+        setBackError(null);
+        setBackNote("An uploaded back stays in this browser, so it can't be the one new projects start with: your default is unchanged.");
+        return ed.change((p) => ({ ...p, back: image }));
+      }
       const cardBack = everyLine ? settingForBack(image) : undefined;
       ed.change((p) => ({ ...p, back: image, ...(cardBack !== undefined ? { settings: { ...p.settings, cardBack } } : {}) }));
       if (cardBack !== undefined) void makeDefaultBack(cardBack);
