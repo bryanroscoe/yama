@@ -885,13 +885,88 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Mark one of their proxy print projects in progress or done (when they say it's printed and cut), or rename it.",
+      "description": "Mark one of their proxy print projects in progress or done (when they say it's printed and cut), or rename it. On one of its prints, note a cut they tried (the machine's settings and whether it went through, even when it didn't) and their note or verdict.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "cut": {
+            "additionalProperties": false,
+            "description": "Optional: a cut tried on that print, as Silhouette Studio's Send panel had it.",
+            "properties": {
+              "blade": {
+                "description": "Optional: blade depth.",
+                "maximum": 10,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "force": {
+                "maximum": 33,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "material": {
+                "description": "Optional: Studio's material setting.",
+                "maxLength": 32,
+                "type": "string"
+              },
+              "note": {
+                "description": "Optional: what they saw (where it missed, whether the print was dry).",
+                "maxLength": 300,
+                "type": "string"
+              },
+              "passes": {
+                "maximum": 10,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "result": {
+                "description": "Whether it cut through: every card, only in places, or not at all.",
+                "enum": [
+                  "through",
+                  "partly",
+                  "not_through"
+                ],
+                "type": "string"
+              },
+              "speed": {
+                "maximum": 30,
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "result"
+            ],
+            "type": "object"
+          },
           "name": {
             "description": "Optional: a new name.",
             "maxLength": 200,
+            "type": "string"
+          },
+          "op_id": {
+            "description": "Optional: your own id for the cut, so a retry notes it once.",
+            "maxLength": 64,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "print": {
+            "description": "Optional: which print the cut or note is on, by its print log entry id (get_print_projects lists them). Default: the project's newest print.",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "print_note": {
+            "description": "Optional: their note on that print, in place of the one it has.",
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "print_outcome": {
+            "description": "Optional: that print came out well, or needs a reprint.",
+            "enum": [
+              "good",
+              "reprint"
+            ],
             "type": "string"
           },
           "project": {
@@ -913,7 +988,7 @@
         "type": "object"
       },
       "name": "update_print_project",
-      "title": "Mark a proxy print project in progress or done"
+      "title": "Mark a proxy print project, or note how a print and its cut went"
     },
     {
       "annotations": {

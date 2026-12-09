@@ -150,10 +150,21 @@ export interface PrintSettings {
   scmMarks: 3 | 4;
   /** Its borderless layouts, for a printer that prints to the paper's edge (marks 3.5 mm in). */
   scmBorderless: boolean;
+  /**
+   * Leave the fronts white near Silhouette Card Maker's marks past half a millimetre outside each
+   * card's rounded cut (silhouette.ts, SCM_CLEAR_ZONE), so the machine can't take a card's black
+   * border for a mark.
+   */
+  scmClearCorners: boolean;
   /** The marks' distance from the page edge, mm. */
   registrationInset: number;
-  /** Which edge a duplex printer turns the sheet on. */
-  flip: "long" | "short";
+  /**
+   * How the sheet is turned over for the backs: by a duplex printer on its long or short edge, or
+   * by hand ("hand": fronts printed, the sheet turned over and fed other end first, as Bryan does
+   * on a rear-fed printer, 8 Dec 2026). By hand, the backs land as a short-edge turn of a sheet fed
+   * portrait would put them, and the PDF's pages are portrait, as the paper goes in.
+   */
+  flip: "long" | "short" | "hand";
   /** Turns the backs, degrees clockwise as you look at them, to match a printer that feeds the second side a little askew. */
   backRotate: number;
   /**
@@ -164,9 +175,10 @@ export interface PrintSettings {
    */
   backOuterBleed: number;
   /**
-   * Silhouette Studio's cut settings that worked for this paper (its Send panel), noted to come
-   * back to: the material's name ("" when none), blade depth, force, speed and passes (null when
-   * not noted). Yama only shows them; Studio keeps its own.
+   * Silhouette Studio's cut settings to use for this paper (its Send panel), noted to come back
+   * to: the material's name ("" when none), blade depth, force, speed and passes (null when not
+   * noted). Yama only shows them; Studio keeps its own. Each cut tried, and whether it went
+   * through, goes in the print log (log.rs, `cuts`).
    */
   cutMaterial: string;
   cutDepth: number | null;
@@ -250,6 +262,7 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   registration: "none",
   scmMarks: 3,
   scmBorderless: false,
+  scmClearCorners: true,
   registrationInset: 10,
   flip: "long",
   backRotate: 0,
@@ -367,9 +380,10 @@ export function cleanSettings(v: unknown): PrintSettings {
     registration: oneOf(o.registration, ["none", "silhouette", "scm"] as const, d.registration),
     scmMarks: o.scmMarks === 4 ? 4 : 3,
     scmBorderless: o.scmBorderless === true,
+    scmClearCorners: typeof o.scmClearCorners === "boolean" ? o.scmClearCorners : d.scmClearCorners,
     // Silhouette Studio reads marks no nearer the edge than 10 mm (MPC Autofill's Silhouette layout says the same).
     registrationInset: num(o.registrationInset, 10, 30, d.registrationInset),
-    flip: oneOf(o.flip, ["long", "short"] as const, d.flip),
+    flip: oneOf(o.flip, ["long", "short", "hand"] as const, d.flip),
     backRotate: num(o.backRotate, -3, 3, d.backRotate),
     backOuterBleed: num(o.backOuterBleed, 0, 5, d.backOuterBleed),
     // Silhouette Studio's ranges: blade 1 to 10, force 1 to 33, speed 1 to 30, up to 10 passes.

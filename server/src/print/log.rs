@@ -1,7 +1,8 @@
 //! The print log: each PDF made for printing, what it held and how, with the owner's note and
-//! verdict afterwards ("Fronts came out 1 mm low", reprint or good). The browser writes an entry
-//! when a PDF is made, under an id it chooses, so a retried write lands once. Private to the
-//! owner; an entry keeps its project's name when the project goes.
+//! verdict afterwards ("Fronts came out 1 mm low", reprint or good), and each cut tried on it with
+//! the cutting machine's settings and whether it went through (8 Dec 2026). The browser writes an
+//! entry when a PDF is made, under an id it chooses, so a retried write lands once; a cut has its
+//! own id too. Private to the owner; an entry keeps its project's name when the project goes.
 
 use super::{bad, text};
 use crate::auth::CurrentUser;
@@ -18,7 +19,12 @@ use sqlx::SqlitePool;
 pub const MAX_ENTRIES: i64 = 5000;
 pub const MODES: &[&str] = &["fronts", "duplex", "backs", "alignment"];
 pub const OUTCOMES: &[&str] = &["good", "reprint"];
+/// Whether a cut went through: every card, only some of it, or not at all.
+pub const CUT_RESULTS: &[&str] = &["through", "partly", "not_through"];
+/// Cuts one entry keeps: past it, the oldest go.
+pub const MAX_CUTS: usize = 20;
 const NOTE_MAX: usize = 1000;
+const CUT_NOTE_MAX: usize = 300;
 
 pub fn router() -> Router<AppState> {
     use axum::routing::{get, put};
@@ -39,6 +45,7 @@ struct Row {
     printer: String,
     outcome: Option<String>,
     note: String,
+    cuts: String,
     printed_at: String,
 }
 
@@ -47,12 +54,13 @@ impl Row {
         json!({
             "id": self.id, "project_id": self.project_id, "project_name": self.project_name, "profile_name": self.profile_name,
             "mode": self.mode, "sheets": self.sheets, "cards": self.cards, "pages": self.pages, "dpi": self.dpi,
-            "printer": self.printer, "outcome": self.outcome, "note": self.note, "printed_at": self.printed_at,
+            "printer": self.printer, "outcome": self.outcome, "note": self.note, "cuts": serde_json::from_str::<Value>(&self.cuts).unwrap_or_else(|_| json!([])),
+            "printed_at": self.printed_at,
         })
     }
 }
 
-const COLUMNS: &str = "id, project_id, project_name, profile_name, mode, sheets, cards, pages, dpi, printer, outcome, note, printed_at";
+const COLUMNS: &str = "id, project_id, project_name, profile_name, mode, sheets, cards, pages, dpi, printer, outcome, note, cuts, printed_at";
 
 /// The account's log, newest first; one project's when `project` is given. `before` (a printed_at
 /// and id from the last page, "<at>|<id>") pages on.
@@ -83,13 +91,65 @@ fn note_text(v: &Value) -> Option<String> {
     Some(s.trim().to_string())
 }
 
+/// A cut tried, as stored: its id, the machine's settings (each in Silhouette Studio's range, null
+/// when not given, as `cleanSettings` keeps them), whether it went through and a short note.
+pub fn clean_cut(v: &Value, at: &str) -> AppResult<Value> {
+    let o = v.as_object().ok_or_else(|| bad("cut: an object"))?;
+    let id = o.get("id").and_then(Value::as_str).filter(|i| is_id(i)).ok_or_else(|| bad("cut.id: 8 to 64 letters, digits, - or _"))?;
+    let result = o.get("result").and_then(Value::as_str).filter(|r| CUT_RESULTS.contains(r)).ok_or_else(|| bad("cut.result: through, partly or not_through"))?;
+    let setting = |k: &str, hi: f64| -> AppResult<Value> {
+        match o.get(k) {
+            None | Some(Value::Null) => Ok(Value::Null),
+            Some(n) => n.as_f64().filter(|n| n.is_finite() && (1.0..=hi).contains(n)).map(|n| json!(n.round() as i64)).ok_or_else(|| bad(format!("cut.{k}: a whole number from 1 to {hi}"))),
+        }
+    };
+    let material: String = o.get("material").and_then(Value::as_str).unwrap_or("").chars().filter(|c| !c.is_control()).take(32).collect();
+    let note: String = o.get("note").and_then(Value::as_str).unwrap_or("").chars().filter(|c| !c.is_control()).take(CUT_NOTE_MAX).collect();
+    Ok(json!({
+        "id": id, "at": at, "material": material.trim(), "depth": setting("depth", 10.0)?, "force": setting("force", 33.0)?,
+        "speed": setting("speed", 30.0)?, "passes": setting("passes", 10.0)?, "result": result, "note": note.trim(),
+    }))
+}
+
+/// The entry's cuts with `cut` added, or put in place of the one with its id (a retried write),
+/// less `remove` (a cut's id); the newest MAX_CUTS kept.
+fn with_cut(stored: &str, cut: Option<Value>, remove: Option<&str>) -> String {
+    let mut cuts: Vec<Value> = serde_json::from_str(stored).unwrap_or_default();
+    if let Some(r) = remove {
+        cuts.retain(|c| c["id"] != r);
+    }
+    if let Some(c) = cut {
+        match cuts.iter_mut().find(|x| x["id"] == c["id"]) {
+            Some(same) => {
+                // Sent again: its settings and result change; when it was tried stays.
+                let at = same["at"].clone();
+                *same = c;
+                same["at"] = at;
+            }
+            None => cuts.push(c),
+        }
+    }
+    let skip = cuts.len().saturating_sub(MAX_CUTS);
+    Value::Array(cuts.into_iter().skip(skip).collect()).to_string()
+}
+
 /// Write an entry, or change one's note and outcome. A new entry names its project (it must be
 /// the owner's), what it printed and how; sent again, an existing entry changes only its note
-/// and outcome.
+/// and outcome. Either way `cut` adds a cut tried (or, with a cut's id it has, puts it in that
+/// one's place) and `remove_cut` takes one away by its id.
 pub async fn put(pool: &SqlitePool, owner: &str, id: &str, v: &Value) -> AppResult<Value> {
     if !is_id(id) {
         return Err(bad("id: 8 to 64 letters, digits, - or _"));
     }
+    let at = now();
+    let cut = match v.get("cut") {
+        None | Some(Value::Null) => None,
+        Some(c) => Some(clean_cut(c, &at)?),
+    };
+    let remove_cut = match v.get("remove_cut") {
+        None | Some(Value::Null) => None,
+        Some(r) => Some(r.as_str().filter(|r| is_id(r)).ok_or_else(|| bad("remove_cut: a cut's id"))?),
+    };
     let outcome = match v.get("outcome") {
         None | Some(Value::Null) => None,
         Some(o) => Some(o.as_str().filter(|o| OUTCOMES.contains(o)).ok_or_else(|| bad("outcome: good or reprint"))?.to_string()),
@@ -105,6 +165,10 @@ pub async fn put(pool: &SqlitePool, owner: &str, id: &str, v: &Value) -> AppResu
             if v.get("outcome").is_some() {
                 sqlx::query("UPDATE print_log SET outcome = ? WHERE id = ? AND owner_id = ?").bind(&outcome).bind(id).bind(owner).execute(&mut *tx).await?;
             }
+            if cut.is_some() || remove_cut.is_some() {
+                let (stored,): (String,) = sqlx::query_as("SELECT cuts FROM print_log WHERE id = ? AND owner_id = ?").bind(id).bind(owner).fetch_one(&mut *tx).await?;
+                sqlx::query("UPDATE print_log SET cuts = ? WHERE id = ? AND owner_id = ?").bind(with_cut(&stored, cut, remove_cut)).bind(id).bind(owner).execute(&mut *tx).await?;
+            }
         }
         None => {
             let mode = v.get("mode").and_then(Value::as_str).filter(|m| MODES.contains(m)).ok_or_else(|| bad("mode: fronts, duplex, backs or alignment"))?;
@@ -118,8 +182,8 @@ pub async fn put(pool: &SqlitePool, owner: &str, id: &str, v: &Value) -> AppResu
             };
             let count = |k: &str| v.get(k).and_then(Value::as_i64).unwrap_or(0).clamp(0, 1_000_000);
             sqlx::query(
-                "INSERT INTO print_log (id, owner_id, project_id, project_name, profile_name, mode, sheets, cards, pages, dpi, printer, outcome, note, printed_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO print_log (id, owner_id, project_id, project_name, profile_name, mode, sheets, cards, pages, dpi, printer, outcome, note, cuts, printed_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(id)
             .bind(owner)
@@ -134,7 +198,8 @@ pub async fn put(pool: &SqlitePool, owner: &str, id: &str, v: &Value) -> AppResu
             .bind(v.get("printer").and_then(|p| text(p, 120)).unwrap_or_default())
             .bind(&outcome)
             .bind(v.get("note").and_then(note_text).unwrap_or_default())
-            .bind(now())
+            .bind(with_cut("[]", cut, None))
+            .bind(&at)
             .execute(&mut *tx)
             .await?;
             // Past the cap, the oldest go.

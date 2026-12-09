@@ -433,8 +433,9 @@ The sheet is sized to fit the window.
   by stretching or mirroring the edge or black; cut guides at the corners or as lines across the
   page, ticks in the margin, solid or dashed, any colour and width, on the backs too if asked;
   Silhouette registration marks (type 1, at least 10 mm in) with a warning when a card covers one;
-  duplex on the long or short edge with the backs' own offset and turn (backs printed upside down
-  on the sheet where the printer mirrors rows, so they read upright on the cut card); a
+  duplex on the long or short edge, or turned over by hand (other end first; since 8 Dec 2026),
+  with the backs' own offset and turn (backs printed upside down on the sheet where the turn
+  mirrors rows, so they read upright on the cut card); a
   double-faced card's back face beside its front as a card of its own, or behind it; resolution 300,
   600, 800 or 1200 dpi (1200 by default); pictures below it upscaled with AI (Real-ESRGAN, for those
   under 600 dpi), Lanczos, bicubic or not at all; holo stamps painted out if asked; brightness,
@@ -452,12 +453,19 @@ The sheet is sized to fit the window.
   CAMEO 5) as the way out; the layout panel and the print dialog walk through the whole cut (which
   machine to choose in Studio for the marks, the plain paper size at 100%, the sizes to measure
   before cutting, fronts up on the mat, Test Cut on a scrap, cancelling a failed scan); and the cut
-  settings that worked for a paper (material, blade, force, speed, passes) can be noted and kept
-  in its print profile.
+  settings for a paper (material, blade, force, speed, passes) can be noted and kept in its print
+  profile. Since 8 Dec 2026, from printing and cutting at home: the fronts are left white near the
+  marks past half a millimetre outside each card's rounded cut, so the machine can't take a black
+  border for a mark (the nearest card went from about 1 mm to 2.6 mm on Letter); the sheet is
+  turned over by hand for the backs by default, its pages portrait as the paper goes in, with a
+  note and arrows on the fronts' end that goes in first for the backs; and the steps add opening
+  only the template in Studio, the printer's settings, banding and its alignment, drying
+  overnight, and what to change, in order, when a cut doesn't go through.
 - **Backs.** The outer cards' backs reach 2 mm further past the sheet's outside edges (Layout,
   Bleed), so a back that shifts on the second pass through the printer shows no white there. On a
   sheet whose backs print upside down (landscape on the long edge), the preview and the print
-  dialog say why, and how to put a printed sheet back with no duplex printer.
+  dialog say why, and how to put a printed sheet back with no duplex printer. Turned over by hand
+  (other end first), a landscape sheet's backs land behind their fronts upright.
 - **Print profiles.** Save the settings as a named profile with the printer, paper and the
   printer's own settings in your words; use one on a project, update it, or make it the default
   new projects start with.
@@ -470,7 +478,8 @@ The sheet is sized to fit the window.
   size. A redrawn picture is saved as JPEG at 100 (since 7 Dec 2026), or at 92 for a smaller file
   (Layout, Pictures). A card printed many times is stored once. Each PDF goes in the print log (`/print/log`)
   with what it printed and the profile it used, and afterwards a note and "came out well" or
-  "needs a reprint". More files: every card's picture (and its back) with its bleed as a ZIP, a
+  "needs a reprint", and each cut tried on it with the machine's settings and whether it went
+  through (since 8 Dec 2026). More files: every card's picture (and its back) with its bleed as a ZIP, a
   cutting template (SVG, the first sheet's cuts with rounded corners and the registration marks),
   a two-page duplex alignment test with a 50 mm ruler, printing tips, and the list (with each
   scan's id and each printing).
@@ -492,8 +501,8 @@ each image names its source, and quality follows its maker.
 AI upscaling (7 Dec 2026, Bryan: "I don't know why there's no AI upscaling"): Real-ESRGAN runs in
 the browser, on the GPU where it can; its model and GPU runtime download once on first use
 (about 11 MB, pinned and checked). An assistant can read print projects, make one from a deck or a
-list, and mark one in progress or done (`get_print_projects`, `make_print_project`,
-`update_print_project`). Not yet: printing without an account, Cricut layouts, deck links and CSV
+list, mark one in progress or done, and note a cut tried on a print or how it came out
+(`get_print_projects`, `make_print_project`, `update_print_project`). Not yet: printing without an account, Cricut layouts, deck links and CSV
 import, a deck's tokens added for it.
 
 ## Game night

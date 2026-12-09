@@ -87,6 +87,18 @@ export const deleteProfile = (id: string) => api<{ deleted: string }>(`/api/prin
 // ── the print log ───────────────────────────────────────────────────────────
 
 export type LogMode = "fronts" | "duplex" | "backs" | "alignment";
+/** A cut tried on a print (8 Dec 2026): the cutting machine's settings, null when not noted, and whether it went through. */
+export interface CutTry {
+  id: string;
+  at: string;
+  material: string;
+  depth: number | null;
+  force: number | null;
+  speed: number | null;
+  passes: number | null;
+  result: "through" | "partly" | "not_through";
+  note: string;
+}
 export interface LogEntry {
   id: string;
   project_id: string | null;
@@ -100,6 +112,8 @@ export interface LogEntry {
   printer: string;
   outcome: "good" | "reprint" | null;
   note: string;
+  /** Cuts tried on it, oldest first. */
+  cuts: CutTry[];
   printed_at: string;
 }
 
@@ -111,7 +125,16 @@ export const listLog = (project?: string, signal?: AbortSignal, before?: string)
   if (before) q.set("before", before);
   return api<{ entries: LogEntry[]; next: string | null; printed: number; last_printed: string | null }>(`/api/print/log${q.size ? `?${q}` : ""}`, { signal });
 };
-export const putLog = (id: string, entry: Partial<Omit<LogEntry, "id" | "printed_at" | "project_name">> & { project_name?: string }) =>
+export const putLog = (
+  id: string,
+  entry: Partial<Omit<LogEntry, "id" | "printed_at" | "project_name" | "cuts">> & {
+    project_name?: string;
+    /** A cut tried: added, or put in place of the one with its id. */
+    cut?: Omit<CutTry, "at">;
+    /** A cut's id, to take it away. */
+    remove_cut?: string;
+  },
+) =>
   api<LogEntry>(`/api/print/log/${encodeURIComponent(id)}`, { method: "PUT", json: entry });
 export const deleteLog = (id: string) => api<{ deleted: string }>(`/api/print/log/${encodeURIComponent(id)}`, { method: "DELETE" });
 

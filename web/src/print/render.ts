@@ -392,7 +392,7 @@ export async function buildPdf(p: PrintProject, mode: PrintMode, opts: { pages?:
     const pages = sheetPages(p, mode, (ref) => byKey.get(imageKey(ref)) ?? null, opts.pages);
     say("Putting the PDF together");
     const images = new Map(ready.map((r) => [r.key, { ...r.info, length: r.data.size, data: r.data }]));
-    const parts = writePdf(pages, images, { title: p.name, duplex: mode === "duplex" ? p.settings.flip : undefined }) as BlobPart[];
+    const parts = writePdf(pages, images, { title: p.name, duplex: mode === "duplex" && p.settings.flip !== "hand" ? p.settings.flip : undefined }) as BlobPart[];
     return { blob: new Blob(parts, { type: "application/pdf" }), report: summarise(ready) };
   } finally {
     live = false;
@@ -401,7 +401,7 @@ export async function buildPdf(p: PrintProject, mode: PrintMode, opts: { pages?:
 
 /** Two pages to check how a duplex printer lines the backs up, with a ruler to check the scale. */
 export function alignmentPdf(s: PrintSettings): Blob {
-  return new Blob(writePdf(alignmentPages(s), new Map(), { title: "Duplex alignment test", duplex: s.flip }) as BlobPart[], { type: "application/pdf" });
+  return new Blob(writePdf(alignmentPages(s), new Map(), { title: "Duplex alignment test", duplex: s.flip === "hand" ? undefined : s.flip }) as BlobPart[], { type: "application/pdf" });
 }
 
 const fileSafe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, "").trim() || "card";

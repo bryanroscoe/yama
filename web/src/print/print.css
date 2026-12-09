@@ -502,6 +502,13 @@ span.pp-slot {
   gap: var(--s-1);
 }
 
+.pp-cuts {
+  margin: 0;
+  padding-left: var(--s-4);
+  display: grid;
+  gap: var(--s-1);
+}
+
 .pp-log-row .pp-row-text {
   flex: 1;
   gap: var(--s-1);
