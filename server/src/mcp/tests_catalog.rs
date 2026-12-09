@@ -761,8 +761,10 @@ fn descriptions_are_short_and_written_for_anyone() {
     // in progress versus done") about 850, to about 32,650; the Reserve List and printing history
     // on search_cards, get_cards and list_collection_cards (8 Dec 2026) about 80, to about 32,730;
     // the card rating on the same three (8 Dec 2026, Bryan: "a little rank symbol or power symbol
-    // or something next to every card") about 60, to about 32,790.
-    assert!(total <= 32_850, "the descriptions are {total} characters in all");
+    // or something next to every card") about 60, to about 32,790; cuts tried and notes on a print
+    // on update_print_project (8 Dec 2026, Bryan's cut that didn't go through everywhere) about
+    // 140, to about 32,930.
+    assert!(total <= 32_990, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {

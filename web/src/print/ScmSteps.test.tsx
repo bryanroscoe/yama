@@ -66,7 +66,49 @@ describe("cutting with Silhouette Card Maker", () => {
     const s = letter({ cutMaterial: "Cardstock, Plain", cutDepth: 6, cutForce: 30, cutSpeed: 3, cutPasses: 2 });
     expect(cutWords(s)).toBe("Cardstock, Plain, blade 6, force 30, speed 3, 2 passes");
     await show(<ScmSteps s={s} />);
-    expect(host.textContent).toContain("Cut settings that worked for this paper: Cardstock, Plain, blade 6, force 30, speed 3, 2 passes.");
+    expect(host.textContent).toContain("Cut settings noted for this paper: Cardstock, Plain, blade 6, force 30, speed 3, 2 passes.");
+  });
+
+  it("says what Bryan learned printing and cutting at home on 8 Dec 2026", async () => {
+    await show(<ScmSteps s={letter({ flip: "hand" })} />);
+    const text = host.textContent!;
+    // Studio gets the template alone.
+    expect(text).toContain("open only that in Silhouette Studio");
+    expect(text).toContain("Don't place or import the PDF in Studio");
+    // Printer settings, and banding is the printer's, not the file's.
+    expect(text).toContain("quality High, a thick matte paper type and High Speed off, and feed the card stock from the rear feed");
+    expect(text).toContain("paper advance (banding), not the file: run its Horizontal Alignment");
+    expect(text).toContain("Vertical Alignment");
+    // Turned over by hand, other end first.
+    expect(text).toContain("print page 1 (the fronts), turn the sheet over, and put the other end into the printer first, the end the note and arrows on the fronts point at,");
+    expect(text).toContain("Don't use the printer's duplex");
+    // Dry before cutting; what to change when a cut doesn't go through, in order.
+    expect(text).toContain("Let the print dry overnight, or at least several hours");
+    expect(text).toContain("damp tears instead of cutting");
+    expect(text).toContain("lower the speed to 3; then 2 passes, or 3 if that's still short; then raise the force");
+    expect(text).toContain("miss in the same spots every time mean the sheet is lifting or the mat isn't gripping there; misses in random spots call for more force");
+    // No sticky note (the Alpha doesn't pause between reading the marks and cutting): an empty slot instead.
+    expect(text).not.toMatch(/sticky note/i);
+    expect(text).toContain("If a mark still misreads, leave the slot nearest it empty");
+    expect(text).toContain("left white around the marks");
+    // A duplex turn says how to switch to the hand turn.
+    await show(<ScmSteps s={letter({ flip: "long" })} />);
+    expect(host.textContent).toContain("Choose By hand under Backs");
+  });
+
+  it("offers the hand turn and the cleared corners in the layout", async () => {
+    let s = letter({ flip: "long" });
+    const set = vi.fn((f: (x: PrintSettings) => PrintSettings) => {
+      s = cleanSettings(f(s));
+    });
+    await show(<LayoutPanel settings={s} set={set} />);
+    const hand = [...host.querySelectorAll("button")].find((b) => b.textContent === "By hand")!;
+    await act(async () => hand.click());
+    expect(s.flip).toBe("hand");
+    const clear = [...host.querySelectorAll("label")].find((l) => l.textContent?.includes("Leave the fronts white around the marks"))!.querySelector("input")!;
+    expect(clear.checked).toBe(true);
+    await act(async () => clear.click());
+    expect(s.scmClearCorners).toBe(false);
   });
 
   it("turns a Cameo 5 Alpha's 4-mark sheet that prints in its scan bands back to 3 marks", async () => {

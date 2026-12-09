@@ -333,13 +333,24 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
       />
       {mode === "duplex" && (
         <p className="small dim">
-          Each sheet's fronts, then its backs, mirrored to land behind them on a duplex printer turning on its {s.flip} edge{backsTurned(g) ? " (on this sheet, upside down too, so they come out upright once a card is turned over)" : ""}.
+          {s.flip === "hand" ? (
+            <>
+              Each sheet's fronts, then its backs, mirrored to land behind them when you turn the sheet over by hand and put the other end into the printer first
+              {backsTurned(g) ? " (on this sheet, upside down too, so they come out upright once a card is turned over)" : ""}. Don't use the printer's duplex.
+            </>
+          ) : (
+            <>
+              Each sheet's fronts, then its backs, mirrored to land behind them on a duplex printer turning on its {s.flip} edge
+              {backsTurned(g) ? " (on this sheet, upside down too, so they come out upright once a card is turned over)" : ""}.
+            </>
+          )}{" "}
           Print the alignment test first.
         </p>
       )}
       {mode === "backs" && (
         <p className="small dim">
-          The backs alone, mirrored{backsTurned(g) ? " and upside down" : ""}, to print on the other side of sheets you've already printed: put them back turned over their {s.flip} edge.
+          The backs alone, mirrored{backsTurned(g) ? " and upside down" : ""}, to print on the other side of sheets you've already printed:{" "}
+          {s.flip === "hand" ? "turn each sheet over and put the other end into the printer first." : `put them back turned over their ${s.flip} edge.`}
         </p>
       )}
       {blankBacks > 0 && (
@@ -431,12 +442,19 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           ) : (
             <li>Set the paper type in the printer's own settings to your card stock or photo paper, at its best quality, and turn borderless printing off.</li>
           )}
-          <li>Print one sheet first. For duplex, print the alignment test, hold it to a light, and set the backs' offset (Layout, Duplex).</li>
-          <li>
-            No duplex printer? Print the fronts, let them dry, then put the sheets back turned over their {s.flip} edge and print the backs only
-            {s.flip === "long" ? " (on a printer that takes paper short edge first, the same edge goes in first again)" : ""}. Try it first with the alignment test on plain
-            paper, marking which edge went in first and which side printed.
-          </li>
+          <li>Print one sheet first. With backs, print the alignment test, hold it to a light, and set the backs' offset (Layout, Backs).</li>
+          {s.flip === "hand" ? (
+            <li>
+              Turning the sheet by hand: print the fronts, turn the sheet over and put the other end into the printer first, then print the backs. Try it first with the alignment
+              test on plain paper.
+            </li>
+          ) : (
+            <li>
+              No duplex printer? Choose By hand under Layout, Backs, or print the fronts, let them dry, then put the sheets back turned over their {s.flip} edge and print the
+              backs only{s.flip === "long" ? " (on a printer that takes paper short edge first, the same edge goes in first again)" : ""}. Try it first with the alignment test
+              on plain paper, marking which edge went in first and which side printed.
+            </li>
+          )}
           <li>Let the ink dry before cutting, longer before it goes on a cutting mat; a corner rounder at about 3 mm gives a card's corners.</li>
           {s.registration !== "none" && cutWords(s) && <li>Cut settings noted for this paper: {cutWords(s)}.</li>}
           <li>If prints come out darker or duller than the screen, raise brightness or gamma (Layout, Pictures) and save it in a profile for that printer.</li>

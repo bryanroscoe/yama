@@ -429,13 +429,28 @@ pub(super) const TOOLS: &[Tool] = &[
     Tool {
         name: "update_print_project",
         aliases: &[],
-        title: "Mark a proxy print project in progress or done",
-        description: "Mark one of their proxy print projects in progress or done (when they say it's printed and cut), or rename it.",
+        title: "Mark a proxy print project, or note how a print and its cut went",
+        description: "Mark one of their proxy print projects in progress or done (when they say it's printed and cut), or rename it. \
+                      On one of its prints, note a cut they tried (the machine's settings and whether it went through, even when it \
+                      didn't) and their note or verdict.",
         schema: || {
             json!({"type":"object","properties":{
                 "project":{"type":"string","maxLength":200,"description":"The project's id or name."},
                 "status":{"type":"string","enum":["in_progress","done"]},
-                "name":{"type":"string","maxLength":200,"description":"Optional: a new name."}
+                "name":{"type":"string","maxLength":200,"description":"Optional: a new name."},
+                "print":{"type":"string","maxLength":64,"description":"Optional: which print the cut or note is on, by its print log entry id (get_print_projects lists them). Default: the project's newest print."},
+                "cut":{"type":"object","description":"Optional: a cut tried on that print, as Silhouette Studio's Send panel had it.","properties":{
+                    "result":{"type":"string","enum":["through","partly","not_through"],"description":"Whether it cut through: every card, only in places, or not at all."},
+                    "material":{"type":"string","maxLength":32,"description":"Optional: Studio's material setting."},
+                    "blade":{"type":"integer","minimum":1,"maximum":10,"description":"Optional: blade depth."},
+                    "force":{"type":"integer","minimum":1,"maximum":33},
+                    "speed":{"type":"integer","minimum":1,"maximum":30},
+                    "passes":{"type":"integer","minimum":1,"maximum":10},
+                    "note":{"type":"string","maxLength":300,"description":"Optional: what they saw (where it missed, whether the print was dry)."}
+                },"required":["result"],"additionalProperties":false},
+                "print_note":{"type":"string","maxLength":1000,"description":"Optional: their note on that print, in place of the one it has."},
+                "print_outcome":{"type":"string","enum":["good","reprint"],"description":"Optional: that print came out well, or needs a reprint."},
+                "op_id":{"type":"string","minLength":8,"maxLength":64,"pattern":"^[A-Za-z0-9_-]+$","description":"Optional: your own id for the cut, so a retry notes it once."}
             },"required":["project"],"additionalProperties":false})
         },
         kind: Kind::Write { destroys: false },

@@ -369,8 +369,10 @@ function Builder({ id }: { id: string }) {
           {side === "back" && (
             <p className="small dim">
               The backs are mirrored here as they print, so each lands behind its front
-              {backsTurned(g) ? ", and upside down: turning the sheet over its edge turns them the right way up" : ""}. With no duplex printer, put the printed sheet back turned over its{" "}
-              {s.flip} edge.
+              {backsTurned(g) ? ", and upside down: turning the sheet over its edge turns them the right way up" : ""}.{" "}
+              {s.flip === "hand"
+                ? "Turn the printed sheet over and put the other end into the printer first."
+                : `With no duplex printer, put the printed sheet back turned over its ${s.flip} edge.`}
             </p>
           )}
         </section>

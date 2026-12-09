@@ -25,6 +25,18 @@ export const SCM_MIN_LENGTH = 5;
 export const SCM_MAX_LENGTH = 20;
 /** The cutting templates' corner radius, mm (Japanese cards: 1). */
 export const SCM_RADIUS = 3;
+/** A card's corner radius as Silhouette Card Maker's template cuts it, mm. */
+export const scmRadius = (card: string) => (card === "japanese" ? 1 : SCM_RADIUS);
+
+/**
+ * The fronts' corners cleared for the marks: in a square this big at each corner of the page,
+ * everything printed further than SCM_CLEAR_KEEP past a card's rounded cut is left white. Bryan's
+ * Cameo 5 Alpha (8 Dec 2026) kept taking the cards' black borders for the marks while they sat
+ * about 1 mm apart; with the square corners of the bleed cleared this way (his patch to Silhouette
+ * Card Maker, the "v6" sheet) the nearest black was 2.6 mm away and every mark read.
+ */
+export const SCM_CLEAR_ZONE = 35;
+export const SCM_CLEAR_KEEP = 0.5;
 
 /** The marks' arms as SCM draws them: the layout's length, held between 5 and 20 mm. */
 const armOf = (layoutLength: number) => Math.max(SCM_MIN_LENGTH, Math.min(layoutLength, SCM_MAX_LENGTH));
@@ -123,8 +135,10 @@ export function scmReach(s: Pick<PrintSettings, "page" | "card" | "scmBorderless
 
 /**
  * The settings laid out as SCM lays its sheets: its turn of the page and grid, cards 1.25 mm apart
- * with 0.625 mm of bleed, centred, its marks, long-edge duplex, no cut guides or labels (nothing
- * near the marks for the machine to misread). The page and card stay the project's.
+ * with 0.625 mm of bleed, centred, its marks, no cut guides (nothing near the marks for the
+ * machine to misread; the sheet's label keeps between them, scmLabelOps). The page and card stay the project's. Coming to it from another kind
+ * of marks, the sheet is turned over by hand for the backs (Bryan's way, 8 Dec 2026: print the
+ * fronts, turn the sheet over, other end first); laid out again, the turn chosen stays.
  */
 export function scmSettings(given: PrintSettings): PrintSettings {
   // Borderless asked for on paper SCM has no borderless template for: its ordinary layout.
@@ -145,9 +159,8 @@ export function scmSettings(given: PrintSettings): PrintSettings {
     skip: [],
     guides: "none",
     marginMarks: false,
-    pageLabels: false,
     registration: "scm",
-    flip: "long",
+    flip: given.registration === "scm" ? s.flip : "hand",
   };
 }
 
