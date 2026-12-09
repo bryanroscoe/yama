@@ -17,9 +17,11 @@ const MMAP_BYTES: u64 = 0x7fff_0000;
 /// doesn't leave a file that size behind.
 const WAL_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
 /// Keep idle pool connections open for an hour (against sqlx's 10-minute default) and keep two
-/// warm, avoiding repeated slow `PRAGMA` reconnects on bursts. `max_lifetime` is cleared so sqlx's
-/// 30-minute default doesn't recycle local SQLite file connections before `idle_timeout`.
+/// warm, avoiding repeated slow `PRAGMA` reconnects on bursts. Raise `max_lifetime` to 6 hours
+/// (against sqlx's 30-minute default) so connections stay warm without churning every half hour,
+/// while still periodically picking up refreshed `sqlite_stat1` after daily imports.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(3600);
+const MAX_LIFETIME: Duration = Duration::from_secs(6 * 3600);
 
 pub async fn connect(url: &str, slow_query: Duration) -> anyhow::Result<SqlitePool> {
     let opts = SqliteConnectOptions::from_str(url)?
@@ -39,7 +41,7 @@ pub async fn connect(url: &str, slow_query: Duration) -> anyhow::Result<SqlitePo
         .min_connections(2)
         .max_connections(8)
         .idle_timeout(IDLE_TIMEOUT)
-        .max_lifetime(None)
+        .max_lifetime(MAX_LIFETIME)
         .connect_with(opts)
         .await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
@@ -55,11 +57,13 @@ pub async fn connect(url: &str, slow_query: Duration) -> anyhow::Result<SqlitePo
 /// When nothing changed it's a quick look. Run at startup, daily and after card imports.
 pub async fn optimize(pool: &SqlitePool) {
     let job = crate::perf::Job::start("SQLite optimize", Duration::from_secs(10));
-    // The same pragma with the 0x1 bit lists what it would analyse, without doing it.
+    // Run the dry-run and the actual optimize on the same connection (`PRAGMA optimize` tracks
+    // per-connection stat1 cache).
     let result: sqlx::Result<usize> = async {
-        let due: Vec<String> = sqlx::query_scalar("PRAGMA optimize=0x10013").fetch_all(pool).await?;
+        let mut conn = pool.acquire().await?;
+        let due: Vec<String> = sqlx::query_scalar("PRAGMA optimize=0x10013").fetch_all(&mut *conn).await?;
         if !due.is_empty() {
-            sqlx::query("PRAGMA optimize=0x10012").execute(pool).await?;
+            sqlx::query("PRAGMA optimize=0x10012").execute(&mut *conn).await?;
         }
         Ok(due.len())
     }
@@ -126,9 +130,13 @@ mod tests {
         after_import(&pool).await;
         let stats: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl = 'users'").fetch_one(&pool).await.unwrap();
         assert!(stats > 0);
-        // A second run leaves an analysed table alone. (An empty one, like the card search's
-        // shadow tables here, is always looked at again; that costs nothing.)
-        let due: Vec<String> = sqlx::query_scalar("PRAGMA optimize=0x10003").fetch_all(&pool).await.unwrap();
+        // A second check on a connection that loaded the updated `sqlite_stat1` leaves an analysed
+        // table alone. (SQLite doesn't bump `schema_version` on ANALYZE when `sqlite_stat1`
+        // already exists, so an already-open sibling connection in a multi-connection pool keeps
+        // its pre-ANALYZE stat1 cache; open a fresh connection to verify the persisted stats.)
+        let url = format!("sqlite://{}", dir.path().join("t.db").display());
+        let fresh = SqlitePoolOptions::new().max_connections(1).connect(&url).await.unwrap();
+        let due: Vec<String> = sqlx::query_scalar("PRAGMA optimize=0x10003").fetch_all(&fresh).await.unwrap();
         assert!(!due.iter().any(|d| d.contains("\"users\"")), "{due:?}");
     }
 

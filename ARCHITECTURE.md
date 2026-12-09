@@ -4321,7 +4321,7 @@ storage. Decided:
 - **SQLite connection tuning and covering metadata indexes (`server/src/db.rs`, migration `0116`).**
   Raised `MMAP_BYTES` from 1 GiB to bundled SQLite's 2 GiB ceiling (`0x7fff0000`, ~2.5× the
   compacted ~850 MiB file), enabled `PRAGMA temp_store = MEMORY`, kept 2 warm connections with a
-  1-hour idle timeout and no 30-minute `max_lifetime` churn to stop slow `PRAGMA` reconnect storms,
+  1-hour idle timeout and 6-hour `max_lifetime` to stop slow `PRAGMA` reconnect storms,
   added covering indexes for metadata columns stored after large blobs (`evidence_dataset_revisions`,
   `research_reports`, `lab_experiments`, `deck_version_checks`, `precons`), and ran a bounded
   `ANALYZE` (`analysis_limit = 2000`) to refresh `sqlite_stat1`.

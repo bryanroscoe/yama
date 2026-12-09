@@ -252,7 +252,7 @@ SQLite keeps table statistics for its query planner: the server runs a bounded
 log back in after an import without blocking writers (`SQLite optimize` and `SQLite checkpoint`
 job lines). Each connection has a 32 MB page cache, `temp_store = MEMORY`, and reads through a
 2 GiB memory map (`0x7fff0000`, bundled SQLite's default ceiling; `server/src/db.rs`), with the
-pool keeping 2 warm connections, a 1-hour idle timeout, and no 30-minute max-lifetime churn. On
+pool keeping 2 warm connections, a 1-hour idle timeout, and a 6-hour max lifetime. On
 `saget`, the data directory lives on the NVMe cache pool with BTRFS `chattr +C` (`NOCOW`) set so
 writes don't fragment `yama.db` into hundreds of thousands of CoW extents; `compose.override.yaml`
 on the host (which `host.py` preserves across releases, overriding `deploy/compose.yaml`'s
