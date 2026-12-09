@@ -293,6 +293,13 @@ function ScmPanel({ settings: s, set }: { settings: PrintSettings; set: Update }
       <CheckRow checked={s.scmBorderless && borderless} disabled={!borderless} onChange={(e) => set((x) => scmSettings({ ...x, scmBorderless: e.target.checked }), "scmBorderless")}>
         My printer prints borderless (marks 3.5 mm from the edge){borderless ? "" : ": Silhouette Card Maker has no borderless template for this paper and card"}
       </CheckRow>
+      <CheckRow checked={s.scmClearCorners} onChange={(e) => set((x) => ({ ...x, scmClearCorners: e.target.checked }), "scmClearCorners")}>
+        Leave the fronts white around the marks
+      </CheckRow>
+      <p className="small dim">
+        Near each mark, nothing prints further than half a millimetre past a card's rounded cut, so the machine can't take a card's black border for a mark (a Cameo 5 Alpha did,
+        with the border 1 mm away). The cut takes the rest off anyway.
+      </p>
       {"layout" in found && (
         <>
           {!problem && (
@@ -330,7 +337,6 @@ function ScmPanel({ settings: s, set }: { settings: PrintSettings; set: Update }
   );
 }
 
-/** Silhouette Studio's cut settings that worked for this paper, kept with the project and its print profile. */
 /** A whole number Silhouette Studio takes, or blank: what's typed stays as typed until the field is left. */
 function OptNum({ label, value, onChange, max }: { label: string; value: number | null; onChange: (v: number | null) => void; max: number }) {
   const [text, setText] = useState<string | null>(null);
@@ -366,7 +372,7 @@ function CutSettings({ settings: s, set }: { settings: PrintSettings; set: Updat
   );
   return (
     <fieldset className="pp-cut">
-      <legend>Cut settings that worked (Silhouette Studio's Send panel)</legend>
+      <legend>Cut settings for this paper (Silhouette Studio's Send panel)</legend>
       <Field label="Material">
         <input
           value={s.cutMaterial}
@@ -386,7 +392,8 @@ function CutSettings({ settings: s, set }: { settings: PrintSettings; set: Updat
       </div>
       <p className="small dim">
         Start from Studio's material for your paper, run Test Cut on a scrap of it, and raise the force or add a pass until the shape drops out cleanly without scoring the mat.
-        Note what worked here and save it in a print profile with that paper; Yama shows it when you print. A light-tack mat lets card stock go and keeps ink on the back.
+        Note what worked here and save it in a print profile with that paper; Yama shows it when you print. Each try, and whether it went through, goes in the print log. A
+        light-tack mat lets card stock go and keeps ink on the back.
       </p>
     </fieldset>
   );
@@ -633,7 +640,7 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
             ["scm", "Silhouette Card Maker"],
             ["silhouette", "Silhouette, my own layout"],
           ]}
-          onChange={(v) => set((x) => (v === "scm" ? scmSettings({ ...x, registration: "scm" }) : { ...x, registration: v }), "registration")}
+          onChange={(v) => set((x) => (v === "scm" ? scmSettings(x) : { ...x, registration: v }), "registration")}
         />
         {s.registration === "scm" && <ScmPanel settings={s} set={set} />}
         {s.registration !== "none" && <CutSettings settings={s} set={set} />}
@@ -649,8 +656,24 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
         )}
       </Details>
 
-      <Details label="Duplex" className="pp-group">
-        <Segmented label="The printer turns the sheet on its" value={s.flip} options={[["long", "Long edge"], ["short", "Short edge"]]} onChange={field("flip")} />
+      <Details label="Backs" className="pp-group">
+        <Segmented
+          label="The sheet is turned over for the backs"
+          className="is-list"
+          value={s.flip}
+          options={[
+            ["hand", "By hand"],
+            ["long", "By the printer, long edge"],
+            ["short", "By the printer, short edge"],
+          ]}
+          onChange={field("flip")}
+        />
+        {s.flip === "hand" && (
+          <p className="small dim">
+            Print the fronts, turn the sheet over and put the other end into the printer first, then print the backs. A landscape sheet's pages come out portrait, as the paper
+            goes in, and its fronts say which end goes in first.
+          </p>
+        )}
         <div className="pp-pair">
           <Num label="Backs right" value={s.backOffsetX} onChange={field("backOffsetX")} min={-50} max={50} step={0.1} />
           <Num label="Backs down" value={s.backOffsetY} onChange={field("backOffsetY")} min={-50} max={50} step={0.1} />
@@ -666,8 +689,7 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
           onChange={field("dfcBacks")}
         />
         <p className="small dim">
-          Most duplex printers shift the back a little, and some turn it a touch. Print the alignment test (Print, More files), measure, and move or turn the backs
-          here. A double-faced card's back face prints beside its front as a card of its own (to sleeve the two together, and with no duplex printer), or behind it.
+          Most printers shift the back a little, and some turn it a touch. Print the alignment test (Print, More files), measure, and move or turn the backs here. A double-faced card's back face prints beside its front as a card of its own (to sleeve the two together, and with no duplex printer), or behind it.
         </p>
       </Details>
 
@@ -733,7 +755,7 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
           </CheckRow>
         )}
         <CheckRow checked={s.pageLabels} onChange={(e) => field("pageLabels")(e.target.checked)}>
-          Label each sheet in its margin (the project, sheet number, fronts or backs)
+          Label each sheet (the project, the date, sheet number, side and layout)
         </CheckRow>
       </Details>
 

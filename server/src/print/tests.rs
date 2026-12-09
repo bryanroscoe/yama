@@ -435,6 +435,26 @@ async fn logs_prints_once_each_with_notes_afterwards() {
     assert_eq!(theirs["entries"], json!([]));
     let (s, _) = testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0003", Some(&token), Some(json!({"mode": "sideways"}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+    // Cuts tried on it (8 Dec 2026): each kept with its settings and result, a retry in its own
+    // place, one taken away by its id; settings out of Studio's range refused.
+    let cut = json!({"cut": {"id": "cut-try-0001", "result": "partly", "depth": 4, "force": 25, "speed": 4, "note": "Not dry"}});
+    let (s, tried) = testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0001", Some(&token), Some(cut.clone())).await;
+    assert_eq!(s, StatusCode::OK, "{tried}");
+    testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0001", Some(&token), Some(cut)).await;
+    let second = json!({"cut": {"id": "cut-try-0002", "result": "through", "speed": 3, "passes": 2}});
+    let (_, tried) = testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0001", Some(&token), Some(second)).await;
+    let cuts = tried["cuts"].as_array().unwrap();
+    assert_eq!(cuts.iter().map(|c| c["result"].as_str().unwrap()).collect::<Vec<_>>(), ["partly", "through"]);
+    assert_eq!((cuts[0]["force"].as_i64(), cuts[0]["passes"].as_i64(), cuts[0]["note"].as_str()), (Some(25), None, Some("Not dry")));
+    assert_eq!(tried["note"], "Backs 1 mm low", "a cut leaves the note alone");
+    let (s, _) = testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0001", Some(&token), Some(json!({"cut": {"id": "cut-try-0003", "result": "through", "force": 40}}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0001", Some(&token), Some(json!({"cut": {"id": "cut-try-0003", "result": "maybe"}}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0001", Some(&other), Some(json!({"cut": {"id": "cut-try-0004", "result": "through"}}))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (_, left) = testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0001", Some(&token), Some(json!({"remove_cut": "cut-try-0001"}))).await;
+    assert_eq!(left["cuts"].as_array().unwrap().len(), 1);
     // The entry outlives its project, with the name it had.
     testutil::send(&app, Method::DELETE, &format!("/api/print/projects/{PID}"), Some(&token), None).await;
     let (_, log) = testutil::send(&app, Method::GET, "/api/print/log", Some(&token), None).await;

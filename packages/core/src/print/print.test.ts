@@ -252,8 +252,8 @@ describe("the PDF", () => {
     expect(text).toContain("re W n");
     expect(text).toContain("/Title <FEFF0049006E006B");
     // Each page says which sheet and side it is, small in the margin.
-    expect(text).toContain("(Ink & Paper, sheet 1 of 1, fronts) Tj");
-    expect(text).toContain("(Ink & Paper, sheet 1 of 1, backs) Tj");
+    expect(text).toContain("(Ink & Paper, sheet 1 of 1, fronts, 3 \\327 3) Tj");
+    expect(text).toContain("(Ink & Paper, sheet 1 of 1, backs, 3 \\327 3) Tj");
     expect(text).toContain("/BaseFont /Helvetica");
   });
 

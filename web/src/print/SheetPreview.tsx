@@ -1,6 +1,7 @@
 // A sheet as it will print: the page in proportion, each copy in its slot with its bleed, and
 // the cut guides and registration marks the PDF draws, from the same layout code.
-import { backFaceBeside, backsTurned, cellOf, grid, guideLines, nameAt, pictureAt, printedArea, registrationMarks, SCM_RADIUS, trimOf, type Placed, type PrintCard, type PrintProject, type PrintSettings } from "@yama/core/print";
+import { backFaceBeside, backsTurned, cellOf, cornerClearing, grid, guideLines, nameAt, pictureAt, printedArea, registrationMarks, SCM_RADIUS, trimOf, type Placed, type PrintCard, type PrintProject, type PrintSettings, type RoundRect } from "@yama/core/print";
+import { useId } from "react";
 import { Button } from "../components/ui";
 import { PrintImage } from "./PrintImage";
 
@@ -16,6 +17,9 @@ export function cutRadius(s: PrintSettings): number | null {
   if (s.registration === "scm") return s.card === "japanese" ? 1 : SCM_RADIUS;
   return s.roundCorners ? Math.min(3.2, s.cardW / 10) : 0;
 }
+
+/** A rounded rectangle as an SVG path. */
+const roundRect = ({ x, y, w, h, r }: RoundRect) => `M${x + r} ${y}H${x + w - r}A${r} ${r} 0 0 1 ${x + w} ${y + r}V${y + h - r}A${r} ${r} 0 0 1 ${x + w - r} ${y + h}H${x + r}A${r} ${r} 0 0 1 ${x} ${y + h - r}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`;
 
 /** How far a thumbnail reaches past its card, mm: MPC Autofill's scans carry about 3 mm of bleed. */
 const thumbExtent = (src: string | undefined) => (src === "mpc" ? 3.2 : 0);
@@ -43,6 +47,9 @@ export function SheetPreview({
   const H = g.pageH;
   const lines = guideLines(g, s, placed.map((p) => p.slot), side);
   const marks = side === "front" ? registrationMarks(g, s).marks : [];
+  // The fronts' corners left white around Silhouette Card Maker's marks, as the PDF does.
+  const clearing = side === "front" ? cornerClearing(g, s) : null;
+  const clipId = `pp-clear-${useId().replace(/[^A-Za-z0-9_-]/g, "")}`;
   const skipped = new Set(s.skip);
   // On the backs, as they print: turned half way round when the printer mirrors rows, and by the backs' own turn.
   const turned = side === "back" && backsTurned(g);
@@ -96,11 +103,19 @@ export function SheetPreview({
         {lines.map((l, i) => (
           <line key={i} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke={s.guideColor} strokeWidth={Math.max(0.2, (s.guideWidth * 25.4) / 72)} strokeDasharray={s.guideStyle === "dashed" ? "1.06 0.7" : undefined} />
         ))}
+        {clearing?.zones.map((z, i) => (
+          <g key={`c${i}`}>
+            <clipPath id={`${clipId}-${i}`}>
+              <rect x={z.x} y={z.y} width={z.w} height={z.h} />
+            </clipPath>
+            <path clipPath={`url(#${clipId}-${i})`} fill="#fff" fillRule="evenodd" d={`M${z.x} ${z.y}h${z.w}v${z.h}h${-z.w}Z ${clearing.keep.map(roundRect).join(" ")}`} />
+          </g>
+        ))}
         {marks.map((m, i) => (
           <rect key={`m${i}`} x={m.x} y={m.y} width={m.w} height={m.h} fill="#000" />
         ))}
         {cuts.map((t, i) => (
-          <rect key={`c${i}`} className="pp-cut-line" x={t.x} y={t.y} width={t.w} height={t.h} rx={radius ?? 0} ry={radius ?? 0} fill="none" />
+          <rect key={`cut${i}`} className="pp-cut-line" x={t.x} y={t.y} width={t.w} height={t.h} rx={radius ?? 0} ry={radius ?? 0} fill="none" />
         ))}
       </svg>
     </figure>

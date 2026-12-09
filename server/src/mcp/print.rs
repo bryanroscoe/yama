@@ -1,7 +1,8 @@
 //! `get_print_projects`, `make_print_project` and `update_print_project` (print.rs): an assistant
 //! reads their proxy print projects (pictures, their quality, what still needs one, the print log),
-//! makes one from a deck or a list with the sharpest MPC Autofill images, and marks one in progress
-//! or done. Bryan, 7 Dec 2026: "I do want to be able to make proxies for this deck and record that
+//! makes one from a deck or a list with the sharpest MPC Autofill images, marks one in progress
+//! or done, and notes on its print log how a print came out and each cut tried on it (the cutting
+//! machine's settings and whether it went through; Bryan, 8 Dec 2026). Bryan, 7 Dec 2026: "I do want to be able to make proxies for this deck and record that
 //! they're in progress versus done." Making and marking save directly, privately, and change no
 //! deck or card; the PDF is made in Yama's page, in their browser.
 
@@ -79,6 +80,30 @@ fn picture(img: &Value) -> String {
     }
 }
 
+/// A cut tried, as the print log keeps it: its settings, whether it went through, the note.
+fn cut_words(c: &Value) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(m) = c["material"].as_str().filter(|m| !m.is_empty()) {
+        parts.push(m.to_string());
+    }
+    for (k, word) in [("depth", "blade"), ("force", "force"), ("speed", "speed"), ("passes", "passes")] {
+        match c[k].as_i64() {
+            Some(n) => parts.push(format!("{word} {n}")),
+            None => parts.push(format!("{word} not noted")),
+        }
+    }
+    let result = match c["result"].as_str() {
+        Some("through") => "went through",
+        Some("partly") => "went through only in places",
+        _ => "didn't go through",
+    };
+    let mut out = format!("{}; {result}", parts.join(", "));
+    if let Some(n) = c["note"].as_str().filter(|n| !n.is_empty()) {
+        let _ = write!(out, ". Their note: {n}");
+    }
+    out
+}
+
 fn status_word(s: &str) -> &'static str {
     if s == "done" { "done" } else { "in progress" }
 }
@@ -119,6 +144,10 @@ async fn log_lines(pool: &SqlitePool, owner: &str, project: Option<&str>, limit:
         }
         if let Some(n) = e["note"].as_str().filter(|n| !n.is_empty()) {
             let _ = write!(out, ". Their note: {n}");
+        }
+        let _ = write!(out, " (entry {})", e["id"].as_str().unwrap_or(""));
+        for c in e["cuts"].as_array().into_iter().flatten() {
+            let _ = write!(out, "\n  - cut tried {}: {}", c["at"].as_str().unwrap_or(""), cut_words(c));
         }
         out.push('\n');
     }
@@ -474,7 +503,8 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     Ok(out)
 }
 
-/// `update_print_project`: mark a project in progress or done, or rename it.
+/// `update_print_project`: mark a project in progress or done, rename it, or note on one of its
+/// prints (its print log entry) how it came out and a cut tried on it.
 pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let Ctx { st, user, .. } = c;
     let pool = &st.pool;
@@ -482,8 +512,11 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let status = arg::opt_text(args, "status", 20)?;
     let name = arg::opt_text(args, "name", print::MAX_TITLE)?.map(|n| n.chars().filter(|c| !c.is_control()).collect::<String>()).filter(|n| !n.trim().is_empty());
     let name = name.as_deref();
-    if status.is_none() && name.is_none() {
-        return Err(AppError::bad("Give status (in_progress or done) or name."));
+    let print_note = arg::opt_text(args, "print_note", 1000)?;
+    let print_outcome = arg::opt_text(args, "print_outcome", 20)?;
+    let cut = args.get("cut").filter(|c| !c.is_null());
+    if status.is_none() && name.is_none() && print_note.is_none() && print_outcome.is_none() && cut.is_none() {
+        return Err(AppError::bad("Give status (in_progress or done), name, or for one of its prints a cut, print_note or print_outcome."));
     }
     // Checked before anything is written, so a bad status doesn't leave a rename half done.
     if let Some(s) = status
@@ -491,6 +524,52 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     {
         return Err(AppError::bad("status: in_progress or done"));
     }
+    if let Some(o) = print_outcome
+        && !print::log::OUTCOMES.contains(&o)
+    {
+        return Err(AppError::bad("print_outcome: good or reprint"));
+    }
+    // The print noted on: the one named, else the project's newest (the alignment test aside).
+    let entry = if print_note.is_some() || print_outcome.is_some() || cut.is_some() {
+        let wanted = arg::opt_text(args, "print", 64)?;
+        let found: Option<(String, String, String)> = sqlx::query_as(
+            "SELECT id, mode, printed_at FROM print_log WHERE owner_id = ?1 AND project_id = ?2 AND (?3 IS NULL OR id = ?3) AND (?3 IS NOT NULL OR mode != 'alignment')
+             ORDER BY printed_at DESC, id DESC LIMIT 1",
+        )
+        .bind(&user.id)
+        .bind(&id)
+        .bind(wanted)
+        .fetch_optional(pool)
+        .await?;
+        Some(found.ok_or_else(|| match wanted {
+            Some(w) => AppError::bad(format!("Print project {id} has no print {w} in its print log: get_print_projects lists its prints.")),
+            None => AppError::bad(format!("Print project {id} hasn't been printed yet: its print log gets an entry when they make its PDF in Yama (Print), and cuts are noted on that.")),
+        })?)
+    } else {
+        None
+    };
+    // The cut, checked now; a retry with the same op_id puts it in its own place.
+    let op = arg::opt_text(args, "op_id", 64)?;
+    if let Some(op) = op
+        && (op.len() < 8 || !op.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
+    {
+        return Err(AppError::bad("op_id: 8 to 64 letters, digits, - or _"));
+    }
+    let cut = match cut {
+        None => None,
+        Some(c) => {
+            let o = c.as_object().ok_or_else(|| AppError::bad("cut: an object"))?;
+            let cut_id = match op {
+                Some(op) => format!("mcp-{}", &crate::util::sha256_hex(&format!("{}\n{op}", user.id))[..32]),
+                None => uuid::Uuid::new_v4().simple().to_string(),
+            };
+            let given = json!({
+                "id": cut_id, "result": o.get("result"), "material": o.get("material"), "depth": o.get("blade"), "force": o.get("force"),
+                "speed": o.get("speed"), "passes": o.get("passes"), "note": o.get("note"),
+            });
+            Some(print::log::clean_cut(&given, "")?)
+        }
+    };
     st.limits.print_saves.check_user(user)?;
     let mut said = Vec::new();
     if let Some(n) = name {
@@ -502,14 +581,39 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         let v = print::set_status(pool, &user.id, &id, s).await?;
         said.push(format!("marked it {}", status_word(v["status"].as_str().unwrap_or(""))));
     }
-    Ok(format!("Print project {id}: {}. Page: {}.", said.join(" and "), page(&id)))
+    if let Some((entry, mode, at)) = entry {
+        let mut body = serde_json::Map::new();
+        if let Some(n) = print_note {
+            body.insert("note".into(), json!(n));
+        }
+        if let Some(o) = print_outcome {
+            body.insert("outcome".into(), json!(o));
+        }
+        if let Some(c) = &cut {
+            body.insert("cut".into(), c.clone());
+        }
+        print::log::put(pool, &user.id, &entry, &Value::Object(body)).await?;
+        let which = format!("its print of {at} ({}, entry {entry})", if mode == "duplex" { "fronts and backs" } else { mode.as_str() });
+        if let Some(c) = &cut {
+            said.push(format!("noted a cut tried on {which}: {}", cut_words(c)));
+        }
+        if print_note.is_some() || print_outcome.is_some() {
+            let outcome = match print_outcome {
+                Some("good") => " (came out well)",
+                Some(_) => " (needs a reprint)",
+                None => "",
+            };
+            said.push(format!("noted on {which}{outcome}{}", if print_note.is_some() { ", with their note" } else { "" }));
+        }
+    }
+    Ok(format!("Print project {id}: {}. Page: {}; print log: /print/log.", said.join(" and "), page(&id)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::tests::call;
     use crate::testutil::{app, power_user};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     #[test]
     fn names_magics_own_card_back() {
@@ -574,5 +678,63 @@ mod tests {
         assert!(!err && again.contains("already made"), "{again}");
         let rows: Vec<(String, String)> = sqlx::query_as("SELECT id, status FROM print_projects WHERE owner_id = ?").bind(&a).fetch_all(&pool).await.unwrap();
         assert_eq!(rows, vec![(id, "done".to_string())]);
+    }
+
+    #[tokio::test]
+    async fn notes_cuts_tried_on_a_print_and_keeps_them_to_their_owner() {
+        // Bryan, 8 Dec 2026: force 25, blade 4, speed 4 on a print not yet dry didn't cut through everywhere.
+        let (app, pool) = app().await;
+        let (a, a_session) = power_user(&pool, "cutter@example.com").await;
+        let (_, b_session) = power_user(&pool, "other@example.com").await;
+        let a_key = super::super::tests::key(&app, &a_session, Some("mcp")).await;
+        let b_key = super::super::tests::key(&app, &b_session, Some("mcp")).await;
+        let (doc, copies) = crate::print::clean_doc(&json!({"cards": [{"id": "a", "name": "Sol Ring", "count": 8, "front": null}]})).unwrap();
+        crate::print::save(&pool, &a, "proj-cut-0001", "Cut test", &doc, copies, crate::print::Base::New, None).await.unwrap();
+        let cut = json!({"project": "Cut test", "op_id": "cut-try-0001", "cut": {"result": "partly", "blade": 4, "force": 25, "speed": 4, "note": "Not dry yet"}});
+        // Nothing printed yet: nothing to note it on.
+        let (err, said) = call(&app, &a_key, "update_print_project", cut.clone()).await;
+        assert!(err && said.contains("hasn't been printed yet"), "{said}");
+        for (id, at, mode) in [("print-old-0001", "2026-12-07T10:00:00Z", "duplex"), ("print-new-0001", "2026-12-08T10:00:00Z", "duplex"), ("print-test-001", "2026-12-08T11:00:00Z", "alignment")] {
+            sqlx::query("INSERT INTO print_log (id, owner_id, project_id, project_name, mode, printed_at) VALUES (?, ?, 'proj-cut-0001', 'Cut test', ?, ?)")
+                .bind(id)
+                .bind(&a)
+                .bind(mode)
+                .bind(at)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        // On the newest print, not the alignment test; sent twice (a retry), noted once.
+        let (err, said) = call(&app, &a_key, "update_print_project", cut.clone()).await;
+        assert!(!err && said.contains("blade 4, force 25, speed 4, passes not noted; went through only in places"), "{said}");
+        assert!(said.contains("print-new-0001"), "{said}");
+        call(&app, &a_key, "update_print_project", cut).await;
+        let (stored,): (String,) = sqlx::query_as("SELECT cuts FROM print_log WHERE id = 'print-new-0001'").fetch_one(&pool).await.unwrap();
+        let cuts: Vec<Value> = serde_json::from_str(&stored).unwrap();
+        assert_eq!(cuts.len(), 1, "{stored}");
+        assert_eq!((cuts[0]["depth"].as_i64(), cuts[0]["passes"].as_i64(), cuts[0]["result"].as_str()), (Some(4), None, Some("partly")));
+        // A second try on the older print, named, with the verdict and a note on it.
+        let (err, said) = call(
+            &app,
+            &a_key,
+            "update_print_project",
+            json!({"project": "proj-cut-0001", "print": "print-old-0001", "cut": {"result": "through", "speed": 3, "passes": 2}, "print_outcome": "good", "print_note": "Dried overnight"}),
+        )
+        .await;
+        assert!(!err && said.contains("came out well"), "{said}");
+        let (note, outcome): (String, Option<String>) = sqlx::query_as("SELECT note, outcome FROM print_log WHERE id = 'print-old-0001'").fetch_one(&pool).await.unwrap();
+        assert_eq!((note.as_str(), outcome.as_deref()), ("Dried overnight", Some("good")));
+        // The project's read shows the tries.
+        let (_, read) = call(&app, &a_key, "get_print_projects", json!({"project": "proj-cut-0001"})).await;
+        assert!(read.contains("cut tried") && read.contains("speed 3, passes 2; went through"), "{read}");
+        // Out of range, or another account's: nothing written.
+        let (err, _) = call(&app, &a_key, "update_print_project", json!({"project": "proj-cut-0001", "cut": {"result": "partly", "force": 50}})).await;
+        assert!(err);
+        let (err, _) = call(&app, &a_key, "update_print_project", json!({"project": "proj-cut-0001", "print": "nope-00000", "print_note": "x"})).await;
+        assert!(err);
+        let (err, _) = call(&app, &b_key, "update_print_project", json!({"project": "proj-cut-0001", "cut": {"result": "through"}})).await;
+        assert!(err);
+        let (stored,): (String,) = sqlx::query_as("SELECT cuts FROM print_log WHERE id = 'print-new-0001'").fetch_one(&pool).await.unwrap();
+        assert_eq!(serde_json::from_str::<Vec<Value>>(&stored).unwrap().len(), 1);
     }
 }

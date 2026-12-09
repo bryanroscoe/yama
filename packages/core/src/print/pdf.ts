@@ -66,8 +66,26 @@ export type PdfOp =
   | { op: "image"; image: string; x: number; y: number; w: number; h: number; clip?: { x: number; y: number; w: number; h: number }; turn?: boolean }
   | { op: "line"; x1: number; y1: number; x2: number; y2: number; width: number; color: [number, number, number]; dash?: number[] }
   | { op: "rect"; x: number; y: number; w: number; h: number; color: [number, number, number] }
+  /** A filled shape through these points. */
+  | { op: "poly"; points: [number, number][]; color: [number, number, number] }
+  /**
+   * `area` filled except inside each of `keep`, rectangles with corners rounded to `r` (they
+   * mustn't overlap one another): the fronts' corners cleared around cutting marks.
+   */
+  | { op: "fillAround"; area: { x: number; y: number; w: number; h: number }; keep: { x: number; y: number; w: number; h: number; r: number }[]; color: [number, number, number] }
   /** A line of small text in Helvetica (a PDF reader's own font, nothing embedded), from its baseline's left end. */
-  | { op: "text"; x: number; y: number; size: number; text: string; color: [number, number, number]; /** Reading upward, a quarter turn. */ up?: boolean };
+  | {
+      op: "text";
+      x: number;
+      y: number;
+      size: number;
+      text: string;
+      color: [number, number, number];
+      /** Reading upward, a quarter turn. */
+      up?: boolean;
+      /** Reading downward, a quarter turn the other way. */
+      down?: boolean;
+    };
 
 export interface PdfPage {
   /** Points. */
@@ -76,6 +94,34 @@ export interface PdfPage {
   ops: PdfOp[];
   /** Everything on the page turned about its centre, degrees clockwise (a duplex back's correction). */
   rotate?: number;
+  /**
+   * Printed on a portrait page: everything drawn as above (`width` across, `height` down), then the
+   * whole turned a quarter anticlockwise, so the page is `height` wide and `width` tall and the
+   * drawing's left edge is its bottom. For a sheet the printer takes short edge first.
+   */
+  portrait?: boolean;
+}
+
+/** The page's size as printed, points: turned to portrait if it is. */
+export const mediaSize = (page: PdfPage) => (page.portrait ? { width: page.height, height: page.width } : { width: page.width, height: page.height });
+
+/** A rectangle with rounded corners as a PDF path, drawn anticlockwise from its bottom left (a Bézier quarter circle at each corner). */
+function roundRectPath(x: number, y: number, w: number, h: number, r: number): string {
+  const q = Math.max(0, Math.min(r, w / 2, h / 2));
+  if (!q) return `${num(x)} ${num(y)} ${num(w)} ${num(h)} re`;
+  const k = q * 0.5523;
+  const [x1, y1] = [x + w, y + h];
+  return [
+    `${num(x + q)} ${num(y)} m`,
+    `${num(x1 - q)} ${num(y)} l`,
+    `${num(x1 - q + k)} ${num(y)} ${num(x1)} ${num(y + q - k)} ${num(x1)} ${num(y + q)} c`,
+    `${num(x1)} ${num(y1 - q)} l`,
+    `${num(x1)} ${num(y1 - q + k)} ${num(x1 - q + k)} ${num(y1)} ${num(x1 - q)} ${num(y1)} c`,
+    `${num(x + q)} ${num(y1)} l`,
+    `${num(x + q - k)} ${num(y1)} ${num(x)} ${num(y1 - q + k)} ${num(x)} ${num(y1 - q)} c`,
+    `${num(x)} ${num(y + q)} l`,
+    `${num(x)} ${num(y + q - k)} ${num(x + q - k)} ${num(y)} ${num(x + q)} ${num(y)} c h`,
+  ].join(" ");
 }
 
 const enc = new TextEncoder();
@@ -119,21 +165,34 @@ function contentOf(page: PdfPage, names: Map<string, string>): string {
       out.push(`q ${num(r)} ${num(g)} ${num(b)} RG ${num(o.width)} w ${dash}${num(o.x1)} ${num(o.y1)} m ${num(o.x2)} ${num(o.y2)} l S Q`);
     } else if (o.op === "text") {
       const [r, g, b] = o.color;
-      const at = o.up ? `0 1 -1 0 ${num(o.x)} ${num(o.y)} Tm` : `${num(o.x)} ${num(o.y)} Td`;
+      const at = o.up ? `0 1 -1 0 ${num(o.x)} ${num(o.y)} Tm` : o.down ? `0 -1 1 0 ${num(o.x)} ${num(o.y)} Tm` : `${num(o.x)} ${num(o.y)} Td`;
       out.push(`q ${num(r)} ${num(g)} ${num(b)} rg BT /F1 ${num(o.size)} Tf ${at} ${pdfString(o.text)} Tj ET Q`);
+    } else if (o.op === "poly") {
+      const [r, g, b] = o.color;
+      if (o.points.length < 3) continue;
+      const path = o.points.map(([x, y], i) => `${num(x)} ${num(y)} ${i ? "l" : "m"}`).join(" ");
+      out.push(`q ${num(r)} ${num(g)} ${num(b)} rg ${path} h f Q`);
+    } else if (o.op === "fillAround") {
+      const [r, g, b] = o.color;
+      const a = o.area;
+      // Clipped to the area, filled even-odd: inside a keep shape the area's fill is cancelled.
+      const keep = o.keep.map((k) => roundRectPath(k.x, k.y, k.w, k.h, k.r)).join(" ");
+      out.push(`q ${num(a.x)} ${num(a.y)} ${num(a.w)} ${num(a.h)} re W n ${num(r)} ${num(g)} ${num(b)} rg ${num(a.x)} ${num(a.y)} ${num(a.w)} ${num(a.h)} re ${keep} f* Q`);
     } else {
       const [r, g, b] = o.color;
       out.push(`q ${num(r)} ${num(g)} ${num(b)} rg ${num(o.x)} ${num(o.y)} ${num(o.w)} ${num(o.h)} re f Q`);
     }
   }
+  // Turned to portrait: a quarter anticlockwise, the drawing's bottom left going to the page's bottom right.
+  const wrap = (body: string) => (page.portrait ? `q 0 1 -1 0 ${num(page.height)} 0 cm\n${body}\nQ` : body);
   const turn = page.rotate ? (-page.rotate * Math.PI) / 180 : 0;
-  if (!turn) return out.join("\n");
+  if (!turn) return wrap(out.join("\n"));
   // About the page's centre: move it to the origin, turn, move back.
   const [cx, cy] = [page.width / 2, page.height / 2];
   const [c, s] = [Math.cos(turn), Math.sin(turn)];
   // Six places: three would turn a degree by 2.6 percent too little.
   const fine = (v: number) => String(Math.round(v * 1e6) / 1e6);
-  return `q ${fine(c)} ${fine(s)} ${fine(-s)} ${fine(c)} ${num(cx - c * cx + s * cy)} ${num(cy - s * cx - c * cy)} cm\n${out.join("\n")}\nQ`;
+  return wrap(`q ${fine(c)} ${fine(s)} ${fine(-s)} ${fine(c)} ${num(cx - c * cx + s * cy)} ${num(cy - s * cx - c * cy)} cm\n${out.join("\n")}\nQ`);
 }
 
 /**
@@ -193,7 +252,7 @@ export function writePdf<T>(
     const xobjects = [...names.entries()].map(([k, n]) => `/${n} ${imageObj.get(k)} 0 R`).join(" ");
     start(pageObj(i));
     put(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(page.width)} ${num(page.height)}] /Resources << /Font << /F1 4 0 R >> /XObject << ${xobjects} >> >> /Contents ${pageObj(i) + 1} 0 R >>\nendobj\n`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(mediaSize(page).width)} ${num(mediaSize(page).height)}] /Resources << /Font << /F1 4 0 R >> /XObject << ${xobjects} >> >> /Contents ${pageObj(i) + 1} 0 R >>\nendobj\n`,
     );
     const content = enc.encode(contentOf(page, names));
     start(pageObj(i) + 1);
