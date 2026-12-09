@@ -2,7 +2,7 @@
 //!
 //! - `oracle_cards`: one object per card (rules text, legality) → `cards`, `card_names`, and
 //!   the EDHREC rank of cards first printed in the last 18 months → `card_rank_history`.
-//! - `default_cards`: every printing in English, or its only language → `printings`, `price_snapshots`.
+//! - `default_cards`: every printing in English, or its only language → `printings`, `price_point`, `price_latest`.
 //! - `rulings`: Wizards' and Scryfall's rulings by oracle ID → `rulings` (replaced as a whole).
 //!
 //! Images: Scryfall added WebP sizes on 2026-10-14 and drops the `small`, `large`, `border_crop`
@@ -174,8 +174,7 @@ async fn import_date_since(pool: &SqlitePool, kind: &str, min_version: i64) -> s
 }
 
 /// The newest day with prices (YYYY-MM-DD): the price history's newest observed Scryfall file
-/// (prices/). `price_dates` (migration 0057) is still filled beside `price_snapshots` so a server
-/// rolled back to before the history reads it right.
+/// (`prices/`).
 pub async fn latest_price_date(pool: &SqlitePool) -> sqlx::Result<Option<String>> {
     crate::prices::latest_date(pool).await
 }
@@ -907,8 +906,6 @@ async fn import_oracle_inner(pool: &SqlitePool, path: &Path) -> anyhow::Result<u
 }
 
 pub async fn import_default(pool: &SqlitePool, path: &Path, meta: Option<&BulkItem>) -> anyhow::Result<usize> {
-    // Price days are written in order, by one writer: the replay of the old table first, if it
-    // has days the history doesn't.
     let writer = crate::prices::Writer::acquire(pool).await?;
     let result = import_default_writing(pool, path, meta, &writer).await;
     writer.release().await;
@@ -916,7 +913,6 @@ pub async fn import_default(pool: &SqlitePool, path: &Path, meta: Option<&BulkIt
 }
 
 async fn import_default_writing(pool: &SqlitePool, path: &Path, meta: Option<&BulkItem>, writer: &crate::prices::Writer) -> anyhow::Result<usize> {
-    crate::prices::backfill::backfill_if_needed(pool, writer).await.context("replaying the old price table")?;
     let job = crate::perf::Job::start("Scryfall import", SLOW_IMPORT);
     let run = start_run(pool, "default_cards", meta).await?;
     // Prices belong to the day Scryfall generated the file, not the day we imported it.
@@ -932,11 +928,7 @@ async fn import_default_writing(pool: &SqlitePool, path: &Path, meta: Option<&Bu
     let file = HistoryFile { day, date: &price_date, run: &run, updated_at: meta.map(|m| m.updated_at.clone()), writer, prices: history };
     let result = import_default_inner(pool, path, &file).await;
     finish_timed(pool, &run, "default_cards", job, &result).await?;
-    let count = result?;
-    if history {
-        verify_day(pool, &price_date).await;
-    }
-    Ok(count)
+    result
 }
 
 /// Where a printings import's prices go.
@@ -946,31 +938,8 @@ struct HistoryFile<'a> {
     run: &'a str,
     updated_at: Option<String>,
     writer: &'a crate::prices::Writer,
-    /// False for a file older than the newest observed day: no prices are written, in either
-    /// table.
+    /// False for a file older than the newest observed day: no prices are written.
     prices: bool,
-}
-
-/// While `price_snapshots` is still written, check the day's history against it and keep the
-/// result (`price_meta`, shown in Admin, Server). A difference is logged, never fatal.
-async fn verify_day(pool: &SqlitePool, date: &str) {
-    match crate::prices::backfill::verify(pool, Some(date)).await {
-        Ok(v) => {
-            let text = serde_json::to_string(&v).unwrap_or_default();
-            if !v.clean() {
-                tracing::error!(date, %text, "price history doesn't match price_snapshots for this day");
-            }
-            let stored = sqlx::query("INSERT INTO price_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
-                .bind(format!("verify:{date}"))
-                .bind(text)
-                .execute(pool)
-                .await;
-            if let Err(e) = stored {
-                tracing::warn!(error = %e, "couldn't record the price history check");
-            }
-        }
-        Err(e) => tracing::warn!(date, error = %e, "couldn't check the price history against price_snapshots"),
-    }
 }
 
 async fn import_default_inner(pool: &SqlitePool, path: &Path, file: &HistoryFile<'_>) -> anyhow::Result<usize> {
@@ -1057,7 +1026,7 @@ async fn import_default_inner(pool: &SqlitePool, path: &Path, file: &HistoryFile
     if count == 0 {
         bail!("no printings found in {}", path.display());
     }
-    // The whole file at once, in both tables: its prices, and none for printings it left out.
+    // The whole file at once: its prices, and none for printings it left out.
     if file.prices {
         let observation = crate::prices::write::Observation {
             file: file.run.to_string(),
@@ -1066,30 +1035,10 @@ async fn import_default_inner(pool: &SqlitePool, path: &Path, file: &HistoryFile
             printings: count as i64,
         };
         let mut tx = file.writer.begin(pool).await?;
-        replace_old_day(&mut tx, price_date, file.run).await?;
         crate::prices::write::publish(&mut tx, file.writer, file.day, price_date, &observation).await?;
         tx.commit().await?;
     }
     Ok(count)
-}
-
-/// The old table's day becomes this staged file's, in the publish's transaction: a row for each
-/// printing it prices, and none for one it doesn't (a second file for the day replaces the
-/// first). The old table never kept Cardmarket's etched price, nor a row without one of its six
-/// prices. REAL = cents / 100.0, the same double as the decimal text it used to parse.
-async fn replace_old_day(conn: &mut sqlx::SqliteConnection, date: &str, file: &str) -> sqlx::Result<()> {
-    const PRICED: &str = "(st.usd IS NOT NULL OR st.usd_foil IS NOT NULL OR st.usd_etched IS NOT NULL OR st.eur IS NOT NULL
-        OR st.eur_foil IS NOT NULL OR st.tix IS NOT NULL)";
-    for template in [
-        "DELETE FROM price_snapshots WHERE date = ?1 AND scryfall_id NOT IN (SELECT st.scryfall_id FROM price_stage st WHERE st.file = ?2 AND {PRICED})",
-        "INSERT OR REPLACE INTO price_snapshots (scryfall_id, date, usd, usd_foil, usd_etched, eur, eur_foil, tix)
-         SELECT st.scryfall_id, ?1, st.usd / 100.0, st.usd_foil / 100.0, st.usd_etched / 100.0, st.eur / 100.0, st.eur_foil / 100.0, st.tix / 100.0
-           FROM price_stage st WHERE st.file = ?2 AND {PRICED}",
-        "INSERT OR IGNORE INTO price_dates (date) SELECT ?1 WHERE EXISTS (SELECT 1 FROM price_stage st WHERE st.file = ?2 AND {PRICED})",
-    ] {
-        sqlx::query(sqlx::AssertSqlSafe(template.replace("{PRICED}", PRICED))).bind(date).bind(file).execute(&mut *conn).await?;
-    }
-    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -1276,20 +1225,11 @@ mod tests {
         );
 
         // Missing prices stay missing; a printing with no prices at all gets no row.
-        let prices: Vec<(String, Option<f64>, Option<f64>)> =
-            sqlx::query_as("SELECT scryfall_id, usd, usd_foil FROM price_snapshots").fetch_all(&pool).await.unwrap();
-        assert_eq!(prices, vec![("p1".into(), Some(1.5), None)]);
-        // The newest price date is the one those prices went under, without reading them all.
-        let stored: String = sqlx::query_scalar("SELECT MAX(date) FROM price_snapshots").fetch_one(&pool).await.unwrap();
+        let stored: String = sqlx::query_scalar("SELECT MAX(date) FROM price_latest").fetch_one(&pool).await.unwrap();
         assert_eq!(latest_price_date(&pool).await.unwrap(), Some(stored.clone()));
-        // The history has the same prices, in cents, and checks clean against the old table.
         let latest: Vec<(String, String, Option<f64>, Option<f64>, Option<f64>)> =
             sqlx::query_as("SELECT scryfall_id, date, usd, usd_foil, eur FROM price_latest").fetch_all(&pool).await.unwrap();
         assert_eq!(latest, vec![("p1".into(), stored.clone(), Some(1.5), None, Some(1.2))]);
-        let check = crate::prices::backfill::verify(&pool, Some(&stored)).await.unwrap();
-        assert_eq!((check.rows, check.mismatches, check.stale), (1, 0, 0));
-        let kept: String = sqlx::query_scalar("SELECT value FROM price_meta WHERE key = ?").bind(format!("verify:{stored}")).fetch_one(&pool).await.unwrap();
-        assert!(kept.contains("\"mismatches\":0"), "{kept}");
 
         // The same file again: no printing is rewritten, and the history doesn't change.
         sqlx::query("UPDATE printings SET updated_at = 'before'").execute(&pool).await.unwrap();
@@ -1434,32 +1374,23 @@ mod tests {
         // Cardmarket's etched price is read now too.
         let etched: Option<f64> = sqlx::query_scalar("SELECT eur_etched FROM price_latest WHERE scryfall_id = 'p1'").fetch_one(&pool).await.unwrap();
         assert_eq!(etched, Some(3.0));
-        // An older file still imports its printings, but writes no prices, in the history or the
-        // old table.
+        // An older file still imports its printings, but writes no prices into the history.
         import_default(&pool, &path, Some(&item("2026-10-30"))).await.unwrap();
         assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM price_point").fetch_one(&pool).await.unwrap(), points);
         let days: Vec<i64> = sqlx::query_scalar("SELECT day FROM price_observation ORDER BY day").fetch_all(&pool).await.unwrap();
         assert_eq!(days, vec![crate::prices::day_of("2026-11-01").unwrap()]);
-        let old: Vec<String> = sqlx::query_scalar("SELECT DISTINCT date FROM price_snapshots UNION SELECT date FROM price_dates").fetch_all(&pool).await.unwrap();
-        assert_eq!(old, ["2026-11-01"]);
     }
 
     #[tokio::test]
-    async fn a_price_the_old_table_cant_hold_isnt_stale() {
+    async fn eur_etched_only_printing_is_stored_in_price_latest() {
         let pool = crate::db::test_pool().await;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bulk.json");
-        // Fable has only a Cardmarket etched price, which the old table has no column for.
         std::fs::write(&path, SAMPLE.replace("\"prices\":{\"usd\":null}", "\"prices\":{\"usd\":null,\"eur_etched\":\"3.00\"}")).unwrap();
         let item = BulkItem { kind: "default_cards".into(), jsonl_download_uri: None, download_uri: None, updated_at: "2026-11-01T09:05:00Z".into(), compressed_size: None, size: None };
         import_default(&pool, &path, Some(&item)).await.unwrap();
         let etched: Option<f64> = sqlx::query_scalar("SELECT eur_etched FROM price_latest WHERE scryfall_id = 'p2'").fetch_one(&pool).await.unwrap();
         assert_eq!(etched, Some(3.0));
-        let old: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM price_snapshots WHERE scryfall_id = 'p2'").fetch_one(&pool).await.unwrap();
-        assert_eq!(old, 0);
-        let check = crate::prices::backfill::verify(&pool, Some("2026-11-01")).await.unwrap();
-        assert_eq!((check.rows, check.mismatches, check.stale), (1, 0, 0));
-        assert!(check.clean());
     }
 
     #[tokio::test]
@@ -1474,14 +1405,14 @@ mod tests {
         let err = import_default_writing(&pool, &path, None, &writer).await.unwrap_err();
         writer.release().await;
         assert!(err.to_string().contains("lease"), "{err}");
-        for table in ["price_snapshots", "price_dates", "price_stage", "price_point", "price_latest", "printings"] {
+        for table in ["price_stage", "price_point", "price_latest", "printings"] {
             let rows: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}"))).fetch_one(&pool).await.unwrap();
             assert_eq!(rows, 0, "{table}");
         }
     }
 
     #[tokio::test]
-    async fn a_second_file_for_the_day_replaces_the_first_in_both_tables() {
+    async fn a_second_file_for_the_day_replaces_the_first() {
         let pool = crate::db::test_pool().await;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bulk.json");
@@ -1491,15 +1422,11 @@ mod tests {
         // The evening's file has no price for Sol Ring.
         std::fs::write(&path, SAMPLE.replace("\"usd\":\"1.50\"", "\"usd\":null").replace("\"eur\":\"1.20\"", "\"eur\":null")).unwrap();
         import_default(&pool, &path, Some(&at("21:06:00"))).await.unwrap();
-        let old: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM price_snapshots WHERE date = '2026-11-01'").fetch_one(&pool).await.unwrap();
-        assert_eq!(old, 0, "the morning's price isn't left in the old table");
         let latest: (String, Option<f64>, Option<f64>) = sqlx::query_as("SELECT date, usd, eur FROM price_latest WHERE scryfall_id = 'p1'").fetch_one(&pool).await.unwrap();
         assert_eq!(latest, ("2026-11-01".into(), None, None));
         // Nor in the history: with no price before the day, it has no row at all.
         let points: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM price_point").fetch_one(&pool).await.unwrap();
         assert_eq!(points, 0);
-        let check = crate::prices::backfill::verify(&pool, Some("2026-11-01")).await.unwrap();
-        assert_eq!((check.rows, check.mismatches, check.stale), (0, 0, 0));
     }
 
     #[tokio::test]

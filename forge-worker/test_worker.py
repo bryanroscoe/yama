@@ -284,6 +284,52 @@ class ServeTests(unittest.TestCase):
         self.assertTrue(off.label.endswith(" one-jvm-per-game"))
         self.assertFalse(self.w.label.endswith(" one-jvm-per-game"))
 
+    def test_idle_jvms_are_reaped_and_restarted_on_next_game(self):
+        w = W.Worker(self.forge, NAMES, slots=1, idle_seconds=60)
+        try:
+            r = w.play({"key": "idle-1", "spec": spec("g1"), "decks": [deck("base", GOOD), deck("o1", GOOD)]})
+            self.assertEqual(r["end"], "win")
+            jvm = w.jvms.get()
+            w.jvms.put(jvm)
+            self.assertTrue(jvm.alive)
+            self.assertEqual(w.reap_idle(now=jvm.last_used + 30), 0)
+            self.assertTrue(jvm.alive)
+            self.assertEqual(w.reap_idle(now=jvm.last_used + 61), 1)
+            self.assertFalse(jvm.alive)
+            r2 = w.play({"key": "idle-2", "spec": spec("g2"), "decks": [deck("base", GOOD), deck("o1", GOOD)]})
+            self.assertEqual(r2["end"], "win")
+            self.assertEqual(jvm.started, 2)
+        finally:
+            w.close()
+            jvm = w.jvms.get()
+            jvm.stop()
+
+    def test_checkout_prefers_a_warm_slot_over_a_stopped_slot(self):
+        w = W.Worker(self.forge, NAMES, slots=3, idle_seconds=60)
+        all_jvms = []
+        try:
+            # Start all 3 slots, then make 2 stale and keep slot 2 fresh.
+            all_jvms = [w.jvms.get() for _ in range(3)]
+            for j in all_jvms:
+                j.start()
+            now = time.monotonic()
+            all_jvms[0].last_used = now - 120
+            all_jvms[1].last_used = now - 120
+            all_jvms[2].last_used = now - 5
+            for j in all_jvms:
+                w.jvms.put(j)
+            self.assertEqual(w.reap_idle(now=now), 2)
+            self.assertEqual([j.alive for j in all_jvms], [False, False, True])
+            r = w.play({"key": "warm-pick", "spec": spec("g1"), "decks": [deck("base", GOOD), deck("o1", GOOD)]})
+            self.assertEqual(r["end"], "win")
+            # Next game reused the warm slot without cold-starting either stopped slot.
+            self.assertEqual([j.alive for j in all_jvms], [False, False, True])
+            self.assertEqual([j.started for j in all_jvms], [1, 1, 1])
+        finally:
+            w.close()
+            for j in all_jvms:
+                j.stop()
+
     def test_xmx_sizes(self):
         self.assertEqual([S.xmx_mb(x) for x in ("1536m", "2g", "2048k", str(2**30))], [1536, 2048, 2, 1024])
 

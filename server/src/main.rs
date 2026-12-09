@@ -191,9 +191,6 @@ USAGE:
   yama-server advisor shared                 Who has it, and this month's spend
   yama-server backup FILE                    Write a consistent copy of the database (prices and
                                              their history included)
-  yama-server prices backfill                Replay the old daily price table's newer days
-                                             into the price history now (the server does it
-                                             at start), then check it as verify does
   yama-server prices import-mtgjson [--prices FILE --ids FILE --date DATE]
                                              MTGJSON's newest day of Card Kingdom and Mana Pool
                                              prices now, after its 90 days if none are in yet
@@ -203,10 +200,6 @@ USAGE:
                                              Replay MTGJSON's 90 days of Card Kingdom and Mana
                                              Pool prices (AllPrices.json.gz, cardIdentifiers.csv.gz;
                                              downloaded unless given) into feeds with none yet
-  yama-server prices verify [DATE]           Check the price history against the old daily
-                                             table, every day or one observed day
-                                             (YYYY-MM-DD); read only. Fails on a difference
-                                             or a day of the old table it doesn't have
 
 Configuration comes from the environment; see .env.example.";
 
@@ -422,23 +415,6 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Some("prices") => match args.get(1).map(String::as_str) {
-            Some("backfill") => {
-                let writer = prices::Writer::acquire(&pool).await?;
-                let replayed = prices::backfill::backfill_if_needed(&pool, &writer).await;
-                writer.release().await;
-                println!("{}", serde_json::to_string(&replayed?)?);
-                let v = prices::backfill::verify(&pool, None).await?;
-                println!("{}", serde_json::to_string(&v)?);
-                anyhow::ensure!(v.clean(), "the price history doesn't match the old table, or misses some of its days");
-                Ok(())
-            }
-            Some("verify") => {
-                let date = args.get(2).map(String::as_str);
-                let v = prices::backfill::verify(&pool, date).await?;
-                println!("{}", serde_json::to_string(&v)?);
-                anyhow::ensure!(v.clean(), "the price history doesn't match the old table, or misses some of its days");
-                Ok(())
-            }
             Some("import-mtgjson") => match (flag_value(&args, "--prices"), flag_value(&args, "--ids"), flag_value(&args, "--date")) {
                 (Some(prices), Some(ids), Some(date)) => prices::mtgjson::import_day_cli(&pool, PathBuf::from(prices), PathBuf::from(ids), &date).await,
                 (None, None, None) => {
@@ -451,7 +427,7 @@ async fn main() -> anyhow::Result<()> {
             Some("backfill-mtgjson") => {
                 prices::mtgjson::backfill_cli(&pool, &cfg.data_dir, flag_value(&args, "--prices").map(PathBuf::from), flag_value(&args, "--ids").map(PathBuf::from)).await
             }
-            _ => anyhow::bail!("usage: yama-server prices backfill | prices verify [DATE] | prices import-mtgjson | prices backfill-mtgjson [--prices FILE] [--ids FILE]"),
+            _ => anyhow::bail!("usage: yama-server prices import-mtgjson | prices backfill-mtgjson [--prices FILE] [--ids FILE]"),
         },
         Some("backup") => {
             // A consistent copy of the live database (safe while the server runs).

@@ -465,7 +465,7 @@ async fn list_decks(State(st): State<AppState>, CurrentUser(user): CurrentUser) 
         d.estimate = d.current_version_id.as_ref().and_then(|v| estimates.remove(v));
         (d.games, d.wins, d.draws) = results.get(&d.id).copied().unwrap_or_default();
         let Some(cards) = d.current_version_id.as_ref().and_then(|v| cards_by_version.get(v)) else { continue };
-        d.singles_value = crate::deck_prices::singles(&serde_json::to_value(cards).map_err(anyhow::Error::from)?, &market_prices);
+        d.singles_value = crate::deck_prices::singles_cards(cards, &market_prices);
         d.card_count = cards.iter().filter(|c| c.board != Board::Side).map(|c| c.qty).sum();
         d.precon_id = precons.started_from(cards);
         for c in cards.iter().filter(|c| c.board != Board::Side) {
@@ -1064,9 +1064,39 @@ pub(crate) struct OwnDeck<'a> {
 /// the rest at the printing the imported list named (`chosen`, unless it's a proxy). Copies
 /// neither covers (proxies, a card the list names no printing for) are left to count at the
 /// card's cheapest printing. The sideboard is never priced, so it takes no copies.
-pub(crate) fn line_pieces(
+trait OwnedCopy {
+    fn id(&self) -> &str;
+    fn proxy(&self) -> bool;
+    fn qty(&self) -> i64;
+    fn container_id(&self) -> Option<&str>;
+    fn set_code(&self) -> Option<&str>;
+    fn collector_number(&self) -> Option<&str>;
+    fn finish(&self) -> &str;
+}
+
+impl OwnedCopy for crate::collection::Item {
+    fn id(&self) -> &str { &self.id }
+    fn proxy(&self) -> bool { self.proxy }
+    fn qty(&self) -> i64 { self.qty }
+    fn container_id(&self) -> Option<&str> { self.container_id.as_deref() }
+    fn set_code(&self) -> Option<&str> { self.set_code.as_deref() }
+    fn collector_number(&self) -> Option<&str> { self.collector_number.as_deref() }
+    fn finish(&self) -> &str { &self.finish }
+}
+
+impl OwnedCopy for crate::collection::OwnedPrinting {
+    fn id(&self) -> &str { &self.id }
+    fn proxy(&self) -> bool { false }
+    fn qty(&self) -> i64 { self.qty }
+    fn container_id(&self) -> Option<&str> { self.container_id.as_deref() }
+    fn set_code(&self) -> Option<&str> { Some(self.set_code.as_str()) }
+    fn collector_number(&self) -> Option<&str> { Some(self.collector_number.as_str()) }
+    fn finish(&self) -> &str { &self.finish }
+}
+
+fn line_pieces_from<T: OwnedCopy>(
     c: &DeckCard,
-    mine: &[&crate::collection::Item],
+    mine: &[&T],
     container_id: Option<&str>,
     chosen: Option<&crate::deck_import::DeckPrint>,
     used: &mut HashMap<String, i64>,
@@ -1076,18 +1106,23 @@ pub(crate) fn line_pieces(
     if c.board == Board::Side || c.qty <= 0 {
         return out;
     }
-    let mut real: Vec<&&crate::collection::Item> = mine.iter().filter(|i| !i.proxy && i.qty > 0 && i.set_code.is_some() && i.collector_number.is_some()).collect();
-    real.sort_by_key(|i| (container_id.is_none() || i.container_id.as_deref() != container_id, i.set_code.clone(), i.collector_number.clone(), i.finish.clone(), i.id.clone()));
+    let mut real: Vec<&T> = mine.iter().copied().filter(|i| !i.proxy() && i.qty() > 0 && i.set_code().is_some() && i.collector_number().is_some()).collect();
+    real.sort_by_key(|i| (container_id.is_none() || i.container_id() != container_id, i.set_code(), i.collector_number(), i.finish(), i.id()));
     let mut left = c.qty;
     for i in real {
-        let taken = used.entry(i.id.clone()).or_default();
-        let n = (i.qty - *taken).min(left);
+        let taken = used.entry(i.id().to_string()).or_default();
+        let n = (i.qty() - *taken).min(left);
         if n <= 0 {
             continue;
         }
         *taken += n;
         left -= n;
-        let print = PrintRef { set_code: i.set_code.clone().unwrap_or_default(), collector_number: i.collector_number.clone().unwrap_or_default(), finish: i.finish.clone(), from: "owned" };
+        let print = PrintRef {
+            set_code: i.set_code().unwrap_or_default().to_string(),
+            collector_number: i.collector_number().unwrap_or_default().to_string(),
+            finish: i.finish().to_string(),
+            from: "owned",
+        };
         match out.iter_mut().find(|p| p.print == print) {
             Some(p) => p.qty += n,
             None => out.push(Piece { qty: n, print }),
@@ -1103,6 +1138,16 @@ pub(crate) fn line_pieces(
         out.push(Piece { qty: left, print: PrintRef { set_code: p.set_code.clone(), collector_number: number.clone(), finish: p.finish.clone(), from: "chosen" } });
     }
     out
+}
+
+pub(crate) fn line_pieces(
+    c: &DeckCard,
+    mine: &[&crate::collection::Item],
+    container_id: Option<&str>,
+    chosen: Option<&crate::deck_import::DeckPrint>,
+    used: &mut HashMap<String, i64>,
+) -> Vec<crate::deck_prices::Piece> {
+    line_pieces_from(c, mine, container_id, chosen, used)
 }
 
 /// Each card's copies at printings of their own in the owner's decks ([`line_pieces`]), and
@@ -1141,7 +1186,7 @@ pub(crate) async fn deck_values(pool: &SqlitePool, owner: &str, deck_id: &str, c
         .await?
         .flatten();
     let prices = crate::deck_prices::prices_for(pool, &cards.iter().map(|c| c.oracle_id.as_str()).collect::<Vec<_>>()).await?;
-    let cheapest = crate::deck_prices::singles(&serde_json::to_value(cards).map_err(anyhow::Error::from)?, &prices);
+    let cheapest = crate::deck_prices::singles_cards(cards, &prices);
     let at = printings_values(pool, owner, &[OwnDeck { id: deck_id, container_id: container.as_deref(), cards }], &prices).await?.pop().unwrap_or_default();
     Ok((cheapest, at))
 }
@@ -1153,12 +1198,10 @@ pub(crate) async fn deck_values(pool: &SqlitePool, owner: &str, deck_id: &str, c
 pub(crate) async fn deck_printings(pool: &SqlitePool, owner: &str, decks: &[OwnDeck<'_>]) -> AppResult<Printed> {
     let ids: std::collections::BTreeSet<&str> = decks.iter().flat_map(|d| d.cards.iter().map(|c| c.oracle_id.as_str())).collect();
     let ids: Vec<&str> = ids.into_iter().collect();
-    let items = crate::collection::items_for_cards(pool, owner, &ids).await?;
-    let mut by_oracle: HashMap<&str, Vec<&crate::collection::Item>> = HashMap::new();
+    let items = crate::collection::owned_printings_for_cards(pool, owner, &ids).await?;
+    let mut by_oracle: HashMap<&str, Vec<&crate::collection::OwnedPrinting>> = HashMap::new();
     for i in &items {
-        if let Some(o) = i.oracle_id.as_deref() {
-            by_oracle.entry(o).or_default().push(i);
-        }
+        by_oracle.entry(i.oracle_id.as_str()).or_default().push(i);
     }
     let chosen = crate::deck_import::deck_prints_for(pool, owner, &decks.iter().map(|d| d.id).collect::<Vec<_>>()).await?;
     let none = HashMap::new();
@@ -1169,7 +1212,15 @@ pub(crate) async fn deck_printings(pool: &SqlitePool, owner: &str, decks: &[OwnD
             let mut used = HashMap::new();
             d.cards
                 .iter()
-                .map(|c| line_pieces(c, by_oracle.get(c.oracle_id.as_str()).map(Vec::as_slice).unwrap_or_default(), d.container_id, named.get(&c.oracle_id), &mut used))
+                .map(|c| {
+                    line_pieces_from(
+                        c,
+                        by_oracle.get(c.oracle_id.as_str()).map(Vec::as_slice).unwrap_or_default(),
+                        d.container_id,
+                        named.get(&c.oracle_id),
+                        &mut used,
+                    )
+                })
                 .collect()
         })
         .collect();
@@ -1377,7 +1428,7 @@ async fn get_deck(State(st): State<AppState>, CurrentUser(user): CurrentUser, Pa
     // One price per card for the whole page: the deck value, what you own, proxies and what's left.
     let cheapest = crate::deck_prices::cheapest_for(&st.pool, &cards.iter().map(|c| c.oracle_id.as_str()).collect::<Vec<_>>()).await?;
     let market_prices = crate::deck_prices::as_prices(&cheapest);
-    let singles_value = crate::deck_prices::singles(&serde_json::to_value(&cards).map_err(anyhow::Error::from)?, &market_prices);
+    let singles_value = crate::deck_prices::singles_cards(&cards, &market_prices);
     let validation = validate(&cards, &card_info);
     let game_changers = game_changers(&cards, &card_info);
     let game_changers_as_of = crate::cards::import::game_changers_date(&st.pool).await?;

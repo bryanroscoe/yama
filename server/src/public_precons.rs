@@ -500,7 +500,7 @@ pub(crate) async fn fingerprint(pool: &SqlitePool) -> AppResult<String> {
              || '#' || IFNULL((SELECT publication_id FROM precon_publication_head WHERE singleton = 1), '')
              || '#' || (SELECT IFNULL(group_concat(k, '|'), '') FROM (SELECT precon_id || ':' || product_id || ':' || IFNULL(usd, '') || ':' || price_date AS k FROM sealed_deck_prices ORDER BY precon_id))
              || '#' || (SELECT IFNULL(max(observed_at), '') FROM price_observation)
-             || '#' || (SELECT IFNULL(max(finished_at), '') FROM import_runs)
+             || '#' || (SELECT IFNULL(max(finished_at), '') FROM import_runs WHERE kind IN ('oracle_cards', 'default_cards') AND finished_at IS NOT NULL)
              || '#' || (SELECT COUNT(*) || ':' || IFNULL(max(checked_at), '') FROM precon_checks WHERE checked_at IS NOT NULL)",
     )
     .fetch_one(pool)

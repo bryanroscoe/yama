@@ -78,6 +78,33 @@ impl<T: Send + Sync + 'static> Kept<T> {
         }
     }
 
+    /// The value for `key`, waiting for a rebuild when the kept value is for an older key.
+    /// Use this inside a dependent cache's own background builder so the outer cache never stores
+    /// output computed from stale upstream data under the new key.
+    pub async fn get_exact<F, Fut>(&'static self, pool: &SqlitePool, key: String, build: F) -> AppResult<Arc<T>>
+    where
+        F: FnOnce(SqlitePool) -> Fut + Send + 'static,
+        Fut: Future<Output = AppResult<T>> + Send + 'static,
+    {
+        if cfg!(test) {
+            return Ok(Arc::new(build(pool.clone()).await?));
+        }
+        self.serve_exact(pool, key, build).await
+    }
+
+    async fn serve_exact<F, Fut>(&'static self, pool: &SqlitePool, key: String, build: F) -> AppResult<Arc<T>>
+    where
+        F: FnOnce(SqlitePool) -> Fut + Send + 'static,
+        Fut: Future<Output = AppResult<T>> + Send + 'static,
+    {
+        if let Some((k, v)) = self.kept()
+            && k == key
+        {
+            return Ok(v);
+        }
+        self.rebuild(pool.clone(), key, build).await
+    }
+
     /// Build now unless the kept value is already for `key` (the prewarmer).
     pub async fn refresh<F, Fut>(&'static self, pool: &SqlitePool, key: String, build: F) -> AppResult<()>
     where
@@ -148,6 +175,7 @@ pub fn spawn_prewarmer(pool: SqlitePool) {
 /// Build every kept page whose key changed (all of them at startup).
 pub async fn prewarm(pool: &SqlitePool) {
     let results = [
+        ("precon evidence", crate::precon_evidence::prewarm(pool).await),
         ("public precons", crate::public_precons::prewarm(pool).await),
         ("public commanders", crate::public_commanders::prewarm(pool).await),
         ("Lab precon list", crate::lab::prewarm_precon_list(pool).await),
@@ -200,5 +228,10 @@ mod tests {
         PAGE.refresh(&pool, "k3".into(), |p| build(p, "three", Duration::ZERO)).await.unwrap();
         assert_eq!(*PAGE.serve(&pool, "k3".into(), |p| build(p, "never", Duration::ZERO)).await.unwrap(), "three");
         assert_eq!(BUILDS.load(Ordering::SeqCst), 3);
+        // serve_exact waits for the new key instead of returning the old value under it.
+        assert_eq!(*PAGE.serve_exact(&pool, "k4".into(), |p| build(p, "four", Duration::from_millis(50))).await.unwrap(), "four");
+        assert_eq!(BUILDS.load(Ordering::SeqCst), 4);
+        assert_eq!(*PAGE.serve_exact(&pool, "k4".into(), |p| build(p, "never", Duration::ZERO)).await.unwrap(), "four");
+        assert_eq!(BUILDS.load(Ordering::SeqCst), 4);
     }
 }

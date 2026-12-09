@@ -7,15 +7,21 @@ use std::time::Duration;
 /// connections can hold 256 MB together; the container may use 7 GiB and the server uses ~750 MB.
 const CACHE_KIB: u32 = 32 * 1024;
 /// Read the file through a memory map, so hot pages come from the OS page cache without a system
-/// call or a copy into each connection's cache. 1 GiB covers the whole file (625 MB on 2026-11-02).
-/// On saget the data folder is behind Unraid's FUSE layer (`/mnt/user`), where every read is slow:
-/// `MAX(date)` over prices took 0.42 s through it and 0.10 s on the cache pool's own path, and
-/// 0.08 s through it once the whole file was mapped. The map uses only page cache the reads
-/// would fill anyway.
-const MMAP_BYTES: u64 = 1024 * 1024 * 1024;
+/// call or a copy into each connection's cache. Bundled SQLite caps `PRAGMA mmap_size` at
+/// `SQLITE_MAX_MMAP_SIZE` (`0x7fff0000` = 2,147,418,112 bytes, ~2 GiB) by default, which leaves
+/// ~2.5× headroom above the compacted ~850 MiB database after dropping `price_snapshots`. At
+/// 1 GiB, the database outgrew the cap on 2026-11-14 and active tables past 1 GiB missed mmap
+/// entirely. The map uses only page cache the reads would fill anyway.
+const MMAP_BYTES: u64 = 0x7fff_0000;
 /// The write-ahead log is cut back to this size each time it starts over, so one big import
 /// doesn't leave a file that size behind.
 const WAL_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
+/// Keep idle pool connections open for an hour (against sqlx's 10-minute default) and keep two
+/// warm, avoiding repeated slow `PRAGMA` reconnects on bursts. Raise `max_lifetime` to 6 hours
+/// (against sqlx's 30-minute default) so connections stay warm without churning every half hour,
+/// while still periodically picking up refreshed `sqlite_stat1` after daily imports.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(3600);
+const MAX_LIFETIME: Duration = Duration::from_secs(6 * 3600);
 
 pub async fn connect(url: &str, slow_query: Duration) -> anyhow::Result<SqlitePool> {
     let opts = SqliteConnectOptions::from_str(url)?
@@ -27,10 +33,17 @@ pub async fn connect(url: &str, slow_query: Duration) -> anyhow::Result<SqlitePo
         .pragma("cache_size", format!("-{CACHE_KIB}"))
         .pragma("mmap_size", MMAP_BYTES.to_string())
         .pragma("journal_size_limit", WAL_LIMIT_BYTES.to_string())
+        .pragma("temp_store", "MEMORY")
         // Statements slower than this are a warning with their SQL text (never their bound
         // values), shortened in the log and kept for Admin, Server (`perf.rs`).
         .log_slow_statements(log::LevelFilter::Warn, slow_query);
-    let pool = SqlitePoolOptions::new().max_connections(8).connect_with(opts).await?;
+    let pool = SqlitePoolOptions::new()
+        .min_connections(2)
+        .max_connections(8)
+        .idle_timeout(IDLE_TIMEOUT)
+        .max_lifetime(MAX_LIFETIME)
+        .connect_with(opts)
+        .await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
     Ok(pool)
 }
@@ -44,11 +57,13 @@ pub async fn connect(url: &str, slow_query: Duration) -> anyhow::Result<SqlitePo
 /// When nothing changed it's a quick look. Run at startup, daily and after card imports.
 pub async fn optimize(pool: &SqlitePool) {
     let job = crate::perf::Job::start("SQLite optimize", Duration::from_secs(10));
-    // The same pragma with the 0x1 bit lists what it would analyse, without doing it.
+    // Run the dry-run and the actual optimize on the same connection (`PRAGMA optimize` tracks
+    // per-connection stat1 cache).
     let result: sqlx::Result<usize> = async {
-        let due: Vec<String> = sqlx::query_scalar("PRAGMA optimize=0x10013").fetch_all(pool).await?;
+        let mut conn = pool.acquire().await?;
+        let due: Vec<String> = sqlx::query_scalar("PRAGMA optimize=0x10013").fetch_all(&mut *conn).await?;
         if !due.is_empty() {
-            sqlx::query("PRAGMA optimize=0x10012").execute(pool).await?;
+            sqlx::query("PRAGMA optimize=0x10012").execute(&mut *conn).await?;
         }
         Ok(due.len())
     }
@@ -89,22 +104,6 @@ pub async fn test_pool() -> SqlitePool {
     // One connection: each in-memory connection is its own database.
     let pool = SqlitePoolOptions::new().max_connections(1).connect_with(opts).await.unwrap();
     sqlx::migrate!("./migrations").run(&pool).await.unwrap();
-    // Until price_snapshots goes, most tests seed prices the old way, one row per printing and
-    // day. Keep `price_latest` (what the pages read) as the import would: each printing's newest
-    // row. The price history's own tests write through prices::write instead.
-    sqlx::query(
-        "CREATE TEMP TRIGGER price_snapshots_latest AFTER INSERT ON main.price_snapshots
-         WHEN NOT EXISTS (SELECT 1 FROM main.price_latest WHERE scryfall_id = NEW.scryfall_id AND date > NEW.date)
-         BEGIN
-           INSERT INTO price_latest (scryfall_id, date, usd, usd_foil, usd_etched, eur, eur_foil, tix)
-           VALUES (NEW.scryfall_id, NEW.date, NEW.usd, NEW.usd_foil, NEW.usd_etched, NEW.eur, NEW.eur_foil, NEW.tix)
-           ON CONFLICT (scryfall_id) DO UPDATE SET date = excluded.date, usd = excluded.usd, usd_foil = excluded.usd_foil,
-             usd_etched = excluded.usd_etched, eur = excluded.eur, eur_foil = excluded.eur_foil, tix = excluded.tix;
-         END",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
     pool
 }
 
@@ -120,6 +119,10 @@ mod tests {
         assert_eq!(cache, -(CACHE_KIB as i64));
         let limit: i64 = sqlx::query_scalar("PRAGMA journal_size_limit").fetch_one(&pool).await.unwrap();
         assert_eq!(limit, WAL_LIMIT_BYTES as i64);
+        let temp_store: i64 = sqlx::query_scalar("PRAGMA temp_store").fetch_one(&pool).await.unwrap();
+        assert_eq!(temp_store, 2, "temp_store = MEMORY");
+        let mmap: i64 = sqlx::query_scalar("PRAGMA mmap_size").fetch_one(&pool).await.unwrap();
+        assert_eq!(mmap, MMAP_BYTES as i64, "mmap_size pragma matches unclamped ceiling");
         sqlx::query("INSERT INTO users (id, email, display_name, created_at) VALUES ('u', 'a@example.com', 'A', '2026-11-02')")
             .execute(&pool)
             .await
@@ -127,9 +130,61 @@ mod tests {
         after_import(&pool).await;
         let stats: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl = 'users'").fetch_one(&pool).await.unwrap();
         assert!(stats > 0);
-        // A second run leaves an analysed table alone. (An empty one, like the card search's
-        // shadow tables here, is always looked at again; that costs nothing.)
-        let due: Vec<String> = sqlx::query_scalar("PRAGMA optimize=0x10003").fetch_all(&pool).await.unwrap();
+        // A second check on a connection that loaded the updated `sqlite_stat1` leaves an analysed
+        // table alone. (SQLite doesn't bump `schema_version` on ANALYZE when `sqlite_stat1`
+        // already exists, so an already-open sibling connection in a multi-connection pool keeps
+        // its pre-ANALYZE stat1 cache; open a fresh connection to verify the persisted stats.)
+        let url = format!("sqlite://{}", dir.path().join("t.db").display());
+        let fresh = SqlitePoolOptions::new().max_connections(1).connect(&url).await.unwrap();
+        let due: Vec<String> = sqlx::query_scalar("PRAGMA optimize=0x10003").fetch_all(&fresh).await.unwrap();
         assert!(!due.iter().any(|d| d.contains("\"users\"")), "{due:?}");
+    }
+
+    #[tokio::test]
+    async fn migration_0116_refuses_to_drop_unreplayed_legacy_price_days() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("legacy.db").display());
+        let opts = SqliteConnectOptions::from_str(&url).unwrap().create_if_missing(true).foreign_keys(true);
+        let pool = SqlitePoolOptions::new().max_connections(1).connect_with(opts).await.unwrap();
+        let migrator = sqlx::migrate!("./migrations");
+        // Apply every migration up to 0115.
+        let before_0116 = sqlx::migrate::Migrator {
+            migrations: std::borrow::Cow::Owned(migrator.migrations.iter().filter(|m| m.version < 116).cloned().collect()),
+            ..migrator
+        };
+        before_0116.run(&pool).await.unwrap();
+        // Seed a completed Scryfall legacy day that has no price_observation yet, plus a day whose
+        // latest run stopped part way (left as a gap by the retired replay rule) and old meta rows.
+        sqlx::query("INSERT INTO price_snapshots (scryfall_id, date, usd) VALUES ('p1', '2026-10-25', 1.5), ('p1', '2026-10-26', 1.5)").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO price_dates (date) VALUES ('2026-10-25'), ('2026-10-26')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO import_runs (id, kind, source_updated_at, started_at, finished_at) VALUES ('r1', 'default_cards', '2026-10-25T09:00:00Z', '2026-10-25T10:00:00Z', '2026-10-25T10:05:00Z'), ('r2', 'default_cards', '2026-10-26T09:00:00Z', '2026-10-26T10:00:00Z', '2026-10-26T10:05:00Z'), ('r3', 'default_cards', '2026-10-26T12:00:00Z', '2026-10-26T12:00:00Z', NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO price_meta (key, value) VALUES ('backfill', '{}'), ('verify:2026-10-25', '{}')").execute(&pool).await.unwrap();
+        // Full migrator (including 0116) must refuse and roll back, keeping price_snapshots intact.
+        let err = sqlx::migrate!("./migrations").run(&pool).await.unwrap_err();
+        assert!(err.to_string().contains("unreplayed"), "{err}");
+        let kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM price_snapshots").fetch_one(&pool).await.unwrap();
+        assert_eq!(kept, 2);
+        // Once the completed day is observed (the interrupted 10-26 day stays an allowed gap),
+        // migration 0116 succeeds, drops the legacy tables, and clears obsolete verify meta rows.
+        let day = crate::prices::day_of("2026-10-25").unwrap();
+        sqlx::query("INSERT INTO price_observation (feed, day, observed_at, printings) VALUES ('scryfall', ?, '2026-10-25T10:05:00Z', 1)")
+            .bind(day)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let legacy: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('price_snapshots', 'price_dates')")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(legacy, 0);
+        let stale_meta: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM price_meta WHERE key = 'backfill' OR key LIKE 'verify:%'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(stale_meta, 0);
     }
 }

@@ -250,9 +250,15 @@ statements. It's in memory and starts empty after each restart. Both thresholds 
 SQLite keeps table statistics for its query planner: the server runs a bounded
 `PRAGMA optimize=0x10012` at start, daily and after each card import, and folds the write-ahead
 log back in after an import without blocking writers (`SQLite optimize` and `SQLite checkpoint`
-job lines). Each connection has a 32 MB page cache and reads through a 1 GiB memory map, which
-covers the whole file and takes the cost out of reads through Unraid's `/mnt/user` layer
-(`server/src/db.rs`).
+job lines). Each connection has a 32 MB page cache, `temp_store = MEMORY`, and reads through a
+2 GiB memory map (`0x7fff0000`, bundled SQLite's default ceiling; `server/src/db.rs`), with the
+pool keeping 2 warm connections, a 1-hour idle timeout, and a 6-hour max lifetime. On
+`saget`, the data directory lives on the NVMe cache pool with BTRFS `chattr +C` (`NOCOW`) set so
+writes don't fragment `yama.db` into hundreds of thousands of CoW extents; `compose.override.yaml`
+on the host (which `host.py` preserves across releases, overriding `deploy/compose.yaml`'s
+portable `./data:/data` default) bind-mounts `/mnt/cache/appdata/yama/data:/data` directly,
+matching the host backup scripts' source path so every reader shares the same WAL inode without
+going through Unraid's `/mnt/user` FUSE layer.
 
 ## Debugging with real data
 
@@ -262,6 +268,6 @@ covers the whole file and takes the cost out of reads through Unraid's `/mnt/use
 
 Retag a previous image: `docker tag <image ID> yama:latest`, then `docker compose up -d` in the Yama directory. Take the ID from `/mnt/user/appdata/yama-release/previous.json` (the images that ran before the last release), not an old `yama:<rev>` tag: after each release the host keeps only the newest five distinct images' SHA tags (deploy/RUNNER.md). An image refuses to start on a database with a migration it doesn't have, so going back past one means undoing that migration first, or restoring the copy taken before the release.
 
-The price history (migration 0060, 2026-11-02) can be undone without losing a day: until a later migration drops it, the old daily price table (`price_snapshots`) is written beside it, and the history is rebuilt from it on the next start of a newer image. With the container stopped, on saget: `sqlite3 /mnt/user/appdata/yama/data/yama.db "BEGIN; DELETE FROM _sqlx_migrations WHERE version = 60; DROP TABLE price_stage; DROP TABLE price_latest; DROP TABLE price_point; DROP TABLE price_observation; DROP TABLE price_series; DROP TABLE price_printing; DROP TABLE price_meta; COMMIT;"`, then start the older image. `docker exec yama yama-server prices verify` checks the history against the old table (read only). To restore data, stop the container, copy a backup over `data/yama.db`, and start it again. Taking Yama offline publicly only means removing its public hostname from the tunnel.
+The legacy daily price tables (`price_snapshots`, `price_dates`) were retired in migration 0116 (2026-12-09) after 52 clean daily parity checks; an immutable pre-drop verified snapshot is archived under `/mnt/user/backups/yama/` on `saget`. To restore data, stop the container, copy a backup over `data/yama.db`, and start it again. Taking Yama offline publicly only means removing its public hostname from the tunnel.
 
 Pick the copy from the release record: `/mnt/user/appdata/yama-release/previous.json` names the copy taken before the last activation, and `current.json` names the one for the running release. Both are kept by the retention rule under "Updating". For anything older, use a daily snapshot in `/mnt/user/backups/yama` (14 days). Verify it first, and follow the recovery steps, in sagetserver's `docs/YAMA-BACKUP.md`.

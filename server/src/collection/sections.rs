@@ -321,7 +321,7 @@ mod tests {
             .bind(format!("o-{id}")).bind(name).execute(pool).await.unwrap();
         sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, updated_at) VALUES (?, ?, ?, 'tst', 'Test Set', ?, 'en', 'now')")
             .bind(id).bind(format!("o-{id}")).bind(name).bind(id).execute(pool).await.unwrap();
-        sqlx::query("INSERT INTO price_snapshots (scryfall_id, date, usd) VALUES (?, '2026-11-15', ?)").bind(id).bind(usd).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd) VALUES (?, '2026-11-15', ?)").bind(id).bind(usd).execute(pool).await.unwrap();
     }
 
     #[tokio::test]

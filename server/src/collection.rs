@@ -765,13 +765,14 @@ const ITEM_SELECT: &str = "SELECT i.id, i.scryfall_id, i.qty, i.condition, i.fin
     p.promo_types, p.frame_effects, p.border_color, p.full_art,
     CASE i.finish WHEN 'foil' THEN ps.usd_foil WHEN 'etched' THEN ps.usd_etched ELSE ps.usd END AS unit_price_usd,
     ps.date AS price_date, c.edhrec_rank,
-    (SELECT r.mark FROM card_ratings r WHERE r.oracle_id = p.oracle_id) AS rating
+    r.mark AS rating
     FROM collection_items i
     LEFT JOIN containers ct ON ct.id = i.container_id
     LEFT JOIN decks sd ON sd.spares_container_id = i.container_id AND sd.owner_id = i.owner_id AND sd.archived = 0
     LEFT JOIN printings p ON p.scryfall_id = i.scryfall_id
     LEFT JOIN cards c ON c.oracle_id = p.oracle_id
-    LEFT JOIN price_latest ps ON ps.scryfall_id = i.scryfall_id";
+    LEFT JOIN price_latest ps ON ps.scryfall_id = i.scryfall_id
+    LEFT JOIN card_ratings r ON r.oracle_id = p.oracle_id";
 
 #[derive(Deserialize)]
 struct ListParams {
@@ -838,6 +839,37 @@ pub async fn owned_by_oracle(pool: &SqlitePool, owner: &str) -> AppResult<std::c
     Ok(rows.into_iter().map(|(oracle, real, proxies)| (oracle, (real, proxies))).collect())
 }
 
+/// Minimal fields needed to match owned copies to printings when pricing decks (`decks::deck_printings`),
+/// avoiding the 6-table `ITEM_SELECT` join and `card_ratings` lookup.
+#[derive(sqlx::FromRow)]
+pub(crate) struct OwnedPrinting {
+    pub id: String,
+    pub oracle_id: String,
+    pub container_id: Option<String>,
+    pub qty: i64,
+    pub finish: String,
+    pub set_code: String,
+    pub collector_number: String,
+}
+
+/// Real owned copies of just these cards (by oracle id) that have a known printing.
+pub(crate) async fn owned_printings_for_cards(pool: &SqlitePool, owner: &str, oracle_ids: &[&str]) -> AppResult<Vec<OwnedPrinting>> {
+    if oracle_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_as::<_, OwnedPrinting>(
+        "SELECT i.id, p.oracle_id, i.container_id, i.qty, i.finish, p.set_code, p.collector_number
+           FROM collection_items i
+           JOIN printings p ON p.scryfall_id = i.scryfall_id
+          WHERE i.owner_id = ? AND i.proxy = 0 AND i.qty > 0
+            AND p.oracle_id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(owner)
+    .bind(serde_json::to_string(oracle_ids).map_err(anyhow::Error::from)?)
+    .fetch_all(pool)
+    .await?)
+}
+
 /// An owner's copies of just these cards (by oracle id), for a page about one deck, rather than
 /// the whole collection.
 pub async fn items_for_cards(pool: &SqlitePool, owner: &str, oracle_ids: &[&str]) -> AppResult<Vec<Item>> {
@@ -884,45 +916,61 @@ async fn summary(State(st): State<AppState>, CurrentUser(user): CurrentUser) -> 
 }
 
 /// The Collection page's totals, shared with the MCP's `collection_summary`.
+/// Aggregated directly in SQL over `collection_items` and `price_latest` instead of loading every
+/// item through `ITEM_SELECT`.
 pub(crate) async fn summary_for(pool: &SqlitePool, owner: &str) -> AppResult<Summary> {
-    let items = items_for_owner(pool, owner).await?;
-    let mut s = Summary {
-        copies: 0,
-        proxies: 0,
-        distinct_printings: 0,
-        market_value_usd: 0.0,
-        copies_without_price: 0,
-        price_date: None,
-        purchase_total_usd: 0.0,
-        copies_without_purchase_price: 0,
-        copies_paid_in_other_currency: 0,
-    };
-    let mut printings = std::collections::HashSet::new();
-    for i in &items {
-        s.copies += i.qty;
-        printings.insert(&i.scryfall_id);
-        if i.proxy {
-            s.proxies += i.qty;
-            continue;
-        }
-        match i.unit_price_usd {
-            Some(p) => s.market_value_usd += p * i.qty as f64,
-            None => s.copies_without_price += i.qty,
-        }
-        if i.price_date > s.price_date {
-            s.price_date = i.price_date.clone();
-        }
-        // A missing purchase price is unknown, never $0; another currency isn't dollars.
-        match (i.purchase_price, i.purchase_currency.as_deref().unwrap_or("USD")) {
-            (None, _) => s.copies_without_purchase_price += i.qty,
-            (Some(p), "USD") => s.purchase_total_usd += p * i.qty as f64,
-            (Some(_), _) => s.copies_paid_in_other_currency += i.qty,
-        }
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        copies: i64,
+        proxies: i64,
+        distinct_printings: i64,
+        market_value_usd: f64,
+        copies_without_price: i64,
+        price_date: Option<String>,
+        purchase_total_usd: f64,
+        copies_without_purchase_price: i64,
+        copies_paid_in_other_currency: i64,
     }
-    s.distinct_printings = printings.len() as i64;
-    s.market_value_usd = (s.market_value_usd * 100.0).round() / 100.0;
-    s.purchase_total_usd = (s.purchase_total_usd * 100.0).round() / 100.0;
-    Ok(s)
+    let row: Row = sqlx::query_as(
+        "SELECT
+            COALESCE(SUM(i.qty), 0) AS copies,
+            COALESCE(SUM(CASE WHEN i.proxy != 0 THEN i.qty ELSE 0 END), 0) AS proxies,
+            COUNT(DISTINCT i.scryfall_id) AS distinct_printings,
+            COALESCE(SUM(CASE
+                WHEN i.proxy = 0 AND (CASE i.finish WHEN 'foil' THEN ps.usd_foil WHEN 'etched' THEN ps.usd_etched ELSE ps.usd END) IS NOT NULL
+                THEN (CASE i.finish WHEN 'foil' THEN ps.usd_foil WHEN 'etched' THEN ps.usd_etched ELSE ps.usd END) * i.qty
+                ELSE 0.0 END), 0.0) AS market_value_usd,
+            COALESCE(SUM(CASE
+                WHEN i.proxy = 0 AND (CASE i.finish WHEN 'foil' THEN ps.usd_foil WHEN 'etched' THEN ps.usd_etched ELSE ps.usd END) IS NULL
+                THEN i.qty ELSE 0 END), 0) AS copies_without_price,
+            MAX(CASE WHEN i.proxy = 0 THEN ps.date END) AS price_date,
+            COALESCE(SUM(CASE
+                WHEN i.proxy = 0 AND i.purchase_price IS NOT NULL AND COALESCE(i.purchase_currency, 'USD') = 'USD'
+                THEN i.purchase_price * i.qty ELSE 0.0 END), 0.0) AS purchase_total_usd,
+            COALESCE(SUM(CASE
+                WHEN i.proxy = 0 AND i.purchase_price IS NULL
+                THEN i.qty ELSE 0 END), 0) AS copies_without_purchase_price,
+            COALESCE(SUM(CASE
+                WHEN i.proxy = 0 AND i.purchase_price IS NOT NULL AND COALESCE(i.purchase_currency, 'USD') != 'USD'
+                THEN i.qty ELSE 0 END), 0) AS copies_paid_in_other_currency
+         FROM collection_items i
+         LEFT JOIN price_latest ps ON ps.scryfall_id = i.scryfall_id
+         WHERE i.owner_id = ?",
+    )
+    .bind(owner)
+    .fetch_one(pool)
+    .await?;
+    Ok(Summary {
+        copies: row.copies,
+        proxies: row.proxies,
+        distinct_printings: row.distinct_printings,
+        market_value_usd: (row.market_value_usd * 100.0).round() / 100.0,
+        copies_without_price: row.copies_without_price,
+        price_date: row.price_date,
+        purchase_total_usd: (row.purchase_total_usd * 100.0).round() / 100.0,
+        copies_without_purchase_price: row.copies_without_purchase_price,
+        copies_paid_in_other_currency: row.copies_paid_in_other_currency,
+    })
 }
 
 // ── containers ─────────────────────────────────────────────────────────────
@@ -991,16 +1039,33 @@ pub(crate) async fn containers_for(pool: &SqlitePool, owner: &str) -> AppResult<
     .into_iter()
     .map(|c| (c.id.clone(), c))
     .collect();
-    // Every filed item once, with its printing's art, grouped by box.
-    let items: Vec<ListedItem> = sqlx::query_as(sqlx::AssertSqlSafe(format!("{ITEM_SELECT} WHERE i.owner_id = ? AND i.container_id IS NOT NULL")))
-        .bind(owner)
-        .fetch_all(&mut *conn)
-        .await?;
-    let mut by_container: std::collections::HashMap<&str, Vec<&ListedItem>> = std::collections::HashMap::new();
+    // Every filed item once, with only its printing art and latest price (skipping `cards`,
+    // `decks`, and `card_ratings` joins that container rollups don't use).
+    #[derive(sqlx::FromRow)]
+    struct FiledItem {
+        container_id: String,
+        qty: i64,
+        proxy: bool,
+        oracle_id: Option<String>,
+        unit_price_usd: Option<f64>,
+        image_art_crop: Option<String>,
+        artist: Option<String>,
+    }
+    let items: Vec<FiledItem> = sqlx::query_as(
+        "SELECT i.container_id, i.qty, i.proxy, p.oracle_id,
+                CASE i.finish WHEN 'foil' THEN ps.usd_foil WHEN 'etched' THEN ps.usd_etched ELSE ps.usd END AS unit_price_usd,
+                p.image_art_crop, p.artist
+           FROM collection_items i
+           LEFT JOIN printings p ON p.scryfall_id = i.scryfall_id
+           LEFT JOIN price_latest ps ON ps.scryfall_id = i.scryfall_id
+          WHERE i.owner_id = ? AND i.container_id IS NOT NULL",
+    )
+    .bind(owner)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut by_container: std::collections::HashMap<&str, Vec<&FiledItem>> = std::collections::HashMap::new();
     for i in &items {
-        if let Some(c) = i.item.container_id.as_deref() {
-            by_container.entry(c).or_default().push(i);
-        }
+        by_container.entry(i.container_id.as_str()).or_default().push(i);
     }
     let round = |v: f64| (v * 100.0).round() / 100.0;
     let mut containers = Vec::new();
@@ -1010,15 +1075,15 @@ pub(crate) async fn containers_for(pool: &SqlitePool, owner: &str) -> AppResult<
         ct.path = tree.path(&node.id);
         ct.depth = tree.depth(&node.id);
         ct.sections = tree.children(Some(&node.id)).count();
-        for i in by_container.get(node.id.as_str()).into_iter().flatten().map(|i| &i.item).filter(|i| !i.proxy) {
+        for i in by_container.get(node.id.as_str()).into_iter().flatten().copied().filter(|i| !i.proxy) {
             match i.unit_price_usd {
                 Some(p) => ct.market_value_usd += p * i.qty as f64,
                 None => ct.copies_without_price += i.qty,
             }
         }
         // Everything under it, itself included.
-        let inside: Vec<&ListedItem> = tree.subtree(&node.id).iter().flat_map(|n| by_container.get(n.id.as_str()).into_iter().flatten().copied()).collect();
-        for i in inside.iter().map(|i| &i.item) {
+        let inside: Vec<&FiledItem> = tree.subtree(&node.id).iter().flat_map(|n| by_container.get(n.id.as_str()).into_iter().flatten().copied()).collect();
+        for i in &inside {
             ct.total_copies += i.qty;
             if i.proxy {
                 continue;
@@ -1030,8 +1095,8 @@ pub(crate) async fn containers_for(pool: &SqlitePool, owner: &str) -> AppResult<
         }
         ct.market_value_usd = round(ct.market_value_usd);
         ct.total_market_value_usd = round(ct.total_market_value_usd);
-        let top = inside.iter().filter(|i| i.item.oracle_id.is_some() && !i.item.proxy).max_by(|a, b| {
-            a.item.unit_price_usd.unwrap_or(-1.0).partial_cmp(&b.item.unit_price_usd.unwrap_or(-1.0)).unwrap_or(std::cmp::Ordering::Equal)
+        let top = inside.iter().filter(|i| i.oracle_id.is_some() && !i.proxy).max_by(|a, b| {
+            a.unit_price_usd.unwrap_or(-1.0).partial_cmp(&b.unit_price_usd.unwrap_or(-1.0)).unwrap_or(std::cmp::Ordering::Equal)
         });
         if let Some(top) = top {
             (ct.art, ct.artist) = (top.image_art_crop.clone(), top.artist.clone());

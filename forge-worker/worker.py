@@ -20,7 +20,9 @@ game twice.
 Settings (environment): FORGE_SECRET (required, 32+ characters), FORGE_DIR, FORGE_JAVA, FORGE_SLOTS (games at
 once, default 2), FORGE_XMX (JVM heap, default 1536m), FORGE_JVM_CPUS (default 2), FORGE_PORT (default 8791),
 FORGE_WORK (writable scratch, default /work), FORGE_INDEX (where the card index is kept, default the runner's),
-FORGE_SERVE (0: one JVM per game even when the build has yama-serve.jar).
+FORGE_SERVE (0: one JVM per game even when the build has yama-serve.jar), FORGE_IDLE_SECONDS (default 1800:
+stop idle long-lived JVMs after this many seconds so they don't hold RAM/swap when no Forge lab runs; 0 keeps
+them running and warms them at startup).
 """
 import hashlib
 import hmac
@@ -31,7 +33,8 @@ import queue
 import shutil
 import sys
 import threading
-from collections import OrderedDict
+import time
+from collections import OrderedDict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -70,30 +73,98 @@ class BadRequest(Exception):
     pass
 
 
+class _JvmPool:
+    """Thread-safe pool of ServeJvm slots that prefers warm (alive) JVMs over stopped ones."""
+
+    def __init__(self, jvms):
+        self._items = deque(jvms)
+        self._cond = threading.Condition()
+
+    def get(self):
+        with self._cond:
+            while not self._items:
+                self._cond.wait()
+            for i, jvm in enumerate(self._items):
+                if jvm.alive:
+                    del self._items[i]
+                    return jvm
+            return self._items.popleft()
+
+    def get_nowait(self):
+        with self._cond:
+            if not self._items:
+                raise queue.Empty
+            return self._items.popleft()
+
+    def put(self, jvm):
+        with self._cond:
+            if jvm.alive:
+                self._items.appendleft(jvm)
+            else:
+                self._items.append(jvm)
+            self._cond.notify()
+
+
 class Worker:
     """Plays at most `slots` games at once: on long-lived JVMs (forge_serve) when the Forge build has
     yama-serve.jar and `serve` is on, else with forge_runner's Runner, one JVM per game."""
 
-    def __init__(self, forge, names, slots=2, xmx="1536m", jvm_cpus=2, serve=True):
+    def __init__(self, forge, names, slots=2, xmx="1536m", jvm_cpus=2, serve=True, idle_seconds=0):
         self.forge = forge
         self.names = names
         self.slots = slots
         self.xmx = xmx
         self.jvm_cpus = jvm_cpus
+        self.idle_seconds = max(0, int(idle_seconds))
         self.label = worker_label()
         self.sem = threading.BoundedSemaphore(slots)
         jar = S.serve_jar(forge) if serve else None
         self.jvms = None
         if jar is not None:
-            self.jvms = queue.SimpleQueue()
-            for n in range(slots):
-                self.jvms.put(S.ServeJvm(forge, jar, n, xmx=xmx, jvm_cpus=jvm_cpus))
+            self.jvms = _JvmPool(S.ServeJvm(forge, jar, n, xmx=xmx, jvm_cpus=jvm_cpus) for n in range(slots))
         else:  # games may play differently from long-lived JVMs (warm JIT, AI time-outs): never pool the two
             self.label += " one-jvm-per-game"
         self.lock = threading.Lock()
         self.playing = {}  # key -> threading.Event
         self.answers = OrderedDict()  # key -> result, newest last
         self.running = 0
+        self._stop_reaper = threading.Event()
+        if self.jvms is not None and self.idle_seconds > 0:
+            threading.Thread(target=self._reap_loop, daemon=True).start()
+
+    def reap_idle(self, now=None):
+        """Stop any idle long-lived JVM untouched for at least `idle_seconds`. Returns how many stopped."""
+        if self.jvms is None or self.idle_seconds <= 0:
+            return 0
+        now = time.monotonic() if now is None else now
+        checked = []
+        stopped = 0
+        for _ in range(self.slots):
+            try:
+                checked.append(self.jvms.get_nowait())
+            except queue.Empty:
+                break
+        for jvm in checked:
+            try:
+                if jvm.alive and (now - jvm.last_used) >= self.idle_seconds:
+                    jvm.stop()
+                    stopped += 1
+            finally:
+                self.jvms.put(jvm)
+        return stopped
+
+    def _reap_loop(self):
+        interval = min(60.0, max(1.0, self.idle_seconds / 2.0))
+        while not self._stop_reaper.wait(interval):
+            try:
+                stopped = self.reap_idle()
+                if stopped:
+                    print(f"forge-worker: stopped {stopped} idle JVM(s) after {self.idle_seconds}s", file=sys.stderr)
+            except Exception as e:
+                print(f"forge-worker: idle reaper error: {e}", file=sys.stderr)
+
+    def close(self):
+        self._stop_reaper.set()
 
     # ---- cards
 
@@ -330,9 +401,14 @@ def main():
     if major is not None and major >= 20:
         print(f"forge-worker: warning: Java {major}; Forge's AI time-outs need Java 17 (see forge_runner.py)", file=sys.stderr)
     names = F.card_index(forge)
+    idle_seconds = max(0, int(os.environ.get("FORGE_IDLE_SECONDS", "1800")))
     worker = Worker(forge, names, slots=int(os.environ.get("FORGE_SLOTS", "2")), xmx=os.environ.get("FORGE_XMX", "1536m"),
-                    jvm_cpus=int(os.environ.get("FORGE_JVM_CPUS", "2")), serve=os.environ.get("FORGE_SERVE", "1") != "0")
-    worker.warm()
+                    jvm_cpus=int(os.environ.get("FORGE_JVM_CPUS", "2")), serve=os.environ.get("FORGE_SERVE", "1") != "0",
+                    idle_seconds=idle_seconds)
+    # Only pre-warm all JVMs at startup when idle reaping is disabled; otherwise start each slot
+    # lazily on first game so container restarts don't park idle JVMs in RAM/swap.
+    if idle_seconds == 0:
+        worker.warm()
     port = int(os.environ.get("FORGE_PORT", "8791"))
     server = ThreadingHTTPServer(("0.0.0.0", port), make_handler(worker, secret))
     server.daemon_threads = True

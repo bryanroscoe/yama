@@ -80,6 +80,7 @@ class ServeJvm:
         self.dir = None
         self.games = 0
         self.started = 0  # JVMs started over this slot's life (for the status page and tests)
+        self.last_used = 0.0
 
     # ---- process
 
@@ -113,6 +114,7 @@ class ServeJvm:
         reply = self._reply(START_TIMEOUT, "killed: Forge hadn't loaded its cards {timeout}s after it started")
         if reply != "ready":
             raise JvmFailed(f"Forge didn't start: {reply}")
+        self.last_used = time.monotonic()
 
     @staticmethod
     def _read(proc, replies):
@@ -189,6 +191,7 @@ class ServeJvm:
             self.stop()
             raise JvmFailed(f"Forge answered for another game: {reply!r}")
         self.games += 1
+        self.last_used = time.monotonic()
         status, heap = reply[2], int(reply[3]) if reply[3].isdigit() else 0
         texts = []
         for p in (out, Path(f"{out}.err")):

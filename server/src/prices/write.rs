@@ -90,6 +90,11 @@ async fn run(conn: &mut SqliteConnection, template: &str, file: &str, day: i64, 
 pub async fn publish(conn: &mut SqliteConnection, writer: &Writer, day: i64, date: &str, observation: &Observation) -> anyhow::Result<()> {
     writer.fence(conn).await?;
     let file = observation.file.as_str();
+    let same_day: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM price_observation WHERE feed = ? AND day = ?)")
+        .bind(SCRYFALL)
+        .bind(day)
+        .fetch_one(&mut *conn)
+        .await?;
     run(conn, "INSERT OR IGNORE INTO price_printing (scryfall_id) SELECT st.scryfall_id FROM price_stage st WHERE st.file = ?1 AND {PRICED}", file, day, date).await?;
     // Changes from the value before the day.
     run(
@@ -103,17 +108,19 @@ pub async fn publish(conn: &mut SqliteConnection, writer: &Writer, day: i64, dat
         date,
     )
     .await?;
-    // A second file for the day, back at the value before it: that day's row is redundant. Each
-    // is a primary-key seek.
-    run(
-        conn,
-        "WITH {STAGED}, v AS (SELECT k.id AS printing, staged.series, staged.cents FROM staged JOIN price_printing k ON k.scryfall_id = staged.scryfall_id)
-         DELETE FROM price_point WHERE (printing, series, day) IN (SELECT v.printing, v.series, ?2 FROM v WHERE v.cents IS {BEFORE})",
-        file,
-        day,
-        date,
-    )
-    .await?;
+    // A second file for the day, back at the value before it: that day's row is redundant. Skip on
+    // the first file of the day (no rows exist for `day` yet), saving ~8s of write-lock time.
+    if same_day {
+        run(
+            conn,
+            "WITH {STAGED}, v AS (SELECT k.id AS printing, staged.series, staged.cents FROM staged JOIN price_printing k ON k.scryfall_id = staged.scryfall_id)
+             DELETE FROM price_point WHERE (printing, series, day) IN (SELECT v.printing, v.series, ?2 FROM v WHERE v.cents IS {BEFORE})",
+            file,
+            day,
+            date,
+        )
+        .await?;
+    }
     // The latest prices of each listed printing with a price now, or a row already.
     run(
         conn,
@@ -142,15 +149,17 @@ pub async fn publish(conn: &mut SqliteConnection, writer: &Writer, day: i64, dat
         date,
     )
     .await?;
-    run(
-        conn,
-        "WITH {LEFT_OUT}
-         DELETE FROM price_point WHERE (printing, series, day) IN (SELECT v.printing, v.series, ?2 FROM left_out v WHERE {BEFORE} IS NULL)",
-        file,
-        day,
-        date,
-    )
-    .await?;
+    if same_day {
+        run(
+            conn,
+            "WITH {LEFT_OUT}
+             DELETE FROM price_point WHERE (printing, series, day) IN (SELECT v.printing, v.series, ?2 FROM left_out v WHERE {BEFORE} IS NULL)",
+            file,
+            day,
+            date,
+        )
+        .await?;
+    }
     // ...and no latest price, dated with this file, the newest to find it missing.
     run(
         conn,
