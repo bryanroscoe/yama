@@ -2,14 +2,14 @@
 // the layout on the right; every change saves a moment later and can be undone.
 import { fmtDate } from "@yama/core";
 import type { MpcImage } from "@yama/core/plan";
-import { backsTurned, cleanSettings, grid, paginate, printProblem, type ImageRef, type PrintCard, type PrintProject, type PrintSettings } from "@yama/core/print";
+import { backsTurned, cleanSettings, grid, paginate, printProblem, settingForBack, type ImageRef, type PrintCard, type PrintProject, type PrintSettings } from "@yama/core/print";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, ApiError, type DeckView } from "../api";
 import { ActionBar, BackLink, Button, EmptyState, ErrorText, Loading, PageHeader, Pager, Segmented, StatusPill } from "../components/ui";
 import { UnsavedPrompt } from "../unsaved";
-import { listLog, logKey, projectKey, projectsKey, searchMpc, setStatus, type ProjectFull, type Status } from "./api";
+import { defaultsKey, getDefaults, listLog, logKey, profilesKey, projectKey, projectsKey, putDefaults, searchMpc, setStatus, type ProjectFull, type Status } from "./api";
 import { ArtPicker, mpcKey, seedMpc, type Target } from "./ArtPicker";
 import { addCards, CardsPanel, deckLines } from "./CardsPanel";
 import { ExportDialog } from "./ExportDialog";
@@ -104,6 +104,8 @@ function Builder({ id }: { id: string }) {
     });
   const [sheetZoom, setSheetZoom] = useState(1);
   const [lookBack, setLookBack] = useState(false);
+  const [backNote, setBackNote] = useState<string | null>(null);
+  const [backError, setBackError] = useState<unknown>(null);
   const [deckBusy, setDeckBusy] = useState<unknown>(null);
   const project = ed.project;
   const qc = useQueryClient();
@@ -285,7 +287,13 @@ function Builder({ id }: { id: string }) {
 
   const pick = (image: ImageRef | null, everyLine: boolean) => {
     if (!picking) return;
-    if (picking.kind === "back") return ed.change((p) => ({ ...p, back: image }));
+    if (picking.kind === "back") {
+      // "New projects start with the back I pick": into the project's settings, and the default profile's.
+      const cardBack = everyLine ? settingForBack(image) : undefined;
+      ed.change((p) => ({ ...p, back: image, ...(cardBack !== undefined ? { settings: { ...p.settings, cardBack } } : {}) }));
+      if (cardBack !== undefined) void makeDefaultBack(cardBack);
+      return;
+    }
     const { card, face } = picking;
     ed.change((p) => ({
       ...p,
@@ -299,6 +307,19 @@ function Builder({ id }: { id: string }) {
     }));
   };
   const onPick = (card: PrintCard, face: "front" | "back") => setPicking({ kind: "face", card, face });
+  /** The card back new projects start with, saved in the default profile (made as "My defaults" when there's none). */
+  const makeDefaultBack = async (cardBack: string | null) => {
+    try {
+      const d = await getDefaults();
+      await putDefaults({ ...((d.settings as object | null) ?? {}), cardBack });
+      void qc.invalidateQueries({ queryKey: profilesKey });
+      void qc.invalidateQueries({ queryKey: defaultsKey });
+      setBackNote(cardBack ? "New projects will start with this card back." : "New projects will start with MPC Autofill's first card back.");
+    } catch (e) {
+      setBackNote(null);
+      setBackError(e);
+    }
+  };
   // On the backs: a double-faced card's back face, a card's own back, or else the card back.
   const onPickSheet = (card: PrintCard, face: "front" | "back" | "cardBack") => (face === "cardBack" ? setPicking({ kind: "back", current: project.back }) : onPick(card, face));
 
@@ -359,7 +380,7 @@ function Builder({ id }: { id: string }) {
             <Button variant="quiet" size="small" disabled={!ed.canRedo} onClick={ed.redo} title="Redo (Shift Ctrl or Cmd Z)">
               Redo
             </Button>
-            <Button size="small" variant="quiet" disabled={ed.save === "saved" || ed.save === "saving"} onClick={() => void ed.saveNow()} title="Yama saves each change a moment after it's made; this saves now">
+            <Button size="small" variant="quiet" disabled={ed.save === "saved" || ed.save === "saving" || ed.save === "conflict"} onClick={() => void ed.saveNow()} title="Yama saves each change a moment after it's made; this saves now">
               {ed.save === "saved" ? "Saved" : ed.save === "saving" ? "Saving…" : "Save now"}
             </Button>
             <Button onClick={() => setSharing(true)}>Share</Button>
@@ -405,19 +426,28 @@ function Builder({ id }: { id: string }) {
           {panels.cards ? (
             <section className="pp-panel pp-panel-cards" aria-label="Cards">
               <PanelHead title="Cards" onHide={() => showPanel("cards", false)} />
-              <CardsPanel project={project} change={ed.change} onPick={onPick} />
+              {/* The card back first, so it isn't below a hundred cards. */}
               <div className="pp-back">
                 <span className="pp-line-pics">
-                  <Button className="pp-line-pic" onClick={() => setPicking({ kind: "back", current: project.back })} title="Change the card back">
-                    <PrintImage image={project.back} name="Card back" />
-                  </Button>
-                  {project.back && <ZoomButton name="the card back" onClick={() => setLookBack(true)} className="is-small" />}
+                  <span className="pp-line-pic-wrap">
+                    <Button className="pp-line-pic" onClick={() => setPicking({ kind: "back", current: project.back })} title="Change the card back">
+                      <PrintImage image={project.back} name="Card back" />
+                    </Button>
+                    {project.back && <ZoomButton name="the card back" onClick={() => setLookBack(true)} className="is-small" />}
+                  </span>
                 </span>
                 <span className="pp-line-text">
                   <b>Card back</b>
                   <span className="small dim">{project.back ? sourceLine(project.back) : "None: backs print blank"}</span>
+                  {backNote && (
+                    <span className="small" role="status">
+                      {backNote}
+                    </span>
+                  )}
+                  {!!backError && <ErrorText error={backError} small />}
                 </span>
               </div>
+              <CardsPanel project={project} change={ed.change} onPick={onPick} />
             </section>
           ) : (
             <Button className="pp-panel-stub" onClick={() => showPanel("cards", true)} title="Show the cards panel">
@@ -436,7 +466,7 @@ function Builder({ id }: { id: string }) {
             <EmptyState variant="boxed">{printProblem(g, side === "front" ? "fronts" : "backs")}</EmptyState>
           ) : (
             <div className={["pp-page-scroll", sheetZoom > 1 && "is-zoomed"].filter(Boolean).join(" ")}>
-              <SheetPreview project={project} placed={placed} side={side} onPick={onPickSheet} label={`Sheet ${page + 1} of ${Math.max(1, pages.length)}, ${side === "front" ? "fronts" : "backs, as they print"}`} />
+              <SheetPreview project={project} placed={placed} side={side} onPick={onPickSheet} size={sheetZoom > 1 ? "large" : "small"} label={`Sheet ${page + 1} of ${Math.max(1, pages.length)}, ${side === "front" ? "fronts" : "backs, as they print"}`} />
             </div>
           )}
           {side === "back" && (

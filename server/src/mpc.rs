@@ -26,6 +26,9 @@ const MAX_LOOKUP: usize = 1000;
 /// Images offered for each card, best first by MPC Autofill's own ranking. It ranks by source,
 /// so the first dozen or so are often one maker's; 40 reaches the next makers' versions too.
 const PER_CARD: usize = 40;
+/// Images offered for one card when every printing is wanted (the picker's "Show all", Bryan, 8
+/// Dec 2026: "a way to search for a particular printing with MPC autofill"): a staple has hundreds.
+pub const WIDE_PER_CARD: usize = 400;
 /// Card backs offered: all MPC Autofill has (487 on 8 Dec 2026). Taking only the first 40, as for a
 /// card, left out whole makers' backs, Proxy the Gathering among them (Bryan, 8 Dec 2026: "We're
 /// missing a bunch of the backs from MPC autofill ... including the one that I like to use").
@@ -97,6 +100,9 @@ pub fn best_first(images: &[Image]) -> Vec<&Image> {
 #[derive(Deserialize)]
 struct ImagesBody {
     cards: Vec<String>,
+    /// One name, with every image MPC Autofill has of it (up to `WIDE_PER_CARD`), not its first 40.
+    #[serde(default)]
+    wide: bool,
     /// Token names: MPC Autofill files tokens apart from cards (the print builder's tokens).
     #[serde(default)]
     tokens: Vec<String>,
@@ -254,6 +260,16 @@ async fn details(http: &reqwest::Client, base: &str, ids: &[String]) -> AppResul
 /// The images MPC Autofill has for each card name (by its search key), best first. `kind` is
 /// its card type: "CARD", or "TOKEN" for tokens, which it indexes apart.
 pub async fn search(http: &reqwest::Client, base: &str, cards: &[String], kind: &str) -> AppResult<HashMap<String, Vec<Image>>> {
+    search_n(http, base, cards, kind, PER_CARD).await
+}
+
+/// The cache key of a name's images, `per` at most (the usual 40 keep their old key).
+fn card_key(base: &str, kind: &str, q: &str, per: usize) -> String {
+    if per == PER_CARD { format!("{base}\n{kind}\n{q}") } else { format!("{base}\n{kind}\n{per}\n{q}") }
+}
+
+/// `search`, with up to `per` images a name.
+async fn search_n(http: &reqwest::Client, base: &str, cards: &[String], kind: &str, per: usize) -> AppResult<HashMap<String, Vec<Image>>> {
     let mut found = HashMap::new();
     let mut wanted = Vec::new();
     let look = |found: &mut HashMap<String, Vec<Image>>, wanted: &mut Vec<String>| {
@@ -263,7 +279,7 @@ pub async fn search(http: &reqwest::Client, base: &str, cards: &[String], kind: 
             if found.contains_key(&q) || wanted.contains(&q) {
                 continue;
             }
-            match fresh(&cache.cards, &format!("{base}\n{kind}\n{q}")) {
+            match fresh(&cache.cards, &card_key(base, kind, &q, per)) {
                 Some(hit) => {
                     found.insert(q, hit);
                 }
@@ -284,7 +300,7 @@ pub async fn search(http: &reqwest::Client, base: &str, cards: &[String], kind: 
             let cache = lock();
             let mut left = Vec::new();
             for q in batch {
-                match fresh(&cache.cards, &format!("{base}\n{kind}\n{q}")) {
+                match fresh(&cache.cards, &card_key(base, kind, &q, per)) {
                     Some(hit) => {
                         found.insert(q.clone(), hit);
                     }
@@ -302,7 +318,7 @@ pub async fn search(http: &reqwest::Client, base: &str, cards: &[String], kind: 
         let v = post_json(http, format!("{base}/2/editorSearch/"), &json!({"queries": queries, "searchSettings": settings}), "image search").await?;
         let mut ids: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for q in &chunk {
-            let hits = v["results"][q.as_str()][kind].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).take(PER_CARD).collect()).unwrap_or_default();
+            let hits = v["results"][q.as_str()][kind].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).take(per).collect()).unwrap_or_default();
             ids.insert(q, hits);
         }
         let all: Vec<String> = ids.values().flatten().cloned().collect();
@@ -312,7 +328,7 @@ pub async fn search(http: &reqwest::Client, base: &str, cards: &[String], kind: 
             let imgs: Vec<Image> = hits.iter().filter_map(|id| known.get(id).cloned()).collect();
             // "Nothing" isn't kept: a name MPC Autofill adds later, or a short answer, shows next time.
             if !imgs.is_empty() {
-                keep(&mut cache.cards, format!("{base}\n{kind}\n{q}"), imgs.clone());
+                keep(&mut cache.cards, card_key(base, kind, q, per), imgs.clone());
             }
             found.insert(q.to_string(), imgs);
         }
@@ -411,6 +427,22 @@ async fn images_route(State(st): State<AppState>, CurrentUser(user): CurrentUser
     if cards.len() + tokens.len() > MAX_NAMES {
         return Err(AppError::BadRequest(format!("At most {MAX_NAMES} different cards at once.")));
     }
+    if body.wide {
+        // Every image of one name (the picker's Show all): one search, kept apart from the usual 40.
+        let (name, kind) = match (cards.as_slice(), tokens.as_slice()) {
+            ([c], []) => (c.clone(), "CARD"),
+            ([], [t]) => (t.clone(), "TOKEN"),
+            _ => return Err(AppError::BadRequest("Show all takes one card's name.".into())),
+        };
+        st.limits.mpc_images.check_user_n(&user, 1)?;
+        let found = tokio::time::timeout(DEADLINE, search_n(&st.http, MPCFILL, std::slice::from_ref(&name), kind, WIDE_PER_CARD)).await.map_err(|_| upstream("image search", "took too long"))??;
+        let list = found.get(&query(&name)).cloned().unwrap_or_default();
+        let group = if kind == "CARD" { "cards" } else { "tokens" };
+        let mut v = json!({"cards": {}, "tokens": {}, "cardbacks": [], "source": "MPC Autofill (mpcfill.com)", "fetched_at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)});
+        v[group][&name] = json!(list);
+        add_picks(&st.pool, &mut v).await?;
+        return Ok(Json(v));
+    }
     st.limits.mpc_images.check_user_n(&user, search_cost(MPCFILL, &body.cards, &body.tokens))?;
     let mut v = answer_in_time(&st.http, MPCFILL, &body.cards, &body.tokens, body.cardbacks).await?;
     add_picks(&st.pool, &mut v).await?;
@@ -507,6 +539,34 @@ mod tests {
             .route("/2/cardbacks/", post(|| async { Json(json!({"cardbacks": [BACK]})) }));
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         (base, searches)
+    }
+
+    #[tokio::test]
+    async fn a_wide_search_keeps_every_image_of_one_name_apart_from_the_usual_forty() {
+        let ids: Vec<String> = (0..90).map(|i| format!("1WideWideWideWideWide{i:04}")).collect();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let listed = ids.clone();
+        let app = axum::Router::new()
+            .route("/2/sources/", axum_get(|| async { Json(json!({"results": {"1": {"pk": 1}}})) }))
+            .route("/2/editorSearch/", post(move || async move { Json(json!({"results": {"arcane signet": {"CARD": listed}}})) }))
+            .route(
+                "/2/cards/",
+                post(|Json(b): Json<Value>| async move {
+                    let mut results = serde_json::Map::new();
+                    for id in b["cardIdentifiers"].as_array().unwrap() {
+                        results.insert(id.as_str().unwrap().into(), json!({"name": "Arcane Signet (C21).png", "sourceVerbose": "Maker", "dpi": 1200, "sourceType": "Google Drive"}));
+                    }
+                    Json(json!({"results": results}))
+                }),
+            );
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let http = crate::routes::http_client();
+        let names = vec!["Arcane Signet".to_string()];
+        assert_eq!(search(&http, &base, &names, "CARD").await.unwrap()["arcane signet"].len(), PER_CARD);
+        assert_eq!(search_n(&http, &base, &names, "CARD", WIDE_PER_CARD).await.unwrap()["arcane signet"].len(), 90);
+        // The usual search still answers 40 from its own key.
+        assert_eq!(search(&http, &base, &names, "CARD").await.unwrap()["arcane signet"].len(), PER_CARD);
     }
 
     #[tokio::test]

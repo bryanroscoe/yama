@@ -436,13 +436,14 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         }
         cards.push(card);
     }
-    let back = answer
-        .as_ref()
-        .and_then(|a| a["cardbacks"].as_array().and_then(|l| l.first()).cloned())
-        .and_then(|v| serde_json::from_value::<Image>(v).ok())
-        .map(|i| image_json(&i))
-        .unwrap_or(Value::Null);
     let settings = print::profiles::default_settings(pool, &user.id).await?.unwrap_or_else(|| json!({}));
+    // The card back: the one the default profile names (`cardBack`, types.ts), else MPC Autofill's first.
+    let backs: Vec<Image> = answer.as_ref().and_then(|a| a["cardbacks"].as_array()).map(|l| l.iter().filter_map(|v| serde_json::from_value::<Image>(v.clone()).ok()).collect()).unwrap_or_default();
+    let back = match settings["cardBack"].as_str() {
+        Some("magic") => json!({"src": "scryfall", "id": MAGIC_BACK_ID, "face": "front", "picked": true}),
+        Some(id) => backs.iter().find(|b| b.id == id).map(image_json).unwrap_or_else(|| json!({"src": "mpc", "id": id})),
+        None => backs.first().map(image_json).unwrap_or(Value::Null),
+    };
     let (doc, copies) = print::clean_doc(&json!({"cards": cards, "back": back, "settings": settings}))?;
     match print::save(pool, &user.id, &id, &name, &doc, copies, Base::New, deck_id.as_deref()).await {
         // The same op_id sent twice at once: the other call made it.

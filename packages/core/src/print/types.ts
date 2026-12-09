@@ -42,6 +42,20 @@ export const MAGIC_BACK: ImageRef = { src: "scryfall", id: MAGIC_BACK_ID, face: 
 /** Whether a picture is Magic's own card back (MAGIC_BACK). */
 export const isMagicBack = (ref: ImageRef | null | undefined) => ref?.src === "scryfall" && ref.id === MAGIC_BACK_ID;
 
+/**
+ * The picture a `cardBack` setting names: Magic's own, or an MPC Autofill back (its details from
+ * `known`, MPC Autofill's list of backs, when it's there). Null for none.
+ */
+export function backFromSetting(v: string | null | undefined, known: { id: string; name?: string; source?: string; dpi?: number | null }[] = []): ImageRef | null {
+  if (v === "magic") return MAGIC_BACK;
+  if (!v || !/^[A-Za-z0-9_-]{20,80}$/.test(v)) return null;
+  const k = known.find((b) => b.id === v);
+  return { src: "mpc", id: v, ...(k ? { name: k.name, source: k.source, dpi: k.dpi ?? null } : {}) };
+}
+
+/** A card back as a `cardBack` setting: Magic's own or an MPC Autofill back; null for others (an upload stays in one browser). */
+export const settingForBack = (ref: ImageRef | null | undefined): string | null => (isMagicBack(ref) ? "magic" : ref?.src === "mpc" ? ref.id : null);
+
 export type MpcRef = Extract<ImageRef, { src: "mpc" }>;
 export type ScryfallRef = Extract<ImageRef, { src: "scryfall" }>;
 export type UploadRef = Extract<ImageRef, { src: "upload" }>;
@@ -217,6 +231,12 @@ export interface PrintSettings {
   roundCorners: boolean;
   /** The project's name and "sheet 2 of 5, fronts" small in the bottom margin. */
   pageLabels: boolean;
+  /**
+   * The card back new projects start with (kept in the default profile): "magic" for Magic's own
+   * (MAGIC_BACK), an MPC Autofill back by its Drive id, or null for MPC Autofill's first. Bryan, 8
+   * Dec 2026: "Need to be able to set the default back easily".
+   */
+  cardBack: string | null;
 }
 
 export interface PrintProject {
@@ -287,6 +307,7 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   skip: [],
   roundCorners: true,
   pageLabels: true,
+  cardBack: null,
 };
 
 export function newProject(name = "Untitled proxies"): PrintProject {
@@ -410,6 +431,7 @@ export function cleanSettings(v: unknown): PrintSettings {
     skip: Array.isArray(o.skip) ? [...new Set(o.skip.filter((x): x is number => typeof x === "number" && Number.isInteger(x) && x >= 0 && x < 400))].sort((a, b) => a - b) : [],
     roundCorners: typeof o.roundCorners === "boolean" ? o.roundCorners : d.roundCorners,
     pageLabels: typeof o.pageLabels === "boolean" ? o.pageLabels : d.pageLabels,
+    cardBack: o.cardBack === "magic" || isDriveId(o.cardBack) ? o.cardBack : null,
   };
 }
 

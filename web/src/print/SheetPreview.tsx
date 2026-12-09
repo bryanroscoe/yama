@@ -26,6 +26,7 @@ export function SheetPreview({
   side,
   onPick,
   label,
+  size = "small",
 }: {
   project: PrintProject;
   placed: Placed[];
@@ -33,6 +34,8 @@ export function SheetPreview({
   /** A slot pressed: which of the card's pictures it shows ("cardBack": the project's card back). */
   onPick?: (card: PrintCard, face: "front" | "back" | "cardBack") => void;
   label: string;
+  /** "large" when the sheet is zoomed in: the larger previews, so the cards stay sharp. */
+  size?: "small" | "large";
 }) {
   const s = project.settings;
   const g = grid(s);
@@ -77,7 +80,7 @@ export function SheetPreview({
         // back (a back face behind it, or a back of its own), else the project's card back.
         const which = side === "front" ? pl.face : pl.face === "front" && !backFaceBeside(pl.card, s) && (pl.card.backName || pl.card.back) ? "back" : "cardBack";
         const style = { left: pct(clip.x / W), top: pct(clip.y / H), width: pct(clip.w / W), height: pct(clip.h / H) };
-        const picture = <PrintImage image={face} name={side === "back" && !face ? "Card back" : name} className={`pp-slot-img${turned ? " is-turned" : ""}`} style={img} />;
+        const picture = <PrintImage image={face} size={size} name={side === "back" && !face ? "Card back" : name} className={`pp-slot-img${turned ? " is-turned" : ""}`} style={img} />;
         const key = `${pl.card.id}-${pl.copy}-${pl.face}`;
         return onPick ? (
           <Button key={key} className="pp-slot" style={style} onClick={() => onPick(pl.card, which)} title={`${name}: change its picture`}>

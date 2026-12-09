@@ -78,3 +78,26 @@ describe("the cut line on the sheet", () => {
     expect(cutRadius({ ...DEFAULT_SETTINGS, registration: "silhouette", roundCorners: false })).toBe(0);
   });
 });
+
+describe("the default card back", () => {
+  it("reads and writes the setting: Magic's own, an MPC Autofill back, or none", async () => {
+    const { backFromSetting, cleanSettings, settingForBack } = await import("@yama/core/print");
+    expect(backFromSetting("magic")).toEqual(MAGIC_BACK);
+    expect(backFromSetting(DRIVE, [{ id: DRIVE, name: "Proxy The Gathering.png", source: "JuxT Cardbacks", dpi: 1210 }])).toEqual({ src: "mpc", id: DRIVE, name: "Proxy The Gathering.png", source: "JuxT Cardbacks", dpi: 1210 });
+    expect(backFromSetting(DRIVE)).toEqual({ src: "mpc", id: DRIVE });
+    expect(backFromSetting(null)).toBeNull();
+    expect(backFromSetting("not an id")).toBeNull();
+    expect(settingForBack(MAGIC_BACK)).toBe("magic");
+    expect(settingForBack({ src: "mpc", id: DRIVE })).toBe(DRIVE);
+    expect(settingForBack({ src: "upload", key: "a".repeat(64) })).toBeNull();
+    expect(cleanSettings({ cardBack: "magic" }).cardBack).toBe("magic");
+    expect(cleanSettings({ cardBack: "javascript:alert(1)" }).cardBack).toBeNull();
+  });
+});
+
+describe("upscaling a picture of unknown resolution", () => {
+  it("says it's measured when printing, not that it's sharp enough", () => {
+    const p = { ...newProject("t"), cards: [{ id: "x", name: "x", count: 1, front: { src: "mpc" as const, id: DRIVE, dpi: null } }] };
+    expect(upscaleSummary(p)).toBe("1 picture of unknown resolution is measured when printing.");
+  });
+});

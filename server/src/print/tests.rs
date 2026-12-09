@@ -440,3 +440,15 @@ async fn logs_prints_once_each_with_notes_afterwards() {
     let (_, log) = testutil::send(&app, Method::GET, "/api/print/log", Some(&token), None).await;
     assert_eq!(log["entries"][0]["project_name"], "Blue");
 }
+
+#[test]
+fn the_default_card_back_is_magics_own_or_a_drive_id_and_nothing_else() {
+    // A Drive id is longer than other settings' 32-character words.
+    assert_eq!(clean_settings(Some(&json!({"cardBack": BACK}))).unwrap()["cardBack"], BACK);
+    assert_eq!(clean_settings(Some(&json!({"cardBack": "magic"}))).unwrap()["cardBack"], "magic");
+    assert_eq!(clean_settings(Some(&json!({"cardBack": null}))).unwrap()["cardBack"], Value::Null);
+    assert!(clean_settings(Some(&json!({"cardBack": "https://example.com/back.png"}))).is_err());
+    assert!(clean_settings(Some(&json!({"cardBack": "short"}))).is_err());
+    // Other settings keep their limit.
+    assert!(clean_settings(Some(&json!({"page": BACK}))).is_err());
+}

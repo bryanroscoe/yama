@@ -50,7 +50,7 @@ export function ZoomView({ image, name, facts }: { image: ImageRef; name: string
       <p className="small dim">{facts ?? sourceLine(image)}</p>
       {/* Double-click (or tap twice) to go in a step, or back to the whole card from the closest. */}
       <div className="pp-zoom-view" style={{ "--pp-zoom": zoom } as CSSProperties} onDoubleClick={() => setZoom((z) => (z >= ZOOMS[ZOOMS.length - 1]! ? 1 : stepZoom(z, 1)))}>
-        {src ? <img className="pp-zoom-img" src={src} alt={name} decoding="async" referrerPolicy="no-referrer" /> : <p className="small dim">{src === null ? "This upload isn't in this browser." : "Loading…"}</p>}
+        {src ? <img className={["pp-zoom-img", zoom === 1 && "is-fit"].filter(Boolean).join(" ")} src={src} alt={name} decoding="async" referrerPolicy="no-referrer" /> : <p className="small dim">{src === null ? "This upload isn't in this browser." : "Loading…"}</p>}
       </div>
     </div>
   );

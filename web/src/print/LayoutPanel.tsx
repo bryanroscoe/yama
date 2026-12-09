@@ -106,17 +106,25 @@ export function upscaleSummary(p: PrintProject): string {
   const refs = imagesNeeded(p, "duplex");
   if (!refs.length) return "";
   const by = new Map<Upscale, number>();
+  // A picture of unknown resolution (an order.xml import) is measured when printing.
+  let unknown = 0;
   for (const r of refs) {
     const dpi = pictureDpi(r);
-    const how = dpi ? upscaleFor(dpi, p.settings) : "none";
+    if (!dpi) {
+      unknown++;
+      continue;
+    }
+    const how = upscaleFor(dpi, p.settings);
     by.set(how, (by.get(how) ?? 0) + 1);
   }
   const n = (k: number) => `${k} ${k === 1 ? "picture" : "pictures"}`;
   const none = by.get("none") ?? 0;
+  const later = unknown ? ` ${n(unknown)} of unknown resolution ${unknown === 1 ? "is" : "are"} measured when printing.` : "";
   if (p.settings.upscale === "off") return "Upscaling is off: pictures print as they are.";
   if (none === refs.length) return `All ${n(refs.length)} in this project are already ${p.settings.dpi} dpi or sharper: none needs upscaling, by AI or otherwise.`;
+  if (!by.get("ai") && !by.get("lanczos") && !by.get("bicubic")) return `${none ? `${n(none)} already ${p.settings.dpi} dpi or sharper.` : ""}${later}`.trim();
   const parts = (["ai", "lanczos", "bicubic"] as const).filter((k) => by.get(k)).map((k) => `${n(by.get(k)!)} with ${UPSCALE_WORDS[k]}`);
-  return `In this project: ${parts.join(", ")}${none ? `; ${n(none)} already sharp enough` : ""}.`;
+  return `In this project: ${parts.join(", ")}${none ? `; ${n(none)} already sharp enough` : ""}.${later}`;
 }
 
 const ORDER_WORDS: Record<ImageOrder, string> = { quality: "Best quality", popular: "Most picked on Yama", mpc: "MPC Autofill's order" };
@@ -135,15 +143,16 @@ interface Draft {
   settings: unknown;
 }
 
-function ProfileForm({ draft, onDone }: { draft: Draft; onDone: () => void }) {
+/** `onDone` gets the draft once saved, nothing when cancelled. */
+function ProfileForm({ draft, onDone }: { draft: Draft; onDone: (saved?: Draft) => void }) {
   const qc = useQueryClient();
   const [d, setD] = useState(draft);
   const save = useMutation({
-    mutationFn: () => putProfile(d.id, { name: d.name.trim(), printer: d.printer.trim(), paper: d.paper.trim(), notes: d.notes, default: d.default, settings: { ...(d.settings as object), profileId: null } }),
+    mutationFn: () => putProfile(d.id, { name: d.name.trim(), printer: d.printer.trim(), paper: d.paper.trim(), notes: d.notes, default: d.default, settings: { ...(d.settings as object), sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null } }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: profilesKey });
       void qc.invalidateQueries({ queryKey: defaultsKey });
-      onDone();
+      onDone(d);
     },
   });
   const text = (key: "name" | "printer" | "paper", label: string, max: number) => (
@@ -172,7 +181,7 @@ function ProfileForm({ draft, onDone }: { draft: Draft; onDone: () => void }) {
         <Button type="submit" size="small" variant="primary" disabled={save.isPending || !d.name.trim()}>
           Save profile
         </Button>
-        <Button size="small" variant="quiet" onClick={onDone}>
+        <Button size="small" variant="quiet" onClick={() => onDone()}>
           Cancel
         </Button>
       </ActionBar>
@@ -231,7 +240,15 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
         </ul>
       )}
       {draft ? (
-        <ProfileForm key={draft.nonce} draft={draft} onDone={() => setDraft(null)} />
+        <ProfileForm
+          key={draft.nonce}
+          draft={draft}
+          onDone={(saved) => {
+            setDraft(null);
+            // Saved from this sheet's settings: the project now follows that profile.
+            if (saved && saved.settings === s) set((x) => ({ ...x, profileId: saved.id }), "profile");
+          }}
+        />
       ) : (
         <ActionBar>
           <Button size="small" onClick={() => setDraft({ nonce: Date.now(), id: newProfileId(), name: "", printer: "", paper: "", notes: "", default: !profiles.length, settings: s })}>
@@ -386,10 +403,13 @@ export function ProfileBar({ settings: s, set }: { settings: PrintSettings; set:
   const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
   const profiles = q.data?.profiles ?? [];
   const same = matchingProfile(s, profiles);
-  // What the settings came from: the profile last used, else the default one.
-  const base = profiles.find((p) => p.id === s.profileId) ?? profiles.find((p) => p.default) ?? null;
+  // What the settings came from: the profile last used. A project that names none (Yama's own
+  // settings, or one made before profiles) is offered the default to go back to, never to overwrite.
+  const base = profiles.find((p) => p.id === s.profileId) ?? null;
+  const fallback = base ? null : (profiles.find((p) => p.default) ?? null);
   const save = useMutation({
-    mutationFn: (p: Profile) => putProfile(p.id, { name: p.name, printer: p.printer, paper: p.paper, notes: p.notes, default: p.default, settings: { ...s, profileId: null } }),
+    // A profile holds the printer's settings: the project's own order and empty slots stay the project's.
+    mutationFn: (p: Profile) => putProfile(p.id, { name: p.name, printer: p.printer, paper: p.paper, notes: p.notes, default: p.default, settings: { ...s, sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null } }),
     onSuccess: (_, p) => {
       void qc.invalidateQueries({ queryKey: profilesKey });
       void qc.invalidateQueries({ queryKey: defaultsKey });
@@ -420,6 +440,17 @@ export function ProfileBar({ settings: s, set }: { settings: PrintSettings; set:
             </Button>
           </ActionBar>
         </>
+      ) : fallback ? (
+        <>
+          <p className="small">These settings aren't one of your print profiles.</p>
+          <ActionBar>
+            <Button size="small" onClick={() => putBack(fallback)}>
+              Reset to {fallback.name} (your default)
+            </Button>
+          </ActionBar>
+        </>
+      ) : profiles.length ? (
+        <p className="small dim">These settings aren't one of your print profiles.</p>
       ) : (
         <p className="small dim">No print profile yet. Save these settings as one under Print profiles, and new projects start with it.</p>
       )}
@@ -643,7 +674,7 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
       <Details label="Pictures" className="pp-group">
         <Segmented label="Resolution (dots per inch)" value={s.dpi} options={DPIS.map((d) => [d, String(d)] as const)} onChange={field("dpi")} />
         <p className="small dim">1200 is MPC Autofill's sharpest; 600 or 800 prints the same on most home printers and makes a much smaller file.</p>
-        <Segmented label="Pictures below that resolution" value={s.upscale} options={UPSCALE_OPTIONS} onChange={field("upscale")} />
+        <Segmented label="Pictures below that resolution" className="is-grid2" value={s.upscale} options={UPSCALE_OPTIONS} onChange={field("upscale")} />
         <dl className="pp-upscalers small">
           {UPSCALE_OPTIONS.map(([k, label]) => (
             <div key={k} className={k === s.upscale ? "is-chosen" : undefined}>

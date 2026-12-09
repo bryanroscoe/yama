@@ -6,7 +6,7 @@ import { imageKey, isMagicBack, isOdd, MAGIC_BACK, qualityOf, rankImages, type I
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
 import { Button, CheckRow, Dialog, EmptyState, ErrorText, Field, Loading, Segmented, StatusPill } from "../components/ui";
-import { getPrintings, printingsKey, searchMpc, type MpcAnswer, type Printing } from "./api";
+import { getPrintings, MPC_PER_CARD, printingsKey, searchMpc, searchMpcWide, type MpcAnswer, type Printing } from "./api";
 import { fromMpc } from "./fill";
 import { putUpload, sourceLine, uploadDpi } from "./images";
 import { PrintImage } from "./PrintImage";
@@ -66,8 +66,25 @@ export function narrows(img: Pick<MpcImage, "name" | "source" | "tags">, typed: 
 const MAGIC_BACK_WORDS = "magic the gathering official real wizards card back";
 
 /** One of MPC Autofill's images: its resolution, tags, holo stamp (looked at as it shows) and how many on Yama picked it. */
-function MpcChoice({ img, asked, current, onPick, onLook }: { img: MpcImage; asked: string; current: ImageRef | null; onPick: (r: ImageRef) => void; onLook: (l: Look) => void }) {
-  const stamp = useStamp(img.id);
+function MpcChoice({
+  img,
+  asked,
+  current,
+  onPick,
+  onLook,
+  back = false,
+  isDefault = false,
+}: {
+  img: MpcImage;
+  asked: string;
+  current: ImageRef | null;
+  onPick: (r: ImageRef) => void;
+  onLook: (l: Look) => void;
+  /** A card back: not looked at for a holo stamp (backs have none, and hundreds would be fetched). */
+  back?: boolean;
+  isDefault?: boolean;
+}) {
+  const stamp = useStamp(img.id, !back);
   const ref = fromMpc(img, true);
   const tags = (img.tags ?? []).filter((t) => t !== "Upscaled Scan").slice(0, 3);
   // The file's own name when it says more than the card's (a set code, an artist, "borderless").
@@ -87,7 +104,8 @@ function MpcChoice({ img, asked, current, onPick, onLook }: { img: MpcImage; ask
           <QualityPill image={ref} />
           {stamp === true && <StatusPill tone="warn">Holo stamp</StatusPill>}
           {stamp === false && <StatusPill tone="good">No stamp</StatusPill>}
-          {isOdd(img) && <StatusPill>Other art</StatusPill>}
+          {!back && isOdd(img) && <StatusPill>Other art</StatusPill>}
+          {isDefault && <StatusPill>Your default</StatusPill>}
         </>
       }
     />
@@ -114,7 +132,7 @@ function MpcChoices({
   current: ImageRef | null;
   onPick: (r: ImageRef) => void;
   backs?: boolean;
-  settings: Pick<PrintSettings, "imageOrder" | "avoidStamp">;
+  settings: Pick<PrintSettings, "imageOrder" | "avoidStamp" | "cardBack">;
   onLook: (l: Look) => void;
 }) {
   const [asked, setAsked] = useState(name.trim());
@@ -132,14 +150,28 @@ function MpcChoices({
     },
     staleTime: 30 * 60_000,
   });
-  // Re-ranked as stamps come in, so a stamp-free image moves up.
-  useStamp(null);
-  const all: MpcImage[] = q.data ?? [];
-  const list = rankImages(all, order, { avoidStamp: settings.avoidStamp, stamp: (id) => knownStamp(id) ?? undefined }).filter(
-    (img) => (!noStamp || knownStamp(img.id) !== true) && (!sharpest || (img.dpi ?? 0) >= 1150) && narrows(img, narrow),
+  // Show all: every image of the name (up to 400), for finding one printing among a staple's hundreds.
+  const [wide, setWide] = useState(false);
+  const w = useQuery({
+    queryKey: ["print-mpc-wide", token ? "token" : "card", asked.toLowerCase()],
+    queryFn: async () => {
+      const a = await searchMpcWide(asked, token);
+      return (token ? a.tokens?.[asked] : a.cards[asked]) ?? [];
+    },
+    enabled: wide && !backs,
+    staleTime: 30 * 60_000,
+  });
+  // Re-ranked as stamps come in, so a stamp-free image moves up. Card backs aren't looked at.
+  useStamp(null, !backs);
+  const all: MpcImage[] = (wide && w.data) || q.data || [];
+  // Up to this many tiles at first: MPC Autofill has hundreds of card backs.
+  const [shown, setShown] = useState(120);
+  const list = rankImages(all, order, { avoidStamp: settings.avoidStamp && !backs, stamp: (id) => knownStamp(id) ?? undefined }).filter(
+    (img) => (backs || !noStamp || knownStamp(img.id) !== true) && (!sharpest || (img.dpi ?? 0) >= 1150) && narrows(img, narrow),
   );
   // Card backs: Magic's own first (from Scryfall: MPC Autofill has none), while the filter fits it.
   const magic = backs && narrows({ name: MAGIC_BACK_WORDS, source: "Scryfall", tags: [] }, narrow);
+  const isDefault = (id: string) => settings.cardBack === id;
   return (
     <>
       {!backs && (
@@ -156,24 +188,11 @@ function MpcChoices({
           <Button type="submit">Search</Button>
         </form>
       )}
-      {magic && (
-        <ul className="pp-choices">
-          <Choice
-            image={MAGIC_BACK}
-            name="Official Magic card back"
-            chosen={isMagicBack(current)}
-            onPick={() => onPick(MAGIC_BACK)}
-            onLook={onLook}
-            facts="Official Magic card back, from Scryfall, 300 dpi"
-            pills={<StatusPill tone="good">Official</StatusPill>}
-          />
-        </ul>
-      )}
       {q.isPending ? (
         <Loading small>Asking MPC Autofill…</Loading>
       ) : q.error ? (
         <ErrorText error={q.error} retry={() => void q.refetch()} small />
-      ) : !all.length ? (
+      ) : !all.length && !backs ? (
         <EmptyState variant="compact">MPC Autofill has no image of {asked}. Try Scryfall, another name, or upload one.</EmptyState>
       ) : (
         <>
@@ -196,27 +215,58 @@ function MpcChoices({
                 ))}
               </select>
             </Field>
-            <CheckRow checked={noStamp} onChange={(e) => setNoStamp(e.target.checked)}>
-              No holo stamp
-            </CheckRow>
+            {!backs && (
+              <CheckRow checked={noStamp} onChange={(e) => setNoStamp(e.target.checked)}>
+                No holo stamp
+              </CheckRow>
+            )}
             <CheckRow checked={sharpest} onChange={(e) => setSharpest(e.target.checked)}>
               1200 dpi only
             </CheckRow>
           </div>
-          {list.length ? (
+          {list.length || magic ? (
             <ul className="pp-choices">
-              {list.map((img) => (
-                <MpcChoice key={img.id} img={img} asked={asked} current={current} onPick={onPick} onLook={onLook} />
+              {magic && (
+                <Choice
+                  image={MAGIC_BACK}
+                  name="Official Magic card back"
+                  chosen={isMagicBack(current)}
+                  onPick={() => onPick(MAGIC_BACK)}
+                  onLook={onLook}
+                  facts="Official Magic card back, from Scryfall, 300 dpi"
+                  pills={
+                    <>
+                      <StatusPill tone="good">Official</StatusPill>
+                      {isDefault("magic") && <StatusPill>Your default</StatusPill>}
+                    </>
+                  }
+                />
+              )}
+              {list.slice(0, shown).map((img) => (
+                <MpcChoice key={img.id} img={img} asked={asked} current={current} onPick={onPick} onLook={onLook} back={backs} isDefault={isDefault(img.id)} />
               ))}
             </ul>
           ) : (
             <EmptyState variant="compact">None of its {all.length} images fit those filters.</EmptyState>
           )}
+          {list.length > shown && (
+            <Button size="small" onClick={() => setShown((n) => n + 120)}>
+              Show more ({list.length - shown} left)
+            </Button>
+          )}
           {!backs && (
             <p className="small dim">
-              To find a printing, type its set code, artist or frame (borderless, showcase) in the filter: MPC Autofill's makers often put them in the file name.
+              To find a printing, type its set code, artist or frame (borderless, showcase) in the filter: MPC Autofill's makers often put them in the file name.{" "}
+              {!wide && all.length >= MPC_PER_CARD && (
+                <Button size="small" variant="quiet" onClick={() => setWide(true)}>
+                  Search all of its images
+                </Button>
+              )}
+              {wide && w.isFetching && <Loading small>Asking MPC Autofill for every image of {asked}…</Loading>}
+              {wide && w.data && `All ${w.data.length} of its images.`}
             </p>
           )}
+          {wide && !!w.error && <ErrorText error={w.error} retry={() => void w.refetch()} small />}
         </>
       )}
     </>
@@ -297,7 +347,7 @@ function UploadChoice({ onPick, card }: { onPick: (r: ImageRef) => void; card: {
 
 /**
  * The picker. `onPick` gets the picture and, for a card's face, whether to use it on every line
- * of the same card.
+ * of the same card; for the card back, whether new projects start with it too.
  */
 export function ArtPicker({
   target,
@@ -336,13 +386,18 @@ export function ArtPicker({
             <PrintImage image={current} name={name} size="large" />
           </Button>
         ) : (
-          <PrintImage image={current} name={name} size="large" className="pp-picker-current" />
+          <PrintImage image={current} name={name} size="large" className="pp-picker-none" />
         )}
         <div className="pp-picker-now">
           <p className="small dim">{current ? sourceLine(current) : isBack ? "No card back: the sheets print fronts only, and double-faced cards their own backs." : "No picture yet."}</p>
           {card && (
             <CheckRow checked={everyLine} onChange={(e) => setEveryLine(e.target.checked)}>
               Use for every {name} in this project
+            </CheckRow>
+          )}
+          {isBack && (
+            <CheckRow checked={everyLine} onChange={(e) => setEveryLine(e.target.checked)}>
+              New projects start with the back I pick (saved in your default print profile)
             </CheckRow>
           )}
           {isBack && current && (

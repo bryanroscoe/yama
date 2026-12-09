@@ -217,10 +217,35 @@ describe("the print builder", () => {
     }
   });
 
+  it("makes a card back the one new projects start with", async () => {
+    client.setQueryData(["print-mpc-backs"], [{ id: "k".repeat(25), name: "Proxy The Gathering.png", source: "JuxT Cardbacks", dpi: 1210, size: null, ext: "png" }]);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await show("/print/p1");
+      await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+      await act(async () => (host.querySelector(".pp-back .pp-line-pic") as HTMLButtonElement).click());
+      await settled(() => expect(document.body.textContent).toContain("New projects start with the back I pick"));
+      await act(async () => (document.querySelector('[role=dialog] input[type=checkbox]') as HTMLInputElement).click());
+      // Magic's own, first in the list.
+      await act(async () => (document.querySelector("[role=dialog] .pp-choice") as HTMLButtonElement).click());
+      await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/defaults" && i?.method === "PUT")).toBe(true));
+      const put = mock.api.mock.calls.find(([p, i]) => p === "/api/print/defaults" && i?.method === "PUT")!;
+      expect(put[1].json.settings.cardBack).toBe("magic");
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")).toBe(true));
+      const saved = mock.api.mock.calls.find(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")!;
+      expect(saved[1].json.doc.back.id).toBe("0aeebaf5-8c7d-4636-9e82-8c27447861f7");
+      expect(saved[1].json.doc.settings.cardBack).toBe("magic");
+      expect(document.body.textContent).toContain("New projects will start with this card back.");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("opens the picture picker and the print dialog", async () => {
     await show("/print/p1");
     await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
-    await act(async () => (host.querySelector(".pp-line-pic") as HTMLButtonElement).click());
+    await act(async () => (host.querySelector(".pp-lines .pp-line-pic") as HTMLButtonElement).click());
     await settled(() => expect(document.body.textContent).toContain("Picture for Sol Ring"));
     expect(document.body.textContent).toContain("Use for every Sol Ring in this project");
     await act(async () => button("Close").click());

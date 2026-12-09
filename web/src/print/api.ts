@@ -179,5 +179,9 @@ export interface MpcAnswer {
 /** MPC Autofill takes 1,224 different names in one search (server/src/mpc.rs). */
 export const MPC_NAMES = 1224;
 
+/** Every image MPC Autofill has of one name (up to 400), not its usual first 40: the picker's Show all. */
+export const searchMpcWide = (name: string, token: boolean) => api<MpcAnswer>("/api/mpc/images", { method: "POST", json: { cards: token ? [] : [name], tokens: token ? [name] : [], wide: true } });
+/** The usual answer holds at most this many images a name (server/src/mpc.rs `PER_CARD`). */
+export const MPC_PER_CARD = 40;
 export const searchMpc = (cards: string[], tokens: string[] = [], cardbacks = false) =>
   api<MpcAnswer>("/api/mpc/images", { method: "POST", json: { cards: cards.slice(0, MPC_NAMES), tokens: tokens.slice(0, Math.max(0, MPC_NAMES - cards.length)), cardbacks } });
