@@ -561,7 +561,17 @@ impl LabWorker {
     }
 
     pub async fn run(self: Arc<Self>) {
+        let mut returns_checked: Option<std::time::Instant> = None;
         loop {
+            // Once a minute: routed runs whose workers went quiet come back to this worker.
+            if returns_checked.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
+                returns_checked = Some(std::time::Instant::now());
+                match super::remote::return_stalled(&self.pool).await {
+                    Ok(back) if !back.is_empty() => self.wake.notify_one(),
+                    Ok(_) => {}
+                    Err(e) => tracing::error!(error = %e, "lab: checking routed runs for quiet workers failed; trying again shortly"),
+                }
+            }
             if let Err(e) = self.finish_complete().await {
                 tracing::error!(error = %e, "lab: finishing runs whose games are all in failed; trying again shortly");
             }
@@ -793,7 +803,7 @@ impl LabWorker {
                 "UPDATE lab_experiments SET status = 'running', started_at = IFNULL(started_at, ?),
                     updated_at = CASE WHEN status = 'queued' THEN ? ELSE updated_at END
                  WHERE id = ? AND status IN ('queued','running')
-                 AND (? OR NOT EXISTS (SELECT 1 FROM lab_execution_runs r WHERE r.experiment_id = lab_experiments.id AND r.comparison = 0))",
+                 AND (? OR NOT EXISTS (SELECT 1 FROM lab_execution_runs r WHERE r.experiment_id = lab_experiments.id AND r.comparison = 0 AND r.returned_at IS NULL))",
             )
             .bind(&stamp)
             .bind(&stamp)
@@ -824,7 +834,7 @@ impl LabWorker {
     /// own build.
     async fn replay_split_pods(&self, build: &Build) -> AppResult<()> {
         let active: HashSet<String> =
-            sqlx::query_scalar("SELECT id FROM lab_experiments WHERE status IN ('queued','running') AND NOT EXISTS (SELECT 1 FROM lab_execution_runs r WHERE r.experiment_id=lab_experiments.id AND r.comparison=0)").fetch_all(&self.pool).await?.into_iter().collect();
+            sqlx::query_scalar("SELECT id FROM lab_experiments WHERE status IN ('queued','running') AND NOT EXISTS (SELECT 1 FROM lab_execution_runs r WHERE r.experiment_id=lab_experiments.id AND r.comparison=0 AND r.returned_at IS NULL)").fetch_all(&self.pool).await?.into_iter().collect();
         let todo: Vec<String> = {
             let mut inner = lock(&self.inner);
             inner.build_checked.retain(|id| active.contains(id));
@@ -948,7 +958,7 @@ impl LabWorker {
             // Games put back after the machine cut them short come after the rest.
             let rows: Vec<(String, String, i64, bool)> = sqlx::query_as(
                 "SELECT game, spec, attempts, retried FROM lab_experiment_games WHERE experiment_id = ? AND engine = ? AND result IS NULL
-                 AND (engine != 'phase' OR NOT EXISTS (SELECT 1 FROM lab_execution_runs r WHERE r.experiment_id=lab_experiment_games.experiment_id AND r.comparison=0)) ORDER BY retried, ord LIMIT ?",
+                 AND (engine != 'phase' OR NOT EXISTS (SELECT 1 FROM lab_execution_runs r WHERE r.experiment_id=lab_experiment_games.experiment_id AND r.comparison=0 AND r.returned_at IS NULL)) ORDER BY retried, ord LIMIT ?",
             )
             .bind(&id)
             .bind(engine)
@@ -1245,7 +1255,7 @@ const SPLIT_PODS: &str = "WITH b AS MATERIALIZED (
     UPDATE lab_experiment_games
     SET result = NULL, end_kind = NULL, finished_at = NULL, attempts = CASE WHEN attempts >= ? THEN attempts ELSE 0 END
     WHERE experiment_id = ? AND engine = 'phase'
-      AND NOT EXISTS (SELECT 1 FROM lab_execution_runs r WHERE r.experiment_id=lab_experiment_games.experiment_id AND r.comparison=0)
+      AND NOT EXISTS (SELECT 1 FROM lab_execution_runs r WHERE r.experiment_id=lab_experiment_games.experiment_id AND r.comparison=0 AND r.returned_at IS NULL)
       AND EXISTS (SELECT 1 FROM lab_experiments e WHERE e.id = lab_experiment_games.experiment_id AND e.status IN ('queued','running'))
       AND ord IN (
         SELECT x.ord FROM b x JOIN b p ON p.pod = x.pod AND p.ord != x.ord

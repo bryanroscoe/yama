@@ -3,6 +3,7 @@ import io
 import os
 from pathlib import Path
 import tempfile
+import time
 import unittest
 import urllib.error
 from unittest.mock import patch
@@ -100,6 +101,57 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(result["end"], "error")
             self.assertIn("RSS memory limit", result["error"])
             self.assertIsNone(result["winner"])
+
+
+class MachineTests(unittest.TestCase):
+    def test_new_key_stays_here_and_prints_only_its_hash(self):
+        import contextlib, hashlib, sys
+        with tempfile.TemporaryDirectory() as directory:
+            key_file = Path(directory) / "keys" / "worker-key"
+            out = io.StringIO()
+            argv = ["lab_worker.py", "--server", "https://example.invalid", "--token-file", str(key_file), "new-key"]
+            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(out):
+                worker.main()
+            key = key_file.read_text()
+            self.assertTrue(key.startswith("yama_pat_") and len(key) == 9 + 64)
+            self.assertEqual(key_file.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn(key, out.getvalue())
+            self.assertIn(hashlib.sha256(key.encode()).hexdigest(), out.getvalue())
+            # Never overwrites a key that is already there.
+            with patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(FileExistsError):
+                    worker.main()
+            self.assertEqual(key_file.read_text(), key)
+
+    def test_superseded_runtime_is_deleted_only_once_no_slot_holds_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            old_binary, old_cards = root / "yama-server-old", root / "card-data-old.json"
+            new_binary, new_cards = root / "yama-server-new", root / "card-data-new.json"
+            for path in (old_binary, old_cards, new_binary, new_cards):
+                path.write_bytes(b"x")
+            held = worker.Runtime(old_binary, old_cards)
+            worker.sweep_runtimes(root, {new_binary.name, new_cards.name})
+            self.assertTrue(old_binary.exists() and old_cards.exists())
+            held.close()
+            worker.sweep_runtimes(root, {new_binary.name, new_cards.name})
+            self.assertFalse(old_binary.exists() or old_cards.exists())
+            self.assertTrue(new_binary.exists() and new_cards.exists())
+
+    def test_spool_leftovers_go_after_a_day(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            old, fresh, pending = root / "a.stale", root / "b.partial", root / "c.pending"
+            for path in (old, fresh, pending):
+                path.write_text("{}")
+            two_days = time.time() - 2 * 86400
+            os.utime(old, (two_days, two_days))
+            os.utime(pending, (two_days, two_days))
+            worker.sweep_spool(root)
+            self.assertFalse(old.exists())
+            self.assertTrue(fresh.exists())
+            # An upload still owed is never swept.
+            self.assertTrue(pending.exists())
 
 
 if __name__ == "__main__":

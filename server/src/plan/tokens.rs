@@ -210,6 +210,51 @@ async fn create(State(st): State<AppState>, CurrentUser(user): CurrentUser, Json
     Ok(Json(CreatedKey { id, name, token, scopes, created_at: stamp, expires_at }))
 }
 
+/// Longest a worker key registered from the command line lasts.
+const MAX_WORKER_DAYS: i64 = 90;
+
+/// Register a `lab:worker:laptop` key for an admin from its SHA-256 alone (`yama-server user
+/// worker-key`, 2026-12-09). The worker machine makes the key itself (`tools/lab_worker.py
+/// new-key`), so the secret never leaves it: only the hash, which can't sign in, is carried here.
+/// The key works like one made with `POST /api/me/tokens` and shows in the account's key list.
+pub async fn register_worker_key(pool: &SqlitePool, email: &str, hash: &str, days: i64, name: &str) -> anyhow::Result<(String, String)> {
+    let hash = hash.trim().to_ascii_lowercase();
+    anyhow::ensure!(hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()), "--hash: a SHA-256 is 64 hex digits");
+    anyhow::ensure!((1..=MAX_WORKER_DAYS).contains(&days), "--days: a worker key lasts 1 to {MAX_WORKER_DAYS} days");
+    let name = name.trim();
+    anyhow::ensure!(!name.is_empty() && name.chars().count() <= 100, "--name: up to 100 characters");
+    let row: Option<(String, bool)> = sqlx::query_as("SELECT id, is_admin FROM users WHERE lower(email) = lower(?) AND disabled_at IS NULL")
+        .bind(email.trim())
+        .fetch_optional(pool)
+        .await?;
+    let Some((owner, is_admin)) = row else { anyhow::bail!("there's no account for {email} that is turned on") };
+    anyhow::ensure!(is_admin, "{email} isn't an admin: lab worker keys are admin-only");
+    let stamp = now();
+    let live: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM api_tokens WHERE owner_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)",
+    )
+    .bind(&owner)
+    .bind(&stamp)
+    .fetch_one(pool)
+    .await?;
+    anyhow::ensure!(live < MAX_LIVE, "{email} has {MAX_LIVE} keys that still work; revoke one first");
+    let taken: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM api_tokens WHERE token_hash = ?)").bind(&hash).fetch_one(pool).await?;
+    anyhow::ensure!(!taken, "that key is already registered; make a new one with `lab_worker.py new-key`");
+    let id = new_id();
+    let expires_at = time(Utc::now() + Duration::days(days));
+    sqlx::query("INSERT INTO api_tokens (id, owner_id, name, token_hash, scopes, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .bind(&id)
+        .bind(&owner)
+        .bind(name)
+        .bind(&hash)
+        .bind(serde_json::to_string(&["lab:worker:laptop"])?)
+        .bind(&stamp)
+        .bind(&expires_at)
+        .execute(pool)
+        .await?;
+    Ok((id, expires_at))
+}
+
 /// Revoke one of the caller's keys. Revoking twice keeps the first time; anyone else's id is a 404.
 async fn revoke(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>) -> AppResult<Json<KeyInfo>> {
     let done = sqlx::query("UPDATE api_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ? AND owner_id = ?")

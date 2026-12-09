@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Phase worker and execution controls. Standard-library-only, outbound HTTPS, one pod at a time."""
+"""Phase worker and execution controls. Standard-library-only, outbound HTTPS.
+
+One worker process plays one pod at a time; `work --slots N` runs N of them on one machine,
+sharing one downloaded runtime (docs/lab-workers.md, "A machine of your own")."""
 import argparse
+import fcntl
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import platform
+import secrets
 import signal
 import subprocess
 import sys
@@ -109,34 +114,93 @@ def host_platform():
     return system + "-" + machine
 
 
+def private_dir(path):
+    path = Path(path).resolve()
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(path, 0o700)
+    return path
+
+
+def runtime_key(remote):
+    """What identifies the server's runtime: a change means a deploy, and a new download."""
+    return (remote["binary"]["sha256"], remote["card_data"]["sha256"])
+
+
+class Runtime:
+    """The binary and card export one worker uses. A shared lock on each file says it is in use,
+    so another slot's cleanup (`sweep_runtimes`) never deletes a runtime a slot still plays on."""
+
+    def __init__(self, binary, cards):
+        self.binary, self.cards, self.holds = binary, cards, []
+        for path in (binary, cards):
+            handle = open(path, "rb")
+            fcntl.flock(handle, fcntl.LOCK_SH)
+            self.holds.append(handle)
+
+    def close(self):
+        for handle in self.holds:
+            handle.close()
+        self.holds = []
+
+
+def sweep_runtimes(directory, keep):
+    """Delete downloaded runtimes no worker holds any more (superseded by a deploy)."""
+    for path in list(directory.glob("yama-server-*")) + list(directory.glob("card-data-*.json")):
+        if path.name in keep or path.suffix == ".part":
+            continue
+        try:
+            with open(path, "rb") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                path.unlink()
+        except (BlockingIOError, FileNotFoundError):
+            pass  # In use by another slot, or already gone.
+
+
+def sweep_spool(root, days=1.0):
+    """Leftovers kept for diagnosis (a pod reassigned or cut short) go after a day."""
+    cutoff = time.time() - days * 86400
+    for path in list(root.glob("*.stale")) + list(root.glob("*.partial")) + list(root.glob("*.tmp")):
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+        except FileNotFoundError:
+            pass
+
+
 def prepare(api, args):
     started = time.monotonic()
     remote = api.request("/api/lab/workers/runtime")
     if remote.get("protocol") != 1:
         raise ValueError("Unsupported worker protocol")
-    root = Path(args.work_dir).resolve()
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(root, 0o700)
-    cards = Path(args.card_data).resolve() if args.card_data else root / ("card-data-" + remote["build"]["card_data"] + ".json")
-    if not cards.exists() or digest(cards) != remote["card_data"]["sha256"]:
-        if args.card_data:
-            raise ValueError("Configured card data differs from the server export")
-        api.download("card-data", cards, remote["card_data"])
-    binary = Path(args.binary).resolve() if args.binary else root / "yama-server"
-    if not args.binary:
-        if host_platform() != remote["platform"]:
-            raise ValueError("Build yama-server natively and pass --binary on this platform")
-        if not binary.exists() or digest(binary) != remote["binary"]["sha256"]:
-            api.download("binary", binary, remote["binary"])
-            binary.chmod(0o700)
+    root = private_dir(args.work_dir)
+    shared = private_dir(args.runtime_dir) if getattr(args, "runtime_dir", None) else root
+    # One slot downloads; the others wait here and then find the files already checked.
+    with open(shared / ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        cards = Path(args.card_data).resolve() if args.card_data else shared / ("card-data-" + remote["build"]["card_data"] + ".json")
+        if not cards.exists() or digest(cards) != remote["card_data"]["sha256"]:
+            if args.card_data:
+                raise ValueError("Configured card data differs from the server export")
+            api.download("card-data", cards, remote["card_data"])
+        binary = Path(args.binary).resolve() if args.binary else shared / ("yama-server-" + remote["binary"]["sha256"][:16])
+        if not args.binary:
+            if host_platform() != remote["platform"]:
+                raise ValueError("Build yama-server natively and pass --binary on this platform")
+            if not binary.exists() or digest(binary) != remote["binary"]["sha256"]:
+                api.download("binary", binary, remote["binary"])
+                binary.chmod(0o700)
+        runtime = Runtime(binary, cards)
+        if not args.binary and not args.card_data:
+            sweep_runtimes(shared, {binary.name, cards.name})
     info = json.loads(subprocess.check_output([str(binary), "lab-worker-info", str(cards)],
         env={}, timeout=60))
     offered, expected = info["build"], remote["build"]
     if offered["engine"] != expected["engine"] or offered["card_data"] != expected["card_data"] or \
         offered["runner"].split("/")[0] != expected["runner"].split("/")[0]:
+        runtime.close()
         raise ValueError("Worker binary source/engine differs from the server; rebuild it")
     offered["runner"] += "/worker-rss-" + str(args.max_game_mb) + "m-v1"
-    return root, binary, cards, offered, time.monotonic() - started
+    return root, runtime, offered, time.monotonic() - started, runtime_key(remote)
 
 
 def free_memory_mb():
@@ -248,7 +312,12 @@ def upload(api, path, state):
 
 
 def work(api, args):
-    root, binary, cards, build, setup = prepare(api, args)
+    # Stopping the worker (SIGTERM from a supervisor or service manager) unwinds like Ctrl-C, so
+    # a running game's process group is killed and its pod returns when the lease expires.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    root, runtime, build, setup, key = prepare(api, args)
+    binary, cards = runtime.binary, runtime.cards
+    sweep_spool(root)
     identity = root / ("worker-id-" + hashlib.sha256(api.token.encode()).hexdigest()[:16])
     if not identity.exists():
         with private_file(identity) as output:
@@ -266,14 +335,39 @@ def work(api, args):
                 if error.code != 409:
                     raise
             path.rename(path.with_suffix(".partial"))
-    completed, idle_since = 0, time.monotonic()
+    completed, idle_since, pause = 0, time.monotonic(), 10.0
+    checked = time.monotonic()
     while completed < args.max_jobs or args.continuous:
-        lease = api.request("/api/lab/workers/claim", dict(worker_id=worker_id, build=build, ready=ready(args), execution_id=args.execution))
+        # A long-running worker follows the server's deploys: a new runtime means new downloads.
+        if args.continuous and not args.binary and not args.card_data and time.monotonic() - checked >= 300:
+            checked = time.monotonic()
+            try:
+                now_key = runtime_key(api.request("/api/lab/workers/runtime"))
+            except (urllib.error.URLError, TimeoutError, ValueError) as error:
+                print("Runtime check failed, trying again later:", type(error).__name__, file=sys.stderr, flush=True)
+                now_key = key
+            if now_key != key:
+                runtime.close()
+                root, runtime, build, setup, key = prepare(api, args)
+                binary, cards = runtime.binary, runtime.cards
+                print("Server runtime changed; now playing on", build["runner"], flush=True)
+        try:
+            lease = api.request("/api/lab/workers/claim", dict(worker_id=worker_id, build=build, ready=ready(args), execution_id=args.execution))
+        except (urllib.error.URLError, TimeoutError) as error:
+            # The server restarting for a deploy, or the network: a long-running worker waits.
+            if not args.continuous or (isinstance(error, urllib.error.HTTPError) and error.code < 500):
+                raise
+            print("Claim failed, waiting:", type(error).__name__, file=sys.stderr, flush=True)
+            time.sleep(30)
+            continue
         if lease is None:
             if not args.continuous and time.monotonic() - idle_since >= args.idle_seconds:
                 break
-            time.sleep(10)
+            # Idle: ask less often, up to once a minute (a new run waits at most that long).
+            time.sleep(pause + secrets.randbelow(1000) / 1000)
+            pause = min(60.0, pause * 1.5)
             continue
+        pause = 10.0
         uuid.UUID(lease["id"])
         path = root / (lease["id"] + ".pending")
         state = dict(lease=lease, results=[], wall_seconds=0, peak_rss_bytes=0, setup_seconds=setup)
@@ -291,12 +385,72 @@ def work(api, args):
         setup = 0
         idle_since = time.monotonic()
         print("Completed leased pod", completed, flush=True)
+    runtime.close()
+
+
+def supervise(args):
+    """Run `--slots` workers, each in its own spool directory with one shared runtime. Restarts
+    a slot that stops (with a growing pause when it keeps failing); SIGTERM stops every slot,
+    whose pods then return to the queue when their leases expire."""
+    root = private_dir(args.work_dir)
+    shared = private_dir(root / "runtime")
+    script = Path(__file__).resolve()
+    def command(slot):
+        argv = [sys.executable, str(script), "--server", args.server, "--token-file", str(Path(args.token_file).resolve())]
+        if args.allow_http:
+            argv.append("--allow-http")
+        argv += ["work", "--slots", "1", "--work-dir", str(root / f"slot-{slot}"), "--runtime-dir", str(shared),
+            "--max-jobs", str(args.max_jobs), "--idle-seconds", str(args.idle_seconds),
+            "--max-load", str(args.max_load), "--min-free-mb", str(args.min_free_mb),
+            "--max-game-mb", str(args.max_game_mb), "--nice", "0"]
+        for flag, value in (("--binary", args.binary), ("--card-data", args.card_data), ("--execution", args.execution)):
+            if value:
+                argv += [flag, value]
+        if args.continuous:
+            argv.append("--continuous")
+        return argv
+    stopping = False
+    def stop(*_):
+        nonlocal stopping
+        stopping = True
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    running, failures, due = {}, {}, {}
+    for slot in range(args.slots):
+        due[slot] = time.monotonic() + slot * 2  # Stagger the first claims a little.
+    print(f"Supervising {args.slots} slots in {root}", flush=True)
+    while not stopping:
+        for slot in range(args.slots):
+            process = running.get(slot)
+            if process is not None and process.poll() is not None:
+                code = running.pop(slot).returncode
+                if not args.continuous:
+                    due.pop(slot, None)
+                    continue
+                failures[slot] = failures.get(slot, 0) + 1 if code else 0
+                wait = min(600, 15 * 2 ** min(failures[slot], 6)) if code else 5
+                print(f"Slot {slot} stopped with code {code}; restarting in {wait} s", file=sys.stderr, flush=True)
+                due[slot] = time.monotonic() + wait
+            if slot not in running and slot in due and time.monotonic() >= due[slot]:
+                running[slot] = subprocess.Popen(command(slot))
+                due.pop(slot)
+        if not running and not due:
+            return
+        time.sleep(1)
+    for process in running.values():
+        process.terminate()
+    for process in running.values():
+        try:
+            process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", required=True)
-    parser.add_argument("--token-file", required=True, help="Worker key for work; session token for execution/report")
+    parser.add_argument("--token-file", required=True, help="Worker key for work (new-key writes it); session token for execution/report")
     parser.add_argument("--allow-http", action="store_true")
     commands = parser.add_subparsers(dest="command", required=True)
     worker = commands.add_parser("work")
@@ -310,6 +464,12 @@ def main():
     worker.add_argument("--max-load", type=float, default=max(1, (os.cpu_count() or 1) * 0.75))
     worker.add_argument("--min-free-mb", type=int, default=2560)
     worker.add_argument("--max-game-mb", type=int, default=2048)
+    worker.add_argument("--slots", type=int, default=1, help="Pods played at once, each by its own worker process")
+    worker.add_argument("--runtime-dir", help="Where the downloaded runtime is kept (default: --work-dir); --slots shares one")
+    worker.add_argument("--nice", type=int, default=10, help="Run at this lower priority (0 to leave it)")
+    new_key = commands.add_parser("new-key", help="Make a worker key here, write it to --token-file and print only its "
+        "SHA-256, for an admin to register on the server (yama-server user worker-key)")
+    new_key.add_argument("--email", default="ADMIN_EMAIL", help="Shown in the registration command printed")
     execution = commands.add_parser("execution")
     execution.add_argument("--id", default=None, help="Persist this UUID to retry creation safely")
     execution.add_argument("--experiment", required=True)
@@ -331,13 +491,30 @@ def main():
     key.add_argument("--output", required=True)
     key.add_argument("--days", type=int, default=7)
     args = parser.parse_args()
+    if args.command == "new-key":
+        output = Path(args.token_file).resolve()
+        key = "yama_pat_" + secrets.token_hex(32)
+        private_dir(output.parent)
+        with os.fdopen(os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as destination:
+            destination.write(key)
+        print("Worker key saved to", output, "(it never leaves this machine).")
+        print("SHA-256:", hashlib.sha256(key.encode()).hexdigest())
+        print("Register it on the server: yama-server user worker-key", args.email, "--hash",
+            hashlib.sha256(key.encode()).hexdigest(), "--days 30 --name 'Lab worker on", platform.node() + "'")
+        return
     api = API(args.server, args.token_file, args.allow_http)
     if args.command == "work":
-        if args.max_jobs < 1 or args.idle_seconds < 0 or args.min_free_mb < 0 or args.max_game_mb < 1 or not math.isfinite(args.max_load):
+        if args.max_jobs < 1 or args.idle_seconds < 0 or args.min_free_mb < 0 or args.max_game_mb < 1 or \
+            not math.isfinite(args.max_load) or not 1 <= args.slots <= 64 or not 0 <= args.nice <= 19:
             parser.error("Invalid worker capacity or job limits")
         if args.execution:
             uuid.UUID(args.execution)
-        work(api, args)
+        if args.nice:
+            os.nice(args.nice)
+        if args.slots > 1:
+            supervise(args)
+        else:
+            work(api, args)
     elif args.command == "execution":
         body = dict(id=args.id or str(uuid.uuid4()), experiment_id=args.experiment, target=args.target,
             comparison=bool(args.compare), targets=args.compare or [], sample_units=args.sample_units,

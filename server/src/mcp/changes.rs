@@ -1548,6 +1548,13 @@ pub async fn start_lab_run(st: &AppState, user: &User, via: &Via, args: &Value) 
         Some(other) => return Err(AppError::bad(format!("opponents: \"{other}\" isn't strongest, similar, all_precons or my_decks"))),
     };
     let mut request = json!({"mode": mode, "field": field, "games": games, "difficulty": ai});
+    if let Some(runner) = arg::opt_string(args, "runner", 10)? {
+        crate::lab::remote::Route::parse(Some(&runner)).map_err(AppError::bad)?;
+        if runner != "auto" && !user.is_admin {
+            return Err(AppError::bad("runner: only an admin's runs can choose where they play"));
+        }
+        request["runner"] = json!(runner);
+    }
     if engine != "phase" {
         request["engine"] = json!(engine);
         request["forge_ai"] = json!(forge_ai);

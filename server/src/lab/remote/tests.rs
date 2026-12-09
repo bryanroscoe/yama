@@ -717,3 +717,121 @@ async fn exhausted_retry_budgets_can_be_increased_idempotently_by_the_owner() {
             .unwrap();
     assert_eq!((budget, reserved), (8, 8));
 }
+
+async fn register(pool: &SqlitePool, worker: &Worker, id: &str) {
+    let mut idle = offer(id);
+    idle.ready = false;
+    assert!(claim(pool, worker, idle).await.unwrap().is_none());
+}
+
+async fn route(pool: &SqlitePool, worker: &Worker, experiment: &str, is_admin: bool, how: Route) -> AppResult<bool> {
+    let mut conn = pool.acquire().await.unwrap();
+    route_new(&mut conn, &worker.owner, is_admin, experiment, Mode::Compare, false, how, &build("isolated-linux-2g-v2")).await
+}
+
+#[tokio::test]
+async fn a_new_admin_run_goes_to_an_online_worker_and_keeps_no_decks_once_played() {
+    let (pool, worker, experiment) = fixture().await;
+    assert!(Route::parse(Some("nowhere")).is_err());
+    // Nobody's worker online: Auto leaves it on saget; Saget always does; only admins may route.
+    assert!(!route(&pool, &worker, &experiment, true, Route::Auto).await.unwrap());
+    assert!(!route(&pool, &worker, &experiment, true, Route::Saget).await.unwrap());
+    assert!(matches!(route(&pool, &worker, &experiment, false, Route::Workers).await, Err(AppError::Forbidden(_))));
+    register(&pool, &worker, &new_id()).await;
+    assert!(!route(&pool, &worker, &experiment, false, Route::Auto).await.unwrap());
+    let routed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM lab_execution_runs").fetch_one(&pool).await.unwrap();
+    assert_eq!(routed, 0);
+    // An admin's worker asked for work just now: Auto routes, in one job per pod, no decks stored.
+    assert!(route(&pool, &worker, &experiment, true, Route::Auto).await.unwrap());
+    let stored: Vec<String> = sqlx::query_scalar("SELECT requests FROM lab_worker_jobs").fetch_all(&pool).await.unwrap();
+    assert_eq!(stored, vec![String::new()]);
+    let lease = claim(&pool, &worker, offer(&new_id())).await.unwrap().unwrap();
+    assert_eq!(lease.requests.as_array().unwrap().len(), 2);
+    assert_eq!(lease.requests[0]["decks"][0]["id"], "base");
+    assert_eq!(lease.requests[1]["decks"][0]["id"], "variant");
+    assert_eq!(lease.requests[0]["card_data"], "abc123");
+    let held: String = sqlx::query_scalar("SELECT requests FROM lab_worker_jobs").fetch_one(&pool).await.unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&held).unwrap(), lease.requests);
+    submit(&pool, &worker, &lease.id, &submission(&lease)).await.unwrap();
+    let (requests, result): (String, Option<String>) =
+        sqlx::query_as("SELECT requests, result FROM lab_worker_jobs").fetch_one(&pool).await.unwrap();
+    assert!(requests.is_empty() && result.is_some());
+    let status: String = sqlx::query_scalar("SELECT status FROM lab_experiments WHERE id=?").bind(&experiment).fetch_one(&pool).await.unwrap();
+    assert_eq!(status, "done");
+}
+
+#[tokio::test]
+async fn new_games_of_a_routed_run_get_jobs_once() {
+    let (pool, worker, experiment) = fixture().await;
+    assert!(route(&pool, &worker, &experiment, true, Route::Workers).await.unwrap());
+    let mut conn = pool.acquire().await.unwrap();
+    let run = routed_run(&mut conn, &experiment).await.unwrap().unwrap();
+    for ord in [2i64, 3] {
+        let spec = json!({"game":format!("game-{ord}"),"seed":8,"decks":["base","field"],"difficulty":"Easy","max_turns":10,"max_actions":100,"max_seconds":5});
+        sqlx::query("INSERT INTO lab_experiment_games(experiment_id,game,ord,spec,engine) VALUES (?,?,?,?,'phase')")
+            .bind(&experiment).bind(format!("game-{ord}")).bind(ord).bind(spec.to_string()).execute(&mut *conn).await.unwrap();
+    }
+    let current = build("isolated-linux-2g-v2");
+    assert_eq!(add_jobs(&mut conn, &run, &experiment, Mode::Compare, &current).await.unwrap(), 1);
+    assert_eq!(add_jobs(&mut conn, &run, &experiment, Mode::Compare, &current).await.unwrap(), 0);
+    let units: Vec<i64> = sqlx::query_scalar("SELECT unit FROM lab_worker_jobs ORDER BY unit").fetch_all(&mut *conn).await.unwrap();
+    assert_eq!(units, vec![0, 1]);
+}
+
+#[tokio::test]
+async fn idle_slots_of_one_machine_are_interchangeable_for_auto_work() {
+    let (pool, worker, experiment) = fixture().await;
+    // Slot A is idle and ready, and the fastest; slot B of the same key may still take the pod.
+    let a = new_id();
+    assert!(claim(&pool, &worker, offer(&a)).await.unwrap().is_none());
+    sqlx::query("UPDATE lab_worker_instances SET seconds_per_game=1 WHERE id=?").bind(&a).execute(&pool).await.unwrap();
+    assert!(route(&pool, &worker, &experiment, true, Route::Auto).await.unwrap());
+    let b = new_id();
+    let lease = claim(&pool, &worker, offer(&b)).await.unwrap().unwrap();
+    let holder: String = sqlx::query_scalar("SELECT worker_id FROM lab_worker_jobs WHERE id=?").bind(&lease.job_id).fetch_one(&pool).await.unwrap();
+    assert_eq!(holder, b);
+}
+
+#[tokio::test]
+async fn a_quiet_routed_run_goes_back_to_saget_and_late_uploads_are_refused() {
+    use super::super::worker::{LabWorker, SimState};
+    let (pool, worker, experiment) = fixture().await;
+    assert!(route(&pool, &worker, &experiment, true, Route::Workers).await.unwrap());
+    let legacy = LabWorker::new(pool.clone(), 1, SimState::Missing("test".into()));
+    assert!(legacy.next_jobs(2).await.unwrap().is_empty());
+    let lease = claim(&pool, &worker, offer(&new_id())).await.unwrap().unwrap();
+    // Held, or touched in the last ten minutes: not quiet.
+    assert!(return_stalled(&pool).await.unwrap().is_empty());
+    let old = (chrono::Utc::now() - chrono::Duration::minutes(30)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    sqlx::query("UPDATE lab_execution_runs SET created_at=?").bind(&old).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE lab_worker_jobs SET leased_at=?,expires=0").bind(&old).execute(&pool).await.unwrap();
+    assert_eq!(return_stalled(&pool).await.unwrap(), vec![experiment.clone()]);
+    assert!(return_stalled(&pool).await.unwrap().is_empty());
+    assert!(matches!(submit(&pool, &worker, &lease.id, &submission(&lease)).await, Err(AppError::Conflict(_))));
+    assert!(claim(&pool, &worker, offer(&new_id())).await.unwrap().is_none());
+    assert_eq!(legacy.next_jobs(2).await.unwrap().len(), 2);
+    let mut conn = pool.acquire().await.unwrap();
+    assert!(routed_run(&mut conn, &experiment).await.unwrap().is_none());
+    let reason: String = sqlx::query_scalar("SELECT cancel_reason FROM lab_execution_runs").fetch_one(&mut *conn).await.unwrap();
+    assert_eq!(reason, "returned_to_saget");
+    let status: String = sqlx::query_scalar("SELECT status FROM lab_experiments WHERE id=?").bind(&experiment).fetch_one(&mut *conn).await.unwrap();
+    assert_eq!(status, "running");
+}
+
+#[tokio::test]
+async fn a_worker_key_registered_by_its_hash_signs_in_only_as_a_worker() {
+    let (pool, worker, _) = fixture().await;
+    let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id=?").bind(&worker.owner).fetch_one(&pool).await.unwrap();
+    let key = "yama_pat_made-on-the-worker";
+    let hash = sha256_hex(key);
+    assert!(crate::plan::tokens::register_worker_key(&pool, &email, "not-a-hash", 30, "Lab worker").await.is_err());
+    assert!(crate::plan::tokens::register_worker_key(&pool, &email, &hash, 91, "Lab worker").await.is_err());
+    let (_, expires) = crate::plan::tokens::register_worker_key(&pool, &email, &hash.to_uppercase(), 30, "Lab worker").await.unwrap();
+    assert!(expires > now());
+    assert!(crate::plan::tokens::register_worker_key(&pool, &email, &hash, 30, "Lab worker").await.is_err());
+    assert!(crate::plan::tokens::user_for_key(&pool, key, "lab:worker:laptop").await.unwrap().is_some());
+    assert!(crate::plan::tokens::user_for_key(&pool, key, "mcp").await.unwrap().is_none());
+    let (other, _) = testutil::user(&pool, "not-admin@example.com").await;
+    let other_email: String = sqlx::query_scalar("SELECT email FROM users WHERE id=?").bind(&other).fetch_one(&pool).await.unwrap();
+    assert!(crate::plan::tokens::register_worker_key(&pool, &other_email, &sha256_hex("another"), 30, "x").await.is_err());
+}

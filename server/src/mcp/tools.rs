@@ -1421,6 +1421,7 @@ pub(super) const TOOLS: &[Tool] = &[
                     "engine": {"type": "string", "enum": ["phase", "forge", "both"], "description": "phase (the default), forge, or both side by side (each engine plays every pod; costs both)."},
                     "ai": {"type": "string", "enum": ["Easy", "Medium"], "description": "phase's AI level (default Easy)."},
                     "forge_ai": {"type": "string", "enum": crate::lab::forge::FORGE_PROFILES, "description": "Forge's AI profile (default Default)."},
+                    "runner": {"type": "string", "enum": ["auto", "saget", "workers"], "description": "Admins only: where phase plays the run. auto (the default): their lab workers when one is online, else the server; saget: the server; workers: their lab workers (the server takes over if none plays for ten minutes)."},
                 },
                 "additionalProperties": false,
             })

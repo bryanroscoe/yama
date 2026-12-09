@@ -2784,6 +2784,15 @@
               2
             ],
             "type": "integer"
+          },
+          "runner": {
+            "description": "Admins only: where phase plays the run. auto (the default): their lab workers when one is online, else the server; saget: the server; workers: their lab workers (the server takes over if none plays for ten minutes).",
+            "enum": [
+              "auto",
+              "saget",
+              "workers"
+            ],
+            "type": "string"
           }
         },
         "type": "object"

@@ -182,6 +182,11 @@ USAGE:
   yama-server user session EMAIL [--hours N]  Print a session token for EMAIL's existing
                                              account, good for N hours (default 2, at most
                                              24), for the polish screenshots (docs/polish.md)
+  yama-server user worker-key EMAIL --hash SHA256 [--days N] [--name NAME]
+                                             Register a lab worker key (docs/lab-workers.md)
+                                             that the worker machine made itself: only its
+                                             SHA-256 comes here. EMAIL must be an admin; the
+                                             key lasts N days (default 30, at most 90)
   yama-server advisor share EMAIL [--daily N] [--by ADMIN_EMAIL]
                                              Let EMAIL ask Claude on the shared API key
                                              (advisor/shared.rs), N questions a day (else
@@ -494,6 +499,15 @@ async fn main() -> anyhow::Result<()> {
                 // Only the token on stdout, so a script can read it (web/scripts/polish).
                 println!("{}", auth::cli_session(&pool, email, hours).await?);
                 eprintln!("A session for {email}, good for {hours} hours. It signs in as them: keep it private.");
+                Ok(())
+            }
+            Some("worker-key") => {
+                let email = args.get(2).filter(|a| !a.starts_with("--")).context("usage: yama-server user worker-key EMAIL --hash SHA256 [--days N] [--name NAME]")?;
+                let hash = flag_value(&args, "--hash").context("--hash: the key's SHA-256, as `tools/lab_worker.py new-key` prints it")?;
+                let days = flag_value(&args, "--days").map(|d| d.parse::<i64>()).transpose().context("--days takes a whole number")?.unwrap_or(30);
+                let name = flag_value(&args, "--name").unwrap_or_else(|| "Lab worker".into());
+                let (id, expires) = plan::tokens::register_worker_key(&pool, email, &hash, days, &name).await?;
+                println!("registered lab worker key {id} for {email}, good until {expires}");
                 Ok(())
             }
             Some("list") => auth::list_users(&pool).await,
