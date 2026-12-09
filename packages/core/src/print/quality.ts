@@ -76,7 +76,7 @@ export function qualityOf(ref: ImageRef | null | undefined): Quality {
   const dpi = pictureDpi(ref);
   const upscaledScan = ref?.src === "mpc" && isUpscaledScan(ref);
   const tier = upscaledScan ? tierOf(Math.min(dpi ?? UPSCALED_SCORE, UPSCALED_SCORE)) : tierOf(dpi);
-  const words = !ref ? "No picture" : dpi == null || !tier ? "Resolution unknown" : upscaledScan ? `${dpi} dpi, an upscaled scan` : `${dpi} dpi, ${TIERS[tier].word.toLowerCase()}`;
+  const words = !ref ? "No picture" : dpi == null || !tier ? "resolution unknown" : upscaledScan ? `${dpi} dpi, an upscaled scan` : `${dpi} dpi, ${TIERS[tier].word.toLowerCase()}`;
   return { dpi, tier, upscaledScan, words };
 }
 
