@@ -132,7 +132,8 @@ export function upscaleFor(dpi: number, s: Pick<PrintSettings, "dpi" | "upscale"
   return s.upscale;
 }
 
-export const UPSCALE_WORDS: Record<Upscale, string> = { none: "as it is", bicubic: "bicubic", lanczos: "Lanczos", ai: "AI (Real-ESRGAN)" };
+/** The upscalers by the names the layout gives them (LayoutPanel.tsx): AI is Real-ESRGAN, Standard is Lanczos, Fast is the browser's bicubic. */
+export const UPSCALE_WORDS: Record<Upscale, string> = { none: "as it is", bicubic: "Fast", lanczos: "Standard", ai: "AI" };
 
 /** One face's picture in the project, for the quality summary. */
 export interface FacePicture {

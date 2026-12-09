@@ -176,13 +176,13 @@ describe("the print builder", () => {
     try {
       await show("/print/p1");
       await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
-      // Sol Ring's More, then Give it its own back.
-      await act(async () => button("Give it its own back").click());
-      await settled(() => expect(document.body.textContent).toContain("Use it on every line of Sol Ring"));
+      // Sol Ring's More, then Give this card a different back.
+      await act(async () => button("Give this card a different back").click());
+      await settled(() => expect(document.body.textContent).toContain("Use for every Sol Ring in this project"));
       await act(async () => (document.querySelector('[role=dialog] input[type=checkbox]') as HTMLInputElement).click());
       // Magic's own back comes first, then MPC Autofill's backs: this picks MPC Autofill's.
       await settled(() => expect(document.querySelector('[role=dialog] .pp-choice[title*="Backs"]')).not.toBeNull());
-      expect((document.querySelector("[role=dialog] .pp-choice") as HTMLElement).title).toContain("Magic's own card back");
+      expect((document.querySelector("[role=dialog] .pp-choice") as HTMLElement).title).toContain("Official Magic card back");
       await act(async () => (document.querySelector('[role=dialog] .pp-choice[title*="Backs"]') as HTMLButtonElement).click());
       await act(async () => vi.advanceTimersByTimeAsync(1500));
       await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")).toBe(true));
@@ -222,7 +222,7 @@ describe("the print builder", () => {
     await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
     await act(async () => (host.querySelector(".pp-line-pic") as HTMLButtonElement).click());
     await settled(() => expect(document.body.textContent).toContain("Picture for Sol Ring"));
-    expect(document.body.textContent).toContain("Use it on every line of Sol Ring");
+    expect(document.body.textContent).toContain("Use for every Sol Ring in this project");
     await act(async () => button("Close").click());
     await act(async () => button("Print").click());
     await settled(() => expect(document.body.textContent).toContain("Make the PDF"));

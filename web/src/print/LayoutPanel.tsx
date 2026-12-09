@@ -89,16 +89,16 @@ function GridCount({ label, value, onChange }: { label: string; value: number | 
 
 const UPSCALE_OPTIONS: [Upscaler, string][] = [
   ["ai", "AI"],
-  ["lanczos", "Lanczos"],
-  ["bicubic", "Bicubic"],
+  ["lanczos", "Standard"],
+  ["bicubic", "Fast"],
   ["off", "Off"],
 ];
 /** What each upscaler is, all shown at once so they can be compared (Bryan, 8 Dec 2026: "What's the difference between these ... Do we use AI?"). */
 const UPSCALE_HELP: Record<Upscaler, string> = {
-  ai: "AI (Real-ESRGAN, run in this browser) for pictures under 600 dpi, such as Scryfall's and small uploads, which it redraws with real detail; Lanczos for the rest. Slower: a few seconds a card on a graphics card, about 40 seconds without.",
-  lanczos: "Lanczos for every picture below the resolution: the sharpest ordinary enlargement, quick. It adds no detail, so a 300 dpi picture still looks soft.",
-  bicubic: "The browser's own smoothing: quickest, a little softer than Lanczos.",
-  off: "Pictures go in as they are and the printer enlarges them.",
+  ai: "Redraws low-resolution pictures (under 600 dpi: Scryfall's, small uploads) with new detail, in this browser; Standard for the rest. A few seconds a card with a graphics card, up to a minute without.",
+  lanczos: "Enlarges cleanly and quickly, but adds no detail: a Scryfall picture stays soft.",
+  bicubic: "Quickest, a little softer than Standard.",
+  off: "Pictures go in as they are; the printer enlarges them.",
 };
 
 /** For this project: how many pictures each way of upscaling would touch. Most MPC Autofill pictures are 1200 dpi and need none. */
@@ -113,8 +113,9 @@ export function upscaleSummary(p: PrintProject): string {
   }
   const n = (k: number) => `${k} ${k === 1 ? "picture" : "pictures"}`;
   const none = by.get("none") ?? 0;
-  if (none === refs.length) return `All ${n(refs.length)} in this project are already at ${p.settings.dpi} dpi or more (or upscaling is off), so none is upscaled, by AI or otherwise.`;
-  const parts = (["ai", "lanczos", "bicubic"] as const).filter((k) => by.get(k)).map((k) => `${n(by.get(k)!)} by ${UPSCALE_WORDS[k]}`);
+  if (p.settings.upscale === "off") return "Upscaling is off: pictures print as they are.";
+  if (none === refs.length) return `All ${n(refs.length)} in this project are already ${p.settings.dpi} dpi or sharper: none needs upscaling, by AI or otherwise.`;
+  const parts = (["ai", "lanczos", "bicubic"] as const).filter((k) => by.get(k)).map((k) => `${n(by.get(k)!)} with ${UPSCALE_WORDS[k]}`);
   return `In this project: ${parts.join(", ")}${none ? `; ${n(none)} already sharp enough` : ""}.`;
 }
 
@@ -213,10 +214,10 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
               {p.notes && <span className="small dim pp-profile-notes">{p.notes}</span>}
               <ActionBar>
                 <Button size="small" disabled={using?.id === p.id} onClick={() => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, profileId: p.id }), "profile")}>
-                  Use it
+                  Use
                 </Button>
                 <Button size="small" variant="quiet" onClick={() => setDraft(edit(p, s))}>
-                  Update it from these settings
+                  Update {p.name}
                 </Button>
                 <Button size="small" variant="quiet" onClick={() => setDraft(edit(p))}>
                   Edit
@@ -237,7 +238,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
             Save these settings as a profile
           </Button>
           <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...DEFAULT_SETTINGS, sort: x.sort }))}>
-            Use Yama's settings
+            Reset to Yama's defaults
           </Button>
         </ActionBar>
       )}
@@ -259,6 +260,7 @@ function ScmPanel({ settings: s, set }: { settings: PrintSettings; set: Update }
     <div className="pp-scm">
       <Segmented
         label="Marks"
+        className="is-list"
         value={s.scmMarks}
         options={[
           [3, "3 corners (any machine)"],
@@ -400,26 +402,26 @@ export function ProfileBar({ settings: s, set }: { settings: PrintSettings; set:
     <div className="pp-profile-bar">
       {same ? (
         <p className="small">
-          <StatusPill tone="good">Profile</StatusPill> These are the settings of <b>{same.name}</b>
-          {same.default ? ", your default." : "."}
+          <StatusPill tone="good">Profile</StatusPill> Using <b>{same.name}</b>
+          {same.default ? " (your default)." : "."}
         </p>
       ) : base ? (
         <>
           <p className="small">
             <StatusPill tone="warn">Changed</StatusPill> Changed from <b>{base.name}</b>
-            {base.default ? ", your default" : ""}. The project keeps its changes; the profile doesn't have them yet.
+            {base.default ? " (your default)" : ""}. Only this project has the changes.
           </p>
           <ActionBar>
             <Button size="small" variant="primary" disabled={save.isPending} onClick={() => save.mutate(base)}>
-              {save.isPending ? "Saving…" : `Save into ${base.name}`}
+              {save.isPending ? "Updating…" : `Update ${base.name}`}
             </Button>
             <Button size="small" onClick={() => putBack(base)}>
-              Back to {base.name}
+              Reset to {base.name}
             </Button>
           </ActionBar>
         </>
       ) : (
-        <p className="small dim">No print profile yet: save these settings as one under Print profiles, and new projects start with it.</p>
+        <p className="small dim">No print profile yet. Save these settings as one under Print profiles, and new projects start with it.</p>
       )}
       {save.error && <ErrorText error={save.error} small />}
     </div>
@@ -557,7 +559,7 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
 
       <Details label="Bleed" className="pp-group">
         <Num label="Bleed around each card" value={s.bleed} onChange={field("bleed")} min={0} max={5} step={0.125} />
-        <Segmented label="Where a picture has too little" value={s.bleedFill} options={[["edge", "Stretch its edge"], ["mirror", "Mirror its edge"], ["black", "Black"]]} onChange={field("bleedFill")} />
+        <Segmented label="Where a picture has too little" className="is-list" value={s.bleedFill} options={[["edge", "Stretch its edge"], ["mirror", "Mirror its edge"], ["black", "Black"]]} onChange={field("bleedFill")} />
         <p className="small dim">
           Bleed is picture past the cut, so a cut a little off doesn't leave a white edge. MPC Autofill's images come with about 3 mm; Scryfall's pictures have none, so
           Yama makes it. 1 mm suits a paper trimmer; 0 if you cut on the card's edge.
@@ -593,6 +595,7 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
       <Details label="Cutting machine" className="pp-group" open={s.registration !== "none"}>
         <Segmented
           label="Registration marks"
+          className="is-list"
           value={s.registration}
           options={[
             ["none", "None"],
@@ -651,20 +654,21 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
         </dl>
         {project && upscaleSummary(project) && <p className="small">{upscaleSummary(project)}</p>}
         <Segmented
-          label="Pictures Yama redraws are saved"
+          label="PDF size"
+          className="is-list"
           value={s.pictureQuality}
           options={[
-            ["best", "At best quality"],
-            ["smaller", "Smaller"],
+            ["best", "Best quality"],
+            ["smaller", "Smaller file"],
           ]}
           onChange={field("pictureQuality")}
         />
         <p className="small dim">
           {s.pictureQuality === "best"
-            ? "JPEG at 100, as Silhouette Card Maker saves: a picture upscaled, given bleed or turned from a PNG keeps every detail. The PDF is bigger."
-            : "JPEG at 92: a much smaller file, with a little loss you may see in fine lines. For a phone, or a big deck at 1200 dpi."}
+            ? "Pictures Yama changes (upscaled, given bleed) keep every detail; a bigger PDF."
+            : "A much smaller PDF; fine lines may soften a little. For a phone, or a big deck at 1200 dpi."}
         </p>
-        <Segmented label="New cards' pictures come from" value={s.prefer} options={[["mpc", "MPC Autofill first"], ["scryfall", "Scryfall first"]]} onChange={field("prefer")} />
+        <Segmented label="New cards' pictures come from" className="is-list" value={s.prefer} options={[["mpc", "MPC Autofill first"], ["scryfall", "Scryfall first"]]} onChange={field("prefer")} />
         <Field label="Which MPC Autofill image a card gets">
           <select value={s.imageOrder} onChange={(e) => field("imageOrder")(e.target.value as ImageOrder)}>
             {IMAGE_ORDERS.map((o) => (
@@ -694,7 +698,7 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
           <p className="small dim">Corners: Silhouette Card Maker's template cuts them round ({s.card === "japanese" ? 1 : 3} mm), as the red line on the sheet shows.</p>
         ) : (
           <CheckRow checked={s.roundCorners} onChange={(e) => field("roundCorners")(e.target.checked)}>
-            Round corners where the cutting machine cuts{s.registration === "none" ? " (with a cutting machine)" : " (the red line on the sheet)"}
+            Round the cut corners{s.registration === "none" ? " (cutting machine only)" : " (the red line on the sheet)"}
           </CheckRow>
         )}
         <CheckRow checked={s.pageLabels} onChange={(e) => field("pageLabels")(e.target.checked)}>
@@ -714,7 +718,7 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
         </div>
         <ActionBar>
           <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...x, brightness: 0, contrast: 0, saturation: 0, gamma: 1 }))}>
-            As the pictures are
+            Reset colour
           </Button>
         </ActionBar>
       </Details>

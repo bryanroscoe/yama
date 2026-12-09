@@ -72,7 +72,7 @@ fn picture(img: &Value) -> String {
     match img["src"].as_str() {
         Some("mpc") => format!("MPC Autofill ({}){at}{upscaled}{stamp}", img["source"].as_str().unwrap_or("unknown maker")),
         // Magic's own card back (types.ts MAGIC_BACK_ID), from Scryfall's backs host.
-        Some("scryfall") if img["id"] == MAGIC_BACK_ID => format!("Magic's own card back from Scryfall{at}"),
+        Some("scryfall") if img["id"] == MAGIC_BACK_ID => format!("the official Magic card back from Scryfall{at}"),
         Some("scryfall") => format!("Scryfall {} {}{at}", img["set"].as_str().unwrap_or("").to_uppercase(), img["number"].as_str().unwrap_or("")),
         Some("upload") => format!("their own upload{at}"),
         _ => "no picture yet".into(),
@@ -512,7 +512,7 @@ mod tests {
 
     #[test]
     fn names_magics_own_card_back() {
-        assert_eq!(super::picture(&json!({"src": "scryfall", "id": super::MAGIC_BACK_ID, "face": "front"})), "Magic's own card back from Scryfall, 300 dpi (low)");
+        assert_eq!(super::picture(&json!({"src": "scryfall", "id": super::MAGIC_BACK_ID, "face": "front"})), "the official Magic card back from Scryfall, 300 dpi (low)");
         assert!(super::picture(&json!({"src": "scryfall", "id": "6ad8011d-3471-4369-9d68-b264cc027487", "set": "isd", "number": "51"})).starts_with("Scryfall ISD 51"));
     }
 

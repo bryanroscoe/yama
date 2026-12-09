@@ -265,7 +265,7 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
       </span>
       <span className="pp-line-text">
         <b>{card.name}</b>
-        {card.backName && <span className="small dim">Back: {card.backName}</span>}
+        {card.backName && <span className="small dim">Back face: {card.backName}</span>}
         <span className="small dim pp-line-facts">
           {card.front ? (
             <>
@@ -304,7 +304,7 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
         <ActionBar>
           {!card.backName && (
             <Button size="small" variant="quiet" onClick={() => onPick(card, "back")}>
-              {card.back ? "Change its own back" : "Give it its own back"}
+              {card.back ? "Change this card's back" : "Give this card a different back"}
             </Button>
           )}
           {!card.backName && card.back && (

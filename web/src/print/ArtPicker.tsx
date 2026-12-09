@@ -160,11 +160,11 @@ function MpcChoices({
         <ul className="pp-choices">
           <Choice
             image={MAGIC_BACK}
-            name="Magic's own card back"
+            name="Official Magic card back"
             chosen={isMagicBack(current)}
             onPick={() => onPick(MAGIC_BACK)}
             onLook={onLook}
-            facts="Magic's own card back, from Scryfall, about 300 dpi (Yama sharpens it when printing)"
+            facts="Official Magic card back, from Scryfall, 300 dpi"
             pills={<StatusPill tone="good">Official</StatusPill>}
           />
         </ul>
@@ -178,7 +178,7 @@ function MpcChoices({
       ) : (
         <>
           <div className="pp-picker-filters">
-            <Field label={backs ? `Find a back (${all.length})` : `Narrow these ${all.length} down`} className="pp-picker-narrow">
+            <Field label={backs ? `Find a back (${all.length})` : `Filter ${all.length} images`} className="pp-picker-narrow">
               <input
                 type="search"
                 value={narrow}
@@ -214,8 +214,7 @@ function MpcChoices({
           )}
           {!backs && (
             <p className="small dim">
-              MPC Autofill finds a card by name only. Its makers name their files, and many add the set code, the artist or the frame (borderless, showcase): type
-              one above to find that printing.
+              To find a printing, type its set code, artist or frame (borderless, showcase) in the filter: MPC Autofill's makers often put them in the file name.
             </p>
           )}
         </>
@@ -343,7 +342,7 @@ export function ArtPicker({
           <p className="small dim">{current ? sourceLine(current) : isBack ? "No card back: the sheets print fronts only, and double-faced cards their own backs." : "No picture yet."}</p>
           {card && (
             <CheckRow checked={everyLine} onChange={(e) => setEveryLine(e.target.checked)}>
-              Use it on every line of {name}
+              Use for every {name} in this project
             </CheckRow>
           )}
           {isBack && current && (
@@ -361,7 +360,7 @@ export function ArtPicker({
           (card?.oracleId ? (
             <ScryfallChoices oracleId={card.oracleId} face={face} current={current} onPick={pick} digital={digital} onLook={setLook} />
           ) : (
-            <EmptyState variant="compact">Yama doesn't know this card, so it has no Scryfall printings for it.</EmptyState>
+            <EmptyState variant="compact">No Scryfall printings: Yama doesn't recognise this name.</EmptyState>
           ))}
         {source === "upload" && <UploadChoice onPick={pick} card={{ w: settings.cardW, h: settings.cardH }} />}
       </div>

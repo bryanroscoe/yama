@@ -45,7 +45,7 @@ describe("Magic's own card back", () => {
   it("loads from Scryfall's backs host and says what it is", () => {
     expect(scryfallImage(MAGIC_BACK_ID, "front", "png")).toBe(`https://backs.scryfall.io/png/0/a/${MAGIC_BACK_ID}.png`);
     expect(scryfallImage(MAGIC_BACK_ID, "front", "normal")).toBe(`https://backs.scryfall.io/normal/0/a/${MAGIC_BACK_ID}.jpg`);
-    expect(sourceLine(MAGIC_BACK)).toMatch(/^Magic's own card back, from Scryfall/);
+    expect(sourceLine(MAGIC_BACK)).toMatch(/^Official Magic card back, from Scryfall/);
     // A printing's picture is unchanged.
     expect(scryfallImage("6ad8011d-3471-4369-9d68-b264cc027487", "front", "png")).toContain("cards.scryfall.io/png/front/6/a/");
   });
@@ -60,11 +60,12 @@ describe("upscaling, in words", () => {
   });
   it("says when nothing is upscaled, by AI or otherwise", () => {
     const p = { ...newProject("t"), cards: [card("a", 1200), card("b", 1210)] };
-    expect(upscaleSummary(p)).toMatch(/^All 2 pictures .* none is upscaled, by AI or otherwise\.$/);
+    expect(upscaleSummary(p)).toBe("All 2 pictures in this project are already 1200 dpi or sharper: none needs upscaling, by AI or otherwise.");
   });
   it("counts the pictures each way touches", () => {
     const p = { ...newProject("t"), cards: [card("a", 1200), card("b", 800), card("c", null, "scryfall")] };
-    expect(upscaleSummary({ ...p, settings: { ...p.settings, dpi: 1200, upscale: "ai" } })).toBe("In this project: 1 picture by AI (Real-ESRGAN), 1 picture by Lanczos; 1 picture already sharp enough.");
+    expect(upscaleSummary({ ...p, settings: { ...p.settings, dpi: 1200, upscale: "ai" } })).toBe("In this project: 1 picture with AI, 1 picture with Standard; 1 picture already sharp enough.");
+    expect(upscaleSummary({ ...p, settings: { ...p.settings, upscale: "off" } })).toBe("Upscaling is off: pictures print as they are.");
   });
 });
 

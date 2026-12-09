@@ -809,3 +809,34 @@ span.pp-slot {
   stroke-width: 0.3;
   stroke-dasharray: 1.2 0.8;
 }
+
+/* A side-panel choice whose options are phrases: one a line, read from the left. */
+.pp-panel-layout .segmented.is-list {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pp-panel-layout .segmented.is-list > button {
+  justify-content: flex-start;
+  text-align: left;
+}
+
+/* On a laptop the picker and the close look open wide, so pictures can be compared. */
+@media (min-width: 900px) {
+  .sheet.pp-picker {
+    width: min(980px, 100%);
+  }
+
+  .sheet.pp-picker .pp-choices {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  }
+
+  .sheet.pp-zoom-dialog {
+    width: min(1100px, 100%);
+  }
+}
+
+/* A card's whole name, on two lines if it needs them, rather than "Teferi, Hero of ...". */
+.pp-line .pp-line-text b {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

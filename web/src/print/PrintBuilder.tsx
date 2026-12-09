@@ -25,7 +25,7 @@ import "./print.css";
 
 const SAVE_WORDS: Record<SaveState, string> = {
   saved: "Saved",
-  waiting: "Saving soon",
+  waiting: "Not saved yet",
   saving: "Saving…",
   error: "Not saved",
   conflict: "Changed elsewhere",
@@ -415,7 +415,7 @@ function Builder({ id }: { id: string }) {
                 </span>
                 <span className="pp-line-text">
                   <b>Card back</b>
-                  <span className="small dim">{project.back ? sourceLine(project.back) : "None: fronts only"}</span>
+                  <span className="small dim">{project.back ? sourceLine(project.back) : "None: backs print blank"}</span>
                 </span>
               </div>
             </section>

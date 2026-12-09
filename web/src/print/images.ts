@@ -121,7 +121,7 @@ export function shownUrl(ref: ImageRef, size: "small" | "large" = "small"): stri
  */
 export function sourceLine(ref: ImageRef, { quality = true }: { quality?: boolean } = {}): string {
   const q = quality ? qualityOf(ref).words : null;
-  if (isMagicBack(ref)) return ["Magic's own card back, from Scryfall", q].filter(Boolean).join(", ");
+  if (isMagicBack(ref)) return ["Official Magic card back, from Scryfall", q].filter(Boolean).join(", ");
   if (ref.src === "mpc") return ["MPC Autofill", ref.source, q].filter(Boolean).join(", ");
   if (ref.src === "scryfall") return ["Scryfall", ref.set && ref.number ? `${ref.set.toUpperCase()} ${ref.number}` : null, q].filter(Boolean).join(", ");
   return [ref.name ? `Your upload, ${ref.name}` : "Your upload", ref.dpi ? q : null].filter(Boolean).join(", ");
