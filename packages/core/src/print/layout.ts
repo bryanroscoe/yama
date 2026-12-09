@@ -454,7 +454,7 @@ const slotList = (slots: number[]) => (slots.length === 1 ? `slot ${slots[0]! + 
 
 /** What the Cameo 5 Alpha's bands mean for these slots, and the way out. */
 export const alphaBandWords = (slots: number[]) =>
-  `The cards in ${slotList(slots)} print in the bands a Cameo 5 Alpha scans for 4 marks (Silhouette Studio hatches the sheet's top and bottom down to the marks' ends), and printing there can make the cut land millimetres off. Use 3 marks and set Studio's machine to CAMEO 5: Silhouette Card Maker's tested way for the Alpha.`;
+  `The cards in ${slotList(slots)} sit where a Cameo 5 Alpha scans for 4 marks, so the cut may land off. Use 3 marks (CAMEO 5 in Studio).`;
 
 /** Problems a layout has beyond fitting: cards over or too near the registration marks, or in a Cameo 5 Alpha's scan bands. */
 export function layoutWarnings(g: Grid, s: PrintSettings): string[] {

@@ -139,7 +139,7 @@ describe("Silhouette Card Maker", () => {
     const bands = scmAlphaBands(g9.pageW, g9.pageH, nine, 7.45);
     expect(bands[0]).toMatchObject({ x: 0, y: 0, w: g9.pageW });
     expect(bands[0]!.h).toBeCloseTo(10.95, 6);
-    expect(layoutWarnings(g9, nine)[0]).toMatch(/slots 1, 2, 3, 7, 8 and 9 print in the bands a Cameo 5 Alpha scans/);
+    expect(layoutWarnings(g9, nine)[0]).toMatch(/slots 1, 2, 3, 7, 8 and 9 sit where a Cameo 5 Alpha scans for 4 marks/);
     // The same sheet with 3 marks, and the ordinary 8-card Letter sheet with 4, are clear.
     expect(slotsInAlphaBands(g9, { ...nine, scmMarks: 3 }, all)).toEqual([]);
     const eight = on("letter", "standard", { scmMarks: 4 });

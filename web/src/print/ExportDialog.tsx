@@ -357,8 +357,8 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         <p className="small">
           <StatusPill tone="warn">Check</StatusPill>{" "}
           {blankBacks === backs.length
-            ? `No card on ${pages!.length === sheets ? "these sheets" : "the sheets chosen"} has a back to print: choose a Card back under the card list, or their backs come out blank.`
-            : `${blankBacks} ${blankBacks === 1 ? "card has" : "cards have"} no back face of ${blankBacks === 1 ? "its" : "their"} own and no card back is chosen: ${blankBacks === 1 ? "its back comes" : "their backs come"} out blank. Choose a Card back under the card list to fill them.`}
+            ? `No card on ${pages!.length === sheets ? "these sheets" : "the sheets chosen"} has a back to print: choose a card back (at the top of the cards), or their backs come out blank.`
+            : `${blankBacks} ${blankBacks === 1 ? "card has" : "cards have"} no back face of ${blankBacks === 1 ? "its" : "their"} own and no card back is chosen: ${blankBacks === 1 ? "its back comes" : "their backs come"} out blank. Choose a card back (at the top of the cards) to fill them.`}
         </p>
       )}
       {sheets > 1 && (
@@ -393,7 +393,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         {ahead.pictures} {ahead.pictures === 1 ? "picture" : "pictures"}, about {ahead.mb} MB of PDF at {s.dpi} dpi.
         {Object.entries(ahead.by).map(([how, n]) => ` ${n} below ${s.dpi} dpi will be upscaled (${UPSCALE_WORDS[how as Upscale]}).`)}
         {ahead.by.ai
-          ? ` The first AI upscale downloads Real-ESRGAN (5 MB)${gpu ? " and a GPU runtime (6 MB)" : ""} once; then it takes ${gpu ? "a few seconds" : "about a minute (this browser has no GPU access)"} a picture.`
+          ? ` AI upscaling downloads ${gpu ? "11" : "5"} MB the first time, then takes ${gpu ? "a few seconds" : "about a minute (this browser can't use the graphics card)"} a picture.`
           : ""}
         {ahead.stamps ? (s.coverStamp ? ` ${ahead.stamps} with a holo stamp: painted out.` : ` ${ahead.stamps} still ${ahead.stamps === 1 ? "has" : "have"} a holo stamp (Layout, Pictures: paint them out).`) : ""}
       </p>
@@ -474,19 +474,19 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           </Button>
         </ActionBar>
         <CheckRow checked={zipBacks} onChange={(e) => setZipBacks(e.target.checked)}>
-          Backs in the ZIP too (each back face or own back beside its card, and the card back)
+          Include backs
         </CheckRow>
-        <p className="small dim">
-          The ZIP has each card's picture with the sheet's bleed, numbered in print order. The template outlines each card's cut on the first sheet, with the registration
-          marks, for a cutting machine. The alignment test prints a cross on each slot, front and back, and a 50 mm ruler: held to a light, the distance between the
-          crosses is the back offset to set, and the ruler shows whether it printed at actual size.
-        </p>
+        <ul className="small dim pp-tips">
+          <li>Pictures (ZIP): each card with bleed, numbered in print order.</li>
+          <li>Cutting template: cut lines and marks for a cutting machine.</li>
+          <li>Alignment test: hold it to a light; the gap between the crosses is the back offset to set, and the 50 mm ruler checks actual size.</li>
+        </ul>
         <CheckRow checked={withIds} onChange={(e) => setWithIds(e.target.checked)}>
-          With each MPC Autofill picture's id and each Scryfall printing
+          Include picture sources
         </CheckRow>
         <ActionBar>
-          <CopyButton text={printListText(project, { images: withIds })} label="Copy the list" />
-          <Button onClick={() => void saveFile(new Blob([printListText(project, { images: withIds })], { type: "text/plain" }), fileName(project, "txt"))}>Download the list</Button>
+          <CopyButton text={printListText(project, { images: withIds })} label="Copy card list" />
+          <Button onClick={() => void saveFile(new Blob([printListText(project, { images: withIds })], { type: "text/plain" }), fileName(project, "txt"))}>Download card list</Button>
         </ActionBar>
       </Details>
 
@@ -527,8 +527,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         )}
         {!helper.version && (
           <p className="small dim">
-            With the Yama print helper for Chrome (<code>extension/mpc</code> in Yama's code, loaded unpacked), Yama fills the project in on MakePlayingCards for you.
-            Without it, order.xml works with MPC Autofill's own desktop tool.
+            Download order.xml and open it in MPC Autofill's desktop tool to fill the order.
           </p>
         )}
       </Details>

@@ -12,7 +12,7 @@ import { newLineId } from "./fill";
 import { PrintImage } from "./PrintImage";
 import "./print.css";
 
-const VISIBILITY: Record<string, string> = { private: "Private", link: "Shared by link", public: "Public" };
+const VISIBILITY: Record<string, string> = { private: "Private", link: "Link only", public: "Public" };
 
 /**
  * Make an empty project with the account's default profile's settings; its id. Give the same
@@ -111,9 +111,8 @@ export function PrintProjects() {
         }
       />
       <p className="dim pp-lede">
-        Proxy sheets to print at home and cut out. Paste a list or pick one of your decks, and each card gets MPC Autofill's sharpest community-made image (Scryfall's
-        picture when there's none); lay the sheets out with bleed and cut guides, and Yama makes the PDF in your browser. Projects are saved to your account; share
-        one by link or on your profile. Every deck's More menu has Print proxies too.
+        Print proxy sheets at home and cut them out. Start from a list or one of your decks: each card gets MPC Autofill's sharpest image, and Yama makes the PDF in your
+        browser.
       </p>
       {make.error && <ErrorText error={make.error} />}
       {q.isPending ? (
