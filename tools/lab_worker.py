@@ -347,10 +347,19 @@ def work(api, args):
                 print("Runtime check failed, trying again later:", type(error).__name__, file=sys.stderr, flush=True)
                 now_key = key
             if now_key != key:
-                runtime.close()
-                root, runtime, build, setup, key = prepare(api, args)
-                binary, cards = runtime.binary, runtime.cards
-                print("Server runtime changed; now playing on", build["runner"], flush=True)
+                # Keep the old runtime (and its lock) until the new one is downloaded and checked;
+                # a failed download is tried again in a minute.
+                try:
+                    _, fresh, fresh_build, setup, fresh_key = prepare(api, args)
+                except (urllib.error.URLError, TimeoutError, ValueError, OSError, subprocess.SubprocessError) as error:
+                    print("Runtime update failed, trying again in a minute:", type(error).__name__, file=sys.stderr, flush=True)
+                    checked = time.monotonic() - 240
+                else:
+                    runtime.close()
+                    runtime, build, key = fresh, fresh_build, fresh_key
+                    binary, cards = runtime.binary, runtime.cards
+                    print("Server runtime changed; now playing on", build["runner"], flush=True)
+            sweep_spool(root)
         try:
             lease = api.request("/api/lab/workers/claim", dict(worker_id=worker_id, build=build, ready=ready(args), execution_id=args.execution))
         except (urllib.error.URLError, TimeoutError) as error:
@@ -494,7 +503,9 @@ def main():
     if args.command == "new-key":
         output = Path(args.token_file).resolve()
         key = "yama_pat_" + secrets.token_hex(32)
-        private_dir(output.parent)
+        # A new folder is private; an existing one keeps its permissions (the key file is 0600).
+        if not output.parent.exists():
+            output.parent.mkdir(mode=0o700, parents=True)
         with os.fdopen(os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as destination:
             destination.write(key)
         print("Worker key saved to", output, "(it never leaves this machine).")

@@ -835,3 +835,55 @@ async fn a_worker_key_registered_by_its_hash_signs_in_only_as_a_worker() {
     let other_email: String = sqlx::query_scalar("SELECT email FROM users WHERE id=?").bind(&other).fetch_one(&pool).await.unwrap();
     assert!(crate::plan::tokens::register_worker_key(&pool, &other_email, &sha256_hex("another"), 30, "x").await.is_err());
 }
+
+#[tokio::test]
+async fn explicit_pilot_routes_are_never_given_back() {
+    let (pool, worker, experiment) = fixture().await;
+    create(&pool, &worker.owner, &execution(&experiment)).await.unwrap();
+    let old = (chrono::Utc::now() - chrono::Duration::hours(2)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    sqlx::query("UPDATE lab_execution_runs SET created_at=?").bind(&old).execute(&pool).await.unwrap();
+    assert!(return_stalled(&pool).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_finished_run_whose_route_was_cancelled_takes_more_games_on_saget() {
+    use super::super::worker::{LabWorker, SimState};
+    let (pool, worker, experiment) = fixture().await;
+    assert!(route(&pool, &worker, &experiment, true, Route::Workers).await.unwrap());
+    sqlx::query("UPDATE lab_experiments SET status='done'").execute(&pool).await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    let run = routed_run(&mut conn, &experiment).await.unwrap().unwrap();
+    drop(conn);
+    cancel(&pool, &worker.owner, &run).await.unwrap();
+    // "Add games" reopens it; with its route cancelled, saget's own worker plays them.
+    sqlx::query("UPDATE lab_experiments SET status='queued'").execute(&pool).await.unwrap();
+    let legacy = LabWorker::new(pool.clone(), 1, SimState::Missing("test".into()));
+    assert_eq!(legacy.next_jobs(2).await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_busy_slot_heartbeating_keeps_its_machine_online_and_its_runs_routed() {
+    let (pool, worker, experiment) = fixture().await;
+    assert!(route(&pool, &worker, &experiment, true, Route::Workers).await.unwrap());
+    let slot = new_id();
+    let lease = claim(&pool, &worker, offer(&slot)).await.unwrap().unwrap();
+    // A long game: the slot last asked for work 20 minutes ago, leased then, and heartbeats.
+    let old = (chrono::Utc::now() - chrono::Duration::minutes(20)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let clock = chrono::Utc::now().timestamp();
+    sqlx::query("UPDATE lab_execution_runs SET created_at=?").bind(&old).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE lab_worker_jobs SET leased_at=?").bind(&old).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE lab_worker_instances SET seen=?").bind(clock - 1200).execute(&pool).await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    assert!(!worker_online(&mut conn, &worker.owner).await.unwrap());
+    drop(conn);
+    heartbeat(&pool, &worker, &lease.id).await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    assert!(worker_online(&mut conn, &worker.owner).await.unwrap());
+    drop(conn);
+    // The lease stopped being renewed 8 minutes ago (it expired 5 minutes ago): not quiet yet.
+    sqlx::query("UPDATE lab_worker_jobs SET expires=?").bind(clock - 300).execute(&pool).await.unwrap();
+    assert!(return_stalled(&pool).await.unwrap().is_empty());
+    // Last renewed 13 minutes ago: quiet.
+    sqlx::query("UPDATE lab_worker_jobs SET expires=?").bind(clock - 600).execute(&pool).await.unwrap();
+    assert_eq!(return_stalled(&pool).await.unwrap(), vec![experiment]);
+}

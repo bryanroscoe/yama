@@ -2534,7 +2534,7 @@ const EXP_COLUMNS: &str = "e.id, e.name, e.status, e.games_total, e.games_done, 
       - (SELECT COUNT(*) FROM lab_experiment_games g WHERE g.engine = 'forge' AND g.experiment_id = e.id AND g.result IS NULL) AS forge_done, \
     (SELECT COUNT(*) FROM lab_experiment_games g WHERE g.experiment_id=e.id AND g.engine='phase' AND g.result IS NULL) AS phase_pending, \
     (SELECT COUNT(*) FROM lab_experiment_games g WHERE g.experiment_id=e.id AND g.engine='phase' AND g.result IS NULL AND g.retried=1) AS phase_retries, \
-    (SELECT CASE WHEN r.returned_at IS NULL THEN 'workers' ELSE 'returned' END FROM lab_execution_runs r WHERE r.experiment_id=e.id AND r.comparison=0) AS played_by";
+    (SELECT CASE WHEN r.returned_at IS NOT NULL THEN 'returned' WHEN r.cancelled_at IS NULL THEN 'workers' END FROM lab_execution_runs r WHERE r.experiment_id=e.id AND r.comparison=0) AS played_by";
 
 /// The lab's queue as `viewer` may see it: its recent pace and, per unfinished experiment, the
 /// games ahead of it and its own.
@@ -2553,7 +2553,7 @@ async fn queue(pool: &SqlitePool, viewer: &str) -> AppResult<Queue> {
         "SELECT e.id, (SELECT COUNT(*) FROM lab_experiment_games g WHERE g.experiment_id = e.id AND g.result IS NULL AND g.engine = 'phase'),
          (SELECT COUNT(*) FROM lab_experiment_games g WHERE g.experiment_id=e.id AND g.result IS NULL AND g.engine='phase' AND g.retried=1)
          FROM lab_experiments e WHERE e.status IN ('queued','running')
-         AND NOT EXISTS (SELECT 1 FROM lab_execution_runs r WHERE r.experiment_id=e.id AND r.comparison=0 AND r.returned_at IS NULL)
+         AND NOT EXISTS (SELECT 1 FROM lab_execution_runs r WHERE r.experiment_id=e.id AND r.comparison=0 AND r.cancelled_at IS NULL)
          ORDER BY e.created_at, e.rowid",
     )
     .fetch_all(pool)
@@ -2579,7 +2579,7 @@ async fn recent_rate(pool: &SqlitePool) -> AppResult<(Option<f64>, usize)> {
     let times: Vec<String> = sqlx::query_scalar(
         "SELECT g.finished_at FROM lab_experiment_games g
          WHERE g.experiment_id IN (SELECT id FROM lab_experiments WHERE updated_at >= ?) AND g.finished_at >= ? AND g.engine = 'phase'
-           AND NOT EXISTS (SELECT 1 FROM lab_execution_runs r WHERE r.experiment_id=g.experiment_id AND r.comparison=0 AND r.returned_at IS NULL)
+           AND NOT EXISTS (SELECT 1 FROM lab_execution_runs r WHERE r.experiment_id=g.experiment_id AND r.comparison=0 AND r.cancelled_at IS NULL)
          ORDER BY g.finished_at DESC LIMIT 40",
     )
     .bind(&since)

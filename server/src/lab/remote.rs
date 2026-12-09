@@ -93,7 +93,7 @@ pub(crate) async fn route_new(
         return Ok(false);
     }
     let run = new_id();
-    sqlx::query("INSERT INTO lab_execution_runs (id,experiment_id,owner_id,request_hash,comparison,target,github_minutes,created_at) VALUES (?,?,?,?,0,'auto',0,?)")
+    sqlx::query("INSERT INTO lab_execution_runs (id,experiment_id,owner_id,request_hash,comparison,target,github_minutes,created_at,fallback) VALUES (?,?,?,?,0,'auto',0,?,1)")
         .bind(&run).bind(experiment).bind(owner).bind(sha256_hex(&format!("route:{experiment}"))).bind(now())
         .execute(&mut *conn).await?;
     let added = add_jobs(conn, &run, experiment, mode, current).await?;
@@ -178,23 +178,29 @@ async fn frozen(conn: &mut SqliteConnection, experiment: &str) -> AppResult<std:
     Ok(f)
 }
 
-/// The games of one unit as a worker receives them: each with its frozen decks and limits.
-/// Empty when the unit has no games any more.
-async fn requests_for(conn: &mut SqliteConnection, experiment: &str, unit: i64, card_data: &str) -> AppResult<Vec<Request>> {
-    let f = frozen(conn, experiment).await?;
-    let (first, last) = if matches!(f.mode, Mode::Change | Mode::Compare) { (unit * 2, unit * 2 + 1) } else { (unit, unit) };
+/// The unplayed games of one unit, by the pending-games index (`experiment_id, ord`). Empty when
+/// the unit has none (played, or the experiment was deleted); the caller skips the job.
+async fn unit_specs(conn: &mut SqliteConnection, experiment: &str, mode: Mode, unit: i64) -> AppResult<Vec<GameSpec>> {
+    let (first, last) = if matches!(mode, Mode::Change | Mode::Compare) { (unit * 2, unit * 2 + 1) } else { (unit, unit) };
     let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT spec FROM lab_experiment_games WHERE experiment_id=? AND engine='phase' AND ord BETWEEN ? AND ? ORDER BY ord",
+        "SELECT spec FROM lab_experiment_games WHERE experiment_id=? AND ord BETWEEN ? AND ? AND result IS NULL AND engine='phase' ORDER BY ord",
     )
     .bind(experiment)
     .bind(first)
     .bind(last)
     .fetch_all(&mut *conn)
     .await?;
-    // No rows: the games are gone (the experiment was deleted mid-claim); the caller skips the job.
-    rows.into_iter()
-        .map(|text| {
-            let spec: GameSpec = serde_json::from_str(&text).map_err(anyhow::Error::from)?;
+    let specs = rows.iter().map(|t| serde_json::from_str(t)).collect::<Result<Vec<GameSpec>, _>>().map_err(anyhow::Error::from)?;
+    // A pair is leased whole or not at all.
+    Ok(if specs.len() as i64 == last - first + 1 { specs } else { vec![] })
+}
+
+/// The games of one unit as a worker receives them: each with its frozen decks and limits.
+async fn requests_for(conn: &mut SqliteConnection, experiment: &str, specs: Vec<GameSpec>, card_data: &str) -> AppResult<Vec<Request>> {
+    let f = frozen(conn, experiment).await?;
+    specs
+        .into_iter()
+        .map(|spec| {
             let decks = spec
                 .decks
                 .iter()
@@ -205,8 +211,9 @@ async fn requests_for(conn: &mut SqliteConnection, experiment: &str, unit: i64, 
         .collect()
 }
 
-/// Give routed runs back to saget when their owner's workers have gone quiet: no lease of any of
-/// the owner's routed jobs held, taken or finished in the last ten minutes. Their unfinished
+/// Give runs routed at creation back to saget when their owner's own-machine workers have gone
+/// quiet: none of the owner's production jobs leased, heartbeated or finished by one in the last
+/// ten minutes. Explicit pilot routes (`fallback` 0) wait for their target as before. Their unfinished
 /// leases are fenced (a late upload is refused) and saget's own worker plays the rest. Returns
 /// the experiments given back.
 pub(crate) async fn return_stalled(pool: &SqlitePool) -> AppResult<Vec<String>> {
@@ -216,14 +223,18 @@ pub(crate) async fn return_stalled(pool: &SqlitePool) -> AppResult<Vec<String>> 
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let stalled: Vec<(String, String)> = sqlx::query_as(
         "SELECT r.id, r.experiment_id FROM lab_execution_runs r JOIN lab_experiments e ON e.id=r.experiment_id
-         WHERE r.comparison=0 AND r.cancelled_at IS NULL AND r.returned_at IS NULL AND e.status IN ('queued','running')
+         WHERE r.comparison=0 AND r.fallback=1 AND r.cancelled_at IS NULL AND r.returned_at IS NULL AND e.status IN ('queued','running')
            AND r.created_at<=?
            AND EXISTS (SELECT 1 FROM lab_worker_jobs j WHERE j.run_id=r.id AND j.result IS NULL)
            AND NOT EXISTS (SELECT 1 FROM lab_execution_runs o JOIN lab_worker_jobs j ON j.run_id=o.id
-                           WHERE o.owner_id=r.owner_id AND (j.expires>? OR j.leased_at>? OR j.finished_at>?))",
+                           JOIN lab_worker_instances w ON w.id=j.worker_id
+                           WHERE o.owner_id=r.owner_id AND o.comparison=0 AND w.target!='github'
+                             AND (j.expires>? OR j.leased_at>? OR j.finished_at>?))",
     )
     .bind(&cut)
-    .bind(clock)
+    // A heartbeat sets a lease to expire LEASE_SECONDS later: one in the window shows as an
+    // expiry later than this.
+    .bind(clock - RETURN_AFTER_SECONDS + LEASE_SECONDS)
     .bind(&cut)
     .bind(&cut)
     .fetch_all(&mut *tx)
@@ -521,9 +532,13 @@ fn source(runner: &str) -> &str {
 }
 
 fn work_minutes(requests: &[Request]) -> i64 {
-    requests.iter().fold(2i64, |sum, r| {
+    spec_minutes(requests.iter().map(|r| &r.spec))
+}
+
+fn spec_minutes<'a>(specs: impl Iterator<Item = &'a GameSpec>) -> i64 {
+    specs.fold(2i64, |sum, s| {
         sum.saturating_add(
-            i64::try_from(r.spec.max_seconds.saturating_mul(4).saturating_add(89) / 60)
+            i64::try_from(s.max_seconds.saturating_mul(4).saturating_add(89) / 60)
                 .unwrap_or(i64::MAX),
         )
     })
@@ -670,20 +685,25 @@ async fn claim(
             if !compatible(&expected, &body.build) {
                 continue;
             }
-            // A routed run's jobs carry no requests until one is leased: built from the frozen
-            // experiment now, stored with the lease, and cleared again once its result is in.
-            if requests.is_empty() {
-                let built = requests_for(&mut tx, &experiment, unit, &expected.card_data).await?;
-                if built.is_empty() {
+            // A routed run's jobs carry no requests until one is leased: their games are read now
+            // (cheap, by index), their decks added only once this worker is chosen, stored with
+            // the lease, and cleared again once its result is in.
+            let pending = if requests.is_empty() {
+                let mode = frozen(&mut tx, &experiment).await?.mode;
+                let specs = unit_specs(&mut tx, &experiment, mode, unit).await?;
+                if specs.is_empty() {
                     continue;
                 }
-                requests = serde_json::to_string(&built).map_err(anyhow::Error::from)?;
-            }
-            let parsed: Vec<Request> =
-                serde_json::from_str(&requests).map_err(anyhow::Error::from)?;
+                Some(specs)
+            } else {
+                None
+            };
             // Reserve the full outer deadlines plus two minutes of setup. This bounds leased work,
             // not billed workflow startup/storage. Account spending controls remain separate.
-            let minutes = work_minutes(&parsed);
+            let minutes = match &pending {
+                Some(specs) => spec_minutes(specs.iter()),
+                None => work_minutes(&serde_json::from_str::<Vec<Request>>(&requests).map_err(anyhow::Error::from)?),
+            };
             if worker.target == "github" && reserved + minutes > budget {
                 continue;
             }
@@ -709,6 +729,10 @@ async fn claim(
                 if chosen.is_some_and(|(id, _, key)| id != body.worker_id && key != worker.token) {
                     continue;
                 }
+            }
+            if let Some(specs) = pending {
+                let built = requests_for(&mut tx, &experiment, specs, &expected.card_data).await?;
+                requests = serde_json::to_string(&built).map_err(anyhow::Error::from)?;
             }
             let lease_id = new_id();
             let expires = clock + LEASE_SECONDS;
@@ -758,16 +782,28 @@ async fn heartbeat_handler(
     worker: Worker,
     Path(id): Path<String>,
 ) -> AppResult<Json<Value>> {
-    let mut tx = st.pool.begin_with("BEGIN IMMEDIATE").await?;
-    live_lease(&mut tx, &worker, &id).await?;
-    let expires = chrono::Utc::now().timestamp() + LEASE_SECONDS;
+    Ok(Json(json!({"expires": heartbeat(&st.pool, &worker, &id).await?})))
+}
+
+/// Renew a live lease; returns its new expiry.
+async fn heartbeat(pool: &SqlitePool, worker: &Worker, id: &str) -> AppResult<i64> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    live_lease(&mut tx, worker, id).await?;
+    let clock = chrono::Utc::now().timestamp();
+    let expires = clock + LEASE_SECONDS;
     sqlx::query("UPDATE lab_worker_jobs SET expires=? WHERE lease_id=?")
         .bind(expires)
         .bind(id)
         .execute(&mut *tx)
         .await?;
+    // A slot busy with a long game is still online, for routing a new run to its machine.
+    sqlx::query("UPDATE lab_worker_instances SET seen=? WHERE id=(SELECT worker_id FROM lab_worker_jobs WHERE lease_id=?)")
+        .bind(clock)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
-    Ok(Json(json!({"expires":expires})))
+    Ok(expires)
 }
 
 async fn release_handler(
@@ -873,12 +909,34 @@ async fn submit(pool: &SqlitePool, worker: &Worker, id: &str, body: &Submission)
     let requests: Vec<Request> = serde_json::from_str(&requests).map_err(anyhow::Error::from)?;
     let build: Build = serde_json::from_str(&build).map_err(anyhow::Error::from)?;
     validate(&requests, body, &build)?;
+    // The pod's games and the run's progress commit together; the summary is rewritten after,
+    // batched like saget's own results (`worker::summarize_batched`), never under this lock.
+    let mut stored = None;
     if !comparison {
+        let mut written = 0i64;
         for result in &body.results {
-            sqlx::query("UPDATE lab_experiment_games SET result=?,end_kind=?,finished_at=? WHERE experiment_id=? AND game=? AND result IS NULL")
-                .bind(result.to_line()).bind(result.end.as_str()).bind(now()).bind(&experiment).bind(&result.game).execute(&mut *tx).await?;
+            written += sqlx::query("UPDATE lab_experiment_games SET result=?,end_kind=?,finished_at=? WHERE experiment_id=? AND game=? AND result IS NULL")
+                .bind(result.to_line()).bind(result.end.as_str()).bind(now()).bind(&experiment).bind(&result.game).execute(&mut *tx).await?.rows_affected() as i64;
         }
-        super::worker::refresh(&mut tx, &experiment, false).await?;
+        if written > 0 {
+            let progress: Option<(i64, i64, String)> = sqlx::query_as(
+                "UPDATE lab_experiments SET games_done=games_done+?,updated_at=? WHERE id=? RETURNING games_done,games_total,status",
+            )
+            .bind(written)
+            .bind(now())
+            .bind(&experiment)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some((done, total, status)) = progress {
+                let engine_left: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM lab_experiment_games WHERE engine='phase' AND experiment_id=? AND result IS NULL)",
+                )
+                .bind(&experiment)
+                .fetch_one(&mut *tx)
+                .await?;
+                stored = Some(super::worker::Stored { done, total, status, engine_left });
+            }
+        }
     }
     // The result is stored; the decks the lease carried are not kept.
     sqlx::query("UPDATE lab_worker_jobs SET result=?,submitted_lease=?,finished_at=?,expires=NULL,requests='' WHERE id=?")
@@ -892,6 +950,12 @@ async fn submit(pool: &SqlitePool, worker: &Worker, id: &str, body: &Submission)
     sqlx::query("UPDATE lab_worker_instances SET seconds_per_game=CASE WHEN ? THEN ? ELSE seconds_per_game END,seen=?,failed_until=?,ready=0 WHERE id=(SELECT worker_id FROM lab_worker_jobs WHERE id=?)")
         .bind(healthy).bind(pace).bind(clock).bind(if healthy {0} else {clock+300}).bind(&job).execute(&mut *tx).await?;
     tx.commit().await?;
+    if let Some(stored) = stored
+        && let Err(e) = super::worker::summarize_batched(pool, &experiment, &stored).await
+    {
+        // The results are in either way; the next result's summary, or startup, catches up.
+        tracing::warn!(experiment, error = %e, "lab: rewriting a routed run's summary failed");
+    }
     Ok(())
 }
 
