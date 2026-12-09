@@ -100,7 +100,8 @@ describe("the print builder", () => {
     await settled(() => expect(host.querySelector<HTMLInputElement>(".pp-name")?.value).toBe("Blue tricks"));
     const text = host.textContent!;
     expect(text).toContain("Sol Ring");
-    expect(text).toContain("MPC Autofill, Chilli, 1200 dpi");
+    // The resolution in its badge, the source beside it (not said twice).
+    expect(text).toContain("1200 dpi  MPC Autofill, Chilli");
     expect(text).toContain("No picture for its back face");
     // Five copies on one Letter sheet of nine.
     expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(5);
