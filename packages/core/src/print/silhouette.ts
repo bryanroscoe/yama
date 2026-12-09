@@ -135,8 +135,8 @@ export function scmReach(s: Pick<PrintSettings, "page" | "card" | "scmBorderless
 
 /**
  * The settings laid out as SCM lays its sheets: its turn of the page and grid, cards 1.25 mm apart
- * with 0.625 mm of bleed, centred, its marks, no cut guides or labels (nothing near the marks for
- * the machine to misread). The page and card stay the project's. Coming to it from another kind
+ * with 0.625 mm of bleed, centred, its marks, no cut guides (nothing near the marks for the
+ * machine to misread; the sheet's label keeps between them, scmLabelOps). The page and card stay the project's. Coming to it from another kind
  * of marks, the sheet is turned over by hand for the backs (Bryan's way, 8 Dec 2026: print the
  * fronts, turn the sheet over, other end first); laid out again, the turn chosen stays.
  */
@@ -159,7 +159,6 @@ export function scmSettings(given: PrintSettings): PrintSettings {
     skip: [],
     guides: "none",
     marginMarks: false,
-    pageLabels: false,
     registration: "scm",
     flip: given.registration === "scm" ? s.flip : "hand",
   };

@@ -389,7 +389,10 @@ export async function buildPdf(p: PrintProject, mode: PrintMode, opts: { pages?:
       opts.signal,
     );
     const byKey = new Map(ready.map((r) => [r.key, r]));
-    const pages = sheetPages(p, mode, (ref) => byKey.get(imageKey(ref)) ?? null, opts.pages);
+    // The day it's made, in this browser's time, for each sheet's label.
+    const now = new Date();
+    const made = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const pages = sheetPages(p, mode, (ref) => byKey.get(imageKey(ref)) ?? null, opts.pages, made);
     say("Putting the PDF together");
     const images = new Map(ready.map((r) => [r.key, { ...r.info, length: r.data.size, data: r.data }]));
     const parts = writePdf(pages, images, { title: p.name, duplex: mode === "duplex" && p.settings.flip !== "hand" ? p.settings.flip : undefined }) as BlobPart[];

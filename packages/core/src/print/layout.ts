@@ -481,8 +481,9 @@ const n = (v: number) => (Math.round(v * 1000) / 1000).toString();
  * real card's corners if asked) and the registration marks, at the page's size in mm.
  */
 export function cutTemplateSvg(g: Grid, s: PrintSettings, slots: number[]): string {
-  // Silhouette Card Maker's corners (Japanese cards' are smaller), else about a real card's.
-  const radius = !s.roundCorners ? 0 : s.registration === "scm" ? scmRadius(s.card) : Math.min(3.2, s.cardW / 10);
+  // Silhouette Card Maker's corners whatever the switch says (its .studio3 templates cut them
+  // rounded; Japanese cards' are smaller), else about a real card's when asked.
+  const radius = s.registration === "scm" ? scmRadius(s.card) : !s.roundCorners ? 0 : Math.min(3.2, s.cardW / 10);
   const rects = slots
     .map((i) => trimOf(frontCell(g, s, i), s))
     .map((t) => `  <rect x="${n(t.x)}" y="${n(t.y)}" width="${n(t.w)}" height="${n(t.h)}"${radius ? ` rx="${n(radius)}" ry="${n(radius)}"` : ""} fill="none" stroke="#ff0000" stroke-width="0.2"/>`)

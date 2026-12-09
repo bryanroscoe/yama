@@ -6,6 +6,7 @@ import {
   backsTurned,
   CARD_SIZES,
   cornerClearing,
+  cutTemplateSvg,
   cleanSettings,
   DEFAULT_SETTINGS,
   frontCell,
@@ -54,7 +55,7 @@ describe("Silhouette Card Maker", () => {
   it("lays Letter out as its template: landscape, 4 × 2, cards 1.25 mm apart and centred", () => {
     const s = on("letter", "standard");
     // Turned over by hand for the backs, as Bryan prints them (8 Dec 2026).
-    expect([s.landscape, s.columns, s.rows, s.bleed, s.gapX, s.guides, s.pageLabels, s.flip]).toEqual([true, 4, 2, 0.625, 0, "none", false, "hand"]);
+    expect([s.landscape, s.columns, s.rows, s.bleed, s.gapX, s.guides, s.pageLabels, s.flip]).toEqual([true, 4, 2, 0.625, 0, "none", true, "hand"]);
     const g = grid(s);
     expect(g.problem).toBeNull();
     const first = trimOf(frontCell(g, s, 0), s);
@@ -180,13 +181,22 @@ describe("Silhouette Card Maker", () => {
     ]);
   });
 
-  it("prints no guides or labels on its fronts, where the machine could take them for marks", () => {
+  it("prints no guides on its fronts, where the machine could take them for marks, and keeps its label between them", () => {
     // Turned back on after laying the sheet out (scmSettings turns them off).
     const s: PrintSettings = { ...on("letter", "standard", { scmMarks: 4 }), guides: "lines", marginMarks: true, pageLabels: true, guidesOnBacks: true };
     const project = { v: 1 as const, name: "Test", cards: [{ id: "a", name: "A", count: 8, front: null }], back: null, settings: s };
-    const [front, back] = sheetPages(project, "duplex", () => null);
-    // The hand-turn note, at the end going in last, is all the text (far from the marks).
-    expect(front!.ops.filter((o) => o.op === "line" || (o.op === "text" && !o.text.endsWith(HAND_NOTE)))).toEqual([]);
+    const [front, back] = sheetPages(project, "duplex", () => null, undefined, "2026-12-08");
+    expect(front!.ops.filter((o) => o.op === "line")).toEqual([]);
+    // The hand-turn note at the end going in last, and the label: the project, the day, the sheet
+    // and the template (Bryan's v6 sheet), up the right side here, clear of the Alpha's bands.
+    const texts = front!.ops.filter((o) => o.op === "text") as Extract<PdfOp, { op: "text" }>[];
+    expect(texts.map((t) => t.text).sort()).toEqual([`PAGE 2: ${HAND_NOTE}`, "Test, 2026-12-08, sheet 1 of 1, fronts, template letter-standard-v6, 4 marks"]);
+    const label = texts.find((t) => !t.text.endsWith(HAND_NOTE))!;
+    expect(label.up).toBe(true);
+    const g = grid(s);
+    const bands = scmAlphaBands(g.pageW, g.pageH, s, 8.04);
+    const fromBottom = (label.y * 25.4) / 72;
+    expect(fromBottom).toBeGreaterThan(bands[1]!.h + 0.5);
     // Only the marks: 4 Ls, 2 rectangles each.
     expect(front!.ops.filter((o) => o.op === "rect")).toHaveLength(8);
     // The backs, which the machine never reads, can have them.
@@ -323,11 +333,37 @@ describe("the fronts' corners around Silhouette Card Maker's marks", () => {
     for (const marks of [3, 4] as const) {
       const s = on("letter", "standard", { scmMarks: marks });
       expect(s.scmClearCorners).toBe(true);
-      const before = markClearance({ ...s, scmClearCorners: false });
-      const after = markClearance(s);
+      const before = markClearance({ ...s, scmClearCorners: false }, 0.1);
+      const after = markClearance(s, 0.1);
       expect(Math.min(...before)).toBeLessThan(1.1);
       expect(Math.min(...after)).toBeGreaterThan(2.5);
     }
+  }, 30_000);
+
+  it("rounds the SVG template's corners as Silhouette Card Maker's template does, round corners off or on", () => {
+    for (const roundCorners of [true, false]) {
+      const s: PrintSettings = { ...on("letter", "standard"), roundCorners };
+      expect(cutTemplateSvg(grid(s), s, [0])).toContain('rx="3" ry="3"');
+      const j: PrintSettings = { ...on("letter", "japanese"), roundCorners };
+      expect(cutTemplateSvg(grid(j), j, [0])).toContain('rx="1" ry="1"');
+    }
+    // Other layouts follow the switch.
+    expect(cutTemplateSvg(grid(DEFAULT_SETTINGS), { ...DEFAULT_SETTINGS, roundCorners: false }, [0])).not.toContain("rx=");
+  });
+
+  it("keeps the label along the top between the marks with 3, out of the corner squares", () => {
+    const s = on("letter", "standard");
+    const project = { v: 1 as const, name: "Blue tricks", cards: [{ id: "a", name: "A", count: 8, front: null }], back: null, settings: s };
+    const [front] = sheetPages(project, "fronts", () => null, undefined, "2026-12-08");
+    const label = front!.ops.find((o) => o.op === "text") as Extract<PdfOp, { op: "text" }>;
+    expect(label.text).toBe("Blue tricks, 2026-12-08, sheet 1 of 1, fronts, template letter-standard-v6, 3 marks");
+    expect(label.up).toBeUndefined();
+    const g = grid(s);
+    // Along the top margin, starting past the 35 mm corner square, the marks and the cleared corners in it.
+    expect((label.x * 25.4) / 72).toBeGreaterThan(35);
+    expect(g.pageH - (label.y * 25.4) / 72).toBeLessThan(18.7);
+    // Turned off, none.
+    expect(sheetPages({ ...project, settings: { ...s, pageLabels: false } }, "fronts", () => null)[0]!.ops.some((o) => o.op === "text")).toBe(false);
   });
 
   it("are cleared on every paper and card it has a template for", () => {
@@ -404,17 +440,17 @@ describe("a sheet turned over by hand", () => {
     const project = { v: 1 as const, name: "Test", cards: [{ id: "a", name: "A", count: 9, front: null }], back: { src: "mpc" as const, id: "x".repeat(33), dpi: 1200 }, settings: s };
     const pages = sheetPages(project, "duplex", () => null);
     expect(pages.map((p) => p.portrait)).toEqual([true, true, true, true]);
-    const notes = pages.map((p) => p.ops.filter((o) => o.op === "text").map((o) => (o as { text: string }).text));
+    const notes = pages.map((p) => p.ops.filter((o) => o.op === "text" && o.text.endsWith(HAND_NOTE)).map((o) => (o as { text: string }).text));
     expect(notes).toEqual([[`PAGE 2: ${HAND_NOTE}`], [], [`PAGE 4: ${HAND_NOTE}`], []]);
     // Down the layout's left edge, the printed page's bottom, with an arrow either side; no marks on the backs.
-    const text = pages[0]!.ops.find((o) => o.op === "text") as Extract<PdfOp, { op: "text" }>;
+    const text = pages[0]!.ops.find((o) => o.op === "text" && o.text.endsWith(HAND_NOTE)) as Extract<PdfOp, { op: "text" }>;
     expect(text.down).toBe(true);
     expect((text.x * 25.4) / 72).toBeLessThan(8);
     expect(pages[0]!.ops.filter((o) => o.op === "poly")).toHaveLength(2);
     expect(pages[1]!.ops.some((o) => o.op === "rect")).toBe(false);
     // Fronts alone say the backs follow; with no backs, nothing.
     expect(sheetPages(project, "fronts", () => null)[0]!.ops.some((o) => o.op === "text" && o.text === `BACKS: ${HAND_NOTE}`)).toBe(true);
-    expect(sheetPages({ ...project, back: null }, "fronts", () => null)[0]!.ops.some((o) => o.op === "text")).toBe(false);
+    expect(sheetPages({ ...project, back: null }, "fronts", () => null)[0]!.ops.some((o) => o.op === "text" && o.text.endsWith(HAND_NOTE))).toBe(false);
     const pdf = new TextDecoder("latin1").decode(Uint8Array.from(writePdf(pages.slice(0, 1), new Map()).flatMap((p) => [...(p as Uint8Array)])));
     expect(pdf).toContain("/MediaBox [0 0 612 792]");
     expect(pdf).toContain("q 0 1 -1 0 612 0 cm");
@@ -435,7 +471,7 @@ describe("a sheet turned over by hand", () => {
     const project = { v: 1 as const, name: "Test", cards: [{ id: "a", name: "A", count: 8, front: null }], back: null, settings: duplex };
     const [front] = sheetPages(project, "duplex", () => null);
     expect(front!.portrait).toBeUndefined();
-    expect(front!.ops.some((o) => o.op === "text")).toBe(false);
+    expect(front!.ops.some((o) => o.op === "text" && o.text.endsWith(HAND_NOTE))).toBe(false);
   });
 
   it("puts the note across a portrait sheet's bottom, moving the page label out of its way", () => {

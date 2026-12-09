@@ -460,7 +460,8 @@ The sheet is sized to fit the window.
   turned over by hand for the backs by default, its pages portrait as the paper goes in, with a
   note and arrows on the fronts' end that goes in first for the backs; and the steps add opening
   only the template in Studio, the printer's settings, banding and its alignment, drying
-  overnight, and what to change, in order, when a cut doesn't go through.
+  overnight, and what to change, in order, when a cut doesn't go through; each SCM front's
+  label (project, date, sheet, template) runs between the marks.
 - **Backs.** The outer cards' backs reach 2 mm further past the sheet's outside edges (Layout,
   Bleed), so a back that shifts on the second pass through the printer shows no white there. On a
   sheet whose backs print upside down (landscape on the long edge), the preview and the print

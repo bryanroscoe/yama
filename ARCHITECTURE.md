@@ -669,6 +669,13 @@ it.
   `update_print_project` takes `cut`, `print_note` and `print_outcome` for a project's newest
   print (or one named by `print`), which `get_print_projects` lists. The project's cut settings
   stay the ones to use.
+- **The sheet's label on SCM fronts.** "Label each sheet" did nothing on an SCM sheet: its layout
+  turned labels off, and SCM fronts drew none. Now they carry v6's label: the project's name, the
+  day the PDF was made, "sheet n of m", the side and the template with its marks (other layouts
+  name their grid). On an SCM front it runs along a margin between the marks, starting past the
+  35 mm corner squares, never in an Alpha scan band or the hand-turn note's margin: the top first,
+  then the bottom, then up a side (4 marks on Letter: up the right). The SVG cutting template
+  rounds an SCM sheet's corners as SCM's template does, whatever the round-corners switch says.
 
 ## What the first cut on a Cameo 5 Alpha taught (7 December 2026)
 

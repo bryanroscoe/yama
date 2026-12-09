@@ -1,9 +1,9 @@
 // A project's pages as PDF drawing: each copy's picture placed so its card fills the cut and its
 // bleed is clipped to the bleed asked for, the backs mirrored behind their fronts, then the cut
 // guides and registration marks on top.
-import { backFaceBeside, cellOf, cornerClearing, grid, guideLines, HAND_NOTE, handNote, paginate, printedArea, registrationMarks, trimOf, turnedToPortrait, type Grid, type Placed } from "./layout";
+import { backFaceBeside, cellOf, cornerClearing, grid, guideLines, HAND_NOTE, handNote, paginate, printedArea, registrationMarks, trimOf, turnedToPortrait, type Grid, type Placed, type Rect } from "./layout";
 import { pt, rgb, type PdfOp, type PdfPage } from "./pdf";
-import { scmReach } from "./silhouette";
+import { SCM_CLEAR_ZONE, scmAlphaBands, scmFor, scmReach } from "./silhouette";
 import { backOf, type ImageRef, type PrintProject, type PrintSettings } from "./types";
 
 /** How far a picture reaches past its card's cut on each side, mm. */
@@ -147,8 +147,7 @@ const LABEL_ROOM = 7;
  */
 function labelOps(g: Grid, s: PrintSettings, text: string, side: "front" | "back", avoid?: "left" | "bottom"): PdfOp[] {
   if (!s.pageLabels || !g.perPage) return [];
-  // Nothing beside Silhouette Card Maker's marks on the fronts (guideLines says why).
-  if (side === "front" && s.registration === "scm") return [];
+  if (side === "front" && s.registration === "scm") return scmLabelOps(g, s, text);
   // As far as the cards print: on the backs, the outer cards' extra bleed too.
   const cells = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, side, s.bleed));
   const bottom = g.pageH - Math.max(...cells.map((c) => c.y + c.h));
@@ -169,6 +168,43 @@ function labelOps(g: Grid, s: PrintSettings, text: string, side: "front" | "back
 
 function markOps(g: Grid, s: PrintSettings): PdfOp[] {
   return registrationMarks(g, s).marks.map((m) => ({ op: "rect" as const, ...toPdf(g, m), color: [0, 0, 0] as [number, number, number] }));
+}
+
+const overlapsRect = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/**
+ * The label on a Silhouette Card Maker front, as Bryan's v6 sheet had one (8 Dec 2026): in a
+ * margin between the marks, its run kept out of the corner squares (SCM_CLEAR_ZONE, which hold the
+ * marks and the cleared corners), out of a Cameo 5 Alpha's scan bands and away from the hand-turn
+ * note: along the top first, then the bottom, then up the right or left side. Left off when no
+ * margin is clear.
+ */
+function scmLabelOps(g: Grid, s: PrintSettings, text: string): PdfOp[] {
+  const cells = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, "front", s.bleed));
+  const top = Math.min(...cells.map((c) => c.y));
+  const bottom = g.pageH - Math.max(...cells.map((c) => c.y + c.h));
+  const left = Math.min(...cells.map((c) => c.x));
+  const right = g.pageW - Math.max(...cells.map((c) => c.x + c.w));
+  const found = scmFor(s);
+  const bands = s.scmMarks === 4 && "layout" in found ? scmAlphaBands(g.pageW, g.pageH, s, found.layout.length) : [];
+  const note = handNote(g, s)?.box;
+  const run = SCM_CLEAR_ZONE + 2;
+  const color: [number, number, number] = [0.45, 0.45, 0.45];
+  const size = 7;
+  const fit = (room: number) => {
+    const most = Math.max(8, Math.floor(room / ((size * 0.52 * 25.4) / 72)));
+    return text.length <= most ? text : `${text.slice(0, most - 3).trimEnd()}...`;
+  };
+  // Each margin: its depth, and the strip the label would take (the text's height about its middle line).
+  const h = (size * 25.4) / 72;
+  const sides = [
+    { room: top, strip: { x: run, y: top / 2 - h, w: g.pageW - 2 * run, h: 2 * h }, op: (): PdfOp => ({ op: "text", x: pt(run), y: pt(g.pageH - top / 2) - size / 3, size, text: fit(g.pageW - 2 * run), color }) },
+    { room: bottom, strip: { x: run, y: g.pageH - bottom / 2 - h, w: g.pageW - 2 * run, h: 2 * h }, op: (): PdfOp => ({ op: "text", x: pt(run), y: pt(bottom / 2) - size / 3, size, text: fit(g.pageW - 2 * run), color }) },
+    { room: right, strip: { x: g.pageW - right / 2 - h, y: run, w: 2 * h, h: g.pageH - 2 * run }, op: (): PdfOp => ({ op: "text", x: pt(g.pageW - right / 2) + size / 3, y: pt(run), size, text: fit(g.pageH - 2 * run), color, up: true }) },
+    { room: left, strip: { x: left / 2 - h, y: run, w: 2 * h, h: g.pageH - 2 * run }, op: (): PdfOp => ({ op: "text", x: pt(left / 2) + size / 3, y: pt(run), size, text: fit(g.pageH - 2 * run), color, up: true }) },
+  ];
+  const at = sides.find((m) => m.room >= LABEL_ROOM && Math.max(m.strip.w, m.strip.h) > 20 && !bands.some((b) => overlapsRect(m.strip, b)) && !(note && overlapsRect(m.strip, note)));
+  return at ? [at.op()] : [];
 }
 
 /** The fronts' corners left white around Silhouette Card Maker's marks (cornerClearing), over the cards and under the marks. */
@@ -218,7 +254,7 @@ function noteOps(g: Grid, s: PrintSettings, text: string): PdfOp[] {
  * or the backs alone. `pages` limits it to those front pages (0-based). A face whose picture
  * isn't `prepared` is left blank; check `missingFaces` first.
  */
-export function sheetPages(p: PrintProject, mode: PrintMode, prepared: (ref: ImageRef) => Prepared | null, pages?: number[]): PdfPage[] {
+export function sheetPages(p: PrintProject, mode: PrintMode, prepared: (ref: ImageRef) => Prepared | null, pages?: number[], made?: string): PdfPage[] {
   const s = p.settings;
   const g = grid(s);
   const all = paginate(p.cards, s, g);
@@ -230,7 +266,11 @@ export function sheetPages(p: PrintProject, mode: PrintMode, prepared: (ref: Ima
   const note = handNote(g, s);
   chosen.forEach((placed, n) => {
     const slots = placed.map((pl) => pl.slot);
-    const label = (side: string) => `${p.name}, sheet ${(numbers[n] ?? n) + 1} of ${all.length}, ${side}`;
+    // The project, the day the PDF was made, the sheet and side, and the layout: Silhouette Card
+    // Maker's template and marks, else the grid on its paper.
+    const found = s.registration === "scm" ? scmFor(s) : null;
+    const layout = found && "layout" in found ? `template ${found.template.replace(/\.studio3$/, "")}, ${s.scmMarks} marks` : `${g.cols} × ${g.rows}`;
+    const label = (side: string) => [p.name, made, `sheet ${(numbers[n] ?? n) + 1} of ${all.length}`, side, layout].filter(Boolean).join(", ");
     if (mode !== "backs") {
       // Turned over by hand: which page its backs are, or that backs follow, when they do.
       const backs = mode === "duplex" ? `PAGE ${out.length + 2}` : placed.some((pl) => pictureAt(p, pl, "back")) ? "BACKS" : null;
