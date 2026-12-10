@@ -283,8 +283,8 @@ describe("the PDF", () => {
   it("makes a two-page alignment test", () => {
     const pages = alignmentPages(settings());
     expect(pages.length).toBe(2);
-    // The front also has the 50 mm ruler: its line, 11 ticks and a caption.
-    expect(pages[0]!.ops.length).toBe(pages[1]!.ops.length + 13);
+    // The front also has the 50 mm ruler (its line, 11 ticks and a caption) and the note saying how to turn it.
+    expect(pages[0]!.ops.length).toBe(pages[1]!.ops.length + 14);
   });
 
   it("asks for pictures only on the sheets being printed", () => {

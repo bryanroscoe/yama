@@ -241,7 +241,7 @@ export function guideLines(g: Grid, s: PrintSettings, slots: number[], side: "fr
   // Silhouette Card Maker's fronts carry nothing but the cards and its marks: the machine could
   // take a guide for a mark, and a Cameo 5 Alpha's scan bands run the sheet's whole width.
   if (side === "front" && s.registration === "scm") return [];
-  const note = side === "front" ? handNote(g, s) : null;
+  const note = side === "front" ? feedNote(g, s) : null;
   return clipLines(
     rawGuides(g, s, slots, side),
     [...slots.map((i) => trimOf(cellOf(g, s, i, side), s)), ...(side === "front" ? registrationMarks(g, s).clear : []), ...(note ? [note.box] : [])],
@@ -255,32 +255,38 @@ export const turnedToPortrait = (g: Pick<Grid, "pageW" | "pageH">, s: Pick<Print
 /** The note on a front turned over by hand, after which page its backs are ("PAGE 2: ..."). */
 export const HAND_NOTE = "TURN THE SHEET OVER, PUT THIS END INTO THE PRINTER FIRST";
 
+/** How a front whose backs follow says to turn it, after which page its backs are. */
+export const feedWords = (s: Pick<PrintSettings, "flip">) => (s.flip === "hand" ? HAND_NOTE : `TURN THE SHEET OVER ITS ${s.flip.toUpperCase()} EDGE`);
+
 /**
- * Where a front turned over by hand says how its backs go in: across the end that goes into the
- * printer last (the page's bottom as it prints: a turned page's left edge), centred, with an
- * arrow pointing at that end on either side (Bryan's v6 sheet, 8 Dec 2026). `edge` is that end on
- * the layout, `centre` the note's middle line's distance from it, `arrow` an arrow's half size,
- * `room` the length the text may take and `box` all it covers (mm). Null when the sheet isn't
- * turned by hand, the margin there is under 6 mm, or it's a Cameo 5 Alpha's scan band.
+ * Where a front whose backs follow says how to turn it (feedWords): across the page's bottom as it
+ * prints (a turned page's left edge), centred. Turned by hand, that's the end that goes into the
+ * printer last, with an arrow pointing at it on either side (Bryan's v6 sheet, 8 Dec 2026).
+ * `edge` is that end on the layout, `centre` the note's middle line's distance from it, `half` how
+ * far its ink may reach either side of that line, `arrow` an arrow's half size (0 without one),
+ * `room` the length the text may take and `box` all it covers (mm). The note stays inside the
+ * printer's unprintable edge (MARGIN). Null when the margin there is too thin for 5 pt text, or
+ * it's a Cameo 5 Alpha's scan band.
  */
-export function handNote(g: Grid, s: PrintSettings): { edge: "left" | "bottom"; centre: number; arrow: number; room: number; box: Rect } | null {
-  if (s.flip !== "hand" || g.problem || !g.perPage) return null;
+export function feedNote(g: Grid, s: PrintSettings): { edge: "left" | "bottom"; centre: number; half: number; arrow: number; room: number; box: Rect } | null {
+  if (g.problem || !g.perPage) return null;
   const edge = turnedToPortrait(g, s) ? "left" : "bottom";
   const printed = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, "front", s.bleed));
   const margin = edge === "left" ? Math.min(...printed.map((c) => c.x)) : g.pageH - Math.max(...printed.map((c) => c.y + c.h));
-  if (margin < 6) return null;
-  const centre = Math.min(6, margin / 2);
-  const arrow = Math.min(2.2, centre - 1);
+  if (margin < MARGIN + 1.5) return null;
+  const centre = Math.min(6, (MARGIN + margin) / 2);
+  const half = Math.min(centre - MARGIN, margin - centre);
+  const arrow = s.flip === "hand" ? Math.min(2.2, half) : 0;
   // Along the end, clear of the marks at its corners.
   const along = edge === "left" ? g.pageH : g.pageW;
   const span = Math.min(140, along - 80);
   if (span < 40) return null;
   const room = span - 4 * arrow - 12;
-  const depth = centre + Math.max(arrow, 1.5) + 0.5;
+  const depth = centre + Math.max(arrow, Math.min(half, 1.5)) + 0.5;
   const from = (along - span) / 2;
   const box = edge === "left" ? { x: 0, y: from, w: depth, h: span } : { x: from, y: g.pageH - depth, w: span, h: depth };
   if (inAlphaBands(g, s, box)) return null;
-  return { edge, centre, arrow, room, box };
+  return { edge, centre, half, arrow, room, box };
 }
 
 /** Whether `r` reaches into the bands a Cameo 5 Alpha scans for Silhouette Card Maker's 4 marks. */

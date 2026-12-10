@@ -13,9 +13,10 @@ import {
   frontCell,
   grid,
   HAND_NOTE,
-  handNote,
+  feedNote,
   guideLines,
   layoutWarnings,
+  MARGIN,
   PAGE_SIZES,
   paginate,
   registrationMarks,
@@ -34,6 +35,7 @@ import {
   turnedToPortrait,
   writePdf,
   type PdfOp,
+  type PdfPage,
   type PrintSettings,
   type RoundRect,
   type ScmCard,
@@ -476,20 +478,49 @@ describe("a sheet turned over by hand", () => {
     expect(scmSettings({ ...DEFAULT_SETTINGS, flip: "long" }).flip).toBe("hand");
     expect(cleanSettings({ flip: "hand" }).flip).toBe("hand");
     expect(cleanSettings({ flip: "sideways" }).flip).toBe("long");
-    // A duplex sheet stays landscape, with no note.
+    // A duplex sheet stays landscape, its note saying which edge it turns over, with no arrows.
     const project = { v: 1 as const, name: "Test", cards: [{ id: "a", name: "A", count: 8, front: null }], back: null, settings: duplex };
     const [front] = sheetPages(project, "duplex", () => null);
     expect(front!.portrait).toBeUndefined();
     expect(front!.ops.some((o) => o.op === "text" && o.text.endsWith(HAND_NOTE))).toBe(false);
+    expect(front!.ops.some((o) => o.op === "text" && o.text === "PAGE 2: TURN THE SHEET OVER ITS LONG EDGE")).toBe(true);
+    expect(front!.ops.some((o) => o.op === "poly")).toBe(false);
+  });
+
+  it("says how to turn the sheet for every print with backs, on a duplex printer too", () => {
+    const s: PrintSettings = { ...DEFAULT_SETTINGS, flip: "short" };
+    const project = { v: 1 as const, name: "Test", cards: [{ id: "a", name: "A", count: 9, front: null }], back: { src: "mpc" as const, id: "x".repeat(33), dpi: 1200 }, settings: s };
+    const said = (pages: PdfPage[]) => pages.map((p) => p.ops.filter((o) => o.op === "text" && o.text.includes("TURN THE SHEET")).map((o) => (o as { text: string }).text));
+    expect(said(sheetPages(project, "duplex", () => null))).toEqual([["PAGE 2: TURN THE SHEET OVER ITS SHORT EDGE"], []]);
+    // Fronts printed now for backs printed later.
+    expect(said(sheetPages(project, "fronts", () => null))).toEqual([["BACKS: TURN THE SHEET OVER ITS SHORT EDGE"]]);
+    expect(said(sheetPages({ ...project, back: null }, "fronts", () => null))).toEqual([[]]);
+    expect(said(alignmentPages(s))).toEqual([["PAGE 2: TURN THE SHEET OVER ITS SHORT EDGE"], []]);
+  });
+
+  it("fits the note into Letter's thin bottom margin, inside the printer's unprintable edge", () => {
+    // Letter portrait, 3 × 3: 4.7 mm below the cards, 3 mm of it more than most printers ink.
+    const s: PrintSettings = { ...DEFAULT_SETTINGS, flip: "hand" };
+    const g = grid(s);
+    const note = feedNote(g, s)!;
+    expect(note.edge).toBe("bottom");
+    expect(note.centre - note.half).toBeGreaterThanOrEqual(MARGIN);
+    const cards = g.pageH - Math.max(...Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, "front", s.bleed)).map((c) => c.y + c.h));
+    expect(note.centre + note.half).toBeLessThanOrEqual(cards + 1e-9);
+    expect(note.centre + note.arrow).toBeLessThanOrEqual(cards + 1e-9);
+    const project = { v: 1 as const, name: "Test", cards: [{ id: "a", name: "A", count: 9, front: null }], back: { src: "mpc" as const, id: "x".repeat(33), dpi: 1200 }, settings: s };
+    const text = sheetPages(project, "duplex", () => null)[0]!.ops.find((o) => o.op === "text" && o.text === `PAGE 2: ${HAND_NOTE}`) as Extract<PdfOp, { op: "text" }>;
+    // Its capitals (0.254 mm a point) fit the band.
+    expect(text.size).toBeGreaterThanOrEqual(5);
+    expect(text.size * 0.254).toBeLessThanOrEqual(2 * note.half + 1e-9);
   });
 
   it("puts the note across a portrait sheet's bottom, moving the page label out of its way", () => {
-    // A4 portrait, 3 × 3: 13.5 mm free at the bottom (Letter's 4.7 mm is too little for the note).
+    // A4 portrait, 3 × 3: 13.5 mm free at the bottom.
     const s: PrintSettings = { ...DEFAULT_SETTINGS, page: "a4", pageW: PAGE_SIZES.a4.w, pageH: PAGE_SIZES.a4.h, flip: "hand" };
     const g = grid(s);
     expect(turnedToPortrait(g, s)).toBe(false);
-    expect(handNote(grid({ ...DEFAULT_SETTINGS, flip: "hand" }), { ...DEFAULT_SETTINGS, flip: "hand" })).toBeNull();
-    const note = handNote(g, s);
+    const note = feedNote(g, s);
     expect(note?.edge).toBe("bottom");
     const project = { v: 1 as const, name: "Test", cards: [{ id: "a", name: "A", count: 9, front: null }], back: { src: "mpc" as const, id: "x".repeat(33), dpi: 1200 }, settings: s };
     const [front] = sheetPages(project, "duplex", () => null);

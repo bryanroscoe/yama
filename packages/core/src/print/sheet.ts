@@ -1,7 +1,7 @@
 // A project's pages as PDF drawing: each copy's picture placed so its card fills the cut and its
 // bleed is clipped to the bleed asked for, the backs mirrored behind their fronts, then the cut
 // guides and registration marks on top.
-import { backFaceBeside, cellOf, cornerClearing, grid, guideLines, HAND_NOTE, handNote, paginate, printedArea, registrationMarks, trimOf, turnedToPortrait, type Grid, type Placed, type Rect } from "./layout";
+import { backFaceBeside, cellOf, cornerClearing, feedNote, feedWords, grid, guideLines, paginate, printedArea, registrationMarks, trimOf, turnedToPortrait, type Grid, type Placed, type Rect } from "./layout";
 import { pt, rgb, type PdfOp, type PdfPage } from "./pdf";
 import { SCM_CLEAR_ZONE, scmAlphaBands, scmFor, scmReach } from "./silhouette";
 import { backOf, type ImageRef, type PrintProject, type PrintSettings } from "./types";
@@ -143,7 +143,7 @@ const LABEL_ROOM = 7;
 /**
  * The page's label: the project's name, which sheet and which side, small in the bottom margin,
  * or reading up the left one when the bottom is too tight (Letter's 3 × 3 leaves 4.7 mm there and
- * 10 mm at the sides). Left off when neither has room. `avoid`: a margin the hand-turn note holds.
+ * 10 mm at the sides). Left off when neither has room. `avoid`: a margin the feed note holds.
  */
 function labelOps(g: Grid, s: PrintSettings, text: string, side: "front" | "back", avoid?: "left" | "bottom"): PdfOp[] {
   if (!s.pageLabels || !g.perPage) return [];
@@ -175,7 +175,7 @@ const overlapsRect = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w &&
 /**
  * The label on a Silhouette Card Maker front, as Bryan's v6 sheet had one (8 Dec 2026): in a
  * margin between the marks, its run kept out of the corner squares (SCM_CLEAR_ZONE, which hold the
- * marks and the cleared corners), out of a Cameo 5 Alpha's scan bands and away from the hand-turn
+ * marks and the cleared corners), out of a Cameo 5 Alpha's scan bands and away from the feed
  * note: along the top first, then the bottom, then up the right or left side. Left off when no
  * margin is clear.
  */
@@ -187,7 +187,7 @@ function scmLabelOps(g: Grid, s: PrintSettings, text: string): PdfOp[] {
   const right = g.pageW - Math.max(...cells.map((c) => c.x + c.w));
   const found = scmFor(s);
   const bands = s.scmMarks === 4 && "layout" in found ? scmAlphaBands(g.pageW, g.pageH, s, found.layout.length) : [];
-  const note = handNote(g, s)?.box;
+  const note = feedNote(g, s)?.box;
   const run = SCM_CLEAR_ZONE + 2;
   const color: [number, number, number] = [0.45, 0.45, 0.45];
   const size = 7;
@@ -226,11 +226,12 @@ const HELVETICA: Record<string, number> = {
 /** How long `text` runs in Helvetica at `size` points, mm. */
 const textWidth = (text: string, size: number) => ([...text].reduce((w, c) => w + (HELVETICA[c] ?? 556), 0) * size * 25.4) / 72 / 1000;
 
-/** The hand-turn note on a front (handNote): what to do for the backs, with an arrow either side pointing at the end that goes in first. */
+/** The note on a front whose backs follow (feedNote): how to turn it for them, turned by hand with an arrow either side pointing at the end that goes in first. */
 function noteOps(g: Grid, s: PrintSettings, text: string): PdfOp[] {
-  const n = handNote(g, s);
+  const n = feedNote(g, s);
   if (!n) return [];
-  let size = 9;
+  // Capitals stand 0.254 mm a point: no taller than the band the note has.
+  let size = Math.min(9, Math.floor((8 * n.half) / 0.254) / 4);
   while (size > 5 && textWidth(text, size) > n.room) size -= 0.25;
   const w = textWidth(text, size);
   const black: [number, number, number] = [0, 0, 0];
@@ -242,11 +243,13 @@ function noteOps(g: Grid, s: PrintSettings, text: string): PdfOp[] {
     // Reading down the left edge, so the page turned upright reads it left to right along its bottom.
     const mid = g.pageH / 2;
     const arrow = (y: number): PdfOp => ({ op: "poly", points: [[pt(n.centre + t), pt(g.pageH - (y - t))], [pt(n.centre + t), pt(g.pageH - (y + t))], [pt(n.centre - t), pt(g.pageH - y)]], color: black });
-    return [{ op: "text", x: pt(base), y: pt(g.pageH - (mid - w / 2)), size, text, color: black, down: true }, arrow(mid - w / 2 - gap), arrow(mid + w / 2 + gap)];
+    const said: PdfOp = { op: "text", x: pt(base), y: pt(g.pageH - (mid - w / 2)), size, text, color: black, down: true };
+    return t ? [said, arrow(mid - w / 2 - gap), arrow(mid + w / 2 + gap)] : [said];
   }
   const mid = g.pageW / 2;
   const arrow = (x: number): PdfOp => ({ op: "poly", points: [[pt(x - t), pt(n.centre + t)], [pt(x + t), pt(n.centre + t)], [pt(x), pt(n.centre - t)]], color: black });
-  return [{ op: "text", x: pt(mid - w / 2), y: pt(base), size, text, color: black }, arrow(mid - w / 2 - gap), arrow(mid + w / 2 + gap)];
+  const said: PdfOp = { op: "text", x: pt(mid - w / 2), y: pt(base), size, text, color: black };
+  return t ? [said, arrow(mid - w / 2 - gap), arrow(mid + w / 2 + gap)] : [said];
 }
 
 /**
@@ -263,7 +266,7 @@ export function sheetPages(p: PrintProject, mode: PrintMode, prepared: (ref: Ima
   const size = { width: pt(g.pageW), height: pt(g.pageH), ...(turnedToPortrait(g, s) ? { portrait: true } : {}) };
   const out: PdfPage[] = [];
   const numbers = pages ? pages.filter((i) => i >= 0 && i < all.length) : all.map((_, i) => i);
-  const note = handNote(g, s);
+  const note = feedNote(g, s);
   chosen.forEach((placed, n) => {
     const slots = placed.map((pl) => pl.slot);
     // The project, the day the PDF was made, the sheet and side, and the layout: Silhouette Card
@@ -272,9 +275,9 @@ export function sheetPages(p: PrintProject, mode: PrintMode, prepared: (ref: Ima
     const layout = found && "layout" in found ? `template ${found.template.replace(/\.studio3$/, "")}, ${s.scmMarks} marks` : `${g.cols} × ${g.rows}`;
     const label = (side: string) => [p.name, made, `sheet ${(numbers[n] ?? n) + 1} of ${all.length}`, side, layout].filter(Boolean).join(", ");
     if (mode !== "backs") {
-      // Turned over by hand: which page its backs are, or that backs follow, when they do.
+      // Which page its backs are, or that backs follow, when they do, and how to turn the sheet for them.
       const backs = mode === "duplex" ? `PAGE ${out.length + 2}` : placed.some((pl) => pictureAt(p, pl, "back")) ? "BACKS" : null;
-      const said = note && backs ? noteOps(g, s, `${backs}: ${HAND_NOTE}`) : [];
+      const said = note && backs ? noteOps(g, s, `${backs}: ${feedWords(s)}`) : [];
       out.push({
         ...size,
         ops: [
@@ -334,8 +337,8 @@ export function alignmentPages(s: PrintSettings): PdfPage[] {
       const grey: [number, number, number] = [0.3, 0.3, 0.3];
       ops.push({ op: "text", x: pt(x), y: pt(g.pageH - y - 4), size: 6, text: `This line is ${RULER} mm at actual size (100%).`, color: grey });
     }
-    // Turned over by hand: the same note as a sheet of cards, for trying the turn on plain paper.
-    if (side === "front") ops.push(...noteOps(g, s, `PAGE 2: ${HAND_NOTE}`));
+    // The same note as a sheet of cards, for trying the turn on plain paper.
+    if (side === "front") ops.push(...noteOps(g, s, `PAGE 2: ${feedWords(s)}`));
     return { ...size, ops, ...(side === "back" && s.backRotate ? { rotate: s.backRotate } : {}), ...(turnedToPortrait(g, s) ? { portrait: true } : {}) };
   };
   return [page("front"), page("back")];
