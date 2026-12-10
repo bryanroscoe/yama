@@ -66,7 +66,7 @@ describe("where the finder placed the card", () => {
     const r = await createRecognizer(fakeOrt(log), graphs, constants, arts);
     log.length = 0;
     let seen: Quad | null | undefined;
-    const result = await r.identify(frameWith(drawFront({ frame: [40, 110, 170], box: [200, 220, 235], art: [[30, 60, 120], [220, 230, 240]] }, AT.w, AT.h)), (q) => {
+    const result = await r.identify(frameWith(drawFront({ frame: [40, 110, 170], box: [200, 220, 235], art: [[30, 60, 120], [205, 215, 228]] }, AT.w, AT.h)), (q) => {
       log.push("seen");
       seen = q;
     });
@@ -77,6 +77,7 @@ describe("where the finder placed the card", () => {
     expect(result.quad?.[0]?.[1]).toBeCloseTo(160.9, 1);
     expect(result.back).toBeUndefined();
     // Under the glare line on this art (glare.ts), measured here: the page can't read the frame after the call.
+    // (Its light blocks are kept clear of a clipped channel, ARTGLARE_CLIP: a block at 240 blue, mottled, clips.)
     expect(result.glare).toBeLessThan(GLARE_ART);
   });
 

@@ -85,6 +85,12 @@ export class OutlineTracker {
   onWake: (() => void) | null = null;
   /** No easing or fading (prefers-reduced-motion): the outline is where the card is, or gone. */
   still = false;
+  /**
+   * Where the glare on the card is worst (a point in the corners' space: the corner of the card
+   * nearest it), while the scanner says to tilt it out of the glare; null otherwise. The first
+   * outline marks the corner nearest it (CardOutline).
+   */
+  glareAt: Point | null = null;
 
   /** The cards the finder sees now: every pass, with none when it sees none. */
   see(quads: readonly Quad[], size?: { w: number; h: number }) {
@@ -156,6 +162,8 @@ export type OutlineStyle = "corners" | "whole";
 /** A card's corner radius and the length of each corner mark, as shares of its short side. */
 const RADIUS = 0.05;
 const ARM = 0.2;
+/** The glare corner's arms (cornerPath): longer than the outline's, so the mark reads as that corner. */
+const GLARE_ARM = 0.35;
 
 const n1 = (v: number) => Math.round(v * 10) / 10;
 const pt = (p: Point) => `${n1(p[0])} ${n1(p[1])}`;
@@ -164,6 +172,34 @@ const pt = (p: Point) => `${n1(p[0])} ${n1(p[1])}`;
  * The SVG path of a card's outline: four rounded corner marks, or the whole rounded outline. The
  * corners are rounded like a card's, each with a curve through the corner the finder placed.
  */
+/** Which of the quad's corners is nearest this point. */
+export function nearestCorner(quad: Quad, p: Point): number {
+  let best = 0;
+  for (let i = 1; i < 4; i += 1) if (dist(quad[i]!, p) < dist(quad[best]!, p)) best = i;
+  return best;
+}
+
+/**
+ * One corner of the outline, its arms reaching GLARE_ARM of the short side along both edges: the
+ * mark on the corner of the card where the glare is (CardOutline). Empty for a degenerate quad.
+ */
+export function cornerPath(quad: Quad, i: number): string {
+  const side = (k: number) => dist(quad[k]!, quad[(k + 1) % 4]!);
+  const short = Math.min(side(0), side(1), side(2), side(3));
+  if (!(short > 0) || !finite(quad)) return "";
+  const r = short * RADIUS;
+  const arm = short * GLARE_ARM;
+  const along = (a: number, b: number, d: number): Point => {
+    const p = quad[a]!;
+    const q = quad[b]!;
+    const len = dist(p, q) || 1;
+    return [p[0] + ((q[0] - p[0]) * d) / len, p[1] + ((q[1] - p[1]) * d) / len];
+  };
+  const prev = (i + 3) % 4;
+  const next = (i + 1) % 4;
+  return `M${pt(along(i, prev, arm))}L${pt(along(i, prev, r))}Q${pt(quad[i]!)} ${pt(along(i, next, r))}L${pt(along(i, next, arm))}`;
+}
+
 export function outlinePath(quad: Quad, style: OutlineStyle = "corners"): string {
   const side = (i: number) => dist(quad[i]!, quad[(i + 1) % 4]!);
   const short = Math.min(side(0), side(1), side(2), side(3));

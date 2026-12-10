@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { artGlare, EXPOSE_GLARE_MS, ExposureOnGlare, GLARE_ART, GLARE_EV, GLARE_HINT_MS, GlareWatch, TORCH_ON_MS, TorchOnStruggle } from "./glare";
+import { artGlare, artGlareRead, EXPOSE_GLARE_MS, ExposureOnGlare, GLARE_ART, GLARE_EV, GLARE_HINT_MS, GLARE_STEPS, GlareWatch, TORCH_ON_MS, TorchOnStruggle } from "./glare";
 import { rectQuad } from "./image";
 import type { Quad, RgbaImage } from "./types";
 
@@ -45,6 +45,73 @@ describe("glare on the art (glare.ts)", () => {
     expect(artGlare(img, upsideDown)).toBeGreaterThan(0.3);
     // Corners off the frame are clamped, not read out of bounds.
     expect(() => artGlare(img, rectQuad(-200, -300, 900, 1200))).not.toThrow();
+  });
+});
+
+/** As `frame`, but `paint` gives a colour. */
+function rgbFrame(paint: (u: number, v: number) => [number, number, number], card = { x: 40, y: 60, w: 300, h: 419 }, size = { w: 380, h: 560 }): { img: RgbaImage; quad: Quad } {
+  const data = new Uint8ClampedArray(size.w * size.h * 4);
+  for (let y = 0; y < size.h; y += 1)
+    for (let x = 0; x < size.w; x += 1) {
+      const u = (x - card.x) / card.w;
+      const v = (y - card.y) / card.h;
+      const inside = u >= 0 && u < 1 && v >= 0 && v < 1;
+      const [r, g, b] = inside ? paint(u, v) : [40, 40, 40];
+      const k = (y * size.w + x) * 4;
+      data[k] = r;
+      data[k + 1] = g;
+      data[k + 2] = b;
+      data[k + 3] = 255;
+    }
+  return { img: { width: size.w, height: size.h, data }, quad: rectQuad(card.x, card.y, card.w, card.h) };
+}
+
+describe("glare the luminance rule missed (Dec 2026 audit)", () => {
+  const grey = (l: number): [number, number, number] => [l, l, l];
+  const base = (u: number, v: number): [number, number, number] => grey(card(u, v));
+  const inSpot = (u: number, v: number) => Math.hypot(u - 0.7, (v - 0.45) * 1.4) < 0.1;
+
+  it("counts a foil's glare that clips one channel while the luminance stays under 235", () => {
+    // A cyan-white sheen: blue and green clipped, luminance about 228.
+    const foil = rgbFrame((u, v) => (inSpot(u, v) ? [200, 240, 252] : base(u, v)));
+    const g = artGlareRead(foil.img, foil.quad);
+    expect(g.clip).toBeGreaterThan(GLARE_ART);
+    // Bottom right of the art: the card's bottom-right corner.
+    expect(g.corner).toBe(2);
+  });
+
+  it("doesn't count saturated colour in the art as clipped", () => {
+    const red = rgbFrame((u, v) => (v > 0.11 && v < 0.56 ? [255, 30, 20] : base(u, v)));
+    expect(artGlare(red.img, red.quad)).toBe(0);
+    const blue = rgbFrame((u, v) => (v > 0.11 && v < 0.56 ? [30, 60, 255] : base(u, v)));
+    expect(artGlare(blue.img, blue.quad)).toBe(0);
+    // Fire and sky: saturated yellow (luminance 226) and cyan (179) aren't glare either.
+    const yellow = rgbFrame((u, v) => (v > 0.11 && v < 0.56 ? [255, 250, 10] : base(u, v)));
+    expect(artGlare(yellow.img, yellow.quad)).toBe(0);
+    const cyan = rgbFrame((u, v) => (v > 0.11 && v < 0.56 ? [20, 255, 250] : base(u, v)));
+    expect(artGlare(cyan.img, cyan.quad)).toBe(0);
+  });
+
+  it("counts a sleeve's flat milky haze over dark art, but not detail in it or haze on light art", () => {
+    // Dark art (35) with a flat haze patch (170) over its top left.
+    const dark = (u: number, v: number): [number, number, number] => (v > 0.11 && v < 0.56 ? grey(35) : base(u, v));
+    const hazed = rgbFrame((u, v) => (v > 0.11 && v < 0.3 && u < 0.45 ? grey(170) : dark(u, v)));
+    const h = artGlareRead(hazed.img, hazed.quad);
+    expect(h.haze).toBeGreaterThan(GLARE_ART);
+    expect(h.clip).toBe(0);
+    expect(h.corner).toBe(0);
+    // The same brightness with detail in it (a striped highlight in the art) is the art, not haze.
+    const striped = rgbFrame((u, v) => (v > 0.11 && v < 0.3 && u < 0.45 ? grey(Math.floor(u * 60) % 2 ? 200 : 140) : dark(u, v)));
+    expect(artGlareRead(striped.img, striped.quad).haze).toBe(0);
+    // A flat white in dark art (a moon, a robe) brighter than haze is the art's own.
+    const moon = rgbFrame((u, v) => (v > 0.11 && v < 0.3 && u < 0.45 ? grey(228) : dark(u, v)));
+    expect(artGlareRead(moon.img, moon.quad).share).toBe(0);
+    // Light art: a flat bright patch is sky, not haze.
+    const light = rgbFrame((u, v) => (v > 0.11 && v < 0.3 && u < 0.45 ? grey(220) : v > 0.11 && v < 0.56 ? grey(150) : base(u, v)));
+    expect(artGlareRead(light.img, light.quad).haze).toBe(0);
+    // No glare at all: no corner.
+    const plain = rgbFrame(dark);
+    expect(artGlareRead(plain.img, plain.quad)).toEqual({ share: 0, clip: 0, haze: 0, corner: null });
   });
 });
 
@@ -163,6 +230,72 @@ describe("ExposureOnGlare", () => {
     f.forget();
     expect(f.isDown).toBe(false);
     expect(f.frame(false, false, 3000, -1, range)).toBeNull();
+  });
+
+  it("steps down again while the glare stays (0, -1, -2), no further, and back to where it was in one go", () => {
+    const e = new ExposureOnGlare();
+    e.frame(true, true, 0, 0, range);
+    expect(e.frame(true, true, EXPOSE_GLARE_MS, 0, range)).toBe(-GLARE_EV);
+    e.answered(true);
+    expect(e.steps).toBe(1);
+    // A frame without glare starts the wait for the next step again.
+    expect(e.frame(true, true, 1000, -1, range)).toBeNull();
+    expect(e.frame(false, true, 1200, -1, range)).toBeNull();
+    expect(e.frame(true, true, 1300, -1, range)).toBeNull();
+    expect(e.frame(true, true, 1300 + EXPOSE_GLARE_MS, -1, range)).toBe(-2 * GLARE_EV);
+    // Not again until that one is answered.
+    expect(e.frame(true, true, 5000, -2, range)).toBeNull();
+    e.answered(true);
+    expect(e.steps).toBe(GLARE_STEPS);
+    e.frame(true, true, 6000, -2, range);
+    expect(e.frame(true, true, 6000 + 4 * EXPOSE_GLARE_MS, -2, range)).toBeNull();
+    // Named: straight back to 0.
+    expect(e.frame(false, false, 9000, -2, range)).toBe(0);
+    e.restored(true);
+    expect(e.steps).toBe(0);
+  });
+
+  it("restores when the card is named while the second step is still on its way (Codex review of #278)", () => {
+    const e = new ExposureOnGlare();
+    e.frame(true, true, 0, 0, range);
+    e.frame(true, true, EXPOSE_GLARE_MS, 0, range);
+    e.answered(true);
+    e.frame(true, true, 1000, -1, range);
+    expect(e.frame(true, true, 1000 + EXPOSE_GLARE_MS, -1, range)).toBe(-2);
+    // Named before the camera answered: it still says -1, which is the scanner's own step, not the person's.
+    expect(e.frame(false, false, 2000, -1, range)).toBe(0);
+    // The late answer to the step changes nothing; the restore goes through.
+    e.answered(true);
+    e.restored(true);
+    expect(e.isDown).toBe(false);
+  });
+
+  it("a refused second step leaves it one step down; a person's move stops the stepping", () => {
+    const e = new ExposureOnGlare();
+    e.frame(true, true, 0, 0, range);
+    e.frame(true, true, EXPOSE_GLARE_MS, 0, range);
+    e.answered(true);
+    e.frame(true, true, 1000, -1, range);
+    expect(e.frame(true, true, 1000 + EXPOSE_GLARE_MS, -1, range)).toBe(-2);
+    e.answered(false);
+    expect(e.steps).toBe(1);
+    expect(e.frame(false, false, 3000, -1, range)).toBe(0);
+    e.restored(true);
+    // The person moved the slider while it was down: not stepped further, and left where they put it.
+    const p = new ExposureOnGlare();
+    p.frame(true, true, 0, 0, range);
+    p.frame(true, true, EXPOSE_GLARE_MS, 0, range);
+    p.answered(true);
+    p.frame(true, true, 1000, 0.7, range);
+    expect(p.frame(true, true, 1000 + 2 * EXPOSE_GLARE_MS, 0.7, range)).toBeNull();
+    expect(p.frame(false, false, 4000, 0.7, range)).toBeNull();
+    // The bottom of the range stops it: from -1.2, one step reaches -2 and no further.
+    const low = new ExposureOnGlare();
+    low.frame(true, true, 0, -1.2, range);
+    expect(low.frame(true, true, EXPOSE_GLARE_MS, -1.2, range)).toBeCloseTo(-2, 5);
+    low.answered(true);
+    low.frame(true, true, 1000, -2, range);
+    expect(low.frame(true, true, 1000 + EXPOSE_GLARE_MS, -2, range)).toBeNull();
   });
 
   it("leaves the person's own exposure: from where they set it, and as they move it while down", () => {

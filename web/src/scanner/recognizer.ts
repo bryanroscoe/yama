@@ -9,10 +9,11 @@
 // The onnxruntime namespace is passed in, so the web worker and the Node eval share this file.
 
 import { isCardBack } from "./cardBack";
-import { artGlare } from "./glare";
+import { artGlareRead, type GlareRead } from "./glare";
 import { cardSheen, type Sheen } from "./foil";
 import { cardShaped } from "./cardShape";
-import { artLead, LEAD_MARGIN, leads } from "./fuse";
+import { ART_SURE, artLead, LEAD_MARGIN, leads, PROXY_LEAD_FLOOR, sameCard } from "./fuse";
+import { meanEmbedding, ViewMemory, viewsAgree } from "./views";
 import { cardThumb, frameSharpness } from "./gateFrame";
 import { fromBase64, galleryOf, readGallery, upTo, type Gallery } from "./gallery";
 import type { Point, Quad, RgbaImage } from "./types";
@@ -72,6 +73,15 @@ export interface Recognition {
    * can't read them after the call. With a card only.
    */
   glare?: number;
+  /** Of `glare`: the share hazed rather than clipped, and the art's quarter with the most (glare.ts GlareRead). */
+  haze?: number;
+  glareCorner?: 0 | 1 | 2 | 3;
+  /**
+   * Consecutive views of this card that each failed to settle it, read as one (views.ts): the mean
+   * of their art embeddings searched, when its best card is among every view's matches. Absent
+   * otherwise (and always with the set lock). `n`: how many views.
+   */
+  views?: { matches: ArtMatch[]; n: number };
   /** The sheen of the card's text box (foil.ts), measured here for the same reason. With a card only. */
   sheen?: Sheen;
   /**
@@ -574,7 +584,16 @@ export async function createRecognizer(
     }
     return Object.values(await timed(into, "embed", () => session.run(feeds)))[0]!;
   };
-  const match = async (frame: RgbaImage, quad: Quad, into: GraphRuns = noRuns(), remote?: RemoteRun): Promise<{ matches: ArtMatch[]; pool?: ArtMatch[]; cuts?: number }> => {
+  /** A frame's art read: the matches, the embedding searched (its shape), and the search, to search another embedding the same way. */
+  interface MatchRead {
+    matches: ArtMatch[];
+    pool?: ArtMatch[];
+    cuts?: number;
+    vector: Float32Array;
+    shape: { rows: number; dim: number; dims: readonly number[] };
+    rank: (embedding: unknown) => Promise<ArtMatch[]>;
+  }
+  const match = async (frame: RgbaImage, quad: Quad, into: GraphRuns = noRuns(), remote?: RemoteRun): Promise<MatchRead> => {
     const fromExtra = (vector: Float32Array, local: Iterable<number>, k: number): ArtMatch[] =>
       extra ? extra.gallery.search(vector, local, k).flatMap(({ index, score }) => (extra.arts[index] ? [{ ...extra.arts[index]!, index: bundleCount + index, score }] : [])) : [];
     const rank = async (embedding: unknown): Promise<ArtMatch[]> => {
@@ -610,7 +629,9 @@ export async function createRecognizer(
       cuts = frameNames.length;
     }
     const vector = (embedding as { data: Float32Array }).data;
-    if (!lockPool || !gallery) return { matches: out, cuts };
+    const dims = (embedding as { dims?: readonly number[] }).dims;
+    const shape = { rows: dims?.length === 2 ? dims[0]! : 1, dim: dims?.length === 2 ? dims[1]! : vector.length, dims: dims ?? [vector.length] };
+    if (!lockPool || !gallery) return { matches: out, cuts, vector, shape, rank };
     const main = lockPool.filter((i) => i < bundleCount && !hidden.has(i));
     const local = lockPool.filter((i) => i >= bundleCount).map((i) => i - bundleCount);
     const pooled = mergeTop(
@@ -618,7 +639,32 @@ export async function createRecognizer(
       gallery.search(vector, main, POOL_TOP).flatMap(({ index, score }) => (arts[index] ? [{ ...arts[index]!, index, score }] : [])),
       fromExtra(vector, local, POOL_TOP),
     );
-    return { matches: out, pool: pooled, cuts };
+    return { matches: out, pool: pooled, cuts, vector, shape, rank };
+  };
+
+  /**
+   * Views of the card being read that each failed to settle it (views.ts): this frame's added, and
+   * the mean of the latest searched once there are enough. A frame that settles by itself (sure, or
+   * leading every other card), or one with the set lock, clears them.
+   */
+  const views = new ViewMemory();
+  const viewsOf = async (quad: Quad, got: MatchRead): Promise<Recognition["views"]> => {
+    const top = got.matches[0];
+    // (Clean at the lowest floor the scanner may lock at, a proxy's: never averaged in.)
+    if (got.pool || !top || top.score >= ART_SURE || leads(top.score, artLead(got.matches), PROXY_LEAD_FLOOR)) {
+      views.clear();
+      return undefined;
+    }
+    const kept = views.add({ quad, vector: Float32Array.from(got.vector), rows: got.shape.rows, dim: got.shape.dim, names: got.matches.map((m) => m.name) });
+    if (!kept) return undefined;
+    const mean = new ort.Tensor("float32", meanEmbedding(kept), [...got.shape.dims]);
+    const matches = await got.rank(mean);
+    const best = matches[0];
+    return best && viewsAgree(best.name, kept, sameCard) ? { matches, n: kept.length } : undefined;
+  };
+  const glareOf = (frame: RgbaImage, quad: Quad): Pick<Recognition, "glare" | "haze" | "glareCorner"> => {
+    const g: GlareRead = artGlareRead(frame, quad);
+    return { glare: g.share, ...(g.haze > 0 ? { haze: g.haze } : {}), ...(g.corner != null ? { glareCorner: g.corner } : {}) };
   };
 
   let tracked: Window | null = null;
@@ -653,7 +699,11 @@ export async function createRecognizer(
   const locate = async (frame: RgbaImage, handed?: Handed): Promise<Located> => {
     const t0 = now();
     const { fine, inView } = handed ? { fine: { quad: handed.quad!, vote: handed.upright ?? (handed.quad ? 1 : 0) }, inView: !!handed.quad } : await find(frame);
-    if (!inView) return { quad: null, upright: fine.vote, detectMs: now() - t0 };
+    // (The view empty: the views kept are of a card that's gone. The placement gate reads only here between its reads.)
+    if (!inView) {
+      views.clear();
+      return { quad: null, upright: fine.vote, detectMs: now() - t0 };
+    }
     const back = isCardBack(frame, fine.quad);
     return { quad: fine.quad, upright: fine.vote, ...(back ? { back } : {}), sharpness: frameSharpness(frame, fine.quad), thumb: cardThumb(frame, fine.quad), detectMs: now() - t0 };
   };
@@ -666,19 +716,22 @@ export async function createRecognizer(
     const upright = handed.upright ?? (handed.quad ? 1 : 0);
     if (!handed.quad) {
       turns.forget();
+      views.clear();
       return { quad: null, upright, matches: [], pool: pool && gallery ? [] : undefined, timings: { detectMs: 0, embedMs: 0, totalMs: now() - t0, cuts: 0, runs } };
     }
     const back = isCardBack(frame, handed.quad);
     const plan = opts.turn ? turns.first(handed.quad) : { quad: handed.quad, known: true, name: null };
     let quad = plan.quad;
-    let { cuts, ...found } = await match(frame, quad, runs, remote);
+    let got = await match(frame, quad, runs, remote);
+    let { cuts, ...found } = { cuts: got.cuts, matches: got.matches, ...(got.pool ? { pool: got.pool } : {}) };
     let turned: Recognition["turned"];
     const top = found.matches[0];
     // Doubtful upright: read it the other way up too, unless this card was already read both ways
     // and the read still names the card it was then.
     if (opts.turn && !settles(found.matches) && !(plan.known && (top?.name ?? null) === plan.name)) {
       const other = halfTurn(quad);
-      const { cuts: otherCuts, ...again } = await match(frame, other, runs, remote);
+      const gotAgain = await match(frame, other, runs, remote);
+      const { cuts: otherCuts, ...again } = { cuts: gotAgain.cuts, matches: gotAgain.matches, ...(gotAgain.pool ? { pool: gotAgain.pool } : {}) };
       turned = true;
       const againTop = again.matches[0]?.score ?? -Infinity;
       const topScore = top?.score ?? -Infinity;
@@ -694,17 +747,20 @@ export async function createRecognizer(
         quad = other;
         found = again;
         cuts = otherCuts;
+        got = gotAgain;
         turned = "won";
       }
     }
     if (opts.turn) turns.learn(quad, found.matches[0]?.name ?? null);
+    const viewed = await viewsOf(quad, got);
     const t2 = now();
     return {
       quad,
       upright,
       ...found,
       ...(back ? { back } : {}),
-      glare: artGlare(frame, quad),
+      ...glareOf(frame, quad),
+      ...(viewed ? { views: viewed } : {}),
       sheen: cardSheen(frame, quad),
       ...(cardShaped(quad) ? {} : { shaped: false as const }),
       timings: { detectMs: 0, embedMs: t2 - t0, totalMs: t2 - t0, cuts, runs },
@@ -721,9 +777,12 @@ export async function createRecognizer(
     const t1 = now();
     onSeen?.(inView ? fine.quad : null);
     const back = inView && isCardBack(frame, fine.quad);
-    const { cuts, ...found } = inView ? await match(frame, fine.quad, runs) : { matches: [], pool: pool && gallery ? [] : undefined, cuts: 0 };
+    const got = inView ? await match(frame, fine.quad, runs) : null;
+    const { cuts, ...found } = got ? { cuts: got.cuts, matches: got.matches, ...(got.pool ? { pool: got.pool } : {}) } : { matches: [], pool: pool && gallery ? [] : undefined, cuts: 0 };
+    if (!got) views.clear();
+    const viewed = got ? await viewsOf(fine.quad, got) : undefined;
     const t2 = now();
-    return { quad: inView ? fine.quad : null, upright: fine.vote, ...found, ...(back ? { back } : {}), ...(inView ? { glare: artGlare(frame, fine.quad), sheen: cardSheen(frame, fine.quad), ...(cardShaped(fine.quad) ? {} : { shaped: false as const }) } : {}), timings: { detectMs: t1 - t0, embedMs: t2 - t1, totalMs: t2 - t0, cuts, runs } };
+    return { quad: inView ? fine.quad : null, upright: fine.vote, ...found, ...(back ? { back } : {}), ...(inView ? { ...glareOf(frame, fine.quad), ...(viewed ? { views: viewed } : {}), sheen: cardSheen(frame, fine.quad), ...(cardShaped(fine.quad) ? {} : { shaped: false as const }) } : {}), timings: { detectMs: t1 - t0, embedMs: t2 - t1, totalMs: t2 - t0, cuts, runs } };
   };
 
   // Each graph's first run sets up its kernels; pay that before the first real frame.
@@ -733,6 +792,7 @@ export async function createRecognizer(
   const blankQuad: Quad = [[h - 125, h - 175], [h + 125, h - 175], [h + 125, h + 175], [h - 125, h + 175]];
   await match(blank, blankQuad);
   tracked = null;
+  views.clear();
 
   return {
     identify,
@@ -742,6 +802,7 @@ export async function createRecognizer(
       tracked = null;
       trackedFor = 0;
       turns.forget();
+      views.clear();
     },
     setPool(indices) {
       if (!gallery) {
@@ -761,6 +822,8 @@ export async function createRecognizer(
       }
       const old = embed;
       embed = next;
+      // Another model's embeddings aren't to be averaged with this one's.
+      views.clear();
       // A frame already being matched may still be running the old one: let it finish first.
       setTimeout(() => void old.release?.().catch(() => undefined), 5000);
     },
