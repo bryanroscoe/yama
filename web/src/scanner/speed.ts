@@ -8,6 +8,7 @@
 // This file is the pure part (no workers or DOM): which cards, where each frame puts its card, the
 // statistics, what's recorded about the device, and the plain summary. speedRun.ts runs it.
 
+import type { AccelReport } from "./accel";
 import type { Art } from "./recognizer";
 import type { Quad } from "./types";
 
@@ -34,14 +35,37 @@ export const BEFORE_DETECTOR = "bundle-detector";
 export const BEFORE_ART = "yama-art-20261118";
 /**
  * The report's form, for readers of saved tests. 2 (22 Nov 2026): a configuration may run its card
- * finder in the app's own code (`runtime` "native-cpu", `runtimes`, `parity`).
+ * finder in the app's own code (`runtime` "native-cpu", `runtimes`, `parity`). 3 (Dec 2026): each
+ * configuration says where its models ran (`accel`, accel.ts), and one whose models ran on the
+ * browser's GPU says `runtime` "webgpu".
  */
-export const SPEED_REPORT_VERSION = 2;
+export const SPEED_REPORT_VERSION = 3;
 /**
  * What ran the models: onnxruntime-web's WASM build on one thread, as the scanner does. Native runs
  * (ONNX Runtime for Android) and GPU ones will say otherwise, so they can be told apart.
  */
 export const SPEED_RUNTIME = "wasm-1-thread";
+/** onnxruntime-web's WebGPU build ran the model (accel.ts), with the WASM one kept as the fallback. */
+export const SPEED_WEBGPU = "webgpu";
+
+/** Where a configuration's models ran, as the worker (or the app) said when its frames were done. */
+export interface ConfigAccel {
+  detector: AccelReport | null;
+  art: AccelReport | null;
+}
+
+/**
+ * Note where the web worker ran a configuration's models (`accel`), and say `webgpu` as its runtime
+ * where the GPU ran either of them.
+ */
+export function withWebAccel(c: ConfigResult, a: { detector: AccelReport | null; embed: AccelReport | null }) {
+  c.accel = { detector: a.detector, art: a.embed };
+  const d = a.detector?.active === "gpu";
+  const e = a.embed?.active === "gpu";
+  if (!d && !e) return;
+  c.runtime = SPEED_WEBGPU;
+  c.runtimes = { detector: d ? SPEED_WEBGPU : SPEED_RUNTIME, art: e ? SPEED_WEBGPU : SPEED_RUNTIME };
+}
 
 /** A card the test shows: a gallery artwork with a printing to fetch the picture of. */
 export interface SpeedCard {
@@ -250,6 +274,8 @@ export interface ConfigResult {
    */
   runtime: string;
   runtimes?: { detector: string; art: string };
+  /** Where each model ran and every tier tried (accel.ts); left out by reports before version 3. */
+  accel?: ConfigAccel | null;
   /**
    * A configuration run in the app: its card finder's corners against the web view's own on the
    * same frames, with the same model (the web configuration it stands beside).

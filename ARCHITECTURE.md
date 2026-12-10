@@ -4411,3 +4411,28 @@ storage. Decided:
   single-file online backups, local prod snapshots (`npm run local`) and zero extra database-server
   RAM on `saget`; compaction (`VACUUM INTO`) runs during the host `chattr +C` defragmentation
   window so the file shrinks from ~1.71 GiB to ~850 MiB.
+
+### The scanner's models on a phone's NPU or GPU, never trusted unchecked (10 December 2026)
+
+Track A of the scanner speed work ([docs/plans/scanner-hardware-accel.md](docs/plans/scanner-hardware-accel.md)).
+Decided:
+
+- **LiteRT 2.4.1 in the Android app.** The packages are `litert`, `litert-gpu` and the Google
+  Tensor, Qualcomm and MediaTek NPU runtimes, all from Google Maven. They add 9.67 MB to the release
+  APK. The libraries are arm64-v8a, plus the CPU library for x86_64. Play's model delivery is
+  unused, and its foreground-service permissions are removed from the manifest.
+- **A model runs on the first tier that agrees with the CPU.** In the app: NPU, then GPU, then CPU
+  (`AcceleratorChain`). In the web view: WebGPU, then WASM (`accel.ts`). A tier is kept only if its
+  warm-up has no NaN and a cosine of at least 0.99 with the CPU's (0.97 for INT8). A failure, a NaN
+  or a lost GPU device later hands every run to the CPU for the rest of the session. Every tier tried
+  shows, with why not, in Scan settings, the speed test (report version 3) and the timing records.
+  LiteRT's own silent CPU fallback is off.
+- **The card's warp stays outside the graph.** `CardWarp.java` does it, matched to the released
+  `front.onnx` by a JUnit parity fixture, so an NPU or GPU only ever runs the network.
+- **The web view's GPU tier is opt-in per device**, for now. It reuses the print upscaler's pinned
+  WebGPU runtime, and it accepts only a hardware adapter.
+- **`GET /api/scan/bundle?can=`** also understands `tflite`, `whole224`, `litert-npu`, `litert-gpu`
+  and `webgpu`. An option is listed only to a device that names everything it `needs`.
+- Today's models are `.onnx`, so they still run on the CPU in the app. The app's GPU and NPU tiers
+  wait for `.tflite` v2 models. The Pixel's TPU is likely closed to a sideloaded app (`error 16`),
+  and its timings must never be published. Five decisions are open in the plan.

@@ -12,7 +12,7 @@ import { Updater } from "../nativeUpdate";
 import { loadArtRecognizer, scanBundleInfo, type ArtRecognizer, type BundleInfo, type LoadState } from "./artClient";
 import type { LookTiming, LookWorkerReply, LookWorkerRequest, WireFrame } from "./look";
 import { defaultOption, modelsOf, running, savedModels, type DeviceCan, type ModelChoices, type ModelOption, type ModelsInfo } from "./models";
-import { finderKey, loadNativeArt, loadNativeFinder, nativeCameraAvailable, nativeEmbed, nativeFind, nativeFinderAbility, NATIVE_GONE, savedNativeCamera, unloadNativeArt, type NativeFound } from "./nativeCamera";
+import { finderKey, loadNativeArt, loadNativeFinder, nativeCameraAvailable, nativeEmbed, nativeFind, nativeFinderAbility, nativeAccelerators, NATIVE_GONE, savedNativeCamera, unloadNativeArt, type NativeFound } from "./nativeCamera";
 import { NATIVE_RUNTIME, nativeId, nativeWanted, savedNative } from "./nativeModels";
 import type { Recognition, RemoteEmbed } from "./recognizer";
 import { cachedFile } from "./scanCache";
@@ -33,6 +33,8 @@ import {
   SPEED_FRAME,
   SPEED_REPORT_VERSION,
   SPEED_RUNTIME,
+  withWebAccel,
+  type ConfigAccel,
   stat,
   within,
   type ConfigResult,
@@ -99,6 +101,8 @@ export interface NativeSpeed {
   embed?(seq: number, quad: Quad, cuts: number[] | undefined): Promise<Awaited<ReturnType<RemoteEmbed>>>;
   /** Let the art model go in the app once the test is done with it (the scanner loads its own again). */
   unloadArt?(): Promise<void>;
+  /** Where the app runs its card finder and art model now (LiteRT's NPU, GPU or CPU, or ONNX Runtime's). */
+  accel?(): Promise<ConfigAccel | null>;
 }
 
 /** The art slot and card finder have files: the text reader's list doesn't matter here. */
@@ -380,10 +384,15 @@ export async function runSpeedTest(onProgress: (p: SpeedProgress) => void, signa
       result.error = message(e);
       if (result.frames.length) result.stats = configStats(result.frames);
     } finally {
+      // Where the models ran, as they stand at the end (a GPU session that failed went back to the CPU).
+      const webAccel = await rec?.accel?.().catch(() => null);
+      if (webAccel) withWebAccel(result, webAccel);
+      const nativeAccel = configs.some((c) => c.runtime === NATIVE_RUNTIME && c.wanted.detector.id === p.detector.id && c.wanted.art.id === p.art.id && !c.stats) ? await deps.native?.accel?.().catch(() => null) : null;
       // (Whether or not the art reads went on to the end.)
       if (twinArt) await deps.native?.unloadArt?.().catch(() => undefined);
       // The configuration in the app, whatever part of it ran.
       const t = configs.find((c) => c.runtime === NATIVE_RUNTIME && c.wanted.detector.id === p.detector.id && c.wanted.art.id === p.art.id && !c.stats);
+      if (t && nativeAccel) t.accel = { detector: nativeAccel.detector, art: twinArt ? nativeAccel.art : (webAccel?.embed ?? null) };
       if (t && t.frames.length) {
         t.found = t.frames.filter((f) => f.found).length;
         t.right = t.frames.filter((f) => f.right).length;
@@ -622,6 +631,10 @@ export function browserDeps(): SpeedDeps {
           },
           embed: (seq, quad, cuts) => nativeEmbed(seq, quad, cuts),
           unloadArt: () => unloadNativeArt(),
+          async accel() {
+            const a = await nativeAccelerators();
+            return a ? { detector: a.finder, art: a.art } : null;
+          },
         }
       : undefined,
   };

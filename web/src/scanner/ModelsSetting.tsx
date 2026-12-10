@@ -30,6 +30,12 @@ export interface ModelsSettingProps {
   /** Slots the app can run in its own code here (the Android app's camera, nativeModels.ts). */
   native?: Partial<Record<NativeSlot, NativeSlotSetting>>;
   onNative?: (slot: NativeSlot, on: boolean | null) => void;
+  /**
+   * The GPU tier in the web view (accel.ts): this device's choice, and where each model runs now
+   * in words (accelLine). Left out where the scanner can't use it (reading text only).
+   */
+  gpu?: { on: boolean; lines: Partial<Record<ModelSlot, string | undefined>> };
+  onGpu?: (on: boolean) => void;
 }
 
 const NATIVE_LABEL: Record<NativeSlot, string> = {
@@ -37,11 +43,11 @@ const NATIVE_LABEL: Record<NativeSlot, string> = {
   art: "Read the card's art in the app's own code too (the card finder must run there).",
 };
 
-export function ModelsSetting({ info, slots, can, runs, notes, onChoose, hide = [], native = {}, onNative }: ModelsSettingProps) {
+export function ModelsSetting({ info, slots, can, runs, notes, onChoose, hide = [], native = {}, onNative, gpu, onGpu }: ModelsSettingProps) {
   // A slot with a choice to make, or whose choice here isn't on offer now (so it says so), or one
   // the app can run in its own code.
   const shown = MODEL_SLOTS.filter((slot) => !hide.includes(slot) && (runnable(info, slot, can).length > 1 || slots[slot].fellBack || !!native[slot as NativeSlot]));
-  if (shown.length === 0) return null;
+  if (shown.length === 0 && !gpu) return null;
   return (
     <section className="scan-models" aria-labelledby="scan-models-title">
       <h3 id="scan-models-title">Models</h3>
@@ -70,12 +76,14 @@ export function ModelsSetting({ info, slots, can, runs, notes, onChoose, hide = 
             {r.option?.note && <p className="scan-note">{r.option.note}</p>}
             {r.fellBack && <p className="scan-note">The one chosen on this device isn't on offer now, so the default runs until it is again.</p>}
             {(notes[slot] ?? runs[slot]) && <p className="scan-note scan-model-runs">{notes[slot] ?? runs[slot]}</p>}
+            {gpu?.lines[slot] && <p className="scan-note scan-model-runs">{gpu.lines[slot]}</p>}
             {native[slot as NativeSlot] && (
               <NativeSwitch slot={slot as NativeSlot} setting={native[slot as NativeSlot]!} onChange={(on) => onNative?.(slot as NativeSlot, on)} />
             )}
           </div>
         );
       })}
+      {gpu && <GpuSwitch on={gpu.on} onChange={(on) => onGpu?.(on)} />}
     </section>
   );
 }
@@ -97,6 +105,24 @@ function NativeSwitch({ slot, setting, onChange }: { slot: NativeSlot; setting: 
           {NATIVE_LABEL[slot]}
         </label>
         {setting.runs && <span className="scan-note scan-model-runs"> {setting.runs}</span>}
+      </span>
+    </div>
+  );
+}
+
+/** The web view's GPU tier (accel.ts): off by default, since its runtime is a 29 MB download. */
+function GpuSwitch({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <div className="scan-keep">
+      <input id="scan-gpu" type="checkbox" aria-labelledby="scan-gpu-label" checked={on} onChange={(e) => onChange(e.target.checked)} />
+      <span>
+        <label id="scan-gpu-label" htmlFor="scan-gpu">
+          Run the card finder and art model on the GPU where this browser has one (WebGPU).
+        </label>
+        <span className="scan-note scan-model-runs">
+          {" "}
+          A 29 MB download the first time, checked against the CPU before it's used; the CPU takes over if it fails. Takes effect next time the scanner starts.
+        </span>
       </span>
     </div>
   );

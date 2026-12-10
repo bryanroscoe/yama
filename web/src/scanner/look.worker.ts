@@ -35,6 +35,8 @@ import {
   type WireFrame,
 } from "./look";
 import { cachedFile } from "./scanCache";
+import { accelerate, textured, type AccelReport, type SessionLike } from "./accel";
+import { loadGpuOrt } from "./gpuRuntime";
 
 ort.env.wasm.wasmPaths = { wasm: wasmUrl };
 ort.env.wasm.numThreads = 1;
@@ -60,7 +62,7 @@ let putsSinceTrim = 0;
  */
 const SERVER_WAIT_MS = 400;
 
-let model: { session: LookSession; key: string } | null = null;
+let model: { session: LookSession; key: string; accel: AccelReport } | null = null;
 let loading: Promise<void> | null = null;
 const runs = new Map<number, AbortController>();
 const keys = new Map<string, LookEmbedding>();
@@ -68,7 +70,39 @@ const keys = new Map<string, LookEmbedding>();
 const answers = new Map<number, (looks: Extract<LookWorkerRequest, { type: "keys" }>["looks"], ms: number | null) => void>();
 
 /** Load the look model, and drop printings embedded by another (unless `keepCache`: the speed test). */
-async function load(url: string, bytes: number, keepCache = false) {
+/** A made-up card for the look model's warm-up on the GPU, checked against the CPU's. */
+function lookWarm(): Record<string, unknown> {
+  const w = 260;
+  const h = 360;
+  return {
+    scene: new ort.Tensor("uint8", textured(w * h * 4, 11), [h, w, 4]),
+    quad: new ort.Tensor("float32", Float32Array.from([5, 5, 255, 5, 255, 355, 5, 355]), [4, 2]),
+  };
+}
+
+/** The look model's session: WASM, with a GPU tier where this device chose one and it agrees (accel.ts). */
+async function sessionOf(graph: Uint8Array, gpu: boolean): Promise<{ session: LookSession; accel: AccelReport }> {
+  const cpu = await ort.InferenceSession.create(graph, { executionProviders: ["wasm"], graphOptimizationLevel: "all" });
+  let g = null;
+  let skipped = "off in Scan settings";
+  if (gpu) {
+    try {
+      g = await loadGpuOrt();
+    } catch (e) {
+      skipped = e instanceof Error ? e.message : String(e);
+    }
+  }
+  try {
+    const { session, report } = await accelerate({ cpu: cpu as unknown as SessionLike, cpuTensor: ort.Tensor as never, gpu: g, skipped, graph, warm: g ? lookWarm() : {} });
+    return { session: session as unknown as LookSession, accel: report };
+  } catch (e) {
+    // The CPU's own warm-up didn't run: the CPU runs, the GPU unused.
+    const why = `the check against the CPU didn't run: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300);
+    return { session: cpu as unknown as LookSession, accel: { active: "cpu", engine: "onnxruntime-web-wasm", vendor: null, tried: [{ tier: "gpu", engine: "onnxruntime-web-webgpu", ok: false, reason: why }, { tier: "cpu", engine: "onnxruntime-web-wasm", ok: true }] } };
+  }
+}
+
+async function load(url: string, bytes: number, keepCache = false, gpu = false) {
   // Reading a printing's pixels in a worker takes these; without them the look stays off and the
   // list keeps its order (iOS before 16.4 has no OffscreenCanvas).
   if (typeof OffscreenCanvas === "undefined" || typeof createImageBitmap !== "function") throw new Error("This browser can't read the printings' pictures in the background");
@@ -76,9 +110,9 @@ async function load(url: string, bytes: number, keepCache = false) {
   if (model?.key === key) return;
   ort.env.wasm.wasmBinary ??= await cachedFile(new URL(wasmUrl, self.location.href).href, 15_000_000, () => undefined);
   const graph = await cachedFile(url, bytes, () => undefined);
-  const session = (await ort.InferenceSession.create(graph, { executionProviders: ["wasm"], graphOptimizationLevel: "all" })) as unknown as LookSession;
+  const { session, accel } = await sessionOf(graph, gpu);
   const old = model;
-  model = { session, key };
+  model = { session, key, accel };
   // A look already under way may still be running the old one: let it finish first.
   if (old) setTimeout(() => void old.session.release?.().catch(() => undefined), 10_000);
   for (const k of keys.keys()) if (!k.startsWith(`${key}|`)) keys.delete(k);
@@ -258,12 +292,12 @@ async function look(id: number, frames: Extract<LookWorkerRequest, { type: "look
 self.onmessage = async (event: MessageEvent<LookWorkerRequest>) => {
   const m = event.data;
   if (m.type === "model") {
-    const now = load(m.url, m.bytes, m.cache === false);
+    const now = load(m.url, m.bytes, m.cache === false, m.gpu === true);
     const mine = now.catch(() => undefined);
     loading = mine;
     try {
       await now;
-      reply({ type: "ready", id: m.id, error: null });
+      reply({ type: "ready", id: m.id, error: null, accel: model ? structuredClone(model.accel) : undefined });
     } catch (e) {
       model = null;
       reply({ type: "ready", id: m.id, error: e instanceof Error ? e.message : String(e) });

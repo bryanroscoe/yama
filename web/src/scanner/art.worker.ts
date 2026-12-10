@@ -5,12 +5,14 @@
 
 import * as ort from "onnxruntime-web/wasm";
 import wasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
-import { createRecognizer, parseArts, parseSupplement, poolIndices, type Art, type BundleConstants, type OrtLike, type Recognizer, type RemoteEmbed, type Supplement } from "./recognizer";
+import { createRecognizer, parseArts, parseSupplement, poolIndices, type Art, type BundleConstants, type OrtLike, type Recognizer, type Accelerate, type Session, type RemoteEmbed, type Supplement } from "./recognizer";
 import type { ArtWorkerReply, ArtWorkerRequest, BundleInfo, EmbedFile } from "./artClient";
 import { isStale, namedPaths } from "./bundleCache";
 import { leadingCard, LookFrames, lookTops } from "./look";
 import { cachedFile, SCAN_CACHE } from "./scanCache";
 import { speedCards } from "./speed";
+import { accelerate, type AccelReport, type GpuOrt, type SessionLike, type WebAccel } from "./accel";
+import { loadGpuOrt } from "./gpuRuntime";
 
 ort.env.wasm.wasmPaths = { wasm: wasmUrl };
 ort.env.wasm.numThreads = 1;
@@ -27,6 +29,45 @@ let remoteNext = 1;
 
 const file = cachedFile;
 const CACHE = SCAN_CACHE;
+
+/** Where the card finder and the art model run now (accel.ts). */
+const accel: WebAccel = { detector: null, embed: null };
+/** This device's choice of the GPU (Scan settings), from the load request. */
+let gpuWanted = false;
+/** The WebGPU build once asked for, or why there isn't one. */
+let gpuOrt: Promise<{ ort: GpuOrt } | { skipped: string }> | null = null;
+
+/** Gives a model's WASM session a GPU tier where this device chose one (recognizer.ts, `extras.accelerate`). */
+const accelerateHook: Accelerate = async (role, cpu, graph, warm) => {
+  if (!gpuWanted) {
+    accel[role] = { active: "cpu", engine: "onnxruntime-web-wasm", vendor: null, tried: [{ tier: "gpu", engine: "onnxruntime-web-webgpu", ok: false, reason: "off in Scan settings" }, { tier: "cpu", engine: "onnxruntime-web-wasm", ok: true }] };
+    return cpu;
+  }
+  gpuOrt ??= loadGpuOrt().then(
+    (o) => ({ ort: o }),
+    (e: unknown) => ({ skipped: e instanceof Error ? e.message : String(e) }),
+  );
+  const g = await gpuOrt;
+  try {
+    const { session, report } = await accelerate({
+      cpu: cpu as unknown as SessionLike,
+      cpuTensor: ort.Tensor as never,
+      gpu: "ort" in g ? g.ort : null,
+      skipped: "skipped" in g ? g.skipped : undefined,
+      graph,
+      warm,
+    });
+    accel[role] = report;
+    return session as unknown as Session;
+  } catch (e) {
+    // The CPU's own warm-up didn't run (a model with inputs the check doesn't make): the CPU runs, the GPU unused.
+    accel[role] = { active: "cpu", engine: "onnxruntime-web-wasm", vendor: null, tried: [{ tier: "gpu", engine: "onnxruntime-web-webgpu", ok: false, reason: `the check against the CPU didn't run: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300) }, { tier: "cpu", engine: "onnxruntime-web-wasm", ok: true }] };
+    return cpu;
+  }
+};
+
+/** Copies of the reports as they stand (a demotion changes them in place). */
+const accelNow = (): WebAccel => structuredClone(accel) as { detector: AccelReport | null; embed: AccelReport | null };
 
 async function load(info: BundleInfo, base: string, embedFile: EmbedFile, detectorFile: EmbedFile) {
   const t0 = performance.now();
@@ -77,7 +118,7 @@ async function load(info: BundleInfo, base: string, embedFile: EmbedFile, detect
       console.warn("The scanner's artwork supplement can't be read", e);
     }
   }
-  recognizer = await createRecognizer(ort as unknown as OrtLike, { detector, embed, search }, info.constants as unknown as BundleConstants, gallery, supplement);
+  recognizer = await createRecognizer(ort as unknown as OrtLike, { detector, embed, search }, info.constants as unknown as BundleConstants, gallery, supplement, { accelerate: accelerateHook });
   // Gallery order, then the supplement's rows: the indices the recognizer reports.
   arts = supplement ? gallery.concat(supplement.arts) : gallery;
   bundleArts = gallery;
@@ -92,7 +133,7 @@ async function load(info: BundleInfo, base: string, embedFile: EmbedFile, detect
     }
   }
   base_ = base;
-  reply({ type: "ready", ms: performance.now() - t0, arts: arts.length });
+  reply({ type: "ready", ms: performance.now() - t0, arts: arts.length, accel: accelNow() });
 }
 
 /** The server's origin the bundle files are fetched from (set by `load`). */
@@ -123,7 +164,10 @@ async function useDetector(f: EmbedFile) {
 self.onmessage = async (event: MessageEvent<ArtWorkerRequest>) => {
   const m = event.data;
   try {
-    if (m.type === "load") await load(m.info, m.base, m.embed, m.detector);
+    if (m.type === "load") {
+      gpuWanted = m.gpu === true;
+      await load(m.info, m.base, m.embed, m.detector);
+    } else if (m.type === "accel") reply({ type: "accel", id: m.id, accel: accelNow() });
     else if (m.type === "embed") {
       try {
         await useEmbed(m.embed);

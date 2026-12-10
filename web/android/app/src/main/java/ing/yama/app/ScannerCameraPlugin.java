@@ -461,6 +461,53 @@ public class ScannerCameraPlugin extends Plugin {
         });
     }
 
+    /** The app's native libraries, where LiteRT's NPU dispatch and compiler-plugin libraries are. */
+    private String nativeLibDir() {
+        return getContext().getApplicationInfo().nativeLibraryDir;
+    }
+
+    /**
+     * `{ litert, reason?, vendor, available, finder, art }` (docs/plans/scanner-hardware-accel.md):
+     * whether LiteRT runs on this phone, its NPU vendor, the accelerators LiteRT registered (`npu`,
+     * `gpu`, `cpu`), and where the loaded card finder and art model run, with every tier tried
+     * (`{ active, engine, vendor, tried }`, null when none is loaded).
+     */
+    @PluginMethod
+    public void accelerators(PluginCall call) {
+        loader.execute(() -> {
+            JSObject ret = new JSObject();
+            try {
+                String why = LiteRtRuntime.unavailable(nativeLibDir());
+                ret.put("litert", why == null);
+                if (why != null) ret.put("reason", why);
+                String vendor = LiteRtRuntime.vendor();
+                ret.put("vendor", vendor == null ? org.json.JSONObject.NULL : vendor);
+                JSArray have = new JSArray();
+                for (String a : LiteRtRuntime.accelerators(nativeLibDir())) have.put(a);
+                ret.put("available", have);
+                ret.put("finder", accelJson(finder.finderAccel()));
+                ret.put("art", accelJson(finder.artAccel()));
+                call.resolve(ret);
+            } catch (RuntimeException | Error e) {
+                call.reject("The app couldn't say where its models run: " + e.getMessage(), "failed");
+            }
+        });
+    }
+
+    private static Object accelJson(AcceleratorStatus s) {
+        return s == null ? org.json.JSONObject.NULL : s.toJson();
+    }
+
+    /** Why the runtime for `key` can't run here (null when it can): LiteRT for a `.tflite` model, ONNX Runtime for an `.onnx` one. */
+    private String runtimeUnavailable(String key) {
+        return LiteRtRuntime.isTflite(key) ? LiteRtRuntime.unavailable(nativeLibDir()) : OrtDetector.unavailable();
+    }
+
+    /** A kept model file the runtime couldn't read (rather than a phone out of memory): dropped, to be handed over afresh. */
+    private static boolean unreadable(Exception e) {
+        return e instanceof ai.onnxruntime.OrtException || e instanceof com.google.ai.edge.litert.LiteRtException;
+    }
+
     /** `{ key, data }`: keep a model file the page hands over (base64), by its file name. */
     @PluginMethod
     public void finderModel(PluginCall call) {
@@ -493,7 +540,7 @@ public class ScannerCameraPlugin extends Plugin {
         int shortSide = call.getInt("shortSide", 640);
         loader.execute(() -> {
             try {
-                String why = OrtDetector.unavailable();
+                String why = runtimeUnavailable(key);
                 if (why != null) {
                     call.reject(why, "unavailable");
                     return;
@@ -508,8 +555,9 @@ public class ScannerCameraPlugin extends Plugin {
                         return;
                     }
                     try {
-                        finder.load(id, model, k, shortSide);
-                    } catch (ai.onnxruntime.OrtException e) {
+                        finder.load(id, model, k, shortSide, new File(NativeFinder.modelDir(getContext().getFilesDir()), NativeFinder.fileName(key)), nativeLibDir());
+                    } catch (Exception e) {
+                        if (!unreadable(e)) throw e;
                         // A kept copy ONNX Runtime can't read (a file named by its bundle isn't checked
                         // against its bytes): dropped, so the next session hands it over afresh. Not on
                         // running out of memory: that isn't the file's fault.
@@ -590,7 +638,7 @@ public class ScannerCameraPlugin extends Plugin {
         String key = call.getString("key");
         loader.execute(() -> {
             try {
-                String why = OrtDetector.unavailable();
+                String why = runtimeUnavailable(key);
                 if (why != null) {
                     call.reject(why, "unavailable");
                     return;
@@ -602,8 +650,9 @@ public class ScannerCameraPlugin extends Plugin {
                         return;
                     }
                     try {
-                        finder.loadArt(key, model);
-                    } catch (ai.onnxruntime.OrtException e) {
+                        finder.loadArt(key, model, new File(NativeFinder.modelDir(getContext().getFilesDir()), NativeFinder.fileName(key)), nativeLibDir());
+                    } catch (Exception e) {
+                        if (!unreadable(e)) throw e;
                         // As for the finder: a kept copy that won't load goes, to be handed over afresh.
                         new File(NativeFinder.modelDir(getContext().getFilesDir()), NativeFinder.fileName(key)).delete();
                         throw e;
@@ -779,6 +828,11 @@ public class ScannerCameraPlugin extends Plugin {
         double copy = frames.copyMs();
         if (copy > 0) f.put("copyMs", Math.round(copy * 10) / 10.0);
         f.put("art", finder.artLoaded());
+        // Where each model runs and every tier tried (docs/plans/scanner-hardware-accel.md).
+        JSObject accel = new JSObject();
+        accel.put("finder", accelJson(finder.finderAccel()));
+        accel.put("art", accelJson(finder.artAccel()));
+        f.put("accel", accel);
         return f;
     }
 

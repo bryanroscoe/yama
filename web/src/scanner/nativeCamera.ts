@@ -21,6 +21,7 @@
 // on a frame from the page (the speed test).
 
 import { Capacitor, registerPlugin } from "@capacitor/core";
+import { isAccelReport, type AccelReport } from "./accel";
 import { cameraInfo, type ExposureSetter } from "./camera";
 import { CUT_SIDE, cutBox, draw, partQuad, type AfState, type BridgeCost, type CameraSource, type FrameCapture, type FrameElement, type SourceInfo } from "./cameraSource";
 import { RECOGNIZER_SHORT_SIDE } from "./artClient";
@@ -273,6 +274,24 @@ export interface NativeFinderStatus {
   stillSkips?: number;
   /** The art model is loaded in the app too (`loadNativeArt`). */
   art?: boolean;
+  /**
+   * Where the app's card finder and art model run (docs/plans/scanner-hardware-accel.md): LiteRT's
+   * NPU, GPU or CPU for a `.tflite` model, ONNX Runtime's CPU for an `.onnx` one, with every tier
+   * tried and why not. Null while one isn't loaded; an APK from before (Dec 2026) doesn't say.
+   */
+  accel?: { finder: AccelReport | null; art: AccelReport | null };
+}
+
+/** What the app's `accelerators` says: whether LiteRT runs here, the NPU's vendor, and what it found. */
+export interface NativeAccelerators {
+  litert: boolean;
+  reason?: string;
+  /** google_tensor, qualcomm or mediatek, from the phone's chip; null for another. */
+  vendor: string | null;
+  /** The accelerators LiteRT registered: `npu`, `gpu`, `cpu`. */
+  available: string[];
+  finder: AccelReport | null;
+  art: AccelReport | null;
 }
 
 /** The app's card finder on one frame, as the frame's reply carries it. */
@@ -383,6 +402,8 @@ export interface ScannerCameraPlugin {
   embed?(o: { seq: number; quad: [number, number][]; cuts?: number[]; key?: string }): Promise<{ data: string; rows: number; dim: number; ms: number }>;
   /** Keep the screen on, or let it sleep (APKs since 22 Nov 2026; an older one rejects as unimplemented). */
   keepScreenOn?(o: { on: boolean }): Promise<void>;
+  /** Where the app can run models (APKs since Dec 2026; an older one rejects as unimplemented). */
+  accelerators?(): Promise<NativeAccelerators>;
 }
 
 const ScannerCamera = registerPlugin<ScannerCameraPlugin>("ScannerCamera");
@@ -1167,7 +1188,7 @@ export function toBase64(bytes: Uint8Array): string {
 export function finderKey(file: string): string {
   const parts = new URL(file, "https://x.invalid").pathname.split("/").filter(Boolean);
   const name = parts[parts.length - 1] ?? "detector.onnx";
-  const key = /-[0-9a-f]{12}\.onnx$/.test(name) ? name : `${parts[parts.length - 2] ?? "bundle"}-${name}`;
+  const key = /-[0-9a-f]{12}\.(onnx|tflite)$/.test(name) ? name : `${parts[parts.length - 2] ?? "bundle"}-${name}`;
   return key.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "").slice(-120);
 }
 
@@ -1283,4 +1304,24 @@ function positiveOrNull(v: number | null | undefined): number | null {
 export function benchLine(r: BenchRow): string {
   const size = r.bytes >= 1e6 ? `${(r.bytes / 1e6).toFixed(1)} MB` : `${Math.round(r.bytes / 1e3)} kB`;
   return `${r.what}: ${r.size}, ${size}, ${r.total} ms a frame (convert ${r.convert}, crossing ${r.transit}, drawing ${r.draw})`;
+}
+
+/**
+ * Where this app can run models (LiteRT's NPU and GPU, docs/plans/scanner-hardware-accel.md) and
+ * where its loaded models run now: null outside the app, or from an APK before the method. (The app
+ * probes LiteRT once; asking again is cheap.)
+ */
+export function nativeAccelerators(plugin: Pick<ScannerCameraPlugin, "accelerators"> | null = Capacitor.isNativePlatform() ? ScannerCamera : null): Promise<NativeAccelerators | null> {
+  if (!plugin?.accelerators) return Promise.resolve(null);
+  return plugin
+    .accelerators()
+    .then((a) => ({
+      litert: a.litert === true,
+      reason: typeof a.reason === "string" ? a.reason : undefined,
+      vendor: typeof a.vendor === "string" ? a.vendor : null,
+      available: Array.isArray(a.available) ? a.available.filter((x): x is string => typeof x === "string") : [],
+      finder: isAccelReport(a.finder) ? a.finder : null,
+      art: isAccelReport(a.art) ? a.art : null,
+    }))
+    .catch(() => null);
 }

@@ -117,15 +117,42 @@ pub(crate) struct ModelOption {
     pub default: bool,
     /// What the slot does with nothing of ours: never withdrawn, so a slot always has an option.
     pub base: bool,
-    /// What the app must say it can run (`GET /api/scan/bundle?can=…`) to be offered it: an option a
-    /// web build from before it can't run (an Android app can run last deploy's build for a session).
-    /// Never a slot's base or `files.embed`, and a default only with an option every app runs standing
-    /// in for it (`STANDS_IN`), which apps that don't say they can run it get instead.
-    pub needs: Option<&'static str>,
+    /// What the app must say it can run (`GET /api/scan/bundle?can=…`, every one of them, from
+    /// `CAPABILITIES`) to be offered it: an option a web build from before it can't run (an Android
+    /// app can run last deploy's build for a session), or one only some devices run (a `.tflite`
+    /// model on LiteRT, a whole-card v2 model). Empty: every app. Never a slot's base or
+    /// `files.embed`, and a default only with an option every app runs standing in for it
+    /// (`STANDS_IN`), which apps that don't say they can run it get instead.
+    pub needs: &'static [&'static str],
     /// A look option that also settles the printing by itself when it's sure (look.ts,
     /// `lookSettles`: every printing scored, the closest `LOOK_SETTLE_LEAD` ahead of the next, and
     /// nothing the collector line read pointing to another). Sent to the app as `settles`.
     pub settles: bool,
+}
+
+/// What an app can say it runs (`GET /api/scan/bundle?can=…`), for options' `needs`
+/// (docs/plans/scanner-hardware-accel.md, "Telling the server what a device runs"):
+/// - `cuts`: an art model's `cuts` input (recognizer.ts, the embed cascade);
+/// - `settle`: a look option's rule that settles when sure (look.ts, `lookSettles`);
+/// - `tflite`: a `.tflite` model, run by LiteRT in the Android app (LiteRtRuntime.java);
+/// - `whole224`: an art model that takes the whole card at 224 × 224 (CardWarp.java), a v2 model;
+/// - `litert-npu`, `litert-gpu`: LiteRT has this phone's NPU or GPU (a model compiled ahead of time
+///   for one, or too slow without one);
+/// - `webgpu`: the browser runs onnxruntime-web on a hardware WebGPU adapter (accel.ts).
+///
+/// Names an app sends that aren't here are ignored.
+pub(crate) const CAPABILITIES: [&str; 7] = ["cuts", "settle", "tflite", "whole224", "litert-npu", "litert-gpu", "webgpu"];
+
+/// The capabilities named in `can` (comma-separated) that this server knows, once each, in
+/// `CAPABILITIES` order.
+pub(crate) fn capabilities(can: Option<&str>) -> Vec<&'static str> {
+    let said: Vec<&str> = can.unwrap_or("").split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+    CAPABILITIES.iter().copied().filter(|c| said.contains(c)).collect()
+}
+
+/// Whether an app that says it runs `can` runs this option: it says every capability the option needs.
+pub(crate) fn runs_on(o: &ModelOption, can: &[&str]) -> bool {
+    o.needs.iter().all(|n| can.contains(n))
 }
 
 const RECOGNISER_20261026: &str = "eb6558461672b30c8b699570cc1669c4baa1a31d5fd28d617800e8a1f4d2e2c3";
@@ -141,7 +168,7 @@ const BUNDLE_ART: ModelOption = ModelOption {
     recogniser: None,
     default: false,
     base: true,
-    needs: None,
+    needs: &[],
     settles: false,
 };
 
@@ -169,7 +196,7 @@ pub(crate) const QUERY_MODEL: ModelOption = ModelOption {
     recogniser: Some(RECOGNISER_20261026),
     default: false,
     base: false,
-    needs: None,
+    needs: &[],
     settles: false,
 };
 
@@ -197,7 +224,7 @@ pub(crate) const QUERY_CASCADE: ModelOption = ModelOption {
     recogniser: Some(RECOGNISER_20261026),
     default: false,
     base: false,
-    needs: Some("cuts"),
+    needs: &["cuts"],
     settles: false,
 };
 
@@ -222,7 +249,7 @@ pub(crate) const QUERY_SURGE: ModelOption = ModelOption {
     recogniser: Some(RECOGNISER_20261026),
     default: false,
     base: false,
-    needs: None,
+    needs: &[],
     settles: false,
 };
 
@@ -245,7 +272,7 @@ pub(crate) const QUERY_SURGE_CASCADE: ModelOption = ModelOption {
     recogniser: Some(RECOGNISER_20261026),
     default: true,
     base: false,
-    needs: Some("cuts"),
+    needs: &["cuts"],
     settles: false,
 };
 
@@ -260,7 +287,7 @@ const BUNDLE_DETECTOR: ModelOption = ModelOption {
     recogniser: None,
     default: false,
     base: true,
-    needs: None,
+    needs: &[],
     settles: false,
 };
 
@@ -287,7 +314,7 @@ pub(crate) const CORNERS_MODEL: ModelOption = ModelOption {
     recogniser: None,
     default: false,
     base: false,
-    needs: None,
+    needs: &[],
     settles: false,
 };
 
@@ -311,7 +338,7 @@ pub(crate) const CORNERS_PILES: ModelOption = ModelOption {
     recogniser: None,
     default: true,
     base: false,
-    needs: None,
+    needs: &[],
     settles: false,
 };
 
@@ -325,7 +352,7 @@ const LOOK_OFF: ModelOption = ModelOption {
     recogniser: None,
     default: false,
     base: true,
-    needs: None,
+    needs: &[],
     settles: false,
 };
 
@@ -354,7 +381,7 @@ const LOOK_V0: ModelOption = ModelOption {
     recogniser: None,
     default: false,
     base: false,
-    needs: None,
+    needs: &[],
     settles: false,
 };
 
@@ -373,7 +400,7 @@ const LOOK_V1: ModelOption = ModelOption {
     recogniser: None,
     default: false,
     base: false,
-    needs: None,
+    needs: &[],
     settles: false,
 };
 
@@ -399,7 +426,7 @@ const LOOK_V1_SURE: ModelOption = ModelOption {
     recogniser: None,
     default: true,
     base: false,
-    needs: Some("settle"),
+    needs: &["settle"],
     settles: true,
 };
 
@@ -413,7 +440,7 @@ const TEXT_AUTO: ModelOption = ModelOption {
     recogniser: None,
     default: true,
     base: true,
-    needs: None,
+    needs: &[],
     settles: false,
 };
 
@@ -427,7 +454,7 @@ const TEXT_MLKIT: ModelOption = ModelOption {
     recogniser: None,
     default: false,
     base: false,
-    needs: None,
+    needs: &[],
     settles: false,
 };
 
@@ -441,7 +468,7 @@ const TEXT_PADDLE: ModelOption = ModelOption {
     recogniser: None,
     default: false,
     base: false,
-    needs: None,
+    needs: &[],
     settles: false,
 };
 
@@ -455,7 +482,7 @@ const TEXT_TESSERACT: ModelOption = ModelOption {
     recogniser: None,
     default: false,
     base: false,
-    needs: None,
+    needs: &[],
     settles: false,
 };
 
@@ -470,7 +497,7 @@ const LOCK_LEAD: ModelOption = ModelOption {
     recogniser: None,
     default: true,
     base: false,
-    needs: None,
+    needs: &[],
     settles: false,
 };
 
@@ -488,7 +515,7 @@ const LOCK_LEAD_GATE: ModelOption = ModelOption {
     recogniser: None,
     default: false,
     base: false,
-    needs: None,
+    needs: &[],
     settles: false,
 };
 
@@ -503,7 +530,7 @@ const LOCK_SURE: ModelOption = ModelOption {
     recogniser: None,
     default: false,
     base: true,
-    needs: None,
+    needs: &[],
     settles: false,
 };
 
@@ -517,7 +544,8 @@ impl ModelOption {
         match &self.source {
             Source::App => None,
             Source::Bundle(name) => Some((*name).to_string()),
-            Source::File { prefix, sha256, .. } => Some(format!("{prefix}-{}.onnx", &sha256[..12])),
+            // A LiteRT model keeps its own extension: the app picks the runtime by it (LiteRtRuntime.java).
+            Source::File { prefix, sha256, url, .. } => Some(format!("{prefix}-{}.{}", &sha256[..12], if url.ends_with(".tflite") { "tflite" } else { "onnx" })),
         }
     }
 
@@ -879,7 +907,7 @@ async fn default_art(cfg: &crate::config::Config, dir: &Path) -> Option<&'static
         return None;
     }
     let manifest = read_manifest(dir).await?;
-    let plain: Vec<&'static ModelOption> = offered(&Withdrawn::of(cfg), dir, Some(&manifest)).await.into_iter().filter(|o| o.needs.is_none()).collect();
+    let plain: Vec<&'static ModelOption> = offered(&Withdrawn::of(cfg), dir, Some(&manifest)).await.into_iter().filter(|o| o.needs.is_empty()).collect();
     default_of(Slot::Art, &plain)
 }
 
@@ -1006,6 +1034,9 @@ struct BundleInfo {
     /// and the default (docs/scanner.md, "Models you can switch"). `files.embed` is the art model a
     /// build that asks for nothing more runs by default, for web builds from before this.
     models: BTreeMap<&'static str, SlotInfo>,
+    /// The capabilities of this app's `can` the server knew and listed options by, so the app can
+    /// tell a name this server predates from one it was refused on.
+    can: Vec<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -1050,8 +1081,7 @@ struct BundleFiles {
 
 #[derive(Deserialize, Default)]
 struct BundleQuery {
-    /// What the app can run, comma-separated: `cuts`, an art model's `cuts` input (recognizer.ts);
-    /// `settle`, a look option that settles when sure (look.ts, `lookSettles`).
+    /// What the app can run, comma-separated (`CAPABILITIES`).
     can: Option<String>,
 }
 
@@ -1076,8 +1106,8 @@ async fn bundle_info(State(st): State<AppState>, _user: CurrentUser, Query(q): Q
     let url = |f: &str| format!("/scan-bundle/{BUNDLE_VERSION}/{f}");
     let on_offer = offered(&off, &dir, manifest.as_ref()).await;
     // Listed to this app: what it can run (an option that needs more, only when it says it can).
-    let can: Vec<&str> = q.can.as_deref().unwrap_or("").split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
-    let listed: Vec<&'static ModelOption> = on_offer.iter().copied().filter(|o| o.needs.is_none_or(|n| can.contains(&n))).collect();
+    let can = capabilities(q.can.as_deref());
+    let listed: Vec<&'static ModelOption> = on_offer.iter().copied().filter(|o| runs_on(o, &can)).collect();
     let models = SLOTS
         .iter()
         .map(|&slot| {
@@ -1093,7 +1123,7 @@ async fn bundle_info(State(st): State<AppState>, _user: CurrentUser, Query(q): Q
     // bundle's embed graph, for web builds that read only this: Yama's query model once it's here,
     // under a different file name, so the phone's cache (keyed by URL) fetches it once and drops the
     // other.
-    let plain: Vec<&'static ModelOption> = on_offer.iter().copied().filter(|o| o.needs.is_none()).collect();
+    let plain: Vec<&'static ModelOption> = on_offer.iter().copied().filter(|o| o.needs.is_empty()).collect();
     let art = default_of(Slot::Art, &plain).filter(|o| o.file().is_some()).unwrap_or(&BUNDLE_ART);
     let size = |f: &str| FILES.iter().find(|(name, _, _)| *name == f).map_or(0, |(_, bytes, _)| *bytes);
     let arts = if ready { tokio::fs::metadata(dir.join(ARTS)).await.map_or(0, |m| m.len()) } else { 0 };
@@ -1118,6 +1148,7 @@ async fn bundle_info(State(st): State<AppState>, _user: CurrentUser, Query(q): Q
         },
         constants,
         models,
+        can,
     }))
 }
 
@@ -1275,7 +1306,48 @@ mod tests {
     /// An option marked to settle that isn't a look option, or that an app from before the rule would
     /// be offered (as a default it has a stand-in every app runs: checked with STANDS_IN above).
     fn o_settles_wrongly(o: &ModelOption) -> bool {
-        o.settles && (o.slot != Slot::Look || o.needs != Some("settle") || o.base)
+        o.settles && (o.slot != Slot::Look || o.needs != ["settle"] || o.base)
+    }
+
+    #[test]
+    fn capabilities_are_known_names_once_each_in_order() {
+        assert_eq!(capabilities(Some("webgpu, bogus,cuts,cuts,,litert-npu")), vec!["cuts", "litert-npu", "webgpu"]);
+        assert_eq!(capabilities(Some("tflite,whole224,litert-gpu,settle")), vec!["settle", "tflite", "whole224", "litert-gpu"]);
+        assert!(capabilities(None).is_empty());
+        assert!(capabilities(Some(" , ")).is_empty());
+    }
+
+    #[test]
+    fn a_multi_tier_option_is_listed_only_to_apps_that_run_everything_it_needs() {
+        // A v2 whole-card art model for LiteRT's GPU, as one would be pinned (docs/plans/scanner-hardware-accel.md).
+        let v2 = ModelOption {
+            slot: Slot::Art,
+            id: "yama-art-v2-whole-gpu",
+            label: "v2",
+            note: "A whole-card model for LiteRT's GPU.",
+            licence: Some("MPL-2.0"),
+            source: Source::File {
+                prefix: "art",
+                url: "https://github.com/bryanroscoe/yama/releases/download/scanner-art-v2/yama-art-v2.tflite",
+                bytes: 1,
+                sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            },
+            recogniser: None,
+            default: false,
+            base: false,
+            needs: &["tflite", "whole224", "litert-gpu"],
+            settles: false,
+        };
+        assert!(!runs_on(&v2, &capabilities(Some("cuts,settle,webgpu"))));
+        assert!(!runs_on(&v2, &capabilities(Some("tflite,whole224"))));
+        assert!(runs_on(&v2, &capabilities(Some("cuts,tflite,whole224,litert-gpu,litert-npu"))));
+        // An option that needs nothing runs everywhere; the cascade only where `cuts` is said.
+        assert!(runs_on(&QUERY_MODEL, &[]));
+        assert!(!runs_on(&QUERY_CASCADE, &capabilities(Some("webgpu"))));
+        assert!(runs_on(&QUERY_CASCADE, &capabilities(Some("webgpu,cuts"))));
+        // A LiteRT model keeps its extension, so the app picks LiteRT for it.
+        assert_eq!(v2.file().as_deref(), Some("art-0123456789ab.tflite"));
+        assert!(QUERY_MODEL.file().unwrap().ends_with(".onnx"));
     }
 
     #[test]
@@ -1298,12 +1370,14 @@ mod tests {
             assert!(!o.base || o.recogniser.is_none(), "a base option must always fit: {}", o.id);
             // Some apps can't run it, so it's never a slot's base, and a default only with an
             // option every app can run standing in for it (STANDS_IN, in turn).
-            assert!(o.needs.is_none() || !o.base, "{} needs {:?} and is a base", o.id, o.needs);
-            if o.default && o.needs.is_some() {
+            assert!(o.needs.is_empty() || !o.base, "{} needs {:?} and is a base", o.id, o.needs);
+            // Every need is a capability an app can say.
+            assert!(o.needs.iter().all(|n| CAPABILITIES.contains(n)), "{} needs {:?}", o.id, o.needs);
+            if o.default && !o.needs.is_empty() {
                 let mut at = o.id;
                 let plain = (0..=STANDS_IN.len()).find_map(|_| {
                     at = STANDS_IN.iter().find(|(from, _)| *from == at)?.1;
-                    MODELS.iter().find(|m| m.id == at).filter(|m| m.needs.is_none())
+                    MODELS.iter().find(|m| m.id == at).filter(|m| m.needs.is_empty())
                 });
                 assert!(plain.is_some_and(|p| p.slot == o.slot), "{} needs {:?} and nothing every app runs stands in for it", o.id, o.needs);
             }
@@ -1604,6 +1678,8 @@ mod tests {
         let app = app_with(&[]).await;
         // Not downloaded yet: not on offer, like v1.
         let (_, info) = testutil::send(&app, Method::GET, "/api/scan/bundle?can=cuts,settle", Some(&token), None).await;
+        // The app hears which of its capabilities this server knew.
+        assert_eq!(info["can"], serde_json::json!(["cuts", "settle"]));
         assert_eq!(slot(&info, "look"), (ids(&["off"]), "off".into()));
         for o in [&LOOK_V0, &LOOK_V1] {
             std::fs::write(dir.join(o.file().unwrap()), vec![3u8; o.bytes().unwrap() as usize]).unwrap();

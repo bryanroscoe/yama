@@ -56,6 +56,10 @@ android {
             // 15 to 30 MB a processor type). Without its library a 32-bit ARM phone's scanner finds
             // cards in the web view, as before.
             excludes += ['lib/armeabi-v7a/libonnxruntime.so', 'lib/armeabi-v7a/libonnxruntime4j_jni.so']
+            // LiteRT likewise (docs/plans/scanner-hardware-accel.md): arm64-v8a phones, and the
+            // x86_64 emulator's CPU. Its GPU accelerator (OpenCL/OpenGL, which emulators don't
+            // offer) ships for arm64-v8a only; its NPU runtimes are arm64-v8a only already.
+            excludes += ['lib/armeabi-v7a/libLiteRt.so', 'lib/armeabi-v7a/liblitert_jni.so', 'lib/armeabi-v7a/libLiteRtClGlAccelerator.so', 'lib/x86_64/libLiteRtClGlAccelerator.so']
             // Compressed in the APK, unpacked when it's installed: the update downloads about 30 MB
             // of ONNX Runtime rather than 81 MB stored as it is (docs/mobile.md).
             useLegacyPackaging = true
@@ -96,6 +100,15 @@ dependencies {
     implementation "androidx.webkit:webkit:$androidxWebkitVersion"
     // The scanner's card finder in native code (NativeFinder.java, OrtDetector.java), on the CPU.
     implementation "com.microsoft.onnxruntime:onnxruntime-android:$onnxruntimeVersion"
+    // The scanner's .tflite models (LiteRtRuntime.java): LiteRT's CompiledModel API on the NPU, else
+    // the GPU (ML Drift), else the CPU (XNNPACK), with the NPU runtimes for Google Tensor, Qualcomm
+    // and MediaTek phones in the APK, so nothing is fetched from Google Play
+    // (docs/plans/scanner-hardware-accel.md). All on Google's Maven.
+    implementation "com.google.ai.edge.litert:litert:$litertVersion"
+    implementation "com.google.ai.edge.litert:litert-gpu:$litertVersion"
+    implementation "com.google.ai.edge.litert:litert-npu-runtime-google-tensor:$litertVersion"
+    implementation "com.google.ai.edge.litert:litert-npu-runtime-qualcomm:$litertVersion"
+    implementation "com.google.ai.edge.litert:litert-npu-runtime-mediatek:$litertVersion"
     testImplementation "junit:junit:$junitVersion"
     // The JVM tests read their JSON fixture (Android's own org.json is a stub there).
     testImplementation "org.json:json:$orgJsonVersion"
