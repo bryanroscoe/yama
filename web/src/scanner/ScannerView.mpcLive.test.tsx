@@ -31,7 +31,7 @@ const bundle = (): BundleInfo => ({
 });
 
 /** What lies in view: the card found first, another card, or nothing. */
-const cam = vi.hoisted(() => ({ card: "signet" as "signet" | "other" | "none", printings: 3, ill: 0, back: false }));
+const cam = vi.hoisted(() => ({ card: "signet" as "signet" | "other" | "none", printings: 3, ill: 0, back: false, standardBack: false }));
 
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
@@ -66,7 +66,8 @@ vi.mock("./artClient", async (original) => ({
         onSeen?.(quad);
         const matches = cam.card === "signet" ? [{ ...signet(), score: 0.93 }] : cam.card === "other" ? [{ ...other, score: 0.9 }, { ...signet(), score: 0.4 }] : [];
         // A face-down MPC proxy: its back known surely by its art, with a strong card's art second.
-        if (cam.back) return { quad: QUAD, upright: 1, matches: [{ ...signet(), score: 0.9 }], mpcBack: { driveId: "1Back000000000000000000000000000", name: "Proxy back", source: "JuxT", score: 0.97 }, timings: { detectMs: 1, embedMs: 1, totalMs: 2 } };
+        // (With `standardBack`, the standard back's colour test fires on it too.)
+        if (cam.back) return { quad: QUAD, upright: 1, matches: [{ ...signet(), score: 0.9 }], ...(cam.standardBack ? { back: true } : {}), mpcBack: { driveId: "1Back000000000000000000000000000", name: "Proxy back", source: "JuxT", score: 0.97 }, timings: { detectMs: 1, embedMs: 1, totalMs: 2 } };
         return { quad, upright: 1, matches, timings: { detectMs: 1, embedMs: 1, totalMs: 2 } };
       },
       locate: async () => {
@@ -128,7 +129,7 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  Object.assign(cam, { card: "signet", printings: 3, ill: cam.ill + 1, back: false });
+  Object.assign(cam, { card: "signet", printings: 3, ill: cam.ill + 1, back: false, standardBack: false });
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -177,5 +178,51 @@ describe("an MPC proxy's card back on the camera", { timeout: 20_000 }, () => {
     // Turned over: the card is named as ever.
     cam.back = false;
     await until(() => chip().includes("Arcane Signet") || null, "the card named once turned over");
+  });
+
+  it("is said when the standard back's colour test fires on it too: the MPC back known by its art wins", async () => {
+    Object.assign(cam, { back: true, standardBack: true });
+    const accepted: ScanCandidate[] = [];
+    act(() =>
+      root.render(
+        <ScannerView
+          autoAdd
+          onAccept={async (c) => {
+            accepted.push(c);
+            return true;
+          }}
+          onProxyFinish={() => undefined}
+        />,
+      ),
+    );
+    await until(() => chip() === MPC_BACK, "the MPC back said");
+    await wait(300);
+    expect(chip()).toBe(MPC_BACK);
+    expect(accepted).toEqual([]);
+    expect(document.body.textContent).toContain("File as proxies");
+  });
+
+  it("is said while the card just added is still held, before its reads", async () => {
+    const accepted: ScanCandidate[] = [];
+    act(() =>
+      root.render(
+        <ScannerView
+          autoAdd
+          onAccept={async (c) => {
+            accepted.push(c);
+            return true;
+          }}
+          onProxyFinish={() => undefined}
+        />,
+      ),
+    );
+    // One printing: the card is added at once and held while it lies there.
+    cam.printings = 1;
+    await until(() => accepted.length > 0 || null, "the card added");
+    // Turned face down where it lies: an MPC proxy's back.
+    cam.back = true;
+    await until(() => chip() === MPC_BACK, "the MPC back said over the held card");
+    expect(document.body.textContent).toContain("File as proxies");
+    expect(accepted).toHaveLength(1);
   });
 });

@@ -132,19 +132,25 @@ artist's alter), so the bundle's gallery may not know them. The scanner now lear
 - **Tier 1, your own.** Every MPC Autofill image in your print projects (each face, a back face
   named by its line, the project's and lines' card backs) is fetched once by the server, its art box
   embedded with the bundle's own graph, and only the vector kept (`server/src/scan_mpc.rs`,
-  `mpc_embeddings`). Saving a project queues its images; the scanner asking queues anything left.
+  `mpc_embeddings`; your project's own words for an image stay in your project, and deleting your
+  account drops the vectors only your projects named). Saving a project queues its images; the
+  scanner asking queues anything left.
   The scanner fetches yours (`GET /api/scan/mpc-supplement`, signed in, yours only) and scores them
   beside the gallery: with the finish at Proxy, or when no real printing's art comes close (a
   genuine match under 0.65 and more than 0.10 behind: `regularTop` in mpc.ts), a match files the
   printing the project's line names, as a proxy, with MPC Autofill's picture and maker on the sheet,
   and the line isn't read; with the art of a real printing it's that real card, read as any. An
-  answer for another embedding model or vector size than the gallery loaded is ignored. Signed out, offline or with
+  answer for another embedding model or vector size than the gallery loaded is ignored, and so is
+  any answer while either isn't known. A card whose title read confirmed it is never swapped for
+  another card's close art: if its MPC match is too close to a real printing's to file as a proxy,
+  it's read as that card's real printing. Signed out, offline or with
   no projects, nothing changes.
 - **Tier 2, MPC Autofill's card backs** (all 487 on 8 Dec 2026), the same for everyone
   (`GET /api/scan/mpc-backs`, also in the bundle's info, refreshed daily or with `yama-server
   scan-mpc-backs`). A card face down whose art is one of them, at 0.75 or more and 0.05 ahead of
   any card's art, says "MPC proxy card back — turn over to scan" and offers the Proxy finish,
-  before any card's art or title is accepted from that frame or photo. Only catalog rows
+  before any card's art or title is accepted from that frame or photo, and before the card just
+  added is read again; it wins over the standard back's colour test when both fire. Only catalog rows
   (`in_catalog`) are served here; a back only someone's project names stays in their tier 1.
 
 The art box: an MPC image has about 3 mm of bleed (found as the print pages find it, from its

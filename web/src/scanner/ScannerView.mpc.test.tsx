@@ -45,6 +45,8 @@ const state = vi.hoisted(() => ({
   /** What the recognizer reads in the photo: its matches, and a card back known by its art. */
   matches: null as unknown[] | null,
   mpcBack: null as unknown,
+  /** The standard back's colour test fires on the photo's card too. */
+  standardBack: false,
   /** The printings each set holds, for the proxy cues (`/api/scan/set`). */
   sets: {} as Record<string, unknown[]>,
 }));
@@ -134,6 +136,7 @@ vi.mock("./artClient", async (original) => ({
         upright: 1,
         matches: (state.matches ?? [signet(0.93)]) as never,
         ...(state.mpcBack ? { mpcBack: state.mpcBack as never } : {}),
+        ...(state.standardBack ? { back: true } : {}),
         timings: { detectMs: 1, embedMs: 1, totalMs: 2 },
       }),
       locate: () => new Promise(() => undefined),
@@ -219,6 +222,7 @@ beforeEach(() => {
   state.scores = {};
   state.matches = null;
   state.mpcBack = null;
+  state.standardBack = false;
   state.sets = {};
   setDiagnosticsOn(true);
 });
@@ -347,6 +351,18 @@ describe("a card back known surely by its art, in a photo", () => {
     await wait(200);
     expect(accepted).toEqual([]);
     expect(document.querySelector(".scan-result")).toBeNull();
+    expect(document.body.textContent).toContain("File as proxies");
+  });
+
+  it("is said when the standard back's colour test fires on it too", async () => {
+    state.matches = [signet(0.5)];
+    state.mpcBack = { driveId: "1Back000000000000000000000000000", name: "Proxy back", source: "JuxT", score: 0.95 };
+    state.standardBack = true;
+    const { accepted } = scanner({ autoAdd: true, withRows: false });
+    await scanPhoto();
+    await until(() => document.body.textContent?.includes("That's an MPC proxy's card back"), "the MPC back said");
+    await wait(200);
+    expect(accepted).toEqual([]);
     expect(document.body.textContent).toContain("File as proxies");
   });
 });

@@ -77,8 +77,9 @@ import { ScanSettings, SettingsIcon, usePinchZoom, useSheetDrag } from "./sheet"
 import type { OcrEngine, Point, Quad, RgbaImage, ScanCandidate, ScanCatalog, ScanResult } from "./types";
 import "./scanner.css";
 import { PrintImage } from "../print/PrintImage";
-import { regularTop, type MpcMeta } from "./mpc";
+import { mpcBackWins, regularTop, type MpcMeta } from "./mpc";
 import { cueWords, proxyCues, type ProxyCue } from "./proxyCues";
+import { applyLineRead, LineGate, NO_CUE } from "./lineGate";
 import { copyWords, shortDate, treatmentLabel, usd } from "@yama/core";
 import { Button, CardThumb, Dialog, ErrorText, Field } from "../components/ui";
 import { HelpPopover } from "../components/HelpPopover";
@@ -3186,7 +3187,8 @@ function ScannerScreen({
       // An MPC face from the person's own print projects is taken for the card only with the finish
       // at Proxy, or when no real printing's art comes close (mpc.ts `regularTop`): a real card with
       // the same art as a proxy the person printed is named as itself, its collector line read.
-      const top = regularTop(matched, [...r.matches, ...(r.pool ?? [])], finishRef.current === "proxy");
+      // (A title read that confirmed the card keeps it: only a genuine match of the same card replaces it.)
+      const top = regularTop(matched, [...r.matches, ...(r.pool ?? [])], finishRef.current === "proxy", !!carry.titled);
       const seq = ++foundSeq.current;
       // An MPC face (as above): a proxy, filed as one, its printing the one named for it (mpc.ts).
       if (top.mpc && !identityOnly) proxySeq.current = seq;
@@ -3613,6 +3615,26 @@ function ScannerScreen({
           seenQuad = seenNow;
           // ("Still in view" stays while the card filed last holds: a lookalike's frame doesn't end it.)
           if (!blocked.current && !blockedName.current && !filedName.current) setDupe(null);
+          // A card back known surely by its art (mpc.ts `mpcBackWins`: MPC_BACK_FLOOR, and ahead of
+          // every card's art) is a back before anything else, the held card's reads included: no
+          // card's art, title or collector line is taken from this frame, however close a card's art
+          // comes second. It wins over the standard back's colour test (cardBack.ts) when both fire:
+          // its art is the surer reading. That's said, and Proxy offered for the pile.
+          if (mpcBackWins(r)) {
+            // (The offer stays until the next card is found: the person may turn it over first.)
+            if (!mpcBackRef.current) {
+              mpcBackRef.current = true;
+              setMpcBackSeen(true);
+            }
+            notSeeking();
+            leadRun.reset();
+            viewRun = null;
+            unknownFrames = 0;
+            if (gateRead) Object.assign(gateRead, { key: BACK_KEY, held: true });
+            appeared.current = null;
+            if (!blockedName.current) setStatus(MPC_BACK);
+            return next(60);
+          }
           if (blocked.current && !checkHeldTitle) {
             notSeeking();
             // With the gate: the card just added, seen again, is latched; a read that didn't show
@@ -3660,28 +3682,8 @@ function ScannerScreen({
           // well is never called a back. Its title and text are still read below, as for any card
           // the art doesn't know (a front that only looks like a back has a name to read); what
           // changes is what's said meanwhile, and that no close-up is asked of a back.
-          // Or an MPC proxy's back the scanner knows by its art (mpc.ts), not the standard back:
-          // that's said, and Proxy offered for the pile.
-          const mpcBackDown = !!r.mpcBack && !r.back;
-          const faceDown = saysCardBack(r.back, top.score, LOCK_TWICE) || mpcBackDown;
-          // (The offer stays until the next card is found: the person may turn it over first.)
-          if (mpcBackDown && !mpcBackRef.current) {
-            mpcBackRef.current = true;
-            setMpcBackSeen(true);
-          }
-          // A card back known surely by its art (mpc.ts: MPC_BACK_FLOOR, and ahead of every card's art)
-          // is a back before anything else: no card's art or title is accepted from this frame, however
-          // close a card's art comes second.
-          if (mpcBackDown) {
-            notSeeking();
-            leadRun.reset();
-            viewRun = null;
-            unknownFrames = 0;
-            if (gateRead) Object.assign(gateRead, { key: BACK_KEY, held: true });
-            appeared.current = null;
-            if (!blockedName.current) setStatus(MPC_BACK);
-            return next(60);
-          }
+          // (An MPC proxy's back known by its art was handled above, before the held card's reads.)
+          const faceDown = saysCardBack(r.back, top.score, LOCK_TWICE);
           // Diagnostics' timing record: the card in view appeared on this frame, or one more frame
           // read (and another card taking its place starts it again).
           if (diagRef.current && !faceDown) appeared.current = stepAppeared(appeared.current, top.score >= ART_UNKNOWN && !unshaped ? top.name : null, frameAt, sameCardName);
@@ -3778,7 +3780,7 @@ function ScannerScreen({
           }
           // Not while a card filed by its name is held: it may be that card, still in view.
           // (Or what to do about the glare on it, glare.ts; or, an outline square from tilting, to hold it flatter.)
-          if (!blockedName.current) setStatus(faceDown ? (mpcBackDown ? MPC_BACK : CARD_BACK) : unshaped ? FLATTER : readingSays());
+          if (!blockedName.current) setStatus(faceDown ? CARD_BACK : unshaped ? FLATTER : readingSays());
           // The title and text reads take seconds on a phone, and the art isn't looked at again
           // meanwhile: between them, the art has TEXT_GAP_MS of frames of its own, where a sure or
           // leading match names the card at once (Bryan, 23 Nov 2026: "Teyo was a nightmare to
@@ -3903,7 +3905,7 @@ function ScannerScreen({
               if (gateRead) Object.assign(gateRead, { key: BACK_KEY, held: true });
               appeared.current = null;
               // (Not over "Ready for the next card" while a card filed by its name is held.)
-              if (!blockedName.current) setStatus(mpcBackDown ? MPC_BACK : CARD_BACK);
+              if (!blockedName.current) setStatus(CARD_BACK);
               return next(60);
             }
             // Where only the card matters a weak read is noise; elsewhere any read still holds the
@@ -4015,7 +4017,8 @@ function ScannerScreen({
         const r = await art.identify(image);
         // A card back known surely by its art (mpc.ts), as on the camera: said before any card's art
         // or title is accepted, however close a card's art comes second.
-        if (r.mpcBack && !r.back && r.quad) {
+        // (Before the standard back's colour test, as on the camera: mpc.ts `mpcBackWins`.)
+        if (mpcBackWins(r)) {
           bmp.close();
           if (current()) {
             mpcBackRef.current = true;
@@ -4543,7 +4546,7 @@ function ScannerScreen({
     readers.current.add(halt);
     let previous: string | null = null;
     /** The close-up's own evidence for the printing (evidence.ts), from its first frame. */
-    let closeEv: { options: Printing[]; ev: Evidence } | null = null;
+    let closeEv: { options: Printing[]; ev: Evidence; blocked: boolean } | null = null;
     setCloseupRead("");
     setReadProgress(null);
     const next = (ms: number) => {
@@ -4571,22 +4574,33 @@ function ScannerScreen({
           if (!f?.options) return next(200);
           // Weighed as the held card's reads are: set code and number adding up across frames, and
           // never proof against a twin (The List, a promo suffix).
-          if (closeEv?.options !== f.options) closeEv = { options: f.options, ev: new Evidence(f.options, f.lockedOut) };
+          if (closeEv?.options !== f.options) closeEv = { options: f.options, ev: new Evidence(f.options, f.lockedOut), blocked: false };
           noteReads(foundSeq.current, closeEv.ev);
           closeEv.ev.add([text]);
           const weighed = closeEv.ev.verdict();
           f.rec?.frame({ source: "closeup", reads: [text], verdict: weighed });
-          // Its proxy cues first: a line naming another card's or artwork's printing settles nothing.
-          const { cue, blocks } = weighed.kind === "settled" ? await cueOf(f, [text]) : { cue: null, blocks: false };
+          // Its proxy cues first, on every read whether it settles or not (lineGate.ts): a line naming
+          // another card's or artwork's printing settles nothing, then or after.
+          const read = text.trim() ? await cueOf(f, [text]) : NO_CUE;
           if (stop) return;
-          if (cue && (blocks || !f.proxyCue)) {
-            f.rec?.note("proxyCue", cue);
-            setFound((cur) => (cur && cur === f ? { ...cur, proxyCue: cue, ...(blocks ? { lineContradicts: true } : {}) } : cur));
+          if (read.blocks) {
+            f.lineContradicts = true;
+            closeEv.blocked = true;
           }
-          if (weighed.kind === "settled" && !blocks && !f.lineContradicts) {
-            const chosenNow = f.options.find((p) => p.scryfall_id === weighed.id)!;
-            const c = choosePrinting({ sameArt: f.sameArt, printings: f.options }, text);
-            setFound((cur) => (cur && cur === f ? { ...cur, chosen: chosenNow, how: "collector", sure: true, settledId: chosenNow.scryfall_id, options: [chosenNow, ...c.options.filter((p) => p !== chosenNow)], readFirst: 1, raw: text } : cur));
+          if (read.cue) f.rec?.note("proxyCue", read.cue);
+          const contradicted = read.blocks || !!f.lineContradicts || closeEv.blocked;
+          const chosenNow = weighed.kind === "settled" && !contradicted ? f.options.find((p) => p.scryfall_id === weighed.id) : undefined;
+          const settlement: Partial<Found> | null = chosenNow
+            ? (() => {
+                const c = choosePrinting({ sameArt: f.sameArt, printings: f.options }, text);
+                return { chosen: chosenNow, how: "collector" as const, sure: true, settledId: chosenNow.scryfall_id, options: [chosenNow, ...c.options.filter((p) => p !== chosenNow)], readFirst: 1, raw: text };
+              })()
+            : null;
+          // The cue and the settlement in one update, so a stamp read on a settling crop never drops it.
+          if ((read.cue && (read.blocks || !f.proxyCue)) || read.blocks || settlement) {
+            setFound((cur) => (cur && (cur === f || (cur.rec === f.rec && cur.name === f.name && cur.options === f.options)) ? applyLineRead(cur, read, settlement) : cur));
+          }
+          if (settlement) {
             setCloseup(null);
             buzzFound();
             return;
@@ -4949,20 +4963,19 @@ function ScannerScreen({
       // The collector line: one body of evidence over every read of this card (evidence.ts).
       const ev = new Evidence(pool, [...lockedOut, ...ruledOut]);
       marks.ev = ev;
-      // Its proxy cues are weighed before the line settles its row, as on the sheet (proxyCues.ts):
-      // a line naming another card's or artwork's printing, read once, settles nothing after.
-      let contradicted = false;
-      const lineSettles = async (hit: Printing, reads: readonly string[]) => {
-        const { cue, blocks } = await cueOf(f, reads, pathAt);
-        if (cue) f.rec?.note("proxyCue", cue);
-        if (blocks) contradicted = true;
-        return !contradicted && row.finding && settleRow(hit, "collector");
-      };
-      const proven = async (reads: readonly string[]) => {
-        const v = ev.verdict();
-        const hit = v.kind === "settled" ? pool.find((p) => p.scryfall_id === v.id) : undefined;
-        return !!hit && (await lineSettles(hit, reads));
-      };
+      // Its proxy cues are weighed before the line settles its row, as on the sheet (lineGate.ts):
+      // every read's, whether it names one of its printings or not, one read at a time in order; a
+      // line naming another card's or artwork's printing, read once, settles nothing after.
+      const gate = new LineGate(
+        (reads) => cueOf(f, reads, pathAt),
+        (c) => void (c.cue && f.rec?.note("proxyCue", c.cue)),
+      );
+      const proven = async (reads: readonly string[]) =>
+        !!(await gate.decide(reads, () => {
+          const v = ev.verdict();
+          const hit = v.kind === "settled" ? pool.find((p) => p.scryfall_id === v.id) : undefined;
+          return !!hit && row.finding && settleRow(hit, "collector");
+        }));
       if (f.known?.text && !lineless) {
         ev.add([f.known.text]);
         if (await proven([f.known.text])) return;
@@ -4996,7 +5009,7 @@ function ScannerScreen({
       const model = art?.look ?? "off";
       const candidates = f.art && opts.sameArt ? lookCandidates(pool, f.art.id.endsWith("-1")) : [];
       // Its collector line from the frames while it still lies there.
-      const rowHold = f.art && live && camGen.current === gen && !lineless ? holdForLater(row, f, pool, ev, lineSettles) : null;
+      const rowHold = f.art && live && camGen.current === gen && !lineless ? holdForLater(row, f, ev, (reads) => firstRead.then(() => proven(reads))) : null;
       if (art && model !== "off" && f.art && kept.frames && candidates.length >= 2) {
         const index = f.art.index;
         tasks.push(
@@ -5062,7 +5075,7 @@ function ScannerScreen({
    * one held (hold.ts), until it settles, the card leaves or another comes, or LATER_HOLD runs out.
    * Resolves when that ends.
    */
-  const holdForLater = (row: Provisional, f: Found, pool: Printing[], ev: Evidence, settled: (p: Printing, reads: readonly string[]) => unknown): Promise<void> =>
+  const holdForLater = (row: Provisional, f: Found, ev: Evidence, decide: (reads: readonly string[]) => Promise<unknown>): Promise<void> =>
     new Promise<void>((resolve) => {
       // Only while it's still the card held (the printings may have taken a while to come).
       if (!f.art || blocked.current?.index !== f.art.index) return resolve();
@@ -5094,8 +5107,8 @@ function ScannerScreen({
             ev.add(reads);
             const v = ev.verdict();
             f.rec?.frame({ ...note, reads, verdict: v });
-            const hit = v.kind === "settled" ? pool.find((p) => p.scryfall_id === v.id) : undefined;
-            if (hit) await settled(hit, reads);
+            // Every read's proxy cues are weighed, after the first read's, before it settles anything (lineGate.ts).
+            await decide(reads);
           } catch (e) {
             console.warn("Reading the card for its row failed", e);
           } finally {

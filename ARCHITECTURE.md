@@ -4335,8 +4335,13 @@ A proxy printed from MPC Autofill is usually a card rebuilt with another artist'
 extended frame, so the bundle's gallery may not know it. The server now embeds the art box of each
 MPC Autofill image an account's print projects use (tier 1) and of MPC Autofill's card backs
 (tier 2) with the bundle's own embedding graph, in process (tract, as `scan_art.rs`), and keeps only
-the vector, the image's Google Drive id, name, maker, tags and frame (`mpc_embeddings`, keyed by the
-id and the bundle's model, so a new bundle embeds again). No image is stored: each is fetched from
+the vector, the image's Google Drive id and frame (`mpc_embeddings`, keyed by the id and the
+bundle's model, so a new bundle embeds again); a catalog card back's row also keeps MPC Autofill's
+name, maker and tags for it. A project's own words for an image (its card name, maker and tags) are
+never kept on that shared, ownerless row: the supplement reads them from the asking account's own
+projects. Deleting an account drops every non-catalog row no remaining project names; a catalog
+sync that lists an image a project queued in another frame takes the catalog's frame and makes its
+vector again. No image is stored: each is fetched from
 `img.mpcautofill.com` (its small thumbnail, the one the print pages show), decoded in memory and
 dropped. The fetcher waits 150 ms between requests, sends Yama's User-Agent, stops a run on four
 unavailable answers in a row without charging the images, and a failed image waits an hour,

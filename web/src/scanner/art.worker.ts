@@ -101,7 +101,7 @@ async function load(info: BundleInfo, base: string, embedFile: EmbedFile, detect
       console.warn("The scanner's artwork supplement can't be read", e);
     }
   }
-  recognizer = await createRecognizer(ort as unknown as OrtLike, { detector, embed, search }, info.constants as unknown as BundleConstants, gallery, supplement);
+  recognizer = await createRecognizer(ort as unknown as OrtLike, { detector, embed, search }, info.constants as unknown as BundleConstants, gallery, supplement, { mpcModel: mpcModel(info.version) });
   frameNames = (info.constants as unknown as BundleConstants).frame_names ?? [];
   mpcExpect = { model: mpcModel(info.version), ...(recognizer.galleryDim != null ? { dim: recognizer.galleryDim } : {}) };
   catalogBacks = null;

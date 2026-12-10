@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createRecognizer, parseArts, type ArtMatch, type OrtLike } from "./recognizer";
-import { distinctArt, MPC_INDEX, mpcBackOf, mpcMatches, mpcModel, parseMpc, personalMpc, regularTop } from "./mpc";
+import { distinctArt, MPC_INDEX, mpcBackOf, mpcBackWins, mpcMatches, mpcModel, parseMpc, personalMpc, regularTop } from "./mpc";
 import type { RgbaImage } from "./types";
 
 // MPC proxies known by their art (mpc.ts): a person's own MPC faces merge with the gallery by score
@@ -190,7 +190,7 @@ describe("a card back known by its art", () => {
 
 async function recognise(first: Top, mpc: { cards?: unknown; backs?: unknown }) {
   const fake = fakeOrt(first, first);
-  const recognizer = await createRecognizer(fake.ort, graphs, constants, arts);
+  const recognizer = await createRecognizer(fake.ort, graphs, constants, arts, null, { mpcModel: "test/embed" });
   recognizer.setMpc({
     ...(mpc.cards ? { cards: parseMpc(mpc.cards, frameNames, "card") } : {}),
     ...(mpc.backs ? { backs: [parseMpc(mpc.backs, frameNames, "back")] } : {}),
@@ -245,13 +245,58 @@ describe("an MPC answer for another gallery (review of #285)", () => {
 
   it("is dropped by the recognizer when its vectors don't fit the gallery, whoever parsed it", async () => {
     const fake = fakeOrt([[1, 0.8]], [[1, 0.8]]);
-    const recognizer = await createRecognizer(fake.ort, graphs, constants, arts);
+    const recognizer = await createRecognizer(fake.ort, graphs, constants, arts, null, { mpcModel: "test/embed" });
     expect(recognizer.galleryDim).toBe(D);
     const wide = { ...supplement([]), dim: 8, rows: supplement([{ vec: [1, 0, 0, 0] }]).rows, frames: ["modern"], vectors: vectors([[1, 0, 0, 0, 0, 0, 0, 0]]) };
     recognizer.setMpc({ cards: parseMpc(wide, frameNames, "card"), backs: [parseMpc({ ...backs([]), dim: 8, rows: [["b", "B", "S"]], frames: ["modern"], vectors: vectors([[0, 1, 0, 0, 0, 0, 0, 0]]) }, frameNames, "back")] });
     const r = await recognizer.identify(frame());
     expect(r.matches.some((m) => m.mpc)).toBe(false);
     expect(r.mpcBack).toBeUndefined();
+  });
+});
+
+describe("an MPC set the recognizer is given (review of #285)", () => {
+  it("keeps the model its vectors were made with", () => {
+    expect(parseMpc(supplement([{ vec: [1, 0, 0, 0] }]), frameNames, "card")!.model).toBe("test/embed");
+    expect(parseMpc({ ...supplement([{ vec: [1, 0, 0, 0] }]), model: undefined }, frameNames, "card")).toBeNull();
+  });
+
+  it("is taken only when both its model and its vector size are the loaded gallery's", async () => {
+    const run = async (mpcModel: string | undefined, json: unknown) => {
+      const fake = fakeOrt([[1, 0.8]], [[1, 0.8]]);
+      const recognizer = await createRecognizer(fake.ort, graphs, constants, arts, null, mpcModel ? { mpcModel } : {});
+      recognizer.setMpc({ cards: parseMpc(json, frameNames, "card"), backs: [parseMpc(backs([{ vec: [0, 1, 0, 0], frame: "old" }]), frameNames, "back")] });
+      return recognizer.identify(frame());
+    };
+    const ok = await run("test/embed", supplement([{ vec: [1, 0, 0, 0] }]));
+    expect(ok.matches.some((m) => m.mpc)).toBe(true);
+    // Same size, another model: dropped.
+    const other = await run("test/embed", { ...supplement([{ vec: [1, 0, 0, 0] }]), model: "gallery-older/embed" });
+    expect(other.matches.some((m) => m.mpc)).toBe(false);
+    // The gallery's model not known here: every set dropped (fails closed).
+    const unknown = await run(undefined, supplement([{ vec: [1, 0, 0, 0] }]));
+    expect(unknown.matches.some((m) => m.mpc)).toBe(false);
+    expect(unknown.mpcBack).toBeUndefined();
+  });
+
+  it("is dropped when the gallery's vector size isn't known", async () => {
+    // A search graph the set lock can't read: no gallery, so no size to check against.
+    const fake = fakeOrt([[1, 0.8]], [[1, 0.8]]);
+    const recognizer = await createRecognizer(fake.ort, { ...graphs, search: Uint8Array.of(3) }, constants, arts, null, { mpcModel: "test/embed" });
+    expect(recognizer.galleryDim).toBeNull();
+    recognizer.setMpc({ cards: parseMpc(supplement([{ vec: [1, 0, 0, 0] }]), frameNames, "card") });
+    const r = await recognizer.identify(frame());
+    expect(r.matches.some((m) => m.mpc)).toBe(false);
+  });
+});
+
+describe("which back wins when both back readings fire (review of #285)", () => {
+  const back = { driveId: "d", name: "Proxy back", source: "JuxT", score: 0.95 };
+  it("is the MPC back known by its art, over the standard back's colour test", () => {
+    expect(mpcBackWins({ mpcBack: back, back: true, quad: [] })).toBe(true);
+    expect(mpcBackWins({ mpcBack: back, quad: [] })).toBe(true);
+    expect(mpcBackWins({ back: true, quad: [] })).toBe(false);
+    expect(mpcBackWins({ mpcBack: back })).toBe(false);
   });
 });
 
@@ -277,6 +322,18 @@ describe("a real card with the same art as a person's MPC face (review of #285)"
     const bare = regularTop(face(0.95, 0.9), [face(0.95, 0.9)], false);
     expect(bare.mpc).toBeUndefined();
     expect(bare.genuine).toBeUndefined();
+  });
+
+  it("keeps the card a title read confirmed: never another card's close art, its own real printing if listed", () => {
+    // Title confirmed Sol Ring (A); the best genuine art is Mind Stone (B) at 0.66: too close to call the face a proxy.
+    const other = { ...real(0.66), index: 7, id: "q1", name: "Mind Stone", illustrationId: "ill-stone" };
+    const kept = regularTop(face(0.7, 0.66), [face(0.7, 0.66), other], false, true);
+    expect(kept).toMatchObject({ id: "print-sol", name: "Sol Ring", index: MPC_INDEX });
+    expect(kept.mpc).toBeUndefined();
+    // Its own real printing listed below the other card: that's the one.
+    expect(regularTop(face(0.7, 0.66), [face(0.7, 0.66), other, real(0.6)], false, true)).toMatchObject({ id: "a", name: "Sol Ring", index: 0 });
+    // Not confirmed by a title: the best genuine match, as before.
+    expect(regularTop(face(0.7, 0.66), [face(0.7, 0.66), other], false)).toMatchObject({ name: "Mind Stone" });
   });
 
   it("is what the recognizer gives each MPC face: the best genuine score of the same read", async () => {

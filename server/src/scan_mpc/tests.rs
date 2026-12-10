@@ -347,3 +347,82 @@ fn an_image_past_the_decoder_limits_is_refused_before_its_pixels() {
     assert!(!format!("{err:#}").contains(" × "), "refused by the decoder's limits, not after decoding: {err:#}");
     assert!(decode_limited(&mpc_jpeg()).is_ok());
 }
+
+#[tokio::test]
+async fn shared_rows_keep_none_of_a_projects_own_words() {
+    let (app, pool) = testutil::app().await;
+    sol_ring(&pool).await;
+    let (_, alice) = testutil::user(&pool, "alice@example.com").await;
+    put_project(
+        &app,
+        &alice,
+        PID_A,
+        json!({"cards": [{"id": "a", "name": "Sol Ring", "count": 1, "oracleId": ORACLE_SOL, "front": {"src": "mpc", "id": SOL, "source": "Alice's secret source", "tags": ["Extended-Art"]}}], "back": {"src": "mpc", "id": BACK, "name": "Alice's back", "source": "Alice"}}),
+    )
+    .await;
+    let rows: Vec<(String, String, String, String)> =
+        sqlx::query_as("SELECT card_name, source, tags, frame FROM mpc_embeddings ORDER BY drive_id").fetch_all(&pool).await.unwrap();
+    assert_eq!(
+        rows,
+        [("".into(), "".into(), "[]".into(), "modern".into()), ("".into(), "".into(), "[]".into(), "extended".into())],
+        "only the frame is kept from the project"
+    );
+    // Alice's own supplement still carries her words, read from her own project.
+    embed_all(&pool).await;
+    let (_, a) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(&alice), None).await;
+    let rows = a["rows"].as_array().unwrap();
+    assert!(rows.iter().any(|r| r[0] == SOL && r[1] == "Sol Ring" && r[2] == "Alice's secret source" && r[3] == json!(["Extended-Art"])), "{a}");
+    assert!(rows.iter().any(|r| r[0] == BACK && r[1] == "Alice's back" && r[2] == "Alice"), "{a}");
+}
+
+#[tokio::test]
+async fn deleting_an_account_drops_the_vectors_only_its_projects_named() {
+    let (app, pool) = testutil::app().await;
+    let (alice_id, alice) = testutil::user(&pool, "alice@example.com").await;
+    let (_, bob) = testutil::user(&pool, "bob@example.com").await;
+    const ALICE_ONLY: &str = "1AliceOnly00000000000000000000000";
+    // The catalog lists BACK; Alice's project names it, SOL (Bob's too) and an image only she uses.
+    upsert_backs(&pool, &[image(BACK, "Proxy The Gathering")]).await.unwrap();
+    put_project(
+        &app,
+        &alice,
+        PID_A,
+        json!({"cards": [{"id": "a", "name": "Sol Ring", "count": 1, "front": {"src": "mpc", "id": SOL}}, {"id": "b", "name": "Bolt", "count": 1, "front": {"src": "mpc", "id": ALICE_ONLY}}], "back": {"src": "mpc", "id": BACK}}),
+    )
+    .await;
+    put_project(&app, &bob, PID_B, json!({"cards": [{"id": "a", "name": "Sol Ring", "count": 1, "front": {"src": "mpc", "id": SOL}}]})).await;
+    embed_all(&pool).await;
+
+    let mut tx = pool.begin().await.unwrap();
+    crate::admin::delete::delete_rows(&mut tx, &alice_id).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let left: Vec<(String, i64)> = sqlx::query_as("SELECT drive_id, in_catalog FROM mpc_embeddings ORDER BY drive_id").fetch_all(&pool).await.unwrap();
+    let mut want = vec![(BACK.to_string(), 1), (SOL.to_string(), 0)];
+    want.sort();
+    assert_eq!(left, want, "the catalog's back and Bob's image stay; Alice's own image goes");
+}
+
+#[tokio::test]
+async fn a_catalog_sync_resets_a_project_rows_frame_and_its_vector() {
+    let (app, pool) = testutil::app().await;
+    let (_, alice) = testutil::user(&pool, "alice@example.com").await;
+    // A project uses BACK as an extended-art card face before the catalog lists it as a card back.
+    put_project(&app, &alice, PID_A, json!({"cards": [{"id": "a", "name": "Sol Ring", "count": 1, "front": {"src": "mpc", "id": BACK, "tags": ["Extended Art"]}}]})).await;
+    sqlx::query("UPDATE mpc_embeddings SET vec = ?, embedded_at = '2026-12-01T00:00:00Z', tries = 2, failed_at = '2026-12-01T00:00:00Z' WHERE drive_id = ?")
+        .bind(vec![1u8; DIM * 2])
+        .bind(BACK)
+        .execute(&pool)
+        .await
+        .unwrap();
+    upsert_backs(&pool, &[image(BACK, "Proxy The Gathering")]).await.unwrap();
+    let (frame, vec, embedded_at, tries, failed_at, in_catalog): (String, Option<Vec<u8>>, Option<String>, i64, Option<String>, i64) =
+        sqlx::query_as("SELECT frame, vec, embedded_at, tries, failed_at, in_catalog FROM mpc_embeddings WHERE drive_id = ?").bind(BACK).fetch_one(&pool).await.unwrap();
+    assert_eq!((frame.as_str(), vec, embedded_at, tries, failed_at, in_catalog), ("modern", None, None, 0, None, 1), "made again in the catalog's frame");
+
+    // Already in the catalog's frame: the vector stays.
+    embed_all(&pool).await;
+    upsert_backs(&pool, &[image(BACK, "Proxy The Gathering")]).await.unwrap();
+    let vec: Option<Vec<u8>> = sqlx::query_scalar("SELECT vec FROM mpc_embeddings WHERE drive_id = ?").bind(BACK).fetch_one(&pool).await.unwrap();
+    assert!(vec.is_some());
+}

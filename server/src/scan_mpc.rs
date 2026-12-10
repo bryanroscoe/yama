@@ -297,6 +297,9 @@ pub fn uses_of_doc(doc: &Value) -> Vec<Use> {
 
 /// Rows for images not kept yet (waiting to be embedded). Returns how many were new. A row already
 /// kept is left as it is: a project never rewrites the catalog's words or marks a row `in_catalog`.
+/// A project's own words for an image (its name, source and tags) are never kept on the shared,
+/// ownerless row: they stay in the project, and `supplement` reads them from the asking account's
+/// own projects. Only the frame (from the tags) is kept, since the vector depends on it.
 pub async fn ensure_rows(pool: &SqlitePool, uses: &[Use]) -> anyhow::Result<u64> {
     if uses.is_empty() {
         return Ok(0);
@@ -306,14 +309,11 @@ pub async fn ensure_rows(pool: &SqlitePool, uses: &[Use]) -> anyhow::Result<u64>
     let mut added = 0;
     for u in uses {
         added += sqlx::query(
-            "INSERT OR IGNORE INTO mpc_embeddings (drive_id, model_version, kind, card_name, source, tags, frame, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR IGNORE INTO mpc_embeddings (drive_id, model_version, kind, frame, created_at) VALUES (?, ?, ?, ?, ?)",
         )
         .bind(&u.drive_id)
         .bind(&mv)
         .bind(u.kind)
-        .bind(&u.name)
-        .bind(&u.source)
-        .bind(serde_json::to_string(&u.tags)?)
         .bind(frame_for(&u.tags))
         .bind(&at)
         .execute(&mut *tx)
@@ -329,7 +329,9 @@ pub async fn enqueue_doc(pool: &SqlitePool, doc: &Value) -> anyhow::Result<u64> 
     ensure_rows(pool, &uses_of_doc(doc)).await
 }
 
-/// MPC Autofill's card backs, kept as rows to embed (or already embedded): their words updated.
+/// MPC Autofill's card backs, kept as rows to embed (or already embedded): their words updated. A
+/// row a project queued first under another frame takes the catalog's frame, and its vector (made
+/// in the other frame) is dropped to be made again.
 pub async fn upsert_backs(pool: &SqlitePool, backs: &[Image]) -> anyhow::Result<usize> {
     let (mv, at) = (model_version(), now());
     let mut tx = pool.begin().await?;
@@ -337,7 +339,13 @@ pub async fn upsert_backs(pool: &SqlitePool, backs: &[Image]) -> anyhow::Result<
     for b in backs.iter().filter(|b| is_drive_id(&b.id)) {
         sqlx::query(
             "INSERT INTO mpc_embeddings (drive_id, model_version, kind, card_name, source, tags, frame, in_catalog, created_at) VALUES (?, ?, 'back', ?, ?, ?, 'modern', 1, ?)
-             ON CONFLICT (drive_id, model_version) DO UPDATE SET kind = 'back', in_catalog = 1, card_name = excluded.card_name, source = excluded.source, tags = excluded.tags",
+             ON CONFLICT (drive_id, model_version) DO UPDATE SET kind = 'back', in_catalog = 1, card_name = excluded.card_name, source = excluded.source, tags = excluded.tags,
+                vec = CASE WHEN mpc_embeddings.frame = excluded.frame THEN mpc_embeddings.vec END,
+                embedded_at = CASE WHEN mpc_embeddings.frame = excluded.frame THEN mpc_embeddings.embedded_at END,
+                tries = CASE WHEN mpc_embeddings.frame = excluded.frame THEN mpc_embeddings.tries ELSE 0 END,
+                error = CASE WHEN mpc_embeddings.frame = excluded.frame THEN mpc_embeddings.error END,
+                failed_at = CASE WHEN mpc_embeddings.frame = excluded.frame THEN mpc_embeddings.failed_at END,
+                frame = excluded.frame",
         )
         .bind(&b.id)
         .bind(&mv)
@@ -502,11 +510,13 @@ pub async fn run(pool: &SqlitePool, data_dir: &Path, fetch: Fetch, embedder: Opt
         match outcome {
             Ok(v) => {
                 let blob: Vec<u8> = v.iter().flat_map(|x| half::f16::from_f32(*x).to_bits().to_le_bytes()).collect();
-                sqlx::query("UPDATE mpc_embeddings SET vec = ?, embedded_at = ?, error = NULL, failed_at = NULL WHERE drive_id = ? AND model_version = ?")
+                // Only for the frame it was made in: a catalog sync may have changed it meanwhile.
+                sqlx::query("UPDATE mpc_embeddings SET vec = ?, embedded_at = ?, error = NULL, failed_at = NULL WHERE drive_id = ? AND model_version = ? AND frame = ?")
                     .bind(blob)
                     .bind(now())
                     .bind(&w.drive_id)
                     .bind(&mv)
+                    .bind(&w.frame)
                     .execute(pool)
                     .await?;
                 report.embedded += 1;
@@ -777,6 +787,23 @@ pub async fn supplement(pool: &SqlitePool, owner: &str) -> anyhow::Result<Served
         n,
         pending,
     )
+}
+
+/// Drops the rows no print project names any more and the catalog doesn't list (an account's
+/// deletion, admin/delete.rs): a vector of an image only a deleted account used isn't kept.
+/// Catalog rows and rows another account's projects still name stay.
+pub async fn prune_unreferenced(conn: &mut sqlx::SqliteConnection) -> sqlx::Result<u64> {
+    Ok(sqlx::query(
+        "DELETE FROM mpc_embeddings WHERE in_catalog = 0 AND drive_id NOT IN (
+           SELECT id FROM (
+             SELECT json_extract(c.value, '$.front.id') AS id FROM print_projects p, json_each(p.doc, '$.cards') c
+             UNION SELECT json_extract(c.value, '$.back.id') FROM print_projects p, json_each(p.doc, '$.cards') c
+             UNION SELECT json_extract(p.doc, '$.back.id') FROM print_projects p
+           ) WHERE id IS NOT NULL)",
+    )
+    .execute(conn)
+    .await?
+    .rows_affected())
 }
 
 pub fn router() -> Router<AppState> {

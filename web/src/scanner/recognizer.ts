@@ -499,8 +499,11 @@ export async function createRecognizer(
   constants: BundleConstants,
   arts: Art[],
   supplement?: Supplement | null,
-  /** `cascade: false` embeds every cut at once even when the art model could cascade (a GPU gains nothing from it). */
-  extras: { hidden?: number[]; cascade?: boolean } = {},
+  /**
+   * `cascade: false` embeds every cut at once even when the art model could cascade (a GPU gains nothing from it).
+   * `mpcModel`: the server's name for this bundle's embedding (mpc.ts `mpcModel`); MPC sets are taken only for it.
+   */
+  extras: { hidden?: number[]; cascade?: boolean; mpcModel?: string } = {},
 ): Promise<Recognizer> {
   const options = { executionProviders: ["wasm"], graphOptimizationLevel: "all" };
   // One at a time: three parallel compiles peak higher in memory, which phones notice.
@@ -883,9 +886,11 @@ export async function createRecognizer(
     },
     galleryDim: gallery?.dim ?? extra?.gallery.dim ?? null,
     setMpc(sets) {
-      // Vectors of another size than the gallery's would be scored as nonsense: such a set is dropped.
+      // Vectors of another model or size than the gallery's would be scored as nonsense: such a set
+      // is dropped, and so is every set while either isn't known here (fails closed).
       const dimNow = gallery?.dim ?? extra?.gallery.dim ?? null;
-      const fits = (set: MpcSet | null | undefined): set is MpcSet => !!set && (dimNow == null || set.gallery.dim === dimNow);
+      const modelNow = extras.mpcModel ?? null;
+      const fits = (set: MpcSet | null | undefined): set is MpcSet => !!set && dimNow != null && modelNow != null && set.gallery.dim === dimNow && set.model === modelNow;
       if (sets.cards !== undefined) mpcCards = fits(sets.cards) ? sets.cards : null;
       if (sets.backs !== undefined) mpcBacks = sets.backs.filter(fits);
       // Views averaged with other rows known are another search's.

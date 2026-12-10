@@ -22,6 +22,8 @@ export interface MpcMeta {
 
 /** MPC rows and their gallery, scored like the bundle's (`gallery.ts`). */
 export interface MpcSet {
+  /** The embedding model the server made its vectors with (`<bundle version>/embed`): the recognizer takes it only for the same model. */
+  model: string;
   arts: (Art & { mpc: MpcMeta })[];
   gallery: Gallery;
 }
@@ -73,7 +75,7 @@ export const mpcModel = (bundleVersion: string) => `${bundleVersion}/embed`;
  */
 export function parseMpc(json: unknown, frameNames: readonly string[], kind: "card" | "back", expect: MpcExpect = {}): MpcSet | null {
   const s = json as { model?: string; dim?: number; columns?: string[]; rows?: unknown[][]; frames?: string[]; vectors?: string };
-  if (!s || typeof s !== "object" || typeof s.dim !== "number" || !Array.isArray(s.columns) || !Array.isArray(s.rows) || !Array.isArray(s.frames) || typeof s.vectors !== "string") return null;
+  if (!s || typeof s !== "object" || typeof s.model !== "string" || !s.model || typeof s.dim !== "number" || !Array.isArray(s.columns) || !Array.isArray(s.rows) || !Array.isArray(s.frames) || typeof s.vectors !== "string") return null;
   if (expect.model !== undefined && s.model !== expect.model) return null;
   if (expect.dim !== undefined && s.dim !== expect.dim) return null;
   if (!Number.isInteger(s.dim) || s.dim <= 0) return null;
@@ -107,7 +109,7 @@ export function parseMpc(json: unknown, frameNames: readonly string[], kind: "ca
   if (arts.length === 0) return null;
   const vectors = new Uint16Array(keep.length * dim);
   keep.forEach((i, k) => vectors.set(all.subarray(i * dim, (i + 1) * dim), k * dim));
-  return { arts, gallery: galleryOf(vectors, Int32Array.from(frame), new Float32Array(keep.length), dim) };
+  return { model: s.model, arts, gallery: galleryOf(vectors, Int32Array.from(frame), new Float32Array(keep.length), dim) };
 }
 
 /** Every index from 0 to n − 1. */
@@ -124,20 +126,43 @@ export function distinctArt(score: number, genuine: number | undefined): boolean
   return genuine < GENUINE_CLOSE && score - genuine > GENUINE_MARGIN;
 }
 
+/** Whether two names are the same card's (a double-faced card's name or either face's), ignoring case. */
+function sameCardName(a: string, b: string): boolean {
+  const faces = (n: string) => [n, ...n.split(" // ")].map((x) => x.trim().toLowerCase());
+  const fa = faces(a);
+  return faces(b).some((x) => fa.includes(x));
+}
+
 /**
  * The match a found card is named by. An MPC face from the person's own projects is taken as one
  * (a proxy) only with the finish at Proxy, or when its art is distinct from every real printing's;
  * otherwise the best genuine match is (or, none listed, the same match as a real card's), so a real
  * card with the same art as a proxy the person printed is never filed as a proxy by itself, and its
  * collector line is read as any card's.
+ *
+ * `titled`: the card's title read confirmed the MPC face's card. Its identity then stands: only a
+ * genuine match of the same card replaces it, never another card's whose art merely came close
+ * (review of #285); with none, it's the same match as a real card's, its printing worked out as any
+ * card's.
  */
-export function regularTop<T extends ArtMatch>(top: T, matches: readonly T[], proxyFinish: boolean): T {
+export function regularTop<T extends ArtMatch>(top: T, matches: readonly T[], proxyFinish: boolean, titled = false): T {
   if (!top.mpc || proxyFinish) return top;
-  const genuine = matches.filter((m) => !m.mpc).sort((a, b) => b.score - a.score)[0];
-  if (distinctArt(top.score, top.genuine ?? genuine?.score)) return top;
+  const genuines = matches.filter((m) => !m.mpc).sort((a, b) => b.score - a.score);
+  if (distinctArt(top.score, top.genuine ?? genuines[0]?.score)) return top;
+  const genuine = titled ? genuines.find((m) => sameCardName(m.name, top.name)) : genuines[0];
   if (genuine) return genuine;
   const { mpc: _mpc, genuine: _genuine, ...plain } = top;
   return plain as T;
+}
+
+/**
+ * Whether a read is of an MPC proxy's card back known by its art (`Recognition.mpcBack`, sure by
+ * MPC_BACK_FLOOR and ahead of every card's art). It comes first, before a held card's reads, and
+ * wins over the standard back's colour test (`Recognition.back`, cardBack.ts) when both fire: a
+ * vector match to one known back is the surer reading than a colour heuristic.
+ */
+export function mpcBackWins(r: { mpcBack?: MpcBackMatch; back?: boolean; quad?: unknown }): boolean {
+  return !!r.mpcBack && !!r.quad;
 }
 
 /** The person's MPC faces best first for an embedding, as art matches numbered from `base`. */
