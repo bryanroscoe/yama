@@ -153,12 +153,19 @@ class Environment:
 
 
 def _prefilter(base: torch.Tensor, omega: torch.Tensor, dirs: torch.Tensor):
+    """The blurred stack [L, B, 3, S, S] and SH coefficients [B, 9, 3] of rooms [B, 3, S, S]. Every item is
+    filtered and projected on its own, never as part of a batched call, so a room's light is the same
+    whatever else shares its chunk (batched kernels on MPS and CUDA can round differently by batch size)."""
     size = base.shape[-1]
     texel = 2 * math.pi / size
-    maps = torch.stack([_blur(base, (0.5 * r) / texel) for r in LEVELS])
-    w = (omega[None, None] * base).permute(0, 2, 3, 1).reshape(base.shape[0], -1, 3)  # [B, S*S, 3]
-    sh = torch.einsum("nk,bnc->bkc", _sh_basis(dirs).reshape(-1, 9), w)
-    return maps, sh
+    basis = _sh_basis(dirs).reshape(-1, 9).T.contiguous()                    # [9, S*S]
+    maps, sh = [], []
+    for b in range(base.shape[0]):
+        one = base[b:b + 1]
+        maps.append(torch.stack([_blur(one, (0.5 * r) / texel)[0] for r in LEVELS]))
+        w = (omega[None] * one[0]).permute(1, 2, 0).reshape(-1, 3)          # [S*S, 3]
+        sh.append(basis @ w)
+    return torch.stack(maps, 1), torch.stack(sh)
 
 
 def _orthonormal(c: np.ndarray, spin: float):
@@ -243,9 +250,9 @@ def _raster(dirs: torch.Tensor, emitters: list, room: dict) -> tuple[torch.Tenso
             m = torch.sigmoid((e["radius"] - ang) / (0.08 * e["radius"]))
             size = e["radius"]
             omega = 2 * math.pi * (1 - math.cos(size))
-        col = torch.as_tensor(kelvin_rgb(e["kelvin"]), device=dev)
-        img = img + m[..., None] * e["radiance"] * col
-        keys.append((e["dir"], col.cpu().numpy() * e["radiance"] * omega, size))
+        rgb = kelvin_rgb(e["kelvin"])                       # host copy: the key light needs no device read
+        img = img + m[..., None] * e["radiance"] * torch.as_tensor(rgb, device=dev)
+        keys.append((e["dir"], rgb * e["radiance"] * omega, size))
     return img, keys
 
 
@@ -298,33 +305,80 @@ def read_hdri(path: str) -> np.ndarray:
     return np.asarray(imageio.imread(path), np.float32)[..., :3]
 
 
-def hdri_environment(equirects: list, device, turns=None, gains=None, size: int = MAP_SIZE, max_keys: int = 6) -> Environment:
-    """Environments from equirectangular images ([H, W, 3] float arrays, top row the zenith), each turned
-    by `turns[i]` radians about the up axis and scaled by `gains[i]`."""
-    dirs, omega = map_dirs(size, device)
+def _turned(t: torch.Tensor, dirs: torch.Tensor, turn: float) -> torch.Tensor:
+    """An equirectangular image [1, 3, h, w] on the device resampled into the angular map [3, S, S], turned
+    by `turn` radians about the up axis."""
     theta = torch.acos((-dirs[..., 2]).clamp(-1, 1))
     phi = torch.atan2(dirs[..., 1], dirs[..., 0])
+    u = torch.remainder((phi + turn) / (2 * math.pi), 1.0) * 2 - 1
+    v = theta / math.pi * 2 - 1
+    return F.grid_sample(t, torch.stack([u, v], -1)[None], mode="bilinear", padding_mode="border", align_corners=False)[0]
+
+
+def _hdri_keys(img: torch.Tensor, dirs: torch.Tensor, omega: torch.Tensor, max_keys: int) -> list:
+    """Key lights of an angular map [3, S, S]: the brightest spots of a blurred copy, at least ~12 degrees
+    apart, as host (dir, rgb, size) tuples. Reads the device, so it runs once per HDRI (see `_hdri_room`)."""
+    small = _blur(img[None], 2.0)[0]
+    lum = (small * torch.tensor([0.2126, 0.7152, 0.0722], device=img.device)[:, None, None]).sum(0) * (omega > 0)
+    peaks = (lum == F.max_pool2d(lum[None, None], 17, 1, 8)[0, 0]) & (lum > 4 * lum[omega > 0].median())
+    ys, xs = torch.nonzero(peaks, as_tuple=True)
+    order = torch.argsort(lum[ys, xs], descending=True)[:max_keys]
+    keys = []
+    for j in order.tolist():
+        y, x = int(ys[j]), int(xs[j])
+        d = dirs[y, x]
+        near = ((dirs * d).sum(-1) > math.cos(math.radians(8))) & (omega > 0)
+        keys.append((d.cpu().numpy(), (img[:, near] * omega[near]).sum(-1).cpu().numpy(), math.radians(4)))
+    return keys
+
+
+_HDRI_ROOMS: dict = {}
+_HDRI_ROOMS_MAX = 8
+
+
+def _hdri_room(path, device, size: int, max_keys: int):
+    """An HDRI file's equirectangular tensor on `device` and its key lights (host, unturned), processed
+    once per file, device and map size (again only if the file changes; the eight most recent kept)."""
+    p = str(path)
+    key = (p, os.path.getmtime(p), str(torch.device(device)), size, max_keys)
+    hit = _HDRI_ROOMS.pop(key, None)
+    if hit is None:
+        t = torch.as_tensor(np.ascontiguousarray(cached_hdri(p)), device=device).permute(2, 0, 1)[None]
+        dirs, omega = map_dirs(size, device)
+        hit = (t, _hdri_keys(_turned(t, dirs, 0.0), dirs, omega, max_keys))
+    _HDRI_ROOMS[key] = hit                      # most recent last
+    while len(_HDRI_ROOMS) > _HDRI_ROOMS_MAX:
+        _HDRI_ROOMS.pop(next(iter(_HDRI_ROOMS)))
+    return hit
+
+
+def _turn_keys(keys: list, turn: float, gain: float) -> list:
+    """Unturned key lights turned by `turn` about the up axis (as `_turned` turns the map: a direction at
+    azimuth phi shows the image's phi + turn) and scaled by `gain`, on the host."""
+    c, s = math.cos(-turn), math.sin(-turn)
+    out = []
+    for d, rgb, size in keys:
+        d = np.asarray(d, np.float64)
+        out.append((np.array([c * d[0] - s * d[1], s * d[0] + c * d[1], d[2]]), np.asarray(rgb) * gain, size))
+    return out
+
+
+def hdri_environment(equirects: list, device, turns=None, gains=None, size: int = MAP_SIZE, max_keys: int = 6) -> Environment:
+    """Environments from equirectangular images (paths to `.hdr` / `.exr` files, or [H, W, 3] float
+    arrays; top row the zenith), each turned by `turns[i]` radians about the up axis and scaled by
+    `gains[i]`. A path's upload and key-light search happen once per file and device (`_hdri_room`); the
+    turn and gain are applied to that cached room, so a batch reads nothing back from the device."""
+    dirs, omega = map_dirs(size, device)
     imgs, all_keys = [], []
     for i, eq in enumerate(equirects):
-        t = torch.as_tensor(np.ascontiguousarray(eq), device=device).permute(2, 0, 1)[None]
         turn = 0.0 if turns is None else float(turns[i])
-        u = torch.remainder((phi + turn) / (2 * math.pi), 1.0) * 2 - 1
-        v = theta / math.pi * 2 - 1
-        img = F.grid_sample(t, torch.stack([u, v], -1)[None], mode="bilinear", padding_mode="border", align_corners=False)[0]
-        img = img * (1.0 if gains is None else float(gains[i]))
-        imgs.append(img)
-        # Key lights: the brightest spots of a blurred copy, at least ~12 degrees apart.
-        small = _blur(img[None], 2.0)[0]
-        lum = (small * torch.tensor([0.2126, 0.7152, 0.0722], device=device)[:, None, None]).sum(0) * (omega > 0)
-        peaks = (lum == F.max_pool2d(lum[None, None], 17, 1, 8)[0, 0]) & (lum > 4 * lum[omega > 0].median())
-        ys, xs = torch.nonzero(peaks, as_tuple=True)
-        order = torch.argsort(lum[ys, xs], descending=True)[:max_keys]
-        keys = []
-        for j in order.tolist():
-            y, x = int(ys[j]), int(xs[j])
-            d = dirs[y, x]
-            near = ((dirs * d).sum(-1) > math.cos(math.radians(8))) & (omega > 0)
-            keys.append((d.cpu().numpy(), (img[:, near] * omega[near]).sum(-1).cpu().numpy(), math.radians(4)))
-        all_keys.append(keys)
+        gain = 1.0 if gains is None else float(gains[i])
+        if isinstance(eq, (str, os.PathLike)):
+            t, keys = _hdri_room(eq, device, size, max_keys)
+        else:
+            t = torch.as_tensor(np.ascontiguousarray(eq), device=device).permute(2, 0, 1)[None]
+            keys = _hdri_keys(_turned(t, dirs, 0.0), dirs, omega, max_keys)
+        imgs.append(_turned(t, dirs, turn) * gain)
+        all_keys.append(_turn_keys(keys, turn, gain))
     maps, sh = _prefilter(torch.stack(imgs), omega, dirs)
     return Environment(maps, sh, *_pack_keys(all_keys, max_keys, device), kinds=["hdri"] * len(equirects))

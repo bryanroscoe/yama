@@ -180,6 +180,60 @@ class Geometry(unittest.TestCase):
             self.assertGreater(cv2.contourArea(s), cv2.contourArea(c))
 
 
+    def test_a_wide_sleeve_is_traced_to_its_edges(self):
+        """sleeve_w 80 reaches x = +-40 mm, past the standard sheet's +-36: the trace follows the sleeve."""
+        pose = G.Pose.make(pitch=[10.0], yaw=[-8.0], fov=[60.0], distance=[200.0], curl=[0.002])
+        H, W = 240, 180
+        half = G.sheet_half([80.0], [91.0], [0.0], [0.0])
+        self.assertGreaterEqual(float(half[0][0]), 40.0)
+        tr = G.trace(pose, H, W, half=half)
+        narrow = G.trace(pose, H, W)
+        for x in (-39.5, -37.0, 37.0, 39.5):
+            px = G.project(G.sheet_points(pose, torch.tensor([x]), torch.tensor([5.0])), pose, H, W)[0, 0]
+            i, j = int(round(float(px[1]))), int(round(float(px[0])))
+            self.assertTrue(bool(tr.hit[0, i, j]), x)
+            self.assertLess(abs(float(tr.x[0, i, j]) - x), 1.5)
+            self.assertFalse(bool(narrow.hit[0, i, j]), x)     # what the fixed bounds clipped
+        # And in a render: the whole 80 mm sleeve is drawn, so its coverage reaches its own outline.
+        ov = {**CLEAN, "sleeve": "matte", "sleeve_w": 80.0, "sleeve_dx": 0.0, "sleeve_dy": 0.0, "pitch": 0.0,
+              "yaw": 0.0, "roll": 0.0, "curl": 0.0, "pringle": 0.0, "shift_x": 0.0, "shift_y": 0.0,
+              "sleeve_r": 0.9, "sleeve_g": 0.9, "sleeve_b": 0.9, "background": "wood", "fill": 0.5}
+        seen = {}
+        real_trace = G.trace
+        with mock.patch.object(Rn.G, "trace", side_effect=lambda *a, **k: seen.update(k) or real_trace(*a, **k)):
+            r = render_batch(make_cards(1), seed=2, device="cpu", size=(320, 240), level=0.0, overrides=ov)
+        self.assertGreaterEqual(float(seen["half"][0][0]), 40.0)
+        q = r.sleeve_quad[0]
+        self.assertAlmostEqual(float(q[1, 0] - q[0, 0]) / float(r.card_quad[0][1, 0] - r.card_quad[0][0, 0]), 80 / 63, 2)
+        mid = (q[0] + q[3]) / 2 * 0.05 + (q[1] + q[2]) / 2 * 0.95           # x = 36 mm: sleeve, past the card
+        edge = (q[1] + q[2]) / 2 + ((q[0] + q[3]) / 2 - (q[1] + q[2]) / 2) * 0.01   # 0.8 mm in from its edge
+        a = r.scene[0][int(round(mid[1])), int(round(mid[0]))].astype(int)
+        b = r.scene[0][int(round(edge[1])), int(round(edge[0]))].astype(int)
+        self.assertLess(np.abs(a - b).max(), 25, (a, b))
+
+    def test_the_fit_keeps_the_whole_printed_face_front_facing(self):
+        """fill 0.88, pitch -60, yaw -50, roll 45, curl 0.0045, saddle 0.002, shift (22, -25): the old fit
+        left 16,143 of the crop grid's samples facing away; none may now."""
+        ov = {**CLEAN, "fill": 0.88, "pitch": -60.0, "yaw": -50.0, "roll": 45.0, "curl": 0.0045, "pringle": 0.002,
+              "shift_x": 22.0, "shift_y": -25.0, "sleeve": "bare"}
+        for fov in (48.0, 60.0, 70.0):
+            r = render_batch(make_cards(1), seed=1, device="cpu", size=SIZE, level=0.0, overrides={**ov, "fov": fov})
+            m = r.meta[0]
+            pose = G.Pose.make(**{k: [m[k]] for k in Rn.POSE_KEYS})
+            gx, gy, on = G.card_grid(224)
+            self.assertEqual(int(G.facing_failures(pose, gx[on], gy[on])[0]), 0, m)
+            self.assertEqual(int(G.facing_failures(pose, gx[on], gy[on], orthographic=True)[0]), 0)
+            self.assertEqual((m["curl"], m["pringle"]), (0.0045, 0.002))   # no damping was needed here
+            H, W = SIZE
+            cm = r.crop_map[0]
+            self.assertTrue(((cm[..., 0] >= 0) & (cm[..., 0] <= W - 1) & (cm[..., 1] >= 0) & (cm[..., 1] <= H - 1)).all())
+        # A bend no distance can show from the front is damped until it can be.
+        q = Rn.sample_params(np.random.default_rng(0), 1.0, SIZE, 2.0, False,
+                             {**ov, "pitch": -75.0, "yaw": -55.0, "curl": 0.02})
+        self.assertLess(abs(q["curl"]), 0.02)
+        self.assertEqual(Rn.facing_failures(q), 0)
+
+
 @unittest.skipUnless(HAVE, "needs torch, numpy and OpenCV")
 class Rendering(unittest.TestCase):
     def check(self, r, n):
@@ -245,6 +299,23 @@ class Rendering(unittest.TestCase):
         self.check(r, 2)
         self.assertTrue(all(m["room"].startswith("hdri:") for m in r.meta))
 
+    def test_an_hdri_is_processed_once_and_turned_on_the_host(self):
+        from pbr import lighting as Lt
+        with tempfile.TemporaryDirectory() as d:
+            eq = np.full((64, 128, 3), 0.2, np.float32)
+            eq[20:26, 30:36] = [80.0, 60.0, 30.0]                # one lamp, 45 degrees up
+            path = str(Path(d) / "lamp.hdr")
+            self.assertTrue(cv2.imwrite(path, eq[..., ::-1]))
+            real = Lt._hdri_keys
+            with mock.patch.object(Lt, "_hdri_keys", side_effect=real) as found:
+                a = Lt.hdri_environment([path, path, path], "cpu", turns=[0.0, 1.0, 2.5], gains=[1.0, 1.0, 2.0])
+                Lt.hdri_environment([path], "cpu", turns=[0.3])
+            self.assertEqual(found.call_count, 1)
+            fresh = Lt.hdri_environment([eq], "cpu", turns=[1.0])   # an array: found in the turned map itself
+        np.testing.assert_allclose(a.key_dir[1, 0].numpy(), fresh.key_dir[0, 0].numpy(), atol=0.05)
+        np.testing.assert_allclose(a.key_rgb[2, 0].numpy(), 2 * a.key_rgb[0, 0].numpy(), rtol=1e-5)
+        self.assertTrue(torch.isfinite(a.maps).all() and torch.isfinite(a.sh).all())
+
     def test_no_nans_or_infs_anywhere(self):
         cards = make_cards(8)
         ov = [{"pitch": 60, "yaw": 50, "curl": 0.0045}, {"pitch": -60, "curl": -0.0045, "fill": 0.88},
@@ -270,16 +341,29 @@ class Rendering(unittest.TestCase):
         self.assertIsNotNone(ref)
 
     def test_chunk_size_never_changes_a_picture(self):
-        """Piles, the card across and binder pockets show the same cards whatever the chunking."""
+        """Piles, the card across and binder pockets show the same cards whatever the chunking, and the
+        pixels are the same too, on every backend this machine has (CPU, and CUDA or MPS)."""
         cards = make_cards(4)
-        for bg in ("playmat", "binder"):
-            ov = [{"background": bg, "pile_count": 3, "pile_over": k % 2 == 0, "finger": False} for k in range(4)]
-            a = render_batch(cards, seed=8, device="cpu", size=SIZE, overrides=ov, chunk=1)
-            b = render_batch(cards, seed=8, device="cpu", size=SIZE, overrides=ov, chunk=4)
-            np.testing.assert_array_equal(a.scene, b.scene, err_msg=bg)
-            np.testing.assert_array_equal(a.crop, b.crop, err_msg=bg)
-            np.testing.assert_array_equal(a.card_quad, b.card_quad)
-            self.assertEqual(a.meta, b.meta)
+        for dev in devices():
+            for bg in ("playmat", "binder"):
+                ov = [{"background": bg, "pile_count": 3, "pile_over": k % 2 == 0, "finger": False} for k in range(4)]
+                a = render_batch(cards, seed=8, device=dev, size=SIZE, overrides=ov, chunk=1)
+                b = render_batch(cards, seed=8, device=dev, size=SIZE, overrides=ov, chunk=4)
+                msg = f"{dev.type} {bg}"
+                np.testing.assert_array_equal(a.scene, b.scene, err_msg=msg)
+                np.testing.assert_array_equal(a.crop, b.crop, err_msg=msg)
+                np.testing.assert_array_equal(a.card_quad, b.card_quad, err_msg=msg)
+                self.assertEqual(a.meta, b.meta)
+
+    def test_rendering_a_subset_by_id_matches_the_whole_run(self):
+        cards = make_cards(4)
+        ov = [{"background": "binder", "pile_count": 3, "pile_over": True, "finger": False}] * 4
+        whole = render_batch(cards, seed=8, device="cpu", size=SIZE, overrides=ov)
+        part = render_batch(cards, seed=8, device="cpu", size=SIZE, overrides=ov[:2], ids=[3, 1])
+        np.testing.assert_array_equal(part.scene, whole.scene[[3, 1]])
+        np.testing.assert_array_equal(part.crop, whole.crop[[3, 1]])
+        with self.assertRaises(ValueError):
+            render_batch(cards, seed=8, device="cpu", size=SIZE, ids=[4])
 
     def test_pick_device(self):
         self.assertIn(pick_device().type, {"cpu", "cuda", "mps"})
@@ -384,7 +468,7 @@ class Dataset(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.d = Path(self.tmp.name)
         self.cards = []
-        for k, c in enumerate(make_cards(2)):
+        for k, c in enumerate(make_cards(4)):
             self.cards.append(str(self.d / f"card{k}.png"))
             cv2.imwrite(self.cards[-1], cv2.cvtColor(c, cv2.COLOR_RGB2BGR))
         self.out = self.d / "out"
@@ -392,9 +476,9 @@ class Dataset(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_cli(self, *extra, count=2):
-        Rn.main([*self.cards, "--out", str(self.out), "--count", str(count), "--size", "64x48", "--work-scale", "1",
-                 "--level", "0", "--device", "cpu", "--seed", "5", *extra])
+    def run_cli(self, *extra, count=2, cards=2):
+        Rn.main([*self.cards[:cards], "--out", str(self.out), "--count", str(count), "--size", "64x48",
+                 "--work-scale", "1", "--level", "0", "--device", "cpu", "--seed", "5", *extra])
 
     def rows(self):
         return [json.loads(line) for line in (self.out / "labels.jsonl").read_text().splitlines()]
@@ -406,9 +490,17 @@ class Dataset(unittest.TestCase):
             self.run_cli()
         self.assertEqual([r["id"] for r in self.rows()], [0, 1])       # untouched
         (self.out / "scene_000007.jpg").write_bytes(b"stale")
+        (self.out / ".pbr_tmp_x1y2.jpg").write_bytes(b"partial")
+        theirs = {"scene_reference.jpg": b"mine", ".unrelated.tmp.jpg": b"also mine", "crop_7.jpg": b"keep",
+                  "notes.txt": b"keep", "scene_000001.jpg.bak": b"keep"}
+        for name, data in theirs.items():
+            (self.out / name).write_bytes(data)
         self.run_cli("--overwrite", count=1)
         self.assertEqual([r["id"] for r in self.rows()], [0])
-        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["crop_000000.jpg", "labels.jsonl", "scene_000000.jpg"])
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()),
+                         sorted(["crop_000000.jpg", "labels.jsonl", "scene_000000.jpg", *theirs]))
+        for name, data in theirs.items():                               # what we didn't write, untouched
+            self.assertEqual((self.out / name).read_bytes(), data)
         with self.assertRaises(SystemExit):
             self.run_cli("--overwrite", "--resume")
 
@@ -418,7 +510,10 @@ class Dataset(unittest.TestCase):
         lines = (self.out / "labels.jsonl").read_text().splitlines()
         # A crash: row 1 was never written, row 2's line is torn, an orphan temp file is left behind.
         (self.out / "labels.jsonl").write_text(lines[0] + "\n" + lines[2][:40])
-        (self.out / ".scene_000002.tmp.jpg").write_bytes(b"partial")
+        (self.out / ".pbr_tmp_ab12cd.jpg").write_bytes(b"partial")
+        (self.out / ".pbr_tmp_ef34gh.jsonl").write_bytes(b"partial")
+        (self.out / ".unrelated.tmp.jpg").write_bytes(b"not ours")
+        (self.out / "scene_reference.jpg").write_bytes(b"not ours either")
         self.run_cli("--resume", count=4)
         rows = self.rows()
         ids = [r["id"] for r in rows]
@@ -428,14 +523,42 @@ class Dataset(unittest.TestCase):
             self.assertTrue((self.out / f"scene_{r['id']:06d}.jpg").is_file())
             if r["id"] in full:
                 self.assertEqual(r["meta"], full[r["id"]]["meta"])    # the same capture as an unbroken run
-        self.assertFalse(list(self.out.glob(".*.tmp.jpg")))
+        self.assertFalse(list(self.out.glob(".pbr_tmp_*")))
+        self.assertEqual((self.out / ".unrelated.tmp.jpg").read_bytes(), b"not ours")
+        self.assertEqual((self.out / "scene_reference.jpg").read_bytes(), b"not ours either")
+
+    def test_a_resumed_capture_is_byte_identical_to_the_unbroken_one(self):
+        """Four distinct cards, binder pages and piles: a capture's neighbours come from the whole dataset,
+        so the captures a resume renders (in a different batching) are the same bytes."""
+        sets = ["--set", "background=binder", "--set", "pile_count=3", "--set", "pile_over=true",
+                "--set", "finger=false"]
+        self.run_cli(*sets, "--batch", "8", count=6, cards=4)
+        full = {p.name: p.read_bytes() for p in self.out.glob("*_0000*.jpg")}
+        self.assertEqual(len(full), 12)
+        lines = (self.out / "labels.jsonl").read_text().splitlines()
+        keep = [ln for ln in lines if json.loads(ln)["id"] in (0, 2, 5)]
+        (self.out / "labels.jsonl").write_text("\n".join(keep) + "\n")
+        for k in (1, 3, 4):
+            (self.out / f"scene_{k:06d}.jpg").unlink()
+        self.run_cli(*sets, "--resume", "--batch", "2", count=6, cards=4)
+        self.assertEqual(sorted(r["id"] for r in self.rows()), list(range(6)))
+        for name, data in full.items():
+            self.assertEqual((self.out / name).read_bytes(), data, name)
+        # The pile and the binder really do show other cards: a scene differs from the same seed alone.
+        alone = render_batch(self.cards[:1], seeds=[5 * 1_000_003 + 3], device="cpu", size=(64, 48),
+                             work_scale=1, level=0, overrides={"background": "binder", "pile_count": 3,
+                                                               "pile_over": True, "finger": False})
+        piled = render_batch([self.cards[k % 4] for k in range(6)], ids=[3], seeds=[5 * 1_000_003 + 3],
+                             device="cpu", size=(64, 48), work_scale=1, level=0,
+                             overrides={"background": "binder", "pile_count": 3, "pile_over": True, "finger": False})
+        self.assertGreater(np.abs(alone.scene.astype(int) - piled.scene.astype(int)).mean(), 1.0)
 
     def test_a_failed_write_adds_no_row(self):
         with mock.patch.object(Rn.cv2, "imwrite", return_value=False):
             with self.assertRaises(RuntimeError):
                 self.run_cli()
         self.assertEqual((self.out / "labels.jsonl").read_text(), "")
-        self.assertFalse(list(self.out.glob("*.jpg")) + list(self.out.glob(".*.tmp.jpg")))
+        self.assertFalse(list(self.out.glob("*.jpg")) + list(self.out.glob(".pbr_tmp_*")))
 
 
 if __name__ == "__main__":

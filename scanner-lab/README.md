@@ -369,11 +369,14 @@ out.scene, out.card_quad, out.sleeve_quad, out.crop, out.meta   # crop: the whol
 
 `card_images` may be arrays, paths or a tensor; only the chunk being rendered (its cards and the few its
 piles and binder pages show) is decoded and on the device, and the chunk size never changes a picture. The
-camera backs off until the whole outline (tilt, roll and bend included) is in frame, and the crop follows
-the bent sheet (`crop_mode="surface"`, or `"quad"` for the corner homography), so a curled card loses no
-print. The CLI refuses a folder that already holds a dataset unless given `--overwrite` or `--resume`
-(keeps the valid rows of `labels.jsonl` and renders only the missing ids, with the same seeds); each image
-is written to a temp file and renamed before its row is added.
+camera backs off until the whole outline (tilt, roll and bend included) is in frame and every point of the
+printed face is in front of it and facing it (a bend no distance could show from the front is damped
+first), and the crop follows the bent sheet (`crop_mode="surface"`, or `"quad"` for the corner
+homography), so a curled card loses no print. The CLI refuses a folder that already holds a dataset unless
+given `--overwrite` (deletes only its own files: `labels.jsonl`, `scene_NNNNNN.jpg`, `crop_NNNNNN.jpg`
+and `.pbr_tmp_*` temp files) or `--resume` (keeps the valid rows of `labels.jsonl` and renders only the
+missing ids, with the same seeds and the same pile and binder neighbours, so the same bytes); each image
+is written to its own `.pbr_tmp_` file and renamed before its row is added.
 
 ```sh
 cd <lab> && python -m pbr.render cards/*.jpg --out /tmp/pbr --count 64 --device cuda --set foil=surge

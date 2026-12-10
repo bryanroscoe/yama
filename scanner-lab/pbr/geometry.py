@@ -188,7 +188,35 @@ class Trace:
     cam_local: torch.Tensor  # [B, 3] the camera's position in the card frame
 
 
-SHEET_HALF = (SLEEVE_W / 2 + 3.0, SLEEVE_H / 2 + 3.0)   # the finite sheet: any sleeve and its offset, mm
+SHEET_HALF = (SLEEVE_W / 2 + 3.0, SLEEVE_H / 2 + 3.0)   # the finite sheet around a standard sleeve, mm
+SHEET_PAD = 3.0
+
+
+def sheet_half(sleeve_w, sleeve_h, sleeve_dx, sleeve_dy):
+    """([B], [B]) the finite sheet's half extents (mm) for each item: its sleeve (size and offset) with
+    `SHEET_PAD` to spare, and never less than `SHEET_HALF`, so a wide sleeve is traced to its edges."""
+    w, h, dx, dy = (torch.as_tensor(v, dtype=torch.float32) for v in (sleeve_w, sleeve_h, sleeve_dx, sleeve_dy))
+    hx = torch.clamp(w / 2 + dx.abs() + SHEET_PAD, min=SHEET_HALF[0])
+    hy = torch.clamp(h / 2 + dy.abs() + SHEET_PAD, min=SHEET_HALF[1])
+    return hx, hy
+
+
+def facing_failures(pose: Pose, x: torch.Tensor, y: torch.Tensor, orthographic: bool = False) -> torch.Tensor:
+    """[B] how many of the card-frame points (x, y) [N] of the bent sheet the camera can't see from the
+    front: behind the camera (depth <= 0) or with the printed face turned away (its normal (gx, gy, -1)
+    not towards the camera). `orthographic` judges the view direction alone (the camera infinitely far
+    away along its axis), which no distance can improve on."""
+    P = sheet_points(pose, x, y)                                         # [B, N, 3]
+    R, t = rotation(pose), translation(pose)
+    _, gx, gy = surface_height(P[..., 0], P[..., 1], pose.curl[:, None], pose.pringle[:, None])
+    n = torch.stack([gx, gy, -torch.ones_like(gx)], -1)
+    if orthographic:
+        towards = -R[:, 2, :][:, None, :]                                # R^T (0, 0, -1): to the camera
+        return ((n * towards).sum(-1) <= 1e-3).sum(-1)
+    depth = _apply(R[:, None], P)[..., 2] + t[:, None, 2]
+    o = -_apply(R.transpose(1, 2), t)
+    facing = (n * (o[:, None] - P)).sum(-1)
+    return ((depth <= 0) | (facing <= 0)).sum(-1)
 
 
 def intersect(o, d, curl, pringle, half=SHEET_HALF):
@@ -197,7 +225,8 @@ def intersect(o, d, curl, pringle, half=SHEET_HALF):
     `o` and `d` are ray origins and unit directions in the card frame ([..., 3], broadcasting), `curl` and
     `pringle` broadcast against `o[..., 0]`. The infinite quadric meets a ray at up to two roots; a root
     counts only when it lies in front of the camera, inside the sheet's finite extent `half` (mm) and on
-    its printed face (the local normal faces the ray's origin). The nearest such root wins, so at a
+    its printed face (the local normal faces the ray's origin); `half` (mm, floats or tensors that
+    broadcast like `curl`) is the sheet's half extent in x and y. The nearest such root wins, so at a
     grazing view a far, outside part of the infinite surface never hides the card. Returns (s, found):
     the ray length (the flat plane's crossing where nothing is found) and whether a root counted."""
     ox, oy, oz = o[..., 0], o[..., 1], o[..., 2]
@@ -234,7 +263,9 @@ def intersect(o, d, curl, pringle, half=SHEET_HALF):
     return torch.where(found, s, -oz / safe), found   # a miss: park it on the flat plane, masked out later
 
 
-def trace(pose: Pose, height: int, width: int, table_gap: float = 0.4) -> Trace:
+def trace(pose: Pose, height: int, width: int, table_gap: float = 0.4, half=None) -> Trace:
+    """Trace every pixel. `half` = ([B], [B]) the sheet's half extents per item (`sheet_half`); by default
+    a standard sleeve's, `SHEET_HALF`."""
     R = rotation(pose)
     t = translation(pose)
     Rt = R.transpose(1, 2)
@@ -244,7 +275,13 @@ def trace(pose: Pose, height: int, width: int, table_gap: float = 0.4) -> Trace:
     oz = o[:, 2, None, None]
     dz = d[..., 2]
     safe = torch.where(dz.abs() < 1e-6, torch.full_like(dz, 1e-6), dz)
-    s, found = intersect(o[:, None, None, :], d, pose.curl[:, None, None], pose.pringle[:, None, None])
+    if half is None:
+        hx = torch.full((len(pose),), SHEET_HALF[0], device=o.device)
+        hy = torch.full((len(pose),), SHEET_HALF[1], device=o.device)
+    else:
+        hx, hy = (torch.as_tensor(v, dtype=torch.float32, device=o.device).reshape(-1).expand(len(pose)) for v in half)
+    s, found = intersect(o[:, None, None, :], d, pose.curl[:, None, None], pose.pringle[:, None, None],
+                         (hx[:, None, None], hy[:, None, None]))
     x = o[:, 0, None, None] + s * d[..., 0]
     y = o[:, 1, None, None] + s * d[..., 1]
     _, gx, gy = surface_height(x, y, pose.curl[:, None, None], pose.pringle[:, None, None])
@@ -255,9 +292,9 @@ def trace(pose: Pose, height: int, width: int, table_gap: float = 0.4) -> Trace:
     cos_v = (n * v).sum(-1).clamp(min=0.05)
     hit = found & (s > 0)
     # The table: flat, under the sheet's lowest point (the corners when it curls up, else the centre).
-    hw, hh = SLEEVE_W / 2 + 2, SLEEVE_H / 2 + 2
-    zc, _, _ = surface_height(torch.tensor([hw, hw, 0.0, 0.0], device=o.device)[None],
-                              torch.tensor([hh, 0.0, hh, 0.0], device=o.device)[None],
+    hw, hh = (hx - SHEET_PAD + 2)[:, None], (hy - SHEET_PAD + 2)[:, None]
+    zero = torch.zeros_like(hw)
+    zc, _, _ = surface_height(torch.cat([hw, hw, zero, zero], 1), torch.cat([hh, zero, hh, zero], 1),
                               pose.curl[:, None], pose.pringle[:, None])
     tz = (zc.max(1).values.clamp(min=0) + table_gap)[:, None, None]
     st = (tz - oz) / safe
