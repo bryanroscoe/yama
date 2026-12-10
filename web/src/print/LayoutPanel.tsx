@@ -35,7 +35,7 @@ import {
   type Upscale,
   type Upscaler,
 } from "@yama/core/print";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { HelpPopover } from "../components/HelpPopover";
 import { ActionBar, Button, CheckRow, Details, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
@@ -46,6 +46,9 @@ import { FeedGuide } from "./FeedGuide";
 import { newLineId } from "./fill";
 import { alignmentPdf } from "./render";
 import { ScmSteps } from "./ScmSteps";
+
+/** Shared mutation key so ProfileBar and Profiles never send overlapping profile writes. */
+const PROFILE_SAVE_KEY = ["print-profile-save"] as const;
 
 /** A new profile's id: 32 letters and digits, so a project can name it in its settings (at most 32 characters a value). */
 const newProfileId = () => newLineId().replace(/-/g, "").slice(0, 32);
@@ -222,7 +225,9 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
   const qc = useQueryClient();
   const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
   const [draft, setDraft] = useState<Draft | null>(null);
+  const anySaving = useIsMutating({ mutationKey: PROFILE_SAVE_KEY }) > 0;
   const save = useMutation({
+    mutationKey: PROFILE_SAVE_KEY,
     mutationFn: (snap: Draft) =>
       putProfile(snap.id, {
         name: snap.name.trim(),
@@ -264,16 +269,16 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
               </span>
               {p.notes && <span className="small dim pp-profile-notes">{p.notes}</span>}
               <ActionBar>
-                <Button size="small" disabled={save.isPending || using?.id === p.id} onClick={() => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, profileId: p.id }), "profile")}>
+                <Button size="small" disabled={anySaving || using?.id === p.id} onClick={() => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, profileId: p.id }), "profile")}>
                   Use
                 </Button>
-                <Button size="small" variant="quiet" disabled={save.isPending} onClick={() => (save.reset(), setDraft(edit(p, s)))}>
+                <Button size="small" variant="quiet" disabled={anySaving} onClick={() => (save.reset(), setDraft(edit(p, s)))}>
                   Update {p.name}
                 </Button>
-                <Button size="small" variant="quiet" disabled={save.isPending} onClick={() => (save.reset(), setDraft(edit(p)))}>
+                <Button size="small" variant="quiet" disabled={anySaving} onClick={() => (save.reset(), setDraft(edit(p)))}>
                   Edit
                 </Button>
-                <Button size="small" variant="quiet" danger disabled={save.isPending || remove.isPending} onClick={() => remove.mutate(p.id)}>
+                <Button size="small" variant="quiet" danger disabled={anySaving || remove.isPending} onClick={() => remove.mutate(p.id)}>
                   Delete
                 </Button>
               </ActionBar>
@@ -285,7 +290,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
         <ProfileForm
           key={draft.nonce}
           draft={draft}
-          saving={save.isPending}
+          saving={anySaving}
           error={save.error}
           onChange={setDraft}
           onSave={() => save.mutate(draft)}
@@ -293,7 +298,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
         />
       ) : (
         <ActionBar>
-          <Button size="small" disabled={save.isPending} onClick={() => (save.reset(), setDraft({ nonce: Date.now(), id: newProfileId(), name: "", printer: "", paper: "", notes: "", default: !profiles.length, settings: s }))}>
+          <Button size="small" disabled={anySaving} onClick={() => (save.reset(), setDraft({ nonce: Date.now(), id: newProfileId(), name: "", printer: "", paper: "", notes: "", default: !profiles.length, settings: s }))}>
             Save these settings as a profile
           </Button>
           <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...DEFAULT_SETTINGS, sort: x.sort }))}>
@@ -435,7 +440,9 @@ export function ProfileBar({ settings: s, set, onOpenProfiles }: { settings: Pri
   // settings, or one made before profiles) is offered the default to go back to, never to overwrite.
   const base = profiles.find((p) => p.id === s.profileId) ?? null;
   const fallback = base ? null : (profiles.find((p) => p.default) ?? null);
+  const anySaving = useIsMutating({ mutationKey: PROFILE_SAVE_KEY }) > 0;
   const save = useMutation({
+    mutationKey: PROFILE_SAVE_KEY,
     // A profile holds the printer's settings: the project's own order and empty slots stay the project's.
     mutationFn: (p: Profile) => putProfile(p.id, { name: p.name, printer: p.printer, paper: p.paper, notes: p.notes, default: p.default, settings: { ...s, sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null } }),
     onSuccess: (_, p) => {
@@ -460,10 +467,10 @@ export function ProfileBar({ settings: s, set, onOpenProfiles }: { settings: Pri
             {base.default ? " (default)" : ""}
           </p>
           <ActionBar>
-            <Button size="small" variant="primary" disabled={save.isPending} onClick={() => save.mutate(base)}>
+            <Button size="small" variant="primary" disabled={anySaving} onClick={() => save.mutate(base)}>
               {save.isPending ? "Updating…" : `Update ${base.name}`}
             </Button>
-            <Button size="small" onClick={() => putBack(base)}>
+            <Button size="small" disabled={anySaving} onClick={() => putBack(base)}>
               Reset to {base.name}
             </Button>
           </ActionBar>

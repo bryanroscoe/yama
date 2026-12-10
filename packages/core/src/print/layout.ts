@@ -401,12 +401,15 @@ export function feedGuide(g: Grid, s: PrintSettings, noteText?: string): FeedGui
   const flipAxis: FeedGuide["flipAxis"] = s.flip === "long" ? "long" : "short";
   if (s.flip === "hand") {
     const dotFirst = !hasDot ? null : portraitPdf;
+    const hasNote = !!feedNote(g, s, noteText);
     const headline =
       dotFirst === true
         ? "Square (■) end goes in first"
         : dotFirst === false
-          ? "Square (■) end goes in last (arrow end first)"
-          : feedNote(g, s, noteText)
+          ? hasNote
+            ? "Square (■) end goes in last (arrow end first)"
+            : "Square (■) end goes in last (bottom edge first)"
+          : hasNote
             ? "Arrow end goes in first"
             : "Bottom edge goes in first";
     return {

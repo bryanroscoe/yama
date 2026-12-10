@@ -641,6 +641,7 @@ describe("a sheet turned over by hand", () => {
       dotFirst: false,
       headline: "Square (■) end goes in last (arrow end first)",
     });
+    expect(feedGuide(grid(scm3x3), { ...scm3x3, feedNotes: false }).headline).toBe("Square (■) end goes in last (bottom edge first)");
 
     // 3. Portrait 3-mark on long-edge duplex: square is at top-left, goes in FIRST.
     const scm3x3Long: PrintSettings = { ...on("letter", "standard", { scmBorderless: true }), flip: "long" };
