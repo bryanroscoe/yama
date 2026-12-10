@@ -5,6 +5,7 @@ import type { MpcImage } from "@yama/core/plan";
 import { imageKey, isMagicBack, isOdd, isScannedMagicBack, MAGIC_BACK, qualityOf, SCANNED_MAGIC_BACK, rankImages, type ImageOrder, type ImageRef, type PrintCard, type PrintSettings } from "@yama/core/print";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
+import { HelpPopover } from "../components/HelpPopover";
 import { Button, CheckRow, Dialog, EmptyState, ErrorText, Field, Loading, Segmented, StatusPill } from "../components/ui";
 import { getPrintings, MPC_PER_CARD, printingsKey, searchMpc, searchMpcWide, type MpcAnswer, type Printing } from "./api";
 import { fromMpc } from "./fill";
@@ -263,6 +264,11 @@ function MpcChoices({
             <CheckRow checked={sharpest} onChange={(e) => setSharpest(e.target.checked)}>
               1200 dpi only
             </CheckRow>
+            {!backs && (
+              <HelpPopover label="Finding a printing">
+                <p>To find a printing, type its set code, artist or frame (borderless, showcase) in the filter: MPC Autofill's makers often put them in the file name.</p>
+              </HelpPopover>
+            )}
           </div>
           {list.length || magic ? (
             <ul className="pp-choices">
@@ -279,9 +285,8 @@ function MpcChoices({
               Show more ({list.length - shown} left)
             </Button>
           )}
-          {!backs && (
+          {!backs && (wide || all.length >= MPC_PER_CARD) && (
             <p className="small dim">
-              To find a printing, type its set code, artist or frame (borderless, showcase) in the filter: MPC Autofill's makers often put them in the file name.{" "}
               {!wide && all.length >= MPC_PER_CARD && (
                 <Button size="small" variant="quiet" onClick={() => setWide(true)}>
                   Search all of its images
@@ -336,10 +341,12 @@ function UploadChoice({ onPick, card }: { onPick: (r: ImageRef) => void; card: {
   const [busy, setBusy] = useState(false);
   return (
     <div className="pp-upload">
-      <p className="dim">
-        A picture of the card, ideally with about 3 mm of bleed around it (MPC Autofill's size, 69 × 94 mm for a 63 × 88 card). Yama finds the bleed from its
-        shape. It stays in this browser: Yama never uploads it, so on another device it shows as missing.
-      </p>
+      <div className="help-heading pp-help-line">
+        <p className="dim">It stays in this browser: Yama never uploads it, so on another device it shows as missing.</p>
+        <HelpPopover label="Uploading a picture">
+          <p>A picture of the card, ideally with about 3 mm of bleed around it (MPC Autofill's size, 69 × 94 mm for a 63 × 88 card). Yama finds the bleed from its shape.</p>
+        </HelpPopover>
+      </div>
       <input
         ref={input}
         type="file"

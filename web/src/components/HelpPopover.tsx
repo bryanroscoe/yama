@@ -1,14 +1,20 @@
 // One small "?" per section (design/tokens.md, "No micro copy"): the explanation a heading would
 // otherwise carry as hint lines opens in a popover beside it. Escape, a press outside or the
-// button again closes it; focus goes back to the button.
+// button again closes it; focus goes back to the button. The popover opens in the browser's top
+// layer, placed from its button: a narrow scrolling side panel can't clip it and a sticky heading
+// can't cover it, while it stays in the page where it is, so a dialog's focus and inert rules
+// still count it as inside.
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import "./helpPopover.css";
 import { Button } from "./Button";
 
 /** The popover's edge sits this far left of its button, and keeps this margin from the screen's edge. */
 const LEAD = 8;
 const MARGIN = 16;
+/** The gap between the button and the popover; below it unless there's much more room above. */
+const GAP = 8;
+const TALLEST = 520;
 
 /**
  * The popover's width, and where its left edge goes relative to its button, so it stays on screen:
@@ -30,11 +36,38 @@ export function HelpPopover({ label, children }: { label: string; children: Reac
   const id = useId();
   const root = useRef<HTMLSpanElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const [place, setPlace] = useState<{ left: number; width?: number }>({ left: -LEAD });
+  const body = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState<CSSProperties>({});
+  const placeBody = () => {
+    if (!button.current) return;
+    const at = button.current.getBoundingClientRect();
+    const { left, width } = popoverPlace(at.left, document.documentElement.clientWidth);
+    const below = window.innerHeight - at.bottom - GAP - MARGIN;
+    const above = at.top - GAP - MARGIN;
+    const up = below < 240 && above > below;
+    const tallest = Math.min(TALLEST, window.innerHeight * 0.6);
+    setPlace({
+      left: at.left + left,
+      width,
+      ...(up ? { bottom: window.innerHeight - at.top + GAP, maxHeight: Math.min(tallest, above) } : { top: at.bottom + GAP, maxHeight: Math.min(tallest, below) }),
+    });
+  };
   const toggle = () => {
-    if (!open && button.current) setPlace(popoverPlace(button.current.getBoundingClientRect().left, document.documentElement.clientWidth));
+    if (!open) placeBody();
     setOpen(!open);
   };
+  useLayoutEffect(() => {
+    if (!open) return;
+    // Where there's no top layer (jsdom), it's a fixed box in the page instead.
+    if (typeof body.current?.showPopover === "function") body.current.showPopover();
+    // Fixed to the screen, so it follows its button when anything scrolls or the window resizes.
+    window.addEventListener("scroll", placeBody, { capture: true, passive: true });
+    window.addEventListener("resize", placeBody);
+    return () => {
+      window.removeEventListener("scroll", placeBody, { capture: true });
+      window.removeEventListener("resize", placeBody);
+    };
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -61,7 +94,7 @@ export function HelpPopover({ label, children }: { label: string; children: Reac
         ?
       </Button>
       {open && (
-        <div id={id} role="note" className="help-pop-body" style={place}>
+        <div ref={body} id={id} role="note" popover="manual" className="help-pop-body" style={place}>
           {children}
         </div>
       )}

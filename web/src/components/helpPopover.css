@@ -37,11 +37,13 @@
   color: var(--text);
   border-color: var(--dim);
 }
+/* Placed by HelpPopover from its button (top or bottom, left, width, max-height). */
 .help-pop-body {
-  position: absolute;
+  position: fixed;
+  inset: auto;
+  margin: 0;
   z-index: var(--z-popover);
-  top: calc(100% + 8px);
-  left: -8px;
+  pointer-events: auto;
   width: min(380px, calc(100vw - 32px));
   max-height: min(60vh, 520px);
   overflow-y: auto;
