@@ -4861,7 +4861,10 @@ function ScannerScreen({
     const markAt = f.lineMark !== undefined ? f.lineMark : isFoundNow(f) ? lineMarkOf(foundSeq.current, f.foil) : null;
     const marks: LaterMarks = { ev: null };
     const markNow = () => (marks.ev ? lineFinish(marks.ev.markVotes, f.foil) : null) ?? markAt;
-    const row = new Provisional(candidateOf(f, null), n, auto, (p, how) => ({ ...candidateOf({ ...f, chosen: p, how: how === "picked" ? "picked" : how }, p), ...sheenFinish(f, p, wanted, foilBySheen, markNow()) }));
+    const row = new Provisional(candidateOf(f, null), n, auto, (p, how, asProxy) => ({
+      ...candidateOf({ ...f, chosen: p, how: how === "picked" ? "picked" : how }, p),
+      ...(asProxy ? { finish: "proxy" as const } : sheenFinish(f, p, wanted, foilBySheen, markNow())),
+    }));
     // The timing record: the row is on screen now, long before its printing.
     f.timing?.rowShown();
     if (f.timing) {
@@ -4885,11 +4888,13 @@ function ScannerScreen({
       const c = st.chosen;
       const card = st.filed;
       const how: Found["how"] = st.how;
+      const asProxy = card.finish === "proxy" && wanted !== "proxy";
       // Its printings, for Wrong printing from the receipt.
       // (With the mark its finish was settled by: "+1 copy" and Wrong printing go by it too; Codex review of #242.)
-      const done: Found = { ...f, options: st.options ?? f.options, chosen: c, how, sure: how !== "picked", settledId: how !== "picked" ? c.scryfall_id : undefined, lineMark: markNow() };
+      const done: Found = { ...f, options: st.options ?? f.options, chosen: c, how, sure: how !== "picked", settledId: how !== "picked" ? c.scryfall_id : undefined, lineMark: markNow(), ...(asProxy ? { asProxy: true } : {}) };
       const label = `${c.name} (${c.set_code.toUpperCase()} ${c.collector_number})`;
       if (!st.save) {
+        if (asProxy) f.rec?.note("fileAsProxy", { cue: st.proxyCue ?? null, later: true });
         // Settled: its records and photo now (the photo's label is the printing it settled on; a
         // tie by price names only the card, since nobody read which printing it is).
         keep(done, "added", how === "price" ? { ...card, scryfall_id: undefined } : card);
@@ -4941,8 +4946,27 @@ function ScannerScreen({
     const pathAt = printingPath();
     const gen = camGen.current;
     const typed = f.method === "name" && f.confidence === 1;
-    // Once the scanner has closed, nothing it was working out settles (the page drops the rows).
-    const settleRow = (p: Printing, how: LaterWay) => alive.current && row.settle(p, how);
+    const allowProxyCheck = wanted !== "proxy" && !f.asProxy && !f.mpc;
+    let proxyCueSeen: ProxyCue | null = allowProxyCheck ? (f.proxyCue ?? null) : null;
+    if (proxyCueSeen) row.flagProxy(proxyCueSeen);
+    const noteProxyCue = (cue: ProxyCue | null) => {
+      if (!cue || !allowProxyCheck) return;
+      f.rec?.note("proxyCue", cue);
+      if (!proxyCueSeen || cue.kind !== "stamp") proxyCueSeen = cue;
+      row.flagProxy(cue);
+    };
+    // Once the scanner has closed, nothing it was working out settles (the page drops the rows),
+    // and any proxy cue holds the row for the person's finish choice instead of auto-saving.
+    const settleRow = (p: Printing, how: LaterWay) => {
+      if (!alive.current || !row.finding) return false;
+      if (proxyCueSeen) {
+        const optsNow = row.state.options;
+        if (optsNow) row.offer([p, ...optsNow.filter((x) => x.scryfall_id !== p.scryfall_id)]);
+        row.giveUp(cueWords(proxyCueSeen));
+        return false;
+      }
+      return row.settle(p, how);
+    };
     // The look stops when the row no longer needs it (settled, taken out) or it takes too long.
     const lookStop = new AbortController();
     const stopWatch = row.watch((st) => {
@@ -4998,6 +5022,10 @@ function ScannerScreen({
       const choice = choosePrinting({ sameArt: opts.sameArt, printings: pool });
       // The pick lists them all, the scanner's best guesses first and anything its border ruled out last.
       row.offer([...choice.options, ...ruledOut]);
+      if (allowProxyCheck && f.known?.text?.trim() && (choice.how === "only" || lineless)) {
+        const knownCue = await cueOf(f, [f.known.text], pathAt);
+        noteProxyCue(knownCue.cue);
+      }
       if (choice.how === "only" && choice.chosen) {
         // Its line read once for the finish mark, as on the sheet (`settle`), before the row settles.
         const only = choice.chosen;
@@ -5009,7 +5037,10 @@ function ScannerScreen({
           const bare = weakOnly(f.foil) ? BARE_AGAINST_WEAK : 1;
           marker.judge({ frameDone: (reads) => markDone(finishMarks(reads, sets), bare) });
           const got = await readForMark(marker);
-          if (got && camGen.current === gen) ev.add(got.reads);
+          if (got && camGen.current === gen) {
+            if (allowProxyCheck) noteProxyCue((await cueOf(f, got.reads, pathAt)).cue);
+            ev.add(got.reads);
+          }
           if (f.timing) f.timing.detail.mark = lineFinish(ev.markVotes, f.foil) ?? (got ? "unread" : "late");
         } else eager?.stop();
         if (!row.finding) return;
@@ -5024,7 +5055,7 @@ function ScannerScreen({
       // line naming another card's or artwork's printing, read once, settles nothing after.
       const gate = new LineGate(
         (reads) => cueOf(f, reads, pathAt),
-        (c) => void (c.cue && f.rec?.note("proxyCue", c.cue)),
+        (c) => noteProxyCue(c.cue),
       );
       // Each crop's reads go into the evidence only in its turn, after its own cues and every
       // earlier crop's decision: a held crop read while the first crop's check is still out can't
@@ -5120,7 +5151,7 @@ function ScannerScreen({
         if (tie && settleRow(tie.printing, "price")) return;
       }
       if (held) f.rec?.reasons.add("hold-gave-up");
-      row.giveUp();
+      row.giveUp(proxyCueSeen ? cueWords(proxyCueSeen) : undefined);
     } catch (e) {
       console.warn("Couldn't work out the printing", e);
       row.giveUp(e instanceof Error ? e.message : String(e));

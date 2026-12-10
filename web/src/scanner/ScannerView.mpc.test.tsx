@@ -396,3 +396,48 @@ describe("a stamp the text reader read with the card's title, its line giving no
     expect(c).toMatchObject({ name: "Arcane Signet", finish: "proxy" });
   });
 });
+
+describe("Card first with a stamped collector line (review of #285)", () => {
+  it("never auto-saves when a valid set/number also reads NOT FOR SALE; holds in pick with proxyCue", async () => {
+    localStorage.setItem("yama.scan.cardFirst", "1");
+    state.printings = [printing("p-new", "eoc", "101", "2025-08-01"), printing("p-blb", "blb", "11", "2024-08-02"), printing("p-old", "c19", "236", "2019-08-23")];
+    state.sets = { blb: [{ name: "Arcane Signet", collector_number: "11", lang: "en", illustration_id: `ill-signet-${state.ill}` }] };
+    state.line = "0011 R\nBLB • EN NOT FOR SALE";
+    const { accepted, rows } = scanner({ autoAdd: true });
+    await scanPhoto();
+    const row = await until(() => rows[0], "the provisional row");
+    await until(() => row.state.phase === "pick" || null, "the row held for a finish decision");
+    expect(row.state.proxyCue).toEqual({ kind: "stamp", text: "NOT FOR SALE" });
+    expect(row.state.why).toContain("NOT FOR SALE");
+    expect(row.state.options?.[0]?.scryfall_id).toBe("p-blb");
+    await wait(200);
+    expect(accepted).toEqual([]);
+    // Picking "File as a proxy" files the matched printing with finish "proxy".
+    act(() => void row.pick(row.state.options![0]!, true));
+    expect(row.state.phase).toBe("settled");
+    expect(row.state.filed?.finish).toBe("proxy");
+    expect(row.state.filed?.scryfall_id).toBe("p-blb");
+  });
+
+  it("holds a text-reader result routed into Card first when its line reads PROXY with a valid set/number", async () => {
+    localStorage.setItem("yama.scan.cardFirst", "1");
+    state.printings = [
+      printing("p-sol-new", "eoc", "101", "2025-08-01", { name: "Sol Ring" }),
+      printing("p-dsk", "dsk", "11", "2024-09-27", { name: "Sol Ring" }),
+      printing("p-sol-old", "c19", "236", "2019-08-23", { name: "Sol Ring" }),
+    ];
+    state.sets = { dsk: [{ name: "Sol Ring", collector_number: "11", lang: "en", illustration_id: `ill-sol-${state.ill}` }] };
+    state.matches = [];
+    state.names = ["Sol Ring"];
+    state.title = "Sol Ring";
+    state.line = "0011 R\nDSK • EN PROXY";
+    const { accepted, rows } = scanner({ autoAdd: true });
+    await scanPhoto();
+    const row = await until(() => rows[0], "the text-reader provisional row");
+    await until(() => row.state.phase === "pick" || null, "the text-reader row held for a finish decision");
+    expect(row.state.proxyCue).toEqual({ kind: "stamp", text: "PROXY" });
+    expect(row.state.options?.[0]?.scryfall_id).toBe("p-dsk");
+    await wait(200);
+    expect(accepted).toEqual([]);
+  });
+});

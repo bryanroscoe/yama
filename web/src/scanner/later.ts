@@ -14,6 +14,7 @@
 // shows the row and saves it (Collection.tsx). Both watch this object.
 
 import type { Printing } from "../api";
+import type { ProxyCue } from "./proxyCues";
 import type { ScanCandidate } from "./types";
 
 /** How a provisional row's printing was settled: the scanner's rules, or the person's pick. */
@@ -33,6 +34,8 @@ export interface LaterState {
   filed: ScanCandidate | null;
   /** Why it waits for a pick, when it does ("Not in WOC", "Couldn't read the corner"). */
   why?: string;
+  /** Collector-line cue suggesting the scanned card might be a proxy; waits for the person's finish choice. */
+  proxyCue?: ProxyCue;
   /**
    * Once settled, whether the host saved it to the collection ("saved") or couldn't ("failed",
    * kept to try again there): the scanner says "Added" only after "saved".
@@ -59,7 +62,7 @@ export class Provisional {
     readonly card: ScanCandidate,
     readonly copies: number,
     readonly auto: boolean,
-    private readonly make: (p: Printing, how: LaterWay) => ScanCandidate,
+    private readonly make: (p: Printing, how: LaterWay, asProxy?: boolean) => ScanCandidate,
   ) {}
 
   get state(): LaterState {
@@ -99,13 +102,19 @@ export class Provisional {
     if (this.open) this.set({ options });
   }
 
+  /** Record a proxy cue from the card's reads: kept while open, upgrading a stamp to a contradicting line. */
+  flagProxy(cue: ProxyCue) {
+    if (!this.open) return;
+    if (!this.now.proxyCue || cue.kind !== "stamp") this.set({ proxyCue: cue });
+  }
+
   /**
    * Settle the printing (the first settle wins; nothing after the row is settled or dropped).
    * Returns whether it took.
    */
-  settle(p: Printing, how: LaterWay): boolean {
+  settle(p: Printing, how: LaterWay, asProxy?: boolean): boolean {
     if (!this.open) return false;
-    this.set({ phase: "settled", chosen: p, how, filed: this.make(p, how), why: undefined });
+    this.set({ phase: "settled", chosen: p, how, filed: this.make(p, how, asProxy), why: undefined });
     return true;
   }
 
@@ -114,9 +123,9 @@ export class Provisional {
     if (this.finding) this.set({ phase: "pick", why });
   }
 
-  /** The person picked the printing (the row's own picker). */
-  pick(p: Printing): boolean {
-    return this.settle(p, "picked");
+  /** The person picked the printing (or chose to file as a proxy from the row's picker). */
+  pick(p: Printing, asProxy?: boolean): boolean {
+    return this.settle(p, "picked", asProxy);
   }
 
   /** The host's answer once it tried to save the settled row. */

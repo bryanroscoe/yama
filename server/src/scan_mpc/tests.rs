@@ -577,3 +577,45 @@ async fn the_worker_drops_a_row_no_project_names_any_more_instead_of_fetching_it
     let left: Vec<String> = sqlx::query_scalar("SELECT drive_id FROM mpc_embeddings").fetch_all(&pool).await.unwrap();
     assert_eq!(left, [SOL]);
 }
+
+#[tokio::test]
+async fn replacing_or_deleting_a_project_prunes_embedded_unreferenced_rows() {
+    let (app, pool) = testutil::app().await;
+    upsert_backs(&pool, &[image(BACK, "Catalog Back")]).await.unwrap();
+    let (_, alice) = testutil::user(&pool, "alice@example.com").await;
+    let (_, bob) = testutil::user(&pool, "bob@example.com").await;
+
+    // Alice uses SOL in modern; Bob uses the same Drive id in extended; BACK is in the catalog.
+    put_project(&app, &alice, PID_A, json!({"cards": [{"id": "a", "name": "Sol Ring", "count": 1, "front": {"src": "mpc", "id": SOL}}]})).await;
+    put_project(&app, &bob, PID_B, json!({"cards": [{"id": "b", "name": "Sol Ring", "count": 1, "front": {"src": "mpc", "id": SOL, "tags": ["Extended Art"]}}]})).await;
+    embed_all(&pool).await;
+    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM mpc_embeddings WHERE vec IS NOT NULL").fetch_one(&pool).await.unwrap();
+    assert_eq!(total, 3);
+
+    // Replacing Alice's project to BOLT prunes the already-embedded (SOL, modern) row right away,
+    // while Bob's (SOL, extended) row and the catalog BACK stay.
+    let (status, body) = testutil::send(
+        &app,
+        Method::PUT,
+        &format!("/api/print/projects/{PID_A}"),
+        Some(&alice),
+        Some(json!({"name": "Proxies", "doc": {"cards": [{"id": "a", "name": "Bolt", "count": 1, "front": {"src": "mpc", "id": BOLT}}]}, "version": 1})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    embed_all(&pool).await;
+    let rows: Vec<(String, String, i64)> =
+        sqlx::query_as("SELECT drive_id, frame, in_catalog FROM mpc_embeddings ORDER BY drive_id, frame").fetch_all(&pool).await.unwrap();
+    let mut want = vec![(BACK.into(), "modern".into(), 1), (BOLT.into(), "modern".into(), 0), (SOL.into(), "extended".into(), 0)];
+    want.sort();
+    assert_eq!(rows, want, "replacing drops Alice's old modern row even once embedded, keeping Bob's extended row and the catalog");
+
+    // Deleting Alice's project drops its already-embedded BOLT row right away too.
+    let (status, body) = testutil::send(&app, Method::DELETE, &format!("/api/print/projects/{PID_A}"), Some(&alice), None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let rows: Vec<(String, String, i64)> =
+        sqlx::query_as("SELECT drive_id, frame, in_catalog FROM mpc_embeddings ORDER BY drive_id, frame").fetch_all(&pool).await.unwrap();
+    let mut want_after = vec![(BACK.into(), "modern".into(), 1), (SOL.into(), "extended".into(), 0)];
+    want_after.sort();
+    assert_eq!(rows, want_after);
+}

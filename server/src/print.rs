@@ -541,6 +541,7 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
     for image in mpc_images(doc) {
         sqlx::query("INSERT OR IGNORE INTO print_image_uses (project_id, image_id) VALUES (?, ?)").bind(id).bind(image).execute(&mut *tx).await?;
     }
+    crate::scan_mpc::prune_unreferenced(&mut *tx).await?;
     // Read back inside the transaction: the answer is this save, not one made just after it.
     let saved: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_projects WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
     tx.commit().await?;
@@ -548,7 +549,13 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
 }
 
 pub async fn delete(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<bool> {
-    Ok(sqlx::query("DELETE FROM print_projects WHERE id = ? AND owner_id = ?").bind(id).bind(owner).execute(pool).await?.rows_affected() > 0)
+    let mut tx = pool.begin().await?;
+    let deleted = sqlx::query("DELETE FROM print_projects WHERE id = ? AND owner_id = ?").bind(id).bind(owner).execute(&mut *tx).await?.rows_affected() > 0;
+    if deleted {
+        crate::scan_mpc::prune_unreferenced(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(deleted)
 }
 
 async fn list_route(State(st): State<AppState>, CurrentUser(user): CurrentUser) -> AppResult<Json<Value>> {
