@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SheetPreview } from "./SheetPreview";
+import { FeedGuide } from "./FeedGuide";
 
 const scmLetter = (over: Partial<PrintSettings> = {}): PrintSettings =>
   scmSettings({
@@ -97,5 +98,24 @@ describe("SheetPreview WYSIWYG parity with PDF", () => {
     const texts = [...host.querySelectorAll(".pp-guides text")].map((t) => t.textContent);
     expect(texts.some((t) => t?.includes("TURN THE SHEET"))).toBe(false);
     expect(host.querySelectorAll(".pp-guides polygon")).toHaveLength(0);
+  });
+
+  it("matches PDF outer back bleed box for Scryfall/Yama backs and reflects real feed arrows in FeedGuide", async () => {
+    const s: PrintSettings = { ...DEFAULT_SETTINGS, bleed: 1, backOuterBleed: 2 };
+    const p = makeProject(s, true);
+    const g = grid(s);
+    const placed = paginate(p.cards, s, g)[0]!;
+    await render(<SheetPreview project={p} placed={placed} side="back" sheet={0} total={1} label="Sheet 1 backs" made="2026-12-10" />);
+    // Corner card (slot 0) on the back gets 1 mm inner bleed + 3 mm (1 + 2) outer bleed => 67 mm wide.
+    const slot0 = host.querySelector<HTMLElement>(".pp-slot")!;
+    expect(parseFloat(slot0.style.width)).toBeCloseTo(((63 + 1 + 3) / g.pageW) * 100, 1);
+
+    // FeedGuide suppresses arrows when Alpha 4-mark scan bands suppress feedNote on the fronts.
+    await render(<FeedGuide settings={scmLetter({ scmBorderless: true, scmMarks: 4 })} />);
+    expect(host.querySelectorAll(".pp-feed-diagram polygon")).toHaveLength(0);
+
+    // Landscape long-edge duplex shows the leading-edge strip and keeps Page 1 portrait guidance clear.
+    await render(<FeedGuide settings={{ ...scmLetter(), flip: "long" }} />);
+    expect(host.textContent).toContain("keep Page 1 portrait as it left the output tray");
   });
 });

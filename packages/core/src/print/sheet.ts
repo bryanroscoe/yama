@@ -1,7 +1,7 @@
 // A project's pages as PDF drawing: each copy's picture placed so its card fills the cut and its
 // bleed is clipped to the bleed asked for, the backs mirrored behind their fronts, then the cut
 // guides and registration marks on top.
-import { backFaceBeside, cellOf, cornerClearing, feedNote, feedWords, grid, guideLines, paginate, printedArea, registrationMarks, trimOf, turnedToPortrait, type FeedEdge, type Grid, type Placed, type Rect } from "./layout";
+import { backFaceBeside, cellOf, cornerClearing, feedNote, feedWords, grid, guideLines, helveticaWidth, paginate, printedArea, registrationMarks, trimOf, turnedToPortrait, type FeedEdge, type Grid, type Placed, type Rect } from "./layout";
 import { pt, rgb, type PdfOp, type PdfPage } from "./pdf";
 import { SCM_CLEAR_ZONE, scmAlphaBands, scmFor, scmReach } from "./silhouette";
 import { backOf, type ImageRef, type PrintProject, type PrintSettings } from "./types";
@@ -143,6 +143,26 @@ const RULER = 50;
 /** A margin this wide, mm, holds a label clear of the cards and of most printers' unprintable edge. */
 const LABEL_ROOM = 7;
 
+/** Fit `text` into `room` mm at `size` pt using actual Helvetica glyph widths; null when too narrow. */
+function fitLabel(text: string, size: number, room: number): string | null {
+  if (room <= 0) return null;
+  if (helveticaWidth(text, size) <= room) return text;
+  const ellipsis = "...";
+  const dotsW = helveticaWidth(ellipsis, size);
+  if (dotsW >= room) return null;
+  const chars = [...text];
+  let w = 0;
+  let cut = 0;
+  for (let i = 0; i < chars.length; i++) {
+    const cw = helveticaWidth(chars[i]!, size);
+    if (w + cw + dotsW > room) break;
+    w += cw;
+    cut = i + 1;
+  }
+  const head = chars.slice(0, cut).join("").trimEnd();
+  return head.length >= 4 ? `${head}${ellipsis}` : null;
+}
+
 /**
  * The page's label: the project's name, which sheet and which side, small in the bottom margin,
  * or reading up the left one when the bottom is too tight (Letter's 3 × 3 leaves 4.7 mm there and
@@ -162,16 +182,18 @@ function labelOps(g: Grid, s: PrintSettings, text: string, side: "front" | "back
   const size = 7;
   // Clear of the registration marks' corners.
   const from = s.registration === "none" ? 8 : s.registration === "scm" ? scmReach(s) + 3 : s.registrationInset + 12;
-  // Cut to the room it has (Helvetica averages about half its size a character), clear of the far corner's marks.
-  const fit = (room: number) => {
-    const most = Math.max(8, Math.floor(room / ((size * 0.52 * 25.4) / 72)));
-    return text.length <= most ? text : `${text.slice(0, most - 3).trimEnd()}...`;
+  const trySide = (depth: number, span: number, make: (fitted: string) => PdfOp): PdfOp[] | null => {
+    if (depth < LABEL_ROOM) return null;
+    const fitted = fitLabel(text, size, span);
+    return fitted ? [make(fitted)] : null;
   };
-  if (bottom >= LABEL_ROOM && avoid !== "bottom") return [{ op: "text", x: pt(from), y: pt(bottom / 2) - size / 3, size, text: fit(g.pageW - 2 * from), color }];
-  if (left >= LABEL_ROOM && avoid !== "left") return [{ op: "text", x: pt(left / 2) + size / 3, y: pt(from), size, text: fit(g.pageH - 2 * from), color, up: true }];
-  if (top >= LABEL_ROOM && avoid !== "top") return [{ op: "text", x: pt(from), y: pt(g.pageH - top / 2) - size / 3, size, text: fit(g.pageW - 2 * from), color }];
-  if (right >= LABEL_ROOM) return [{ op: "text", x: pt(g.pageW - right / 2) + size / 3, y: pt(from), size, text: fit(g.pageH - 2 * from), color, up: true }];
-  return [];
+  return (
+    (avoid !== "bottom" ? trySide(bottom, g.pageW - 2 * from, (t) => ({ op: "text", x: pt(from), y: pt(bottom / 2) - size / 3, size, text: t, color })) : null) ??
+    (avoid !== "left" ? trySide(left, g.pageH - 2 * from, (t) => ({ op: "text", x: pt(left / 2) + size / 3, y: pt(from), size, text: t, color, up: true })) : null) ??
+    (avoid !== "top" ? trySide(top, g.pageW - 2 * from, (t) => ({ op: "text", x: pt(from), y: pt(g.pageH - top / 2) - size / 3, size, text: t, color })) : null) ??
+    trySide(right, g.pageH - 2 * from, (t) => ({ op: "text", x: pt(g.pageW - right / 2) + size / 3, y: pt(from), size, text: t, color, up: true })) ??
+    []
+  );
 }
 
 function markOps(g: Grid, s: PrintSettings): PdfOp[] {
@@ -198,20 +220,21 @@ function scmLabelOps(g: Grid, s: PrintSettings, text: string, note?: Rect): PdfO
   const run = SCM_CLEAR_ZONE + 2;
   const color: [number, number, number] = [0.45, 0.45, 0.45];
   const size = 7;
-  const fit = (room: number) => {
-    const most = Math.max(8, Math.floor(room / ((size * 0.52 * 25.4) / 72)));
-    return text.length <= most ? text : `${text.slice(0, most - 3).trimEnd()}...`;
-  };
   // Each margin: its depth, and the strip the label would take (the text's height about its middle line).
   const h = (size * 25.4) / 72;
   const sides = [
-    { room: top, strip: { x: run, y: top / 2 - h, w: g.pageW - 2 * run, h: 2 * h }, op: (): PdfOp => ({ op: "text", x: pt(run), y: pt(g.pageH - top / 2) - size / 3, size, text: fit(g.pageW - 2 * run), color }) },
-    { room: bottom, strip: { x: run, y: g.pageH - bottom / 2 - h, w: g.pageW - 2 * run, h: 2 * h }, op: (): PdfOp => ({ op: "text", x: pt(run), y: pt(bottom / 2) - size / 3, size, text: fit(g.pageW - 2 * run), color }) },
-    { room: right, strip: { x: g.pageW - right / 2 - h, y: run, w: 2 * h, h: g.pageH - 2 * run }, op: (): PdfOp => ({ op: "text", x: pt(g.pageW - right / 2) + size / 3, y: pt(run), size, text: fit(g.pageH - 2 * run), color, up: true }) },
-    { room: left, strip: { x: left / 2 - h, y: run, w: 2 * h, h: g.pageH - 2 * run }, op: (): PdfOp => ({ op: "text", x: pt(left / 2) + size / 3, y: pt(run), size, text: fit(g.pageH - 2 * run), color, up: true }) },
+    { room: top, span: g.pageW - 2 * run, strip: { x: run, y: top / 2 - h, w: g.pageW - 2 * run, h: 2 * h }, op: (t: string): PdfOp => ({ op: "text", x: pt(run), y: pt(g.pageH - top / 2) - size / 3, size, text: t, color }) },
+    { room: bottom, span: g.pageW - 2 * run, strip: { x: run, y: g.pageH - bottom / 2 - h, w: g.pageW - 2 * run, h: 2 * h }, op: (t: string): PdfOp => ({ op: "text", x: pt(run), y: pt(bottom / 2) - size / 3, size, text: t, color }) },
+    { room: right, span: g.pageH - 2 * run, strip: { x: g.pageW - right / 2 - h, y: run, w: 2 * h, h: g.pageH - 2 * run }, op: (t: string): PdfOp => ({ op: "text", x: pt(g.pageW - right / 2) + size / 3, y: pt(run), size, text: t, color, up: true }) },
+    { room: left, span: g.pageH - 2 * run, strip: { x: left / 2 - h, y: run, w: 2 * h, h: g.pageH - 2 * run }, op: (t: string): PdfOp => ({ op: "text", x: pt(left / 2) + size / 3, y: pt(run), size, text: t, color, up: true }) },
   ];
-  const at = sides.find((m) => m.room >= LABEL_ROOM && Math.max(m.strip.w, m.strip.h) > 20 && !bands.some((b) => overlapsRect(m.strip, b)) && !(note && overlapsRect(m.strip, note)));
-  return at ? [at.op()] : [];
+  for (const m of sides) {
+    if (m.room < LABEL_ROOM || m.span <= 20) continue;
+    if (bands.some((b) => overlapsRect(m.strip, b)) || (note && overlapsRect(m.strip, note))) continue;
+    const fitted = fitLabel(text, size, m.span);
+    if (fitted) return [m.op(fitted)];
+  }
+  return [];
 }
 
 /** The fronts' corners left white around Silhouette Card Maker's marks (cornerClearing), over the cards and under the marks. */
@@ -222,27 +245,16 @@ function clearOps(g: Grid, s: PrintSettings): PdfOp[] {
   return c.zones.map((z) => ({ op: "fillAround" as const, area: toPdf(g, z), keep: c.keep.map((k) => ({ ...toPdf(g, k), r: pt(k.r) })), color: white }));
 }
 
-/** Helvetica's widths, thousandths of its size, for the note's capitals, digits and stops. */
-const HELVETICA: Record<string, number> = {
-  ...Object.fromEntries("ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").map((c, i) => [c, [667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611][i]!])),
-  " ": 278,
-  ",": 278,
-  ":": 278,
-  ".": 278,
-};
-/** How long `text` runs in Helvetica at `size` points, mm. */
-const textWidth = (text: string, size: number) => ([...text].reduce((w, c) => w + (HELVETICA[c] ?? 556), 0) * size * 25.4) / 72 / 1000;
-
 /** The note on a front whose backs follow (feedNote): how to turn it for them, turned by hand with an arrow either side pointing at the end that goes in first. */
 function noteOps(g: Grid, s: PrintSettings, text: string): PdfOp[] {
-  const n = feedNote(g, s);
+  const n = feedNote(g, s, text);
   if (!n) return [];
   // Helvetica's capitals stand 0.718 of the size above the line and a comma reaches 0.147 below:
   // all of it inside the band the note has, its middle `centre` from the edge.
   const ink = (size: number) => (0.865 * size * 25.4) / 72;
   let size = Math.min(9, Math.floor((4 * 2 * n.half) / ink(1)) / 4);
-  while (size > 5 && textWidth(text, size) > n.room) size -= 0.25;
-  const w = textWidth(text, size);
+  while (size > 5 && helveticaWidth(text, size) > n.room) size -= 0.25;
+  const w = helveticaWidth(text, size);
   // Too long for the end even at 5 pt: left off rather than run into the guides and marks.
   if (w > n.room) return [];
   const black: [number, number, number] = [0, 0, 0];
@@ -290,9 +302,10 @@ export function sheetChrome(
   if (side === "back") {
     return { label: labelOps(g, s, labelText, "back"), note: [] };
   }
-  const fn = feedNote(g, s);
   const backs = opts.mode === "duplex" ? `PAGE ${opts.backPage ?? 2}` : placed.some((pl) => pictureAt(p, pl, "back")) ? "BACKS" : null;
-  const note = fn && backs ? noteOps(g, s, `${backs}: ${feedWords(s)}`) : [];
+  const noteText = backs ? `${backs}: ${feedWords(s)}` : null;
+  const fn = noteText ? feedNote(g, s, noteText) : null;
+  const note = fn && noteText ? noteOps(g, s, noteText) : [];
   const noteBox = note.length ? fn!.box : undefined;
   const label = labelOps(g, s, labelText, "front", note.length ? fn!.edge : undefined, noteBox);
   return { label, note, noteBox };

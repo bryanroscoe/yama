@@ -20,6 +20,7 @@ import {
   type PdfOp,
   type Placed,
   type PrintCard,
+  type PrintMode,
   type PrintProject,
   type PrintSettings,
   type RoundRect,
@@ -98,6 +99,8 @@ export function SheetPreview({
   side,
   sheet = 0,
   total = 1,
+  mode,
+  backPage,
   onPick,
   label,
   size = "small",
@@ -109,6 +112,9 @@ export function SheetPreview({
   /** 0-based sheet index and total sheets, for the printed sheet label and PAGE n feed note. */
   sheet?: number;
   total?: number;
+  /** Override export mode / back page number when previewing a specific export subset. */
+  mode?: PrintMode;
+  backPage?: number;
   /** A slot pressed: which of the card's pictures it shows ("cardBack": the project's card back). */
   onPick?: (card: PrintCard, face: "front" | "back" | "cardBack") => void;
   label: string;
@@ -126,8 +132,8 @@ export function SheetPreview({
   const chrome = sheetChrome(project, placed, side, {
     sheet,
     total,
-    mode: hasBacks ? "duplex" : "fronts",
-    backPage: 2 * sheet + 2,
+    mode: mode ?? (hasBacks ? "duplex" : "fronts"),
+    backPage: backPage ?? 2 * sheet + 2,
     made: made ?? todayIso(),
   });
   const lines = guideLines(g, s, placed.map((p) => p.slot), side, chrome.noteBox);
@@ -169,15 +175,10 @@ export function SheetPreview({
             const trim = trimOf(cellOf(g, s, pl.slot, side), s);
             const bleed = Math.min(pl.card.bleed ?? s.bleed, s.bleed);
             const ext = Math.max(thumbExtent(face?.src), 0);
-            // As the PDF clips it: on the backs, the outer cards reach further past the sheet's edge,
-            // shown here as far as the thumbnail itself reaches (the PDF's picture is made to reach).
-            const area = printedArea(g, s, pl.slot, side, bleed, filled);
-            const reach = Math.max(bleed, ext);
-            const l = Math.min(trim.x - area.x, reach);
-            const t = Math.min(trim.y - area.y, reach);
-            const r = Math.min(area.x + area.w - trim.x - trim.w, reach);
-            const b = Math.min(area.y + area.h - trim.y - trim.h, reach);
-            const clip = { x: trim.x - l, y: trim.y - t, w: trim.w + l + r, h: trim.h + t + b };
+            // Match the PDF's exact clip box (including backOuterBleed on outside edges): where the
+            // thumbnail itself lacks bleed (Scryfall / Yama scan), the dark slot extends to the
+            // full printed area while the card art stays locked to its exact trim coordinates.
+            const clip = printedArea(g, s, pl.slot, side, bleed, filled);
             const img = { left: pct((trim.x - ext - clip.x) / clip.w), top: pct((trim.y - ext - clip.y) / clip.h), width: pct((trim.w + 2 * ext) / clip.w), height: pct((trim.h + 2 * ext) / clip.h) };
             const name = nameAt(project, pl, side);
             // Which picture a press changes: the face the slot shows, or on the backs the card's own

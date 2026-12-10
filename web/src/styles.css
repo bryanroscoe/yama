@@ -1364,9 +1364,11 @@ body::before {
   .shell[data-workspace] {
     --page-pad: clamp(16px, 2vw, 32px);
   }
-  /* The print builder workbench locks to the viewport on laptops and desktops so each pane
-     scrolls independently with zero outer document scroll; its own compact footer carries the
-     site links and unofficial notice. Shared projects keep ordinary page scroll. */
+}
+@media (min-width: 900px) and (min-height: 680px) {
+  /* The print builder workbench locks to the viewport on laptops and desktops tall enough for
+     independent pane scrolling; short windows (< 680 px) fall back to ordinary document scroll so
+     banners and controls can never squeeze a scrolling body shut. Shared projects keep page scroll. */
   #root:has(.shell[data-workspace] .pp-builder:not(.pp-shared)) {
     display: flex;
     flex-direction: column;

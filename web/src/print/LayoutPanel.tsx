@@ -166,9 +166,8 @@ interface Draft {
 }
 
 /** `onDone` gets the draft once saved, nothing when cancelled. */
-function ProfileForm({ draft, onDone }: { draft: Draft; onDone: (saved?: Draft) => void }) {
+function ProfileForm({ draft: d, onChange: setD, onDone }: { draft: Draft; onChange: (next: Draft) => void; onDone: (saved?: Draft) => void }) {
   const qc = useQueryClient();
-  const [d, setD] = useState(draft);
   const save = useMutation({
     mutationFn: () => putProfile(d.id, { name: d.name.trim(), printer: d.printer.trim(), paper: d.paper.trim(), notes: d.notes, default: d.default, settings: { ...(d.settings as object), sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null } }),
     onSuccess: () => {
@@ -213,10 +212,9 @@ function ProfileForm({ draft, onDone }: { draft: Draft; onDone: (saved?: Draft) 
 }
 
 /** The account's print profiles: use one on this project, update one from it, make one the default. */
-function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }) {
+function Profiles({ settings: s, set, draft, setDraft }: { settings: PrintSettings; set: Update; draft: Draft | null; setDraft: (d: Draft | null) => void }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
-  const [draft, setDraft] = useState<Draft | null>(null);
   const remove = useMutation({
     mutationFn: (id: string) => deleteProfile(id),
     onSuccess: () => {
@@ -262,6 +260,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
         <ProfileForm
           key={draft.nonce}
           draft={draft}
+          onChange={setDraft}
           onDone={(saved) => {
             setDraft(null);
             // Saved from this sheet's settings: the project now follows that profile.
@@ -515,13 +514,20 @@ export function LayoutPanel({
   set,
   project,
   initialTab = "sheet",
+  tab: tabProp,
+  onTabChange,
 }: {
   settings: PrintSettings;
   set: Update;
   project?: PrintProject;
   initialTab?: LayoutTab;
+  tab?: LayoutTab;
+  onTabChange?: (tab: LayoutTab) => void;
 }) {
-  const [tab, setTab] = useState<LayoutTab>(initialTab);
+  const [ownTab, setOwnTab] = useState<LayoutTab>(initialTab);
+  const tab = tabProp ?? ownTab;
+  const setTab = onTabChange ?? setOwnTab;
+  const [profileDraft, setProfileDraft] = useState<Draft | null>(null);
   const g = grid(s);
   const warnings = layoutWarnings(g, s);
   const scm = s.registration === "scm" ? scmFor(s) : null;
@@ -549,6 +555,10 @@ export function LayoutPanel({
             `${g.cols} × ${g.rows}: ${g.perPage - s.skip.filter((i) => i < g.perPage).length} cards a sheet`
           )}
         </p>
+        <Segmented label="Layout section" className="pp-layout-tabs" value={tab} options={LAYOUT_TABS} onChange={setTab} compact />
+      </div>
+
+      <div className="pp-panel-body pp-layout">
         {!g.problem && g.backProblem && (
           <p className="small pp-layout-warn">
             <StatusPill tone="warn">Check</StatusPill> {g.backProblem} Fronts alone still print.
@@ -574,10 +584,6 @@ export function LayoutPanel({
             )}
           </p>
         ))}
-        <Segmented label="Layout section" className="pp-layout-tabs" value={tab} options={LAYOUT_TABS} onChange={setTab} compact />
-      </div>
-
-      <div className="pp-panel-body pp-layout">
         {tab === "sheet" && (
           <>
             <TabHead
@@ -882,7 +888,7 @@ export function LayoutPanel({
                 </p>
               }
             />
-            <Profiles settings={s} set={set} />
+            <Profiles settings={s} set={set} draft={profileDraft} setDraft={setProfileDraft} />
           </>
         )}
       </div>

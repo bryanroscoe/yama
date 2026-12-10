@@ -31,7 +31,7 @@ import { addCards, CardsPanel, deckLines } from "./CardsPanel";
 import { ExportDialog } from "./ExportDialog";
 import { stampPass, swappedFaces, unlookedFaces, withStampPass } from "./fill";
 import { sourceLine } from "./images";
-import { LayoutPanel } from "./LayoutPanel";
+import { LayoutPanel, type LayoutTab } from "./LayoutPanel";
 import { PrintImage } from "./PrintImage";
 import { ShareDialog } from "./ShareDialog";
 import { SheetPreview } from "./SheetPreview";
@@ -108,6 +108,7 @@ function Builder({ id }: { id: string }) {
   const [panels, setPanels] = useState<Panels>(storedPanels);
   const [narrowPane, setNarrowPane] = useState<"cards" | "layout">("cards");
   const [narrowHidden, setNarrowHidden] = useState(false);
+  const [layoutTab, setLayoutTab] = useState<LayoutTab>("sheet");
   const [wide, setWide] = useState(true);
   const builderRef = useRef<HTMLElement>(null);
   const showPanel = (k: keyof Panels, on: boolean) =>
@@ -534,68 +535,86 @@ function Builder({ id }: { id: string }) {
       </div>
       {(ed.save === "error" || ed.save === "conflict") && <UnsavedPrompt guard={ed.guard} what="this project's changes (they couldn't be saved)" />}
 
-      {wide ? (
-        <div className={["pp-workspace pp-workspace-edit is-wide", !panels.cards && "no-cards", !panels.layout && "no-layout"].filter(Boolean).join(" ")}>
-          <div className="pp-side pp-side-start">
-            {panels.cards ? (
-              <section className="pp-panel pp-panel-cards" aria-label="Cards">
-                <PanelHead title="Cards" onHide={() => showPanel("cards", false)} />
-                {cardsBody}
-              </section>
+      {/* Single stable workspace tree across wide and compact viewports so resizing across 1060 px,
+          toggling the rail, or switching Cards/Layout never unmounts panes or drops typed input. */}
+      <div
+        className={[
+          "pp-workspace pp-workspace-edit",
+          wide ? "is-wide" : "is-compact",
+          wide && !panels.cards && "no-cards",
+          wide && !panels.layout && "no-layout",
+          !wide && narrowHidden && "no-side",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+      >
+        <div className="pp-side pp-side-start" hidden={!wide && !narrowHidden && narrowPane !== "cards"}>
+          {wide && !panels.cards && (
+            <Button className="pp-panel-stub" onClick={() => showPanel("cards", true)} title="Show the cards panel">
+              Cards ({totalCopies})
+            </Button>
+          )}
+          {!wide && narrowHidden && (
+            <Button className="pp-panel-stub" onClick={() => setNarrowHidden(false)} title="Show cards and layout">
+              Cards and Layout
+            </Button>
+          )}
+          <section className="pp-panel pp-panel-cards" aria-label="Cards" hidden={wide ? !panels.cards : narrowHidden || narrowPane !== "cards"}>
+            {wide ? (
+              <PanelHead title="Cards" onHide={() => showPanel("cards", false)} />
             ) : (
-              <Button className="pp-panel-stub" onClick={() => showPanel("cards", true)} title="Show the cards panel">
-                Cards ({totalCopies})
-              </Button>
+              <div className="pp-panel-head">
+                <Segmented
+                  label="Side panel"
+                  value={narrowPane}
+                  options={[
+                    ["cards", `Cards (${totalCopies})`],
+                    ["layout", "Layout"],
+                  ]}
+                  onChange={setNarrowPane}
+                  compact
+                />
+                <Button size="small" variant="quiet" className="pp-compact-hide" onClick={() => setNarrowHidden(true)} title="Hide the side panel; the sheet takes its room">
+                  Hide
+                </Button>
+              </div>
             )}
-          </div>
-
-          {sheetsPanel}
-
-          <div className="pp-side pp-side-end">
-            {panels.layout ? (
-              <section className="pp-panel pp-panel-layout" aria-label="Layout">
-                <PanelHead title="Layout" onHide={() => showPanel("layout", false)} />
-                <LayoutPanel settings={s} set={set} project={project} />
-              </section>
-            ) : (
-              <Button className="pp-panel-stub" onClick={() => showPanel("layout", true)} title="Show the layout panel">
-                Layout
-              </Button>
-            )}
-          </div>
+            {cardsBody}
+          </section>
         </div>
-      ) : (
-        <div className={["pp-workspace pp-workspace-edit is-compact", narrowHidden && "no-side"].filter(Boolean).join(" ")}>
-          <div className="pp-side pp-side-start">
-            {narrowHidden ? (
-              <Button className="pp-panel-stub" onClick={() => setNarrowHidden(false)} title="Show cards and layout">
-                Cards and Layout
-              </Button>
-            ) : (
-              <section className={["pp-panel", narrowPane === "cards" ? "pp-panel-cards" : "pp-panel-layout"].join(" ")} aria-label={narrowPane === "cards" ? "Cards" : "Layout"}>
-                <div className="pp-panel-head">
-                  <Segmented
-                    label="Side panel"
-                    value={narrowPane}
-                    options={[
-                      ["cards", `Cards (${totalCopies})`],
-                      ["layout", "Layout"],
-                    ]}
-                    onChange={setNarrowPane}
-                    compact
-                  />
-                  <Button size="small" variant="quiet" className="pp-compact-hide" onClick={() => setNarrowHidden(true)} title="Hide the side panel; the sheet takes its room">
-                    Hide
-                  </Button>
-                </div>
-                {narrowPane === "cards" ? cardsBody : <LayoutPanel settings={s} set={set} project={project} />}
-              </section>
-            )}
-          </div>
 
-          {sheetsPanel}
+        {sheetsPanel}
+
+        <div className="pp-side pp-side-end" hidden={!wide && (narrowHidden || narrowPane !== "layout")}>
+          {wide && !panels.layout && (
+            <Button className="pp-panel-stub" onClick={() => showPanel("layout", true)} title="Show the layout panel">
+              Layout
+            </Button>
+          )}
+          <section className="pp-panel pp-panel-layout" aria-label="Layout" hidden={wide ? !panels.layout : narrowHidden || narrowPane !== "layout"}>
+            {wide ? (
+              <PanelHead title="Layout" onHide={() => showPanel("layout", false)} />
+            ) : (
+              <div className="pp-panel-head">
+                <Segmented
+                  label="Side panel"
+                  value={narrowPane}
+                  options={[
+                    ["cards", `Cards (${totalCopies})`],
+                    ["layout", "Layout"],
+                  ]}
+                  onChange={setNarrowPane}
+                  compact
+                />
+                <Button size="small" variant="quiet" className="pp-compact-hide" onClick={() => setNarrowHidden(true)} title="Hide the side panel; the sheet takes its room">
+                  Hide
+                </Button>
+              </div>
+            )}
+            <LayoutPanel settings={s} set={set} project={project} tab={layoutTab} onTabChange={setLayoutTab} />
+          </section>
         </div>
-      )}
+      </div>
 
       {picking && <ArtPicker target={picking} onPick={pick} onClose={() => setPicking(null)} settings={s} />}
       {lookBack && project.back && <ZoomDialog image={project.back} name="Card back" onClose={() => setLookBack(false)} />}

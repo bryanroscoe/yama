@@ -193,7 +193,7 @@
   padding: 0;
   border: 0;
   border-radius: 0;
-  background: #1a1a1a;
+  background: #000;
   min-height: 0;
   min-width: 0;
   cursor: pointer;
@@ -675,12 +675,16 @@ span.pp-slot {
   overflow-wrap: anywhere;
 }
 
+.pp-builder [hidden] {
+  display: none !important;
+}
+
 .pp-credit {
   margin-top: var(--s-4);
 }
 
 .pp-credit-links {
-  display: inline-flex;
+  display: none;
   flex-wrap: wrap;
   align-items: center;
   gap: 2px var(--s-2);
@@ -804,28 +808,80 @@ span.pp-slot {
     order: -1;
   }
 
-  .pp-compact-hide,
-  .pp-credit-links {
+  .pp-compact-hide {
     display: none;
   }
 }
 
-/* Laptop and desktop: a viewport-locked workbench (styles.css locks #root and .shell when this
-   builder is open) with zero outer document scroll. Each pane scrolls independently inside its own
-   border, and the sheet fits its exact container box with container query units. Shared projects
-   (.pp-shared) keep ordinary two-column page scroll. */
+/* Laptop and desktop grid columns (works in both ordinary scroll on short windows and the
+   viewport-locked workbench below). Shared projects (.pp-shared) keep ordinary two-column scroll. */
 @media (min-width: 900px) {
   .pp-workspace-shared {
     grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
   }
 
-  .pp-workspace-shared > .pp-panel-sheets {
+  .pp-workspace-shared > .pp-panel-sheets,
+  .pp-workspace-edit > .pp-panel-sheets {
     position: sticky;
     top: var(--s-3);
   }
 
   .pp-builder:not(.pp-shared) {
     --t-title: var(--t-28);
+  }
+
+  .pp-workspace-edit {
+    gap: var(--s-2);
+  }
+
+  .pp-workspace-edit.is-wide {
+    grid-template-columns: clamp(300px, 25%, 380px) minmax(0, 1fr) clamp(310px, 24%, 380px);
+  }
+
+  .pp-workspace-edit.is-wide.no-cards {
+    grid-template-columns: auto minmax(0, 1fr) clamp(310px, 24%, 380px);
+  }
+
+  .pp-workspace-edit.is-wide.no-layout {
+    grid-template-columns: clamp(300px, 25%, 380px) minmax(0, 1fr) auto;
+  }
+
+  .pp-workspace-edit.is-wide.no-cards.no-layout {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .pp-workspace-edit.is-compact {
+    grid-template-columns: clamp(320px, 34%, 400px) minmax(0, 1fr);
+  }
+
+  .pp-workspace-edit.is-compact.no-side {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .pp-workspace-edit.is-compact > .pp-side-start,
+  .pp-workspace-edit.is-compact > .pp-side-end {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .pp-workspace-edit.is-compact > .pp-panel-sheets {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .pp-workspace-edit .pp-panel-stub {
+    writing-mode: vertical-rl;
+    min-width: var(--target);
+    padding: var(--s-2) 0;
+    align-self: start;
+  }
+}
+
+/* Viewport-locked workbench when the window is tall enough (>= 680 px) for independent pane
+   scrolling (styles.css locks #root and .shell here). Short windows fall back cleanly to the
+   grid above with document scroll so banners never collapse a pane. */
+@media (min-width: 900px) and (min-height: 680px) {
+  .pp-builder:not(.pp-shared) {
     display: flex;
     flex-direction: column;
     gap: var(--s-2);
@@ -858,32 +914,11 @@ span.pp-slot {
     flex: 1 1 0;
     min-height: 0;
     align-items: stretch;
-    gap: var(--s-2);
     grid-template-rows: minmax(0, 1fr);
   }
 
-  .pp-workspace-edit.is-wide {
-    grid-template-columns: clamp(300px, 25%, 380px) minmax(0, 1fr) clamp(310px, 24%, 380px);
-  }
-
-  .pp-workspace-edit.is-wide.no-cards {
-    grid-template-columns: auto minmax(0, 1fr) clamp(310px, 24%, 380px);
-  }
-
-  .pp-workspace-edit.is-wide.no-layout {
-    grid-template-columns: clamp(300px, 25%, 380px) minmax(0, 1fr) auto;
-  }
-
-  .pp-workspace-edit.is-wide.no-cards.no-layout {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-  }
-
-  .pp-workspace-edit.is-compact {
-    grid-template-columns: clamp(320px, 34%, 400px) minmax(0, 1fr);
-  }
-
-  .pp-workspace-edit.is-compact.no-side {
-    grid-template-columns: auto minmax(0, 1fr);
+  .pp-workspace-edit > .pp-panel-sheets {
+    position: static;
   }
 
   .pp-workspace-edit > .pp-side {
@@ -954,13 +989,6 @@ span.pp-slot {
     margin: auto;
   }
 
-  .pp-workspace-edit .pp-panel-stub {
-    writing-mode: vertical-rl;
-    min-width: var(--target);
-    padding: var(--s-2) 0;
-    align-self: start;
-  }
-
   .pp-builder:not(.pp-shared) > .pp-credit {
     flex: none;
     margin: 0;
@@ -971,6 +999,10 @@ span.pp-slot {
     gap: 4px var(--s-3);
     font-size: var(--t-12);
     line-height: 1.35;
+  }
+
+  .pp-builder:not(.pp-shared) .pp-credit-links {
+    display: inline-flex;
   }
 }
 

@@ -134,6 +134,23 @@ describe("cutting with Silhouette Card Maker", () => {
     expect(host.textContent).toContain("4-mark scan bands cover the margin here");
   });
 
+  it("keeps an unsaved profile draft across layout tab switches", async () => {
+    await show(<LayoutPanel settings={letter()} set={vi.fn()} initialTab="profiles" />);
+    const saveBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Save these settings as a profile"))!;
+    await act(async () => saveBtn.click());
+    const nameInput = [...host.querySelectorAll("label")].find((l) => l.textContent?.includes("Profile name"))!.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(nameInput, "ET-8550 Glossy");
+      nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const sheetBtn = [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent === "Sheet")!;
+    const profilesBtn = [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent === "Profiles")!;
+    await act(async () => sheetBtn.click());
+    await act(async () => profilesBtn.click());
+    const restored = [...host.querySelectorAll("label")].find((l) => l.textContent?.includes("Profile name"))!.querySelector("input")!;
+    expect(restored.value).toBe("ET-8550 Glossy");
+  });
+
   it("turns a Cameo 5 Alpha's 4-mark sheet that prints in its scan bands back to 3 marks", async () => {
     let s = letter({ scmBorderless: true, scmMarks: 4 });
     const set = vi.fn((f: (x: PrintSettings) => PrintSettings) => {

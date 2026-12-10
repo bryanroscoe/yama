@@ -17,6 +17,7 @@ import {
   grid,
   HAND_NOTE,
   guideLines,
+  helveticaWidth,
   layoutWarnings,
   MARGIN,
   PAGE_SIZES,
@@ -585,6 +586,31 @@ describe("a sheet turned over by hand", () => {
     const alphaBorderless = on("letter", "standard", { scmBorderless: true, scmMarks: 4, flip: "hand" });
     expect(feedNote(grid(alphaBorderless), alphaBorderless)).toBeNull();
     expect(feedNoteProblem(grid(alphaBorderless), alphaBorderless)).toMatch(/4-mark scan bands/);
+
+    // Narrow 120 × 200 mm custom sheet on long edge: bottom has only 28 mm text room (too narrow
+    // for the 5 pt note), so feedNote skips bottom and falls back to the 200 mm left margin.
+    const narrowLong: PrintSettings = { ...DEFAULT_SETTINGS, page: "custom", pageW: 120, pageH: 200, columns: 1, rows: 1, flip: "long" };
+    const narrowGrid = grid(narrowLong);
+    expect(feedNote(narrowGrid, narrowLong)?.edge).toBe("left");
+    expect(feedNoteProblem(narrowGrid, narrowLong)).toBeNull();
+
+    // Narrow 120 × 120 mm custom sheet: neither bottom nor left can fit the 5 pt note, so feedNote
+    // is null and feedNoteProblem explains why.
+    const tinyLong: PrintSettings = { ...DEFAULT_SETTINGS, page: "custom", pageW: 120, pageH: 120, columns: 1, rows: 1, flip: "long" };
+    expect(feedNote(grid(tinyLong), tinyLong)).toBeNull();
+    expect(feedNoteProblem(grid(tinyLong), tinyLong)).toMatch(/too narrow/);
+
+    // Wide-glyph label on a 50 mm narrow page fits within actual Helvetica glyph width or is omitted.
+    const slimPage: PrintSettings = { ...DEFAULT_SETTINGS, page: "custom", pageW: 50, pageH: 120, card: "custom", cardW: 36, cardH: 80, bleed: 0, columns: 1, rows: 1, offsetY: 12, pageLabels: true };
+    const slimProj = { v: 1 as const, name: "W".repeat(40), cards: [{ id: "a", name: "A", count: 1, front: null }], back: null, settings: slimPage };
+    const slimPlaced = paginate(slimProj.cards, slimPage, grid(slimPage))[0]!;
+    const slimChrome = sheetChrome(slimProj, slimPlaced, "front", { sheet: 0, total: 1, mode: "fronts", made: "2026-12-10" });
+    const slimLbl = slimChrome.label.find((o) => o.op === "text") as Extract<PdfOp, { op: "text" }> | undefined;
+    if (slimLbl) {
+      const span = slimLbl.up ? 120 - 16 : 50 - 16;
+      expect(slimLbl.text.length).toBeLessThan(26);
+      expect(helveticaWidth(slimLbl.text, slimLbl.size)).toBeLessThanOrEqual(span);
+    }
   });
 
   it("gives exact rear-feed flip instructions and square-mark orientation for every layout and flip mode", () => {
