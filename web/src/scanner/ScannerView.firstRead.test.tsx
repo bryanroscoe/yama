@@ -62,7 +62,7 @@ const fake = vi.hoisted(() => ({
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
   api: async (path: string, opts?: { method?: string; json?: unknown }) => {
-    if (path === "/api/scan/bundle?can=cuts,settle") return bundle();
+    if (path === "/api/scan/bundle?can=cuts,settle,whole224") return bundle();
     if (path.startsWith("/api/scan/printings")) {
       await fake.printingsGate;
       fake.printingsAnswered = true;

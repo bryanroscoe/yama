@@ -30,6 +30,7 @@ pub fn config() -> Config {
         ai_combos: true,
         scan_supplement: true,
         scan_looks: true,
+        scan_mpc: true,
         scan_query_model: true,
         // Tests run on machines with any amount of disk free.
         scan_photos_min_free: 0,

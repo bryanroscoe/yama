@@ -533,6 +533,9 @@ pub async fn delete_rows(tx: &mut Transaction<'_, Sqlite>, id: &str) -> AppResul
         let sql = format!("DELETE FROM {table} WHERE {column} = ?");
         r.rows_deleted += sqlx::query(sqlx::AssertSqlSafe(sql)).bind(id).execute(&mut **tx).await?.rows_affected();
     }
+    // MPC proxy vectors only its print projects named (scan_mpc.rs): catalog rows and rows another
+    // account's projects still name stay.
+    r.rows_deleted += crate::scan_mpc::prune_unreferenced(&mut **tx).await?;
     // Nothing may still name the account, whatever the foreign keys allow.
     for (table, column) in USER_COLUMNS {
         let sql = format!("SELECT COUNT(*) FROM {table} WHERE {column} = ?");

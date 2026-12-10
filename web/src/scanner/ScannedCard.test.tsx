@@ -105,5 +105,30 @@ describe("a provisional row, large (card first, printing after)", () => {
     expect(other.state.phase).toBe("dropped");
     expect(closed).toBe(1);
   });
+
+  it("shows a proxy cue on a provisional row and offers File as a proxy", async () => {
+    const { Provisional } = await import("./later");
+    const row = new Provisional({ name: "Arcane Signet", confidence: 0.9, method: "art" }, 1, true, (pr, _how, asProxy) => ({
+      name: pr.name,
+      scryfall_id: pr.scryfall_id,
+      confidence: 0.9,
+      method: "art",
+      ...(asProxy ? { finish: "proxy" as const } : {}),
+    }));
+    const p = { scryfall_id: "a", oracle_id: "o", name: "Arcane Signet", set_code: "woc", set_name: "woc", collector_number: "145", lang: "en", rarity: "common", finishes: ["nonfoil"], released_at: "2024-01-01", image_normal: null, image_small: null, back_image_normal: null, artist: null, price_date: "2026-11-20", usd: 1.2, usd_foil: null, usd_etched: null, eur: null, eur_foil: null } as Printing;
+    row.flagProxy({ kind: "stamp", text: "NOT FOR SALE" });
+    row.offer([p]);
+    row.giveUp("Its collector line reads “NOT FOR SALE”.");
+    const later: Added = { ...entry, key: row.key, name: "Arcane Signet", scryfall_id: "", set: "", number: "", prices: null, later: row, wanted: "nonfoil" };
+    let closed = 0;
+    act(() => root.render(<ScannedCard a={later} onFix={async () => undefined} onRetry={async () => undefined} onClose={() => void (closed += 1)} />));
+    expect(host.textContent).toContain("This might be a proxy.");
+    const proxyBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "File as a proxy")!;
+    expect(proxyBtn).toBeDefined();
+    act(() => proxyBtn.click());
+    expect(row.state.phase).toBe("settled");
+    expect(row.state.filed?.finish).toBe("proxy");
+    expect(closed).toBe(1);
+  });
 });
 

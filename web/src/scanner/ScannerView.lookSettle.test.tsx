@@ -54,7 +54,7 @@ const timings = vi.hoisted(() => [] as Record<string, unknown>[]);
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
   api: (path: string, opts?: { json?: unknown }) => {
-    if (path === "/api/scan/bundle?can=cuts,settle") return Promise.resolve(bundle());
+    if (path === "/api/scan/bundle?can=cuts,settle,whole224") return Promise.resolve(bundle());
     if (path.startsWith("/api/scan/printings")) return Promise.resolve({ same_art: listed.sameArt, printings: listed.printings ?? printings });
     if (path === "/api/scan/diagnostics/timings") {
       timings.push(opts?.json as Record<string, unknown>);

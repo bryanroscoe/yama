@@ -1,7 +1,7 @@
 # Scanning proxies: the art decides, and a photo when nothing matches
 
-Status: In progress, 28 Nov 2026. Stage 1 is built; stages 2 and 3 are proposed, and their open
-decisions wait on Bryan. Asked for by Bryan, 28 Nov 2026.
+Status: In progress. Stage 1 built 28 Nov 2026; stage 3 and MPC proxies (below) built 10 Dec
+2026; stage 2 is proposed, and its open decisions wait on Bryan. Asked for by Bryan, 28 Nov 2026.
 
 Bryan, 28 Nov 2026: "we need a new way to scan proxy cards in because they're not going to have
 the printing number on them all the time... Some of them aren't going to have anything on them
@@ -95,7 +95,7 @@ How it's stored, so a picture outlives the training corpus's caps:
 Rows merge by their printing, finish, proxy flag and box, so two custom proxies of one card in one
 box are one row with one picture: open decision 2.
 
-## Stage 3: a proxy in a pile of real cards (proposed)
+## Stage 3: a proxy in a pile of real cards (built 10 Dec 2026)
 
 Scanning a mixed pile with the finish at Regular, the scanner can notice a likely proxy and ask,
 without filing it as one on its own:
@@ -106,9 +106,69 @@ without filing it as one on its own:
   than the art found.
 
 Then the sheet says "This might be a proxy" with "File as a proxy" beside the usual buttons, and
-the collector line's read doesn't settle the printing. Later, once kept scan photos are labelled
+the collector line's read doesn't settle the printing.
+
+Built 10 Dec 2026 (`web/src/scanner/proxyCues.ts`), as proposed, answering open decision 3 the
+proposed way (a question, never filed as a proxy by itself). Where it runs: a real card's line read
+exactly (not with the finish at Proxy, not Fast printing, not an MPC match), on the first read and
+on each hold-and-read. The stamps are matched as the reader misreads them (O for 0, I or 1 for L),
+PROXY only as a word of its own. A set and number count only when two reads of the same frame agree
+on them (or, before a line settles anything, one exact crop: review of #285), and only a real English printing in a set Yama knows (the set lock's list) is weighed: a
+line naming another card's printing asks; one naming another artwork of the same card asks and
+settles nothing (the line's verdict is kept from settling that printing). That check runs before
+every collector-line settlement, Card first's rows and the close-up included, and a stamp read with
+such a line doesn't hide it (the two are kept apart). "File as a proxy" files
+that one card as a proxy, whatever the finish, and its printing is then worked out as a proxy's.
+Recorded in the scan's diagnostics (`proxyCue`, `fileAsProxy`). Later, once kept scan photos are labelled
 with the finish filed (a small addition to the photo's label), the lab can measure whether a model
 tells printed proxies from real cards by the print itself; nothing is promised there.
+
+## MPC proxies (built 10 Dec 2026)
+
+Most of Bryan's proxies are MPC Autofill images, printed from Yama's own Print proxies or ordered
+from MakePlayingCards. Many have art or a frame no real printing has (an extended frame, an
+artist's alter), so the bundle's gallery may not know them. The scanner now learns them:
+
+- **Tier 1, your own.** Every MPC Autofill image in your print projects (each face, a back face
+  named by its line, the project's and lines' card backs) is fetched once by the server, its art box
+  embedded with the bundle's own graph, and only the vector kept (`server/src/scan_mpc.rs`,
+  `mpc_embeddings`; your project's own words for an image stay in your project, and deleting your
+  account drops the vectors only your projects named). A vector is kept per image and frame, so
+  two people cutting the same image differently (one tags it extended art) each get their own, and
+  the catalog's card back never shares one with a project's other cut. Saving a project queues its
+  images; the scanner asking queues anything left, and while some are still being made it asks
+  again a few times (3 s to 15 s apart) so they arrive without reopening it. A row is only made
+  while a project names its image, and one no project names any more is dropped before it's fetched.
+  The scanner fetches yours (`GET /api/scan/mpc-supplement`, signed in, yours only) and scores them
+  beside the gallery: with the finish at Proxy, or when no real printing's art comes close (a
+  genuine match under 0.65 and more than 0.10 behind: `regularTop` in mpc.ts), a match files the
+  printing the project's line names, as a proxy, with MPC Autofill's picture and maker on the sheet,
+  and the line isn't read; with the art of a real printing it's that real card, read as any. An
+  answer for another embedding model or vector size than the gallery loaded is ignored, and so is
+  any answer while either isn't known. A card whose title read confirmed it is never swapped for
+  another card's close art: if its MPC match is too close to a real printing's to file as a proxy,
+  it's read as that card's real printing. Signed out, offline or with
+  no projects, nothing changes.
+- **Tier 2, MPC Autofill's card backs** (all 487 on 8 Dec 2026), the same for everyone
+  (`GET /api/scan/mpc-backs`, also in the bundle's info, refreshed daily or with `yama-server
+  scan-mpc-backs`). A card face down whose art is one of them, at 0.75 or more and 0.05 ahead of
+  any card's art, says "MPC proxy card back — turn over to scan" and offers the Proxy finish,
+  before any card's art or title is accepted from that frame or photo, and before the card just
+  added is read again; it wins over the standard back's colour test when both fire. Only catalog rows
+  (`in_catalog`) are served here; a back only someone's project names stays in their tier 1.
+
+The art box: an MPC image has about 3 mm of bleed (found as the print pages find it, from its
+size), and once that is off, the modern frame's art is 8.5–91.5% across and 11.3–55.6% down.
+Checked on 10 Scryfall cards against the bundle's own gallery rows: that crop embeds at cosine
+0.994–0.998 with a modern card's row (about 0.95 for old frames), as close as the phone's own
+modern cut (0.986–0.996). Extended-art images (tagged so) use the full width.
+
+Pacing: one image at a time, 150 ms apart, Yama's User-Agent, at most 600 a run; four unavailable
+answers in a row end a run without counting against the images; a failed image waits an hour,
+doubling up to a week, and is given up after five tries. No image is stored anywhere.
+
+Not yet: a proxy made of another site's images, or an upload (stage 2's photo would cover those);
+measured accuracy on Bryan's printed MPC proxies (needs his phone).
 
 ## Open decisions for Bryan
 
@@ -117,5 +177,5 @@ tells printed proxies from real cards by the print itself; nothing is promised t
 2. **Two custom proxies of one card in one box:** one row with one picture (simplest), or a row per
    picture so each keeps its own?
 3. **Mixed piles:** a question on the sheet (as above), or file a "Not for sale" card as a proxy by
-   itself?
+   itself? Built as a question (10 Dec 2026); filing by itself is still open.
 4. **Who sees a proxy's photo:** its owner only (proposed), or also friends looking at their decks?

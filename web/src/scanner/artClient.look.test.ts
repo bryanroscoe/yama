@@ -166,7 +166,8 @@ describe("the printing look, beside the art worker", () => {
     // Nothing waits on the scan sheet: the worker says what it needs, by the model it runs.
     lookWorker.onmessage?.({ data: { type: "need", id: 41, model: "look-58acfa166105", candidates: [{ id: "a", url: "https://cards.scryfall.io/a.jpg", back: false }, { id: "b", url: "https://cards.scryfall.io/b.jpg", back: true }] } } as MessageEvent);
     for (let i = 0; i < 50 && !lookWorker.asked.some((m) => m.type === "keys"); i += 1) await new Promise((r) => setTimeout(r, 2));
-    expect(calls).toEqual(["/api/scan/looks?model=look-58acfa166105&ids=a%2Cb-1"]);
+    // (The art worker also asks once for the person's own MPC images: mpc.ts.)
+    expect(calls.filter((c) => c !== "/api/scan/mpc-supplement")).toEqual(["/api/scan/looks?model=look-58acfa166105&ids=a%2Cb-1"]);
     expect(lookWorker.asked.find((m) => m.type === "keys")).toMatchObject({ type: "keys", id: 41, looks: [{ id: "b-1", url: "https://cards.scryfall.io/b.jpg", vector: "AAA=" }] });
     art.dispose();
   });
@@ -192,5 +193,39 @@ describe("the printing look, beside the art worker", () => {
     fetchMock.mockClear();
     expect(await serverLooks("look-v", [])).toEqual({ looks: null, ms: null });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("hands the art worker the person's MPC images as the server finishes them, and stops asking once disposed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const supplements: unknown[] = [];
+      let pending = 2;
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          const body = url === "/api/scan/mpc-supplement" ? { rows: Array.from({ length: 2 - pending }, (_, i) => [`img${i}`]), pending } : {};
+          if (url === "/api/scan/mpc-supplement") supplements.push(body);
+          return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+        }),
+      );
+      const art = (await loadArtRecognizer(undefined, { info }))!;
+      const artWorker = workers[0]!;
+      const mpc = () => artWorker.asked.filter((m) => m.type === "mpc");
+      for (let i = 0; i < 50 && mpc().length === 0; i += 1) await vi.advanceTimersByTimeAsync(2);
+      expect(mpc()).toEqual([{ type: "mpc", personal: { rows: [], pending: 2 } }]);
+      // One made on the server: the next ask brings it.
+      pending = 1;
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(mpc().at(-1)).toEqual({ type: "mpc", personal: { rows: [["img0"]], pending: 1 } });
+      // Closed: no ask after it, and nothing more posted.
+      art.dispose();
+      const asked = supplements.length;
+      pending = 0;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(supplements).toHaveLength(asked);
+      expect(mpc()).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

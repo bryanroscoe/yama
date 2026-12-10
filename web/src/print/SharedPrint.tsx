@@ -101,7 +101,7 @@ export function SharedPrint() {
           {printProblem(g, side === "front" ? "fronts" : "backs") ? (
             <EmptyState variant="boxed">{printProblem(g, side === "front" ? "fronts" : "backs")}</EmptyState>
           ) : (
-            <SheetPreview project={project} placed={pages[page] ?? []} side={side} label={`Sheet ${page + 1}`} />
+            <SheetPreview project={project} placed={pages[page] ?? []} side={side} sheet={page} total={Math.max(1, pages.length)} label={`Sheet ${page + 1}`} />
           )}
         </section>
         <section className="pp-panel pp-panel-cards" aria-label="Cards">

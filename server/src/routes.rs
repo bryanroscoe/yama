@@ -84,6 +84,7 @@ pub fn app(state: AppState) -> Router {
         .merge(crate::public_commanders::router())
         .merge(crate::scan::router(&state.cfg.data_dir))
         .merge(crate::scan_look::router())
+        .merge(crate::scan_mpc::router())
         .merge(crate::scan_samples::router())
         .merge(crate::scan_diagnostics::router())
         .merge(crate::scan_timings::router())
@@ -237,6 +238,10 @@ pub async fn serve(cfg: Config, pool: SqlitePool) -> anyhow::Result<()> {
         // Each printing's look vectors, so phones needn't fetch and embed its picture (scan_look.rs).
         if cfg.scan_looks {
             crate::scan_look::spawn(pool.clone(), cfg.data_dir.clone(), http_client(), crate::scan::Withdrawn::of(&cfg));
+        }
+        // MPC proxies' art: the images people's print projects use and MPC Autofill's card backs (scan_mpc.rs).
+        if cfg.scan_mpc {
+            crate::scan_mpc::spawn(pool.clone(), cfg.data_dir.clone(), http_client());
         }
     }
     // Research answers are kept in the database (research_cache) so restarts reuse them; the deck

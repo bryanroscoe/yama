@@ -66,7 +66,7 @@ const bundle = (): BundleInfo => ({
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
   api: (path: string, opts?: { json?: unknown }) => {
-    if (path === "/api/scan/bundle?can=cuts,settle") return Promise.resolve(bundle());
+    if (path === "/api/scan/bundle?can=cuts,settle,whole224") return Promise.resolve(bundle());
     if (path.startsWith("/api/scan/printings")) return Promise.resolve({ same_art: state.sameArt, printings: state.printings });
     if (path === "/api/scan/diagnostics/timings") {
       state.timings.push(opts?.json as Record<string, unknown>);

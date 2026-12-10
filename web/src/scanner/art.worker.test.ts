@@ -57,6 +57,8 @@ vi.mock("./recognizer", async (importOriginal) => ({
       async setDetector(graph: Uint8Array) {
         await hook!("detector", cpuSession(), graph, warm);
       },
+      // (The MPC images the worker hands it: mpc.ts.)
+      setMpc() {},
       reset() {},
     };
   },

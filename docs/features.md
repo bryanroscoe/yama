@@ -254,6 +254,8 @@ Gallery entries that repeatedly matched the wrong card, including the blank-art 
 
 Proxies (since 28 Nov 2026): with the finish at Proxy, the collector line isn't read and the border doesn't rule printings out, since a proxy's may be blank, wrong or say "Not for sale". The card is named by its art as always, and among the printings sharing that art the one it looks most like is filed, with no picker ([scanner.md](scanner.md), "Proxies: the art decides"; the rest of the plan, a photo for proxies no printing looks like, is [plans/proxy-scanning.md](plans/proxy-scanning.md)). Since 28 Nov 2026 (later) that printing is the plainest of those that look about as close (a set's own card before its promo, The List, memorabilia or a digital reprint), of the border colour the card shows, and an old proxy is named when its art and its title read agree ([scanner.md](scanner.md), "Proxies: what the card shows").
 
+MPC proxies (since 10 Dec 2026): the scanner knows the MPC Autofill images in your own print projects by their art, even art no real printing has. With the finish at Proxy, or when its art is unlike any real printing's, such a card is filed as a proxy of the printing its project names (a real card with the same art as one of your proxies is filed as the real card, its line read), with MPC Autofill's picture and its maker on the sheet, and its collector line isn't read. Nobody else's projects count. MPC Autofill's card backs are known too: one face down says "MPC proxy card back — turn over to scan" and offers the Proxy finish. And scanning real cards, a collector line reading "NOT FOR SALE", "PROXY" or "PLAYTEST", or naming exactly another card's or another artwork's printing, asks "This might be a proxy" with "File as a proxy"; such a line never settles the printing ([plans/proxy-scanning.md](plans/proxy-scanning.md), "MPC proxies" and stage 3; `YAMA_SCAN_MPC=0` stops the server embedding MPC images).
+
 Fast printing (since 29 Nov 2026, Scan settings; the first collection scan asks): real cards are settled the way proxies are. The collector line isn't read; each card goes in, in the finish chosen, as the plainest printing that looks about as close as the closest, of the border colour the card plainly shows, and the card is named as carefully as ever. Quicker, close on the frame, not always the exact printing; Wrong printing changes it. The first collection scan on a device asks which it should be. Since 29 Nov (later), that pick keeps to the frame the look sees: an extended-art, etched or full-art copy isn't traded for its regular twin ([scanner.md](scanner.md), "Special frames"). In an exact scan the printing marked "Looks closest", when the scanner can't settle it, is now picked the same way ([scanner.md](scanner.md), "Fast printing").
 
 The set symbol (since 28 Nov 2026): when the printing look, which reads mostly the set symbol, is well ahead of the next printing, it settles the printing by itself (Wrong printing changes it); otherwise the list scrolls to the one marked "Looks closest". With the finish at Proxy the art may be a little off and still name the card.
@@ -402,11 +404,14 @@ first. A project is saved to the account and changes save a moment after each ed
 Redo (Ctrl or Cmd Z).
 
 Since 7 Dec 2026 the builder uses the whole window, laid out like a design tool: the cards and the
-card back on the left, the sheet in the middle and the layout on the right, with the sheet and the
-layout staying in view while the cards scroll. It needs about 1,060 px beside the rail, so from
-about 1180 px wide with the rail slim (as the builder opens) or 1350 px with it full; narrower it
-keeps two columns (cards then layout, the sheet beside them), and a phone shows the sheet first.
-The sheet is sized to fit the window.
+card back on the left, the sheet in the middle and the layout on the right. Since 10 Dec 2026 the
+desktop builder is a viewport-locked workbench with no outer page scroll: each pane scrolls cleanly
+under its fixed heading, the sheet scales to its exact stage box, narrower laptops switch one side
+pane between Cards and Layout instead of stacking Layout under the cards, and phones keep ordinary
+document scroll with the sheet on top. Layout's settings are grouped into five tabs (Sheet, Backs,
+Cutter, Quality, Profiles) with one "?" help button per tab instead of long accordions, and the
+sheet preview renders the exact PDF page orientation, sheet labels, registration marks and turn-over
+feed directions from the same code that writes the PDF.
 
 Since 8 Dec 2026, from Bryan's feedback on picking cards: every picture has a magnifier (in the
 picker, on each card line, on the card back) that opens a close look with + and −, the sharper copy
@@ -482,13 +487,17 @@ said instead of a switch that changed nothing.
   overnight, and what to change, in order, when a cut doesn't go through; each SCM front's
   label (project, date, sheet, template) runs between the marks.
 - **Backs.** The outer cards' backs reach 2 mm further past the sheet's outside edges (Layout,
-  Bleed), so a back that shifts on the second pass through the printer shows no white there. On a
-  sheet whose backs print upside down (landscape on the long edge), the preview and the print
-  dialog say why, and how to put a printed sheet back with no duplex printer. Turned over by hand
-  (other end first), a landscape sheet's backs land behind their fronts upright. Since 9 Dec 2026
-  every front whose backs follow (Fronts and backs, Fronts with backs still to print, the
-  alignment test) says how to turn it in its bottom margin, duplex on the long or short edge too,
-  small enough to fit Letter's 4.7 mm.
+  Sheet), so a back that shifts on the second pass through the printer shows no white there. Turned
+  over by hand (other end first), a landscape sheet prints turned to portrait so backs land behind
+  their fronts upright. Every front whose backs follow (Fronts and backs, Fronts with backs still to
+  print, the alignment test) prints turn-over directions in the margin (falling back to the left or
+  top margin on tight duplex sheets or Cameo 5 Alpha 4-mark sheets), with a switch in Layout → Backs
+  (`Print turn-over directions on fronts`), a warning when a tight margin or 4-mark scan band leaves
+  no room, a direct Duplex alignment test PDF button, and a visual rear-feed flip diagram showing
+  whether the corner square (■) end goes in first or last (also shown in the print dialog and as a
+  one-line cue when previewing Backs). The Silhouette cutting steps in Cutter (folded behind one
+  disclosure) also cover blade depth 5–6 for thick card stock, peeling a sticky mat face-down away
+  from cards so they stay flat, and Cameo 5 Alpha's Electrostatic Mat.
 - **Print profiles.** Save the settings as a named profile with the printer, paper and the
   printer's own settings in your words; use one on a project, update it, or make it the default
   new projects start with.
@@ -515,6 +524,10 @@ said instead of a switch that changed nothing.
   Shared names and pictures' words go through the public text filter, an upload's file name isn't
   shown, every shared project has a Report link (`/print/s/<token>/report`), and a new link ends
   the old one.
+
+The scanner learns a project's MPC Autofill images when it's saved (since 10 Dec 2026): their art
+is embedded on the server and kept as numbers only, for that account's scanner alone, so the
+printed proxies scan as proxies of their cards (see Scanner).
 
 Where MPC Autofill's images come from: it makes none. It indexes about 280 community Google Drive
 folders (6 Dec 2026), most of them cards rebuilt from clean frames, text and art (Proxyshop,

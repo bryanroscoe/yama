@@ -81,7 +81,7 @@ fn bad(msg: impl Into<String>) -> AppError {
 /// Yama's own scan of the Magic card back, as a picture's id (types.ts `YAMA_PICTURES`).
 pub const SCANNED_MAGIC_BACK: &str = "magic-back";
 
-fn is_drive_id(s: &str) -> bool {
+pub(crate) fn is_drive_id(s: &str) -> bool {
     (20..=80).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
@@ -251,7 +251,7 @@ pub const SETTINGS: &[&str] = &[
     "bleed", "bleedFill", "guides", "marginMarks", "guideStyle", "guideColor", "guideWidth", "guideLength", "guidesOnBacks", "registration", "scmMarks", "scmBorderless", "scmClearCorners",
     "registrationInset", "flip", "backRotate", "backOuterBleed", "cutMaterial", "cutDepth", "cutForce", "cutSpeed", "cutPasses", "dfcBacks", "dpi", "upscale",
     "prefer", "imageOrder", "avoidStamp", "coverStamp", "brightness", "contrast", "saturation", "gamma", "pictureQuality", "profileId", "sort", "skip",
-    "roundCorners", "pageLabels", "cardBack",
+    "roundCorners", "pageLabels", "feedNotes", "cardBack",
 ];
 
 /// Settings as stored: Yama's own settings only, each flat, short and plain (numbers, booleans,
@@ -541,6 +541,7 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
     for image in mpc_images(doc) {
         sqlx::query("INSERT OR IGNORE INTO print_image_uses (project_id, image_id) VALUES (?, ?)").bind(id).bind(image).execute(&mut *tx).await?;
     }
+    crate::scan_mpc::prune_unreferenced(&mut *tx).await?;
     // Read back inside the transaction: the answer is this save, not one made just after it.
     let saved: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_projects WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
     tx.commit().await?;
@@ -548,7 +549,13 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
 }
 
 pub async fn delete(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<bool> {
-    Ok(sqlx::query("DELETE FROM print_projects WHERE id = ? AND owner_id = ?").bind(id).bind(owner).execute(pool).await?.rows_affected() > 0)
+    let mut tx = pool.begin().await?;
+    let deleted = sqlx::query("DELETE FROM print_projects WHERE id = ? AND owner_id = ?").bind(id).bind(owner).execute(&mut *tx).await?.rows_affected() > 0;
+    if deleted {
+        crate::scan_mpc::prune_unreferenced(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(deleted)
 }
 
 async fn list_route(State(st): State<AppState>, CurrentUser(user): CurrentUser) -> AppResult<Json<Value>> {
@@ -575,7 +582,19 @@ async fn put_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, P
     let name = clean_title(body.name.as_ref());
     let base = if body.version <= 0 { Base::New } else { Base::Version(body.version) };
     let deck = body.deck_id.filter(|d| d.len() <= 64);
-    Ok(Json(save(&st.pool, &user.id, &id, &name, &doc, copies, base, deck.as_deref()).await?))
+    let saved = save(&st.pool, &user.id, &id, &name, &doc, copies, base, deck.as_deref()).await?;
+    // Its MPC images, for the scanner to know these proxies by their art (scan_mpc.rs). Best
+    // effort: the project is saved whatever happens here.
+    if st.cfg.scan_mpc {
+        // Read from the project as stored, in one statement: a row is made only while the project
+        // (and its account) is still there.
+        match crate::scan_mpc::enqueue_project(&st.pool, &user.id, &id).await {
+            Ok(0) => {}
+            Ok(_) => crate::scan_mpc::nudge(),
+            Err(e) => tracing::warn!(error = %format!("{e:#}"), "couldn't queue a print project's MPC images for the scanner"),
+        }
+    }
+    Ok(Json(saved))
 }
 
 async fn delete_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>) -> AppResult<Json<Value>> {
