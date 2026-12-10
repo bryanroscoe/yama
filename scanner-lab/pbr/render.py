@@ -681,11 +681,22 @@ def _is_temp(name: str) -> bool:
     return TEMP_NAME.fullmatch(name) is not None
 
 
+def _is_our_spec(path: Path) -> bool:
+    if not path.is_file() or path.is_symlink():
+        return False
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return False
+    return isinstance(data, dict) and data.get("generator") == "yama-pbr-render"
+
+
 def _ours(out: Path) -> list:
-    """The files in `out` this tool wrote: the manifest, dataset spec, `scene_NNNNNN.jpg` /
+    """The files in `out` this tool wrote: the manifest, its `dataset.json`, `scene_NNNNNN.jpg` /
     `crop_NNNNNN.jpg` images and its own temp files, matched by exact name. Anything else is untouched."""
     return [p for p in out.iterdir() if p.is_file() and not p.is_symlink()
-            and (p.name in (LABELS, DATASET_META) or IMAGE_NAME.fullmatch(p.name) or _is_temp(p.name))]
+            and (p.name == LABELS or (p.name == DATASET_META and _is_our_spec(p))
+                 or IMAGE_NAME.fullmatch(p.name) or _is_temp(p.name))]
 
 
 def read_manifest(out: Path) -> dict:
@@ -724,6 +735,8 @@ def prepare_output(out: Path, overwrite: bool = False, resume: bool = False, spe
             _write_text_atomic(out / DATASET_META, json.dumps(spec, sort_keys=True) + "\n")
         return {}
     if overwrite:
+        if (out / DATASET_META).exists() and not _is_our_spec(out / DATASET_META):
+            raise SystemExit(f"refusing --overwrite: {out / DATASET_META} was not written by pbr.render")
         for p in _ours(out):
             p.unlink()
         if spec is not None:
@@ -731,9 +744,19 @@ def prepare_output(out: Path, overwrite: bool = False, resume: bool = False, spe
         return {}
     if resume:
         meta_path = out / DATASET_META
-        if spec is not None:
-            if not meta_path.is_file():
+        if spec is not None and not meta_path.is_file():
+            has_data = (out / LABELS).exists() or any(
+                p.is_file() and not p.is_symlink() and IMAGE_NAME.fullmatch(p.name) for p in out.iterdir()
+            )
+            if has_data:
                 raise SystemExit(f"cannot resume {out}: missing {DATASET_META}")
+            for p in out.iterdir():
+                if p.is_file() and not p.is_symlink() and _is_temp(p.name):
+                    p.unlink()
+            _write_text_atomic(meta_path, json.dumps(spec, sort_keys=True) + "\n")
+            _write_text_atomic(out / LABELS, "")
+            return {}
+        if spec is not None:
             try:
                 existing = json.loads(meta_path.read_text())
             except json.JSONDecodeError as exc:
@@ -815,11 +838,14 @@ def main(argv=None):
         except json.JSONDecodeError:
             ov[k] = v
     out = Path(a.out)
+    dev = pick_device(a.device)
     spec = {
+        "generator": "yama-pbr-render",
         "version": 1,
         "count": n,
         "cards": [os.path.realpath(p) for p in paths],
         "seed": a.seed,
+        "device": dev.type,
         "size": [H, W],
         "work_scale": a.work_scale,
         "level": a.level,
@@ -831,7 +857,6 @@ def main(argv=None):
     }
     have = prepare_output(out, overwrite=a.overwrite, resume=a.resume, spec=spec)
     todo = [k for k in range(n) if k not in have]
-    dev = pick_device(a.device)
     cards = _Cycle(paths, n)   # capture k shows paths[k % len(paths)]; decoded inside, a chunk at a time
     t0 = time.time()
     _reject_symlink(out / LABELS)

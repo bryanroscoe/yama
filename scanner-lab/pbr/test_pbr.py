@@ -556,6 +556,27 @@ class Dataset(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_cli("--resume", count=4, cards=3)  # changed card list
         self.assertEqual((self.out / "labels.jsonl").read_bytes(), before)
+        with mock.patch.object(Rn, "pick_device", return_value=torch.device("mps")), self.assertRaises(SystemExit):
+            self.run_cli("--resume", count=4)           # changed rendering backend
+        self.assertEqual((self.out / "labels.jsonl").read_bytes(), before)
+
+    def test_overwrite_refuses_unrelated_dataset_json(self):
+        self.out.mkdir(parents=True, exist_ok=True)
+        (self.out / "dataset.json").write_bytes(b'{"project": "unrelated"}\n')
+        (self.out / "scene_000000.jpg").write_bytes(b"keep")
+        with self.assertRaises(SystemExit):
+            self.run_cli("--overwrite", count=1)
+        self.assertEqual((self.out / "dataset.json").read_bytes(), b'{"project": "unrelated"}\n')
+        self.assertEqual((self.out / "scene_000000.jpg").read_bytes(), b"keep")
+
+    def test_resume_recovers_after_interrupted_initial_spec_write(self):
+        self.out.mkdir(parents=True, exist_ok=True)
+        (self.out / ".pbr_tmp_crash01.json").write_bytes(b'{"partial": ')
+        (self.out / "notes.txt").write_bytes(b"keep")
+        self.run_cli("--resume", count=2)
+        self.assertEqual([r["id"] for r in self.rows()], [0, 1])
+        self.assertFalse(list(self.out.glob(".pbr_tmp_*")))
+        self.assertEqual((self.out / "notes.txt").read_bytes(), b"keep")
 
     def test_resume_keeps_valid_rows_and_fills_the_gaps(self):
         self.run_cli(count=4)
