@@ -371,6 +371,11 @@ span.pp-slot {
   width: 100%;
   background: var(--surface);
 }
+/* Its "?" stays on that heading's row. */
+.pp-panel .pp-group[open] > .details-help {
+  position: sticky;
+  top: 44px;
+}
 
 .pp-profile-bar {
   display: grid;

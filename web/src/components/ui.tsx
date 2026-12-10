@@ -88,7 +88,7 @@ export function Details({
   className?: string;
   /** Open when first shown, and opened again when it turns true. */
   open?: boolean;
-  /** The section's explanation, behind a "?" beside its label. */
+  /** The section's explanation, behind a "?" at the end of its label's row. */
   help?: ReactNode;
 }) {
   // Opened when first shown or when `open` turns true (a profile that turns a cutting machine on);
@@ -102,15 +102,13 @@ export function Details({
   }, [open]);
   return (
     <details ref={ref} className={`details-fold${className ? ` ${className}` : ""}`} open={first || undefined}>
-      <summary>
-        {label}
-        {help && (
-          // A press on the "?" or in its popover mustn't fold the section; a link in it still opens.
-          <span className="details-help" onClick={(e) => !(e.target as Element).closest("a") && e.preventDefault()}>
-            <HelpPopover label={label}>{help}</HelpPopover>
-          </span>
-        )}
-      </summary>
+      <summary>{label}</summary>
+      {/* Laid over the end of the summary's row, never inside it: a control in a summary folds it and muddles its name. Shown while open. */}
+      {help && (
+        <div className="details-help">
+          <HelpPopover label={label}>{help}</HelpPopover>
+        </div>
+      )}
       <div className="details-body">{children}</div>
     </details>
   );

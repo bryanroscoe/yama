@@ -764,13 +764,20 @@ a.choice-chip {
 .details-fold > summary:hover {
   color: var(--text);
 }
-/* The "?" beside a section's label (Details' `help`); its popover reads as text, not as the summary. */
+/* Details' `help`: the "?" laid over the right end of the summary's row, taking no room of its own.
+   Only the button takes presses; the rest of the row is still the summary's. */
 .details-help {
-  display: inline-flex;
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  height: var(--target);
+  margin-top: calc(-1 * var(--target));
+  pointer-events: none;
 }
-.details-help .help-pop-body {
-  cursor: auto;
-  user-select: text;
+.details-help .help-pop {
+  pointer-events: auto;
 }
 .details-body {
   display: grid;

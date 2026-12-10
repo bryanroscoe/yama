@@ -30,7 +30,7 @@ const press = (el: Element) => {
 };
 
 describe("Details with help", () => {
-  it("opens the help from its label and leaves the section as it was", () => {
+  it("keeps the summary to its label, with the help beside it", () => {
     act(() =>
       root.render(
         <Details label="Bleed" help={<p>Picture past the cut.</p>}>
@@ -38,16 +38,16 @@ describe("Details with help", () => {
         </Details>,
       ),
     );
-    const button = host.querySelector("summary button")!;
+    expect(host.querySelector("summary")!.textContent).toBe("Bleed");
+    expect(host.querySelector("summary button")).toBeNull();
+    const button = host.querySelector(".details-help button")!;
     expect(button.getAttribute("aria-label")).toBe("Help: Bleed");
     press(button);
     expect(host.querySelector('[role="note"]')?.textContent).toBe("Picture past the cut.");
     expect(details().open).toBe(false);
-    press(host.querySelector('[role="note"] p')!);
-    expect(details().open).toBe(false);
   });
 
-  it("still folds from the label, and lets a link in the help open", () => {
+  it("still folds from its label", () => {
     act(() =>
       root.render(
         <Details label="Cutting machine" open help={<a href="#discord">Discord</a>}>
@@ -55,8 +55,6 @@ describe("Details with help", () => {
         </Details>,
       ),
     );
-    press(host.querySelector("summary button")!);
-    expect(press(host.querySelector('[role="note"] a')!).defaultPrevented).toBe(false);
     expect(details().open).toBe(true);
     press(host.querySelector("summary")!);
     expect(details().open).toBe(false);

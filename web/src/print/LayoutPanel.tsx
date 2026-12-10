@@ -466,6 +466,7 @@ function CuttingHelp({ settings: s }: { settings: PrintSettings }) {
           </p>
         </>
       )}
+      {s.registration === "silhouette" && <p>My own layout needs Silhouette Studio's paid edition: Silhouette Card Maker's layout is easier.</p>}
       <p>
         Cut settings: start from Studio's setting for your paper, run Test Cut on a scrap, and raise the force or add a pass until it cuts cleanly. Saved with your print
         profile; log each try in the print log.
@@ -618,11 +619,8 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
         <Num label="Extra bleed on outer backs" value={s.backOuterBleed} onChange={field("backOuterBleed")} min={0} max={5} step={0.5} />
       </Details>
 
-      <Details
-        label="Cut guides"
-        className="pp-group"
-        help={s.registration === "scm" ? <p>Silhouette Card Maker's fronts print no guides or labels: the machine could take one for a mark. The backs can have them.</p> : undefined}
-      >
+      <Details label="Cut guides" className="pp-group">
+        {s.registration === "scm" && <p className="small dim">Silhouette Card Maker's fronts print no guides or labels: the machine could take one for a mark. The backs can have them.</p>}
         <Segmented label="On each card" value={s.guides} options={[["none", "None"], ["corners", "Corners"], ["lines", "Lines across"]]} onChange={field("guides")} />
         {s.guides !== "lines" && (
           <CheckRow checked={s.marginMarks} onChange={(e) => field("marginMarks")(e.target.checked)}>
@@ -661,7 +659,6 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
             <Num label="Marks' distance from the edge" value={s.registrationInset} onChange={field("registrationInset")} min={10} max={30} />
             <p className="small dim">
               In Silhouette Studio choose Type 1 marks, {s.registrationInset} mm in, length 0.35 in, thickness 0.039 in, then open the cutting template (Print, More files).
-              Needs Studio's paid edition: Silhouette Card Maker's layout is easier.
             </p>
           </>
         )}
