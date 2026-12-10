@@ -336,15 +336,23 @@ _HDRI_ROOMS: dict = {}
 _HDRI_ROOMS_MAX = 8
 
 
+def _device_key(device) -> tuple[torch.device, str]:
+    dev = torch.device(device)
+    if dev.type == "cuda" and dev.index is None:
+        dev = torch.device("cuda", torch.cuda.current_device())
+    return dev, str(dev)
+
+
 def _hdri_room(path, device, size: int, max_keys: int):
     """An HDRI file's equirectangular tensor on `device` and its key lights (host, unturned), processed
     once per file, device and map size (again only if the file changes; the eight most recent kept)."""
+    dev, dev_key = _device_key(device)
     p = str(path)
-    key = (p, os.path.getmtime(p), str(torch.device(device)), size, max_keys)
+    key = (p, os.path.getmtime(p), dev_key, size, max_keys)
     hit = _HDRI_ROOMS.pop(key, None)
     if hit is None:
-        t = torch.as_tensor(np.ascontiguousarray(cached_hdri(p)), device=device).permute(2, 0, 1)[None]
-        dirs, omega = map_dirs(size, device)
+        t = torch.as_tensor(np.ascontiguousarray(cached_hdri(p)), device=dev).permute(2, 0, 1)[None]
+        dirs, omega = map_dirs(size, dev)
         hit = (t, _hdri_keys(_turned(t, dirs, 0.0), dirs, omega, max_keys))
     _HDRI_ROOMS[key] = hit                      # most recent last
     while len(_HDRI_ROOMS) > _HDRI_ROOMS_MAX:

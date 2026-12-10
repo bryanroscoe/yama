@@ -311,10 +311,34 @@ class Rendering(unittest.TestCase):
                 a = Lt.hdri_environment([path, path, path], "cpu", turns=[0.0, 1.0, 2.5], gains=[1.0, 1.0, 2.0])
                 Lt.hdri_environment([path], "cpu", turns=[0.3])
             self.assertEqual(found.call_count, 1)
-            fresh = Lt.hdri_environment([eq], "cpu", turns=[1.0])   # an array: found in the turned map itself
-        np.testing.assert_allclose(a.key_dir[1, 0].numpy(), fresh.key_dir[0, 0].numpy(), atol=0.05)
+            dirs, omega = Lt.map_dirs(Lt.MAP_SIZE, "cpu")
+            t_eq = torch.as_tensor(np.ascontiguousarray(eq), device="cpu").permute(2, 0, 1)[None]
+            direct_keys = Lt._hdri_keys(Lt._turned(t_eq, dirs, 1.0), dirs, omega, 6)
+        np.testing.assert_allclose(a.key_dir[1, 0].numpy(), direct_keys[0][0], atol=0.05)
         np.testing.assert_allclose(a.key_rgb[2, 0].numpy(), 2 * a.key_rgb[0, 0].numpy(), rtol=1e-5)
         self.assertTrue(torch.isfinite(a.maps).all() and torch.isfinite(a.sh).all())
+
+    def test_hdri_room_cache_resolves_unindexed_cuda_device(self):
+        from pbr import lighting as Lt
+        with tempfile.TemporaryDirectory() as d:
+            eq = np.full((16, 32, 3), 0.3, np.float32)
+            path = str(Path(d) / "gpu.hdr")
+            self.assertTrue(cv2.imwrite(path, eq[..., ::-1]))
+            uploaded = []
+            real_as_tensor = Lt.torch.as_tensor
+
+            def fake_as_tensor(arr, device=None):
+                uploaded.append(str(device))
+                return real_as_tensor(arr, device="cpu")
+
+            Lt._HDRI_ROOMS.clear()
+            with mock.patch.object(Lt.torch.cuda, "current_device", side_effect=[0, 1]), \
+                 mock.patch.object(Lt.torch, "as_tensor", side_effect=fake_as_tensor), \
+                 mock.patch.object(Lt, "map_dirs", return_value=Lt.map_dirs(32, "cpu")):
+                Lt._hdri_room(path, "cuda", 32, 6)
+                Lt._hdri_room(path, "cuda", 32, 6)
+            Lt._HDRI_ROOMS.clear()
+            self.assertEqual(uploaded, ["cuda:0", "cuda:1"])
 
     def test_no_nans_or_infs_anywhere(self):
         cards = make_cards(8)
@@ -364,6 +388,10 @@ class Rendering(unittest.TestCase):
         np.testing.assert_array_equal(part.crop, whole.crop[[3, 1]])
         with self.assertRaises(ValueError):
             render_batch(cards, seed=8, device="cpu", size=SIZE, ids=[4])
+
+    def test_impossible_fit_raises(self):
+        with self.assertRaises(ValueError):
+            render_batch(make_cards(1), seed=1, device="cpu", size=SIZE, overrides={**CLEAN, "pitch": 100.0})
 
     def test_pick_device(self):
         self.assertIn(pick_device().type, {"cpu", "cuda", "mps"})
@@ -498,17 +526,42 @@ class Dataset(unittest.TestCase):
         self.run_cli("--overwrite", count=1)
         self.assertEqual([r["id"] for r in self.rows()], [0])
         self.assertEqual(sorted(p.name for p in self.out.iterdir()),
-                         sorted(["crop_000000.jpg", "labels.jsonl", "scene_000000.jpg", *theirs]))
+                         sorted(["crop_000000.jpg", "dataset.json", "labels.jsonl", "scene_000000.jpg", *theirs]))
         for name, data in theirs.items():                               # what we didn't write, untouched
             self.assertEqual((self.out / name).read_bytes(), data)
         with self.assertRaises(SystemExit):
             self.run_cli("--overwrite", "--resume")
 
+    def test_refuses_manifest_symlink(self):
+        target = self.d / "outside.txt"
+        target.write_bytes(b"precious")
+        self.out.mkdir(parents=True, exist_ok=True)
+        (self.out / "labels.jsonl").symlink_to(target)
+        for flag in ("--overwrite", "--resume"):
+            with self.assertRaises(SystemExit):
+                self.run_cli(flag, count=1)
+            self.assertEqual(target.read_bytes(), b"precious")
+            self.assertTrue((self.out / "labels.jsonl").is_symlink())
+
+    def test_resume_rejects_mismatched_dataset_without_rewriting_manifest(self):
+        self.run_cli(count=4)
+        before = (self.out / "labels.jsonl").read_bytes()
+        for bad in (
+            ("--resume",),                              # count=2 (default in run_cli) != 4
+            ("--resume", "--set", "foil=surge"),        # changed overrides
+        ):
+            with self.assertRaises(SystemExit):
+                self.run_cli(*bad, count=6 if bad == ("--resume",) else 4)
+            self.assertEqual((self.out / "labels.jsonl").read_bytes(), before)
+        with self.assertRaises(SystemExit):
+            self.run_cli("--resume", count=4, cards=3)  # changed card list
+        self.assertEqual((self.out / "labels.jsonl").read_bytes(), before)
+
     def test_resume_keeps_valid_rows_and_fills_the_gaps(self):
-        self.run_cli(count=3)
+        self.run_cli(count=4)
         full = {r["id"]: r for r in self.rows()}
         lines = (self.out / "labels.jsonl").read_text().splitlines()
-        # A crash: row 1 was never written, row 2's line is torn, an orphan temp file is left behind.
+        # A crash: row 1 was never written, row 2's line is torn, row 3 omitted, an orphan temp file is left behind.
         (self.out / "labels.jsonl").write_text(lines[0] + "\n" + lines[2][:40])
         (self.out / ".pbr_tmp_ab12cd.jpg").write_bytes(b"partial")
         (self.out / ".pbr_tmp_ef34gh.jsonl").write_bytes(b"partial")

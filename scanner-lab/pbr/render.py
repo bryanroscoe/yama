@@ -129,6 +129,10 @@ def fit_in_frame(q: dict, height: int, width: int, margin: float = 0.02, steps: 
                 and facing_failures(q) == 0):
             return
         q["distance"] = float(q["distance"]) * 1.06
+    raise ValueError(
+        f"cannot fit card in frame with front-facing coverage "
+        f"(pitch={q['pitch']}, yaw={q['yaw']}, roll={q['roll']})"
+    )
 
 
 def sample_params(rng: np.random.Generator, level: float, size, work_scale: float, have_textures: bool,
@@ -650,9 +654,27 @@ def whole_card_crop(scene: np.ndarray, quad: np.ndarray, size: int = 224, keep_a
 # ------------------------------------------------------------------------------------------- the CLI
 
 LABELS = "labels.jsonl"
+DATASET_META = "dataset.json"
 TMP_PREFIX = ".pbr_tmp_"      # every temp file this tool writes starts with it (and nothing else does)
 IMAGE_NAME = re.compile(r"(scene|crop)_\d{6,}\.jpg")
-TEMP_NAME = re.compile(re.escape(TMP_PREFIX) + r"[A-Za-z0-9_]+\.(jpg|jsonl)")
+TEMP_NAME = re.compile(re.escape(TMP_PREFIX) + r"[A-Za-z0-9_-]+\.(jpg|jsonl|json)")
+
+
+def _reject_symlink(path: Path) -> None:
+    if path.is_symlink():
+        raise SystemExit(f"refusing symlink: {path}")
+
+
+def _write_text_atomic(path: Path, text: str) -> None:
+    _reject_symlink(path)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=TMP_PREFIX, suffix=path.suffix or ".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def _is_temp(name: str) -> bool:
@@ -660,10 +682,10 @@ def _is_temp(name: str) -> bool:
 
 
 def _ours(out: Path) -> list:
-    """The files in `out` this tool wrote: the manifest, its `scene_NNNNNN.jpg` / `crop_NNNNNN.jpg` images
-    and its own temp files, matched by exact name. Anything else in the folder is never touched."""
+    """The files in `out` this tool wrote: the manifest, dataset spec, `scene_NNNNNN.jpg` /
+    `crop_NNNNNN.jpg` images and its own temp files, matched by exact name. Anything else is untouched."""
     return [p for p in out.iterdir() if p.is_file() and not p.is_symlink()
-            and (p.name == LABELS or IMAGE_NAME.fullmatch(p.name) or _is_temp(p.name))]
+            and (p.name in (LABELS, DATASET_META) or IMAGE_NAME.fullmatch(p.name) or _is_temp(p.name))]
 
 
 def read_manifest(out: Path) -> dict:
@@ -671,6 +693,7 @@ def read_manifest(out: Path) -> dict:
     line, a duplicate id or a row whose images are gone is dropped."""
     rows = {}
     path = out / LABELS
+    _reject_symlink(path)
     if not path.is_file():
         return rows
     for line in path.read_text().splitlines():
@@ -685,33 +708,47 @@ def read_manifest(out: Path) -> dict:
     return rows
 
 
-def prepare_output(out: Path, overwrite: bool = False, resume: bool = False) -> dict:
+def prepare_output(out: Path, overwrite: bool = False, resume: bool = False, spec: dict | None = None) -> dict:
     """Make `out` ready for a run and return the rows already done (empty unless resuming). A folder that
     already holds anything is refused unless `overwrite` (the old dataset's files are deleted) or `resume`
-    (its valid rows are kept, the manifest rewritten with only those)."""
+    (its valid rows are kept after verifying the dataset spec matches, the manifest rewritten with only those)."""
     if overwrite and resume:
         raise SystemExit("--overwrite and --resume don't go together")
+    if out.is_symlink():
+        raise SystemExit(f"refusing symlink: {out}")
     out.mkdir(parents=True, exist_ok=True)
+    _reject_symlink(out / LABELS)
+    _reject_symlink(out / DATASET_META)
     if not any(out.iterdir()):
+        if spec is not None:
+            _write_text_atomic(out / DATASET_META, json.dumps(spec, sort_keys=True) + "\n")
         return {}
     if overwrite:
         for p in _ours(out):
             p.unlink()
+        if spec is not None:
+            _write_text_atomic(out / DATASET_META, json.dumps(spec, sort_keys=True) + "\n")
         return {}
     if resume:
+        meta_path = out / DATASET_META
+        if spec is not None:
+            if not meta_path.is_file():
+                raise SystemExit(f"cannot resume {out}: missing {DATASET_META}")
+            try:
+                existing = json.loads(meta_path.read_text())
+            except json.JSONDecodeError as exc:
+                raise SystemExit(f"cannot resume {out}: invalid {DATASET_META}") from exc
+            if existing != spec:
+                raise SystemExit("cannot resume: dataset parameters do not match existing output")
         rows = read_manifest(out)
+        if spec is not None and any(k < 0 or k >= int(spec["count"]) for k in rows):
+            raise SystemExit("cannot resume: manifest contains capture ids outside count")
         for p in out.iterdir():
             if p.is_file() and not p.is_symlink() and _is_temp(p.name):   # a crashed run's partial files
                 p.unlink()
-        fd, tmp = tempfile.mkstemp(dir=out, prefix=TMP_PREFIX, suffix=".jsonl")
-        try:
-            with os.fdopen(fd, "w") as f:
-                for k in sorted(rows):
-                    f.write(json.dumps(rows[k]) + "\n")
-            os.replace(tmp, out / LABELS)
-        finally:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
+        _write_text_atomic(out / LABELS, "".join(json.dumps(rows[k]) + "\n" for k in sorted(rows)))
+        if spec is not None and not meta_path.exists():
+            _write_text_atomic(meta_path, json.dumps(spec, sort_keys=True) + "\n")
         return rows
     raise SystemExit(f"{out} is not empty: pass --overwrite to replace what is there or --resume to finish it")
 
@@ -778,11 +815,26 @@ def main(argv=None):
         except json.JSONDecodeError:
             ov[k] = v
     out = Path(a.out)
-    have = prepare_output(out, overwrite=a.overwrite, resume=a.resume)
+    spec = {
+        "version": 1,
+        "count": n,
+        "cards": [os.path.realpath(p) for p in paths],
+        "seed": a.seed,
+        "size": [H, W],
+        "work_scale": a.work_scale,
+        "level": a.level,
+        "crop": a.crop,
+        "crop_mode": a.crop_mode,
+        "hdri": os.path.realpath(a.hdri) if a.hdri else None,
+        "backgrounds": os.path.realpath(a.backgrounds) if a.backgrounds else None,
+        "overrides": ov,
+    }
+    have = prepare_output(out, overwrite=a.overwrite, resume=a.resume, spec=spec)
     todo = [k for k in range(n) if k not in have]
     dev = pick_device(a.device)
     cards = _Cycle(paths, n)   # capture k shows paths[k % len(paths)]; decoded inside, a chunk at a time
     t0 = time.time()
+    _reject_symlink(out / LABELS)
     with open(out / LABELS, "a") as lab:
         for s in range(0, len(todo), a.batch):
             idx = todo[s:s + a.batch]
