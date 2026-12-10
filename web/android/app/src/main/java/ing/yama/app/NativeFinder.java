@@ -90,6 +90,80 @@ final class NativeFinder {
      */
     static final int LOOP_PRIORITY = Thread.NORM_PRIORITY;
 
+    // Pacing (Dec 2026 glare audit: in a 6-minute Pixel session the live loop, finding on every
+    // frame the camera delivered, went from 11.3 to 79.5 ms a find and the art read from 46.9 to
+    // 146.1 ms as the phone heated). The loop now keeps to a target rate, stretched as the phone
+    // reports heat (PowerManager's thermal status, Android 10 on), and passes over a frame that
+    // looks the same as the last one found while nobody is waiting for a new one. The thread's
+    // priority stays NORM (above).
+
+    /** The least time from one frame's find to the next, ms: about 20 a second when the phone is cool. */
+    static final long FRAME_GAP_MS = 50;
+    /** PowerManager.THERMAL_STATUS_MODERATE, _SEVERE, _CRITICAL (2, 3, 4; the constants are Android 10 on). */
+    static final int THERMAL_MODERATE = 2;
+    static final int THERMAL_SEVERE = 3;
+    static final int THERMAL_CRITICAL = 4;
+    /** The thermal status is asked this often, ms. */
+    static final long THERMAL_EVERY_MS = 1000;
+    /** A frame whose luminance differs from the last found by at most this (mean of a 16 × 16 grid, 0 to 255) is still. */
+    static final double STILL_DIFF = 1.5;
+    /** A still frame is passed over for at most this long, ms: the finder still looks now and then. */
+    static final long STILL_MAX_MS = 400;
+    /** The still-frame grid's side. */
+    static final int STILL_GRID = 16;
+
+    /** The least gap between finds at this thermal status: longer as the phone heats. */
+    static long frameGapMs(int thermal) {
+        if (thermal >= THERMAL_CRITICAL) return 333;
+        if (thermal >= THERMAL_SEVERE) return 200;
+        if (thermal >= THERMAL_MODERATE) return 100;
+        return FRAME_GAP_MS;
+    }
+
+    /** A 16 × 16 grid of the luminance of a `w` × `h` RGBA frame, for telling a still frame. */
+    static float[] stillSignature(byte[] rgba, int w, int h) {
+        float[] out = new float[STILL_GRID * STILL_GRID];
+        for (int j = 0; j < STILL_GRID; j++) {
+            int y = Math.min(h - 1, (int) ((j + 0.5) * h / STILL_GRID));
+            for (int i = 0; i < STILL_GRID; i++) {
+                int x = Math.min(w - 1, (int) ((i + 0.5) * w / STILL_GRID));
+                int k = (y * w + x) * 4;
+                out[j * STILL_GRID + i] = 0.299f * (rgba[k] & 0xff) + 0.587f * (rgba[k + 1] & 0xff) + 0.114f * (rgba[k + 2] & 0xff);
+            }
+        }
+        return out;
+    }
+
+    /** Whether two signatures are the same view: the mean difference at most STILL_DIFF. */
+    static boolean still(float[] a, float[] b) {
+        if (a == null || b == null || a.length != b.length) return false;
+        double sum = 0;
+        for (int i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+        return sum / a.length <= STILL_DIFF;
+    }
+
+    /** Any thread: the phone's thermal status (PowerManager's, 0 none), or null where it can't say. */
+    private volatile java.util.function.IntSupplier thermalSource;
+    /** The loop's: the thermal status last asked, and when. */
+    private volatile int thermal;
+    private long thermalAt;
+    /** Frames passed over as still since the loop started, for `status`. */
+    private volatile int stillSkips;
+    /** The loop's current gap between finds, ms, for `status`. */
+    private volatile long gapMs = FRAME_GAP_MS;
+    /** Guarded by `lock`: readers waiting in `take` for a new frame. */
+    private int waiting;
+
+    /** Where the loop reads the phone's thermal status (Android 10 on); null reads none. */
+    void setThermalSource(java.util.function.IntSupplier source) {
+        thermalSource = source;
+    }
+
+    /** The thermal status last read, the gap between finds now (ms), and frames passed over as still. */
+    long[] pacing() {
+        return new long[] { thermal, gapMs, stillSkips };
+    }
+
     // The loop's own: frame times for `status` (the find, scaling the camera's frame for it,
     // waiting for the camera to deliver one, and waiting for a region being cut from the last).
     private final double[] recent = new double[30];
@@ -439,6 +513,8 @@ final class NativeFinder {
             frameCount = 0;
             firstAt = 0;
         }
+        stillSkips = 0;
+        thermalAt = 0;
         running = true;
         int mine = ++loopGen;
         Thread t = new Thread(() -> loop(mine, mineFinder), "yama-card-finder");
@@ -481,8 +557,29 @@ final class NativeFinder {
         // From the end of the last frame's work: a camera that delivers nothing for a while is
         // timed whole, across the 250 ms waits.
         long waitFrom = 0;
+        // The last frame found: its signature and when (for passing over still frames).
+        float[] lastSig = null;
+        long lastFindAt = 0;
         try {
             while (running && mine == loopGen) {
+                long now = System.nanoTime();
+                java.util.function.IntSupplier src = thermalSource;
+                if (src != null && (thermalAt == 0 || now - thermalAt >= THERMAL_EVERY_MS * 1_000_000L)) {
+                    thermalAt = now;
+                    try {
+                        thermal = src.getAsInt();
+                    } catch (RuntimeException e) {
+                        thermal = 0;
+                    }
+                    gapMs = frameGapMs(thermal);
+                }
+                // Paced: no sooner than the gap after the last find.
+                long due = lastFindAt + gapMs * 1_000_000L;
+                if (lastFindAt != 0 && now < due) {
+                    Thread.sleep(Math.max(1, (due - now) / 1_000_000L));
+                    waitFrom = 0;
+                    continue;
+                }
                 Runnable want = wantFrames;
                 if (want != null) want.run();
                 if (waitFrom == 0) waitFrom = System.nanoTime();
@@ -506,6 +603,19 @@ final class NativeFinder {
                 }
                 ScannerFrames.toRgba(f, 0, 0, uw, uh, w, h, into, 0);
                 double convertMs = (System.nanoTime() - taken) / 1e6;
+                // The same view as the last frame found, with nobody waiting for a new one and no
+                // reset asked: passed over (its last result stands), for a while.
+                float[] sig = stillSignature(into, w, h);
+                boolean nobodyWaits;
+                synchronized (lock) {
+                    nobodyWaits = waiting == 0 && last != null && last.width == w && last.height == h;
+                }
+                if (nobodyWaits && !resetPending && still(sig, lastSig) && taken - lastFindAt < STILL_MAX_MS * 1_000_000L) {
+                    stillSkips++;
+                    continue;
+                }
+                lastSig = sig;
+                lastFindAt = taken;
                 CardFinder.Result r;
                 if (resetPending) {
                     resetPending = false;
@@ -618,10 +728,15 @@ final class NativeFinder {
     Snapshot take(long after, long timeoutMs, int header) throws InterruptedException {
         long until = System.currentTimeMillis() + timeoutMs;
         synchronized (lock) {
-            while (running && (last == null || last.seq <= after)) {
-                long left = until - System.currentTimeMillis();
-                if (left <= 0) return null;
-                lock.wait(left);
+            waiting++;
+            try {
+                while (running && (last == null || last.seq <= after)) {
+                    long left = until - System.currentTimeMillis();
+                    if (left <= 0) return null;
+                    lock.wait(left);
+                }
+            } finally {
+                waiting--;
             }
             if (last == null || last.seq <= after) return null;
             Snapshot s = last;

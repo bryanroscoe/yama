@@ -74,7 +74,7 @@ import { worthReading } from "./quality";
 import { pickHeldQuad, sameHeldCard } from "./heldCard";
 import { VersionLine } from "../version";
 import { ScanSettings, SettingsIcon, usePinchZoom, useSheetDrag } from "./sheet";
-import type { OcrEngine, Quad, RgbaImage, ScanCandidate, ScanCatalog, ScanResult } from "./types";
+import type { OcrEngine, Point, Quad, RgbaImage, ScanCandidate, ScanCatalog, ScanResult } from "./types";
 import "./scanner.css";
 import { copyWords, shortDate, treatmentLabel, usd } from "@yama/core";
 import { Button, CardThumb, Dialog, ErrorText, Field } from "../components/ui";
@@ -1427,6 +1427,10 @@ function ScannerScreen({
       if (st?.convertMs != null) timing.detail.finder_convert_ms = st.convertMs;
       if (st?.waitMs != null) timing.detail.finder_wait_ms = st.waitMs;
       if (st?.cutWaitMs != null) timing.detail.finder_cut_wait_ms = st.cutWaitMs;
+      // Its pacing (NativeFinder): the phone's thermal status, the gap between finds, frames passed over as still.
+      if (st?.thermal != null) timing.detail.finder_thermal = st.thermal;
+      if (st?.gapMs != null) timing.detail.finder_gap_ms = st.gapMs;
+      if (st?.stillSkips != null) timing.detail.finder_still_skips = st.stillSkips;
       if (st?.copyMs != null) timing.detail.camera_copy_ms = st.copyMs;
     }
     if (nativeFinderFailedRef.current) timing.detail.finder_fallback = nativeFinderFailedRef.current.slice(0, 120);
@@ -1673,6 +1677,17 @@ function ScannerScreen({
   /** The sheen of the card being looked for (foil.ts), frame by frame until it's named. */
   const sheenWatch = useRef(new SheenWatch());
   const glareNow = useRef({ glary: false, hint: false });
+  /** The glare mark last sent to the app's own outline (CardOutlineView), so it's sent only when it changes. */
+  const nativeGlare = useRef<[number, number] | null>(null);
+  const markNativeGlare = (at: Point | null) => {
+    const was = nativeGlare.current;
+    // (Moved under a tenth of a card's width or so: the same corner, not sent again.)
+    if (!at && !was) return;
+    if (at && was && Math.hypot(at[0] - was[0], at[1] - was[1]) < 20) return;
+    nativeGlare.current = at ? [at[0], at[1]] : null;
+    const native = nativeCam.current;
+    if (native && nativeDrawingRef.current) void native.setFinder({ glare: nativeGlare.current }).catch(() => undefined);
+  };
   /** The most haze (glare.ts) on the card being looked for, for its timing record. */
   const hazePeak = useRef(0);
   /** The flashlight on for a card the scanner struggles with (glare.ts), and when it went on. */
@@ -1735,6 +1750,7 @@ function ScannerScreen({
     glareWatch.current.reset();
     hazePeak.current = 0;
     outlines.glareAt = null;
+    markNativeGlare(null);
     restoreExposure();
     glareNow.current = { glary: false, hint: false };
     // (So a flashlight the person turned back on after it went off is known to be theirs.)
@@ -3537,7 +3553,10 @@ function ScannerScreen({
           // A tilted outline or a match that still needs a title also keeps recovery active.
           else seeking(glare, !artUnknown && artMayName && (top.score >= LOCK_ONCE || leading), r.sheen ?? null, r.haze ?? 0);
           // Glare said ("tilt it"): the outline marks the corner of the card nearest the most of it.
-          outlines.glareAt = !faceDown && glareNow.current.hint && r.glareCorner != null ? toVideo(r.quad)[r.glareCorner]! : null;
+          const glareCorner = !faceDown && glareNow.current.hint && r.glareCorner != null ? r.glareCorner : null;
+          outlines.glareAt = glareCorner != null ? toVideo(r.quad)[glareCorner]! : null;
+          // The app's own outline too, in its finder's frame pixels (the frame read here).
+          if (handed) markNativeGlare(glareCorner != null ? r.quad[glareCorner]! : null);
           // A strong match decides by art, unless another card scores close to it. Otherwise the
           // title is read first (Bryan, 15 Nov 2026: no Star Trek card scanned; their art isn't in
           // the bundle, so lookalikes scored 0.5 to 0.8 and the scanner named them, or waited on
