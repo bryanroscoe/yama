@@ -179,6 +179,9 @@ command-line tool for imports, invites and account management. As a server it ha
   bundle's own model (tract, in process) and keeps only the vectors (`server/src/scan_art.rs`).
   Beside it, the printing look's vectors: each printing picture of an artwork several printings
   share, embedded once per look model the same way the phone would (`server/src/scan_look.rs`).
+  And MPC proxies' art (`server/src/scan_mpc.rs`): the MPC Autofill images in each account's print
+  projects and MPC Autofill's card backs, fetched one at a time from `img.mpcautofill.com`, embedded
+  the same way and kept only as vectors and their names.
   The scanner's models themselves are downloaded once from GitHub releases and checked against
   pinned SHA-256 sums: ManaVault's bundle, and Yama's own query model from this repository's
   `scanner-art-…` releases (`server/src/scan.rs`). Phones get them from the server, never GitHub.
@@ -4371,6 +4374,46 @@ and settles it by art; switching back unsettles an art-only printing. Timing rec
 Web and one server constant; no schema change. The rest of [the plan](docs/plans/proxy-scanning.md)
 (a photo for a proxy no printing looks like, hints in mixed piles) waits on Bryan's four decisions
 there. Details: [docs/scanner.md](docs/scanner.md#proxies-the-art-decides-2026-11-28).
+
+### MPC proxies known by their art, and proxy cues on the collector line (10 December 2026)
+
+A proxy printed from MPC Autofill is usually a card rebuilt with another artist's art or an
+extended frame, so the bundle's gallery may not know it. The server now embeds the art box of each
+MPC Autofill image an account's print projects use (tier 1) and of MPC Autofill's card backs
+(tier 2) with the bundle's own embedding graph, in process (tract, as `scan_art.rs`), and keeps only
+the vector, the image's Google Drive id and frame (`mpc_embeddings`, keyed by the id and the
+bundle's model, so a new bundle embeds again); a catalog card back's row also keeps MPC Autofill's
+name, maker and tags for it. A project's own words for an image (its card name, maker and tags) are
+never kept on that shared, ownerless row: the supplement reads them from the asking account's own
+projects. Deleting an account drops every non-catalog row no remaining project names; a catalog
+sync that lists an image a project queued in another frame takes the catalog's frame and makes its
+vector again. No image is stored: each is fetched from
+`img.mpcautofill.com` (its small thumbnail, the one the print pages show), decoded in memory and
+dropped. The fetcher waits 150 ms between requests, sends Yama's User-Agent, stops a run on four
+unavailable answers in a row without charging the images, and a failed image waits an hour,
+doubling to a week, and is given up after five tries. Saving a print project queues its images;
+the scanner asking for the supplement queues anything missing. Tier 1 is private:
+`GET /api/scan/mpc-supplement` needs an account and reads only that account's print projects (the
+rule that nothing public exposes proxies); a card back only a project names stays there. Tier 2 is
+MPC Autofill's public catalog, the same for everyone: only rows its catalog sync marks
+(`in_catalog`) are served, and `GET /api/scan/mpc-backs` needs no account (the art worker fetches it like the bundle's
+files), is cached by an ETag and named in `/api/scan/bundle` as `mpc_backs`; `yama-server
+scan-mpc-backs` refreshes and embeds it by hand, and the job does daily. `YAMA_SCAN_MPC=0` turns
+the job off. The image client follows no redirect, reads each body in chunks up to 8 MB whatever
+`Content-Length` says, and decodes under `image::Limits` (6,000 px a side).
+
+On the phone, a person's own MPC face is scored beside the gallery and merged by score; with the
+finish at Proxy, or when no real printing's art comes close (a genuine match under 0.65 and over
+0.10 behind), a match files that printing as a proxy without reading its line; otherwise it's the
+real card, its line read. An answer for another embedding model or vector size than the gallery
+loaded is ignored. An MPC card back, known surely, is said before any card's art or title is
+accepted from that frame or photo ("MPC proxy card back — turn over to scan") and offers the Proxy
+finish. And stage 3 of the proxy plan: on a real card's
+collector line, "NOT FOR SALE", "PROXY" or "PLAYTEST", or a set and number that two reads agree
+name another card's or another artwork's printing, shows "This might be a proxy" with "File as a
+proxy"; it's a question, never a verdict, and a line naming another artwork's printing settles
+nothing: that check runs before every collector-line settlement (Card first's rows and the close-up
+too), from one exact crop, and a stamp read with it doesn't hide it. Details: [docs/plans/proxy-scanning.md](docs/plans/proxy-scanning.md).
 
 ### Old cards: no collector line to read (28 November 2026)
 

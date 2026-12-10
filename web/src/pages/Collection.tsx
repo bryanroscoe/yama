@@ -1400,6 +1400,7 @@ export function ScanToCollection({ containers, onClose }: { containers: Containe
           finish={finish}
           foilBySheen={foilBySheen}
           onFinish={changeFinish}
+          onProxyFinish={() => setFinish("proxy")}
           onPrinting={setPrinting}
           controls={controls}
           settings={settings}

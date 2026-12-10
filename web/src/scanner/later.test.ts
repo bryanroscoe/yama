@@ -44,4 +44,23 @@ describe("a provisional row", () => {
     expect(r.pick(p("a"))).toBe(false);
     expect(r.open).toBe(false);
   });
+
+  it("keeps a proxy cue, upgrades stamps to contradicting lines, and passes asProxy through pick", () => {
+    const r = new Provisional({ name: "Arcane Signet", confidence: 0.9, method: "art" }, 1, true, (x, how, asProxy) => ({
+      name: x.name,
+      scryfall_id: x.scryfall_id,
+      confidence: 0.9,
+      method: "art",
+      ...(asProxy ? { finish: "proxy" as const } : how === "price" ? { byPrice: true } : {}),
+    }));
+    r.flagProxy({ kind: "stamp", text: "NOT FOR SALE" });
+    expect(r.state.proxyCue).toEqual({ kind: "stamp", text: "NOT FOR SALE" });
+    // A second stamp doesn't replace the first, while a contradicting line cue upgrades it.
+    r.flagProxy({ kind: "stamp", text: "PROXY" });
+    expect(r.state.proxyCue).toEqual({ kind: "stamp", text: "NOT FOR SALE" });
+    r.flagProxy({ kind: "line", set: "woc", number: "145", name: "Sol Ring", other: "card" });
+    expect(r.state.proxyCue).toEqual({ kind: "line", set: "woc", number: "145", name: "Sol Ring", other: "card" });
+    expect(r.pick(p("b"), true)).toBe(true);
+    expect(r.state.filed?.finish).toBe("proxy");
+  });
 });

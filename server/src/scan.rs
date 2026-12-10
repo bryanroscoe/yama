@@ -1037,6 +1037,18 @@ struct BundleInfo {
     /// The capabilities of this app's `can` the server knew and listed options by, so the app can
     /// tell a name this server predates from one it was refused on.
     can: Vec<&'static str>,
+    /// MPC Autofill's card backs the scanner knows by their art (scan_mpc.rs), named by their hash
+    /// so a phone's cache keeps one per change; absent while none is embedded, and from servers
+    /// before 10 Dec 2026.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mpc_backs: Option<MpcBacks>,
+}
+
+#[derive(Serialize)]
+struct MpcBacks {
+    url: String,
+    bytes: u64,
+    rows: usize,
 }
 
 #[derive(Serialize)]
@@ -1149,6 +1161,7 @@ async fn bundle_info(State(st): State<AppState>, _user: CurrentUser, Query(q): Q
         constants,
         models,
         can,
+        mpc_backs: crate::scan_mpc::backs_info(&st.pool).await.map(|(url, bytes, rows)| MpcBacks { url, bytes, rows }),
     }))
 }
 

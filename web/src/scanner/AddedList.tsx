@@ -12,6 +12,7 @@ import { historyLine, ReserveMark } from "../components/ReserveList";
 import { RatingCredit, RatingMark } from "../components/RatingMark";
 import { filedFinish, priceFor, pricesOf } from "./price";
 import { laterLabel } from "./later";
+import { cueWords } from "./proxyCues";
 import { printingOptions } from "./printings";
 import { removeFix, treatmentOf, type Added, type Finish, type Fix } from "./session";
 import { ActionBar, Button, CardThumb, DialogHead, ErrorText, Field, Loading, Segmented, ZoomableCard } from "../components/ui";
@@ -277,7 +278,17 @@ function LaterRow({ a, onOpen }: { a: Added; onOpen?: AddedListProps["onOpen"] }
             {a.copies > 1 ? ` ${a.copies} copies.` : ""}
             {a.auto ? " Added by Keep adding." : ""}
           </span>
+          {later.state.proxyCue && a.wanted !== "proxy" && (
+            <span className="small">
+              <strong>This might be a proxy.</strong> {cueWords(later.state.proxyCue)}
+            </span>
+          )}
           <div className="scan-added-actions">
+            {later.state.proxyCue && a.wanted !== "proxy" && later.state.options?.[0] && (
+              <Button size="small" onClick={() => later.pick(later.state.options![0]!, true)}>
+                File as a proxy
+              </Button>
+            )}
             {later.state.phase === "finding" && (
               <Button size="small" onClick={() => setPicking((x) => !x)}>
                 {picking ? "Let the scanner find it" : "Pick it now"}
@@ -306,11 +317,26 @@ function LaterCard({ a, onClose }: { a: Added; onClose: () => void }) {
         </div>
         <div className="scan-big-info">
           <p className="scan-big-printing">{laterLine(a)}</p>
+          {later.state.proxyCue && a.wanted !== "proxy" && (
+            <p className="scan-note">
+              <strong>This might be a proxy.</strong> {cueWords(later.state.proxyCue)}
+            </p>
+          )}
           <p className="scan-note">{later.state.phase === "finding" ? "The scanner is still working it out from what it saw. Tap the printing below if you know it." : "Tap your printing below."}</p>
         </div>
       </div>
       <LaterChoices a={a} />
       <ActionBar align="end">
+        {later.state.proxyCue && a.wanted !== "proxy" && later.state.options?.[0] && (
+          <Button
+            onClick={() => {
+              later.pick(later.state.options![0]!, true);
+              onClose();
+            }}
+          >
+            File as a proxy
+          </Button>
+        )}
         <Button
           variant="outline"
           danger
