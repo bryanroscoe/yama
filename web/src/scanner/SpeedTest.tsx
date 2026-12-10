@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { ActionBar, Button } from "../components/ui";
 import { NATIVE_RUNTIME } from "./nativeModels";
 import { accelLine } from "./accel";
-import { speedSummary, type Alongside, type ConfigResult, type SpeedReport, type SpeedRole, type Stat } from "./speed";
+import { speedSummary, type Alongside, type ConfigResult, type LookResult, type SpeedReport, type SpeedRole, type Stat } from "./speed";
 import { deleteSpeedTests, runSpeedTest, saveSpeedTest, speedTestCount, type SpeedProgress } from "./speedRun";
 
 const ROLE_NAME: Record<SpeedRole, string> = { yours: "Your models", defaults: "The defaults", faster: "The faster ones", before: "The models before" };
@@ -38,6 +38,12 @@ export function accelLines(r: Pick<SpeedReport, "configs">): string[] {
     const a = accelLine(c.accel?.art);
     return d || a ? [`${configName(c)}: card finder ${d ?? "not said"} Art model ${a ?? "not said"}`] : [];
   });
+}
+
+/** Where the printing look ran, in words (accel.ts), for under the table; null when the report doesn't say. */
+export function lookAccelLine(look: Pick<LookResult, "accel"> | null | undefined): string | null {
+  const line = accelLine(look?.accel);
+  return line ? `Printing look: ${line}` : null;
 }
 
 /** "The app's card finder matched the web view's on 32 of 32 frames, corners within 0.4 px." */
@@ -146,6 +152,7 @@ export function SpeedResult({ report }: { report: SpeedReport }) {
             : `Printing look (${look.label}): ${n(look.picture.median)} ms to compare a printing's picture, ${n(look.frame.median)} ms for a frame of the card.`}
         </p>
       )}
+      {lookAccelLine(look) && <p className="scan-note">{lookAccelLine(look)}</p>}
       <p className="scan-note">
         Warming up: {ran.map((c) => `${configName(c).toLowerCase()} took ${secs(c.loadMs)} to load${c.downloaded ? " (with a download)" : ""}, then ${secs(c.firstFrameMs)} for the first frame`).join("; ")}
         {look && !look.error ? `; the look took ${secs(look.loadMs)} to load and ${secs(look.firstMs)} for its first card` : ""}.

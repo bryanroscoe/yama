@@ -12,7 +12,9 @@
 // scale. A GPU session that later fails (the device lost, even mid-run, out of memory on iOS
 // Safari's WebKit) or gives anything but numbers hands that run and every later one back to WASM,
 // which stays loaded for that, and the worker says so at once. Every tensor made for or got from
-// the GPU session is disposed, on every path.
+// the GPU session is disposed, on every path, including a run's late outputs after the device's
+// loss ended the wait for them. A session WebGPU took only part of is kept only if its warm-up, with
+// the device to itself, gave the GPU work (`computePasses`); otherwise it isn't a GPU session.
 //
 // The report has the Android app's shape (AcceleratorStatus.java, nativeCamera.ts): the tier running
 // (`gpu` or `cpu`; the app adds `npu`), the engine, the vendor, and every tier tried with why not.
@@ -235,11 +237,41 @@ export interface GpuOrt {
   vendor: string | null;
   /** Hear once if the GPU device is lost; told at once when it already has been. */
   onLost(listener: (why: string) => void): void;
+  /**
+   * How many compute passes the GPU device has been given so far (gpuRuntime.ts counts them): how a
+   * session WebGPU took only part of is checked to run any of it on the GPU at all.
+   */
+  computePasses?(): number;
 }
 
 /** The engine of a GPU session that runs part of its graph on onnxruntime-web's CPU. */
 export const ENGINE_WEBGPU_PART = "onnxruntime-web-webgpu+cpu";
 const PART_ON_CPU = "WebGPU can't run all of this model, so part of it runs on the CPU";
+/** A session compiled with the CPU fallback on whose warm-up gave the GPU no work: it isn't a GPU session at all. */
+export const NONE_ON_GPU = "WebGPU took none of this model: all of it would run on onnxruntime-web's CPU";
+/** A session compiled with the CPU fallback on, where nothing counts what the GPU was given. */
+export const UNCHECKED_PART = "where this model's parts run can't be checked";
+
+/**
+ * GPU runs under way in this worker (every session shares its one device), and the warm-up that has
+ * the device to itself while it counts what its own session gave the GPU (`alone`).
+ */
+const gpuRuns = new Set<Promise<unknown>>();
+let gpuAlone: Promise<void> | null = null;
+
+/** Run `fn` with no other GPU run under way in this worker: those running finish (or the device's loss ends the wait), and new ones wait. */
+async function alone<T>(fn: () => Promise<T>, wait: <U>(p: Promise<U>) => Promise<U>): Promise<T> {
+  while (gpuAlone) await gpuAlone;
+  let done!: () => void;
+  gpuAlone = new Promise<void>((r) => (done = r));
+  try {
+    await wait(Promise.allSettled([...gpuRuns]));
+    return await fn();
+  } finally {
+    gpuAlone = null;
+    done();
+  }
+}
 
 /** The GPU device was lost (gpuRuntime.ts says when). */
 class GpuLost extends Error {}
@@ -321,11 +353,16 @@ class Accelerated implements SessionLike {
       let handed: Record<string, TensorLike> | null = null;
       let out: Record<string, TensorLike> | null = null;
       let running: Promise<Record<string, TensorLike>> | null = null;
+      let race: Promise<Record<string, TensorLike>> | null = null;
       try {
+        // A warm-up counting what its session gives the GPU has the device to itself.
+        while (gpuAlone) await Promise.race([gpuAlone, this.lost]);
         handed = toGpu(feeds, this.gpuOrt.Tensor);
         running = g.run(handed);
         // A device lost mid-run may never answer: the loss ends the wait.
-        out = await Promise.race([running, this.lost]);
+        race = Promise.race([running, this.lost]);
+        gpuRuns.add(race);
+        out = await race;
         const back: Record<string, TensorLike> = {};
         let bad: string | null = null;
         for (const [name, t] of Object.entries(out)) {
@@ -340,6 +377,7 @@ class Accelerated implements SessionLike {
         // What a run cut short by the loss hands back later still goes.
         if (e instanceof GpuLost) running?.then(disposeAll, () => undefined);
       } finally {
+        if (race) gpuRuns.delete(race);
         disposeAll(handed);
         disposeAll(out);
       }
@@ -389,7 +427,11 @@ function toGpu(feeds: Record<string, unknown>, Tensor: TensorCtor): Record<strin
 
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
-/** Run twice and time the second (the first sets up the kernels); every output's values, copied, and every output let go. */
+/**
+ * Run twice and time the second (the first sets up the kernels); every output's values, copied, and
+ * every output let go, including those of a run whose wait `wait` cut short (the device lost): they
+ * go when that run hands them back.
+ */
 async function warmRun(
   session: SessionLike,
   feeds: Record<string, unknown>,
@@ -398,16 +440,23 @@ async function warmRun(
 ): Promise<{ values: ArrayLike<number>[]; ms: number }> {
   let first: Record<string, TensorLike> | null = null;
   let out: Record<string, TensorLike> | null = null;
+  /** The run being waited for, until its outputs are here. */
+  let pending: Promise<Record<string, TensorLike>> | null = null;
   try {
-    first = await wait(session.run(feeds));
+    pending = session.run(feeds);
+    first = await wait(pending);
+    pending = null;
     disposeAll(first);
     first = null;
     const t0 = clock();
-    out = await wait(session.run(feeds));
+    pending = session.run(feeds);
+    out = await wait(pending);
+    pending = null;
     const ms = clock() - t0;
     const values = ordered(out, session.outputNames).map((t) => Array.from(valuesOf(t)));
     return { values, ms };
   } finally {
+    pending?.then(disposeAll, () => undefined);
     disposeAll(first);
     disposeAll(out);
   }
@@ -454,11 +503,25 @@ export async function accelerate(opts: {
     g = await wait(creating);
     const engine = g.partOnCpu ? ENGINE_WEBGPU_PART : ENGINE_WEBGPU;
     warmFeeds = toGpu(opts.warm, gpu.Tensor);
-    const got = await warmRun(g, warmFeeds, clock, wait);
+    const feeds = warmFeeds;
+    const session = g;
+    // A session WebGPU took only part of may have been given none of it: its warm-up, with the device
+    // to itself, has to give the GPU work, or it isn't a GPU session (nor labelled one).
+    const given: { passes: number | null } = { passes: null };
+    const got = g.partOnCpu
+      ? await alone(async () => {
+          const before = gpu.computePasses?.();
+          const r = await warmRun(session, feeds, clock, wait);
+          const after = gpu.computePasses?.();
+          given.passes = before == null || after == null ? null : after - before;
+          return r;
+        }, wait)
+      : await warmRun(g, warmFeeds, clock, wait);
+    const passes = given.passes;
     // A device already lost (before anything listened) can still finish a run: it isn't used.
     const gone = lost.why();
     if (gone != null) throw new GpuLost(gone);
-    const why = disagreement(want.values, got.values, opts.floor ?? PARITY_FLOAT, opts.geometry === true);
+    const why = g.partOnCpu && passes == null ? UNCHECKED_PART : g.partOnCpu && passes === 0 ? NONE_ON_GPU : disagreement(want.values, got.values, opts.floor ?? PARITY_FLOAT, opts.geometry === true);
     if (why) {
       report.tried.push({ tier: "gpu", engine, ok: false, ms: round1(got.ms), reason: why });
     } else {

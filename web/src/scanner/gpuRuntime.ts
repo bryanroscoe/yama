@@ -5,10 +5,14 @@
 // here only means the CPU runs, as it does without a GPU.
 //
 // The GPU device is made here from the very adapter hardwareAdapter checked (not a software
-// fallback) and handed to onnxruntime-web, so its sessions run on that one, and its loss is watched
-// from the moment it exists. Each graph is compiled with the CPU fallback turned off first, so a
-// session called the GPU's runs all of its graph there; a graph WebGPU can't take all of is
-// compiled again with it on and says so (`partOnCpu`, accel.ts's ENGINE_WEBGPU_PART).
+// fallback) and handed to every session in its WebGPU execution provider's options (`{ name:
+// "webgpu", device }`: onnxruntime-web 1.31 picks a session's device from there, not from
+// env.webgpu.device), so its sessions run on that one, and its loss is watched from the moment it
+// exists. Each graph is compiled with the CPU fallback turned off first, so a session called the
+// GPU's runs all of its graph there; a graph WebGPU can't take all of is compiled again with it on
+// and says so (`partOnCpu`, accel.ts's ENGINE_WEBGPU_PART). The compute passes the device is given
+// are counted (`passCounter`), so accel.ts can check such a session gives the GPU any work at all
+// before calling it a GPU session.
 
 import { fetchPinned, GPU_CACHE, GPU_GLUE, GPU_RUNTIME, PinnedIntegrity } from "../ortWebgpu";
 import { hardwareAdapter, messageOf, type AdapterLike, type GpuOrt, type GpuSession, type TensorCtor } from "./accel";
@@ -42,6 +46,42 @@ const FEATURES = ["shader-f16", "subgroups"];
 
 interface DeviceLike {
   lost?: Promise<{ message?: string; reason?: string }>;
+  createCommandEncoder?: (...args: unknown[]) => { beginComputePass?: (...args: unknown[]) => unknown };
+}
+
+/**
+ * Counts the compute passes `device` is given from now on (every GPU kernel onnxruntime-web runs is
+ * one): its command encoders' `beginComputePass`, wrapped on this device alone. Null where the
+ * device has no command encoders to wrap (nothing can be counted).
+ */
+export function passCounter(device: DeviceLike): (() => number) | null {
+  const make = device.createCommandEncoder;
+  if (typeof make !== "function") return null;
+  let passes = 0;
+  device.createCommandEncoder = function (this: unknown, ...args: unknown[]) {
+    const encoder = make.apply(this === undefined ? device : this, args);
+    const begin = encoder?.beginComputePass;
+    if (typeof begin === "function") {
+      encoder.beginComputePass = function (this: unknown, ...a: unknown[]) {
+        passes += 1;
+        return begin.apply(this === undefined ? encoder : this, a);
+      };
+    }
+    return encoder;
+  };
+  return () => passes;
+}
+
+/**
+ * The session options for a graph on `device`: the WebGPU execution provider given that device
+ * (onnxruntime-web 1.31 takes a custom device only there), and with `strict`, no CPU fallback.
+ */
+export function sessionOptions(device: unknown, strict: boolean) {
+  return {
+    executionProviders: [{ name: "webgpu", device }],
+    graphOptimizationLevel: "all",
+    ...(strict ? { extra: { session: { disable_cpu_ep_fallback: "1" } } } : {}),
+  } as const;
 }
 
 /** A device on `adapter` with what onnxruntime-web asks for, as far as the adapter has it. */
@@ -94,28 +134,29 @@ async function start(): Promise<GpuOrt> {
     throw new Error(`WebGPU refused a device (${messageOf(e)})`);
   }
   const onLost = lossWatch(device);
+  const passes = passCounter(device);
   const ort = await import("yama-ort-webgpu");
   ort.env.wasm.wasmBinary = runtime;
   ort.env.wasm.wasmPaths = { mjs: URL.createObjectURL(new Blob([glue as BlobPart], { type: "text/javascript" })) };
   ort.env.wasm.numThreads = 1;
   ort.env.logLevel = "warning";
-  // The checked adapter's device, before any session: onnxruntime-web runs on it rather than asking for its own.
-  const webgpu = ort.env.webgpu as unknown as { adapter?: unknown; device?: unknown };
+  // The checked adapter, before any session: onnxruntime-web checks for WebGPU on it rather than asking
+  // for its own. The device itself goes in each session's options (`sessionOptions`).
+  const webgpu = ort.env.webgpu as unknown as { adapter?: unknown };
   webgpu.adapter = found.adapter;
-  webgpu.device = device;
-  const options = { executionProviders: ["webgpu"], graphOptimizationLevel: "all" } as const;
+  type Options = Parameters<typeof ort.InferenceSession.create>[1];
   return {
     vendor: found.vendor,
     Tensor: ort.Tensor as unknown as TensorCtor,
     async create(graph) {
       try {
         // All of the graph on the GPU, or this fails.
-        const s = await ort.InferenceSession.create(graph, { ...options, extra: { session: { disable_cpu_ep_fallback: "1" } } });
+        const s = await ort.InferenceSession.create(graph, sessionOptions(device, true) as unknown as Options);
         return s as unknown as GpuSession;
       } catch (strict) {
         let s: GpuSession;
         try {
-          s = (await ort.InferenceSession.create(graph, options)) as unknown as GpuSession;
+          s = (await ort.InferenceSession.create(graph, sessionOptions(device, false) as unknown as Options)) as unknown as GpuSession;
         } catch {
           throw strict;
         }
@@ -123,5 +164,6 @@ async function start(): Promise<GpuOrt> {
       }
     },
     onLost,
+    ...(passes ? { computePasses: passes } : {}),
   };
 }

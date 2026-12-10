@@ -4435,7 +4435,9 @@ Decided:
   on a device (review of #286: Bryan asked to "attempt to do all and let us know which one it's
   working on"). It reuses the print upscaler's pinned WebGPU runtime, which the service worker
   doesn't save up front, and it accepts only a hardware adapter, whose own device onnxruntime-web
-  is handed. A graph WebGPU can run only in part is reported as `onnxruntime-web-webgpu+cpu`.
+  is handed in each session's options. A graph WebGPU can run only in part is reported as
+  `onnxruntime-web-webgpu+cpu`, and only when its warm-up gave the GPU work; one it runs none of
+  stays on the WASM build.
 - **`GET /api/scan/bundle?can=`** also understands `tflite`, `whole224`, `litert-npu`, `litert-gpu`
   and `webgpu`. An option is listed only to a device that names everything it `needs`.
 - Today's models are `.onnx`, so they still run on the CPU in the app. The app's GPU and NPU tiers

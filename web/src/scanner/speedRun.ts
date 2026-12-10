@@ -15,7 +15,7 @@ import { defaultOption, modelsOf, running, savedModels, type DeviceCan, type Mod
 import { finderKey, loadNativeArt, loadNativeFinder, nativeCameraAvailable, nativeEmbed, nativeFind, nativeFinderAbility, nativeAccelerators, NATIVE_GONE, savedNativeCamera, unloadNativeArt, type NativeFound } from "./nativeCamera";
 import { NATIVE_RUNTIME, nativeId, nativeWanted, savedNative } from "./nativeModels";
 import type { Recognition, RemoteEmbed } from "./recognizer";
-import { savedGpu } from "./accel";
+import { savedGpu, type AccelReport } from "./accel";
 import { cachedFile } from "./scanCache";
 import {
   captureEnv,
@@ -34,6 +34,7 @@ import {
   SPEED_FRAME,
   SPEED_REPORT_VERSION,
   SPEED_RUNTIME,
+  SPEED_WEBGPU,
   withWebAccel,
   type ConfigAccel,
   stat,
@@ -71,6 +72,8 @@ export interface CardPicture {
 /** A look worker for timing (look.worker.ts's `time`). */
 export interface LookTimer {
   time(url: string, frame: WireFrame | null): Promise<LookTiming>;
+  /** Where the look model runs now (accel.ts): the GPU or the CPU, with every tier tried and any hand-back to the CPU. */
+  accel?(): Promise<AccelReport | null>;
   dispose(): void;
 }
 
@@ -461,6 +464,8 @@ async function timeLook(
       if (i === 0) out.firstMs = round(t.pictureMs + (t.frameMs ?? 0));
       else times.push(t);
     }
+    // Where the look ran, as it stands at the end: a GPU session that handed back to the CPU mid-run says so.
+    await lookAccel(out, timer);
     out.picture = stat(times.map((t) => t.pictureMs));
     out.frame = stat(times.flatMap((t) => (t.frameMs === null ? [] : [t.frameMs])));
     out.fetch = stat(times.map((t) => t.fetchMs));
@@ -468,11 +473,20 @@ async function timeLook(
   } catch (e) {
     if (signal?.aborted) throw e;
     out.error = message(e);
+    // Whatever part of it ran.
+    if (timer && out.accel === undefined) await lookAccel(out, timer);
   } finally {
     signal?.removeEventListener("abort", end);
     timer?.dispose();
   }
   return out;
+}
+
+/** Note where the look timer ran its model (`accel`), and say `webgpu` as its runtime when it was the GPU. */
+async function lookAccel(out: LookResult, timer: LookTimer) {
+  const a = (await timer.accel?.().catch(() => null)) ?? null;
+  out.accel = a;
+  out.runtime = a?.active === "gpu" ? SPEED_WEBGPU : SPEED_RUNTIME;
 }
 
 /** The plain background the cards lie on: a mid grey, so a black border stands out as on a table. */
@@ -538,16 +552,20 @@ export function lookTimerModel(option: ModelOption, id: number, base: string, gp
 /** A look worker that loads `option` without touching the printings' cache, for timing; `signal` ends it. */
 function startLookTimer(option: ModelOption, signal?: AbortSignal): Promise<LookTimer> {
   const w = new Worker(new URL("./look.worker.ts", import.meta.url), { type: "module" });
-  type Answer = Extract<LookWorkerReply, { type: "ready" | "timed" }>;
+  type Answer = Extract<LookWorkerReply, { type: "ready" | "timed" | "accel" }>;
+  /** The look model's report as the worker last told it (at load, then each hand-back to the CPU). */
+  let report: AccelReport | null = null;
   const waiting = new Map<number, (m: Answer) => void>();
   let nextId = 1;
   let failed: string | null = null;
   w.onmessage = (e: MessageEvent<LookWorkerReply>) => {
     const m = e.data;
-    if (m.type === "ready" || m.type === "timed") {
+    if (m.type === "ready" || m.type === "timed" || m.type === "accel") {
+      if (m.type === "ready" && m.accel) report = m.accel;
+      if (m.type === "accel" && m.accel) report = m.accel;
       waiting.get(m.id)?.(m);
       waiting.delete(m.id);
-    }
+    } else if (m.type === "accel-changed") report = m.accel;
   };
   /** The worker is gone: everything waiting on it fails. */
   const fail = (why: string) => {
@@ -567,18 +585,27 @@ function startLookTimer(option: ModelOption, signal?: AbortSignal): Promise<Look
       w.postMessage(m, transfer);
     });
   const base = API_BASE || location.origin;
+  const errorOf = (r: Answer): string | null => ("error" in r ? r.error : null);
   return ask(lookTimerModel(option, nextId++, base)).then((r) => {
-    if (r.error) {
+    const error = errorOf(r);
+    if (error) {
       signal?.removeEventListener("abort", onStop);
-      fail(r.error);
-      throw new Error(r.error);
+      fail(error);
+      throw new Error(error);
     }
     return {
       async time(url, frame) {
         const r = await ask({ type: "time", id: nextId++, url, frame }, frame ? [frame.buffer] : []);
-        if (r.error) throw new Error(r.error);
+        const error = errorOf(r);
+        if (error) throw new Error(error);
         if (r.type !== "timed") throw new Error("The printing look didn't answer");
         return { fetchMs: r.fetchMs, decodeMs: r.decodeMs, pictureMs: r.pictureMs, frameMs: r.frameMs };
+      },
+      async accel() {
+        // Asked of the worker for its report now; the last one it told if it can't answer.
+        if (failed) return report;
+        const r = await ask({ type: "accel", id: nextId++ });
+        return r.type === "accel" ? r.accel : report;
       },
       dispose: () => {
         signal?.removeEventListener("abort", onStop);

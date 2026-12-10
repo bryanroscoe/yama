@@ -298,8 +298,10 @@ export interface ConfigResult {
 }
 
 export interface LookResult {
-  /** What ran the model (SPEED_RUNTIME). */
+  /** What ran the model: SPEED_WEBGPU where the look model ran on the GPU at the end, else SPEED_RUNTIME. */
   runtime: string;
+  /** Where the look model ran (accel.ts), with any hand-back to the CPU mid-run; left out by reports before it. */
+  accel?: AccelReport | null;
   option: string;
   label: string;
   loadMs: number | null;

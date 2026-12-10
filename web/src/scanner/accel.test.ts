@@ -9,6 +9,8 @@ import {
   ENGINE_WEBGPU,
   ENGINE_WEBGPU_PART,
   GPU_KEY,
+  NONE_ON_GPU,
+  UNCHECKED_PART,
   hardwareAdapter,
   isAccelReport,
   notNumbers,
@@ -315,12 +317,16 @@ function cpuSession(answer: () => number[][]): SessionLike & { runs: number } {
   return s;
 }
 
-function gpuBuild(s: GpuSession, opts: { lostAlready?: string } = {}): GpuOrt & { lose(why: string): void } {
+/** The compute passes a fake GPU device has been given (gpuBuild's `computePasses`). */
+const device = { passes: 0 };
+
+function gpuBuild(s: GpuSession, opts: { lostAlready?: string; counted?: boolean } = {}): GpuOrt & { lose(why: string): void } {
   const listeners: ((why: string) => void)[] = [];
   let lost: string | null = opts.lostAlready ?? null;
   return {
     vendor: "apple",
     Tensor: GpuTensor as never,
+    ...(opts.counted === false ? {} : { computePasses: () => device.passes }),
     async create() {
       return s;
     },
@@ -380,6 +386,34 @@ describe("the GPU's tensors", () => {
 });
 
 describe("a lost GPU device", () => {
+  it("lets the outputs of a warm-up run the loss cut short go when they come", async () => {
+    for (const at of [1, 2]) {
+      GpuTensor.live.clear();
+      const g = gpuSession(three);
+      const build = gpuBuild(g);
+      let late!: () => void;
+      const run = g.run.bind(g);
+      // The warm-up's run `at` answers only after the device is lost.
+      g.run = async (f) => {
+        if (g.runs + 1 === at) {
+          await new Promise<void>((r) => (late = r));
+        }
+        return run(f);
+      };
+      const checking = accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: build, graph: new Uint8Array(), warm: warm2 });
+      await settle();
+      build.lose("out of memory");
+      const { report } = await checking;
+      expect(report.active).toBe("cpu");
+      expect(report.tried[0]!.reason).toBe("the GPU device was lost (out of memory)");
+      // The run answers after all: its outputs are let go, as are the warm-up's feeds.
+      late();
+      await settle();
+      await settle();
+      expect(GpuTensor.live.size).toBe(0);
+    }
+  });
+
   it("ends a run under way that would never answer, and the CPU answers it", async () => {
     const g = gpuSession(three, { hangAt: 3 });
     const build = gpuBuild(g);
@@ -451,12 +485,65 @@ describe("the card finder's geometry", () => {
 });
 
 describe("where the GPU runs", () => {
-  it("says so when WebGPU could take only part of the graph", async () => {
-    const g = Object.assign(gpuSession(three), { partOnCpu: true });
-    const { report } = await accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: gpuBuild(g), graph: new Uint8Array(), warm: warm2 });
+  /** A session WebGPU took part of, giving the GPU `passes` compute passes a run. */
+  const partly = (passes: number) => {
+    const g = Object.assign(gpuSession(three), { partOnCpu: true, released: false });
+    const run = g.run.bind(g);
+    g.run = async (f) => {
+      device.passes += passes;
+      return run(f);
+    };
+    g.release = async () => {
+      g.released = true;
+    };
+    return g;
+  };
+
+  it("says so when WebGPU could take only part of the graph, and its warm-up gave the GPU work", async () => {
+    const { report } = await accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: gpuBuild(partly(3)), graph: new Uint8Array(), warm: warm2 });
     expect(report.active).toBe("gpu");
     expect(report.engine).toBe(ENGINE_WEBGPU_PART);
     expect(report.tried[0]).toMatchObject({ engine: ENGINE_WEBGPU_PART, ok: true, reason: expect.stringContaining("part of it runs on the CPU") });
+  });
+
+  it("keeps the WASM build, not a GPU label, for a session WebGPU took none of", async () => {
+    const g = partly(0);
+    const { session: s, report } = await accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: gpuBuild(g), graph: new Uint8Array(), warm: warm2 });
+    expect(report.active).toBe("cpu");
+    expect(report.engine).toBe(ENGINE_WASM);
+    expect(report.tried[0]).toMatchObject({ tier: "gpu", engine: ENGINE_WEBGPU_PART, ok: false, reason: NONE_ON_GPU });
+    expect(report.tried.at(-1)).toMatchObject({ tier: "cpu", engine: ENGINE_WASM, ok: true });
+    expect(s.outputNames).toEqual(["a", "b", "c"]);
+    expect(g.released).toBe(true);
+  });
+
+  it("keeps the WASM build where nothing counts what the GPU was given", async () => {
+    const { report } = await accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: gpuBuild(partly(3), { counted: false }), graph: new Uint8Array(), warm: warm2 });
+    expect(report.active).toBe("cpu");
+    expect(report.tried[0]).toMatchObject({ ok: false, reason: UNCHECKED_PART });
+  });
+
+  it("counts only its own warm-up: another session's run under way finishes first", async () => {
+    // A session already on the GPU, with a run under way that gives the GPU work when it finishes.
+    const busy = gpuSession(three);
+    const { session: other } = await accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: gpuBuild(busy), graph: new Uint8Array(), warm: warm2 });
+    let finish!: () => void;
+    const run = busy.run.bind(busy);
+    busy.run = async (f) => {
+      await new Promise<void>((r) => (finish = r));
+      device.passes += 5;
+      return run(f);
+    };
+    const running = other.run(warm2);
+    await settle();
+    // A session WebGPU took none of starts its check meanwhile: the other run's passes aren't its own.
+    const checking = accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: gpuBuild(partly(0)), graph: new Uint8Array(), warm: warm2 });
+    await settle();
+    finish();
+    await running;
+    const { report } = await checking;
+    expect(report.active).toBe("cpu");
+    expect(report.tried[0]!.reason).toBe(NONE_ON_GPU);
   });
 
   it("tries the GPU by default, and CPU only is a device's explicit choice", () => {

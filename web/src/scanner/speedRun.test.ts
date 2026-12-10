@@ -7,6 +7,8 @@ import type { Recognition } from "./recognizer";
 import { FRAMES_PER_CARD, SPEED_CARDS, speedSummary, type SpeedCard } from "./speed";
 import { lookTimerModel, lookToTime, runSpeedTest, speedConfigs, type SpeedDeps, type SpeedProgress } from "./speedRun";
 import { modelsOf } from "./models";
+import { ENGINE_WASM, ENGINE_WEBGPU, type AccelReport } from "./accel";
+import { lookAccelLine } from "./SpeedTest";
 
 const V = "gallery-20261106T183001884398Z";
 const opt = (id: string, file: string | null = `/scan-bundle/${V}/${id}.onnx`): ModelOption => ({ id, label: `Model ${id}`, note: "", file, bytes: 100 });
@@ -50,7 +52,7 @@ interface World {
  * card shown, pictures for every card, and a look timer.
  */
 function world(
-  opts: { choices?: ModelChoices; info?: BundleInfo; failLoad?: string; failPictures?: number; wrongOn?: string; abortAfter?: { controller: AbortController; frames: number }; hangOn?: number; runsInstead?: string; infoHangs?: boolean } = {},
+  opts: { choices?: ModelChoices; info?: BundleInfo; failLoad?: string; failPictures?: number; wrongOn?: string; abortAfter?: { controller: AbortController; frames: number }; hangOn?: number; runsInstead?: string; infoHangs?: boolean; lookAccel?: AccelReport } = {},
 ): World {
   let clock = 0;
   const w: World = { deps: undefined as unknown as SpeedDeps, loads: [], disposed: 0, looks: [], calls: [] };
@@ -167,6 +169,7 @@ function world(
           const first = l.times.length === 1;
           return { fetchMs: 300, decodeMs: 12, pictureMs: first ? 400 : 70, frameMs: first ? 300 : 65 };
         },
+        ...(opts.lookAccel ? { accel: async () => opts.lookAccel! } : {}),
         dispose() {
           l.disposed = true;
         },
@@ -472,6 +475,24 @@ describe("a speed test", () => {
     expect(fast.error).toContain("didn't load");
     expect(fast.runtime).toBe("wasm-1-thread");
     expect(r.look?.runtime).toBe("wasm-1-thread");
+  });
+
+  it("says where the look model ran, and a hand-back to the CPU mid-run", async () => {
+    const gpu: AccelReport = { active: "gpu", engine: ENGINE_WEBGPU, vendor: "apple", tried: [{ tier: "gpu", engine: ENGINE_WEBGPU, ok: true, ms: 9 }, { tier: "cpu", engine: ENGINE_WASM, ok: true, ms: 30 }] };
+    const onGpu = await runSpeedTest(() => undefined, undefined, world({ lookAccel: gpu }).deps);
+    expect(onGpu.look?.runtime).toBe("webgpu");
+    expect(onGpu.look?.accel).toEqual(gpu);
+    // Its GPU session was lost while the look was timed: the CPU ran the rest, and the report says why.
+    const handed: AccelReport = { ...gpu, active: "cpu", engine: ENGINE_WASM, tried: [...gpu.tried, { tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: "the GPU device was lost (out of memory)" }] };
+    const r = await runSpeedTest(() => undefined, undefined, world({ lookAccel: handed }).deps);
+    expect(r.look?.runtime).toBe("wasm-1-thread");
+    expect(r.look?.accel?.tried.at(-1)?.reason).toBe("the GPU device was lost (out of memory)");
+    expect(lookAccelLine(r.look)).toContain("the GPU device was lost (out of memory)");
+    // A look timer that can't say (an older worker): the WASM build, as before, and nothing claimed.
+    const old = await runSpeedTest(() => undefined, undefined, world().deps);
+    expect(old.look?.runtime).toBe("wasm-1-thread");
+    expect(old.look?.accel).toBeNull();
+    expect(lookAccelLine(old.look)).toBeNull();
   });
 
   it("says why when nothing can be timed", async () => {

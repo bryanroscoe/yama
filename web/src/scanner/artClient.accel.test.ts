@@ -30,6 +30,12 @@ class FakeWorker {
   readonly look: boolean;
   /** The look model's report as this worker holds it. */
   lookAccel: AccelReport = on("gpu");
+  /** Look `accel` asks held back (answered by `answerHeld`), as from a worker busy comparing printings. */
+  hold = false;
+  held: number[] = [];
+  answerHeld(accel: AccelReport = this.lookAccel) {
+    for (const id of this.held.splice(0)) this.say({ type: "accel", id, accel });
+  }
   constructor(url: URL) {
     this.look = String(url).includes("look.worker");
     workers.push(this);
@@ -45,7 +51,10 @@ class FakeWorker {
       return;
     }
     if (m.type === "model") this.say({ type: "ready", id: m.id, error: null, accel: on("gpu") });
-    if (m.type === "accel") this.say({ type: "accel", id: m.id, accel: this.lookAccel });
+    if (m.type === "accel") {
+      if (this.hold) this.held.push(m.id);
+      else this.say({ type: "accel", id: m.id, accel: this.lookAccel });
+    }
   }
   terminate() {}
 }
@@ -90,6 +99,45 @@ describe("where the models run", () => {
     expect(heard.at(-1)!.look?.active).toBe("cpu");
     // The timing record's snapshot, read at once.
     expect(art.accelNow!()).toMatchObject({ detector: { active: "cpu" }, look: { active: "cpu" } });
+    art.dispose();
+  });
+
+  it("keeps a hand-back the art worker pushed while the look's answer was on its way", async () => {
+    const art = (await loadArtRecognizer(undefined, { info }))!;
+    await art.useLook(look);
+    const [artWorker, lookWorker] = workers;
+    lookWorker!.hold = true;
+    const asking = art.accel!();
+    // The art worker answers (card finder on the GPU), then its card finder hands back to the CPU.
+    await settle();
+    artWorker!.say({ type: "accel-changed", accel: { detector: on("cpu"), embed: on("cpu") } });
+    await settle();
+    lookWorker!.answerHeld();
+    const a = await asking;
+    expect(a.detector?.active).toBe("cpu");
+    expect(a.look?.active).toBe("gpu");
+    expect(art.accelNow!().detector?.active).toBe("cpu");
+    art.dispose();
+  });
+
+  it("never takes a replaced look worker's answer for the look running now", async () => {
+    const art = (await loadArtRecognizer(undefined, { info }))!;
+    await art.useLook(look);
+    const old = workers[1]!;
+    old.hold = true;
+    const asking = art.accel!();
+    await settle();
+    // The look switched off and on again: a new worker, its model on the GPU.
+    await art.useLook(null);
+    await art.useLook(look);
+    const now = workers[2]!;
+    expect(now).not.toBe(old);
+    // The old worker's answer comes late, from a model no longer running.
+    old.answerHeld(on("cpu"));
+    await settle();
+    await asking;
+    expect(art.accelNow!().look?.active).toBe("gpu");
+    await expect(art.accel!()).resolves.toMatchObject({ look: { active: "gpu" } });
     art.dispose();
   });
 

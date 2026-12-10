@@ -175,8 +175,10 @@ accelerator.
     `yama-upscale-v1`. The build's own JavaScript chunk is kept by the service worker once fetched
     but not saved up front, so a browser without WebGPU never downloads it.
   - The GPU device is made from that checked adapter and handed to onnxruntime-web
-    (`env.webgpu.adapter`, `env.webgpu.device`), so its sessions run there and not on an adapter of
-    its own choosing; the device's loss is watched from the start.
+    (`env.webgpu.adapter`, and the device in every session's WebGPU execution provider options,
+    `{ name: "webgpu", device }`: onnxruntime-web 1.31 picks a custom device only from there), so
+    its sessions run there and not on a device of its own choosing; the device's loss is watched
+    from the start.
 - **Each model.** The card finder and the art model go through `recognizer.ts`'s
   `extras.accelerate`; the look model through `look.worker.ts`. Each gets its WASM session as
   before, then a WebGPU one. The WebGPU session is kept only if it passes the parity check.
@@ -187,7 +189,10 @@ accelerator.
 - **Part on the CPU.** onnxruntime-web would quietly run operators its WebGPU backend lacks on its
   CPU. Each graph is compiled first with that fallback off (`session.disable_cpu_ep_fallback`), so
   `onnxruntime-web-webgpu` means all of it runs on the GPU. A graph that needs the CPU for part is
-  compiled again with it on and reported as `onnxruntime-web-webgpu+cpu`, with that reason.
+  compiled again with it on and reported as `onnxruntime-web-webgpu+cpu`, with that reason, but
+  only once its warm-up, with the device to itself, has given the GPU compute passes
+  (`gpuRuntime.ts` counts them). One that gives the GPU nothing runs on the WASM build, and says
+  so, rather than being called a GPU session.
 
 **Which browsers have WebGPU, from their release notes:**
 

@@ -392,13 +392,15 @@ async function startRecognizer(
     w.onmessage = (e: MessageEvent<LookWorkerReply>) => {
       const m = e.data;
       if (m.type === "ready") {
-        if (!m.error) lookAccel = m.accel ?? null;
+        const current = !m.error && lookWorker === w;
+        if (current) lookAccel = m.accel ?? null;
         lookLoads.get(m.id)?.(m.error);
         lookLoads.delete(m.id);
-        if (!m.error) accelChanged();
+        if (current) accelChanged();
       } else if (m.type === "accel") {
+        // A look worker since replaced answers for a model no longer running: its report isn't kept.
         if (lookWorker === w) lookAccel = m.accel;
-        lookAccelAsks.get(m.id)?.(m.accel);
+        lookAccelAsks.get(m.id)?.(lookWorker === w ? m.accel : null);
         lookAccelAsks.delete(m.id);
       } else if (m.type === "accel-changed") {
         if (lookWorker === w) {
@@ -650,7 +652,7 @@ async function startRecognizer(
       const id = nextId++;
       const w = lookNow === "off" ? null : lookWorker;
       // Both workers asked at once: the art worker for the card finder and art model, the look's for its model.
-      const [a, look] = await Promise.all([
+      await Promise.all([
         new Promise<WebAccel>((resolve) => {
           accelAsks.set(id, resolve);
           worker.postMessage({ type: "accel", id } satisfies ArtWorkerRequest);
@@ -663,7 +665,11 @@ async function startRecognizer(
           : Promise.resolve(null),
       ]);
       if (disposed) return { detector: null, embed: null, look: null };
-      return { detector: a.detector ?? null, embed: a.embed ?? null, look: lookNow === "off" ? null : (look ?? lookAccel) };
+      // The reports as they stand now, not the replies: a worker's push that came after its reply
+      // (a GPU session handed back to the CPU while the other worker answered) is newer, and each
+      // reply has already been kept where it's its worker's latest (the look's only from the
+      // worker running now).
+      return accelSnapshot();
     },
     accelNow: accelSnapshot,
     onAccel(listener) {

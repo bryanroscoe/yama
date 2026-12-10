@@ -149,7 +149,22 @@ let base_ = "";
 async function useEmbed(embedFile: EmbedFile) {
   if (!recognizer) throw new Error("The card recognizer isn't loaded");
   const graph = await file(new URL(embedFile.url, base_ || self.location.origin).href, embedFile.bytes, () => undefined);
-  await recognizer.setEmbed(graph);
+  await keepingAccel("embed", () => recognizer!.setEmbed(graph));
+}
+
+/**
+ * Switch a model with `swap`: the GPU check writes the new model's report as it compiles, so a
+ * switch that fails after it (the model's outputs aren't the right shape) puts back the report of
+ * the model still running, which also keeps hearing that one's later hand-back to the CPU.
+ */
+async function keepingAccel(role: "detector" | "embed", swap: () => Promise<void>) {
+  const before = accel[role];
+  try {
+    await swap();
+  } catch (e) {
+    accel[role] = before;
+    throw e;
+  }
 }
 
 // The printing look (look.ts) runs in its own worker (look.worker.ts), so comparing printings never
@@ -164,7 +179,7 @@ let framesOf: string | null = null;
 async function useDetector(f: EmbedFile) {
   if (!recognizer) throw new Error("The card recognizer isn't loaded");
   const graph = await file(new URL(f.url, base_ || self.location.origin).href, f.bytes, () => undefined);
-  await recognizer.setDetector(graph);
+  await keepingAccel("detector", () => recognizer!.setDetector(graph));
 }
 
 self.onmessage = async (event: MessageEvent<ArtWorkerRequest>) => {
@@ -177,6 +192,8 @@ self.onmessage = async (event: MessageEvent<ArtWorkerRequest>) => {
     else if (m.type === "embed") {
       try {
         await useEmbed(m.embed);
+        // The new model's tier, told at once (Scan settings and the timing records read it meanwhile).
+        reply({ type: "accel-changed", accel: accelNow() });
         reply({ type: "embedded", id: m.id, error: null });
       } catch (e) {
         reply({ type: "embedded", id: m.id, error: e instanceof Error ? e.message : String(e) });
@@ -185,6 +202,7 @@ self.onmessage = async (event: MessageEvent<ArtWorkerRequest>) => {
     else if (m.type === "detector") {
       try {
         await useDetector(m.file);
+        reply({ type: "accel-changed", accel: accelNow() });
         reply({ type: "embedded", id: m.id, error: null });
       } catch (e) {
         reply({ type: "embedded", id: m.id, error: e instanceof Error ? e.message : String(e) });
