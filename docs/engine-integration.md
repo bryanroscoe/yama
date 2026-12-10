@@ -23,28 +23,34 @@ ancestor of the new pin, so the fork's main was not rebased.
   - **When to go off** (`combo/timing.rs`, from `certify::next_line_action`, for a newly found line
     only; a line being played is never held back): the line is replayed on a copy to see which of
     its spells can be countered and which of the seat's permanents it uses. From what the seat may
-    know (each opponent's hand size and untapped mana, and the cards it has seen; never a hidden
+    know (each opponent's hand size and untapped mana, and the cards it can see now; never a hidden
     card, an opponent's deck list or the library order), it estimates how likely an answer is,
     with a deck-agnostic prior split among the opponents still in the game (a pod of four is not
-    taken to hold three times the answers). The line is held back for that turn only when the risk
-    is at least 0.25, the seat has no payable cover matched to the threat, no opponent shows lethal
-    damage on the battlefield, and the seat hasn't already held back once this game. A held line
-    is searched again in the same phase (still at most three searches a turn), so an opponent
-    tapping out lets it go.
+    taken to hold three times the answers). The line is held back for that turn only when the estimated
+    chance is at least 0.25 (early in a game the prior alone can reach that with no answer seen),
+    the seat has no payable cover matched to the threat, the opponents' creatures together have
+    less power than its life (tapped and summoning-sick ones included), and the seat hasn't already
+    held back once this game. A held line is searched again in the same phase (still at most three
+    searches a turn), so an opponent tapping out lets it go.
   - **Fork bench:** 800 paired whole games against `84040acd`, 2 turned into wins and none into
     losses (sign test p = 0.5, not significant); the threshold was chosen on 320 of them, and on the
-    480 held out it gained and lost none. The combo rows matched main row for row. A seat with no
+    480 held out it gained and lost none. The combo rows matched main row for row. The bench is
+    two-player only, and its combo deck holds no protection: keeping protection and cover never
+    came up in its games, and in a pod of four the split prior and the pressure check rest on the
+    fork's unit tests alone. A seat with no
     combo catalog never reaches either piece (the policy is neutral without a complete combo and
     the gate runs only on a line the combo search found); the fork's paired-seed AI gate and
-    decision-cost gate passed. The gate replays the line once (twice when the risk is high), at
-    most once per position searched: about 0.7 s median per gate in a loaded debug build, about
-    0.2 s a game.
+    decision-cost gate passed. The gate replays the line once (twice when the risk is high) each
+    time a search finds a new line: about 0.7 s median per gate in a loaded debug build, about
+    0.2 s a game. A held line isn't remembered as searched, so for the rest of that phase the seat
+    decides on the game itself and may search and check it up to twice more that turn.
   - Outside `crates/phase-ai` and `docs/`, the only change is `resolve_player_for_context_ref` in
     the engine's `game/effects/mod.rs`, made `pub` (from `pub(crate)`) with a doc comment and no
     other change, so the AI reads who a "loses the game" / "wins the game" names as the resolver
     does.
-- **Yama's code** is unchanged. Every new phase-ai item is `pub(crate)` except one new
-  `PolicyId::ComboProtectionReserve` variant, which Yama doesn't name. The items Yama imports
+- **Yama's code** is unchanged. Every new phase-ai item is crate-private (`ComboProtectionReservePolicy`
+  is `pub` inside a `pub(crate)` module) except one new `PolicyId::ComboProtectionReserve` variant,
+  which Yama doesn't name. The items Yama imports
   (`phase_ai::combo::{rehearse, Rehearsal, CatalogCombo, combo_work_due}`, `session::AiSession`,
   `search::*`, `config::*`, `auto_play`, `contest`) are untouched, so `yama_play::ComboPlan` still
   mirrors `Rehearsal` one to one, and `cargo +stable check -p yama-play --tests` passes against
@@ -76,7 +82,7 @@ ancestor of the new pin, so the fork's main was not rebased.
   startup and moves over if its actions and log check out. No rules code changed and replays
   re-apply recorded actions, so the AI's new choices cannot make a replay diverge; only the
   game's remaining AI decisions change. A seat's held-back turn, like its line and search memory,
-  isn't saved, so after a restart it may hold a line back once more.
+  isn't saved, so after a restart or a rewind it may hold a line back once more.
 - The fork's CI passed on `a23b78eb` (run 48489258754, attempt 2). As since 13 November, Yama's
   `candidate_v0122_*` seeded scenarios were not rerun; `candidate-v0122.json` still names
   `273ad56c`, so they refuse to run at this pin.
