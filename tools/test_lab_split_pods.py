@@ -20,7 +20,7 @@ class SplitPods(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.executescript("""
             CREATE TABLE lab_experiments(id TEXT PRIMARY KEY, status TEXT);
-            CREATE TABLE lab_execution_runs(experiment_id TEXT, comparison INTEGER);
+            CREATE TABLE lab_execution_runs(experiment_id TEXT, comparison INTEGER, cancelled_at TEXT);
             CREATE INDEX lab_execution_production ON lab_execution_runs(experiment_id, comparison);
             CREATE TABLE lab_experiment_games(
                 experiment_id TEXT, game TEXT, engine TEXT, ord INTEGER,
@@ -60,8 +60,16 @@ class SplitPods(unittest.TestCase):
         self.db.execute("UPDATE lab_experiments SET status='done'")
         self.assertEqual(self.replay(), 0)
         self.db.execute("UPDATE lab_experiments SET status='running'")
-        self.db.execute("INSERT INTO lab_execution_runs VALUES('run',0)")
+        self.db.execute("INSERT INTO lab_execution_runs(experiment_id, comparison) VALUES('run',0)")
         self.assertEqual(self.replay(), 0)
+
+    def test_a_run_given_back_to_saget_is_checked_again(self):
+        # Routed at creation, then returned (or its route cancelled): saget plays it, so its split
+        # pods are replayed like any other run's.
+        self.add(0, OLD)
+        self.add(1, None)
+        self.db.execute("INSERT INTO lab_execution_runs(experiment_id, comparison, cancelled_at) VALUES('run',0,'date')")
+        self.assertEqual(self.replay(), 1)
 
     def test_large_field_does_not_take_quadratic_pairing_work(self):
         # A VM instruction budget catches the production lock regression without

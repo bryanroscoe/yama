@@ -436,7 +436,16 @@ export interface ExperimentItem {
   status: ExperimentStatus;
   error: string | null;
   label: SimLabel;
-  progress: { done: number; total: number; eta_seconds: number | null; games_ahead: number | null; phase_pending?: number; phase_retries?: number };
+  progress: {
+    done: number;
+    total: number;
+    eta_seconds: number | null;
+    games_ahead: number | null;
+    phase_pending?: number;
+    phase_retries?: number;
+    /** An admin's run on their own lab worker ("workers"), or given back to the server when it went quiet ("returned"). */
+    played_by?: "workers" | "returned";
+  };
   /** Missing on runs from before the modes: a change. */
   mode?: ExperimentMode;
   base: ListDisplay | null;

@@ -83,7 +83,7 @@ Four kinds of page live in this folder, and it helps to know which you are readi
 
 | Page | What it covers |
 |---|---|
-| [lab-workers.md](lab-workers.md) | Running Lab games on the server, a laptop or GitHub Actions. |
+| [lab-workers.md](lab-workers.md) | Running Lab games on the server, your own machines (an admin's runs by default) or GitHub Actions. |
 | [datasets.md](datasets.md) | Importing historical real-game evidence as immutable datasets. |
 | [public-precons.md](public-precons.md) | The public precon reference and how results are published. |
 | [precon-upgradeability.md](precon-upgradeability.md) | How precon upgradeability is sourced and graded. |

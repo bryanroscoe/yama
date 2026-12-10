@@ -657,6 +657,10 @@ pub struct NewExperiment {
     /// Experimental.
     #[serde(default)]
     pub forge_ai: Option<String>,
+    /// Where Phase plays an admin's run: "auto" (the default: their lab workers when one is
+    /// online, else saget), "saget" or "workers" (`remote::Route`). Ignored for anyone else.
+    #[serde(default)]
+    pub runner: Option<String>,
 }
 
 /// kind: "deck_version" (id: a version of one of your decks), "deck" (id: one of your decks, its
@@ -1483,6 +1487,7 @@ pub async fn create_with(
         return Ok(d);
     }
     let mode = Mode::parse(req.mode.as_deref())?;
+    let route = super::remote::Route::parse(req.runner.as_deref()).map_err(AppError::bad)?;
     let engines = engines_for(&req, fa)?;
     check_may_start(user, &engines, quota)?;
     check_games(user, req.games)?;
@@ -1518,7 +1523,7 @@ pub async fn create_with(
     let cost = mode.cost(built.games.len() as u32);
     let games = for_engines(built.games, mode);
     attach_combos(pool, &mut built.spec).await;
-    store_new(pool, user, &id, op_id.as_deref(), &name, &built.spec, &games, cost, &chk, quota, fa.engine.as_deref()).await
+    store_new(pool, user, &id, op_id.as_deref(), &name, &built.spec, &games, cost, &chk, quota, fa.engine.as_deref(), route).await
 }
 
 /// The engines a request asks for. Forge needs this server's Forge worker (it may be offline:
@@ -1876,6 +1881,7 @@ async fn store_new(
     sim: &Check<'_>,
     quota: &LabQuota,
     forge_engine: Option<&str>,
+    route: super::remote::Route,
 ) -> AppResult<ExperimentDetail> {
     let total = games.len() as i64;
     let stamp = now();
@@ -1924,6 +1930,12 @@ async fn store_new(
         .execute(&mut *tx)
         .await?;
     insert_games(&mut tx, id, games).await?;
+    if spec.engines.mode.phase() {
+        // In the same transaction, so saget's own worker never starts a game of a routed run.
+        let llm = games.iter().any(|g| g.engine == "phase" && g.game.spec.pilots.iter().flatten().any(|p| p.starts_with("llm:")));
+        let current = super::worker::current_build(sim.sim);
+        super::remote::route_new(&mut tx, &user.id, user.is_admin, id, spec.mode, llm, route, &current).await?;
+    }
     tx.commit().await?;
     detail(pool, &user.id, id).await
 }
@@ -2084,7 +2096,7 @@ pub async fn again_with(
     let games = for_engines(scheduled, engines.mode);
     // Played again on this engine: with the combos known now, whatever the earlier run had.
     attach_combos(pool, &mut spec).await;
-    store_new(pool, user, &new_id, op_id, &name, &spec, &games, cost, sim, quota, fa.engine.as_deref()).await
+    store_new(pool, user, &new_id, op_id, &name, &spec, &games, cost, sim, quota, fa.engine.as_deref(), super::remote::Route::Auto).await
 }
 
 /// Most games one engine plays in a run that games are added to.
@@ -2114,11 +2126,6 @@ pub async fn more_with(
     quota: &LabQuota,
     fa: &ForgeAccess,
 ) -> AppResult<ExperimentDetail> {
-    let remote: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM lab_execution_runs WHERE experiment_id=? AND owner_id=? AND comparison=0)")
-        .bind(id).bind(&user.id).fetch_one(pool).await?;
-    if remote {
-        return Err(AppError::Conflict("Run this experiment again to schedule more remote-worker games".into()));
-    }
     let (status, text): (String, String) = sqlx::query_as("SELECT status, spec FROM lab_experiments WHERE id = ? AND owner_id = ?")
         .bind(id)
         .bind(&user.id)
@@ -2241,6 +2248,10 @@ pub async fn more_with(
         .execute(&mut *tx)
         .await?;
     insert_games(&mut tx, id, &added).await?;
+    // A run the owner's workers play keeps playing there: its new Phase games get jobs too.
+    if let Some(run) = super::remote::routed_run(&mut tx, id).await? {
+        super::remote::add_jobs(&mut tx, &run, id, spec.mode, &super::worker::current_build(sim)).await?;
+    }
     super::worker::refresh(&mut tx, id, false).await?;
     tx.commit().await?;
     detail(pool, &user.id, id).await
@@ -2400,6 +2411,11 @@ pub struct Progress {
     /// Games earlier experiments (anyone's) still have to play before this one's turn (FIFO).
     /// Admins only: for anyone else it is null, because it would show other users' queues.
     pub games_ahead: Option<i64>,
+    /// Where Phase plays the run when not on saget's own worker alone: "workers" (the owner's lab
+    /// workers, `remote::Route`) or "returned" (they went quiet and saget plays the rest). The
+    /// ETA and queue position are saget's, so a run on workers has neither.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub played_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2505,6 +2521,7 @@ struct ExpRow {
     forge_done: i64,
     phase_pending: i64,
     phase_retries: i64,
+    played_by: Option<String>,
 }
 
 /// An experiment's columns. Every count reads an index (`lab_experiment_games_engine`, and the
@@ -2516,7 +2533,8 @@ const EXP_COLUMNS: &str = "e.id, e.name, e.status, e.games_total, e.games_done, 
     (SELECT COUNT(*) FROM lab_experiment_games g WHERE g.experiment_id = e.id AND g.engine = 'forge')
       - (SELECT COUNT(*) FROM lab_experiment_games g WHERE g.engine = 'forge' AND g.experiment_id = e.id AND g.result IS NULL) AS forge_done, \
     (SELECT COUNT(*) FROM lab_experiment_games g WHERE g.experiment_id=e.id AND g.engine='phase' AND g.result IS NULL) AS phase_pending, \
-    (SELECT COUNT(*) FROM lab_experiment_games g WHERE g.experiment_id=e.id AND g.engine='phase' AND g.result IS NULL AND g.retried=1) AS phase_retries";
+    (SELECT COUNT(*) FROM lab_experiment_games g WHERE g.experiment_id=e.id AND g.engine='phase' AND g.result IS NULL AND g.retried=1) AS phase_retries, \
+    (SELECT CASE WHEN r.returned_at IS NOT NULL THEN 'returned' WHEN r.cancelled_at IS NULL THEN 'workers' END FROM lab_execution_runs r WHERE r.experiment_id=e.id AND r.comparison=0) AS played_by";
 
 /// The lab's queue as `viewer` may see it: its recent pace and, per unfinished experiment, the
 /// games ahead of it and its own.
@@ -2535,7 +2553,7 @@ async fn queue(pool: &SqlitePool, viewer: &str) -> AppResult<Queue> {
         "SELECT e.id, (SELECT COUNT(*) FROM lab_experiment_games g WHERE g.experiment_id = e.id AND g.result IS NULL AND g.engine = 'phase'),
          (SELECT COUNT(*) FROM lab_experiment_games g WHERE g.experiment_id=e.id AND g.result IS NULL AND g.engine='phase' AND g.retried=1)
          FROM lab_experiments e WHERE e.status IN ('queued','running')
-         AND NOT EXISTS (SELECT 1 FROM lab_execution_runs r WHERE r.experiment_id=e.id AND r.comparison=0)
+         AND NOT EXISTS (SELECT 1 FROM lab_execution_runs r WHERE r.experiment_id=e.id AND r.comparison=0 AND r.cancelled_at IS NULL)
          ORDER BY e.created_at, e.rowid",
     )
     .fetch_all(pool)
@@ -2561,7 +2579,7 @@ async fn recent_rate(pool: &SqlitePool) -> AppResult<(Option<f64>, usize)> {
     let times: Vec<String> = sqlx::query_scalar(
         "SELECT g.finished_at FROM lab_experiment_games g
          WHERE g.experiment_id IN (SELECT id FROM lab_experiments WHERE updated_at >= ?) AND g.finished_at >= ? AND g.engine = 'phase'
-           AND NOT EXISTS (SELECT 1 FROM lab_execution_runs r WHERE r.experiment_id=g.experiment_id AND r.comparison=0)
+           AND NOT EXISTS (SELECT 1 FROM lab_execution_runs r WHERE r.experiment_id=g.experiment_id AND r.comparison=0 AND r.cancelled_at IS NULL)
          ORDER BY g.finished_at DESC LIMIT 40",
     )
     .bind(&since)
@@ -2636,7 +2654,7 @@ impl ExpRow {
                 finished_at: self.finished_at,
                 updated_at: self.updated_at,
             },
-            progress: Progress { done: self.games_done, total: self.games_total, eta_seconds: eta, games_ahead, phase_pending: self.phase_pending, phase_retries: self.phase_retries },
+            progress: Progress { done: self.games_done, total: self.games_total, eta_seconds: eta, games_ahead, phase_pending: self.phase_pending, phase_retries: self.phase_retries, played_by: self.played_by },
             summary,
             engines,
             summary_forge,

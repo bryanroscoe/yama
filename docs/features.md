@@ -613,10 +613,12 @@ Phase retry-tail progress shows the experiment's pending/retry counts and hides 
 ETA when only slow retries remain. A completed Phase half is labeled while Forge continues. This
 is reporting, not a fix for engine stalls or changed timeout budgets.
 
-The opt-in [lab worker pilot](lab-workers.md) lets an admin route Phase pods to saget, a laptop
-or GitHub-hosted Actions, choose among available workers, and compare matching samples. It
-includes owner-scoped worker keys and a manual Actions workflow; activation and deployment are
-separate steps.
+An admin's Phase runs play on their own machine's [lab worker](lab-workers.md) whenever it is
+online (since 9 Dec 2026; `runner` on the run request and on MCP `start_lab_run`: auto, saget or
+workers), many games at once, and come back to saget if the worker goes quiet for ten minutes.
+Worker keys are made on the worker machine and registered on the server by their hash
+(`yama-server user worker-key`). The earlier pilot's explicit routes, GitHub-hosted Actions
+workers and comparisons of matching samples still work.
 
 ### Historical datasets
 

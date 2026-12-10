@@ -944,6 +944,11 @@ async fn experiment(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<Strin
     if let Some(ahead) = p.games_ahead {
         let _ = write!(out, "; {ahead} earlier Phase games ahead in the shared queue");
     }
+    match p.played_by.as_deref() {
+        Some("workers") => out.push_str("; Phase plays on their own lab worker (no server ETA; saget takes over if it goes quiet for ten minutes)"),
+        Some("returned") => out.push_str("; their lab worker went quiet, so the server plays the rest"),
+        _ => {}
+    }
     if e.engines.mode == EngineMode::Both {
         out.push_str("; ETA and queue position are Phase-only; Forge is queued separately");
     }

@@ -348,7 +348,8 @@ function phaseDifficulty(e: ExperimentItem): string {
 }
 
 export function Progress({ e }: { e: ExperimentDetail }) {
-  const { done, total, eta_seconds, games_ahead, phase_pending = 0, phase_retries = 0 } = e.progress;
+  const { done, total, eta_seconds, games_ahead, phase_pending = 0, phase_retries = 0, played_by } = e.progress;
+  const onWorker = played_by === "workers" && (e.status === "queued" || e.status === "running");
   const retryOnly = phase_retries > 0 && phase_pending === phase_retries;
   const phaseFinished = e.forge_games && enginesOf(e).mode === "both" && done - e.forge_games.done === total - e.forge_games.total;
   const share = total ? done / total : 0;
@@ -361,7 +362,7 @@ export function Progress({ e }: { e: ExperimentDetail }) {
         <b className="num">
           {done} of {total} games
         </b>
-        {phaseFinished ? ", Phase finished; Forge continuing" : retryOnly ? ", finishing slow Phase retries" : eta_seconds != null ? `, ${durationText(eta_seconds)} left` : e.status === "queued" ? ", waiting for its turn" : ", working out how long"}.
+        {phaseFinished ? ", Phase finished; Forge continuing" : retryOnly ? ", finishing slow Phase retries" : eta_seconds != null ? `, ${durationText(eta_seconds)} left` : onWorker ? ", on your lab worker" : e.status === "queued" ? ", waiting for its turn" : ", working out how long"}.
       </p>
       {e.forge_games && enginesOf(e).mode === "both" && (
         <p className="lab-note" style={{ margin: "0.2rem 0 0" }}>
@@ -376,8 +377,14 @@ export function Progress({ e }: { e: ExperimentDetail }) {
       )}
       <ForgeWait e={e} />
       <p className="lab-note" style={{ margin: "0.2rem 0 0" }}>
-        {e.status === "queued" ? "Waiting for earlier runs to finish" : "Playing"}
-        {games_ahead ? ` (${count(games_ahead)} games ahead in the queue)` : ""}. You can leave and come back.
+        {onWorker
+          ? "Your lab worker plays these games, many at once. If it stops for ten minutes, the server plays the rest"
+          : played_by === "returned" && e.status !== "done"
+            ? "Your lab worker went quiet, so the server is playing the rest"
+            : e.status === "queued"
+              ? "Waiting for earlier runs to finish"
+              : "Playing"}
+        {games_ahead && !onWorker ? ` (${count(games_ahead)} games ahead in the queue)` : ""}. You can leave and come back.
       </p>
     </section>
   );
