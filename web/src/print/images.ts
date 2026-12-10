@@ -1,8 +1,11 @@
-// Where a print project's pictures come from. Yama stores none of them: an MPC Autofill scan
-// loads from MPC Autofill's own image service, a Scryfall printing from Scryfall, and an upload
-// from this browser's storage, where it stays (keyed by the SHA-256 of its bytes).
-import { detectBleedPx, dpiFromPixels, isMagicBack, MAGIC_BACK_ID, qualityOf, type ImageRef } from "@yama/core/print";
+// Where a print project's pictures come from. Yama stores none of them but its own scan of the
+// Magic card back (YAMA_PICTURES), which ships in the build: an MPC Autofill scan loads from MPC
+// Autofill's own image service, a Scryfall printing from Scryfall, and an upload from this
+// browser's storage, where it stays (keyed by the SHA-256 of its bytes).
+import { detectBleedPx, dpiFromPixels, isMagicBack, isScannedMagicBack, MAGIC_BACK_ID, qualityOf, type ImageRef, type YamaPictureId } from "@yama/core/print";
 import { useEffect, useState } from "react";
+import magicBackPrint from "./backs/magic-back-1200.jpg";
+import magicBackShown from "./backs/magic-back-normal.jpg";
 
 /** MPC Autofill's small thumbnail of a scan (its image bucket). */
 export const mpcThumb = (id: string) => `https://img.mpcautofill.com/${encodeURIComponent(id)}-small-google_drive`;
@@ -18,6 +21,14 @@ export function scryfallImage(id: string, face: "front" | "back", kind: "normal"
   // Magic's own card back lives on Scryfall's backs host, in the same sizes.
   if (id === MAGIC_BACK_ID) return `https://backs.scryfall.io/${kind}/${id[0]}/${id[1]}/${id}.${kind === "png" ? "png" : "jpg"}`;
   return `https://cards.scryfall.io/${kind}/${face}/${id[0]}/${id[1]}/${id}.${kind === "png" ? "png" : "jpg"}`;
+}
+
+/** One of Yama's own pictures: `print` at its full resolution, `normal` (488 × 680) to show. */
+export function yamaImage(id: YamaPictureId, kind: "normal" | "print"): string {
+  switch (id) {
+    case "magic-back":
+      return kind === "print" ? magicBackPrint : magicBackShown;
+  }
 }
 
 // ── uploads, in this browser only ──────────────────────────────────────────
@@ -112,6 +123,7 @@ export function useUploadUrl(key: string | null): string | null | undefined {
 export function shownUrl(ref: ImageRef, size: "small" | "large" = "small"): string | null {
   if (ref.src === "mpc") return size === "small" ? mpcThumb(ref.id) : mpcLarge(ref.id);
   if (ref.src === "scryfall") return scryfallImage(ref.id, ref.face ?? "front", "normal");
+  if (ref.src === "yama") return yamaImage(ref.id, "normal");
   return null;
 }
 
@@ -122,6 +134,7 @@ export function shownUrl(ref: ImageRef, size: "small" | "large" = "small"): stri
 export function sourceLine(ref: ImageRef, { quality = true }: { quality?: boolean } = {}): string {
   const q = quality ? qualityOf(ref).words : null;
   if (isMagicBack(ref)) return ["Official Magic card back, from Scryfall", q].filter(Boolean).join(", ");
+  if (isScannedMagicBack(ref)) return ["Official Magic card back, scanned for Yama", q].filter(Boolean).join(", ");
   if (ref.src === "mpc") return ["MPC Autofill", ref.source, q].filter(Boolean).join(", ");
   if (ref.src === "scryfall") return ["Scryfall", ref.set && ref.number ? `${ref.set.toUpperCase()} ${ref.number}` : null, q].filter(Boolean).join(", ");
   return [ref.name ? `Your upload, ${ref.name}` : "Your upload", ref.dpi ? q : null].filter(Boolean).join(", ");

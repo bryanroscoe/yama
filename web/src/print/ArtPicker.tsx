@@ -2,7 +2,7 @@
 // printings (every frame Wizards printed, at about 300 dpi), or your own upload. Also the card
 // back, from MPC Autofill's card backs or an upload.
 import type { MpcImage } from "@yama/core/plan";
-import { imageKey, isMagicBack, isOdd, MAGIC_BACK, qualityOf, rankImages, type ImageOrder, type ImageRef, type PrintCard, type PrintSettings } from "@yama/core/print";
+import { imageKey, isMagicBack, isOdd, isScannedMagicBack, MAGIC_BACK, qualityOf, SCANNED_MAGIC_BACK, rankImages, type ImageOrder, type ImageRef, type PrintCard, type PrintSettings } from "@yama/core/print";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
 import { Button, CheckRow, Dialog, EmptyState, ErrorText, Field, Loading, Segmented, StatusPill } from "../components/ui";
@@ -169,25 +169,41 @@ function MpcChoices({
   const list = rankImages(all, order, { avoidStamp: settings.avoidStamp && !backs, stamp: (id) => knownStamp(id) ?? undefined }).filter(
     (img) => (backs || !noStamp || knownStamp(img.id) !== true) && (!sharpest || (img.dpi ?? 0) >= 1150) && narrows(img, narrow),
   );
-  // Card backs: Magic's own first (from Scryfall: MPC Autofill has none), while the filter fits it.
-  const magic = backs && narrows({ name: MAGIC_BACK_WORDS, source: "Scryfall", tags: [] }, narrow);
+  // Card backs: Magic's own first (Scryfall's, then Yama's scan: MPC Autofill has none), while the filter fits them.
+  const magic = backs && narrows({ name: MAGIC_BACK_WORDS, source: "Scryfall scan", tags: [] }, narrow);
   const isDefault = (id: string) => settings.cardBack === id;
-  // From Scryfall, so offered whatever MPC Autofill answers (or doesn't).
+  // Yama's and Scryfall's, so offered whatever MPC Autofill answers (or doesn't).
   const magicChoice = (
-    <Choice
-      image={MAGIC_BACK}
-      name="Official Magic card back"
-      chosen={isMagicBack(current)}
-      onPick={() => onPick(MAGIC_BACK)}
-      onLook={onLook}
-      facts="Official Magic card back, from Scryfall, 300 dpi"
-      pills={
-        <>
-          <StatusPill tone="good">Official</StatusPill>
-          {isDefault("magic") && <StatusPill>Your default</StatusPill>}
-        </>
-      }
-    />
+    <>
+      <Choice
+        image={MAGIC_BACK}
+        name="Official Magic card back"
+        chosen={isMagicBack(current)}
+        onPick={() => onPick(MAGIC_BACK)}
+        onLook={onLook}
+        facts="Official Magic card back, from Scryfall, 300 dpi"
+        pills={
+          <>
+            <StatusPill tone="good">Official</StatusPill>
+            {isDefault("magic") && <StatusPill>Your default</StatusPill>}
+          </>
+        }
+      />
+      <Choice
+        image={SCANNED_MAGIC_BACK}
+        name="Official Magic card back, scanned"
+        chosen={isScannedMagicBack(current)}
+        onPick={() => onPick(SCANNED_MAGIC_BACK)}
+        onLook={onLook}
+        facts="Official Magic card back, scanned for Yama, 1200 dpi"
+        pills={
+          <>
+            <StatusPill tone="good">Official</StatusPill>
+            {isDefault("magic-scan") && <StatusPill>Your default</StatusPill>}
+          </>
+        }
+      />
+    </>
   );
   return (
     <>

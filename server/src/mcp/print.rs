@@ -50,6 +50,8 @@ const MAGIC_BACK_ID: &str = "0aeebaf5-8c7d-4636-9e82-8c27447861f7";
 fn quality(img: &Value) -> (Option<u64>, &'static str) {
     let dpi = match img["src"].as_str() {
         Some("scryfall") => Some(300),
+        // Yama's own scan of the card back (types.ts YAMA_PICTURES).
+        Some("yama") => Some(1200),
         Some(_) => img["dpi"].as_u64(),
         None => None,
     };
@@ -75,6 +77,7 @@ fn picture(img: &Value) -> String {
         // Magic's own card back (types.ts MAGIC_BACK_ID), from Scryfall's backs host.
         Some("scryfall") if img["id"] == MAGIC_BACK_ID => format!("the official Magic card back from Scryfall{at}"),
         Some("scryfall") => format!("Scryfall {} {}{at}", img["set"].as_str().unwrap_or("").to_uppercase(), img["number"].as_str().unwrap_or("")),
+        Some("yama") => format!("the official Magic card back, scanned for Yama{at}"),
         Some("upload") => format!("their own upload{at}"),
         _ => "no picture yet".into(),
     }
@@ -470,6 +473,7 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let backs: Vec<Image> = answer.as_ref().and_then(|a| a["cardbacks"].as_array()).map(|l| l.iter().filter_map(|v| serde_json::from_value::<Image>(v.clone()).ok()).collect()).unwrap_or_default();
     let back = match settings["cardBack"].as_str() {
         Some("magic") => json!({"src": "scryfall", "id": MAGIC_BACK_ID, "face": "front", "picked": true}),
+        Some("magic-scan") => json!({"src": "yama", "id": print::SCANNED_MAGIC_BACK, "picked": true}),
         Some(id) => backs.iter().find(|b| b.id == id).map(image_json).unwrap_or_else(|| json!({"src": "mpc", "id": id})),
         None => backs.first().map(image_json).unwrap_or(Value::Null),
     };
@@ -619,6 +623,11 @@ mod tests {
     fn names_magics_own_card_back() {
         assert_eq!(super::picture(&json!({"src": "scryfall", "id": super::MAGIC_BACK_ID, "face": "front"})), "the official Magic card back from Scryfall, 300 dpi (low)");
         assert!(super::picture(&json!({"src": "scryfall", "id": "6ad8011d-3471-4369-9d68-b264cc027487", "set": "isd", "number": "51"})).starts_with("Scryfall ISD 51"));
+    }
+
+    #[test]
+    fn names_yamas_scan_of_the_card_back() {
+        assert_eq!(super::picture(&json!({"src": "yama", "id": "magic-back"})), "the official Magic card back, scanned for Yama, 1200 dpi (best)");
     }
 
     #[tokio::test]

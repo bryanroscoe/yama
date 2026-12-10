@@ -41,7 +41,10 @@ export type PrintMode = "fronts" | "duplex" | "backs";
 
 /** A stable key for an image reference, the same for every copy that uses it. */
 export function imageKey(ref: ImageRef): string {
-  return ref.src === "mpc" ? `mpc:${ref.id}` : ref.src === "scryfall" ? `scryfall:${ref.id}:${ref.face ?? "front"}` : `upload:${ref.key}`;
+  if (ref.src === "mpc") return `mpc:${ref.id}`;
+  if (ref.src === "scryfall") return `scryfall:${ref.id}:${ref.face ?? "front"}`;
+  if (ref.src === "yama") return `yama:${ref.id}`;
+  return `upload:${ref.key}`;
 }
 
 /**

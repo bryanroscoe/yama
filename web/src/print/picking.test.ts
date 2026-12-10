@@ -3,7 +3,7 @@
 import { DEFAULT_SETTINGS, MAGIC_BACK, MAGIC_BACK_ID, newProject, type PrintCard } from "@yama/core/print";
 import { describe, expect, it } from "vitest";
 import { narrows } from "./ArtPicker";
-import { scryfallImage, sourceLine } from "./images";
+import { scryfallImage, shownUrl, sourceLine, yamaImage } from "./images";
 import { upscaleSummary } from "./LayoutPanel";
 import { cutRadius } from "./SheetPreview";
 import { stepZoom, zoomUrl } from "./Zoom";
@@ -48,6 +48,25 @@ describe("Magic's own card back", () => {
     expect(sourceLine(MAGIC_BACK)).toMatch(/^Official Magic card back, from Scryfall/);
     // A printing's picture is unchanged.
     expect(scryfallImage("6ad8011d-3471-4369-9d68-b264cc027487", "front", "png")).toContain("cards.scryfall.io/png/front/6/a/");
+  });
+});
+
+describe("Yama's scan of the Magic card back", () => {
+  it("ships in the build, prints at 1200 dpi with no bleed of its own, and round-trips as a setting and a stored picture", async () => {
+    const { backFromSetting, cleanImage, cleanSettings, imageKey, pictureDpi, SCANNED_MAGIC_BACK, settingForBack } = await import("@yama/core/print");
+    expect(yamaImage("magic-back", "print")).toMatch(/magic-back-1200.*\.jpg$/);
+    expect(yamaImage("magic-back", "normal")).toMatch(/magic-back-normal.*\.jpg$/);
+    expect(shownUrl(SCANNED_MAGIC_BACK)).toBe(yamaImage("magic-back", "normal"));
+    expect(zoomUrl(SCANNED_MAGIC_BACK, 1)).toBe(yamaImage("magic-back", "normal"));
+    expect(zoomUrl(SCANNED_MAGIC_BACK, 2)).toBe(yamaImage("magic-back", "print"));
+    expect(sourceLine(SCANNED_MAGIC_BACK)).toMatch(/^Official Magic card back, scanned for Yama, /);
+    expect(pictureDpi(SCANNED_MAGIC_BACK)).toBe(1200);
+    expect(imageKey(SCANNED_MAGIC_BACK)).toBe("yama:magic-back");
+    expect(backFromSetting("magic-scan")).toEqual(SCANNED_MAGIC_BACK);
+    expect(settingForBack(SCANNED_MAGIC_BACK)).toBe("magic-scan");
+    expect(cleanSettings({ cardBack: "magic-scan" }).cardBack).toBe("magic-scan");
+    expect(cleanImage(SCANNED_MAGIC_BACK)).toEqual(SCANNED_MAGIC_BACK);
+    expect(cleanImage({ src: "yama", id: "../../etc/passwd" })).toBeNull();
   });
 });
 

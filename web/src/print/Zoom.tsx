@@ -6,7 +6,7 @@ import type { ImageRef } from "@yama/core/print";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { SearchIcon } from "../components/icons";
 import { ActionBar, Button, Dialog } from "../components/ui";
-import { mpcFull, scryfallImage, shownUrl, sourceLine, useUploadUrl } from "./images";
+import { mpcFull, scryfallImage, shownUrl, sourceLine, useUploadUrl, yamaImage } from "./images";
 
 /** The steps + and − go through; 1 fits the whole card in the window. */
 export const ZOOMS = [1, 1.5, 2, 3, 4] as const;
@@ -15,6 +15,7 @@ export const ZOOMS = [1, 1.5, 2, 3, 4] as const;
 export function zoomUrl(image: ImageRef, zoom: number): string | null {
   if (image.src === "mpc") return zoom >= 2 ? mpcFull(image.id, 600) : shownUrl(image, "large");
   if (image.src === "scryfall") return scryfallImage(image.id, image.face ?? "front", zoom >= 2 ? "png" : "normal");
+  if (image.src === "yama") return yamaImage(image.id, zoom >= 2 ? "print" : "normal");
   return null;
 }
 

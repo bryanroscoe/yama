@@ -5,7 +5,7 @@
 // Bryan, 7 Dec 2026: "an easy way to know the quality of the image ... good upscalers, including
 // AI upscalers ... Ideally we would stick to 1,200 ... the most important one I want is high
 // quality. I also want the ability for ones that don't have that sticker on it."
-import type { ImageOrder, ImageRef, PrintCard, PrintProject, PrintSettings } from "./types";
+import { YAMA_PICTURES, type ImageOrder, type ImageRef, type PrintCard, type PrintProject, type PrintSettings } from "./types";
 
 /** Scryfall's PNG is 745 px across a 63 mm card: about 300 dpi. */
 export const SCRYFALL_DPI = 300;
@@ -57,6 +57,7 @@ export function tierOf(dpi: number | null | undefined): Tier | null {
 export function pictureDpi(ref: ImageRef | null | undefined): number | null {
   if (!ref) return null;
   if (ref.src === "scryfall") return SCRYFALL_DPI;
+  if (ref.src === "yama") return YAMA_PICTURES[ref.id].dpi;
   // A dpi of 0 (or less) is one nobody knows.
   return ref.dpi && ref.dpi > 0 ? ref.dpi : null;
 }

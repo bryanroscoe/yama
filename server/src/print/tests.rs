@@ -462,6 +462,16 @@ async fn logs_prints_once_each_with_notes_afterwards() {
 }
 
 #[test]
+fn yamas_scan_of_the_card_back_is_kept_and_no_other_yama_picture() {
+    let scan = json!({"src": "yama", "id": "magic-back", "picked": true});
+    assert_eq!(clean_image(&scan), Some(scan));
+    assert_eq!(clean_image(&json!({"src": "yama", "id": "magic-back", "dpi": 4800})), Some(json!({"src": "yama", "id": "magic-back"})));
+    assert_eq!(clean_image(&json!({"src": "yama", "id": "../etc/passwd"})), None);
+    assert_eq!(clean_image(&json!({"src": "yama"})), None);
+    assert_eq!(clean_settings(Some(&json!({"cardBack": "magic-scan"}))).unwrap()["cardBack"], "magic-scan");
+}
+
+#[test]
 fn the_default_card_back_is_magics_own_or_a_drive_id_and_nothing_else() {
     // A Drive id is longer than other settings' 32-character words.
     assert_eq!(clean_settings(Some(&json!({"cardBack": BACK}))).unwrap()["cardBack"], BACK);
