@@ -236,15 +236,15 @@ function clipLines(lines: Line[], keepOut: Rect[], half: number): Line[] {
   return out;
 }
 
-export function guideLines(g: Grid, s: PrintSettings, slots: number[], side: "front" | "back"): Line[] {
+/** The cut guides on a side, clear of the cards, the registration marks and `note` (the feed note's box, when the front says it). */
+export function guideLines(g: Grid, s: PrintSettings, slots: number[], side: "front" | "back", note?: Rect): Line[] {
   if (side === "back" && !s.guidesOnBacks) return [];
   // Silhouette Card Maker's fronts carry nothing but the cards and its marks: the machine could
   // take a guide for a mark, and a Cameo 5 Alpha's scan bands run the sheet's whole width.
   if (side === "front" && s.registration === "scm") return [];
-  const note = side === "front" ? feedNote(g, s) : null;
   return clipLines(
     rawGuides(g, s, slots, side),
-    [...slots.map((i) => trimOf(cellOf(g, s, i, side), s)), ...(side === "front" ? registrationMarks(g, s).clear : []), ...(note ? [note.box] : [])],
+    [...slots.map((i) => trimOf(cellOf(g, s, i, side), s)), ...(side === "front" ? registrationMarks(g, s).clear : []), ...(note ? [note] : [])],
     (s.guideWidth * PT) / 2,
   );
 }
@@ -273,7 +273,7 @@ export function feedNote(g: Grid, s: PrintSettings): { edge: "left" | "bottom"; 
   const edge = turnedToPortrait(g, s) ? "left" : "bottom";
   const printed = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, "front", s.bleed));
   const margin = edge === "left" ? Math.min(...printed.map((c) => c.x)) : g.pageH - Math.max(...printed.map((c) => c.y + c.h));
-  if (margin < MARGIN + 1.5) return null;
+  if (margin < MARGIN + 1.6) return null;
   const centre = Math.min(6, (MARGIN + margin) / 2);
   const half = Math.min(centre - MARGIN, margin - centre);
   const arrow = s.flip === "hand" ? Math.min(2.2, half) : 0;

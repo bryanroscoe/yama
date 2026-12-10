@@ -658,7 +658,9 @@ it.
   every duplex turn went without. Now every front whose backs follow says how to turn it: by hand
   as above, else "PAGE n: TURN THE SHEET OVER ITS LONG EDGE" (or SHORT; no arrows, as no end
   goes in first). It sits between the printer's unprintable 3 mm (`MARGIN`) and the cards, its
-  text sized to that band (5 pt at least), so it needs 4.5 mm (`feedNote`).
+  text sized to that band, comma tails included (5 pt at least), so it needs 4.6 mm (`feedNote`).
+  The guides clear its box only when it prints, and a note too long for the end at 5 pt is left
+  off.
 - **The steps.** Open only the `.studio3` template in Studio, never the PDF (it already has the
   cut lines); the printer at High quality, a thick matte paper type, High Speed off, card stock
   from the rear feed; banding (thin lines at regular spacing across the feed) is the printer's

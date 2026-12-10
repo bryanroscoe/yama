@@ -509,10 +509,21 @@ describe("a sheet turned over by hand", () => {
     expect(note.centre + note.half).toBeLessThanOrEqual(cards + 1e-9);
     expect(note.centre + note.arrow).toBeLessThanOrEqual(cards + 1e-9);
     const project = { v: 1 as const, name: "Test", cards: [{ id: "a", name: "A", count: 9, front: null }], back: { src: "mpc" as const, id: "x".repeat(33), dpi: 1200 }, settings: s };
-    const text = sheetPages(project, "duplex", () => null)[0]!.ops.find((o) => o.op === "text" && o.text === `PAGE 2: ${HAND_NOTE}`) as Extract<PdfOp, { op: "text" }>;
-    // Its capitals (0.254 mm a point) fit the band.
+    const [front] = sheetPages(project, "duplex", () => null);
+    const text = front!.ops.find((o) => o.op === "text" && o.text === `PAGE 2: ${HAND_NOTE}`) as Extract<PdfOp, { op: "text" }>;
+    // Its capitals and its comma's tail (Helvetica: 0.718 above the line, 0.147 below) fit the band.
     expect(text.size).toBeGreaterThanOrEqual(5);
-    expect(text.size * 0.254).toBeLessThanOrEqual(2 * note.half + 1e-9);
+    const base = (text.y * 25.4) / 72;
+    const mm = (text.size * 25.4) / 72;
+    expect(base - 0.147 * mm).toBeGreaterThanOrEqual(MARGIN - 1e-9);
+    expect(base + 0.718 * mm).toBeLessThanOrEqual(cards + 1e-9);
+    // The bottom ticks give way to the note only when it prints: fronts with no backs keep them all.
+    const slots = Array.from({ length: g.perPage }, (_, i) => i);
+    const lines = (page: PdfPage) => page.ops.filter((o) => o.op === "line").length;
+    expect(lines(front!)).toBe(guideLines(g, s, slots, "front", note.box).length);
+    const [alone] = sheetPages({ ...project, back: null }, "fronts", () => null);
+    expect(lines(alone!)).toBe(guideLines(g, s, slots, "front").length);
+    expect(lines(alone!)).toBeGreaterThan(lines(front!));
   });
 
   it("puts the note across a portrait sheet's bottom, moving the page label out of its way", () => {
@@ -530,7 +541,7 @@ describe("a sheet turned over by hand", () => {
     expect(texts.filter((t) => !t.text.endsWith(HAND_NOTE)).every((t) => t.up)).toBe(true);
     // The margin ticks stop short of it.
     const box = note!.box;
-    for (const l of guideLines(g, s, Array.from({ length: g.perPage }, (_, i) => i), "front")) {
+    for (const l of guideLines(g, s, Array.from({ length: g.perPage }, (_, i) => i), "front", box)) {
       const crosses = Math.max(l.x1, l.x2) > box.x && Math.min(l.x1, l.x2) < box.x + box.w && Math.max(l.y1, l.y2) > box.y && Math.min(l.y1, l.y2) < box.y + box.h;
       expect(crosses).toBe(false);
     }

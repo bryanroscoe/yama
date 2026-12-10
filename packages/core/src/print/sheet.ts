@@ -119,10 +119,10 @@ function cardOps(g: Grid, s: PrintSettings, placed: Placed[], side: "front" | "b
   return ops;
 }
 
-function guideOps(g: Grid, s: PrintSettings, slots: number[], side: "front" | "back"): PdfOp[] {
+function guideOps(g: Grid, s: PrintSettings, slots: number[], side: "front" | "back", note?: Rect): PdfOp[] {
   const color = rgb(s.guideColor);
   const dash = s.guideStyle === "dashed" ? [3, 2] : undefined;
-  return guideLines(g, s, slots, side).map((l) => ({
+  return guideLines(g, s, slots, side, note).map((l) => ({
     op: "line" as const,
     x1: pt(l.x1),
     y1: pt(g.pageH - l.y1),
@@ -230,13 +230,16 @@ const textWidth = (text: string, size: number) => ([...text].reduce((w, c) => w 
 function noteOps(g: Grid, s: PrintSettings, text: string): PdfOp[] {
   const n = feedNote(g, s);
   if (!n) return [];
-  // Capitals stand 0.254 mm a point: no taller than the band the note has.
-  let size = Math.min(9, Math.floor((8 * n.half) / 0.254) / 4);
+  // Helvetica's capitals stand 0.718 of the size above the line and a comma reaches 0.147 below:
+  // all of it inside the band the note has, its middle `centre` from the edge.
+  const ink = (size: number) => (0.865 * size * 25.4) / 72;
+  let size = Math.min(9, Math.floor((4 * 2 * n.half) / ink(1)) / 4);
   while (size > 5 && textWidth(text, size) > n.room) size -= 0.25;
   const w = textWidth(text, size);
+  // Too long for the end even at 5 pt: left off rather than run into the guides and marks.
+  if (w > n.room) return [];
   const black: [number, number, number] = [0, 0, 0];
-  // Capitals stand about 0.72 of the size above the line: the line sits so their middle is `centre` from the edge.
-  const base = n.centre - (0.36 * size * 25.4) / 72;
+  const base = n.centre - (0.2855 * size * 25.4) / 72;
   const t = n.arrow;
   const gap = 4 + t;
   if (n.edge === "left") {
@@ -283,7 +286,7 @@ export function sheetPages(p: PrintProject, mode: PrintMode, prepared: (ref: Ima
         ops: [
           ...cardOps(g, s, placed, "front", (pl) => pictureAt(p, pl, "front"), prepared),
           ...clearOps(g, s),
-          ...guideOps(g, s, slots, "front"),
+          ...guideOps(g, s, slots, "front", said.length ? note!.box : undefined),
           ...markOps(g, s),
           ...labelOps(g, s, label("fronts"), "front", said.length ? note!.edge : undefined),
           ...said,
