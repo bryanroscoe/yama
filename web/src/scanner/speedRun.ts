@@ -396,7 +396,14 @@ export async function runSpeedTest(onProgress: (p: SpeedProgress) => void, signa
       if (twinArt) await deps.native?.unloadArt?.().catch(() => undefined);
       // The configuration in the app, whatever part of it ran.
       const t = configs.find((c) => c.runtime === NATIVE_RUNTIME && c.wanted.detector.id === p.detector.id && c.wanted.art.id === p.art.id && !c.stats);
-      if (t && nativeAccel) t.accel = { detector: nativeAccel.detector, art: twinArt ? nativeAccel.art : (webAccel?.embed ?? null) };
+      if (t && t.ran) {
+        const detAccel = nativeAccel?.detector ?? null;
+        const artAccel = twinArt ? (nativeAccel?.art ?? null) : (webAccel?.embed ?? null);
+        if (detAccel || artAccel) t.accel = { detector: detAccel, art: artAccel };
+        if (!twinArt && webAccel?.embed?.active === "gpu") {
+          t.runtimes = { detector: t.runtimes?.detector ?? NATIVE_RUNTIME, art: SPEED_WEBGPU };
+        }
+      }
       if (t && t.frames.length) {
         t.found = t.frames.filter((f) => f.found).length;
         t.right = t.frames.filter((f) => f.right).length;
