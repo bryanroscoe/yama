@@ -265,7 +265,8 @@ export interface NativeFinderStatus {
   /**
    * Its pacing while it runs (Dec 2026 glare audit; an APK from before doesn't say): the phone's
    * thermal status (PowerManager's: 0 none, 2 moderate, 3 severe, 4 critical and up), the least
-   * gap it keeps between finds now (ms), and the frames it passed over as still since it started.
+   * gap it keeps between frames now (ms), and the still frames it handed on with the last find's
+   * corners, without finding again, since it started.
    */
   thermal?: number;
   gapMs?: number;

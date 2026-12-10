@@ -93,9 +93,10 @@ final class NativeFinder {
     // Pacing (Dec 2026 glare audit: in a 6-minute Pixel session the live loop, finding on every
     // frame the camera delivered, went from 11.3 to 79.5 ms a find and the art read from 46.9 to
     // 146.1 ms as the phone heated). The loop now keeps to a target rate, stretched as the phone
-    // reports heat (PowerManager's thermal status, Android 10 on), and passes over a frame that
-    // looks the same as the last one found while nobody is waiting for a new one. The thread's
-    // priority stays NORM (above).
+    // reports heat (PowerManager's thermal status, Android 10 on), and doesn't find again on a frame
+    // that looks the same as the last one found: that frame is handed on with the last find's
+    // corners, so a read waiting for a new frame never waits on a find it didn't need. The
+    // thread's priority stays NORM (above).
 
     /** The least time from one frame's find to the next, ms: about 20 a second when the phone is cool. */
     static final long FRAME_GAP_MS = 50;
@@ -105,9 +106,14 @@ final class NativeFinder {
     static final int THERMAL_CRITICAL = 4;
     /** The thermal status is asked this often, ms. */
     static final long THERMAL_EVERY_MS = 1000;
-    /** A frame whose luminance differs from the last found by at most this (mean of a 16 × 16 grid, 0 to 255) is still. */
-    static final double STILL_DIFF = 1.5;
-    /** A still frame is passed over for at most this long, ms: the finder still looks now and then. */
+    /**
+     * A frame is still when no cell of a 16 × 16 grid of luminance means (every 4th pixel each way)
+     * moved by more than this, 0 to 255: sensor noise averages out within a cell, while a card's
+     * edge moved a few pixels shifts the cells it crosses by several levels (review of #279: a
+     * mean over the whole grid let a card nudged 4 px count as still).
+     */
+    static final double STILL_DIFF = 3;
+    /** A still frame is handed on with the last find's corners for at most this long, ms: the finder still looks now and then. */
     static final long STILL_MAX_MS = 400;
     /** The still-frame grid's side. */
     static final int STILL_GRID = 16;
@@ -120,26 +126,35 @@ final class NativeFinder {
         return FRAME_GAP_MS;
     }
 
-    /** A 16 × 16 grid of the luminance of a `w` × `h` RGBA frame, for telling a still frame. */
+    /** A 16 × 16 grid of luminance means (every 4th pixel each way) of a `w` × `h` RGBA frame, for telling a still frame. */
     static float[] stillSignature(byte[] rgba, int w, int h) {
         float[] out = new float[STILL_GRID * STILL_GRID];
         for (int j = 0; j < STILL_GRID; j++) {
-            int y = Math.min(h - 1, (int) ((j + 0.5) * h / STILL_GRID));
+            int y0 = j * h / STILL_GRID;
+            int y1 = Math.max(y0 + 1, (j + 1) * h / STILL_GRID);
             for (int i = 0; i < STILL_GRID; i++) {
-                int x = Math.min(w - 1, (int) ((i + 0.5) * w / STILL_GRID));
-                int k = (y * w + x) * 4;
-                out[j * STILL_GRID + i] = 0.299f * (rgba[k] & 0xff) + 0.587f * (rgba[k + 1] & 0xff) + 0.114f * (rgba[k + 2] & 0xff);
+                int x0 = i * w / STILL_GRID;
+                int x1 = Math.max(x0 + 1, (i + 1) * w / STILL_GRID);
+                double sum = 0;
+                int n = 0;
+                for (int y = y0; y < y1 && y < h; y += 4) {
+                    for (int x = x0; x < x1 && x < w; x += 4) {
+                        int k = (y * w + x) * 4;
+                        sum += 0.299 * (rgba[k] & 0xff) + 0.587 * (rgba[k + 1] & 0xff) + 0.114 * (rgba[k + 2] & 0xff);
+                        n++;
+                    }
+                }
+                out[j * STILL_GRID + i] = n == 0 ? 0 : (float) (sum / n);
             }
         }
         return out;
     }
 
-    /** Whether two signatures are the same view: the mean difference at most STILL_DIFF. */
+    /** Whether two signatures are the same view: no cell moved by more than STILL_DIFF. */
     static boolean still(float[] a, float[] b) {
         if (a == null || b == null || a.length != b.length) return false;
-        double sum = 0;
-        for (int i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
-        return sum / a.length <= STILL_DIFF;
+        for (int i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > STILL_DIFF) return false;
+        return true;
     }
 
     /** Any thread: the phone's thermal status (PowerManager's, 0 none), or null where it can't say. */
@@ -147,12 +162,10 @@ final class NativeFinder {
     /** The loop's: the thermal status last asked, and when. */
     private volatile int thermal;
     private long thermalAt;
-    /** Frames passed over as still since the loop started, for `status`. */
+    /** Frames handed on as still (no find) since the loop started, for `status`. */
     private volatile int stillSkips;
     /** The loop's current gap between finds, ms, for `status`. */
     private volatile long gapMs = FRAME_GAP_MS;
-    /** Guarded by `lock`: readers waiting in `take` for a new frame. */
-    private int waiting;
 
     /** Where the loop reads the phone's thermal status (Android 10 on); null reads none. */
     void setThermalSource(java.util.function.IntSupplier source) {
@@ -560,6 +573,9 @@ final class NativeFinder {
         // The last frame found: its signature and when (for passing over still frames).
         float[] lastSig = null;
         long lastFindAt = 0;
+        // The last frame handed on (for its pace), and the last find's result (handed on again with a still frame).
+        long lastPublishAt = 0;
+        Snapshot lastFound = null;
         try {
             while (running && mine == loopGen) {
                 long now = System.nanoTime();
@@ -574,8 +590,8 @@ final class NativeFinder {
                     gapMs = frameGapMs(thermal);
                 }
                 // Paced: no sooner than the gap after the last find.
-                long due = lastFindAt + gapMs * 1_000_000L;
-                if (lastFindAt != 0 && now < due) {
+                long due = lastPublishAt + gapMs * 1_000_000L;
+                if (lastPublishAt != 0 && now < due) {
                     Thread.sleep(Math.max(1, (due - now) / 1_000_000L));
                     waitFrom = 0;
                     continue;
@@ -603,19 +619,41 @@ final class NativeFinder {
                 }
                 ScannerFrames.toRgba(f, 0, 0, uw, uh, w, h, into, 0);
                 double convertMs = (System.nanoTime() - taken) / 1e6;
-                // The same view as the last frame found, with nobody waiting for a new one and no
-                // reset asked: passed over (its last result stands), for a while.
+                // The same view as the last frame found, and no reset asked: handed on with the last
+                // find's corners (its pixels are this frame's), for a while, without finding again.
                 float[] sig = stillSignature(into, w, h);
-                boolean nobodyWaits;
-                synchronized (lock) {
-                    nobodyWaits = waiting == 0 && last != null && last.width == w && last.height == h;
-                }
-                if (nobodyWaits && !resetPending && still(sig, lastSig) && taken - lastFindAt < STILL_MAX_MS * 1_000_000L) {
+                Snapshot was = lastFound;
+                if (was != null && was.width == w && was.height == h && !resetPending && still(sig, lastSig) && taken - lastFindAt < STILL_MAX_MS * 1_000_000L) {
+                    Snapshot s = new Snapshot();
+                    s.state = was.state;
+                    s.width = w;
+                    s.height = h;
+                    s.fullWidth = uw;
+                    s.fullHeight = uh;
+                    s.quad = was.quad == null ? null : was.quad.clone();
+                    s.vote = was.vote;
+                    s.ms = 0;
+                    s.passes = 0;
+                    s.convertMs = convertMs;
+                    s.takenAt = taken;
+                    s.timestamp = f.timestamp;
+                    synchronized (lock) {
+                        if (mine != loopGen) break;
+                        s.seq = ++seq;
+                        spare = published;
+                        published = into;
+                        last = s;
+                        lock.notifyAll();
+                    }
                     stillSkips++;
+                    lastPublishAt = taken;
+                    SeenListener l = onSeen;
+                    if (l != null && mine == loopGen) l.seen(s.quad, w, h, f, mine);
                     continue;
                 }
                 lastSig = sig;
                 lastFindAt = taken;
+                lastPublishAt = taken;
                 CardFinder.Result r;
                 if (resetPending) {
                     resetPending = false;
@@ -644,6 +682,7 @@ final class NativeFinder {
                     last = s;
                     lock.notifyAll();
                 }
+                lastFound = s;
                 note(r.ms, convertMs, waitMs, cutWaitMs);
                 CardOutlineView o = outline;
                 // (A loop stopped meanwhile draws nothing over the outline its stop cleared.)
@@ -728,15 +767,10 @@ final class NativeFinder {
     Snapshot take(long after, long timeoutMs, int header) throws InterruptedException {
         long until = System.currentTimeMillis() + timeoutMs;
         synchronized (lock) {
-            waiting++;
-            try {
-                while (running && (last == null || last.seq <= after)) {
-                    long left = until - System.currentTimeMillis();
-                    if (left <= 0) return null;
-                    lock.wait(left);
-                }
-            } finally {
-                waiting--;
+            while (running && (last == null || last.seq <= after)) {
+                long left = until - System.currentTimeMillis();
+                if (left <= 0) return null;
+                lock.wait(left);
             }
             if (last == null || last.seq <= after) return null;
             Snapshot s = last;

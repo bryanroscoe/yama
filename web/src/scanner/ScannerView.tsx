@@ -1427,7 +1427,7 @@ function ScannerScreen({
       if (st?.convertMs != null) timing.detail.finder_convert_ms = st.convertMs;
       if (st?.waitMs != null) timing.detail.finder_wait_ms = st.waitMs;
       if (st?.cutWaitMs != null) timing.detail.finder_cut_wait_ms = st.cutWaitMs;
-      // Its pacing (NativeFinder): the phone's thermal status, the gap between finds, frames passed over as still.
+      // Its pacing (NativeFinder): the phone's thermal status, the gap between finds, still frames handed on without a find.
       if (st?.thermal != null) timing.detail.finder_thermal = st.thermal;
       if (st?.gapMs != null) timing.detail.finder_gap_ms = st.gapMs;
       if (st?.stillSkips != null) timing.detail.finder_still_skips = st.stillSkips;
@@ -1907,8 +1907,11 @@ function ScannerScreen({
       return null;
     }
     if (f.state !== FOUND_CARD && f.state !== FOUND_NONE) return null;
-    nativeMs.current.push(f.ms);
-    if (nativeMs.current.length > 30) nativeMs.current.shift();
+    // (A still frame handed on without a find, NativeFinder, has no find's time: passes 0.)
+    if (f.passes > 0) {
+      nativeMs.current.push(f.ms);
+      if (nativeMs.current.length > 30) nativeMs.current.shift();
+    }
     return { quad: f.quad ? (f.quad.map(([x, y]) => [(x - zone.x) * k, (y - zone.y) * k]) as Quad) : null, upright: f.vote, ...(f.seq != null ? { seq: f.seq } : {}) };
   };
   /** What the app's card finder is doing, for Scan settings. */
@@ -2247,6 +2250,8 @@ function ScannerScreen({
       (st) => {
         if (!on) return;
         nativeFinding.current = st?.on ? ready : null;
+        // The app's outline starts afresh (shown again, or a new one): its glare mark is to be sent again.
+        nativeGlare.current = null;
         // The web view's outline is drawn unless the app's really is.
         setNativeDrawing(!!st?.on);
         nativeMs.current = [];
@@ -3555,8 +3560,9 @@ function ScannerScreen({
           // Glare said ("tilt it"): the outline marks the corner of the card nearest the most of it.
           const glareCorner = !faceDown && glareNow.current.hint && r.glareCorner != null ? r.glareCorner : null;
           outlines.glareAt = glareCorner != null ? toVideo(r.quad)[glareCorner]! : null;
-          // The app's own outline too, in its finder's frame pixels (the frame read here).
-          if (handed) markNativeGlare(glareCorner != null ? r.quad[glareCorner]! : null);
+          // The app's own outline too, in its finder's frame pixels.
+          // (The finder's frame is the video's pixels; the recognizer's frame is cut from it under a digital zoom: review of #279.)
+          if (handed) markNativeGlare(glareCorner != null ? outlines.glareAt : null);
           // A strong match decides by art, unless another card scores close to it. Otherwise the
           // title is read first (Bryan, 15 Nov 2026: no Star Trek card scanned; their art isn't in
           // the bundle, so lookalikes scored 0.5 to 0.8 and the scanner named them, or waited on

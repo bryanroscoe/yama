@@ -265,4 +265,40 @@ public class NativeFinderTest {
         assertEquals(0, CardOutlineView.nearestCorner(quad, new double[] { 90, 90 }));
         assertEquals(1, CardOutlineView.nearestCorner(quad, new double[] { 230, 120 }));
     }
+
+    @Test
+    public void handsOnAStillFrameWithTheLastCornersWithoutFindingAgain() throws Exception {
+        JSONObject card = CardFinderTest.fixture().getJSONArray("frames").getJSONObject(0);
+        ScannerFrames frames = new ScannerFrames();
+        AtomicInteger runs = new AtomicInteger();
+        CardFinderTest.FakeDetector fake = new CardFinderTest.FakeDetector();
+        NativeFinder f = finder(frames, window -> {
+            runs.incrementAndGet();
+            return fake.run(window);
+        });
+        f.start(() -> {}, null, why -> {});
+        try {
+            put(frames, card);
+            NativeFinder.Snapshot first = f.take(0, 5000, 8);
+            assertNotNull(first);
+            assertTrue(first.passes > 0);
+            int found = runs.get();
+            // The same view again: a new frame for the reader at once, the same corners, no find.
+            put(frames, card);
+            NativeFinder.Snapshot again = f.take(first.seq, 5000, 8);
+            assertNotNull("a reader waiting gets the still frame", again);
+            assertTrue(again.seq > first.seq);
+            assertEquals(0, again.passes);
+            assertArrayEquals(first.quad, again.quad, 1e-9);
+            assertEquals(found, runs.get());
+            assertEquals(1, f.pacing()[2]);
+            // Another view: found again.
+            put(frames, null);
+            NativeFinder.Snapshot empty = f.take(again.seq, 5000, 8);
+            assertTrue(empty.passes > 0);
+            assertNull(empty.quad);
+        } finally {
+            f.stop();
+        }
+    }
 }

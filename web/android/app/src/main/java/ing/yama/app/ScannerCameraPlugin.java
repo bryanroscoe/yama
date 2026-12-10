@@ -769,7 +769,7 @@ public class ScannerCameraPlugin extends Plugin {
             f.put("cutWaitMs", Math.round(stages[2] * 10) / 10.0);
         }
         // Its pacing: the phone's thermal status, the gap between finds it keeps to now, and the
-        // frames passed over as still (Dec 2026 glare audit).
+        // frames handed on as still without a find (Dec 2026 glare audit).
         long[] pacing = finder.pacing();
         if (finder.running()) {
             f.put("thermal", pacing[0]);
