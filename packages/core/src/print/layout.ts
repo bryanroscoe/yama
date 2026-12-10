@@ -276,7 +276,7 @@ const HELVETICA_LATIN1 = [
   667, 667, 667, 667, 667, 667, 1000, 722, 667, 667, 667, 667, 278, 278, 278, 278, // 192..207
   722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611, // 208..223
   556, 556, 556, 556, 556, 556, 889, 500, 556, 556, 556, 556, 278, 278, 278, 278, // 224..239
-  556, 556, 556, 556, 556, 556, 556, 584, 556, 556, 556, 556, 556, 500, 556, 500, // 240..255
+  556, 556, 556, 556, 556, 556, 556, 584, 611, 556, 556, 556, 556, 500, 556, 500, // 240..255
 ];
 
 function helveticaCharWidth(ch: string): number {
@@ -392,7 +392,7 @@ export interface FeedGuide {
 }
 
 /** Exact physical flip and feed instructions matching the PDF this layout produces. */
-export function feedGuide(g: Grid, s: PrintSettings): FeedGuide {
+export function feedGuide(g: Grid, s: PrintSettings, noteText?: string): FeedGuide {
   const portraitPdf = turnedToPortrait(g, s);
   const portraitLayout = g.pageW <= g.pageH;
   const landscapePdf = !portraitPdf && !portraitLayout;
@@ -406,7 +406,7 @@ export function feedGuide(g: Grid, s: PrintSettings): FeedGuide {
         ? "Square (■) end goes in first"
         : dotFirst === false
           ? "Square (■) end goes in last (arrow end first)"
-          : feedNote(g, s)
+          : feedNote(g, s, noteText)
             ? "Arrow end goes in first"
             : "Bottom edge goes in first";
     return {

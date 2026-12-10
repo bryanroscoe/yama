@@ -119,11 +119,13 @@ describe("SheetPreview WYSIWYG parity with PDF", () => {
     expect(host.textContent).toContain("hold Page 1 portrait with its leading short edge");
     expect(host.textContent).toContain("flip top-to-bottom");
 
-    // Multi-sheet narrow hand-flip: PAGE 2 fits at 5 pt, PAGE 10 does not -> arrows suppressed for 5 sheets.
+    // Multi-sheet narrow hand-flip: PAGE 2 fits at 5 pt, PAGE 10 does not -> arrows and headline both drop.
     const tightMulti: PrintSettings = { ...DEFAULT_SETTINGS, page: "custom", pageW: 165, pageH: 200, columns: 1, rows: 1, flip: "hand" };
-    await render(<FeedGuide settings={tightMulti} sheets={1} />);
+    await render(<FeedGuide settings={tightMulti} noteText={`PAGE 2: ${HAND_NOTE}`} />);
     expect(host.querySelectorAll(".pp-feed-diagram polygon")).toHaveLength(2);
-    await render(<FeedGuide settings={tightMulti} sheets={5} />);
+    expect(host.textContent).toContain("Arrow end goes in first");
+    await render(<FeedGuide settings={tightMulti} noteText={`PAGE 10: ${HAND_NOTE}`} />);
     expect(host.querySelectorAll(".pp-feed-diagram polygon")).toHaveLength(0);
+    expect(host.textContent).toContain("Bottom edge goes in first");
   });
 });

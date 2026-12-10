@@ -369,7 +369,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         onChange={setMode}
         disabled={!!busy}
       />
-      {mode !== "fronts" && <FeedGuide settings={s} sheets={exportSheets} />}
+      {mode !== "fronts" && <FeedGuide settings={s} noteText={noteText} />}
       {feedIssue && (
         <p className="small">
           <StatusPill tone="warn">Check</StatusPill> {feedIssue}

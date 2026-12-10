@@ -614,6 +614,7 @@ describe("a sheet turned over by hand", () => {
     }
     expect(helveticaWidth("@", 72)).toBeCloseTo((1015 / 1000) * 25.4, 3);
     expect(helveticaWidth("Æ", 72)).toBeCloseTo(25.4, 3);
+    expect(helveticaWidth("ø", 72)).toBeCloseTo((611 / 1000) * 25.4, 3);
   });
 
   it("gives exact rear-feed flip instructions and square-mark orientation for every layout and flip mode", () => {

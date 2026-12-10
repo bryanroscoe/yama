@@ -167,20 +167,24 @@ interface Draft {
   settings: unknown;
 }
 
-/** `onDone` gets the draft once saved, nothing when cancelled. */
-function ProfileForm({ draft: d, onChange: setD, onDone }: { draft: Draft; onChange: (next: Draft) => void; onDone: (nonce: number, saved?: Draft) => void }) {
-  const qc = useQueryClient();
-  const save = useMutation({
-    mutationFn: (snap: Draft) => putProfile(snap.id, { name: snap.name.trim(), printer: snap.printer.trim(), paper: snap.paper.trim(), notes: snap.notes, default: snap.default, settings: { ...(snap.settings as object), sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null } }),
-    onSuccess: (_, snap) => {
-      void qc.invalidateQueries({ queryKey: profilesKey });
-      void qc.invalidateQueries({ queryKey: defaultsKey });
-      onDone(snap.nonce, snap);
-    },
-  });
+function ProfileForm({
+  draft: d,
+  saving,
+  error,
+  onChange: setD,
+  onSave,
+  onCancel,
+}: {
+  draft: Draft;
+  saving: boolean;
+  error: unknown;
+  onChange: (next: Draft) => void;
+  onSave: () => void;
+  onCancel: () => void;
+}) {
   const text = (key: "name" | "printer" | "paper", label: string, max: number) => (
     <Field label={label}>
-      <input value={d[key]} maxLength={max} onChange={(e) => setD({ ...d, [key]: e.target.value })} />
+      <input value={d[key]} maxLength={max} disabled={saving} onChange={(e) => setD({ ...d, [key]: e.target.value })} />
     </Field>
   );
   return (
@@ -188,27 +192,27 @@ function ProfileForm({ draft: d, onChange: setD, onDone }: { draft: Draft; onCha
       className="pp-profile-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (d.name.trim() && !save.isPending) save.mutate(d);
+        if (d.name.trim() && !saving) onSave();
       }}
     >
       {text("name", "Profile name", 80)}
       {text("printer", "Printer", 120)}
       {text("paper", "Paper or card stock", 120)}
       <Field label="Printer settings and notes (quality, paper type, color, what worked)">
-        <textarea rows={3} value={d.notes} maxLength={2000} onChange={(e) => setD({ ...d, notes: e.target.value })} />
+        <textarea rows={3} value={d.notes} maxLength={2000} disabled={saving} onChange={(e) => setD({ ...d, notes: e.target.value })} />
       </Field>
-      <CheckRow checked={d.default} onChange={(e) => setD({ ...d, default: e.target.checked })}>
+      <CheckRow checked={d.default} disabled={saving} onChange={(e) => setD({ ...d, default: e.target.checked })}>
         New projects start with this profile
       </CheckRow>
       <ActionBar>
-        <Button type="submit" size="small" variant="primary" disabled={save.isPending || !d.name.trim()}>
-          {save.isPending ? "Saving…" : "Save profile"}
+        <Button type="submit" size="small" variant="primary" disabled={saving || !d.name.trim()}>
+          {saving ? "Saving…" : "Save profile"}
         </Button>
-        <Button size="small" variant="quiet" disabled={save.isPending} onClick={() => onDone(d.nonce)}>
+        <Button size="small" variant="quiet" disabled={saving} onClick={onCancel}>
           Cancel
         </Button>
       </ActionBar>
-      {save.error && <ErrorText error={save.error} small />}
+      {!!error && <ErrorText error={error} small />}
     </form>
   );
 }
@@ -218,6 +222,24 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
   const qc = useQueryClient();
   const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
   const [draft, setDraft] = useState<Draft | null>(null);
+  const save = useMutation({
+    mutationFn: (snap: Draft) =>
+      putProfile(snap.id, {
+        name: snap.name.trim(),
+        printer: snap.printer.trim(),
+        paper: snap.paper.trim(),
+        notes: snap.notes,
+        default: snap.default,
+        settings: { ...(snap.settings as object), sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null },
+      }),
+    onSuccess: (_, snap) => {
+      void qc.invalidateQueries({ queryKey: profilesKey });
+      void qc.invalidateQueries({ queryKey: defaultsKey });
+      setDraft((cur) => (cur?.nonce === snap.nonce ? null : cur));
+      // Saved from this sheet's settings: the project now follows that profile.
+      if (snap.settings === s) set((x) => ({ ...x, profileId: snap.id }), "profile");
+    },
+  });
   const remove = useMutation({
     mutationFn: (id: string) => deleteProfile(id),
     onSuccess: () => {
@@ -242,16 +264,16 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
               </span>
               {p.notes && <span className="small dim pp-profile-notes">{p.notes}</span>}
               <ActionBar>
-                <Button size="small" disabled={using?.id === p.id} onClick={() => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, profileId: p.id }), "profile")}>
+                <Button size="small" disabled={save.isPending || using?.id === p.id} onClick={() => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, profileId: p.id }), "profile")}>
                   Use
                 </Button>
-                <Button size="small" variant="quiet" onClick={() => setDraft(edit(p, s))}>
+                <Button size="small" variant="quiet" disabled={save.isPending} onClick={() => (save.reset(), setDraft(edit(p, s)))}>
                   Update {p.name}
                 </Button>
-                <Button size="small" variant="quiet" onClick={() => setDraft(edit(p))}>
+                <Button size="small" variant="quiet" disabled={save.isPending} onClick={() => (save.reset(), setDraft(edit(p)))}>
                   Edit
                 </Button>
-                <Button size="small" variant="quiet" danger disabled={remove.isPending} onClick={() => remove.mutate(p.id)}>
+                <Button size="small" variant="quiet" danger disabled={save.isPending || remove.isPending} onClick={() => remove.mutate(p.id)}>
                   Delete
                 </Button>
               </ActionBar>
@@ -263,16 +285,15 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
         <ProfileForm
           key={draft.nonce}
           draft={draft}
+          saving={save.isPending}
+          error={save.error}
           onChange={setDraft}
-          onDone={(nonce, saved) => {
-            setDraft((cur) => (cur?.nonce === nonce ? null : cur));
-            // Saved from this sheet's settings: the project now follows that profile.
-            if (saved && saved.settings === s) set((x) => ({ ...x, profileId: saved.id }), "profile");
-          }}
+          onSave={() => save.mutate(draft)}
+          onCancel={() => (save.reset(), setDraft(null))}
         />
       ) : (
         <ActionBar>
-          <Button size="small" onClick={() => setDraft({ nonce: Date.now(), id: newProfileId(), name: "", printer: "", paper: "", notes: "", default: !profiles.length, settings: s })}>
+          <Button size="small" disabled={save.isPending} onClick={() => (save.reset(), setDraft({ nonce: Date.now(), id: newProfileId(), name: "", printer: "", paper: "", notes: "", default: !profiles.length, settings: s }))}>
             Save these settings as a profile
           </Button>
           <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...DEFAULT_SETTINGS, sort: x.sort }))}>
@@ -532,10 +553,11 @@ export function LayoutPanel({
   const setTab = onTabChange ?? setOwnTab;
   const g = grid(s);
   const sheets = project ? Math.max(1, paginate(project.cards, s, g).length) : 1;
+  const widestNote = `PAGE ${2 * sheets}: ${feedWords(s)}`;
   const warnings = layoutWarnings(g, s);
   const scm = s.registration === "scm" ? scmFor(s) : null;
   const scmIssue = s.registration === "scm" ? scmProblem(s) : null;
-  const feedIssue = feedNoteProblem(g, s, `PAGE ${2 * sheets}: ${feedWords(s)}`);
+  const feedIssue = feedNoteProblem(g, s, widestNote);
   const field = <K extends keyof PrintSettings>(key: K) => (v: PrintSettings[K]) => set((x) => ({ ...x, [key]: v }), key);
   const skip = new Set(s.skip);
   const banded = slotsInAlphaBands(
@@ -738,7 +760,7 @@ export function LayoutPanel({
               ]}
               onChange={field("flip")}
             />
-            <FeedGuide settings={s} sheets={sheets} />
+            <FeedGuide settings={s} noteText={widestNote} />
             <CheckRow checked={s.feedNotes} onChange={(e) => field("feedNotes")(e.target.checked)}>
               Print turn-over directions on fronts
             </CheckRow>

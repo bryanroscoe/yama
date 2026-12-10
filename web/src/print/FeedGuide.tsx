@@ -1,7 +1,7 @@
 // Visual flip and feed guide for printing backs: a tiny diagram of Page 1's printed corner mark
 // (or leading short edge on landscape duplex sheets) and which way to turn and feed it for Page 2,
 // derived from the same `feedGuide` and `feedNote` math as the PDF.
-import { feedGuide, feedNote, feedWords, grid, type PrintSettings } from "@yama/core/print";
+import { feedGuide, feedNote, grid, type PrintSettings } from "@yama/core/print";
 
 function FlipDiagram({
   flipAxis,
@@ -92,12 +92,11 @@ function FlipDiagram({
   );
 }
 
-export function FeedGuide({ settings: s, sheets = 1 }: { settings: PrintSettings; sheets?: number }) {
+export function FeedGuide({ settings: s, noteText }: { settings: PrintSettings; noteText?: string }) {
   const g = grid(s);
   if (g.problem) return null;
-  const guide = feedGuide(g, s);
-  const widestText = `PAGE ${2 * Math.max(1, sheets)}: ${feedWords(s)}`;
-  const printsArrows = s.flip === "hand" && !!feedNote(g, s, widestText);
+  const guide = feedGuide(g, s, noteText);
+  const printsArrows = s.flip === "hand" && !!feedNote(g, s, noteText);
   return (
     <div className="pp-feed-guide">
       <div className="pp-feed-guide-top">

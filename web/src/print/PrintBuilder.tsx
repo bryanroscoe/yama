@@ -7,6 +7,7 @@ import {
   backsTurned,
   cleanSettings,
   feedGuide,
+  feedWords,
   grid,
   paginate,
   printProblem,
@@ -317,7 +318,7 @@ function Builder({ id }: { id: string }) {
   const totalCopies = project.cards.reduce((n, c) => n + c.count, 0);
   const portraitPdf = turnedToPortrait(g, s);
   const sheetRatio = portraitPdf ? g.pageH / g.pageW : g.pageW / g.pageH;
-  const guide = !g.problem ? feedGuide(g, s) : null;
+  const guide = !g.problem ? feedGuide(g, s, `PAGE ${2 * Math.max(1, pages.length)}: ${feedWords(s)}`) : null;
   const set = (f: (x: PrintSettings) => PrintSettings, group?: string) => ed.change((p) => ({ ...p, settings: cleanSettings(f(p.settings)) }), group ?? null);
   const hasUploads = project.cards.some((c) => c.front?.src === "upload" || c.back?.src === "upload") || project.back?.src === "upload";
 
