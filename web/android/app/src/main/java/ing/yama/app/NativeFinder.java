@@ -647,6 +647,10 @@ final class NativeFinder {
                     }
                     stillSkips++;
                     lastPublishAt = taken;
+                    // The same corners again: the outline's steadiness counts them (a card first seen
+                    // on the last moving frame is drawn without waiting for the next find).
+                    CardOutlineView o = outline;
+                    if (o != null && mine == loopGen) o.see(s.quad, w, h);
                     SeenListener l = onSeen;
                     if (l != null && mine == loopGen) l.seen(s.quad, w, h, f, mine);
                     continue;

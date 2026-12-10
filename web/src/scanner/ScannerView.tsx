@@ -1684,9 +1684,11 @@ function ScannerScreen({
     // (Moved under a tenth of a card's width or so: the same corner, not sent again.)
     if (!at && !was) return;
     if (at && was && Math.hypot(at[0] - was[0], at[1] - was[1]) < 20) return;
-    nativeGlare.current = at ? [at[0], at[1]] : null;
     const native = nativeCam.current;
-    if (native && nativeDrawingRef.current) void native.setFinder({ glare: nativeGlare.current }).catch(() => undefined);
+    // (Remembered only once sent: one not sent, the app's outline not drawing yet, is sent next time.)
+    if (!native || !nativeDrawingRef.current) return;
+    nativeGlare.current = at ? [at[0], at[1]] : null;
+    void native.setFinder({ glare: nativeGlare.current }).catch(() => undefined);
   };
   /** The most haze (glare.ts) on the card being looked for, for its timing record. */
   const hazePeak = useRef(0);
