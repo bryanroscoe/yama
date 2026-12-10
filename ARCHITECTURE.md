@@ -4343,19 +4343,26 @@ unavailable answers in a row without charging the images, and a failed image wai
 doubling to a week, and is given up after five tries. Saving a print project queues its images;
 the scanner asking for the supplement queues anything missing. Tier 1 is private:
 `GET /api/scan/mpc-supplement` needs an account and reads only that account's print projects (the
-rule that nothing public exposes proxies). Tier 2 is MPC Autofill's public catalog, the same for
-everyone: `GET /api/scan/mpc-backs` needs no account (the art worker fetches it like the bundle's
+rule that nothing public exposes proxies); a card back only a project names stays there. Tier 2 is
+MPC Autofill's public catalog, the same for everyone: only rows its catalog sync marks
+(`in_catalog`) are served, and `GET /api/scan/mpc-backs` needs no account (the art worker fetches it like the bundle's
 files), is cached by an ETag and named in `/api/scan/bundle` as `mpc_backs`; `yama-server
 scan-mpc-backs` refreshes and embeds it by hand, and the job does daily. `YAMA_SCAN_MPC=0` turns
-the job off.
+the job off. The image client follows no redirect, reads each body in chunks up to 8 MB whatever
+`Content-Length` says, and decodes under `image::Limits` (6,000 px a side).
 
-On the phone, a person's own MPC face is scored beside the gallery and merged by score; a match
-files that printing as a proxy without reading its line. An MPC card back says "MPC proxy card back
-— turn over to scan" and offers the Proxy finish. And stage 3 of the proxy plan: on a real card's
+On the phone, a person's own MPC face is scored beside the gallery and merged by score; with the
+finish at Proxy, or when no real printing's art comes close (a genuine match under 0.65 and over
+0.10 behind), a match files that printing as a proxy without reading its line; otherwise it's the
+real card, its line read. An answer for another embedding model or vector size than the gallery
+loaded is ignored. An MPC card back, known surely, is said before any card's art or title is
+accepted from that frame or photo ("MPC proxy card back — turn over to scan") and offers the Proxy
+finish. And stage 3 of the proxy plan: on a real card's
 collector line, "NOT FOR SALE", "PROXY" or "PLAYTEST", or a set and number that two reads agree
 name another card's or another artwork's printing, shows "This might be a proxy" with "File as a
 proxy"; it's a question, never a verdict, and a line naming another artwork's printing settles
-nothing. Details: [docs/plans/proxy-scanning.md](docs/plans/proxy-scanning.md).
+nothing: that check runs before every collector-line settlement (Card first's rows and the close-up
+too), from one exact crop, and a stamp read with it doesn't hide it. Details: [docs/plans/proxy-scanning.md](docs/plans/proxy-scanning.md).
 
 ### Old cards: no collector line to read (28 November 2026)
 

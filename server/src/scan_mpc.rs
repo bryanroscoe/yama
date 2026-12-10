@@ -20,8 +20,10 @@
 //!   (`GET /api/scan/mpc-supplement`, the owner bound in the query, never on a public route). The
 //!   vectors themselves are of public images, shared between accounts that use the same one; what an
 //!   account printed is only ever read from its own projects. Tier 2 is the public catalog
-//!   (`GET /api/scan/mpc-backs`, named with its hash in `GET /api/scan/bundle`).
-//! - **MPC Autofill:** one image request at a time, each 150 ms after the last ended, with Yama's
+//!   (`GET /api/scan/mpc-backs`, named with its hash in `GET /api/scan/bundle`): only rows the
+//!   catalog sync marked `in_catalog`, never a card back that only some account's project names.
+//! - **MPC Autofill:** its image host only, no redirects followed, the body read in chunks up to
+//!   `MAX_BYTES` whatever `Content-Length` says, and decoded under `image::Limits`; one image request at a time, each 150 ms after the last ended, with Yama's
 //!   User-Agent; a 429, a 5xx or a network failure backs off and stops the run after four in a row,
 //!   charging nothing. A missing (404, 410), refused or undecodable image counts against it and is
 //!   tried again only after a wait that doubles with each failure (an hour, two, four ...), up to
@@ -113,10 +115,25 @@ pub fn bleed_px(w: f64, h: f64) -> f64 {
     if b > w * 0.01 && 2.0 * b < w.min(h) / 2.0 { b } else { 0.0 }
 }
 
+/// The largest image side decoded, and the most the decoder may allocate.
+pub const MAX_SIDE: u32 = 6000;
+const MAX_ALLOC: u64 = 160 * 1024 * 1024;
+
+/// Decodes an MPC image under limits checked from its header, before any pixels are allocated.
+pub fn decode_limited(image: &[u8]) -> anyhow::Result<image::DynamicImage> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(image)).with_guessed_format().context("reading the MPC image")?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(MAX_ALLOC);
+    reader.limits(limits);
+    reader.decode().context("decoding the MPC image")
+}
+
 /// An MPC image (JPEG, PNG or WebP) as the embedder's 128 × 128 RGB input: its bleed off, the art box
 /// of `frame` cut out and resized as the gallery's art crops are.
 pub fn art_input(image: &[u8], frame: &str) -> anyhow::Result<Vec<u8>> {
-    let img = image::load_from_memory(image).context("decoding the MPC image")?.to_rgb8();
+    let img = decode_limited(image)?.to_rgb8();
     let (w, h) = (img.width() as usize, img.height() as usize);
     anyhow::ensure!((32..=6000).contains(&w) && (32..=6000).contains(&h), "the MPC image is {w} × {h}");
     let b = bleed_px(w as f64, h as f64);
@@ -134,7 +151,53 @@ pub fn art_input(image: &[u8], frame: &str) -> anyhow::Result<Vec<u8>> {
     Ok(resize_area(&crop, x1 - x0, y1 - y0, INPUT, INPUT))
 }
 
-/// Fetches from MPC Autofill's image service only (same outcomes as scan_art.rs `scryfall_fetch`).
+/// The client for MPC Autofill's images: Yama's User-Agent, and no redirect followed, so a
+/// response can only ever come from the host `mpc_fetch` checked.
+pub fn mpc_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent(concat!("Yama/", env!("CARGO_PKG_VERSION"), " (private Magic app)"))
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("http client")
+}
+
+/// A response's body, read chunk by chunk and refused past `max` bytes, whatever `Content-Length`
+/// says or whether it says anything. Err(None) is too large; Err(Some) is the network failing.
+pub async fn read_capped(mut res: reqwest::Response, max: usize) -> Result<Vec<u8>, Option<reqwest::Error>> {
+    if res.content_length().is_some_and(|n| n > max as u64) {
+        return Err(None);
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(Some)? {
+        if out.len() + chunk.len() > max {
+            return Err(None);
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+/// One image request: same outcomes as scan_art.rs `scryfall_fetch`, the body capped at `max`.
+pub async fn fetch_capped(http: &reqwest::Client, url: &str, max: usize) -> anyhow::Result<Fetched> {
+    let unavailable = |e: reqwest::Error| Fetched::Unavailable { retry_after: None, why: format!("{e}") };
+    let res = match http.get(url).send().await {
+        Ok(res) => res,
+        Err(e) => return Ok(unavailable(e)),
+    };
+    let retry_after = res.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()).map(String::from);
+    if let Some(outcome) = classify(res.status().as_u16(), retry_after.as_deref()) {
+        return outcome;
+    }
+    match read_capped(res, max).await {
+        Ok(bytes) => Ok(Fetched::Image(bytes)),
+        Err(None) => bail!("{url} is too large"),
+        Err(Some(e)) => Ok(unavailable(e)),
+    }
+}
+
+/// Fetches from MPC Autofill's image service only, with `mpc_client`'s no-redirect rule.
 pub fn mpc_fetch(http: reqwest::Client) -> Fetch {
     Arc::new(move |url: String| {
         let http = http.clone();
@@ -143,24 +206,7 @@ pub fn mpc_fetch(http: reqwest::Client) -> Fetch {
             if parsed.scheme() != "https" || parsed.host_str() != Some(IMAGE_HOST) {
                 bail!("not an MPC Autofill image: {url}");
             }
-            let unavailable = |e: reqwest::Error| Fetched::Unavailable { retry_after: None, why: format!("{e}") };
-            let res = match http.get(&url).timeout(Duration::from_secs(30)).send().await {
-                Ok(res) => res,
-                Err(e) => return Ok(unavailable(e)),
-            };
-            let retry_after = res.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()).map(String::from);
-            if let Some(outcome) = classify(res.status().as_u16(), retry_after.as_deref()) {
-                return outcome;
-            }
-            if res.content_length().is_some_and(|n| n > MAX_BYTES as u64) {
-                bail!("{url} is too large");
-            }
-            let bytes = match res.bytes().await {
-                Ok(b) => b,
-                Err(e) => return Ok(unavailable(e)),
-            };
-            anyhow::ensure!(bytes.len() < MAX_BYTES, "{url} is too large");
-            Ok(Fetched::Image(bytes.to_vec()))
+            fetch_capped(&http, &url, MAX_BYTES).await
         })
     })
 }
@@ -249,7 +295,8 @@ pub fn uses_of_doc(doc: &Value) -> Vec<Use> {
     out
 }
 
-/// Rows for images not kept yet (waiting to be embedded). Returns how many were new.
+/// Rows for images not kept yet (waiting to be embedded). Returns how many were new. A row already
+/// kept is left as it is: a project never rewrites the catalog's words or marks a row `in_catalog`.
 pub async fn ensure_rows(pool: &SqlitePool, uses: &[Use]) -> anyhow::Result<u64> {
     if uses.is_empty() {
         return Ok(0);
@@ -289,8 +336,8 @@ pub async fn upsert_backs(pool: &SqlitePool, backs: &[Image]) -> anyhow::Result<
     let mut n = 0;
     for b in backs.iter().filter(|b| is_drive_id(&b.id)) {
         sqlx::query(
-            "INSERT INTO mpc_embeddings (drive_id, model_version, kind, card_name, source, tags, frame, created_at) VALUES (?, ?, 'back', ?, ?, ?, 'modern', ?)
-             ON CONFLICT (drive_id, model_version) DO UPDATE SET kind = 'back', card_name = excluded.card_name, source = excluded.source, tags = excluded.tags",
+            "INSERT INTO mpc_embeddings (drive_id, model_version, kind, card_name, source, tags, frame, in_catalog, created_at) VALUES (?, ?, 'back', ?, ?, ?, 'modern', 1, ?)
+             ON CONFLICT (drive_id, model_version) DO UPDATE SET kind = 'back', in_catalog = 1, card_name = excluded.card_name, source = excluded.source, tags = excluded.tags",
         )
         .bind(&b.id)
         .bind(&mv)
@@ -521,7 +568,8 @@ struct BackRow {
     vec: Vec<u8>,
 }
 
-/// MPC Autofill's card backs that are embedded: `{model, dim, columns, rows, frames, vectors}`
+/// MPC Autofill's catalog card backs that are embedded (`in_catalog` only: never a back that only an
+/// account's own project names): `{model, dim, columns, rows, frames, vectors}`
 /// (vectors float16, base64, a row each). None when there are none yet.
 pub async fn backs(pool: &SqlitePool) -> anyhow::Result<Option<Served>> {
     static CACHE: Mutex<Option<(u64, String, Option<Served>)>> = Mutex::new(None);
@@ -536,7 +584,7 @@ pub async fn backs(pool: &SqlitePool) -> anyhow::Result<Option<Served>> {
     }
     let rows: Vec<BackRow> = sqlx::query_as(
         "SELECT drive_id, card_name, source, frame, vec FROM mpc_embeddings
-          WHERE model_version = ? AND kind = 'back' AND vec IS NOT NULL ORDER BY drive_id",
+          WHERE model_version = ? AND kind = 'back' AND in_catalog = 1 AND vec IS NOT NULL ORDER BY drive_id",
     )
     .bind(&mv)
     .fetch_all(pool)
@@ -783,6 +831,7 @@ pub fn nudge() {
 /// start, on `nudge` and every six hours (sooner while more is waiting).
 pub fn spawn(pool: SqlitePool, data_dir: PathBuf, http: reqwest::Client) {
     SPAWNED.store(true, Ordering::Relaxed);
+    let images = mpc_client();
     tokio::spawn(async move {
         let mut backs_at: Option<std::time::Instant> = None;
         loop {
@@ -803,7 +852,7 @@ pub fn spawn(pool: SqlitePool, data_dir: PathBuf, http: reqwest::Client) {
                     }
                 }
             }
-            let more = match run(&pool, &data_dir, mpc_fetch(http.clone()), None, &Options::default()).await {
+            let more = match run(&pool, &data_dir, mpc_fetch(images.clone()), None, &Options::default()).await {
                 Ok(r) => r.more && r.stopped.is_none(),
                 Err(e) => {
                     tracing::warn!(error = %format!("{e:#}"), "MPC proxy vectors failed");
@@ -830,7 +879,7 @@ pub async fn cli(pool: &SqlitePool, data_dir: &Path, args: &[String]) -> anyhow:
     let (mut embedded, mut failed) = (0, 0);
     loop {
         let opts = Options { kind: Some("back"), limit: limit.map(|l| l.saturating_sub(embedded + failed)), ..Options::default() };
-        let r = run(pool, data_dir, mpc_fetch(http.clone()), None, &opts).await?;
+        let r = run(pool, data_dir, mpc_fetch(mpc_client()), None, &opts).await?;
         if r.busy {
             println!("another run is going (the server's); it embeds them");
             return Ok(());

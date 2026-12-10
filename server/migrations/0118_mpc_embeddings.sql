@@ -3,9 +3,13 @@
 -- the image itself, which is fetched, embedded in memory and dropped.
 --
 -- kind 'card': a face some account's print project uses (served only to the accounts whose own
--- projects name it, GET /api/scan/mpc-supplement). kind 'back': one of MPC Autofill's card backs
--- (its public catalog, GET /api/scan/mpc-backs). card_name, source and tags are MPC Autofill's
+-- projects name it, GET /api/scan/mpc-supplement). kind 'back': a card back, from MPC Autofill's
+-- catalog or a project's own (see in_catalog). card_name, source and tags are MPC Autofill's
 -- words for the image (a card face's own name comes from the asking account's project).
+--
+-- in_catalog is 1 only for an image MPC Autofill's own card back catalog lists (set by its sync,
+-- never by a print project). Only those rows are served on the public GET /api/scan/mpc-backs; a
+-- card back that only some account's project names stays in that account's own supplement.
 --
 -- A row waiting to be embedded has vec NULL. A failed fetch or decode counts in tries and is tried
 -- again only after a backoff that doubles with each failure (failed_at), up to a few tries, so a
@@ -18,6 +22,7 @@ CREATE TABLE mpc_embeddings (
     source        TEXT NOT NULL DEFAULT '',
     tags          TEXT NOT NULL DEFAULT '[]',
     frame         TEXT NOT NULL DEFAULT 'modern',
+    in_catalog    INTEGER NOT NULL DEFAULT 0 CHECK (in_catalog IN (0, 1)),
     vec           BLOB,
     tries         INTEGER NOT NULL DEFAULT 0,
     error         TEXT,
@@ -28,4 +33,4 @@ CREATE TABLE mpc_embeddings (
 );
 
 CREATE INDEX mpc_embeddings_pending ON mpc_embeddings (model_version, kind) WHERE vec IS NULL;
-CREATE INDEX mpc_embeddings_backs ON mpc_embeddings (model_version, kind, drive_id) WHERE kind = 'back';
+CREATE INDEX mpc_embeddings_backs ON mpc_embeddings (model_version, drive_id) WHERE kind = 'back' AND in_catalog = 1;

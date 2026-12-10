@@ -122,3 +122,21 @@ export function cueWords(cue: ProxyCue): string {
   const at = `${cue.set.toUpperCase()} ${cue.number}`;
   return cue.other === "card" ? `Its collector line reads ${at}, which is ${cue.name}.` : `Its collector line reads ${at}, a printing of ${cue.name} with other art.`;
 }
+
+/**
+ * What the collector line's reads say, each kind kept apart: a stamp only asks (real promos carry
+ * some), while a line naming another card's or artwork's real printing also stops the line settling
+ * the printing. The line is checked even when a stamp is read, and one exact crop of it is enough
+ * (two crops agreeing are looked for first): an early exact read must not settle past it.
+ */
+export async function proxyCues(
+  reads: readonly string[],
+  found: { name: string; illustrationId: string | null },
+  printingsOf: (set: string) => Promise<readonly ClaimPrinting[] | null>,
+  sameCard: (a: string, b: string) => boolean,
+): Promise<{ stamp: Extract<ProxyCue, { kind: "stamp" }> | null; line: Extract<ProxyCue, { kind: "line" }> | null }> {
+  const said = proxyStamp(reads);
+  const stamp = said ? { kind: "stamp" as const, text: said } : null;
+  const line = (await wrongLine(lineClaims(reads, 2), found, printingsOf, sameCard)) ?? (await wrongLine(lineClaims(reads, 1), found, printingsOf, sameCard));
+  return { stamp, line };
+}

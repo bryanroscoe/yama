@@ -57,6 +57,11 @@ export interface ArtMatch extends Art {
   index: number;
   /** Cosine similarity less the bundle's frame and hub penalties. Right answers score about 0.8 to 0.99. */
   score: number;
+  /**
+   * An MPC face's (`mpc`) only: the best genuine match's score in the same read (gallery or
+   * supplement), so a proxy's art is told from a real card's with the same art (mpc.ts `regularTop`).
+   */
+  genuine?: number;
 }
 
 export interface Recognition {
@@ -188,6 +193,8 @@ export interface Recognizer {
    * before; null or none clears it.
    */
   setMpc(sets: { cards?: MpcSet | null; backs?: (MpcSet | null)[] }): void;
+  /** Numbers per vector of the bundle's gallery (null when its search graph can't be read): an MPC answer must match it. */
+  readonly galleryDim?: number | null;
 }
 
 /** Corners another card finder placed on a frame, and how sure it was a card is there (0 to 1). */
@@ -631,7 +638,8 @@ export async function createRecognizer(
       // The supplement is scored exactly as the graph scores its rows, so the two merge by score.
       const merged = extra ? mergeTop(Math.max(indices.length, 1), graphTop, fromExtra(vector, upTo(extra.gallery.count), indices.length)) : graphTop;
       // The person's MPC faces too (mpc.ts): embedded by the server as gallery rows are, so they merge by score as well.
-      const personal = mpcMatches(mpcCards, vector, Math.max(indices.length, 1));
+      const best = merged[0]?.score ?? -1;
+      const personal = mpcMatches(mpcCards, vector, Math.max(indices.length, 1)).map((m) => ({ ...m, genuine: best }));
       return personal.length ? mergeTop(Math.max(indices.length, 1), merged, personal) : merged;
     };
     // The session and pool this frame runs with (setEmbed and setPool may change them meanwhile).
@@ -873,9 +881,13 @@ export async function createRecognizer(
       tracked = null;
       setTimeout(() => void old.release?.().catch(() => undefined), 5000);
     },
+    galleryDim: gallery?.dim ?? extra?.gallery.dim ?? null,
     setMpc(sets) {
-      if (sets.cards !== undefined) mpcCards = sets.cards;
-      if (sets.backs !== undefined) mpcBacks = sets.backs.filter((b): b is MpcSet => !!b);
+      // Vectors of another size than the gallery's would be scored as nonsense: such a set is dropped.
+      const dimNow = gallery?.dim ?? extra?.gallery.dim ?? null;
+      const fits = (set: MpcSet | null | undefined): set is MpcSet => !!set && (dimNow == null || set.gallery.dim === dimNow);
+      if (sets.cards !== undefined) mpcCards = fits(sets.cards) ? sets.cards : null;
+      if (sets.backs !== undefined) mpcBacks = sets.backs.filter(fits);
       // Views averaged with other rows known are another search's.
       views.clear();
     },

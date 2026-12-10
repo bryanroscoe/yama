@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createRecognizer, parseArts, type OrtLike } from "./recognizer";
-import { MPC_INDEX, mpcBackOf, mpcMatches, parseMpc, personalMpc } from "./mpc";
+import { createRecognizer, parseArts, type ArtMatch, type OrtLike } from "./recognizer";
+import { distinctArt, MPC_INDEX, mpcBackOf, mpcMatches, mpcModel, parseMpc, personalMpc, regularTop } from "./mpc";
 import type { RgbaImage } from "./types";
 
 // MPC proxies known by their art (mpc.ts): a person's own MPC faces merge with the gallery by score
@@ -223,5 +223,64 @@ describe("the recognizer with MPC images", () => {
     const r = await recognise([[0, 0.9], [1, 0.3]], {});
     expect(r.matches.some((m) => m.mpc)).toBe(false);
     expect(r.mpcBack).toBeUndefined();
+  });
+});
+
+describe("an MPC answer for another gallery (review of #285)", () => {
+  it("is refused when it's for another embedding model than the bundle's", () => {
+    const json = supplement([{ vec: [1, 0, 0, 0] }]);
+    expect(mpcModel("test")).toBe("test/embed");
+    expect(parseMpc(json, frameNames, "card", { model: "test/embed", dim: D })).not.toBeNull();
+    expect(parseMpc(json, frameNames, "card", { model: "gallery-older/embed", dim: D })).toBeNull();
+    expect(parseMpc({ ...json, model: undefined }, frameNames, "card", { model: "test/embed" })).toBeNull();
+    expect(parseMpc(backs([{ vec: [1, 0, 0, 0] }]), frameNames, "back", { model: "other/embed" })).toBeNull();
+  });
+
+  it("is refused when its vectors are another size than the gallery's", () => {
+    const wide = { ...supplement([]), dim: 8, rows: supplement([{ vec: [1, 0, 0, 0] }]).rows, frames: ["modern"], vectors: vectors([[1, 0, 0, 0, 0, 0, 0, 0]]) };
+    expect(parseMpc(wide, frameNames, "card")).not.toBeNull();
+    expect(parseMpc(wide, frameNames, "card", { model: "test/embed", dim: D })).toBeNull();
+    expect(parseMpc({ ...backs([{ vec: [1, 0, 0, 0] }]), dim: 0 }, frameNames, "back")).toBeNull();
+  });
+
+  it("is dropped by the recognizer when its vectors don't fit the gallery, whoever parsed it", async () => {
+    const fake = fakeOrt([[1, 0.8]], [[1, 0.8]]);
+    const recognizer = await createRecognizer(fake.ort, graphs, constants, arts);
+    expect(recognizer.galleryDim).toBe(D);
+    const wide = { ...supplement([]), dim: 8, rows: supplement([{ vec: [1, 0, 0, 0] }]).rows, frames: ["modern"], vectors: vectors([[1, 0, 0, 0, 0, 0, 0, 0]]) };
+    recognizer.setMpc({ cards: parseMpc(wide, frameNames, "card"), backs: [parseMpc({ ...backs([]), dim: 8, rows: [["b", "B", "S"]], frames: ["modern"], vectors: vectors([[0, 1, 0, 0, 0, 0, 0, 0]]) }, frameNames, "back")] });
+    const r = await recognizer.identify(frame());
+    expect(r.matches.some((m) => m.mpc)).toBe(false);
+    expect(r.mpcBack).toBeUndefined();
+  });
+});
+
+describe("a real card with the same art as a person's MPC face (review of #285)", () => {
+  const face = (score: number, genuine?: number): ArtMatch =>
+    ({ index: MPC_INDEX, id: "print-sol", name: "Sol Ring", set: "c21", number: "263", illustrationId: null, layout: "normal", printings: 1, score, ...(genuine !== undefined ? { genuine } : {}), mpc: { driveId: "d", kind: "card", name: "Sol Ring", source: "Chilli", tags: [] } });
+  const real = (score: number): ArtMatch => ({ index: 0, id: "a", name: "Sol Ring", set: "ecc", number: "57", illustrationId: "ill-a", layout: "normal", printings: 1, score });
+
+  it("tells same art from art no printing has", () => {
+    expect(distinctArt(0.95, 0.93)).toBe(false);
+    expect(distinctArt(0.9, 0.7)).toBe(false);
+    expect(distinctArt(0.7, 0.62)).toBe(false);
+    expect(distinctArt(0.9, 0.4)).toBe(true);
+    expect(distinctArt(0.9, undefined)).toBe(true);
+  });
+
+  it("names the real card with the finish at Regular, and the MPC face only when its art is its own or the finish is Proxy", () => {
+    expect(regularTop(face(0.95, 0.93), [face(0.95, 0.93), real(0.93)], false)).toMatchObject({ id: "a", index: 0 });
+    expect(regularTop(face(0.95, 0.93), [face(0.95, 0.93), real(0.93)], false).mpc).toBeUndefined();
+    expect(regularTop(face(0.95, 0.93), [face(0.95, 0.93), real(0.93)], true).mpc).toBeDefined();
+    expect(regularTop(face(0.9, 0.4), [face(0.9, 0.4), real(0.4)], false).mpc).toBeDefined();
+    // Its genuine rival not listed: the same match, as a real card's (not a proxy).
+    const bare = regularTop(face(0.95, 0.9), [face(0.95, 0.9)], false);
+    expect(bare.mpc).toBeUndefined();
+    expect(bare.genuine).toBeUndefined();
+  });
+
+  it("is what the recognizer gives each MPC face: the best genuine score of the same read", async () => {
+    const r = await recognise([[1, 0.8], [0, 0.6]], { cards: supplement([{ vec: [1, 0, 0, 0] }]) });
+    expect(r.matches[0]!.genuine).toBeCloseTo(0.8, 5);
   });
 });

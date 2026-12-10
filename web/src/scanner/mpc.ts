@@ -6,7 +6,7 @@
 // shows MPC Autofill's own thumbnail.
 
 import { fromBase64, galleryOf, type Gallery } from "./gallery";
-import type { Art } from "./recognizer";
+import type { Art, ArtMatch } from "./recognizer";
 
 /** What the scanner knows of an MPC image a match came from. */
 export interface MpcMeta {
@@ -48,13 +48,35 @@ export const MPC_BACK_FLOOR = 0.75;
 export const MPC_BACK_LEAD = 0.05;
 
 /**
+ * A personal MPC face's art is taken for the card only when no real printing's art comes close: a
+ * genuine gallery match at GENUINE_CLOSE or more, or within GENUINE_MARGIN of the MPC match, is the
+ * same art as a real card, and with the finish at Regular that card is what's in hand.
+ */
+export const GENUINE_CLOSE = 0.65;
+export const GENUINE_MARGIN = 0.1;
+
+/** The gallery an MPC answer must match to be scored beside it: the bundle's embedding model, and its vectors' size. */
+export interface MpcExpect {
+  /** The server's name for the bundle's embedding (`<bundle version>/embed`). */
+  model?: string;
+  dim?: number;
+}
+
+/** The model key the server names an MPC answer's vectors by, for a bundle version (server/src/scan_mpc.rs `model_version`). */
+export const mpcModel = (bundleVersion: string) => `${bundleVersion}/embed`;
+
+/**
  * The server's MPC answer as rows the recognizer scores, or null when it has none or isn't for this
  * bundle's frames. `kind` keeps only the faces or only the backs. A row whose frame the bundle
- * doesn't cut is left out.
+ * doesn't cut is left out. With `expect`, an answer for another embedding model or of another
+ * vector size than the loaded gallery's is refused (null): its scores would mean nothing here.
  */
-export function parseMpc(json: unknown, frameNames: readonly string[], kind: "card" | "back"): MpcSet | null {
-  const s = json as { dim?: number; columns?: string[]; rows?: unknown[][]; frames?: string[]; vectors?: string };
+export function parseMpc(json: unknown, frameNames: readonly string[], kind: "card" | "back", expect: MpcExpect = {}): MpcSet | null {
+  const s = json as { model?: string; dim?: number; columns?: string[]; rows?: unknown[][]; frames?: string[]; vectors?: string };
   if (!s || typeof s !== "object" || typeof s.dim !== "number" || !Array.isArray(s.columns) || !Array.isArray(s.rows) || !Array.isArray(s.frames) || typeof s.vectors !== "string") return null;
+  if (expect.model !== undefined && s.model !== expect.model) return null;
+  if (expect.dim !== undefined && s.dim !== expect.dim) return null;
+  if (!Number.isInteger(s.dim) || s.dim <= 0) return null;
   const { dim, columns, rows, frames } = s;
   if (rows.length === 0 || frames.length !== rows.length) return null;
   const at = (name: string) => columns.indexOf(name);
@@ -91,6 +113,31 @@ export function parseMpc(json: unknown, frameNames: readonly string[], kind: "ca
 /** Every index from 0 to n − 1. */
 function* upTo(n: number): Generator<number> {
   for (let i = 0; i < n; i += 1) yield i;
+}
+
+/**
+ * Whether an MPC face's match is art no real printing has: no genuine match (`genuine`, the best
+ * gallery or supplement score of the same read) at GENUINE_CLOSE or within GENUINE_MARGIN of it.
+ */
+export function distinctArt(score: number, genuine: number | undefined): boolean {
+  if (genuine === undefined) return true;
+  return genuine < GENUINE_CLOSE && score - genuine > GENUINE_MARGIN;
+}
+
+/**
+ * The match a found card is named by. An MPC face from the person's own projects is taken as one
+ * (a proxy) only with the finish at Proxy, or when its art is distinct from every real printing's;
+ * otherwise the best genuine match is (or, none listed, the same match as a real card's), so a real
+ * card with the same art as a proxy the person printed is never filed as a proxy by itself, and its
+ * collector line is read as any card's.
+ */
+export function regularTop<T extends ArtMatch>(top: T, matches: readonly T[], proxyFinish: boolean): T {
+  if (!top.mpc || proxyFinish) return top;
+  const genuine = matches.filter((m) => !m.mpc).sort((a, b) => b.score - a.score)[0];
+  if (distinctArt(top.score, top.genuine ?? genuine?.score)) return top;
+  if (genuine) return genuine;
+  const { mpc: _mpc, genuine: _genuine, ...plain } = top;
+  return plain as T;
 }
 
 /** The person's MPC faces best first for an embedding, as art matches numbered from `base`. */

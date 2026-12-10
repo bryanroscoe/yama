@@ -113,9 +113,11 @@ proposed way (a question, never filed as a proxy by itself). Where it runs: a re
 exactly (not with the finish at Proxy, not Fast printing, not an MPC match), on the first read and
 on each hold-and-read. The stamps are matched as the reader misreads them (O for 0, I or 1 for L),
 PROXY only as a word of its own. A set and number count only when two reads of the same frame agree
-on them, and only a real English printing in a set Yama knows (the set lock's list) is weighed: a
+on them (or, before a line settles anything, one exact crop: review of #285), and only a real English printing in a set Yama knows (the set lock's list) is weighed: a
 line naming another card's printing asks; one naming another artwork of the same card asks and
-settles nothing (the line's verdict is kept from settling that printing). "File as a proxy" files
+settles nothing (the line's verdict is kept from settling that printing). That check runs before
+every collector-line settlement, Card first's rows and the close-up included, and a stamp read with
+such a line doesn't hide it (the two are kept apart). "File as a proxy" files
 that one card as a proxy, whatever the finish, and its printing is then worked out as a proxy's.
 Recorded in the scan's diagnostics (`proxyCue`, `fileAsProxy`). Later, once kept scan photos are labelled
 with the finish filed (a small addition to the photo's label), the lab can measure whether a model
@@ -132,13 +134,18 @@ artist's alter), so the bundle's gallery may not know them. The scanner now lear
   embedded with the bundle's own graph, and only the vector kept (`server/src/scan_mpc.rs`,
   `mpc_embeddings`). Saving a project queues its images; the scanner asking queues anything left.
   The scanner fetches yours (`GET /api/scan/mpc-supplement`, signed in, yours only) and scores them
-  beside the gallery: a match files the printing the project's line names, as a proxy, with MPC
-  Autofill's picture and maker on the sheet, and the line isn't read. Signed out, offline or with
+  beside the gallery: with the finish at Proxy, or when no real printing's art comes close (a
+  genuine match under 0.65 and more than 0.10 behind: `regularTop` in mpc.ts), a match files the
+  printing the project's line names, as a proxy, with MPC Autofill's picture and maker on the sheet,
+  and the line isn't read; with the art of a real printing it's that real card, read as any. An
+  answer for another embedding model or vector size than the gallery loaded is ignored. Signed out, offline or with
   no projects, nothing changes.
 - **Tier 2, MPC Autofill's card backs** (all 487 on 8 Dec 2026), the same for everyone
   (`GET /api/scan/mpc-backs`, also in the bundle's info, refreshed daily or with `yama-server
   scan-mpc-backs`). A card face down whose art is one of them, at 0.75 or more and 0.05 ahead of
-  any card's art, says "MPC proxy card back — turn over to scan" and offers the Proxy finish.
+  any card's art, says "MPC proxy card back — turn over to scan" and offers the Proxy finish,
+  before any card's art or title is accepted from that frame or photo. Only catalog rows
+  (`in_catalog`) are served here; a back only someone's project names stays in their tier 1.
 
 The art box: an MPC image has about 3 mm of bleed (found as the print pages find it, from its
 size), and once that is off, the modern frame's art is 8.5–91.5% across and 11.3–55.6% down.

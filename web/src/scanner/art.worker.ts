@@ -11,7 +11,7 @@ import { isStale, namedPaths } from "./bundleCache";
 import { leadingCard, LookFrames, lookTops } from "./look";
 import { cachedFile, SCAN_CACHE } from "./scanCache";
 import { speedCards } from "./speed";
-import { parseMpc, type MpcSet } from "./mpc";
+import { mpcModel, parseMpc, type MpcExpect, type MpcSet } from "./mpc";
 
 ort.env.wasm.wasmPaths = { wasm: wasmUrl };
 ort.env.wasm.numThreads = 1;
@@ -20,9 +20,19 @@ ort.env.logLevel = "warning";
 let recognizer: Recognizer | null = null;
 /** The bundle's frame cuts, for reading MPC rows (mpc.ts). */
 let frameNames: string[] = [];
+/** What an MPC answer must be for to be scored beside this bundle's gallery (mpc.ts `parseMpc`). */
+let mpcExpect: MpcExpect = {};
 /** MPC Autofill's card backs (with the bundle), and the person's own MPC faces and backs (from the page). */
 let catalogBacks: MpcSet | null = null;
 let ownBacks: MpcSet | null = null;
+/** The person's own MPC answer as the page sent it: read once this bundle's gallery is loaded, and again on a reload. */
+let personalRaw: unknown = null;
+/** The person's MPC faces and backs, read against the loaded gallery (refused when for another model or size). */
+function applyPersonal() {
+  if (!recognizer) return;
+  ownBacks = personalRaw ? parseMpc(personalRaw, frameNames, "back", mpcExpect) : null;
+  recognizer.setMpc({ cards: personalRaw ? parseMpc(personalRaw, frameNames, "card", mpcExpect) : null, backs: [catalogBacks, ownBacks] });
+}
 let arts: Art[] = [];
 /** The bundle's own gallery (without the supplement), for the speed test's cards. */
 let bundleArts: Art[] = [];
@@ -93,14 +103,16 @@ async function load(info: BundleInfo, base: string, embedFile: EmbedFile, detect
   }
   recognizer = await createRecognizer(ort as unknown as OrtLike, { detector, embed, search }, info.constants as unknown as BundleConstants, gallery, supplement);
   frameNames = (info.constants as unknown as BundleConstants).frame_names ?? [];
+  mpcExpect = { model: mpcModel(info.version), ...(recognizer.galleryDim != null ? { dim: recognizer.galleryDim } : {}) };
+  catalogBacks = null;
   if (backsFile) {
     try {
-      catalogBacks = parseMpc(JSON.parse(new TextDecoder().decode(backsFile)), frameNames, "back");
+      catalogBacks = parseMpc(JSON.parse(new TextDecoder().decode(backsFile)), frameNames, "back", mpcExpect);
     } catch (e) {
       console.warn("The MPC card backs can't be read", e);
     }
   }
-  recognizer.setMpc({ backs: [catalogBacks, ownBacks] });
+  applyPersonal();
   // Gallery order, then the supplement's rows: the indices the recognizer reports.
   arts = supplement ? gallery.concat(supplement.arts) : gallery;
   bundleArts = gallery;
@@ -188,8 +200,9 @@ self.onmessage = async (event: MessageEvent<ArtWorkerRequest>) => {
     else if (m.type === "mpc") {
       // The person's own MPC images (the page fetched them signed in): faces matched beside the
       // gallery, backs beside MPC Autofill's.
-      ownBacks = parseMpc(m.personal, frameNames, "back");
-      recognizer?.setMpc({ cards: parseMpc(m.personal, frameNames, "card"), backs: [catalogBacks, ownBacks] });
+      // (Read once the gallery is loaded; refused when for another embedding model or vector size.)
+      personalRaw = m.personal;
+      applyPersonal();
     }
     else if (m.type === "sample") reply({ type: "sampled", id: m.id, cards: speedCards(bundleArts, m.count) });
     else if (m.type === "pool") {

@@ -256,3 +256,94 @@ async fn card_backs_are_embedded_served_and_failures_back_off() {
     let (_, mine) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(&token), None).await;
     assert_eq!(mine["rows"], json!([]));
 }
+
+#[tokio::test]
+async fn a_projects_own_card_back_is_never_served_publicly() {
+    let (app, pool) = testutil::app().await;
+    let (_, alice) = testutil::user(&pool, "alice@example.com").await;
+    let (_, bob) = testutil::user(&pool, "bob@example.com").await;
+    const PRIVATE_BACK: &str = "1PrivateBack0000000000000000000000";
+    // The catalog has one back; Alice's project uses a back of her own that the catalog doesn't list.
+    upsert_backs(&pool, &[image(BACK, "Proxy The Gathering")]).await.unwrap();
+    put_project(&app, &alice, PID_A, json!({"cards": [], "back": {"src": "mpc", "id": PRIVATE_BACK, "name": "Alice's back"}})).await;
+    embed_all(&pool).await;
+    let (kind, in_catalog): (String, i64) =
+        sqlx::query_as("SELECT kind, in_catalog FROM mpc_embeddings WHERE drive_id = ?").bind(PRIVATE_BACK).fetch_one(&pool).await.unwrap();
+    assert_eq!((kind.as_str(), in_catalog), ("back", 0));
+
+    // Signed out: the catalog's back only.
+    let (status, v) = testutil::send(&app, Method::GET, "/api/scan/mpc-backs", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v["rows"], json!([[BACK, "Proxy The Gathering", "JuxT Cardbacks"]]));
+    assert!(!v.to_string().contains(PRIVATE_BACK));
+    assert_eq!(backs_info(&pool).await.map(|(_, _, rows)| rows), Some(1));
+
+    // Alice's own supplement has it; Bob's doesn't.
+    let (_, a) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(&alice), None).await;
+    assert!(a["rows"].as_array().unwrap().iter().any(|r| r[0] == PRIVATE_BACK && r[4] == "back"), "{a}");
+    let (_, b) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(&bob), None).await;
+    assert!(!b.to_string().contains(PRIVATE_BACK));
+
+    // Saving a project that names a catalog back never rewrites the catalog's words, and a catalog
+    // sync never makes a project's own back public.
+    put_project(&app, &bob, PID_B, json!({"cards": [], "back": {"src": "mpc", "id": BACK, "name": "Bob's name for it", "source": "Bob"}})).await;
+    let (name, source, in_catalog): (String, String, i64) =
+        sqlx::query_as("SELECT card_name, source, in_catalog FROM mpc_embeddings WHERE drive_id = ?").bind(BACK).fetch_one(&pool).await.unwrap();
+    assert_eq!((name.as_str(), source.as_str(), in_catalog), ("Proxy The Gathering", "JuxT Cardbacks", 1));
+    upsert_backs(&pool, &[image(BACK, "Proxy The Gathering")]).await.unwrap();
+    let (_, v) = testutil::send(&app, Method::GET, "/api/scan/mpc-backs", None, None).await;
+    assert!(!v.to_string().contains(PRIVATE_BACK));
+}
+
+/// A local server: `/big` streams more than the cap with no Content-Length, `/small` a few bytes,
+/// `/hop` redirects to `/small`.
+async fn local_images() -> String {
+    use axum::response::Redirect;
+    let big = || async {
+        let chunks = (0..64).map(|_| Ok::<_, std::io::Error>(axum::body::Bytes::from(vec![0u8; 4096])));
+        Body::from_stream(futures_util::stream::iter(chunks))
+    };
+    let app = axum::Router::new()
+        .route("/big", axum::routing::get(big))
+        .route("/small", axum::routing::get(|| async { "tiny" }))
+        .route("/hop", axum::routing::get(|| async { Redirect::temporary("/small") }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn a_body_past_the_cap_is_refused_without_a_content_length_and_redirects_are_not_followed() {
+    let base = local_images().await;
+    let http = mpc_client();
+    // Chunked, no Content-Length: refused once the bytes read pass the cap.
+    let res = http.get(format!("{base}/big")).send().await.unwrap();
+    assert!(res.content_length().is_none(), "the test body must carry no Content-Length");
+    let err = fetch_capped(&http, &format!("{base}/big"), 64 * 1024).await.unwrap_err();
+    assert!(format!("{err}").contains("too large"), "{err}");
+    match fetch_capped(&http, &format!("{base}/big"), 1 << 20).await.unwrap() {
+        Fetched::Image(b) => assert_eq!(b.len(), 64 * 4096),
+        _ => panic!("under the cap it's an image"),
+    }
+    // A redirect is never followed: it's refused as it stands.
+    let res = http.get(format!("{base}/hop")).send().await.unwrap();
+    assert_eq!(res.status().as_u16(), 307);
+    let err = fetch_capped(&http, &format!("{base}/hop"), MAX_BYTES).await.unwrap_err();
+    assert!(format!("{err}").contains("HTTP 307"), "{err}");
+    // Only MPC Autofill's host is asked at all.
+    let fetch = mpc_fetch(http);
+    assert!(fetch(format!("{base}/small")).await.is_err());
+}
+
+#[test]
+fn an_image_past_the_decoder_limits_is_refused_before_its_pixels() {
+    // Small to send, but wider than any MPC image: the header alone refuses it.
+    let wide = image::RgbImage::from_pixel(MAX_SIDE + 100, 16, image::Rgb([1, 2, 3]));
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    wide.write_to(&mut jpeg, image::ImageFormat::Jpeg).unwrap();
+    let err = art_input(jpeg.get_ref(), "modern").unwrap_err();
+    assert!(format!("{err:#}").contains("decoding the MPC image"), "{err:#}");
+    assert!(!format!("{err:#}").contains(" × "), "refused by the decoder's limits, not after decoding: {err:#}");
+    assert!(decode_limited(&mpc_jpeg()).is_ok());
+}

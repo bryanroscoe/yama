@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cueWords, lineClaims, proxyCue, proxyStamp, wrongLine, type ClaimPrinting } from "./proxyCues";
+import { cueWords, lineClaims, proxyCue, proxyCues, proxyStamp, wrongLine, type ClaimPrinting } from "./proxyCues";
 
 // Stage 3 of proxy scanning (docs/plans/proxy-scanning.md): what a real-looking card's collector line
 // says of it being a proxy. The scanner only asks; it never files a card as a proxy by itself.
@@ -71,5 +71,25 @@ describe("the cue", () => {
     expect(await proxyCue(["146 C\nM10 EN", "146 C\nM10 EN"], found, printingsOf, same)).toMatchObject({ kind: "line", name: "Lightning Bolt" });
     expect(await proxyCue(["263/350 C\nC21 EN", "263 C\nC21 EN"], found, printingsOf, same)).toBeNull();
     expect(cueWords({ kind: "stamp", text: "PROXY" })).toBe("Its collector line reads “PROXY”.");
+  });
+});
+
+describe("the cues kept apart (review of #285)", () => {
+  const found = { name: "Sol Ring", illustrationId: "ill-sol-c21" };
+
+  it("finds a line naming another printing even when a stamp is read with it", async () => {
+    const got = await proxyCues(["146 C\nM10 EN PLAYTEST", "146 C M10 EN"], found, printingsOf, same);
+    expect(got.stamp).toEqual({ kind: "stamp", text: "PLAYTEST" });
+    expect(got.line).toMatchObject({ kind: "line", name: "Lightning Bolt" });
+  });
+
+  it("finds it from one exact crop, as early as the line could settle", async () => {
+    expect((await proxyCues(["146 C\nM10 EN"], found, printingsOf, same)).line).toMatchObject({ name: "Lightning Bolt" });
+    expect((await proxyCues(["146 C\nM10 EN", "unreadable"], found, printingsOf, same)).line).toMatchObject({ name: "Lightning Bolt" });
+  });
+
+  it("is a stamp alone, or nothing, for the card's own printing", async () => {
+    expect(await proxyCues(["263 C\nC21 EN NOT FOR SALE"], found, printingsOf, same)).toEqual({ stamp: { kind: "stamp", text: "NOT FOR SALE" }, line: null });
+    expect(await proxyCues(["263 C\nC21 EN"], found, printingsOf, same)).toEqual({ stamp: null, line: null });
   });
 });
