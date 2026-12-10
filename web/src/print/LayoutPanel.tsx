@@ -8,11 +8,13 @@ import {
   DEFAULT_SETTINGS,
   DPIS,
   feedNoteProblem,
+  feedWords,
   grid,
   IMAGE_ORDERS,
   imagesNeeded,
   layoutWarnings,
   PAGE_SIZES,
+  paginate,
   pictureDpi,
   SCM_BORDERLESS_GUIDE,
   SCM_DISCORD,
@@ -166,14 +168,14 @@ interface Draft {
 }
 
 /** `onDone` gets the draft once saved, nothing when cancelled. */
-function ProfileForm({ draft: d, onChange: setD, onDone }: { draft: Draft; onChange: (next: Draft) => void; onDone: (saved?: Draft) => void }) {
+function ProfileForm({ draft: d, onChange: setD, onDone }: { draft: Draft; onChange: (next: Draft) => void; onDone: (nonce: number, saved?: Draft) => void }) {
   const qc = useQueryClient();
   const save = useMutation({
-    mutationFn: () => putProfile(d.id, { name: d.name.trim(), printer: d.printer.trim(), paper: d.paper.trim(), notes: d.notes, default: d.default, settings: { ...(d.settings as object), sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null } }),
-    onSuccess: () => {
+    mutationFn: (snap: Draft) => putProfile(snap.id, { name: snap.name.trim(), printer: snap.printer.trim(), paper: snap.paper.trim(), notes: snap.notes, default: snap.default, settings: { ...(snap.settings as object), sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null } }),
+    onSuccess: (_, snap) => {
       void qc.invalidateQueries({ queryKey: profilesKey });
       void qc.invalidateQueries({ queryKey: defaultsKey });
-      onDone(d);
+      onDone(snap.nonce, snap);
     },
   });
   const text = (key: "name" | "printer" | "paper", label: string, max: number) => (
@@ -186,7 +188,7 @@ function ProfileForm({ draft: d, onChange: setD, onDone }: { draft: Draft; onCha
       className="pp-profile-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (d.name.trim()) save.mutate();
+        if (d.name.trim() && !save.isPending) save.mutate(d);
       }}
     >
       {text("name", "Profile name", 80)}
@@ -200,9 +202,9 @@ function ProfileForm({ draft: d, onChange: setD, onDone }: { draft: Draft; onCha
       </CheckRow>
       <ActionBar>
         <Button type="submit" size="small" variant="primary" disabled={save.isPending || !d.name.trim()}>
-          Save profile
+          {save.isPending ? "Saving…" : "Save profile"}
         </Button>
-        <Button size="small" variant="quiet" onClick={() => onDone()}>
+        <Button size="small" variant="quiet" disabled={save.isPending} onClick={() => onDone(d.nonce)}>
           Cancel
         </Button>
       </ActionBar>
@@ -212,9 +214,10 @@ function ProfileForm({ draft: d, onChange: setD, onDone }: { draft: Draft; onCha
 }
 
 /** The account's print profiles: use one on this project, update one from it, make one the default. */
-function Profiles({ settings: s, set, draft, setDraft }: { settings: PrintSettings; set: Update; draft: Draft | null; setDraft: (d: Draft | null) => void }) {
+function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
+  const [draft, setDraft] = useState<Draft | null>(null);
   const remove = useMutation({
     mutationFn: (id: string) => deleteProfile(id),
     onSuccess: () => {
@@ -261,8 +264,8 @@ function Profiles({ settings: s, set, draft, setDraft }: { settings: PrintSettin
           key={draft.nonce}
           draft={draft}
           onChange={setDraft}
-          onDone={(saved) => {
-            setDraft(null);
+          onDone={(nonce, saved) => {
+            setDraft((cur) => (cur?.nonce === nonce ? null : cur));
             // Saved from this sheet's settings: the project now follows that profile.
             if (saved && saved.settings === s) set((x) => ({ ...x, profileId: saved.id }), "profile");
           }}
@@ -527,12 +530,12 @@ export function LayoutPanel({
   const [ownTab, setOwnTab] = useState<LayoutTab>(initialTab);
   const tab = tabProp ?? ownTab;
   const setTab = onTabChange ?? setOwnTab;
-  const [profileDraft, setProfileDraft] = useState<Draft | null>(null);
   const g = grid(s);
+  const sheets = project ? Math.max(1, paginate(project.cards, s, g).length) : 1;
   const warnings = layoutWarnings(g, s);
   const scm = s.registration === "scm" ? scmFor(s) : null;
   const scmIssue = s.registration === "scm" ? scmProblem(s) : null;
-  const feedIssue = feedNoteProblem(g, s);
+  const feedIssue = feedNoteProblem(g, s, `PAGE ${2 * sheets}: ${feedWords(s)}`);
   const field = <K extends keyof PrintSettings>(key: K) => (v: PrintSettings[K]) => set((x) => ({ ...x, [key]: v }), key);
   const skip = new Set(s.skip);
   const banded = slotsInAlphaBands(
@@ -735,7 +738,7 @@ export function LayoutPanel({
               ]}
               onChange={field("flip")}
             />
-            <FeedGuide settings={s} />
+            <FeedGuide settings={s} sheets={sheets} />
             <CheckRow checked={s.feedNotes} onChange={(e) => field("feedNotes")(e.target.checked)}>
               Print turn-over directions on fronts
             </CheckRow>
@@ -877,20 +880,19 @@ export function LayoutPanel({
           </>
         )}
 
-        {tab === "profiles" && (
-          <>
-            <TabHead
-              title="Print profiles"
-              help={
-                <p>
-                  A profile keeps these settings for one printer and paper: page, grid, bleed, guides, duplex offsets, resolution, upscaling and colour, with the printer's own
-                  settings in your words.
-                </p>
-              }
-            />
-            <Profiles settings={s} set={set} draft={profileDraft} setDraft={setProfileDraft} />
-          </>
-        )}
+        {/* Kept mounted when hidden so an unsaved profile draft or in-flight save never resets on tab switch. */}
+        <div className="pp-layout" hidden={tab !== "profiles"}>
+          <TabHead
+            title="Print profiles"
+            help={
+              <p>
+                A profile keeps these settings for one printer and paper: page, grid, bleed, guides, duplex offsets, resolution, upscaling and colour, with the printer's own
+                settings in your words.
+              </p>
+            }
+          />
+          <Profiles settings={s} set={set} />
+        </div>
       </div>
     </div>
   );

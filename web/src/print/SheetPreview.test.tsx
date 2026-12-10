@@ -114,8 +114,16 @@ describe("SheetPreview WYSIWYG parity with PDF", () => {
     await render(<FeedGuide settings={scmLetter({ scmBorderless: true, scmMarks: 4 })} />);
     expect(host.querySelectorAll(".pp-feed-diagram polygon")).toHaveLength(0);
 
-    // Landscape long-edge duplex shows the leading-edge strip and keeps Page 1 portrait guidance clear.
+    // Landscape long-edge duplex matches the portrait leading-edge diagram (top-to-bottom flip).
     await render(<FeedGuide settings={{ ...scmLetter(), flip: "long" }} />);
-    expect(host.textContent).toContain("keep Page 1 portrait as it left the output tray");
+    expect(host.textContent).toContain("hold Page 1 portrait with its leading short edge");
+    expect(host.textContent).toContain("flip top-to-bottom");
+
+    // Multi-sheet narrow hand-flip: PAGE 2 fits at 5 pt, PAGE 10 does not -> arrows suppressed for 5 sheets.
+    const tightMulti: PrintSettings = { ...DEFAULT_SETTINGS, page: "custom", pageW: 165, pageH: 200, columns: 1, rows: 1, flip: "hand" };
+    await render(<FeedGuide settings={tightMulti} sheets={1} />);
+    expect(host.querySelectorAll(".pp-feed-diagram polygon")).toHaveLength(2);
+    await render(<FeedGuide settings={tightMulti} sheets={5} />);
+    expect(host.querySelectorAll(".pp-feed-diagram polygon")).toHaveLength(0);
   });
 });

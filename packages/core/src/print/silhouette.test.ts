@@ -600,17 +600,20 @@ describe("a sheet turned over by hand", () => {
     expect(feedNote(grid(tinyLong), tinyLong)).toBeNull();
     expect(feedNoteProblem(grid(tinyLong), tinyLong)).toMatch(/too narrow/);
 
-    // Wide-glyph label on a 50 mm narrow page fits within actual Helvetica glyph width or is omitted.
+    // Wide-glyph label (@ = 1015, Æ = 1000, W = 944) on a 50 mm narrow page fits within actual Helvetica glyph width.
     const slimPage: PrintSettings = { ...DEFAULT_SETTINGS, page: "custom", pageW: 50, pageH: 120, card: "custom", cardW: 36, cardH: 80, bleed: 0, columns: 1, rows: 1, offsetY: 12, pageLabels: true };
-    const slimProj = { v: 1 as const, name: "W".repeat(40), cards: [{ id: "a", name: "A", count: 1, front: null }], back: null, settings: slimPage };
-    const slimPlaced = paginate(slimProj.cards, slimPage, grid(slimPage))[0]!;
-    const slimChrome = sheetChrome(slimProj, slimPlaced, "front", { sheet: 0, total: 1, mode: "fronts", made: "2026-12-10" });
-    const slimLbl = slimChrome.label.find((o) => o.op === "text") as Extract<PdfOp, { op: "text" }> | undefined;
-    if (slimLbl) {
-      const span = slimLbl.up ? 120 - 16 : 50 - 16;
-      expect(slimLbl.text.length).toBeLessThan(26);
-      expect(helveticaWidth(slimLbl.text, slimLbl.size)).toBeLessThanOrEqual(span);
+    for (const name of ["W".repeat(40), "@Æ".repeat(20)]) {
+      const slimProj = { v: 1 as const, name, cards: [{ id: "a", name: "A", count: 1, front: null }], back: null, settings: slimPage };
+      const slimPlaced = paginate(slimProj.cards, slimPage, grid(slimPage))[0]!;
+      const slimChrome = sheetChrome(slimProj, slimPlaced, "front", { sheet: 0, total: 1, mode: "fronts", made: "2026-12-10" });
+      const slimLbl = slimChrome.label.find((o) => o.op === "text") as Extract<PdfOp, { op: "text" }> | undefined;
+      if (slimLbl) {
+        const span = slimLbl.up ? 120 - 16 : 50 - 16;
+        expect(helveticaWidth(slimLbl.text, slimLbl.size)).toBeLessThanOrEqual(span);
+      }
     }
+    expect(helveticaWidth("@", 72)).toBeCloseTo((1015 / 1000) * 25.4, 3);
+    expect(helveticaWidth("Æ", 72)).toBeCloseTo(25.4, 3);
   });
 
   it("gives exact rear-feed flip instructions and square-mark orientation for every layout and flip mode", () => {

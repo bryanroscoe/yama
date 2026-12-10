@@ -258,26 +258,37 @@ export const HAND_NOTE = "TURN THE SHEET OVER, PUT THIS END INTO THE PRINTER FIR
 /** How a front whose backs follow says to turn it, after which page its backs are. */
 export const feedWords = (s: Pick<PrintSettings, "flip">) => (s.flip === "hand" ? HAND_NOTE : `TURN THE SHEET OVER ITS ${s.flip.toUpperCase()} EDGE`);
 
-/** Standard Helvetica AFM glyph widths (thousandths of font size) for PDF margin text fitting. */
-const HELVETICA_W: Record<string, number> = {
-  ...Object.fromEntries("ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").map((c, i) => [c, [667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611][i]!])),
-  ...Object.fromEntries("abcdefghijklmnopqrstuvwxyz".split("").map((c, i) => [c, [556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500][i]!])),
-  " ": 278,
-  ",": 278,
-  ":": 278,
-  ".": 278,
-  "-": 333,
-  "(": 333,
-  ")": 333,
-  "/": 278,
-  "'": 191,
-  "!": 278,
-  "&": 667,
-  "×": 584,
-};
+/** Standard PDF Type 1 Helvetica AFM glyph widths (1/1000 em) for printable ASCII (32..126). */
+const HELVETICA_ASCII = [
+  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, // 32..47
+  556, 556, 556, 556, 556, 556, 556, 556, 556, 556, // 48..57
+  278, 278, 584, 584, 584, 556, 1015, // 58..64
+  667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, // 65..90
+  278, 278, 278, 469, 556, 333, // 91..96
+  556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, // 97..122
+  334, 260, 334, 584, // 123..126
+];
+
+/** Standard PDF Type 1 Helvetica AFM glyph widths (1/1000 em) for Latin-1 (160..255), matching pdfString(). */
+const HELVETICA_LATIN1 = [
+  278, 333, 556, 556, 556, 556, 260, 556, 333, 737, 370, 556, 584, 333, 737, 333, // 160..175
+  400, 584, 333, 333, 333, 556, 537, 278, 333, 333, 365, 556, 834, 834, 834, 611, // 176..191
+  667, 667, 667, 667, 667, 667, 1000, 722, 667, 667, 667, 667, 278, 278, 278, 278, // 192..207
+  722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611, // 208..223
+  556, 556, 556, 556, 556, 556, 889, 500, 556, 556, 556, 556, 278, 278, 278, 278, // 224..239
+  556, 556, 556, 556, 556, 556, 556, 584, 556, 556, 556, 556, 556, 500, 556, 500, // 240..255
+];
+
+function helveticaCharWidth(ch: string): number {
+  const c = ch.codePointAt(0)!;
+  if (c >= 32 && c <= 126) return HELVETICA_ASCII[c - 32]!;
+  if (c >= 160 && c <= 255) return HELVETICA_LATIN1[c - 160]!;
+  // pdfString() replaces anything outside printable ASCII/Latin-1 with '?' (556).
+  return 556;
+}
 
 /** How wide `text` runs in PDF Helvetica at `size` points, in millimetres. */
-export const helveticaWidth = (text: string, size: number) => ([...text].reduce((w, c) => w + (HELVETICA_W[c] ?? 556), 0) * size * 25.4) / 72 / 1000;
+export const helveticaWidth = (text: string, size: number) => ([...text].reduce((w, c) => w + helveticaCharWidth(c), 0) * size * 25.4) / 72 / 1000;
 
 /** Minimum font size (pt) used for the printed turn-over note. */
 const MIN_NOTE_PT = 5;
@@ -429,7 +440,7 @@ export function feedGuide(g: Grid, s: PrintSettings): FeedGuide {
       headline,
       detail: portraitLayout
         ? "Auto duplex: Long-Edge Binding. Rear feed by hand: hold Page 1 right-side up, flip top-to-bottom (blank side facing you), and drop the top edge in first."
-        : "Auto duplex: Long-Edge Binding. Rear feed by hand: keep Page 1 portrait as it left the output tray (don't turn it sideways), flip blank-side toward you, and feed the same leading short edge in first (swap left and right).",
+        : "Auto duplex: Long-Edge Binding. Rear feed by hand: hold Page 1 portrait with its leading short edge (the edge that exited first) at the top, flip top-to-bottom so the blank side faces you, and drop that leading edge in first.",
     };
   }
   const dotFirst = hasDot && portraitLayout ? false : null;
@@ -450,7 +461,7 @@ export function feedGuide(g: Grid, s: PrintSettings): FeedGuide {
     headline,
     detail: portraitLayout
       ? "Auto duplex: Short-Edge Binding. Rear feed by hand: hold Page 1 right-side up, turn left-to-right (blank side facing you), and drop the bottom edge in first."
-      : "Auto duplex: Short-Edge Binding. Rear feed by hand: keep Page 1 portrait as it left the output tray (don't turn it sideways), lift straight back blank-side toward you, and feed the opposite short edge in first (keep left on left).",
+      : "Auto duplex: Short-Edge Binding. Rear feed by hand: hold Page 1 portrait with its leading short edge (the edge that exited first) at the top, turn left-to-right so the blank side faces you, and drop the bottom edge in first.",
   };
 }
 

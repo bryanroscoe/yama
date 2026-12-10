@@ -875,6 +875,17 @@ span.pp-slot {
     padding: var(--s-2) 0;
     align-self: start;
   }
+
+  /* Cap Fit by viewport height in short desktop windows (< 680 px) where document scroll applies;
+     the container-size stage below takes over at >= 680 px. */
+  .pp-workspace-edit .pp-page {
+    max-width: min(100%, 960px, calc((100dvh - 9rem) * var(--pp-ratio, 0.77)));
+  }
+
+  .pp-workspace-edit .pp-page-stage.is-zoomed .pp-page {
+    width: calc(min(100%, 960px, (100dvh - 9rem) * var(--pp-ratio, 0.77)) * var(--pp-sheet-zoom, 1));
+    max-width: none;
+  }
 }
 
 /* Viewport-locked workbench when the window is tall enough (>= 680 px) for independent pane
