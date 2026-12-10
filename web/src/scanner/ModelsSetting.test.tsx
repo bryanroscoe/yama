@@ -50,3 +50,36 @@ describe("the switch for the card finder in the app", () => {
     expect(host.querySelector("#scan-native-detector")).toBeNull();
   });
 });
+
+describe("CPU only", () => {
+  it("is unticked by default (the GPU is tried), says where each model runs, and ticking it asks for the CPU", () => {
+    const changes: boolean[] = [];
+    const render = (on: boolean) =>
+      act(() =>
+        root.render(
+          <ModelsSetting
+            info={info}
+            slots={runningAll(info, {}, can)}
+            can={can}
+            runs={{}}
+            notes={{}}
+            onChoose={() => undefined}
+            gpu={{ on, lines: { detector: "On the GPU (onnxruntime-web-webgpu, apple), 4.1 ms a warm run." } }}
+            onGpu={(v) => changes.push(v)}
+          />,
+        ),
+      );
+    render(true);
+    const box = host.querySelector<HTMLInputElement>("#scan-cpu-only")!;
+    expect(box.checked).toBe(false);
+    expect(host.textContent).toContain("CPU only");
+    expect(host.textContent).toContain("tries the card finder, art model and printing look on the GPU");
+    act(() => box.click());
+    expect(changes).toEqual([false]);
+    render(false);
+    expect(host.querySelector<HTMLInputElement>("#scan-cpu-only")!.checked).toBe(true);
+    expect(host.textContent).toContain("every model runs on the CPU");
+    act(() => host.querySelector<HTMLInputElement>("#scan-cpu-only")!.click());
+    expect(changes).toEqual([false, true]);
+  });
+});

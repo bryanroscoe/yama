@@ -947,6 +947,25 @@ Bryan, 22 Nov 2026, after scanning with app 0.2.104 on his Pixel: "it's a little
 - **Not changed, and why.** The page still takes each frame the finder found a card on as RGBA (2.9 MB at 640 × 1138), because the art worker reads more than the art from it: the card-back check, the placement gate's sharpness and thumbnail, the printing look's frames, the border and the scan photo all come from the page's frame. Taking only the corners and asking for pixels when one of those needs them [proposal] would save the 22 ms crossing and about 2 ms drawing a frame, not the 66 ms, which was the finder's own scaling.
 - **Not checked, needs Bryan's Pixel.** The live numbers after this change ("Left for a real phone test", 11).
 
+### Where the models run: NPU, GPU or CPU (2026-12-10)
+
+The plan, the research and the open decisions are in
+[plans/scanner-hardware-accel.md](plans/scanner-hardware-accel.md).
+
+- **In the app.** A `.tflite` model runs on LiteRT's NPU, then its GPU, then its CPU (`LiteRtRuntime`,
+  `AcceleratorChain`). It takes the first tier whose warm-up agrees with the CPU's: a cosine of 0.99,
+  or 0.97 for INT8; a card finder's corners, direction, centre and size each within a few hundredths
+  of the CPU's scale. An `.onnx` model runs on ONNX Runtime's CPU, as before. Today every model is
+  `.onnx`.
+- **In the web view.** Unless a device chose "CPU only" (Scan settings, Models), the card finder,
+  the art model and the look model get a WebGPU session where the browser has a hardware adapter.
+  Each is checked the same way (the card finder's corners, direction, centre and size value by
+  value), and WASM takes over on any failure, a lost device included, which Scan settings and the
+  next timing record say at once.
+- **What's recorded.** Scan settings say where each model runs and why not elsewhere. So do the speed
+  test (`accel`; `runtime` `webgpu`) and the timing records (`accel_detector`, `accel_art` and
+  `accel_look`, as `tier:engine`).
+
 ## The placement gate (2026-11-21, opt-in)
 
 The second half of the plan's stage 1 (docs/plans/scanner-match-cardvision.md, items 6 to 11): decide **when** to read a card from how it moves, rather than reading every frame and counting frames. It is the lock option `lead-gate`, "Art that leads, read when the card is still", under Scan settings, Models, Settling by art; off unless chosen on a device. Ideas only from CardVision; the code is ours.

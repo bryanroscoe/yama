@@ -1,0 +1,146 @@
+// @vitest-environment jsdom
+// The art worker tells the page where a model runs as soon as Scan settings switches it (accel.ts),
+// so Scan settings and the timing records don't show the replaced model's tier meanwhile; and a
+// switch that fails keeps the report of the model still running.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ArtWorkerReply, ArtWorkerRequest, BundleInfo } from "./artClient";
+import type { Accelerate, Session } from "./recognizer";
+import type { GpuOrt, TensorLike } from "./accel";
+
+class Tensor implements TensorLike {
+  constructor(
+    readonly type: string,
+    readonly data: unknown,
+    readonly dims: readonly number[],
+  ) {}
+  dispose() {}
+}
+
+vi.mock("onnxruntime-web/wasm", () => ({ env: { wasm: {} }, Tensor }));
+vi.mock("onnxruntime-web/ort-wasm-simd-threaded.wasm?url", () => ({ default: "/ort.wasm" }));
+vi.mock("./scanCache", () => ({
+  SCAN_CACHE: "test-cache",
+  cachedFile: async (url: string) => new TextEncoder().encode(url.endsWith("/arts") ? JSON.stringify({ columns: ["id", "name"], rows: [] }) : "graph"),
+}));
+
+/** A CPU session answering [1, 2, 3]. */
+const cpuSession = (): Session =>
+  ({
+    inputNames: ["x"],
+    outputNames: ["y"],
+    async run() {
+      return { y: new Tensor("float32", Float32Array.from([1, 2, 3]), [3]) };
+    },
+    async release() {},
+  }) as unknown as Session;
+
+/** Whether the next GPU compile works (the first art model's does; the one switched to doesn't). */
+let gpuCompiles = true;
+/** Whether the switched model fails its own check after the GPU check (outputs not the bundle's shape). */
+let switchFails = false;
+/** Optional barrier held while validating the switched model, to test concurrent `accel` queries. */
+let validateGate: Promise<void> | null = null;
+let hook: Accelerate | null = null;
+vi.mock("./recognizer", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./recognizer")>()),
+  createRecognizer: async (_ort: unknown, _graphs: unknown, _c: unknown, _g: unknown, _s: unknown, extras: { accelerate: Accelerate }) => {
+    hook = extras.accelerate;
+    const warm = { x: new Tensor("float32", new Float32Array(3), [3]) };
+    await hook("detector", cpuSession(), new Uint8Array(), warm);
+    await hook("embed", cpuSession(), new Uint8Array(), warm);
+    return {
+      async setEmbed(graph: Uint8Array) {
+        await hook!("embed", cpuSession(), graph, warm);
+        if (validateGate) await validateGate;
+        if (switchFails) throw new Error("This art model's outputs aren't the bundle's");
+      },
+      async setDetector(graph: Uint8Array) {
+        await hook!("detector", cpuSession(), graph, warm);
+      },
+      reset() {},
+    };
+  },
+}));
+
+vi.mock("./gpuRuntime", () => ({
+  loadGpuOrt: async (): Promise<GpuOrt> => ({
+    vendor: "apple",
+    Tensor: Tensor as never,
+    onLost() {},
+    async create() {
+      if (!gpuCompiles) throw new Error("no WebGPU kernel for this model");
+      return cpuSession() as never;
+    },
+  }),
+}));
+
+const info: BundleInfo = {
+  version: "v",
+  ready: true,
+  error: null,
+  files: { detector: "/b/detector", embed: "/b/embed", search: "/b/search", arts: "/b/arts" },
+  bytes: { detector: 1, embed: 1, search: 1, arts: 1 },
+  constants: { scene: 640 },
+};
+
+const posted: ArtWorkerReply[] = [];
+const send = async (m: ArtWorkerRequest) => {
+  await (self.onmessage as (e: MessageEvent) => Promise<void>)({ data: m } as MessageEvent);
+};
+
+beforeEach(async () => {
+  posted.length = 0;
+  gpuCompiles = true;
+  switchFails = false;
+  validateGate = null;
+  vi.stubGlobal("caches", { open: async () => ({ keys: async () => [], delete: async () => true }) });
+  vi.spyOn(self, "postMessage").mockImplementation(((m: ArtWorkerReply) => void posted.push(m)) as never);
+  vi.resetModules();
+  await import("./art.worker");
+  await send({ type: "load", info, base: "https://yama.test", embed: { url: "/b/embed", bytes: 1 }, detector: { url: "/b/detector", bytes: 1 }, gpu: true });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("a model switched in Scan settings", () => {
+  it("is reported at once, before the switch is answered", async () => {
+    expect(posted.find((m) => m.type === "ready")).toMatchObject({ accel: { embed: { active: "gpu" } } });
+    posted.length = 0;
+    gpuCompiles = false;
+    await send({ type: "embed", id: 7, embed: { url: "/b/other-embed", bytes: 1 } });
+    expect(posted.map((m) => m.type)).toEqual(["accel-changed", "embedded"]);
+    const changed = posted[0] as Extract<ArtWorkerReply, { type: "accel-changed" }>;
+    expect(changed.accel.embed).toMatchObject({ active: "cpu", tried: [expect.objectContaining({ tier: "gpu", ok: false, reason: expect.stringContaining("no WebGPU kernel") }), expect.objectContaining({ tier: "cpu" })] });
+    expect(changed.accel.detector?.active).toBe("gpu");
+  });
+
+  it("is reported at once for the card finder too", async () => {
+    posted.length = 0;
+    gpuCompiles = false;
+    await send({ type: "detector", id: 8, file: { url: "/b/other-detector", bytes: 1 } });
+    expect(posted.map((m) => m.type)).toEqual(["accel-changed", "embedded"]);
+    expect((posted[0] as Extract<ArtWorkerReply, { type: "accel-changed" }>).accel.detector?.active).toBe("cpu");
+  });
+
+  it("that fails keeps the report of the model still running, even during validation", async () => {
+    posted.length = 0;
+    gpuCompiles = false;
+    switchFails = true;
+    let release!: () => void;
+    validateGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const pending = send({ type: "embed", id: 9, embed: { url: "/b/other-embed", bytes: 1 } });
+    // Let the GPU check finish inside setEmbed while output validation waits: `accel` must still see the live model.
+    await new Promise((r) => setTimeout(r, 5));
+    await send({ type: "accel", id: 99 });
+    expect(posted.find((m) => m.type === "accel" && m.id === 99)).toMatchObject({ type: "accel", accel: { embed: { active: "gpu" } } });
+    release();
+    await pending;
+    expect(posted.filter((m) => m.type !== "accel")).toEqual([{ type: "embedded", id: 9, error: "This art model's outputs aren't the bundle's" }]);
+    await send({ type: "accel", id: 10 });
+    expect(posted.at(-1)).toMatchObject({ type: "accel", accel: { embed: { active: "gpu" } } });
+  });
+});

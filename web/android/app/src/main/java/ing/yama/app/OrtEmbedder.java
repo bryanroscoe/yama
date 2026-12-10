@@ -22,7 +22,7 @@ import java.util.Map;
  * (float32 [rows, dim]) out. The graph warps the card itself, so what goes in is the very crop the
  * web worker would hand it (recognizer.ts, `cardWindow`), and what comes out compares with its own.
  */
-final class OrtEmbedder implements AutoCloseable {
+final class OrtEmbedder implements ArtReader {
 
     private final OrtEnvironment env;
     private final OrtSession session;
@@ -37,6 +37,8 @@ final class OrtEmbedder implements AutoCloseable {
 
     /** The cuts the graph can embed (its output's rows, where the graph says), or 0 when it doesn't say. */
     private final int cutCount;
+    /** Where it runs: ONNX Runtime's CPU, always (an .onnx graph warps the card itself). */
+    private volatile AcceleratorStatus status = LiteRtRuntime.onnxStatus(Double.NaN);
 
     private OrtEmbedder(OrtEnvironment env, OrtSession session) throws OrtException {
         this.env = env;
@@ -80,8 +82,14 @@ final class OrtEmbedder implements AutoCloseable {
             byte[] blank = new byte[w * h * 4];
             java.util.Arrays.fill(blank, (byte) 255);
             // (A graph that takes cuts is warmed with one: it may not say how many it has.)
-            float[] out = e.embed(blank, w, h, new float[] { 5, 5, 255, 5, 255, 355, 5, 355 }, e.takesCuts ? new long[] { 0 } : null);
+            float[] q = { 5, 5, 255, 5, 255, 355, 5, 355 };
+            long[] c = e.takesCuts ? new long[] { 0 } : null;
+            float[] out = e.embed(blank, w, h, q, c);
             for (float v : out) if (!Float.isFinite(v)) throw new IllegalStateException("This art model's output isn't a number");
+            // A second, warm run, timed for the status.
+            long t0 = System.nanoTime();
+            e.embed(blank, w, h, q, c);
+            e.status = LiteRtRuntime.onnxStatus((System.nanoTime() - t0) / 1e6);
         } catch (RuntimeException | OrtException | Error ex) {
             // Out of memory in the warm-up, say: the session goes before the error does.
             e.close();
@@ -94,7 +102,8 @@ final class OrtEmbedder implements AutoCloseable {
      * The embedding of the card at `quad` (x0, y0, … in scene pixels) in an RGBA `scene` of w × h,
      * for these frame cuts (null: every cut), all rows × dim of it.
      */
-    float[] embed(byte[] scene, int w, int h, float[] quad, long[] cuts) throws OrtException {
+    @Override
+    public float[] embed(byte[] scene, int w, int h, float[] quad, long[] cuts) throws OrtException {
         synchronized (running) {
             Map<String, OnnxTensor> feeds = new HashMap<>();
             if (pixels == null || pixels.capacity() < w * h * 4) pixels = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder());
@@ -130,6 +139,25 @@ final class OrtEmbedder implements AutoCloseable {
                 for (OnnxTensor t : feeds.values()) t.close();
             }
         }
+    }
+
+    @Override
+    public int rows() {
+        synchronized (running) {
+            return rows;
+        }
+    }
+
+    @Override
+    public int dim() {
+        synchronized (running) {
+            return dim;
+        }
+    }
+
+    @Override
+    public AcceleratorStatus status() {
+        return status;
     }
 
     /** Waits for a run under way, so a session is never let go mid-run. */

@@ -5,8 +5,10 @@ import type { ArtRecognizer, BundleInfo } from "./artClient";
 import type { ModelChoices, ModelOption } from "./models";
 import type { Recognition } from "./recognizer";
 import { FRAMES_PER_CARD, SPEED_CARDS, speedSummary, type SpeedCard } from "./speed";
-import { lookToTime, runSpeedTest, speedConfigs, type SpeedDeps, type SpeedProgress } from "./speedRun";
+import { lookTimerModel, lookToTime, runSpeedTest, speedConfigs, type SpeedDeps, type SpeedProgress } from "./speedRun";
 import { modelsOf } from "./models";
+import { ENGINE_WASM, ENGINE_WEBGPU, type AccelReport } from "./accel";
+import { lookAccelLine } from "./SpeedTest";
 
 const V = "gallery-20261106T183001884398Z";
 const opt = (id: string, file: string | null = `/scan-bundle/${V}/${id}.onnx`): ModelOption => ({ id, label: `Model ${id}`, note: "", file, bytes: 100 });
@@ -50,7 +52,7 @@ interface World {
  * card shown, pictures for every card, and a look timer.
  */
 function world(
-  opts: { choices?: ModelChoices; info?: BundleInfo; failLoad?: string; failPictures?: number; wrongOn?: string; abortAfter?: { controller: AbortController; frames: number }; hangOn?: number; runsInstead?: string; infoHangs?: boolean } = {},
+  opts: { choices?: ModelChoices; info?: BundleInfo; failLoad?: string; failPictures?: number; wrongOn?: string; abortAfter?: { controller: AbortController; frames: number }; hangOn?: number; runsInstead?: string; infoHangs?: boolean; webAccel?: { detector: AccelReport | null; embed: AccelReport | null; look: AccelReport | null }; lookAccel?: AccelReport } = {},
 ): World {
   let clock = 0;
   const w: World = { deps: undefined as unknown as SpeedDeps, loads: [], disposed: 0, looks: [], calls: [] };
@@ -145,6 +147,7 @@ function world(
           throw new Error("no placement gate here");
         },
         sample: async (n) => cards.slice(0, n),
+        ...(opts.webAccel ? { accel: async () => opts.webAccel! } : {}),
       };
       return rec;
     },
@@ -167,6 +170,7 @@ function world(
           const first = l.times.length === 1;
           return { fetchMs: 300, decodeMs: 12, pictureMs: first ? 400 : 70, frameMs: first ? 300 : 65 };
         },
+        ...(opts.lookAccel ? { accel: async () => opts.lookAccel! } : {}),
         dispose() {
           l.disposed = true;
         },
@@ -357,6 +361,58 @@ describe("a speed test", () => {
     expect(speedSummary(r)).toContain("116 ms with your models");
   });
 
+  it("records the GPU runtime and accel report for mixed native-finder / WebGPU-art runs even without native accelerators()", async () => {
+    const gpuArt: AccelReport = { active: "gpu", engine: ENGINE_WEBGPU, vendor: "qualcomm", tried: [{ tier: "gpu", engine: ENGINE_WEBGPU, ok: true, ms: 12 }, { tier: "cpu", engine: ENGINE_WASM, ok: true, ms: 40 }] };
+    const cpuDet: AccelReport = { active: "cpu", engine: ENGINE_WASM, vendor: null, tried: [{ tier: "cpu", engine: ENGINE_WASM, ok: true, ms: 20 }] };
+    const nativeDet: AccelReport = { active: "cpu", engine: "native-ort-cpu", vendor: "qualcomm", tried: [{ tier: "cpu", engine: "native-ort-cpu", ok: true, ms: 9 }] };
+
+    // Case 1: native art loading fails, while native accelerators() reports the detector tier.
+    const wFail = world({ webAccel: { detector: cpuDet, embed: gpuArt, look: null } });
+    wFail.deps.native = {
+      can: async () => ({ can: true, runs: true }),
+      load: async () => 100,
+      loadArt: async () => {
+        throw new Error("no .tflite model");
+      },
+      find: async () => ({ state: 1, quad: [[0, 0], [1, 0], [1, 1], [0, 1]], vote: 1, ms: 9, passes: 1, ageMs: 0, runs: [9], seq: -1 }),
+      embed: async () => ({ data: new Float32Array(4), rows: 1, dim: 4, ms: 20 }),
+      accel: async () => ({ detector: nativeDet, art: null }),
+    };
+    const rFail = await runSpeedTest(() => undefined, undefined, wFail.deps);
+    const mixedWithAccel = rFail.configs[0]!;
+    expect(mixedWithAccel.runtimes).toEqual({ detector: "native-cpu", art: "webgpu" });
+    expect(mixedWithAccel.accel).toEqual({ detector: nativeDet, art: gpuArt });
+
+    // Case 2: older APK without native.accel() / loadArt().
+    const wOld = world({ webAccel: { detector: cpuDet, embed: gpuArt, look: null } });
+    wOld.deps.native = {
+      can: async () => ({ can: true, runs: true }),
+      load: async () => 100,
+      find: async () => ({ state: 1, quad: [[0, 0], [1, 0], [1, 1], [0, 1]], vote: 1, ms: 9, passes: 1, ageMs: 0, runs: [9] }),
+    };
+    const rOld = await runSpeedTest(() => undefined, undefined, wOld.deps);
+    const mixedOlderApk = rOld.configs[0]!;
+    expect(mixedOlderApk.runtimes).toEqual({ detector: "native-cpu", art: "webgpu" });
+    expect(mixedOlderApk.accel).toEqual({ detector: null, art: gpuArt });
+
+    // Case 3: native art loads cleanly — keeps native art runtime and native art accel.
+    const nativeArt: AccelReport = { active: "npu", engine: "litert-npu", vendor: "qualcomm", tried: [{ tier: "npu", engine: "litert-npu", ok: true, ms: 6 }] };
+    const wNative = world({ webAccel: { detector: cpuDet, embed: gpuArt, look: null } });
+    wNative.deps.native = {
+      can: async () => ({ can: true, runs: true }),
+      load: async () => 100,
+      loadArt: async () => 50,
+      find: async () => ({ state: 1, quad: [[0, 0], [1, 0], [1, 1], [0, 1]], vote: 1, ms: 9, passes: 1, ageMs: 0, runs: [9], seq: -1 }),
+      embed: async () => ({ data: new Float32Array(4), rows: 1, dim: 4, ms: 6 }),
+      unloadArt: async () => undefined,
+      accel: async () => ({ detector: nativeDet, art: nativeArt }),
+    };
+    const rNative = await runSpeedTest(() => undefined, undefined, wNative.deps);
+    const bothNative = rNative.configs[0]!;
+    expect(bothNative.runtimes).toEqual({ detector: "native-cpu", art: "native-cpu" });
+    expect(bothNative.accel).toEqual({ detector: nativeDet, art: nativeArt });
+  });
+
   it("times every frame through each configuration's own worker, the warm-up apart, then the look", async () => {
     const w = world();
     const progress: SpeedProgress[] = [];
@@ -394,7 +450,7 @@ describe("a speed test", () => {
     expect(w.looks[0]!.times.map((t) => t.url)).toEqual(cards.map((c) => `https://cards.scryfall.io/normal/front/${c.id}.jpg`));
     expect(w.looks[0]!.times[0]!.quad).toHaveLength(4);
     expect(r.look).toMatchObject({ option: "look-v1", loadMs: 500, firstMs: 700, picture: { median: 70, n: SPEED_CARDS - 1 }, frame: { median: 65 }, fetch: { median: 300 }, decode: { median: 12 }, error: null });
-    expect(r).toMatchObject({ version: 2, bundle: V, device: "Pixel 10 Pro, Android 16", choices: {}, alongside: null });
+    expect(r).toMatchObject({ version: 3, bundle: V, device: "Pixel 10 Pro, Android 16", choices: {}, alongside: null });
     const beside = await runSpeedTest(() => undefined, undefined, world().deps, { detector: "bundle-detector", art: "yama-art-20261118", look: "look-v1" });
     expect(beside.alongside).toEqual({ detector: "bundle-detector", art: "yama-art-20261118", look: "look-v1" });
     expect(r.cards.map((c) => c.id)).toEqual(cards.map((c) => c.id));
@@ -474,6 +530,24 @@ describe("a speed test", () => {
     expect(r.look?.runtime).toBe("wasm-1-thread");
   });
 
+  it("says where the look model ran, and a hand-back to the CPU mid-run", async () => {
+    const gpu: AccelReport = { active: "gpu", engine: ENGINE_WEBGPU, vendor: "apple", tried: [{ tier: "gpu", engine: ENGINE_WEBGPU, ok: true, ms: 9 }, { tier: "cpu", engine: ENGINE_WASM, ok: true, ms: 30 }] };
+    const onGpu = await runSpeedTest(() => undefined, undefined, world({ lookAccel: gpu }).deps);
+    expect(onGpu.look?.runtime).toBe("webgpu");
+    expect(onGpu.look?.accel).toEqual(gpu);
+    // Its GPU session was lost while the look was timed: the CPU ran the rest, and the report says why.
+    const handed: AccelReport = { ...gpu, active: "cpu", engine: ENGINE_WASM, tried: [...gpu.tried, { tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: "the GPU device was lost (out of memory)" }] };
+    const r = await runSpeedTest(() => undefined, undefined, world({ lookAccel: handed }).deps);
+    expect(r.look?.runtime).toBe("wasm-1-thread");
+    expect(r.look?.accel?.tried.at(-1)?.reason).toBe("the GPU device was lost (out of memory)");
+    expect(lookAccelLine(r.look)).toContain("the GPU device was lost (out of memory)");
+    // A look timer that can't say (an older worker): the WASM build, as before, and nothing claimed.
+    const old = await runSpeedTest(() => undefined, undefined, world().deps);
+    expect(old.look?.runtime).toBe("wasm-1-thread");
+    expect(old.look?.accel).toBeNull();
+    expect(lookAccelLine(old.look)).toBeNull();
+  });
+
   it("says why when nothing can be timed", async () => {
     await expect(runSpeedTest(() => undefined, undefined, world({ info: { ...info(), ready: false } }).deps)).rejects.toThrow("isn't ready");
     const none = world({ failPictures: SPEED_CARDS });
@@ -481,5 +555,15 @@ describe("a speed test", () => {
     expect(r.configs).toHaveLength(1);
     expect(r.configs[0]!.error).toContain("pictures");
     expect(r.look).toBeNull();
+  });
+});
+
+describe("the look timer's model", () => {
+  it("loads the look model on the GPU as the device's scanner would, and keeps the printings' cache", () => {
+    const option = { id: "look-v1", label: "Look", note: "", file: "/scan-bundle/v/look.onnx", bytes: 9 } as ModelOption;
+    expect(lookTimerModel(option, 3, "https://yama.ing", true)).toEqual({ type: "model", id: 3, url: "https://yama.ing/scan-bundle/v/look.onnx", bytes: 9, cache: false, gpu: true });
+    expect(lookTimerModel(option, 4, "https://yama.ing", false).gpu).toBe(false);
+    // Nothing chosen (or no storage): the GPU is tried, the default.
+    expect(lookTimerModel(option, 5, "https://yama.ing").gpu).toBe(true);
   });
 });
