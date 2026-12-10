@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { NameIndex } from "./fuzzy";
-import { artDecides, artLead, fuseTitle, LEAD_FRAMES, LeadRun, leads, needsTitle, titleRead } from "./fuse";
+import { artDecides, artLead, fuseTitle, LEAD_FRAMES, LEAD_WINDOW, LeadRun, leads, needsTitle, titleRead } from "./fuse";
 
 const m = (name: string, score: number) => ({ name, score });
 
@@ -138,18 +138,51 @@ describe("art that leads every other card", () => {
     expect(artDecides(0.85, 0)).toBe("sure");
   });
 
-  it("decides on the live camera only once the same card has led two frames in a row", () => {
+  it("decides on the live camera once the same card has led two of the latest three frames", () => {
     expect(LEAD_FRAMES).toBe(2);
+    expect(LEAD_WINDOW).toBe(3);
     const run = new LeadRun();
     expect(artDecides(0.7, run.step("Sol Ring"))).toBeNull();
     expect(artDecides(0.7, run.step("Sol Ring"))).toBe("leads");
-    // A frame that doesn't lead (or sees no card) ends the run; another card leading starts it again.
+    expect(run.gap).toBe(false);
+    // One frame that doesn't lead (a glary wobble) between two that do: still two of three.
+    run.reset();
+    run.step("Sol Ring");
+    expect(run.step(null)).toBe(0);
+    expect(artDecides(0.7, run.step("Sol Ring"))).toBe("leads");
+    expect(run.gap).toBe(true);
+    // Two misses in a row: the first lead has fallen out of the latest three.
+    run.reset();
+    run.step("Sol Ring");
+    run.step(null);
     run.step(null);
     expect(artDecides(0.7, run.step("Sol Ring"))).toBeNull();
-    expect(artDecides(0.7, run.step("Mind Stone"))).toBeNull();
-    expect(artDecides(0.7, run.step("Mind Stone"))).toBe("leads");
+    // A frame that doesn't lead never settles a card itself, whatever came before.
+    run.reset();
+    run.step("Sol Ring");
+    run.step("Sol Ring");
+    expect(run.step(null)).toBe(0);
+    // The card gone, held, or no longer at rest (reset) starts it again.
+    run.reset();
+    run.step("Sol Ring");
+    run.reset();
+    expect(artDecides(0.7, run.step("Sol Ring"))).toBeNull();
     // A still photo has one frame, and one is enough.
     expect(artDecides(0.7, 1, 1)).toBe("leads");
+  });
+
+  it("never settles two cards taking turns: another card leading starts the count again (wrong-lock guard)", () => {
+    const run = new LeadRun();
+    run.step("Sol Ring");
+    expect(run.step("Mind Stone")).toBe(1);
+    // Sol Ring led one of the latest three, Mind Stone one between: not two of three for either.
+    expect(artDecides(0.7, run.step("Sol Ring"))).toBeNull();
+    expect(artDecides(0.7, run.step("Sol Ring"))).toBe("leads");
+    run.reset();
+    run.step("Sol Ring");
+    run.step(null);
+    expect(artDecides(0.7, run.step("Mind Stone"))).toBeNull();
+    expect(artDecides(0.7, run.step("Mind Stone"))).toBe("leads");
   });
 
   it("counts the run by card, so artworks of one card swapping between frames still settle it", () => {

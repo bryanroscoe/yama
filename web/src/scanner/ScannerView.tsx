@@ -1386,7 +1386,7 @@ function ScannerScreen({
     frameModel.current = null;
     if (carry) return carry;
     if (!diagRef.current) return undefined;
-    const ctx = scanCtx.current as { lock?: SettleRule; photo?: boolean; lead?: number; top?: number } | null;
+    const ctx = scanCtx.current as { lock?: SettleRule; photo?: boolean; lead?: number; top?: number; views?: number; gap?: boolean } | null;
     const photo = !!ctx?.photo;
     const rule = fallback === "typed" ? "typed" : (ctx?.lock ?? fallback);
     // Timed on the live camera only: not a photo, nor a name the person typed.
@@ -1438,6 +1438,13 @@ function ScannerScreen({
     // flashlight on for a struggling card this session. (Not for a photo or a typed name.)
     if (timed) {
       if (glareWatch.current.peak > 0) timing.detail.glare = glareNote(glareWatch.current.peak);
+      // Of that, the most haze (a sleeve's milky sheen, glare.ts); the exposure's steps down for
+      // glare when it was named (ExposureOnGlare); the views read as one that named it (views.ts);
+      // and a lead with a frame missed between (fuse.ts LeadRun, two of three). Dec 2026 glare audit.
+      if (hazePeak.current > 0) timing.detail.glare_haze = glareNote(hazePeak.current);
+      if (exposeGlare.current.steps > 0) timing.detail.ev_steps = exposeGlare.current.steps;
+      if (ctx?.views) timing.detail.views = ctx.views;
+      if (ctx?.gap) timing.detail.lead_gap = true;
       const at = frameCam.current;
       if (at) {
         timing.detail.torch = at.torch;
@@ -1666,6 +1673,8 @@ function ScannerScreen({
   /** The sheen of the card being looked for (foil.ts), frame by frame until it's named. */
   const sheenWatch = useRef(new SheenWatch());
   const glareNow = useRef({ glary: false, hint: false });
+  /** The most haze (glare.ts) on the card being looked for, for its timing record. */
+  const hazePeak = useRef(0);
   /** The flashlight on for a card the scanner struggles with (glare.ts), and when it went on. */
   const torchHelp = useRef(new TorchOnStruggle());
   const torchOnAt = useRef(-Infinity);
@@ -1691,11 +1700,12 @@ function ScannerScreen({
     setGlareSays(says);
   };
   /** A pass of the read loop reads a card it hasn't named: its glare (null: unmeasured), and the flashlight on if it's struggling. */
-  const seeking = (glare: number | null, mayName = false, sheen: Sheen | null = null) => {
+  const seeking = (glare: number | null, mayName = false, sheen: Sheen | null = null, haze = 0) => {
     seekingRef.current = true;
     sheenWatch.current.add(sheen);
     const now = performance.now();
     glareNow.current = glareWatch.current.frame(glare, true, now);
+    hazePeak.current = Math.max(hazePeak.current, haze);
     const c = camRef.current;
     if (c.caps.torch && torchHelp.current.frame(true, c.torch, now, { person: c.torchTouched(), hold: mayName })) {
       // Said, and counted as on, only once the camera has taken it.
@@ -1704,7 +1714,7 @@ function ScannerScreen({
         if (ok) torchOnAt.current = performance.now();
       });
     }
-    // Glare staying on its art: the exposure down a stop, until it's named or gone.
+    // Glare staying on its art: the exposure down a stop, and another while it stays, until it's named or gone.
     const ev = exposeGlare.current.frame(glareNow.current.glary, true, now, c.exposure, c.caps.exposure);
     if (ev != null)
       void c.setExposure(ev).then((ok) => {
@@ -1723,6 +1733,8 @@ function ScannerScreen({
   };
   const clearGlare = () => {
     glareWatch.current.reset();
+    hazePeak.current = 0;
+    outlines.glareAt = null;
     restoreExposure();
     glareNow.current = { glary: false, hint: false };
     // (So a flashlight the person turned back on after it went off is known to be theirs.)
@@ -3229,7 +3241,7 @@ function ScannerScreen({
      */
     let seenSince = 0;
     let seenQuad: Quad | null = null;
-    /** Frames in a row one card has led every other card (fuse.ts, LEAD_FRAMES). */
+    /** The latest frames one card has led every other card on (fuse.ts, LEAD_FRAMES of LEAD_WINDOW). */
     const leadRun = new LeadRun();
     setStatus(mode === "art" ? WAITING : "Line the card up with the frame");
     const next = (ms: number) => {
@@ -3336,7 +3348,7 @@ function ScannerScreen({
                 lastText.current = undefined;
               }
               // A lead counts over reads in a row of one card at rest: anything else between ends it.
-              if (d.kind !== "steadying" && d.kind !== "reading") leadRun.step(null);
+              if (d.kind !== "steadying" && d.kind !== "reading") leadRun.reset();
               const holding = !!blocked.current || !!blockedName.current;
               // The card just added or filed, latched where it lies: not one being named (going wide
               // waits). Another card latched in its place (a foil laid over it, unnamed) still is.
@@ -3432,7 +3444,7 @@ function ScannerScreen({
             seenQuad = null;
             stuckShot.current = null;
             setStuck(null);
-            leadRun.step(null);
+            leadRun.reset();
             setStatus(blocked.current || blockedName.current ? NEXT : WAITING);
             return next(60);
           }
@@ -3483,7 +3495,7 @@ function ScannerScreen({
           if (!topNeedsTitle && !checkHeldTitle && (isHeld(top.name) || (gated && gate.suppresses(top.name, performance.now())))) {
             notSeeking();
             if (gateRead) gateRead.held = true;
-            leadRun.step(null);
+            leadRun.reset();
             if (filedName.current) filedArts.current.add(top.index);
             setStatus(NEXT);
             return next(HELD_PASS_MS);
@@ -3516,7 +3528,9 @@ function ScannerScreen({
           // (Art the set lock can't use for this card settles nothing: it doesn't hold the step back.)
           if (faceDown) notSeeking();
           // A tilted outline or a match that still needs a title also keeps recovery active.
-          else seeking(glare, !artUnknown && artMayName && (top.score >= LOCK_ONCE || leading), r.sheen ?? null);
+          else seeking(glare, !artUnknown && artMayName && (top.score >= LOCK_ONCE || leading), r.sheen ?? null, r.haze ?? 0);
+          // Glare said ("tilt it"): the outline marks the corner of the card nearest the most of it.
+          outlines.glareAt = !faceDown && glareNow.current.hint && r.glareCorner != null ? toVideo(r.quad)[r.glareCorner]! : null;
           // A strong match decides by art, unless another card scores close to it. Otherwise the
           // title is read first (Bryan, 15 Nov 2026: no Star Trek card scanned; their art isn't in
           // the bundle, so lookalikes scored 0.5 to 0.8 and the scanner named them, or waited on
@@ -3531,8 +3545,30 @@ function ScannerScreen({
           };
           // Which rule settled the card, for its record (diagnostics.ts).
           const lockBy = (how: LockRule) => {
-            scanCtx.current = { ...(scanCtx.current ?? artNote), lock: how };
+            scanCtx.current = { ...(scanCtx.current ?? artNote), lock: how, ...(how === "leads" && leadRun.gap ? { gap: true } : {}) };
           };
+          // Several views of this card that each failed, read as one (views.ts, recognizer): the mean
+          // of their art settles it when it leads every other card by the same rule as one frame,
+          // and only where one frame's lead could (no set lock, art the scanner may name by, no
+          // card held by its name, not the card just filed, no guarded match, no lookalike when only
+          // the card matters). The recognizer only offers a mean every view's own matches agree on.
+          const viewed = !leading && !locked && leadOn && !artUnknown && artMayName && !faceDown && !blockedName.current ? r.views : undefined;
+          const viewTop = viewed?.matches[0];
+          if (
+            viewed &&
+            viewTop &&
+            !isHeld(viewTop.name) &&
+            !(gated && gate.suppresses(viewTop.name, performance.now())) &&
+            !requiresArtTitle(viewTop) &&
+            leads(viewTop.score, artLead(viewed.matches), floor) &&
+            !(identityOnly && lookalikes(viewed.matches, viewTop).length > 0)
+          ) {
+            const view = keepsView ? await camSrc().around(toVideo(r.quad), hiCanvasRef.current, side) : null;
+            if (stop) return;
+            scanCtx.current = { ...artNote, top: Math.round(viewTop.score * 1000) / 1000, lead: Math.round(artLead(viewed.matches) * 1000) / 1000, lock: "leads", views: viewed.n };
+            showArt({ ...r, matches: viewed.matches, pool: undefined }, viewTop, view, { leads: true });
+            return;
+          }
           // Only the card matters (a deck scan or check): art that looks like another card would
           // wait for a tap, so read the title too, and a clear one lets Keep going count it. Art
           // that leads has no lookalike close enough to need it.
@@ -3544,7 +3580,7 @@ function ScannerScreen({
             // It leads on its first frame: one more, with no title read between.
             if (!by) {
               setStatus(READING);
-              seekFrame({ art: artNote.art.slice(0, 3), lead: artNote.lead, cardPx: artNote.cardPx, glare: glareNote(glare) });
+              seekFrame({ art: artNote.art.slice(0, 3), lead: artNote.lead, cardPx: artNote.cardPx, glare: glareNote(glare), ...(r.haze ? { haze: glareNote(r.haze) } : {}), ...(r.views ? { views: r.views.n, viewTop: Math.round((r.views.matches[0]?.score ?? 0) * 1000) / 1000 } : {}) });
               return next(30);
             }
             const view = keepsView ? await camSrc().around(toVideo(r.quad), hiCanvasRef.current, side) : null;
@@ -3563,7 +3599,7 @@ function ScannerScreen({
           // frames aren't written down: a slow find's record keeps the frames that read text.
           if (!gated && textEnded > 0 && Date.now() - textEnded < TEXT_GAP_MS) return next(30);
           // (A back lying in view isn't a card the scanner is slow to find.)
-          const seen = blockedName.current || faceDown ? null : seekFrame({ art: artNote.art.slice(0, 3), lead: artNote.lead, cardPx: artNote.cardPx, glare: glareNote(glare) });
+          const seen = blockedName.current || faceDown ? null : seekFrame({ art: artNote.art.slice(0, 3), lead: artNote.lead, cardPx: artNote.cardPx, glare: glareNote(glare), ...(r.haze ? { haze: glareNote(r.haze) } : {}), ...(r.views ? { views: r.views.n, viewTop: Math.round((r.views.matches[0]?.score ?? 0) * 1000) / 1000 } : {}) });
           // A match that is at least fair is read on every frame; a card the art index plainly
           // doesn't know (a battle, a weak match) after a few frames, as before.
           if (top.score >= ART_UNKNOWN || artUnknown || gated || ++unknownFrames >= 3) {

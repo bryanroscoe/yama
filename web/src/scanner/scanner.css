@@ -137,6 +137,11 @@
   stroke: rgb(0 0 0 / 0.45);
   stroke-width: 6;
 }
+/* The corner nearest the glare, while the scanner says to tilt the card: the same white, heavier. */
+.scan-outline-glare {
+  stroke: #fff;
+  stroke-width: 6;
+}
 .scan .scan-close {
   position: absolute;
   top: max(14px, env(safe-area-inset-top));

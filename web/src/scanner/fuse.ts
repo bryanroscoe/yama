@@ -71,7 +71,8 @@ export interface TitleRead {
 export type Fused<M> = { kind: "art"; match: M } | { kind: "title"; name: string } | { kind: "none" };
 
 const faces = (name: string) => name.toLowerCase().split(" // ");
-const sameCard = (artName: string, title: string) => {
+/** Whether two names are one card (either face of a two-faced card is that card). */
+export const sameCard = (artName: string, title: string) => {
   const t = title.toLowerCase();
   return artName.toLowerCase() === t || faces(artName).includes(t) || faces(title).some((f) => faces(artName).includes(f));
 };
@@ -110,25 +111,44 @@ export function needsTitle(matches: readonly ArtCandidate[], unlisted?: number, 
   return !!rival && top.score - rival.score < ART_CLOSE;
 }
 
-/** Frames in a row the same card must lead before the live camera takes it (a still photo has one). */
+/** Frames the same card must lead before the live camera takes it (a still photo has one)... */
 export const LEAD_FRAMES = 2;
+/**
+ * ...out of this many of the latest frames read (Dec 2026 glare audit: one glary wobble frame
+ * between two leading frames started the run again, and a near-lock waited on). A frame where
+ * another card leads still starts it again: two cards taking turns never settle either.
+ */
+export const LEAD_WINDOW = 3;
 
 /** Which rule decided the card: the art alone (sure, leads, twice: see ScannerView), a title read, or the card's text. */
 export type LockRule = "sure" | "leads" | "twice" | "title" | "text";
 
 /**
- * Frames in a row one card has led every other card, frame by frame. By card, not artwork: with
- * the set lock the best match can swap between the card's in-set and outside artworks, and a run
- * that started again on each swap would wait for ever with no title read.
+ * The frames out of the latest LEAD_WINDOW one card has led every other card, frame by frame. By
+ * card, not artwork: with the set lock the best match can swap between the card's in-set and
+ * outside artworks, and a run that started again on each swap would wait for ever with no title
+ * read. `step(null)` is a frame read where no card led (a wobble); `reset` is the card gone, held
+ * or no longer read at rest, which starts it again.
  */
 export class LeadRun {
-  private card: string | null = null;
-  private frames = 0;
-  /** This frame's leading card (its name), or null when no card leads: the frames in a row it has led. */
+  private recent: (string | null)[] = [];
+  /** Whether the latest frames had one leading frame missed between leading ones (for the record). */
+  gap = false;
+  /** This frame's leading card (its name), or null when no card leads: how many of the latest frames it has led (0 with none). */
   step(leader: string | null): number {
-    this.frames = leader === null ? 0 : this.card !== null && sameCard(this.card, leader) ? this.frames + 1 : 1;
-    this.card = leader;
-    return this.frames;
+    if (leader !== null && this.recent.some((c) => c !== null && !sameCard(c, leader))) this.recent = [];
+    this.recent.push(leader);
+    if (this.recent.length > LEAD_WINDOW) this.recent.shift();
+    if (leader === null) return 0;
+    const led = this.recent.filter((c) => c !== null).length;
+    const first = this.recent.findIndex((c) => c !== null);
+    this.gap = this.recent.slice(first).includes(null);
+    return led;
+  }
+  /** The card gone (or held, or not at rest): nothing led yet. */
+  reset(): void {
+    this.recent = [];
+    this.gap = false;
   }
 }
 

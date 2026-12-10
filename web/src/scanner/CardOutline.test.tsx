@@ -92,4 +92,27 @@ describe("the card outline", () => {
     expect(frames).toHaveLength(0);
     root = createRoot(host);
   });
+
+  it("marks the corner nearest the glare while the scanner says to tilt the card, and nothing otherwise", () => {
+    const tracker = new OutlineTracker();
+    act(() => root.render(<CardOutline tracker={tracker} show />));
+    tracker.see([card], { w: 1920, h: 1080 });
+    tracker.see([card], { w: 1920, h: 1080 });
+    tick();
+    const mark = () => host.querySelector(".scan-outline-glare")!.getAttribute("d") ?? "";
+    expect(mark()).toBe("");
+    // Glare near the bottom right: one corner, drawn at the card's bottom-right corner.
+    tracker.glareAt = [220, 270];
+    tracker.see([card], { w: 1920, h: 1080 });
+    tick();
+    expect(mark().match(/M/g)).toHaveLength(1);
+    expect(mark()).toContain("Q226 276");
+    // Glare no longer said: gone.
+    tracker.glareAt = null;
+    tracker.see([card], { w: 1920, h: 1080 });
+    tick();
+    expect(mark()).toBe("");
+    // Still one group per outline: the mark isn't one of them.
+    expect(groups()).toHaveLength(MAX_OUTLINES);
+  });
 });
