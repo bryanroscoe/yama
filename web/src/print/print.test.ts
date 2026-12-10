@@ -29,7 +29,7 @@ vi.mock("./stamps", () => ({
 
 const { mpcOrderOf, readRange } = await import("./ExportDialog");
 const { addLines, fillPictures, linesFromText, stampPass, swappedFaces, withStampPass } = await import("./fill");
-const { asIsBleed, jpegQuality, uploadCrop, upscaleMethod } = await import("./render");
+const { asIsBleed, coversStamp, jpegQuality, uploadCrop, upscaleMethod } = await import("./render");
 const api = await import("./api");
 const settingsOf = (prefer: "mpc" | "scryfall") => ({ prefer, imageOrder: "quality" as const, avoidStamp: true });
 
@@ -255,6 +255,13 @@ describe("a MakePlayingCards order from a project", () => {
 
 describe("redrawing a picture", () => {
   const magic = { cardW: 63, cardH: 88 };
+  it("paints out stamps only where one can be: never on Yama's scanned back", () => {
+    const on = { coverStamp: true };
+    expect(coversStamp({ src: "scryfall", id: "x" }, on)).toBe(true);
+    expect(coversStamp({ src: "mpc", id: "s".repeat(25), stamp: false }, on)).toBe(false);
+    expect(coversStamp({ src: "yama", id: "magic-back", picked: true }, on)).toBe(false);
+    expect(coversStamp({ src: "scryfall", id: "x" }, { coverStamp: false })).toBe(false);
+  });
   it("never crops an upload shaped like the card, with or without its own bleed", () => {
     expect(uploadCrop({ width: 630, height: 880 }, magic, 3)).toBeNull();
     expect(uploadCrop({ width: 690, height: 940 }, magic, 0)).toBeNull();

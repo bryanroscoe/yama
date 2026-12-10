@@ -308,13 +308,16 @@ export function asIsBleed(info: { width: number; height: number }, s: PrintSetti
   return own <= MAX_BLEED_MM && shape < 0.015 && own + 0.05 >= need && dpi <= s.dpi * 1.5 && upscaleFor(dpi, s) === "none" ? own : null;
 }
 
+// Painted out when asked, unless the picture is known to have none: Yama's scanned card back has no stamp,
+// and sending its 12 megapixels through the worker to find none costs a phone its memory.
+export const coversStamp = (ref: ImageRef, s: Pick<PrintSettings, "coverStamp">) => !!s.coverStamp && ref.src !== "yama" && !(ref.src === "mpc" && ref.stamp === false);
+
 export async function prepare(ref: ImageRef, s: PrintSettings, opts: { signal?: AbortSignal; onProgress?: (label: string) => void; bleed?: number } = {}): Promise<Ready> {
   const blob = await fetchBytes(ref, s.dpi, opts.signal);
   const key = imageKey(ref);
   // The bleed it needs: more than the sheet's when it prints on the backs, for their outside edges.
   const need = Math.max(s.bleed, opts.bleed ?? 0);
-  // Painted out when asked, unless the picture is known to have none.
-  const cover = s.coverStamp && !(ref.src === "mpc" && ref.stamp === false);
+  const cover = coversStamp(ref, s);
   // Only MPC Autofill's JPEGs go in as they are: an upload may carry an EXIF turn a PDF wouldn't
   // follow, and Scryfall's are PNGs.
   const info = ref.src === "mpc" ? jpegInfo(new Uint8Array(await blob.slice(0, 256 * 1024).arrayBuffer())) : null;
@@ -431,7 +434,7 @@ export async function buildZip(p: PrintProject, opts: { signal?: AbortSignal; on
       jobs,
       async (job, _i, signal) => {
         const blob = await fetchBytes(job.ref, s.dpi, signal);
-        const made = await redraw(blob, s, job.bleed, { source: job.ref.src, cover: s.coverStamp && !(job.ref.src === "mpc" && job.ref.stamp === false), signal });
+        const made = await redraw(blob, s, job.bleed, { source: job.ref.src, cover: coversStamp(job.ref, s), signal });
         done++;
         if (live) opts.onProgress?.({ done, total: jobs.length, label: `Made ${done} of ${jobs.length} pictures` });
         return { name: job.name, data: new Uint8Array(await made.data.arrayBuffer()) };
