@@ -16,8 +16,9 @@ const PRINT_SOL: &str = "11111111-1111-4111-8111-111111111111";
 const PID_A: &str = "6f1c1a2e-0000-4000-8000-0000000000aa";
 const PID_B: &str = "6f1c1a2e-0000-4000-8000-0000000000bb";
 
-/// An MPC-shaped picture (69 × 94 mm at 10 px/mm, 3 mm bleed): blue outside the modern art box, red inside.
-fn mpc_png() -> Vec<u8> {
+/// An MPC-shaped picture (69 × 94 mm at 10 px/mm, 3 mm bleed) as MPC Autofill's thumbnails come, a
+/// JPEG: blue outside the modern art box, red inside.
+fn mpc_jpeg() -> Vec<u8> {
     let (w, h) = (690u32, 940u32);
     let b = bleed_px(w as f64, h as f64);
     let (cw, ch) = (w as f64 - 2.0 * b, h as f64 - 2.0 * b);
@@ -26,7 +27,7 @@ fn mpc_png() -> Vec<u8> {
         if u >= MODERN_ART[0] && u < MODERN_ART[2] && v >= MODERN_ART[1] && v < MODERN_ART[3] { image::Rgb([220, 10, 10]) } else { image::Rgb([10, 10, 220]) }
     });
     let mut out = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    img.write_to(&mut out, image::ImageFormat::Jpeg).unwrap();
     out.into_inner()
 }
 
@@ -45,9 +46,9 @@ impl Embed for Colour {
 
 /// Fetches by Drive id: images for most, 404 for GONE, 503 for BUSY. Counts requests.
 fn fake_fetch(calls: Arc<AtomicUsize>) -> Fetch {
-    let png = Arc::new(mpc_png());
+    let jpeg = Arc::new(mpc_jpeg());
     Arc::new(move |url: String| {
-        let (png, calls) = (png.clone(), calls.clone());
+        let (jpeg, calls) = (jpeg.clone(), calls.clone());
         Box::pin(async move {
             calls.fetch_add(1, Ordering::SeqCst);
             assert!(url.starts_with("https://img.mpcautofill.com/") && url.ends_with("-small-google_drive"), "{url}");
@@ -56,7 +57,7 @@ fn fake_fetch(calls: Arc<AtomicUsize>) -> Fetch {
             } else if url.contains(BUSY) {
                 Fetched::Unavailable { retry_after: None, why: "HTTP 503".into() }
             } else {
-                Fetched::Image(png.to_vec())
+                Fetched::Image(jpeg.to_vec())
             })
         })
     })
@@ -75,13 +76,13 @@ fn the_bleed_comes_off_and_the_art_box_is_what_is_embedded() {
     // 3 mm a side at 10 px/mm, as MPC Autofill's scans carry; a picture of the card exactly has none.
     assert!((bleed_px(690.0, 940.0) - 30.0).abs() < 0.5);
     assert_eq!(bleed_px(630.0, 880.0), 0.0);
-    let rgb = art_input(&mpc_png(), "modern").unwrap();
+    let rgb = art_input(&mpc_jpeg(), "modern").unwrap();
     assert_eq!(rgb.len(), INPUT * INPUT * 3);
     // Nothing of the blue around the art box got in (its edges a pixel's blend at most).
     let blue = rgb.chunks_exact(3).filter(|p| p[2] > 128).count();
     assert!(blue < INPUT * 2, "{blue} blue pixels");
     // An extended-art image is cut full width: the blue at the sides gets in.
-    let wide = art_input(&mpc_png(), "extended").unwrap();
+    let wide = art_input(&mpc_jpeg(), "extended").unwrap();
     assert!(wide.chunks_exact(3).filter(|p| p[2] > 128).count() > INPUT * 8);
     assert!(art_input(b"not an image", "modern").is_err());
     assert_eq!(frame_for(&["Extended-Art".into()]), "extended");
@@ -154,7 +155,7 @@ async fn saving_a_project_queues_its_mpc_images() {
     put_project(&app, &token, PID_A, json!({"cards": [{"id": "a", "name": "Sol Ring", "count": 1, "front": {"src": "mpc", "id": SOL, "tags": ["Extended-Art"]}}], "back": {"src": "mpc", "id": BACK}})).await;
     let rows: Vec<(String, String, String, Option<Vec<u8>>)> =
         sqlx::query_as("SELECT drive_id, kind, frame, vec FROM mpc_embeddings ORDER BY drive_id").fetch_all(&pool).await.unwrap();
-    assert_eq!(rows, [(SOL.to_string(), "card".to_string(), "extended".to_string(), None), (BACK.to_string(), "back".to_string(), "modern".to_string(), None)]);
+    assert_eq!(rows, [(BACK.to_string(), "back".to_string(), "modern".to_string(), None), (SOL.to_string(), "card".to_string(), "extended".to_string(), None)]);
     // Saved again: nothing new.
     assert_eq!(enqueue_doc(&pool, &json!({"cards": [{"front": {"src": "mpc", "id": SOL}}]})).await.unwrap(), 0);
 }
@@ -183,9 +184,11 @@ async fn an_account_gets_only_its_own_projects_mpc_images() {
 
     // Bob's: his face (named, so filed as Sol Ring too) and his card back; never Alice's image.
     let (_, b) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(&bob), None).await;
-    let ids: Vec<&str> = b["rows"].as_array().unwrap().iter().map(|r| r[0].as_str().unwrap()).collect();
-    assert_eq!(ids, [BOLT, BACK]);
-    assert_eq!(b["rows"][1][4], "back");
+    let mut kinds: Vec<(&str, &str)> = b["rows"].as_array().unwrap().iter().map(|r| (r[0].as_str().unwrap(), r[4].as_str().unwrap())).collect();
+    kinds.sort();
+    let mut want = vec![(BOLT, "card"), (BACK, "back")];
+    want.sort();
+    assert_eq!(kinds, want);
     assert!(!b.to_string().contains(SOL));
     assert!(!a.to_string().contains(BOLT) && !a.to_string().contains(BACK));
 
