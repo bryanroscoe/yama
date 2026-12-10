@@ -118,7 +118,6 @@ function AddCards({ project, change }: { project: PrintProject; change: Change }
           {busy === "Finding pictures" ? "Finding pictures…" : "Add cards"}
         </Button>
       </ActionBar>
-      <p className="small dim">One card a line, as Moxfield, Archidekt or Arena write them: "1 Sol Ring", "Sol Ring x2", a bare name. Tokens and double-faced cards work too.</p>
 
       <div className="pp-from-deck">
         <Field label="Or one of your decks">
@@ -357,7 +356,12 @@ export function CardsPanel({ project, change, onPick }: { project: PrintProject;
   const shown = project.cards.map((c, i) => ({ c, i })).filter(({ c }) => !filter.trim() || c.name.toLowerCase().includes(filter.trim().toLowerCase()));
   return (
     <div className="pp-cards">
-      <Details label="Add cards" className="pp-group" open={!project.cards.length}>
+      <Details
+        label="Add cards"
+        className="pp-group"
+        open={!project.cards.length}
+        help={<p>One card a line, as Moxfield, Archidekt or Arena write them: "1 Sol Ring", "Sol Ring x2", a bare name. Tokens and double-faced cards work too.</p>}
+      >
         <AddCards project={project} change={change} />
       </Details>
       <QualityLine project={project} />

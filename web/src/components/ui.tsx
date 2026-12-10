@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { errorMessage } from "../api";
 import { Button } from "./Button";
 import { useModalLayer } from "./Dialog";
+import { HelpPopover } from "./HelpPopover";
 
 export function Pips({ identity, label = true }: { identity: string; label?: boolean }) {
   const keys = identityKeys(identity);
@@ -75,7 +76,21 @@ export { Button, ButtonLink, type ButtonLook, type ButtonVariant } from "./Butto
  * Optional explanation behind a concise, descriptive disclosure. Native details
  * works with touch, keyboard and assistive technology without a hover dependency.
  */
-export function Details({ children, label = "Details", className = "", open }: { children: ReactNode; label?: string; className?: string; /** Open when first shown, and opened again when it turns true. */ open?: boolean }) {
+export function Details({
+  children,
+  label = "Details",
+  className = "",
+  open,
+  help,
+}: {
+  children: ReactNode;
+  label?: string;
+  className?: string;
+  /** Open when first shown, and opened again when it turns true. */
+  open?: boolean;
+  /** The section's explanation, behind a "?" beside its label. */
+  help?: ReactNode;
+}) {
   // Opened when first shown or when `open` turns true (a profile that turns a cutting machine on);
   // never folded by a change of `open`: that mustn't fold it under the reader.
   const [first] = useState(open);
@@ -87,7 +102,15 @@ export function Details({ children, label = "Details", className = "", open }: {
   }, [open]);
   return (
     <details ref={ref} className={`details-fold${className ? ` ${className}` : ""}`} open={first || undefined}>
-      <summary>{label}</summary>
+      <summary>
+        {label}
+        {help && (
+          // A press on the "?" or in its popover mustn't fold the section; a link in it still opens.
+          <span className="details-help" onClick={(e) => !(e.target as Element).closest("a") && e.preventDefault()}>
+            <HelpPopover label={label}>{help}</HelpPopover>
+          </span>
+        )}
+      </summary>
       <div className="details-body">{children}</div>
     </details>
   );

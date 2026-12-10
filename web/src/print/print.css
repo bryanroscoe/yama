@@ -1,8 +1,13 @@
 /* Print proxies (print/): the projects list, the builder and a shared project. The sheet itself
    is paper: white, the cards and guides on it as they print. */
 
-.pp-lede {
-  max-width: 70ch;
+/* A line with its section's "?" beside it. */
+.pp-help-line {
+  margin-bottom: 1em;
+}
+
+.pp-help-line > p {
+  margin: 0;
 }
 
 .pp-rows,

@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { api, ApiError, type DeckView } from "../api";
+import { HelpPopover } from "../components/HelpPopover";
 import { ActionBar, BackLink, Button, EmptyState, ErrorText, Loading, PageHeader, Pager, Segmented, StatusPill } from "../components/ui";
 import { UnsavedPrompt } from "../unsaved";
 import { defaultsKey, getDefaults, listLog, logKey, profilesKey, projectKey, projectsKey, putDefaults, searchMpc, setStatus, type ProjectFull, type Status } from "./api";
@@ -464,7 +465,20 @@ function Builder({ id }: { id: string }) {
 
         <section className="pp-panel pp-panel-sheets" aria-label="Sheets" style={{ "--pp-ratio": g.pageW / g.pageH, "--pp-sheet-zoom": sheetZoom } as CSSProperties}>
           <div className="pp-sheet-bar">
-            <Segmented label="Side" value={side} options={[["front", "Fronts"], ["back", "Backs"]]} onChange={setSide} compact />
+            <span className="help-heading">
+              <Segmented label="Side" value={side} options={[["front", "Fronts"], ["back", "Backs"]]} onChange={setSide} compact />
+              {side === "back" && (
+                <HelpPopover label="Backs on the sheet">
+                  <p>
+                    The backs are mirrored here as they print, so each lands behind its front
+                    {backsTurned(g) ? ", and upside down: turning the sheet over its edge turns them the right way up" : ""}.{" "}
+                    {s.flip === "hand"
+                      ? "Turn the printed sheet over and put the other end into the printer first."
+                      : `With no duplex printer, put the printed sheet back turned over its ${s.flip} edge.`}
+                  </p>
+                </HelpPopover>
+              )}
+            </span>
             <Segmented label="Zoom" value={sheetZoom} options={SHEET_ZOOMS} onChange={setSheetZoom} compact />
             {pages.length > 1 && <Pager label="Sheets" page={page + 1} pages={pages.length} onPrevious={page > 0 ? () => setSheet(page - 1) : undefined} onNext={page < pages.length - 1 ? () => setSheet(page + 1) : undefined} />}
           </div>
@@ -474,15 +488,6 @@ function Builder({ id }: { id: string }) {
             <div className={["pp-page-scroll", sheetZoom > 1 && "is-zoomed"].filter(Boolean).join(" ")}>
               <SheetPreview project={project} placed={placed} side={side} onPick={onPickSheet} size={sheetZoom > 1 ? "large" : "small"} label={`Sheet ${page + 1} of ${Math.max(1, pages.length)}, ${side === "front" ? "fronts" : "backs, as they print"}`} />
             </div>
-          )}
-          {side === "back" && (
-            <p className="small dim">
-              The backs are mirrored here as they print, so each lands behind its front
-              {backsTurned(g) ? ", and upside down: turning the sheet over its edge turns them the right way up" : ""}.{" "}
-              {s.flip === "hand"
-                ? "Turn the printed sheet over and put the other end into the printer first."
-                : `With no duplex printer, put the printed sheet back turned over its ${s.flip} edge.`}
-            </p>
           )}
         </section>
 
