@@ -255,6 +255,21 @@ describe("ExposureOnGlare", () => {
     expect(e.steps).toBe(0);
   });
 
+  it("restores when the card is named while the second step is still on its way (Codex review of #278)", () => {
+    const e = new ExposureOnGlare();
+    e.frame(true, true, 0, 0, range);
+    e.frame(true, true, EXPOSE_GLARE_MS, 0, range);
+    e.answered(true);
+    e.frame(true, true, 1000, -1, range);
+    expect(e.frame(true, true, 1000 + EXPOSE_GLARE_MS, -1, range)).toBe(-2);
+    // Named before the camera answered: it still says -1, which is the scanner's own step, not the person's.
+    expect(e.frame(false, false, 2000, -1, range)).toBe(0);
+    // The late answer to the step changes nothing; the restore goes through.
+    e.answered(true);
+    e.restored(true);
+    expect(e.isDown).toBe(false);
+  });
+
   it("a refused second step leaves it one step down; a person's move stops the stepping", () => {
     const e = new ExposureOnGlare();
     e.frame(true, true, 0, 0, range);

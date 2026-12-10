@@ -295,8 +295,10 @@ export class ExposureOnGlare {
         return to;
       }
       this.since = null;
-      // Moved by the person meanwhile (neither where it was nor where it went): theirs stands.
-      if (!near(exposure, d.to) && !near(exposure, d.from)) {
+      // Moved by the person meanwhile (neither where it was, where it went, nor the step before a
+      // step still on its way): theirs stands (Codex review of #278).
+      const stepping = this.asking ? near(exposure, this.asking.to) : false;
+      if (!near(exposure, d.to) && !near(exposure, d.from) && !stepping) {
         this.down = null;
         this.asking = undefined;
         return null;
