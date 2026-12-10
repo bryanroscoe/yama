@@ -18,6 +18,7 @@ tone curve, sharpening (an unsharp mask), then JPEG and the browser's downscale 
 """
 from __future__ import annotations
 
+import functools
 import math
 from pathlib import Path
 
@@ -48,14 +49,22 @@ def list_textures(directory) -> list:
     return sorted(p for p in Path(directory).rglob("*") if p.suffix.lower() in IMAGE_EXTS)
 
 
-def load_texture(path, device, max_side=1024) -> torch.Tensor:
-    img = cv2.imread(str(path), cv2.IMREAD_COLOR)
+@functools.lru_cache(maxsize=32)
+def _read_texture(path: str, max_side: int) -> np.ndarray:
+    """A background image decoded and shrunk once (RGB uint8, read-only), then reused from memory."""
+    img = cv2.imread(path, cv2.IMREAD_COLOR)
     if img is None:
         raise RuntimeError(f"cannot read background {path}")
     s = max_side / max(img.shape[:2])
     if s < 1:
         img = cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
-    t = torch.as_tensor(cv2.cvtColor(img, cv2.COLOR_BGR2RGB), device=device).float().permute(2, 0, 1)[None] / 255
+    img = np.ascontiguousarray(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
+    img.flags.writeable = False
+    return img
+
+
+def load_texture(path, device, max_side=1024) -> torch.Tensor:
+    t = torch.from_numpy(_read_texture(str(path), int(max_side)).copy()).to(device).float().permute(2, 0, 1)[None] / 255
     return srgb_to_linear(t)
 
 
@@ -84,7 +93,9 @@ def _palette(seed, k):
 
 
 def table_albedo(kind, x, y, p, i, cards, texture=None):
-    """Albedo [n, H, W, 3], gloss weight and roughness [n] of a table of one kind at table (x, y) mm."""
+    """Albedo [n, H, W, 3], gloss weight and roughness [n] of a table of one kind at table (x, y) mm.
+    `cards` is the chunk's texture bank; a binder's pockets show rows `p["binder_tex"][i]` of it. `texture`
+    is one [1, 3, h, w] image per item for the `texture` kind, each sampled at its own size."""
     seed = bcast(p["bg_seed"][i], x)
     a = bcast(p["bg_angle"][i], x)
     ca, sa = torch.cos(a), torch.sin(a)
@@ -138,16 +149,22 @@ def table_albedo(kind, x, y, p, i, cards, texture=None):
         pocket = (rounded_rect_sdf(lx, ly, 0.0, 0.0, CARD_W, CARD_H, CARD_RADIUS) < 0).float()[..., None]
         page = torch.stack([torch.full_like(x, 0.06), torch.full_like(x, 0.06), torch.full_like(x, 0.07)], -1)
         cu, cv = (lx + CARD_W / 2) / CARD_W, (ly + CARD_H / 2) / CARD_H
-        idx = (torch.arange(n, device=dev) + 1) % cards.shape[0]
+        if "binder_tex" in p:
+            refs = p["binder_tex"][i]
+            idx, idx2 = refs[:, 0], refs[:, 1]
+        else:
+            idx = (torch.arange(n, device=dev) + 1) % cards.shape[0]
+            idx2 = (idx + 1) % cards.shape[0]
         c1 = sample_tex(cards[idx], cu, cv)
-        c2 = sample_tex(cards[(idx + 1) % cards.shape[0]].flip(-1), cu, cv)
+        c2 = sample_tex(cards[idx2].flip(-1), cu, cv)
         alt = (torch.remainder(gx + gy, 2) > 0.5).float()[..., None]
         alb = page * (1 - pocket) + pocket * (c1 * (1 - alt) + c2 * alt)
         gloss, rough = 1.0, 0.05
     elif kind == "texture" and texture is not None:
         sc = bcast(p["bg_tex_scale"][i], x)
-        alb = torch.cat([sample_tex(texture[k:k + 1], u[k:k + 1] / sc[k:k + 1] + bcast(p["bg_ox"][i], x)[k:k + 1],
-                                    v[k:k + 1] / sc[k:k + 1] * texture_aspect(texture[k:k + 1]), wrap=True)
+        ox = bcast(p["bg_ox"][i], x)
+        alb = torch.cat([sample_tex(texture[k], u[k:k + 1] / sc[k:k + 1] + ox[k:k + 1],
+                                    v[k:k + 1] / sc[k:k + 1] * texture_aspect(texture[k]), wrap=True)
                          for k in range(n)]) * bcast(p["bg_bright"][i], x)[..., None]
         gloss, rough = 0.3, 0.45
     else:  # paper, a desk
@@ -180,7 +197,7 @@ def pile_layer(x, y, pile, k, cards, view_pix):
     sdf_card = rounded_rect_sdf(lx, ly, 0.0, 0.0, torch.full_like(lx, CARD_W), torch.full_like(lx, CARD_H), CARD_RADIUS)
     u, v = (lx + CARD_W / 2) / CARD_W, (ly + CARD_H / 2) / CARD_H
     alb = sample_tex(cards[pile["tex"][:, k]], u, v)
-    if bool(pile["down"][:, k].any()):
+    if pile["down_any"][k]:
         down = bcast(pile["down"][:, k], x)[..., None]
         alb = alb * (1 - down) + card_back(u, v, 0) * down
     sleeve = torch.stack([bcast(pile["sr"][:, k], x), bcast(pile["sg"][:, k], x), bcast(pile["sb"][:, k], x)], -1)
@@ -191,32 +208,34 @@ def pile_layer(x, y, pile, k, cards, view_pix):
     return alb, cov, shadow
 
 
-def finger(rad, quad, p, i, irr):
-    """A finger over one corner of `quad` ([n, 4, 2] work pixels), drawn into rad [n, H, W, 3] in place."""
+def finger(rad, quad, host, irr):
+    """A finger over one corner of `quad` ([n, 4, 2] work pixels), drawn into rad [n, H, W, 3] in place.
+    `host` is each item's parameters as plain numbers (no device round trip per item)."""
     n, H, W, _ = rad.shape
     dev = rad.device
     ys, xs = torch.meshgrid(torch.arange(H, device=dev, dtype=torch.float32), torch.arange(W, device=dev, dtype=torch.float32), indexing="ij")
     for k in range(n):
-        if p["finger"][i[k]] < 0.5:
+        hp = host[k]
+        if not hp["finger"]:
             continue
         q = quad[k]
         centre = q.mean(0)
-        c = q[int(p["finger_corner"][i[k]])]
+        c = q[int(hp["finger_corner"])]
         size = (q[1] - q[0]).norm()
         d = c - centre
         d = d / d.norm()
-        tip = c - d * size * p["finger_depth"][i[k]]
-        ang = float(p["finger_turn"][i[k]])
+        tip = c - d * size * float(hp["finger_depth"])
+        ang = float(hp["finger_turn"])
         rot = torch.tensor([[math.cos(ang), -math.sin(ang)], [math.sin(ang), math.cos(ang)]], device=dev)
         out = rot @ d
-        r = size * p["finger_width"][i[k]] / 2
+        r = size * float(hp["finger_width"]) / 2
         px, py = xs - tip[0], ys - tip[1]
         t = (px * out[0] + py * out[1]).clamp(min=0)
         dx, dy = px - t * out[0], py - t * out[1]
         dist = torch.sqrt(dx * dx + dy * dy)
         cov = ((r - dist) / 1.5).clamp(0, 1)
         shade = torch.sqrt((1 - (dist / r).clamp(max=1) ** 2).clamp(min=0))
-        skin = torch.tensor([p["skin_r"][i[k]], p["skin_g"][i[k]], p["skin_b"][i[k]]], device=dev)
+        skin = torch.tensor([float(hp["skin_r"]), float(hp["skin_g"]), float(hp["skin_b"])], device=dev)
         nail = ((t < r * 1.3) & (dist < r * 0.6)).float()
         col = skin * (1 - nail[..., None]) + skin * 1.3 * nail[..., None]
         lit = col * (0.35 + 0.75 * shade)[..., None] * irr[k]
@@ -257,18 +276,36 @@ def motion_blur(img, length, angle):
     return F.conv2d(F.pad(img, (pad, pad, pad, pad), mode="replicate"), kt.view(1, 1, n, n).repeat(c, 1, 1, 1), groups=c)
 
 
-def isp(rad, card_mask, p, seeds):
-    """Linear radiance [B, H, W, 3] to the phone's sRGB [B, H, W, 3] in [0, 1] at the working scale."""
+def sensor_noise(seeds, shape, device) -> torch.Tensor:
+    """[B, *shape] standard normal noise, one stream per seed, drawn on `device` itself (no upload; a
+    seed draws the same noise again on the same device, whatever else is in the batch)."""
+    out = []
+    for s in seeds:
+        try:
+            g = torch.Generator(device=device).manual_seed(int(s))
+            out.append(torch.randn(shape, generator=g, device=device))
+        except RuntimeError:  # a backend without its own generator
+            g = torch.Generator().manual_seed(int(s))
+            out.append(torch.randn(shape, generator=g).to(device))
+    return torch.stack(out)
+
+
+def isp(rad, card_mask, p, host):
+    """Linear radiance [B, H, W, 3] to the phone's sRGB [B, H, W, 3] in [0, 1] at the working scale. `p`
+    holds the per-item tensors, `host` the same parameters as plain numbers: the blur sizes and switches
+    are read from it, so the loop never waits on the device."""
     B, H, W, _ = rad.shape
     dev = rad.device
     ys, xs = torch.meshgrid(torch.linspace(-1, 1, H, device=dev), torch.linspace(-1, 1, W, device=dev), indexing="ij")
     r2 = (xs ** 2 + ys ** 2) / 2
     out = []
     lumw = torch.tensor([0.2126, 0.7152, 0.0722], device=dev)
+    noise = sensor_noise([hp["noise_seed"] for hp in host], (3, H, W), dev)
     for b in range(B):
+        hp = host[b]
         img = rad[b].permute(2, 0, 1)[None] * (1 - p["vignette"][b] * r2)
-        img = gaussian_blur(img, float(p["defocus"][b]))
-        img = motion_blur(img, float(p["motion_len"][b]), float(p["motion_angle"][b]))
+        img = gaussian_blur(img, float(hp["defocus"]))
+        img = motion_blur(img, float(hp["motion_len"]), float(hp["motion_angle"]))
         lum = (img[0] * lumw[:, None, None]).sum(0)
         m = card_mask[b]
         card_key = (lum * m).sum() / m.sum().clamp(min=1)
@@ -280,16 +317,14 @@ def isp(rad, card_mask, p, seeds):
         gains = (mean.mean() / mean) ** p["awb"][b]
         cast = torch.stack([p["cast_r"][b], torch.ones((), device=dev), p["cast_b"][b]])
         img = img * (gains * cast)[None, :, None, None]
-        # Sensor noise in linear light, drawn on the CPU so every device draws the same.
-        g = torch.Generator().manual_seed(int(seeds[b]))
-        noise = torch.randn((1, 3, H, W), generator=g).to(dev)
+        # Sensor noise in linear light.
         sigma = torch.sqrt(p["shot"][b] * img.clamp(min=0) + p["read"][b] ** 2)
-        img = img + noise * sigma
+        img = img + noise[b:b + 1] * sigma
         img = linear_to_srgb(img)
         s = p["contrast"][b]
         img = img * (1 - s) + (img * img * (3 - 2 * img)) * s
-        if p["sharpen"][b] > 0:
-            img = img + p["sharpen"][b] * (img - gaussian_blur(img, float(p["sharpen_sigma"][b])))
+        if float(hp["sharpen"]) > 0:
+            img = img + float(hp["sharpen"]) * (img - gaussian_blur(img, float(hp["sharpen_sigma"])))
         out.append(img.clamp(0, 1)[0].permute(1, 2, 0))
     return torch.stack(out)
 

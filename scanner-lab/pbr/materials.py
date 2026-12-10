@@ -231,12 +231,20 @@ def shade_card(tr, env, p, albedo, index, occluder, flash):
         rad = rad + a * flash(i, n0)["diffuse"] + bcast(p["varnish"][i], x)[..., None] * flash(i, n0, PAPER_F0, p["paper_rough"][i])["spec"]
 
     foil = p["foil_id"][i]
+    host = p.get("foil_host")
+    host = host if host is not None and len(host) == i.shape[0] else None   # names, when i is every item
     for code, kind in enumerate(FOILS):
         if kind == "none":
             continue
-        sel = (foil == code).nonzero(as_tuple=True)[0]
-        if sel.numel() == 0:
-            continue
+        if host is not None:  # chosen on the host: no device round trip per foil kind
+            rows = [b for b, f in enumerate(host) if f == kind]
+            if not rows:
+                continue
+            sel = torch.tensor(rows, device=foil.device)
+        else:
+            sel = (foil == code).nonzero(as_tuple=True)[0]
+            if sel.numel() == 0:
+                continue
         j = i[sel]
         xs, ys, ns, vs = x[sel], y[sel], n0[sel], v[sel]
         alb = {"emboss": (albedo["emboss"][0][sel], albedo["emboss"][1][sel])}
@@ -306,7 +314,8 @@ def shade_sleeve(tr, env, p, under, index, occluder, flash):
     out = out + veil
     # Sparkle: the mesh's bump tops, steeper little mirrors.
     tops = (hm(x, y) > 0.7).float() * matte
-    if bool(tops.any()):
+    sh = p.get("sleeve_host")
+    if (any(k == "matte" for k in sh) if sh is not None else bool(tops.any())):
         ns = bumped(n0, 2.5 * amp * scale * msx, 2.5 * amp * scale * msy)
         sp = env.radiance(reflect(v, ns), 0.0, occluder(i), index=i)
         out = out + (bcast(p["sparkle"][i], x) * tops)[..., None] * schlick(SLEEVE_F0, (ns * v).sum(-1, keepdim=True)) * sp

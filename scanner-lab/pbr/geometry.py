@@ -12,7 +12,7 @@ Frames (all lengths in millimetres):
 
 The sheet may bend: `z = curl * x^2 / 2 + pringle * (x^2 - y^2) / 2` (a foil's cylindrical curl, or a
 saddle). Rays are traced into it exactly (the sheet is a quadric, so a ray meets it at a root of a
-quadratic), so every pixel
+quadratic; the nearest root on the finite sheet's printed face counts), so every pixel
 gets its card-frame position, the surface normal and the view vector, and the corner quads are the true
 3D corners projected: TL, TR, BR, BL like `sim.py` and the web recognizer.
 """
@@ -59,6 +59,17 @@ class Pose:
         return self.pitch.shape[0]
 
 
+def _mat(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+    """a @ b for [..., 3, 3] matrices, summed elementwise: unlike a batched BLAS call its result for one
+    item never depends on what else is in the batch, so a chunk size can't move a pixel."""
+    return (a[..., :, :, None] * b[..., None, :, :]).sum(-2)
+
+
+def _apply(m: torch.Tensor, v: torch.Tensor) -> torch.Tensor:
+    """m @ v for matrices [..., 3, 3] and vectors [..., 3], elementwise (see `_mat`)."""
+    return (m * v[..., None, :]).sum(-1)
+
+
 def rotation(pose: Pose) -> torch.Tensor:
     """[B, 3, 3] card-to-camera rotation, Rz(roll) @ Ry(yaw) @ Rx(pitch)."""
     p, y, r = (torch.deg2rad(a) for a in (pose.pitch, pose.yaw, pose.roll))
@@ -67,7 +78,7 @@ def rotation(pose: Pose) -> torch.Tensor:
     rx = torch.stack([one, zero, zero, zero, cp, -sp, zero, sp, cp], -1).view(-1, 3, 3)
     ry = torch.stack([cy, zero, sy, zero, one, zero, -sy, zero, cy], -1).view(-1, 3, 3)
     rz = torch.stack([cr, -sr, zero, sr, cr, zero, zero, zero, one], -1).view(-1, 3, 3)
-    return rz @ ry @ rx
+    return _mat(_mat(rz, ry), rx)
 
 
 def translation(pose: Pose) -> torch.Tensor:
@@ -87,7 +98,7 @@ def surface_height(x, y, curl, pringle):
 
 def project(points: torch.Tensor, pose: Pose, height: int, width: int) -> torch.Tensor:
     """Card-frame points [B, N, 3] to pixels [B, N, 2]."""
-    cam = points @ rotation(pose).transpose(1, 2) + translation(pose)[:, None]
+    cam = _apply(rotation(pose)[:, None], points) + translation(pose)[:, None]
     f = focal(pose, width)[:, None]
     x = f * cam[..., 0] / cam[..., 2] + (width - 1) / 2
     y = f * cam[..., 1] / cam[..., 2] + (height - 1) / 2
@@ -108,6 +119,44 @@ def rect_corners(pose: Pose, w, h, cx=0.0, cy=0.0) -> torch.Tensor:
 def quad(pose: Pose, height: int, width: int, w=CARD_W, h=CARD_H, cx=0.0, cy=0.0) -> torch.Tensor:
     """[B, 4, 2] pixel-exact projected corners, TL, TR, BR, BL."""
     return project(rect_corners(pose, w, h, cx, cy), pose, height, width)
+
+
+def sheet_points(pose: Pose, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+    """[B, N, 3] points of the bent sheet at card-frame (x, y), each [B, N] (or [N])."""
+    B = len(pose)
+    x = x.expand(B, -1) if x.dim() == 1 else x
+    y = y.expand(B, -1) if y.dim() == 1 else y
+    z, _, _ = surface_height(x, y, pose.curl[:, None], pose.pringle[:, None])
+    return torch.stack([x, y, z], -1)
+
+
+def outline(pose: Pose, w, h, cx=0.0, cy=0.0, per_edge: int = 24) -> torch.Tensor:
+    """[B, 4 * per_edge, 3] points along the edges of a w x h rectangle on the bent sheet (its square
+    corners included, which enclose the rounded ones): a curled or saddled edge bows between its corners."""
+    B = len(pose)
+    dev = pose.pitch.device
+    w, h, cx, cy = (torch.as_tensor(v, dtype=torch.float32, device=dev).expand(B)[:, None] for v in (w, h, cx, cy))
+    t = torch.linspace(0, 1, per_edge + 1, device=dev)[:-1][None]
+    xs = torch.cat([-0.5 + t, 0.5 + 0 * t, 0.5 - t, -0.5 + 0 * t], 1) * w + cx
+    ys = torch.cat([-0.5 + 0 * t, -0.5 + t, 0.5 + 0 * t, 0.5 - t], 1) * h + cy
+    return sheet_points(pose, xs, ys)
+
+
+def card_grid(size: int, keep_aspect: bool = False, device=None):
+    """Card-frame (x, y) [size * size] for each pixel of a size x size crop of the card, row by row, pixel
+    0 and size - 1 on the card's edges (as the corner homography maps them), and the mask of crop pixels
+    that are on the card (all of them unless `keep_aspect` letterboxes it)."""
+    i = torch.arange(size, dtype=torch.float32, device=device)
+    jj, ii = torch.meshgrid(i, i, indexing="ij")
+    if keep_aspect:
+        w = size * CARD_W / CARD_H
+        x0 = (size - w) / 2
+        u = (ii - x0) / (w - 1)
+    else:
+        u = ii / (size - 1)
+    v = jj / (size - 1)
+    on = (u >= 0) & (u <= 1)
+    return ((u - 0.5) * CARD_W).reshape(-1), ((v - 0.5) * CARD_H).reshape(-1), on.reshape(-1)
 
 
 def rays(pose: Pose, height: int, width: int) -> torch.Tensor:
@@ -139,16 +188,22 @@ class Trace:
     cam_local: torch.Tensor  # [B, 3] the camera's position in the card frame
 
 
-def trace(pose: Pose, height: int, width: int, table_gap: float = 0.4) -> Trace:
-    R = rotation(pose)
-    t = translation(pose)
-    o = -(R.transpose(1, 2) @ t[..., None])[..., 0]                    # camera in the card frame
-    d = torch.einsum("bji,bhwj->bhwi", R, rays(pose, height, width))  # R^T d
-    ox, oy, oz = (o[:, k, None, None] for k in range(3))
+SHEET_HALF = (SLEEVE_W / 2 + 3.0, SLEEVE_H / 2 + 3.0)   # the finite sheet: any sleeve and its offset, mm
+
+
+def intersect(o, d, curl, pringle, half=SHEET_HALF):
+    """The nearest visible point where rays meet the finite bent sheet.
+
+    `o` and `d` are ray origins and unit directions in the card frame ([..., 3], broadcasting), `curl` and
+    `pringle` broadcast against `o[..., 0]`. The infinite quadric meets a ray at up to two roots; a root
+    counts only when it lies in front of the camera, inside the sheet's finite extent `half` (mm) and on
+    its printed face (the local normal faces the ray's origin). The nearest such root wins, so at a
+    grazing view a far, outside part of the infinite surface never hides the card. Returns (s, found):
+    the ray length (the flat plane's crossing where nothing is found) and whether a root counted."""
+    ox, oy, oz = o[..., 0], o[..., 1], o[..., 2]
     dx, dy, dz = d[..., 0], d[..., 1], d[..., 2]
-    safe = torch.where(dz.abs() < 1e-6, torch.full_like(dz, 1e-6), dz)
-    c1 = (pose.curl + pose.pringle)[:, None, None]
-    c2 = pose.pringle[:, None, None]
+    c1 = curl + pringle
+    c2 = pringle
     # The sheet is a quadric: 0.5*c1*x^2 - 0.5*c2*y^2 - z = 0. Along the ray that is A s^2 + Bq s + C = 0.
     A = 0.5 * (c1 * dx * dx - c2 * dy * dy)
     Bq = c1 * ox * dx - c2 * oy * dy - dz
@@ -159,12 +214,37 @@ def trace(pose: Pose, height: int, width: int, table_gap: float = 0.4) -> Trace:
     qq = torch.where(qq.abs() < 1e-12, torch.full_like(qq, 1e-12), qq)
     r1 = qq / torch.where(A.abs() < 1e-12, torch.full_like(A, 1e-12), A)
     r2 = C / qq
-    big = torch.full_like(r1, float("inf"))
-    r1 = torch.where((A.abs() >= 1e-12) & (r1 > 0), r1, big)
-    r2 = torch.where(r2 > 0, r2, big)
-    s = torch.minimum(r1, r2)
-    found = torch.isfinite(s) & (disc >= 0)
-    s = torch.where(found, s, -oz / safe)            # a miss: park it on the flat plane, masked out below
+    big = torch.full_like(r2, float("inf"))
+    real = disc >= 0
+
+    def visible(r, ok):
+        x = ox + r * dx
+        y = oy + r * dy
+        inside = (x.abs() <= half[0]) & (y.abs() <= half[1])
+        _, gx, gy = surface_height(x, y, curl, pringle)
+        # The printed face's normal is (gx, gy, -1); it faces the camera when it points against the ray.
+        front = (gx * dx + gy * dy - dz) < 0
+        return torch.where(ok & real & (r > 0) & inside & front, r, big)
+
+    s1 = visible(r1, A.abs() >= 1e-12)
+    s2 = visible(r2, torch.ones_like(real))
+    s = torch.minimum(s1, s2)
+    found = torch.isfinite(s)
+    safe = torch.where(dz.abs() < 1e-6, torch.full_like(dz, 1e-6), dz)
+    return torch.where(found, s, -oz / safe), found   # a miss: park it on the flat plane, masked out later
+
+
+def trace(pose: Pose, height: int, width: int, table_gap: float = 0.4) -> Trace:
+    R = rotation(pose)
+    t = translation(pose)
+    Rt = R.transpose(1, 2)
+    o = -_apply(Rt, t)                                                 # camera in the card frame
+    r = rays(pose, height, width)
+    d = torch.stack([r[b] @ R[b] for b in range(len(pose))])           # R^T d, one item at a time
+    oz = o[:, 2, None, None]
+    dz = d[..., 2]
+    safe = torch.where(dz.abs() < 1e-6, torch.full_like(dz, 1e-6), dz)
+    s, found = intersect(o[:, None, None, :], d, pose.curl[:, None, None], pose.pringle[:, None, None])
     x = o[:, 0, None, None] + s * d[..., 0]
     y = o[:, 1, None, None] + s * d[..., 1]
     _, gx, gy = surface_height(x, y, pose.curl[:, None, None], pose.pringle[:, None, None])
@@ -173,7 +253,7 @@ def trace(pose: Pose, height: int, width: int, table_gap: float = 0.4) -> Trace:
     v = -d
     f = focal(pose, width)[:, None, None]
     cos_v = (n * v).sum(-1).clamp(min=0.05)
-    hit = found & (s > 0) & (dz > 0)
+    hit = found & (s > 0)
     # The table: flat, under the sheet's lowest point (the corners when it curls up, else the centre).
     hw, hh = SLEEVE_W / 2 + 2, SLEEVE_H / 2 + 2
     zc, _, _ = surface_height(torch.tensor([hw, hw, 0.0, 0.0], device=o.device)[None],

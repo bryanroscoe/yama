@@ -367,6 +367,14 @@ out = render_batch(card_images, seed=1, device="cuda", size=(853, 640))
 out.scene, out.card_quad, out.sleeve_quad, out.crop, out.meta   # crop: the whole card, 224 x 224
 ```
 
+`card_images` may be arrays, paths or a tensor; only the chunk being rendered (its cards and the few its
+piles and binder pages show) is decoded and on the device, and the chunk size never changes a picture. The
+camera backs off until the whole outline (tilt, roll and bend included) is in frame, and the crop follows
+the bent sheet (`crop_mode="surface"`, or `"quad"` for the corner homography), so a curled card loses no
+print. The CLI refuses a folder that already holds a dataset unless given `--overwrite` or `--resume`
+(keeps the valid rows of `labels.jsonl` and renders only the missing ids, with the same seeds); each image
+is written to a temp file and renamed before its row is added.
+
 ```sh
 cd <lab> && python -m pbr.render cards/*.jpg --out /tmp/pbr --count 64 --device cuda --set foil=surge
 python -m pbr.contact sheet.jpg --plain A.jpg --dark B.jpg --traditional C.jpg --surge D.jpg --etched E.jpg

@@ -5,25 +5,38 @@
     out.scene        # [B, H, W, 3] uint8, the phone frame after JPEG and the browser's downscale
     out.card_quad    # [B, 4, 2] float32, the card's true corners, TL, TR, BR, BL, in scene pixels
     out.sleeve_quad  # [B, 4, 2] the sleeve's outer corners (the card's for a bare card)
-    out.crop         # [B, 224, 224, 3] uint8, the whole card cut from the scene at its true corners
+    out.crop         # [B, 224, 224, 3] uint8, the whole printed card cut from the scene
     out.meta         # one dict per item: every parameter drawn, for filtering or stratifying
 
-`cards` are RGB uint8 arrays (Scryfall `normal` images: any size, the card's full face) or a float tensor
-[B, 3, h, w] in [0, 1] sRGB. Every random choice for item k comes from `numpy.random.default_rng(seeds[k])`,
-so a seed renders the same picture again on the same device. `overrides` fixes any drawn parameter per item
+`cards` are RGB uint8 arrays (Scryfall `normal` images: any size, the card's full face), image paths (read
+only when a chunk needs them), or a float tensor [B, 3, h, w] in [0, 1] sRGB. Only the chunk being rendered
+(its own cards and the few its piles and binder pages show) is decoded and on the device at a time. Every
+random choice for item k comes from `numpy.random.default_rng(seeds[k])`, so a seed renders the same picture
+again on the same device, whatever `chunk` is. `overrides` fixes any drawn parameter per item
 (`{"foil": "surge", "sleeve": "matte", "pitch": 35}`); `level` (0..1) scales how rough the capture is, and
-level 0 is a clean capture (no blur, noise or JPEG) for checking geometry.
+level 0 is a clean capture (no blur, noise or JPEG) for checking geometry. Unless `distance` is fixed, the
+camera backs off until the card's whole outline (tilted, turned and bent) is inside the frame.
+
+The crop follows the bent sheet itself (`crop_mode="surface"`): each crop pixel is a point of the printed
+face, projected through the camera, so a curled card loses none of its print. `crop_mode="quad"` cuts it at
+the four corners with a homography instead (exact only for a flat card).
 
 CLI, from the lab folder (`python -m pbr.render --help`):
 
     python -m pbr.render cards/*.jpg --out out/pbr --count 16 --device cuda --seed 1
+
+It refuses a folder that already holds a dataset unless given `--overwrite` (clear it first) or `--resume`
+(keep its valid rows and render only the captures it is missing, with the same seeds and ids).
 """
 from __future__ import annotations
 
 import argparse
 import json
 import math
+import os
 import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -35,6 +48,9 @@ from . import geometry as G
 from . import lighting as Lt
 from . import materials as M
 from . import scene as S
+
+POSE_KEYS = ("pitch", "yaw", "roll", "fov", "distance", "shift_x", "shift_y", "curl", "pringle")
+
 
 def pick_device(name: str | None = None) -> torch.device:
     if name and name != "auto":
@@ -51,10 +67,36 @@ def _choice(rng, names, probs):
     return str(rng.choice(names, p=probs / probs.sum()))
 
 
+def outer_rect(q: dict):
+    """The outline that has to stay in frame: the sleeve's (with its offset), or the bare card's."""
+    if q["sleeve"] != "bare":
+        return q["sleeve_w"], q["sleeve_h"], q["sleeve_dx"], q["sleeve_dy"]
+    return G.CARD_W, G.CARD_H, 0.0, 0.0
+
+
+def outline_px(q: dict, height: int, width: int) -> np.ndarray:
+    """[N, 2] the projected outline of the capture's card (or sleeve), in pixels of a height x width frame."""
+    pose = G.Pose.make(**{k: [float(q[k])] for k in POSE_KEYS})
+    return G.project(G.outline(pose, *outer_rect(q)), pose, height, width)[0].numpy()
+
+
+def fit_in_frame(q: dict, height: int, width: int, margin: float = 0.02, steps: int = 60) -> None:
+    """Move the camera back (in place) until the card's projected outline, tilt, roll and bend included,
+    lies inside the frame with `margin` (a fraction of the short side) to spare."""
+    m = margin * min(height, width)
+    for _ in range(steps):
+        pts = outline_px(q, height, width)
+        if (np.isfinite(pts).all() and pts[:, 0].min() >= m and pts[:, 1].min() >= m
+                and pts[:, 0].max() <= width - 1 - m and pts[:, 1].max() <= height - 1 - m):
+            return
+        q["distance"] = float(q["distance"]) * 1.06
+
+
 def sample_params(rng: np.random.Generator, level: float, size, work_scale: float, have_textures: bool,
                   ov: dict | None = None) -> dict:
     """Every random choice for one capture. `ov` overrides any of them (and, given first, steers the rest)."""
     ov = dict(ov or {})
+    fixed = set(ov)
     L = float(level)
     q = {}
 
@@ -179,6 +221,8 @@ def sample_params(rng: np.random.Generator, level: float, size, work_scale: floa
     if not sleeved:
         q["veil"] = 0.0
     q.update(ov)  # anything else the caller set
+    if "distance" not in fixed:
+        fit_in_frame(q, Hw, Ww)
     return q
 
 
@@ -193,11 +237,24 @@ def _tensors(params: list, device) -> dict:
         out[k] = torch.tensor([float(p[k]) for p in params], dtype=torch.float32, device=device)
     out["foil_id"] = torch.tensor([M.FOILS.index(p["foil"]) for p in params], device=device)
     out["sleeve_id"] = torch.tensor([M.SLEEVES.index(p["sleeve"]) for p in params], device=device)
+    out["foil_host"] = [p["foil"] for p in params]
+    out["sleeve_host"] = [p["sleeve"] for p in params]
     return out
 
 
-def _pile(params: list, rngs: list, B: int, n_tex: int, device) -> dict:
-    """The cards under (and maybe over) each item, in table mm."""
+def card_refs(p: dict, g: int, n: int) -> dict:
+    """Which cards of the whole batch (global indices) item g's scene shows besides its own: the cards in
+    its pile, the one lying across it and a binder page's pockets. Fixed by the item's own parameters and
+    its place in the batch, never by how the batch is chunked."""
+    return {"pile": [(g + k + 1) % n for k in range(int(p["pile_count"]))],
+            "over": (g + 2) % n if p["pile_over"] else None,
+            "binder": ((g + 1) % n, (g + 2) % n) if p["background"] == "binder" else None}
+
+
+def _pile(params: list, rngs: list, refs: list, local: dict, device) -> dict:
+    """The cards under (and maybe over) each item, in table mm. `refs` are each item's `card_refs` and
+    `local` maps a global card index to its row in the chunk's texture bank."""
+    B = len(params)
     K = max(1, max(p["pile_count"] for p in params) + 1)
     keys = ["x", "y", "angle", "pad", "down", "sr", "sg", "sb", "on"]
     t = {k: torch.zeros(B, K) for k in keys}
@@ -220,7 +277,7 @@ def _pile(params: list, rngs: list, B: int, n_tex: int, device) -> dict:
             c = rng.uniform(0.02, 0.5, 3) if rng.random() < 0.5 else np.array([p["sleeve_r"], p["sleeve_g"], p["sleeve_b"]])
             t["sr"][b, k], t["sg"][b, k], t["sb"][b, k] = (float(v) for v in c)
             t["on"][b, k] = 1
-            tex[b, k] = (b + k + 1) % n_tex
+            tex[b, k] = local[refs[b]["pile"][k]]
         if p["pile_over"]:  # one card across the item's edge
             k = K - 1
             th = rng.uniform(0, 2 * math.pi)
@@ -228,24 +285,61 @@ def _pile(params: list, rngs: list, B: int, n_tex: int, device) -> dict:
             t["angle"][b, k] = rng.uniform(-0.5, 0.5); t["pad"][b, k] = 0.0; t["down"][b, k] = 0
             t["sr"][b, k] = t["sg"][b, k] = t["sb"][b, k] = 0.1
             t["on"][b, k] = 1
-            tex[b, k] = (b + 2) % n_tex
+            tex[b, k] = local[refs[b]["over"]]
     out = {k: v.to(device) for k, v in t.items()}
     out["tex"] = tex.to(device)
     out["over"] = torch.tensor([bool(p["pile_over"]) for p in params], device=device)
+    out["over_any"] = any(bool(p["pile_over"]) for p in params)
+    out["on_any"] = [bool(t["on"][:, k].any()) for k in range(K)]      # host copies: no device sync
+    out["down_any"] = [bool(t["down"][:, k].any()) for k in range(K)]
     out["K"] = K
     return out
 
 
-def prepare_cards(cards, device, height: int = 680) -> torch.Tensor:
-    """Card images to linear-light textures [B, 3, height, height * 63 / 88]."""
+def _decode(card) -> np.ndarray:
+    """One card image as RGB uint8: an array as given, or a path read from disk now."""
+    if isinstance(card, (str, os.PathLike)):
+        img = cv2.imread(str(card), cv2.IMREAD_COLOR)
+        if img is None:
+            raise RuntimeError(f"cannot read {card}")
+        return cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+    return np.asarray(card)[..., :3]
+
+
+TEX_HEIGHT = 680
+
+
+def _resized(card, height: int = TEX_HEIGHT) -> np.ndarray:
+    w = int(round(height * G.CARD_W / G.CARD_H))
+    return cv2.resize(_decode(card), (w, height), interpolation=cv2.INTER_AREA)
+
+
+def prepare_cards(cards, device, height: int = TEX_HEIGHT) -> torch.Tensor:
+    """Card images (arrays or paths) to linear-light textures [B, 3, height, height * 63 / 88]."""
     w = int(round(height * G.CARD_W / G.CARD_H))
     if isinstance(cards, torch.Tensor):
         t = torch.nn.functional.interpolate(cards.float().to(device), size=(height, w), mode="bilinear",
                                             align_corners=False, antialias=True)
         return S.srgb_to_linear(t.clamp(0, 1))
-    arr = [cv2.resize(np.asarray(c)[..., :3], (w, height), interpolation=cv2.INTER_AREA) for c in cards]
+    arr = [c if (isinstance(c, np.ndarray) and c.shape[:2] == (height, w)) else _resized(c, height) for c in cards]
     t = torch.as_tensor(np.stack(arr), device=device).permute(0, 3, 1, 2).float() / 255
     return S.srgb_to_linear(t)
+
+
+class _CardBank:
+    """The chunk's textures: only the cards it shows, decoded on the host as they are first needed and
+    forgotten once no later chunk shows them, uploaded per chunk."""
+
+    def __init__(self, cards):
+        self.cards = cards
+        self.cache: dict = {}
+
+    def load(self, ids: list, device) -> torch.Tensor:
+        if isinstance(self.cards, torch.Tensor):
+            return prepare_cards(self.cards[torch.as_tensor(ids, dtype=torch.long, device=self.cards.device)], device)
+        cache = {g: self.cache[g] if g in self.cache else _resized(self.cards[g]) for g in ids}
+        self.cache = cache
+        return prepare_cards([cache[g] for g in ids], device)
 
 
 @dataclass
@@ -256,10 +350,11 @@ class RenderOut:
     crop: np.ndarray             # [B, c, c, 3] uint8
     meta: list = field(default_factory=list)
     card_alpha: np.ndarray | None = None  # [B, H, W] float32, when asked for
+    crop_map: np.ndarray | None = None    # [B, c, c, 2] float32 scene pixel each crop pixel samples (surface mode)
 
 
-def _flash_fn(tr, p):
-    if float(p["flash"].max()) <= 0:
+def _flash_fn(tr, p, params):
+    if max(float(pp["flash"]) for pp in params) <= 0:
         return None
 
     def flash(i, n, f0=None, rough=None):
@@ -277,16 +372,19 @@ def _flash_fn(tr, p):
     return flash
 
 
-def _render_chunk(tex, emboss, params, rngs, device, size, work_scale, env, bg_textures):
+def _render_chunk(tex, params, rngs, refs, local, device, size, work_scale, env, bg_textures):
+    """One chunk. `tex` is the chunk's texture bank, its first rows the chunk's own cards in order."""
     B = len(params)
     H, W = size
     Hw, Ww = int(round(H * work_scale)), int(round(W * work_scale))
     p = _tensors(params, device)
-    pose = G.Pose(pitch=p["pitch"], yaw=p["yaw"], roll=p["roll"], fov=p["fov"], distance=p["distance"],
-                  shift_x=p["shift_x"], shift_y=p["shift_y"], curl=p["curl"], pringle=p["pringle"])
+    p["binder_tex"] = torch.tensor([[local[r["binder"][0]], local[r["binder"][1]]] if r["binder"] else [0, 0]
+                                    for r in refs], dtype=torch.long, device=device)
+    pose = G.Pose(**{k: p[k] for k in POSE_KEYS})
     tr = G.trace(pose, Hw, Ww)
     allidx = torch.arange(B, device=device)
     sleeved = p["sleeve_id"] > 0
+    sleeved_rows = [b for b, pp in enumerate(params) if pp["sleeve"] != "bare"]
 
     # Coverage of the card and of the sleeve (the outer outline) on the sheet.
     card_sdf = G.rounded_rect_sdf(tr.x, tr.y, 0.0, 0.0, G.CARD_W, G.CARD_H, G.CARD_RADIUS)
@@ -299,23 +397,29 @@ def _render_chunk(tex, emboss, params, rngs, device, size, work_scale, env, bg_t
     # Shared light field and the phone's reflection.
     p["pool"] = S.light_pool(tr.x, tr.y, p, allidx)
     occ = lambda i: (tr.view[i], p["occ_radius"][i], p["occ_dark"][i])  # noqa: E731
-    flash = _flash_fn(tr, p)
+    flash = _flash_fn(tr, p, params)
 
-    # Card texture (and the art's emboss gradient for textured foils), sampled where the sheet is.
+    # Card texture, sampled where the sheet is, and the art's emboss gradient for textured foils only.
     u = (tr.x + G.CARD_W / 2) / G.CARD_W
     v = (tr.y + G.CARD_H / 2) / G.CARD_H
-    albedo = {"rgb": S.sample_tex(tex[:B], u, v)}           # tex also holds the rest of the batch, for piles
-    eg = S.sample_tex(torch.cat([emboss[:B], emboss[:B, :1]], 1), u, v)
-    albedo["emboss"] = (eg[..., 0], eg[..., 1])
+    albedo = {"rgb": S.sample_tex(tex[:B], u, v)}
+    ex, ey = torch.zeros_like(tr.x), torch.zeros_like(tr.x)
+    textured = [b for b, pp in enumerate(params) if pp["foil"] == "textured"]
+    if textured:
+        ti = torch.tensor(textured, device=device)
+        eg = S.sample_tex(M.emboss_from(tex[ti]), u[ti], v[ti])
+        ex[ti], ey[ti] = eg[..., 0], eg[..., 1]
+    albedo["emboss"] = (ex, ey)
     rad_card = M.shade_card(tr, env, p, albedo, allidx, occ, flash)
     unit = rad_card
-    if bool(sleeved.any()):
-        si = sleeved.nonzero(as_tuple=True)[0]
+    if sleeved_rows:
+        si = torch.tensor(sleeved_rows, device=device)
         scol = torch.stack([p["sleeve_r"], p["sleeve_g"], p["sleeve_b"]], -1)[si][:, None, None, :]
         border = scol * env.irradiance(tr.normal[si], si) * p["pool"][si]
         ac = a_card[si][..., None]
         under = rad_card[si] * ac + border * (1 - ac)
         sub = {k: v for k, v in p.items()}
+        sub["sleeve_host"] = [params[b]["sleeve"] for b in sleeved_rows]
         unit = unit.clone()
         unit[si] = M.shade_sleeve(tr, env, sub, under, si, occ, flash)
 
@@ -329,23 +433,19 @@ def _render_chunk(tex, emboss, params, rngs, device, size, work_scale, env, bg_t
         if not sel:
             continue
         i = torch.tensor(sel, device=device)
-        texture = None
-        if kind == "texture":
-            texture = [bg_textures[b] for b in sel]
-            hmax = max(t.shape[-2] for t in texture); wmax = max(t.shape[-1] for t in texture)
-            texture = torch.cat([torch.nn.functional.interpolate(t, size=(hmax, wmax), mode="bilinear", align_corners=False) for t in texture])
+        texture = [bg_textures[b] for b in sel] if kind == "texture" else None
         alb, gloss, rough = S.table_albedo(kind, tx[i], ty[i], p, i, tex, texture)
         bg[i] = S.table_shading(alb, gloss, rough, env, i, tr.table_view[i], pool_t[i], up_occ(i))
-    pile = _pile(params, rngs, B, tex.shape[0], device)
+    pile = _pile(params, rngs, refs, local, device)
     up = torch.zeros_like(tr.table_view); up[..., 2] = -1
     pile_light = env.irradiance(up, allidx) * pool_t
     over = None
     for k in range(pile["K"]):
-        if not bool(pile["on"][:, k].any()):
+        if not pile["on_any"][k]:
             continue
         alb, cov, shadow = S.pile_layer(tx, ty, pile, k, tex, tr.table_pix_mm)
         rad_k = alb * pile_light
-        if k == pile["K"] - 1 and bool(pile["over"].any()):  # the last slot is the card across the item
+        if k == pile["K"] - 1 and pile["over_any"]:  # the last slot is the card across the item
             o = M.bcast(pile["over"].float(), cov)
             over = (rad_k, cov * o, shadow * o)
             cov, shadow = cov * (1 - o), shadow * (1 - o)
@@ -371,16 +471,47 @@ def _render_chunk(tex, emboss, params, rngs, device, size, work_scale, env, bg_t
     sleeve_q = torch.where(M.bcast(sleeved, card_q), G.quad(pose, Hw, Ww, p["sleeve_w"], p["sleeve_h"], p["sleeve_dx"], p["sleeve_dy"]), card_q)
     if any(pp["finger"] for pp in params):
         irr = (env.irradiance(up[:, :1, :1], allidx)[:, 0, 0] * 1.0)
-        rad = S.finger(rad, sleeve_q, p, allidx, irr)
+        rad = S.finger(rad, sleeve_q, params, irr)
     rad = torch.nan_to_num(rad, nan=0.0, posinf=1e3, neginf=0.0)
-    img = S.isp(rad, a_card, p, [pp["noise_seed"] for pp in params])
-    return img, card_q, sleeve_q, a_card
+    img = S.isp(rad, a_card, p, params)
+    return img, card_q, sleeve_q, a_card, pose
+
+
+def surface_crop_map(pose: G.Pose, work_hw, size, crop: int, keep_aspect: bool = False) -> torch.Tensor:
+    """[B, crop, crop, 2] the scene pixel (x, y) that each crop pixel shows: points of the printed face
+    on the bent sheet, projected at the working scale and taken to the scene's scale. Crop pixels off
+    the card (a letterbox) point far outside the scene."""
+    Hw, Ww = work_hw
+    H, W = size
+    gx, gy, on = G.card_grid(crop, keep_aspect, device=pose.pitch.device)
+    pts = G.project(G.sheet_points(pose, gx, gy), pose, Hw, Ww)
+    scale = torch.tensor([W / Ww, H / Hw], device=pts.device)
+    pts = (pts + 0.5) * scale - 0.5
+    pts = torch.where(on[None, :, None], pts, torch.full_like(pts, -1e4))
+    return pts.reshape(len(pose), crop, crop, 2)
+
+
+def _finish_chunk(u8, ps, size, cq_f, maps, crop, crop_keep_aspect):
+    """The host side of a chunk: JPEG and downscale, then the crop. Runs beside the next chunk's render."""
+    scenes, crops = [], []
+    for b, pp in enumerate(ps):
+        interp = cv2.INTER_AREA if pp["downscale"] == "area" else cv2.INTER_LINEAR
+        sc = S.finish(u8[b], size, pp["jpeg"], interp)
+        scenes.append(sc)
+        if maps is not None:
+            crops.append(cv2.remap(sc, maps[b, ..., 0], maps[b, ..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT))
+        else:
+            crops.append(whole_card_crop(sc, cq_f[b], crop, crop_keep_aspect))
+    return scenes, crops
 
 
 def render_batch(cards, seed=0, *, seeds=None, device=None, size=(853, 640), work_scale: float = 2.0,
                  level: float = 1.0, overrides=None, hdri=None, backgrounds_dir=None, crop: int = 224,
-                 crop_keep_aspect: bool = False, chunk: int | None = None, return_alpha: bool = False) -> RenderOut:
+                 crop_keep_aspect: bool = False, crop_mode: str = "surface", chunk: int | None = None,
+                 return_alpha: bool = False) -> RenderOut:
     """Render one capture per card image. See the module's docstring."""
+    if crop_mode not in ("surface", "quad"):
+        raise ValueError(f"crop_mode must be 'surface' or 'quad', not {crop_mode!r}")
     dev = pick_device(device) if not isinstance(device, torch.device) else device
     B = len(cards)
     seeds = list(seeds) if seeds is not None else [int(seed) * 1_000_003 + k for k in range(B)]
@@ -389,57 +520,72 @@ def render_batch(cards, seed=0, *, seeds=None, device=None, size=(853, 640), wor
     hdris = sorted(Path(hdri).glob("*.hdr")) + sorted(Path(hdri).glob("*.exr")) if hdri and Path(hdri).is_dir() else ([Path(hdri)] if hdri else [])
     rngs = [np.random.default_rng(s) for s in seeds]
     params = [sample_params(rngs[k], level, size, work_scale, bool(textures), overrides[k]) for k in range(B)]
-    tex_all = prepare_cards(cards, dev)
-    emboss_all = M.emboss_from(tex_all)
+    # Every choice that reaches outside the item (a background image, the cards its pile and binder show)
+    # is fixed here, before chunking, so the chunk size never changes a picture.
+    for pp, rng in zip(params, rngs):
+        pp["bg_texture"] = int(rng.integers(len(textures))) if pp["background"] == "texture" and textures else -1
+    refs = [card_refs(pp, g, B) for g, pp in enumerate(params)]
     H, W = size
+    Hw, Ww = int(round(H * work_scale)), int(round(W * work_scale))
     chunk = chunk or (4 if dev.type == "cuda" else 8)
-    scenes, cq, sq, crops, alphas = [], [], [], [], []
-    for c0 in range(0, B, chunk):
-        sl = slice(c0, min(B, c0 + chunk))
-        ps, rs = params[sl], rngs[sl]
-        room_rngs = [np.random.default_rng(pp["room_seed"]) for pp in ps]
-        if hdris:
-            eqs, turns, gains = [], [], []
-            for pp, rr in zip(ps, room_rngs):
-                path = hdris[int(rr.integers(len(hdris)))]
-                pp["room"] = f"hdri:{path.name}"
-                eqs.append(Lt.read_hdri(path)); turns.append(rr.uniform(0, 2 * math.pi)); gains.append(1.0)
-            env = Lt.hdri_environment(eqs, dev, turns, gains)
-        else:
-            env = Lt.procedural_environment(room_rngs, dev, kinds=[pp["room"] for pp in ps])
-        bgt = {}
-        for b, pp in enumerate(ps):
-            if pp["background"] == "texture":
-                bgt[b] = S.load_texture(textures[int(rs[b].integers(len(textures)))], dev)
-        # Pile and binder textures come from the whole batch, so a chunk still shows other cards.
-        order = [(c0 + b) for b in range(len(ps))] + [k for k in range(B) if not (c0 <= k < sl.stop)]
-        tex = tex_all[order]
-        emb = emboss_all[order]
-        img, card_q, sleeve_q, a_card = _render_chunk(tex, emb, ps, rs, dev, size, work_scale, env, bgt)
-        u8 = (img * 255 + 0.5).clamp(0, 255).to(torch.uint8).cpu().numpy()
-        scale = torch.tensor([W / round(W * work_scale), H / round(H * work_scale)], device=card_q.device)
-        cq_f = ((card_q + 0.5) * scale - 0.5).cpu().numpy().astype(np.float32)
-        sq_f = ((sleeve_q + 0.5) * scale - 0.5).cpu().numpy().astype(np.float32)
-        for b, pp in enumerate(ps):
-            interp = cv2.INTER_AREA if pp["downscale"] == "area" else cv2.INTER_LINEAR
-            sc = S.finish(u8[b], size, pp["jpeg"], interp)
-            scenes.append(sc)
-            crops.append(whole_card_crop(sc, cq_f[b], crop, crop_keep_aspect))
-        cq.append(cq_f); sq.append(sq_f)
-        if return_alpha:
-            alphas.append(torch.nn.functional.interpolate(a_card[:, None], size=(H, W), mode="area")[:, 0].cpu().numpy())
-        del env
+    bank = _CardBank(cards)
+    cq, sq, alphas, maps_all, pending, done = [], [], [], [], deque(), []
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for c0 in range(0, B, chunk):
+            gids = list(range(c0, min(B, c0 + chunk)))
+            ps, rs, rf = [params[g] for g in gids], [rngs[g] for g in gids], [refs[g] for g in gids]
+            # The chunk's texture bank: its own cards first, then the others its scenes show.
+            order = list(gids)
+            for r in rf:
+                for g in r["pile"] + [r["over"]] + list(r["binder"] or ()):
+                    if g is not None and g not in order:
+                        order.append(g)
+            local = {g: j for j, g in enumerate(order)}
+            tex = bank.load(order, dev)
+            room_rngs = [np.random.default_rng(pp["room_seed"]) for pp in ps]
+            if hdris:
+                eqs, turns, gains = [], [], []
+                for pp, rr in zip(ps, room_rngs):
+                    path = hdris[int(rr.integers(len(hdris)))]
+                    pp["room"] = f"hdri:{path.name}"
+                    eqs.append(Lt.cached_hdri(path)); turns.append(rr.uniform(0, 2 * math.pi)); gains.append(1.0)
+                env = Lt.hdri_environment(eqs, dev, turns, gains)
+            else:
+                env = Lt.procedural_environment(room_rngs, dev, kinds=[pp["room"] for pp in ps])
+            bgt = {b: S.load_texture(textures[pp["bg_texture"]], dev) for b, pp in enumerate(ps) if pp["bg_texture"] >= 0}
+            img, card_q, sleeve_q, a_card, pose = _render_chunk(tex, ps, rs, rf, local, dev, size, work_scale, env, bgt)
+            scale = torch.tensor([W / Ww, H / Hw], device=card_q.device)
+            maps = surface_crop_map(pose, (Hw, Ww), size, crop, crop_keep_aspect) if crop_mode == "surface" else None
+            u8 = (img * 255 + 0.5).clamp(0, 255).to(torch.uint8).cpu().numpy()
+            cq_f = ((card_q + 0.5) * scale - 0.5).cpu().numpy().astype(np.float32)
+            sq_f = ((sleeve_q + 0.5) * scale - 0.5).cpu().numpy().astype(np.float32)
+            maps_np = maps.cpu().numpy().astype(np.float32) if maps is not None else None
+            cq.append(cq_f); sq.append(sq_f)
+            if maps_np is not None:
+                maps_all.append(maps_np)
+            if return_alpha:
+                alphas.append(torch.nn.functional.interpolate(a_card[:, None], size=(H, W), mode="area")[:, 0].cpu().numpy())
+            del env, tex, img
+            pending.append(pool.submit(_finish_chunk, u8, ps, size, cq_f, maps_np, crop, crop_keep_aspect))
+            while len(pending) > 2:  # bound the frames waiting on the host
+                done.append(pending.popleft().result())
+        while pending:
+            done.append(pending.popleft().result())
+    scenes = [s for chunk_scenes, _ in done for s in chunk_scenes]
+    crops = [c for _, chunk_crops in done for c in chunk_crops]
     meta = []
     for k, pp in enumerate(params):
         m = {kk: (vv if isinstance(vv, (str, bool, int)) else float(vv)) for kk, vv in pp.items()}
         m["seed"] = int(seeds[k])
         meta.append(m)
     return RenderOut(np.stack(scenes), np.concatenate(cq), np.concatenate(sq), np.stack(crops), meta,
-                     np.concatenate(alphas) if return_alpha else None)
+                     np.concatenate(alphas) if return_alpha else None,
+                     np.concatenate(maps_all) if maps_all else None)
 
 
 def whole_card_crop(scene: np.ndarray, quad: np.ndarray, size: int = 224, keep_aspect: bool = False) -> np.ndarray:
-    """The card cut out at its corners to size x size (stretched, or letterboxed when keep_aspect)."""
+    """The card cut out at its corners to size x size (stretched, or letterboxed when keep_aspect): the
+    homography of the four corners, exact for a flat card only (`crop_mode="quad"`)."""
     if keep_aspect:
         w = size * G.CARD_W / G.CARD_H
         x0 = (size - w) / 2
@@ -450,35 +596,100 @@ def whole_card_crop(scene: np.ndarray, quad: np.ndarray, size: int = 224, keep_a
     return cv2.warpPerspective(scene, Mx, (size, size), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
 
 
-def _load_cards(paths):
-    out = []
-    for pth in paths:
-        img = cv2.imread(str(pth), cv2.IMREAD_COLOR)
-        if img is None:
-            raise SystemExit(f"cannot read {pth}")
-        out.append(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
-    return out
+# ------------------------------------------------------------------------------------------- the CLI
+
+LABELS = "labels.jsonl"
+OUTPUT_GLOBS = ("scene_*.jpg", "crop_*.jpg", ".*.tmp.jpg", ".labels.jsonl.tmp")
+
+
+def _ours(out: Path) -> list:
+    """The dataset files in `out` this tool writes (images, temp files and the manifest)."""
+    found = [p for g in OUTPUT_GLOBS for p in out.glob(g) if p.is_file()]
+    return found + ([out / LABELS] if (out / LABELS).is_file() else [])
+
+
+def read_manifest(out: Path) -> dict:
+    """The valid rows of `out/labels.jsonl` by id: whole JSON lines whose two images exist. A torn last
+    line, a duplicate id or a row whose images are gone is dropped."""
+    rows = {}
+    path = out / LABELS
+    if not path.is_file():
+        return rows
+    for line in path.read_text().splitlines():
+        try:
+            row = json.loads(line)
+            k = int(row["id"])
+        except (ValueError, KeyError, TypeError):
+            continue
+        if k in rows or not ((out / f"scene_{k:06d}.jpg").is_file() and (out / f"crop_{k:06d}.jpg").is_file()):
+            continue
+        rows[k] = row
+    return rows
+
+
+def prepare_output(out: Path, overwrite: bool = False, resume: bool = False) -> dict:
+    """Make `out` ready for a run and return the rows already done (empty unless resuming). A folder that
+    already holds anything is refused unless `overwrite` (the old dataset's files are deleted) or `resume`
+    (its valid rows are kept, the manifest rewritten with only those)."""
+    if overwrite and resume:
+        raise SystemExit("--overwrite and --resume don't go together")
+    out.mkdir(parents=True, exist_ok=True)
+    if not any(out.iterdir()):
+        return {}
+    if overwrite:
+        for p in _ours(out):
+            p.unlink()
+        return {}
+    if resume:
+        rows = read_manifest(out)
+        tmp = out / ".labels.jsonl.tmp"
+        with open(tmp, "w") as f:
+            for k in sorted(rows):
+                f.write(json.dumps(rows[k]) + "\n")
+        os.replace(tmp, out / LABELS)
+        for p in out.glob(".*.tmp.jpg"):
+            p.unlink()
+        return rows
+    raise SystemExit(f"{out} is not empty: pass --overwrite to replace what is there or --resume to finish it")
+
+
+def write_image(path: Path, rgb: np.ndarray) -> None:
+    """Write a JPEG atomically: to a temp file, checked, then renamed over the final name."""
+    tmp = path.with_name(f".{path.stem}.tmp.jpg")
+    try:
+        if not cv2.imwrite(str(tmp), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 95]):
+            raise RuntimeError(f"cannot write {path}")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m pbr.render", description=__doc__.split("\n\n")[0])
     ap.add_argument("cards", nargs="+", help="card images (Scryfall 'normal' JPEGs)")
     ap.add_argument("--out", required=True, help="output folder (scene_*.jpg, crop_*.jpg, labels.jsonl)")
-    ap.add_argument("--count", type=int, default=0, help="captures to render (default: one per card)")
-    ap.add_argument("--batch", type=int, default=8)
+    ap.add_argument("--count", type=int, default=0, help="captures in the dataset (default: one per card)")
+    ap.add_argument("--batch", type=int, default=8, help="captures per render call; only its cards are decoded")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--device", default="auto")
     ap.add_argument("--size", default="853x640", help="scene HxW")
     ap.add_argument("--work-scale", type=float, default=2.0)
     ap.add_argument("--level", type=float, default=1.0)
     ap.add_argument("--crop", type=int, default=224)
+    ap.add_argument("--crop-mode", choices=("surface", "quad"), default="surface")
     ap.add_argument("--hdri", help="an .hdr/.exr file or a folder of them (default: procedural rooms)")
     ap.add_argument("--backgrounds", help="a folder of background surface images")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="fix a parameter, e.g. foil=surge")
+    ap.add_argument("--overwrite", action="store_true", help="delete the dataset already in --out first")
+    ap.add_argument("--resume", action="store_true", help="keep --out's valid rows and render the missing ids")
     a = ap.parse_args(argv)
     H, W = (int(v) for v in a.size.lower().split("x"))
-    cards = _load_cards(a.cards)
-    n = a.count or len(cards)
+    paths = [Path(c) for c in a.cards]
+    missing = [str(p) for p in paths if not p.is_file()]
+    if missing:
+        raise SystemExit(f"cannot read {missing[0]}")
+    n = a.count or len(paths)
     ov = {}
     for kv in a.set:
         k, v = kv.split("=", 1)
@@ -486,23 +697,26 @@ def main(argv=None):
             ov[k] = json.loads(v)
         except json.JSONDecodeError:
             ov[k] = v
-    out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
+    out = Path(a.out)
+    have = prepare_output(out, overwrite=a.overwrite, resume=a.resume)
+    todo = [k for k in range(n) if k not in have]
     dev = pick_device(a.device)
     t0 = time.time()
-    with open(out / "labels.jsonl", "a") as lab:
-        for s in range(0, n, a.batch):
-            idx = list(range(s, min(n, s + a.batch)))
-            batch = [cards[k % len(cards)] for k in idx]
+    with open(out / LABELS, "a") as lab:
+        for s in range(0, len(todo), a.batch):
+            idx = todo[s:s + a.batch]
+            batch = [paths[k % len(paths)] for k in idx]   # decoded inside, a chunk at a time
             r = render_batch(batch, seeds=[a.seed * 1_000_003 + k for k in idx], device=dev, size=(H, W),
                              work_scale=a.work_scale, level=a.level, overrides=ov, hdri=a.hdri,
-                             backgrounds_dir=a.backgrounds, crop=a.crop)
+                             backgrounds_dir=a.backgrounds, crop=a.crop, crop_mode=a.crop_mode)
             for j, k in enumerate(idx):
-                cv2.imwrite(str(out / f"scene_{k:06d}.jpg"), cv2.cvtColor(r.scene[j], cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 95])
-                cv2.imwrite(str(out / f"crop_{k:06d}.jpg"), cv2.cvtColor(r.crop[j], cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 95])
-                lab.write(json.dumps({"id": k, "card": str(a.cards[k % len(cards)]), "card_quad": r.card_quad[j].tolist(),
+                write_image(out / f"scene_{k:06d}.jpg", r.scene[j])
+                write_image(out / f"crop_{k:06d}.jpg", r.crop[j])
+                lab.write(json.dumps({"id": k, "card": str(paths[k % len(paths)]), "card_quad": r.card_quad[j].tolist(),
                                       "sleeve_quad": r.sleeve_quad[j].tolist(), "meta": r.meta[j]}) + "\n")
-    dt = time.time() - t0
-    print(f"{n} captures in {dt:.1f} s ({n / dt:.2f}/s) on {dev} -> {out}")
+                lab.flush()
+    dt = max(time.time() - t0, 1e-9)
+    print(f"{len(todo)} captures ({len(have)} already there) in {dt:.1f} s ({len(todo) / dt:.2f}/s) on {dev} -> {out}")
 
 
 if __name__ == "__main__":

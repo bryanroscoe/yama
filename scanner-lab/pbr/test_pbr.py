@@ -2,11 +2,13 @@
 CI step has none). Run from the lab folder: `python -m pytest pbr/test_pbr.py -s` (or `python -m unittest
 pbr.test_pbr -v`); `-s` shows the throughput lines. Uses drawn test cards only, never photos."""
 import importlib.util
+import json
 import math
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HAVE = all(importlib.util.find_spec(m) is not None for m in ("torch", "numpy", "cv2"))
 
@@ -17,6 +19,7 @@ if HAVE:
 
     from pbr import geometry as G
     from pbr import materials as M
+    from pbr import render as Rn
     from pbr import scene as S
     from pbr.render import pick_device, render_batch
 
@@ -131,6 +134,42 @@ class Geometry(unittest.TestCase):
             err = np.linalg.norm(found - r.card_quad[b], axis=1).max()
             self.assertLess(err, 1.0, f"pose {poses[b]}: {err:.3f} px")
 
+    def test_a_grazing_view_never_loses_the_card_to_the_infinite_surface(self):
+        """Pitch -59.78, yaw -49.45 with a strong curl: the infinite quadric meets the ray to card point
+        (3.0, 10.8) mm first far outside the sheet; the tracer must skip that root and find the card."""
+        pose = G.Pose.make(pitch=[-59.78], yaw=[-49.45], fov=[60.0], distance=[260.0], curl=[-0.0045])
+        R, t = G.rotation(pose), G.translation(pose)
+        o = -(R.transpose(1, 2) @ t[..., None])[..., 0][0]
+        P = G.sheet_points(pose, torch.tensor([3.0]), torch.tensor([10.8]))[0, 0]
+        d = (P - o) / (P - o).norm()
+        # The regression: the nearest positive root of the infinite surface is off the sheet.
+        c = -0.0045
+        A = 0.5 * c * d[0] ** 2; Bq = c * o[0] * d[0] - d[2]; C = 0.5 * c * o[0] ** 2 - o[2]
+        disc = (Bq * Bq - 4 * A * C).sqrt()
+        near = min(r for r in ((-Bq - disc) / (2 * A), (-Bq + disc) / (2 * A)) if r > 0)
+        self.assertGreater(float((o + near * d)[0].abs()), G.SHEET_HALF[0])
+        s, found = G.intersect(o, d, torch.tensor(-0.0045), torch.tensor(0.0))
+        self.assertTrue(bool(found))
+        hit = o + s * d
+        self.assertLess(float((hit[:2] - P[:2]).abs().max()), 1e-3)
+        # And in the traced image: the pixel the point projects to traces back to it, on the card.
+        H, W = 240, 180
+        tr = G.trace(pose, H, W)
+        px = G.project(P[None, None], pose, H, W)[0, 0]
+        i, j = int(round(float(px[1]))), int(round(float(px[0])))
+        self.assertTrue(bool(tr.hit[0, i, j]))
+        self.assertLess(abs(float(tr.x[0, i, j]) - 3.0), 2.0)
+        self.assertLess(abs(float(tr.y[0, i, j]) - 10.8), 2.0)
+        # Every front-facing point of the printed face (well inside its edges) is seen where it projects.
+        gx, gy = torch.meshgrid(torch.linspace(-26, 26, 14), torch.linspace(-38, 38, 18), indexing="ij")
+        pts = G.sheet_points(pose, gx.reshape(-1), gy.reshape(-1))
+        pix = G.project(pts, pose, H, W)[0].round().long()
+        ok = (pix[:, 0] >= 0) & (pix[:, 0] < W) & (pix[:, 1] >= 0) & (pix[:, 1] < H)
+        self.assertGreater(int(ok.sum()), 100)
+        a = G.coverage(G.rounded_rect_sdf(tr.x, tr.y, 0.0, 0.0, G.CARD_W, G.CARD_H, G.CARD_RADIUS), tr.pix_mm) * tr.hit
+        seen = a[0][pix[ok, 1], pix[ok, 0]]
+        self.assertTrue(bool((seen > 0.99).all()), f"{int((seen <= 0.99).sum())} card points lost")
+
     def test_quads_are_tl_tr_br_bl_and_the_sleeve_surrounds_the_card(self):
         r = render_batch(make_cards(2), seed=3, device="cpu", size=SIZE, level=0.0,
                          overrides={**CLEAN, "sleeve": "glossy", "roll": 0.0, "pitch": 0.0, "yaw": 0.0})
@@ -230,10 +269,173 @@ class Rendering(unittest.TestCase):
                 self.assertLess(np.abs(r.scene.astype(int) - ref.scene.astype(int)).mean(), 6.0)
         self.assertIsNotNone(ref)
 
+    def test_chunk_size_never_changes_a_picture(self):
+        """Piles, the card across and binder pockets show the same cards whatever the chunking."""
+        cards = make_cards(4)
+        for bg in ("playmat", "binder"):
+            ov = [{"background": bg, "pile_count": 3, "pile_over": k % 2 == 0, "finger": False} for k in range(4)]
+            a = render_batch(cards, seed=8, device="cpu", size=SIZE, overrides=ov, chunk=1)
+            b = render_batch(cards, seed=8, device="cpu", size=SIZE, overrides=ov, chunk=4)
+            np.testing.assert_array_equal(a.scene, b.scene, err_msg=bg)
+            np.testing.assert_array_equal(a.crop, b.crop, err_msg=bg)
+            np.testing.assert_array_equal(a.card_quad, b.card_quad)
+            self.assertEqual(a.meta, b.meta)
+
     def test_pick_device(self):
         self.assertIn(pick_device().type, {"cpu", "cuda", "mps"})
         self.assertEqual(pick_device("cpu").type, "cpu")
         self.assertTrue(math.isfinite(G.fit_pose(0.5, 60, 800, 600)))
+
+
+@unittest.skipUnless(HAVE, "needs torch, numpy and OpenCV")
+class Crops(unittest.TestCase):
+    def test_a_turned_card_at_full_fill_stays_in_frame(self):
+        """fill 0.88 at roll 45: the camera backs off until every corner (and the crop) is in frame."""
+        H, W = SIZE
+        for sleeve in ("bare", "matte"):
+            ov = {**CLEAN, "fill": 0.88, "roll": 45.0, "pitch": 0.0, "yaw": 0.0, "shift_x": 0.0, "shift_y": 0.0,
+                  "sleeve": sleeve, "curl": 0.0, "pringle": 0.0}
+            r = render_batch(make_cards(1), seed=1, device="cpu", size=SIZE, level=0.0, overrides=ov)
+            for q in (r.card_quad[0], r.sleeve_quad[0]):
+                self.assertTrue(((q[:, 0] >= 0) & (q[:, 0] <= W - 1) & (q[:, 1] >= 0) & (q[:, 1] <= H - 1)).all(), (sleeve, q))
+            m = r.crop_map[0]
+            self.assertTrue(((m[..., 0] >= 0) & (m[..., 0] <= W - 1) & (m[..., 1] >= 0) & (m[..., 1] <= H - 1)).all())
+            self.assertGreater(r.crop[0].reshape(-1, 3).max(1).min(), 0)  # no black fill from outside the frame
+        # A fixed distance is the caller's: it is not moved.
+        r = render_batch(make_cards(1), seed=1, device="cpu", size=SIZE, level=0.0,
+                         overrides={**CLEAN, "fill": 0.88, "roll": 45.0, "distance": 123.0})
+        self.assertEqual(r.meta[0]["distance"], 123.0)
+
+    def test_a_curled_card_loses_no_printed_pixel(self):
+        """The surface crop samples every pixel the printed face covers; the corner homography doesn't."""
+        H, W = 320, 240
+        ov = {**CLEAN, "sleeve": "bare", "foil": "surge", "curl": 0.0045, "pitch": 35.0, "yaw": 20.0, "roll": 10.0,
+              "fill": 0.75, "shift_x": 0.0, "shift_y": 0.0}
+        cards = make_cards(1)
+        r = render_batch(cards, seed=3, device="cpu", size=(H, W), level=0.0, overrides=ov, return_alpha=True)
+        q = render_batch(cards, seed=3, device="cpu", size=(H, W), level=0.0, overrides=ov, crop_mode="quad")
+        np.testing.assert_array_equal(r.scene, q.scene)
+        alpha = r.card_alpha[0] > 0.5
+
+        def lost(poly):
+            mask = np.zeros((H, W), np.uint8)
+            cv2.fillPoly(mask, [np.round(poly * 16).astype(np.int32)], 1, cv2.LINE_8, 4)
+            mask = cv2.dilate(mask, np.ones((3, 3), np.uint8))
+            return int((alpha & (mask == 0)).sum())
+        m = r.crop_map[0]
+        ring = np.concatenate([m[0, :], m[:, -1], m[-1, ::-1], m[::-1, 0]])
+        self.assertEqual(lost(ring), 0)
+        self.assertGreater(lost(r.card_quad[0]), 20)   # what the homography would have cut off
+        # The crop's middle is the same print either way; its edges differ where the card bows.
+        self.assertEqual(r.crop.shape, q.crop.shape)
+
+    def test_crop_mode_is_checked(self):
+        with self.assertRaises(ValueError):
+            render_batch(make_cards(1), seed=1, device="cpu", size=SIZE, crop_mode="nope")
+
+
+class _Counting(list):
+    """A card list that records which items are read."""
+    def __init__(self, items):
+        super().__init__(items)
+        self.reads = []
+
+    def __getitem__(self, k):
+        self.reads.append(k)
+        return list.__getitem__(self, k)
+
+
+@unittest.skipUnless(HAVE, "needs torch, numpy and OpenCV")
+class Streaming(unittest.TestCase):
+    def test_a_chunk_holds_only_the_cards_it_shows(self):
+        B, chunk = 10, 2
+        cards = _Counting(make_cards(B))
+        ov = [{**CLEAN, "pile_count": 1, "background": "paper", "foil": "textured" if k == 3 else "none"} for k in range(B)]
+        uploads, embossed = [], []
+        real_prepare, real_emboss = Rn.prepare_cards, M.emboss_from
+        with mock.patch.object(Rn, "prepare_cards", side_effect=lambda c, d, *a, **k: uploads.append(len(c)) or real_prepare(c, d, *a, **k)), \
+             mock.patch.object(Rn.M, "emboss_from", side_effect=lambda t: embossed.append(t.shape[0]) or real_emboss(t)):
+            r = render_batch(cards, seed=4, device="cpu", size=SIZE, overrides=ov, chunk=chunk)
+        self.assertEqual(len(uploads), B // chunk)
+        self.assertLessEqual(max(uploads), chunk + 1)      # its own cards and the next one, in its pile
+        self.assertEqual(embossed, [1])                    # the one textured foil
+        self.assertLessEqual(len(cards.reads), B + 1)      # each card decoded about once, not per chunk
+        whole = render_batch(make_cards(B), seed=4, device="cpu", size=SIZE, overrides=ov, chunk=B)
+        np.testing.assert_array_equal(r.scene, whole.scene)
+
+    def test_paths_and_a_tensor_stream_too(self):
+        cards = make_cards(3)
+        with tempfile.TemporaryDirectory() as d:
+            paths = []
+            for k, c in enumerate(cards):
+                paths.append(Path(d) / f"c{k}.png")
+                cv2.imwrite(str(paths[-1]), cv2.cvtColor(c, cv2.COLOR_RGB2BGR))
+            a = render_batch(paths, seed=6, device="cpu", size=SIZE, overrides=CLEAN, chunk=1)
+        b = render_batch(cards, seed=6, device="cpu", size=SIZE, overrides=CLEAN, chunk=2)
+        np.testing.assert_array_equal(a.scene, b.scene)
+        t = torch.as_tensor(np.stack(cards)).permute(0, 3, 1, 2).float() / 255
+        c = render_batch(t, seed=6, device="cpu", size=SIZE, overrides=CLEAN, chunk=2)
+        self.assertEqual(c.scene.shape, b.scene.shape)
+
+
+@unittest.skipUnless(HAVE, "needs torch, numpy and OpenCV")
+class Dataset(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+        self.cards = []
+        for k, c in enumerate(make_cards(2)):
+            self.cards.append(str(self.d / f"card{k}.png"))
+            cv2.imwrite(self.cards[-1], cv2.cvtColor(c, cv2.COLOR_RGB2BGR))
+        self.out = self.d / "out"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_cli(self, *extra, count=2):
+        Rn.main([*self.cards, "--out", str(self.out), "--count", str(count), "--size", "64x48", "--work-scale", "1",
+                 "--level", "0", "--device", "cpu", "--seed", "5", *extra])
+
+    def rows(self):
+        return [json.loads(line) for line in (self.out / "labels.jsonl").read_text().splitlines()]
+
+    def test_refuses_a_populated_folder_then_overwrites_it(self):
+        self.run_cli()
+        self.assertEqual([r["id"] for r in self.rows()], [0, 1])
+        with self.assertRaises(SystemExit):
+            self.run_cli()
+        self.assertEqual([r["id"] for r in self.rows()], [0, 1])       # untouched
+        (self.out / "scene_000007.jpg").write_bytes(b"stale")
+        self.run_cli("--overwrite", count=1)
+        self.assertEqual([r["id"] for r in self.rows()], [0])
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["crop_000000.jpg", "labels.jsonl", "scene_000000.jpg"])
+        with self.assertRaises(SystemExit):
+            self.run_cli("--overwrite", "--resume")
+
+    def test_resume_keeps_valid_rows_and_fills_the_gaps(self):
+        self.run_cli(count=3)
+        full = {r["id"]: r for r in self.rows()}
+        lines = (self.out / "labels.jsonl").read_text().splitlines()
+        # A crash: row 1 was never written, row 2's line is torn, an orphan temp file is left behind.
+        (self.out / "labels.jsonl").write_text(lines[0] + "\n" + lines[2][:40])
+        (self.out / ".scene_000002.tmp.jpg").write_bytes(b"partial")
+        self.run_cli("--resume", count=4)
+        rows = self.rows()
+        ids = [r["id"] for r in rows]
+        self.assertEqual(sorted(ids), [0, 1, 2, 3])
+        self.assertEqual(len(ids), len(set(ids)))
+        for r in rows:
+            self.assertTrue((self.out / f"scene_{r['id']:06d}.jpg").is_file())
+            if r["id"] in full:
+                self.assertEqual(r["meta"], full[r["id"]]["meta"])    # the same capture as an unbroken run
+        self.assertFalse(list(self.out.glob(".*.tmp.jpg")))
+
+    def test_a_failed_write_adds_no_row(self):
+        with mock.patch.object(Rn.cv2, "imwrite", return_value=False):
+            with self.assertRaises(RuntimeError):
+                self.run_cli()
+        self.assertEqual((self.out / "labels.jsonl").read_text(), "")
+        self.assertFalse(list(self.out.glob("*.jpg")) + list(self.out.glob(".*.tmp.jpg")))
 
 
 if __name__ == "__main__":

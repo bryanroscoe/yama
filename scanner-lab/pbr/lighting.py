@@ -18,6 +18,7 @@ harmonics (Ramamoorthi and Hanrahan), as radiance an albedo of 1 would send back
 """
 from __future__ import annotations
 
+import functools
 import importlib
 import math
 import os
@@ -117,7 +118,10 @@ class Environment:
         coef = sh * A[None, :, None] / math.pi              # [B, 9, 3]
         basis = _sh_basis(n)                                     # [B, ..., 9]
         shape = basis.shape
-        out = torch.einsum("bnk,bkc->bnc", basis.reshape(shape[0], -1, 9), coef)
+        flat = basis.reshape(shape[0], -1, 9)
+        # One matmul per item rather than one batched call, so an item's light never depends on the rest of
+        # its batch (the chunk size).
+        out = torch.stack([flat[b] @ coef[b] for b in range(shape[0])]) if shape[0] else flat[..., :3] * 0
         return out.reshape(*shape[:-1], 3).clamp(min=0)
 
     def radiance(self, d: torch.Tensor, roughness, occluder=None, index=None) -> torch.Tensor:
@@ -268,6 +272,18 @@ def procedural_environment(rngs, device, kinds=None, size: int = MAP_SIZE, max_k
     base = torch.stack(imgs)
     maps, sh = _prefilter(base, omega, dirs)
     return Environment(maps, sh, *_pack_keys(all_keys, max_keys, device), kinds=names)
+
+
+@functools.lru_cache(maxsize=8)
+def _cached_hdri(path: str, mtime: float) -> np.ndarray:
+    return read_hdri(path)
+
+
+def cached_hdri(path) -> np.ndarray:
+    """`read_hdri`, decoded once per file (and again only if it changes): a batch draws rooms from a few
+    HDRIs over and over. Shared between calls, so don't modify it; the eight most recent stay in memory."""
+    p = str(path)
+    return _cached_hdri(p, os.path.getmtime(p))
 
 
 def read_hdri(path: str) -> np.ndarray:
