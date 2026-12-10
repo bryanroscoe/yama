@@ -260,6 +260,8 @@ export interface PrintSettings {
   roundCorners: boolean;
   /** The project's name and "sheet 2 of 5, fronts" small in the bottom margin. */
   pageLabels: boolean;
+  /** How to turn the sheet over for its backs, printed in the front's margin whenever backs follow. */
+  feedNotes: boolean;
   /**
    * The card back new projects start with (kept in the default profile): "magic" for Magic's own
    * (MAGIC_BACK), an MPC Autofill back by its Drive id, or null for MPC Autofill's first. Bryan, 8
@@ -337,6 +339,7 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   skip: [],
   roundCorners: true,
   pageLabels: true,
+  feedNotes: true,
   cardBack: null,
 };
 
@@ -467,6 +470,7 @@ export function cleanSettings(v: unknown): PrintSettings {
     skip: Array.isArray(o.skip) ? [...new Set(o.skip.filter((x): x is number => typeof x === "number" && Number.isInteger(x) && x >= 0 && x < 400))].sort((a, b) => a - b) : [],
     roundCorners: typeof o.roundCorners === "boolean" ? o.roundCorners : d.roundCorners,
     pageLabels: typeof o.pageLabels === "boolean" ? o.pageLabels : d.pageLabels,
+    feedNotes: typeof o.feedNotes === "boolean" ? o.feedNotes : d.feedNotes,
     cardBack: o.cardBack === "magic" || o.cardBack === "magic-scan" || isDriveId(o.cardBack) ? o.cardBack : null,
   };
 }

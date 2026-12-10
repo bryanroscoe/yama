@@ -402,11 +402,14 @@ first. A project is saved to the account and changes save a moment after each ed
 Redo (Ctrl or Cmd Z).
 
 Since 7 Dec 2026 the builder uses the whole window, laid out like a design tool: the cards and the
-card back on the left, the sheet in the middle and the layout on the right, with the sheet and the
-layout staying in view while the cards scroll. It needs about 1,060 px beside the rail, so from
-about 1180 px wide with the rail slim (as the builder opens) or 1350 px with it full; narrower it
-keeps two columns (cards then layout, the sheet beside them), and a phone shows the sheet first.
-The sheet is sized to fit the window.
+card back on the left, the sheet in the middle and the layout on the right. Since 10 Dec 2026 the
+desktop builder is a viewport-locked workbench with no outer page scroll: each pane scrolls cleanly
+under its fixed heading, the sheet scales to its exact stage box, narrower laptops switch one side
+pane between Cards and Layout instead of stacking Layout under the cards, and phones keep ordinary
+document scroll with the sheet on top. Layout's settings are grouped into five tabs (Sheet, Backs,
+Cutter, Quality, Profiles) with one "?" help button per tab instead of long accordions, and the
+sheet preview renders the exact PDF page orientation, sheet labels, registration marks and turn-over
+feed directions from the same code that writes the PDF.
 
 Since 8 Dec 2026, from Bryan's feedback on picking cards: every picture has a magnifier (in the
 picker, on each card line, on the card back) that opens a close look with + and −, the sharper copy
@@ -482,13 +485,17 @@ said instead of a switch that changed nothing.
   overnight, and what to change, in order, when a cut doesn't go through; each SCM front's
   label (project, date, sheet, template) runs between the marks.
 - **Backs.** The outer cards' backs reach 2 mm further past the sheet's outside edges (Layout,
-  Bleed), so a back that shifts on the second pass through the printer shows no white there. On a
-  sheet whose backs print upside down (landscape on the long edge), the preview and the print
-  dialog say why, and how to put a printed sheet back with no duplex printer. Turned over by hand
-  (other end first), a landscape sheet's backs land behind their fronts upright. Since 9 Dec 2026
-  every front whose backs follow (Fronts and backs, Fronts with backs still to print, the
-  alignment test) says how to turn it in its bottom margin, duplex on the long or short edge too,
-  small enough to fit Letter's 4.7 mm.
+  Sheet), so a back that shifts on the second pass through the printer shows no white there. Turned
+  over by hand (other end first), a landscape sheet prints turned to portrait so backs land behind
+  their fronts upright. Every front whose backs follow (Fronts and backs, Fronts with backs still to
+  print, the alignment test) prints turn-over directions in the margin (falling back to the left or
+  top margin on tight duplex sheets or Cameo 5 Alpha 4-mark sheets), with a switch in Layout → Backs
+  (`Print turn-over directions on fronts`), a warning when a tight margin or 4-mark scan band leaves
+  no room, a direct Duplex alignment test PDF button, and a visual rear-feed flip diagram showing
+  whether the corner square (■) end goes in first or last (also shown in the print dialog and as a
+  one-line cue when previewing Backs). The Silhouette cutting steps in Cutter (folded behind one
+  disclosure) also cover blade depth 5–6 for thick card stock, peeling a sticky mat face-down away
+  from cards so they stay flat, and Cameo 5 Alpha's Electrostatic Mat.
 - **Print profiles.** Save the settings as a named profile with the printer, paper and the
   printer's own settings in your words; use one on a project, update it, or make it the default
   new projects start with.

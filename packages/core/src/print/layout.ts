@@ -258,21 +258,57 @@ export const HAND_NOTE = "TURN THE SHEET OVER, PUT THIS END INTO THE PRINTER FIR
 /** How a front whose backs follow says to turn it, after which page its backs are. */
 export const feedWords = (s: Pick<PrintSettings, "flip">) => (s.flip === "hand" ? HAND_NOTE : `TURN THE SHEET OVER ITS ${s.flip.toUpperCase()} EDGE`);
 
-/**
- * Where a front whose backs follow says how to turn it (feedWords): across the page's bottom as it
- * prints (a turned page's left edge), centred. Turned by hand, that's the end that goes into the
- * printer last, with an arrow pointing at it on either side (Bryan's v6 sheet, 8 Dec 2026).
- * `edge` is that end on the layout, `centre` the note's middle line's distance from it, `half` how
- * far its ink may reach either side of that line, `arrow` an arrow's half size (0 without one),
- * `room` the length the text may take and `box` all it covers (mm). The note stays inside the
- * printer's unprintable edge (MARGIN). Null when the margin there is too thin for 5 pt text, or
- * it's a Cameo 5 Alpha's scan band.
- */
-export function feedNote(g: Grid, s: PrintSettings): { edge: "left" | "bottom"; centre: number; half: number; arrow: number; room: number; box: Rect } | null {
-  if (g.problem || !g.perPage) return null;
-  const edge = turnedToPortrait(g, s) ? "left" : "bottom";
-  const printed = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, "front", s.bleed));
-  const margin = edge === "left" ? Math.min(...printed.map((c) => c.x)) : g.pageH - Math.max(...printed.map((c) => c.y + c.h));
+/** Standard PDF Type 1 Helvetica AFM glyph widths (1/1000 em) for printable ASCII (32..126). */
+const HELVETICA_ASCII = [
+  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, // 32..47
+  556, 556, 556, 556, 556, 556, 556, 556, 556, 556, // 48..57
+  278, 278, 584, 584, 584, 556, 1015, // 58..64
+  667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, // 65..90
+  278, 278, 278, 469, 556, 333, // 91..96
+  556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, // 97..122
+  334, 260, 334, 584, // 123..126
+];
+
+/** Standard PDF Type 1 Helvetica AFM glyph widths (1/1000 em) for Latin-1 (160..255), matching pdfString(). */
+const HELVETICA_LATIN1 = [
+  278, 333, 556, 556, 556, 556, 260, 556, 333, 737, 370, 556, 584, 333, 737, 333, // 160..175
+  400, 584, 333, 333, 333, 556, 537, 278, 333, 333, 365, 556, 834, 834, 834, 611, // 176..191
+  667, 667, 667, 667, 667, 667, 1000, 722, 667, 667, 667, 667, 278, 278, 278, 278, // 192..207
+  722, 722, 778, 778, 778, 778, 778, 584, 778, 722, 722, 722, 722, 667, 667, 611, // 208..223
+  556, 556, 556, 556, 556, 556, 889, 500, 556, 556, 556, 556, 278, 278, 278, 278, // 224..239
+  556, 556, 556, 556, 556, 556, 556, 584, 611, 556, 556, 556, 556, 500, 556, 500, // 240..255
+];
+
+function helveticaCharWidth(ch: string): number {
+  const c = ch.codePointAt(0)!;
+  if (c >= 32 && c <= 126) return HELVETICA_ASCII[c - 32]!;
+  if (c >= 160 && c <= 255) return HELVETICA_LATIN1[c - 160]!;
+  // pdfString() replaces anything outside printable ASCII/Latin-1 with '?' (556).
+  return 556;
+}
+
+/** How wide `text` runs in PDF Helvetica at `size` points, in millimetres. */
+export const helveticaWidth = (text: string, size: number) => ([...text].reduce((w, c) => w + helveticaCharWidth(c), 0) * size * 25.4) / 72 / 1000;
+
+/** Minimum font size (pt) used for the printed turn-over note. */
+const MIN_NOTE_PT = 5;
+
+/** Which margin the front's turn-over note sits in (on the layout, before any turn to portrait). */
+export type FeedEdge = "left" | "bottom" | "top";
+
+/** Placement of the front's turn-over note, mm. */
+export interface FeedNoteBox {
+  edge: FeedEdge;
+  centre: number;
+  half: number;
+  arrow: number;
+  room: number;
+  box: Rect;
+}
+
+/** Try placing the turn-over note along one edge of the layout; null when it doesn't fit or hits a Cameo 5 Alpha scan band. */
+function tryFeedEdge(g: Grid, s: PrintSettings, edge: FeedEdge, printed: Rect[], text: string): FeedNoteBox | null {
+  const margin = edge === "left" ? Math.min(...printed.map((c) => c.x)) : edge === "top" ? Math.min(...printed.map((c) => c.y)) : g.pageH - Math.max(...printed.map((c) => c.y + c.h));
   if (margin < MARGIN + 1.6) return null;
   const centre = Math.min(6, (MARGIN + margin) / 2);
   const half = Math.min(centre - MARGIN, margin - centre);
@@ -282,11 +318,154 @@ export function feedNote(g: Grid, s: PrintSettings): { edge: "left" | "bottom"; 
   const span = Math.min(140, along - 80);
   if (span < 40) return null;
   const room = span - 4 * arrow - 12;
+  if (helveticaWidth(text, MIN_NOTE_PT) > room) return null;
   const depth = centre + Math.max(arrow, Math.min(half, 1.5)) + 0.5;
   const from = (along - span) / 2;
-  const box = edge === "left" ? { x: 0, y: from, w: depth, h: span } : { x: from, y: g.pageH - depth, w: span, h: depth };
+  const box = edge === "left" ? { x: 0, y: from, w: depth, h: span } : edge === "top" ? { x: from, y: 0, w: span, h: depth } : { x: from, y: g.pageH - depth, w: span, h: depth };
   if (inAlphaBands(g, s, box)) return null;
   return { edge, centre, half, arrow, room, box };
+}
+
+/**
+ * Where a front whose backs follow says how to turn it (feedWords): across the page's bottom as it
+ * prints (a turned page's left edge), centred. Turned by hand, that's the end that goes into the
+ * printer last, with an arrow pointing at it on either side (Bryan's v6 sheet, 8 Dec 2026). For a
+ * duplex turn (no arrows), falls back to the left or top margin when the bottom is too tight, too
+ * narrow for `text` at 5 pt, or inside a Cameo 5 Alpha's 4-mark scan band. Null when turned off,
+ * when no candidate margin can hold `text` at 5 pt, or when every candidate hits an Alpha band.
+ */
+export function feedNote(g: Grid, s: PrintSettings, text = `PAGE 2: ${feedWords(s)}`): FeedNoteBox | null {
+  if (!s.feedNotes || g.problem || !g.perPage) return null;
+  const printed = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, "front", s.bleed));
+  const edges: FeedEdge[] = s.flip === "hand" ? [turnedToPortrait(g, s) ? "left" : "bottom"] : ["bottom", "left", "top"];
+  for (const edge of edges) {
+    const fit = tryFeedEdge(g, s, edge, printed, text);
+    if (fit) return fit;
+  }
+  return null;
+}
+
+/** Why the turn-over note won't print on this layout while `feedNotes` is on, or null when it will (or is turned off). */
+export function feedNoteProblem(g: Grid, s: PrintSettings, text = `PAGE 2: ${feedWords(s)}`): string | null {
+  if (!s.feedNotes || g.problem || !g.perPage || feedNote(g, s, text)) return null;
+  const printed = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, "front", s.bleed));
+  const edges: FeedEdge[] = s.flip === "hand" ? [turnedToPortrait(g, s) ? "left" : "bottom"] : ["bottom", "left", "top"];
+  const marginOf = (edge: FeedEdge) => (edge === "left" ? Math.min(...printed.map((c) => c.x)) : edge === "top" ? Math.min(...printed.map((c) => c.y)) : g.pageH - Math.max(...printed.map((c) => c.y + c.h)));
+  const fitsSize = edges.some((edge) => {
+    const margin = marginOf(edge);
+    if (margin < MARGIN + 1.6) return false;
+    const centre = Math.min(6, (MARGIN + margin) / 2);
+    const half = Math.min(centre - MARGIN, margin - centre);
+    const arrow = s.flip === "hand" ? Math.min(2.2, half) : 0;
+    const along = edge === "left" ? g.pageH : g.pageW;
+    const span = Math.min(140, along - 80);
+    return span >= 40 && helveticaWidth(text, MIN_NOTE_PT) <= span - 4 * arrow - 12;
+  });
+  if (fitsSize) {
+    return "Cameo 5 Alpha's 4-mark scan bands cover the margin here, so the turn-over note won't print. Use 3 marks.";
+  }
+  const bestMargin = Math.max(...edges.map(marginOf));
+  if (bestMargin < MARGIN + 1.6) {
+    const where = edges.length === 1 ? (edges[0] === "left" ? "leading-end margin" : "bottom margin") : "margin";
+    return `The ${where} is ${fmt(Math.max(0, bestMargin))} (needs ${fmt(MARGIN + 1.6)} for the turn-over note): lower the bleed or spacing to print it.`;
+  }
+  return "This page is too narrow for the turn-over note to print clear of the corners.";
+}
+
+/** Physical instructions for turning a printed front sheet over to print its backs. */
+export interface FeedGuide {
+  flip: PrintSettings["flip"];
+  /** Duplex binding edge on the physical paper: "short" (other end goes in first) or "long" (same end goes in first). */
+  flipAxis: "short" | "long";
+  /** True when a landscape layout prints turned 90° CCW onto portrait pages. */
+  portraitPdf: boolean;
+  /** True when the PDF itself stays landscape (long/short duplex on a landscape layout). */
+  landscapePdf: boolean;
+  /** True when the fronts carry a solid black corner square (3-mark SCM or custom Silhouette marks). */
+  hasDot: boolean;
+  /** Which corner of the printed PDF front page holds the square mark. */
+  dotCorner: "top-left" | "bottom-left" | null;
+  /** When feeding backs by hand: true = square-mark end goes in first, false = square-mark end goes in last, null = no square or depends on landscape driver rotation. */
+  dotFirst: boolean | null;
+  headline: string;
+  detail: string;
+}
+
+/** Exact physical flip and feed instructions matching the PDF this layout produces. */
+export function feedGuide(g: Grid, s: PrintSettings, noteText?: string): FeedGuide {
+  const portraitPdf = turnedToPortrait(g, s);
+  const portraitLayout = g.pageW <= g.pageH;
+  const landscapePdf = !portraitPdf && !portraitLayout;
+  const hasDot = s.registration === "silhouette" || (s.registration === "scm" && s.scmMarks === 3 && "layout" in scmFor(s));
+  const dotCorner: FeedGuide["dotCorner"] = !hasDot ? null : portraitPdf ? "bottom-left" : "top-left";
+  const flipAxis: FeedGuide["flipAxis"] = s.flip === "long" ? "long" : "short";
+  if (s.flip === "hand") {
+    const dotFirst = !hasDot ? null : portraitPdf;
+    const hasNote = !!feedNote(g, s, noteText);
+    const headline =
+      dotFirst === true
+        ? "Square (■) end goes in first"
+        : dotFirst === false
+          ? hasNote
+            ? "Square (■) end goes in last (arrow end first)"
+            : "Square (■) end goes in last (bottom edge first)"
+          : hasNote
+            ? "Arrow end goes in first"
+            : "Bottom edge goes in first";
+    return {
+      flip: s.flip,
+      flipAxis,
+      portraitPdf,
+      landscapePdf,
+      hasDot,
+      dotCorner,
+      dotFirst,
+      headline,
+      detail: "Hold Page 1 right-side up, turn it left-to-right so the blank side faces you, and drop the bottom edge straight down into the rear feed (duplex off).",
+    };
+  }
+  if (s.flip === "long") {
+    const dotFirst = hasDot && portraitLayout ? true : null;
+    const headline =
+      dotFirst === true
+        ? "Long-edge duplex (rear feed: square (■) end first)"
+        : portraitLayout
+          ? "Long-edge duplex (rear feed: top edge first)"
+          : "Long-edge duplex (rear feed: same leading short end first)";
+    return {
+      flip: s.flip,
+      flipAxis,
+      portraitPdf,
+      landscapePdf,
+      hasDot,
+      dotCorner,
+      dotFirst,
+      headline,
+      detail: portraitLayout
+        ? "Auto duplex: Long-Edge Binding. Rear feed by hand: hold Page 1 right-side up, flip top-to-bottom (blank side facing you), and drop the top edge in first."
+        : "Auto duplex: Long-Edge Binding. Rear feed by hand: hold Page 1 portrait with its leading short edge (the edge that exited first) at the top, flip top-to-bottom so the blank side faces you, and drop that leading edge in first.",
+    };
+  }
+  const dotFirst = hasDot && portraitLayout ? false : null;
+  const headline =
+    dotFirst === false
+      ? "Short-edge duplex (rear feed: square (■) end last)"
+      : portraitLayout
+        ? "Short-edge duplex (rear feed: bottom edge first)"
+        : "Short-edge duplex (rear feed: opposite leading short end first)";
+  return {
+    flip: s.flip,
+    flipAxis,
+    portraitPdf,
+    landscapePdf,
+    hasDot,
+    dotCorner,
+    dotFirst,
+    headline,
+    detail: portraitLayout
+      ? "Auto duplex: Short-Edge Binding. Rear feed by hand: hold Page 1 right-side up, turn left-to-right (blank side facing you), and drop the bottom edge in first."
+      : "Auto duplex: Short-Edge Binding. Rear feed by hand: hold Page 1 portrait with its leading short edge (the edge that exited first) at the top, turn left-to-right so the blank side faces you, and drop the bottom edge in first.",
+  };
 }
 
 /** Whether `r` reaches into the bands a Cameo 5 Alpha scans for Silhouette Card Maker's 4 marks. */

@@ -10,11 +10,14 @@ import {
   cleanSettings,
   DEFAULT_SETTINGS,
   FILL_PAST,
+  feedGuide,
+  feedNote,
+  feedNoteProblem,
   frontCell,
   grid,
   HAND_NOTE,
-  feedNote,
   guideLines,
+  helveticaWidth,
   layoutWarnings,
   MARGIN,
   PAGE_SIZES,
@@ -26,6 +29,7 @@ import {
   scmReach,
   scmAlphaBands,
   scmSettings,
+  sheetChrome,
   sheetPages,
   sheetSizes,
   slotsInAlphaBands,
@@ -545,5 +549,151 @@ describe("a sheet turned over by hand", () => {
       const crosses = Math.max(l.x1, l.x2) > box.x && Math.min(l.x1, l.x2) < box.x + box.w && Math.max(l.y1, l.y2) > box.y && Math.min(l.y1, l.y2) < box.y + box.h;
       expect(crosses).toBe(false);
     }
+  });
+
+  it("can turn turn-over notes off cleanly, and falls back to the left margin on tight duplex sheets", () => {
+    const off = on("letter", "standard", { feedNotes: false });
+    expect(feedNote(grid(off), off)).toBeNull();
+    expect(feedNoteProblem(grid(off), off)).toBeNull();
+    const project = { v: 1 as const, name: "Test", cards: [{ id: "a", name: "A", count: 8, front: null }], back: { src: "mpc" as const, id: "x".repeat(33), dpi: 1200 }, settings: off };
+    expect(sheetPages(project, "duplex", () => null)[0]!.ops.some((o) => o.op === "text" && o.text.includes("TURN THE SHEET"))).toBe(false);
+    expect(alignmentPages(off)[0]!.ops.some((o) => o.op === "text" && o.text.includes("TURN THE SHEET"))).toBe(false);
+
+    // Letter 3 × 3 with 1.5 mm bleed leaves only 3.2 mm at the bottom (< 4.6 mm), but 9.45 mm on the left:
+    // non-hand duplex falls back to the left edge, and the sheet label moves off the left so they never collide.
+    const tightLong: PrintSettings = { ...DEFAULT_SETTINGS, bleed: 1.5, flip: "long" };
+    const tightGrid = grid(tightLong);
+    expect(feedNote(tightGrid, tightLong)?.edge).toBe("left");
+    expect(feedNoteProblem(tightGrid, tightLong)).toBeNull();
+    const tightProj = { v: 1 as const, name: "Tight", cards: [{ id: "a", name: "A", count: 9, front: null }], back: { src: "mpc" as const, id: "x".repeat(33), dpi: 1200 }, settings: tightLong };
+    const tightPlaced = paginate(tightProj.cards, tightLong, tightGrid)[0]!;
+    const chrome = sheetChrome(tightProj, tightPlaced, "front", { sheet: 0, total: 1, mode: "duplex", backPage: 2, made: "2026-12-10" });
+    expect(chrome.note.some((o) => o.op === "text" && o.text === "PAGE 2: TURN THE SHEET OVER ITS LONG EDGE" && o.up)).toBe(true);
+    // Label does not sit on the left edge alongside the note (it moves to top or right, or omits if cramped).
+    const labelText = chrome.label.find((o) => o.op === "text") as Extract<PdfOp, { op: "text" }> | undefined;
+    if (labelText && labelText.up) expect((labelText.x * 25.4) / 72).toBeGreaterThan(tightGrid.pageW / 2);
+
+    // SCM 4-mark landscape on long-edge duplex: bottom is in the Alpha scan band, so feedNote falls back to the left edge.
+    const alphaLong = on("letter", "standard", { scmMarks: 4, flip: "long" });
+    expect(feedNote(grid(alphaLong), alphaLong)?.edge).toBe("left");
+    expect(feedNoteProblem(grid(alphaLong), alphaLong)).toBeNull();
+
+    // When hand-turn can't fit (e.g. tight bottom margin or Alpha 4-mark borderless), feedNoteProblem explains why.
+    const tightHand: PrintSettings = { ...DEFAULT_SETTINGS, bleed: 1.5, flip: "hand" };
+    expect(feedNote(grid(tightHand), tightHand)).toBeNull();
+    expect(feedNoteProblem(grid(tightHand), tightHand)).toMatch(/bottom margin is 3\.2 mm/);
+
+    const alphaBorderless = on("letter", "standard", { scmBorderless: true, scmMarks: 4, flip: "hand" });
+    expect(feedNote(grid(alphaBorderless), alphaBorderless)).toBeNull();
+    expect(feedNoteProblem(grid(alphaBorderless), alphaBorderless)).toMatch(/4-mark scan bands/);
+
+    // Narrow 120 × 200 mm custom sheet on long edge: bottom has only 28 mm text room (too narrow
+    // for the 5 pt note), so feedNote skips bottom and falls back to the 200 mm left margin.
+    const narrowLong: PrintSettings = { ...DEFAULT_SETTINGS, page: "custom", pageW: 120, pageH: 200, columns: 1, rows: 1, flip: "long" };
+    const narrowGrid = grid(narrowLong);
+    expect(feedNote(narrowGrid, narrowLong)?.edge).toBe("left");
+    expect(feedNoteProblem(narrowGrid, narrowLong)).toBeNull();
+
+    // Narrow 120 × 120 mm custom sheet: neither bottom nor left can fit the 5 pt note, so feedNote
+    // is null and feedNoteProblem explains why.
+    const tinyLong: PrintSettings = { ...DEFAULT_SETTINGS, page: "custom", pageW: 120, pageH: 120, columns: 1, rows: 1, flip: "long" };
+    expect(feedNote(grid(tinyLong), tinyLong)).toBeNull();
+    expect(feedNoteProblem(grid(tinyLong), tinyLong)).toMatch(/too narrow/);
+
+    // Wide-glyph label (@ = 1015, Æ = 1000, W = 944) on a 50 mm narrow page fits within actual Helvetica glyph width.
+    const slimPage: PrintSettings = { ...DEFAULT_SETTINGS, page: "custom", pageW: 50, pageH: 120, card: "custom", cardW: 36, cardH: 80, bleed: 0, columns: 1, rows: 1, offsetY: 12, pageLabels: true };
+    for (const name of ["W".repeat(40), "@Æ".repeat(20)]) {
+      const slimProj = { v: 1 as const, name, cards: [{ id: "a", name: "A", count: 1, front: null }], back: null, settings: slimPage };
+      const slimPlaced = paginate(slimProj.cards, slimPage, grid(slimPage))[0]!;
+      const slimChrome = sheetChrome(slimProj, slimPlaced, "front", { sheet: 0, total: 1, mode: "fronts", made: "2026-12-10" });
+      const slimLbl = slimChrome.label.find((o) => o.op === "text") as Extract<PdfOp, { op: "text" }> | undefined;
+      if (slimLbl) {
+        const span = slimLbl.up ? 120 - 16 : 50 - 16;
+        expect(helveticaWidth(slimLbl.text, slimLbl.size)).toBeLessThanOrEqual(span);
+      }
+    }
+    expect(helveticaWidth("@", 72)).toBeCloseTo((1015 / 1000) * 25.4, 3);
+    expect(helveticaWidth("Æ", 72)).toBeCloseTo(25.4, 3);
+    expect(helveticaWidth("ø", 72)).toBeCloseTo((611 / 1000) * 25.4, 3);
+  });
+
+  it("gives exact rear-feed flip instructions and square-mark orientation for every layout and flip mode", () => {
+    // 1. SCM 3-mark Letter 4 × 2 (landscape turned portrait, hand): square is at bottom-left, goes in FIRST.
+    const scm4x2 = on("letter", "standard");
+    expect(feedGuide(grid(scm4x2), scm4x2)).toMatchObject({
+      flip: "hand",
+      flipAxis: "short",
+      portraitPdf: true,
+      hasDot: true,
+      dotCorner: "bottom-left",
+      dotFirst: true,
+      headline: "Square (■) end goes in first",
+    });
+
+    // 2. SCM 3-mark Letter borderless 3 × 3 (portrait, hand): square is at top-left, goes in LAST.
+    const scm3x3 = on("letter", "standard", { scmBorderless: true });
+    expect(feedGuide(grid(scm3x3), scm3x3)).toMatchObject({
+      flip: "hand",
+      flipAxis: "short",
+      portraitPdf: false,
+      hasDot: true,
+      dotCorner: "top-left",
+      dotFirst: false,
+      headline: "Square (■) end goes in last (arrow end first)",
+    });
+    expect(feedGuide(grid(scm3x3), { ...scm3x3, feedNotes: false }).headline).toBe("Square (■) end goes in last (bottom edge first)");
+
+    // 3. Portrait 3-mark on long-edge duplex: square is at top-left, goes in FIRST.
+    const scm3x3Long: PrintSettings = { ...on("letter", "standard", { scmBorderless: true }), flip: "long" };
+    expect(feedGuide(grid(scm3x3Long), scm3x3Long)).toMatchObject({
+      flip: "long",
+      flipAxis: "long",
+      portraitPdf: false,
+      hasDot: true,
+      dotCorner: "top-left",
+      dotFirst: true,
+    });
+
+    // 4. Portrait 3-mark on short-edge duplex: square is at top-left, goes in LAST.
+    const scm3x3Short: PrintSettings = { ...on("letter", "standard", { scmBorderless: true }), flip: "short" };
+    expect(feedGuide(grid(scm3x3Short), scm3x3Short)).toMatchObject({
+      flip: "short",
+      flipAxis: "short",
+      portraitPdf: false,
+      hasDot: true,
+      dotCorner: "top-left",
+      dotFirst: false,
+    });
+
+    // 5. Landscape 3-mark on long/short duplex: dotFirst is null (driver picks CW vs CCW rotation).
+    const scm4x2Long: PrintSettings = { ...on("letter", "standard"), flip: "long" };
+    expect(feedGuide(grid(scm4x2Long), scm4x2Long)).toMatchObject({
+      flip: "long",
+      portraitPdf: false,
+      hasDot: true,
+      dotFirst: null,
+    });
+    const scm4x2Short: PrintSettings = { ...on("letter", "standard"), flip: "short" };
+    expect(feedGuide(grid(scm4x2Short), scm4x2Short)).toMatchObject({
+      flip: "short",
+      portraitPdf: false,
+      hasDot: true,
+      dotFirst: null,
+    });
+
+    // 6. Plain Letter 3 × 3 (no marks) and SCM 4-mark (4 Ls, no square): hasDot is false.
+    const plainHand: PrintSettings = { ...DEFAULT_SETTINGS, flip: "hand" };
+    expect(feedGuide(grid(plainHand), plainHand)).toMatchObject({
+      hasDot: false,
+      dotCorner: null,
+      dotFirst: null,
+      headline: "Arrow end goes in first",
+    });
+    const scm4mark = on("letter", "standard", { scmMarks: 4 });
+    expect(feedGuide(grid(scm4mark), scm4mark)).toMatchObject({
+      hasDot: false,
+      dotCorner: null,
+      dotFirst: null,
+    });
   });
 });

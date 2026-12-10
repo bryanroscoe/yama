@@ -296,15 +296,32 @@ describe("the print builder", () => {
     expect((document.querySelector("[role=dialog] .pp-choice") as HTMLElement).title).toContain("Official Magic card back");
   });
 
-  it("opens the picture picker and the print dialog", async () => {
+  it("opens the picture picker, layout tabs, backs cue and the print dialog with the feed guide", async () => {
     await show("/print/p1");
     await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+    // Switching Layout tabs shows the Backs feed guide and toggle.
+    const layoutBacks = [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent?.trim() === "Backs")!;
+    await act(async () => layoutBacks.click());
+    expect(host.querySelector(".pp-feed-guide")).not.toBeNull();
+    expect(host.textContent).toContain("Print turn-over directions on fronts");
+    // Switching the sheet preview to Backs shows the one-line orientation cue.
+    const sheetBacks = [...host.querySelectorAll<HTMLButtonElement>(".pp-sheet-bar button")].find((b) => b.textContent?.trim() === "Backs")!;
+    await act(async () => sheetBacks.click());
+    expect(host.querySelector(".pp-sheet-cue")?.textContent).toContain("Long-edge duplex");
+    // Compact desktop footer keeps the unofficial notice visible.
+    expect(host.querySelector("footer.pp-credit")?.textContent).toContain("Unofficial fan software");
+
     await act(async () => (host.querySelector(".pp-lines .pp-line-pic") as HTMLButtonElement).click());
     await settled(() => expect(document.body.textContent).toContain("Picture for Sol Ring"));
     expect(document.body.textContent).toContain("Use for every Sol Ring in this project");
     await act(async () => button("Close").click());
     await act(async () => button("Print").click());
     await settled(() => expect(document.body.textContent).toContain("Make the PDF"));
+    // Export dialog shows the visual flip/feed guide when printing backs.
+    await act(async () => button("Fronts and backs").click());
+    expect(document.querySelector("[role=dialog] .pp-feed-guide")).not.toBeNull();
+    const dialogFronts = [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find((b) => b.textContent?.trim() === "Fronts")!;
+    await act(async () => dialogFronts.click());
     // The Delver has no picture yet: the PDF waits for one.
     expect(document.body.textContent).toContain("No picture yet for Delver of Secrets // Insectile Aberration");
     expect(button("Make the PDF").disabled).toBe(true);

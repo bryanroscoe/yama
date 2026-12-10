@@ -7,6 +7,8 @@ import {
   cardCount,
   pictureAt,
   cleanSettings,
+  feedNoteProblem,
+  feedWords,
   grid,
   imagesNeeded,
   missingFaces,
@@ -40,6 +42,7 @@ import { saveFile } from "../download";
 import { useHelper } from "../plan/mpcHelper";
 import { listProfiles, logKey, profilesKey, projectsKey, putLog, type LogEntry, type Profile } from "./api";
 import { newLineId } from "./fill";
+import { FeedGuide } from "./FeedGuide";
 import { getUpload } from "./images";
 import { alignmentPdf, buildPdf, buildZip, cutTemplate, fileName, type Progress, type Report } from "./render";
 import { cutWords, ScmSteps } from "./ScmSteps";
@@ -253,6 +256,9 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   // Cards in a Cameo 5 Alpha's scan bands (4 marks): the scan can pass and the cut still land off.
   const banded = mode !== "backs" ? slotsInAlphaBands(g, s, occupied) : [];
   const sizes = sheetSizes(g, s);
+  const exportSheets = Math.max(1, (pages ?? all).length);
+  const noteText = mode === "duplex" ? `PAGE ${2 * exportSheets}: ${feedWords(s)}` : `BACKS: ${feedWords(s)}`;
+  const feedIssue = mode !== "backs" && (mode === "duplex" || backs.some(Boolean)) ? feedNoteProblem(g, s, noteText) : null;
   const ahead = plan(project, mode, pages ?? undefined);
   // An upload this browser doesn't have can't print: said before anything downloads.
   const [lostUploads, setLostUploads] = useState<string[]>([]);
@@ -363,6 +369,12 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         onChange={setMode}
         disabled={!!busy}
       />
+      {mode !== "fronts" && <FeedGuide settings={s} noteText={noteText} />}
+      {feedIssue && (
+        <p className="small">
+          <StatusPill tone="warn">Check</StatusPill> {feedIssue}
+        </p>
+      )}
       {blankBacks > 0 && (
         <p className="small">
           <StatusPill tone="warn">Check</StatusPill>{" "}

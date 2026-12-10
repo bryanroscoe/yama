@@ -251,7 +251,7 @@ pub const SETTINGS: &[&str] = &[
     "bleed", "bleedFill", "guides", "marginMarks", "guideStyle", "guideColor", "guideWidth", "guideLength", "guidesOnBacks", "registration", "scmMarks", "scmBorderless", "scmClearCorners",
     "registrationInset", "flip", "backRotate", "backOuterBleed", "cutMaterial", "cutDepth", "cutForce", "cutSpeed", "cutPasses", "dfcBacks", "dpi", "upscale",
     "prefer", "imageOrder", "avoidStamp", "coverStamp", "brightness", "contrast", "saturation", "gamma", "pictureQuality", "profileId", "sort", "skip",
-    "roundCorners", "pageLabels", "cardBack",
+    "roundCorners", "pageLabels", "feedNotes", "cardBack",
 ];
 
 /// Settings as stored: Yama's own settings only, each flat, short and plain (numbers, booleans,
