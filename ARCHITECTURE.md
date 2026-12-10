@@ -652,6 +652,15 @@ it.
   and each front says "PAGE n: TURN THE SHEET OVER, PUT THIS END INTO THE PRINTER FIRST" with ▼
   arrows at the end that goes in last (where the margin has room and it isn't an Alpha scan
   band). The PDF asks the dialog for no duplex. Backs carry no marks, as before.
+- **The feed note on every print with backs (9 December 2026).** Bryan: "we're missing the feed
+  instructions when we do the duplex print or any of the prints to print backs". The note was
+  only on sheets turned by hand, and only with 6 mm below the cards, so Letter 3 × 3 (4.7 mm) and
+  every duplex turn went without. Now every front whose backs follow says how to turn it: by hand
+  as above, else "PAGE n: TURN THE SHEET OVER ITS LONG EDGE" (or SHORT; no arrows, as no end
+  goes in first). It sits between the printer's unprintable 3 mm (`MARGIN`) and the cards, its
+  text sized to that band, comma tails included (5 pt at least), so it needs 4.6 mm (`feedNote`).
+  The guides clear its box only when it prints, and a note too long for the end at 5 pt is left
+  off.
 - **The steps.** Open only the `.studio3` template in Studio, never the PDF (it already has the
   cut lines); the printer at High quality, a thick matte paper type, High Speed off, card stock
   from the rear feed; banding (thin lines at regular spacing across the feed) is the printer's

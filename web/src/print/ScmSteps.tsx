@@ -5,7 +5,7 @@
 // registered one, settings too light for card stock, fresh ink lifting on a new mat, the cards'
 // black borders read as marks, backs upside down after turning the sheet by hand, banding, and a
 // cut on a print not yet dry that didn't go through everywhere.
-import { grid, handNote, PAGE_SIZES, SCM_BORDERLESS_INSET, SCM_BORDERLESS_MAT, scmFor, sheetSizes, type PrintSettings } from "@yama/core/print";
+import { feedNote, grid, PAGE_SIZES, SCM_BORDERLESS_INSET, SCM_BORDERLESS_MAT, scmFor, sheetSizes, type PrintSettings } from "@yama/core/print";
 
 const mm = (v: number) => `${Math.round(v * 10) / 10}`;
 
@@ -30,7 +30,7 @@ export function ScmSteps({ s }: { s: PrintSettings }) {
   const paper = s.page === "custom" ? "" : PAGE_SIZES[s.page].label.replace(/ \(.*$/, "");
   const three = s.scmMarks === 3;
   const byHand = s.flip === "hand";
-  const note = handNote(g, s);
+  const note = feedNote(g, s);
   const cut = cutWords(s);
   // Over 12 inches either way, Silhouette Card Maker's template is on a 12 × 24 in mat.
   const bigMat = Math.max(g.pageW, g.pageH) > 304.8 + 0.01;

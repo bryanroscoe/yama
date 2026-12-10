@@ -483,7 +483,10 @@ said instead of a switch that changed nothing.
   Bleed), so a back that shifts on the second pass through the printer shows no white there. On a
   sheet whose backs print upside down (landscape on the long edge), the preview and the print
   dialog say why, and how to put a printed sheet back with no duplex printer. Turned over by hand
-  (other end first), a landscape sheet's backs land behind their fronts upright.
+  (other end first), a landscape sheet's backs land behind their fronts upright. Since 9 Dec 2026
+  every front whose backs follow (Fronts and backs, Fronts with backs still to print, the
+  alignment test) says how to turn it in its bottom margin, duplex on the long or short edge too,
+  small enough to fit Letter's 4.7 mm.
 - **Print profiles.** Save the settings as a named profile with the printer, paper and the
   printer's own settings in your words; use one on a project, update it, or make it the default
   new projects start with.
