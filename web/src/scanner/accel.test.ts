@@ -1,5 +1,28 @@
-import { describe, expect, it } from "vitest";
-import { accelerate, accelLine, cosine, disagreement, ENGINE_WASM, ENGINE_WEBGPU, hardwareAdapter, isAccelReport, notNumbers, PARITY_INT8, textured, type GpuOrt, type SessionLike, type TensorLike } from "./accel";
+import { describe, expect, it, vi } from "vitest";
+import {
+  accelerate,
+  accelLine,
+  cosine,
+  CPU_ONLY_REASON,
+  disagreement,
+  ENGINE_WASM,
+  ENGINE_WEBGPU,
+  ENGINE_WEBGPU_PART,
+  GPU_KEY,
+  hardwareAdapter,
+  isAccelReport,
+  notNumbers,
+  PARITY_FLOAT,
+  PARITY_INT8,
+  saveGpu,
+  savedGpu,
+  textured,
+  type AccelReport,
+  type GpuOrt,
+  type GpuSession,
+  type SessionLike,
+  type TensorLike,
+} from "./accel";
 import { bundleCan } from "./artClient";
 
 /** A tensor as either onnxruntime-web build makes one, counting its disposals. */
@@ -149,6 +172,7 @@ describe("accelerate", () => {
     const g = gpuOf(gpu);
     const { session: s, report } = await accelerate({ cpu, cpuTensor: FakeTensor as never, gpu: g, graph: new Uint8Array(), warm });
     g.lost.forEach((l) => l("out of memory"));
+    await settle();
     expect(report.active).toBe("cpu");
     expect(report.tried.at(-1)!.reason).toBe("the GPU device was lost (out of memory)");
     const runs = gpu.runs;
@@ -163,7 +187,9 @@ describe("hardwareAdapter", () => {
     expect(await hardwareAdapter({ requestAdapter: async () => null })).toEqual({ ok: false, reason: "WebGPU has no adapter here" });
     expect(await hardwareAdapter({ requestAdapter: async () => ({ isFallbackAdapter: true, info: {} }) })).toEqual({ ok: false, reason: "the WebGPU adapter is a software fallback" });
     expect(await hardwareAdapter({ requestAdapter: async () => ({ info: { vendor: "google", architecture: "swiftshader" } }) })).toMatchObject({ ok: false });
-    expect(await hardwareAdapter({ requestAdapter: async () => ({ info: { vendor: "apple", architecture: "common-3" } }) })).toEqual({ ok: true, vendor: "apple" });
+    const apple = { info: { vendor: "apple", architecture: "common-3" } };
+    // The very adapter checked comes back, for the GPU device to be made from (gpuRuntime.ts).
+    expect(await hardwareAdapter({ requestAdapter: async () => apple })).toEqual({ ok: true, vendor: "apple", adapter: apple });
   });
 });
 
@@ -224,5 +250,236 @@ describe("withWebAccel", () => {
     withWebAccel(c, { detector: on("cpu"), embed: on("gpu") });
     expect(c.runtime).toBe(SPEED_WEBGPU);
     expect(c.runtimes).toEqual({ detector: SPEED_RUNTIME, art: SPEED_WEBGPU });
+  });
+});
+
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+/** The GPU build's own tensors, each one made and each one let go counted, to prove none is left. */
+class GpuTensor implements TensorLike {
+  static live = new Set<GpuTensor>();
+  static made = 0;
+  /** Throw when the `failAt`th tensor (counting from now) is made: a feed that can't be built. */
+  static failAt: number | null = null;
+  constructor(
+    readonly type: string,
+    readonly data: unknown,
+    readonly dims: readonly number[],
+  ) {
+    if (GpuTensor.failAt != null && (GpuTensor.failAt -= 1) === 0) throw new Error("out of GPU memory");
+    GpuTensor.made += 1;
+    GpuTensor.live.add(this);
+  }
+  dispose() {
+    GpuTensor.live.delete(this);
+  }
+}
+
+/** A GPU session whose outputs are GpuTensors; `bad`: the second output's data can't be read on its `bad`th run. */
+function gpuSession(answer: () => number[][], opts: { badAt?: number; hangAt?: number } = {}): GpuSession & { runs: number } {
+  const s = {
+    inputNames: ["x", "z"],
+    outputNames: ["a", "b", "c"],
+    runs: 0,
+    async run(): Promise<Record<string, TensorLike>> {
+      s.runs += 1;
+      if (opts.hangAt === s.runs) return new Promise(() => undefined);
+      const [a, b, c] = answer();
+      const out: Record<string, TensorLike> = { a: new GpuTensor("float32", Float32Array.from(a!), [a!.length]), b: new GpuTensor("float32", Float32Array.from(b!), [b!.length]), c: new GpuTensor("float32", Float32Array.from(c!), [c!.length]) };
+      if (opts.badAt === s.runs) {
+        Object.defineProperty(out.b, "data", {
+          get() {
+            throw new Error("buffer mapping failed");
+          },
+        });
+      }
+      return out;
+    },
+    async release() {},
+  };
+  return s;
+}
+
+/** A CPU session of the same three outputs (its tensors are the caller's, not counted). */
+function cpuSession(answer: () => number[][]): SessionLike & { runs: number } {
+  const s = {
+    inputNames: ["x", "z"],
+    outputNames: ["a", "b", "c"],
+    runs: 0,
+    async run(): Promise<Record<string, TensorLike>> {
+      s.runs += 1;
+      const [a, b, c] = answer();
+      return { a: new FakeTensor("float32", Float32Array.from(a!), [a!.length]), b: new FakeTensor("float32", Float32Array.from(b!), [b!.length]), c: new FakeTensor("float32", Float32Array.from(c!), [c!.length]) };
+    },
+  };
+  return s;
+}
+
+function gpuBuild(s: GpuSession, opts: { lostAlready?: string } = {}): GpuOrt & { lose(why: string): void } {
+  const listeners: ((why: string) => void)[] = [];
+  let lost: string | null = opts.lostAlready ?? null;
+  return {
+    vendor: "apple",
+    Tensor: GpuTensor as never,
+    async create() {
+      return s;
+    },
+    onLost(l) {
+      if (lost != null) {
+        const why = lost;
+        queueMicrotask(() => l(why));
+      } else listeners.push(l);
+    },
+    lose(why) {
+      lost = why;
+      listeners.splice(0).forEach((l) => l(why));
+    },
+  };
+}
+
+const three = () => [
+  [1, 2, 3, 4],
+  [0.5, 0.5],
+  [7, 8],
+];
+const warm2 = { x: new FakeTensor("float32", new Float32Array(4), [4]), z: new FakeTensor("float32", new Float32Array(2), [2]) };
+
+describe("the GPU's tensors", () => {
+  it("are every one let go: the warm-up's feeds and outputs, a run's, and a run whose output can't be read", async () => {
+    GpuTensor.live.clear();
+    GpuTensor.made = 0;
+    const g = gpuSession(three, { badAt: 4 });
+    const { session: s, report } = await accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: gpuBuild(g), graph: new Uint8Array(), warm: warm2 });
+    expect(report.active).toBe("gpu");
+    // Two warm runs' outputs and the warm feeds, all gone.
+    expect(GpuTensor.made).toBe(2 + 3 + 3);
+    expect(GpuTensor.live.size).toBe(0);
+    await s.run(warm2);
+    expect(GpuTensor.live.size).toBe(0);
+    // The fourth run's second output throws when read: the first and third still go, and the CPU answers.
+    const out = await s.run(warm2);
+    expect(Array.from(out.a!.data as Float32Array)).toEqual([1, 2, 3, 4]);
+    expect(report.active).toBe("cpu");
+    expect(report.tried.at(-1)!.reason).toBe("failed while running: buffer mapping failed");
+    expect(GpuTensor.live.size).toBe(0);
+  });
+
+  it("a feed that can't be made lets go of those that were, and the CPU answers", async () => {
+    GpuTensor.live.clear();
+    const { session: s, report } = await accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: gpuBuild(gpuSession(three)), graph: new Uint8Array(), warm: warm2 });
+    expect(report.active).toBe("gpu");
+    // The second feed of the next run can't be made.
+    GpuTensor.failAt = 2;
+    const out = await s.run(warm2);
+    GpuTensor.failAt = null;
+    expect(Array.from(out.c!.data as Float32Array)).toEqual([7, 8]);
+    expect(report.active).toBe("cpu");
+    expect(report.tried.at(-1)!.reason).toBe("failed while running: out of GPU memory");
+    expect(GpuTensor.live.size).toBe(0);
+  });
+});
+
+describe("a lost GPU device", () => {
+  it("ends a run under way that would never answer, and the CPU answers it", async () => {
+    const g = gpuSession(three, { hangAt: 3 });
+    const build = gpuBuild(g);
+    const cpu = cpuSession(three);
+    const changes: AccelReport[] = [];
+    const { session: s, report } = await accelerate({ cpu, cpuTensor: FakeTensor as never, gpu: build, graph: new Uint8Array(), warm: warm2, onChange: (r) => changes.push(structuredClone(r)) });
+    expect(report.active).toBe("gpu");
+    const running = s.run(warm2);
+    await settle();
+    build.lose("out of memory");
+    const out = await running;
+    expect(Array.from(out.a!.data as Float32Array)).toEqual([1, 2, 3, 4]);
+    expect(report.active).toBe("cpu");
+    expect(report.tried.filter((t) => !t.ok).map((t) => t.reason)).toEqual(["the GPU device was lost (out of memory)"]);
+    // The worker heard once, so the page can say so.
+    expect(changes).toHaveLength(1);
+    expect(changes[0]!.active).toBe("cpu");
+  });
+
+  it("counts a loss that came before anything listened: the GPU isn't used", async () => {
+    const { session: s, report } = await accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: gpuBuild(gpuSession(three), { lostAlready: "device destroyed" }), graph: new Uint8Array(), warm: warm2 });
+    expect(report.active).toBe("cpu");
+    expect(report.tried[0]).toEqual({ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: "the GPU device was lost (device destroyed)" });
+    expect(s.outputNames).toEqual(["a", "b", "c"]);
+  });
+
+  it("counts a loss that came after the check but before the session was handed over", async () => {
+    const g = gpuSession(three);
+    const build = gpuBuild(g);
+    // Lost as soon as the warm-up's second run is done: the check passed, then the device went.
+    const run = g.run.bind(g);
+    g.run = async (f) => {
+      const out = await run(f);
+      if (g.runs === 2) build.lose("removed");
+      return out;
+    };
+    const { session: s, report } = await accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: build, graph: new Uint8Array(), warm: warm2 });
+    await settle();
+    expect(report.active).toBe("cpu");
+    await s.run(warm2);
+    expect(g.runs).toBe(2);
+  });
+});
+
+describe("the card finder's geometry", () => {
+  const detector = (corners: number[], short: number) => () => [corners, [0, -1], [128, 128], [short]];
+  const corners = [10, 10, 246, 10, 246, 246, 10, 246];
+  it("is checked value by value: corners scaled up, or a size of 100 for 10, fail where a cosine passes", () => {
+    const want = detector(corners, 10)();
+    expect(disagreement(want, detector(corners.map((v) => v * 2), 10)(), PARITY_FLOAT)).toBeNull();
+    expect(disagreement(want, detector(corners.map((v) => v * 2), 10)(), PARITY_FLOAT, true)).toMatch(/^output 0's value 0 is 20, the CPU's 10: more than/);
+    expect(disagreement(want, detector(corners, 100)(), PARITY_FLOAT)).toBeNull();
+    expect(disagreement(want, detector(corners, 100)(), PARITY_FLOAT, true)).toMatch(/^output 3's value 0 is 100, the CPU's 10/);
+    // A GPU's rounding passes: a quarter of a pixel on a 256 px window, a hair on the direction.
+    expect(disagreement(want, [corners.map((v) => v + 0.25), [0.004, -0.999], [128.3, 127.8], [10.1]], PARITY_FLOAT, true)).toBeNull();
+    // An INT8 model is allowed more.
+    const looser = [corners.map((v) => v + 4), [0, -1], [128, 128], [10.4]];
+    expect(disagreement(want, looser, PARITY_FLOAT, true)).not.toBeNull();
+    expect(disagreement(want, looser, PARITY_INT8, true)).toBeNull();
+  });
+
+  it("keeps the CPU when a GPU card finder's corners are off by a scale", async () => {
+    const cpu = cpuSession(() => [corners, [0, -1], [128]]);
+    const gpu = gpuSession(() => [corners.map((v) => v * 2), [0, -1], [128]]);
+    const { report } = await accelerate({ cpu, cpuTensor: FakeTensor as never, gpu: gpuBuild(gpu), graph: new Uint8Array(), warm: warm2, geometry: true });
+    expect(report.active).toBe("cpu");
+    expect(report.tried[0]!.reason).toMatch(/^output 0's value 0 is 20/);
+  });
+});
+
+describe("where the GPU runs", () => {
+  it("says so when WebGPU could take only part of the graph", async () => {
+    const g = Object.assign(gpuSession(three), { partOnCpu: true });
+    const { report } = await accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: gpuBuild(g), graph: new Uint8Array(), warm: warm2 });
+    expect(report.active).toBe("gpu");
+    expect(report.engine).toBe(ENGINE_WEBGPU_PART);
+    expect(report.tried[0]).toMatchObject({ engine: ENGINE_WEBGPU_PART, ok: true, reason: expect.stringContaining("part of it runs on the CPU") });
+  });
+
+  it("tries the GPU by default, and CPU only is a device's explicit choice", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) });
+    try {
+      expect(savedGpu()).toBe(true);
+      // The old opt-in's "on" is the default now.
+      store.set(GPU_KEY, "on");
+      expect(savedGpu()).toBe(true);
+      saveGpu(false);
+      expect(store.get(GPU_KEY)).toBe("cpu");
+      expect(savedGpu()).toBe(false);
+      saveGpu(true);
+      expect(store.has(GPU_KEY)).toBe(false);
+      expect(savedGpu()).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("says CPU only when that's the device's choice", async () => {
+    const { report } = await accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: null, graph: new Uint8Array(), warm: warm2 });
+    expect(report.tried[0]!.reason).toBe(CPU_ONLY_REASON);
   });
 });

@@ -30,8 +30,18 @@ const PADDLE_DIR = existsSync(new URL(`./public/ocr/${paddleVersion()}/rec.onnx`
  * named in index.html by `<meta name="yama-precache">`. The worker saves `precache` as soon as it
  * sees a new shell, so every page works offline, not only the ones already opened; it keeps
  * `files` and the `keep` folders and drops other build code (ARCHITECTURE.md, "Caching and cache
- * busting"). The scanner's WASM and the old .woff fallbacks are listed but not saved up front.
+ * busting"). The scanner's WASM and the old .woff fallbacks are listed but not saved up front, and
+ * so is onnxruntime-web's WebGPU build (`LAZY_GPU_CHUNK`): only a device with a hardware WebGPU
+ * adapter ever loads it, and it's kept once it has.
  */
+/** onnxruntime-web's WebGPU build's chunks (the `yama-ort-webgpu` alias below), by their file name. */
+export const LAZY_GPU_CHUNK = /\/ort\.webgpu[^/]*\.m?js$/;
+
+/** The build's files saved up front: its code, styles and fonts, but not the WebGPU build's chunks. */
+export function eagerPrecache(files: readonly string[]): string[] {
+  return files.filter((f) => /\.(js|css|woff2)$/.test(f) && !LAZY_GPU_CHUNK.test(f));
+}
+
 function precacheList(): Plugin {
   let outDir = "dist";
   return {
@@ -45,7 +55,9 @@ function precacheList(): Plugin {
         .filter((f) => f.startsWith("assets/"))
         .sort()
         .map((f) => `/${f}`);
-      const precache = files.filter((f) => /\.(js|css|woff2)$/.test(f));
+      const precache = eagerPrecache(files);
+      // The WebGPU build must stay listed in `files` (so a session using it keeps it offline) and out of `precache`.
+      if (!files.some((f) => LAZY_GPU_CHUNK.test(f))) throw new Error("The build has no onnxruntime-web WebGPU chunk: LAZY_GPU_CHUNK no longer matches its name");
       const keep = [`/ocr/${OCR_VERSION}/`, ...(PADDLE_DIR ? [`${PADDLE_DIR}/`] : [])];
       const body = JSON.stringify({ precache, files, keep });
       const name = `assets/precache-${createHash("sha256").update(body).digest("hex").slice(0, 16)}.json`;

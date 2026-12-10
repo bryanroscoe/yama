@@ -954,11 +954,14 @@ The plan, the research and the open decisions are in
 
 - **In the app.** A `.tflite` model runs on LiteRT's NPU, then its GPU, then its CPU (`LiteRtRuntime`,
   `AcceleratorChain`). It takes the first tier whose warm-up agrees with the CPU's: a cosine of 0.99,
-  or 0.97 for INT8. An `.onnx` model runs on ONNX Runtime's CPU, as before. Today every model is
+  or 0.97 for INT8; a card finder's corners, direction, centre and size each within a few hundredths
+  of the CPU's scale. An `.onnx` model runs on ONNX Runtime's CPU, as before. Today every model is
   `.onnx`.
-- **In the web view.** "Run the card finder and art model on the GPU" (Scan settings, Models; off by
-  default) gives the card finder, the art model and the look model a WebGPU session where the browser
-  has a hardware adapter. Each is checked the same way, and WASM takes over on any failure.
+- **In the web view.** Unless a device chose "CPU only" (Scan settings, Models), the card finder,
+  the art model and the look model get a WebGPU session where the browser has a hardware adapter.
+  Each is checked the same way (the card finder's corners, direction, centre and size value by
+  value), and WASM takes over on any failure, a lost device included, which Scan settings and the
+  next timing record say at once.
 - **What's recorded.** Scan settings say where each model runs and why not elsewhere. So do the speed
   test (`accel`; `runtime` `webgpu`) and the timing records (`accel_detector`, `accel_art` and
   `accel_look`, as `tier:engine`).

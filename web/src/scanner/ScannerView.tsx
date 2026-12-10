@@ -1448,9 +1448,11 @@ function ScannerScreen({
     const ranOn = (r: AccelReport | null | undefined) => (r ? `${r.active}:${r.engine}`.slice(0, 48) : undefined);
     const ranModels = fm?.models ?? modelsNow();
     const nativeAccel = nativeCam.current?.finderStatus()?.accel;
-    const accelDetector = ranOn(ranModels.detector?.endsWith("-native") ? nativeAccel?.finder : webAccelRef.current?.detector);
-    const accelArt = ranOn(ranModels.art?.endsWith("-native") ? nativeAccel?.art : webAccelRef.current?.embed);
-    const accelLook = ranOn(webAccelRef.current?.look);
+    // The workers' reports as they stand now (a GPU session that handed back to the CPU says so at once).
+    const webNow = artRef.current?.accelNow?.() ?? webAccelRef.current;
+    const accelDetector = ranOn(ranModels.detector?.endsWith("-native") ? nativeAccel?.finder : webNow?.detector);
+    const accelArt = ranOn(ranModels.art?.endsWith("-native") ? nativeAccel?.art : webNow?.embed);
+    const accelLook = ranOn(webNow?.look);
     if (accelDetector) timing.detail.accel_detector = accelDetector;
     if (accelArt) timing.detail.accel_art = accelArt;
     if (accelLook) timing.detail.accel_look = accelLook;
@@ -2122,8 +2124,14 @@ function ScannerScreen({
       }
       if (cancelled) return art?.dispose();
       artRef.current = art;
-      webAccelRef.current = null;
-      setWebAccel(null);
+      webAccelRef.current = art?.accelNow?.() ?? null;
+      setWebAccel(webAccelRef.current);
+      // Kept up to date as the workers say (the art model's, the card finder's and the look's); dispose stops it.
+      art?.onAccel?.((a) => {
+        if (cancelled || artRef.current !== art) return;
+        webAccelRef.current = a;
+        setWebAccel(a);
+      });
       void art?.accel?.().then((a) => {
         if (cancelled || artRef.current !== art) return;
         webAccelRef.current = a;
@@ -5242,7 +5250,7 @@ function ScannerScreen({
           hide={identityOnly ? ["look"] : []}
           onChoose={(slot, id) => saveModel(slot, id)}
           gpu={
-            mode === "art" || gpuOn
+            mode === "art" || !gpuOn
               ? {
                   on: gpuOn,
                   lines: { detector: accelLine(webAccel?.detector), art: accelLine(webAccel?.embed), look: accelLine(webAccel?.look) },

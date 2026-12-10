@@ -3,8 +3,10 @@
 Status: In progress, 10 Dec 2026. The fallback chains are built: NPU, then GPU, then CPU in the
 Android app (LiteRT), and WebGPU, then WASM in the web view. Each model is checked against the CPU
 before it runs. Today's models still run on the CPU everywhere: they are `.onnx` files, and the
-app's NPU and GPU need `.tflite` ones. The web GPU tier is off until a device turns it on. Nothing
-has been timed on a real phone or a real WebGPU browser yet. Five decisions wait on Bryan ("Open
+app's NPU and GPU need `.tflite` ones. The web GPU tier is tried by default wherever a browser has
+a hardware WebGPU adapter, with "CPU only" in Scan settings to turn it off (Bryan's ask: "attempt
+to do all and let us know which one it's working on"; review of #286, 10 Dec 2026). Nothing has
+been timed on a real phone or a real WebGPU browser yet. Four decisions wait on Bryan ("Open
 decisions").
 
 This follows the scanner plans ([scanner-models.md](scanner-models.md), 21 Nov 2026: "the phone's
@@ -18,7 +20,7 @@ must look like to use any of it.
 |---|---|---|---|
 | Android app, a `.onnx` model (every model now) | ONNX Runtime CPU | CPU | ONNX Runtime for Android is CPU-only here. NNAPI is deprecated ("Pixel TPU audit"). |
 | Android app, a `.tflite` model | LiteRT NPU, then LiteRT GPU, then LiteRT CPU | — | No `.tflite` model exists yet ("v2 models"). |
-| Web view or browser, the card finder, art model and look model | WebGPU, then WASM | WASM | WebGPU is off by default (open decision 1). When it's on, it needs a hardware adapter. |
+| Web view or browser, the card finder, art model and look model | WebGPU, then WASM | WebGPU where it passes, else WASM | Tried by default where the browser has a hardware adapter; "CPU only" in Scan settings turns it off. |
 
 Every tier that was tried shows up in three places, with why it wasn't used:
 
@@ -39,8 +41,11 @@ The app and the web view report the same shape:
   CPU while reporting the NPU.
 - **A warm-up parity check against the CPU.** The CPU's session loads first and runs a made-up
   input twice, and the second run is timed. Each accelerator then runs the same input. It is kept
-  only if every output is a number and each output's cosine with the CPU's is at least **0.99**
-  (FP32 or FP16 models) or **0.97** (INT8: a file whose name says `int8`). The inputs are:
+  only if every output is a number and agrees with the CPU's. An embedding's cosine with the
+  CPU's must be at least **0.99** (FP32 or FP16 models) or **0.97** (INT8: a file whose name says
+  `int8`). The card finder's outputs (`quad`, `up`, `centre`, `short`) are geometry, which a cosine
+  can't judge (corners scaled up, or a size of 100 against 10, point the same way): each value must
+  be within 0.05 plus 2% of that output's largest CPU value (5% for INT8). The inputs are:
   - in the app, `CardWarp.pattern`, the same scene as the parity fixture;
   - in the web view, `accel.textured`, a fixed pseudo-random texture, so no output is all zeros.
 
@@ -49,11 +54,15 @@ The app and the web view report the same shape:
   - a run that throws;
   - an output with NaN or infinity;
   - the web GPU device being lost, which is how iOS Safari's WebKit reports running out of memory.
+    A loss mid-run ends that run's wait at once, and a loss before the session was handed over
+    still counts.
 
   Every later run then goes to the CPU for the rest of the session. The trail records it:
-  "failed while running: …", "gave NaN while running", "the GPU device was lost (…)".
-- **Tensors are released.** In the web view, every tensor handed to or read from the GPU session is
-  `.dispose()`d once copied. The app's LiteRT buffers are closed together with their model.
+  "failed while running: …", "gave NaN while running", "the GPU device was lost (…)". The worker
+  tells the page as it happens, so Scan settings and the next timing record say the CPU.
+- **Tensors are released.** In the web view, every tensor made for or read from the GPU session is
+  `.dispose()`d on every path: the warm-up's, a feed half made, and every output even when reading
+  one throws. The app's LiteRT buffers are closed together with their model.
 
 ## The Android app: LiteRT
 
@@ -115,7 +124,9 @@ for Play's model-delivery service, which Yama doesn't use. The app's manifest re
   gives NaN is listed with its reason, and the next is tried.
 - `NativeFinder` and `ScannerCameraPlugin` take `.tflite` beside `.onnx`. A file kept under
   `<name>-<12 hex>.tflite` loads through `LiteRtDetector` or `LiteRtEmbedder`, and an `.onnx` file
-  through `OrtDetector` or `OrtEmbedder` as before. Both report through `status()`.
+  through `OrtDetector` or `OrtEmbedder` as before. Both report through `status()`. Which runtime
+  loads a card finder is decided by the model's own file name (and a `TFL3` file's magic bytes),
+  never by the plugin's cache id, which ends in `|<shortSide>` (review of #286).
 - **The bridge:**
   - `ScannerCamera.accelerators()` returns
     `{litert, reason?, vendor, available: ["npu", "gpu", "cpu"], finder, art}`.
@@ -152,25 +163,31 @@ accelerator.
 
 ## The web view: WebGPU, then WASM
 
-- **The switch.** Scan settings, Models: "Run the card finder and art model on the GPU where this
-  browser has one (WebGPU)". It is per device, off by default, and takes effect the next time the
-  scanner starts.
-- **When it's on:**
+- **The switch.** Scan settings, Models: "CPU only". Unticked by default, so every device tries the
+  GPU and says which one each model runs on; ticked, nothing more downloads or compiles. It is per
+  device and takes effect the next time the scanner starts.
+- **Unless it's ticked:**
   - The art worker and the look worker call `loadGpuOrt()` (`gpuRuntime.ts`).
   - That first asks for a WebGPU adapter. It refuses one flagged `isFallbackAdapter`, or one that
     names a software renderer: SwiftShader, llvmpipe, lavapipe, Microsoft Basic Render.
   - It then loads onnxruntime-web 1.31.1's WebGPU build. That runtime is the print upscaler's pinned
     copy (`ortWebgpu.ts`): 28.7 MB, fetched once from jsDelivr, checked by SHA-256, and cached as
-    `yama-upscale-v1`.
+    `yama-upscale-v1`. The build's own JavaScript chunk is kept by the service worker once fetched
+    but not saved up front, so a browser without WebGPU never downloads it.
+  - The GPU device is made from that checked adapter and handed to onnxruntime-web
+    (`env.webgpu.adapter`, `env.webgpu.device`), so its sessions run there and not on an adapter of
+    its own choosing; the device's loss is watched from the start.
 - **Each model.** The card finder and the art model go through `recognizer.ts`'s
   `extras.accelerate`; the look model through `look.worker.ts`. Each gets its WASM session as
   before, then a WebGPU one. The WebGPU session is kept only if it passes the parity check.
-- **Off, or no adapter.** Nothing more downloads or compiles, and the WASM session runs as before.
-  Single-threaded WASM stays the zero-download fallback in every case.
+- **CPU only, or no adapter.** Nothing more downloads or compiles, and the WASM session runs as
+  before. Single-threaded WASM stays the zero-download fallback in every case.
 - **What the server is told.** The device says `webgpu` in `GET /api/scan/bundle?can=` only when
-  the switch is on and a hardware adapter is there (`artClient.bundleCan`).
-- **The limit.** onnxruntime-web quietly runs operators its WebGPU backend lacks on the CPU. So a
-  graph can be "on the GPU" in part. The parity check and the recorded timings are how that shows.
+  it hasn't chosen CPU only and a hardware adapter is there (`artClient.bundleCan`).
+- **Part on the CPU.** onnxruntime-web would quietly run operators its WebGPU backend lacks on its
+  CPU. Each graph is compiled first with that fallback off (`session.disable_cpu_ep_fallback`), so
+  `onnxruntime-web-webgpu` means all of it runs on the GPU. A graph that needs the CPU for part is
+  compiled again with it on and reported as `onnxruntime-web-webgpu+cpu`, with that reason.
 
 **Which browsers have WebGPU, from their release notes:**
 
@@ -288,19 +305,15 @@ A model meant to run on the NPU or GPU should keep to these:
 
 ## Open decisions for Bryan
 
-1. **Turn WebGPU on by default?** Today it's opt-in. The first use downloads 28.7 MB, which the
-   print upscaler shares, and no phone has timed it. On the Mac the faster models gained little
-   from it (scanner-models.md). Recommendation: leave it opt-in until a speed test on the Pixel and
-   an iPhone shows a gain.
-2. **Apply for the Tensor beta?** See the steps above. Recommendation: not yet. The GPU tier needs
+1. **Apply for the Tensor beta?** See the steps above. Recommendation: not yet. The GPU tier needs
    no sign-up, and the TPU is likely closed to a sideloaded app anyway.
-3. **Make v2 models in `.tflite`?** That means a `litert-torch` export of the card finder and the
+2. **Make v2 models in `.tflite`?** That means a `litert-torch` export of the card finder and the
    art network (crops in, warp outside), FP16 and INT8, each with an `.onnx` twin for the web view.
    This is the step that lets the app's GPU and NPU tiers actually run.
-4. **How a `.tflite` option falls back on the web.** Either list it to app devices only (`needs`
+3. **How a `.tflite` option falls back on the web.** Either list it to app devices only (`needs`
    includes `tflite`, and the web view keeps the `.onnx` default), or pair each `.tflite` option
    with an `.onnx` twin the web view runs.
-5. **Keep the x86_64 LiteRT library?** It adds 3.4 MB to every APK, and only the emulator uses it.
+4. **Keep the x86_64 LiteRT library?** It adds 3.4 MB to every APK, and only the emulator uses it.
 
 ## Evidence
 

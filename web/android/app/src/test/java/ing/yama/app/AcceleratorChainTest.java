@@ -215,4 +215,74 @@ public class AcceleratorChainTest {
         assertFalse(LiteRtRuntime.isTflite("corners-0123456789ab.onnx"));
         assertTrue(LiteRtRuntime.isInt8("whole-v2-int8.tflite"));
     }
+
+    /** A card finder's four outputs (quad, up, centre, short) on a 256 px window. */
+    static float[][] finder(float scale, float shortSide) {
+        float[] quad = { 10, 10, 246, 10, 246, 246, 10, 246 };
+        for (int k = 0; k < quad.length; k++) quad[k] *= scale;
+        return new float[][] { quad, { 0f, -1f }, { 128f, 128f }, { shortSide } };
+    }
+
+    /** A tier answering a card finder's outputs. */
+    static AcceleratorChain.Tier finderTier(String tier, float[][] out) {
+        return new AcceleratorChain.Tier() {
+            @Override
+            public String tier() {
+                return tier;
+            }
+
+            @Override
+            public String engine() {
+                return "litert-" + tier;
+            }
+
+            @Override
+            public AcceleratorChain.Runner open() {
+                return new AcceleratorChain.Runner() {
+                    @Override
+                    public float[][] run(Object[] inputs) {
+                        float[][] copy = new float[out.length][];
+                        for (int k = 0; k < out.length; k++) copy[k] = out[k].clone();
+                        return copy;
+                    }
+
+                    @Override
+                    public void close() {}
+                };
+            }
+        };
+    }
+
+    @Test
+    public void aCardFindersGeometryIsCheckedValueByValueNotByCosine() throws Exception {
+        float[][] want = finder(1f, 10f);
+        // Corners scaled up, or a size of 100 where the CPU says 10: a cosine passes both.
+        assertNull(AcceleratorChain.disagreement(want, finder(2f, 10f), AcceleratorChain.PARITY_FLOAT));
+        assertNull(AcceleratorChain.disagreement(want, finder(1f, 100f), AcceleratorChain.PARITY_FLOAT));
+        assertTrue(AcceleratorChain.disagreement(want, finder(2f, 10f), AcceleratorChain.PARITY_FLOAT, true).startsWith("output 0's value 0 is 20.0000, the CPU's 10.0000"));
+        assertTrue(AcceleratorChain.disagreement(want, finder(1f, 100f), AcceleratorChain.PARITY_FLOAT, true).startsWith("output 3's value 0 is 100.0000"));
+        // A GPU's rounding passes: a quarter of a pixel, a hair on the direction.
+        float[][] near = finder(1f, 10.1f);
+        for (int k = 0; k < near[0].length; k++) near[0][k] += 0.25f;
+        near[1][0] = 0.004f;
+        assertNull(AcceleratorChain.disagreement(want, near, AcceleratorChain.PARITY_FLOAT, true));
+        // An INT8 model is allowed more.
+        float[][] looser = finder(1f, 10.4f);
+        for (int k = 0; k < looser[0].length; k++) looser[0][k] += 4f;
+        assertTrue(AcceleratorChain.disagreement(want, looser, AcceleratorChain.PARITY_FLOAT, true) != null);
+        assertNull(AcceleratorChain.disagreement(want, looser, AcceleratorChain.PARITY_INT8, true));
+    }
+
+    @Test
+    public void aGpuCardFinderOffByAScaleIsRefused() throws Exception {
+        AcceleratorStatus s = new AcceleratorStatus(null);
+        try (AcceleratorChain c = AcceleratorChain.choose(s, Arrays.asList(finderTier("gpu", finder(2f, 10f))), finderTier("cpu", finder(1f, 10f)), WARM, AcceleratorChain.PARITY_FLOAT, true, () -> (tick += 2_000_000))) {
+            assertEquals(AcceleratorStatus.CPU, s.active());
+            assertTrue(s.tried().get(0).reason.startsWith("output 0's value 0 is 20.0000"));
+        }
+        AcceleratorStatus agrees = new AcceleratorStatus(null);
+        try (AcceleratorChain c = AcceleratorChain.choose(agrees, Arrays.asList(finderTier("gpu", finder(1f, 10f))), finderTier("cpu", finder(1f, 10f)), WARM, AcceleratorChain.PARITY_FLOAT, true, () -> (tick += 2_000_000))) {
+            assertEquals(AcceleratorStatus.GPU, agrees.active());
+        }
+    }
 }

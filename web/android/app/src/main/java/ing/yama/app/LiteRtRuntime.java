@@ -181,9 +181,10 @@ final class LiteRtRuntime {
     /**
      * Compile `file` on this phone's best tier that agrees with the CPU on `warm` (inputs in `in`'s
      * order), NPU then GPU then CPU, and report every tier tried. `int8`: the model is quantised to
-     * INT8, so its parity floor is 0.97 rather than 0.99. Throws when even the CPU can't run it.
+     * INT8, so its parity floor is 0.97 rather than 0.99. `geometry`: a card finder's outputs,
+     * checked value by value (AcceleratorChain.GEOMETRY_ABS). Throws when even the CPU can't run it.
      */
-    static AcceleratorChain load(File file, String nativeLibDir, String[] in, String[] out, Object[] warm, boolean int8) throws Exception {
+    static AcceleratorChain load(File file, String nativeLibDir, String[] in, String[] out, Object[] warm, boolean int8, boolean geometry) throws Exception {
         String why = unavailable(nativeLibDir);
         if (why != null) throw new IllegalStateException(why);
         String vendor = vendor();
@@ -199,7 +200,7 @@ final class LiteRtRuntime {
         tiers.add(tier(AcceleratorStatus.NPU, ENGINE_NPU, Accelerator.NPU, file, nativeLibDir, in, out, npuSkip));
         tiers.add(tier(AcceleratorStatus.GPU, ENGINE_GPU, Accelerator.GPU, file, nativeLibDir, in, out, gpuSkip));
         AcceleratorChain.Tier cpu = tier(AcceleratorStatus.CPU, ENGINE_CPU, Accelerator.CPU, file, nativeLibDir, in, out, null);
-        AcceleratorChain chain = AcceleratorChain.choose(status, tiers, cpu, warm, int8 ? AcceleratorChain.PARITY_INT8 : AcceleratorChain.PARITY_FLOAT, System::nanoTime);
+        AcceleratorChain chain = AcceleratorChain.choose(status, tiers, cpu, warm, int8 ? AcceleratorChain.PARITY_INT8 : AcceleratorChain.PARITY_FLOAT, geometry, System::nanoTime);
         android.util.Log.i("YamaAccel", file.getName() + ": " + status.line());
         return chain;
     }

@@ -42,7 +42,7 @@ final class LiteRtEmbedder implements ArtReader {
         float[] quad = { 5, 5, 255, 5, 255, 355, 5, 355 };
         float[] warm = batch == 0 ? CardWarp.whole(scene, 0, w, h, quad, CardWarp.WHOLE, false, null) : batch == 1 ? CardWarp.cutsOf(scene, 0, w, h, quad, new int[] { 0 }) : CardWarp.cuts(scene, 0, w, h, quad, null);
         String[] in = { batch == 0 ? CARD : CROPS };
-        AcceleratorChain chain = LiteRtRuntime.load(file, nativeLibDir, in, OUT, new Object[] { warm }, LiteRtRuntime.isInt8(file.getName()));
+        AcceleratorChain chain = LiteRtRuntime.load(file, nativeLibDir, in, OUT, new Object[] { warm }, LiteRtRuntime.isInt8(file.getName()), false);
         LiteRtEmbedder e = new LiteRtEmbedder(chain, batch);
         try {
             float[] out = e.embed(scene, w, h, quad, batch == 0 ? null : new long[] { 0 });

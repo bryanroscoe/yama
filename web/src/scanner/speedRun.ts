@@ -15,6 +15,7 @@ import { defaultOption, modelsOf, running, savedModels, type DeviceCan, type Mod
 import { finderKey, loadNativeArt, loadNativeFinder, nativeCameraAvailable, nativeEmbed, nativeFind, nativeFinderAbility, nativeAccelerators, NATIVE_GONE, savedNativeCamera, unloadNativeArt, type NativeFound } from "./nativeCamera";
 import { NATIVE_RUNTIME, nativeId, nativeWanted, savedNative } from "./nativeModels";
 import type { Recognition, RemoteEmbed } from "./recognizer";
+import { savedGpu } from "./accel";
 import { cachedFile } from "./scanCache";
 import {
   captureEnv,
@@ -526,6 +527,14 @@ async function appVersion(): Promise<SpeedEnv["app"]> {
   return { web: BUILD_COMMIT, built: BUILD_TIME, native };
 }
 
+/**
+ * The look timer's model request: `option` loaded without touching the printings' cache, and on
+ * the GPU as this device's scanner would run it (`gpu`, unless it chose "CPU only"; accel.ts).
+ */
+export function lookTimerModel(option: ModelOption, id: number, base: string, gpu = savedGpu()): Extract<LookWorkerRequest, { type: "model" }> {
+  return { type: "model", id, url: new URL(option.file!, base).href, bytes: option.bytes ?? 0, cache: false, gpu };
+}
+
 /** A look worker that loads `option` without touching the printings' cache, for timing; `signal` ends it. */
 function startLookTimer(option: ModelOption, signal?: AbortSignal): Promise<LookTimer> {
   const w = new Worker(new URL("./look.worker.ts", import.meta.url), { type: "module" });
@@ -558,7 +567,7 @@ function startLookTimer(option: ModelOption, signal?: AbortSignal): Promise<Look
       w.postMessage(m, transfer);
     });
   const base = API_BASE || location.origin;
-  return ask({ type: "model", id: nextId++, url: new URL(option.file!, base).href, bytes: option.bytes ?? 0, cache: false }).then((r) => {
+  return ask(lookTimerModel(option, nextId++, base)).then((r) => {
     if (r.error) {
       signal?.removeEventListener("abort", onStop);
       fail(r.error);

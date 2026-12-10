@@ -266,7 +266,7 @@ final class NativeFinder {
     void loadArt(String key, byte[] model, File file, String nativeLibDir) throws Exception {
         long t0 = System.nanoTime();
         ArtReader e;
-        if (LiteRtRuntime.isTflite(key)) {
+        if (isTfliteModel(key, model)) {
             if (file == null) throw new IllegalArgumentException("A .tflite model is read from its file");
             e = LiteRtEmbedder.load(file, nativeLibDir);
         } else e = OrtEmbedder.load(model);
@@ -454,22 +454,58 @@ final class NativeFinder {
      * finder's).
      */
     void load(String key, byte[] model, CardFinder.Constants c, int shortSide) throws Exception {
-        load(key, model, c, shortSide, null, null);
+        load(key, key, model, c, shortSide, null, null);
+    }
+
+    /** How a card finder's file is compiled: LiteRT for a `.tflite` one, ONNX Runtime for an `.onnx` one. */
+    interface Runtimes {
+        CardFinder.Detector liteRt(File file, String nativeLibDir, int size) throws Exception;
+
+        CardFinder.Detector ort(byte[] model, int size) throws Exception;
+    }
+
+    /** The real runtimes. */
+    static final Runtimes RUNTIMES = new Runtimes() {
+        @Override
+        public CardFinder.Detector liteRt(File file, String nativeLibDir, int size) throws Exception {
+            return LiteRtDetector.load(file, nativeLibDir, size);
+        }
+
+        @Override
+        public CardFinder.Detector ort(byte[] model, int size) throws Exception {
+            return OrtDetector.load(model, size);
+        }
+    };
+
+    /** The runtimes this finder compiles with (tests hand in fakes). */
+    Runtimes runtimes = RUNTIMES;
+
+    /**
+     * True when a card finder is a LiteRT model: its file is named `.tflite`, or its bytes carry
+     * TFLite's `TFL3` identifier (bytes 4 to 7 of the FlatBuffer). Never decided by a cache id,
+     * which carries the constants and frame size after the name (`…|256`; review of #286).
+     */
+    static boolean isTfliteModel(String modelName, byte[] model) {
+        if (LiteRtRuntime.isTflite(modelName)) return true;
+        return model != null && model.length >= 8 && model[4] == 'T' && model[5] == 'F' && model[6] == 'L' && model[7] == '3';
     }
 
     /**
-     * As {@link #load(String, byte[], CardFinder.Constants, int)}, a `.tflite` finder (`key`) read
-     * from `file` and run by LiteRT on the phone's best tier, its NPU runtimes in `nativeLibDir`.
+     * Compile `modelName`'s card finder for these constants and run it under `id` (the cache
+     * identity: the name with the constants and `shortSide`), replacing any other. A `.tflite`
+     * finder is read from `file` and run by LiteRT on the phone's best tier, its NPU runtimes in
+     * `nativeLibDir`; an `.onnx` one by ONNX Runtime from `model`. The runtime is chosen by the
+     * model's own name and bytes, never by `id`.
      */
-    void load(String key, byte[] model, CardFinder.Constants c, int shortSide, File file, String nativeLibDir) throws Exception {
+    void load(String id, String modelName, byte[] model, CardFinder.Constants c, int shortSide, File file, String nativeLibDir) throws Exception {
         long t0 = System.nanoTime();
         // Compiled outside the lock: the page's status and the camera's start and stop don't wait on it.
         CardFinder.Detector d;
-        if (LiteRtRuntime.isTflite(key)) {
+        if (isTfliteModel(modelName, model)) {
             if (file == null) throw new IllegalArgumentException("A .tflite model is read from its file");
-            d = LiteRtDetector.load(file, nativeLibDir, c.detInput);
-        } else d = OrtDetector.load(model, c.detInput);
-        use(key, d, c, shortSide);
+            d = runtimes.liteRt(file, nativeLibDir, c.detInput);
+        } else d = runtimes.ort(model, c.detInput);
+        use(id, d, c, shortSide);
         loadMs = (System.nanoTime() - t0) / 1e6;
     }
 

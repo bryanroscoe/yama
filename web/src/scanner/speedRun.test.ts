@@ -5,7 +5,7 @@ import type { ArtRecognizer, BundleInfo } from "./artClient";
 import type { ModelChoices, ModelOption } from "./models";
 import type { Recognition } from "./recognizer";
 import { FRAMES_PER_CARD, SPEED_CARDS, speedSummary, type SpeedCard } from "./speed";
-import { lookToTime, runSpeedTest, speedConfigs, type SpeedDeps, type SpeedProgress } from "./speedRun";
+import { lookTimerModel, lookToTime, runSpeedTest, speedConfigs, type SpeedDeps, type SpeedProgress } from "./speedRun";
 import { modelsOf } from "./models";
 
 const V = "gallery-20261106T183001884398Z";
@@ -481,5 +481,15 @@ describe("a speed test", () => {
     expect(r.configs).toHaveLength(1);
     expect(r.configs[0]!.error).toContain("pictures");
     expect(r.look).toBeNull();
+  });
+});
+
+describe("the look timer's model", () => {
+  it("loads the look model on the GPU as the device's scanner would, and keeps the printings' cache", () => {
+    const option = { id: "look-v1", label: "Look", note: "", file: "/scan-bundle/v/look.onnx", bytes: 9 } as ModelOption;
+    expect(lookTimerModel(option, 3, "https://yama.ing", true)).toEqual({ type: "model", id: 3, url: "https://yama.ing/scan-bundle/v/look.onnx", bytes: 9, cache: false, gpu: true });
+    expect(lookTimerModel(option, 4, "https://yama.ing", false).gpu).toBe(false);
+    // Nothing chosen (or no storage): the GPU is tried, the default.
+    expect(lookTimerModel(option, 5, "https://yama.ing").gpu).toBe(true);
   });
 });

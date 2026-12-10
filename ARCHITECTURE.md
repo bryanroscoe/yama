@@ -4423,16 +4423,21 @@ Decided:
   unused, and its foreground-service permissions are removed from the manifest.
 - **A model runs on the first tier that agrees with the CPU.** In the app: NPU, then GPU, then CPU
   (`AcceleratorChain`). In the web view: WebGPU, then WASM (`accel.ts`). A tier is kept only if its
-  warm-up has no NaN and a cosine of at least 0.99 with the CPU's (0.97 for INT8). A failure, a NaN
-  or a lost GPU device later hands every run to the CPU for the rest of the session. Every tier tried
+  warm-up has no NaN and a cosine of at least 0.99 with the CPU's (0.97 for INT8); a card finder's
+  corners, direction, centre and size are checked value by value instead, within 0.05 plus 2% of
+  each output's scale (5% for INT8). A failure, a NaN or a lost GPU device later (even mid-run)
+  hands every run to the CPU for the rest of the session, and the page hears it at once. Every tier tried
   shows, with why not, in Scan settings, the speed test (report version 3) and the timing records.
   LiteRT's own silent CPU fallback is off.
 - **The card's warp stays outside the graph.** `CardWarp.java` does it, matched to the released
   `front.onnx` by a JUnit parity fixture, so an NPU or GPU only ever runs the network.
-- **The web view's GPU tier is opt-in per device**, for now. It reuses the print upscaler's pinned
-  WebGPU runtime, and it accepts only a hardware adapter.
+- **The web view tries its GPU tier by default**, with "CPU only" in Scan settings to turn it off
+  on a device (review of #286: Bryan asked to "attempt to do all and let us know which one it's
+  working on"). It reuses the print upscaler's pinned WebGPU runtime, which the service worker
+  doesn't save up front, and it accepts only a hardware adapter, whose own device onnxruntime-web
+  is handed. A graph WebGPU can run only in part is reported as `onnxruntime-web-webgpu+cpu`.
 - **`GET /api/scan/bundle?can=`** also understands `tflite`, `whole224`, `litert-npu`, `litert-gpu`
   and `webgpu`. An option is listed only to a device that names everything it `needs`.
 - Today's models are `.onnx`, so they still run on the CPU in the app. The app's GPU and NPU tiers
   wait for `.tflite` v2 models. The Pixel's TPU is likely closed to a sideloaded app (`error 16`),
-  and its timings must never be published. Five decisions are open in the plan.
+  and its timings must never be published. Four decisions are open in the plan.

@@ -35,7 +35,7 @@ import {
   type WireFrame,
 } from "./look";
 import { cachedFile } from "./scanCache";
-import { accelerate, textured, type AccelReport, type SessionLike } from "./accel";
+import { accelerate, CPU_ONLY_REASON, ENGINE_WASM, ENGINE_WEBGPU, textured, type AccelReport, type SessionLike } from "./accel";
 import { loadGpuOrt } from "./gpuRuntime";
 
 ort.env.wasm.wasmPaths = { wasm: wasmUrl };
@@ -80,11 +80,11 @@ function lookWarm(): Record<string, unknown> {
   };
 }
 
-/** The look model's session: WASM, with a GPU tier where this device chose one and it agrees (accel.ts). */
+/** The look model's session: WASM, with a GPU tier unless this device chose "CPU only", where it agrees (accel.ts). */
 async function sessionOf(graph: Uint8Array, gpu: boolean): Promise<{ session: LookSession; accel: AccelReport }> {
   const cpu = await ort.InferenceSession.create(graph, { executionProviders: ["wasm"], graphOptimizationLevel: "all" });
   let g = null;
-  let skipped = "off in Scan settings";
+  let skipped = CPU_ONLY_REASON;
   if (gpu) {
     try {
       g = await loadGpuOrt();
@@ -93,12 +93,23 @@ async function sessionOf(graph: Uint8Array, gpu: boolean): Promise<{ session: Lo
     }
   }
   try {
-    const { session, report } = await accelerate({ cpu: cpu as unknown as SessionLike, cpuTensor: ort.Tensor as never, gpu: g, skipped, graph, warm: g ? lookWarm() : {} });
+    const { session, report } = await accelerate({
+      cpu: cpu as unknown as SessionLike,
+      cpuTensor: ort.Tensor as never,
+      gpu: g,
+      skipped,
+      graph,
+      warm: g ? lookWarm() : {},
+      // A session that hands back to the CPU later: the page hears at once (the model running now's only).
+      onChange: (r) => {
+        if (model?.accel === r) reply({ type: "accel-changed", accel: structuredClone(r) });
+      },
+    });
     return { session: session as unknown as LookSession, accel: report };
   } catch (e) {
     // The CPU's own warm-up didn't run: the CPU runs, the GPU unused.
     const why = `the check against the CPU didn't run: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300);
-    return { session: cpu as unknown as LookSession, accel: { active: "cpu", engine: "onnxruntime-web-wasm", vendor: null, tried: [{ tier: "gpu", engine: "onnxruntime-web-webgpu", ok: false, reason: why }, { tier: "cpu", engine: "onnxruntime-web-wasm", ok: true }] } };
+    return { session: cpu as unknown as LookSession, accel: { active: "cpu", engine: ENGINE_WASM, vendor: null, tried: [{ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: why }, { tier: "cpu", engine: ENGINE_WASM, ok: true }] } };
   }
 }
 
@@ -308,4 +319,6 @@ self.onmessage = async (event: MessageEvent<LookWorkerRequest>) => {
   else if (m.type === "time") void time(m.id, m.url, m.frame);
   else if (m.type === "keys") answers.get(m.id)?.(m.looks, m.ms);
   else if (m.type === "stop") runs.get(m.id)?.abort();
+  // Where the look model runs now (a GPU session that failed since has handed back to the CPU).
+  else if (m.type === "accel") reply({ type: "accel", id: m.id, accel: model ? structuredClone(model.accel) : null });
 };

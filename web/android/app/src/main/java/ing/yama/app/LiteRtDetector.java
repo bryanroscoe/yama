@@ -27,7 +27,7 @@ final class LiteRtDetector implements CardFinder.Detector, AutoCloseable {
         byte[] pattern = CardWarp.pattern(size, size);
         float[] warm = new float[size * size * 4];
         for (int i = 0; i < warm.length; i++) warm[i] = pattern[i] & 0xff;
-        AcceleratorChain chain = LiteRtRuntime.load(file, nativeLibDir, IN, OUT, new Object[] { warm }, LiteRtRuntime.isInt8(file.getName()));
+        AcceleratorChain chain = LiteRtRuntime.load(file, nativeLibDir, IN, OUT, new Object[] { warm }, LiteRtRuntime.isInt8(file.getName()), true);
         LiteRtDetector d = new LiteRtDetector(chain, size);
         try {
             CardFinder.Output o = d.run(new byte[size * size * 4]);

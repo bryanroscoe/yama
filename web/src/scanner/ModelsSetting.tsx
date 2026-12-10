@@ -31,8 +31,8 @@ export interface ModelsSettingProps {
   native?: Partial<Record<NativeSlot, NativeSlotSetting>>;
   onNative?: (slot: NativeSlot, on: boolean | null) => void;
   /**
-   * The GPU tier in the web view (accel.ts): this device's choice, and where each model runs now
-   * in words (accelLine). Left out where the scanner can't use it (reading text only).
+   * The GPU tier in the web view (accel.ts): `on` unless this device chose "CPU only", and where
+   * each model runs now in words (accelLine). Left out where the scanner can't use it (reading text only).
    */
   gpu?: { on: boolean; lines: Partial<Record<ModelSlot, string | undefined>> };
   onGpu?: (on: boolean) => void;
@@ -110,18 +110,24 @@ function NativeSwitch({ slot, setting, onChange }: { slot: NativeSlot; setting: 
   );
 }
 
-/** The web view's GPU tier (accel.ts): off by default, since its runtime is a 29 MB download. */
+/**
+ * The web view's GPU tier (accel.ts): tried by default, checked against the CPU, with "CPU only" to
+ * turn it off on this device. `on`: the GPU is tried (CPU only unticked).
+ */
 function GpuSwitch({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) {
   return (
     <div className="scan-keep">
-      <input id="scan-gpu" type="checkbox" aria-labelledby="scan-gpu-label" checked={on} onChange={(e) => onChange(e.target.checked)} />
+      <input id="scan-cpu-only" type="checkbox" aria-labelledby="scan-cpu-only-label" checked={!on} onChange={(e) => onChange(!e.target.checked)} />
       <span>
-        <label id="scan-gpu-label" htmlFor="scan-gpu">
-          Run the card finder and art model on the GPU where this browser has one (WebGPU).
+        <label id="scan-cpu-only-label" htmlFor="scan-cpu-only">
+          CPU only
         </label>
         <span className="scan-note scan-model-runs">
           {" "}
-          A 29 MB download the first time, checked against the CPU before it's used; the CPU takes over if it fails. Takes effect next time the scanner starts.
+          {on
+            ? "Off: the scanner tries the card finder, art model and printing look on the GPU where this browser has one (WebGPU, a 29 MB download the first time), checks each against the CPU first, and says above which one each runs on. The CPU takes over if the GPU fails."
+            : "On: every model runs on the CPU, and nothing more downloads."}{" "}
+          Takes effect next time the scanner starts.
         </span>
       </span>
     </div>

@@ -555,7 +555,8 @@ public class ScannerCameraPlugin extends Plugin {
                         return;
                     }
                     try {
-                        finder.load(id, model, k, shortSide, new File(NativeFinder.modelDir(getContext().getFilesDir()), NativeFinder.fileName(key)), nativeLibDir());
+                        // `id` is the cache identity only; the runtime is chosen by the model's own name (`key`) and bytes.
+                        finder.load(id, key, model, k, shortSide, new File(NativeFinder.modelDir(getContext().getFilesDir()), NativeFinder.fileName(key)), nativeLibDir());
                     } catch (Exception e) {
                         if (!unreadable(e)) throw e;
                         // A kept copy ONNX Runtime can't read (a file named by its bundle isn't checked

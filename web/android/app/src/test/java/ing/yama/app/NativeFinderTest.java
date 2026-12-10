@@ -301,4 +301,44 @@ public class NativeFinderTest {
             f.stop();
         }
     }
+
+    /** Runtimes that only say which was asked for. */
+    static final class Which implements NativeFinder.Runtimes {
+        String asked;
+
+        @Override
+        public CardFinder.Detector liteRt(java.io.File file, String nativeLibDir, int size) {
+            asked = "litert";
+            return new CardFinderTest.FakeDetector();
+        }
+
+        @Override
+        public CardFinder.Detector ort(byte[] model, int size) {
+            asked = "ort";
+            return new CardFinderTest.FakeDetector();
+        }
+    }
+
+    @Test
+    public void aTfliteFinderGoesToLiteRtWhateverItsCacheIdEndsIn() throws Exception {
+        CardFinder.Constants c = CardFinderTest.constants(CardFinderTest.fixture().getJSONObject("constants"));
+        NativeFinder f = new NativeFinder(new ScannerFrames());
+        Which which = new Which();
+        f.runtimes = which;
+        // The plugin's cache id: the name, then the constants and the frame size (`|256`), which isn't `.tflite`.
+        String name = "corners-0123456789ab.tflite";
+        String id = name + "|640|256|4|0.9|64|0.716|256";
+        f.load(id, name, new byte[16], c, 256, new java.io.File("unused.tflite"), "/lib");
+        assertEquals("litert", which.asked);
+        assertEquals(id, f.key());
+        // An .onnx one with the same kind of id: ONNX Runtime.
+        f.load("corners-0123456789ab.onnx|640|256|4|0.9|64|0.716|256", "corners-0123456789ab.onnx", new byte[16], c, 256, null, null);
+        assertEquals("ort", which.asked);
+        // A TFLite file known by its bytes (`TFL3` at 4), whatever it's called.
+        byte[] flat = { 0x1c, 0, 0, 0, 'T', 'F', 'L', '3', 0, 0 };
+        assertTrue(NativeFinder.isTfliteModel("corners", flat));
+        assertFalse(NativeFinder.isTfliteModel("corners.onnx|256", new byte[16]));
+        assertFalse(NativeFinder.isTfliteModel("corners.tflite|256", null));
+        f.shutdown();
+    }
 }
