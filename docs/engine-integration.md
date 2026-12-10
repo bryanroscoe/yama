@@ -2,6 +2,91 @@
 
 The original research spike below describes phase **v0.113.0** (tag commit `0571ee32f08c`, released 2026-10-18). Its file references are into that tag of <https://github.com/phase-rs/phase>. Current source composition is recorded first; dated evidence below remains historical.
 
+## Re-pin for combo protection and when to go off, 10 December 2026
+
+`deploy/phase-rev` moves to `a23b78eb8b49c72cb862577ac0cbce6763b71875`: the second 9 December
+pin (`84040acd`) plus one fork pull request, still on upstream v0.141.0. `84040acd` is an
+ancestor of the new pin, so the fork's main was not rebased.
+
+- **bryanroscoe/yama-phase#30** (`a23b78eb`): two AI changes for a seat with a combo it rehearsed
+  and won with.
+  - **Keeping protection** (`policies/combo_protection.rs`, `ComboProtectionReservePolicy`, a
+    rejection, never a score): while the seat holds every card of such a combo and the ones still
+    to cast cost at most one mana more than its mana sources make, it doesn't cast its protection
+    (a counterspell that can counter a noncreature spell; a spell giving hexproof, shroud,
+    indestructible, protection, phasing or damage prevention) on anything else. It does cast it
+    when an opponent's spell or ability would remove, sweep, edict or steal a combo card, when the
+    seat would lose without it (damage or life loss on the stack reaching its life, an unknown X
+    taken as lethal, an instruction that makes it lose or an opponent win, or a lethal attack), and
+    Fog-style combat prevention is never kept. It reads only the deciding seat's own pursuit and
+    the stack.
+  - **When to go off** (`combo/timing.rs`, from `certify::next_line_action`, for a newly found line
+    only; a line being played is never held back): the line is replayed on a copy to see which of
+    its spells can be countered and which of the seat's permanents it uses. From what the seat may
+    know (each opponent's hand size and untapped mana, and the cards it can see now; never a hidden
+    card, an opponent's deck list or the library order), it estimates how likely an answer is,
+    with a deck-agnostic prior split among the opponents still in the game (a pod of four is not
+    taken to hold three times the answers). The line is held back for that turn only when the estimated
+    chance is at least 0.25 (early in a game the prior alone can reach that with no answer seen),
+    the seat has no payable cover matched to the threat, the opponents' creatures together have
+    less power than its life (tapped and summoning-sick ones included), and the seat hasn't already
+    held back once this game. A held line is searched again in the same phase (still at most three
+    searches a turn), so an opponent tapping out lets it go.
+  - **Fork bench:** 800 paired whole games against `84040acd`, 2 turned into wins and none into
+    losses (sign test p = 0.5, not significant); the threshold was chosen on 320 of them, and on the
+    480 held out it gained and lost none. The combo rows matched main row for row. The bench is
+    two-player only, and its combo deck holds no protection: keeping protection and cover never
+    came up in its games, and in a pod of four the split prior and the pressure check rest on the
+    fork's unit tests alone. A seat with no
+    combo catalog never reaches either piece (the policy is neutral without a complete combo and
+    the gate runs only on a line the combo search found); the fork's paired-seed AI gate and
+    decision-cost gate passed. The gate replays the line once (twice when the risk is high) each
+    time a search finds a new line: about 0.7 s median per gate in a loaded debug build, about
+    0.2 s a game. A held line isn't remembered as searched, so for the rest of that phase the seat
+    decides on the game itself and may search and check it up to twice more that turn.
+  - Outside `crates/phase-ai` and `docs/`, the only change is `resolve_player_for_context_ref` in
+    the engine's `game/effects/mod.rs`, made `pub` (from `pub(crate)`) with a doc comment and no
+    other change, so the AI reads who a "loses the game" / "wins the game" names as the resolver
+    does.
+- **Yama's code** is unchanged. Every new phase-ai item is crate-private (`ComboProtectionReservePolicy`
+  is `pub` inside a `pub(crate)` module) except one new `PolicyId::ComboProtectionReserve` variant,
+  which Yama doesn't name. The items Yama imports
+  (`phase_ai::combo::{rehearse, Rehearsal, CatalogCombo, combo_work_due}`, `session::AiSession`,
+  `search::*`, `config::*`, `auto_play`, `contest`) are untouched, so `yama_play::ComboPlan` still
+  mirrors `Rehearsal` one to one, and `cargo +stable check -p yama-play --tests` passes against
+  the new pin.
+- **Plans kept under older engines.** As on the last re-pins: Yama's store (`combo_plans`) is
+  keyed by list hash and `ENGINE_VERSION`, which carries the pin, so every list is rehearsed again
+  on this engine in the background and the `84040acd` rows are deleted when it is. The rehearsal
+  doesn't go through the new gate (it searches with `certify`'s line search, not
+  `next_line_action`; `rehearse` in `combo/plan.rs`, `line.rs` and `payoff.rs` are unchanged, and
+  `certify.rs` gains only the hold flag and `LineStep::action`), so the new answers should match
+  the old ones. A game's record and a lab run's lists keep what their seats were told; the
+  `ComboPlan` shape is the same, so they read as before, and a rollback to `84040acd` reads
+  anything written under this pin.
+- **Card data is unchanged, checked from the diff** (no regeneration). `git diff --stat
+  84040acd69 a23b78eb8b` touches 14 files: 12 in `crates/phase-ai/` (`combo/certify.rs`,
+  `combo/mod.rs`, `combo/plan.rs`, `combo/timing.rs` (new), `policies/chalice_avoidance.rs`,
+  `policies/combo_protection.rs` (new), `policies/mod.rs`, `policies/registry.rs`,
+  `reach/mod.rs`, `reach/sources.rs`, `zone_eval.rs`, `tests/combo_execution.rs`),
+  `docs/AI-COMBOS.md`, and `crates/engine/src/game/effects/mod.rs`. `git diff --name-only
+  84040acd69 a23b78eb8b -- . ':!crates/phase-ai' ':!docs'` lists only that engine file, whose
+  diff is 4 doc-comment lines and `pub(crate) fn` → `pub fn` on `resolve_player_for_context_ref`:
+  no code the card export (`oracle_gen`) runs changes. The same diff over `Cargo.toml Cargo.lock
+  '**/Cargo.toml' data/ crates/phase-parser crates/phase-ast scripts/` is empty. So
+  `card-data-6a00b5b62e6c206e.json` stays, with `deploy/engine-data.json` and the play crate's
+  card fixtures.
+- **Runtime identity** becomes `phase-v0.141.0+a23b78eb…-yama/cards-6a00b5b6`, and the lab's
+  label `phase-rs v0.141.0+yama-a23b78eb…`, so lab results are not pooled across the pins.
+- **Saved games:** a live game saved at the `84040acd` identity is replayed on this engine at
+  startup and moves over if its actions and log check out. No rules code changed and replays
+  re-apply recorded actions, so the AI's new choices cannot make a replay diverge; only the
+  game's remaining AI decisions change. A seat's held-back turn, like its line and search memory,
+  isn't saved, so after a restart or a rewind it may hold a line back once more.
+- The fork's CI passed on `a23b78eb` (run 48489258754, attempt 2). As since 13 November, Yama's
+  `candidate_v0122_*` seeded scenarios were not rerun; `candidate-v0122.json` still names
+  `273ad56c`, so they refuse to run at this pin.
+
 ## Re-pin for combo progress in the search, 9 December 2026 (later)
 
 `deploy/phase-rev` moves to `84040acd691ec19536f285b9cd50fed6d4675c5d`: the earlier 9 December
