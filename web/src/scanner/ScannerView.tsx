@@ -2330,12 +2330,15 @@ function ScannerScreen({
   const nativeArtWanted = !!nativeFinderReady && nativeWanted("art", nativeChoices) && !nativeArtFailed && !speedTesting;
   useEffect(() => {
     const option = artWant;
-    const file = option?.file;
+    // A v2 model's LiteRT twin where the server listed one (this app said it runs `.tflite`): the
+    // app's NPU or GPU. The `.onnx` file the worker runs is the same network, and reads if this fails.
+    const file = option?.tflite ?? option?.file;
+    const bytes = option?.tflite ? (option.tfliteBytes ?? 0) : (option?.bytes ?? 0);
     if (!nativeArtWanted || !option || !file) return;
     let on = true;
     nativeArtMs.current = [];
     const key = finderKey(file);
-    void loadNativeArt({ key, bytes: () => cachedFile(new URL(file, API_BASE || location.origin).href, option.bytes ?? 0, () => undefined) }).then(
+    void loadNativeArt({ key, bytes: () => cachedFile(new URL(file, API_BASE || location.origin).href, bytes, () => undefined) }).then(
       () => {
         if (!on) return;
         nativeArtKey.current = key;

@@ -22,10 +22,25 @@ export interface BundleInfo {
   models?: Partial<ModelsInfo> | null;
 }
 
-/** An art query model's file, as the worker loads it. */
+/** An art query model's file, as the worker loads it, and for a v2 model its gallery, calibration and accurate tier. */
 export interface EmbedFile {
   url: string;
   bytes: number;
+  gallery?: { url: string; bytes: number } | null;
+  calibration?: [number, number] | null;
+  escalate?: { url: string; bytes: number; calibration: [number, number] } | null;
+}
+
+/** The worker's file for an art option (`file` set), with what a v2 option brings (models.ts): its gallery and the accurate tier it escalates to. */
+export function embedFileOf(option: ModelOption & { file: string }, info: Pick<BundleInfo, "models">): EmbedFile {
+  const out: EmbedFile = { url: option.file, bytes: option.bytes ?? 0 };
+  if (!option.gallery) return out;
+  out.gallery = { url: option.gallery, bytes: option.galleryBytes ?? 0 };
+  out.calibration = option.calibration ?? null;
+  const up = option.escalate ? info.models?.art?.options.find((o) => o.id === option.escalate) : null;
+  // The accurate tier searches the same gallery, so only one that names it is asked.
+  if (up?.file && up.gallery === option.gallery) out.escalate = { url: up.file, bytes: up.bytes ?? 0, calibration: up.calibration ?? [1, 0] };
+  return out;
 }
 
 export type ArtWorkerRequest =
@@ -205,14 +220,16 @@ export async function scanBundleInfo(): Promise<BundleInfo | null> {
  * - `cuts`: this build feeds an art model's `cuts` input (recognizer.ts, the embed cascade);
  * - `settle`: it runs the rule of a look option that settles when sure (look.ts, `lookSettles`);
  * - `webgpu`: this device hasn't chosen "CPU only" (Scan settings) and the browser has a hardware adapter (accel.ts);
+ * - `whole224`: this build feeds a v2 art model the whole card at 224 × 224 and searches its own gallery
+ *   (warp.ts, galleryV2.ts; docs/scanner.md, "Scanner v2");
+ * - `tflite`: the Android app's LiteRT runs a `.tflite` model. A v2 option's `.tflite` twin is then
+ *   listed beside its `.onnx` file, which the web view runs if the app's copy fails;
  * - `litert-gpu`, `litert-npu`: the Android app's LiteRT registered that accelerator here.
- * `tflite` and `whole224` (a v2 model's file and its whole-card input, docs/plans/scanner-hardware-accel.md)
- * aren't said yet: the web view can't run a `.tflite` file when the app's copy fails, and nothing
- * feeds a whole-card crop to a web model.
  */
 export function bundleCan(o: { webgpu: boolean; native: { litert: boolean; available: readonly string[] } | null }): string[] {
-  const can = ["cuts", "settle"];
+  const can = ["cuts", "settle", "whole224"];
   if (o.webgpu) can.push("webgpu");
+  if (o.native?.litert) can.push("tflite");
   if (o.native?.litert) {
     if (o.native.available.includes("npu")) can.push("litert-npu");
     if (o.native.available.includes("gpu")) can.push("litert-gpu");
@@ -303,7 +320,7 @@ export async function loadArtRecognizer(
   const info = opts.info !== undefined ? opts.info : await scanBundleInfo();
   if (!info?.ready || !info.constants) return null;
   const fallback = { id: defaultArtId(info), file: info.files.embed, bytes: info.bytes.embed };
-  const art = opts.art?.file ? { id: opts.art.id, file: opts.art.file, bytes: opts.art.bytes ?? 0 } : fallback;
+  const art = opts.art?.file ? { id: opts.art.id, file: opts.art.file, bytes: opts.art.bytes ?? 0, embed: embedFileOf({ ...opts.art, file: opts.art.file }, info) } : fallback;
   const bundleFinder = { id: defaultDetectorId(info), file: info.files.detector, bytes: info.bytes.detector };
   const finder = opts.detector?.file ? { id: opts.detector.id, file: opts.detector.file, bytes: opts.detector.bytes ?? 0 } : bundleFinder;
   const gpu = opts.gpu ?? savedGpu();
@@ -318,7 +335,7 @@ export async function loadArtRecognizer(
 
 async function startRecognizer(
   info: BundleInfo,
-  art: { id: string; file: string; bytes: number },
+  art: { id: string; file: string; bytes: number; embed?: EmbedFile },
   detector: { id: string; file: string; bytes: number },
   onState?: (s: LoadState) => void,
   signal?: AbortSignal,
@@ -463,7 +480,7 @@ async function startRecognizer(
         stopLoad = () => reject(new Error("Stopped"));
         signal?.addEventListener("abort", stopLoad, { once: true });
         if (signal?.aborted) return reject(new Error("Stopped"));
-        worker.postMessage({ type: "load", info, base, embed: { url: art.file, bytes: art.bytes }, detector: { url: detector.file, bytes: detector.bytes }, gpu } satisfies ArtWorkerRequest);
+        worker.postMessage({ type: "load", info, base, embed: art.embed ?? { url: art.file, bytes: art.bytes }, detector: { url: detector.file, bytes: detector.bytes }, gpu } satisfies ArtWorkerRequest);
       })
         .catch((e: unknown) => {
           worker.terminate();
@@ -587,7 +604,7 @@ async function startRecognizer(
             now = next;
             resolve();
           });
-          worker.postMessage({ type: "embed", id, embed: { url: next.file, bytes: next.bytes } } satisfies ArtWorkerRequest);
+          worker.postMessage({ type: "embed", id, embed: embedFileOf({ ...option, file: next.file }, info) } satisfies ArtWorkerRequest);
         });
       };
       const done = switching.then(run, run);

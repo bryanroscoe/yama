@@ -28,6 +28,8 @@ final class OrtEmbedder implements ArtReader {
     private final OrtSession session;
     /** The graph takes `cuts`: the cascade (recognizer.ts, FIRST_STAGE). */
     final boolean takesCuts;
+    /** A scanner v2 model: the whole card at 224 × 224 (`card`, NCHW, CardWarp.whole), warped here, not in the graph. */
+    final boolean takesCard;
     /** The embedding's rows (frame cuts) and their length. */
     int rows;
     int dim;
@@ -44,6 +46,7 @@ final class OrtEmbedder implements ArtReader {
         this.env = env;
         this.session = session;
         this.takesCuts = session.getInputNames().contains("cuts");
+        this.takesCard = session.getInputNames().contains(LiteRtEmbedder.CARD);
         int count = 0;
         for (ai.onnxruntime.NodeInfo n : session.getOutputInfo().values()) {
             if (n.getInfo() instanceof ai.onnxruntime.TensorInfo) {
@@ -76,7 +79,7 @@ final class OrtEmbedder implements ArtReader {
             throw ex;
         }
         try {
-            if (!session.getInputNames().contains("scene") || !session.getInputNames().contains("quad")) throw new IllegalStateException("This isn't an art model with the bundle's inputs");
+            if (!e.takesCard && (!session.getInputNames().contains("scene") || !session.getInputNames().contains("quad"))) throw new IllegalStateException("This isn't an art model with the bundle's inputs");
             int w = 260;
             int h = 360;
             byte[] blank = new byte[w * h * 4];
@@ -110,8 +113,13 @@ final class OrtEmbedder implements ArtReader {
             pixels.clear();
             pixels.put(scene, 0, w * h * 4).flip();
             try {
-                feeds.put("scene", OnnxTensor.createTensor(env, pixels, new long[] { h, w, 4 }, OnnxJavaType.UINT8));
-                feeds.put("quad", OnnxTensor.createTensor(env, FloatBuffer.wrap(quad), new long[] { 4, 2 }));
+                if (takesCard) {
+                    float[] card = CardWarp.whole(scene, 0, w, h, quad, CardWarp.WHOLE, false, null);
+                    feeds.put(LiteRtEmbedder.CARD, OnnxTensor.createTensor(env, FloatBuffer.wrap(card), new long[] { 1, 3, CardWarp.WHOLE, CardWarp.WHOLE }));
+                } else {
+                    feeds.put("scene", OnnxTensor.createTensor(env, pixels, new long[] { h, w, 4 }, OnnxJavaType.UINT8));
+                    feeds.put("quad", OnnxTensor.createTensor(env, FloatBuffer.wrap(quad), new long[] { 4, 2 }));
+                }
                 if (takesCuts) {
                     // Every cut, where none are named (the page always names them for the cascade).
                     long[] c = cuts;

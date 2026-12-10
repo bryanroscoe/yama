@@ -93,7 +93,12 @@ def main():
     run, epochs = sys.argv[1], int(sys.argv[2])
     lr = float(sys.argv[3]) if len(sys.argv) > 3 else 2e-3
     out = f"runs/{run}"; os.makedirs(out, exist_ok=True)
-    dev = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+    if torch.cuda.is_available():  # a shared GPU (saget): leave room for others
+        dev = torch.device("cuda")
+        torch.cuda.set_per_process_memory_fraction(float(os.environ.get("GPU_FRACTION", "0.65")))
+        torch.set_num_threads(4)
+    else:
+        dev = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     D = os.environ.get("CORNERS_DATA", "data/corners")
     tr = Windows(",".join(f"{D}/{x}" for x in os.environ.get("ROOTS", "train").split(",")), True)
     vals = [(v, Windows(f"{D}/{v}", False)) for v in os.environ.get("VALS", "val").split(",")]

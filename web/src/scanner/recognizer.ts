@@ -18,6 +18,8 @@ import { cardThumb, frameSharpness } from "./gateFrame";
 import { fromBase64, galleryOf, readGallery, upTo, type Gallery } from "./gallery";
 import type { Point, Quad, RgbaImage } from "./types";
 import { textured } from "./accel";
+import { galleryOfV2, type GalleryV2 } from "./galleryV2";
+import { WHOLE, wholeCard } from "./warp";
 
 /** `manifest.constants` of the bundle. */
 export interface BundleConstants {
@@ -96,7 +98,7 @@ export interface Recognition {
    * settled it). `runs`: each graph run's milliseconds this frame, by graph (the speed test, speed.ts,
    * reads them: a detector pass, the art embedding, the search).
    */
-  timings: { detectMs: number; embedMs: number; totalMs: number; cuts?: number; runs?: GraphRuns };
+  timings: { detectMs: number; embedMs: number; totalMs: number; cuts?: number; runs?: GraphRuns; escalated?: boolean };
   /**
    * `matchAt` with `turn`: the art was also read with the card turned half round, because upright
    * was doubtful (`true`), and that read won (`"won"`); absent when it wasn't read.
@@ -132,6 +134,21 @@ export interface Located {
   detectMs: number;
 }
 
+/**
+ * A scanner v2 art model's own space (docs/scanner.md, "Scanner v2"): its gallery (galleryV2.ts) and
+ * artworks in place of the bundle's search graph, its calibration onto fuse.ts's score scale, and
+ * optionally the accurate tier to ask when it doesn't settle a frame (`escalate`: its graph and its
+ * calibration; the same gallery). Its embed graph takes `card`, the whole card at 224 × 224 (warp.ts).
+ */
+export interface ArtSpace {
+  gallery: GalleryV2;
+  calibration: readonly [number, number];
+  escalate?: { graph: Uint8Array; calibration: readonly [number, number] } | null;
+}
+
+/** How many of a v2 gallery's best rows a frame's read lists (the search graph's top 5). */
+const V2_TOP = 5;
+
 export interface Recognizer {
   /**
    * `onSeen` is told where the card finder placed the card (or null) as soon as it has, before the
@@ -165,7 +182,7 @@ export interface Recognizer {
    * output: models.ts). It's compiled and warmed before it takes over, so frames meanwhile use the
    * one before; a graph that fails to load leaves that one running.
    */
-  setEmbed(graph: Uint8Array): Promise<void>;
+  setEmbed(graph: Uint8Array, space?: ArtSpace | null): Promise<void>;
   /**
    * Find cards with this detector graph from now on (another card finder with the bundle detector's
    * input and outputs: models.ts). Compiled and warmed first, as setEmbed; one that fails to load or
@@ -487,7 +504,7 @@ export async function createRecognizer(
    * tier (accel.ts): it's handed the WASM session, the graph and a made-up input to check the GPU
    * against, and returns the session to run (the WASM one where the GPU isn't used or fails).
    */
-  extras: { hidden?: number[]; cascade?: boolean; accelerate?: Accelerate } = {},
+  extras: { hidden?: number[]; cascade?: boolean; accelerate?: Accelerate; space?: ArtSpace | null } = {},
 ): Promise<Recognizer> {
   const options = { executionProviders: ["wasm"], graphOptimizationLevel: "all" };
   const size = constants.det_input;
@@ -496,6 +513,10 @@ export async function createRecognizer(
   /** A made-up input for each model, to warm its GPU session and check it against the CPU's. */
   const warmFor = (role: AccelRole, session: Session): Record<string, unknown> => {
     if (role === "detector") return { window: new ort.Tensor("uint8", textured(size * size * 4), [size, size, 4]) };
+    if (session.inputNames.includes("card")) {
+      const img: RgbaImage = { width: 260, height: 360, data: new Uint8ClampedArray(textured(260 * 360 * 4, 7)) };
+      return { card: new ort.Tensor("float32", wholeCard(img, [[5, 5], [255, 5], [255, 355], [5, 355]]), [1, 3, WHOLE, WHOLE]) };
+    }
     const w = 260;
     const h = 360;
     const feeds: Record<string, unknown> = {
@@ -523,6 +544,26 @@ export async function createRecognizer(
   // One at a time: three parallel compiles peak higher in memory, which phones notice.
   let detector = await sessionFor("detector", graphs.detector);
   let embed = await sessionFor("embed", graphs.embed);
+  /** The v2 space the embed graph searches (null: the bundle's search graph), and its accurate tier. */
+  interface Space {
+    arts: Art[];
+    gallery: Gallery;
+    escalate: { session: Session; gallery: Gallery } | null;
+  }
+  const spaceOf = async (sp: ArtSpace | null | undefined): Promise<Space | null> => {
+    if (!sp) return null;
+    let escalate: Space["escalate"] = null;
+    if (sp.escalate) {
+      try {
+        escalate = { session: await sessionFor("embed", sp.escalate.graph), gallery: galleryOfV2(sp.gallery, sp.escalate.calibration) };
+      } catch (e) {
+        // Without its accurate tier the fast one still reads every frame.
+        console.warn("The accurate art model didn't load; the fast one reads alone", e);
+      }
+    }
+    return { arts: sp.gallery.arts, gallery: galleryOfV2(sp.gallery, sp.calibration), escalate };
+  };
+  let space = await spaceOf(extras.space);
   const search = await ort.InferenceSession.create(graphs.search, options);
   // Bundles since gallery-20261106 (manifest `search_mask`) also take `mask`, one value per
   // artwork in arts.json order: above 0 competes, 0 scores -3. Ones search the whole gallery,
@@ -596,6 +637,7 @@ export async function createRecognizer(
   /** The embed graph's output for these cuts (every cut when it takes `cuts` and none are named). */
   const embedRun = async (session: Session, whole: RgbaImage, at: Quad, cuts?: number[], into: GraphRuns = noRuns(), remote?: RemoteRun) => {
     const takesCuts = session.inputNames.includes("cuts");
+    const takesCard = session.inputNames.includes("card");
     if (takesCuts && !frameNames.length) throw new Error("This art model needs the bundle's frame names");
     // Read in the app (the same model file, on the same pixels): this worker searches what it gives.
     // One that fails is read here, this frame on.
@@ -604,7 +646,8 @@ export async function createRecognizer(
         const t = now();
         const got = await remote.embed(at, takesCuts ? (cuts ?? allCuts) : undefined);
         // Its rows are the frame cuts this worker searches, every one of them a number.
-        if (got.data.length !== got.rows * got.dim || (frameNames.length > 0 && got.rows !== frameNames.length) || !got.data.every(Number.isFinite)) throw new Error("The app's art read isn't an embedding");
+        const rows = takesCard ? 1 : frameNames.length;
+        if (got.data.length !== got.rows * got.dim || (rows > 0 && got.rows !== rows) || !got.data.every(Number.isFinite)) throw new Error("The app's art read isn't an embedding");
         into.embed.push(now() - t);
         remote.reads += 1;
         if (got.ms != null) remote.ms.push(got.ms);
@@ -612,6 +655,11 @@ export async function createRecognizer(
       } catch (e) {
         remote.failed = e instanceof Error ? e.message : String(e);
       }
+    }
+    if (takesCard) {
+      // A v2 model: the whole card cut here (warp.ts), the network alone in the graph.
+      const card = new ort.Tensor("float32", wholeCard(whole, at), [1, 3, WHOLE, WHOLE]);
+      return Object.values(await timed(into, "embed", () => session.run({ card })))[0]!;
     }
     const { frame, quad } = cardWindow(whole, at);
     const scene = new ort.Tensor("uint8", new Uint8Array(frame.data.buffer, frame.data.byteOffset, frame.data.byteLength), [frame.height, frame.width, 4]);
@@ -627,11 +675,13 @@ export async function createRecognizer(
     matches: ArtMatch[];
     pool?: ArtMatch[];
     cuts?: number;
+    escalated?: boolean;
     vector: Float32Array;
     shape: { rows: number; dim: number; dims: readonly number[] };
     rank: (embedding: unknown) => Promise<ArtMatch[]>;
   }
   const match = async (frame: RgbaImage, quad: Quad, into: GraphRuns = noRuns(), remote?: RemoteRun): Promise<MatchRead> => {
+    if (space) return matchV2(space, embed, pool, frame, quad, into, remote);
     const fromExtra = (vector: Float32Array, local: Iterable<number>, k: number): ArtMatch[] =>
       extra ? extra.gallery.search(vector, local, k).flatMap(({ index, score }) => (extra.arts[index] ? [{ ...extra.arts[index]!, index: bundleCount + index, score }] : [])) : [];
     const rank = async (embedding: unknown): Promise<ArtMatch[]> => {
@@ -678,6 +728,38 @@ export async function createRecognizer(
       fromExtra(vector, local, POOL_TOP),
     );
     return { matches: out, pool: pooled, cuts, vector, shape, rank };
+  };
+
+  /**
+   * A v2 model's read: the whole card embedded once, searched in its own gallery (no supplement: the
+   * v2 gallery is made from every artwork Scryfall had when it was built). Not settled, and with an
+   * accurate tier: the accurate model reads the same crop in the worker, and its answer is kept.
+   */
+  const matchV2 = async (sp: Space, session: Session, lockPool: number[] | null, frame: RgbaImage, quad: Quad, into: GraphRuns, remote?: RemoteRun): Promise<MatchRead> => {
+    const searchIn = (g: Gallery) => async (embedding: unknown): Promise<ArtMatch[]> => {
+      const vector = (embedding as { data: Float32Array }).data;
+      const t = now();
+      const top = g.search(vector, upTo(g.count), V2_TOP).flatMap(({ index, score }) => (sp.arts[index] ? [{ ...sp.arts[index]!, index, score }] : []));
+      into.search.push(now() - t);
+      return top;
+    };
+    let rank = searchIn(sp.gallery);
+    let g = sp.gallery;
+    let embedding: unknown = await embedRun(session, frame, quad, undefined, into, remote);
+    let out = await rank(embedding);
+    let escalated: boolean | undefined;
+    if (sp.escalate && !settles(out)) {
+      const more = await embedRun(sp.escalate.session, frame, quad, undefined, into);
+      embedding = more;
+      rank = searchIn(sp.escalate.gallery);
+      g = sp.escalate.gallery;
+      out = await rank(more);
+      escalated = true;
+    }
+    const vector = (embedding as { data: Float32Array }).data;
+    const shape = { rows: 1, dim: vector.length, dims: [1, vector.length] as readonly number[] };
+    const pooled = lockPool ? g.search(vector, lockPool, POOL_TOP).flatMap(({ index, score }) => (sp.arts[index] ? [{ ...sp.arts[index]!, index, score }] : [])) : undefined;
+    return { matches: out, ...(pooled ? { pool: pooled } : {}), cuts: 1, ...(escalated ? { escalated } : {}), vector, shape, rank };
   };
 
   /**
@@ -755,7 +837,7 @@ export async function createRecognizer(
     if (!handed.quad) {
       turns.forget();
       views.clear();
-      return { quad: null, upright, matches: [], pool: pool && gallery ? [] : undefined, timings: { detectMs: 0, embedMs: 0, totalMs: now() - t0, cuts: 0, runs } };
+      return { quad: null, upright, matches: [], pool: pool && (gallery || space) ? [] : undefined, timings: { detectMs: 0, embedMs: 0, totalMs: now() - t0, cuts: 0, runs } };
     }
     const back = isCardBack(frame, handed.quad);
     const plan = opts.turn ? turns.first(handed.quad) : { quad: handed.quad, known: true, name: null };
@@ -801,7 +883,7 @@ export async function createRecognizer(
       ...(viewed ? { views: viewed } : {}),
       sheen: cardSheen(frame, quad),
       ...(cardShaped(quad) ? {} : { shaped: false as const }),
-      timings: { detectMs: 0, embedMs: t2 - t0, totalMs: t2 - t0, cuts, runs },
+      timings: { detectMs: 0, embedMs: t2 - t0, totalMs: t2 - t0, cuts, runs, ...(got.escalated ? { escalated: true } : {}) },
       ...(turned ? { turned } : {}),
       ...(remote ? { remote: { reads: remote.reads, ms: remote.ms, ...(remote.failed ? { failed: remote.failed } : {}) } } : {}),
     };
@@ -816,11 +898,11 @@ export async function createRecognizer(
     onSeen?.(inView ? fine.quad : null);
     const back = inView && isCardBack(frame, fine.quad);
     const got = inView ? await match(frame, fine.quad, runs) : null;
-    const { cuts, ...found } = got ? { cuts: got.cuts, matches: got.matches, ...(got.pool ? { pool: got.pool } : {}) } : { matches: [], pool: pool && gallery ? [] : undefined, cuts: 0 };
+    const { cuts, ...found } = got ? { cuts: got.cuts, matches: got.matches, ...(got.pool ? { pool: got.pool } : {}) } : { matches: [], pool: pool && (gallery || space) ? [] : undefined, cuts: 0 };
     if (!got) views.clear();
     const viewed = got ? await viewsOf(fine.quad, got) : undefined;
     const t2 = now();
-    return { quad: inView ? fine.quad : null, upright: fine.vote, ...found, ...(back ? { back } : {}), ...(inView ? { ...glareOf(frame, fine.quad), ...(viewed ? { views: viewed } : {}), sheen: cardSheen(frame, fine.quad), ...(cardShaped(fine.quad) ? {} : { shaped: false as const }) } : {}), timings: { detectMs: t1 - t0, embedMs: t2 - t1, totalMs: t2 - t0, cuts, runs } };
+    return { quad: inView ? fine.quad : null, upright: fine.vote, ...found, ...(back ? { back } : {}), ...(inView ? { ...glareOf(frame, fine.quad), ...(viewed ? { views: viewed } : {}), sheen: cardSheen(frame, fine.quad), ...(cardShaped(fine.quad) ? {} : { shaped: false as const }) } : {}), timings: { detectMs: t1 - t0, embedMs: t2 - t1, totalMs: t2 - t0, cuts, runs, ...(got?.escalated ? { escalated: true } : {}) } };
   };
 
   // Each graph's first run sets up its kernels; pay that before the first real frame.
@@ -843,27 +925,39 @@ export async function createRecognizer(
       views.clear();
     },
     setPool(indices) {
-      if (!gallery) {
+      if (!gallery && !space) {
         pool = null;
         return false;
       }
       pool = indices;
       return true;
     },
-    async setEmbed(graph) {
+    async setEmbed(graph, sp) {
       const next = await sessionFor("embed", graph);
+      let nextSpace: Space | null = null;
       try {
+        // A v2 graph searches its own gallery, and a graph for the bundle's gallery none (their vectors differ).
+        if (next.inputNames.includes("card") !== !!sp) throw new Error(sp ? "This art model isn't a whole-card v2 model" : "A whole-card v2 art model needs its gallery");
+        nextSpace = await spaceOf(sp);
         await embedRun(next, blank, blankQuad);
       } catch (e) {
         await next.release?.().catch(() => undefined);
+        await nextSpace?.escalate?.session.release?.().catch(() => undefined);
         throw e;
       }
       const old = embed;
+      const oldEscalate = space?.escalate?.session;
       embed = next;
+      // The set lock's pool numbers the old gallery's rows: the worker sets it again for this one.
+      if (space?.arts !== nextSpace?.arts) pool = null;
+      space = nextSpace;
       // Another model's embeddings aren't to be averaged with this one's.
       views.clear();
       // A frame already being matched may still be running the old one: let it finish first.
-      setTimeout(() => void old.release?.().catch(() => undefined), 5000);
+      setTimeout(() => {
+        void old.release?.().catch(() => undefined);
+        void oldEscalate?.release?.().catch(() => undefined);
+      }, 5000);
     },
     async setDetector(graph) {
       const next = await sessionFor("detector", graph);
