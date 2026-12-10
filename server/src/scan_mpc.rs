@@ -1,0 +1,854 @@
+//! The scanner's MPC proxy vectors (docs/plans/proxy-scanning.md, "MPC proxies"; docs/scanner.md).
+//! A proxy printed from an MPC Autofill image often has art no printing has, a made-up collector
+//! line or none: the art match can't name it from the bundle's gallery. The images a person put in
+//! their own print projects, and MPC Autofill's card backs, are embedded here so the scanner knows
+//! them by their art.
+//!
+//! - **Which images:** tier 1, every MPC Autofill image an account's own print projects name (each
+//!   card's face and back face, and the project's card back); tier 2, every card back in MPC
+//!   Autofill's catalog (mpc.rs `cardbacks`, 487 on 8 Dec 2026).
+//! - **How:** MPC Autofill's small thumbnail (`img.mpcautofill.com/<drive id>-small-google_drive`),
+//!   decoded in memory; its bleed taken off by its shape (packages/core `detectBleedPx`); the art box
+//!   of its frame cut out (a modern frame's, or the full width for an image tagged Extended-Art) and
+//!   resized to 128 × 128 with OpenCV's `INTER_AREA` rule; then the same embedding half of the bundle's
+//!   `embed.onnx` the art supplement uses (scan_art.rs `Embedder`), so a row scores like a gallery row
+//!   against the phone's query of that frame. The bytes are dropped once embedded: **no image is ever
+//!   kept**, only the 128 numbers (float16), the Drive id and MPC Autofill's words for it.
+//! - **Kept** in `mpc_embeddings` by Drive id and `model_version` (the bundle and its embed graph):
+//!   a new bundle gets its own rows, so a later model swaps in cleanly.
+//! - **Private:** tier 1 is served only to the account whose own projects name the image
+//!   (`GET /api/scan/mpc-supplement`, the owner bound in the query, never on a public route). The
+//!   vectors themselves are of public images, shared between accounts that use the same one; what an
+//!   account printed is only ever read from its own projects. Tier 2 is the public catalog
+//!   (`GET /api/scan/mpc-backs`, named with its hash in `GET /api/scan/bundle`).
+//! - **MPC Autofill:** one image request at a time, each 150 ms after the last ended, with Yama's
+//!   User-Agent; a 429, a 5xx or a network failure backs off and stops the run after four in a row,
+//!   charging nothing. A missing (404, 410), refused or undecodable image counts against it and is
+//!   tried again only after a wait that doubles with each failure (an hour, two, four ...), up to
+//!   five tries, so a deleted Drive file isn't asked for again and again.
+//! - **When:** the background job (with `YAMA_AUTO_IMPORT`) refreshes the card backs daily, embeds
+//!   what's waiting at start, every six hours, and soon after a print project naming a new image is
+//!   saved or a scanner asks for an account's images not made yet (`nudge`). `yama-server
+//!   scan-mpc-backs` runs the card backs by hand. Off with `YAMA_SCAN_MPC=0`.
+
+use crate::auth::CurrentUser;
+use crate::error::AppResult;
+use crate::mpc::Image;
+use crate::routes::AppState;
+use crate::scan::{BUNDLE_VERSION, bundle_dir, is_ready};
+use crate::scan_art::{Embed, Fetch, Fetched, INPUT, classify, resize_area};
+use crate::util::now;
+use anyhow::{Context, bail};
+use axum::Router;
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use base64::Engine;
+use serde_json::{Value, json};
+use sqlx::SqlitePool;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+use tokio::sync::Notify;
+
+/// Numbers per vector.
+pub const DIM: usize = 128;
+/// MPC Autofill's image service: the only host this fetches from.
+pub const IMAGE_HOST: &str = "img.mpcautofill.com";
+/// Gap between image requests.
+const PAUSE: Duration = Duration::from_millis(150);
+/// After MPC Autofill is unavailable: wait this long, doubling each time in a row (scan_art.rs `backoff`).
+const BACKOFF: Duration = Duration::from_secs(2);
+/// A failed image is tried at most this many times.
+pub const MAX_TRIES: i64 = 5;
+/// The wait after the first failure, doubling with each one after, up to `RETRY_CAP_HOURS`.
+const RETRY_HOURS: i64 = 1;
+const RETRY_CAP_HOURS: i64 = 7 * 24;
+/// At most this many images per run; the next run goes on.
+const PER_RUN: usize = 600;
+/// At most this many images of one account's projects are offered (a project holds 1,000 lines).
+pub const MAX_PERSONAL: usize = 3000;
+/// The advisory lock that keeps runs one at a time across processes, in `data/scan-bundle/`.
+const LOCK: &str = "scan-mpc.lock";
+/// How often the card back catalog is asked for again.
+const BACKS_EVERY: Duration = Duration::from_secs(24 * 3600);
+/// Largest image accepted (MPC Autofill's small thumbnails are well under 1 MB).
+const MAX_BYTES: usize = 8_000_000;
+/// A card's size in mm, for its bleed.
+const CARD_W: f64 = 63.0;
+const CARD_H: f64 = 88.0;
+/// The art box of a modern frame as shares of the card (left, top, right, bottom): about where
+/// Scryfall's `art_crop` (the gallery's source) cuts a modern card (aspect about 1.34).
+pub const MODERN_ART: [f64; 4] = [0.085, 0.113, 0.915, 0.556];
+/// An extended-art card's art runs the card's full width.
+pub const EXTENDED_ART: [f64; 4] = [0.0, 0.113, 1.0, 0.556];
+
+/// The embedding model rows are kept under: the pinned bundle's own embed graph.
+pub fn model_version() -> String {
+    format!("{BUNDLE_VERSION}/embed")
+}
+
+/// MPC Autofill's small image of a Drive id.
+pub fn image_url(drive_id: &str) -> String {
+    format!("https://{IMAGE_HOST}/{drive_id}-small-google_drive")
+}
+
+/// A Google Drive id as print projects accept one (print.rs).
+pub fn is_drive_id(s: &str) -> bool {
+    crate::print::is_drive_id(s)
+}
+
+/// The frame a row is scored in: extended for an image MPC Autofill tags as extended art.
+pub fn frame_for(tags: &[String]) -> &'static str {
+    if tags.iter().any(|t| t.to_lowercase().contains("extended")) { "extended" } else { "modern" }
+}
+
+/// The bleed an image carries around its card, in its own pixels, from its shape alone (packages/core
+/// `detectBleedPx`): MPC Autofill's scans carry about 3 mm a side. Under 1% of the width is none.
+pub fn bleed_px(w: f64, h: f64) -> f64 {
+    let b = (CARD_H * w - CARD_W * h) / (2.0 * (CARD_H - CARD_W));
+    if b > w * 0.01 && 2.0 * b < w.min(h) / 2.0 { b } else { 0.0 }
+}
+
+/// An MPC image (JPEG, PNG or WebP) as the embedder's 128 × 128 RGB input: its bleed off, the art box
+/// of `frame` cut out and resized as the gallery's art crops are.
+pub fn art_input(image: &[u8], frame: &str) -> anyhow::Result<Vec<u8>> {
+    let img = image::load_from_memory(image).context("decoding the MPC image")?.to_rgb8();
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    anyhow::ensure!((32..=6000).contains(&w) && (32..=6000).contains(&h), "the MPC image is {w} × {h}");
+    let b = bleed_px(w as f64, h as f64);
+    let (cw, ch) = (w as f64 - 2.0 * b, h as f64 - 2.0 * b);
+    let bx = if frame == "extended" { EXTENDED_ART } else { MODERN_ART };
+    let px = |share: f64, len: f64, max: usize| ((b + share * len).round().max(0.0) as usize).min(max);
+    let (x0, x1) = (px(bx[0], cw, w), px(bx[2], cw, w));
+    let (y0, y1) = (px(bx[1], ch, h), px(bx[3], ch, h));
+    anyhow::ensure!(x1 >= x0 + 8 && y1 >= y0 + 8, "the MPC image's art box is too small");
+    let raw = img.as_raw();
+    let mut crop = Vec::with_capacity((x1 - x0) * (y1 - y0) * 3);
+    for y in y0..y1 {
+        crop.extend_from_slice(&raw[(y * w + x0) * 3..(y * w + x1) * 3]);
+    }
+    Ok(resize_area(&crop, x1 - x0, y1 - y0, INPUT, INPUT))
+}
+
+/// Fetches from MPC Autofill's image service only (same outcomes as scan_art.rs `scryfall_fetch`).
+pub fn mpc_fetch(http: reqwest::Client) -> Fetch {
+    Arc::new(move |url: String| {
+        let http = http.clone();
+        Box::pin(async move {
+            let parsed = url::Url::parse(&url)?;
+            if parsed.scheme() != "https" || parsed.host_str() != Some(IMAGE_HOST) {
+                bail!("not an MPC Autofill image: {url}");
+            }
+            let unavailable = |e: reqwest::Error| Fetched::Unavailable { retry_after: None, why: format!("{e}") };
+            let res = match http.get(&url).timeout(Duration::from_secs(30)).send().await {
+                Ok(res) => res,
+                Err(e) => return Ok(unavailable(e)),
+            };
+            let retry_after = res.headers().get(reqwest::header::RETRY_AFTER).and_then(|v| v.to_str().ok()).map(String::from);
+            if let Some(outcome) = classify(res.status().as_u16(), retry_after.as_deref()) {
+                return outcome;
+            }
+            if res.content_length().is_some_and(|n| n > MAX_BYTES as u64) {
+                bail!("{url} is too large");
+            }
+            let bytes = match res.bytes().await {
+                Ok(b) => b,
+                Err(e) => return Ok(unavailable(e)),
+            };
+            anyhow::ensure!(bytes.len() < MAX_BYTES, "{url} is too large");
+            Ok(Fetched::Image(bytes.to_vec()))
+        })
+    })
+}
+
+/// One request at a time to MPC Autofill's image service, each `pause` after the last ended.
+async fn paced<T>(pause: Duration, request: impl std::future::Future<Output = T>) -> T {
+    static LAST: OnceLock<tokio::sync::Mutex<Option<tokio::time::Instant>>> = OnceLock::new();
+    let mut last = LAST.get_or_init(|| tokio::sync::Mutex::new(None)).lock().await;
+    if let Some(at) = *last {
+        tokio::time::sleep_until(at + pause).await;
+    }
+    let out = request.await;
+    *last = Some(tokio::time::Instant::now());
+    out
+}
+
+/// How long after its `tries`-th failure an image is tried again.
+pub fn retry_wait(tries: i64) -> chrono::Duration {
+    let hours = RETRY_HOURS.saturating_mul(1i64 << (tries - 1).clamp(0, 16)).min(RETRY_CAP_HOURS);
+    chrono::Duration::hours(hours)
+}
+
+/// Whether a failed image is due again at `at`.
+fn due_at(tries: i64, failed_at: Option<&str>, at: chrono::DateTime<chrono::Utc>) -> bool {
+    if tries >= MAX_TRIES {
+        return false;
+    }
+    let Some(failed) = failed_at.and_then(|f| chrono::DateTime::parse_from_rfc3339(f).ok()) else { return true };
+    at >= failed.with_timezone(&chrono::Utc) + retry_wait(tries)
+}
+
+// ── what is kept ────────────────────────────────────────────────────────────
+
+/// Writes change what's served: the card backs' answer is made again after one.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+fn changed() {
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
+/// An image to keep a vector of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Use {
+    pub drive_id: String,
+    /// "card" (a face) or "back" (a card back).
+    pub kind: &'static str,
+    /// The card's name (a face's own, for a back face), or the image's name for a card back.
+    pub name: String,
+    pub oracle_id: Option<String>,
+    /// The back face of a double-faced card.
+    pub back_face: bool,
+    pub source: String,
+    pub tags: Vec<String>,
+}
+
+fn tags_of(v: &Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(|t| t.as_str().map(|s| s.chars().take(40).collect::<String>())).take(12).collect()
+}
+
+fn text_of(v: &Value, max: usize) -> String {
+    v.as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(max).collect::<String>().trim().to_string()
+}
+
+/// The MPC Autofill images a print project's document names, each once: card faces (a back face
+/// when the line names it, `backName`), and card backs (the project's, and a line's back with no
+/// back face named).
+pub fn uses_of_doc(doc: &Value) -> Vec<Use> {
+    let mut out: Vec<Use> = Vec::new();
+    let mut add = |img: &Value, kind: &'static str, name: String, oracle: Option<String>, back_face: bool| {
+        let Some(id) = img["id"].as_str() else { return };
+        if img["src"] != "mpc" || !is_drive_id(id) || out.iter().any(|u| u.drive_id == id) {
+            return;
+        }
+        out.push(Use { drive_id: id.to_string(), kind, name, oracle_id: oracle, back_face, source: text_of(&img["source"], 200), tags: tags_of(&img["tags"]) });
+    };
+    for c in doc["cards"].as_array().into_iter().flatten() {
+        let name = text_of(&c["name"], 150);
+        let oracle = c["oracleId"].as_str().map(String::from);
+        add(&c["front"], "card", name.clone(), oracle.clone(), false);
+        match c["backName"].as_str().map(|b| text_of(&Value::from(b), 150)).filter(|b| !b.is_empty()) {
+            Some(back) => add(&c["back"], "card", back, oracle, true),
+            None => add(&c["back"], "back", text_of(&c["back"]["name"], 150), None, false),
+        }
+    }
+    add(&doc["back"], "back", text_of(&doc["back"]["name"], 150), None, false);
+    out
+}
+
+/// Rows for images not kept yet (waiting to be embedded). Returns how many were new.
+pub async fn ensure_rows(pool: &SqlitePool, uses: &[Use]) -> anyhow::Result<u64> {
+    if uses.is_empty() {
+        return Ok(0);
+    }
+    let (mv, at) = (model_version(), now());
+    let mut tx = pool.begin().await?;
+    let mut added = 0;
+    for u in uses {
+        added += sqlx::query(
+            "INSERT OR IGNORE INTO mpc_embeddings (drive_id, model_version, kind, card_name, source, tags, frame, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&u.drive_id)
+        .bind(&mv)
+        .bind(u.kind)
+        .bind(&u.name)
+        .bind(&u.source)
+        .bind(serde_json::to_string(&u.tags)?)
+        .bind(frame_for(&u.tags))
+        .bind(&at)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    }
+    tx.commit().await?;
+    Ok(added)
+}
+
+/// A saved print project's MPC images, queued to be embedded (print.rs `put_route`). Returns how many were new.
+pub async fn enqueue_doc(pool: &SqlitePool, doc: &Value) -> anyhow::Result<u64> {
+    ensure_rows(pool, &uses_of_doc(doc)).await
+}
+
+/// MPC Autofill's card backs, kept as rows to embed (or already embedded): their words updated.
+pub async fn upsert_backs(pool: &SqlitePool, backs: &[Image]) -> anyhow::Result<usize> {
+    let (mv, at) = (model_version(), now());
+    let mut tx = pool.begin().await?;
+    let mut n = 0;
+    for b in backs.iter().filter(|b| is_drive_id(&b.id)) {
+        sqlx::query(
+            "INSERT INTO mpc_embeddings (drive_id, model_version, kind, card_name, source, tags, frame, created_at) VALUES (?, ?, 'back', ?, ?, ?, 'modern', ?)
+             ON CONFLICT (drive_id, model_version) DO UPDATE SET kind = 'back', card_name = excluded.card_name, source = excluded.source, tags = excluded.tags",
+        )
+        .bind(&b.id)
+        .bind(&mv)
+        .bind(b.name.chars().take(300).collect::<String>())
+        .bind(b.source.chars().take(200).collect::<String>())
+        .bind(serde_json::to_string(&b.tags.iter().take(12).collect::<Vec<_>>())?)
+        .bind(&at)
+        .execute(&mut *tx)
+        .await?;
+        n += 1;
+    }
+    tx.commit().await?;
+    changed();
+    Ok(n)
+}
+
+/// Ask MPC Autofill for its card backs and keep them as rows.
+pub async fn refresh_backs(pool: &SqlitePool, http: &reqwest::Client, base: &str) -> anyhow::Result<usize> {
+    let backs = crate::mpc::cardbacks(http, base).await.map_err(|e| anyhow::anyhow!("{e}"))?;
+    upsert_backs(pool, &backs).await
+}
+
+// ── embedding ───────────────────────────────────────────────────────────────
+
+/// Options for one run.
+#[derive(Clone, Default)]
+pub struct Options {
+    /// Only this kind ("card" or "back"); both when None (faces first).
+    pub kind: Option<&'static str>,
+    /// At most this many images (default `PER_RUN`).
+    pub limit: Option<usize>,
+    /// Gap between image requests and the first backoff; tests shorten them.
+    pub pause: Option<Duration>,
+    pub backoff: Option<Duration>,
+    /// The clock for failure backoff (tests).
+    pub now: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Report {
+    pub embedded: usize,
+    pub failed: usize,
+    /// Another run held the lock, so this one did nothing.
+    pub busy: bool,
+    /// MPC Autofill was unavailable and the run stopped early (why); the next run resumes.
+    pub stopped: Option<String>,
+    /// More were due than this run took.
+    pub more: bool,
+}
+
+#[derive(sqlx::FromRow)]
+struct Waiting {
+    drive_id: String,
+    frame: String,
+    tries: i64,
+    failed_at: Option<String>,
+}
+
+/// Images to embed now: not embedded, not given up on, not failed too recently. Faces first.
+async fn due(pool: &SqlitePool, opts: &Options) -> anyhow::Result<(Vec<Waiting>, bool)> {
+    let rows: Vec<Waiting> = sqlx::query_as(
+        "SELECT drive_id, frame, tries, failed_at FROM mpc_embeddings
+          WHERE model_version = ?1 AND vec IS NULL AND tries < ?2 AND (?3 IS NULL OR kind = ?3)
+          ORDER BY kind = 'back', created_at, drive_id",
+    )
+    .bind(model_version())
+    .bind(MAX_TRIES)
+    .bind(opts.kind)
+    .fetch_all(pool)
+    .await?;
+    let at = opts.now.unwrap_or_else(chrono::Utc::now);
+    let limit = opts.limit.unwrap_or(PER_RUN);
+    let mut due: Vec<Waiting> = rows.into_iter().filter(|w| due_at(w.tries, w.failed_at.as_deref(), at)).collect();
+    let more = due.len() > limit;
+    due.truncate(limit);
+    Ok((due, more))
+}
+
+enum Problem {
+    Unavailable { retry_after: Option<Duration>, why: String },
+    Content(anyhow::Error),
+}
+
+async fn embed_one(w: &Waiting, fetch: &Fetch, embedder: &Arc<dyn Embed>, pause: Duration) -> Result<Vec<f32>, Problem> {
+    let bytes = match paced(pause, fetch(image_url(&w.drive_id))).await {
+        Ok(Fetched::Image(b)) => b,
+        Ok(Fetched::Missing) => return Err(Problem::Content(anyhow::anyhow!("MPC Autofill has no such image"))),
+        Ok(Fetched::Unavailable { retry_after, why }) => return Err(Problem::Unavailable { retry_after, why }),
+        Err(e) => return Err(Problem::Content(e)),
+    };
+    let (embedder, frame) = (embedder.clone(), w.frame.clone());
+    tokio::task::spawn_blocking(move || {
+        let rgb = art_input(&bytes, &frame)?;
+        // The bytes go here, with the decoded image: nothing of the picture is kept.
+        drop(bytes);
+        let v = embedder.embed(&rgb)?;
+        anyhow::ensure!(v.len() == DIM && v.iter().all(|x| x.is_finite()), "the embedding isn't {DIM} numbers");
+        Ok(v)
+    })
+    .await
+    .map_err(|e| Problem::Content(e.into()))?
+    .map_err(Problem::Content)
+}
+
+/// The bundle's embedding graph, loaded once.
+fn bundle_embedder(data_dir: &Path) -> anyhow::Result<Arc<dyn Embed>> {
+    static LOADED: OnceLock<Mutex<Option<Arc<dyn Embed>>>> = OnceLock::new();
+    let slot = LOADED.get_or_init(Mutex::default);
+    if let Some(e) = slot.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+        return Ok(e);
+    }
+    let dir = bundle_dir(data_dir);
+    anyhow::ensure!(is_ready(&dir), "the scanner bundle {BUNDLE_VERSION} isn't downloaded yet");
+    let e: Arc<dyn Embed> = Arc::new(crate::scan_art::Embedder::load(&dir.join("embed.onnx"))?);
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.clone());
+    Ok(e)
+}
+
+/// One run: embed what's due. One at a time in this process and across processes.
+pub async fn run(pool: &SqlitePool, data_dir: &Path, fetch: Fetch, embedder: Option<Arc<dyn Embed>>, opts: &Options) -> anyhow::Result<Report> {
+    static RUNNING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let Ok(_turn) = RUNNING.try_lock() else { return Ok(Report { busy: true, ..Report::default() }) };
+    let lock = {
+        let data_dir = data_dir.to_path_buf();
+        tokio::task::spawn_blocking(move || crate::scan_art::lock_named(&data_dir, LOCK)).await??
+    };
+    let Some(_lock) = lock else { return Ok(Report { busy: true, ..Report::default() }) };
+    let (todo, more) = due(pool, opts).await?;
+    let mut report = Report { more, ..Report::default() };
+    if todo.is_empty() {
+        return Ok(report);
+    }
+    let embedder = match embedder {
+        Some(e) => e,
+        None => {
+            let dir = data_dir.to_path_buf();
+            tokio::task::spawn_blocking(move || bundle_embedder(&dir)).await??
+        }
+    };
+    let (pause, base, mv) = (opts.pause.unwrap_or(PAUSE), opts.backoff.unwrap_or(BACKOFF), model_version());
+    let mut streak = 0u32;
+    'images: for w in &todo {
+        let outcome = loop {
+            match embed_one(w, &fetch, &embedder, pause).await {
+                Err(Problem::Unavailable { retry_after, why }) => {
+                    streak += 1;
+                    match crate::scan_art::backoff(streak, retry_after, base) {
+                        Some(wait) => tokio::time::sleep(wait).await,
+                        None => {
+                            tracing::warn!(why, "MPC proxy vectors: MPC Autofill unavailable; stopping until the next run");
+                            report.stopped = Some(why);
+                            break 'images;
+                        }
+                    }
+                }
+                other => {
+                    streak = 0;
+                    break other;
+                }
+            }
+        };
+        match outcome {
+            Ok(v) => {
+                let blob: Vec<u8> = v.iter().flat_map(|x| half::f16::from_f32(*x).to_bits().to_le_bytes()).collect();
+                sqlx::query("UPDATE mpc_embeddings SET vec = ?, embedded_at = ?, error = NULL, failed_at = NULL WHERE drive_id = ? AND model_version = ?")
+                    .bind(blob)
+                    .bind(now())
+                    .bind(&w.drive_id)
+                    .bind(&mv)
+                    .execute(pool)
+                    .await?;
+                report.embedded += 1;
+            }
+            Err(Problem::Content(e)) => {
+                tracing::debug!(drive_id = %w.drive_id, error = %format!("{e:#}"), "couldn't embed an MPC image");
+                let at = opts.now.map_or_else(now, |t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+                sqlx::query("UPDATE mpc_embeddings SET tries = tries + 1, error = ?, failed_at = ? WHERE drive_id = ? AND model_version = ?")
+                    .bind(format!("{e:#}").chars().take(300).collect::<String>())
+                    .bind(at)
+                    .bind(&w.drive_id)
+                    .bind(&mv)
+                    .execute(pool)
+                    .await?;
+                report.failed += 1;
+            }
+            Err(Problem::Unavailable { .. }) => unreachable!("handled above"),
+        }
+    }
+    if report.embedded > 0 {
+        changed();
+    }
+    if report.embedded + report.failed > 0 || report.stopped.is_some() {
+        tracing::info!(embedded = report.embedded, failed = report.failed, stopped = ?report.stopped, "MPC proxy vectors updated");
+    }
+    Ok(report)
+}
+
+// ── serving ─────────────────────────────────────────────────────────────────
+
+/// An answer, made once per change.
+#[derive(Clone)]
+pub struct Served {
+    /// The first 16 hex digits of its SHA-256: its ETag, and its name in the bundle info.
+    pub hash: String,
+    pub body: Arc<Vec<u8>>,
+    pub rows: usize,
+    /// Images named but not embedded yet (and not given up on).
+    pub pending: usize,
+}
+
+fn served(body: Value, rows: usize, pending: usize) -> anyhow::Result<Served> {
+    use sha2::Digest;
+    let body = serde_json::to_vec(&body)?;
+    let hash = hex::encode(sha2::Sha256::digest(&body))[..16].to_string();
+    Ok(Served { hash, body: Arc::new(body), rows, pending })
+}
+
+fn vectors_b64(vecs: &[Vec<u8>]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(vecs.concat())
+}
+
+#[derive(sqlx::FromRow)]
+struct BackRow {
+    drive_id: String,
+    card_name: String,
+    source: String,
+    frame: String,
+    vec: Vec<u8>,
+}
+
+/// MPC Autofill's card backs that are embedded: `{model, dim, columns, rows, frames, vectors}`
+/// (vectors float16, base64, a row each). None when there are none yet.
+pub async fn backs(pool: &SqlitePool) -> anyhow::Result<Option<Served>> {
+    static CACHE: Mutex<Option<(u64, String, Option<Served>)>> = Mutex::new(None);
+    let (generation, mv) = (GENERATION.load(Ordering::Relaxed), model_version());
+    // (Not in tests: each has its own database, and they run side by side.)
+    if let Some((g, m, s)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && !cfg!(test)
+        && *g == generation
+        && *m == mv
+    {
+        return Ok(s.clone());
+    }
+    let rows: Vec<BackRow> = sqlx::query_as(
+        "SELECT drive_id, card_name, source, frame, vec FROM mpc_embeddings
+          WHERE model_version = ? AND kind = 'back' AND vec IS NOT NULL ORDER BY drive_id",
+    )
+    .bind(&mv)
+    .fetch_all(pool)
+    .await?;
+    let rows: Vec<BackRow> = rows.into_iter().filter(|r| r.vec.len() == DIM * 2).collect();
+    let out = if rows.is_empty() {
+        None
+    } else {
+        Some(served(
+            json!({
+                "model": mv,
+                "dim": DIM,
+                "columns": ["drive_id", "name", "source"],
+                "rows": rows.iter().map(|r| json!([r.drive_id, r.card_name, r.source])).collect::<Vec<_>>(),
+                "frames": rows.iter().map(|r| r.frame.as_str()).collect::<Vec<_>>(),
+                "vectors": vectors_b64(&rows.iter().map(|r| r.vec.clone()).collect::<Vec<_>>()),
+            }),
+            rows.len(),
+            0,
+        )?)
+    };
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((generation, mv, out.clone()));
+    Ok(out)
+}
+
+/// What `GET /api/scan/bundle` says of the card backs: their URL (named by hash, so the phone's
+/// cache keeps one answer per change), size and rows. None while none is embedded.
+pub async fn backs_info(pool: &SqlitePool) -> Option<(String, u64, usize)> {
+    match backs(pool).await {
+        Ok(Some(s)) => Some((format!("/api/scan/mpc-backs?v={}", s.hash), s.body.len() as u64, s.rows)),
+        Ok(None) => None,
+        Err(e) => {
+            tracing::warn!(error = %format!("{e:#}"), "MPC card backs unavailable");
+            None
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct UseRow {
+    drive_id: Option<String>,
+    name: Option<String>,
+    oracle_id: Option<String>,
+    source: Option<String>,
+    tags: Option<String>,
+    kind: String,
+    back_face: i64,
+}
+
+/// The MPC Autofill images `owner`'s own print projects name (`uses_of_doc`, read in SQLite).
+pub async fn owner_uses(pool: &SqlitePool, owner: &str) -> anyhow::Result<Vec<Use>> {
+    let rows: Vec<UseRow> = sqlx::query_as(
+        "SELECT json_extract(c.value, '$.front.id') AS drive_id, json_extract(c.value, '$.name') AS name, json_extract(c.value, '$.oracleId') AS oracle_id,
+                json_extract(c.value, '$.front.source') AS source, json_extract(c.value, '$.front.tags') AS tags, 'card' AS kind, 0 AS back_face, p.updated_at AS at, c.key AS k
+           FROM print_projects p, json_each(p.doc, '$.cards') c
+          WHERE p.owner_id = ?1 AND json_extract(c.value, '$.front.src') = 'mpc'
+         UNION ALL
+         SELECT json_extract(c.value, '$.back.id'), COALESCE(json_extract(c.value, '$.backName'), json_extract(c.value, '$.back.name')), json_extract(c.value, '$.oracleId'),
+                json_extract(c.value, '$.back.source'), json_extract(c.value, '$.back.tags'),
+                CASE WHEN json_extract(c.value, '$.backName') IS NULL THEN 'back' ELSE 'card' END,
+                CASE WHEN json_extract(c.value, '$.backName') IS NULL THEN 0 ELSE 1 END, p.updated_at, c.key
+           FROM print_projects p, json_each(p.doc, '$.cards') c
+          WHERE p.owner_id = ?1 AND json_extract(c.value, '$.back.src') = 'mpc'
+         UNION ALL
+         SELECT json_extract(p.doc, '$.back.id'), json_extract(p.doc, '$.back.name'), NULL, json_extract(p.doc, '$.back.source'), json_extract(p.doc, '$.back.tags'), 'back', 0, p.updated_at, -1
+           FROM print_projects p
+          WHERE p.owner_id = ?1 AND json_extract(p.doc, '$.back.src') = 'mpc'
+         ORDER BY at DESC, k",
+    )
+    .bind(owner)
+    .fetch_all(pool)
+    .await?;
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for r in rows {
+        let Some(id) = r.drive_id.filter(|id| is_drive_id(id)) else { continue };
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let tags = r.tags.and_then(|t| serde_json::from_str::<Value>(&t).ok()).map(|t| tags_of(&t)).unwrap_or_default();
+        let kind = if r.kind == "back" { "back" } else { "card" };
+        out.push(Use {
+            drive_id: id,
+            kind,
+            name: text_of(&Value::from(r.name.unwrap_or_default()), 150),
+            oracle_id: r.oracle_id,
+            back_face: r.back_face != 0,
+            source: text_of(&Value::from(r.source.unwrap_or_default()), 200),
+            tags,
+        });
+        if out.len() >= MAX_PERSONAL {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// The printing a proxy of this card is filed as when its art alone names it: the newest English
+/// paper printing of the card (by its Oracle id, else its name). (scryfall id, set, number)
+async fn printing_for(pool: &SqlitePool, oracle: Option<&str>, name: &str) -> anyhow::Result<Option<(String, String, String)>> {
+    let oracle = match oracle {
+        Some(o) => Some(o.to_string()),
+        None if name.is_empty() => None,
+        None => sqlx::query_scalar(
+            "SELECT oracle_id FROM cards WHERE name = ?1 COLLATE NOCASE
+             UNION ALL SELECT oracle_id FROM card_names WHERE name = lower(?1) LIMIT 1",
+        )
+        .bind(name)
+        .fetch_optional(pool)
+        .await?,
+    };
+    let Some(oracle) = oracle else { return Ok(None) };
+    Ok(sqlx::query_as(
+        "SELECT scryfall_id, set_code, collector_number FROM printings
+          WHERE oracle_id = ? AND lang = 'en' AND IFNULL(digital, 0) = 0
+          ORDER BY IFNULL(released_at, '') DESC, set_code, collector_number LIMIT 1",
+    )
+    .bind(oracle)
+    .fetch_optional(pool)
+    .await?)
+}
+
+#[derive(sqlx::FromRow)]
+struct Kept {
+    drive_id: String,
+    frame: String,
+    vec: Option<Vec<u8>>,
+    tries: i64,
+}
+
+/// `owner`'s own MPC images that are embedded, as `{model, dim, columns, rows, frames, vectors,
+/// pending}`: each a card face with the printing it's filed as (`id`, a back face's ending in
+/// `-1`, as the scanner names back faces), or a card back. Images not kept yet are queued.
+pub async fn supplement(pool: &SqlitePool, owner: &str) -> anyhow::Result<Served> {
+    let uses = owner_uses(pool, owner).await?;
+    ensure_rows(pool, &uses).await?;
+    let ids: Vec<&str> = uses.iter().map(|u| u.drive_id.as_str()).collect();
+    let kept: HashMap<String, Kept> = sqlx::query_as::<_, Kept>(
+        "SELECT drive_id, frame, vec, tries FROM mpc_embeddings WHERE model_version = ? AND drive_id IN (SELECT value FROM json_each(?))",
+    )
+    .bind(model_version())
+    .bind(serde_json::to_string(&ids)?)
+    .fetch_all(pool)
+    .await?
+    .into_iter()
+    .map(|k| (k.drive_id.clone(), k))
+    .collect();
+    let mut printings: HashMap<(Option<String>, String), Option<(String, String, String)>> = HashMap::new();
+    let (mut rows, mut frames, mut vecs) = (Vec::new(), Vec::new(), Vec::new());
+    let mut pending = 0;
+    for u in &uses {
+        let Some(k) = kept.get(&u.drive_id) else { continue };
+        let Some(vec) = k.vec.as_ref().filter(|v| v.len() == DIM * 2) else {
+            if k.tries < MAX_TRIES {
+                pending += 1;
+            }
+            continue;
+        };
+        let (id, set, number) = if u.kind == "card" {
+            let key = (u.oracle_id.clone(), u.name.to_lowercase());
+            let p = match printings.get(&key) {
+                Some(p) => p.clone(),
+                None => {
+                    let p = printing_for(pool, u.oracle_id.as_deref(), &u.name).await?;
+                    printings.insert(key, p.clone());
+                    p
+                }
+            };
+            // A card Yama doesn't know (a custom card): nothing to file it as.
+            let Some((id, set, number)) = p else { continue };
+            (Some(if u.back_face { format!("{id}-1") } else { id }), Some(set), Some(number))
+        } else {
+            (None, None, None)
+        };
+        rows.push(json!([u.drive_id, u.name, u.source, u.tags, u.kind, id, set, number]));
+        frames.push(k.frame.clone());
+        vecs.push(vec.clone());
+    }
+    let n = rows.len();
+    served(
+        json!({
+            "model": model_version(),
+            "dim": DIM,
+            "columns": ["drive_id", "name", "source", "tags", "kind", "id", "set", "number"],
+            "rows": rows,
+            "frames": frames,
+            "vectors": vectors_b64(&vecs),
+            "pending": pending,
+        }),
+        n,
+        pending,
+    )
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new().route("/api/scan/mpc-supplement", get(supplement_route)).route("/api/scan/mpc-backs", get(backs_route))
+}
+
+/// The answer, or 304 when the phone has it already (`If-None-Match`).
+fn respond(headers: &HeaderMap, s: &Served, cache: &str) -> Response {
+    let etag = format!("\"{}\"", s.hash);
+    let fresh = headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).is_some_and(|v| v.split(',').any(|t| t.trim() == etag));
+    let heads = [(header::ETAG, etag), (header::CACHE_CONTROL, cache.to_string()), (header::CONTENT_TYPE, "application/json".to_string())];
+    if fresh { (StatusCode::NOT_MODIFIED, heads).into_response() } else { (StatusCode::OK, heads, s.body.to_vec()).into_response() }
+}
+
+/// `GET /api/scan/mpc-supplement`: the account's own MPC images (tier 1), owner only.
+async fn supplement_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, headers: HeaderMap) -> AppResult<Response> {
+    let s = supplement(&st.pool, &user.id).await?;
+    if s.pending > 0 && st.cfg.scan_mpc {
+        nudge();
+    }
+    Ok(respond(&headers, &s, "private, no-cache"))
+}
+
+/// `GET /api/scan/mpc-backs`: MPC Autofill's card backs (tier 2), the same for everyone. Like the
+/// bundle's files it needs no account: it holds nothing but MPC Autofill's public catalog, and the
+/// art worker fetches it as it does them (the Android app sends no cookie there).
+async fn backs_route(State(st): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
+    let s = match backs(&st.pool).await? {
+        Some(s) => s,
+        None => served(json!({"model": model_version(), "dim": DIM, "columns": ["drive_id", "name", "source"], "rows": [], "frames": [], "vectors": ""}), 0, 0)?,
+    };
+    Ok(respond(&headers, &s, "public, max-age=3600"))
+}
+
+// ── the background job ──────────────────────────────────────────────────────
+
+fn wake() -> &'static Notify {
+    static WAKE: OnceLock<Notify> = OnceLock::new();
+    WAKE.get_or_init(Notify::new)
+}
+
+static SPAWNED: AtomicBool = AtomicBool::new(false);
+
+/// New images are waiting: run soon (a no-op when the background job isn't running).
+pub fn nudge() {
+    if SPAWNED.load(Ordering::Relaxed) {
+        wake().notify_one();
+    }
+}
+
+/// The background job: once the bundle is here, the card backs daily and whatever is waiting, at
+/// start, on `nudge` and every six hours (sooner while more is waiting).
+pub fn spawn(pool: SqlitePool, data_dir: PathBuf, http: reqwest::Client) {
+    SPAWNED.store(true, Ordering::Relaxed);
+    tokio::spawn(async move {
+        let mut backs_at: Option<std::time::Instant> = None;
+        loop {
+            if !is_ready(&bundle_dir(&data_dir)) {
+                tokio::time::sleep(Duration::from_secs(5 * 60)).await;
+                continue;
+            }
+            if backs_at.is_none_or(|t| t.elapsed() >= BACKS_EVERY) {
+                match refresh_backs(&pool, &http, crate::mpc::MPCFILL).await {
+                    Ok(n) => {
+                        tracing::info!(backs = n, "MPC proxy vectors: card back catalog read");
+                        backs_at = Some(std::time::Instant::now());
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %format!("{e:#}"), "MPC proxy vectors: card back catalog unavailable");
+                        // Again in an hour.
+                        backs_at = std::time::Instant::now().checked_sub(BACKS_EVERY - Duration::from_secs(3600));
+                    }
+                }
+            }
+            let more = match run(&pool, &data_dir, mpc_fetch(http.clone()), None, &Options::default()).await {
+                Ok(r) => r.more && r.stopped.is_none(),
+                Err(e) => {
+                    tracing::warn!(error = %format!("{e:#}"), "MPC proxy vectors failed");
+                    false
+                }
+            };
+            let wait = if more { Duration::from_secs(5) } else { Duration::from_secs(6 * 3600) };
+            let _ = tokio::time::timeout(wait, wake().notified()).await;
+        }
+    });
+}
+
+/// `yama-server scan-mpc-backs [--limit N]`: read MPC Autofill's card backs and embed them.
+pub async fn cli(pool: &SqlitePool, data_dir: &Path, args: &[String]) -> anyhow::Result<()> {
+    let limit: Option<usize> = args.iter().position(|a| a == "--limit").and_then(|i| args.get(i + 1)).map(|n| n.parse()).transpose().context("--limit takes a number")?;
+    let http = crate::routes::http_client();
+    let dir = bundle_dir(data_dir);
+    if !is_ready(&dir) {
+        println!("downloading the scanner bundle {BUNDLE_VERSION} …");
+        crate::scan::download(&http, &dir).await?;
+    }
+    let n = refresh_backs(pool, &http, crate::mpc::MPCFILL).await?;
+    println!("MPC Autofill lists {n} card backs");
+    let (mut embedded, mut failed) = (0, 0);
+    loop {
+        let opts = Options { kind: Some("back"), limit: limit.map(|l| l.saturating_sub(embedded + failed)), ..Options::default() };
+        let r = run(pool, data_dir, mpc_fetch(http.clone()), None, &opts).await?;
+        if r.busy {
+            println!("another run is going (the server's); it embeds them");
+            return Ok(());
+        }
+        embedded += r.embedded;
+        failed += r.failed;
+        if let Some(why) = &r.stopped {
+            println!("stopped early: MPC Autofill is unavailable ({why}); the next run picks up where this one left off");
+            break;
+        }
+        if !r.more || limit.is_some_and(|l| embedded + failed >= l) {
+            break;
+        }
+    }
+    let served = backs(pool).await?.map_or(0, |s| s.rows);
+    println!("embedded {embedded}, failed {failed}; {served} card backs served");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

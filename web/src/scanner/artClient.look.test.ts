@@ -166,7 +166,8 @@ describe("the printing look, beside the art worker", () => {
     // Nothing waits on the scan sheet: the worker says what it needs, by the model it runs.
     lookWorker.onmessage?.({ data: { type: "need", id: 41, model: "look-58acfa166105", candidates: [{ id: "a", url: "https://cards.scryfall.io/a.jpg", back: false }, { id: "b", url: "https://cards.scryfall.io/b.jpg", back: true }] } } as MessageEvent);
     for (let i = 0; i < 50 && !lookWorker.asked.some((m) => m.type === "keys"); i += 1) await new Promise((r) => setTimeout(r, 2));
-    expect(calls).toEqual(["/api/scan/looks?model=look-58acfa166105&ids=a%2Cb-1"]);
+    // (The art worker also asks once for the person's own MPC images: mpc.ts.)
+    expect(calls.filter((c) => c !== "/api/scan/mpc-supplement")).toEqual(["/api/scan/looks?model=look-58acfa166105&ids=a%2Cb-1"]);
     expect(lookWorker.asked.find((m) => m.type === "keys")).toMatchObject({ type: "keys", id: 41, looks: [{ id: "b-1", url: "https://cards.scryfall.io/b.jpg", vector: "AAA=" }] });
     art.dispose();
   });

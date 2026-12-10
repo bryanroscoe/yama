@@ -1,0 +1,255 @@
+use super::*;
+use crate::testutil;
+use axum::body::Body;
+use axum::http::{Method, Request};
+use std::sync::atomic::AtomicUsize;
+use tower::ServiceExt;
+
+const SOL: &str = "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE";
+const BOLT: &str = "1Bolt0pUcye9n_0RtaDNVl2xPrQgn7CYfAB";
+const DELVER_BACK: &str = "1DelverBack_0RtaDNVl2xPrQgn7CYfAB";
+const BACK: &str = "1LrVX0pUcye9n_0RtaDNVl2xPrQgn7CYf";
+const GONE: &str = "1Gone00000000000000000000000000000";
+const BUSY: &str = "1Busy00000000000000000000000000000";
+const ORACLE_SOL: &str = "00000000-0000-4000-8000-00000000501a";
+const PRINT_SOL: &str = "11111111-1111-4111-8111-111111111111";
+const PID_A: &str = "6f1c1a2e-0000-4000-8000-0000000000aa";
+const PID_B: &str = "6f1c1a2e-0000-4000-8000-0000000000bb";
+
+/// An MPC-shaped picture (69 × 94 mm at 10 px/mm, 3 mm bleed): blue outside the modern art box, red inside.
+fn mpc_png() -> Vec<u8> {
+    let (w, h) = (690u32, 940u32);
+    let b = bleed_px(w as f64, h as f64);
+    let (cw, ch) = (w as f64 - 2.0 * b, h as f64 - 2.0 * b);
+    let img = image::RgbImage::from_fn(w, h, |x, y| {
+        let (u, v) = ((x as f64 - b) / cw, (y as f64 - b) / ch);
+        if u >= MODERN_ART[0] && u < MODERN_ART[2] && v >= MODERN_ART[1] && v < MODERN_ART[3] { image::Rgb([220, 10, 10]) } else { image::Rgb([10, 10, 220]) }
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+/// A stand-in embedder: the mean colour, spread over 128 numbers and normalised.
+struct Colour;
+impl Embed for Colour {
+    fn embed(&self, rgb: &[u8]) -> anyhow::Result<Vec<f32>> {
+        let n = (rgb.len() / 3) as f32;
+        let mean = |c: usize| rgb.iter().skip(c).step_by(3).map(|&x| x as f32).sum::<f32>() / n;
+        let (r, g, b) = (mean(0), mean(1), mean(2));
+        let v: Vec<f32> = (0..DIM).map(|i| [r, g, b][i % 3] + 1.0).collect();
+        let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        Ok(v.into_iter().map(|x| x / norm).collect())
+    }
+}
+
+/// Fetches by Drive id: images for most, 404 for GONE, 503 for BUSY. Counts requests.
+fn fake_fetch(calls: Arc<AtomicUsize>) -> Fetch {
+    let png = Arc::new(mpc_png());
+    Arc::new(move |url: String| {
+        let (png, calls) = (png.clone(), calls.clone());
+        Box::pin(async move {
+            calls.fetch_add(1, Ordering::SeqCst);
+            assert!(url.starts_with("https://img.mpcautofill.com/") && url.ends_with("-small-google_drive"), "{url}");
+            Ok(if url.contains(GONE) {
+                Fetched::Missing
+            } else if url.contains(BUSY) {
+                Fetched::Unavailable { retry_after: None, why: "HTTP 503".into() }
+            } else {
+                Fetched::Image(png.to_vec())
+            })
+        })
+    })
+}
+
+fn quick() -> Options {
+    Options { pause: Some(Duration::from_millis(1)), backoff: Some(Duration::from_millis(1)), ..Options::default() }
+}
+
+fn image(id: &str, name: &str) -> Image {
+    Image { id: id.into(), name: name.into(), source: "JuxT Cardbacks".into(), dpi: Some(1200), size: None, ext: None, tags: vec![] }
+}
+
+#[test]
+fn the_bleed_comes_off_and_the_art_box_is_what_is_embedded() {
+    // 3 mm a side at 10 px/mm, as MPC Autofill's scans carry; a picture of the card exactly has none.
+    assert!((bleed_px(690.0, 940.0) - 30.0).abs() < 0.5);
+    assert_eq!(bleed_px(630.0, 880.0), 0.0);
+    let rgb = art_input(&mpc_png(), "modern").unwrap();
+    assert_eq!(rgb.len(), INPUT * INPUT * 3);
+    // Nothing of the blue around the art box got in (its edges a pixel's blend at most).
+    let blue = rgb.chunks_exact(3).filter(|p| p[2] > 128).count();
+    assert!(blue < INPUT * 2, "{blue} blue pixels");
+    // An extended-art image is cut full width: the blue at the sides gets in.
+    let wide = art_input(&mpc_png(), "extended").unwrap();
+    assert!(wide.chunks_exact(3).filter(|p| p[2] > 128).count() > INPUT * 8);
+    assert!(art_input(b"not an image", "modern").is_err());
+    assert_eq!(frame_for(&["Extended-Art".into()]), "extended");
+    assert_eq!(frame_for(&["Upscaled Scan".into()]), "modern");
+}
+
+#[test]
+fn a_documents_mpc_images_are_faces_and_backs() {
+    let doc = json!({
+        "cards": [
+            {"id": "a", "name": "Sol Ring", "oracleId": ORACLE_SOL, "front": {"src": "mpc", "id": SOL, "source": "Chilli", "tags": ["Upscaled Scan"]}},
+            {"id": "b", "name": "Delver of Secrets", "backName": "Insectile Aberration", "front": {"src": "scryfall", "id": PRINT_SOL}, "back": {"src": "mpc", "id": DELVER_BACK}},
+            {"id": "c", "name": "Lightning Bolt", "front": {"src": "mpc", "id": BOLT}, "back": {"src": "mpc", "id": BACK}},
+            {"id": "d", "name": "Sol Ring", "front": {"src": "mpc", "id": SOL}}
+        ],
+        "back": {"src": "mpc", "id": BACK}
+    });
+    let uses = uses_of_doc(&doc);
+    let got: Vec<(&str, &str, &str, bool)> = uses.iter().map(|u| (u.drive_id.as_str(), u.kind, u.name.as_str(), u.back_face)).collect();
+    assert_eq!(got, [(SOL, "card", "Sol Ring", false), (DELVER_BACK, "card", "Insectile Aberration", true), (BOLT, "card", "Lightning Bolt", false), (BACK, "back", "", false)]);
+    assert_eq!(uses[0].tags, ["Upscaled Scan"]);
+    assert_eq!(uses[0].oracle_id.as_deref(), Some(ORACLE_SOL));
+}
+
+#[test]
+fn a_failed_image_waits_longer_each_time_and_is_given_up_on() {
+    let t0 = chrono::DateTime::parse_from_rfc3339("2026-12-10T00:00:00Z").unwrap().with_timezone(&chrono::Utc);
+    let at = "2026-12-10T00:00:00Z";
+    assert!(due_at(0, None, t0));
+    assert!(!due_at(1, Some(at), t0 + chrono::Duration::minutes(59)));
+    assert!(due_at(1, Some(at), t0 + chrono::Duration::hours(1)));
+    assert!(!due_at(3, Some(at), t0 + chrono::Duration::hours(3)));
+    assert!(due_at(3, Some(at), t0 + chrono::Duration::hours(4)));
+    assert!(!due_at(MAX_TRIES, Some(at), t0 + chrono::Duration::days(365)));
+    assert_eq!(retry_wait(40), chrono::Duration::hours(RETRY_CAP_HOURS));
+}
+
+async fn put_project(app: &axum::Router, token: &str, id: &str, doc: Value) {
+    let (status, body) = testutil::send(app, Method::PUT, &format!("/api/print/projects/{id}"), Some(token), Some(json!({"name": "Proxies", "doc": doc, "version": 0}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+async fn embed_all(pool: &SqlitePool) {
+    sqlx::query("UPDATE mpc_embeddings SET vec = ? WHERE vec IS NULL").bind(vec![0u8; DIM * 2]).execute(pool).await.unwrap();
+}
+
+async fn sol_ring(pool: &SqlitePool) {
+    sqlx::query("INSERT INTO cards (oracle_id, name, layout, color_identity, colors, cmc, updated_at) VALUES (?, 'Sol Ring', 'normal', '', '', 1, '2026-10-28')")
+        .bind(ORACLE_SOL)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO card_names (name, oracle_id) VALUES ('sol ring', ?)").bind(ORACLE_SOL).execute(pool).await.unwrap();
+    for (id, set, released) in [(PRINT_SOL, "c21", "2021-04-23"), ("22222222-2222-4222-8222-222222222222", "lea", "1993-08-05")] {
+        sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, released_at, updated_at) VALUES (?, ?, 'Sol Ring', ?, 'Set', '263', 'en', ?, '2026-10-28')")
+            .bind(id)
+            .bind(ORACLE_SOL)
+            .bind(set)
+            .bind(released)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn saving_a_project_queues_its_mpc_images() {
+    let (app, pool) = testutil::app().await;
+    let (_, token) = testutil::user(&pool, "maker@example.com").await;
+    put_project(&app, &token, PID_A, json!({"cards": [{"id": "a", "name": "Sol Ring", "count": 1, "front": {"src": "mpc", "id": SOL, "tags": ["Extended-Art"]}}], "back": {"src": "mpc", "id": BACK}})).await;
+    let rows: Vec<(String, String, String, Option<Vec<u8>>)> =
+        sqlx::query_as("SELECT drive_id, kind, frame, vec FROM mpc_embeddings ORDER BY drive_id").fetch_all(&pool).await.unwrap();
+    assert_eq!(rows, [(SOL.to_string(), "card".to_string(), "extended".to_string(), None), (BACK.to_string(), "back".to_string(), "modern".to_string(), None)]);
+    // Saved again: nothing new.
+    assert_eq!(enqueue_doc(&pool, &json!({"cards": [{"front": {"src": "mpc", "id": SOL}}]})).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn an_account_gets_only_its_own_projects_mpc_images() {
+    let (app, pool) = testutil::app().await;
+    sol_ring(&pool).await;
+    let (_, alice) = testutil::user(&pool, "alice@example.com").await;
+    let (_, bob) = testutil::user(&pool, "bob@example.com").await;
+    put_project(&app, &alice, PID_A, json!({"cards": [{"id": "a", "name": "Sol Ring", "count": 1, "oracleId": ORACLE_SOL, "front": {"src": "mpc", "id": SOL, "source": "Chilli"}}]})).await;
+    put_project(&app, &bob, PID_B, json!({"cards": [{"id": "a", "name": "Sol Ring", "count": 1, "front": {"src": "mpc", "id": BOLT}}], "back": {"src": "mpc", "id": BACK}})).await;
+
+    // Nothing embedded yet: no rows, the images waiting.
+    let (status, a) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(&alice), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(a["rows"], json!([]));
+    assert_eq!(a["pending"], 1);
+
+    embed_all(&pool).await;
+    let (_, a) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(&alice), None).await;
+    assert_eq!(a["rows"], json!([[SOL, "Sol Ring", "Chilli", [], "card", PRINT_SOL, "c21", "263"]]), "the newest English printing, by Oracle id");
+    assert_eq!(a["frames"], json!(["modern"]));
+    assert_eq!(a["pending"], 0);
+    assert_eq!(base64::engine::general_purpose::STANDARD.decode(a["vectors"].as_str().unwrap()).unwrap().len(), DIM * 2);
+
+    // Bob's: his face (named, so filed as Sol Ring too) and his card back; never Alice's image.
+    let (_, b) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(&bob), None).await;
+    let ids: Vec<&str> = b["rows"].as_array().unwrap().iter().map(|r| r[0].as_str().unwrap()).collect();
+    assert_eq!(ids, [BOLT, BACK]);
+    assert_eq!(b["rows"][1][4], "back");
+    assert!(!b.to_string().contains(SOL));
+    assert!(!a.to_string().contains(BOLT) && !a.to_string().contains(BACK));
+
+    // Signed out: nothing.
+    let (status, _) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn card_backs_are_embedded_served_and_failures_back_off() {
+    let (app, pool) = testutil::app().await;
+    let (_, token) = testutil::user(&pool, "scan@example.com").await;
+    let data = tempfile::tempdir().unwrap();
+    upsert_backs(&pool, &[image(BACK, "Proxy The Gathering"), image(GONE, "Deleted"), image("short", "Not a Drive id")]).await.unwrap();
+    assert_eq!(backs_info(&pool).await, None, "nothing embedded, nothing named in the bundle info");
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let t0 = chrono::Utc::now();
+    let opts = Options { now: Some(t0), ..quick() };
+    let r = run(&pool, data.path(), fake_fetch(calls.clone()), Some(Arc::new(Colour)), &opts).await.unwrap();
+    assert_eq!((r.embedded, r.failed, r.stopped.clone(), r.more), (1, 1, None, false));
+    let (tries, error): (i64, Option<String>) = sqlx::query_as("SELECT tries, error FROM mpc_embeddings WHERE drive_id = ?").bind(GONE).fetch_one(&pool).await.unwrap();
+    assert_eq!(tries, 1);
+    assert!(error.unwrap().contains("no such image"));
+
+    // At once again: the missing one isn't asked for; an hour on, it is.
+    calls.store(0, Ordering::SeqCst);
+    let r = run(&pool, data.path(), fake_fetch(calls.clone()), Some(Arc::new(Colour)), &Options { now: Some(t0 + chrono::Duration::minutes(5)), ..quick() }).await.unwrap();
+    assert_eq!((r.embedded, r.failed, calls.load(Ordering::SeqCst)), (0, 0, 0));
+    let r = run(&pool, data.path(), fake_fetch(calls.clone()), Some(Arc::new(Colour)), &Options { now: Some(t0 + chrono::Duration::minutes(61)), ..quick() }).await.unwrap();
+    assert_eq!((r.failed, calls.load(Ordering::SeqCst)), (1, 1));
+
+    // MPC Autofill down: the run stops after four in a row and charges nothing.
+    upsert_backs(&pool, &[image(BUSY, "Busy")]).await.unwrap();
+    let r = run(&pool, data.path(), fake_fetch(calls.clone()), Some(Arc::new(Colour)), &quick()).await.unwrap();
+    assert_eq!(r.stopped.as_deref(), Some("HTTP 503"));
+    let tries: i64 = sqlx::query_scalar("SELECT tries FROM mpc_embeddings WHERE drive_id = ?").bind(BUSY).fetch_one(&pool).await.unwrap();
+    assert_eq!(tries, 0);
+
+    // Served: the embedded back only, its vector from the art box, named by hash in the bundle info.
+    let (status, v) = testutil::send(&app, Method::GET, "/api/scan/mpc-backs", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v["rows"], json!([[BACK, "Proxy The Gathering", "JuxT Cardbacks"]]));
+    let halves = base64::engine::general_purpose::STANDARD.decode(v["vectors"].as_str().unwrap()).unwrap();
+    let first: Vec<f32> = halves.chunks_exact(2).map(|b| half::f16::from_bits(u16::from_le_bytes([b[0], b[1]])).to_f32()).collect();
+    assert!(first[0] > first[2], "the red art box, not the blue around it");
+    let (url, bytes, rows) = backs_info(&pool).await.unwrap();
+    assert_eq!(rows, 1);
+    assert!(bytes > 0 && url.starts_with("/api/scan/mpc-backs?v="));
+
+    // The same answer again is 304 with its ETag.
+    let get = |etag: Option<String>| {
+        let mut req = Request::builder().method(Method::GET).uri("/api/scan/mpc-backs").header(header::AUTHORIZATION, format!("Bearer {token}"));
+        if let Some(e) = etag {
+            req = req.header(header::IF_NONE_MATCH, e);
+        }
+        app.clone().oneshot(req.body(Body::empty()).unwrap())
+    };
+    let res = get(None).await.unwrap();
+    let etag = res.headers().get(header::ETAG).unwrap().to_str().unwrap().to_string();
+    assert_eq!(etag, format!("\"{}\"", url.rsplit('=').next().unwrap()));
+    assert_eq!(get(Some(etag)).await.unwrap().status(), StatusCode::NOT_MODIFIED);
+
+    // A card back never shows in an account's own supplement unless its projects use it.
+    let (_, mine) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(&token), None).await;
+    assert_eq!(mine["rows"], json!([]));
+}

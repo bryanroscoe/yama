@@ -81,7 +81,7 @@ fn bad(msg: impl Into<String>) -> AppError {
 /// Yama's own scan of the Magic card back, as a picture's id (types.ts `YAMA_PICTURES`).
 pub const SCANNED_MAGIC_BACK: &str = "magic-back";
 
-fn is_drive_id(s: &str) -> bool {
+pub(crate) fn is_drive_id(s: &str) -> bool {
     (20..=80).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
@@ -575,7 +575,17 @@ async fn put_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, P
     let name = clean_title(body.name.as_ref());
     let base = if body.version <= 0 { Base::New } else { Base::Version(body.version) };
     let deck = body.deck_id.filter(|d| d.len() <= 64);
-    Ok(Json(save(&st.pool, &user.id, &id, &name, &doc, copies, base, deck.as_deref()).await?))
+    let saved = save(&st.pool, &user.id, &id, &name, &doc, copies, base, deck.as_deref()).await?;
+    // Its MPC images, for the scanner to know these proxies by their art (scan_mpc.rs). Best
+    // effort: the project is saved whatever happens here.
+    if st.cfg.scan_mpc {
+        match crate::scan_mpc::enqueue_doc(&st.pool, &doc).await {
+            Ok(0) => {}
+            Ok(_) => crate::scan_mpc::nudge(),
+            Err(e) => tracing::warn!(error = %format!("{e:#}"), "couldn't queue a print project's MPC images for the scanner"),
+        }
+    }
+    Ok(Json(saved))
 }
 
 async fn delete_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>) -> AppResult<Json<Value>> {

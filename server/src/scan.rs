@@ -1006,6 +1006,18 @@ struct BundleInfo {
     /// and the default (docs/scanner.md, "Models you can switch"). `files.embed` is the art model a
     /// build that asks for nothing more runs by default, for web builds from before this.
     models: BTreeMap<&'static str, SlotInfo>,
+    /// MPC Autofill's card backs the scanner knows by their art (scan_mpc.rs), named by their hash
+    /// so a phone's cache keeps one per change; absent while none is embedded, and from servers
+    /// before 10 Dec 2026.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mpc_backs: Option<MpcBacks>,
+}
+
+#[derive(Serialize)]
+struct MpcBacks {
+    url: String,
+    bytes: u64,
+    rows: usize,
 }
 
 #[derive(Serialize)]
@@ -1118,6 +1130,7 @@ async fn bundle_info(State(st): State<AppState>, _user: CurrentUser, Query(q): Q
         },
         constants,
         models,
+        mpc_backs: crate::scan_mpc::backs_info(&st.pool).await.map(|(url, bytes, rows)| MpcBacks { url, bytes, rows }),
     }))
 }
 

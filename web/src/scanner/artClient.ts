@@ -6,6 +6,7 @@ import { SERVER_MAX_IDS, serverId, type LookCandidate, type LookDone, type LookW
 import type { ModelOption, ModelsInfo } from "./models";
 import type { Handed, Located, Recognition, RemoteEmbed } from "./recognizer";
 import type { SpeedCard } from "./speed";
+import { personalMpc } from "./mpc";
 import type { Quad, RgbaImage } from "./types";
 
 export interface BundleInfo {
@@ -19,6 +20,11 @@ export interface BundleInfo {
   constants: Record<string, unknown> | null;
   /** What each of the scanner's slots can run (models.ts); absent from servers before 20 Nov 2026. */
   models?: Partial<ModelsInfo> | null;
+  /**
+   * MPC Autofill's card backs the server embedded (server/src/scan_mpc.rs; mpc.ts), named by their
+   * hash; absent while there are none, and from servers before 10 Dec 2026.
+   */
+  mpc_backs?: { url: string; bytes: number; rows: number } | null;
 }
 
 /** An art query model's file, as the worker loads it. */
@@ -40,6 +46,8 @@ export type ArtWorkerRequest =
   | { type: "pool"; id: number; keys: PoolKeys | null }
   /** A few of the bundle gallery's cards, for the speed test (speed.ts, `speedCards`). */
   | { type: "sample"; id: number; count: number }
+  /** The person's own MPC images (`GET /api/scan/mpc-supplement`, mpc.ts), or null for none. */
+  | { type: "mpc"; personal: unknown }
   /** `quad`: the card's corners in this frame, from a `locate` of it: the finder isn't run again. */
   | { type: "identify"; id: number; width: number; height: number; buffer: ArrayBuffer; quad?: Quad | null }
   /** The card finder alone (the placement gate, gate.ts); with `handed`, the card is described at corners found elsewhere. */
@@ -390,6 +398,12 @@ async function startRecognizer(
     undefined,
     signal,
   ).finally(() => signal?.removeEventListener("abort", endOnStop));
+
+  // The person's own MPC images (mpc.ts), signed in through the page's api (the worker fetches
+  // only files anyone may have): the browser keeps the answer and asks again by its ETag.
+  void personalMpc((path) => api<unknown>(path)).then((personal) => {
+    if (personal && !disposed) worker.postMessage({ type: "mpc", personal } satisfies ArtWorkerRequest);
+  });
 
   worker.onmessage = (e: MessageEvent<ArtWorkerReply>) => {
     const m = e.data;

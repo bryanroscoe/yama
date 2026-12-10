@@ -1875,3 +1875,18 @@ html.native-camera .scan-camera {
 .scan-move-all p {
   margin: 0;
 }
+
+/* An MPC proxy found by its art (mpc.ts): MPC Autofill's own small picture of it, and its maker. */
+.scan-mpc {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.scan-mpc .scan-mpc-thumb {
+  width: 28px;
+  aspect-ratio: 63 / 88;
+  object-fit: cover;
+  border-radius: 3px;
+  flex: none;
+}

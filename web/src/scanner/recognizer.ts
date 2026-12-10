@@ -16,6 +16,7 @@ import { ART_SURE, artLead, LEAD_MARGIN, leads, PROXY_LEAD_FLOOR, sameCard } fro
 import { meanEmbedding, ViewMemory, viewsAgree } from "./views";
 import { cardThumb, frameSharpness } from "./gateFrame";
 import { fromBase64, galleryOf, readGallery, upTo, type Gallery } from "./gallery";
+import { mpcBackOf, mpcMatches, type MpcBackMatch, type MpcMeta, type MpcSet } from "./mpc";
 import type { Point, Quad, RgbaImage } from "./types";
 
 /** `manifest.constants` of the bundle. */
@@ -45,6 +46,11 @@ export interface Art {
   layout: string;
   /** Printings that share this art, all languages (from the bundle). */
   printings: number;
+  /**
+   * An MPC image from the person's own print projects (mpc.ts): `id` is then the printing it's filed
+   * as (the newest English printing of its card), and its art is the image's, not that printing's.
+   */
+  mpc?: MpcMeta;
 }
 
 export interface ArtMatch extends Art {
@@ -106,6 +112,11 @@ export interface Recognition {
    * their milliseconds there, and why one didn't (then this frame's were read here).
    */
   remote?: { reads: number; ms: number[]; failed?: string };
+  /**
+   * The card in view is a card back the scanner knows by its art (mpc.ts): one of MPC Autofill's, or
+   * one the person's print projects use; sure of it (MPC_BACK_FLOOR) and ahead of every card's art.
+   */
+  mpcBack?: MpcBackMatch;
 }
 
 /** An art read run elsewhere (the app's own code): every row of the embedding for these cuts (all without). */
@@ -171,6 +182,12 @@ export interface Recognizer {
    * run leaves the one before running.
    */
   setDetector(graph: Uint8Array): Promise<void>;
+  /**
+   * The MPC proxies to know by their art (mpc.ts): the person's own faces (`cards`), matched beside
+   * the gallery, and card backs (`backs`), read as `Recognition.mpcBack`. Each given replaces the one
+   * before; null or none clears it.
+   */
+  setMpc(sets: { cards?: MpcSet | null; backs?: (MpcSet | null)[] }): void;
 }
 
 /** Corners another card finder placed on a frame, and how sure it was a card is there (0 to 1). */
@@ -501,6 +518,9 @@ export async function createRecognizer(
     console.warn("The set lock can't search this bundle", e);
   }
   let pool: number[] | null = null;
+  // The person's MPC faces and the card backs known by their art (setMpc).
+  let mpcCards: MpcSet | null = null;
+  let mpcBacks: (MpcSet | null)[] = [];
   const size = constants.det_input;
   const now = () => performance.now();
 
@@ -609,7 +629,10 @@ export async function createRecognizer(
       }
       const vector = (embedding as { data: Float32Array }).data;
       // The supplement is scored exactly as the graph scores its rows, so the two merge by score.
-      return extra ? mergeTop(Math.max(indices.length, 1), graphTop, fromExtra(vector, upTo(extra.gallery.count), indices.length)) : graphTop;
+      const merged = extra ? mergeTop(Math.max(indices.length, 1), graphTop, fromExtra(vector, upTo(extra.gallery.count), indices.length)) : graphTop;
+      // The person's MPC faces too (mpc.ts): embedded by the server as gallery rows are, so they merge by score as well.
+      const personal = mpcMatches(mpcCards, vector, Math.max(indices.length, 1));
+      return personal.length ? mergeTop(Math.max(indices.length, 1), merged, personal) : merged;
     };
     // The session and pool this frame runs with (setEmbed and setPool may change them meanwhile).
     // With the set lock every cut is embedded at once: the pool's best can be in any frame.
@@ -665,6 +688,13 @@ export async function createRecognizer(
   const glareOf = (frame: RgbaImage, quad: Quad): Pick<Recognition, "glare" | "haze" | "glareCorner"> => {
     const g: GlareRead = artGlareRead(frame, quad);
     return { glare: g.share, ...(g.haze > 0 ? { haze: g.haze } : {}), ...(g.corner != null ? { glareCorner: g.corner } : {}) };
+  };
+
+  /** A card back known by its art, for this read (mpc.ts `mpcBackOf`). */
+  const backOf = (got: MatchRead | null): Pick<Recognition, "mpcBack"> => {
+    if (!got || mpcBacks.length === 0) return {};
+    const b = mpcBackOf(mpcBacks, got.vector, got.matches[0]?.score ?? 0);
+    return b ? { mpcBack: b } : {};
   };
 
   let tracked: Window | null = null;
@@ -759,6 +789,7 @@ export async function createRecognizer(
       upright,
       ...found,
       ...(back ? { back } : {}),
+      ...backOf(got),
       ...glareOf(frame, quad),
       ...(viewed ? { views: viewed } : {}),
       sheen: cardSheen(frame, quad),
@@ -782,7 +813,7 @@ export async function createRecognizer(
     if (!got) views.clear();
     const viewed = got ? await viewsOf(fine.quad, got) : undefined;
     const t2 = now();
-    return { quad: inView ? fine.quad : null, upright: fine.vote, ...found, ...(back ? { back } : {}), ...(inView ? { ...glareOf(frame, fine.quad), ...(viewed ? { views: viewed } : {}), sheen: cardSheen(frame, fine.quad), ...(cardShaped(fine.quad) ? {} : { shaped: false as const }) } : {}), timings: { detectMs: t1 - t0, embedMs: t2 - t1, totalMs: t2 - t0, cuts, runs } };
+    return { quad: inView ? fine.quad : null, upright: fine.vote, ...found, ...(back ? { back } : {}), ...backOf(got), ...(inView ? { ...glareOf(frame, fine.quad), ...(viewed ? { views: viewed } : {}), sheen: cardSheen(frame, fine.quad), ...(cardShaped(fine.quad) ? {} : { shaped: false as const }) } : {}), timings: { detectMs: t1 - t0, embedMs: t2 - t1, totalMs: t2 - t0, cuts, runs } };
   };
 
   // Each graph's first run sets up its kernels; pay that before the first real frame.
@@ -841,6 +872,12 @@ export async function createRecognizer(
       detector = next;
       tracked = null;
       setTimeout(() => void old.release?.().catch(() => undefined), 5000);
+    },
+    setMpc(sets) {
+      if (sets.cards !== undefined) mpcCards = sets.cards;
+      if (sets.backs !== undefined) mpcBacks = sets.backs.filter((b): b is MpcSet => !!b);
+      // Views averaged with other rows known are another search's.
+      views.clear();
     },
   };
 }
