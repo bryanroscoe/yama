@@ -12,9 +12,10 @@ import { Updater } from "../nativeUpdate";
 import { loadArtRecognizer, scanBundleInfo, type ArtRecognizer, type BundleInfo, type LoadState } from "./artClient";
 import type { LookTiming, LookWorkerReply, LookWorkerRequest, WireFrame } from "./look";
 import { defaultOption, modelsOf, running, savedModels, type DeviceCan, type ModelChoices, type ModelOption, type ModelsInfo } from "./models";
-import { finderKey, loadNativeArt, loadNativeFinder, nativeCameraAvailable, nativeEmbed, nativeFind, nativeFinderAbility, NATIVE_GONE, savedNativeCamera, unloadNativeArt, type NativeFound } from "./nativeCamera";
+import { finderKey, loadNativeArt, loadNativeFinder, nativeCameraAvailable, nativeEmbed, nativeFind, nativeFinderAbility, nativeAccelerators, NATIVE_GONE, savedNativeCamera, unloadNativeArt, type NativeFound } from "./nativeCamera";
 import { NATIVE_RUNTIME, nativeId, nativeWanted, savedNative } from "./nativeModels";
 import type { Recognition, RemoteEmbed } from "./recognizer";
+import { savedGpu, type AccelReport } from "./accel";
 import { cachedFile } from "./scanCache";
 import {
   captureEnv,
@@ -33,6 +34,9 @@ import {
   SPEED_FRAME,
   SPEED_REPORT_VERSION,
   SPEED_RUNTIME,
+  SPEED_WEBGPU,
+  withWebAccel,
+  type ConfigAccel,
   stat,
   within,
   type ConfigResult,
@@ -68,6 +72,8 @@ export interface CardPicture {
 /** A look worker for timing (look.worker.ts's `time`). */
 export interface LookTimer {
   time(url: string, frame: WireFrame | null): Promise<LookTiming>;
+  /** Where the look model runs now (accel.ts): the GPU or the CPU, with every tier tried and any hand-back to the CPU. */
+  accel?(): Promise<AccelReport | null>;
   dispose(): void;
 }
 
@@ -99,6 +105,8 @@ export interface NativeSpeed {
   embed?(seq: number, quad: Quad, cuts: number[] | undefined): Promise<Awaited<ReturnType<RemoteEmbed>>>;
   /** Let the art model go in the app once the test is done with it (the scanner loads its own again). */
   unloadArt?(): Promise<void>;
+  /** Where the app runs its card finder and art model now (LiteRT's NPU, GPU or CPU, or ONNX Runtime's). */
+  accel?(): Promise<ConfigAccel | null>;
 }
 
 /** The art slot and card finder have files: the text reader's list doesn't matter here. */
@@ -380,10 +388,22 @@ export async function runSpeedTest(onProgress: (p: SpeedProgress) => void, signa
       result.error = message(e);
       if (result.frames.length) result.stats = configStats(result.frames);
     } finally {
+      // Where the models ran, as they stand at the end (a GPU session that failed went back to the CPU).
+      const webAccel = await rec?.accel?.().catch(() => null);
+      if (webAccel) withWebAccel(result, webAccel);
+      const nativeAccel = configs.some((c) => c.runtime === NATIVE_RUNTIME && c.wanted.detector.id === p.detector.id && c.wanted.art.id === p.art.id && !c.stats) ? await deps.native?.accel?.().catch(() => null) : null;
       // (Whether or not the art reads went on to the end.)
       if (twinArt) await deps.native?.unloadArt?.().catch(() => undefined);
       // The configuration in the app, whatever part of it ran.
       const t = configs.find((c) => c.runtime === NATIVE_RUNTIME && c.wanted.detector.id === p.detector.id && c.wanted.art.id === p.art.id && !c.stats);
+      if (t && t.ran) {
+        const detAccel = nativeAccel?.detector ?? null;
+        const artAccel = twinArt ? (nativeAccel?.art ?? null) : (webAccel?.embed ?? null);
+        if (detAccel || artAccel) t.accel = { detector: detAccel, art: artAccel };
+        if (!twinArt && webAccel?.embed?.active === "gpu") {
+          t.runtimes = { detector: t.runtimes?.detector ?? NATIVE_RUNTIME, art: SPEED_WEBGPU };
+        }
+      }
       if (t && t.frames.length) {
         t.found = t.frames.filter((f) => f.found).length;
         t.right = t.frames.filter((f) => f.right).length;
@@ -451,6 +471,8 @@ async function timeLook(
       if (i === 0) out.firstMs = round(t.pictureMs + (t.frameMs ?? 0));
       else times.push(t);
     }
+    // Where the look ran, as it stands at the end: a GPU session that handed back to the CPU mid-run says so.
+    await lookAccel(out, timer);
     out.picture = stat(times.map((t) => t.pictureMs));
     out.frame = stat(times.flatMap((t) => (t.frameMs === null ? [] : [t.frameMs])));
     out.fetch = stat(times.map((t) => t.fetchMs));
@@ -458,11 +480,20 @@ async function timeLook(
   } catch (e) {
     if (signal?.aborted) throw e;
     out.error = message(e);
+    // Whatever part of it ran.
+    if (timer && out.accel === undefined) await lookAccel(out, timer);
   } finally {
     signal?.removeEventListener("abort", end);
     timer?.dispose();
   }
   return out;
+}
+
+/** Note where the look timer ran its model (`accel`), and say `webgpu` as its runtime when it was the GPU. */
+async function lookAccel(out: LookResult, timer: LookTimer) {
+  const a = (await timer.accel?.().catch(() => null)) ?? null;
+  out.accel = a;
+  out.runtime = a?.active === "gpu" ? SPEED_WEBGPU : SPEED_RUNTIME;
 }
 
 /** The plain background the cards lie on: a mid grey, so a black border stands out as on a table. */
@@ -517,19 +548,31 @@ async function appVersion(): Promise<SpeedEnv["app"]> {
   return { web: BUILD_COMMIT, built: BUILD_TIME, native };
 }
 
+/**
+ * The look timer's model request: `option` loaded without touching the printings' cache, and on
+ * the GPU as this device's scanner would run it (`gpu`, unless it chose "CPU only"; accel.ts).
+ */
+export function lookTimerModel(option: ModelOption, id: number, base: string, gpu = savedGpu()): Extract<LookWorkerRequest, { type: "model" }> {
+  return { type: "model", id, url: new URL(option.file!, base).href, bytes: option.bytes ?? 0, cache: false, gpu };
+}
+
 /** A look worker that loads `option` without touching the printings' cache, for timing; `signal` ends it. */
 function startLookTimer(option: ModelOption, signal?: AbortSignal): Promise<LookTimer> {
   const w = new Worker(new URL("./look.worker.ts", import.meta.url), { type: "module" });
-  type Answer = Extract<LookWorkerReply, { type: "ready" | "timed" }>;
+  type Answer = Extract<LookWorkerReply, { type: "ready" | "timed" | "accel" }>;
+  /** The look model's report as the worker last told it (at load, then each hand-back to the CPU). */
+  let report: AccelReport | null = null;
   const waiting = new Map<number, (m: Answer) => void>();
   let nextId = 1;
   let failed: string | null = null;
   w.onmessage = (e: MessageEvent<LookWorkerReply>) => {
     const m = e.data;
-    if (m.type === "ready" || m.type === "timed") {
+    if (m.type === "ready" || m.type === "timed" || m.type === "accel") {
+      if (m.type === "ready" && m.accel) report = m.accel;
+      if (m.type === "accel" && m.accel) report = m.accel;
       waiting.get(m.id)?.(m);
       waiting.delete(m.id);
-    }
+    } else if (m.type === "accel-changed") report = m.accel;
   };
   /** The worker is gone: everything waiting on it fails. */
   const fail = (why: string) => {
@@ -549,18 +592,27 @@ function startLookTimer(option: ModelOption, signal?: AbortSignal): Promise<Look
       w.postMessage(m, transfer);
     });
   const base = API_BASE || location.origin;
-  return ask({ type: "model", id: nextId++, url: new URL(option.file!, base).href, bytes: option.bytes ?? 0, cache: false }).then((r) => {
-    if (r.error) {
+  const errorOf = (r: Answer): string | null => ("error" in r ? r.error : null);
+  return ask(lookTimerModel(option, nextId++, base)).then((r) => {
+    const error = errorOf(r);
+    if (error) {
       signal?.removeEventListener("abort", onStop);
-      fail(r.error);
-      throw new Error(r.error);
+      fail(error);
+      throw new Error(error);
     }
     return {
       async time(url, frame) {
         const r = await ask({ type: "time", id: nextId++, url, frame }, frame ? [frame.buffer] : []);
-        if (r.error) throw new Error(r.error);
+        const error = errorOf(r);
+        if (error) throw new Error(error);
         if (r.type !== "timed") throw new Error("The printing look didn't answer");
         return { fetchMs: r.fetchMs, decodeMs: r.decodeMs, pictureMs: r.pictureMs, frameMs: r.frameMs };
+      },
+      async accel() {
+        // Asked of the worker for its report now; the last one it told if it can't answer.
+        if (failed) return report;
+        const r = await ask({ type: "accel", id: nextId++ });
+        return r.type === "accel" ? r.accel : report;
       },
       dispose: () => {
         signal?.removeEventListener("abort", onStop);
@@ -622,6 +674,10 @@ export function browserDeps(): SpeedDeps {
           },
           embed: (seq, quad, cuts) => nativeEmbed(seq, quad, cuts),
           unloadArt: () => unloadNativeArt(),
+          async accel() {
+            const a = await nativeAccelerators();
+            return a ? { detector: a.finder, art: a.art } : null;
+          },
         }
       : undefined,
   };

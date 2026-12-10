@@ -5,12 +5,14 @@
 
 import * as ort from "onnxruntime-web/wasm";
 import wasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
-import { createRecognizer, parseArts, parseSupplement, poolIndices, type Art, type BundleConstants, type OrtLike, type Recognizer, type RemoteEmbed, type Supplement } from "./recognizer";
+import { createRecognizer, parseArts, parseSupplement, poolIndices, type Art, type BundleConstants, type OrtLike, type Recognizer, type Accelerate, type Session, type RemoteEmbed, type Supplement } from "./recognizer";
 import type { ArtWorkerReply, ArtWorkerRequest, BundleInfo, EmbedFile } from "./artClient";
 import { isStale, namedPaths } from "./bundleCache";
 import { leadingCard, LookFrames, lookTops } from "./look";
 import { cachedFile, SCAN_CACHE } from "./scanCache";
 import { speedCards } from "./speed";
+import { accelerate, CPU_ONLY_REASON, ENGINE_WASM, ENGINE_WEBGPU, type AccelReport, type GpuOrt, type SessionLike, type WebAccel } from "./accel";
+import { loadGpuOrt } from "./gpuRuntime";
 
 ort.env.wasm.wasmPaths = { wasm: wasmUrl };
 ort.env.wasm.numThreads = 1;
@@ -27,6 +29,58 @@ let remoteNext = 1;
 
 const file = cachedFile;
 const CACHE = SCAN_CACHE;
+
+/** Where the card finder and the art model run now (accel.ts). */
+const accel: WebAccel = { detector: null, embed: null };
+/** Candidate report staged during a model switch until output validation accepts it. */
+let switchingRole: "detector" | "embed" | null = null;
+let stagedReport: AccelReport | null = null;
+const stageOrCommit = (role: "detector" | "embed", report: AccelReport) => {
+  if (switchingRole === role) stagedReport = report;
+  else accel[role] = report;
+};
+/** Whether this device tries the GPU (unless it chose "CPU only" in Scan settings), from the load request. */
+let gpuWanted = false;
+/** The WebGPU build once asked for, or why there isn't one. */
+let gpuOrt: Promise<{ ort: GpuOrt } | { skipped: string }> | null = null;
+
+/** Gives a model's WASM session a GPU tier unless this device chose "CPU only" (recognizer.ts, `extras.accelerate`). */
+const accelerateHook: Accelerate = async (role, cpu, graph, warm) => {
+  if (!gpuWanted) {
+    stageOrCommit(role, { active: "cpu", engine: ENGINE_WASM, vendor: null, tried: [{ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: CPU_ONLY_REASON }, { tier: "cpu", engine: ENGINE_WASM, ok: true }] });
+    return cpu;
+  }
+  gpuOrt ??= loadGpuOrt().then(
+    (o) => ({ ort: o }),
+    (e: unknown) => ({ skipped: e instanceof Error ? e.message : String(e) }),
+  );
+  const g = await gpuOrt;
+  try {
+    const { session, report } = await accelerate({
+      cpu: cpu as unknown as SessionLike,
+      cpuTensor: ort.Tensor as never,
+      gpu: "ort" in g ? g.ort : null,
+      skipped: "skipped" in g ? g.skipped : undefined,
+      graph,
+      warm,
+      // The card finder's outputs are corners, a direction, a centre and a size: each value checked, not a cosine.
+      geometry: role === "detector",
+      // A session that hands back to the CPU later: the page hears at once, for Scan settings and timing records.
+      onChange: (r) => {
+        if (accel[role] === r) reply({ type: "accel-changed", accel: accelNow() });
+      },
+    });
+    stageOrCommit(role, report);
+    return session as unknown as Session;
+  } catch (e) {
+    // The CPU's own warm-up didn't run (a model with inputs the check doesn't make): the CPU runs, the GPU unused.
+    stageOrCommit(role, { active: "cpu", engine: ENGINE_WASM, vendor: null, tried: [{ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: `the check against the CPU didn't run: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300) }, { tier: "cpu", engine: ENGINE_WASM, ok: true }] });
+    return cpu;
+  }
+};
+
+/** Copies of the reports as they stand (a demotion changes them in place). */
+const accelNow = (): WebAccel => structuredClone(accel) as { detector: AccelReport | null; embed: AccelReport | null };
 
 async function load(info: BundleInfo, base: string, embedFile: EmbedFile, detectorFile: EmbedFile) {
   const t0 = performance.now();
@@ -77,7 +131,7 @@ async function load(info: BundleInfo, base: string, embedFile: EmbedFile, detect
       console.warn("The scanner's artwork supplement can't be read", e);
     }
   }
-  recognizer = await createRecognizer(ort as unknown as OrtLike, { detector, embed, search }, info.constants as unknown as BundleConstants, gallery, supplement);
+  recognizer = await createRecognizer(ort as unknown as OrtLike, { detector, embed, search }, info.constants as unknown as BundleConstants, gallery, supplement, { accelerate: accelerateHook });
   // Gallery order, then the supplement's rows: the indices the recognizer reports.
   arts = supplement ? gallery.concat(supplement.arts) : gallery;
   bundleArts = gallery;
@@ -92,7 +146,7 @@ async function load(info: BundleInfo, base: string, embedFile: EmbedFile, detect
     }
   }
   base_ = base;
-  reply({ type: "ready", ms: performance.now() - t0, arts: arts.length });
+  reply({ type: "ready", ms: performance.now() - t0, arts: arts.length, accel: accelNow() });
 }
 
 /** The server's origin the bundle files are fetched from (set by `load`). */
@@ -102,7 +156,24 @@ let base_ = "";
 async function useEmbed(embedFile: EmbedFile) {
   if (!recognizer) throw new Error("The card recognizer isn't loaded");
   const graph = await file(new URL(embedFile.url, base_ || self.location.origin).href, embedFile.bytes, () => undefined);
-  await recognizer.setEmbed(graph);
+  await keepingAccel("embed", () => recognizer!.setEmbed(graph));
+}
+
+/**
+ * Switch a model with `swap`: keeps the candidate's accelerator report staged privately until `swap`
+ * validates and commits the replacement session, so a concurrent `accel` query never observes an
+ * unaccepted candidate's report and a failed switch leaves the running model's report untouched.
+ */
+async function keepingAccel(role: "detector" | "embed", swap: () => Promise<void>) {
+  switchingRole = role;
+  stagedReport = null;
+  try {
+    await swap();
+    if (stagedReport) accel[role] = stagedReport;
+  } finally {
+    switchingRole = null;
+    stagedReport = null;
+  }
 }
 
 // The printing look (look.ts) runs in its own worker (look.worker.ts), so comparing printings never
@@ -117,16 +188,21 @@ let framesOf: string | null = null;
 async function useDetector(f: EmbedFile) {
   if (!recognizer) throw new Error("The card recognizer isn't loaded");
   const graph = await file(new URL(f.url, base_ || self.location.origin).href, f.bytes, () => undefined);
-  await recognizer.setDetector(graph);
+  await keepingAccel("detector", () => recognizer!.setDetector(graph));
 }
 
 self.onmessage = async (event: MessageEvent<ArtWorkerRequest>) => {
   const m = event.data;
   try {
-    if (m.type === "load") await load(m.info, m.base, m.embed, m.detector);
+    if (m.type === "load") {
+      gpuWanted = m.gpu === true;
+      await load(m.info, m.base, m.embed, m.detector);
+    } else if (m.type === "accel") reply({ type: "accel", id: m.id, accel: accelNow() });
     else if (m.type === "embed") {
       try {
         await useEmbed(m.embed);
+        // The new model's tier, told at once (Scan settings and the timing records read it meanwhile).
+        reply({ type: "accel-changed", accel: accelNow() });
         reply({ type: "embedded", id: m.id, error: null });
       } catch (e) {
         reply({ type: "embedded", id: m.id, error: e instanceof Error ? e.message : String(e) });
@@ -135,6 +211,7 @@ self.onmessage = async (event: MessageEvent<ArtWorkerRequest>) => {
     else if (m.type === "detector") {
       try {
         await useDetector(m.file);
+        reply({ type: "accel-changed", accel: accelNow() });
         reply({ type: "embedded", id: m.id, error: null });
       } catch (e) {
         reply({ type: "embedded", id: m.id, error: e instanceof Error ? e.message : String(e) });

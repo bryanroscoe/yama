@@ -6,6 +6,7 @@ import { SERVER_MAX_IDS, serverId, type LookCandidate, type LookDone, type LookW
 import type { ModelOption, ModelsInfo } from "./models";
 import type { Handed, Located, Recognition, RemoteEmbed } from "./recognizer";
 import type { SpeedCard } from "./speed";
+import { hardwareAdapter, savedGpu, type AccelReport, type WebAccel } from "./accel";
 import type { Quad, RgbaImage } from "./types";
 
 export interface BundleInfo {
@@ -28,7 +29,10 @@ export interface EmbedFile {
 }
 
 export type ArtWorkerRequest =
-  | { type: "load"; info: BundleInfo; base: string; embed: EmbedFile; detector: EmbedFile }
+  /** `gpu`: try the GPU tier (accel.ts): unless this device chose "CPU only" in Scan settings; off when left out. */
+  | { type: "load"; info: BundleInfo; base: string; embed: EmbedFile; detector: EmbedFile; gpu?: boolean }
+  /** Where the card finder and the art model run now (accel.ts). */
+  | { type: "accel"; id: number }
   | { type: "embed"; id: number; embed: EmbedFile }
   /** Keep the last few frames with a card in them, for the printing look (look.ts), or stop. */
   | { type: "keep-frames"; on: boolean }
@@ -51,7 +55,10 @@ export type ArtWorkerRequest =
 
 export type ArtWorkerReply =
   | { type: "progress"; loaded: number; total: number }
-  | { type: "ready"; ms: number; arts: number }
+  | { type: "ready"; ms: number; arts: number; accel?: WebAccel }
+  | { type: "accel"; id: number; accel: WebAccel }
+  /** Unasked: a model's GPU session handed back to the CPU (accel.ts); the reports as they stand. */
+  | { type: "accel-changed"; accel: WebAccel }
   | { type: "error"; message: string }
   | { type: "pooled"; id: number; arts: number }
   | { type: "embedded"; id: number; error: string | null }
@@ -137,6 +144,18 @@ export interface ArtRecognizer {
   useDetector(option: ModelOption): Promise<void>;
   /** `count` of the bundle gallery's cards for the speed test (speed.ts, `speedCards`); none from fakes. */
   sample?(count: number): Promise<SpeedCard[]>;
+  /**
+   * Where the card finder, the art model and the look model run now (accel.ts): the GPU or the CPU,
+   * and every tier tried with why not, asked of both workers. None from fakes.
+   */
+  accel?(): Promise<WebAccel>;
+  /**
+   * The same as it last stood, at once: kept up to date by the workers, which say as soon as a GPU
+   * session hands back to the CPU (for timing records). None from fakes.
+   */
+  accelNow?(): WebAccel;
+  /** Hear each change of `accelNow`; returns how to stop hearing. */
+  onAccel?(listener: (a: WebAccel) => void): () => void;
 }
 
 /** What kept photos and diagnostics say ran when the scanner read text only, with no art model. */
@@ -172,15 +191,40 @@ const INFO_KEY = "yama-scan-bundle";
  */
 export async function scanBundleInfo(): Promise<BundleInfo | null> {
   try {
-    // can=cuts: this build feeds an art model's `cuts` input (recognizer.ts, the embed cascade);
-    // can=settle: it runs the rule of a look option that settles when sure (look.ts, `lookSettles`).
-    // So the server lists the options that need them.
-    return await api<BundleInfo>("/api/scan/bundle?can=cuts,settle");
+    return await api<BundleInfo>(`/api/scan/bundle?can=${(await deviceCan()).join(",")}`);
   } catch (e) {
     const kept = localStorage.getItem(INFO_KEY);
     if (!kept) throw e;
     return JSON.parse(kept) as BundleInfo;
   }
+}
+
+/**
+ * What this device tells the server it can run (`GET /api/scan/bundle?can=`, server/src/scan.rs), so
+ * it lists only the model options this device runs everything of:
+ * - `cuts`: this build feeds an art model's `cuts` input (recognizer.ts, the embed cascade);
+ * - `settle`: it runs the rule of a look option that settles when sure (look.ts, `lookSettles`);
+ * - `webgpu`: this device hasn't chosen "CPU only" (Scan settings) and the browser has a hardware adapter (accel.ts);
+ * - `litert-gpu`, `litert-npu`: the Android app's LiteRT registered that accelerator here.
+ * `tflite` and `whole224` (a v2 model's file and its whole-card input, docs/plans/scanner-hardware-accel.md)
+ * aren't said yet: the web view can't run a `.tflite` file when the app's copy fails, and nothing
+ * feeds a whole-card crop to a web model.
+ */
+export function bundleCan(o: { webgpu: boolean; native: { litert: boolean; available: readonly string[] } | null }): string[] {
+  const can = ["cuts", "settle"];
+  if (o.webgpu) can.push("webgpu");
+  if (o.native?.litert) {
+    if (o.native.available.includes("npu")) can.push("litert-npu");
+    if (o.native.available.includes("gpu")) can.push("litert-gpu");
+  }
+  return can;
+}
+
+async function deviceCan(): Promise<string[]> {
+  const webgpu = savedGpu() ? (await hardwareAdapter().catch(() => ({ ok: false as const }))).ok : false;
+  // A dynamic import: nativeCamera.ts reads this file's constants.
+  const native = await import("./nativeCamera").then((m) => m.nativeAccelerators()).catch(() => null);
+  return bundleCan({ webgpu, native });
 }
 
 /** How long the server's look vectors are waited for at most; the look makes its own meanwhile. */
@@ -252,7 +296,8 @@ export async function oneLoadAtATime<T>(load: () => Promise<T>, wait = LOAD_LOCK
  */
 export async function loadArtRecognizer(
   onState?: (s: LoadState) => void,
-  opts: { info?: BundleInfo | null; art?: ModelOption | null; detector?: ModelOption | null; fallback?: boolean; signal?: AbortSignal } = {},
+  /** `gpu`: try the GPU tier (accel.ts); unless this device chose "CPU only" in Scan settings when not given. */
+  opts: { info?: BundleInfo | null; art?: ModelOption | null; detector?: ModelOption | null; fallback?: boolean; signal?: AbortSignal; gpu?: boolean } = {},
 ): Promise<ArtRecognizer | null> {
   if (typeof Worker === "undefined" || typeof WebAssembly === "undefined") return null;
   const info = opts.info !== undefined ? opts.info : await scanBundleInfo();
@@ -261,12 +306,13 @@ export async function loadArtRecognizer(
   const art = opts.art?.file ? { id: opts.art.id, file: opts.art.file, bytes: opts.art.bytes ?? 0 } : fallback;
   const bundleFinder = { id: defaultDetectorId(info), file: info.files.detector, bytes: info.bytes.detector };
   const finder = opts.detector?.file ? { id: opts.detector.id, file: opts.detector.file, bytes: opts.detector.bytes ?? 0 } : bundleFinder;
+  const gpu = opts.gpu ?? savedGpu();
   try {
-    return await startRecognizer(info, art, finder, onState, opts.signal);
+    return await startRecognizer(info, art, finder, onState, opts.signal, gpu);
   } catch (e) {
     if ((art.file === fallback.file && finder.file === bundleFinder.file) || opts.fallback === false || opts.signal?.aborted) throw e;
     console.warn(`The models chosen (${art.id}, ${finder.id}) didn't load; running the defaults`, e);
-    return startRecognizer(info, fallback, bundleFinder, onState, opts.signal);
+    return startRecognizer(info, fallback, bundleFinder, onState, opts.signal, gpu);
   }
 }
 
@@ -276,6 +322,7 @@ async function startRecognizer(
   detector: { id: string; file: string; bytes: number },
   onState?: (s: LoadState) => void,
   signal?: AbortSignal,
+  gpu = false,
 ): Promise<ArtRecognizer> {
   if (signal?.aborted) throw new Error("Stopped");
   const worker = new Worker(new URL("./art.worker.ts", import.meta.url), { type: "module" });
@@ -305,6 +352,28 @@ async function startRecognizer(
   // The printing look's own worker (look.worker.ts), started when a look model is chosen.
   let lookWorker: Worker | null = null;
   const lookLoads = new Map<number, (error: string | null) => void>();
+  /** Where the look model runs, once loaded (accel.ts), kept up to date by its worker. */
+  let lookAccel: AccelReport | null = null;
+  /** Where the card finder and the art model run, kept up to date by the art worker. */
+  let artAccel: WebAccel = { detector: null, embed: null };
+  const accelListeners = new Set<(a: WebAccel) => void>();
+  const accelAsks = new Map<number, (a: WebAccel) => void>();
+  const lookAccelAsks = new Map<number, (a: AccelReport | null) => void>();
+  const accelSnapshot = (): WebAccel => ({ detector: artAccel.detector ?? null, embed: artAccel.embed ?? null, look: lookNow === "off" ? null : lookAccel });
+  const accelChanged = () => {
+    const a = accelSnapshot();
+    for (const l of accelListeners) {
+      try {
+        l(a);
+      } catch (e) {
+        console.warn("A listener for where the scanner's models run failed", e);
+      }
+    }
+  };
+  const settleLookAccel = () => {
+    for (const p of lookAccelAsks.values()) p(null);
+    lookAccelAsks.clear();
+  };
   const looks = new Map<number, { onScore: (id: string, score: number) => void; done: (r: LookDone | null, error: string | null) => void }>();
   let lookNow = "off";
   /** The look model file loaded in its worker, for the option running now. */
@@ -315,6 +384,7 @@ async function startRecognizer(
     lookLoads.clear();
     for (const l of looks.values()) l.done(null, error);
     looks.clear();
+    settleLookAccel();
   };
   const startLookWorker = (): Worker => {
     if (lookWorker) return lookWorker;
@@ -322,8 +392,21 @@ async function startRecognizer(
     w.onmessage = (e: MessageEvent<LookWorkerReply>) => {
       const m = e.data;
       if (m.type === "ready") {
+        const current = !m.error && lookWorker === w;
+        if (current) lookAccel = m.accel ?? null;
         lookLoads.get(m.id)?.(m.error);
         lookLoads.delete(m.id);
+        if (current) accelChanged();
+      } else if (m.type === "accel") {
+        // A look worker since replaced answers for a model no longer running: its report isn't kept.
+        if (lookWorker === w) lookAccel = m.accel;
+        lookAccelAsks.get(m.id)?.(lookWorker === w ? m.accel : null);
+        lookAccelAsks.delete(m.id);
+      } else if (m.type === "accel-changed") {
+        if (lookWorker === w) {
+          lookAccel = m.accel;
+          accelChanged();
+        }
       } else if (m.type === "score") looks.get(m.id)?.onScore(m.candidate, m.score);
       else if (m.type === "need") {
         // The look's printings this device hasn't embedded: the server may have them.
@@ -340,7 +423,11 @@ async function startRecognizer(
     w.onerror = (e) => {
       lookStopped(e.message || "The printing look stopped");
       w.terminate();
-      if (lookWorker === w) lookWorker = null;
+      if (lookWorker === w) {
+        lookWorker = null;
+        lookAccel = null;
+        accelChanged();
+      }
       lookNow = "off";
       lookFile = null;
       worker.postMessage({ type: "keep-frames", on: false } satisfies ArtWorkerRequest);
@@ -367,14 +454,16 @@ async function startRecognizer(
         worker.onmessage = (e: MessageEvent<ArtWorkerReply>) => {
           const m = e.data;
           if (m.type === "progress") onState?.(m.loaded >= m.total ? { kind: "preparing" } : { kind: "downloading", loaded: m.loaded, total: m.total });
-          else if (m.type === "ready") resolve();
-          else if (m.type === "error") reject(new Error(m.message));
+          else if (m.type === "ready") {
+            if (m.accel) artAccel = m.accel;
+            resolve();
+          } else if (m.type === "error") reject(new Error(m.message));
         };
         worker.onerror = (e) => reject(new Error(e.message || "The card recognizer stopped"));
         stopLoad = () => reject(new Error("Stopped"));
         signal?.addEventListener("abort", stopLoad, { once: true });
         if (signal?.aborted) return reject(new Error("Stopped"));
-        worker.postMessage({ type: "load", info, base, embed: { url: art.file, bytes: art.bytes }, detector: { url: detector.file, bytes: detector.bytes } } satisfies ArtWorkerRequest);
+        worker.postMessage({ type: "load", info, base, embed: { url: art.file, bytes: art.bytes }, detector: { url: detector.file, bytes: detector.bytes }, gpu } satisfies ArtWorkerRequest);
       })
         .catch((e: unknown) => {
           worker.terminate();
@@ -433,6 +522,17 @@ async function startRecognizer(
         );
       return;
     }
+    if (m.type === "accel") {
+      artAccel = m.accel;
+      accelAsks.get(m.id)?.(m.accel);
+      accelAsks.delete(m.id);
+      return;
+    }
+    if (m.type === "accel-changed") {
+      artAccel = m.accel;
+      accelChanged();
+      return;
+    }
     if (m.type === "sampled") {
       sampling.get(m.id)?.(m.cards);
       sampling.delete(m.id);
@@ -462,6 +562,8 @@ async function startRecognizer(
     framing.clear();
     for (const p of sampling.values()) p([]);
     sampling.clear();
+    for (const p of accelAsks.values()) p({ detector: null, embed: null, look: null });
+    accelAsks.clear();
   };
 
   return {
@@ -515,6 +617,8 @@ async function startRecognizer(
           lookWorker = null;
           lookNow = "off";
           lookFile = null;
+          lookAccel = null;
+          accelChanged();
           return Promise.resolve();
         }
         const w = startLookWorker();
@@ -528,9 +632,14 @@ async function startRecognizer(
               lookFile = null;
               for (const l of looks.values()) l.done(null, error);
               looks.clear();
+              settleLookAccel();
               worker.postMessage({ type: "keep-frames", on: false } satisfies ArtWorkerRequest);
               w.terminate();
-              if (lookWorker === w) lookWorker = null;
+              if (lookWorker === w) {
+                lookWorker = null;
+                lookAccel = null;
+                accelChanged();
+              }
               return reject(new Error(error));
             }
             lookNow = want.id;
@@ -539,7 +648,7 @@ async function startRecognizer(
             worker.postMessage({ type: "keep-frames", on: true } satisfies ArtWorkerRequest);
             resolve();
           });
-          w.postMessage({ type: "model", id, url: new URL(want.file, base).href, bytes: want.bytes } satisfies LookWorkerRequest);
+          w.postMessage({ type: "model", id, url: new URL(want.file, base).href, bytes: want.bytes, gpu } satisfies LookWorkerRequest);
         });
       };
       const done = lookSwitching.then(run, run);
@@ -547,6 +656,35 @@ async function startRecognizer(
       return done;
     },
     keepLook: keptFrames,
+    async accel() {
+      if (disposed) return { detector: null, embed: null, look: null };
+      const id = nextId++;
+      const w = lookNow === "off" ? null : lookWorker;
+      // Both workers asked at once: the art worker for the card finder and art model, the look's for its model.
+      await Promise.all([
+        new Promise<WebAccel>((resolve) => {
+          accelAsks.set(id, resolve);
+          worker.postMessage({ type: "accel", id } satisfies ArtWorkerRequest);
+        }),
+        w
+          ? new Promise<AccelReport | null>((resolve) => {
+              lookAccelAsks.set(id, resolve);
+              w.postMessage({ type: "accel", id } satisfies LookWorkerRequest);
+            })
+          : Promise.resolve(null),
+      ]);
+      if (disposed) return { detector: null, embed: null, look: null };
+      // The reports as they stand now, not the replies: a worker's push that came after its reply
+      // (a GPU session handed back to the CPU while the other worker answered) is newer, and each
+      // reply has already been kept where it's its worker's latest (the look's only from the
+      // worker running now).
+      return accelSnapshot();
+    },
+    accelNow: accelSnapshot,
+    onAccel(listener) {
+      accelListeners.add(listener);
+      return () => accelListeners.delete(listener);
+    },
     async lookAt(index, candidates, onScore, signal, kept) {
       if (disposed) throw new Error("The scanner is closed");
       const w = lookWorker;
@@ -665,6 +803,10 @@ async function startRecognizer(
       framing.clear();
       for (const p of sampling.values()) p([]);
       sampling.clear();
+      // A speed test or Scan settings waiting on where the models run: answered, not left hanging.
+      for (const p of accelAsks.values()) p({ detector: null, embed: null, look: null });
+      accelAsks.clear();
+      accelListeners.clear();
     },
   };
 }

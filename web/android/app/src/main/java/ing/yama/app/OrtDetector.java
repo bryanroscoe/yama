@@ -31,6 +31,8 @@ final class OrtDetector implements CardFinder.Detector, AutoCloseable {
     private final int size;
     private final ByteBuffer input;
     private final long[] shape;
+    /** Where it runs: ONNX Runtime's CPU, always. */
+    private volatile AcceleratorStatus status;
 
     private OrtDetector(OrtEnvironment env, OrtSession session, int size) {
         this.env = env;
@@ -89,11 +91,18 @@ final class OrtDetector implements CardFinder.Detector, AutoCloseable {
         try {
             CardFinder.Output o = d.run(new byte[size * size * 4]);
             for (float v : o.quad) if (!Float.isFinite(v)) throw new IllegalStateException("This card finder's outputs aren't the bundle detector's");
+            long t0 = System.nanoTime();
+            d.run(new byte[size * size * 4]);
+            d.status = LiteRtRuntime.onnxStatus((System.nanoTime() - t0) / 1e6);
         } catch (RuntimeException | OrtException | Error e) {
             d.close();
             throw e;
         }
         return d;
+    }
+
+    AcceleratorStatus status() {
+        return status;
     }
 
     @Override

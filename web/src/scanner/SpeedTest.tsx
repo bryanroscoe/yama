@@ -7,7 +7,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ActionBar, Button } from "../components/ui";
 import { NATIVE_RUNTIME } from "./nativeModels";
-import { speedSummary, type Alongside, type ConfigResult, type SpeedReport, type SpeedRole, type Stat } from "./speed";
+import { accelLine } from "./accel";
+import { speedSummary, type Alongside, type ConfigResult, type LookResult, type SpeedReport, type SpeedRole, type Stat } from "./speed";
 import { deleteSpeedTests, runSpeedTest, saveSpeedTest, speedTestCount, type SpeedProgress } from "./speedRun";
 
 const ROLE_NAME: Record<SpeedRole, string> = { yours: "Your models", defaults: "The defaults", faster: "The faster ones", before: "The models before" };
@@ -17,8 +18,32 @@ export function configName(c: ConfigResult): string {
   const [first, ...rest] = c.roles;
   const head = ROLE_NAME[first ?? "yours"];
   const name = rest.length ? `${head} (${rest.map((r) => ROLE_NAME[r].toLowerCase()).join(", ")})` : head;
-  if (c.runtimes?.art === NATIVE_RUNTIME) return `${name}, card finder and art in the app`;
-  return c.runtimes?.detector === NATIVE_RUNTIME ? `${name}, card finder in the app` : name;
+  if (c.runtimes?.art === NATIVE_RUNTIME) return `${name}, card finder and art in the app${onAccel(c)}`;
+  if (c.runtimes?.detector === NATIVE_RUNTIME) return `${name}, card finder in the app${onAccel(c)}`;
+  return `${name}${onAccel(c)}`;
+}
+
+/** ", on the GPU" (or NPU) where a configuration's models ran on one (accel.ts); "" on the CPU. */
+function onAccel(c: ConfigResult): string {
+  const tiers = [c.accel?.detector?.active, c.accel?.art?.active];
+  if (tiers.includes("npu")) return ", on the NPU";
+  if (tiers.includes("gpu")) return tiers.every((t) => t === "gpu") ? ", on the GPU" : ", partly on the GPU";
+  return "";
+}
+
+/** Where each model of the configurations ran, in words (accel.ts), for under the table. */
+export function accelLines(r: Pick<SpeedReport, "configs">): string[] {
+  return r.configs.flatMap((c) => {
+    const d = accelLine(c.accel?.detector);
+    const a = accelLine(c.accel?.art);
+    return d || a ? [`${configName(c)}: card finder ${d ?? "not said"} Art model ${a ?? "not said"}`] : [];
+  });
+}
+
+/** Where the printing look ran, in words (accel.ts), for under the table; null when the report doesn't say. */
+export function lookAccelLine(look: Pick<LookResult, "accel"> | null | undefined): string | null {
+  const line = accelLine(look?.accel);
+  return line ? `Printing look: ${line}` : null;
 }
 
 /** "The app's card finder matched the web view's on 32 of 32 frames, corners within 0.4 px." */
@@ -108,6 +133,11 @@ export function SpeedResult({ report }: { report: SpeedReport }) {
           </p>
         ) : null;
       })}
+      {accelLines({ configs: ran }).map((line) => (
+        <p key={`accel-${line}`} className="scan-note">
+          {line}
+        </p>
+      ))}
       {ran.map((c) =>
         c.error && c.stats ? (
           <p key={`error-${configName(c)}`} className="scan-note">
@@ -122,6 +152,7 @@ export function SpeedResult({ report }: { report: SpeedReport }) {
             : `Printing look (${look.label}): ${n(look.picture.median)} ms to compare a printing's picture, ${n(look.frame.median)} ms for a frame of the card.`}
         </p>
       )}
+      {lookAccelLine(look) && <p className="scan-note">{lookAccelLine(look)}</p>}
       <p className="scan-note">
         Warming up: {ran.map((c) => `${configName(c).toLowerCase()} took ${secs(c.loadMs)} to load${c.downloaded ? " (with a download)" : ""}, then ${secs(c.firstFrameMs)} for the first frame`).join("; ")}
         {look && !look.error ? `; the look took ${secs(look.loadMs)} to load and ${secs(look.firstMs)} for its first card` : ""}.

@@ -56,6 +56,7 @@ import { defaultCamera, nameCameras, resolveSaved, saveCamera, savedCamera, type
 import { browserCameraSource, draw, LINE_PART, sourceLabel, type CameraSource, type SourceInfo } from "./cameraSource";
 import { finderKey, FOUND_CARD, FOUND_FAILED, FOUND_NONE, loadNativeArt, loadNativeFinder, nativeCameraAvailable, nativeEmbed, nativeFinderAbility, NATIVE_GONE, openNativeCamera, saveNativeCamera, savedNativeCamera, unloadNativeArt, unloadNativeFinder, type NativeCamera, type NativeFinderAbility, type NativeLens } from "./nativeCamera";
 import { nativeId, nativeWanted, onNativeChange, saveNative, savedNative } from "./nativeModels";
+import { accelLine, saveGpu, savedGpu, type AccelReport, type WebAccel } from "./accel";
 import { cachedFile } from "./scanCache";
 import { NativeCameraSetting } from "./NativeCameraSetting";
 import { AUTO_MAX, AutoZoom, closeupZoom, LENS_SWITCH, maySwitchLens, WideOnStruggle } from "./zoomPolicy";
@@ -1294,6 +1295,11 @@ function ScannerScreen({
   const bundleInfoRef = useRef<BundleInfo | null>(null);
   /** Scan settings are open over the scanner: it stops reading, as for anything else shown over it. */
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** This device's choice to run the web scanner's models on the GPU (accel.ts); takes effect next time the scanner starts. */
+  const [gpuOn, setGpuOn] = useState(savedGpu);
+  /** Where the web scanner's models run (accel.ts), asked of the recognizer when it's ready and when Scan settings open. */
+  const [webAccel, setWebAccel] = useState<WebAccel | null>(null);
+  const webAccelRef = useRef<WebAccel | null>(null);
   /** The first scan's question, exact or fast, is showing: nothing is read until it's answered. */
   const [askingPrinting, setAskingPrinting] = useState(() => askPrinting && !identityOnly && !fastPrintingChosen());
   const paused = pausedProp || settingsOpen || askingPrinting;
@@ -1437,6 +1443,19 @@ function ScannerScreen({
     // The art read in the app: its median read (ms, native code), or why the worker read it.
     if ((fm?.models ?? modelsNow()).art?.endsWith("-native") && nativeArtMs.current.length) timing.detail.art_ms = Math.round(median(nativeArtMs.current) * 10) / 10;
     if (nativeArtFailedRef.current) timing.detail.art_fallback = nativeArtFailedRef.current.slice(0, 120);
+    // Where each model ran (accel.ts, docs/plans/scanner-hardware-accel.md): `gpu`, `npu` or `cpu`
+    // and the engine, from the app for a slot it ran, else the web worker's.
+    const ranOn = (r: AccelReport | null | undefined) => (r ? `${r.active}:${r.engine}`.slice(0, 48) : undefined);
+    const ranModels = fm?.models ?? modelsNow();
+    const nativeAccel = nativeCam.current?.finderStatus()?.accel;
+    // The workers' reports as they stand now (a GPU session that handed back to the CPU says so at once).
+    const webNow = artRef.current?.accelNow?.() ?? webAccelRef.current;
+    const accelDetector = ranOn(ranModels.detector?.endsWith("-native") ? nativeAccel?.finder : webNow?.detector);
+    const accelArt = ranOn(ranModels.art?.endsWith("-native") ? nativeAccel?.art : webNow?.embed);
+    const accelLook = ranOn(webNow?.look);
+    if (accelDetector) timing.detail.accel_detector = accelDetector;
+    if (accelArt) timing.detail.accel_art = accelArt;
+    if (accelLook) timing.detail.accel_look = accelLook;
     // On the live camera: the most glare on the card's art while it was looked for (glare.ts), the
     // flashlight and zoom of the frame read (0.5: gone wide), and whether the scanner turned the
     // flashlight on for a struggling card this session. (Not for a photo or a typed name.)
@@ -1916,22 +1935,41 @@ function ScannerScreen({
     }
     return { quad: f.quad ? (f.quad.map(([x, y]) => [(x - zone.x) * k, (y - zone.y) * k]) as Quad) : null, upright: f.vote, ...(f.seq != null ? { seq: f.seq } : {}) };
   };
+  // Scan settings show where the models run now: a GPU session that failed since has handed back to the CPU.
+  useEffect(() => {
+    const art = artRef.current;
+    if (!settingsOpen || !art?.accel) return;
+    let stale = false;
+    void art.accel().then((a) => {
+      if (stale || artRef.current !== art) return;
+      webAccelRef.current = a;
+      setWebAccel(a);
+    });
+    return () => {
+      stale = true;
+    };
+  }, [settingsOpen]);
   /** What the app's card finder is doing, for Scan settings. */
   const nativeFinderLine = (): string | undefined => {
     if (nativeFinderFailed) return `It stopped (${nativeFinderFailed}), so the web view's finder runs for the rest of this session.`;
     if (!nativeWanted("detector", nativeChoices)) return undefined;
     const st = nativeCam.current?.finderStatus();
     // (Scanning rests while Scan settings is open: its pace is from the frames before.)
-    if (nativeFinderReady && st?.ms) return `Running in the app: ${st.ms} ms a frame${st.fps ? `, ${st.fps} frames a second` : ""}${st.convertMs != null ? `, and ${st.convertMs} ms to scale each camera frame for it` : ""}.`;
-    return nativeFinderReady ? "Loaded in the app." : "Loading in the app…";
+    if (nativeFinderReady && st?.ms) return `Running in the app: ${st.ms} ms a frame${st.fps ? `, ${st.fps} frames a second` : ""}${st.convertMs != null ? `, and ${st.convertMs} ms to scale each camera frame for it` : ""}.${nativeAccelOf("finder")}`;
+    return nativeFinderReady ? `Loaded in the app.${nativeAccelOf("finder")}` : "Loading in the app…";
+  };
+  /** Where the app runs a model (LiteRT's NPU, GPU or CPU, or ONNX Runtime's CPU), in words with a leading space; empty before it says. */
+  const nativeAccelOf = (which: "finder" | "art"): string => {
+    const line = accelLine(nativeCam.current?.finderStatus()?.accel?.[which]);
+    return line ? ` ${line}` : "";
   };
   /** What the app's art reader is doing, for Scan settings. */
   const nativeArtLine = (): string | undefined => {
     if (nativeArtFailed) return `It stopped (${nativeArtFailed}), so the scanner reads the art itself for the rest of this session.`;
     if (!nativeWanted("art", nativeChoices)) return undefined;
     if (!nativeWanted("detector", nativeChoices) || nativeFinderFailed) return "It runs only with the card finder in the app.";
-    if (nativeArtReady && nativeArtMs.current.length) return `Reading in the app: ${Math.round(median(nativeArtMs.current) * 10) / 10} ms a read.`;
-    return nativeArtReady ? "Loaded in the app." : "Loading in the app…";
+    if (nativeArtReady && nativeArtMs.current.length) return `Reading in the app: ${Math.round(median(nativeArtMs.current) * 10) / 10} ms a read.${nativeAccelOf("art")}`;
+    return nativeArtReady ? `Loaded in the app.${nativeAccelOf("art")}` : "Loading in the app…";
   };
   /** What the host files a card with (finish, where it goes), as far as the scanner is told. */
   const fileSettings = `${finish ?? ""}|${settingsSummary ?? ""}`;
@@ -2086,6 +2124,19 @@ function ScannerScreen({
       }
       if (cancelled) return art?.dispose();
       artRef.current = art;
+      webAccelRef.current = art?.accelNow?.() ?? null;
+      setWebAccel(webAccelRef.current);
+      // Kept up to date as the workers say (the art model's, the card finder's and the look's); dispose stops it.
+      art?.onAccel?.((a) => {
+        if (cancelled || artRef.current !== art) return;
+        webAccelRef.current = a;
+        setWebAccel(a);
+      });
+      void art?.accel?.().then((a) => {
+        if (cancelled || artRef.current !== art) return;
+        webAccelRef.current = a;
+        setWebAccel(a);
+      });
       setArtNow(art?.art ?? null);
       setDetectorNow(art?.detector ?? null);
       setArtGen((g) => g + 1);
@@ -5198,6 +5249,18 @@ function ScannerScreen({
           }}
           hide={identityOnly ? ["look"] : []}
           onChoose={(slot, id) => saveModel(slot, id)}
+          gpu={
+            mode === "art" || !gpuOn
+              ? {
+                  on: gpuOn,
+                  lines: { detector: accelLine(webAccel?.detector), art: accelLine(webAccel?.embed), look: accelLine(webAccel?.look) },
+                }
+              : undefined
+          }
+          onGpu={(on) => {
+            saveGpu(on);
+            setGpuOn(on);
+          }}
           native={
             useNative && nativeAbility?.finder
               ? {
