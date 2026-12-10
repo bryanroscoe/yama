@@ -261,6 +261,28 @@ describe("the print builder", () => {
     }
   });
 
+  it("finds each official back by its own words in the backs' filter", async () => {
+    client.setQueryData(["print-mpc-backs"], []);
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+    await act(async () => (host.querySelector(".pp-back .pp-line-pic") as HTMLButtonElement).click());
+    await settled(() => expect(document.querySelector("[role=dialog] input[type=search]")).not.toBeNull());
+    const filter = document.querySelector("[role=dialog] input[type=search]") as HTMLInputElement;
+    const shown = () => [...document.querySelectorAll("[role=dialog] .pp-choice")].map((b) => b.getAttribute("title"));
+    const type = (v: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(filter, v);
+        filter.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    await type("yama");
+    expect(shown()).toEqual(["Official Magic card back, scanned for Yama, 1200 dpi"]);
+    await type("scryfall");
+    expect(shown()).toEqual(["Official Magic card back, from Scryfall, 300 dpi"]);
+    await type("");
+    await act(async () => (document.querySelector("[role=dialog] .pp-picker-filters input[type=checkbox]") as HTMLInputElement).click());
+    expect(shown()).toEqual(["Official Magic card back, scanned for Yama, 1200 dpi"]);
+  });
+
   it("offers the official back when MPC Autofill doesn't answer", async () => {
     const base = mock.api.getMockImplementation()!;
     mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { cardbacks?: boolean } }) => {

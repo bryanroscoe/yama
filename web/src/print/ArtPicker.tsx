@@ -170,39 +170,45 @@ function MpcChoices({
     (img) => (backs || !noStamp || knownStamp(img.id) !== true) && (!sharpest || (img.dpi ?? 0) >= 1150) && narrows(img, narrow),
   );
   // Card backs: Magic's own first (Scryfall's, then Yama's scan: MPC Autofill has none), while the filter fits them.
-  const magic = backs && narrows({ name: MAGIC_BACK_WORDS, source: "Scryfall scan", tags: [] }, narrow);
+  const scryfallBack = backs && !sharpest && narrows({ name: MAGIC_BACK_WORDS, source: "Scryfall", tags: [] }, narrow);
+  const scannedBack = backs && narrows({ name: `${MAGIC_BACK_WORDS} scanned`, source: "Yama", tags: [] }, narrow);
+  const magic = scryfallBack || scannedBack;
   const isDefault = (id: string) => settings.cardBack === id;
   // Yama's and Scryfall's, so offered whatever MPC Autofill answers (or doesn't).
   const magicChoice = (
     <>
-      <Choice
-        image={MAGIC_BACK}
-        name="Official Magic card back"
-        chosen={isMagicBack(current)}
-        onPick={() => onPick(MAGIC_BACK)}
-        onLook={onLook}
-        facts="Official Magic card back, from Scryfall, 300 dpi"
-        pills={
-          <>
-            <StatusPill tone="good">Official</StatusPill>
-            {isDefault("magic") && <StatusPill>Your default</StatusPill>}
-          </>
-        }
-      />
-      <Choice
-        image={SCANNED_MAGIC_BACK}
-        name="Official Magic card back, scanned"
-        chosen={isScannedMagicBack(current)}
-        onPick={() => onPick(SCANNED_MAGIC_BACK)}
-        onLook={onLook}
-        facts="Official Magic card back, scanned for Yama, 1200 dpi"
-        pills={
-          <>
-            <StatusPill tone="good">Official</StatusPill>
-            {isDefault("magic-scan") && <StatusPill>Your default</StatusPill>}
-          </>
-        }
-      />
+      {scryfallBack && (
+        <Choice
+          image={MAGIC_BACK}
+          name="Official Magic card back"
+          chosen={isMagicBack(current)}
+          onPick={() => onPick(MAGIC_BACK)}
+          onLook={onLook}
+          facts="Official Magic card back, from Scryfall, 300 dpi"
+          pills={
+            <>
+              <StatusPill tone="good">Official</StatusPill>
+              {isDefault("magic") && <StatusPill>Your default</StatusPill>}
+            </>
+          }
+        />
+      )}
+      {scannedBack && (
+        <Choice
+          image={SCANNED_MAGIC_BACK}
+          name="Official Magic card back, scanned"
+          chosen={isScannedMagicBack(current)}
+          onPick={() => onPick(SCANNED_MAGIC_BACK)}
+          onLook={onLook}
+          facts="Official Magic card back, scanned for Yama, 1200 dpi"
+          pills={
+            <>
+              <StatusPill tone="good">Official</StatusPill>
+              {isDefault("magic-scan") && <StatusPill>Your default</StatusPill>}
+            </>
+          }
+        />
+      )}
     </>
   );
   return (
