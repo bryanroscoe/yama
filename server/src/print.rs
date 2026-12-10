@@ -78,6 +78,9 @@ fn bad(msg: impl Into<String>) -> AppError {
 
 // ── what a project holds ────────────────────────────────────────────────────
 
+/// Yama's own scan of the Magic card back, as a picture's id (types.ts `YAMA_PICTURES`).
+pub const SCANNED_MAGIC_BACK: &str = "magic-back";
+
 fn is_drive_id(s: &str) -> bool {
     (20..=80).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
@@ -172,6 +175,14 @@ pub fn clean_image(v: &Value) -> Option<Value> {
                 out.insert("picked".into(), json!(true));
             }
         }
+        // A picture Yama serves itself (types.ts YAMA_PICTURES): only its scan of the Magic card back.
+        "yama" if id == SCANNED_MAGIC_BACK => {
+            out.insert("src".into(), json!("yama"));
+            out.insert("id".into(), json!(id));
+            if o.get("picked").and_then(Value::as_bool) == Some(true) {
+                out.insert("picked".into(), json!(true));
+            }
+        }
         "upload" => {
             let key = o.get("key").and_then(Value::as_str).filter(|k| is_upload_key(k))?;
             out.insert("src".into(), json!("upload"));
@@ -260,8 +271,8 @@ pub fn clean_settings(v: Option<&Value>) -> AppResult<Value> {
         let ok = match val {
             Value::Null | Value::Bool(_) => true,
             Value::Number(n) => n.as_f64().is_some_and(f64::is_finite),
-            // The default card back is a Drive id (up to 80 characters) or "magic".
-            Value::String(s) if k == "cardBack" => s == "magic" || ((20..=80).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')),
+            // The default card back is a Drive id (up to 80 characters), "magic" (Scryfall's) or "magic-scan" (Yama's).
+            Value::String(s) if k == "cardBack" => s == "magic" || s == "magic-scan" || ((20..=80).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')),
             Value::String(s) => s.chars().count() <= 32,
             Value::Array(a) => a.len() <= 400 && a.iter().all(|x| x.as_u64().is_some_and(|n| n < 400)),
             Value::Object(_) => false,

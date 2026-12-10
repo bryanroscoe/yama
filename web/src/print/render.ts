@@ -26,7 +26,7 @@ import {
   type PrintSettings,
   type Upscale,
 } from "@yama/core/print";
-import { getUpload, mpcFull, scryfallImage } from "./images";
+import { getUpload, mpcFull, scryfallImage, yamaImage } from "./images";
 import { processPicture, stopWorker } from "./upscaler";
 
 /** A picture ready for the PDF: a JPEG, what its header says, and how far it reaches past the cut. */
@@ -74,13 +74,13 @@ async function fetchBytes(ref: ImageRef, dpi: number, signal?: AbortSignal): Pro
     if (!blob) throw new Error(`An uploaded picture${ref.name ? ` (${ref.name})` : ""} isn't in this browser. Upload it again here, or pick another picture.`);
     return blob;
   }
-  const url = ref.src === "mpc" ? mpcFull(ref.id, dpi) : scryfallImage(ref.id, ref.face ?? "front", "png");
+  const url = ref.src === "mpc" ? mpcFull(ref.id, dpi) : ref.src === "yama" ? yamaImage(ref.id, "print") : scryfallImage(ref.id, ref.face ?? "front", "png");
   let last: unknown = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const res = await fetch(url, { credentials: "omit", signal });
       if (res.ok) return await res.blob();
-      last = new Error(`${ref.src === "mpc" ? "MPC Autofill" : "Scryfall"} answered ${res.status} for a picture.`);
+      last = new Error(`${ref.src === "mpc" ? "MPC Autofill" : ref.src === "yama" ? "Yama" : "Scryfall"} answered ${res.status} for a picture.`);
       if (res.status < 500 && res.status !== 429) break;
     } catch (e) {
       if (signal?.aborted) throw e;
@@ -137,9 +137,9 @@ function edgeColor(img: ImageBitmap): string {
 
 /** The card a picture shows and the bleed it already has, in its own pixels. */
 function ownCard(img: { width: number; height: number }, source: ImageRef["src"], s: PrintSettings) {
-  // Scryfall's are the card exactly; MPC Autofill's are Magic cards with about 3 mm; an upload is the sheet's card, bleed from its shape.
+  // Scryfall's and Yama's own are the card exactly; MPC Autofill's are Magic cards with about 3 mm; an upload is the sheet's card, bleed from its shape.
   const card = source === "mpc" ? MAGIC : { w: s.cardW, h: s.cardH };
-  let b = source === "scryfall" ? 0 : detectBleedPx(img.width, img.height, card.w, card.h);
+  let b = source === "scryfall" || source === "yama" ? 0 : detectBleedPx(img.width, img.height, card.w, card.h);
   if (b && (b * card.w) / (img.width - 2 * b) > MAX_BLEED_MM) b = 0;
   const srcW = img.width - 2 * b;
   const srcH = img.height - 2 * b;
@@ -308,13 +308,16 @@ export function asIsBleed(info: { width: number; height: number }, s: PrintSetti
   return own <= MAX_BLEED_MM && shape < 0.015 && own + 0.05 >= need && dpi <= s.dpi * 1.5 && upscaleFor(dpi, s) === "none" ? own : null;
 }
 
+// Painted out when asked, unless the picture is known to have none: Yama's scanned card back has no stamp,
+// and sending its 12 megapixels through the worker to find none costs a phone its memory.
+export const coversStamp = (ref: ImageRef, s: Pick<PrintSettings, "coverStamp">) => !!s.coverStamp && ref.src !== "yama" && !(ref.src === "mpc" && ref.stamp === false);
+
 export async function prepare(ref: ImageRef, s: PrintSettings, opts: { signal?: AbortSignal; onProgress?: (label: string) => void; bleed?: number } = {}): Promise<Ready> {
   const blob = await fetchBytes(ref, s.dpi, opts.signal);
   const key = imageKey(ref);
   // The bleed it needs: more than the sheet's when it prints on the backs, for their outside edges.
   const need = Math.max(s.bleed, opts.bleed ?? 0);
-  // Painted out when asked, unless the picture is known to have none.
-  const cover = s.coverStamp && !(ref.src === "mpc" && ref.stamp === false);
+  const cover = coversStamp(ref, s);
   // Only MPC Autofill's JPEGs go in as they are: an upload may carry an EXIF turn a PDF wouldn't
   // follow, and Scryfall's are PNGs.
   const info = ref.src === "mpc" ? jpegInfo(new Uint8Array(await blob.slice(0, 256 * 1024).arrayBuffer())) : null;
@@ -431,7 +434,7 @@ export async function buildZip(p: PrintProject, opts: { signal?: AbortSignal; on
       jobs,
       async (job, _i, signal) => {
         const blob = await fetchBytes(job.ref, s.dpi, signal);
-        const made = await redraw(blob, s, job.bleed, { source: job.ref.src, cover: s.coverStamp && !(job.ref.src === "mpc" && job.ref.stamp === false), signal });
+        const made = await redraw(blob, s, job.bleed, { source: job.ref.src, cover: coversStamp(job.ref, s), signal });
         done++;
         if (live) opts.onProgress?.({ done, total: jobs.length, label: `Made ${done} of ${jobs.length} pictures` });
         return { name: job.name, data: new Uint8Array(await made.data.arrayBuffer()) };

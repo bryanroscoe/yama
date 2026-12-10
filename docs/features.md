@@ -417,7 +417,9 @@ The card back picker lists every MPC Autofill back (487 that day; only the first
 left out Proxy the Gathering) with a filter, and Magic's own back from Scryfall first (about
 300 dpi, upscaled when printed: MPC Autofill indexes none); "New projects start with the back I
 pick" keeps it in the default print profile (`cardBack`), for the page and the MCP's
-make_print_project alike. A card's MPC Autofill images can be narrowed by file name, maker or tag,
+make_print_project alike. Since 10 Dec 2026 the picker also offers Yama's own scan of the Magic
+card back, made from Bryan's 2400 dpi scan of a real back, at 1200 dpi with the printed halftone
+dots, after Scryfall's ("Official Magic card back, scanned"). A card's MPC Autofill images can be narrowed by file name, maker or tag,
 which finds a printing when its maker named the file with a set code, artist or frame, and "Search
 all of its images" asks for every one MPC Autofill has (up to 400, not the usual first 40). The top of the layout says which print profile the settings follow, or
 what they were changed from, with Save into it and Back to it; the header has Save now. The four

@@ -29,7 +29,9 @@ export type ImageRef =
   /** A Scryfall printing's own picture, by the printing's id; `face` picks a double-faced card's side. */
   | { src: "scryfall"; id: string; face?: "front" | "back"; set?: string; number?: string; picked?: boolean }
   /** An image the person uploaded, kept in their browser only, by the SHA-256 of its bytes. `dpi`: its resolution on the card, measured when it was added. */
-  | { src: "upload"; key: string; name?: string; dpi?: number | null };
+  | { src: "upload"; key: string; name?: string; dpi?: number | null }
+  /** A picture Yama serves itself (YAMA_PICTURES): only the scanned Magic card back. */
+  | { src: "yama"; id: YamaPictureId; picked?: boolean };
 
 /**
  * Magic's own card back, as Scryfall serves it (backs.scryfall.io, 745 × 1040, about 300 dpi):
@@ -43,22 +45,37 @@ export const MAGIC_BACK: ImageRef = { src: "scryfall", id: MAGIC_BACK_ID, face: 
 export const isMagicBack = (ref: ImageRef | null | undefined) => ref?.src === "scryfall" && ref.id === MAGIC_BACK_ID;
 
 /**
- * The picture a `cardBack` setting names: Magic's own, or an MPC Autofill back (its details from
- * `known`, MPC Autofill's list of backs, when it's there). Null for none.
+ * Pictures Yama serves from its own build, each the card exactly (no bleed) at `dpi`. The one
+ * exception to Yama storing no card images (Bryan, 10 Dec 2026, of his own 2400 dpi scan of a
+ * real Magic back: "make it one of the ones that anybody can choose"): shipped at 1200 dpi, the
+ * PDF's highest.
+ */
+export const YAMA_PICTURES = { "magic-back": { dpi: 1200 } } as const;
+export type YamaPictureId = keyof typeof YAMA_PICTURES;
+export const isYamaPictureId = (id: unknown): id is YamaPictureId => typeof id === "string" && Object.hasOwn(YAMA_PICTURES, id);
+export const SCANNED_MAGIC_BACK: ImageRef = { src: "yama", id: "magic-back", picked: true };
+export const isScannedMagicBack = (ref: ImageRef | null | undefined) => ref?.src === "yama" && ref.id === "magic-back";
+
+/**
+ * The picture a `cardBack` setting names: Magic's own (Scryfall's, or Yama's scan), or an MPC
+ * Autofill back (its details from `known`, MPC Autofill's list of backs, when it's there). Null for none.
  */
 export function backFromSetting(v: string | null | undefined, known: { id: string; name?: string; source?: string; dpi?: number | null }[] = []): ImageRef | null {
   if (v === "magic") return MAGIC_BACK;
+  if (v === "magic-scan") return SCANNED_MAGIC_BACK;
   if (!v || !/^[A-Za-z0-9_-]{20,80}$/.test(v)) return null;
   const k = known.find((b) => b.id === v);
   return { src: "mpc", id: v, ...(k ? { name: k.name, source: k.source, dpi: k.dpi ?? null } : {}) };
 }
 
 /** A card back as a `cardBack` setting: Magic's own or an MPC Autofill back; null for others (an upload stays in one browser). */
-export const settingForBack = (ref: ImageRef | null | undefined): string | null => (isMagicBack(ref) ? "magic" : ref?.src === "mpc" ? ref.id : null);
+export const settingForBack = (ref: ImageRef | null | undefined): string | null =>
+  isMagicBack(ref) ? "magic" : isScannedMagicBack(ref) ? "magic-scan" : ref?.src === "mpc" ? ref.id : null;
 
 export type MpcRef = Extract<ImageRef, { src: "mpc" }>;
 export type ScryfallRef = Extract<ImageRef, { src: "scryfall" }>;
 export type UploadRef = Extract<ImageRef, { src: "upload" }>;
+export type YamaRef = Extract<ImageRef, { src: "yama" }>;
 
 /** One card line of a project: a card, how many copies, and the image for each face. */
 export interface PrintCard {
@@ -371,6 +388,11 @@ export function cleanImage(v: unknown): ImageRef | null {
     if (typeof o.dpi === "number" && Number.isFinite(o.dpi) && o.dpi > 0 && o.dpi <= 10_000) out.dpi = Math.round(o.dpi);
     return out;
   }
+  if (o.src === "yama" && isYamaPictureId(o.id)) {
+    const out: YamaRef = { src: "yama", id: o.id };
+    if (o.picked === true) out.picked = true;
+    return out;
+  }
   return null;
 }
 
@@ -445,7 +467,7 @@ export function cleanSettings(v: unknown): PrintSettings {
     skip: Array.isArray(o.skip) ? [...new Set(o.skip.filter((x): x is number => typeof x === "number" && Number.isInteger(x) && x >= 0 && x < 400))].sort((a, b) => a - b) : [],
     roundCorners: typeof o.roundCorners === "boolean" ? o.roundCorners : d.roundCorners,
     pageLabels: typeof o.pageLabels === "boolean" ? o.pageLabels : d.pageLabels,
-    cardBack: o.cardBack === "magic" || isDriveId(o.cardBack) ? o.cardBack : null,
+    cardBack: o.cardBack === "magic" || o.cardBack === "magic-scan" || isDriveId(o.cardBack) ? o.cardBack : null,
   };
 }
 
