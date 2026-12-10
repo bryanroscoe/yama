@@ -228,6 +228,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
   const anySaving = useIsMutating({ mutationKey: PROFILE_SAVE_KEY }) > 0;
   const save = useMutation({
     mutationKey: PROFILE_SAVE_KEY,
+    scope: { id: "print-profile-save" },
     mutationFn: (snap: Draft) =>
       putProfile(snap.id, {
         name: snap.name.trim(),
@@ -293,7 +294,10 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
           saving={anySaving}
           error={save.error}
           onChange={setDraft}
-          onSave={() => save.mutate(draft)}
+          onSave={() => {
+            if (qc.isMutating({ mutationKey: PROFILE_SAVE_KEY }) > 0) return;
+            save.mutate(draft);
+          }}
           onCancel={() => (save.reset(), setDraft(null))}
         />
       ) : (
@@ -443,6 +447,7 @@ export function ProfileBar({ settings: s, set, onOpenProfiles }: { settings: Pri
   const anySaving = useIsMutating({ mutationKey: PROFILE_SAVE_KEY }) > 0;
   const save = useMutation({
     mutationKey: PROFILE_SAVE_KEY,
+    scope: { id: "print-profile-save" },
     // A profile holds the printer's settings: the project's own order and empty slots stay the project's.
     mutationFn: (p: Profile) => putProfile(p.id, { name: p.name, printer: p.printer, paper: p.paper, notes: p.notes, default: p.default, settings: { ...s, sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null } }),
     onSuccess: (_, p) => {
@@ -467,7 +472,15 @@ export function ProfileBar({ settings: s, set, onOpenProfiles }: { settings: Pri
             {base.default ? " (default)" : ""}
           </p>
           <ActionBar>
-            <Button size="small" variant="primary" disabled={anySaving} onClick={() => save.mutate(base)}>
+            <Button
+              size="small"
+              variant="primary"
+              disabled={anySaving}
+              onClick={() => {
+                if (qc.isMutating({ mutationKey: PROFILE_SAVE_KEY }) > 0) return;
+                save.mutate(base);
+              }}
+            >
               {save.isPending ? "Updating…" : `Update ${base.name}`}
             </Button>
             <Button size="small" disabled={anySaving} onClick={() => putBack(base)}>
