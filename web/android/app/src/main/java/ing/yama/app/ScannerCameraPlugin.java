@@ -283,6 +283,11 @@ public class ScannerCameraPlugin extends Plugin {
     public void load() {
         // Each frame the app's card finder looks at moves autofocus with the card, where the page asked.
         finder.onSeen(this::lineSeen);
+        // The finder slows down as the phone heats (NativeFinder, frameGapMs): Android 10 on says how hot.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            android.os.PowerManager power = (android.os.PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+            if (power != null) finder.setThermalSource(power::getCurrentThermalStatus);
+        }
         // Frames cross to the page as ArrayBuffers where the web view can (no base64); else the
         // page asks through plugin calls (`frame`, `region`).
         try {
@@ -522,14 +527,30 @@ public class ScannerCameraPlugin extends Plugin {
         });
     }
 
-    /** `{ on?, outline?, reset? }`: run the loaded finder on the open camera's frames, or stop; show its outline or not. */
+    /**
+     * `{ on?, outline?, reset?, glare? }`: run the loaded finder on the open camera's frames, or stop;
+     * show its outline or not; `glare`, `[x, y]` in the finder's frame pixels, marks the outline's
+     * corner nearest it while the page says to tilt the card out of the glare (null: no mark).
+     */
     @PluginMethod
     public void finderSet(PluginCall call) {
         Boolean on = call.getBoolean("on");
         Boolean outline = call.getBoolean("outline");
         boolean reset = Boolean.TRUE.equals(call.getBoolean("reset"));
+        boolean glareSaid = call.getData().has("glare");
+        double[] glare = null;
+        if (glareSaid) {
+            try {
+                com.getcapacitor.JSArray g = call.getArray("glare");
+                if (g != null && g.length() == 2) glare = new double[] { g.getDouble(0), g.getDouble(1) };
+            } catch (org.json.JSONException | RuntimeException e) {
+                glare = null;
+            }
+        }
+        double[] glareAt = glare;
         main.post(() -> {
             try {
+                if (glareSaid && outlineView != null) outlineView.glare(glareAt);
                 if (outline != null) {
                     outlineWanted = outline;
                     if (outlineView != null) outlineView.show(outline);
@@ -746,6 +767,14 @@ public class ScannerCameraPlugin extends Plugin {
             f.put("convertMs", Math.round(stages[0] * 10) / 10.0);
             f.put("waitMs", Math.round(stages[1] * 10) / 10.0);
             f.put("cutWaitMs", Math.round(stages[2] * 10) / 10.0);
+        }
+        // Its pacing: the phone's thermal status, the gap between finds it keeps to now, and the
+        // frames handed on as still without a find (Dec 2026 glare audit).
+        long[] pacing = finder.pacing();
+        if (finder.running()) {
+            f.put("thermal", pacing[0]);
+            f.put("gapMs", pacing[1]);
+            f.put("stillSkips", pacing[2]);
         }
         double copy = frames.copyMs();
         if (copy > 0) f.put("copyMs", Math.round(copy * 10) / 10.0);

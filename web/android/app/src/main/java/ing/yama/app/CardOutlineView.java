@@ -28,6 +28,11 @@ final class CardOutlineView extends View {
 
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shade = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** scanner.css `.scan-outline-glare`: the corner nearest the glare, the same white, heavier. */
+    private final Paint glareLine = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path glarePath = new Path();
+    /** outline.ts GLARE_ARM. */
+    static final double GLARE_ARM = 0.35;
     private final Path path = new Path();
     private final Object lock = new Object();
 
@@ -37,6 +42,8 @@ final class CardOutlineView extends View {
     private int frameH;
     private boolean live;
     private boolean shown = true;
+    /** Where the glare is, in the finder's frame pixels, while the page says to tilt the card; null otherwise. */
+    private double[] glareAt;
     /** The finder's last corners, drawn or not, and frames in a row that didn't agree (OutlineSteady). */
     private double[] lastSeen;
     private int jumps;
@@ -58,6 +65,8 @@ final class CardOutlineView extends View {
         shade.set(line);
         shade.setColor(Color.argb(115, 0, 0, 0));
         shade.setStrokeWidth(6 * dp);
+        glareLine.set(line);
+        glareLine.setStrokeWidth(6 * dp);
         setWillNotDraw(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
@@ -92,11 +101,20 @@ final class CardOutlineView extends View {
         postInvalidateOnAnimation();
     }
 
+    /** Any thread: where the glare on the card is (`[x, y]` in the finder's frame pixels), or null for none. */
+    void glare(double[] at) {
+        synchronized (lock) {
+            glareAt = at == null ? null : at.clone();
+        }
+        postInvalidateOnAnimation();
+    }
+
     /** Any thread: whether the outline shows at all (the web scanner hides it while a card's sheet is open, say). */
     void show(boolean on) {
         synchronized (lock) {
             shown = on;
             if (!on) {
+                glareAt = null;
                 live = false;
                 lastSeen = null;
                 jumps = 0;
@@ -152,7 +170,9 @@ final class CardOutlineView extends View {
         int w;
         int h;
         boolean on;
+        double[] glarePt;
         synchronized (lock) {
+            glarePt = glareAt;
             goal = target;
             w = frameW;
             h = frameH;
@@ -168,12 +188,18 @@ final class CardOutlineView extends View {
         for (int i = 0; i < 8; i++) drawn[i] += (goal[i] - drawn[i]) * ease;
         opacity = on ? Math.min(1, opacity + dt / FADE_IN_MS) : Math.max(0, opacity - dt / FADE_OUT_MS);
         if (opacity > 0) {
-            outline(toView(drawn, w, h, getWidth(), getHeight()), path);
+            float[] q = toView(drawn, w, h, getWidth(), getHeight());
+            outline(q, path);
             int a = (int) Math.round(opacity * 255);
             shade.setAlpha((int) Math.round(opacity * 115));
             line.setAlpha(a);
             canvas.drawPath(path, shade);
             canvas.drawPath(path, line);
+            if (glarePt != null) {
+                corner(q, nearestCorner(drawn, glarePt), GLARE_ARM, glarePath);
+                glareLine.setAlpha(a);
+                canvas.drawPath(glarePath, glareLine);
+            }
         }
         // Still moving or fading: draw again next screen frame. Settled and steady: wait for the finder.
         boolean moving = false;
@@ -205,6 +231,36 @@ final class CardOutlineView extends View {
             p.quadTo(q[i * 2], q[i * 2 + 1], b1[0], b1[1]);
             p.lineTo(b0[0], b0[1]);
         }
+    }
+
+    /** Which of the quad's corners (frame pixels) is nearest the point. */
+    static int nearestCorner(double[] quad, double[] p) {
+        int best = 0;
+        for (int i = 1; i < 4; i++) {
+            if (Math.hypot(quad[i * 2] - p[0], quad[i * 2 + 1] - p[1]) < Math.hypot(quad[best * 2] - p[0], quad[best * 2 + 1] - p[1])) best = i;
+        }
+        return best;
+    }
+
+    /** One rounded corner mark, its arms `armShare` of the short side (outline.ts `cornerPath`). */
+    static void corner(float[] q, int i, double armShare, Path p) {
+        p.reset();
+        double shortSide = Double.POSITIVE_INFINITY;
+        for (int k = 0; k < 4; k++) {
+            int n = (k + 1) % 4;
+            shortSide = Math.min(shortSide, Math.hypot(q[n * 2] - q[k * 2], q[n * 2 + 1] - q[k * 2 + 1]));
+        }
+        if (!(shortSide > 0)) return;
+        int prev = (i + 3) % 4;
+        int next = (i + 1) % 4;
+        float[] a0 = along(q, i, prev, shortSide * armShare);
+        float[] a1 = along(q, i, prev, shortSide * RADIUS);
+        float[] b1 = along(q, i, next, shortSide * RADIUS);
+        float[] b0 = along(q, i, next, shortSide * armShare);
+        p.moveTo(a0[0], a0[1]);
+        p.lineTo(a1[0], a1[1]);
+        p.quadTo(q[i * 2], q[i * 2 + 1], b1[0], b1[1]);
+        p.lineTo(b0[0], b0[1]);
     }
 
     /** From corner `i`, `d` pixels towards corner `j`. */

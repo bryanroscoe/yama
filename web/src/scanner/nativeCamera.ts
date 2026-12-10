@@ -262,6 +262,15 @@ export interface NativeFinderStatus {
   waitMs?: number;
   cutWaitMs?: number;
   copyMs?: number;
+  /**
+   * Its pacing while it runs (Dec 2026 glare audit; an APK from before doesn't say): the phone's
+   * thermal status (PowerManager's: 0 none, 2 moderate, 3 severe, 4 critical and up), the least
+   * gap it keeps between frames now (ms), and the still frames it handed on with the last find's
+   * corners, without finding again, since it started.
+   */
+  thermal?: number;
+  gapMs?: number;
+  stillSkips?: number;
   /** The art model is loaded in the app too (`loadNativeArt`). */
   art?: boolean;
 }
@@ -364,7 +373,7 @@ export interface ScannerCameraPlugin {
   finderModel?(o: { key: string; data: string }): Promise<{ key: string; bytes: number }>;
   /** Rejects with code "need-model" when the app doesn't have `key` yet. */
   finderLoad?(o: { key: string; constants: Record<string, unknown>; shortSide: number }): Promise<{ key: string; loadMs: number }>;
-  finderSet?(o: { on?: boolean; outline?: boolean; reset?: boolean }): Promise<NativeFinderStatus>;
+  finderSet?(o: { on?: boolean; outline?: boolean; reset?: boolean; glare?: [number, number] | null }): Promise<NativeFinderStatus>;
   finderUnload?(): Promise<void>;
   find?(o: { width: number; height: number; data: string; reset?: boolean }): Promise<{ state: number; quad?: [number, number][]; vote: number; ms: number; runs: number[]; seq?: number }>;
   /** Rejects with code "need-model" when the app doesn't have `key` yet. */
@@ -623,9 +632,10 @@ export interface NativeCamera extends CameraSource {
   found(): NativeFound | null;
   /**
    * Run the app's card finder on this camera's frames (it must be loaded: `loadNativeFinder`), or
-   * stop it; show its outline or not; forget the card it tracks. Resolves with what it's doing.
+   * stop it; show its outline or not; forget the card it tracks; mark the outline's corner nearest
+   * `glare` (a point in the finder's frame pixels; null: none). Resolves with what it's doing.
    */
-  setFinder(o: { on?: boolean; outline?: boolean; reset?: boolean }): Promise<NativeFinderStatus | null>;
+  setFinder(o: { on?: boolean; outline?: boolean; reset?: boolean; glare?: [number, number] | null }): Promise<NativeFinderStatus | null>;
   /** What the app's card finder is doing, as the camera last said. */
   finderStatus(): NativeFinderStatus | null;
   close(): void;

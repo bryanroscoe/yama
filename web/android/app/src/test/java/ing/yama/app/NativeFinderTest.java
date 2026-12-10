@@ -222,4 +222,83 @@ public class NativeFinderTest {
         f.use("again", new CardFinderTest.FakeDetector(), CardFinderTest.constants(CardFinderTest.fixture().getJSONObject("constants")), 640);
         assertNull(f.failure());
     }
+
+    @Test
+    public void pacesFindsLongerAsThePhoneHeats() {
+        assertEquals(NativeFinder.FRAME_GAP_MS, NativeFinder.frameGapMs(0));
+        assertEquals(NativeFinder.FRAME_GAP_MS, NativeFinder.frameGapMs(1));
+        assertTrue(NativeFinder.frameGapMs(NativeFinder.THERMAL_MODERATE) > NativeFinder.frameGapMs(1));
+        assertTrue(NativeFinder.frameGapMs(NativeFinder.THERMAL_SEVERE) > NativeFinder.frameGapMs(NativeFinder.THERMAL_MODERATE));
+        assertTrue(NativeFinder.frameGapMs(NativeFinder.THERMAL_CRITICAL) > NativeFinder.frameGapMs(NativeFinder.THERMAL_SEVERE));
+        assertEquals(NativeFinder.frameGapMs(NativeFinder.THERMAL_CRITICAL), NativeFinder.frameGapMs(6));
+    }
+
+    @Test
+    public void tellsAStillFrameFromOneThatMoved() {
+        int w = 64;
+        int h = 96;
+        byte[] a = new byte[w * h * 4];
+        for (int i = 0; i < w * h; i++) {
+            byte v = (byte) ((i * 7) % 200);
+            a[i * 4] = v;
+            a[i * 4 + 1] = v;
+            a[i * 4 + 2] = v;
+            a[i * 4 + 3] = (byte) 255;
+        }
+        byte[] noisy = a.clone();
+        // Sensor noise: a level or so here and there.
+        for (int i = 0; i < noisy.length; i += 12) noisy[i] = (byte) Math.min(255, (noisy[i] & 0xff) + 1);
+        byte[] moved = new byte[a.length];
+        // The same picture shifted a fifth of the way across: a card slid in.
+        for (int y = 0; y < h; y++) System.arraycopy(a, y * w * 4, moved, (y * w + w / 5) * 4, (w - w / 5) * 4);
+        float[] sa = NativeFinder.stillSignature(a, w, h);
+        assertEquals(NativeFinder.STILL_GRID * NativeFinder.STILL_GRID, sa.length);
+        assertTrue(NativeFinder.still(sa, NativeFinder.stillSignature(noisy, w, h)));
+        assertFalse(NativeFinder.still(sa, NativeFinder.stillSignature(moved, w, h)));
+        assertFalse(NativeFinder.still(sa, null));
+    }
+
+    @Test
+    public void marksTheOutlineCornerNearestTheGlare() {
+        double[] quad = { 100, 100, 226, 100, 226, 276, 100, 276 };
+        assertEquals(2, CardOutlineView.nearestCorner(quad, new double[] { 220, 270 }));
+        assertEquals(0, CardOutlineView.nearestCorner(quad, new double[] { 90, 90 }));
+        assertEquals(1, CardOutlineView.nearestCorner(quad, new double[] { 230, 120 }));
+    }
+
+    @Test
+    public void handsOnAStillFrameWithTheLastCornersWithoutFindingAgain() throws Exception {
+        JSONObject card = CardFinderTest.fixture().getJSONArray("frames").getJSONObject(0);
+        ScannerFrames frames = new ScannerFrames();
+        AtomicInteger runs = new AtomicInteger();
+        CardFinderTest.FakeDetector fake = new CardFinderTest.FakeDetector();
+        NativeFinder f = finder(frames, window -> {
+            runs.incrementAndGet();
+            return fake.run(window);
+        });
+        f.start(() -> {}, null, why -> {});
+        try {
+            put(frames, card);
+            NativeFinder.Snapshot first = f.take(0, 5000, 8);
+            assertNotNull(first);
+            assertTrue(first.passes > 0);
+            int found = runs.get();
+            // The same view again: a new frame for the reader at once, the same corners, no find.
+            put(frames, card);
+            NativeFinder.Snapshot again = f.take(first.seq, 5000, 8);
+            assertNotNull("a reader waiting gets the still frame", again);
+            assertTrue(again.seq > first.seq);
+            assertEquals(0, again.passes);
+            assertArrayEquals(first.quad, again.quad, 1e-9);
+            assertEquals(found, runs.get());
+            assertEquals(1, f.pacing()[2]);
+            // Another view: found again.
+            put(frames, null);
+            NativeFinder.Snapshot empty = f.take(again.seq, 5000, 8);
+            assertTrue(empty.passes > 0);
+            assertNull(empty.quad);
+        } finally {
+            f.stop();
+        }
+    }
 }
