@@ -803,7 +803,7 @@ async fn a_quiet_routed_run_goes_back_to_saget_and_late_uploads_are_refused() {
     // Held, or touched in the last ten minutes: not quiet.
     assert!(return_stalled(&pool).await.unwrap().is_empty());
     let old = (chrono::Utc::now() - chrono::Duration::minutes(30)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    sqlx::query("UPDATE lab_execution_runs SET created_at=?").bind(&old).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE lab_execution_runs SET created_at=?,queued_at=?").bind(&old).bind(&old).execute(&pool).await.unwrap();
     sqlx::query("UPDATE lab_worker_jobs SET leased_at=?,expires=0").bind(&old).execute(&pool).await.unwrap();
     assert_eq!(return_stalled(&pool).await.unwrap(), vec![experiment.clone()]);
     assert!(return_stalled(&pool).await.unwrap().is_empty());
@@ -841,7 +841,7 @@ async fn explicit_pilot_routes_are_never_given_back() {
     let (pool, worker, experiment) = fixture().await;
     create(&pool, &worker.owner, &execution(&experiment)).await.unwrap();
     let old = (chrono::Utc::now() - chrono::Duration::hours(2)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    sqlx::query("UPDATE lab_execution_runs SET created_at=?").bind(&old).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE lab_execution_runs SET created_at=?,queued_at=?").bind(&old).bind(&old).execute(&pool).await.unwrap();
     assert!(return_stalled(&pool).await.unwrap().is_empty());
 }
 
@@ -870,7 +870,7 @@ async fn a_busy_slot_heartbeating_keeps_its_machine_online_and_its_runs_routed()
     // A long game: the slot last asked for work 20 minutes ago, leased then, and heartbeats.
     let old = (chrono::Utc::now() - chrono::Duration::minutes(20)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let clock = chrono::Utc::now().timestamp();
-    sqlx::query("UPDATE lab_execution_runs SET created_at=?").bind(&old).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE lab_execution_runs SET created_at=?,queued_at=?").bind(&old).bind(&old).execute(&pool).await.unwrap();
     sqlx::query("UPDATE lab_worker_jobs SET leased_at=?").bind(&old).execute(&pool).await.unwrap();
     sqlx::query("UPDATE lab_worker_instances SET seen=?").bind(clock - 1200).execute(&pool).await.unwrap();
     let mut conn = pool.acquire().await.unwrap();
