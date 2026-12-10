@@ -207,10 +207,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
   const edit = (p: Profile, settings: unknown = p.settings): Draft => ({ nonce: Date.now(), id: p.id, name: p.name, printer: p.printer, paper: p.paper, notes: p.notes, default: p.default, settings });
   return (
     <>
-      <p className="small dim">
-        A profile keeps these settings for one printer and paper: page, grid, bleed, guides, duplex offsets, resolution, upscaling and colour, with the printer's own
-        settings in your words. {using ? `This project uses "${using.name}".` : "This project's settings aren't any profile's."}
-      </p>
+      <p className="small dim">{using ? `This project uses "${using.name}".` : "This project's settings aren't any profile's."}</p>
       {q.error && <ErrorText error={q.error} small />}
       {profiles.length > 0 && (
         <ul className="pp-profiles">
@@ -285,20 +282,12 @@ function ScmPanel({ settings: s, set }: { settings: PrintSettings; set: Update }
         ]}
         onChange={(v) => set((x) => ({ ...x, scmMarks: v }), "scmMarks")}
       />
-      <p className="small dim">
-        {s.scmMarks === 3
-          ? "Works on every Silhouette, a Cameo 5 Alpha too (choose CAMEO 5 in Studio). Recommended."
-          : "Cameo 5 Alpha only (choose CAMEO 5α in Studio). It needs empty bands at the sheet's top and bottom, so fewer layouts fit."}
-      </p>
       <CheckRow checked={s.scmBorderless && borderless} disabled={!borderless} onChange={(e) => set((x) => scmSettings({ ...x, scmBorderless: e.target.checked }), "scmBorderless")}>
         My printer prints borderless (marks 3.5 mm from the edge){borderless ? "" : ": Silhouette Card Maker has no borderless template for this paper and card"}
       </CheckRow>
       <CheckRow checked={s.scmClearCorners} onChange={(e) => set((x) => ({ ...x, scmClearCorners: e.target.checked }), "scmClearCorners")}>
         Leave the fronts white around the marks
       </CheckRow>
-      <p className="small dim">
-        So the machine can't take a card's black border for a mark. Only what the cut removes is left white.
-      </p>
       {"layout" in found && (
         <>
           {!problem && (
@@ -320,15 +309,7 @@ function ScmPanel({ settings: s, set }: { settings: PrintSettings; set: Update }
             <a href={SCM_REPO} rel="noreferrer" target="_blank">
               source
             </a>
-            ); its{" "}
-            <a href={SCM_BORDERLESS_GUIDE} rel="noreferrer" target="_blank">
-              borderless guide
-            </a>{" "}
-            has more on the 13 mm larger page, and its{" "}
-            <a href={SCM_DISCORD} rel="noreferrer" target="_blank">
-              Discord
-            </a>{" "}
-            helps with cutting problems. Save these settings as a print profile to use them again.
+            ).
           </p>
         </>
       )}
@@ -389,10 +370,6 @@ function CutSettings({ settings: s, set }: { settings: PrintSettings; set: Updat
         {opt("cutSpeed", "Speed", 30)}
         {opt("cutPasses", "Passes", 10)}
       </div>
-      <p className="small dim">
-        Start from Studio's setting for your paper, run Test Cut on a scrap, and raise the force or add a pass until it cuts cleanly. Saved with your print profile; log each try
-        in the print log.
-      </p>
     </fieldset>
   );
 }
@@ -461,6 +438,40 @@ export function ProfileBar({ settings: s, set }: { settings: PrintSettings; set:
       )}
       {save.error && <ErrorText error={save.error} small />}
     </div>
+  );
+}
+
+/** What the cutting machine's options do, for the ones shown. */
+function CuttingHelp({ settings: s }: { settings: PrintSettings }) {
+  return (
+    <>
+      {s.registration === "scm" && (
+        <>
+          <p>
+            {s.scmMarks === 3
+              ? "3 corners: works on every Silhouette, a Cameo 5 Alpha too (choose CAMEO 5 in Studio). Recommended."
+              : "4 corners: Cameo 5 Alpha only (choose CAMEO 5α in Studio). It needs empty bands at the sheet's top and bottom, so fewer layouts fit."}
+          </p>
+          <p>Leave the fronts white around the marks so the machine can't take a card's black border for a mark. Only what the cut removes is left white.</p>
+          <p>
+            Silhouette Card Maker's{" "}
+            <a href={SCM_BORDERLESS_GUIDE} rel="noreferrer" target="_blank">
+              borderless guide
+            </a>{" "}
+            has more on the 13 mm larger page, and its{" "}
+            <a href={SCM_DISCORD} rel="noreferrer" target="_blank">
+              Discord
+            </a>{" "}
+            helps with cutting problems. Save these settings as a print profile to use them again.
+          </p>
+        </>
+      )}
+      {s.registration === "silhouette" && <p>My own layout needs Silhouette Studio's paid edition: Silhouette Card Maker's layout is easier.</p>}
+      <p>
+        Cut settings: start from Studio's setting for your paper, run Test Cut on a scrap, and raise the force or add a pass until it cuts cleanly. Saved with your print
+        profile; log each try in the print log.
+      </p>
+    </>
   );
 }
 
@@ -593,12 +604,19 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
         </fieldset>
       </Details>
 
-      <Details label="Bleed" className="pp-group">
+      <Details
+        label="Bleed"
+        className="pp-group"
+        help={
+          <>
+            <p>Picture past the cut, so a cut a little off shows no white. 1 mm suits a paper trimmer; 0 if you cut on the card's edge.</p>
+            <p>Extra bleed on outer backs hides white slivers along the sheet's edges if the back shifts on its second pass.</p>
+          </>
+        }
+      >
         <Num label="Bleed around each card" value={s.bleed} onChange={field("bleed")} min={0} max={5} step={0.125} />
         <Segmented label="Missing bleed" className="is-list" value={s.bleedFill} options={[["edge", "Stretch the edge"], ["mirror", "Mirror the edge"], ["black", "Black"]]} onChange={field("bleedFill")} />
-        <p className="small dim">Picture past the cut, so a cut a little off shows no white. 1 mm suits a paper trimmer; 0 if you cut on the card's edge.</p>
         <Num label="Extra bleed on outer backs" value={s.backOuterBleed} onChange={field("backOuterBleed")} min={0} max={5} step={0.5} />
-        <p className="small dim">Hides white slivers along the sheet's edges if the back shifts on its second pass.</p>
       </Details>
 
       <Details label="Cut guides" className="pp-group">
@@ -622,7 +640,7 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
         </CheckRow>
       </Details>
 
-      <Details label="Cutting machine" className="pp-group" open={s.registration !== "none"}>
+      <Details label="Cutting machine" className="pp-group" open={s.registration !== "none"} help={s.registration !== "none" ? <CuttingHelp settings={s} /> : undefined}>
         <Segmented
           label="Registration marks"
           className="is-list"
@@ -641,13 +659,26 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
             <Num label="Marks' distance from the edge" value={s.registrationInset} onChange={field("registrationInset")} min={10} max={30} />
             <p className="small dim">
               In Silhouette Studio choose Type 1 marks, {s.registrationInset} mm in, length 0.35 in, thickness 0.039 in, then open the cutting template (Print, More files).
-              Needs Studio's paid edition: Silhouette Card Maker's layout is easier.
             </p>
           </>
         )}
       </Details>
 
-      <Details label="Backs" className="pp-group">
+      <Details
+        label="Backs"
+        className="pp-group"
+        help={
+          <>
+            {s.flip === "hand" && (
+              <p>
+                By hand: print the fronts, turn the sheet over and put the other end into the printer first, then print the backs. A landscape sheet's pages come out portrait,
+                as the paper goes in, and its fronts say which end goes in first.
+              </p>
+            )}
+            <p>Print the alignment test (Print, More files) and set what it measures in Backs right, Backs down and Turn the backs. Beside: the back face prints as a card of its own, to sleeve with its front. Behind: on its back.</p>
+          </>
+        }
+      >
         <Segmented
           label="The sheet is turned over for the backs"
           className="is-list"
@@ -659,12 +690,6 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
           ]}
           onChange={field("flip")}
         />
-        {s.flip === "hand" && (
-          <p className="small dim">
-            Print the fronts, turn the sheet over and put the other end into the printer first, then print the backs. A landscape sheet's pages come out portrait, as the paper
-            goes in, and its fronts say which end goes in first.
-          </p>
-        )}
         <div className="pp-pair">
           <Num label="Backs right" value={s.backOffsetX} onChange={field("backOffsetX")} min={-50} max={50} step={0.1} />
           <Num label="Backs down" value={s.backOffsetY} onChange={field("backOffsetY")} min={-50} max={50} step={0.1} />
@@ -679,23 +704,32 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
           ]}
           onChange={field("dfcBacks")}
         />
-        <p className="small dim">
-          Print the alignment test (Print, More files) and set what it measures above. Beside: the back face prints as a card of its own, to sleeve with its front. Behind: on its back.
-        </p>
       </Details>
 
-      <Details label="Pictures" className="pp-group">
+      <Details
+        label="Pictures"
+        className="pp-group"
+        help={
+          <>
+            <p>1200 is MPC Autofill's sharpest; 600 or 800 prints the same on most home printers and makes a much smaller file.</p>
+            <dl className="pp-upscalers">
+              {UPSCALE_OPTIONS.map(([k, label]) => (
+                <div key={k} className={k === s.upscale ? "is-chosen" : undefined}>
+                  <dt>{label}</dt>
+                  <dd className="dim">{UPSCALE_HELP[k]}</dd>
+                </div>
+              ))}
+            </dl>
+            <p>
+              {s.pictureQuality === "best"
+                ? "Best quality: pictures Yama changes (upscaled, given bleed) keep every detail; a bigger PDF."
+                : "Smaller file: a much smaller PDF; fine lines may soften a little. For a phone, or a big deck at 1200 dpi."}
+            </p>
+          </>
+        }
+      >
         <Segmented label="Resolution (dots per inch)" value={s.dpi} options={DPIS.map((d) => [d, String(d)] as const)} onChange={field("dpi")} />
-        <p className="small dim">1200 is MPC Autofill's sharpest; 600 or 800 prints the same on most home printers and makes a much smaller file.</p>
         <Segmented label="Pictures below that resolution" className="is-grid2" value={s.upscale} options={UPSCALE_OPTIONS} onChange={field("upscale")} />
-        <dl className="pp-upscalers small">
-          {UPSCALE_OPTIONS.map(([k, label]) => (
-            <div key={k} className={k === s.upscale ? "is-chosen" : undefined}>
-              <dt>{label}</dt>
-              <dd className="dim">{UPSCALE_HELP[k]}</dd>
-            </div>
-          ))}
-        </dl>
         {project && upscaleSummary(project) && <p className="small">{upscaleSummary(project)}</p>}
         <Segmented
           label="PDF size"
@@ -707,11 +741,6 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
           ]}
           onChange={field("pictureQuality")}
         />
-        <p className="small dim">
-          {s.pictureQuality === "best"
-            ? "Pictures Yama changes (upscaled, given bleed) keep every detail; a bigger PDF."
-            : "A much smaller PDF; fine lines may soften a little. For a phone, or a big deck at 1200 dpi."}
-        </p>
         <Segmented label="New cards' pictures come from" className="is-list" value={s.prefer} options={[["mpc", "MPC Autofill first"], ["scryfall", "Scryfall first"]]} onChange={field("prefer")} />
         <Field label="Which MPC Autofill image a card gets">
           <select value={s.imageOrder} onChange={(e) => field("imageOrder")(e.target.value as ImageOrder)}>
@@ -750,8 +779,7 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
         </CheckRow>
       </Details>
 
-      <Details label="Colour" className="pp-group">
-        <p className="small dim">For a printer that prints darker or duller than the screen. Gamma above 1 lifts the shadows without washing out the blacks.</p>
+      <Details label="Colour" className="pp-group" help={<p>For a printer that prints darker or duller than the screen. Gamma above 1 lifts the shadows without washing out the blacks.</p>}>
         <div className="pp-pair">
           <Num label="Brightness" value={s.brightness} onChange={field("brightness")} min={-40} max={40} step={1} unit="%" />
           <Num label="Contrast" value={s.contrast} onChange={field("contrast")} min={-40} max={40} step={1} unit="%" />
@@ -767,7 +795,11 @@ export function LayoutPanel({ settings: s, set, project }: { settings: PrintSett
         </ActionBar>
       </Details>
 
-      <Details label="Print profiles" className="pp-group">
+      <Details
+        label="Print profiles"
+        className="pp-group"
+        help={<p>A profile keeps these settings for one printer and paper: page, grid, bleed, guides, duplex offsets, resolution, upscaling and colour, with the printer's own settings in your words.</p>}
+      >
         <Profiles settings={s} set={set} />
       </Details>
     </div>

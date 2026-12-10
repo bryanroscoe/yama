@@ -18,6 +18,7 @@ import { cardThumb, frameSharpness } from "./gateFrame";
 import { fromBase64, galleryOf, readGallery, upTo, type Gallery } from "./gallery";
 import { mpcBackOf, mpcMatches, type MpcBackMatch, type MpcMeta, type MpcSet } from "./mpc";
 import type { Point, Quad, RgbaImage } from "./types";
+import { textured } from "./accel";
 
 /** `manifest.constants` of the bundle. */
 export interface BundleConstants {
@@ -256,6 +257,11 @@ function near(a: Quad, b: Quad): boolean {
   return sb > 0 && sa / sb >= 0.8 && sa / sb <= 1.25 && Math.hypot(ax - bx, ay - by) <= 0.25 * sb;
 }
 
+/** The models a GPU tier may run (accel.ts): the card finder and the art model's query side. */
+export type AccelRole = "detector" | "embed";
+/** Gives a model's WASM session a GPU tier, or hands it back (createRecognizer's `extras.accelerate`). */
+export type Accelerate = (role: AccelRole, cpu: Session, graph: Uint8Array, warm: Record<string, unknown>) => Promise<Session>;
+
 /** The parts of onnxruntime-web this uses. */
 export interface OrtLike {
   InferenceSession: { create(model: Uint8Array, options?: object): Promise<Session> };
@@ -289,7 +295,7 @@ export const FIRST_FLOOR = 0.7;
  */
 export const TURN_FLOOR = 0.62;
 export const TURN_MARGIN = 0.05;
-interface Session {
+export interface Session {
   readonly inputNames: readonly string[];
   run(feeds: Record<string, unknown>): Promise<Record<string, { data: unknown }>>;
   release?(): Promise<void>;
@@ -500,15 +506,48 @@ export async function createRecognizer(
   arts: Art[],
   supplement?: Supplement | null,
   /**
-   * `cascade: false` embeds every cut at once even when the art model could cascade (a GPU gains nothing from it).
+   * `cascade: false` embeds every cut at once even when the art model could cascade (a GPU gains
+   * nothing from it). `accelerate` may give the card finder's and the art model's sessions a GPU
+   * tier (accel.ts): it's handed the WASM session, the graph and a made-up input to check the GPU
+   * against, and returns the session to run (the WASM one where the GPU isn't used or fails).
    * `mpcModel`: the server's name for this bundle's embedding (mpc.ts `mpcModel`); MPC sets are taken only for it.
    */
-  extras: { hidden?: number[]; cascade?: boolean; mpcModel?: string } = {},
+  extras: { hidden?: number[]; cascade?: boolean; accelerate?: Accelerate; mpcModel?: string } = {},
 ): Promise<Recognizer> {
   const options = { executionProviders: ["wasm"], graphOptimizationLevel: "all" };
+  const size = constants.det_input;
+  const frameNames = constants.frame_names ?? [];
+  const allCuts = frameNames.map((_, i) => i);
+  /** A made-up input for each model, to warm its GPU session and check it against the CPU's. */
+  const warmFor = (role: AccelRole, session: Session): Record<string, unknown> => {
+    if (role === "detector") return { window: new ort.Tensor("uint8", textured(size * size * 4), [size, size, 4]) };
+    const w = 260;
+    const h = 360;
+    const feeds: Record<string, unknown> = {
+      scene: new ort.Tensor("uint8", textured(w * h * 4, 7), [h, w, 4]),
+      quad: new ort.Tensor("float32", Float32Array.from([5, 5, 255, 5, 255, 355, 5, 355]), [4, 2]),
+    };
+    if (session.inputNames.includes("cuts")) {
+      const c = allCuts.length ? allCuts : [0];
+      feeds.cuts = new ort.Tensor("int64", BigInt64Array.from(c, (i) => BigInt(i)), [c.length]);
+    }
+    return feeds;
+  };
+  /** The WASM session for a graph, given its GPU tier where `accelerate` gives one. */
+  const sessionFor = async (role: AccelRole, graph: Uint8Array): Promise<Session> => {
+    const cpu = await ort.InferenceSession.create(graph, options);
+    if (!extras.accelerate) return cpu;
+    try {
+      return await extras.accelerate(role, cpu, graph, warmFor(role, cpu));
+    } catch (e) {
+      // The GPU's check couldn't even run the CPU's warm-up: the CPU's session, as without one.
+      console.warn(`The ${role}'s GPU check didn't run`, e);
+      return cpu;
+    }
+  };
   // One at a time: three parallel compiles peak higher in memory, which phones notice.
-  let detector = await ort.InferenceSession.create(graphs.detector, options);
-  let embed = await ort.InferenceSession.create(graphs.embed, options);
+  let detector = await sessionFor("detector", graphs.detector);
+  let embed = await sessionFor("embed", graphs.embed);
   const search = await ort.InferenceSession.create(graphs.search, options);
   // Bundles since gallery-20261106 (manifest `search_mask`) also take `mask`, one value per
   // artwork in arts.json order: above 0 competes, 0 scores -3. Ones search the whole gallery,
@@ -531,7 +570,6 @@ export async function createRecognizer(
   // The person's MPC faces and the card backs known by their art (setMpc).
   let mpcCards: MpcSet | null = null;
   let mpcBacks: (MpcSet | null)[] = [];
-  const size = constants.det_input;
   const now = () => performance.now();
 
   // Each graph run's time, into the frame's own record (Recognition.timings.runs): passed down, so a
@@ -573,8 +611,6 @@ export async function createRecognizer(
   }
 
   // The cascade (FIRST_STAGE): which cuts each stage embeds, for an embed graph that takes `cuts`.
-  const frameNames = constants.frame_names ?? [];
-  const allCuts = frameNames.map((_, i) => i);
   const firstCuts = allCuts.filter((i) => FIRST_STAGE.includes(frameNames[i]!));
   const otherCuts = allCuts.filter((i) => !FIRST_STAGE.includes(frameNames[i]!));
   const stagesFor = (session: Session) =>
@@ -855,7 +891,7 @@ export async function createRecognizer(
       return true;
     },
     async setEmbed(graph) {
-      const next = await ort.InferenceSession.create(graph, options);
+      const next = await sessionFor("embed", graph);
       try {
         await embedRun(next, blank, blankQuad);
       } catch (e) {
@@ -870,7 +906,7 @@ export async function createRecognizer(
       setTimeout(() => void old.release?.().catch(() => undefined), 5000);
     },
     async setDetector(graph) {
-      const next = await ort.InferenceSession.create(graph, options);
+      const next = await sessionFor("detector", graph);
       try {
         // Its outputs must be the bundle detector's: a pass on a blank window reads them all.
         const d = await detect(blank, { cx: constants.scene / 2, cy: constants.scene / 2, side: constants.scene }, next);

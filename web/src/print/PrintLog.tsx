@@ -8,6 +8,7 @@ import { fmtDate, fmtDateTime } from "@yama/core";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
+import { HelpPopover } from "../components/HelpPopover";
 import { ActionBar, BackLink, Button, EmptyState, ErrorText, Field, Loading, PageHeader, Segmented, StatusPill } from "../components/ui";
 import { deleteLog, listLog, logKey, putLog, type CutTry, type LogEntry } from "./api";
 import "./print.css";
@@ -184,11 +185,17 @@ export function PrintLog() {
   return (
     <main className="page pp-projects">
       <BackLink to="/print" label="Back to print projects" text="Print proxies" />
-      <PageHeader title="Print log" />
-      <p className="dim pp-lede">
-        Every PDF you made for printing, newest first, with your notes on how it came out and each cut you tried on it, whether it went through or not. Yama adds one each
-        time Print makes a PDF from one of your projects.
-      </p>
+      <PageHeader
+        title="Print log"
+        actions={
+          <HelpPopover label="Print log">
+            <p>
+              Every PDF you made for printing, newest first, with your notes on how it came out and each cut you tried on it, whether it went through or not. Yama adds one
+              each time Print makes a PDF from one of your projects.
+            </p>
+          </HelpPopover>
+        }
+      />
       {q.isPending ? (
         <Loading>Loading your print log…</Loading>
       ) : q.error ? (

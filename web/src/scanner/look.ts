@@ -18,6 +18,7 @@
 // itself and gives `symbol` and `card` (1 × 128, L2-normalised). A printing's picture is run with
 // its own corners as the quad.
 
+import type { AccelReport } from "./accel";
 import type { Printing } from "../api";
 import type { Quad, RgbaImage } from "./types";
 
@@ -608,16 +609,24 @@ export const lookTimingDetail = (done: LookDone) => ({
 
 export type LookWorkerRequest =
   /** `cache: false` (the speed test): load the model and leave the printings' cache as it is. */
-  | { type: "model"; id: number; url: string; bytes: number; cache?: boolean }
+  /** `gpu`: try the GPU tier (accel.ts): this device hasn't chosen "CPU only" in Scan settings. */
+  | { type: "model"; id: number; url: string; bytes: number; cache?: boolean; gpu?: boolean }
   | { type: "look"; id: number; frames: WireFrame[]; candidates: LookCandidate[] }
   /** The server's answer for a look's `need` (null when it couldn't be had), and how long it took. */
   | { type: "keys"; id: number; looks: ServerLooks["looks"] | null; ms: number | null }
   | { type: "stop"; id: number }
   /** Time the look on this picture and frame, keeping nothing (the speed test). */
-  | { type: "time"; id: number; url: string; frame: WireFrame | null };
+  | { type: "time"; id: number; url: string; frame: WireFrame | null }
+  /** Where the look model runs now (accel.ts). */
+  | { type: "accel"; id: number };
 
 export type LookWorkerReply =
-  | { type: "ready"; id: number; error: string | null }
+  /** `accel`: where the look model runs (accel.ts), once loaded. */
+  | { type: "ready"; id: number; error: string | null; accel?: AccelReport }
+  /** The answer to `accel`: where the look model runs now (null: none loaded). */
+  | { type: "accel"; id: number; accel: AccelReport | null }
+  /** Unasked: the look model's GPU session handed back to the CPU (accel.ts), its report as it stands. */
+  | { type: "accel-changed"; accel: AccelReport }
   /** A look's printings this device has no vector for: artClient asks the server for them (model: the look model's file name). */
   | { type: "need"; id: number; model: string; candidates: LookCandidate[] }
   | { type: "score"; id: number; candidate: string; score: number }

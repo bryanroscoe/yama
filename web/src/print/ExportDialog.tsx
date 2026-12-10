@@ -34,6 +34,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useMe } from "../auth";
+import { HelpPopover } from "../components/HelpPopover";
 import { ActionBar, Button, CheckRow, CopyButton, Details, Dialog, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
 import { saveFile } from "../download";
 import { useHelper } from "../plan/mpcHelper";
@@ -156,18 +157,23 @@ function ScmCut({ s }: { s: PrintSettings }) {
   const found = scmFor(s);
   if ("problem" in found || scmProblem(s)) return null;
   return (
-    <Details label="Cutting it with Silhouette Card Maker" open>
+    <Details
+      label="Cutting it with Silhouette Card Maker"
+      open
+      help={
+        <p>
+          <a href={SCM_SITE} rel="noreferrer" target="_blank">
+            Silhouette Card Maker
+          </a>
+          's{" "}
+          <a href={SCM_DISCORD} rel="noreferrer" target="_blank">
+            Discord
+          </a>{" "}
+          helps with cutting problems.
+        </p>
+      }
+    >
       <ScmSteps s={s} />
-      <p className="small dim">
-        <a href={SCM_SITE} rel="noreferrer" target="_blank">
-          Silhouette Card Maker
-        </a>
-        's{" "}
-        <a href={SCM_DISCORD} rel="noreferrer" target="_blank">
-          Discord
-        </a>{" "}
-        helps with cutting problems.
-      </p>
     </Details>
   );
 }
@@ -316,10 +322,36 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   const suffix = mode === "fronts" ? "" : mode === "duplex" ? " (duplex)" : " (backs)";
   return (
     <Dialog title="Print" onClose={() => (stop.current?.abort(), onClose())} className="pp-export">
-      <p className="dim">
-        {cardCount(project)} {cardCount(project) === 1 ? "card" : "cards"} on {sheets} {sheets === 1 ? "sheet" : "sheets"} of {g.cols} × {g.rows}, at {s.dpi} dpi. The PDF is made in this
-        browser: Yama fetches each picture from MPC Autofill or Scryfall, adds the bleed and puts the pages together.
-      </p>
+      <div className="help-heading pp-help-line">
+        <p className="dim">
+          {cardCount(project)} {cardCount(project) === 1 ? "card" : "cards"} on {sheets} {sheets === 1 ? "sheet" : "sheets"} of {g.cols} × {g.rows}, at {s.dpi} dpi.
+        </p>
+        <HelpPopover label="How the PDF is made">
+          <p>The PDF is made in this browser: Yama fetches each picture from MPC Autofill or Scryfall, adds the bleed and puts the pages together.</p>
+          {mode === "duplex" && (
+            <p>
+              {s.flip === "hand" ? (
+                <>
+                  Each sheet's fronts, then its backs, mirrored to land behind them when you turn the sheet over by hand and put the other end into the printer first
+                  {backsTurned(g) ? " (on this sheet, upside down too, so they come out upright once a card is turned over)" : ""}. Don't use the printer's duplex.
+                </>
+              ) : (
+                <>
+                  Each sheet's fronts, then its backs, mirrored to land behind them on a duplex printer turning on its {s.flip} edge
+                  {backsTurned(g) ? " (on this sheet, upside down too, so they come out upright once a card is turned over)" : ""}.
+                </>
+              )}{" "}
+              Print the alignment test first.
+            </p>
+          )}
+          {mode === "backs" && (
+            <p>
+              The backs alone, mirrored{backsTurned(g) ? " and upside down" : ""}, to print on the other side of sheets you've already printed:{" "}
+              {s.flip === "hand" ? "turn each sheet over and put the other end into the printer first." : `put them back turned over their ${s.flip} edge.`}
+            </p>
+          )}
+        </HelpPopover>
+      </div>
       <Segmented
         label="What to print"
         value={mode}
@@ -331,28 +363,6 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         onChange={setMode}
         disabled={!!busy}
       />
-      {mode === "duplex" && (
-        <p className="small dim">
-          {s.flip === "hand" ? (
-            <>
-              Each sheet's fronts, then its backs, mirrored to land behind them when you turn the sheet over by hand and put the other end into the printer first
-              {backsTurned(g) ? " (on this sheet, upside down too, so they come out upright once a card is turned over)" : ""}. Don't use the printer's duplex.
-            </>
-          ) : (
-            <>
-              Each sheet's fronts, then its backs, mirrored to land behind them on a duplex printer turning on its {s.flip} edge
-              {backsTurned(g) ? " (on this sheet, upside down too, so they come out upright once a card is turned over)" : ""}.
-            </>
-          )}{" "}
-          Print the alignment test first.
-        </p>
-      )}
-      {mode === "backs" && (
-        <p className="small dim">
-          The backs alone, mirrored{backsTurned(g) ? " and upside down" : ""}, to print on the other side of sheets you've already printed:{" "}
-          {s.flip === "hand" ? "turn each sheet over and put the other end into the printer first." : `put them back turned over their ${s.flip} edge.`}
-        </p>
-      )}
       {blankBacks > 0 && (
         <p className="small">
           <StatusPill tone="warn">Check</StatusPill>{" "}
@@ -461,7 +471,16 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         </ul>
       </Details>
 
-      <Details label="More files">
+      <Details
+        label="More files"
+        help={
+          <ul className="pp-tips">
+            <li>Pictures (ZIP): each card with bleed, numbered in print order.</li>
+            <li>Cutting template: cut lines and marks for a cutting machine.</li>
+            <li>Alignment test: hold it to a light; the gap between the crosses is the back offset to set, and the 50 mm ruler checks actual size.</li>
+          </ul>
+        }
+      >
         <ActionBar>
           <Button disabled={!!busy || !project.cards.some((c) => c.front)} onClick={() => void run("Making the pictures", (signal, onProgress) => buildZip(project, { signal, onProgress, backs: zipBacks }), fileName(project, "zip"))}>
             Card pictures (ZIP)
@@ -476,11 +495,6 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         <CheckRow checked={zipBacks} onChange={(e) => setZipBacks(e.target.checked)}>
           Include backs
         </CheckRow>
-        <ul className="small dim pp-tips">
-          <li>Pictures (ZIP): each card with bleed, numbered in print order.</li>
-          <li>Cutting template: cut lines and marks for a cutting machine.</li>
-          <li>Alignment test: hold it to a light; the gap between the crosses is the back offset to set, and the 50 mm ruler checks actual size.</li>
-        </ul>
         <CheckRow checked={withIds} onChange={(e) => setWithIds(e.target.checked)}>
           Include picture sources
         </CheckRow>
@@ -490,8 +504,15 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         </ActionBar>
       </Details>
 
-      <Details label="Order from MakePlayingCards instead">
-        <p className="small dim">The same cards and pictures as a MakePlayingCards project, printed and cut by them on card stock. Yama never adds anything to a cart.</p>
+      <Details
+        label="Order from MakePlayingCards instead"
+        help={
+          <>
+            <p>The same cards and pictures as a MakePlayingCards project, printed and cut by them on card stock. Yama never adds anything to a cart.</p>
+            {!helper.version && <p>Download order.xml and open it in MPC Autofill's desktop tool to fill the order.</p>}
+          </>
+        }
+      >
         <Field label="Card stock">
           <select value={stock} onChange={(e) => setStock(e.target.value as MpcStock)}>
             {MPC_STOCKS.map((x) => (
@@ -523,11 +544,6 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         {helper.reply?.type === "refused" && (
           <p className="small">
             <StatusPill tone="warn">Check</StatusPill> {helper.reply.error}
-          </p>
-        )}
-        {!helper.version && (
-          <p className="small dim">
-            Download order.xml and open it in MPC Autofill's desktop tool to fill the order.
           </p>
         )}
       </Details>

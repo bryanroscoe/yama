@@ -10,12 +10,9 @@
 // checked byte for byte by SHA-256, and keeps them in the Cache API.
 import type { Colour, Upscale } from "@yama/core/print";
 
-/** A file the worker downloads once, checked by its SHA-256. */
-export interface Pinned {
-  url: string;
-  size: number;
-  sha256: string;
-}
+import { GPU_CACHE, GPU_GLUE, GPU_RUNTIME, type Pinned } from "../ortWebgpu";
+
+export { ORT_VERSION, type Pinned } from "../ortWebgpu";
 
 /**
  * realesr-general-x4v3 as ONNX (fp32, opset 17, input "input" NCHW 0..1, output 4x). Converted
@@ -29,25 +26,12 @@ export const AI_MODEL: Pinned = {
   sha256: "a946f7a9397021b9b6b7e71df3d2821b04cc09ff244423b7ca79cb191ce4a00e",
 };
 
-/** The version of onnxruntime-web in package-lock.json: its WebGPU runtime must match the JS that loads it (upscaler.test.ts checks). */
-export const ORT_VERSION = "1.31.1";
-
-/** onnxruntime-web's WebGPU (asyncify) runtime, the same bytes as node_modules' copy. */
-export const AI_RUNTIME: Pinned = {
-  url: `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/ort-wasm-simd-threaded.asyncify.wasm`,
-  size: 28747738,
-  sha256: "ca319e9539cd0f1e291cf56074760121eaf39650f5dbf84b6e52c07f4b2944ec",
-};
-
-/** Its JavaScript glue, the same bytes as node_modules' copy. */
-export const AI_GLUE: Pinned = {
-  url: `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION}/dist/ort-wasm-simd-threaded.asyncify.mjs`,
-  size: 53457,
-  sha256: "59cf781530e1a16df2a291d78798e3ec1152467edaec402d6f9599d85047c302",
-};
+/** onnxruntime-web's WebGPU (asyncify) runtime and its glue (ortWebgpu.ts: the scanner's GPU tier shares them). */
+export const AI_RUNTIME: Pinned = GPU_RUNTIME;
+export const AI_GLUE: Pinned = GPU_GLUE;
 
 /** Also listed in public/sw.js, so the service worker's clean-up keeps it. */
-export const UPSCALE_CACHE = "yama-upscale-v1";
+export const UPSCALE_CACHE = GPU_CACHE;
 
 export interface ProcessJob {
   pixels: ArrayBuffer;

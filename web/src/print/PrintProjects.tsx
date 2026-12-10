@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { api, type DeckView } from "../api";
+import { HelpPopover } from "../components/HelpPopover";
 import { ActionBar, Button, Dialog, EmptyState, ErrorText, Loading, PageHeader, Segmented, StatusPill } from "../components/ui";
 import { deleteProject, getDefaults, listProjects, projectsKey, saveProject, type ProjectRow, type Status } from "./api";
 import { newLineId } from "./fill";
@@ -103,6 +104,12 @@ export function PrintProjects() {
         title="Print proxies"
         actions={
           <ActionBar>
+            <HelpPopover label="Print proxies">
+              <p>
+                Print proxy sheets at home and cut them out. Start from a list or one of your decks: each card gets MPC Autofill's sharpest image, and Yama makes the PDF in
+                your browser.
+              </p>
+            </HelpPopover>
             <Link to="/print/log">Print log</Link>
             <Button variant="primary" disabled={make.isPending} onClick={() => make.mutate()}>
               New project
@@ -110,10 +117,6 @@ export function PrintProjects() {
           </ActionBar>
         }
       />
-      <p className="dim pp-lede">
-        Print proxy sheets at home and cut them out. Start from a list or one of your decks: each card gets MPC Autofill's sharpest image, and Yama makes the PDF in your
-        browser.
-      </p>
       {make.error && <ErrorText error={make.error} />}
       {q.isPending ? (
         <Loading>Loading your projects…</Loading>

@@ -237,7 +237,7 @@ final class NativeFinder {
     private static final int CROPS = 8;
     private final Crop[] crops = new Crop[CROPS];
     private int cropNext;
-    private volatile OrtEmbedder art;
+    private volatile ArtReader art;
     private volatile String artKey;
     private volatile double artLoadMs;
 
@@ -255,9 +255,22 @@ final class NativeFinder {
 
     /** Compile this art model (outside the lock), replacing any other. */
     void loadArt(String key, byte[] model) throws Exception {
+        loadArt(key, model, null, null);
+    }
+
+    /**
+     * Compile this art model (outside the lock), replacing any other: an `.onnx` graph on ONNX
+     * Runtime's CPU, or a `.tflite` network kept at `file` on LiteRT's best tier (NPU, GPU, CPU),
+     * with `nativeLibDir` the app's native libraries (LiteRT's NPU runtimes are there).
+     */
+    void loadArt(String key, byte[] model, File file, String nativeLibDir) throws Exception {
         long t0 = System.nanoTime();
-        OrtEmbedder e = OrtEmbedder.load(model);
-        OrtEmbedder old;
+        ArtReader e;
+        if (isTfliteModel(key, model)) {
+            if (file == null) throw new IllegalArgumentException("A .tflite model is read from its file");
+            e = LiteRtEmbedder.load(file, nativeLibDir);
+        } else e = OrtEmbedder.load(model);
+        ArtReader old;
         synchronized (this) {
             if (closed) {
                 e.close();
@@ -272,7 +285,7 @@ final class NativeFinder {
     }
 
     void unloadArt() {
-        OrtEmbedder old;
+        ArtReader old;
         synchronized (this) {
             old = art;
             art = null;
@@ -367,7 +380,7 @@ final class NativeFinder {
      * Null when that frame's crop has gone or doesn't hold the quad: the page reads it itself.
      */
     Embedding embed(long seq, double[] quad, long[] cuts, String key) throws Exception {
-        OrtEmbedder e = art;
+        ArtReader e = art;
         if (e == null) throw new IllegalStateException("The app's art model isn't loaded");
         // Asked of another model than the one loaded now (a switch under way): the page reads it.
         if (key != null && !key.equals(artKey)) return null;
@@ -379,15 +392,15 @@ final class NativeFinder {
         Embedding out = new Embedding();
         try {
             out.data = e.embed(c.rgba, c.width, c.height, q, cuts);
-        } catch (RuntimeException | ai.onnxruntime.OrtException ex) {
+        } catch (Exception ex) {
             // The model was switched (or let go) under this read: not the reader's failure, so the
             // page reads this one itself, as for a frame no longer kept.
             if (art != e) return null;
             throw ex;
         }
         out.ms = (System.nanoTime() - t0) / 1e6;
-        out.rows = e.rows;
-        out.dim = e.dim;
+        out.rows = e.rows();
+        out.dim = e.dim();
         return out;
     }
 
@@ -409,6 +422,20 @@ final class NativeFinder {
         return loadMs;
     }
 
+    /** Where the card finder runs, and every tier tried (null when none is loaded). */
+    AcceleratorStatus finderAccel() {
+        CardFinder.Detector d = detector;
+        if (d instanceof OrtDetector) return ((OrtDetector) d).status();
+        if (d instanceof LiteRtDetector) return ((LiteRtDetector) d).status();
+        return null;
+    }
+
+    /** Where the art model runs, and every tier tried (null when none is loaded). */
+    AcceleratorStatus artAccel() {
+        ArtReader a = art;
+        return a == null ? null : a.status();
+    }
+
     boolean loaded() {
         return detector != null;
     }
@@ -427,10 +454,58 @@ final class NativeFinder {
      * finder's).
      */
     void load(String key, byte[] model, CardFinder.Constants c, int shortSide) throws Exception {
+        load(key, key, model, c, shortSide, null, null);
+    }
+
+    /** How a card finder's file is compiled: LiteRT for a `.tflite` one, ONNX Runtime for an `.onnx` one. */
+    interface Runtimes {
+        CardFinder.Detector liteRt(File file, String nativeLibDir, int size) throws Exception;
+
+        CardFinder.Detector ort(byte[] model, int size) throws Exception;
+    }
+
+    /** The real runtimes. */
+    static final Runtimes RUNTIMES = new Runtimes() {
+        @Override
+        public CardFinder.Detector liteRt(File file, String nativeLibDir, int size) throws Exception {
+            return LiteRtDetector.load(file, nativeLibDir, size);
+        }
+
+        @Override
+        public CardFinder.Detector ort(byte[] model, int size) throws Exception {
+            return OrtDetector.load(model, size);
+        }
+    };
+
+    /** The runtimes this finder compiles with (tests hand in fakes). */
+    Runtimes runtimes = RUNTIMES;
+
+    /**
+     * True when a card finder is a LiteRT model: its file is named `.tflite`, or its bytes carry
+     * TFLite's `TFL3` identifier (bytes 4 to 7 of the FlatBuffer). Never decided by a cache id,
+     * which carries the constants and frame size after the name (`…|256`; review of #286).
+     */
+    static boolean isTfliteModel(String modelName, byte[] model) {
+        if (LiteRtRuntime.isTflite(modelName)) return true;
+        return model != null && model.length >= 8 && model[4] == 'T' && model[5] == 'F' && model[6] == 'L' && model[7] == '3';
+    }
+
+    /**
+     * Compile `modelName`'s card finder for these constants and run it under `id` (the cache
+     * identity: the name with the constants and `shortSide`), replacing any other. A `.tflite`
+     * finder is read from `file` and run by LiteRT on the phone's best tier, its NPU runtimes in
+     * `nativeLibDir`; an `.onnx` one by ONNX Runtime from `model`. The runtime is chosen by the
+     * model's own name and bytes, never by `id`.
+     */
+    void load(String id, String modelName, byte[] model, CardFinder.Constants c, int shortSide, File file, String nativeLibDir) throws Exception {
         long t0 = System.nanoTime();
         // Compiled outside the lock: the page's status and the camera's start and stop don't wait on it.
-        OrtDetector d = OrtDetector.load(model, c.detInput);
-        use(key, d, c, shortSide);
+        CardFinder.Detector d;
+        if (isTfliteModel(modelName, model)) {
+            if (file == null) throw new IllegalArgumentException("A .tflite model is read from its file");
+            d = runtimes.liteRt(file, nativeLibDir, c.detInput);
+        } else d = runtimes.ort(model, c.detInput);
+        use(id, d, c, shortSide);
         loadMs = (System.nanoTime() - t0) / 1e6;
     }
 
@@ -835,7 +910,7 @@ final class NativeFinder {
     static void writeModel(File dir, String key, byte[] bytes) throws IOException {
         String name = fileName(key);
         String hex = sha256(bytes);
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("-([0-9a-f]{12})\\.onnx$").matcher(name);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("-([0-9a-f]{12})\\.(onnx|tflite)$").matcher(name);
         if (m.find() && !hex.startsWith(m.group(1))) throw new IOException("That model's bytes aren't the file it names");
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Couldn't make the models folder");
         File tmp = new File(dir, name + ".part");
