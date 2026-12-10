@@ -340,3 +340,53 @@ via `export.py` and `cascade.py`.
 `cascade.py` matched the full ONNX graph with `0.0` max diff (`sha256` `a9545c3f…`). Both files
 and the checkpoint (`yama-art-20261202.pt`, `sha256` `5244273c…`) are attached to GitHub release
 `scanner-art-20261202` (MPL-2.0); full held-out numbers are in [docs/scanner.md](../docs/scanner.md#surge-foils-2026-12-02).
+
+## Physically based captures (`pbr/`)
+
+A second simulator beside `sim.py`, in PyTorch so it renders batches on a GPU (CUDA or MPS) or the CPU
+and feeds a training loop directly. Where `sim.py` paints effects onto a flat card, `pbr/` traces the
+camera's rays into a card in 3D (pitch, yaw, roll, field of view, distance, a foil's curl or a saddle),
+lights it from a room (procedural offices, homes, studios, desk lamps and dim rooms, or an `.hdr`/`.exr`
+HDRI) and shades what it is made of:
+
+- **Sleeves** as two layers: a clear front with Schlick Fresnel (IOR 1.49) reflecting the room, the phone's
+  dark reflection and its lamps; a glossy front's crisp glare, or a matte front's embossed diamond mesh and
+  stipple (haze, a milky veil over dark art, sparkle on its bumps); the coloured back around the card.
+- **Foils**: `traditional` (metal under the ink and a diffraction rainbow by the grating equation),
+  `surge` (corrugated diagonal ridges at 30-62°, wavy along their length, with a chirped grating, flattened
+  ink and micro-grain: streaks of hotspots as on the 1 and 9 Dec scans), `etched` (matte darker metal with
+  glitter), `galaxy` (mirror pockets) and `textured` (grooves and an emboss following the art).
+- **Around it**: playmats, wood, granite, a blue deck box, binder pages, plain paper, or a folder of real
+  surface photos, all in perspective on the table plane; piles of other cards under it (and sometimes one
+  across it); a finger over a corner; then the phone: vignetting, defocus, motion blur, auto exposure and
+  white balance, shot and read noise, tone curve, sharpening, JPEG and the downscale.
+
+```python
+from pbr.render import render_batch          # with <lab> on sys.path
+out = render_batch(card_images, seed=1, device="cuda", size=(853, 640))
+out.scene, out.card_quad, out.sleeve_quad, out.crop, out.meta   # crop: the whole card, 224 x 224
+```
+
+`card_images` may be arrays, paths or a tensor; only the chunk being rendered (its cards and the few its
+piles and binder pages show) is decoded and on the device, and the chunk size never changes a picture. The
+camera backs off until the whole outline (tilt, roll and bend included) is in frame and every point of the
+printed face is in front of it and facing it (a bend no distance could show from the front is damped
+first), and the crop follows the bent sheet (`crop_mode="surface"`, or `"quad"` for the corner
+homography), so a curled card loses no print. The CLI refuses a folder that already holds a dataset unless
+given `--overwrite` (deletes only its own files: `labels.jsonl`, `scene_NNNNNN.jpg`, `crop_NNNNNN.jpg`
+and `.pbr_tmp_*` temp files) or `--resume` (keeps the valid rows of `labels.jsonl` and renders only the
+missing ids, with the same seeds and the same pile and binder neighbours, so the same bytes); each image
+is written to its own `.pbr_tmp_` file and renamed before its row is added.
+
+```sh
+cd <lab> && python -m pbr.render cards/*.jpg --out /tmp/pbr --count 64 --device cuda --set foil=surge
+python -m pbr.contact sheet.jpg --plain A.jpg --dark B.jpg --traditional C.jpg --surge D.jpg --etched E.jpg
+python -m pytest pbr/test_pbr.py -s          # or python -m unittest pbr.test_pbr
+```
+
+Quads are TL, TR, BR, BL in scene pixels (OpenCV's pixel centres), the projected true 3D corners; the tests
+find the rendered card's edges and check they meet within 1 px of them. Every random draw comes from one
+seed per capture (`meta` keeps them all, and `overrides` fixes any). At 853 × 640 (rendered at twice that and
+downscaled) a Mac's MPS makes about one capture a second; render smaller scenes, or `work_scale=1.5`, for
+crops. Use public card images only (Scryfall's), never people's scan photos, and keep renders and contact
+sheets out of the repository.
