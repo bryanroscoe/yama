@@ -38,6 +38,8 @@ const cpuSession = (): Session =>
 let gpuCompiles = true;
 /** Whether the switched model fails its own check after the GPU check (outputs not the bundle's shape). */
 let switchFails = false;
+/** Optional barrier held while validating the switched model, to test concurrent `accel` queries. */
+let validateGate: Promise<void> | null = null;
 let hook: Accelerate | null = null;
 vi.mock("./recognizer", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./recognizer")>()),
@@ -49,6 +51,7 @@ vi.mock("./recognizer", async (importOriginal) => ({
     return {
       async setEmbed(graph: Uint8Array) {
         await hook!("embed", cpuSession(), graph, warm);
+        if (validateGate) await validateGate;
         if (switchFails) throw new Error("This art model's outputs aren't the bundle's");
       },
       async setDetector(graph: Uint8Array) {
@@ -89,6 +92,7 @@ beforeEach(async () => {
   posted.length = 0;
   gpuCompiles = true;
   switchFails = false;
+  validateGate = null;
   vi.stubGlobal("caches", { open: async () => ({ keys: async () => [], delete: async () => true }) });
   vi.spyOn(self, "postMessage").mockImplementation(((m: ArtWorkerReply) => void posted.push(m)) as never);
   vi.resetModules();
@@ -120,12 +124,22 @@ describe("a model switched in Scan settings", () => {
     expect((posted[0] as Extract<ArtWorkerReply, { type: "accel-changed" }>).accel.detector?.active).toBe("cpu");
   });
 
-  it("that fails keeps the report of the model still running", async () => {
+  it("that fails keeps the report of the model still running, even during validation", async () => {
     posted.length = 0;
     gpuCompiles = false;
     switchFails = true;
-    await send({ type: "embed", id: 9, embed: { url: "/b/other-embed", bytes: 1 } });
-    expect(posted).toEqual([{ type: "embedded", id: 9, error: "This art model's outputs aren't the bundle's" }]);
+    let release!: () => void;
+    validateGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const pending = send({ type: "embed", id: 9, embed: { url: "/b/other-embed", bytes: 1 } });
+    // Let the GPU check finish inside setEmbed while output validation waits: `accel` must still see the live model.
+    await new Promise((r) => setTimeout(r, 5));
+    await send({ type: "accel", id: 99 });
+    expect(posted.find((m) => m.type === "accel" && m.id === 99)).toMatchObject({ type: "accel", accel: { embed: { active: "gpu" } } });
+    release();
+    await pending;
+    expect(posted.filter((m) => m.type !== "accel")).toEqual([{ type: "embedded", id: 9, error: "This art model's outputs aren't the bundle's" }]);
     await send({ type: "accel", id: 10 });
     expect(posted.at(-1)).toMatchObject({ type: "accel", accel: { embed: { active: "gpu" } } });
   });

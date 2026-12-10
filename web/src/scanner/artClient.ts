@@ -423,7 +423,11 @@ async function startRecognizer(
     w.onerror = (e) => {
       lookStopped(e.message || "The printing look stopped");
       w.terminate();
-      if (lookWorker === w) lookWorker = null;
+      if (lookWorker === w) {
+        lookWorker = null;
+        lookAccel = null;
+        accelChanged();
+      }
       lookNow = "off";
       lookFile = null;
       worker.postMessage({ type: "keep-frames", on: false } satisfies ArtWorkerRequest);
@@ -628,9 +632,14 @@ async function startRecognizer(
               lookFile = null;
               for (const l of looks.values()) l.done(null, error);
               looks.clear();
+              settleLookAccel();
               worker.postMessage({ type: "keep-frames", on: false } satisfies ArtWorkerRequest);
               w.terminate();
-              if (lookWorker === w) lookWorker = null;
+              if (lookWorker === w) {
+                lookWorker = null;
+                lookAccel = null;
+                accelChanged();
+              }
               return reject(new Error(error));
             }
             lookNow = want.id;

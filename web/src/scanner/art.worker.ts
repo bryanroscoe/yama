@@ -32,6 +32,13 @@ const CACHE = SCAN_CACHE;
 
 /** Where the card finder and the art model run now (accel.ts). */
 const accel: WebAccel = { detector: null, embed: null };
+/** Candidate report staged during a model switch until output validation accepts it. */
+let switchingRole: "detector" | "embed" | null = null;
+let stagedReport: AccelReport | null = null;
+const stageOrCommit = (role: "detector" | "embed", report: AccelReport) => {
+  if (switchingRole === role) stagedReport = report;
+  else accel[role] = report;
+};
 /** Whether this device tries the GPU (unless it chose "CPU only" in Scan settings), from the load request. */
 let gpuWanted = false;
 /** The WebGPU build once asked for, or why there isn't one. */
@@ -40,7 +47,7 @@ let gpuOrt: Promise<{ ort: GpuOrt } | { skipped: string }> | null = null;
 /** Gives a model's WASM session a GPU tier unless this device chose "CPU only" (recognizer.ts, `extras.accelerate`). */
 const accelerateHook: Accelerate = async (role, cpu, graph, warm) => {
   if (!gpuWanted) {
-    accel[role] = { active: "cpu", engine: ENGINE_WASM, vendor: null, tried: [{ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: CPU_ONLY_REASON }, { tier: "cpu", engine: ENGINE_WASM, ok: true }] };
+    stageOrCommit(role, { active: "cpu", engine: ENGINE_WASM, vendor: null, tried: [{ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: CPU_ONLY_REASON }, { tier: "cpu", engine: ENGINE_WASM, ok: true }] });
     return cpu;
   }
   gpuOrt ??= loadGpuOrt().then(
@@ -63,11 +70,11 @@ const accelerateHook: Accelerate = async (role, cpu, graph, warm) => {
         if (accel[role] === r) reply({ type: "accel-changed", accel: accelNow() });
       },
     });
-    accel[role] = report;
+    stageOrCommit(role, report);
     return session as unknown as Session;
   } catch (e) {
     // The CPU's own warm-up didn't run (a model with inputs the check doesn't make): the CPU runs, the GPU unused.
-    accel[role] = { active: "cpu", engine: ENGINE_WASM, vendor: null, tried: [{ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: `the check against the CPU didn't run: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300) }, { tier: "cpu", engine: ENGINE_WASM, ok: true }] };
+    stageOrCommit(role, { active: "cpu", engine: ENGINE_WASM, vendor: null, tried: [{ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: `the check against the CPU didn't run: ${e instanceof Error ? e.message : String(e)}`.slice(0, 300) }, { tier: "cpu", engine: ENGINE_WASM, ok: true }] });
     return cpu;
   }
 };
@@ -153,17 +160,19 @@ async function useEmbed(embedFile: EmbedFile) {
 }
 
 /**
- * Switch a model with `swap`: the GPU check writes the new model's report as it compiles, so a
- * switch that fails after it (the model's outputs aren't the right shape) puts back the report of
- * the model still running, which also keeps hearing that one's later hand-back to the CPU.
+ * Switch a model with `swap`: keeps the candidate's accelerator report staged privately until `swap`
+ * validates and commits the replacement session, so a concurrent `accel` query never observes an
+ * unaccepted candidate's report and a failed switch leaves the running model's report untouched.
  */
 async function keepingAccel(role: "detector" | "embed", swap: () => Promise<void>) {
-  const before = accel[role];
+  switchingRole = role;
+  stagedReport = null;
   try {
     await swap();
-  } catch (e) {
-    accel[role] = before;
-    throw e;
+    if (stagedReport) accel[role] = stagedReport;
+  } finally {
+    switchingRole = null;
+    stagedReport = null;
   }
 }
 

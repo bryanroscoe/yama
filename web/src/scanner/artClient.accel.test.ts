@@ -23,6 +23,8 @@ const on = (active: "gpu" | "cpu"): AccelReport => ({ active, engine: active ===
 const workers: FakeWorker[] = [];
 /** Whether the art worker answers `accel` (off: the answer never comes, as from a worker busy loading). */
 let answerAccel = true;
+/** Whether the look worker fails its next model load instead of becoming ready. */
+let failNextLookModel = false;
 class FakeWorker {
   onmessage: ((e: MessageEvent) => void) | null = null;
   onerror: ((e: ErrorEvent) => void) | null = null;
@@ -50,7 +52,14 @@ class FakeWorker {
       if (m.type === "accel" && answerAccel) this.say({ type: "accel", id: m.id, accel: { detector: on("gpu"), embed: on("cpu") } });
       return;
     }
-    if (m.type === "model") this.say({ type: "ready", id: m.id, error: null, accel: on("gpu") });
+    if (m.type === "model") {
+      if (failNextLookModel) {
+        failNextLookModel = false;
+        this.say({ type: "ready", id: m.id, error: "Corrupt look graph" });
+      } else {
+        this.say({ type: "ready", id: m.id, error: null, accel: on("gpu") });
+      }
+    }
     if (m.type === "accel") {
       if (this.hold) this.held.push(m.id);
       else this.say({ type: "accel", id: m.id, accel: this.lookAccel });
@@ -65,6 +74,7 @@ beforeEach(() => {
   vi.stubGlobal("Worker", FakeWorker);
   workers.length = 0;
   answerAccel = true;
+  failNextLookModel = false;
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -151,5 +161,20 @@ describe("where the models run", () => {
     await expect(asking).resolves.toEqual({ detector: null, embed: null, look: null });
     // And after it closed, at once.
     await expect(art.accel!()).resolves.toEqual({ detector: null, embed: null, look: null });
+  });
+
+  it("settles pending accel asks when replacing the look model fails", async () => {
+    const art = (await loadArtRecognizer(undefined, { info }))!;
+    await art.useLook(look);
+    const lookWorker = workers[1]!;
+    lookWorker.hold = true;
+    const asking = art.accel!();
+    await settle();
+    failNextLookModel = true;
+    const replacement = { id: "look-v2", label: "Look v2", note: "", file: `/scan-bundle/${V}/look-2.onnx`, bytes: 9 };
+    await expect(art.useLook(replacement)).rejects.toThrow("Corrupt look graph");
+    await expect(asking).resolves.toMatchObject({ look: null });
+    expect(art.accelNow!().look).toBeNull();
+    art.dispose();
   });
 });
