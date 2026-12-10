@@ -11,6 +11,11 @@
 -- never by a print project). Only those rows are served on the public GET /api/scan/mpc-backs; a
 -- card back that only some account's project names stays in that account's own supplement.
 --
+-- A row is one image embedded in one frame: two accounts whose projects name the same Drive id with
+-- different tags (an extended-art cut and a modern one) keep a row each, and a project row and the
+-- catalog's row of an image never share a vector made in the other's frame. A row that isn't in
+-- the catalog lives only while some print project still names its image in its frame.
+--
 -- A row waiting to be embedded has vec NULL. A failed fetch or decode counts in tries and is tried
 -- again only after a backoff that doubles with each failure (failed_at), up to a few tries, so a
 -- deleted or refused Drive file isn't asked for again and again.
@@ -29,7 +34,7 @@ CREATE TABLE mpc_embeddings (
     failed_at     TEXT,
     embedded_at   TEXT,
     created_at    TEXT NOT NULL,
-    PRIMARY KEY (drive_id, model_version)
+    PRIMARY KEY (drive_id, model_version, frame)
 );
 
 CREATE INDEX mpc_embeddings_pending ON mpc_embeddings (model_version, kind) WHERE vec IS NULL;

@@ -6,7 +6,7 @@ import { SERVER_MAX_IDS, serverId, type LookCandidate, type LookDone, type LookW
 import type { ModelOption, ModelsInfo } from "./models";
 import type { Handed, Located, Recognition, RemoteEmbed } from "./recognizer";
 import type { SpeedCard } from "./speed";
-import { personalMpc } from "./mpc";
+import { followPersonalMpc } from "./mpc";
 import type { Quad, RgbaImage } from "./types";
 
 export interface BundleInfo {
@@ -400,10 +400,14 @@ async function startRecognizer(
   ).finally(() => signal?.removeEventListener("abort", endOnStop));
 
   // The person's own MPC images (mpc.ts), signed in through the page's api (the worker fetches
-  // only files anyone may have): the browser keeps the answer and asks again by its ETag.
-  void personalMpc((path) => api<unknown>(path)).then((personal) => {
-    if (personal && !disposed) worker.postMessage({ type: "mpc", personal } satisfies ArtWorkerRequest);
-  });
+  // only files anyone may have): the browser keeps the answer and asks again by its ETag. While the
+  // server is still making some, asked again a few times so they arrive without reopening.
+  const stopMpc = followPersonalMpc(
+    (path) => api<unknown>(path),
+    (personal) => {
+      if (!disposed) worker.postMessage({ type: "mpc", personal } satisfies ArtWorkerRequest);
+    },
+  );
 
   worker.onmessage = (e: MessageEvent<ArtWorkerReply>) => {
     const m = e.data;
@@ -661,6 +665,7 @@ async function startRecognizer(
     },
     dispose() {
       disposed = true;
+      stopMpc();
       worker.terminate();
       for (const p of pending.values()) p.reject(new Error("The scanner is closed"));
       pending.clear();

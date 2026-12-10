@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRecognizer, parseArts, type ArtMatch, type OrtLike } from "./recognizer";
-import { distinctArt, MPC_INDEX, mpcBackOf, mpcBackWins, mpcMatches, mpcModel, parseMpc, personalMpc, regularTop } from "./mpc";
+import { distinctArt, MPC_INDEX, mpcBackOf, mpcBackWins, mpcMatches, mpcModel, followPersonalMpc, parseMpc, personalMpc, regularTop } from "./mpc";
 import type { RgbaImage } from "./types";
 
 // MPC proxies known by their art (mpc.ts): a person's own MPC faces merge with the gallery by score
@@ -339,5 +339,76 @@ describe("a real card with the same art as a person's MPC face (review of #285)"
   it("is what the recognizer gives each MPC face: the best genuine score of the same read", async () => {
     const r = await recognise([[1, 0.8], [0, 0.6]], { cards: supplement([{ vec: [1, 0, 0, 0] }]) });
     expect(r.matches[0]!.genuine).toBeCloseTo(0.8, 5);
+  });
+});
+
+describe("following the person's MPC images while the server makes them", () => {
+  afterEach(() => vi.useRealTimers());
+  const flush = async () => {
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+  };
+
+  it("asks again while some are pending and hands on each new answer, stopping once none are", async () => {
+    vi.useFakeTimers();
+    const answers: unknown[] = [{ rows: [], pending: 2 }, new Error("offline a moment"), { rows: [], pending: 2 }, { rows: [["a"]], pending: 1 }, { rows: [["a"], ["b"]], pending: 0 }];
+    const asked: string[] = [];
+    const got: unknown[] = [];
+    followPersonalMpc(
+      async (path) => {
+        asked.push(path);
+        const a = answers.shift();
+        if (a instanceof Error) throw a;
+        return a;
+      },
+      (p) => got.push(p),
+      [3000, 5000, 8000, 12000, 15000, 15000],
+    );
+    await flush();
+    expect(got).toEqual([{ rows: [], pending: 2 }]);
+    await vi.advanceTimersByTimeAsync(3000); // the failed ask: nothing handed on, still asking
+    expect(asked).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(5000); // the same answer again: not handed on twice
+    expect(got).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(8000);
+    await vi.advanceTimersByTimeAsync(12000);
+    expect(got).toEqual([{ rows: [], pending: 2 }, { rows: [["a"]], pending: 1 }, { rows: [["a"], ["b"]], pending: 0 }]);
+    // None pending: no more asks.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asked).toHaveLength(5);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("gives up once its waits run out, and never asks again after the first fails (signed out)", async () => {
+    vi.useFakeTimers();
+    let n = 0;
+    followPersonalMpc(async () => ((n += 1), { rows: [], pending: 1 }), () => undefined, [1000, 1000]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(n).toBe(3);
+    let m = 0;
+    followPersonalMpc(async () => ((m += 1), Promise.reject(new Error("401"))), () => undefined, [1000]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(m).toBe(1);
+  });
+
+  it("stops at once: the next ask is cancelled and an answer already on its way is dropped", async () => {
+    vi.useFakeTimers();
+    const got: unknown[] = [];
+    let n = 0;
+    const stop = followPersonalMpc(async () => ((n += 1), { rows: [], pending: 3 }), (p) => got.push(p), [3000]);
+    await flush();
+    expect(vi.getTimerCount()).toBe(1);
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(n).toBe(1);
+    // In flight when stopped: never handed on.
+    let answer: (v: unknown) => void = () => undefined;
+    const late: unknown[] = [];
+    const stop2 = followPersonalMpc(() => new Promise((r) => (answer = r)), (p) => late.push(p), [3000]);
+    stop2();
+    answer({ rows: [], pending: 1 });
+    await flush();
+    expect(late).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

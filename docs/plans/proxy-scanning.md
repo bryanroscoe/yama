@@ -133,8 +133,12 @@ artist's alter), so the bundle's gallery may not know them. The scanner now lear
   named by its line, the project's and lines' card backs) is fetched once by the server, its art box
   embedded with the bundle's own graph, and only the vector kept (`server/src/scan_mpc.rs`,
   `mpc_embeddings`; your project's own words for an image stay in your project, and deleting your
-  account drops the vectors only your projects named). Saving a project queues its images; the
-  scanner asking queues anything left.
+  account drops the vectors only your projects named). A vector is kept per image and frame, so
+  two people cutting the same image differently (one tags it extended art) each get their own, and
+  the catalog's card back never shares one with a project's other cut. Saving a project queues its
+  images; the scanner asking queues anything left, and while some are still being made it asks
+  again a few times (3 s to 15 s apart) so they arrive without reopening it. A row is only made
+  while a project names its image, and one no project names any more is dropped before it's fetched.
   The scanner fetches yours (`GET /api/scan/mpc-supplement`, signed in, yours only) and scores them
   beside the gallery: with the finish at Proxy, or when no real printing's art comes close (a
   genuine match under 0.65 and more than 0.10 behind: `regularTop` in mpc.ts), a match files the

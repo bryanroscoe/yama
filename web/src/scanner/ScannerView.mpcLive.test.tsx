@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Printing } from "../api";
 import type { ArtRecognizer, BundleInfo } from "./artClient";
+import type { Provisional } from "./later";
 import type { Quad, ScanCandidate } from "./types";
 
 const V = "gallery-20261106T183001884398Z";
@@ -31,14 +32,39 @@ const bundle = (): BundleInfo => ({
 });
 
 /** What lies in view: the card found first, another card, or nothing. */
-const cam = vi.hoisted(() => ({ card: "signet" as "signet" | "other" | "none", printings: 3, ill: 0, back: false, standardBack: false }));
+const cam = vi.hoisted(() => ({
+  card: "signet" as "signet" | "other" | "none",
+  printings: 3,
+  ill: 0,
+  back: false,
+  standardBack: false,
+  /** What the text reader reads (every read: the collector line's crops). */
+  line: "",
+  reads: 0,
+  /** The printings each set holds (`/api/scan/set`), and a set whose answer is held back while set. */
+  sets: {} as Record<string, unknown[]>,
+  /** While asked for, the card's crops read `then` from then on (counted in `thenReads`). */
+  holdSet: null as { code: string; asked: boolean; release: () => void; seen: Promise<void>; then: string; thenReads: number } | null,
+  /** How long the card's printings take to come. */
+  printingsMs: 0,
+}));
 
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
   api: (path: string) => {
     if (path.startsWith("/api/scan/bundle")) return Promise.resolve(bundle());
-    if (path.startsWith("/api/scan/printings")) return Promise.resolve({ same_art: true, printings: [printing("p1", "eoc", "101"), printing("p2", "woc", "145"), printing("p3", "c19", "236")].slice(0, cam.printings) });
+    if (path.startsWith("/api/scan/printings")) return new Promise((r) => setTimeout(r, cam.printingsMs)).then(() => ({ same_art: true, printings: [printing("p1", "eoc", "101"), printing("p2", "woc", "145"), printing("p3", "c19", "236")].slice(0, cam.printings) }));
     if (path.startsWith("/api/scan/diagnostics")) return Promise.resolve({ count: 0, bytes: 0, keep: 200 });
+    if (path.startsWith("/api/scan/set?code=")) {
+      const code = decodeURIComponent(path.split("=")[1]!);
+      const answer = () => (cam.sets[code] ? Promise.resolve({ code, name: code, printings: cam.sets[code] }) : Promise.reject(new Error("no such set")));
+      const held = cam.holdSet;
+      if (held && held.code === code) {
+        held.asked = true;
+        return held.seen.then(answer);
+      }
+      return answer();
+    }
     return Promise.reject(new Error(`offline: ${path}`));
   },
 }));
@@ -86,8 +112,21 @@ vi.mock("./artClient", async (original) => ({
 vi.mock("./serverCatalog", () => ({ createServerCatalog: async () => ({ hasSet: () => false, lookup: async () => null, names: () => [] }) }));
 vi.mock("./ocrEngine", async (original) => ({
   ...(await original<typeof import("./ocrEngine")>()),
-  createScannerOcr: async () => ({ engine: "tesseract", read: async () => ({ text: "", confidence: 0 }), terminate: async () => undefined }),
+  createScannerOcr: async () => ({
+    engine: "tesseract",
+    read: async () => {
+      cam.reads += 1;
+      if (cam.holdSet?.asked) {
+        cam.holdSet.thenReads += 1;
+        return { text: cam.holdSet.then, confidence: 0.9 };
+      }
+      return { text: cam.line, confidence: cam.line ? 0.9 : 0 };
+    },
+    terminate: async () => undefined,
+  }),
 }));
+// These tests are about what the collector line's reads do, not whether a strip is sharp enough.
+vi.mock("./quality", async (original) => ({ ...(await original<typeof import("./quality")>()), worthReading: () => true }));
 vi.mock("./sounds", async (original) => ({ ...(await original<typeof import("./sounds")>()), playScanSound: () => undefined, playPriceSound: () => undefined }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -129,7 +168,7 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  Object.assign(cam, { card: "signet", printings: 3, ill: cam.ill + 1, back: false, standardBack: false });
+  Object.assign(cam, { card: "signet", printings: 3, ill: cam.ill + 1, back: false, standardBack: false, line: "", reads: 0, sets: {}, holdSet: null, printingsMs: 0 });
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -224,5 +263,42 @@ describe("an MPC proxy's card back on the camera", { timeout: 20_000 }, () => {
     await until(() => chip() === MPC_BACK, "the MPC back said over the held card");
     expect(document.body.textContent).toContain("File as proxies");
     expect(accepted).toHaveLength(1);
+  });
+});
+
+describe("Card first's row on the camera, its collector line read while the card lies there", { timeout: 20_000 }, () => {
+  it("never settles on a held crop's reads before that crop's own proxy line is checked (review of #285)", async () => {
+    localStorage.setItem("yama.scan.cardFirst", "1");
+    // WOC 145 is Arcane Signet with other art than the one found: a proxy printed with a real line.
+    cam.sets = { woc: [{ name: "Arcane Signet", collector_number: "145", lang: "en", illustration_id: "ill-signet-other" }] };
+    // The crop the card was named in reads a set nobody can answer for yet: its cue check waits.
+    let release = () => undefined as void;
+    const seen = new Promise<void>((r) => (release = r));
+    // While it waits, the card still lies there and its held crops read WOC 145: evidence enough to
+    // settle on WOC 145, and a line naming another artwork's printing.
+    cam.holdSet = { code: "zzz", asked: false, release, seen, then: "0145 R\nWOC • EN", thenReads: 0 };
+    cam.line = "0145 R\nZZZ • EN";
+    // (The printings come a moment after the card is named: its first crop is read by then, and the
+    // card's held crops start after.)
+    cam.printingsMs = 300;
+    const rows: Provisional[] = [];
+    act(() =>
+      root.render(
+        <ScannerView
+          autoAdd
+          onAccept={async () => true}
+          onProvisional={(row) => void rows.push(row)}
+          onProxyFinish={() => undefined}
+        />,
+      ),
+    );
+    const row = await until(() => rows[0], "the provisional row");
+    await until(() => cam.holdSet!.asked || null, "the first crop's cue check under way");
+    await until(() => cam.holdSet!.thenReads > 0 || null, "a held crop read");
+    await wait(200);
+    release();
+    await wait(600);
+    expect(row.state.how).not.toBe("collector");
+    expect(row.state.phase).not.toBe("settled");
   });
 });

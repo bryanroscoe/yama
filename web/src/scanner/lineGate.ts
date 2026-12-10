@@ -27,16 +27,19 @@ export class LineGate {
   ) {}
 
   /**
-   * Weighs `reads`' proxy cues after every earlier call's, then runs `settle` unless any read so far
-   * contradicted the card. Resolves with what `settle` returned, or false when it didn't run.
+   * Weighs `reads`' proxy cues after every earlier call's, then `fold`s them into the card's evidence
+   * (whatever they said), then runs `settle` unless any read so far contradicted the card. Resolves
+   * with what `settle` returned, or false when it didn't run. Folding in turn is what keeps a later
+   * crop's reads out of an earlier crop's settlement before the later crop's own cues are weighed.
    */
-  decide<T>(reads: readonly string[], settle: () => T | Promise<T>): Promise<T | false> {
+  decide<T>(reads: readonly string[], settle: () => T | Promise<T>, fold: () => void = () => undefined): Promise<T | false> {
     const run = this.chain.then(async () => {
       if (reads.some((r) => r.trim())) {
         const c = await this.cuesOf(reads).catch(() => NO_CUE);
         if (c.blocks) this.contradicted = true;
         if (c.cue || c.blocks) this.onCue(c);
       }
+      fold();
       return this.contradicted ? (false as const) : await settle();
     });
     this.chain = run.catch(() => undefined);

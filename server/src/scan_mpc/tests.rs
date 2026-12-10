@@ -63,6 +63,17 @@ fn fake_fetch(calls: Arc<AtomicUsize>) -> Fetch {
     })
 }
 
+/// One run, waiting its turn: runs are one at a time in the process (`run`), and tests run side by side.
+async fn run_turn(pool: &SqlitePool, data_dir: &Path, fetch: Fetch, embedder: Option<Arc<dyn Embed>>, opts: &Options) -> anyhow::Result<Report> {
+    loop {
+        let r = run(pool, data_dir, fetch.clone(), embedder.clone(), opts).await?;
+        if !r.busy {
+            return Ok(r);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 fn quick() -> Options {
     Options { pause: Some(Duration::from_millis(1)), backoff: Some(Duration::from_millis(1)), ..Options::default() }
 }
@@ -85,26 +96,38 @@ fn the_bleed_comes_off_and_the_art_box_is_what_is_embedded() {
     let wide = art_input(&mpc_jpeg(), "extended").unwrap();
     assert!(wide.chunks_exact(3).filter(|p| p[2] > 128).count() > INPUT * 8);
     assert!(art_input(b"not an image", "modern").is_err());
-    assert_eq!(frame_for(&["Extended-Art".into()]), "extended");
-    assert_eq!(frame_for(&["Upscaled Scan".into()]), "modern");
 }
 
-#[test]
-fn a_documents_mpc_images_are_faces_and_backs() {
+#[tokio::test]
+async fn a_projects_mpc_images_are_faces_and_backs_each_once_per_frame() {
+    let (app, pool) = testutil::app().await;
+    let (owner, token) = testutil::user(&pool, "maker@example.com").await;
     let doc = json!({
         "cards": [
-            {"id": "a", "name": "Sol Ring", "oracleId": ORACLE_SOL, "front": {"src": "mpc", "id": SOL, "source": "Chilli", "tags": ["Upscaled Scan"]}},
-            {"id": "b", "name": "Delver of Secrets", "backName": "Insectile Aberration", "front": {"src": "scryfall", "id": PRINT_SOL}, "back": {"src": "mpc", "id": DELVER_BACK}},
-            {"id": "c", "name": "Lightning Bolt", "front": {"src": "mpc", "id": BOLT}, "back": {"src": "mpc", "id": BACK}},
-            {"id": "d", "name": "Sol Ring", "front": {"src": "mpc", "id": SOL}}
+            {"id": "a", "name": "Sol Ring", "count": 1, "oracleId": ORACLE_SOL, "front": {"src": "mpc", "id": SOL, "source": "Chilli", "tags": ["Upscaled Scan"]}},
+            {"id": "b", "name": "Delver of Secrets", "count": 1, "backName": "Insectile Aberration", "front": {"src": "scryfall", "id": PRINT_SOL}, "back": {"src": "mpc", "id": DELVER_BACK}},
+            {"id": "c", "name": "Lightning Bolt", "count": 1, "front": {"src": "mpc", "id": BOLT}, "back": {"src": "mpc", "id": BACK}},
+            {"id": "d", "name": "Sol Ring", "count": 1, "front": {"src": "mpc", "id": SOL}},
+            {"id": "e", "name": "Sol Ring", "count": 1, "front": {"src": "mpc", "id": SOL, "tags": ["Extended-Art"]}}
         ],
         "back": {"src": "mpc", "id": BACK}
     });
-    let uses = uses_of_doc(&doc);
-    let got: Vec<(&str, &str, &str, bool)> = uses.iter().map(|u| (u.drive_id.as_str(), u.kind, u.name.as_str(), u.back_face)).collect();
-    assert_eq!(got, [(SOL, "card", "Sol Ring", false), (DELVER_BACK, "card", "Insectile Aberration", true), (BOLT, "card", "Lightning Bolt", false), (BACK, "back", "", false)]);
-    assert_eq!(uses[0].tags, ["Upscaled Scan"]);
-    assert_eq!(uses[0].oracle_id.as_deref(), Some(ORACLE_SOL));
+    put_project(&app, &token, PID_A, doc).await;
+    let uses = owner_uses(&pool, &owner).await.unwrap();
+    let mut got: Vec<(&str, &str, &str, bool, &str)> = uses.iter().map(|u| (u.drive_id.as_str(), u.kind, u.name.as_str(), u.back_face, u.frame)).collect();
+    got.sort();
+    let mut want = vec![
+        (SOL, "card", "Sol Ring", false, "modern"),
+        (SOL, "card", "Sol Ring", false, "extended"),
+        (DELVER_BACK, "card", "Insectile Aberration", true, "modern"),
+        (BOLT, "card", "Lightning Bolt", false, "modern"),
+        (BACK, "back", "", false, "modern"),
+    ];
+    want.sort();
+    assert_eq!(got, want);
+    let sol = uses.iter().find(|u| u.drive_id == SOL && u.frame == "modern").unwrap();
+    assert_eq!(sol.tags, ["Upscaled Scan"]);
+    assert_eq!(sol.oracle_id.as_deref(), Some(ORACLE_SOL));
 }
 
 #[test]
@@ -151,13 +174,17 @@ async fn sol_ring(pool: &SqlitePool) {
 #[tokio::test]
 async fn saving_a_project_queues_its_mpc_images() {
     let (app, pool) = testutil::app().await;
-    let (_, token) = testutil::user(&pool, "maker@example.com").await;
+    let (owner, token) = testutil::user(&pool, "maker@example.com").await;
     put_project(&app, &token, PID_A, json!({"cards": [{"id": "a", "name": "Sol Ring", "count": 1, "front": {"src": "mpc", "id": SOL, "tags": ["Extended-Art"]}}], "back": {"src": "mpc", "id": BACK}})).await;
     let rows: Vec<(String, String, String, Option<Vec<u8>>)> =
         sqlx::query_as("SELECT drive_id, kind, frame, vec FROM mpc_embeddings ORDER BY drive_id").fetch_all(&pool).await.unwrap();
     assert_eq!(rows, [(BACK.to_string(), "back".to_string(), "modern".to_string(), None), (SOL.to_string(), "card".to_string(), "extended".to_string(), None)]);
     // Saved again: nothing new.
-    assert_eq!(enqueue_doc(&pool, &json!({"cards": [{"front": {"src": "mpc", "id": SOL}}]})).await.unwrap(), 0);
+    assert_eq!(enqueue_project(&pool, &owner, PID_A).await.unwrap(), 0);
+    // Another account can't queue anything by naming this project.
+    let (other, _) = testutil::user(&pool, "other@example.com").await;
+    sqlx::query("DELETE FROM mpc_embeddings").execute(&pool).await.unwrap();
+    assert_eq!(enqueue_project(&pool, &other, PID_A).await.unwrap(), 0);
 }
 
 #[tokio::test]
@@ -208,7 +235,7 @@ async fn card_backs_are_embedded_served_and_failures_back_off() {
     let calls = Arc::new(AtomicUsize::new(0));
     let t0 = chrono::Utc::now();
     let opts = Options { now: Some(t0), ..quick() };
-    let r = run(&pool, data.path(), fake_fetch(calls.clone()), Some(Arc::new(Colour)), &opts).await.unwrap();
+    let r = run_turn(&pool, data.path(), fake_fetch(calls.clone()), Some(Arc::new(Colour)), &opts).await.unwrap();
     assert_eq!((r.embedded, r.failed, r.stopped.clone(), r.more), (1, 1, None, false));
     let (tries, error): (i64, Option<String>) = sqlx::query_as("SELECT tries, error FROM mpc_embeddings WHERE drive_id = ?").bind(GONE).fetch_one(&pool).await.unwrap();
     assert_eq!(tries, 1);
@@ -216,14 +243,14 @@ async fn card_backs_are_embedded_served_and_failures_back_off() {
 
     // At once again: the missing one isn't asked for; an hour on, it is.
     calls.store(0, Ordering::SeqCst);
-    let r = run(&pool, data.path(), fake_fetch(calls.clone()), Some(Arc::new(Colour)), &Options { now: Some(t0 + chrono::Duration::minutes(5)), ..quick() }).await.unwrap();
+    let r = run_turn(&pool, data.path(), fake_fetch(calls.clone()), Some(Arc::new(Colour)), &Options { now: Some(t0 + chrono::Duration::minutes(5)), ..quick() }).await.unwrap();
     assert_eq!((r.embedded, r.failed, calls.load(Ordering::SeqCst)), (0, 0, 0));
-    let r = run(&pool, data.path(), fake_fetch(calls.clone()), Some(Arc::new(Colour)), &Options { now: Some(t0 + chrono::Duration::minutes(61)), ..quick() }).await.unwrap();
+    let r = run_turn(&pool, data.path(), fake_fetch(calls.clone()), Some(Arc::new(Colour)), &Options { now: Some(t0 + chrono::Duration::minutes(61)), ..quick() }).await.unwrap();
     assert_eq!((r.failed, calls.load(Ordering::SeqCst)), (1, 1));
 
     // MPC Autofill down: the run stops after four in a row and charges nothing.
     upsert_backs(&pool, &[image(BUSY, "Busy")]).await.unwrap();
-    let r = run(&pool, data.path(), fake_fetch(calls.clone()), Some(Arc::new(Colour)), &quick()).await.unwrap();
+    let r = run_turn(&pool, data.path(), fake_fetch(calls.clone()), Some(Arc::new(Colour)), &quick()).await.unwrap();
     assert_eq!(r.stopped.as_deref(), Some("HTTP 503"));
     let tries: i64 = sqlx::query_scalar("SELECT tries FROM mpc_embeddings WHERE drive_id = ?").bind(BUSY).fetch_one(&pool).await.unwrap();
     assert_eq!(tries, 0);
@@ -404,25 +431,149 @@ async fn deleting_an_account_drops_the_vectors_only_its_projects_named() {
 }
 
 #[tokio::test]
-async fn a_catalog_sync_resets_a_project_rows_frame_and_its_vector() {
+async fn a_catalog_sync_keeps_a_project_rows_other_frame_and_its_vector() {
     let (app, pool) = testutil::app().await;
     let (_, alice) = testutil::user(&pool, "alice@example.com").await;
     // A project uses BACK as an extended-art card face before the catalog lists it as a card back.
     put_project(&app, &alice, PID_A, json!({"cards": [{"id": "a", "name": "Sol Ring", "count": 1, "front": {"src": "mpc", "id": BACK, "tags": ["Extended Art"]}}]})).await;
-    sqlx::query("UPDATE mpc_embeddings SET vec = ?, embedded_at = '2026-12-01T00:00:00Z', tries = 2, failed_at = '2026-12-01T00:00:00Z' WHERE drive_id = ?")
-        .bind(vec![1u8; DIM * 2])
-        .bind(BACK)
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query("UPDATE mpc_embeddings SET vec = ?, embedded_at = '2026-12-01T00:00:00Z' WHERE drive_id = ?").bind(vec![1u8; DIM * 2]).bind(BACK).execute(&pool).await.unwrap();
     upsert_backs(&pool, &[image(BACK, "Proxy The Gathering")]).await.unwrap();
-    let (frame, vec, embedded_at, tries, failed_at, in_catalog): (String, Option<Vec<u8>>, Option<String>, i64, Option<String>, i64) =
-        sqlx::query_as("SELECT frame, vec, embedded_at, tries, failed_at, in_catalog FROM mpc_embeddings WHERE drive_id = ?").bind(BACK).fetch_one(&pool).await.unwrap();
-    assert_eq!((frame.as_str(), vec, embedded_at, tries, failed_at, in_catalog), ("modern", None, None, 0, None, 1), "made again in the catalog's frame");
+    let rows: Vec<(String, Option<Vec<u8>>, i64, i64)> =
+        sqlx::query_as("SELECT frame, vec, tries, in_catalog FROM mpc_embeddings WHERE drive_id = ? ORDER BY frame").bind(BACK).fetch_all(&pool).await.unwrap();
+    assert_eq!(rows, [("extended".into(), Some(vec![1u8; DIM * 2]), 0, 0), ("modern".into(), None, 0, 1)], "the catalog's own row in its frame; Alice's cut kept");
 
     // Already in the catalog's frame: the vector stays.
     embed_all(&pool).await;
     upsert_backs(&pool, &[image(BACK, "Proxy The Gathering")]).await.unwrap();
-    let vec: Option<Vec<u8>> = sqlx::query_scalar("SELECT vec FROM mpc_embeddings WHERE drive_id = ?").bind(BACK).fetch_one(&pool).await.unwrap();
+    let vec: Option<Vec<u8>> = sqlx::query_scalar("SELECT vec FROM mpc_embeddings WHERE drive_id = ? AND frame = 'modern'").bind(BACK).fetch_one(&pool).await.unwrap();
     assert!(vec.is_some());
+
+    // A catalog row in another frame (an older catalog's) stops being the catalog's; with no project
+    // naming it in that frame, it goes.
+    sqlx::query("INSERT INTO mpc_embeddings (drive_id, model_version, kind, frame, in_catalog, created_at) VALUES (?, ?, 'back', 'extended', 1, '2026-12-01T00:00:00Z')")
+        .bind(GONE)
+        .bind(model_version())
+        .execute(&pool)
+        .await
+        .unwrap();
+    upsert_backs(&pool, &[image(GONE, "Deleted")]).await.unwrap();
+    let left: Vec<(String, i64)> = sqlx::query_as("SELECT frame, in_catalog FROM mpc_embeddings WHERE drive_id = ?").bind(GONE).fetch_all(&pool).await.unwrap();
+    assert_eq!(left, [("modern".into(), 1)]);
+}
+
+#[tokio::test]
+async fn two_accounts_cutting_one_image_in_two_frames_keep_a_row_each() {
+    let (app, pool) = testutil::app().await;
+    sol_ring(&pool).await;
+    let (_, alice) = testutil::user(&pool, "alice@example.com").await;
+    let (_, bob) = testutil::user(&pool, "bob@example.com").await;
+    // The same Drive id, not in the catalog: Alice tags it extended art, Bob doesn't.
+    put_project(&app, &alice, PID_A, json!({"cards": [{"id": "a", "name": "Sol Ring", "count": 1, "oracleId": ORACLE_SOL, "front": {"src": "mpc", "id": SOL, "tags": ["Extended-Art"]}}]})).await;
+    put_project(&app, &bob, PID_B, json!({"cards": [{"id": "a", "name": "Sol Ring", "count": 1, "oracleId": ORACLE_SOL, "front": {"src": "mpc", "id": SOL}}]})).await;
+    let frames: Vec<String> = sqlx::query_scalar("SELECT frame FROM mpc_embeddings WHERE drive_id = ? ORDER BY frame").bind(SOL).fetch_all(&pool).await.unwrap();
+    assert_eq!(frames, ["extended", "modern"]);
+
+    let data = tempfile::tempdir().unwrap();
+    let r = run_turn(&pool, data.path(), fake_fetch(Arc::new(AtomicUsize::new(0))), Some(Arc::new(Colour)), &quick()).await.unwrap();
+    assert_eq!((r.embedded, r.failed), (2, 0));
+    let vecs: HashMap<String, Vec<u8>> = sqlx::query_as::<_, (String, Vec<u8>)>("SELECT frame, vec FROM mpc_embeddings WHERE drive_id = ?")
+        .bind(SOL)
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .collect();
+    assert_ne!(vecs["extended"], vecs["modern"], "each cut its own vector");
+
+    // Each account's supplement carries its own cut.
+    for (token, frame) in [(&alice, "extended"), (&bob, "modern")] {
+        let (_, s) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(token), None).await;
+        assert_eq!(s["frames"], json!([frame]), "{s}");
+        let got = base64::engine::general_purpose::STANDARD.decode(s["vectors"].as_str().unwrap()).unwrap();
+        assert_eq!(got, vecs[frame]);
+    }
+}
+
+#[tokio::test]
+async fn an_old_frames_failure_never_touches_the_catalogs_new_row() {
+    let (app, pool) = testutil::app().await;
+    let (_, alice) = testutil::user(&pool, "alice@example.com").await;
+    // Alice's extended cut of GONE is queued; while it's being fetched (and found missing) the catalog
+    // starts listing GONE as a card back, in its own frame.
+    put_project(&app, &alice, PID_A, json!({"cards": [{"id": "a", "name": "Sol Ring", "count": 1, "front": {"src": "mpc", "id": GONE, "tags": ["Extended-Art"]}}]})).await;
+    let promote = pool.clone();
+    let fetch: Fetch = Arc::new(move |_url: String| {
+        let pool = promote.clone();
+        Box::pin(async move {
+            upsert_backs(&pool, &[image(GONE, "Deleted")]).await.unwrap();
+            Ok(Fetched::Missing)
+        })
+    });
+    let data = tempfile::tempdir().unwrap();
+    let r = run_turn(&pool, data.path(), fetch, Some(Arc::new(Colour)), &quick()).await.unwrap();
+    assert_eq!(r.failed, 1);
+    let rows: Vec<(String, i64, Option<String>, Option<String>, i64)> =
+        sqlx::query_as("SELECT frame, tries, failed_at, error, in_catalog FROM mpc_embeddings WHERE drive_id = ? ORDER BY frame").bind(GONE).fetch_all(&pool).await.unwrap();
+    assert_eq!(rows.len(), 2, "{:?}", rows.iter().map(|r| &r.0).collect::<Vec<_>>());
+    let (old, new) = (&rows[0], &rows[1]);
+    assert_eq!((old.0.as_str(), old.1, old.4), ("extended", 1, 0), "the failure is charged to the frame that failed");
+    assert!(old.2.is_some());
+    assert_eq!((new.0.as_str(), new.1, new.2.clone(), new.3.clone(), new.4), ("modern", 0, None, None, 1), "the catalog's row is untouched");
+}
+
+#[tokio::test]
+async fn an_account_deleted_mid_queue_or_mid_fetch_leaves_no_row() {
+    let (app, pool) = testutil::app().await;
+    let (alice_id, alice) = testutil::user(&pool, "alice@example.com").await;
+    const ALICE_ONLY: &str = "1AliceOnly00000000000000000000000";
+    put_project(&app, &alice, PID_A, json!({"cards": [{"id": "a", "name": "Bolt", "count": 1, "front": {"src": "mpc", "id": ALICE_ONLY}}]})).await;
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM mpc_embeddings").fetch_one(&pool).await.unwrap(), 1);
+
+    // The worker has the row in hand when the account's deletion commits during its fetch: the
+    // vector it then makes has no row to land in, and none is made again.
+    let deleter = pool.clone();
+    let id = alice_id.clone();
+    let jpeg = Arc::new(mpc_jpeg());
+    let fetch: Fetch = Arc::new(move |_url: String| {
+        let (pool, id, jpeg) = (deleter.clone(), id.clone(), jpeg.clone());
+        Box::pin(async move {
+            let mut tx = pool.begin().await.unwrap();
+            crate::admin::delete::delete_rows(&mut tx, &id).await.unwrap();
+            tx.commit().await.unwrap();
+            Ok(Fetched::Image(jpeg.to_vec()))
+        })
+    });
+    let data = tempfile::tempdir().unwrap();
+    run_turn(&pool, data.path(), fetch, Some(Arc::new(Colour)), &quick()).await.unwrap();
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM mpc_embeddings").fetch_one(&pool).await.unwrap(), 0);
+
+    // Requests still in flight from before the deletion (a project save's queueing, the scanner's
+    // supplement) make nothing: they read the projects as they write, and there are none.
+    assert_eq!(enqueue_project(&pool, &alice_id, PID_A).await.unwrap(), 0);
+    assert_eq!(enqueue_owner(&pool, &alice_id).await.unwrap(), 0);
+    assert_eq!(supplement(&pool, &alice_id).await.unwrap().rows, 0);
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM mpc_embeddings").fetch_one(&pool).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn the_worker_drops_a_row_no_project_names_any_more_instead_of_fetching_it() {
+    let (app, pool) = testutil::app().await;
+    let (_, alice) = testutil::user(&pool, "alice@example.com").await;
+    put_project(&app, &alice, PID_A, json!({"cards": [{"id": "a", "name": "Bolt", "count": 1, "front": {"src": "mpc", "id": BOLT}}]})).await;
+    // The project is changed to another image before the worker gets to it.
+    let (status, body) = testutil::send(
+        &app,
+        Method::PUT,
+        &format!("/api/print/projects/{PID_A}"),
+        Some(&alice),
+        Some(json!({"name": "Proxies", "doc": {"cards": [{"id": "a", "name": "Sol Ring", "count": 1, "front": {"src": "mpc", "id": SOL}}]}, "version": 1})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let data = tempfile::tempdir().unwrap();
+    let r = run_turn(&pool, data.path(), fake_fetch(calls.clone()), Some(Arc::new(Colour)), &quick()).await.unwrap();
+    assert_eq!((r.embedded, calls.load(Ordering::SeqCst)), (1, 1), "only SOL is fetched");
+    let left: Vec<String> = sqlx::query_scalar("SELECT drive_id FROM mpc_embeddings").fetch_all(&pool).await.unwrap();
+    assert_eq!(left, [SOL]);
 }

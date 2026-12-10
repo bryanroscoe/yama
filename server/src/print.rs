@@ -579,7 +579,9 @@ async fn put_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, P
     // Its MPC images, for the scanner to know these proxies by their art (scan_mpc.rs). Best
     // effort: the project is saved whatever happens here.
     if st.cfg.scan_mpc {
-        match crate::scan_mpc::enqueue_doc(&st.pool, &doc).await {
+        // Read from the project as stored, in one statement: a row is made only while the project
+        // (and its account) is still there.
+        match crate::scan_mpc::enqueue_project(&st.pool, &user.id, &id).await {
             Ok(0) => {}
             Ok(_) => crate::scan_mpc::nudge(),
             Err(e) => tracing::warn!(error = %format!("{e:#}"), "couldn't queue a print project's MPC images for the scanner"),

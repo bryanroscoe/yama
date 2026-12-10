@@ -49,6 +49,9 @@ const state = vi.hoisted(() => ({
   standardBack: false,
   /** The printings each set holds, for the proxy cues (`/api/scan/set`). */
   sets: {} as Record<string, unknown[]>,
+  /** What a title read gives (the text reader's line reads), when set; the card names it knows. */
+  title: null as string | null,
+  names: [] as string[],
 }));
 const bundle = (): BundleInfo => ({
   version: V,
@@ -148,13 +151,14 @@ vi.mock("./artClient", async (original) => ({
     return r;
   },
 }));
-vi.mock("./serverCatalog", () => ({ createServerCatalog: async () => ({ hasSet: () => false, lookup: async () => null, names: () => [] }) }));
+vi.mock("./serverCatalog", () => ({ createServerCatalog: async () => ({ hasSet: () => false, lookup: async () => null, names: () => state.names }) }));
 vi.mock("./ocrEngine", async (original) => ({
   ...(await original<typeof import("./ocrEngine")>()),
   createScannerOcr: async () => ({
     engine: "tesseract",
-    read: async () => {
+    read: async (_img: unknown, o?: { mode?: string }) => {
       await state.ocrGate;
+      if (o?.mode === "line" && state.title != null) return { text: state.title, confidence: 95 };
       return { text: state.line, confidence: state.line ? 0.9 : 0 };
     },
     terminate: async () => undefined,
@@ -224,6 +228,8 @@ beforeEach(() => {
   state.mpcBack = null;
   state.standardBack = false;
   state.sets = {};
+  state.title = null;
+  state.names = [];
   setDiagnosticsOn(true);
 });
 afterEach(() => {
@@ -364,5 +370,29 @@ describe("a card back known surely by its art, in a photo", () => {
     await wait(200);
     expect(accepted).toEqual([]);
     expect(document.body.textContent).toContain("File as proxies");
+  });
+});
+
+describe("a stamp the text reader read with the card's title, its line giving no set or number", () => {
+  it("is kept on the card: the sheet asks, and Keep adding waits, when its printing then settles cleanly", async () => {
+    // Art the scanner doesn't know; the title reads Arcane Signet and the collector line only NOT FOR SALE.
+    state.matches = [];
+    state.names = ["Arcane Signet"];
+    state.title = "Arcane Signet";
+    state.line = "NOT FOR SALE";
+    // One printing: its printing settles without any line to read (the only one).
+    state.printings = [printing("p-new", "eoc", "101", "2025-08-01")];
+    state.sameArt = false;
+    const { accepted } = scanner({ autoAdd: true, withRows: false });
+    await scanPhoto();
+    await until(() => document.querySelector(".scan-result"), "the card found");
+    await until(() => document.body.textContent?.includes("This might be a proxy"), "the proxy question");
+    expect(document.body.textContent).toContain("NOT FOR SALE");
+    await wait(300);
+    expect(accepted).toEqual([]);
+    // Filed as a proxy when the person says so.
+    await click(button("File as a proxy")!);
+    const c = await until(() => accepted[0], "the proxy filed");
+    expect(c).toMatchObject({ name: "Arcane Signet", finish: "proxy" });
   });
 });

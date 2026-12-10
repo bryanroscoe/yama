@@ -3049,20 +3049,25 @@ function ScannerScreen({
         // settle it (a field read exactly, the twin guards), never from the reader's confidence;
         // otherwise its printing goes first in the list and the held card is read on, with that
         // read as the first frame.
+        // Its proxy cues first, whatever the read gave: a stamp (NOT FOR SALE) or a line naming another
+        // card's or artwork's printing is kept on the card even when the read has no set and number
+        // to settle by, so a clean crop read after can't settle it past that (lineGate.ts).
+        if (known?.text?.trim() && !proxyNow()) {
+          const knownCue = await cueOf(f, [known.text]);
+          if (!current()) return;
+          if (knownCue.blocks) f.lineContradicts = true;
+          if (knownCue.cue) {
+            f.rec?.note("proxyCue", knownCue.cue);
+            f.proxyCue = knownCue.cue;
+            update({ proxyCue: knownCue.cue, ...(knownCue.blocks ? { lineContradicts: true } : {}) });
+          }
+        }
         if (!proxyNow() && !lineless && !choice.chosen && known?.set && known.number) {
           const hit = opts.printings.find((p) => p.set_code === known.set && p.collector_number === known.number);
           const { proven, ev } = proofOf(opts.printings, known.text ?? "", lockedOut);
           noteReads(seq, ev);
           f.rec?.frame({ source: "first", reads: [known.text ?? ""], verdict: ev.verdict() });
-          // (Its proxy cues are weighed before it settles anything, as every collector-line read's.)
-          const knownCue = hit && proven === hit.scryfall_id ? await cueOf(f, [known.text ?? ""]) : { cue: null, blocks: false };
-          if (!current()) return;
-          if (knownCue.blocks) f.lineContradicts = true;
-          if (knownCue.cue) {
-            f.rec?.note("proxyCue", knownCue.cue);
-            update({ proxyCue: knownCue.cue, ...(knownCue.blocks ? { lineContradicts: true } : {}) });
-          }
-          if (sameCamera() && hit && proven === hit.scryfall_id && !knownCue.blocks) choice = { chosen: hit, how: "collector", options: [hit, ...choice.options.filter((p) => p !== hit)], readFirst: 1, certain: true };
+          if (sameCamera() && hit && proven === hit.scryfall_id && !f.lineContradicts) choice = { chosen: hit, how: "collector", options: [hit, ...choice.options.filter((p) => p !== hit)], readFirst: 1, certain: true };
           else {
             if (hit) choice = { ...choice, options: [hit, ...choice.options.filter((p) => p !== hit)], readFirst: 1 };
             if (sameCamera()) firstEvidence.current = { seq, ev };
@@ -4970,14 +4975,23 @@ function ScannerScreen({
         (reads) => cueOf(f, reads, pathAt),
         (c) => void (c.cue && f.rec?.note("proxyCue", c.cue)),
       );
-      const proven = async (reads: readonly string[]) =>
-        !!(await gate.decide(reads, () => {
-          const v = ev.verdict();
-          const hit = v.kind === "settled" ? pool.find((p) => p.scryfall_id === v.id) : undefined;
-          return !!hit && row.finding && settleRow(hit, "collector");
-        }));
+      // Each crop's reads go into the evidence only in its turn, after its own cues and every
+      // earlier crop's decision: a held crop read while the first crop's check is still out can't
+      // lend the first crop a settlement its own line would have contradicted.
+      const proven = async (reads: readonly string[], folded?: (v: ReturnType<Evidence["verdict"]>) => void) =>
+        !!(await gate.decide(
+          reads,
+          () => {
+            const v = ev.verdict();
+            const hit = v.kind === "settled" ? pool.find((p) => p.scryfall_id === v.id) : undefined;
+            return !!hit && row.finding && settleRow(hit, "collector");
+          },
+          () => {
+            ev.add(reads);
+            folded?.(ev.verdict());
+          },
+        ));
       if (f.known?.text && !lineless) {
-        ev.add([f.known.text]);
         if (await proven([f.known.text])) return;
         if (!row.finding || !alive.current) return;
       }
@@ -4996,10 +5010,9 @@ function ScannerScreen({
             if (skipped) ev.markUnread();
             // A camera switch meanwhile: nothing read from the old camera counts (as on the sheet; Codex review of #195).
             if (camGen.current !== gen) return;
-            ev.add(reads);
-            const v = ev.verdict();
-            f.rec?.frame({ source: "later", reads, ...qualityNote(quality), ...captureNote(read.capture), cardPx: Math.round(cardHeight(read.quad)), verdict: v, ...(skipped ? { skipped: true } : {}), ...noteFirstRead(f.timing, times, startedAt, v.kind === "settled") });
-            await proven(reads);
+            await proven(reads, (v) =>
+              f.rec?.frame({ source: "later", reads, ...qualityNote(quality), ...captureNote(read.capture), cardPx: Math.round(cardHeight(read.quad)), verdict: v, ...(skipped ? { skipped: true } : {}), ...noteFirstRead(f.timing, times, startedAt, v.kind === "settled") }),
+            );
           })().catch((e: unknown) => console.warn("Couldn't read the collector line for its row", e))),
         );
       }
@@ -5009,7 +5022,7 @@ function ScannerScreen({
       const model = art?.look ?? "off";
       const candidates = f.art && opts.sameArt ? lookCandidates(pool, f.art.id.endsWith("-1")) : [];
       // Its collector line from the frames while it still lies there.
-      const rowHold = f.art && live && camGen.current === gen && !lineless ? holdForLater(row, f, ev, (reads) => firstRead.then(() => proven(reads))) : null;
+      const rowHold = f.art && live && camGen.current === gen && !lineless ? holdForLater(row, f, ev, (reads, folded) => firstRead.then(() => proven(reads, folded))) : null;
       if (art && model !== "off" && f.art && kept.frames && candidates.length >= 2) {
         const index = f.art.index;
         tasks.push(
@@ -5075,7 +5088,7 @@ function ScannerScreen({
    * one held (hold.ts), until it settles, the card leaves or another comes, or LATER_HOLD runs out.
    * Resolves when that ends.
    */
-  const holdForLater = (row: Provisional, f: Found, ev: Evidence, decide: (reads: readonly string[]) => Promise<unknown>): Promise<void> =>
+  const holdForLater = (row: Provisional, f: Found, ev: Evidence, decide: (reads: readonly string[], folded: (v: ReturnType<Evidence["verdict"]>) => void) => Promise<unknown>): Promise<void> =>
     new Promise<void>((resolve) => {
       // Only while it's still the card held (the printings may have taken a while to come).
       if (!f.art || blocked.current?.index !== f.art.index) return resolve();
@@ -5104,11 +5117,9 @@ function ScannerScreen({
               f.rec?.frame({ ...note, reads: [], skipped: true });
               return;
             }
-            ev.add(reads);
-            const v = ev.verdict();
-            f.rec?.frame({ ...note, reads, verdict: v });
-            // Every read's proxy cues are weighed, after the first read's, before it settles anything (lineGate.ts).
-            await decide(reads);
+            // Every read's proxy cues are weighed, after the first read's, before its reads go into the
+            // evidence or settle anything (lineGate.ts).
+            await decide(reads, (v) => f.rec?.frame({ ...note, reads, verdict: v }));
           } catch (e) {
             console.warn("Reading the card for its row failed", e);
           } finally {
@@ -6212,10 +6223,12 @@ export function sampleKind(f: { settledId?: string; guess?: unknown }, kind: Sam
  * printing (the only one, or read from the collector line). A typed name, or a printing guessed or
  * tapped, waits for Add.
  */
-export function addsItself(f: Pick<Found, "sure" | "chosen" | "method" | "confidence" | "marking">): boolean {
+export function addsItself(f: Pick<Found, "sure" | "chosen" | "method" | "confidence" | "marking"> & Partial<Pick<Found, "proxyCue" | "asProxy" | "mpc">>): boolean {
   const typed = f.method === "name" && f.confidence === 1;
   // (Not while its line is read for the finish mark: it waits for that, MARK_WAIT_MS at most.)
-  return !!f.sure && !!f.chosen && !typed && !f.marking;
+  // (Not while the sheet asks whether it's a proxy, from what its line said: the person answers.)
+  const asks = !!f.proxyCue && !f.asProxy && !f.mpc;
+  return !!f.sure && !!f.chosen && !typed && !f.marking && !asks;
 }
 
 /**

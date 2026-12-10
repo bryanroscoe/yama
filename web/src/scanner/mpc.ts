@@ -194,3 +194,48 @@ export async function personalMpc(fetchJson: (path: string) => Promise<unknown>)
     return null;
   }
 }
+
+/** The waits between asks while some of the person's MPC images are still being made (the server embeds them in the background). */
+export const MPC_POLL_MS = [3000, 5000, 8000, 12000, 15000, 15000];
+
+function pendingOf(personal: unknown): number {
+  const p = personal && typeof personal === "object" ? (personal as { pending?: unknown }).pending : undefined;
+  return typeof p === "number" && Number.isFinite(p) ? p : 0;
+}
+
+/**
+ * The person's own MPC images, followed while the server is still making some: `deliver` gets the
+ * first answer, then each changed one, asked again after each of `delays` while the last answer
+ * said some were pending; it stops once none are, or the waits run out. A failed ask on the way
+ * (offline a moment) only waits for the next. The returned stop ends it at once: no ask after it,
+ * and an answer already on its way is dropped.
+ */
+export function followPersonalMpc(fetchJson: (path: string) => Promise<unknown>, deliver: (personal: unknown) => void, delays: readonly number[] = MPC_POLL_MS): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let last = "";
+  let waiting = 0;
+  let asked = 0;
+  const ask = async () => {
+    timer = null;
+    const personal = await personalMpc(fetchJson);
+    if (stopped) return;
+    if (personal) {
+      const text = JSON.stringify(personal);
+      if (text !== last) {
+        last = text;
+        deliver(personal);
+      }
+      waiting = pendingOf(personal);
+    }
+    const wait = delays[asked];
+    asked += 1;
+    if (waiting > 0 && wait !== undefined) timer = setTimeout(() => void ask(), wait);
+  };
+  void ask();
+  return () => {
+    stopped = true;
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
+}

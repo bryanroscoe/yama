@@ -55,6 +55,20 @@ describe("a row's collector-line decisions (Card first)", () => {
     expect(gate.contradicted).toBe(false);
   });
 
+  it("folds a later crop's reads into the evidence only in its turn, after its own check (review of #285)", async () => {
+    // The first crop's check takes 30 ms; the held crop arrives meanwhile, its line contradicting.
+    const c = cues({ first: [NO_CUE, 30], held: [blocking, 0] });
+    const gate = new LineGate(c.check);
+    const evidence: string[] = [];
+    const settledOn: string[][] = [];
+    const first = gate.decide(["first"], () => (settledOn.push([...evidence]), false), () => evidence.push("first"));
+    const held = gate.decide(["held"], () => (settledOn.push([...evidence]), true), () => evidence.push("held"));
+    expect(await Promise.all([first, held])).toEqual([false, false]);
+    // The first crop's settle saw only its own reads; the held crop's never settled.
+    expect(settledOn).toEqual([["first"]]);
+    expect(evidence).toEqual(["first", "held"]);
+  });
+
   it("asks nothing of an empty read, and goes on after a check that failed", async () => {
     const gate = new LineGate(async (reads) => {
       if (reads[0] === "boom") throw new Error("offline");
