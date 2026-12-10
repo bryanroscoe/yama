@@ -79,7 +79,7 @@ import type { OcrEngine, Point, Quad, RgbaImage, ScanCandidate, ScanCatalog, Sca
 import "./scanner.css";
 import { PrintImage } from "../print/PrintImage";
 import { mpcBackWins, regularTop, type MpcMeta } from "./mpc";
-import { cueWords, proxyCues, type ProxyCue } from "./proxyCues";
+import { cueWords, proxyCues, proxyStamp, type ProxyCue } from "./proxyCues";
 import { applyLineRead, LineGate, NO_CUE } from "./lineGate";
 import { copyWords, shortDate, treatmentLabel, usd } from "@yama/core";
 import { Button, CardThumb, Dialog, ErrorText, Field } from "../components/ui";
@@ -3170,7 +3170,25 @@ function ScannerScreen({
           const began = performance.now();
           const got = await readForMark(marker);
           if (!current()) return;
-          if (got && sameCamera()) ev.add(got.reads);
+          const cueUpdate: Partial<Found> = {};
+          if (got && sameCamera()) {
+            ev.add(got.reads);
+            if (!proxyNow()) {
+              const markCue = await cueOf(f, got.reads);
+              if (!current()) return;
+              if (markCue.blocks) {
+                f.lineContradicts = true;
+                cueUpdate.lineContradicts = true;
+              }
+              if (markCue.cue) {
+                f.rec?.note("proxyCue", markCue.cue);
+                if (markCue.blocks || !f.proxyCue) {
+                  f.proxyCue = markCue.cue;
+                  cueUpdate.proxyCue = markCue.cue;
+                }
+              }
+            }
+          }
           const votes = ev.markVotes;
           const mark = lineFinish(votes, f.foil);
           if (f.timing) {
@@ -3178,7 +3196,7 @@ function ScannerScreen({
             f.timing.detail.mark = mark ?? (got ? "unread" : "late");
           }
           f.rec?.frame({ source: "mark", reads: got?.reads ?? [], mark: mark ?? null, votes });
-          update({ marking: false });
+          update({ marking: false, ...cueUpdate });
           return;
         }
         if (!reading || !first) {
@@ -5027,21 +5045,23 @@ function ScannerScreen({
         noteProxyCue(knownCue.cue);
       }
       if (choice.how === "only" && choice.chosen) {
-        // Its line read once for the finish mark, as on the sheet (`settle`), before the row settles.
+        // Its line read once for the finish mark (marker), or on exact scans to catch stamps on
+        // the collector line before settling the row as the only printing.
         const only = choice.chosen;
         const marker = bySheen && wanted === "nonfoil" && !lineless && !f.finishSet && wantsMark(only) ? (eager ?? readNow()) : null;
-        if (marker) {
-          const ev = new Evidence(pool, [...lockedOut, ...ruledOut]);
-          marks.ev = ev;
-          const sets = [expectedOf(only).set];
+        const onlyCheck = marker ?? (allowProxyCheck && pathAt === "exact" && !lineless && !proxyCueSeen ? (eager ?? readNow()) : null);
+        if (onlyCheck) {
+          const ev = marker ? new Evidence(pool, [...lockedOut, ...ruledOut]) : null;
+          if (ev) marks.ev = ev;
+          const sets = marker ? [expectedOf(only).set] : [];
           const bare = weakOnly(f.foil) ? BARE_AGAINST_WEAK : 1;
-          marker.judge({ frameDone: (reads) => markDone(finishMarks(reads, sets), bare) });
-          const got = await readForMark(marker);
+          onlyCheck.judge({ frameDone: (reads) => (marker ? markDone(finishMarks(reads, sets), bare) : proxyStamp(reads) !== null) });
+          const got = await readForMark(onlyCheck);
           if (got && camGen.current === gen) {
             if (allowProxyCheck) noteProxyCue((await cueOf(f, got.reads, pathAt)).cue);
-            ev.add(got.reads);
+            ev?.add(got.reads);
           }
-          if (f.timing) f.timing.detail.mark = lineFinish(ev.markVotes, f.foil) ?? (got ? "unread" : "late");
+          if (marker && ev && f.timing) f.timing.detail.mark = lineFinish(ev.markVotes, f.foil) ?? (got ? "unread" : "late");
         } else eager?.stop();
         if (!row.finding) return;
         settleRow(only, ruledOut.length > 0 && !wasOnly ? "border" : bySet ? "set" : "only");
@@ -5103,8 +5123,24 @@ function ScannerScreen({
       const art = artRef.current;
       const model = art?.look ?? "off";
       const candidates = f.art && opts.sameArt ? lookCandidates(pool, f.art.id.endsWith("-1")) : [];
+      const pendingHoldReads: Promise<unknown>[] = [];
+      const drainChecks = async () => {
+        while (true) {
+          const n = pendingHoldReads.length;
+          if (n > 0) await Promise.allSettled(pendingHoldReads.slice(0, n));
+          await gate.idle();
+          if (pendingHoldReads.length === n) break;
+        }
+      };
       // Its collector line from the frames while it still lies there.
-      const rowHold = f.art && live && camGen.current === gen && !lineless ? holdForLater(row, f, ev, (reads, folded) => firstRead.then(() => proven(reads, folded))) : null;
+      const rowHold =
+        f.art && live && camGen.current === gen && !lineless
+          ? holdForLater(row, f, ev, (reads, folded) => {
+              const p = firstRead.then(() => proven(reads, folded));
+              pendingHoldReads.push(p);
+              return p;
+            })
+          : null;
       if (art && model !== "off" && f.art && kept.frames && candidates.length >= 2) {
         const index = f.art.index;
         tasks.push(
@@ -5118,6 +5154,7 @@ function ScannerScreen({
             // Every view of its line so far too blurred to read: the look waits for one that's read,
             // or for the frames while it lies there to end (Codex review of #217).
             if (ev.onlyUnread) await Promise.race([ev.whenRead(), rowHold ?? Promise.resolve()]);
+            await drainChecks();
             if (!row.finding || camGen.current !== gen) return;
             const got = lookSettles(pool, scores, (id) => ev.pointsAway(id), ev.onlyUnread);
             const option = slotsRef.current.look.option;
@@ -5139,6 +5176,7 @@ function ScannerScreen({
         tasks.push(rowHold);
       }
       await Promise.allSettled(tasks);
+      await drainChecks();
       if (!row.finding || !alive.current) return;
       // Tie by price, last (opt-in): only printings sharing its art, never for a typed name, never
       // against what was read, and in the finish it was scanned to be filed in.

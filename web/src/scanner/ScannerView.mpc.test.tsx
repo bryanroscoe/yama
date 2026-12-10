@@ -441,3 +441,35 @@ describe("Card first with a stamped collector line (review of #285)", () => {
     expect(accepted).toEqual([]);
   });
 });
+
+describe("single-printing proxy stamps on both sheet finish-mark and Card first paths (review of #285)", () => {
+  it("keeps a NOT FOR SALE stamp on the sheet when Foil by its sheen reads the finish mark on one printing", async () => {
+    const solo = (score: number) => ({ index: 40, id: "p-fdn", name: "Llanowar Elves", set: "fdn", number: "227", illustrationId: `ill-elves-${state.ill}`, layout: "normal", printings: 1, score });
+    state.matches = [solo(0.94)];
+    state.printings = [printing("p-fdn", "fdn", "227", "2024-11-15", { name: "Llanowar Elves", finishes: ["nonfoil", "foil"] })];
+    state.sets = { fdn: [{ name: "Llanowar Elves", collector_number: "227", lang: "en", illustration_id: `ill-elves-${state.ill}` }] };
+    state.line = "0227 C\nFDN • EN NOT FOR SALE";
+    const { accepted } = scanner({ autoAdd: true, withRows: false, foilBySheen: true });
+    await scanPhoto();
+    await until(() => document.body.textContent?.includes("This might be a proxy"), "the sheet proxy question from marker reads");
+    await wait(200);
+    expect(accepted).toEqual([]);
+  });
+
+  it("holds a Card first single-printing nonfoil-only art scan in pick when its line reads PROXY", async () => {
+    localStorage.setItem("yama.scan.cardFirst", "1");
+    const solo = (score: number) => ({ index: 41, id: "p-inr", name: "Delver of Secrets", set: "inr", number: "60", illustrationId: `ill-inr-${state.ill}`, layout: "normal", printings: 1, score });
+    state.matches = [solo(0.94)];
+    state.printings = [printing("p-inr", "inr", "60", "2025-01-24", { name: "Delver of Secrets", finishes: ["nonfoil"] })];
+    state.sets = { inr: [{ name: "Delver of Secrets", collector_number: "60", lang: "en", illustration_id: `ill-inr-${state.ill}` }] };
+    state.line = "0060 C\nINR • EN PROXY";
+    const { accepted, rows } = scanner({ autoAdd: true, foilBySheen: false });
+    await scanPhoto();
+    const row = await until(() => rows[0], "the Card first single-printing row");
+    await until(() => row.state.phase === "pick" || null, "single-printing Card first row held for finish decision");
+    expect(row.state.proxyCue).toEqual({ kind: "stamp", text: "PROXY" });
+    expect(row.state.why).toContain("PROXY");
+    await wait(200);
+    expect(accepted).toEqual([]);
+  });
+});

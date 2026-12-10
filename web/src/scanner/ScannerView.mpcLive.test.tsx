@@ -6,15 +6,17 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Printing } from "../api";
-import type { ArtRecognizer, BundleInfo } from "./artClient";
+import type { ArtRecognizer, BundleInfo, LookDone } from "./artClient";
 import type { Provisional } from "./later";
+import { saveModel } from "./models";
+import { setTieByPrice } from "./prefs";
 import type { Quad, ScanCandidate } from "./types";
 
 const V = "gallery-20261106T183001884398Z";
-const printing = (id: string, set: string, number: string): Printing => ({
+const printing = (id: string, set: string, number: string, usd = 1): Printing => ({
   scryfall_id: id, oracle_id: "o", name: "Arcane Signet", set_code: set, set_name: `Set ${set.toUpperCase()}`, collector_number: number, lang: "en",
   rarity: "common", finishes: ["nonfoil"], released_at: "2024-01-01", image_normal: null, image_small: null, back_image_normal: null, artist: null,
-  price_date: "2026-11-20", usd: 1, usd_foil: null, usd_etched: null, eur: null, eur_foil: null,
+  price_date: "2026-11-20", usd, usd_foil: null, usd_etched: null, eur: null, eur_foil: null,
 });
 const bundle = (): BundleInfo => ({
   version: V,
@@ -25,7 +27,13 @@ const bundle = (): BundleInfo => ({
   constants: { scene: 640 },
   models: {
     art: { default: "bundle", options: [{ id: "bundle", label: "ManaVault's art model", note: "", file: `/scan-bundle/${V}/embed.onnx`, bytes: 1 }] },
-    look: { default: "off", options: [{ id: "off", label: "Off", note: "" }] },
+    look: {
+      default: "off",
+      options: [
+        { id: "off", label: "Off", note: "" },
+        { id: "look-v1-sure", label: "Yama's look model v1, settles when sure", note: "", file: `/scan-bundle/${V}/look-152f52c100f0.onnx`, bytes: 9, settles: true },
+      ],
+    },
     text: { default: "auto", options: [{ id: "auto", label: "Automatic", note: "" }] },
     lock: { default: "lead", options: [{ id: "lead", label: "Art that leads", note: "" }] },
   },
@@ -35,12 +43,17 @@ const bundle = (): BundleInfo => ({
 const cam = vi.hoisted(() => ({
   card: "signet" as "signet" | "other" | "none",
   printings: 3,
+  usd: [1, 1, 1] as [number, number, number],
   ill: 0,
   back: false,
   standardBack: false,
+  look: "off",
+  scores: {} as Record<string, number>,
   /** What the text reader reads (every read: the collector line's crops). */
   line: "",
   reads: 0,
+  /** Optional text returned once at least `after` reads have run (to trigger a held-crop line check after firstRead). */
+  heldLine: null as { after: number; text: string } | null,
   /** The printings each set holds (`/api/scan/set`), and a set whose answer is held back while set. */
   sets: {} as Record<string, unknown[]>,
   /** While asked for, the card's crops read `then` from then on (counted in `thenReads`). */
@@ -53,7 +66,7 @@ vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
   api: (path: string) => {
     if (path.startsWith("/api/scan/bundle")) return Promise.resolve(bundle());
-    if (path.startsWith("/api/scan/printings")) return new Promise((r) => setTimeout(r, cam.printingsMs)).then(() => ({ same_art: true, printings: [printing("p1", "eoc", "101"), printing("p2", "woc", "145"), printing("p3", "c19", "236")].slice(0, cam.printings) }));
+    if (path.startsWith("/api/scan/printings")) return new Promise((r) => setTimeout(r, cam.printingsMs)).then(() => ({ same_art: true, printings: [printing("p1", "eoc", "101", cam.usd[0]), printing("p2", "woc", "145", cam.usd[1]), printing("p3", "c19", "236", cam.usd[2])].slice(0, cam.printings) }));
     if (path.startsWith("/api/scan/diagnostics")) return Promise.resolve({ count: 0, bytes: 0, keep: 200 });
     if (path.startsWith("/api/scan/set?code=")) {
       const code = decodeURIComponent(path.split("=")[1]!);
@@ -84,9 +97,20 @@ vi.mock("./artClient", async (original) => ({
       useArt: async () => undefined,
       detector: "bundle-detector",
       useDetector: async () => undefined,
-      look: "off",
-      useLook: async () => undefined,
-      lookAt: async () => ({ model: "none", frames: 0, queryMs: 0, scored: 0, cached: 0, fetchMs: 0, decodeMs: 0, embedMs: 0, ms: 0 }),
+      get look() {
+        return cam.look;
+      },
+      useLook: async (o) => void (cam.look = o?.id ?? "off"),
+      lookAt: async (_index, candidates, onScore) => {
+        let scored = 0;
+        for (const c of candidates)
+          if (cam.scores[c.id] !== undefined) {
+            onScore(c.id, cam.scores[c.id]!);
+            scored += 1;
+          }
+        return { model: cam.look, frames: 1, queryMs: 1, scored, cached: 0, fetchMs: 1, decodeMs: 1, embedMs: 1, ms: 1 } satisfies LookDone;
+      },
+      keepLook: async () => (cam.look !== "off" ? [{ quad: QUAD, width: 16, height: 16, buffer: new ArrayBuffer(16 * 16 * 4) }] : []),
       identify: async (_image, onSeen) => {
         const quad = cam.card === "none" ? null : QUAD;
         onSeen?.(quad);
@@ -120,6 +144,7 @@ vi.mock("./ocrEngine", async (original) => ({
         cam.holdSet.thenReads += 1;
         return { text: cam.holdSet.then, confidence: 0.9 };
       }
+      if (cam.heldLine && cam.reads > cam.heldLine.after) return { text: cam.heldLine.text, confidence: 0.9 };
       return { text: cam.line, confidence: cam.line ? 0.9 : 0 };
     },
     terminate: async () => undefined,
@@ -168,11 +193,13 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  Object.assign(cam, { card: "signet", printings: 3, ill: cam.ill + 1, back: false, standardBack: false, line: "", reads: 0, sets: {}, holdSet: null, printingsMs: 0 });
+  Object.assign(cam, { card: "signet", printings: 3, usd: [1, 1, 1], ill: cam.ill + 1, back: false, standardBack: false, look: "off", scores: {}, line: "", reads: 0, heldLine: null, sets: {}, holdSet: null, printingsMs: 0 });
 });
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  saveModel("look", null);
+  setTieByPrice(false);
   localStorage.clear();
   Reflect.deleteProperty(navigator, "mediaDevices");
 });
@@ -300,5 +327,80 @@ describe("Card first's row on the camera, its collector line read while the card
     await wait(600);
     expect(row.state.how).not.toBe("collector");
     expect(row.state.phase).not.toBe("settled");
+  });
+
+  it("waits for an in-flight held crop proxy lookup before visual look settlement can auto-save", async () => {
+    localStorage.setItem("yama.scan.cardFirst", "1");
+    saveModel("look", "look-v1-sure");
+    cam.scores = { p3: 0.96, p2: 0.2, p1: 0.1 };
+    let release = () => undefined as void;
+    const seen = new Promise<void>((r) => (release = r));
+    cam.line = "9999";
+    cam.heldLine = { after: 3, text: "0145 R\nZZL • EN PROXY" };
+    cam.holdSet = { code: "zzl", asked: false, release, seen, then: "0145 R\nZZL • EN PROXY", thenReads: 0 };
+    const accepted: ScanCandidate[] = [];
+    const rows: Provisional[] = [];
+    act(() =>
+      root.render(
+        <ScannerView
+          autoAdd
+          onAccept={async (c) => {
+            accepted.push(c);
+            return true;
+          }}
+          onProvisional={(row) => void rows.push(row)}
+          onProxyFinish={() => undefined}
+        />,
+      ),
+    );
+    const row = await until(() => rows[0], "the provisional row with look enabled");
+    await until(() => cam.holdSet!.asked || null, "the held crop set lookup in flight");
+    await wait(250);
+    // Look must wait while the held crop's proxy lookup is still in flight.
+    expect(row.state.phase).toBe("finding");
+    expect(accepted).toEqual([]);
+    release();
+    await until(() => row.state.phase === "pick" || null, "row held in pick once cue check resolves");
+    expect(row.state.proxyCue).toEqual({ kind: "stamp", text: "PROXY" });
+    await wait(150);
+    expect(accepted).toEqual([]);
+  });
+
+  it("waits for an in-flight held crop proxy lookup after hold ends before tie by price can auto-save", async () => {
+    localStorage.setItem("yama.scan.cardFirst", "1");
+    setTieByPrice(true);
+    cam.usd = [1.0, 1.1, 1.05];
+    let release = () => undefined as void;
+    const seen = new Promise<void>((r) => (release = r));
+    cam.line = "9999";
+    cam.heldLine = { after: 3, text: "0145 R\nZZP • EN PROXY" };
+    cam.holdSet = { code: "zzp", asked: false, release, seen, then: "0145 R\nZZP • EN PROXY", thenReads: 0 };
+    const accepted: ScanCandidate[] = [];
+    const rows: Provisional[] = [];
+    act(() =>
+      root.render(
+        <ScannerView
+          autoAdd
+          onAccept={async (c) => {
+            accepted.push(c);
+            return true;
+          }}
+          onProvisional={(row) => void rows.push(row)}
+          onProxyFinish={() => undefined}
+        />,
+      ),
+    );
+    const row = await until(() => rows[0], "the provisional row with price tie enabled");
+    await until(() => cam.holdSet!.asked || null, "the held crop set lookup in flight");
+    // End the hold by taking the card out of view while the cue lookup is still unresolved.
+    cam.card = "none";
+    await wait(250);
+    expect(row.state.phase).toBe("finding");
+    expect(accepted).toEqual([]);
+    release();
+    await until(() => row.state.phase === "pick" || null, "row held in pick after pending cue completes");
+    expect(row.state.proxyCue).toEqual({ kind: "stamp", text: "PROXY" });
+    await wait(150);
+    expect(accepted).toEqual([]);
   });
 });

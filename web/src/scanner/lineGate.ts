@@ -45,6 +45,15 @@ export class LineGate {
     this.chain = run.catch(() => undefined);
     return run;
   }
+
+  /** Resolves once every proxy-cue check handed in so far (including any queued while waiting) has finished. */
+  async idle(): Promise<void> {
+    while (true) {
+      const p = this.chain;
+      await p;
+      if (this.chain === p) return;
+    }
+  }
 }
 
 /**

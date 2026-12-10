@@ -77,6 +77,22 @@ describe("a row's collector-line decisions (Card first)", () => {
     expect(await gate.decide([" ", ""], () => 1)).toBe(1);
     expect(await gate.decide(["boom"], () => 2)).toBe(2);
   });
+
+  it("waits until every queued proxy check completes via idle()", async () => {
+    let release!: () => void;
+    const gate = new LineGate(async (reads) => {
+      if (reads[0] === "slow") await new Promise<void>((r) => (release = r));
+      return { cue: stamp, blocks: false };
+    });
+    let done = false;
+    void gate.decide(["slow"], () => true);
+    const waiting = gate.idle().then(() => void (done = true));
+    await new Promise((r) => setTimeout(r, 15));
+    expect(done).toBe(false);
+    release();
+    await waiting;
+    expect(done).toBe(true);
+  });
 });
 
 describe("one close-up read of the collector line (the sheet)", () => {
