@@ -91,24 +91,47 @@ describe("cutting with Silhouette Card Maker", () => {
     expect(text).not.toMatch(/sticky note/i);
     expect(text).toContain("If a mark still misreads, leave the slot nearest it empty");
     expect(text).toContain("left white around the marks");
+    // 10 Dec 2026 cutting lessons: blade depth 5-6, peeling sticky mat face-down, Electrostatic Mat.
+    expect(text).toContain("blade depth 5 to 6 for thick card stock");
+    expect(text).toContain("flip the mat face-down on the table and peel the mat away from the cards");
+    expect(text).toContain("Electrostatic Mat");
     // A duplex turn says how to switch to the hand turn.
     await show(<ScmSteps s={letter({ flip: "long" })} />);
     expect(host.textContent).toContain("Choose By hand under Backs");
   });
 
-  it("offers the hand turn and the cleared corners in the layout", async () => {
+  it("offers the hand turn, feed-note toggle, feed guide and cleared corners across the layout tabs", async () => {
     let s = letter({ flip: "long" });
     const set = vi.fn((f: (x: PrintSettings) => PrintSettings) => {
       s = cleanSettings(f(s));
     });
+    const tab = async (name: string) => {
+      const btn = [...host.querySelectorAll("button")].find((b) => b.textContent === name)!;
+      await act(async () => btn.click());
+    };
     await show(<LayoutPanel settings={s} set={set} />);
+    await tab("Backs");
     const hand = [...host.querySelectorAll("button")].find((b) => b.textContent === "By hand")!;
     await act(async () => hand.click());
     expect(s.flip).toBe("hand");
+    await show(<LayoutPanel settings={s} set={set} />);
+    expect(host.textContent).toContain("Square (■) end goes in first");
+    const feedBox = [...host.querySelectorAll("label")].find((l) => l.textContent?.includes("Print turn-over directions on fronts"))!.querySelector("input")!;
+    expect(feedBox.checked).toBe(true);
+    await act(async () => feedBox.click());
+    expect(s.feedNotes).toBe(false);
+
+    await tab("Cutter");
     const clear = [...host.querySelectorAll("label")].find((l) => l.textContent?.includes("Leave the fronts white around the marks"))!.querySelector("input")!;
     expect(clear.checked).toBe(true);
     await act(async () => clear.click());
     expect(s.scmClearCorners).toBe(false);
+  });
+
+  it("warns in Backs when turn-over directions cannot fit on the sheet", async () => {
+    const s = letter({ scmBorderless: true, scmMarks: 4, flip: "hand" });
+    await show(<LayoutPanel settings={s} set={vi.fn()} initialTab="backs" />);
+    expect(host.textContent).toContain("4-mark scan bands cover the margin here");
   });
 
   it("turns a Cameo 5 Alpha's 4-mark sheet that prints in its scan bands back to 3 marks", async () => {
@@ -130,14 +153,14 @@ describe("cutting with Silhouette Card Maker", () => {
     const set = vi.fn((f: (x: PrintSettings) => PrintSettings) => {
       s = cleanSettings(f(s));
     });
-    await show(<LayoutPanel settings={s} set={set} />);
+    await show(<LayoutPanel settings={s} set={set} initialTab="cutter" />);
     const input = host.querySelector<HTMLInputElement>('input[placeholder="Cardstock, Plain"]')!;
     const type = async (value: string) => {
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
         input.dispatchEvent(new Event("input", { bubbles: true }));
       });
-      await show(<LayoutPanel settings={s} set={set} />);
+      await show(<LayoutPanel settings={s} set={set} initialTab="cutter" />);
     };
     await type("Cardstock ");
     expect(s.cutMaterial).toBe("Cardstock ");
@@ -154,14 +177,14 @@ describe("cutting with Silhouette Card Maker", () => {
     const set = vi.fn((f: (x: PrintSettings) => PrintSettings) => {
       s = cleanSettings(f(s));
     });
-    await show(<LayoutPanel settings={s} set={set} />);
+    await show(<LayoutPanel settings={s} set={set} initialTab="cutter" />);
     const input = [...host.querySelectorAll(".pp-num")].find((f) => f.textContent?.startsWith("Force"))!.querySelector("input")!;
     const type = async (value: string) => {
       await act(async () => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
         input.dispatchEvent(new Event("input", { bubbles: true }));
       });
-      await show(<LayoutPanel settings={s} set={set} />);
+      await show(<LayoutPanel settings={s} set={set} initialTab="cutter" />);
     };
     // Deleting the 3 of 30 leaves 0, out of range: kept as typed, the setting unchanged.
     await type("0");

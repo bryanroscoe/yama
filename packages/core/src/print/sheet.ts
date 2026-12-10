@@ -1,7 +1,7 @@
 // A project's pages as PDF drawing: each copy's picture placed so its card fills the cut and its
 // bleed is clipped to the bleed asked for, the backs mirrored behind their fronts, then the cut
 // guides and registration marks on top.
-import { backFaceBeside, cellOf, cornerClearing, feedNote, feedWords, grid, guideLines, paginate, printedArea, registrationMarks, trimOf, turnedToPortrait, type Grid, type Placed, type Rect } from "./layout";
+import { backFaceBeside, cellOf, cornerClearing, feedNote, feedWords, grid, guideLines, paginate, printedArea, registrationMarks, trimOf, turnedToPortrait, type FeedEdge, type Grid, type Placed, type Rect } from "./layout";
 import { pt, rgb, type PdfOp, type PdfPage } from "./pdf";
 import { SCM_CLEAR_ZONE, scmAlphaBands, scmFor, scmReach } from "./silhouette";
 import { backOf, type ImageRef, type PrintProject, type PrintSettings } from "./types";
@@ -146,15 +146,18 @@ const LABEL_ROOM = 7;
 /**
  * The page's label: the project's name, which sheet and which side, small in the bottom margin,
  * or reading up the left one when the bottom is too tight (Letter's 3 × 3 leaves 4.7 mm there and
- * 10 mm at the sides). Left off when neither has room. `avoid`: a margin the feed note holds.
+ * 10 mm at the sides), then top or right if needed. Left off when none has room. `avoid`: a margin
+ * the feed note holds; `noteBox`: the feed note's box on SCM fronts.
  */
-function labelOps(g: Grid, s: PrintSettings, text: string, side: "front" | "back", avoid?: "left" | "bottom"): PdfOp[] {
+function labelOps(g: Grid, s: PrintSettings, text: string, side: "front" | "back", avoid?: FeedEdge, noteBox?: Rect): PdfOp[] {
   if (!s.pageLabels || !g.perPage) return [];
-  if (side === "front" && s.registration === "scm") return scmLabelOps(g, s, text);
+  if (side === "front" && s.registration === "scm") return scmLabelOps(g, s, text, noteBox);
   // As far as the cards print: on the backs, the outer cards' extra bleed too.
   const cells = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, side, s.bleed));
   const bottom = g.pageH - Math.max(...cells.map((c) => c.y + c.h));
   const left = Math.min(...cells.map((c) => c.x));
+  const top = Math.min(...cells.map((c) => c.y));
+  const right = g.pageW - Math.max(...cells.map((c) => c.x + c.w));
   const color: [number, number, number] = [0.45, 0.45, 0.45];
   const size = 7;
   // Clear of the registration marks' corners.
@@ -166,6 +169,8 @@ function labelOps(g: Grid, s: PrintSettings, text: string, side: "front" | "back
   };
   if (bottom >= LABEL_ROOM && avoid !== "bottom") return [{ op: "text", x: pt(from), y: pt(bottom / 2) - size / 3, size, text: fit(g.pageW - 2 * from), color }];
   if (left >= LABEL_ROOM && avoid !== "left") return [{ op: "text", x: pt(left / 2) + size / 3, y: pt(from), size, text: fit(g.pageH - 2 * from), color, up: true }];
+  if (top >= LABEL_ROOM && avoid !== "top") return [{ op: "text", x: pt(from), y: pt(g.pageH - top / 2) - size / 3, size, text: fit(g.pageW - 2 * from), color }];
+  if (right >= LABEL_ROOM) return [{ op: "text", x: pt(g.pageW - right / 2) + size / 3, y: pt(from), size, text: fit(g.pageH - 2 * from), color, up: true }];
   return [];
 }
 
@@ -182,7 +187,7 @@ const overlapsRect = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w &&
  * note: along the top first, then the bottom, then up the right or left side. Left off when no
  * margin is clear.
  */
-function scmLabelOps(g: Grid, s: PrintSettings, text: string): PdfOp[] {
+function scmLabelOps(g: Grid, s: PrintSettings, text: string, note?: Rect): PdfOp[] {
   const cells = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, "front", s.bleed));
   const top = Math.min(...cells.map((c) => c.y));
   const bottom = g.pageH - Math.max(...cells.map((c) => c.y + c.h));
@@ -190,7 +195,6 @@ function scmLabelOps(g: Grid, s: PrintSettings, text: string): PdfOp[] {
   const right = g.pageW - Math.max(...cells.map((c) => c.x + c.w));
   const found = scmFor(s);
   const bands = s.scmMarks === 4 && "layout" in found ? scmAlphaBands(g.pageW, g.pageH, s, found.layout.length) : [];
-  const note = feedNote(g, s)?.box;
   const run = SCM_CLEAR_ZONE + 2;
   const color: [number, number, number] = [0.45, 0.45, 0.45];
   const size = 7;
@@ -242,20 +246,56 @@ function noteOps(g: Grid, s: PrintSettings, text: string): PdfOp[] {
   // Too long for the end even at 5 pt: left off rather than run into the guides and marks.
   if (w > n.room) return [];
   const black: [number, number, number] = [0, 0, 0];
-  const base = n.centre - (0.2855 * size * 25.4) / 72;
+  const shift = (0.2855 * size * 25.4) / 72;
+  const base = n.centre - shift;
   const t = n.arrow;
   const gap = 4 + t;
   if (n.edge === "left") {
-    // Reading down the left edge, so the page turned upright reads it left to right along its bottom.
     const mid = g.pageH / 2;
-    const arrow = (y: number): PdfOp => ({ op: "poly", points: [[pt(n.centre + t), pt(g.pageH - (y - t))], [pt(n.centre + t), pt(g.pageH - (y + t))], [pt(n.centre - t), pt(g.pageH - y)]], color: black });
-    const said: PdfOp = { op: "text", x: pt(base), y: pt(g.pageH - (mid - w / 2)), size, text, color: black, down: true };
-    return t ? [said, arrow(mid - w / 2 - gap), arrow(mid + w / 2 + gap)] : [said];
+    if (turnedToPortrait(g, s)) {
+      // Reading down the left edge, so the page turned upright reads it left to right along its bottom.
+      const arrow = (y: number): PdfOp => ({ op: "poly", points: [[pt(n.centre + t), pt(g.pageH - (y - t))], [pt(n.centre + t), pt(g.pageH - (y + t))], [pt(n.centre - t), pt(g.pageH - y)]], color: black });
+      const said: PdfOp = { op: "text", x: pt(base), y: pt(g.pageH - (mid - w / 2)), size, text, color: black, down: true };
+      return t ? [said, arrow(mid - w / 2 - gap), arrow(mid + w / 2 + gap)] : [said];
+    }
+    // Duplex fallback along the left margin when the bottom is too tight or inside an Alpha scan band.
+    return [{ op: "text", x: pt(n.centre + shift), y: pt(mid - w / 2), size, text, color: black, up: true }];
+  }
+  if (n.edge === "top") {
+    const mid = g.pageW / 2;
+    return [{ op: "text", x: pt(mid - w / 2), y: pt(g.pageH - n.centre - shift), size, text, color: black }];
   }
   const mid = g.pageW / 2;
   const arrow = (x: number): PdfOp => ({ op: "poly", points: [[pt(x - t), pt(n.centre + t)], [pt(x + t), pt(n.centre + t)], [pt(x), pt(n.centre - t)]], color: black });
   const said: PdfOp = { op: "text", x: pt(mid - w / 2), y: pt(base), size, text, color: black };
   return t ? [said, arrow(mid - w / 2 - gap), arrow(mid + w / 2 + gap)] : [said];
+}
+
+/**
+ * The margin text and arrows drawn on one side of a sheet (label + turn-over feed note), in the
+ * PDF's pre-wrap coordinates. Shared by `sheetPages` and the on-screen `SheetPreview`, so the
+ * preview shows the exact label, feed note, arrows and clipped cut guides the PDF prints.
+ */
+export function sheetChrome(
+  p: PrintProject,
+  placed: Placed[],
+  side: "front" | "back",
+  opts: { sheet: number; total: number; mode: PrintMode; backPage?: number; made?: string },
+): { label: PdfOp[]; note: PdfOp[]; noteBox?: Rect } {
+  const s = p.settings;
+  const g = grid(s);
+  const found = s.registration === "scm" ? scmFor(s) : null;
+  const layout = found && "layout" in found ? `template ${found.template.replace(/\.studio3$/, "")}, ${s.scmMarks} marks` : `${g.cols} × ${g.rows}`;
+  const labelText = [p.name, opts.made, `sheet ${opts.sheet + 1} of ${Math.max(1, opts.total)}`, side === "front" ? "fronts" : "backs", layout].filter(Boolean).join(", ");
+  if (side === "back") {
+    return { label: labelOps(g, s, labelText, "back"), note: [] };
+  }
+  const fn = feedNote(g, s);
+  const backs = opts.mode === "duplex" ? `PAGE ${opts.backPage ?? 2}` : placed.some((pl) => pictureAt(p, pl, "back")) ? "BACKS" : null;
+  const note = fn && backs ? noteOps(g, s, `${backs}: ${feedWords(s)}`) : [];
+  const noteBox = note.length ? fn!.box : undefined;
+  const label = labelOps(g, s, labelText, "front", note.length ? fn!.edge : undefined, noteBox);
+  return { label, note, noteBox };
 }
 
 /**
@@ -272,34 +312,28 @@ export function sheetPages(p: PrintProject, mode: PrintMode, prepared: (ref: Ima
   const size = { width: pt(g.pageW), height: pt(g.pageH), ...(turnedToPortrait(g, s) ? { portrait: true } : {}) };
   const out: PdfPage[] = [];
   const numbers = pages ? pages.filter((i) => i >= 0 && i < all.length) : all.map((_, i) => i);
-  const note = feedNote(g, s);
   chosen.forEach((placed, n) => {
     const slots = placed.map((pl) => pl.slot);
-    // The project, the day the PDF was made, the sheet and side, and the layout: Silhouette Card
-    // Maker's template and marks, else the grid on its paper.
-    const found = s.registration === "scm" ? scmFor(s) : null;
-    const layout = found && "layout" in found ? `template ${found.template.replace(/\.studio3$/, "")}, ${s.scmMarks} marks` : `${g.cols} × ${g.rows}`;
-    const label = (side: string) => [p.name, made, `sheet ${(numbers[n] ?? n) + 1} of ${all.length}`, side, layout].filter(Boolean).join(", ");
+    const sheet = numbers[n] ?? n;
     if (mode !== "backs") {
-      // Which page its backs are, or that backs follow, when they do, and how to turn the sheet for them.
-      const backs = mode === "duplex" ? `PAGE ${out.length + 2}` : placed.some((pl) => pictureAt(p, pl, "back")) ? "BACKS" : null;
-      const said = note && backs ? noteOps(g, s, `${backs}: ${feedWords(s)}`) : [];
+      const chrome = sheetChrome(p, placed, "front", { sheet, total: all.length, mode, backPage: out.length + 2, made });
       out.push({
         ...size,
         ops: [
           ...cardOps(g, s, placed, "front", (pl) => pictureAt(p, pl, "front"), prepared),
           ...clearOps(g, s),
-          ...guideOps(g, s, slots, "front", said.length ? note!.box : undefined),
+          ...guideOps(g, s, slots, "front", chrome.noteBox),
           ...markOps(g, s),
-          ...labelOps(g, s, label("fronts"), "front", said.length ? note!.edge : undefined),
-          ...said,
+          ...chrome.label,
+          ...chrome.note,
         ],
       });
     }
     if (mode !== "fronts") {
+      const chrome = sheetChrome(p, placed, "back", { sheet, total: all.length, mode, made });
       out.push({
         ...size,
-        ops: [...cardOps(g, s, placed, "back", (pl) => pictureAt(p, pl, "back"), prepared), ...guideOps(g, s, slots, "back"), ...labelOps(g, s, label("backs"), "back")],
+        ops: [...cardOps(g, s, placed, "back", (pl) => pictureAt(p, pl, "back"), prepared), ...guideOps(g, s, slots, "back"), ...chrome.label],
         ...(s.backRotate ? { rotate: s.backRotate } : {}),
       });
     }

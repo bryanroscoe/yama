@@ -93,7 +93,8 @@
   border-radius: var(--r-input);
   padding: 0 var(--s-1);
   margin-left: calc(-1 * var(--s-1));
-  width: min(100%, 22ch);
+  width: min(100%, 26ch);
+  max-width: 100%;
 }
 
 .pp-name:hover,
@@ -144,8 +145,16 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--s-2);
+  gap: var(--s-1);
   width: 100%;
+}
+
+.pp-sheet-bar .pager {
+  gap: var(--s-1);
+}
+
+.pp-sheet-bar .pager > button {
+  padding-inline: 10px;
 }
 
 /* The page, in proportion: paper white, as it prints. */
@@ -158,6 +167,19 @@
   border-radius: 2px;
   box-shadow: var(--art-shadow);
   overflow: hidden;
+}
+
+.pp-page-inner {
+  position: absolute;
+}
+
+.pp-page-turn {
+  position: absolute;
+  inset: 0;
+}
+
+.pp-pdf-text {
+  font-family: Helvetica, Arial, sans-serif;
 }
 
 .pp-slot,
@@ -264,7 +286,6 @@ span.pp-slot {
 
 .pp-back {
   grid-template-columns: auto minmax(0, 1fr);
-  margin-top: var(--s-2);
 }
 
 /* A line's front picture, and its back's beside it. */
@@ -312,11 +333,10 @@ span.pp-slot {
   grid-column: 1 / -1;
 }
 
-/* Layout: groups that fold, pairs of number fields side by side. A choice in a side panel is a
-   grid of equal cells, so long choices ("Silhouette, my own layout") sit side by side or stack
-   evenly instead of wrapping into ragged rows (Bryan, 8 Dec 2026: "the verticalization of some of
-   the stuff looks a little wonky on this laptop"). */
-.pp-panel-layout .segmented {
+/* Layout: five focused tabs (Sheet, Backs, Cutter, Quality, Profiles) under a fixed header so
+   nothing stacks into long accordions. A choice in the layout inspector is a grid of equal cells,
+   scoped to .pp-layout-shell so the compact Cards/Layout header switcher keeps its own pill shape. */
+.pp-layout-shell .segmented {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
@@ -325,7 +345,7 @@ span.pp-slot {
   overflow: visible;
 }
 
-.pp-panel-layout .segmented > button {
+.pp-layout-shell .segmented > button {
   justify-content: center;
   padding: 6px 4px;
   border-radius: calc(var(--r-tile) - 3px);
@@ -334,16 +354,22 @@ span.pp-slot {
   line-height: 1.25;
 }
 
-/* A side panel's heading: its name, then Close sections and Hide, kept in view while the panel scrolls. */
+.pp-layout-shell .pp-layout-tabs > button {
+  padding: 4px 2px;
+  font-size: var(--t-12);
+  white-space: nowrap;
+}
+
+/* A side panel's fixed heading: sits cleanly above its scrolling body with no sticky bleed-through. */
 .pp-panel-head {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 2px;
-  margin: calc(-1 * var(--s-1)) 0 var(--s-1);
-  position: sticky;
-  top: 0;
-  z-index: 3;
+  justify-content: space-between;
+  gap: var(--s-1);
   min-height: 44px;
+  padding: var(--s-1) var(--s-2) var(--s-1) var(--s-3);
+  border-bottom: 1px solid var(--line);
   background: var(--surface);
 }
 
@@ -355,37 +381,119 @@ span.pp-slot {
 .pp-panel-title {
   flex: 1;
   margin: 0;
-  font-size: var(--t-md, 1rem);
+  font-size: var(--t-md);
 }
 
-/* A hidden panel's way back: a button where it was (a slim upright one in the wide layout). */
-.pp-panel-stub {
-  border-radius: var(--r-panel);
+.pp-panel-body {
+  padding: var(--s-2) var(--s-3) var(--s-3);
 }
 
-/* An open section's heading stays in view while its section scrolls, so it can be closed from anywhere. */
-.pp-panel .pp-group[open] > summary {
-  position: sticky;
-  top: 44px;
-  z-index: 2;
-  width: 100%;
+.pp-cards-body {
+  display: grid;
+  gap: var(--s-2);
+  align-content: start;
+}
+
+.pp-layout-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.pp-layout-top {
+  flex: none;
+  display: grid;
+  gap: var(--s-1);
+  padding: var(--s-2) var(--s-3);
+  border-bottom: 1px solid var(--line);
   background: var(--surface);
 }
-/* Its "?" stays on that heading's row. */
-.pp-panel .pp-group[open] > .details-help {
-  position: sticky;
-  top: 44px;
+
+.pp-layout-summary,
+.pp-layout-warn {
+  margin: 0;
+}
+
+.pp-layout {
+  align-content: start;
+}
+
+.pp-tab-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-1);
+}
+
+.pp-tab-head h3 {
+  margin: 0;
+  font-size: var(--t-18);
+}
+
+.pp-rule {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 4px 0;
+}
+
+.pp-sheet-cue {
+  margin: 0;
+  text-align: center;
+}
+
+/* Visual flip and rear-feed orientation guide in Backs and Export. */
+.pp-feed-guide {
+  display: grid;
+  gap: var(--s-1);
+  padding: var(--s-2);
+  border-radius: var(--r-tile);
+  background: var(--raised);
+  border: 1px solid var(--line);
+}
+
+.pp-feed-guide-top {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.pp-feed-diagram {
+  flex: none;
+  width: 104px;
+  height: auto;
+  color: var(--text);
+}
+
+.pp-feed-guide-head {
+  line-height: 1.3;
+  min-width: 0;
+}
+
+.pp-feed-guide-detail {
+  line-height: 1.4;
+}
+
+/* A hidden panel's way back: a button where it was (a slim upright one on laptops and desktops). */
+.pp-panel-stub {
+  border-radius: var(--r-panel);
 }
 
 .pp-profile-bar {
   display: grid;
   gap: var(--s-1);
-  padding-bottom: var(--s-2);
-  border-bottom: 1px solid var(--line);
 }
 
 .pp-profile-bar p {
   margin: 0;
+}
+
+.pp-profile-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-1);
 }
 
 /* The upscalers, side by side in words: the chosen one bright. */
@@ -412,23 +520,22 @@ span.pp-slot {
   margin: 0;
 }
 
-/* The sheet zoomed in: wider than its panel, scrolled. */
-.pp-page-scroll {
+/* The sheet stage: fits the whole sheet cleanly on desktop (container-size), or scrolls when zoomed in. */
+.pp-page-stage {
   width: 100%;
   display: grid;
   justify-items: center;
 }
 
-.pp-page-scroll.is-zoomed {
+.pp-page-stage.is-zoomed {
   justify-items: start;
   overflow: auto;
-  max-height: calc(100dvh - 9rem);
+  max-height: 75dvh;
   overscroll-behavior: contain;
 }
 
-/* Zoomed from the sheet as it fits: its fitted width (as .pp-workspace-edit .pp-page caps it) times the zoom. */
-.pp-panel-sheets .pp-page-scroll.is-zoomed .pp-page {
-  width: calc(min(100%, 960px, (100dvh - 9rem) * var(--pp-ratio, 0.77)) * var(--pp-sheet-zoom, 1));
+.pp-page-stage.is-zoomed .pp-page {
+  width: calc(100% * var(--pp-sheet-zoom, 1));
   max-width: none;
   flex: none;
 }
@@ -461,6 +568,7 @@ span.pp-slot {
 .pp-pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  align-items: end;
   gap: var(--s-1);
 }
 
@@ -571,6 +679,41 @@ span.pp-slot {
   margin-top: var(--s-4);
 }
 
+.pp-credit-links {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--s-2);
+}
+
+.pp-credit-links a {
+  text-decoration: none;
+}
+
+.pp-credit-links a:hover {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.pp-workspace-edit .pp-panel {
+  padding: 0;
+  overflow: hidden;
+}
+
+.pp-workspace-edit .pp-panel-sheets {
+  padding: var(--s-2) var(--s-3);
+}
+
+.pp-top {
+  display: grid;
+  gap: var(--s-1);
+}
+
+.pp-stamp-note {
+  margin: 0;
+}
+
 .pp-side {
   display: grid;
   gap: var(--s-3);
@@ -650,90 +793,184 @@ span.pp-slot {
   gap: var(--s-1);
 }
 
-/* On a phone the sheet comes first, so a change below shows without scrolling past every card. */
+/* On a phone or tablet the sheet comes first, with a tabbed Cards/Layout panel below and ordinary
+   document scroll (no nested scrollboxes). */
 @media (max-width: 899px) {
+  .pp-builder:not(.pp-shared) {
+    --t-title: var(--t-28);
+  }
+
   .pp-workspace > .pp-panel-sheets {
     order: -1;
   }
+
+  .pp-compact-hide,
+  .pp-credit-links {
+    display: none;
+  }
 }
 
+/* Laptop and desktop: a viewport-locked workbench (styles.css locks #root and .shell when this
+   builder is open) with zero outer document scroll. Each pane scrolls independently inside its own
+   border, and the sheet fits its exact container box with container query units. Shared projects
+   (.pp-shared) keep ordinary two-column page scroll. */
 @media (min-width: 900px) {
-  /* Cards and layout down the left, the sheet beside them, kept in view while either scrolls. */
-  .pp-workspace {
-    grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
-  }
-
-  .pp-panel-sheets {
-    position: sticky;
-    top: var(--s-3);
-  }
-
   .pp-workspace-shared {
     grid-template-columns: minmax(0, 1fr) minmax(260px, 340px);
   }
 
-  /* The builder's left column is two cells, the cards and then the layout, with the sheet beside
-     both. The first row is the cards' own height, so a sheet taller than the column leaves its
-     room under the layout, not between the two. (A shared project, SharedPrint.tsx, keeps its own
-     two columns.) */
-  .pp-workspace-edit {
-    grid-template-rows: auto 1fr;
-  }
-
-  .pp-workspace-edit > .pp-side-start {
-    grid-area: 1 / 1;
-  }
-
-  .pp-workspace-edit > .pp-side-end {
-    grid-area: 2 / 1;
-  }
-
-  .pp-workspace-edit > .pp-panel-sheets {
-    grid-area: 1 / 2 / 3 / 3;
-  }
-
-  /* The whole sheet in the window under its bar (--pp-ratio is its width over its height), so
-     the bottom row never hides below the fold while the cards scroll. */
-  .pp-workspace-edit .pp-page {
-    max-width: min(100%, 960px, calc((100dvh - 9rem) * var(--pp-ratio, 0.77)));
-  }
-}
-
-/* Wide, the builder is laid out as a design tool is (Bryan, 7 Dec 2026: "a left and a right side
-   version of this"): the cards on the left, the sheet in the middle, the layout on the right,
-   the sheet and the layout kept in view while the cards scroll. It goes by its own width, not the
-   window's, so the rail counts: from about 1180 px wide with the rail slim (rail.ts; the builder
-   opens with it slim), about 1350 px with it full. A card's line needs 320 px and the layout's
-   choices 300, and the sheet keeps at least 420 between them. */
-.pp-builder:not(.pp-shared) {
-  container: pp-builder / inline-size;
-}
-
-@container pp-builder (min-width: 1060px) {
-  .pp-workspace-edit {
-    grid-template-columns: clamp(320px, 26%, 400px) minmax(0, 1fr) clamp(300px, 22%, 360px);
-    grid-template-rows: auto;
-  }
-
-  .pp-workspace-edit > .pp-side-start {
-    grid-area: 1 / 1;
-  }
-
-  .pp-workspace-edit > .pp-panel-sheets {
-    grid-area: 1 / 2;
-  }
-
-  .pp-workspace-edit > .pp-side-end {
-    grid-area: 1 / 3;
+  .pp-workspace-shared > .pp-panel-sheets {
     position: sticky;
     top: var(--s-3);
   }
 
-  /* A layout taller than the window scrolls on its own. */
-  .pp-workspace-edit .pp-panel-layout {
-    max-height: calc(100dvh - 2 * var(--s-3));
+  .pp-builder:not(.pp-shared) {
+    --t-title: var(--t-28);
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-2);
+    padding: var(--s-1) var(--page-pad) var(--s-1);
+    overflow: hidden;
+  }
+
+  .pp-builder:not(.pp-shared) .pp-top {
+    flex: none;
+    gap: 4px;
+  }
+
+  .pp-builder:not(.pp-shared) .pp-top .area-back.has-text:not(.on-art) {
+    height: var(--target-compact);
+    font-size: var(--t-sm);
+    padding: 0 12px 0 8px;
+  }
+
+  .pp-builder:not(.pp-shared) .pp-top .page-head {
+    margin-bottom: 0;
+    gap: 6px 12px;
+  }
+
+  .pp-builder:not(.pp-shared) .pp-top .pp-banner {
+    margin-bottom: 0;
+    padding: var(--s-1) var(--s-2);
+  }
+
+  .pp-workspace-edit {
+    flex: 1 1 0;
+    min-height: 0;
+    align-items: stretch;
+    gap: var(--s-2);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .pp-workspace-edit.is-wide {
+    grid-template-columns: clamp(300px, 25%, 380px) minmax(0, 1fr) clamp(310px, 24%, 380px);
+  }
+
+  .pp-workspace-edit.is-wide.no-cards {
+    grid-template-columns: auto minmax(0, 1fr) clamp(310px, 24%, 380px);
+  }
+
+  .pp-workspace-edit.is-wide.no-layout {
+    grid-template-columns: clamp(300px, 25%, 380px) minmax(0, 1fr) auto;
+  }
+
+  .pp-workspace-edit.is-wide.no-cards.no-layout {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .pp-workspace-edit.is-compact {
+    grid-template-columns: clamp(320px, 34%, 400px) minmax(0, 1fr);
+  }
+
+  .pp-workspace-edit.is-compact.no-side {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .pp-workspace-edit > .pp-side {
+    min-height: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .pp-workspace-edit .pp-panel {
+    flex: 1 1 0;
+    min-height: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .pp-workspace-edit .pp-panel-body {
+    flex: 1 1 0;
+    min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
+    padding: var(--s-2) var(--s-3) var(--s-4);
+  }
+
+  .pp-workspace-edit .pp-panel-sheets {
+    gap: var(--s-1);
+    justify-items: stretch;
+  }
+
+  .pp-workspace-edit .pp-panel-sheets > .pp-sheet-bar,
+  .pp-workspace-edit .pp-panel-sheets > .pp-sheet-cue {
+    flex: none;
+  }
+
+  /* Container-size stage: Fit always fills the exact available box without clipping, even when
+     banners or orientation cues appear, and zoomed views pan cleanly inside the stage. */
+  .pp-workspace-edit .pp-page-stage {
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    container-type: size;
+    overflow: auto;
+    overscroll-behavior: contain;
+    display: grid;
+    place-items: center;
+    padding: var(--s-2);
+    border-radius: var(--r-tile);
+    background: var(--ground);
+  }
+
+  .pp-workspace-edit .pp-page-stage .pp-page {
+    width: min(100cqw, calc(100cqh * var(--pp-ratio, 0.77)));
+    max-width: 100%;
+    max-height: 100%;
+  }
+
+  .pp-workspace-edit .pp-page-stage.is-zoomed {
+    place-items: start;
+    max-height: none;
+  }
+
+  .pp-workspace-edit .pp-page-stage.is-zoomed .pp-page {
+    width: calc(min(100cqw, calc(100cqh * var(--pp-ratio, 0.77))) * var(--pp-sheet-zoom, 1));
+    max-width: none;
+    max-height: none;
+    margin: auto;
+  }
+
+  .pp-workspace-edit .pp-panel-stub {
+    writing-mode: vertical-rl;
+    min-width: var(--target);
+    padding: var(--s-2) 0;
+    align-self: start;
+  }
+
+  .pp-builder:not(.pp-shared) > .pp-credit {
+    flex: none;
+    margin: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px var(--s-3);
+    font-size: var(--t-12);
+    line-height: 1.35;
   }
 }
 
@@ -819,26 +1056,6 @@ button.pp-picker-current {
 }
 
 
-/* A hidden side panel leaves only its slim button: the sheet takes the room. */
-@container pp-builder (min-width: 1060px) {
-  .pp-workspace-edit.no-cards {
-    grid-template-columns: auto minmax(0, 1fr) clamp(300px, 22%, 360px);
-  }
-
-  .pp-workspace-edit.no-layout {
-    grid-template-columns: clamp(320px, 26%, 400px) minmax(0, 1fr) auto;
-  }
-
-  .pp-workspace-edit.no-cards.no-layout {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-  }
-
-  /* With room to spare, the sheet grows past its usual 960 px. */
-  .pp-workspace-edit:is(.no-cards, .no-layout) .pp-page {
-    max-width: min(100%, 1400px, calc((100dvh - 9rem) * var(--pp-ratio, 0.77)));
-  }
-}
-
 /* Where a cutting machine cuts each card, its corners rounded as the template cuts them. */
 .pp-cut-line {
   stroke: #ff3b30;
@@ -847,12 +1064,12 @@ button.pp-picker-current {
 }
 
 /* A side-panel choice whose options are phrases: one a line, read from the left. */
-.pp-panel-layout .segmented.is-list {
+.pp-layout-shell .segmented.is-list {
   grid-auto-flow: row;
   grid-template-columns: minmax(0, 1fr);
 }
 
-.pp-panel-layout .segmented.is-list > button {
+.pp-layout-shell .segmented.is-list > button {
   justify-content: flex-start;
   text-align: left;
 }
@@ -878,23 +1095,8 @@ button.pp-picker-current {
   overflow-wrap: anywhere;
 }
 
-@container pp-builder (min-width: 1060px) {
-  .pp-panel-stub {
-    writing-mode: vertical-rl;
-    min-width: var(--target);
-    padding: var(--s-2) 0;
-  }
-}
-
-/* Two columns (a narrower laptop): with both side panels hidden, the sheet takes the width. */
-@media (min-width: 900px) {
-  .pp-workspace-edit.no-cards.no-layout {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-}
-
 /* The upscalers' four choices: two by two. */
-.pp-panel-layout .segmented.is-grid2 {
+.pp-layout-shell .segmented.is-grid2 {
   grid-auto-flow: row;
   grid-template-columns: 1fr 1fr;
 }

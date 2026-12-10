@@ -258,21 +258,22 @@ export const HAND_NOTE = "TURN THE SHEET OVER, PUT THIS END INTO THE PRINTER FIR
 /** How a front whose backs follow says to turn it, after which page its backs are. */
 export const feedWords = (s: Pick<PrintSettings, "flip">) => (s.flip === "hand" ? HAND_NOTE : `TURN THE SHEET OVER ITS ${s.flip.toUpperCase()} EDGE`);
 
-/**
- * Where a front whose backs follow says how to turn it (feedWords): across the page's bottom as it
- * prints (a turned page's left edge), centred. Turned by hand, that's the end that goes into the
- * printer last, with an arrow pointing at it on either side (Bryan's v6 sheet, 8 Dec 2026).
- * `edge` is that end on the layout, `centre` the note's middle line's distance from it, `half` how
- * far its ink may reach either side of that line, `arrow` an arrow's half size (0 without one),
- * `room` the length the text may take and `box` all it covers (mm). The note stays inside the
- * printer's unprintable edge (MARGIN). Null when the margin there is too thin for 5 pt text, or
- * it's a Cameo 5 Alpha's scan band.
- */
-export function feedNote(g: Grid, s: PrintSettings): { edge: "left" | "bottom"; centre: number; half: number; arrow: number; room: number; box: Rect } | null {
-  if (g.problem || !g.perPage) return null;
-  const edge = turnedToPortrait(g, s) ? "left" : "bottom";
-  const printed = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, "front", s.bleed));
-  const margin = edge === "left" ? Math.min(...printed.map((c) => c.x)) : g.pageH - Math.max(...printed.map((c) => c.y + c.h));
+/** Which margin the front's turn-over note sits in (on the layout, before any turn to portrait). */
+export type FeedEdge = "left" | "bottom" | "top";
+
+/** Placement of the front's turn-over note, mm. */
+export interface FeedNoteBox {
+  edge: FeedEdge;
+  centre: number;
+  half: number;
+  arrow: number;
+  room: number;
+  box: Rect;
+}
+
+/** Try placing the turn-over note along one edge of the layout; null when it doesn't fit or hits a Cameo 5 Alpha scan band. */
+function tryFeedEdge(g: Grid, s: PrintSettings, edge: FeedEdge, printed: Rect[]): FeedNoteBox | null {
+  const margin = edge === "left" ? Math.min(...printed.map((c) => c.x)) : edge === "top" ? Math.min(...printed.map((c) => c.y)) : g.pageH - Math.max(...printed.map((c) => c.y + c.h));
   if (margin < MARGIN + 1.6) return null;
   const centre = Math.min(6, (MARGIN + margin) / 2);
   const half = Math.min(centre - MARGIN, margin - centre);
@@ -284,9 +285,131 @@ export function feedNote(g: Grid, s: PrintSettings): { edge: "left" | "bottom"; 
   const room = span - 4 * arrow - 12;
   const depth = centre + Math.max(arrow, Math.min(half, 1.5)) + 0.5;
   const from = (along - span) / 2;
-  const box = edge === "left" ? { x: 0, y: from, w: depth, h: span } : { x: from, y: g.pageH - depth, w: span, h: depth };
+  const box = edge === "left" ? { x: 0, y: from, w: depth, h: span } : edge === "top" ? { x: from, y: 0, w: span, h: depth } : { x: from, y: g.pageH - depth, w: span, h: depth };
   if (inAlphaBands(g, s, box)) return null;
   return { edge, centre, half, arrow, room, box };
+}
+
+/**
+ * Where a front whose backs follow says how to turn it (feedWords): across the page's bottom as it
+ * prints (a turned page's left edge), centred. Turned by hand, that's the end that goes into the
+ * printer last, with an arrow pointing at it on either side (Bryan's v6 sheet, 8 Dec 2026). For a
+ * duplex turn (no arrows), falls back to the left or top margin when the bottom is too tight or
+ * inside a Cameo 5 Alpha's 4-mark scan band. Null when turned off, when no candidate margin has
+ * room for 5 pt text, or when every candidate edge hits an Alpha scan band.
+ */
+export function feedNote(g: Grid, s: PrintSettings): FeedNoteBox | null {
+  if (!s.feedNotes || g.problem || !g.perPage) return null;
+  const printed = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, "front", s.bleed));
+  const edges: FeedEdge[] = s.flip === "hand" ? [turnedToPortrait(g, s) ? "left" : "bottom"] : ["bottom", "left", "top"];
+  for (const edge of edges) {
+    const fit = tryFeedEdge(g, s, edge, printed);
+    if (fit) return fit;
+  }
+  return null;
+}
+
+/** Why the turn-over note won't print on this layout while `feedNotes` is on, or null when it will (or is turned off). */
+export function feedNoteProblem(g: Grid, s: PrintSettings): string | null {
+  if (!s.feedNotes || g.problem || !g.perPage || feedNote(g, s)) return null;
+  const printed = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, "front", s.bleed));
+  const edge: FeedEdge = turnedToPortrait(g, s) ? "left" : "bottom";
+  const margin = edge === "left" ? Math.min(...printed.map((c) => c.x)) : g.pageH - Math.max(...printed.map((c) => c.y + c.h));
+  const along = edge === "left" ? g.pageH : g.pageW;
+  if (margin >= MARGIN + 1.6 && Math.min(140, along - 80) >= 40) {
+    return "Cameo 5 Alpha's 4-mark scan bands cover the margin here, so the turn-over note won't print. Use 3 marks.";
+  }
+  if (margin < MARGIN + 1.6) {
+    return `The bottom margin is ${fmt(Math.max(0, margin))} (needs ${fmt(MARGIN + 1.6)} for the turn-over note): lower the bleed or spacing to print it.`;
+  }
+  return "This page is too narrow for the turn-over note to print clear of the corners.";
+}
+
+/** Physical instructions for turning a printed front sheet over to print its backs. */
+export interface FeedGuide {
+  flip: PrintSettings["flip"];
+  /** Duplex binding edge on the physical paper: "short" (other end goes in first) or "long" (same end goes in first). */
+  flipAxis: "short" | "long";
+  /** True when a landscape layout prints turned 90° CCW onto portrait pages. */
+  portraitPdf: boolean;
+  /** True when the fronts carry a solid black corner square (3-mark SCM or custom Silhouette marks). */
+  hasDot: boolean;
+  /** Which corner of the printed PDF front page holds the square mark. */
+  dotCorner: "top-left" | "bottom-left" | null;
+  /** When feeding backs by hand: true = square-mark end goes in first, false = square-mark end goes in last, null = no square or depends on landscape driver rotation. */
+  dotFirst: boolean | null;
+  headline: string;
+  detail: string;
+}
+
+/** Exact physical flip and feed instructions matching the PDF this layout produces. */
+export function feedGuide(g: Grid, s: PrintSettings): FeedGuide {
+  const portraitPdf = turnedToPortrait(g, s);
+  const portraitLayout = g.pageW <= g.pageH;
+  const hasDot = s.registration === "silhouette" || (s.registration === "scm" && s.scmMarks === 3 && "layout" in scmFor(s));
+  const dotCorner: FeedGuide["dotCorner"] = !hasDot ? null : portraitPdf ? "bottom-left" : "top-left";
+  const flipAxis: FeedGuide["flipAxis"] = s.flip === "long" ? "long" : "short";
+  if (s.flip === "hand") {
+    const dotFirst = !hasDot ? null : portraitPdf;
+    const headline =
+      dotFirst === true
+        ? "Square (■) end goes in first"
+        : dotFirst === false
+          ? "Square (■) end goes in last (arrow end first)"
+          : feedNote(g, s)
+            ? "Arrow end goes in first"
+            : "Bottom edge goes in first";
+    return {
+      flip: s.flip,
+      flipAxis,
+      portraitPdf,
+      hasDot,
+      dotCorner,
+      dotFirst,
+      headline,
+      detail: "Hold Page 1 right-side up, turn it left-to-right so the blank side faces you, and drop the bottom edge straight down into the rear feed (duplex off).",
+    };
+  }
+  if (s.flip === "long") {
+    const dotFirst = hasDot && portraitLayout ? true : null;
+    const headline =
+      dotFirst === true
+        ? "Long-edge duplex (rear feed: square (■) end first)"
+        : portraitLayout
+          ? "Long-edge duplex (rear feed: top edge first)"
+          : "Long-edge duplex (rear feed: same leading end first)";
+    return {
+      flip: s.flip,
+      flipAxis,
+      portraitPdf,
+      hasDot,
+      dotCorner,
+      dotFirst,
+      headline,
+      detail: portraitLayout
+        ? "Auto duplex: Long-Edge Binding. Rear feed by hand: hold Page 1 right-side up, flip top-to-bottom (blank side facing you), and drop the top edge in first."
+        : "Auto duplex: Long-Edge Binding. Rear feed by hand: blank side facing you, feed the same leading short end in first (swap left and right from the output tray).",
+    };
+  }
+  const dotFirst = hasDot && portraitLayout ? false : null;
+  const headline =
+    dotFirst === false
+      ? "Short-edge duplex (rear feed: square (■) end last)"
+      : portraitLayout
+        ? "Short-edge duplex (rear feed: bottom edge first)"
+        : "Short-edge duplex (rear feed: opposite leading end first)";
+  return {
+    flip: s.flip,
+    flipAxis,
+    portraitPdf,
+    hasDot,
+    dotCorner,
+    dotFirst,
+    headline,
+    detail: portraitLayout
+      ? "Auto duplex: Short-Edge Binding. Rear feed by hand: hold Page 1 right-side up, turn left-to-right (blank side facing you), and drop the bottom edge in first."
+      : "Auto duplex: Short-Edge Binding. Rear feed by hand: blank side facing you, feed the opposite short end in first (keep left on left from the output tray).",
+  };
 }
 
 /** Whether `r` reaches into the bands a Cameo 5 Alpha scans for Silhouette Card Maker's 4 marks. */

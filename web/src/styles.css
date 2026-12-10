@@ -1364,6 +1364,38 @@ body::before {
   .shell[data-workspace] {
     --page-pad: clamp(16px, 2vw, 32px);
   }
+  /* The print builder workbench locks to the viewport on laptops and desktops so each pane
+     scrolls independently with zero outer document scroll; its own compact footer carries the
+     site links and unofficial notice. Shared projects keep ordinary page scroll. */
+  #root:has(.shell[data-workspace] .pp-builder:not(.pp-shared)) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    overflow: hidden;
+  }
+  .shell[data-workspace]:has(.pp-builder:not(.pp-shared)) {
+    flex: 1 1 0;
+    height: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .shell[data-workspace]:has(.pp-builder:not(.pp-shared)) > :not(.nav):not(.rail-tip) {
+    flex: none;
+    width: 100%;
+  }
+  .shell[data-workspace]:has(.pp-builder:not(.pp-shared)) > .pp-builder:not(.pp-shared) {
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+  }
+  .shell[data-workspace]:has(.pp-builder:not(.pp-shared)) > .site-footer {
+    display: none;
+  }
+  .shell[data-workspace]:has(.pp-builder:not(.pp-shared)) .nav-inner {
+    height: 100%;
+  }
 }
 
 /* ── mana ───────────────────────────────────────────────────────────────── */

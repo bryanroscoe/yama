@@ -1,0 +1,101 @@
+// @vitest-environment jsdom
+import { CARD_SIZES, DEFAULT_SETTINGS, HAND_NOTE, PAGE_SIZES, grid, paginate, scmSettings, type PrintProject, type PrintSettings } from "@yama/core/print";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { SheetPreview } from "./SheetPreview";
+
+const scmLetter = (over: Partial<PrintSettings> = {}): PrintSettings =>
+  scmSettings({
+    ...DEFAULT_SETTINGS,
+    page: "letter",
+    pageW: PAGE_SIZES.letter.w,
+    pageH: PAGE_SIZES.letter.h,
+    card: "standard",
+    cardW: CARD_SIZES.standard.w,
+    cardH: CARD_SIZES.standard.h,
+    ...over,
+  });
+
+const makeProject = (settings: PrintSettings, withBack = true): PrintProject => ({
+  v: 1,
+  name: "Test deck",
+  cards: [{ id: "c1", name: "Sol Ring", count: 8, front: { src: "mpc", id: "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE", dpi: 1200 } }],
+  back: withBack ? { src: "yama", id: "magic-back", picked: true } : null,
+  settings,
+});
+
+let host: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+});
+
+const render = async (node: React.ReactNode) => {
+  await act(async () => root.render(node));
+};
+
+describe("SheetPreview WYSIWYG parity with PDF", () => {
+  it("turns a landscape hand-flip sheet to portrait and draws the exact PDF feed note, arrows and label", async () => {
+    const p = makeProject(scmLetter());
+    const g = grid(p.settings);
+    const placed = paginate(p.cards, p.settings, g)[0]!;
+    await render(<SheetPreview project={p} placed={placed} side="front" sheet={0} total={2} label="Sheet 1" made="2026-12-10" />);
+
+    const figure = host.querySelector<HTMLElement>("figure.pp-page")!;
+    expect(figure.dataset.portrait).toBe("true");
+    // Portrait aspect ratio: 215.9 / 279.4 (short side over long side).
+    expect(figure.style.aspectRatio).toBe("215.9 / 279.4");
+    const inner = host.querySelector<HTMLElement>(".pp-page-inner")!;
+    expect(inner.style.transform).toBe("rotate(-90deg)");
+
+    const texts = [...host.querySelectorAll(".pp-guides text")].map((t) => t.textContent);
+    expect(texts).toContain(`PAGE 2: ${HAND_NOTE}`);
+    expect(texts).toContain("Test deck, 2026-12-10, sheet 1 of 2, fronts, template letter-standard-v6, 3 marks");
+    // Two triangular feed arrows beside the hand-flip note.
+    expect(host.querySelectorAll(".pp-guides polygon")).toHaveLength(2);
+  });
+
+  it("hides the feed note and arrows when feedNotes is off or on backs, and restores clipped guide lines", async () => {
+    const withNote = makeProject({ ...DEFAULT_SETTINGS, flip: "hand", feedNotes: true });
+    const placed = paginate(withNote.cards, withNote.settings, grid(withNote.settings))[0]!;
+    await render(<SheetPreview project={withNote} placed={placed} side="front" sheet={0} total={1} label="Sheet 1" made="2026-12-10" />);
+    const textsOn = [...host.querySelectorAll(".pp-guides text")].map((t) => t.textContent);
+    expect(textsOn).toContain(`PAGE 2: ${HAND_NOTE}`);
+    expect(host.querySelectorAll(".pp-guides polygon")).toHaveLength(2);
+    const linesWithNote = host.querySelectorAll(".pp-guides line").length;
+
+    const withoutNote = makeProject({ ...DEFAULT_SETTINGS, flip: "hand", feedNotes: false });
+    await render(<SheetPreview project={withoutNote} placed={placed} side="front" sheet={0} total={1} label="Sheet 1" made="2026-12-10" />);
+    const textsOff = [...host.querySelectorAll(".pp-guides text")].map((t) => t.textContent);
+    expect(textsOff.some((t) => t?.includes("TURN THE SHEET"))).toBe(false);
+    expect(host.querySelectorAll(".pp-guides polygon")).toHaveLength(0);
+    // Turning off the feed note restores the bottom margin ticks that cleared its box.
+    expect(host.querySelectorAll(".pp-guides line").length).toBeGreaterThan(linesWithNote);
+
+    // Backs show the back label and never the front feed note or arrows.
+    await render(<SheetPreview project={withNote} placed={placed} side="back" sheet={0} total={1} label="Sheet 1 backs" made="2026-12-10" />);
+    const backTexts = [...host.querySelectorAll(".pp-guides text")].map((t) => t.textContent);
+    expect(backTexts).toContain("Test deck, 2026-12-10, sheet 1 of 1, backs, 3 × 3");
+    expect(backTexts.some((t) => t?.includes("TURN THE SHEET"))).toBe(false);
+    expect(host.querySelectorAll(".pp-guides polygon")).toHaveLength(0);
+  });
+
+  it("omits the feed note when the project has no backs", async () => {
+    const p = makeProject(scmLetter(), false);
+    const placed = paginate(p.cards, p.settings, grid(p.settings))[0]!;
+    await render(<SheetPreview project={p} placed={placed} side="front" sheet={0} total={1} label="Sheet 1" made="2026-12-10" />);
+    const texts = [...host.querySelectorAll(".pp-guides text")].map((t) => t.textContent);
+    expect(texts.some((t) => t?.includes("TURN THE SHEET"))).toBe(false);
+    expect(host.querySelectorAll(".pp-guides polygon")).toHaveLength(0);
+  });
+});

@@ -1,13 +1,28 @@
-// `/print/:id`: one print project. Cards on the left, the sheets as they'll print in the middle,
-// the layout on the right; every change saves a moment later and can be undone.
+// `/print/:id`: one print project. On a laptop or desktop, a viewport-locked workbench with no
+// outer page scroll: cards on the left, the exact PDF sheet preview in the middle, and five
+// focused layout tabs on the right; every change saves a moment later and can be undone.
 import { fmtDate } from "@yama/core";
 import type { MpcImage } from "@yama/core/plan";
-import { backsTurned, cleanSettings, grid, paginate, printProblem, settingForBack, type ImageRef, type PrintCard, type PrintProject, type PrintSettings } from "@yama/core/print";
+import {
+  backsTurned,
+  cleanSettings,
+  feedGuide,
+  grid,
+  paginate,
+  printProblem,
+  settingForBack,
+  turnedToPortrait,
+  type ImageRef,
+  type PrintCard,
+  type PrintProject,
+  type PrintSettings,
+} from "@yama/core/print";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { Link, useParams, useSearchParams } from "react-router";
 import { api, ApiError, type DeckView } from "../api";
 import { HelpPopover } from "../components/HelpPopover";
+import { SITE_FOOT } from "../components/siteFrame";
 import { ActionBar, BackLink, Button, EmptyState, ErrorText, Loading, PageHeader, Pager, Segmented, StatusPill } from "../components/ui";
 import { UnsavedPrompt } from "../unsaved";
 import { defaultsKey, getDefaults, listLog, logKey, profilesKey, projectKey, projectsKey, putDefaults, searchMpc, setStatus, type ProjectFull, type Status } from "./api";
@@ -42,6 +57,9 @@ const SHEET_ZOOMS: [number, string][] = [
   [3, "3×"],
 ];
 
+/** Width (px) at which Cards, Sheets and Layout sit side by side in three panes. */
+const WIDE_BUILDER_PX = 1060;
+
 /** Which side panels are shown, kept on this device (Bryan, 8 Dec 2026: "I want to collapse the main section easily"). */
 const PANELS_KEY = "yama.print.panels";
 type Panels = { cards: boolean; layout: boolean };
@@ -61,19 +79,11 @@ function keepPanels(p: Panels) {
   }
 }
 
-/** Closes every open section in the panel the button is in. */
-function closeSections(e: MouseEvent<HTMLElement>) {
-  e.currentTarget.closest(".pp-panel")?.querySelectorAll("details[open]").forEach((d) => ((d as HTMLDetailsElement).open = false));
-}
-
-/** A side panel's heading: its name, Close sections, and Hide. */
+/** A side panel's fixed heading: its name and Hide, sitting above the scrollable body. */
 function PanelHead({ title, onHide }: { title: string; onHide: () => void }) {
   return (
     <div className="pp-panel-head">
       <h2 className="pp-panel-title">{title}</h2>
-      <Button size="small" variant="quiet" onClick={closeSections} title="Close every open section in this panel">
-        Close sections
-      </Button>
       <Button size="small" variant="quiet" onClick={onHide} title={`Hide the ${title.toLowerCase()} panel; the sheet takes its room`}>
         Hide
       </Button>
@@ -89,7 +99,6 @@ export function PrintBuilder() {
 
 function Builder({ id }: { id: string }) {
   const [search, setSearch] = useSearchParams();
-  const navigate = useNavigate();
   const ed = useProjectEditor(id);
   const [side, setSide] = useState<"front" | "back">("front");
   const [sheet, setSheet] = useState(0);
@@ -97,6 +106,10 @@ function Builder({ id }: { id: string }) {
   const [exporting, setExporting] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [panels, setPanels] = useState<Panels>(storedPanels);
+  const [narrowPane, setNarrowPane] = useState<"cards" | "layout">("cards");
+  const [narrowHidden, setNarrowHidden] = useState(false);
+  const [wide, setWide] = useState(true);
+  const builderRef = useRef<HTMLElement>(null);
   const showPanel = (k: keyof Panels, on: boolean) =>
     setPanels((p) => {
       const next = { ...p, [k]: on };
@@ -111,6 +124,23 @@ function Builder({ id }: { id: string }) {
   const project = ed.project;
   const qc = useQueryClient();
   const [ready, setReady] = useState(false);
+
+  // Switch between three side-by-side panes and a tabbed side pane by the builder's own width,
+  // so toggling the laptop rail switches cleanly without burying Layout under 100 cards.
+  useLayoutEffect(() => {
+    const el = builderRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const sync = (w: number) => {
+      if (w > 0) setWide(w >= WIDE_BUILDER_PX);
+    };
+    sync(el.getBoundingClientRect().width);
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width ?? 0;
+      sync(w);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [!!project]);
 
   // Once a project opens, one MPC Autofill search for all its names, so changing a picture shows
   // the choices at once and the holo stamp pass has others to offer (searches are limited per
@@ -283,6 +313,10 @@ function Builder({ id }: { id: string }) {
   const pages = paginate(project.cards, s, g);
   const page = Math.min(sheet, Math.max(0, pages.length - 1));
   const placed = pages[page] ?? [];
+  const totalCopies = project.cards.reduce((n, c) => n + c.count, 0);
+  const portraitPdf = turnedToPortrait(g, s);
+  const sheetRatio = portraitPdf ? g.pageH / g.pageW : g.pageW / g.pageH;
+  const guide = !g.problem ? feedGuide(g, s) : null;
   const set = (f: (x: PrintSettings) => PrintSettings, group?: string) => ed.change((p) => ({ ...p, settings: cleanSettings(f(p.settings)) }), group ?? null);
   const hasUploads = project.cards.some((c) => c.front?.src === "upload" || c.back?.src === "upload") || project.back?.src === "upload";
 
@@ -330,189 +364,255 @@ function Builder({ id }: { id: string }) {
   // On the backs: a double-faced card's back face, a card's own back, or else the card back.
   const onPickSheet = (card: PrintCard, face: "front" | "back" | "cardBack") => (face === "cardBack" ? setPicking({ kind: "back", current: project.back }) : onPick(card, face));
 
-  return (
-    <main className="page pp-builder">
-      <BackLink to="/print" label="Back to print projects" text="Print proxies" />
-      <PageHeader
-        title={
-          <input
-            className="pp-name"
-            aria-label="Project name"
-            value={title ?? project.name}
-            maxLength={200}
-            onChange={(e) => {
-              setTitle(e.target.value);
-              const name = e.target.value.trim();
-              if (name) ed.change((p: PrintProject) => ({ ...p, name }), "name");
-            }}
-            onBlur={() => setTitle(null)}
-          />
-        }
-        sub={
-          <p className="small dim pp-status" role="status">
-            {SAVE_WORDS[ed.save]}. {VISIBILITY[ed.head.visibility]}. {project.cards.reduce((n, c) => n + c.count, 0)} cards.
-            {deckName.data ? (
-              <>
-                {" "}
-                Made from <Link to={`/decks/${ed.head.deck_id}`}>{deckName.data}</Link>.
-              </>
-            ) : null}
-            {printed && log.data?.last_printed ? (
-              <>
-                {" "}
-                <Link to="/print/log">
-                  Printed {printed} {printed === 1 ? "time" : "times"}
-                </Link>
-                , last {fmtDate(log.data.last_printed)}.
-              </>
-            ) : null}
-          </p>
-        }
-        actions={
-          <ActionBar>
-            <Segmented
-              label="Status"
-              value={(status.data?.status ?? ed.head.status) as Status}
-              options={[
-                ["in_progress", "In progress"],
-                ["done", "Done"],
-              ]}
-              onChange={(v) => status.mutate(v)}
-              disabled={status.isPending}
-              compact
-            />
-            <Button variant="quiet" size="small" disabled={!ed.canUndo} onClick={ed.undo} title="Undo (Ctrl or Cmd Z)">
-              Undo
+  const cardsBody = (
+    <div className="pp-panel-body pp-cards-body">
+      {/* The card back first, so it isn't below a hundred cards. */}
+      <div className="pp-back">
+        <span className="pp-line-pics">
+          <span className="pp-line-pic-wrap">
+            <Button className="pp-line-pic" onClick={() => setPicking({ kind: "back", current: project.back })} title="Change the card back">
+              <PrintImage image={project.back} name="Card back" />
             </Button>
-            <Button variant="quiet" size="small" disabled={!ed.canRedo} onClick={ed.redo} title="Redo (Shift Ctrl or Cmd Z)">
-              Redo
-            </Button>
-            <Button size="small" variant="quiet" disabled={ed.save === "saved" || ed.save === "saving" || ed.save === "conflict"} onClick={() => void ed.saveNow()} title="Yama saves each change a moment after it's made; this saves now">
-              {ed.save === "saved" ? "Saved" : ed.save === "saving" ? "Saving…" : "Save now"}
-            </Button>
-            <Button onClick={() => setSharing(true)}>Share</Button>
-            <Button variant="primary" disabled={!project.cards.length} onClick={() => setExporting(true)}>
-              Print
-            </Button>
-          </ActionBar>
-        }
-      />
-      {ed.save === "conflict" && (
-        <div className="pp-banner" role="alert">
-          <span>
-            <StatusPill tone="warn">Check</StatusPill> This project was changed in another tab or on another device since this copy loaded.
+            {project.back && <ZoomButton name="the card back" onClick={() => setLookBack(true)} className="is-small" />}
           </span>
-          <ActionBar>
-            <Button size="small" onClick={() => void ed.takeSaved()}>
-              Use the other version
-            </Button>
-            <Button size="small" variant="quiet" onClick={() => void ed.keepMine()}>
-              Keep mine
-            </Button>
-          </ActionBar>
+        </span>
+        <span className="pp-line-text">
+          <b>Card back</b>
+          <span className="small dim">{project.back ? sourceLine(project.back) : "None: backs print blank"}</span>
+          {backNote && (
+            <span className="small" role="status">
+              {backNote}
+            </span>
+          )}
+          {!!backError && <ErrorText error={backError} small />}
+        </span>
+      </div>
+      <CardsPanel project={project} change={ed.change} onPick={onPick} />
+    </div>
+  );
+
+  const sheetsPanel = (
+    <section className="pp-panel pp-panel-sheets" aria-label="Sheets" style={{ "--pp-ratio": sheetRatio, "--pp-sheet-zoom": sheetZoom } as CSSProperties}>
+      <div className="pp-sheet-bar">
+        <span className="help-heading">
+          <Segmented label="Side" value={side} options={[["front", "Fronts"], ["back", "Backs"]]} onChange={setSide} compact />
+          {side === "back" && (
+            <HelpPopover label="Backs on the sheet">
+              <p>
+                The backs are mirrored here as they print, so each lands behind its front
+                {backsTurned(g) ? ", and upside down: turning the sheet over its edge turns them the right way up" : ""}.
+              </p>
+              {guide && (
+                <p>
+                  <b>{guide.headline}.</b> {guide.detail}
+                </p>
+              )}
+            </HelpPopover>
+          )}
+        </span>
+        <Segmented label="Zoom" value={sheetZoom} options={SHEET_ZOOMS} onChange={setSheetZoom} compact />
+        {pages.length > 1 && <Pager label="Sheets" page={page + 1} pages={pages.length} onPrevious={page > 0 ? () => setSheet(page - 1) : undefined} onNext={page < pages.length - 1 ? () => setSheet(page + 1) : undefined} />}
+      </div>
+      {side === "back" && guide && <p className="small dim pp-sheet-cue">{guide.headline}</p>}
+      {printProblem(g, side === "front" ? "fronts" : "backs") ? (
+        <div className="pp-page-stage">
+          <EmptyState variant="boxed">{printProblem(g, side === "front" ? "fronts" : "backs")}</EmptyState>
+        </div>
+      ) : (
+        <div className={["pp-page-stage", sheetZoom > 1 && "is-zoomed"].filter(Boolean).join(" ")}>
+          <SheetPreview
+            project={project}
+            placed={placed}
+            side={side}
+            sheet={page}
+            total={Math.max(1, pages.length)}
+            onPick={onPickSheet}
+            size={sheetZoom > 1 ? "large" : "small"}
+            label={`Sheet ${page + 1} of ${Math.max(1, pages.length)}, ${side === "front" ? "fronts" : "backs, as they print"}`}
+          />
         </div>
       )}
-      {ed.save === "error" && (
-        <div className="pp-banner">
-          <ErrorText error={ed.saveError} retry={() => void ed.retrySave()} small />
-        </div>
-      )}
-      {deckBusy === true && <Loading small>Adding the deck's cards and finding their pictures…</Loading>}
-      {!!deckBusy && deckBusy !== true && <ErrorText error={deckBusy} small />}
-      {status.error && <ErrorText error={status.error} small />}
-      {stampNote && (
-        <p className="small dim" role="status">
-          {stampNote}
-        </p>
-      )}
+    </section>
+  );
+
+  return (
+    <main ref={builderRef} className="page pp-builder">
+      <div className="pp-top">
+        <BackLink to="/print" label="Back to print projects" text="Print proxies" />
+        <PageHeader
+          title={
+            <input
+              className="pp-name"
+              aria-label="Project name"
+              value={title ?? project.name}
+              maxLength={200}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                const name = e.target.value.trim();
+                if (name) ed.change((p: PrintProject) => ({ ...p, name }), "name");
+              }}
+              onBlur={() => setTitle(null)}
+            />
+          }
+          sub={
+            <p className="small dim pp-status" role="status">
+              {SAVE_WORDS[ed.save]}. {VISIBILITY[ed.head.visibility]}. {totalCopies} cards.
+              {deckName.data ? (
+                <>
+                  {" "}
+                  Made from <Link to={`/decks/${ed.head.deck_id}`}>{deckName.data}</Link>.
+                </>
+              ) : null}
+              {printed && log.data?.last_printed ? (
+                <>
+                  {" "}
+                  <Link to="/print/log">
+                    Printed {printed} {printed === 1 ? "time" : "times"}
+                  </Link>
+                  , last {fmtDate(log.data.last_printed)}.
+                </>
+              ) : null}
+            </p>
+          }
+          actions={
+            <ActionBar>
+              <Segmented
+                label="Status"
+                value={(status.data?.status ?? ed.head.status) as Status}
+                options={[
+                  ["in_progress", "In progress"],
+                  ["done", "Done"],
+                ]}
+                onChange={(v) => status.mutate(v)}
+                disabled={status.isPending}
+                compact
+              />
+              <Button variant="quiet" size="small" disabled={!ed.canUndo} onClick={ed.undo} title="Undo (Ctrl or Cmd Z)">
+                Undo
+              </Button>
+              <Button variant="quiet" size="small" disabled={!ed.canRedo} onClick={ed.redo} title="Redo (Shift Ctrl or Cmd Z)">
+                Redo
+              </Button>
+              <Button size="small" variant="quiet" disabled={ed.save === "saved" || ed.save === "saving" || ed.save === "conflict"} onClick={() => void ed.saveNow()} title="Yama saves each change a moment after it's made; this saves now">
+                {ed.save === "saved" ? "Saved" : ed.save === "saving" ? "Saving…" : "Save now"}
+              </Button>
+              <Button onClick={() => setSharing(true)}>Share</Button>
+              <Button variant="primary" disabled={!project.cards.length} onClick={() => setExporting(true)}>
+                Print
+              </Button>
+            </ActionBar>
+          }
+        />
+        {ed.save === "conflict" && (
+          <div className="pp-banner" role="alert">
+            <span>
+              <StatusPill tone="warn">Check</StatusPill> This project was changed in another tab or on another device since this copy loaded.
+            </span>
+            <ActionBar>
+              <Button size="small" onClick={() => void ed.takeSaved()}>
+                Use the other version
+              </Button>
+              <Button size="small" variant="quiet" onClick={() => void ed.keepMine()}>
+                Keep mine
+              </Button>
+            </ActionBar>
+          </div>
+        )}
+        {ed.save === "error" && (
+          <div className="pp-banner">
+            <ErrorText error={ed.saveError} retry={() => void ed.retrySave()} small />
+          </div>
+        )}
+        {deckBusy === true && <Loading small>Adding the deck's cards and finding their pictures…</Loading>}
+        {!!deckBusy && deckBusy !== true && <ErrorText error={deckBusy} small />}
+        {status.error && <ErrorText error={status.error} small />}
+        {stampNote && (
+          <p className="small dim pp-stamp-note" role="status">
+            {stampNote}
+          </p>
+        )}
+      </div>
       {(ed.save === "error" || ed.save === "conflict") && <UnsavedPrompt guard={ed.guard} what="this project's changes (they couldn't be saved)" />}
 
-      {/* Left, middle, right on a wide screen: the cards, the sheet, the layout (print.css). */}
-      <div className={["pp-workspace pp-workspace-edit", !panels.cards && "no-cards", !panels.layout && "no-layout"].filter(Boolean).join(" ")}>
-        <div className="pp-side pp-side-start">
-          {panels.cards ? (
-            <section className="pp-panel pp-panel-cards" aria-label="Cards">
-              <PanelHead title="Cards" onHide={() => showPanel("cards", false)} />
-              {/* The card back first, so it isn't below a hundred cards. */}
-              <div className="pp-back">
-                <span className="pp-line-pics">
-                  <span className="pp-line-pic-wrap">
-                    <Button className="pp-line-pic" onClick={() => setPicking({ kind: "back", current: project.back })} title="Change the card back">
-                      <PrintImage image={project.back} name="Card back" />
-                    </Button>
-                    {project.back && <ZoomButton name="the card back" onClick={() => setLookBack(true)} className="is-small" />}
-                  </span>
-                </span>
-                <span className="pp-line-text">
-                  <b>Card back</b>
-                  <span className="small dim">{project.back ? sourceLine(project.back) : "None: backs print blank"}</span>
-                  {backNote && (
-                    <span className="small" role="status">
-                      {backNote}
-                    </span>
-                  )}
-                  {!!backError && <ErrorText error={backError} small />}
-                </span>
-              </div>
-              <CardsPanel project={project} change={ed.change} onPick={onPick} />
-            </section>
-          ) : (
-            <Button className="pp-panel-stub" onClick={() => showPanel("cards", true)} title="Show the cards panel">
-              Cards ({project.cards.reduce((n, c) => n + c.count, 0)})
-            </Button>
-          )}
-        </div>
-
-        <section className="pp-panel pp-panel-sheets" aria-label="Sheets" style={{ "--pp-ratio": g.pageW / g.pageH, "--pp-sheet-zoom": sheetZoom } as CSSProperties}>
-          <div className="pp-sheet-bar">
-            <span className="help-heading">
-              <Segmented label="Side" value={side} options={[["front", "Fronts"], ["back", "Backs"]]} onChange={setSide} compact />
-              {side === "back" && (
-                <HelpPopover label="Backs on the sheet">
-                  <p>
-                    The backs are mirrored here as they print, so each lands behind its front
-                    {backsTurned(g) ? ", and upside down: turning the sheet over its edge turns them the right way up" : ""}.{" "}
-                    {s.flip === "hand"
-                      ? "Turn the printed sheet over and put the other end into the printer first."
-                      : `With no duplex printer, put the printed sheet back turned over its ${s.flip} edge.`}
-                  </p>
-                </HelpPopover>
-              )}
-            </span>
-            <Segmented label="Zoom" value={sheetZoom} options={SHEET_ZOOMS} onChange={setSheetZoom} compact />
-            {pages.length > 1 && <Pager label="Sheets" page={page + 1} pages={pages.length} onPrevious={page > 0 ? () => setSheet(page - 1) : undefined} onNext={page < pages.length - 1 ? () => setSheet(page + 1) : undefined} />}
+      {wide ? (
+        <div className={["pp-workspace pp-workspace-edit is-wide", !panels.cards && "no-cards", !panels.layout && "no-layout"].filter(Boolean).join(" ")}>
+          <div className="pp-side pp-side-start">
+            {panels.cards ? (
+              <section className="pp-panel pp-panel-cards" aria-label="Cards">
+                <PanelHead title="Cards" onHide={() => showPanel("cards", false)} />
+                {cardsBody}
+              </section>
+            ) : (
+              <Button className="pp-panel-stub" onClick={() => showPanel("cards", true)} title="Show the cards panel">
+                Cards ({totalCopies})
+              </Button>
+            )}
           </div>
-          {printProblem(g, side === "front" ? "fronts" : "backs") ? (
-            <EmptyState variant="boxed">{printProblem(g, side === "front" ? "fronts" : "backs")}</EmptyState>
-          ) : (
-            <div className={["pp-page-scroll", sheetZoom > 1 && "is-zoomed"].filter(Boolean).join(" ")}>
-              <SheetPreview project={project} placed={placed} side={side} onPick={onPickSheet} size={sheetZoom > 1 ? "large" : "small"} label={`Sheet ${page + 1} of ${Math.max(1, pages.length)}, ${side === "front" ? "fronts" : "backs, as they print"}`} />
-            </div>
-          )}
-        </section>
 
-        <div className="pp-side pp-side-end">
-          {panels.layout ? (
-            <section className="pp-panel pp-panel-layout" aria-label="Layout">
-              <PanelHead title="Layout" onHide={() => showPanel("layout", false)} />
-              <LayoutPanel settings={s} set={set} project={project} />
-            </section>
-          ) : (
-            <Button className="pp-panel-stub" onClick={() => showPanel("layout", true)} title="Show the layout panel">
-              Layout
-            </Button>
-          )}
+          {sheetsPanel}
+
+          <div className="pp-side pp-side-end">
+            {panels.layout ? (
+              <section className="pp-panel pp-panel-layout" aria-label="Layout">
+                <PanelHead title="Layout" onHide={() => showPanel("layout", false)} />
+                <LayoutPanel settings={s} set={set} project={project} />
+              </section>
+            ) : (
+              <Button className="pp-panel-stub" onClick={() => showPanel("layout", true)} title="Show the layout panel">
+                Layout
+              </Button>
+            )}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className={["pp-workspace pp-workspace-edit is-compact", narrowHidden && "no-side"].filter(Boolean).join(" ")}>
+          <div className="pp-side pp-side-start">
+            {narrowHidden ? (
+              <Button className="pp-panel-stub" onClick={() => setNarrowHidden(false)} title="Show cards and layout">
+                Cards and Layout
+              </Button>
+            ) : (
+              <section className={["pp-panel", narrowPane === "cards" ? "pp-panel-cards" : "pp-panel-layout"].join(" ")} aria-label={narrowPane === "cards" ? "Cards" : "Layout"}>
+                <div className="pp-panel-head">
+                  <Segmented
+                    label="Side panel"
+                    value={narrowPane}
+                    options={[
+                      ["cards", `Cards (${totalCopies})`],
+                      ["layout", "Layout"],
+                    ]}
+                    onChange={setNarrowPane}
+                    compact
+                  />
+                  <Button size="small" variant="quiet" className="pp-compact-hide" onClick={() => setNarrowHidden(true)} title="Hide the side panel; the sheet takes its room">
+                    Hide
+                  </Button>
+                </div>
+                {narrowPane === "cards" ? cardsBody : <LayoutPanel settings={s} set={set} project={project} />}
+              </section>
+            )}
+          </div>
+
+          {sheetsPanel}
+        </div>
+      )}
 
       {picking && <ArtPicker target={picking} onPick={pick} onClose={() => setPicking(null)} settings={s} />}
       {lookBack && project.back && <ZoomDialog image={project.back} name="Card back" onClose={() => setLookBack(false)} />}
       {exporting && <ExportDialog project={project} projectId={id} onClose={() => setExporting(false)} />}
       {sharing && <ShareDialog head={ed.head} hasUploads={hasUploads} onClose={() => setSharing(false)} saveNow={ed.saveNow} version={ed.version} />}
-      <p className="small dim pp-credit">
-        Pictures from <a href="https://mpcfill.com" rel="noreferrer" target="_blank">MPC Autofill</a>, a community index of print-ready card images (most rebuilt from clean frames and art, each named with its maker), and Scryfall. Yama stores none
-        of them. Proxies are for playing, not for selling. <Button variant="quiet" size="small" onClick={() => navigate("/print")}>All projects</Button>
-      </p>
+      <footer className="small dim pp-credit">
+        <span>
+          Pictures from <a href="https://mpcfill.com" rel="noreferrer" target="_blank">MPC Autofill</a> and Scryfall. Proxies are for playing, not for selling. Unofficial fan software, not endorsed by Wizards of the Coast.
+        </span>
+        <span className="pp-credit-links">
+          {SITE_FOOT.map(([href, label]) => (
+            <a key={href} href={href}>
+              {label}
+            </a>
+          ))}
+        </span>
+      </footer>
     </main>
   );
 }

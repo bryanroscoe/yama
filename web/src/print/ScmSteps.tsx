@@ -113,9 +113,13 @@ export function ScmSteps({ s }: { s: PrintSettings }) {
         Test Cut doesn't read the marks, so try it on a dry scrap of the same paper: raise the force or add a pass until the shape drops out cleanly{cut ? "" : ", and note the settings under Cutting machine"}.
       </li>
       <li>
-        If a cut doesn't go through, change one thing at a time, in this order: lower the speed to 3; then 2 passes, or 3 if that's still short; then raise the force. Cuts that
-        miss in the same spots every time mean the sheet is lifting or the mat isn't gripping there; misses in random spots call for more force. Note each try, and whether it
-        went through, in the print log.
+        If a cut doesn't go through, change one thing at a time, in this order: lower the speed to 3; then 2 passes, or 3 if that's still short; then raise the force (and blade
+        depth 5 to 6 for thick card stock). Cuts that miss in the same spots every time mean the sheet is lifting or the mat isn't gripping there; misses in random spots call for
+        more force. Note each try, and whether it went through, in the print log.
+      </li>
+      <li>
+        To lift cards off a sticky mat without tearing the card stock, flip the mat face-down on the table and peel the mat away from the cards, curling the mat instead of the
+        cards. On a Cameo 5 Alpha, Silhouette's Electrostatic Mat holds card stock with no adhesive (choose it in Studio's Page Setup).
       </li>
       <li>
         Send. Watch the scan: if Studio says it couldn't find a mark, or offers to cut anyway, cancel, as a cut after a failed read lands in the wrong place. If a mark still
