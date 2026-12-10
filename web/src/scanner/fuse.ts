@@ -127,16 +127,19 @@ export type LockRule = "sure" | "leads" | "twice" | "title" | "text";
  * The frames out of the latest LEAD_WINDOW one card has led every other card, frame by frame. By
  * card, not artwork: with the set lock the best match can swap between the card's in-set and
  * outside artworks, and a run that started again on each swap would wait for ever with no title
- * read. `step(null)` is a frame read where no card led (a wobble); `reset` is the card gone, held
- * or no longer read at rest, which starts it again.
+ * read. `step(null, top)` is a frame read where no card led: a wobble when its best match (`top`)
+ * is the same card (or there's none), but another card on top starts the count again, leading or
+ * not (a guarded card, a close rival: review of #278). `reset` is the card gone, held or no longer
+ * read at rest, which starts it again too.
  */
 export class LeadRun {
   private recent: (string | null)[] = [];
   /** Whether the latest frames had one leading frame missed between leading ones (for the record). */
   gap = false;
   /** This frame's leading card (its name), or null when no card leads: how many of the latest frames it has led (0 with none). */
-  step(leader: string | null): number {
-    if (leader !== null && this.recent.some((c) => c !== null && !sameCard(c, leader))) this.recent = [];
+  step(leader: string | null, top: string | null = leader): number {
+    const card = leader ?? top;
+    if (card !== null && this.recent.some((c) => c !== null && !sameCard(c, card))) this.recent = [];
     this.recent.push(leader);
     if (this.recent.length > LEAD_WINDOW) this.recent.shift();
     if (leader === null) return 0;

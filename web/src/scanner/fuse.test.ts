@@ -171,6 +171,19 @@ describe("art that leads every other card", () => {
     expect(artDecides(0.7, 1, 1)).toBe("leads");
   });
 
+  it("starts again when another card tops a frame between, even without leading (review of #278)", () => {
+    const run = new LeadRun();
+    run.step("Sol Ring");
+    // A guarded card (or a close rival) on top, not leading: not a wobble of Sol Ring's.
+    expect(run.step(null, "Mind Stone")).toBe(0);
+    expect(artDecides(0.7, run.step("Sol Ring"))).toBeNull();
+    // A frame whose best match is Sol Ring itself, short of leading, is the wobble the window forgives.
+    run.reset();
+    run.step("Sol Ring");
+    run.step(null, "Sol Ring");
+    expect(artDecides(0.7, run.step("Sol Ring"))).toBe("leads");
+  });
+
   it("never settles two cards taking turns: another card leading starts the count again (wrong-lock guard)", () => {
     const run = new LeadRun();
     run.step("Sol Ring");

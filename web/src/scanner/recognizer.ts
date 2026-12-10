@@ -12,7 +12,7 @@ import { isCardBack } from "./cardBack";
 import { artGlareRead, type GlareRead } from "./glare";
 import { cardSheen, type Sheen } from "./foil";
 import { cardShaped } from "./cardShape";
-import { ART_SURE, artLead, LEAD_MARGIN, leads, sameCard } from "./fuse";
+import { ART_SURE, artLead, LEAD_MARGIN, leads, PROXY_LEAD_FLOOR, sameCard } from "./fuse";
 import { meanEmbedding, ViewMemory, viewsAgree } from "./views";
 import { cardThumb, frameSharpness } from "./gateFrame";
 import { fromBase64, galleryOf, readGallery, upTo, type Gallery } from "./gallery";
@@ -650,7 +650,8 @@ export async function createRecognizer(
   const views = new ViewMemory();
   const viewsOf = async (quad: Quad, got: MatchRead): Promise<Recognition["views"]> => {
     const top = got.matches[0];
-    if (got.pool || !top || top.score >= ART_SURE || leads(top.score, artLead(got.matches))) {
+    // (Clean at the lowest floor the scanner may lock at, a proxy's: never averaged in.)
+    if (got.pool || !top || top.score >= ART_SURE || leads(top.score, artLead(got.matches), PROXY_LEAD_FLOOR)) {
       views.clear();
       return undefined;
     }
@@ -698,7 +699,11 @@ export async function createRecognizer(
   const locate = async (frame: RgbaImage, handed?: Handed): Promise<Located> => {
     const t0 = now();
     const { fine, inView } = handed ? { fine: { quad: handed.quad!, vote: handed.upright ?? (handed.quad ? 1 : 0) }, inView: !!handed.quad } : await find(frame);
-    if (!inView) return { quad: null, upright: fine.vote, detectMs: now() - t0 };
+    // (The view empty: the views kept are of a card that's gone. The placement gate reads only here between its reads.)
+    if (!inView) {
+      views.clear();
+      return { quad: null, upright: fine.vote, detectMs: now() - t0 };
+    }
     const back = isCardBack(frame, fine.quad);
     return { quad: fine.quad, upright: fine.vote, ...(back ? { back } : {}), sharpness: frameSharpness(frame, fine.quad), thumb: cardThumb(frame, fine.quad), detectMs: now() - t0 };
   };
@@ -817,6 +822,8 @@ export async function createRecognizer(
       }
       const old = embed;
       embed = next;
+      // Another model's embeddings aren't to be averaged with this one's.
+      views.clear();
       // A frame already being matched may still be running the old one: let it finish first.
       setTimeout(() => void old.release?.().catch(() => undefined), 5000);
     },

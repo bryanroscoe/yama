@@ -36,7 +36,7 @@ const bundle = (): BundleInfo => ({
  * and `views` the mean of the views from the frame with that number on (null: none offered).
  */
 type M = { name: "signet" | "stone"; score: number };
-const cam = vi.hoisted(() => ({ card: "signet" as "signet" | "other" | "none", printings: 3, ill: 0, frames: [] as { name: "signet" | "stone"; score: number }[][], views: null as { from: number; matches: { name: "signet" | "stone"; score: number }[] } | null, n: 0 }));
+const cam = vi.hoisted(() => ({ card: "signet" as "signet" | "other" | "none", printings: 3, ill: 0, frames: [] as { name: "signet" | "stone"; score: number }[][], views: null as { from: number; to?: number; matches: { name: "signet" | "stone"; score: number }[] } | null, n: 0 }));
 
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
@@ -71,7 +71,7 @@ vi.mock("./artClient", async (original) => ({
         onSeen?.(QUAD);
         const i = cam.n++;
         const matches = (cam.frames[Math.min(i, cam.frames.length - 1)] ?? []).map(card);
-        const views = cam.views && i >= cam.views.from ? { matches: cam.views.matches.map(card), n: Math.min(5, i + 1) } : undefined;
+        const views = cam.views && i >= cam.views.from && i <= (cam.views.to ?? Infinity) ? { matches: cam.views.matches.map(card), n: Math.min(5, i + 1) } : undefined;
         return { quad: QUAD, upright: 1, matches, ...(views ? { views } : {}), timings: { detectMs: 1, embedMs: 1, totalMs: 2 } };
       },
       locate: async () => {
@@ -185,6 +185,15 @@ describe("glare quick wins on the live camera", { timeout: 20_000 }, () => {
     cam.views = { from: 2, matches: [sig(0.74), stone(0.54)] };
     act(() => root.render(<ScannerView onAccept={async () => true} />));
     await until(() => (named() ? true : null), "the card named from its views");
+  });
+
+  it("asks the mean to lead on two frames in a row, as one frame's lead must", async () => {
+    cam.frames = [[sig(0.6), stone(0.57)]];
+    // A leading mean on one frame only (frame 2), then none.
+    cam.views = { from: 2, to: 2, matches: [sig(0.74), stone(0.54)] };
+    act(() => root.render(<ScannerView onAccept={async () => true} />));
+    await until(() => (cam.n > 6 ? true : null), "several frames read", 600);
+    expect(chip()).not.toContain("Arcane Signet");
   });
 
   it("holds the mean to one frame's lead rule: a mean that doesn't lead names nothing (wrong-card guard)", async () => {

@@ -36,11 +36,12 @@ export const ARTGLARE_HOT = 235;
 /** A point whose brightest channel (3 × 3 mean) reaches this is blown out: clipped in at least one channel. */
 export const ARTGLARE_CLIP = 242;
 /**
- * ...when it's also at least this bright (luminance): a saturated red or blue in the art can fill
- * one channel without any glare on it (pure red is 76). Not in the audit's rule [inferred]; foil
- * glare that clips a channel is far brighter than this.
+ * ...when its dimmest channel is also at least this bright: glare is near white, so a saturated
+ * red, blue, yellow or cyan in the art (fire, sun, sky) fills a channel without counting. Not in
+ * the audit's rule [inferred] (review of #278: a luminance floor still counted yellow and cyan);
+ * a foil's cyan-white glare (200, 240, 252) keeps all three channels high.
  */
-export const ARTGLARE_CLIP_LUMA = 170;
+export const ARTGLARE_CLIP_MIN = 150;
 /** Haze: a point between these (luminance; the audit's haze sat about 140 to 210, brighter is the art's own whites)... */
 export const HAZE_MIN = 140;
 export const HAZE_MAX = 210;
@@ -108,7 +109,7 @@ export function artGlareRead(img: RgbaImage, quad: Quad): GlareRead {
         }
       const p = j * GX + i;
       lum[p] = (0.299 * r + 0.587 * g + 0.114 * bl) / 9;
-      clipped[p] = Math.max(r, g, bl) / 9 >= ARTGLARE_CLIP && lum[p]! >= ARTGLARE_CLIP_LUMA ? 1 : 0;
+      clipped[p] = Math.max(r, g, bl) / 9 >= ARTGLARE_CLIP && Math.min(r, g, bl) / 9 >= ARTGLARE_CLIP_MIN ? 1 : 0;
       flat[p] = hi - lo <= HAZE_FLAT ? 1 : 0;
     }
   }

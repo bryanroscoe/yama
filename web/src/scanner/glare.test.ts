@@ -85,6 +85,11 @@ describe("glare the luminance rule missed (Dec 2026 audit)", () => {
     expect(artGlare(red.img, red.quad)).toBe(0);
     const blue = rgbFrame((u, v) => (v > 0.11 && v < 0.56 ? [30, 60, 255] : base(u, v)));
     expect(artGlare(blue.img, blue.quad)).toBe(0);
+    // Fire and sky: saturated yellow (luminance 226) and cyan (179) aren't glare either.
+    const yellow = rgbFrame((u, v) => (v > 0.11 && v < 0.56 ? [255, 250, 10] : base(u, v)));
+    expect(artGlare(yellow.img, yellow.quad)).toBe(0);
+    const cyan = rgbFrame((u, v) => (v > 0.11 && v < 0.56 ? [20, 255, 250] : base(u, v)));
+    expect(artGlare(cyan.img, cyan.quad)).toBe(0);
   });
 
   it("counts a sleeve's flat milky haze over dark art, but not detail in it or haze on light art", () => {

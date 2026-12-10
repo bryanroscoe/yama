@@ -37,7 +37,14 @@ describe("several views of one card (views.ts)", () => {
     // A frame that settled by itself, or the card gone, clears it.
     m.clear();
     expect(m.size).toBe(0);
+    // The same card read the other way up (matchAt's half turn): another view, not averaged with these.
+    m.clear();
+    const q = rectQuad(0, 100, 300, 419);
+    m.add({ ...view(0, [1, 0]), quad: q });
+    m.add({ ...view(0, [1, 0]), quad: [q[2], q[3], q[0], q[1]] });
+    expect(m.size).toBe(1);
     // Another embedding shape (another art model) starts again too.
+    m.clear();
     m.add(view(0, [1, 0]));
     m.add(view(0, [1, 0, 0, 0], ["Sol Ring"], 2));
     expect(m.size).toBe(1);

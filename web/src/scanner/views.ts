@@ -40,6 +40,11 @@ export function sameTrack(a: Quad, b: Quad): boolean {
   return Math.hypot(ax - bx, ay - by) <= TRACK_MOVE * Math.max(sa, sb) && ratio <= TRACK_SIZE;
 }
 
+/** Whether two outlines of one card start from the same corner (read the same way up): their first corners nearer than their opposite ones. */
+export function sameWayUp(a: Quad, b: Quad): boolean {
+  return Math.hypot(a[0][0] - b[0][0], a[0][1] - b[0][1]) < Math.hypot(a[0][0] - b[2][0], a[0][1] - b[2][1]);
+}
+
 /**
  * The mean of these embeddings, row by row: each row L2-normalised first, rows a view left empty
  * (a cut it didn't embed) left out, and the mean normalised again. Rows empty in every view stay empty.
@@ -76,7 +81,8 @@ export class ViewMemory {
 
   add(view: ArtView): ArtView[] | null {
     const last = this.views[this.views.length - 1];
-    if (last && (!sameTrack(last.quad, view.quad) || last.rows !== view.rows || last.dim !== view.dim)) this.views = [];
+    // (Read the other way up, its corners start from the other end: another view, not this one's.)
+    if (last && (!sameTrack(last.quad, view.quad) || !sameWayUp(last.quad, view.quad) || last.rows !== view.rows || last.dim !== view.dim)) this.views = [];
     this.views.push(view);
     if (this.views.length > VIEW_MAX) this.views.shift();
     return this.views.length >= VIEW_MIN ? [...this.views] : null;

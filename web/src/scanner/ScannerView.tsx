@@ -69,7 +69,7 @@ import { createServerCatalog } from "./serverCatalog";
 import { availableEngines, createScannerOcr, ENGINE_LABEL, engineOrder, plannedEngine, type OcrChoice, type ScannerOcr } from "./ocrEngine";
 import { HeldRead, type HeldVerdict } from "./heldRead";
 import { BARE_AGAINST_WEAK, Evidence, expectedOf, finishMarks, lineFinish, progressLine, proofOf, weakOnly, type FinishMark, type MarkVotes } from "./evidence";
-import { artDecides, artHas, artLead, fuseTitle, LEAD_FLOOR, LEAD_MARGIN, LeadRun, leads, needsTitle, PROXY_LEAD_FLOOR, titleRead, type Fused, type LockRule } from "./fuse";
+import { artDecides, artHas, artLead, fuseTitle, LEAD_FLOOR, LEAD_FRAMES, LEAD_MARGIN, LeadRun, leads, needsTitle, PROXY_LEAD_FLOOR, titleRead, type Fused, type LockRule } from "./fuse";
 import { worthReading } from "./quality";
 import { pickHeldQuad, sameHeldCard } from "./heldCard";
 import { VersionLine } from "../version";
@@ -3243,6 +3243,8 @@ function ScannerScreen({
     let seenQuad: Quad | null = null;
     /** The latest frames one card has led every other card on (fuse.ts, LEAD_FRAMES of LEAD_WINDOW). */
     const leadRun = new LeadRun();
+    /** The card the views' mean (views.ts) led on, frames in a row: it must lead on two (review of #278). */
+    let viewRun: { name: string; frames: number } | null = null;
     setStatus(mode === "art" ? WAITING : "Line the card up with the frame");
     const next = (ms: number) => {
       if (!stop) timer = setTimeout(tick, ms);
@@ -3348,7 +3350,10 @@ function ScannerScreen({
                 lastText.current = undefined;
               }
               // A lead counts over reads in a row of one card at rest: anything else between ends it.
-              if (d.kind !== "steadying" && d.kind !== "reading") leadRun.reset();
+              if (d.kind !== "steadying" && d.kind !== "reading") {
+                leadRun.reset();
+                viewRun = null;
+              }
               const holding = !!blocked.current || !!blockedName.current;
               // The card just added or filed, latched where it lies: not one being named (going wide
               // waits). Another card latched in its place (a foil laid over it, unnamed) still is.
@@ -3445,6 +3450,7 @@ function ScannerScreen({
             stuckShot.current = null;
             setStuck(null);
             leadRun.reset();
+            viewRun = null;
             setStatus(blocked.current || blockedName.current ? NEXT : WAITING);
             return next(60);
           }
@@ -3496,6 +3502,7 @@ function ScannerScreen({
             notSeeking();
             if (gateRead) gateRead.held = true;
             leadRun.reset();
+            viewRun = null;
             if (filedName.current) filedArts.current.add(top.index);
             setStatus(NEXT);
             return next(HELD_PASS_MS);
@@ -3521,7 +3528,7 @@ function ScannerScreen({
           const floor = finishRef.current === "proxy" && !identityOnly ? PROXY_LEAD_FLOOR : LEAD_FLOOR;
           const leading = leadOn && !artUnknown && artMayName && leadCounts({ locked: !!locked, share: leadShare() }) && !blockedName.current && leads(top.score, lead, floor);
           // (With the gate too: a lead settles on its second read in a row, 50 ms after the first.)
-          const leadFrames = leadRun.step(leading ? top.name : null);
+          const leadFrames = leadRun.step(leading ? top.name : null, top.name);
           // A card being read to name it (a struggle, if it goes on: going wide, the glare said and the
           // flashlight on), or a back, which isn't. Art that's sure or leads may name it on this
           // pass: no stepping out under it.
@@ -3552,17 +3559,23 @@ function ScannerScreen({
           // and only where one frame's lead could (no set lock, art the scanner may name by, no
           // card held by its name, not the card just filed, no guarded match, no lookalike when only
           // the card matters). The recognizer only offers a mean every view's own matches agree on.
+          // The mean must lead on two frames in a row, as one frame's lead must (LEAD_FRAMES; review
+          // of #278: one mean is several views of the card, but of a card the index lacks too).
           const viewed = !leading && !locked && leadOn && !artUnknown && artMayName && !faceDown && !blockedName.current ? r.views : undefined;
           const viewTop = viewed?.matches[0];
-          if (
-            viewed &&
-            viewTop &&
+          const viewLeads =
+            !!viewed &&
+            !!viewTop &&
             !isHeld(viewTop.name) &&
             !(gated && gate.suppresses(viewTop.name, performance.now())) &&
             !requiresArtTitle(viewTop) &&
             leads(viewTop.score, artLead(viewed.matches), floor) &&
-            !(identityOnly && lookalikes(viewed.matches, viewTop).length > 0)
-          ) {
+            !(identityOnly && lookalikes(viewed.matches, viewTop).length > 0);
+          viewRun = viewLeads ? { name: viewTop!.name, frames: viewRun && sameCardName(viewRun.name, viewTop!.name) ? viewRun.frames + 1 : 1 } : null;
+          if (viewed && viewTop && viewRun && viewRun.frames >= LEAD_FRAMES) {
+            viewRun = null;
+            // The gate latches the card named, not this frame's best match (review of #278).
+            if (gateRead) gateRead.key = viewTop.name;
             const view = keepsView ? await camSrc().around(toVideo(r.quad), hiCanvasRef.current, side) : null;
             if (stop) return;
             scanCtx.current = { ...artNote, top: Math.round(viewTop.score * 1000) / 1000, lead: Math.round(artLead(viewed.matches) * 1000) / 1000, lock: "leads", views: viewed.n };
