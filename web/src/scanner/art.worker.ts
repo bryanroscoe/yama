@@ -5,7 +5,7 @@
 
 import * as ort from "onnxruntime-web/wasm";
 import wasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
-import { createRecognizer, parseArts, parseSupplement, poolIndices, type Art, type BundleConstants, type OrtLike, type Recognizer, type Accelerate, type Session, type RemoteEmbed, type Supplement } from "./recognizer";
+import { createRecognizer, parseArts, parseSupplement, poolIndices, type AccelRole, type Art, type ArtSpace, type BundleConstants, type OrtLike, type Recognizer, type Accelerate, type Session, type RemoteEmbed, type Supplement } from "./recognizer";
 import type { ArtWorkerReply, ArtWorkerRequest, BundleInfo, EmbedFile } from "./artClient";
 import { isStale, namedPaths } from "./bundleCache";
 import { leadingCard, LookFrames, lookTops } from "./look";
@@ -14,6 +14,7 @@ import { speedCards } from "./speed";
 import { mpcModel, parseMpc, type MpcExpect, type MpcSet } from "./mpc";
 import { accelerate, CPU_ONLY_REASON, ENGINE_WASM, ENGINE_WEBGPU, type AccelReport, type GpuOrt, type SessionLike, type WebAccel } from "./accel";
 import { loadGpuOrt } from "./gpuRuntime";
+import { readGalleryV2, type GalleryV2 } from "./galleryV2";
 
 ort.env.wasm.wasmPaths = { wasm: wasmUrl };
 ort.env.wasm.numThreads = 1;
@@ -38,6 +39,33 @@ function applyPersonal() {
 let arts: Art[] = [];
 /** The bundle's own gallery (without the supplement), for the speed test's cards. */
 let bundleArts: Art[] = [];
+/** The bundle's gallery and the supplement's rows: what a bundle art model's matches number. */
+let bundleAndSupplement: Art[] = [];
+/** The v2 gallery last read, by its URL and pinned SHA-256: every v2 tier shares it, so a switch between tiers reads it once. */
+let v2Gallery: { url: string; sha256: string | null; gallery: GalleryV2 } | null = null;
+
+/**
+ * A v2 art model's space (recognizer.ts `ArtSpace`): its gallery, read once, and its accurate tier's
+ * graph when it escalates (dropped if optional escalation download fails). Null for a model of the bundle's gallery.
+ */
+async function spaceFor(embedFile: EmbedFile, base: string, onProgress?: (l: number, t: number) => void): Promise<ArtSpace | null> {
+  if (!embedFile.gallery) return null;
+  const url = new URL(embedFile.gallery.url, base || self.location.origin).href;
+  const sha256 = embedFile.gallery.sha256 ?? null;
+  if (v2Gallery?.url !== url || v2Gallery.sha256 !== sha256) {
+    v2Gallery = { url, sha256, gallery: readGalleryV2(await file(url, embedFile.gallery.bytes, onProgress ?? (() => undefined), sha256)) };
+  }
+  const up = embedFile.escalate;
+  let escalate: ArtSpace["escalate"] = null;
+  if (up) {
+    try {
+      escalate = { graph: await file(new URL(up.url, base || self.location.origin).href, up.bytes, () => undefined), calibration: up.calibration };
+    } catch (e) {
+      console.warn("The scanner's escalation model didn't load", e);
+    }
+  }
+  return { gallery: v2Gallery.gallery, calibration: embedFile.calibration ?? [1, 0], escalate };
+}
 const reply = (m: ArtWorkerReply, transfer: Transferable[] = []) => (self as DedicatedWorkerGlobalScope).postMessage(m, transfer);
 /** Art reads asked of the page (the app reads them), by request number. */
 const remoteWaiting = new Map<number, { resolve: (r: Awaited<ReturnType<RemoteEmbed>>) => void; reject: (e: Error) => void }>();
@@ -51,7 +79,9 @@ const accel: WebAccel = { detector: null, embed: null };
 /** Candidate report staged during a model switch until output validation accepts it. */
 let switchingRole: "detector" | "embed" | null = null;
 let stagedReport: AccelReport | null = null;
-const stageOrCommit = (role: "detector" | "embed", report: AccelReport) => {
+const stageOrCommit = (role: AccelRole, report: AccelReport) => {
+  // Escalation uses the accurate tier privately; keep the primary model's accelerator report intact.
+  if (role === "escalate") return;
   if (switchingRole === role) stagedReport = report;
   else accel[role] = report;
 };
@@ -83,7 +113,7 @@ const accelerateHook: Accelerate = async (role, cpu, graph, warm) => {
       geometry: role === "detector",
       // A session that hands back to the CPU later: the page hears at once, for Scan settings and timing records.
       onChange: (r) => {
-        if (accel[role] === r) reply({ type: "accel-changed", accel: accelNow() });
+        if (role !== "escalate" && accel[role] === r) reply({ type: "accel-changed", accel: accelNow() });
       },
     });
     stageOrCommit(role, report);
@@ -155,7 +185,11 @@ async function load(info: BundleInfo, base: string, embedFile: EmbedFile, detect
       console.warn("The scanner's artwork supplement can't be read", e);
     }
   }
-  recognizer = await createRecognizer(ort as unknown as OrtLike, { detector, embed, search }, info.constants as unknown as BundleConstants, gallery, supplement, { mpcModel: mpcModel(info.version), accelerate: accelerateHook });
+  const space = await spaceFor(embedFile, base, (l, t) => {
+    progress.set("gallery", [l, t]);
+    report();
+  });
+  recognizer = await createRecognizer(ort as unknown as OrtLike, { detector, embed, search }, info.constants as unknown as BundleConstants, gallery, supplement, { mpcModel: mpcModel(info.version), accelerate: accelerateHook, space });
   frameNames = (info.constants as unknown as BundleConstants).frame_names ?? [];
   mpcExpect = { model: mpcModel(info.version), ...(recognizer.galleryDim != null ? { dim: recognizer.galleryDim } : {}) };
   catalogBacks = null;
@@ -167,8 +201,10 @@ async function load(info: BundleInfo, base: string, embedFile: EmbedFile, detect
     }
   }
   applyPersonal();
-  // Gallery order, then the supplement's rows: the indices the recognizer reports.
-  arts = supplement ? gallery.concat(supplement.arts) : gallery;
+  // Gallery order, then the supplement's rows: the indices the recognizer reports (a v2 model's: its own
+  // gallery's; MPC sets are embedded by the bundle's model, so they apply only outside a v2 space).
+  bundleAndSupplement = supplement ? gallery.concat(supplement.arts) : gallery;
+  arts = space ? space.gallery.arts : bundleAndSupplement;
   bundleArts = gallery;
   // Only now that this bundle's files are here (and cached) and the recognizer runs, drop the ones
   // the server no longer names: older bundles, a replaced embed graph, other supplements. Dropping
@@ -193,8 +229,16 @@ let base_ = "";
 async function useEmbed(embedFile: EmbedFile) {
   if (!recognizer) throw new Error("The card recognizer isn't loaded");
   const graph = await file(new URL(embedFile.url, base_ || self.location.origin).href, embedFile.bytes, () => undefined);
-  await keepingAccel("embed", () => recognizer!.setEmbed(graph));
+  const space = await spaceFor(embedFile, base_);
+  await keepingAccel("embed", () => recognizer!.setEmbed(graph, space));
+  // The set lock's pool and the look's kept frames number artworks by the gallery now searched.
+  arts = space ? space.gallery.arts : bundleAndSupplement;
+  // The set lock, if on, again over the gallery searched now (the recognizer dropped the old numbers).
+  if (poolKeys) recognizer.setPool(poolIndices(arts, poolKeys));
 }
+
+/** The set lock's printings, as the page last set them (null: off), to pool them again after a model switch. */
+let poolKeys: { illustrations: string[]; ids: string[] } | null = null;
 
 /**
  * Switch a model with `swap`: keeps the candidate's accelerator report staged privately until `swap`
@@ -284,6 +328,7 @@ self.onmessage = async (event: MessageEvent<ArtWorkerRequest>) => {
     else if (m.type === "sample") reply({ type: "sampled", id: m.id, cards: speedCards(bundleArts, m.count) });
     else if (m.type === "pool") {
       if (!recognizer) throw new Error("The card recognizer isn't loaded");
+      poolKeys = m.keys ?? null;
       const indices = m.keys ? poolIndices(arts, m.keys) : null;
       const ok = recognizer.setPool(indices);
       reply({ type: "pooled", id: m.id, arts: ok ? (indices?.length ?? 0) : -1 });

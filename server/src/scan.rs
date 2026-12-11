@@ -128,6 +128,42 @@ pub(crate) struct ModelOption {
     /// `lookSettles`: every printing scored, the closest `LOOK_SETTLE_LEAD` ahead of the next, and
     /// nothing the collector line read pointing to another). Sent to the app as `settles`.
     pub settles: bool,
+    /// A scanner v2 art model's own files and numbers (docs/scanner.md, "Scanner v2"): it searches its
+    /// own gallery, not the bundle's. None for every other option.
+    pub v2: Option<&'static V2>,
+    /// The same network for the Android app's LiteRT (`tflite` capability): the `.onnx` file stays in
+    /// `source` for the web view and ONNX fallback, while apps with LiteRT fetch and run this twin.
+    pub tflite: Option<Pinned>,
+}
+
+/// A file of ours beside an option's own, pinned the same way and kept in the bundle's folder as
+/// `<prefix>-<first 12 of the sum>.<ext>`: a v2 model's gallery, or an option's LiteRT twin.
+pub(crate) struct Pinned {
+    pub prefix: &'static str,
+    pub ext: &'static str,
+    pub url: &'static str,
+    pub bytes: u64,
+    pub sha256: &'static str,
+}
+
+impl Pinned {
+    pub fn file(&self) -> String {
+        format!("{}-{}.{}", self.prefix, &self.sha256[..12], self.ext)
+    }
+}
+
+/// What a scanner v2 art model (a whole card at 224 × 224 in, 256 numbers out) brings besides its
+/// `.onnx` file (scanner-lab/v2/; docs/plans/scanner-hardware-accel.md, "v2 models"):
+/// - `gallery`: the `.ygv2` gallery every v2 tier searches (the accurate model's view of each
+///   artwork's clean Scryfall picture, int8, with hub penalties; web/src/scanner/galleryV2.ts);
+/// - `calibration`: `[a, b]` putting its scores on the scale the app's lock thresholds read, chosen on
+///   synthetic hold-out cards and training negatives only (scanner-lab/v2/eval.py);
+/// - `escalate`: the option (the accurate tier) the app asks about a frame this one doesn't settle,
+///   when that option is listed too.
+pub(crate) struct V2 {
+    pub gallery: Pinned,
+    pub calibration: (f32, f32),
+    pub escalate: Option<&'static str>,
 }
 
 /// What an app can say it runs (`GET /api/scan/bundle?can=…`), for options' `needs`
@@ -170,6 +206,8 @@ const BUNDLE_ART: ModelOption = ModelOption {
     base: true,
     needs: &[],
     settles: false,
+    v2: None,
+    tflite: None,
 };
 
 /// Yama's own query embedder (docs/scanner.md, "Yama's query embedder", 18 Nov 2026): the bundle's
@@ -198,6 +236,8 @@ pub(crate) const QUERY_MODEL: ModelOption = ModelOption {
     base: false,
     needs: &[],
     settles: false,
+    v2: None,
+    tflite: None,
 };
 
 /// The same weights as QUERY_MODEL, with an extra `cuts` input (int64) naming the frame cuts to embed;
@@ -226,6 +266,8 @@ pub(crate) const QUERY_CASCADE: ModelOption = ModelOption {
     base: false,
     needs: &["cuts"],
     settles: false,
+    v2: None,
+    tflite: None,
 };
 
 /// Yama's query embedder trained on synthetic surge foils and heavy foil glare (docs/scanner.md,
@@ -251,6 +293,8 @@ pub(crate) const QUERY_SURGE: ModelOption = ModelOption {
     base: false,
     needs: &[],
     settles: false,
+    v2: None,
+    tflite: None,
 };
 
 /// The same weights as `QUERY_SURGE` with the `cuts` input (two cuts first, `scanner-lab/cascade.py`).
@@ -274,6 +318,8 @@ pub(crate) const QUERY_SURGE_CASCADE: ModelOption = ModelOption {
     base: false,
     needs: &["cuts"],
     settles: false,
+    v2: None,
+    tflite: None,
 };
 
 /// The bundle's own `detector.onnx` (ManaVault, MPL-2.0): four turned views of each window a look.
@@ -289,6 +335,8 @@ const BUNDLE_DETECTOR: ModelOption = ModelOption {
     base: true,
     needs: &[],
     settles: false,
+    v2: None,
+    tflite: None,
 };
 
 /// Yama's own card finder (docs/scanner.md, "Speed"; scanner-lab/corners_*.py): torchvision's
@@ -316,6 +364,8 @@ pub(crate) const CORNERS_MODEL: ModelOption = ModelOption {
     base: false,
     needs: &[],
     settles: false,
+    v2: None,
+    tflite: None,
 };
 
 /// Yama's card finder fine-tuned on piles (docs/scanner.md, "Cards on a pile, and their borders";
@@ -340,6 +390,157 @@ pub(crate) const CORNERS_PILES: ModelOption = ModelOption {
     base: false,
     needs: &[],
     settles: false,
+    v2: None,
+    tflite: None,
+};
+
+/// The scanner v2 gallery (docs/scanner.md, "Scanner v2"; scanner-lab/v2/gallery.py): the accurate
+/// tier's view of each artwork's clean Scryfall picture, 57,955 rows of 256 numbers in int8, with hub
+/// penalties. Every v2 tier searches it, so the app can ask the accurate tier about a frame the fast
+/// one doesn't settle without another download.
+const V2_GALLERY: Pinned = Pinned {
+    prefix: "gallery",
+    ext: "ygv2",
+    url: "https://github.com/bryanroscoe/yama/releases/download/scanner-v2-20261210/yama-art-v2-gallery-20261210.ygv2",
+    bytes: 22_370_444,
+    sha256: "e214b791a3a82aaff8b1c1f66c04eaeba70bbf14a872ca7d1ee0d0d668ee7c0d",
+};
+
+const V2_LICENCE: Option<&str> = Some("Yama's own; initialised from torchvision's ImageNet weights (BSD-3-Clause)");
+
+/// Scanner v2's fast tier (MobileNetV3-Large): the whole card at 224 × 224 in, 256 numbers out. Its
+/// LiteRT twin is FP16 for the app's GPU. Calibrated on synthetic hold-out cards and training negatives
+/// only (scanner-lab/v2/eval.py). An option, not a default: on the 1,517 held-apart real scan photos it
+/// trails `QUERY_SURGE` (1,437 against 1,472 named right), while it locks far fewer other games' cards
+/// (docs/scanner.md, "Scanner v2 (10 Dec 2026)").
+pub(crate) const V2_FAST: ModelOption = ModelOption {
+    slot: Slot::Art,
+    id: "yama-art-v2-fast-20261210",
+    label: "Scanner v2, fast",
+    note: "Reads the whole card in one look and asks v2's accurate model when it isn't sure. Rejects other games' cards far more often; a little behind 2 Dec on real photos so far.",
+    licence: V2_LICENCE,
+    source: Source::File {
+        prefix: "query",
+        url: "https://github.com/bryanroscoe/yama/releases/download/scanner-v2-20261210/yama-art-v2-fast-20261210.onnx",
+        bytes: 12_858_123,
+        sha256: "809b4ade574576eb9ffff7e6f6e6c7d2b50c6949800a83f4b8db71cbd71ab0c9",
+    },
+    recogniser: None,
+    default: false,
+    base: false,
+    needs: &["whole224"],
+    settles: false,
+    v2: Some(&V2 {
+        gallery: V2_GALLERY,
+        calibration: (2.0, -0.54),
+        escalate: Some("yama-art-v2-accurate-20261210"),
+    }),
+    tflite: Some(Pinned {
+        prefix: "query",
+        ext: "tflite",
+        url: "https://github.com/bryanroscoe/yama/releases/download/scanner-v2-20261210/yama-art-v2-fast-20261210-fp16.tflite",
+        bytes: 6_639_376,
+        sha256: "26ca62583736faea03a57e5ebf53d43f39668b82950edfa2bfbd09f4f22359de",
+    }),
+};
+
+/// Scanner v2's balanced tier (EfficientNet-B0): as `V2_FAST`, larger and a little more accurate.
+pub(crate) const V2_BALANCED: ModelOption = ModelOption {
+    slot: Slot::Art,
+    id: "yama-art-v2-balanced-20261210",
+    label: "Scanner v2, balanced",
+    note: "Like v2 fast, a larger model: on real photos with v2 accurate behind it, it locked 1,395 of 1,517 cards against 1,385 for 2 Dec, naming slightly fewer right overall.",
+    licence: V2_LICENCE,
+    source: Source::File {
+        prefix: "query",
+        url: "https://github.com/bryanroscoe/yama/releases/download/scanner-v2-20261210/yama-art-v2-balanced-20261210.onnx",
+        bytes: 17_322_395,
+        sha256: "ba3081fd8e96f6c99763a82c523d804f459fac0b3ef2fa62137a0d9299729fa3",
+    },
+    recogniser: None,
+    default: false,
+    base: false,
+    needs: &["whole224"],
+    settles: false,
+    v2: Some(&V2 {
+        gallery: V2_GALLERY,
+        calibration: (0.8696, 0.2722),
+        escalate: Some("yama-art-v2-accurate-20261210"),
+    }),
+    tflite: Some(Pinned {
+        prefix: "query",
+        ext: "tflite",
+        url: "https://github.com/bryanroscoe/yama/releases/download/scanner-v2-20261210/yama-art-v2-balanced-20261210-fp16.tflite",
+        bytes: 8_971_600,
+        sha256: "8e3d51f2763b22f2b4184e2e81eeef6c4a80ccc82b21feaab5091d5fee96236e",
+    }),
+};
+
+/// Scanner v2's accurate tier (ResNet-50), the model whose view the gallery is: the one the other tiers
+/// ask. 96 MB, so slow on a phone's CPU; its FP16 twin is for the app's GPU.
+pub(crate) const V2_ACCURATE: ModelOption = ModelOption {
+    slot: Slot::Art,
+    id: "yama-art-v2-accurate-20261210",
+    label: "Scanner v2, accurate",
+    note: "The largest v2 model (96 MB): the one the fast and balanced models ask when unsure. Best of v2 at telling other games' cards apart; slow without a GPU.",
+    licence: V2_LICENCE,
+    source: Source::File {
+        prefix: "query",
+        url: "https://github.com/bryanroscoe/yama/releases/download/scanner-v2-20261210/yama-art-v2-accurate-20261210.onnx",
+        bytes: 96_050_855,
+        sha256: "805a57a9e04fbc3052e4b072bdda73bf32cf599efe37e587a48814e52190d42c",
+    },
+    recogniser: None,
+    default: false,
+    base: false,
+    needs: &["whole224"],
+    settles: false,
+    v2: Some(&V2 {
+        gallery: V2_GALLERY,
+        calibration: (0.9091, 0.0745),
+        escalate: None,
+    }),
+    tflite: Some(Pinned {
+        prefix: "query",
+        ext: "tflite",
+        url: "https://github.com/bryanroscoe/yama/releases/download/scanner-v2-20261210/yama-art-v2-accurate-20261210-fp16.tflite",
+        bytes: 48_220_320,
+        sha256: "40db4ade90073e466f75f807321b5fde7a7fac46190734ebc3849695b3bba6ea",
+    }),
+};
+
+/// Yama's card finder fine-tuned on scanner v2's physically rendered captures (scanner-lab/v2/
+/// corners_pbr.py: foils, sleeves, binder pages, held cards, steep tilt) on top of `CORNERS_PILES`.
+/// Same graph, input and outputs. An option: on rendered held-out scenes its corners are much closer
+/// (median 2.5% of the short side against 3.5%, 90th percentile 7.4% against 24%), level on the
+/// earlier held-out windows, and it has no real-photo corner truth to beat `CORNERS_PILES` on yet.
+/// Its FP16 `.tflite` twin rides on `tflite` for LiteRT in the Android app (web and ONNX fallback
+/// keep running `source`'s `.onnx`).
+pub(crate) const CORNERS_V2: ModelOption = ModelOption {
+    slot: Slot::Detector,
+    id: "yama-corners-20261210",
+    label: "Yama's card finder, 10 Dec",
+    note: "The 24 Nov finder trained further on rendered foils, sleeves, binder pages and steeply tilted cards.",
+    licence: CORNERS_MODEL.licence,
+    source: Source::File {
+        prefix: "corners",
+        url: "https://github.com/bryanroscoe/yama/releases/download/scanner-v2-20261210/yama-corners-20261210.onnx",
+        bytes: 4_140_304,
+        sha256: "8a315301f4b127b508d6e2ae3c877f77bbfec3fe32ce6b5258e7999ee94ec88c",
+    },
+    recogniser: None,
+    default: false,
+    base: false,
+    needs: &[],
+    settles: false,
+    v2: None,
+    tflite: Some(Pinned {
+        prefix: "corners",
+        ext: "tflite",
+        url: "https://github.com/bryanroscoe/yama/releases/download/scanner-v2-20261210/yama-corners-20261210-fp16.tflite",
+        bytes: 2_261_472,
+        sha256: "e50a01e7da6ff6745c9e14671bd81f761539fa967066d76aadb0ddc988d868f5",
+    }),
 };
 
 const LOOK_OFF: ModelOption = ModelOption {
@@ -354,6 +555,8 @@ const LOOK_OFF: ModelOption = ModelOption {
     base: true,
     needs: &[],
     settles: false,
+    v2: None,
+    tflite: None,
 };
 
 /// Yama's printing look models (docs/scanner.md, "The printing look", 20 Nov 2026): compare the
@@ -383,6 +586,8 @@ const LOOK_V0: ModelOption = ModelOption {
     base: false,
     needs: &[],
     settles: false,
+    v2: None,
+    tflite: None,
 };
 
 const LOOK_V1: ModelOption = ModelOption {
@@ -402,6 +607,8 @@ const LOOK_V1: ModelOption = ModelOption {
     base: false,
     needs: &[],
     settles: false,
+    v2: None,
+    tflite: None,
 };
 
 /// v1 that also settles the printing by itself when it's sure (docs/scanner.md, "Settling by
@@ -428,6 +635,8 @@ const LOOK_V1_SURE: ModelOption = ModelOption {
     base: false,
     needs: &["settle"],
     settles: true,
+    v2: None,
+    tflite: None,
 };
 
 const TEXT_AUTO: ModelOption = ModelOption {
@@ -442,6 +651,8 @@ const TEXT_AUTO: ModelOption = ModelOption {
     base: true,
     needs: &[],
     settles: false,
+    v2: None,
+    tflite: None,
 };
 
 const TEXT_MLKIT: ModelOption = ModelOption {
@@ -456,6 +667,8 @@ const TEXT_MLKIT: ModelOption = ModelOption {
     base: false,
     needs: &[],
     settles: false,
+    v2: None,
+    tflite: None,
 };
 
 const TEXT_PADDLE: ModelOption = ModelOption {
@@ -470,6 +683,8 @@ const TEXT_PADDLE: ModelOption = ModelOption {
     base: false,
     needs: &[],
     settles: false,
+    v2: None,
+    tflite: None,
 };
 
 const TEXT_TESSERACT: ModelOption = ModelOption {
@@ -484,6 +699,8 @@ const TEXT_TESSERACT: ModelOption = ModelOption {
     base: false,
     needs: &[],
     settles: false,
+    v2: None,
+    tflite: None,
 };
 
 /// The lead rule (fuse.ts, `leads`; 18 Nov 2026, PR #166).
@@ -499,6 +716,8 @@ const LOCK_LEAD: ModelOption = ModelOption {
     base: false,
     needs: &[],
     settles: false,
+    v2: None,
+    tflite: None,
 };
 
 /// The lead rule, read when the card has come to rest (web/src/scanner/gate.ts; 21 Nov 2026):
@@ -517,6 +736,8 @@ const LOCK_LEAD_GATE: ModelOption = ModelOption {
     base: false,
     needs: &[],
     settles: false,
+    v2: None,
+    tflite: None,
 };
 
 /// The rule before the lead rule: sure scores only.
@@ -532,10 +753,12 @@ const LOCK_SURE: ModelOption = ModelOption {
     base: true,
     needs: &[],
     settles: false,
+    v2: None,
+    tflite: None,
 };
 
 /// Every option the server knows, by slot. The app is offered those on offer (`offered`).
-pub(crate) const MODELS: &[&ModelOption] = &[&BUNDLE_DETECTOR, &CORNERS_MODEL, &CORNERS_PILES, &BUNDLE_ART, &QUERY_MODEL, &QUERY_CASCADE, &QUERY_SURGE, &QUERY_SURGE_CASCADE, &LOOK_OFF, &LOOK_V0, &LOOK_V1, &LOOK_V1_SURE, &TEXT_AUTO, &TEXT_MLKIT, &TEXT_PADDLE, &TEXT_TESSERACT, &LOCK_LEAD, &LOCK_LEAD_GATE, &LOCK_SURE];
+pub(crate) const MODELS: &[&ModelOption] = &[&BUNDLE_DETECTOR, &CORNERS_MODEL, &CORNERS_PILES, &CORNERS_V2, &BUNDLE_ART, &QUERY_MODEL, &QUERY_CASCADE, &QUERY_SURGE, &QUERY_SURGE_CASCADE, &V2_FAST, &V2_BALANCED, &V2_ACCURATE, &LOOK_OFF, &LOOK_V0, &LOOK_V1, &LOOK_V1_SURE, &TEXT_AUTO, &TEXT_MLKIT, &TEXT_PADDLE, &TEXT_TESSERACT, &LOCK_LEAD, &LOCK_LEAD_GATE, &LOCK_SURE];
 
 impl ModelOption {
     /// Its file in the bundle's folder, if it has one. A file of ours is never `embed.onnx`, which
@@ -547,6 +770,11 @@ impl ModelOption {
             // A LiteRT model keeps its own extension: the app picks the runtime by it (LiteRtRuntime.java).
             Source::File { prefix, sha256, url, .. } => Some(format!("{prefix}-{}.{}", &sha256[..12], if url.ends_with(".tflite") { "tflite" } else { "onnx" })),
         }
+    }
+
+    /// The files of ours it needs besides its own (a v2 gallery or LiteRT twin).
+    fn companions(&self) -> Vec<&Pinned> {
+        self.v2.map(|v| &v.gallery).into_iter().chain(self.tflite.as_ref()).collect()
     }
 
     /// The SHA-256 its file of ours is pinned to (what the look's vectors are kept by, scan_look.rs).
@@ -577,13 +805,40 @@ impl ModelOption {
     }
 
     /// Its file is downloaded and whole in `dir` (a file of ours had its checksum checked before
-    /// it got its name), or it has none to wait for.
+    /// it got its name), or it has none to wait for. Only the ONNX file and v2 gallery are required
+    /// for listing so an unavailable LiteRT twin never hides the usable ONNX option.
     async fn is_in(&self, dir: &Path) -> bool {
-        match (&self.source, self.file()) {
-            (Source::File { bytes, .. }, Some(file)) => tokio::fs::metadata(dir.join(file)).await.is_ok_and(|m| m.is_file() && m.len() == *bytes),
+        let own = match (&self.source, self.file()) {
+            (Source::File { bytes, .. }, Some(file)) => pinned_in_parts(dir, &file, *bytes).await,
             _ => true,
+        };
+        if !own {
+            return false;
+        }
+        match self.v2 {
+            Some(v) => pinned_in(dir, &v.gallery).await,
+            None => true,
         }
     }
+
+    async fn has_tflite(&self, dir: &Path) -> bool {
+        match self.tflite.as_ref() {
+            Some(t) => pinned_in(dir, t).await,
+            None => false,
+        }
+    }
+
+    async fn all_in(&self, dir: &Path) -> bool {
+        self.is_in(dir).await && (self.tflite.is_none() || self.has_tflite(dir).await)
+    }
+}
+
+async fn pinned_in_parts(dir: &Path, file: &str, bytes: u64) -> bool {
+    tokio::fs::metadata(dir.join(file)).await.is_ok_and(|m| m.is_file() && m.len() == bytes)
+}
+
+async fn pinned_in(dir: &Path, p: &Pinned) -> bool {
+    pinned_in_parts(dir, &p.file(), p.bytes).await
 }
 
 /// What the server's switches take off offer: `YAMA_SCAN_WITHDRAW=look-v0,yama-art-20261118`
@@ -790,7 +1045,7 @@ pub async fn ensure_models(data_dir: PathBuf, http: reqwest::Client, off: Withdr
     let Some(manifest) = read_manifest(&dir).await else { return };
     for o in wanted(&off, &manifest) {
         let Source::File { url, bytes, sha256, .. } = o.source else { continue };
-        if o.is_in(&dir).await {
+        if o.all_in(&dir).await {
             continue;
         }
         let mut states = model_state().lock().await;
@@ -803,7 +1058,13 @@ pub async fn ensure_models(data_dir: PathBuf, http: reqwest::Client, off: Withdr
         drop(states);
         let (http, dir, file) = (http.clone(), dir.clone(), o.file().unwrap_or_default());
         tokio::spawn(async move {
-            let result = download_model(&http, url, bytes, sha256, &file, &dir).await;
+            let mut result = download_model(&http, url, bytes, sha256, &file, &dir).await;
+            for c in o.companions() {
+                if result.is_err() {
+                    break;
+                }
+                result = download_model(&http, c.url, c.bytes, c.sha256, &c.file(), &dir).await;
+            }
             let mut states = model_state().lock().await;
             let state = match result {
                 Ok(()) => {
@@ -838,9 +1099,24 @@ fn wanted(off: &Withdrawn, manifest: &serde_json::Value) -> Vec<&'static ModelOp
         .collect()
 }
 
+fn file_locks() -> &'static Mutex<HashMap<String, std::sync::Arc<Mutex<()>>>> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, std::sync::Arc<Mutex<()>>>>> = OnceLock::new();
+    LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 /// Fetch one pinned file into `dir` as `file`, then tidy the folder (`remove_unpinned`).
 async fn download_model(http: &reqwest::Client, url: &str, bytes: u64, sha256: &str, file: &str, dir: &Path) -> anyhow::Result<()> {
-    fetch_checked(http, url, dir, file, bytes, sha256).await?;
+    // Shared companion files (e.g. V2_GALLERY across all three v2 tiers) are serialized per path
+    // so concurrent downloads never race on the same `.part` file.
+    let key = dir.join(file).to_string_lossy().into_owned();
+    let lock = {
+        let mut locks = file_locks().lock().await;
+        locks.entry(key).or_insert_with(|| std::sync::Arc::new(Mutex::new(()))).clone()
+    };
+    let _guard = lock.lock().await;
+    if !tokio::fs::metadata(dir.join(file)).await.is_ok_and(|m| m.is_file() && m.len() == bytes) {
+        fetch_checked(http, url, dir, file, bytes, sha256).await?;
+    }
     let mut keep = pinned_files();
     keep.push(file.to_string());
     remove_unpinned(dir, &keep).await;
@@ -849,12 +1125,22 @@ async fn download_model(http: &reqwest::Client, url: &str, bytes: u64, sha256: &
 
 /// The files of every option of ours in `MODELS`, withdrawn or not (a withdrawal can be lifted).
 fn pinned_files() -> Vec<String> {
-    MODELS.iter().filter(|o| matches!(o.source, Source::File { .. })).filter_map(|o| o.file()).collect()
+    MODELS
+        .iter()
+        .filter(|o| matches!(o.source, Source::File { .. }))
+        .flat_map(|o| o.file().into_iter().chain(o.companions().into_iter().map(Pinned::file)))
+        .collect()
 }
 
 /// The file name prefixes of the options of ours (`query`, `look`).
 fn pinned_prefixes() -> Vec<&'static str> {
-    let mut out: Vec<&'static str> = MODELS.iter().filter_map(|o| if let Source::File { prefix, .. } = o.source { Some(prefix) } else { None }).collect();
+    let mut out: Vec<&'static str> = MODELS
+        .iter()
+        .flat_map(|o| {
+            let own = if let Source::File { prefix, .. } = o.source { Some(prefix) } else { None };
+            own.into_iter().chain(o.companions().into_iter().map(|c| c.prefix))
+        })
+        .collect();
     out.sort_unstable();
     out.dedup();
     out
@@ -864,29 +1150,33 @@ fn pinned_prefixes() -> Vec<&'static str> {
 /// doesn't name, but keep `keep` (every pinned file, and downloads of them under way) and, for each
 /// kind (`query-…`, `look-…`), the newest other one: a phone that read the bundle info just before
 /// a pin moved may still ask for it (as scan_art.rs keeps the supplement it replaced).
+/// The extensions of model files of ours: graphs, LiteRT models and v2 galleries.
+const MODEL_EXTS: [&str; 3] = ["onnx", "tflite", "ygv2"];
+
 async fn remove_unpinned(dir: &Path, keep: &[String]) {
     let Ok(mut entries) = tokio::fs::read_dir(dir).await else { return };
     let prefixes = pinned_prefixes();
-    let mut older: Vec<(&'static str, std::time::SystemTime, PathBuf, String)> = Vec::new();
+    let mut older: Vec<(&'static str, &'static str, std::time::SystemTime, PathBuf, String)> = Vec::new();
     while let Ok(Some(entry)) = entries.next_entry().await {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some(prefix) = prefixes.iter().copied().find(|p| name.starts_with(&format!("{p}-"))) else { continue };
         if keep.iter().any(|k| *k == name || format!("{k}.part") == name) {
             continue;
         }
-        if name.ends_with(".onnx") {
+        let Some(ext) = MODEL_EXTS.iter().copied().find(|e| name.ends_with(&format!(".{e}")) || name.ends_with(&format!(".{e}.part"))) else { continue };
+        if name.ends_with(".part") {
+            older.push((prefix, ext, std::time::UNIX_EPOCH, entry.path(), name));
+        } else {
             let modified = entry.metadata().await.and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
-            older.push((prefix, modified, entry.path(), name));
-        } else if name.ends_with(".onnx.part") {
-            older.push((prefix, std::time::UNIX_EPOCH, entry.path(), name));
+            older.push((prefix, ext, modified, entry.path(), name));
         }
     }
-    // Newest first; the first complete one of each kind stays.
-    older.sort_by(|a, b| b.1.cmp(&a.1));
-    let mut kept: Vec<&str> = Vec::new();
-    for (prefix, _, path, name) in older {
-        if name.ends_with(".onnx") && !kept.contains(&prefix) {
-            kept.push(prefix);
+    // Newest first; the first complete one of each kind (prefix and extension) stays.
+    older.sort_by(|a, b| b.2.cmp(&a.2));
+    let mut kept: Vec<(&str, &str)> = Vec::new();
+    for (prefix, ext, _, path, name) in older {
+        if !name.ends_with(".part") && !kept.contains(&(prefix, ext)) {
+            kept.push((prefix, ext));
             continue;
         }
         match tokio::fs::remove_file(&path).await {
@@ -929,7 +1219,11 @@ pub(crate) async fn recorded_version(cfg: &crate::config::Config, embed: Option<
         if let Some(o) = MODELS.iter().find(|o| o.slot == Slot::Art && matches!(o.source, Source::File { .. }) && o.file().as_deref() == Some(file)) {
             return Some(format!("+{}", o.id));
         }
-        let sha = file.strip_prefix("query-")?.strip_suffix(".onnx")?;
+        // A v2 model's LiteRT twin is the same network: recorded as its option.
+        if let Some(o) = MODELS.iter().find(|o| o.slot == Slot::Art && o.tflite.as_ref().is_some_and(|t| t.file() == file)) {
+            return Some(format!("+{}", o.id));
+        }
+        let sha = file.strip_prefix("query-").and_then(|s| s.strip_suffix(".onnx").or_else(|| s.strip_suffix(".tflite")))?;
         (sha.len() == 12 && sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))).then(|| format!("+query-{sha}"))
     };
     match embed {
@@ -1070,6 +1364,46 @@ struct OptionInfo {
     /// A look option that settles the printing when it's sure (`ModelOption::settles`); left out when not.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     settles: bool,
+    /// A v2 art model's gallery and its size (`V2::gallery`); left out for other options.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gallery: Option<String>,
+    #[serde(rename = "galleryBytes", skip_serializing_if = "Option::is_none")]
+    gallery_bytes: Option<u64>,
+    #[serde(rename = "gallerySha256", skip_serializing_if = "Option::is_none")]
+    gallery_sha256: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    calibration: Option<[f32; 2]>,
+    /// Its LiteRT twin, only to apps that said `tflite` when the twin is downloaded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tflite: Option<String>,
+    #[serde(rename = "tfliteBytes", skip_serializing_if = "Option::is_none")]
+    tflite_bytes: Option<u64>,
+    /// The option asked about frames this one doesn't settle, when it's listed too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    escalate: Option<&'static str>,
+}
+
+impl OptionInfo {
+    fn of(o: &'static ModelOption, url: &dyn Fn(&str) -> String, can: &[&str], listed: &[&'static ModelOption], tflite_ready: bool) -> Self {
+        let v2 = o.v2;
+        let tflite = o.tflite.as_ref().filter(|_| can.contains(&"tflite") && tflite_ready);
+        OptionInfo {
+            id: o.id,
+            label: o.label,
+            note: o.note,
+            licence: o.licence,
+            file: o.file().map(|f| url(&f)),
+            bytes: o.bytes(),
+            settles: o.settles,
+            gallery: v2.map(|v| url(&v.gallery.file())),
+            gallery_bytes: v2.map(|v| v.gallery.bytes),
+            gallery_sha256: v2.map(|v| v.gallery.sha256),
+            calibration: v2.map(|v| [v.calibration.0, v.calibration.1]),
+            tflite: tflite.map(|t| url(&t.file())),
+            tflite_bytes: tflite.map(|t| t.bytes),
+            escalate: v2.and_then(|v| v.escalate).filter(|id| listed.iter().any(|l| l.id == *id)),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -1120,17 +1454,15 @@ async fn bundle_info(State(st): State<AppState>, _user: CurrentUser, Query(q): Q
     // Listed to this app: what it can run (an option that needs more, only when it says it can).
     let can = capabilities(q.can.as_deref());
     let listed: Vec<&'static ModelOption> = on_offer.iter().copied().filter(|o| runs_on(o, &can)).collect();
-    let models = SLOTS
-        .iter()
-        .map(|&slot| {
-            let options = listed
-                .iter()
-                .filter(|o| o.slot == slot)
-                .map(|o| OptionInfo { id: o.id, label: o.label, note: o.note, licence: o.licence, file: o.file().map(|f| url(&f)), bytes: o.bytes(), settles: o.settles })
-                .collect();
-            (slot.key(), SlotInfo { default: default_of(slot, &listed).map(|o| o.id), options })
-        })
-        .collect();
+    let mut models = BTreeMap::new();
+    for &slot in &SLOTS {
+        let mut options = Vec::new();
+        for &o in listed.iter().filter(|o| o.slot == slot) {
+            let tflite_ready = can.contains(&"tflite") && o.has_tflite(&dir).await;
+            options.push(OptionInfo::of(o, &url, &can, &listed, tflite_ready));
+        }
+        models.insert(slot.key(), SlotInfo { default: default_of(slot, &listed).map(|o| o.id), options });
+    }
     // The art slot's default for a build that asks for nothing more (the cascade's stand-in) as the
     // bundle's embed graph, for web builds that read only this: Yama's query model once it's here,
     // under a different file name, so the phone's cache (keyed by URL) fetches it once and drops the
@@ -1350,6 +1682,8 @@ mod tests {
             base: false,
             needs: &["tflite", "whole224", "litert-gpu"],
             settles: false,
+            v2: None,
+            tflite: None,
         };
         assert!(!runs_on(&v2, &capabilities(Some("cuts,settle,webgpu"))));
         assert!(!runs_on(&v2, &capabilities(Some("tflite,whole224"))));
@@ -1361,6 +1695,109 @@ mod tests {
         // A LiteRT model keeps its extension, so the app picks LiteRT for it.
         assert_eq!(v2.file().as_deref(), Some("art-0123456789ab.tflite"));
         assert!(QUERY_MODEL.file().unwrap().ends_with(".onnx"));
+    }
+
+    const TEST_SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const TEST_V2: V2 = V2 {
+        gallery: Pinned { prefix: "gallery", ext: "ygv2", url: "https://github.com/bryanroscoe/yama/releases/download/t/g.ygv2", bytes: 7, sha256: TEST_SHA },
+        calibration: (1.5, -0.25),
+        escalate: Some("test-accurate"),
+    };
+    const TEST_FAST: ModelOption = ModelOption {
+        slot: Slot::Art,
+        id: "test-fast",
+        label: "v2 fast",
+        note: "A whole-card model.",
+        licence: Some("MPL-2.0"),
+        source: Source::File { prefix: "query", url: "https://github.com/bryanroscoe/yama/releases/download/t/q.onnx", bytes: 3, sha256: TEST_SHA },
+        recogniser: None,
+        default: false,
+        base: false,
+        needs: &["whole224"],
+        settles: false,
+        v2: Some(&TEST_V2),
+        tflite: Some(Pinned { prefix: "query", ext: "tflite", url: "https://github.com/bryanroscoe/yama/releases/download/t/q.tflite", bytes: 5, sha256: TEST_SHA }),
+    };
+    const TEST_ACCURATE: ModelOption = ModelOption { id: "test-accurate", ..TEST_FAST };
+
+    #[test]
+    fn a_v2_option_lists_its_gallery_and_lists_its_twin_and_escalation_only_when_they_can_be_used() {
+        let url = |f: &str| format!("/files/{f}");
+        let info = |o: &'static ModelOption, can: &[&str], listed: &[&'static ModelOption], tflite_ready: bool| {
+            serde_json::to_value(OptionInfo::of(o, &url, can, listed, tflite_ready)).unwrap()
+        };
+        let web = info(&TEST_FAST, &["cuts", "whole224"], &[&TEST_FAST], true);
+        assert_eq!(web["file"], "/files/query-0123456789ab.onnx");
+        assert_eq!(web["gallery"], "/files/gallery-0123456789ab.ygv2");
+        assert_eq!(web["galleryBytes"], 7);
+        assert_eq!(web["gallerySha256"], TEST_SHA);
+        assert_eq!(web["calibration"], serde_json::json!([1.5, -0.25]));
+        // No LiteRT twin for an app that didn't say `tflite`, and no escalation to an unlisted option.
+        assert!(web.get("tflite").is_none() && web.get("escalate").is_none());
+        let app_no_twin = info(&TEST_FAST, &["tflite", "whole224"], &[&TEST_FAST, &TEST_ACCURATE], false);
+        assert!(app_no_twin.get("tflite").is_none() && app_no_twin.get("tfliteBytes").is_none());
+        let app = info(&TEST_FAST, &["tflite", "whole224"], &[&TEST_FAST, &TEST_ACCURATE], true);
+        assert_eq!(app["tflite"], "/files/query-0123456789ab.tflite");
+        assert_eq!(app["tfliteBytes"], 5);
+        assert_eq!(app["escalate"], "test-accurate");
+        // The v2 card finder keeps its `.onnx` for web/fallback and emits its `.tflite` twin only when `tflite` is said and ready.
+        let web_det = info(&CORNERS_V2, &["cuts"], &[&CORNERS_V2], true);
+        assert!(web_det["file"].as_str().unwrap().ends_with(".onnx"));
+        assert!(web_det.get("tflite").is_none());
+        let app_det = info(&CORNERS_V2, &["tflite"], &[&CORNERS_V2], true);
+        assert!(app_det["file"].as_str().unwrap().ends_with(".onnx"));
+        assert!(app_det["tflite"].as_str().unwrap().ends_with(".tflite"));
+        assert_eq!(app_det["tfliteBytes"], 2_261_472);
+        // Other options say nothing of v2.
+        let plain = info(&QUERY_MODEL, &["tflite"], &[], true);
+        assert!(plain.get("gallery").is_none() && plain.get("gallerySha256").is_none() && plain.get("calibration").is_none() && plain.get("tflite").is_none());
+        // Its gallery and twin are its companions, so they're downloaded and kept with it.
+        let names: Vec<String> = TEST_FAST.companions().iter().map(|p| p.file()).collect();
+        assert_eq!(names, vec!["gallery-0123456789ab.ygv2", "query-0123456789ab.tflite"]);
+        assert!(!runs_on(&TEST_FAST, &capabilities(Some("cuts,settle"))));
+        assert!(runs_on(&TEST_FAST, &capabilities(Some("whole224"))));
+    }
+
+    #[tokio::test]
+    async fn a_missing_tflite_twin_keeps_its_onnx_option_listed_and_omits_tflite_until_ready() {
+        let data = tempfile::tempdir().unwrap();
+        let dir = ready_bundle(data.path(), RECOGNISER);
+        let pool = crate::db::test_pool().await;
+        let (_, token) = testutil::user(&pool, "twin@example.com").await;
+        let mut cfg = testutil::config();
+        cfg.data_dir = data.path().to_path_buf();
+        cfg.offline = true;
+        let app = crate::routes::app(testutil::state_with(cfg, pool).await);
+
+        // Write ONNX + gallery for V2_FAST and ONNX for CORNERS_V2, leaving both `.tflite` twins absent.
+        let gal = &V2_FAST.v2.unwrap().gallery;
+        std::fs::write(dir.join(V2_FAST.file().unwrap()), vec![0u8; V2_FAST.bytes().unwrap() as usize]).unwrap();
+        std::fs::write(dir.join(gal.file()), vec![0u8; gal.bytes as usize]).unwrap();
+        std::fs::write(dir.join(CORNERS_V2.file().unwrap()), vec![0u8; CORNERS_V2.bytes().unwrap() as usize]).unwrap();
+        assert!(V2_FAST.is_in(&dir).await && !V2_FAST.all_in(&dir).await);
+        assert!(CORNERS_V2.is_in(&dir).await && !CORNERS_V2.all_in(&dir).await);
+
+        let (_, info) = testutil::send(&app, Method::GET, "/api/scan/bundle?can=whole224,tflite", Some(&token), None).await;
+        let fast_opt = info["models"]["art"]["options"].as_array().unwrap().iter().find(|o| o["id"] == V2_FAST.id).expect("v2 fast listed without twin");
+        assert!(fast_opt.get("tflite").is_none() && fast_opt.get("tfliteBytes").is_none());
+        assert_eq!(fast_opt["gallerySha256"], gal.sha256);
+        let det_opt = info["models"]["detector"]["options"].as_array().unwrap().iter().find(|o| o["id"] == CORNERS_V2.id).expect("corners v2 listed without twin");
+        assert!(det_opt.get("tflite").is_none() && det_opt.get("tfliteBytes").is_none());
+
+        // Once the `.tflite` twins exist with expected sizes, both options emit `tflite` and `tfliteBytes`.
+        let fast_t = V2_FAST.tflite.as_ref().unwrap();
+        let det_t = CORNERS_V2.tflite.as_ref().unwrap();
+        std::fs::write(dir.join(fast_t.file()), vec![0u8; fast_t.bytes as usize]).unwrap();
+        std::fs::write(dir.join(det_t.file()), vec![0u8; det_t.bytes as usize]).unwrap();
+        assert!(V2_FAST.all_in(&dir).await && CORNERS_V2.all_in(&dir).await);
+
+        let (_, info2) = testutil::send(&app, Method::GET, "/api/scan/bundle?can=whole224,tflite", Some(&token), None).await;
+        let fast_opt2 = info2["models"]["art"]["options"].as_array().unwrap().iter().find(|o| o["id"] == V2_FAST.id).unwrap();
+        assert!(fast_opt2["tflite"].as_str().unwrap().ends_with(".tflite"));
+        assert_eq!(fast_opt2["tfliteBytes"], fast_t.bytes);
+        let det_opt2 = info2["models"]["detector"]["options"].as_array().unwrap().iter().find(|o| o["id"] == CORNERS_V2.id).unwrap();
+        assert!(det_opt2["tflite"].as_str().unwrap().ends_with(".tflite"));
+        assert_eq!(det_opt2["tfliteBytes"], det_t.bytes);
     }
 
     #[test]
@@ -1377,6 +1814,16 @@ mod tests {
                 assert!(prefix.bytes().all(|b| b.is_ascii_lowercase()), "{prefix}");
                 assert!(o.licence.is_some(), "{} has no licence", o.id);
                 assert_ne!(o.file().as_deref(), Some("embed.onnx"));
+            }
+            for c in o.companions() {
+                assert!(c.url.starts_with("https://github.com/bryanroscoe/yama/releases/download/"), "{}", c.url);
+                assert!(c.bytes > 0 && c.sha256.len() == 64 && c.sha256.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()), "{}", o.id);
+                assert!(MODEL_EXTS.contains(&c.ext) && c.url.ends_with(&format!(".{}", c.ext)), "{}", c.url);
+            }
+            // A v2 model runs only where the app says it takes the whole card, and escalates to a v2 option.
+            if let Some(v) = o.v2 {
+                assert!(o.needs.contains(&"whole224") && !o.base, "{}", o.id);
+                assert!(v.escalate.is_none_or(|e| MODELS.iter().any(|m| m.id == e && m.v2.is_some())), "{}", o.id);
             }
             // Only a model of ours can be tied to a gallery.
             assert!(o.recogniser.is_none() || matches!(o.source, Source::File { .. }), "{}", o.id);
@@ -1461,6 +1908,8 @@ mod tests {
         // Another pin's model keeps its own name, and a tab open across a bundle change its own
         // bundle; anything else is unknown, never a guess.
         assert_eq!(recorded_version(&cfg, Some(said("query-0123456789ab.onnx").as_str())).await, format!("{BUNDLE_VERSION}+query-0123456789ab"));
+        assert_eq!(recorded_version(&cfg, Some(said("query-0123456789ab.tflite").as_str())).await, format!("{BUNDLE_VERSION}+query-0123456789ab"));
+        assert_eq!(recorded_version(&cfg, Some(said(&V2_FAST.tflite.as_ref().unwrap().file()).as_str())).await, format!("{BUNDLE_VERSION}+{}", V2_FAST.id));
         assert_eq!(recorded_version(&cfg, Some("gallery-20261018T0Z/query-52420d900728.onnx")).await, "gallery-20261018T0Z+yama-art-20261118");
         assert_eq!(recorded_version(&cfg, Some("gallery-20261018T0Z/embed.onnx")).await, "gallery-20261018T0Z");
         for odd in [said("query-../x.onnx"), said("query-0123456789AB.onnx"), said("something.onnx"), said("")] {
@@ -1896,6 +2345,33 @@ mod tests {
         assert!(dir.path().join("supplement-abc.json").exists());
         assert!(dir.path().join("look-000000000000.onnx").exists());
         assert!(dir.path().join(&v0).exists() && dir.path().join(format!("{v1}.part")).exists());
+
+        // Concurrent downloads for the same shared file (e.g. V2_GALLERY across tiers) fetch once cleanly.
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let hits_srv = hits.clone();
+        let shared_srv = axum::Router::new().route("/shared", get(move || {
+            let hits_srv = hits_srv.clone();
+            async move {
+                hits_srv.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+                "shared-companion"
+            }
+        }));
+        let listener2 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base2 = format!("http://{}", listener2.local_addr().unwrap());
+        let server2 = tokio::spawn(async move { axum::serve(listener2, shared_srv).await.unwrap() });
+        let ssha = hex::encode(Sha256::digest(b"shared-companion"));
+        let sfile = format!("gallery-{}.ygv2", &ssha[..12]);
+        let shared_url = format!("{base2}/shared");
+        let (r1, r2) = tokio::join!(
+            download_model(&http, &shared_url, 16, &ssha, &sfile, dir.path()),
+            download_model(&http, &shared_url, 16, &ssha, &sfile, dir.path()),
+        );
+        r1.unwrap();
+        r2.unwrap();
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(std::fs::read(dir.path().join(&sfile)).unwrap(), b"shared-companion");
+        server2.abort();
         server.abort();
     }
 

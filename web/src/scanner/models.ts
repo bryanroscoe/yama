@@ -40,6 +40,22 @@ export interface ModelOption {
    * `lookSettles`). The server lists one only to builds that run the rule (`?can=settle`).
    */
   settles?: boolean;
+  /**
+   * A scanner v2 art model (docs/scanner.md, "Scanner v2"): it takes the whole card at 224 × 224 and
+   * searches its own gallery (`gallery`, a `.ygv2` file every v2 tier shares) rather than the bundle's.
+   * `calibration` ([a, b]) puts its scores on the scale fuse.ts's thresholds read. `tflite` is the same
+   * network for the Android app's LiteRT (FP16 for its GPU), which the app runs when it can and the
+   * web view's `.onnx` twin (`file`) stands in for otherwise. `escalate` names the option (the accurate
+   * tier) asked about a frame this one doesn't settle. The server lists v2 options only to builds that
+   * say they feed a whole card (`?can=whole224`).
+   */
+  gallery?: string | null;
+  galleryBytes?: number | null;
+  gallerySha256?: string | null;
+  calibration?: [number, number] | null;
+  tflite?: string | null;
+  tfliteBytes?: number | null;
+  escalate?: string | null;
 }
 
 export interface SlotInfo {
@@ -211,4 +227,14 @@ export const runningAll = (info: ModelsInfo, choices: ModelChoices, can: DeviceC
 
 /** Every file the slots' options name, for the art worker's cache clean-up to keep (bundleCache.ts). */
 export const modelFiles = (info: { models?: Partial<ModelsInfo> | null }): string[] =>
-  MODEL_SLOTS.flatMap((s) => info.models?.[s]?.options ?? []).flatMap((o) => (o.file ? [o.file] : []));
+  MODEL_SLOTS.flatMap((s) => info.models?.[s]?.options ?? []).flatMap((o) => [o.file, o.gallery, o.tflite].filter((f): f is string => !!f));
+
+/**
+ * The file the Android app's native runner loads for `option`: its LiteRT `.tflite` twin where the
+ * server listed one (so LiteRT can try the NPU/GPU), else its `.onnx` file.
+ */
+export function nativeFile(option: Pick<ModelOption, "file" | "bytes" | "tflite" | "tfliteBytes"> | null | undefined): { file: string; bytes: number } | null {
+  const file = option?.tflite ?? option?.file;
+  if (!file) return null;
+  return { file, bytes: option?.tflite ? (option.tfliteBytes ?? 0) : (option?.bytes ?? 0) };
+}

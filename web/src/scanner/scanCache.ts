@@ -5,14 +5,24 @@
 /** Also listed in public/sw.js, so the service worker's clean-up keeps it. */
 export const SCAN_CACHE = "yama-scan-v1";
 
-/** A file from the cache, or downloaded (with progress) and cached. */
-export async function cachedFile(url: string, size: number, onBytes: (n: number, total: number) => void): Promise<Uint8Array> {
+/** Lowercase SHA-256 hex digest of `bytes`. */
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes.slice().buffer);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** A file from the cache, or downloaded (with progress) and cached, verified against `expectedSha256` when given. */
+export async function cachedFile(url: string, size: number, onBytes: (n: number, total: number) => void, expectedSha256?: string | null): Promise<Uint8Array> {
+  const want = expectedSha256?.toLowerCase() || null;
   const cache = await caches.open(SCAN_CACHE).catch(() => null);
   const hit = await cache?.match(url);
   if (hit) {
     const bytes = new Uint8Array(await hit.arrayBuffer());
-    onBytes(bytes.length, bytes.length);
-    return bytes;
+    if (!want || (await sha256Hex(bytes)) === want) {
+      onBytes(bytes.length, bytes.length);
+      return bytes;
+    }
+    await cache?.delete?.(url).catch(() => undefined);
   }
   // The Android app fetches from the server's origin with no cookie (api.ts, FETCH_CREDENTIALS).
   const res = await fetch(url, { credentials: new URL(url).origin === self.location.origin ? "include" : "omit" });
@@ -34,6 +44,9 @@ export async function cachedFile(url: string, size: number, onBytes: (n: number,
   for (const c of chunks) {
     bytes.set(c, at);
     at += c.length;
+  }
+  if (want && (await sha256Hex(bytes)) !== want) {
+    throw new Error(`Checksum mismatch for ${url.split("/").pop()}`);
   }
   await cache?.put(url, new Response(bytes, { headers: { "content-type": res.headers.get("content-type") ?? "application/octet-stream" } })).catch(() => undefined);
   return bytes;

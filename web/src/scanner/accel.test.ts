@@ -233,10 +233,10 @@ describe("the parity helpers", () => {
 
 describe("bundleCan", () => {
   it("says only what this device runs", () => {
-    expect(bundleCan({ webgpu: false, native: null })).toEqual(["cuts", "settle"]);
-    expect(bundleCan({ webgpu: true, native: null })).toEqual(["cuts", "settle", "webgpu"]);
-    expect(bundleCan({ webgpu: false, native: { litert: true, available: ["cpu", "gpu", "npu"] } })).toEqual(["cuts", "settle", "litert-npu", "litert-gpu"]);
-    expect(bundleCan({ webgpu: false, native: { litert: false, available: ["gpu"] } })).toEqual(["cuts", "settle"]);
+    expect(bundleCan({ webgpu: false, native: null })).toEqual(["cuts", "settle", "whole224"]);
+    expect(bundleCan({ webgpu: true, native: null })).toEqual(["cuts", "settle", "whole224", "webgpu"]);
+    expect(bundleCan({ webgpu: false, native: { litert: true, available: ["cpu", "gpu", "npu"] } })).toEqual(["cuts", "settle", "whole224", "tflite", "litert-npu", "litert-gpu"]);
+    expect(bundleCan({ webgpu: false, native: { litert: false, available: ["gpu"] } })).toEqual(["cuts", "settle", "whole224"]);
   });
 });
 

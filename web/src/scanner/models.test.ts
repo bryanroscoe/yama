@@ -2,7 +2,7 @@
 // The scanner's switchable models (models.ts): what each slot runs from the server's list and this
 // device's choice, and what happens when the server takes an option off offer.
 import { afterEach, describe, expect, it } from "vitest";
-import { canRun, defaultOption, GATE_LOCK, usesLead, modelFiles, modelsOf, MODELS_KEY, onModelsChange, running, runningAll, saveModel, savedModels, type ModelsInfo } from "./models";
+import { canRun, defaultOption, GATE_LOCK, usesLead, modelFiles, modelsOf, MODELS_KEY, nativeFile, onModelsChange, running, runningAll, saveModel, savedModels, type ModelsInfo } from "./models";
 import { engineOrder } from "./ocrEngine";
 
 const V = "/scan-bundle/gallery-20261106T183001884398Z";
@@ -89,6 +89,12 @@ describe("what a slot runs", () => {
   it("names every option's file, so the art worker's cache keeps them all for switching back", () => {
     expect(modelFiles({ models: served() })).toEqual([`${V}/detector.onnx`, `${V}/embed.onnx`, `${V}/query-52420d900728.onnx`]);
     expect(modelFiles({})).toEqual([]);
+  });
+
+  it("picks an option's LiteRT twin for native loading and falls back to its ONNX file", () => {
+    expect(nativeFile({ file: `${V}/corners-1.onnx`, bytes: 4, tflite: `${V}/corners-1.tflite`, tfliteBytes: 2 })).toEqual({ file: `${V}/corners-1.tflite`, bytes: 2 });
+    expect(nativeFile({ file: `${V}/corners-1.onnx`, bytes: 4 })).toEqual({ file: `${V}/corners-1.onnx`, bytes: 4 });
+    expect(nativeFile({ id: "app", label: "app", note: "" } as never)).toBeNull();
   });
 });
 
