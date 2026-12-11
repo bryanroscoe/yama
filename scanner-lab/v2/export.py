@@ -155,6 +155,10 @@ def main():
         report["tflite_int8"] = {**got, "recipe": how, "tried": tried}
     json.dump(report, open(a.out + ".parity.json", "w"), indent=1)
     print(json.dumps(report, indent=1))
+    failed = [k for k in ("onnx", "tflite_fp16", "tflite_int8") if k in report and not report[k].get("pass")]
+    if failed:
+        print(f"Parity check failed: {', '.join(failed)}", file=sys.stderr, flush=True)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

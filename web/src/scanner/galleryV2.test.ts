@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { galleryOfV2, readGalleryV2 } from "./galleryV2";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { galleryOfV2, readGalleryV2, sha256Hex } from "./galleryV2";
+import { cachedFile } from "./scanCache";
 import { homography, rint, wholeCard, WHOLE } from "./warp";
 import type { Quad, RgbaImage } from "./types";
 import { ygv2 } from "./galleryV2.fixture";
@@ -44,6 +45,47 @@ describe("the v2 gallery", () => {
   it("refuses a file that isn't one or doesn't add up", () => {
     expect(() => readGalleryV2(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]))).toThrow(/v2 art gallery/);
     expect(() => readGalleryV2(bytes.subarray(0, bytes.length - 1))).toThrow(/v2 art gallery/);
+    const badScale = ygv2(rows, [[1, 0, 0, 0], [0, 1, 0, 0], [0.6, 0.8, 0, 0]], [0, Number.NaN, 0]);
+    expect(() => readGalleryV2(badScale)).toThrow(/v2 art gallery/);
+  });
+
+  it("evicts tampered cached bytes and refuses bad downloads before caching", async () => {
+    const good = new TextEncoder().encode("good-gallery-bytes");
+    const bad = new TextEncoder().encode("evil-gallery-bytes");
+    const goodSha = await sha256Hex(good);
+    const store = new Map<string, Uint8Array>([["https://yama.test/g.ygv2", bad]]);
+    const deleted: string[] = [];
+    vi.stubGlobal("self", { location: { origin: "https://yama.test" } });
+    vi.stubGlobal("caches", {
+      open: async () => ({
+        async match(url: string) {
+          const hit = store.get(url);
+          return hit ? new Response(hit.slice()) : undefined;
+        },
+        async put(url: string, res: Response) {
+          store.set(url, new Uint8Array(await res.arrayBuffer()));
+        },
+        async delete(url: string) {
+          deleted.push(url);
+          return store.delete(url);
+        },
+      }),
+    });
+    let nextFetch = good;
+    vi.stubGlobal("fetch", async () => new Response(nextFetch.slice()));
+    try {
+      const got = await cachedFile("https://yama.test/g.ygv2", good.length, () => undefined, goodSha);
+      expect(got).toEqual(good);
+      expect(deleted).toEqual(["https://yama.test/g.ygv2"]);
+      expect(store.get("https://yama.test/g.ygv2")).toEqual(good);
+
+      store.clear();
+      nextFetch = bad;
+      await expect(cachedFile("https://yama.test/g.ygv2", good.length, () => undefined, goodSha)).rejects.toThrow(/Checksum mismatch/);
+      expect(store.has("https://yama.test/g.ygv2")).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

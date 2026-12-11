@@ -3,7 +3,7 @@
 // so Scan settings and the timing records don't show the replaced model's tier meanwhile; and a
 // switch that fails keeps the report of the model still running.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ArtWorkerReply, ArtWorkerRequest, BundleInfo } from "./artClient";
+import { embedFileOf, type ArtWorkerReply, type ArtWorkerRequest, type BundleInfo } from "./artClient";
 import type { Accelerate, Session } from "./recognizer";
 import type { GpuOrt, TensorLike } from "./accel";
 
@@ -18,9 +18,20 @@ class Tensor implements TensorLike {
 
 vi.mock("onnxruntime-web/wasm", () => ({ env: { wasm: {} }, Tensor }));
 vi.mock("onnxruntime-web/ort-wasm-simd-threaded.wasm?url", () => ({ default: "/ort.wasm" }));
+/** URLs for which mocked `cachedFile` simulates a network/cache failure, plus last seen sha256. */
+const failUrls = new Set<string>();
+const seenSha = new Map<string, string | null | undefined>();
 vi.mock("./scanCache", () => ({
   SCAN_CACHE: "test-cache",
-  cachedFile: async (url: string) => new TextEncoder().encode(url.endsWith("/arts") ? JSON.stringify({ columns: ["id", "name"], rows: [] }) : "graph"),
+  cachedFile: async (url: string, _size?: number, _onBytes?: unknown, sha256?: string | null) => {
+    seenSha.set(url, sha256);
+    if (failUrls.has(url)) throw new Error(`Couldn't download ${url.split("/").pop()}`);
+    if (url.endsWith("/v2.ygv2")) {
+      const { ygv2 } = await import("./galleryV2.fixture");
+      return ygv2([["a", "Sol Ring", "ecc", "57", "ill-a", "normal", 1]], [[1, 0, 0, 0]], [0]);
+    }
+    return new TextEncoder().encode(url.endsWith("/arts") ? JSON.stringify({ columns: ["id", "name"], rows: [] }) : "graph");
+  },
 }));
 
 /** A CPU session answering [1, 2, 3]. */
@@ -95,6 +106,8 @@ beforeEach(async () => {
   gpuCompiles = true;
   switchFails = false;
   validateGate = null;
+  failUrls.clear();
+  seenSha.clear();
   vi.stubGlobal("caches", { open: async () => ({ keys: async () => [], delete: async () => true }) });
   vi.spyOn(self, "postMessage").mockImplementation(((m: ArtWorkerReply) => void posted.push(m)) as never);
   vi.resetModules();
@@ -144,5 +157,34 @@ describe("a model switched in Scan settings", () => {
     expect(posted.filter((m) => m.type !== "accel")).toEqual([{ type: "embedded", id: 9, error: "This art model's outputs aren't the bundle's" }]);
     await send({ type: "accel", id: 10 });
     expect(posted.at(-1)).toMatchObject({ type: "accel", accel: { embed: { active: "gpu" } } });
+  });
+
+  it("loads a v2 primary model with gallery SHA-256 even when the optional escalation fetch fails", async () => {
+    posted.length = 0;
+    failUrls.add("https://yama.test/b/v2-accurate.onnx");
+    await send({
+      type: "embed",
+      id: 11,
+      embed: {
+        url: "/b/v2-fast.onnx",
+        bytes: 1,
+        gallery: { url: "/b/v2.ygv2", bytes: 1, sha256: "abc123" },
+        calibration: [1, 0],
+        escalate: { url: "/b/v2-accurate.onnx", bytes: 1, calibration: [1, 0] },
+      },
+    });
+    expect(seenSha.get("https://yama.test/b/v2.ygv2")).toBe("abc123");
+    expect(posted.find((m) => m.type === "embedded")).toEqual({ type: "embedded", id: 11, error: null });
+    const built = embedFileOf(
+      { id: "v2-fast", label: "fast", note: "", file: "/b/v2-fast.onnx", bytes: 1, gallery: "/b/v2.ygv2", galleryBytes: 2, gallerySha256: "deadbeef", calibration: [2, -1], escalate: "v2-acc" },
+      { models: { art: { default: null, options: [{ id: "v2-acc", label: "acc", note: "", file: "/b/v2-acc.onnx", bytes: 3, gallery: "/b/v2.ygv2", calibration: [1, 0] }] } } },
+    );
+    expect(built).toEqual({
+      url: "/b/v2-fast.onnx",
+      bytes: 1,
+      gallery: { url: "/b/v2.ygv2", bytes: 2, sha256: "deadbeef" },
+      calibration: [2, -1],
+      escalate: { url: "/b/v2-acc.onnx", bytes: 3, calibration: [1, 0] },
+    });
   });
 });

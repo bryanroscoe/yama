@@ -237,27 +237,40 @@ final class CardWarp {
     static float[] whole(byte[] rgba, int offset, int w, int h, float[] quad, int side, boolean nhwc, float[] rounded) {
         double[] m = homographyD(quad);
         float[] out = new float[3 * side * side];
-        for (double coeff : m) {
-            if (!Double.isFinite(coeff)) return out;
-        }
         int plane = side * side;
+        boolean valid = true;
+        for (double coeff : m) {
+            if (!Double.isFinite(coeff)) {
+                valid = false;
+                break;
+            }
+        }
+        if (!valid) {
+            for (int i = 0; i < side; i++) {
+                for (int j = 0; j < side; j++) {
+                    for (int c = 0; c < 3; c++) {
+                        out[nhwc ? (i * side + j) * 3 + c : c * plane + i * side + j] = -MEAN[c] / STD[c];
+                    }
+                }
+            }
+            return out;
+        }
         for (int i = 0; i < side; i++) {
             double v = (i + 0.5) / side;
             for (int j = 0; j < side; j++) {
                 double u = (j + 0.5) / side;
                 double z = m[6] * u + m[7] * v + 1.0;
-                if (!Double.isFinite(z) || Math.abs(z) < 1e-9) continue;
                 double px = (m[0] * u + m[1] * v + m[2]) / z;
                 double py = (m[3] * u + m[4] * v + m[5]) / z;
-                if (!Double.isFinite(px) || !Double.isFinite(py)) continue;
-                int x0 = (int) Math.floor(px), y0 = (int) Math.floor(py);
-                double fx = px - x0, fy = py - y0;
+                boolean bad = !Double.isFinite(z) || Math.abs(z) < 1e-9 || !Double.isFinite(px) || !Double.isFinite(py);
+                int x0 = bad ? 0 : (int) Math.floor(px), y0 = bad ? 0 : (int) Math.floor(py);
+                double fx = bad ? 0.0 : px - x0, fy = bad ? 0.0 : py - y0;
                 for (int c = 0; c < 3; c++) {
-                    double s = (1 - fx) * (1 - fy) * pixel(rgba, offset, w, h, x0, y0, c)
+                    double s = bad ? 0.0 : (1 - fx) * (1 - fy) * pixel(rgba, offset, w, h, x0, y0, c)
                         + fx * (1 - fy) * pixel(rgba, offset, w, h, x0 + 1, y0, c)
                         + (1 - fx) * fy * pixel(rgba, offset, w, h, x0, y0 + 1, c)
                         + fx * fy * pixel(rgba, offset, w, h, x0 + 1, y0 + 1, c);
-                    float r = clip((float) Math.rint(s));
+                    float r = Double.isFinite(s) ? clip((float) Math.rint(s)) : 0f;
                     if (rounded != null) rounded[c * plane + i * side + j] = r;
                     float n = (r / 255f - MEAN[c]) / STD[c];
                     out[nhwc ? (i * side + j) * 3 + c : c * plane + i * side + j] = n;

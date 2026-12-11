@@ -669,6 +669,8 @@ export async function createRecognizer(
    * (`matchAt`, `turn`), whichever art model runs.
    */
   const settles = (out: ArtMatch[]) => !!out[0] && out[0].score >= FIRST_FLOOR && artLead(out) >= LEAD_MARGIN;
+  /** Whole-card v2 escalation matches eval.py's calibrated lock rule (`>= ART_SURE` outright, or `>= LEAD_FLOOR` with `>= LEAD_MARGIN`). */
+  const settlesV2 = (out: ArtMatch[]) => !!out[0] && (out[0].score >= ART_SURE || leads(out[0].score, artLead(out)));
   /** The embed graph's output for these cuts (every cut when it takes `cuts` and none are named). */
   const embedRun = async (session: Session, whole: RgbaImage, at: Quad, cuts?: number[], into: GraphRuns = noRuns(), remote?: RemoteRun) => {
     const takesCuts = session.inputNames.includes("cuts");
@@ -787,13 +789,18 @@ export async function createRecognizer(
     let embedding: unknown = await embedRun(session, frame, quad, undefined, into, remote);
     let out = await rank(embedding);
     let escalated: boolean | undefined;
-    if (sp.escalate && !settles(out)) {
-      const more = await embedRun(sp.escalate.session, frame, quad, undefined, into);
-      embedding = more;
-      rank = searchIn(sp.escalate.gallery);
-      g = sp.escalate.gallery;
-      out = await rank(more);
-      escalated = true;
+    if (sp.escalate && !settlesV2(out)) {
+      try {
+        const more = await embedRun(sp.escalate.session, frame, quad, undefined, into);
+        const escRank = searchIn(sp.escalate.gallery);
+        out = await escRank(more);
+        embedding = more;
+        rank = escRank;
+        g = sp.escalate.gallery;
+        escalated = true;
+      } catch {
+        // Optional escalation failure keeps the primary read.
+      }
     }
     const vector = (embedding as { data: Float32Array }).data;
     const shape = { rows: 1, dim: vector.length, dims: [1, vector.length] as readonly number[] };

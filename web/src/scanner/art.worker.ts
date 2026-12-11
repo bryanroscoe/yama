@@ -41,19 +41,29 @@ let arts: Art[] = [];
 let bundleArts: Art[] = [];
 /** The bundle's gallery and the supplement's rows: what a bundle art model's matches number. */
 let bundleAndSupplement: Art[] = [];
-/** The v2 gallery last read, by its URL: every v2 tier shares it, so a switch between tiers reads it once. */
-let v2Gallery: { url: string; gallery: GalleryV2 } | null = null;
+/** The v2 gallery last read, by its URL and pinned SHA-256: every v2 tier shares it, so a switch between tiers reads it once. */
+let v2Gallery: { url: string; sha256: string | null; gallery: GalleryV2 } | null = null;
 
 /**
  * A v2 art model's space (recognizer.ts `ArtSpace`): its gallery, read once, and its accurate tier's
- * graph when it escalates. Null for a model of the bundle's gallery.
+ * graph when it escalates (dropped if optional escalation download fails). Null for a model of the bundle's gallery.
  */
 async function spaceFor(embedFile: EmbedFile, base: string, onProgress?: (l: number, t: number) => void): Promise<ArtSpace | null> {
   if (!embedFile.gallery) return null;
   const url = new URL(embedFile.gallery.url, base || self.location.origin).href;
-  if (v2Gallery?.url !== url) v2Gallery = { url, gallery: readGalleryV2(await file(url, embedFile.gallery.bytes, onProgress ?? (() => undefined))) };
+  const sha256 = embedFile.gallery.sha256 ?? null;
+  if (v2Gallery?.url !== url || v2Gallery.sha256 !== sha256) {
+    v2Gallery = { url, sha256, gallery: readGalleryV2(await file(url, embedFile.gallery.bytes, onProgress ?? (() => undefined), sha256)) };
+  }
   const up = embedFile.escalate;
-  const escalate = up ? { graph: await file(new URL(up.url, base || self.location.origin).href, up.bytes, () => undefined), calibration: up.calibration } : null;
+  let escalate: ArtSpace["escalate"] = null;
+  if (up) {
+    try {
+      escalate = { graph: await file(new URL(up.url, base || self.location.origin).href, up.bytes, () => undefined), calibration: up.calibration };
+    } catch (e) {
+      console.warn("The scanner's escalation model didn't load", e);
+    }
+  }
   return { gallery: v2Gallery.gallery, calibration: embedFile.calibration ?? [1, 0], escalate };
 }
 const reply = (m: ArtWorkerReply, transfer: Transferable[] = []) => (self as DedicatedWorkerGlobalScope).postMessage(m, transfer);

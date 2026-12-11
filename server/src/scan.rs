@@ -805,22 +805,40 @@ impl ModelOption {
     }
 
     /// Its file is downloaded and whole in `dir` (a file of ours had its checksum checked before
-    /// it got its name), or it has none to wait for.
+    /// it got its name), or it has none to wait for. Only the ONNX file and v2 gallery are required
+    /// for listing so an unavailable LiteRT twin never hides the usable ONNX option.
     async fn is_in(&self, dir: &Path) -> bool {
         let own = match (&self.source, self.file()) {
-            (Source::File { bytes, .. }, Some(file)) => tokio::fs::metadata(dir.join(file)).await.is_ok_and(|m| m.is_file() && m.len() == *bytes),
+            (Source::File { bytes, .. }, Some(file)) => pinned_in_parts(dir, &file, *bytes).await,
             _ => true,
         };
         if !own {
             return false;
         }
-        for c in self.companions() {
-            if !tokio::fs::metadata(dir.join(c.file())).await.is_ok_and(|m| m.is_file() && m.len() == c.bytes) {
-                return false;
-            }
+        match self.v2 {
+            Some(v) => pinned_in(dir, &v.gallery).await,
+            None => true,
         }
-        true
     }
+
+    async fn has_tflite(&self, dir: &Path) -> bool {
+        match self.tflite.as_ref() {
+            Some(t) => pinned_in(dir, t).await,
+            None => false,
+        }
+    }
+
+    async fn all_in(&self, dir: &Path) -> bool {
+        self.is_in(dir).await && (self.tflite.is_none() || self.has_tflite(dir).await)
+    }
+}
+
+async fn pinned_in_parts(dir: &Path, file: &str, bytes: u64) -> bool {
+    tokio::fs::metadata(dir.join(file)).await.is_ok_and(|m| m.is_file() && m.len() == bytes)
+}
+
+async fn pinned_in(dir: &Path, p: &Pinned) -> bool {
+    pinned_in_parts(dir, &p.file(), p.bytes).await
 }
 
 /// What the server's switches take off offer: `YAMA_SCAN_WITHDRAW=look-v0,yama-art-20261118`
@@ -1027,7 +1045,7 @@ pub async fn ensure_models(data_dir: PathBuf, http: reqwest::Client, off: Withdr
     let Some(manifest) = read_manifest(&dir).await else { return };
     for o in wanted(&off, &manifest) {
         let Source::File { url, bytes, sha256, .. } = o.source else { continue };
-        if o.is_in(&dir).await {
+        if o.all_in(&dir).await {
             continue;
         }
         let mut states = model_state().lock().await;
@@ -1351,9 +1369,11 @@ struct OptionInfo {
     gallery: Option<String>,
     #[serde(rename = "galleryBytes", skip_serializing_if = "Option::is_none")]
     gallery_bytes: Option<u64>,
+    #[serde(rename = "gallerySha256", skip_serializing_if = "Option::is_none")]
+    gallery_sha256: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     calibration: Option<[f32; 2]>,
-    /// Its LiteRT twin, only to apps that said `tflite`.
+    /// Its LiteRT twin, only to apps that said `tflite` when the twin is downloaded.
     #[serde(skip_serializing_if = "Option::is_none")]
     tflite: Option<String>,
     #[serde(rename = "tfliteBytes", skip_serializing_if = "Option::is_none")]
@@ -1364,9 +1384,9 @@ struct OptionInfo {
 }
 
 impl OptionInfo {
-    fn of(o: &'static ModelOption, url: &dyn Fn(&str) -> String, can: &[&str], listed: &[&'static ModelOption]) -> Self {
+    fn of(o: &'static ModelOption, url: &dyn Fn(&str) -> String, can: &[&str], listed: &[&'static ModelOption], tflite_ready: bool) -> Self {
         let v2 = o.v2;
-        let tflite = o.tflite.as_ref().filter(|_| can.contains(&"tflite"));
+        let tflite = o.tflite.as_ref().filter(|_| can.contains(&"tflite") && tflite_ready);
         OptionInfo {
             id: o.id,
             label: o.label,
@@ -1377,6 +1397,7 @@ impl OptionInfo {
             settles: o.settles,
             gallery: v2.map(|v| url(&v.gallery.file())),
             gallery_bytes: v2.map(|v| v.gallery.bytes),
+            gallery_sha256: v2.map(|v| v.gallery.sha256),
             calibration: v2.map(|v| [v.calibration.0, v.calibration.1]),
             tflite: tflite.map(|t| url(&t.file())),
             tflite_bytes: tflite.map(|t| t.bytes),
@@ -1433,17 +1454,15 @@ async fn bundle_info(State(st): State<AppState>, _user: CurrentUser, Query(q): Q
     // Listed to this app: what it can run (an option that needs more, only when it says it can).
     let can = capabilities(q.can.as_deref());
     let listed: Vec<&'static ModelOption> = on_offer.iter().copied().filter(|o| runs_on(o, &can)).collect();
-    let models = SLOTS
-        .iter()
-        .map(|&slot| {
-            let options = listed
-                .iter()
-                .filter(|o| o.slot == slot)
-                .map(|o| OptionInfo::of(o, &url, &can, &listed))
-                .collect();
-            (slot.key(), SlotInfo { default: default_of(slot, &listed).map(|o| o.id), options })
-        })
-        .collect();
+    let mut models = BTreeMap::new();
+    for &slot in &SLOTS {
+        let mut options = Vec::new();
+        for &o in listed.iter().filter(|o| o.slot == slot) {
+            let tflite_ready = can.contains(&"tflite") && o.has_tflite(&dir).await;
+            options.push(OptionInfo::of(o, &url, &can, &listed, tflite_ready));
+        }
+        models.insert(slot.key(), SlotInfo { default: default_of(slot, &listed).map(|o| o.id), options });
+    }
     // The art slot's default for a build that asks for nothing more (the cascade's stand-in) as the
     // bundle's embed graph, for web builds that read only this: Yama's query model once it's here,
     // under a different file name, so the phone's cache (keyed by URL) fetches it once and drops the
@@ -1704,34 +1723,81 @@ mod tests {
     #[test]
     fn a_v2_option_lists_its_gallery_and_lists_its_twin_and_escalation_only_when_they_can_be_used() {
         let url = |f: &str| format!("/files/{f}");
-        let info = |o: &'static ModelOption, can: &[&str], listed: &[&'static ModelOption]| serde_json::to_value(OptionInfo::of(o, &url, can, listed)).unwrap();
-        let web = info(&TEST_FAST, &["cuts", "whole224"], &[&TEST_FAST]);
+        let info = |o: &'static ModelOption, can: &[&str], listed: &[&'static ModelOption], tflite_ready: bool| {
+            serde_json::to_value(OptionInfo::of(o, &url, can, listed, tflite_ready)).unwrap()
+        };
+        let web = info(&TEST_FAST, &["cuts", "whole224"], &[&TEST_FAST], true);
         assert_eq!(web["file"], "/files/query-0123456789ab.onnx");
         assert_eq!(web["gallery"], "/files/gallery-0123456789ab.ygv2");
         assert_eq!(web["galleryBytes"], 7);
+        assert_eq!(web["gallerySha256"], TEST_SHA);
         assert_eq!(web["calibration"], serde_json::json!([1.5, -0.25]));
         // No LiteRT twin for an app that didn't say `tflite`, and no escalation to an unlisted option.
         assert!(web.get("tflite").is_none() && web.get("escalate").is_none());
-        let app = info(&TEST_FAST, &["tflite", "whole224"], &[&TEST_FAST, &TEST_ACCURATE]);
+        let app_no_twin = info(&TEST_FAST, &["tflite", "whole224"], &[&TEST_FAST, &TEST_ACCURATE], false);
+        assert!(app_no_twin.get("tflite").is_none() && app_no_twin.get("tfliteBytes").is_none());
+        let app = info(&TEST_FAST, &["tflite", "whole224"], &[&TEST_FAST, &TEST_ACCURATE], true);
         assert_eq!(app["tflite"], "/files/query-0123456789ab.tflite");
         assert_eq!(app["tfliteBytes"], 5);
         assert_eq!(app["escalate"], "test-accurate");
-        // The v2 card finder keeps its `.onnx` for web/fallback and emits its `.tflite` twin only when `tflite` is said.
-        let web_det = info(&CORNERS_V2, &["cuts"], &[&CORNERS_V2]);
+        // The v2 card finder keeps its `.onnx` for web/fallback and emits its `.tflite` twin only when `tflite` is said and ready.
+        let web_det = info(&CORNERS_V2, &["cuts"], &[&CORNERS_V2], true);
         assert!(web_det["file"].as_str().unwrap().ends_with(".onnx"));
         assert!(web_det.get("tflite").is_none());
-        let app_det = info(&CORNERS_V2, &["tflite"], &[&CORNERS_V2]);
+        let app_det = info(&CORNERS_V2, &["tflite"], &[&CORNERS_V2], true);
         assert!(app_det["file"].as_str().unwrap().ends_with(".onnx"));
         assert!(app_det["tflite"].as_str().unwrap().ends_with(".tflite"));
         assert_eq!(app_det["tfliteBytes"], 2_261_472);
         // Other options say nothing of v2.
-        let plain = info(&QUERY_MODEL, &["tflite"], &[]);
-        assert!(plain.get("gallery").is_none() && plain.get("calibration").is_none() && plain.get("tflite").is_none());
+        let plain = info(&QUERY_MODEL, &["tflite"], &[], true);
+        assert!(plain.get("gallery").is_none() && plain.get("gallerySha256").is_none() && plain.get("calibration").is_none() && plain.get("tflite").is_none());
         // Its gallery and twin are its companions, so they're downloaded and kept with it.
         let names: Vec<String> = TEST_FAST.companions().iter().map(|p| p.file()).collect();
         assert_eq!(names, vec!["gallery-0123456789ab.ygv2", "query-0123456789ab.tflite"]);
         assert!(!runs_on(&TEST_FAST, &capabilities(Some("cuts,settle"))));
         assert!(runs_on(&TEST_FAST, &capabilities(Some("whole224"))));
+    }
+
+    #[tokio::test]
+    async fn a_missing_tflite_twin_keeps_its_onnx_option_listed_and_omits_tflite_until_ready() {
+        let data = tempfile::tempdir().unwrap();
+        let dir = ready_bundle(data.path(), RECOGNISER);
+        let pool = crate::db::test_pool().await;
+        let (_, token) = testutil::user(&pool, "twin@example.com").await;
+        let mut cfg = testutil::config();
+        cfg.data_dir = data.path().to_path_buf();
+        cfg.offline = true;
+        let app = crate::routes::app(testutil::state_with(cfg, pool).await);
+
+        // Write ONNX + gallery for V2_FAST and ONNX for CORNERS_V2, leaving both `.tflite` twins absent.
+        let gal = &V2_FAST.v2.unwrap().gallery;
+        std::fs::write(dir.join(V2_FAST.file().unwrap()), vec![0u8; V2_FAST.bytes().unwrap() as usize]).unwrap();
+        std::fs::write(dir.join(gal.file()), vec![0u8; gal.bytes as usize]).unwrap();
+        std::fs::write(dir.join(CORNERS_V2.file().unwrap()), vec![0u8; CORNERS_V2.bytes().unwrap() as usize]).unwrap();
+        assert!(V2_FAST.is_in(&dir).await && !V2_FAST.all_in(&dir).await);
+        assert!(CORNERS_V2.is_in(&dir).await && !CORNERS_V2.all_in(&dir).await);
+
+        let (_, info) = testutil::send(&app, Method::GET, "/api/scan/bundle?can=whole224,tflite", Some(&token), None).await;
+        let fast_opt = info["models"]["art"]["options"].as_array().unwrap().iter().find(|o| o["id"] == V2_FAST.id).expect("v2 fast listed without twin");
+        assert!(fast_opt.get("tflite").is_none() && fast_opt.get("tfliteBytes").is_none());
+        assert_eq!(fast_opt["gallerySha256"], gal.sha256);
+        let det_opt = info["models"]["detector"]["options"].as_array().unwrap().iter().find(|o| o["id"] == CORNERS_V2.id).expect("corners v2 listed without twin");
+        assert!(det_opt.get("tflite").is_none() && det_opt.get("tfliteBytes").is_none());
+
+        // Once the `.tflite` twins exist with expected sizes, both options emit `tflite` and `tfliteBytes`.
+        let fast_t = V2_FAST.tflite.as_ref().unwrap();
+        let det_t = CORNERS_V2.tflite.as_ref().unwrap();
+        std::fs::write(dir.join(fast_t.file()), vec![0u8; fast_t.bytes as usize]).unwrap();
+        std::fs::write(dir.join(det_t.file()), vec![0u8; det_t.bytes as usize]).unwrap();
+        assert!(V2_FAST.all_in(&dir).await && CORNERS_V2.all_in(&dir).await);
+
+        let (_, info2) = testutil::send(&app, Method::GET, "/api/scan/bundle?can=whole224,tflite", Some(&token), None).await;
+        let fast_opt2 = info2["models"]["art"]["options"].as_array().unwrap().iter().find(|o| o["id"] == V2_FAST.id).unwrap();
+        assert!(fast_opt2["tflite"].as_str().unwrap().ends_with(".tflite"));
+        assert_eq!(fast_opt2["tfliteBytes"], fast_t.bytes);
+        let det_opt2 = info2["models"]["detector"]["options"].as_array().unwrap().iter().find(|o| o["id"] == CORNERS_V2.id).unwrap();
+        assert!(det_opt2["tflite"].as_str().unwrap().ends_with(".tflite"));
+        assert_eq!(det_opt2["tfliteBytes"], det_t.bytes);
     }
 
     #[test]

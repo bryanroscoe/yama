@@ -32,7 +32,7 @@ export interface BundleInfo {
 export interface EmbedFile {
   url: string;
   bytes: number;
-  gallery?: { url: string; bytes: number } | null;
+  gallery?: { url: string; bytes: number; sha256?: string | null } | null;
   calibration?: [number, number] | null;
   escalate?: { url: string; bytes: number; calibration: [number, number] } | null;
 }
@@ -41,7 +41,7 @@ export interface EmbedFile {
 export function embedFileOf(option: ModelOption & { file: string }, info: Pick<BundleInfo, "models">): EmbedFile {
   const out: EmbedFile = { url: option.file, bytes: option.bytes ?? 0 };
   if (!option.gallery) return out;
-  out.gallery = { url: option.gallery, bytes: option.galleryBytes ?? 0 };
+  out.gallery = { url: option.gallery, bytes: option.galleryBytes ?? 0, ...(option.gallerySha256 ? { sha256: option.gallerySha256 } : {}) };
   out.calibration = option.calibration ?? null;
   const up = option.escalate ? info.models?.art?.options.find((o) => o.id === option.escalate) : null;
   // The accurate tier searches the same gallery, so only one that names it is asked.

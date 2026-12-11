@@ -249,6 +249,12 @@ def visions(m):
     return {"n": n, "top1": right, "locks": locks, "wrong_locks": wrong}
 
 
+def private_path(out_path):
+    pp = (out_path[:-5] + ".private.json") if out_path.endswith(".json") else (out_path + ".private.json")
+    assert os.path.abspath(pp) != os.path.abspath(out_path)
+    return pp
+
+
 def main():
     out_path = sys.argv[1]
     specs = [a.split("=", 1) for a in sys.argv[2:]]
@@ -279,7 +285,7 @@ def main():
             for k, v in r["corpus"].items():
                 print(f"  {k:48s} n={v['n']:4d} top1 {v['top1']:4d} locks {v['locks']:4d} wrong {v['wrong_locks']} unk {v['unknown_locks']}", flush=True)
     if private:
-        pp = out_path.replace(".json", ".private.json")
+        pp = private_path(out_path)
         kept = json.load(open(pp)) if os.path.exists(pp) else {}
         json.dump({**kept, **private}, open(pp, "w"))
 

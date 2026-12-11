@@ -129,6 +129,84 @@ class ScannerLab(unittest.TestCase):
                 merge(dest, incoming)
             self.assertEqual(sorted(os.listdir(dest)), [])
 
+    @unittest.skipUnless(
+        __import__("importlib.util").util.find_spec("numpy") and __import__("importlib.util").util.find_spec("cv2"),
+        "numpy/cv2 not installed",
+    )
+    def test_eval_private_path_never_collides(self):
+        sys.path.insert(0, str(LAB / "v2"))
+        try:
+            ev = __import__("eval")
+        finally:
+            sys.path.remove(str(LAB / "v2"))
+        self.assertEqual(ev.private_path("/tmp/out.json"), "/tmp/out.private.json")
+        self.assertEqual(ev.private_path("/tmp/out"), "/tmp/out.private.json")
+        self.assertEqual(ev.private_path("/tmp/dir.json/report"), "/tmp/dir.json/report.private.json")
+        self.assertNotEqual(os.path.abspath(ev.private_path("/tmp/out")), os.path.abspath("/tmp/out"))
+
+    @unittest.skipUnless(
+        all(__import__("importlib.util").util.find_spec(m) for m in ("torch", "numpy", "cv2")),
+        "torch/numpy/cv2 not installed",
+    )
+    def test_v2_items_frame_mix_only_samples_allowed_donors(self):
+        import cv2
+        import numpy as np
+        import tempfile
+        sys.path.insert(0, str(LAB / "v2"))
+        try:
+            train_mod = __import__("train")
+            aug_mod = __import__("aug")
+        finally:
+            sys.path.remove(str(LAB / "v2"))
+        with tempfile.TemporaryDirectory() as d:
+            p0 = os.path.join(d, "train.png")
+            p1 = os.path.join(d, "excluded.png")
+            cv2.imwrite(p0, np.full((64, 64, 3), 20, np.uint8))
+            cv2.imwrite(p1, np.full((64, 64, 3), 240, np.uint8))
+            rows = [{"image": p0}, {"image": p1}]
+            seen_others = []
+            orig_quick = aug_mod.quick_item
+            def spy(card, rng, bg=None, other=None):
+                seen_others.append(None if other is None else int(other[0, 0, 0]))
+                return orig_quick(card, rng, bg, other)
+            aug_mod.quick_item = spy
+            try:
+                ds = train_mod.Items(rows, [(0, 0)] * 40, [], [], [p0], 123, donor_rows=np.array([0]))
+                for idx in range(len(ds)):
+                    ds[idx]
+            finally:
+                aug_mod.quick_item = orig_quick
+            self.assertIn(20, seen_others)
+            self.assertNotIn(240, seen_others)
+
+    @unittest.skipUnless(
+        all(__import__("importlib.util").util.find_spec(m) for m in ("torch", "numpy")),
+        "torch/numpy not installed",
+    )
+    def test_v2_export_exits_nonzero_after_writing_failed_parity_report(self):
+        import json
+        import tempfile
+        sys.path.insert(0, str(LAB / "v2"))
+        try:
+            export_mod = __import__("export")
+        finally:
+            sys.path.remove(str(LAB / "v2"))
+        orig = (export_mod.load_net, export_mod.samples, export_mod.export_onnx, export_mod.parity, sys.argv)
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "model")
+            export_mod.load_net = lambda *_: object()
+            export_mod.samples = lambda *a, **k: None
+            export_mod.export_onnx = lambda *a, **k: ["Conv"]
+            export_mod.parity = lambda *a, **k: {"file": "model.onnx", "bytes": 1, "min_cosine": 0.5, "mean_cosine": 0.5, "max_norm_err": 0.0, "floor": 0.99, "pass": False}
+            sys.argv = ["export.py", "ckpt.pt", out, "--onnx"]
+            try:
+                with self.assertRaises(SystemExit) as cm:
+                    export_mod.main()
+            finally:
+                export_mod.load_net, export_mod.samples, export_mod.export_onnx, export_mod.parity, sys.argv = orig
+            self.assertEqual(cm.exception.code, 1)
+            self.assertFalse(json.loads(Path(out + ".parity.json").read_text())["onnx"]["pass"])
+
 
 if __name__ == "__main__":
     unittest.main()

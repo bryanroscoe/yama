@@ -51,6 +51,7 @@ export interface ModelOption {
    */
   gallery?: string | null;
   galleryBytes?: number | null;
+  gallerySha256?: string | null;
   calibration?: [number, number] | null;
   tflite?: string | null;
   tfliteBytes?: number | null;

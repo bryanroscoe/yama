@@ -13,6 +13,7 @@
 
 import type { Gallery } from "./gallery";
 import { parseArts, type Art } from "./recognizer";
+export { sha256Hex } from "./scanCache";
 
 export interface GalleryV2 {
   arts: Art[];
@@ -32,7 +33,7 @@ export function readGalleryV2(bytes: Uint8Array): GalleryV2 {
   if (8 + headLen > bytes.length) throw bad();
   const head = JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + headLen))) as { version?: number; dim?: number; count?: number; columns?: string[]; rows?: unknown[][] };
   const { dim, count } = head;
-  if (head.version !== 1 || typeof dim !== "number" || typeof count !== "number" || dim <= 0 || count <= 0) throw bad();
+  if (head.version !== 1 || typeof dim !== "number" || typeof count !== "number" || !Number.isInteger(dim) || !Number.isInteger(count) || dim <= 0 || count <= 0) throw bad();
   let p = 8 + headLen;
   p += (4 - (p % 4)) % 4;
   if (p + count * 8 + count * dim !== bytes.length) throw bad();
@@ -40,6 +41,9 @@ export function readGalleryV2(bytes: Uint8Array): GalleryV2 {
   const floats = (at: number) => new Float32Array(bytes.slice(at, at + count * 4).buffer);
   const scale = floats(p);
   const penalty = floats(p + count * 4);
+  for (let i = 0; i < count; i += 1) {
+    if (!Number.isFinite(scale[i]) || !Number.isFinite(penalty[i])) throw bad();
+  }
   const q = new Int8Array(bytes.slice(p + count * 8, p + count * 8 + count * dim).buffer);
   const arts = parseArts({ columns: head.columns ?? [], rows: head.rows ?? [] });
   if (arts.length !== count) throw bad();

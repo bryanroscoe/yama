@@ -50,8 +50,9 @@ def excluded(rows, path):
 class Items(Dataset):
     """kind 0: quick capture of a clean card; 1: PBR frame; 2: clean read; 3: negative (label -1)."""
 
-    def __init__(self, rows, items, pbr, negs, bgs, epoch_seed):
+    def __init__(self, rows, items, pbr, negs, bgs, epoch_seed, donor_rows=None):
         self.rows, self.items, self.pbr, self.negs, self.bgs, self.seed = rows, items, pbr, negs, bgs, epoch_seed
+        self.donor_rows = np.arange(len(rows), dtype=np.int64) if donor_rows is None else np.asarray(donor_rows, dtype=np.int64)
         self._bg = None
 
     def __len__(self):
@@ -60,7 +61,7 @@ class Items(Dataset):
     def bg(self, rng):
         if self._bg is None:
             self._bg = [cv2.cvtColor(cv2.imread(p), cv2.COLOR_BGR2RGB) for p in self.bgs]
-        if rng.random() < 0.5:
+        if self._bg and rng.random() < 0.5:
             b = self._bg[int(rng.integers(len(self._bg)))]
             s = rng.uniform(0.25, 0.6)
             return cv2.resize(b, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
@@ -82,7 +83,8 @@ class Items(Dataset):
                 if kind == 2:
                     u8 = aug.clean_item(card, rng)
                 else:
-                    other = aug.read_rgb(self.rows[int(rng.integers(len(self.rows)))]["image"]) if rng.random() < 0.2 else None
+                    donor = self.rows[int(self.donor_rows[int(rng.integers(len(self.donor_rows)))])]["image"] if len(self.donor_rows) and rng.random() < 0.2 else None
+                    other = aug.read_rgb(donor) if donor is not None else None
                     u8 = aug.quick_item(card, rng, self.bg(rng), other)
                 label = ref
         except Exception as e:  # a bad file: a clean read of artwork 0's neighbour keeps the batch shape
@@ -200,7 +202,7 @@ def main():
                 proxies.copy_(embed_clean(net, rows, dev).to(dev))
             print(f"ep{ep}: proxies re-set from the clean pictures in {time.time() - t:.0f}s", flush=True)
         net.train()
-        dl = DataLoader(Items(rows, items, pbr, negs, bgs, 1000 + ep), batch_size=a.batch, shuffle=False, num_workers=a.workers,
+        dl = DataLoader(Items(rows, items, pbr, negs, bgs, 1000 + ep, donor_rows=train_rows), batch_size=a.batch, shuffle=False, num_workers=a.workers,
                         drop_last=True, persistent_workers=False, prefetch_factor=4)
         t0, agg = time.time(), {"loss": 0.0, "neg": 0.0, "acc": 0.0, "n": 0}
         for x, y in dl:

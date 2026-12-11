@@ -32,7 +32,7 @@ class Tensor {
 }
 
 /** Model bytes: 1 the finder, 3 the bundle's search graph, 4 the fast v2 model, 5 the accurate one. */
-function fakeOrt(fast: number[], accurate: number[]) {
+function fakeOrt(fast: number[], accurate: number[], onRun?: (kind: number) => void) {
   const fed: { model: number; dims: readonly number[] }[] = [];
   const ort: OrtLike = {
     Tensor: Tensor as unknown as OrtLike["Tensor"],
@@ -51,6 +51,7 @@ function fakeOrt(fast: number[], accurate: number[]) {
               };
             }
             if (kind === 3) throw new Error("The bundle's search graph ran for a v2 model");
+            onRun?.(kind);
             const card = feeds.card as Tensor;
             fed.push({ model: kind, dims: card.dims });
             const v = kind === 4 ? fast : accurate;
@@ -136,5 +137,47 @@ describe("a v2 art model", () => {
       },
     });
     expect(roles).toEqual(["detector", "embed", "escalate"]);
+  });
+
+  it("keeps the primary read if optional escalation fails after startup", async () => {
+    let throws = false;
+    const fake = fakeOrt(unit([0.7, 0.71, 0, 0]), [1, 0, 0, 0], (kind) => {
+      if (kind === 5 && throws) throw new Error("accurate session lost");
+    });
+    const recognizer = await createRecognizer(fake.ort, graphs, constants, bundleArts, null, {
+      space: { gallery, calibration: [1, 0], escalate: { graph: Uint8Array.of(5), calibration: [1, 0] } },
+    });
+    fake.fed.length = 0;
+    throws = true;
+    const r = await recognizer.identify(frame());
+    expect(r.matches[0]!.name).toBe("Island");
+    expect(r.timings.escalated).toBeUndefined();
+  });
+
+  it("escalates by the calibrated lock rule (>= 0.82 outright, or >= 0.65 with >= 0.10 lead)", async () => {
+    // Score 0.832 with tiny lead 0.010 settles via ART_SURE and skips escalation.
+    const vSureClose = [0.71, 0.70, 0, Math.sqrt(Math.max(0, 1 - 0.71 * 0.71 - 0.70 * 0.70))];
+    // scores before cal: [0.70, 0.71, 0]; calibration [1, 0.122] -> top=0.832, second=0.822 (lead 0.010 >= 0.82 sure).
+    const s1 = await scan(vSureClose, [1, 0, 0, 0], { calibration: [1, 0.122] });
+    expect(s1.r.matches[0]!.score).toBeCloseTo(0.832, 2);
+    expect(s1.r.matches[1]!.score).toBeCloseTo(0.822, 2);
+    expect(s1.fed.map((f) => f.model)).toEqual([4]);
+    expect(s1.r.timings.escalated).toBeUndefined();
+
+    // Score 0.66 with lead 0.12 settles via LEAD_FLOOR/LEAD_MARGIN and skips escalation.
+    const vLead = unit([0.54, 0.66, 0, 0]);
+    const scaleLead = 0.66 / vLead[1]!;
+    const s2 = await scan(vLead, [1, 0, 0, 0], { calibration: [scaleLead, 0] });
+    expect(s2.r.matches[0]!.score).toBeCloseTo(0.66, 2);
+    expect(s2.r.matches[0]!.score - s2.r.matches[1]!.score).toBeCloseTo(0.12, 2);
+    expect(s2.fed.map((f) => f.model)).toEqual([4]);
+
+    // Score 0.66 with lead 0.05 fails both ART_SURE and LEAD_MARGIN and escalates.
+    const vWeak = unit([0.61, 0.66, 0, 0]);
+    const scaleWeak = 0.66 / vWeak[1]!;
+    const s3 = await scan(vWeak, [1, 0, 0, 0], { calibration: [scaleWeak, 0] });
+    expect(s3.fed.map((f) => f.model)).toEqual([4, 5]);
+    expect(s3.r.matches[0]!.name).toBe("Sol Ring");
+    expect(s3.r.timings.escalated).toBe(true);
   });
 });
