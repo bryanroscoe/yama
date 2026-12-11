@@ -144,8 +144,15 @@ def main():
     ap.add_argument("--tflite", action="store_true")
     ap.add_argument("--int8", action="store_true")
     ap.add_argument("--onnx", action="store_true")
-    ap.add_argument("--exclude", default=f"{V2}/corpus/meta/exclude.json")
+    ap.add_argument("--exclude", default=None)
     a = ap.parse_args()
+    default_exclude = f"{V2}/corpus/meta/exclude.json"
+    if a.exclude is not None:
+        if not os.path.isfile(a.exclude):
+            ap.error(f"exclude file not found: {a.exclude}")
+        exclude = a.exclude
+    else:
+        exclude = default_exclude if os.path.isfile(default_exclude) else None
     torch.set_num_threads(4)
     net = load_net(a.ckpt, "cpu")
     crops = samples(64, seed=5, train=False)  # hold-out cards: the check is on cards never trained on
@@ -159,7 +166,6 @@ def main():
     if a.int8:
         # The most integer recipe that keeps the 0.97 floor: int8 activations, else int16 activations
         # with int8 weights, else int8 weights alone (float compute: smaller, but no NPU gain).
-        exclude = a.exclude if a.exclude and os.path.exists(a.exclude) else None
         calib = samples(256, seed=9, train=True, exclude=exclude)
         tried = []
         for how in ("ai8", "ai16", "weights"):

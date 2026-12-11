@@ -281,6 +281,56 @@ class ScannerLab(unittest.TestCase):
             ce.check_parity_exit({"onnx": {"pass": True}, "tflite_fp16": {"pass": False}, "tflite_int8": {"pass": True}})
         self.assertEqual(cm.exception.code, 1)
 
+    @unittest.skipUnless(
+        all(__import__("importlib.util").util.find_spec(m) for m in ("torch", "numpy")),
+        "torch/numpy not installed",
+    )
+    def test_v2_export_rejects_missing_explicit_exclude_file(self):
+        import tempfile
+        sys.path.insert(0, str(LAB / "v2"))
+        try:
+            export_mod = __import__("export")
+        finally:
+            sys.path.remove(str(LAB / "v2"))
+        orig = (export_mod.load_net, export_mod.samples, sys.argv)
+        called = False
+        def fail_if_called(*a, **k):
+            nonlocal called
+            called = True
+        with tempfile.TemporaryDirectory() as d:
+            missing = os.path.join(d, "missing-exclude.json")
+            export_mod.load_net = lambda *_: object()
+            export_mod.samples = fail_if_called
+            sys.argv = ["export.py", "ckpt.pt", os.path.join(d, "model"), "--int8", "--exclude", missing]
+            try:
+                with self.assertRaises(SystemExit) as cm:
+                    export_mod.main()
+            finally:
+                export_mod.load_net, export_mod.samples, sys.argv = orig
+            self.assertEqual(cm.exception.code, 2)
+            self.assertFalse(called)
+
+    @unittest.skipUnless(
+        all(__import__("importlib.util").util.find_spec(m) for m in ("torch", "numpy")),
+        "torch/numpy not installed",
+    )
+    def test_v2_warp_whole_zeroes_degenerate_and_singular_quads(self):
+        import numpy as np
+        sys.path.insert(0, str(LAB / "v2"))
+        try:
+            common_mod = __import__("common")
+        finally:
+            sys.path.remove(str(LAB / "v2"))
+        white = np.full((8, 8, 3), 255, np.uint8)
+        for quad in ([[1, 1], [1, 1], [1, 1], [1, 1]], [[1, 1], [1, 1], [3, 3], [1, 3]]):
+            warped = common_mod.warp_whole(white, quad, side=8)
+            self.assertEqual(warped.shape, (8, 8, 3))
+            self.assertTrue((warped == 0).all())
+            norm = common_mod.normalise(warped)
+            for c in range(3):
+                expected = float(-common_mod.MEAN[c] / common_mod.STD[c])
+                np.testing.assert_allclose(norm[c], expected, atol=1e-6)
+
 
 if __name__ == "__main__":
     unittest.main()

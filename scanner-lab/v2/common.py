@@ -93,6 +93,8 @@ def homography(quad) -> np.ndarray:
     dx1, dx2, dx3 = x1 - x2, x3 - x2, x0 - x1 + x2 - x3
     dy1, dy2, dy3 = y1 - y2, y3 - y2, y0 - y1 + y2 - y3
     den = dx1 * dy2 - dx2 * dy1
+    if den == 0.0:
+        return np.full((3, 3), np.nan)
     g = (dx3 * dy2 - dx2 * dy3) / den
     h = (dx1 * dy3 - dx3 * dy1) / den
     a, b, c = x1 - x0 + g * x1, x3 - x0 + h * x3, x0
@@ -104,14 +106,22 @@ def warp_whole(rgb: np.ndarray, quad, side: int = SIDE) -> np.ndarray:
     """The card corner to corner as side x side uint8 RGB: pixel centres, bilinear, zeros outside, rounded
     half to even. The same arithmetic as CardWarp.whole and the web worker's warp (warp.ts)."""
     m = homography(quad)
+    det = float(np.linalg.det(m)) if np.isfinite(m).all() else float("nan")
+    if not np.isfinite(m).all() or not np.isfinite(det) or abs(det) <= 1e-9:
+        return np.zeros((side, side, 3), np.uint8)
     t = (np.arange(side, dtype=np.float64) + 0.5) / side
     u, v = np.meshgrid(t, t)
     z = m[2, 0] * u + m[2, 1] * v + 1.0
-    px = (m[0, 0] * u + m[0, 1] * v + m[0, 2]) / z
-    py = (m[1, 0] * u + m[1, 1] * v + m[1, 2]) / z
-    x0 = np.floor(px).astype(np.int64)
-    y0 = np.floor(py).astype(np.int64)
-    fx, fy = (px - x0)[..., None], (py - y0)[..., None]
+    bad_z = (~np.isfinite(z)) | (np.abs(z) < 1e-9)
+    safe_z = np.where(bad_z, 1.0, z)
+    px = (m[0, 0] * u + m[0, 1] * v + m[0, 2]) / safe_z
+    py = (m[1, 0] * u + m[1, 1] * v + m[1, 2]) / safe_z
+    bad = bad_z | (~np.isfinite(px)) | (~np.isfinite(py))
+    s_px = np.where(bad, 0.0, px)
+    s_py = np.where(bad, 0.0, py)
+    x0 = np.floor(s_px).astype(np.int64)
+    y0 = np.floor(s_py).astype(np.int64)
+    fx, fy = (s_px - x0)[..., None], (s_py - y0)[..., None]
     h, w = rgb.shape[:2]
     src = rgb.astype(np.float64)
 
@@ -121,6 +131,7 @@ def warp_whole(rgb: np.ndarray, quad, side: int = SIDE) -> np.ndarray:
 
     s = ((1 - fx) * (1 - fy) * at(x0, y0) + fx * (1 - fy) * at(x0 + 1, y0)
          + (1 - fx) * fy * at(x0, y0 + 1) + fx * fy * at(x0 + 1, y0 + 1))
+    s = np.where(bad[..., None] | (~np.isfinite(s)), 0.0, s)
     return np.clip(np.rint(s), 0, 255).astype(np.uint8)
 
 

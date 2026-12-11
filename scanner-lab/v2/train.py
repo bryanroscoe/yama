@@ -137,7 +137,7 @@ def main():
     ap.add_argument("--teacher")
     ap.add_argument("--init")
     ap.add_argument("--pbr", default=f"{V2}/pbr/train")
-    ap.add_argument("--exclude", default=f"{V2}/corpus/meta/exclude.json")
+    ap.add_argument("--exclude", default=None)
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--batch", type=int, default=64)
     ap.add_argument("--workers", type=int, default=6)
@@ -145,6 +145,13 @@ def main():
     ap.add_argument("--clean-per-class", type=float, default=0.3)
     ap.add_argument("--neg-share", type=float, default=0.08)
     a = ap.parse_args()
+    default_exclude = f"{V2}/corpus/meta/exclude.json"
+    if a.exclude is not None:
+        if not os.path.isfile(a.exclude):
+            ap.error(f"exclude file not found: {a.exclude}")
+        exclude = a.exclude
+    else:
+        exclude = default_exclude if os.path.isfile(default_exclude) else None
 
     torch.set_num_threads(4)
     dev = torch.device("cuda")
@@ -154,7 +161,7 @@ def main():
     os.makedirs(out, exist_ok=True)
 
     rows = gallery_rows()
-    ex = excluded(rows, a.exclude if os.path.exists(a.exclude) else None)
+    ex = excluded(rows, exclude)
     train_rows = np.flatnonzero(~ex)
     hold_rows = np.flatnonzero([synth_holdout(r) for r in rows])
     pbr = [p for p in pbr_index(a.pbr) if not ex[p["row"]]]
