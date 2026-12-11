@@ -71,6 +71,7 @@ flowchart LR
     anthropic["Anthropic API"]
     scryfall["Scryfall<br/>card data and images"]
     feeds["MTGJSON, TCGCSV,<br/>Commander Spellbook,<br/>deck and store sites"]
+    archidekt["Archidekt<br/>a person's own account"]
     google["Google sign-in"]
     ghrel["GitHub releases<br/>scanner models"]
   end
@@ -89,6 +90,7 @@ flowchart LR
   advisor --> anthropic
   server --> scryfall
   server --> feeds
+  server --> archidekt
   server --> google
   server --> ghrel
 ```
@@ -382,6 +384,10 @@ into `/mcp` with a token scoped to that one question. Details:
   other service ([Check a deck without an account](#check-a-deck-without-an-account-2026-11-12)).
 - **Hidden information stays on the server.** Each seat in an online game receives its own
   filtered view.
+- **Outside sign-ins are encrypted and never read back.** A person's own Anthropic key and the
+  Archidekt sign-in token for Archidekt links are encrypted at rest with the account id bound
+  in, used only by the server for that person's own request, and removed with the account
+  ([Archidekt links](#archidekt-links-11-december-2026)). An Archidekt password is never stored.
 - **Credentials stay where they are used.** The advisor's token lives only in its container.
   The Forge container has no route out. The `yama` container runs read-only with every
   capability dropped. The application's secrets and the database never enter an image, a log or a CI
@@ -456,7 +462,7 @@ section 4 is the first sketch; the current system is [above](#the-system-at-a-gl
 - **Game night:** [Handing the shared table to another phone (27 November 2026)](#handing-the-shared-table-to-another-phone-27-november-2026), [Table and playgroup stats (2026-10-19)](#table-and-playgroup-stats-2026-10-19).
 - **The scanner:** [Scanner v2: whole-card models, an int8 gallery and `.tflite` files (10 December 2026)](#scanner-v2-whole-card-models-an-int8-gallery-and-tflite-files-10-december-2026), [Surge foil art model, turn guard and surge sheen subtype (2 December 2026)](#surge-foil-art-model-turn-guard-and-surge-sheen-subtype-2-december-2026), [A training corpus from every card the scanner names (22 November 2026)](#a-training-corpus-from-every-card-the-scanner-names-22-november-2026), [Scan photos shared with the developer (15 November 2026)](#scan-photos-shared-with-the-developer-15-november-2026), [The scanner's own art supplement (15 November 2026)](#the-scanners-own-art-supplement-15-november-2026), [Yama's own query embedder for the scanner (18 November 2026)](#yamas-own-query-embedder-for-the-scanner-18-november-2026), [Scanner models you can switch (20 November 2026)](#scanner-models-you-can-switch-20-november-2026), [The scanner's printing look (20 November 2026)](#the-scanners-printing-look-20-november-2026), [The printing look's vectors from the server (21 November 2026)](#the-printing-looks-vectors-from-the-server-21-november-2026), [Scanner diagnostics (15 November 2026)](#scanner-diagnostics-15-november-2026), [Scanner timings and full-resolution crops (20 November 2026)](#scanner-timings-and-full-resolution-crops-20-november-2026), [The scanner speed test (21 November 2026)](#the-scanner-speed-test-21-november-2026), [A scanner's row before its printing, and a tie by price (22 November 2026)](#a-scanners-row-before-its-printing-and-a-tie-by-price-22-november-2026), [The scanner's faster models as the defaults, and the live finder's speed (22 November 2026)](#the-scanners-faster-models-as-the-defaults-and-the-live-finders-speed-22-november-2026).
 - **Cards, collection and prices:** [Mana symbols (2026-11-12)](#mana-symbols-2026-11-12), [Release calendar and What's new (2026-10-19)](#release-calendar-and-whats-new-2026-10-19), [A deck's cards in the collection, and Mythic re-imports (2026-10-23)](#a-decks-cards-in-the-collection-and-mythic-re-imports-2026-10-23), [Deck market values (2026-10-27)](#deck-market-values-2026-10-27), [A deck's price two ways (8 December 2026)](#a-decks-price-two-ways-8-december-2026), [Scan this deck (2026-10-29)](#scan-this-deck-2026-10-29), [Mythic Tools bridge (2026-10-31, proposal)](#mythic-tools-bridge-2026-10-31-proposal), [Store trips (2026-11-01)](#store-trips-2026-11-01), [Deleting collection containers (2026-11-02)](#deleting-collection-containers-2026-11-02), [Sell lists for store buylists (2026-11-02)](#sell-lists-for-store-buylists-2026-11-02), [Local buylist offers (2026-11-02)](#local-buylist-offers-2026-11-02), [Price history (2026-11-02)](#price-history-2026-11-02), [New cards' EDHREC rank history (2026-12-06)](#new-cards-edhrec-rank-history-2026-12-06), [A rating for every card (8 December 2026)](#a-rating-for-every-card-8-december-2026), [Recording printed copies in a deck box (2026-11-02)](#recording-printed-copies-in-a-deck-box-2026-11-02), [Sections in boxes, and scanning a box (16 November 2026)](#sections-in-boxes-and-scanning-a-box-16-november-2026).
-- **Decks, plans and sharing:** [Print builder workbench and WYSIWYG feed directions (10 December 2026)](#print-builder-workbench-and-wysiwyg-feed-directions-10-december-2026), [The scanned card back (10 December 2026)](#the-scanned-card-back-10-december-2026), [Printing and cutting at home, the second day (8 December 2026)](#printing-and-cutting-at-home-the-second-day-8-december-2026), [What the first cut on a Cameo 5 Alpha taught (7 December 2026)](#what-the-first-cut-on-a-cameo-5-alpha-taught-7-december-2026), [Silhouette Card Maker layouts (7 December 2026)](#silhouette-card-maker-layouts-7-december-2026), [Print proxies: quality, upscaling, holo stamps, profiles and the print log (7 December 2026)](#print-proxies-quality-upscaling-holo-stamps-profiles-and-the-print-log-7-december-2026), [Printing proxies at home (6 December 2026)](#printing-proxies-at-home-6-december-2026), [Swap and sort checklists (4 December 2026)](#swap-and-sort-checklists-4-december-2026), [Where a plan came from (21 November 2026)](#where-a-plan-came-from-21-november-2026), [Plans don't wait for approval (20 November 2026)](#plans-dont-wait-for-approval-20-november-2026), [Swappable spares in the deck box (15 November 2026)](#swappable-spares-in-the-deck-box-15-november-2026), [Brackets, deck stats and exports (2026-10-19)](#brackets-deck-stats-and-exports-2026-10-19), [Deck import (2026-10-22)](#deck-import-2026-10-22), [Sharing and deck configurations (2026-10-28)](#sharing-and-deck-configurations-2026-10-28), [Review, installed decks and the Lab tab (2026-10-28)](#review-installed-decks-and-the-lab-tab-2026-10-28), [Check this deck (2026-11-01)](#check-this-deck-2026-11-01), [Deck configurations and quieter editing (2026-11-03)](#deck-configurations-and-quieter-editing-2026-11-03), [One plan page (2026-11-04)](#one-plan-page-2026-11-04), [Printing with MakePlayingCards (2026-11-05)](#printing-with-makeplayingcards-2026-11-05), [Plans: one plan per deck (2026-11-06)](#plans-one-plan-per-deck-2026-11-06), [Site design pass (2026-11-08)](#site-design-pass-2026-11-08), [Public by default and the navigation (2026-11-12)](#public-by-default-and-the-navigation-2026-11-12), [Check a deck without an account (2026-11-12)](#check-a-deck-without-an-account-2026-11-12).
+- **Decks, plans and sharing:** [Archidekt links (11 December 2026)](#archidekt-links-11-december-2026), [Print builder workbench and WYSIWYG feed directions (10 December 2026)](#print-builder-workbench-and-wysiwyg-feed-directions-10-december-2026), [The scanned card back (10 December 2026)](#the-scanned-card-back-10-december-2026), [Printing and cutting at home, the second day (8 December 2026)](#printing-and-cutting-at-home-the-second-day-8-december-2026), [What the first cut on a Cameo 5 Alpha taught (7 December 2026)](#what-the-first-cut-on-a-cameo-5-alpha-taught-7-december-2026), [Silhouette Card Maker layouts (7 December 2026)](#silhouette-card-maker-layouts-7-december-2026), [Print proxies: quality, upscaling, holo stamps, profiles and the print log (7 December 2026)](#print-proxies-quality-upscaling-holo-stamps-profiles-and-the-print-log-7-december-2026), [Printing proxies at home (6 December 2026)](#printing-proxies-at-home-6-december-2026), [Swap and sort checklists (4 December 2026)](#swap-and-sort-checklists-4-december-2026), [Where a plan came from (21 November 2026)](#where-a-plan-came-from-21-november-2026), [Plans don't wait for approval (20 November 2026)](#plans-dont-wait-for-approval-20-november-2026), [Swappable spares in the deck box (15 November 2026)](#swappable-spares-in-the-deck-box-15-november-2026), [Brackets, deck stats and exports (2026-10-19)](#brackets-deck-stats-and-exports-2026-10-19), [Deck import (2026-10-22)](#deck-import-2026-10-22), [Sharing and deck configurations (2026-10-28)](#sharing-and-deck-configurations-2026-10-28), [Review, installed decks and the Lab tab (2026-10-28)](#review-installed-decks-and-the-lab-tab-2026-10-28), [Check this deck (2026-11-01)](#check-this-deck-2026-11-01), [Deck configurations and quieter editing (2026-11-03)](#deck-configurations-and-quieter-editing-2026-11-03), [One plan page (2026-11-04)](#one-plan-page-2026-11-04), [Printing with MakePlayingCards (2026-11-05)](#printing-with-makeplayingcards-2026-11-05), [Plans: one plan per deck (2026-11-06)](#plans-one-plan-per-deck-2026-11-06), [Site design pass (2026-11-08)](#site-design-pass-2026-11-08), [Public by default and the navigation (2026-11-12)](#public-by-default-and-the-navigation-2026-11-12), [Check a deck without an account (2026-11-12)](#check-a-deck-without-an-account-2026-11-12).
 - **Assistants:** [Ask Claude, the advisor (2026-10-22)](#ask-claude-the-advisor-2026-10-22), [Yama's tools for Claude (MCP, 2026-10-22)](#yamas-tools-for-claude-mcp-2026-10-22).
 - **Navigation:** [The slim rail and workspace pages (7 December 2026)](#the-slim-rail-and-workspace-pages-7-december-2026), [Navigation frame (2026-11-12)](#navigation-frame-2026-11-12).
 
@@ -4559,3 +4565,36 @@ Decided:
   is an option too: it is better on simulated captures but there is no real-photo corner truth.
 - **Real photos stay on saget.** Training, export and evaluation ran there. Per-photo results never
   leave it; only counts are published. The evaluation's artworks and names were excluded from primary training labels and logits (in the 10 Dec run, ~0.36% of quick renders could borrow an excluded card's outer frame or title via `frame_mix`; `train.py` now restricts donor draws to `train_rows` and `export.py` applies the same exclusion list to INT8 calibration).
+
+### Archidekt links (11 December 2026)
+
+Bryan, 11 Dec 2026: "Let's make a deck link creator for Archidekt and that way I can get a URL
+for it quickly and easily … I want to be able to get it and copy and paste into another one very
+quickly", mainly into Convoke, which takes deck links. Archidekt has no link that opens a pasted
+list, so a link means a deck on an Archidekt account. Offered a local script on his Mac or a button
+in Yama (the latter told up front that it puts Yama on Archidekt's unofficial API for every
+account), he chose the button.
+
+- **What it does.** Deck page, More, "Archidekt link": the first time, the person signs in to
+  Archidekt in the dialog; after that one press makes an unlisted Commander deck on their own
+  Archidekt account (anyone with the link can see it), copies its `archidekt.com/decks/<id>` link
+  and shows it. A later press replaces that deck's cards, so the link stays the same; an unchanged
+  list returns the link without contacting Archidekt. Lines Archidekt has no card for are named and
+  left out. `server/src/archidekt.rs`; the requests are in [docs/archidekt.md](docs/archidekt.md).
+- **The list is the server's.** The deck's saved list (commander, main deck, sideboard) is read
+  on the server for the owner only; the page only suggests each line's printing, the one its
+  export names. Main-deck cards go in their main type's category, the commander in a premier
+  "Commander" category, the sideboard in one left out of the deck.
+- **The sign-in.** Yama sends the email or username and password to Archidekt once and keeps
+  only the refresh token it answers with, encrypted with ChaCha20-Poly1305 under a key derived
+  from YAMA_ADVISOR_KEY_SECRET with its own label, the account id as associated data
+  (`archidekt_accounts`). Each send trades it for an access token; a refused one is dropped and the
+  dialog asks again. Disconnect, a new sign-in or deleting the account removes it and the record of
+  which Yama deck went to which Archidekt deck (`archidekt_decks`).
+- **Archidekt's terms.** They forbid scripts making automated requests and reverse engineering
+  the site (archidekt.com/terms, sections 2.2(b) and 3.2). The deck import still doesn't fetch
+  Archidekt links. This feature only acts on a person's press, for their own account, and stays
+  small: 10 sends or sign-ins per account in ten minutes and 10 a minute from the whole server
+  (Archidekt was measured at about 80 requests a minute per address; a send makes five to eight).
+  `YAMA_ARCHIDEKT=0` turns it off; `YAMA_ARCHIDEKT_API` points it elsewhere (tests).
+

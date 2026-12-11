@@ -129,6 +129,11 @@ pub struct Config {
     /// MTGJSON precon list, a store check, Ask Claude, the research tools, a deck link) answers
     /// "unavailable offline" instead (`error::offline`).
     pub offline: bool,
+    /// Archidekt links (`archidekt.rs`): Archidekt's API, where a deck page sends the deck to its
+    /// owner's own Archidekt account for a link (YAMA_ARCHIDEKT_API, default
+    /// `https://archidekt.com/api`; a test points it at a stand-in). `None` turns the feature off
+    /// (YAMA_ARCHIDEKT=0). It also needs YAMA_ADVISOR_KEY_SECRET, which encrypts the sign-ins.
+    pub archidekt_api: Option<String>,
 }
 
 /// The https hosts OAuth apps may redirect to when YAMA_OAUTH_REDIRECT_HOSTS isn't set:
@@ -406,6 +411,11 @@ impl Config {
             slow_request_ms: number("YAMA_SLOW_REQUEST_MS", crate::perf::SLOW_REQUEST_MS as i64)? as u64,
             slow_query_ms: number("YAMA_SLOW_QUERY_MS", crate::perf::SLOW_QUERY_MS as i64)? as u64,
             offline: flag("YAMA_OFFLINE"),
+            archidekt_api: if off("YAMA_ARCHIDEKT") {
+                None
+            } else {
+                Some(std::env::var("YAMA_ARCHIDEKT_API").ok().map(|s| s.trim().trim_end_matches('/').to_string()).filter(|s| s.starts_with("https://") || s.starts_with("http://")).unwrap_or_else(|| "https://archidekt.com/api".into()))
+            },
         })
     }
 }

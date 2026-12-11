@@ -22,6 +22,7 @@ import { BracketChips } from "../components/Bracket";
 import { useDeckAnalysis } from "../decks/DeckAnalysis";
 import { DeckStatsTab } from "../decks/DeckStatsTab";
 import { DeckExport } from "../components/DeckExport";
+import { ArchidektLink } from "../components/ArchidektLink";
 import { DeckHistoryBody, HistoryTabNote } from "../components/DeckHistory";
 import { DeckPlanTab } from "../decks/DeckPlanTab";
 import { planTabNote } from "../decks/deckPlanHub";
@@ -287,6 +288,7 @@ export function DeckPage() {
   const [editing, setEditing] = useState(false);
   const [goldfish, setGoldfish] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [archidekt, setArchidekt] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [mythic, setMythic] = useState(false);
   const [configuring, setConfiguring] = useState(false);
@@ -327,6 +329,7 @@ export function DeckPage() {
     setEditing(false);
     setGoldfish(false);
     setExporting(false);
+    setArchidekt(false);
     setSharing(false);
     setMythic(false);
     setConfiguring(false);
@@ -382,6 +385,10 @@ export function DeckPage() {
     <Button onClick={() => setGoldfish(true)}>Sample hand</Button>
     <MenuSeparator />
     <Button onClick={() => setExporting(true)}>Copy or export</Button>
+    <Button onClick={() => setArchidekt(true)}>
+      <span>Archidekt link</span>
+      <span className="more-menu-note">Make or update it on Archidekt and copy its link</span>
+    </Button>
     {proxies.map((p) => (
       <Button key={p.id} onClick={() => navigate(`/print/${encodeURIComponent(p.id)}`)}>
         <span>Proxies: {p.status === "done" ? "done" : "in progress"}</span>
@@ -466,6 +473,7 @@ export function DeckPage() {
         {asking && askOffered && <AskClaudeSheet context={{ kind: "deck", ref: d.id }} about={d.name} ideasFor={plan?.deck.key ?? null} onClose={() => setAsking(false)} />}
         {goldfish && <SampleHand deck={d} art={commander?.image_art_crop ?? null} artist={commander?.artist ?? null} onClose={() => setGoldfish(false)} />}
         {exporting && <DeckExport deck={d} onClose={() => setExporting(false)} />}
+        {archidekt && <ArchidektLink key={d.id} deck={d} onClose={() => setArchidekt(false)} />}
         {sharing && <ShareDeck deck={d} onClose={() => setSharing(false)} />}
         {mythic && <MythicSend deck={d} onClose={() => setMythic(false)} />}
         {configuring && <NewConfiguration deck={d} onClose={() => setConfiguring(false)} />}

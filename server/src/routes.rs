@@ -93,6 +93,7 @@ pub fn app(state: AppState) -> Router {
         .merge(crate::moderation::router())
         .merge(crate::people::router())
         .merge(crate::advisor::router())
+        .merge(crate::archidekt::router())
         .merge(crate::mcp::router())
         .merge(crate::mcp::changes::router())
         .merge(crate::oauth::router())

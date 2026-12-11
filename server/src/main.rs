@@ -4,6 +4,7 @@
 
 mod admin;
 mod advisor;
+mod archidekt;
 mod analysis;
 mod auth;
 mod bridges;
