@@ -4558,4 +4558,4 @@ Decided:
   with no regression on other games' cards. The fine-tuned card finder (`yama-corners-20261210`)
   is an option too: it is better on simulated captures but there is no real-photo corner truth.
 - **Real photos stay on saget.** Training, export and evaluation ran there. Per-photo results never
-  leave it; only counts are published. The evaluation's artworks and names were never trained on.
+  leave it; only counts are published. The evaluation's artworks and names were excluded from primary training labels and logits (in the 10 Dec run, ~0.36% of quick renders could borrow an excluded card's outer frame or title via `frame_mix`; `train.py` now restricts donor draws to `train_rows` and `export.py` applies the same exclusion list to INT8 calibration).

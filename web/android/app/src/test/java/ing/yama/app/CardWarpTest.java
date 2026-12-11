@@ -148,17 +148,23 @@ public class CardWarpTest {
     @Test
     public void aDegenerateQuadStaysFinite() {
         byte[] rgba = new byte[16 * 16 * 4];
-        float[] collapsed = { 4f, 4f, 4f, 4f, 4f, 4f, 4f, 4f };
+        java.util.Arrays.fill(rgba, (byte) 255);
         float[] rounded = new float[3 * 8 * 8];
-        java.util.Arrays.fill(rounded, 255f);
-        float[] nhwc = CardWarp.whole(rgba, 0, 16, 16, collapsed, 8, true, rounded);
-        float[] nchw = CardWarp.whole(rgba, 0, 16, 16, collapsed, 8, false, null);
         float[] black = { -0.485f / 0.229f, -0.456f / 0.224f, -0.406f / 0.225f };
-        for (int idx = 0; idx < 64; idx++) {
-            for (int c = 0; c < 3; c++) {
-                assertEquals(black[c], nhwc[idx * 3 + c], 1e-6f);
-                assertEquals(black[c], nchw[c * 64 + idx], 1e-6f);
-                assertEquals(0f, rounded[c * 64 + idx], 0f);
+        float[][] badQuads = {
+            { 4f, 4f, 4f, 4f, 4f, 4f, 4f, 4f },
+            { 1f, 1f, 1f, 1f, 3f, 3f, 1f, 3f },
+        };
+        for (float[] bad : badQuads) {
+            java.util.Arrays.fill(rounded, 255f);
+            float[] nhwc = CardWarp.whole(rgba, 0, 16, 16, bad, 8, true, rounded);
+            float[] nchw = CardWarp.whole(rgba, 0, 16, 16, bad, 8, false, null);
+            for (int idx = 0; idx < 64; idx++) {
+                for (int c = 0; c < 3; c++) {
+                    assertEquals(black[c], nhwc[idx * 3 + c], 1e-6f);
+                    assertEquals(black[c], nchw[c * 64 + idx], 1e-6f);
+                    assertEquals(0f, rounded[c * 64 + idx], 0f);
+                }
             }
         }
     }

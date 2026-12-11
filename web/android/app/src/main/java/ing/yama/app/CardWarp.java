@@ -238,7 +238,8 @@ final class CardWarp {
         double[] m = homographyD(quad);
         float[] out = new float[3 * side * side];
         int plane = side * side;
-        boolean valid = true;
+        double det = m[0] * (m[4] - m[5] * m[7]) - m[1] * (m[3] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+        boolean valid = Double.isFinite(det) && Math.abs(det) > 1e-9;
         for (double coeff : m) {
             if (!Double.isFinite(coeff)) {
                 valid = false;

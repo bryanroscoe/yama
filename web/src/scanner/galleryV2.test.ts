@@ -139,14 +139,20 @@ describe("the whole-card warp", () => {
     expect(rounded[3 * 8 + 3]).toBe(255);
   });
 
-  it("emits normalized zeros without NaN and zeroes rounded on a degenerate quad", () => {
-    const frame: RgbaImage = { width: 4, height: 4, data: new Uint8ClampedArray(64).fill(255) };
-    const rounded = new Uint8Array(3 * 64).fill(255);
-    const out = wholeCard(frame, [[1, 1], [1, 1], [1, 1], [1, 1]], 8, rounded);
-    expect(Array.from(out).every(Number.isFinite)).toBe(true);
-    expect(Array.from(rounded).every((v) => v === 0)).toBe(true);
-    expect(out[0]).toBeCloseTo(-0.485 / 0.229, 5);
-    expect(out[64]).toBeCloseTo(-0.456 / 0.224, 5);
-    expect(out[128]).toBeCloseTo(-0.406 / 0.225, 5);
+  it("emits normalized zeros without NaN and zeroes rounded on degenerate or singular quads", () => {
+    const frame: RgbaImage = { width: 8, height: 8, data: new Uint8ClampedArray(8 * 8 * 4).fill(255) };
+    const quads: Quad[] = [
+      [[1, 1], [1, 1], [1, 1], [1, 1]],
+      [[1, 1], [1, 1], [3, 3], [1, 3]],
+    ];
+    for (const q of quads) {
+      const rounded = new Uint8Array(3 * 64).fill(255);
+      const out = wholeCard(frame, q, 8, rounded);
+      expect(Array.from(out).every(Number.isFinite)).toBe(true);
+      expect(Array.from(rounded).every((v) => v === 0)).toBe(true);
+      expect(out[0]).toBeCloseTo(-0.485 / 0.229, 5);
+      expect(out[64]).toBeCloseTo(-0.456 / 0.224, 5);
+      expect(out[128]).toBeCloseTo(-0.406 / 0.225, 5);
+    }
   });
 });

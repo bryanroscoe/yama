@@ -38,7 +38,8 @@ export function wholeCard(frame: RgbaImage, quad: Quad, side = WHOLE, rounded?: 
   const { width: w, height: h, data } = frame;
   const plane = side * side;
   const out = new Float32Array(3 * plane);
-  if (!m.every(Number.isFinite)) {
+  const det = m[0]! * (m[4]! - m[5]! * m[7]!) - m[1]! * (m[3]! - m[5]! * m[6]!) + m[2]! * (m[3]! * m[7]! - m[4]! * m[6]!);
+  if (!m.every(Number.isFinite) || !Number.isFinite(det) || Math.abs(det) <= 1e-9) {
     rounded?.fill(0, 0, 3 * plane);
     for (let c = 0; c < 3; c += 1) {
       const zero = -MEAN[c]! / STD[c]!;

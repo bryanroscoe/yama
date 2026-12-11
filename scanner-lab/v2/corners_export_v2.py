@@ -71,6 +71,13 @@ def check(ref, got, rel):
     return {"max_px": round(float(d.max()), 3), "worst_over_short": round(float((d / short).max()), 4), "pass_share": round(float(ok.mean()), 4), "pass": bool(ok.all())}
 
 
+def check_parity_exit(report):
+    failed = [k for k in ("onnx", "tflite_fp16", "tflite_int8") if not report.get(k, {}).get("pass")]
+    if failed:
+        print(f"Parity check failed: {', '.join(failed)}", file=sys.stderr, flush=True)
+        sys.exit(1)
+
+
 def main():
     ckpt, out, data = sys.argv[1:4]
     import litert_torch
@@ -118,6 +125,7 @@ def main():
     report["tflite_int8"] = {"file": os.path.basename(out + "-int8.tflite"), "bytes": os.path.getsize(out + "-int8.tflite"), **check(ref, tflite_out(out + "-int8.tflite", val), 0.05)}
     json.dump(report, open(out + ".parity.json", "w"), indent=1)
     print(json.dumps(report, indent=1))
+    check_parity_exit(report)
 
 
 if __name__ == "__main__":

@@ -25,15 +25,29 @@ import numpy as np
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import gallery_rows, load_net, normalise, synth_holdout  # noqa: E402
+from common import V2, gallery_rows, load_net, normalise, synth_holdout  # noqa: E402
 
 FORBIDDEN_OPS = {"GridSample", "NonZero", "TopK", "Loop", "If", "Scan", "Gather", "GatherND", "GatherElements", "Slice", "Where", "Range", "Unique"}
 
 
-def samples(n=64, seed=5, train=True):
-    """Simulated captures (aug.quick_item) of training cards (or hold-out ones), 224 x 224 uint8."""
+def excluded_mask(rows, path=None):
+    ex_ill, ex_name = set(), set()
+    if path:
+        with open(path) as f:
+            ex = json.load(f)
+        ex_ill, ex_name = set(ex.get("illustration_ids", [])), set(ex.get("names", []))
+    return [synth_holdout(r) or r["illustration_id"] in ex_ill or r["name"].split(" // ")[0] in ex_name for r in rows]
+
+
+def samples(n=64, seed=5, train=True, exclude=None):
+    """Simulated captures (aug.quick_item) of training cards (excluding holdouts) or synthetic hold-out ones, 224 x 224 uint8."""
     import aug
-    rows = [r for r in gallery_rows() if synth_holdout(r) != train]
+    all_rows = gallery_rows()
+    if train:
+        ex = excluded_mask(all_rows, exclude)
+        rows = [r for r, skip in zip(all_rows, ex) if not skip]
+    else:
+        rows = [r for r in all_rows if synth_holdout(r)]
     rng = np.random.default_rng(seed)
     out = []
     for k in rng.choice(len(rows), n, replace=False):
@@ -130,6 +144,7 @@ def main():
     ap.add_argument("--tflite", action="store_true")
     ap.add_argument("--int8", action="store_true")
     ap.add_argument("--onnx", action="store_true")
+    ap.add_argument("--exclude", default=f"{V2}/corpus/meta/exclude.json")
     a = ap.parse_args()
     torch.set_num_threads(4)
     net = load_net(a.ckpt, "cpu")
@@ -144,7 +159,8 @@ def main():
     if a.int8:
         # The most integer recipe that keeps the 0.97 floor: int8 activations, else int16 activations
         # with int8 weights, else int8 weights alone (float compute: smaller, but no NPU gain).
-        calib = samples(256, seed=9, train=True)
+        exclude = a.exclude if a.exclude and os.path.exists(a.exclude) else None
+        calib = samples(256, seed=9, train=True, exclude=exclude)
         tried = []
         for how in ("ai8", "ai16", "weights"):
             export_tflite(net, a.out + "-int8.tflite", int8=True, calib=calib, how=how)

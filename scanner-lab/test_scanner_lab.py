@@ -215,6 +215,72 @@ class ScannerLab(unittest.TestCase):
             finally:
                 export_mod.load_net, export_mod.samples, export_mod.export_onnx, export_mod.parity, sys.argv = orig
 
+    @unittest.skipUnless(
+        all(__import__("importlib.util").util.find_spec(m) for m in ("torch", "numpy", "cv2")),
+        "torch/numpy/cv2 not installed",
+    )
+    def test_v2_export_calibration_excludes_holdout_artworks_and_names(self):
+        import cv2
+        import json
+        import numpy as np
+        import tempfile
+        sys.path.insert(0, str(LAB / "v2"))
+        try:
+            export_mod = __import__("export")
+            aug_mod = __import__("aug")
+            common_mod = __import__("common")
+        finally:
+            sys.path.remove(str(LAB / "v2"))
+        hold_ill = next(f"ill-{i}" for i in range(1000) if common_mod.synth_holdout({"id": "h", "illustration_id": f"ill-{i}"}))
+        ok_ills = [ill for ill in (f"ill-{k}" for k in range(1000)) if not common_mod.synth_holdout({"id": "ok", "illustration_id": ill})][:4]
+        with tempfile.TemporaryDirectory() as d:
+            p_hold = os.path.join(d, "hold.png")
+            p_ill = os.path.join(d, "ill.png")
+            p_name = os.path.join(d, "name.png")
+            p_ok0 = os.path.join(d, "ok0.png")
+            p_ok1 = os.path.join(d, "ok1.png")
+            for p, val in ((p_hold, 10), (p_ill, 20), (p_name, 30), (p_ok0, 40), (p_ok1, 50)):
+                cv2.imwrite(p, np.full((64, 64, 3), val, np.uint8))
+            ex_path = os.path.join(d, "exclude.json")
+            Path(ex_path).write_text(json.dumps({"illustration_ids": [ok_ills[0]], "names": ["Real Photo Card"]}))
+            fake_rows = [
+                {"id": "h", "illustration_id": hold_ill, "name": "Synth Card", "image": p_hold},
+                {"id": "t0", "illustration_id": ok_ills[0], "name": "Other Card", "image": p_ill},
+                {"id": "t1", "illustration_id": ok_ills[1], "name": "Real Photo Card // Back", "image": p_name},
+                {"id": "t2", "illustration_id": ok_ills[2], "name": "Allowed Card A", "image": p_ok0},
+                {"id": "t3", "illustration_id": ok_ills[3], "name": "Allowed Card B", "image": p_ok1},
+            ]
+            seen = []
+            orig_read = aug_mod.read_rgb
+            orig_rows = export_mod.gallery_rows
+            def spy_read(path):
+                seen.append(path)
+                return orig_read(path)
+            aug_mod.read_rgb = spy_read
+            export_mod.gallery_rows = lambda: fake_rows
+            try:
+                batch = export_mod.samples(n=2, seed=1, train=True, exclude=ex_path)
+            finally:
+                aug_mod.read_rgb = orig_read
+                export_mod.gallery_rows = orig_rows
+            self.assertEqual(batch.shape, (2, 224, 224, 3))
+            self.assertEqual(set(seen), {p_ok0, p_ok1})
+
+    @unittest.skipUnless(
+        all(__import__("importlib.util").util.find_spec(m) for m in ("torch", "torchvision", "numpy", "cv2")),
+        "torch/torchvision/numpy/cv2 not installed",
+    )
+    def test_v2_corners_export_exits_nonzero_on_parity_failure(self):
+        sys.path.insert(0, str(LAB / "v2"))
+        try:
+            ce = __import__("corners_export_v2")
+        finally:
+            sys.path.remove(str(LAB / "v2"))
+        ce.check_parity_exit({"onnx": {"pass": True}, "tflite_fp16": {"pass": True}, "tflite_int8": {"pass": True}})
+        with self.assertRaises(SystemExit) as cm:
+            ce.check_parity_exit({"onnx": {"pass": True}, "tflite_fp16": {"pass": False}, "tflite_int8": {"pass": True}})
+        self.assertEqual(cm.exception.code, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
