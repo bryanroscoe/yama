@@ -99,6 +99,12 @@ async fn forget(pool: &SqlitePool, user_id: &str) -> AppResult<()> {
     Ok(())
 }
 
+/// Drop the sign-in `ct` only: a newer sign-in that replaced it stays.
+async fn drop_sign_in(pool: &SqlitePool, user_id: &str, ct: &[u8]) -> AppResult<()> {
+    sqlx::query("DELETE FROM archidekt_accounts WHERE user_id = ? AND ciphertext = ?").bind(user_id).bind(ct).execute(pool).await?;
+    Ok(())
+}
+
 // ── status, sign in, disconnect ─────────────────────────────────────────────
 
 #[derive(Serialize, Debug)]
@@ -199,32 +205,41 @@ async fn disconnect_route(State(st): State<AppState>, CurrentUser(user): Current
     Ok(Json(status_for(&st, &user.id).await?))
 }
 
-/// A fresh access token for the account's saved sign-in. A refused refresh token is dropped, so
-/// the page asks them to sign in again.
-async fn access_token(st: &AppState, api: &str, secret: &str, user_id: &str) -> AppResult<String> {
-    let row: Option<(Vec<u8>, Vec<u8>)> = sqlx::query_as("SELECT ciphertext, nonce FROM archidekt_accounts WHERE user_id = ?").bind(user_id).fetch_optional(&st.pool).await?;
+/// A fresh access token for the account's saved sign-in, with the Archidekt account it belongs to.
+/// A refused refresh token is dropped, so the page asks them to sign in again. Every write here is
+/// fenced on the exact sign-in read: one that a new sign-in replaced meanwhile is left alone.
+async fn access_token(st: &AppState, api: &str, secret: &str, user_id: &str) -> AppResult<(String, String)> {
+    let row: Option<(Vec<u8>, Vec<u8>, String)> =
+        sqlx::query_as("SELECT ciphertext, nonce, archidekt_uid FROM archidekt_accounts WHERE user_id = ?").bind(user_id).fetch_optional(&st.pool).await?;
     let signed_out = || AppError::Conflict("Sign in to Archidekt again: Yama's sign-in there has expired.".into());
-    let Some((ct, nonce)) = row else { return Err(AppError::Conflict("Sign in to Archidekt first.".into())) };
+    let Some((ct, nonce, uid)) = row else { return Err(AppError::Conflict("Sign in to Archidekt first.".into())) };
     let Some(refresh) = decrypt(secret, user_id, &ct, &nonce) else {
-        forget(&st.pool, user_id).await?;
+        drop_sign_in(&st.pool, user_id, &ct).await?;
         return Err(signed_out());
     };
     let res = st.http.post(format!("{api}/rest-auth/token/refresh/")).json(&json!({ "refresh": refresh })).send().await.map_err(unreachable)?;
     let status = res.status();
     if status == reqwest::StatusCode::BAD_REQUEST || status == reqwest::StatusCode::UNAUTHORIZED {
-        forget(&st.pool, user_id).await?;
+        drop_sign_in(&st.pool, user_id, &ct).await?;
         return Err(signed_out());
     }
     if !status.is_success() {
         return Err(refused(status, "take Yama's sign-in"));
     }
     let answer: Value = res.json().await.map_err(unreachable)?;
-    // A refresh token Archidekt replaces is kept in its place.
+    // A refresh token Archidekt replaces is kept in its place, unless a new sign-in replaced it first.
     if let Some(rotated) = text_at(&answer, &["refresh_token", "refresh"]).filter(|r| *r != refresh) {
-        let (ct, nonce) = encrypt(secret, user_id, &rotated)?;
-        sqlx::query("UPDATE archidekt_accounts SET ciphertext = ?, nonce = ? WHERE user_id = ?").bind(ct).bind(nonce).bind(user_id).execute(&st.pool).await?;
+        let (new_ct, new_nonce) = encrypt(secret, user_id, &rotated)?;
+        sqlx::query("UPDATE archidekt_accounts SET ciphertext = ?, nonce = ? WHERE user_id = ? AND ciphertext = ?")
+            .bind(new_ct)
+            .bind(new_nonce)
+            .bind(user_id)
+            .bind(&ct)
+            .execute(&st.pool)
+            .await?;
     }
-    text_at(&answer, &["access", "access_token", "token"]).ok_or_else(|| AppError::Unavailable("Archidekt didn't give Yama an access token. Try again later.".into()))
+    let access = text_at(&answer, &["access", "access_token", "token"]).ok_or_else(|| AppError::Unavailable("Archidekt didn't give Yama an access token. Try again later.".into()))?;
+    Ok((access, uid))
 }
 
 // ── the deck's lines ────────────────────────────────────────────────────────
@@ -540,7 +555,11 @@ async fn send_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, 
     st.limits.archidekt.check_user(&user)?;
     st.limits.archidekt_all.check("all")?;
 
-    let client = Client { http: &st.http, api, token: access_token(&st, api, secret, &user.id).await? };
+    let (token, token_uid) = access_token(&st, api, secret, &user.id).await?;
+    if token_uid != uid {
+        return Err(AppError::Conflict("You signed in to another Archidekt account meanwhile. Try again.".into()));
+    }
+    let client = Client { http: &st.http, api, token };
     // Each line's own printing first; other printings only for lines Archidekt lacked.
     let firsts: Vec<String> = lines.iter().filter_map(|l| l.uids.first().cloned()).collect();
     let mut ids = client.card_ids(&firsts).await?;
