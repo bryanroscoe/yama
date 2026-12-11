@@ -66,6 +66,7 @@ part of it). "Gap" rows are the backlog, in rough priority order inside each are
 | Share a deck (visibility, new link) | Share deck | — | **Gap (MCP)**, privacy-sensitive: stage it, never apply from Ask Claude |
 | Browse public decks (search, commander, colors, bracket, started from a precon) | Browse | `browse_public_decks` | Both (2026-11-12): the tool calls `sharing::browse::listed`, the function the page's route calls |
 | Send a deck to Mythic Tools | Deck page | — | UI only (outside service hand-off) |
+| Archidekt link (send a deck to your own Archidekt account) | Deck page, More | — | UI only (outside service sign-in) |
 | Online play support (what the engine can't run) | Stats tab | — | **Gap (MCP)**, read |
 | Sample opening hands, mulligan | Deck page, Sample hand | `sample_hands` (seeded, several hands) | Both |
 | Exact draw probabilities | — | `get_mana_probability` | MCP only. Gap: no design |

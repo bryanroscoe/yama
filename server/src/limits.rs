@@ -274,6 +274,11 @@ pub struct Limits {
     /// (`plan/wants.rs`). Every account reaches the list from the Collection tab (12 Nov 2026);
     /// the caps on its size don't stop someone adding and removing without end.
     pub wish_writes: RateLimiter,
+    /// Archidekt sign-ins and decks sent there (`archidekt.rs`), per account: each send makes
+    /// several requests to Archidekt, which allows about 80 a minute from one address.
+    pub archidekt: RateLimiter,
+    /// The same from the whole server, which is one address to Archidekt.
+    pub archidekt_all: RateLimiter,
 }
 
 impl Default for Limits {
@@ -326,6 +331,8 @@ impl Default for Limits {
             reports_address: RateLimiter::new("reports from this address", 5, 60 * MINUTE),
             reports: RateLimiter::new("reports on Yama just now", 120, 60 * MINUTE),
             wish_writes: RateLimiter::new("wish list changes", WISH_WRITES, 10 * MINUTE),
+            archidekt: RateLimiter::new("Archidekt requests", 10, 10 * MINUTE),
+            archidekt_all: RateLimiter::new("Archidekt requests on Yama just now", 10, MINUTE),
         }
     }
 }

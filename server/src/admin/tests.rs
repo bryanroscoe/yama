@@ -640,6 +640,9 @@ async fn deleting_an_account_leaves_nothing_of_it() {
     fill(&pool, "mythic_links", &[("owner_id", t(&b)), ("kind", t("game")), ("yama_id", t(&g1))]).await;
     fill(&pool, "mythic_links", &[("owner_id", t(&v)), ("kind", t("deck")), ("yama_id", t(&v_deck))]).await;
     fill(&pool, "mythic_pushes", &[("owner_id", t(&v)), ("deck_id", t(&v_deck)), ("version_id", t(&v_version))]).await;
+    fill(&pool, "archidekt_accounts", &[("user_id", t(&v))]).await;
+    fill(&pool, "archidekt_accounts", &[("user_id", t(&b))]).await;
+    fill(&pool, "archidekt_decks", &[("user_id", t(&v)), ("deck_id", t(&v_deck))]).await;
 
     // Plans.
     fill(&pool, "plan_meta", &[("owner_id", t(&v))]).await;
@@ -756,6 +759,9 @@ async fn deleting_an_account_leaves_nothing_of_it() {
     assert_eq!(count(&pool, "deck_versions", "id", &v_version).await, 0);
     assert_eq!(count(&pool, "content_reports", "owner_id", &v).await, 0);
     assert_eq!(count(&pool, "deck_takedowns", "owner_id", &v).await, 0);
+    assert_eq!(count(&pool, "archidekt_accounts", "user_id", &v).await, 0);
+    assert_eq!(count(&pool, "archidekt_decks", "user_id", &v).await, 0);
+    assert_eq!(count(&pool, "archidekt_accounts", "user_id", &b).await, 1);
     assert_eq!(count(&pool, "content_reports", "owner_id", &b).await, 1);
     assert_eq!(scalar(&pool, "SELECT resolved_by FROM content_reports WHERE owner_id = ?", &b).await, None);
     assert_eq!(count(&pool, "deck_takedowns", "owner_id", &b).await, 1);

@@ -5,7 +5,7 @@
 //! their tokens and codes), its invite, decks and their
 //! versions and checks, the collection and containers, synced ops, plans (every `plan_*` table),
 //! lab runs, experiments and usage, scan photos (and their crops' files), scanner diagnostics (files and timings), advisor keys, settings, conversations, usage and its shared-key grant, online-play settings, calendar
-//! watches, bug reports, swap and sort checklists, print projects, records of table games it deleted, "View as" sessions of it or by it (the audit rows go too), and the account itself. Its watched games stop, any live online game it is in
+//! watches, its Archidekt sign-in and links, bug reports, swap and sort checklists, print projects, records of table games it deleted, "View as" sessions of it or by it (the audit rows go too), and the account itself. Its watched games stop, any live online game it is in
 //! ends, and its shared-table sockets close (tables it hosts end for their guests).
 //!
 //! **What stays, anonymised, because other people's records depend on it:**
@@ -50,6 +50,8 @@ pub const USER_COLUMNS: &[(&str, &str)] = &[
     ("advisor_usage", "owner_id"),
     ("api_tokens", "owner_id"),
     ("applied_ops", "owner_id"),
+    ("archidekt_accounts", "user_id"),
+    ("archidekt_decks", "user_id"),
     ("assistant_changes", "owner_id"),
     ("bug_reports", "owner_id"),
     ("history_corrections", "owner_id"),
@@ -224,6 +226,9 @@ const OWNED_DELETES: &[(&str, &str)] = &[
     ("mythic_game_notes", "owner_id"),
     ("mythic_links", "owner_id"),
     ("mythic_imports", "owner_id"),
+    // Archidekt links: its sign-in token and which of its decks went where (archidekt.rs).
+    ("archidekt_decks", "user_id"),
+    ("archidekt_accounts", "user_id"),
     ("mythic_pushes", "owner_id"),
     // Reports about its pages and takedowns of its decks (`moderation.rs`), before the decks.
     ("content_reports", "owner_id"),

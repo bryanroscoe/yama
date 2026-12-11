@@ -56,6 +56,8 @@ pub fn config() -> Config {
         slow_request_ms: crate::perf::SLOW_REQUEST_MS,
         slow_query_ms: crate::perf::SLOW_QUERY_MS,
         offline: false,
+        // No Archidekt calls from tests unless one points this at its stand-in (archidekt.rs).
+        archidekt_api: None,
     }
 }
 

@@ -46,8 +46,9 @@ const ALLOWED_WRITES: [&str; 2] = ["/api/view/stop", "/api/auth/logout"];
 
 /// GETs refused while viewing: script keys, connected apps (`oauth/`), and Ask Claude (its status
 /// shows the person's stored key; asking would spend it, and conversations are theirs to keep
-/// private). The OAuth consent page's own check refuses a view by itself, with its own reason.
-const HIDDEN: [&str; 5] = ["/api/me/tokens", "/api/me/connected-apps", "/api/advisor", "/api/scan/diagnostics", "/api/scan/speed-tests"];
+/// private), and the Archidekt account they signed in to (`archidekt.rs`). The OAuth consent
+/// page's own check refuses a view by itself, with its own reason.
+const HIDDEN: [&str; 6] = ["/api/me/tokens", "/api/me/connected-apps", "/api/advisor", "/api/scan/diagnostics", "/api/scan/speed-tests", "/api/archidekt"];
 
 pub fn router() -> Router<AppState> {
     Router::new()
