@@ -227,3 +227,13 @@ export const runningAll = (info: ModelsInfo, choices: ModelChoices, can: DeviceC
 /** Every file the slots' options name, for the art worker's cache clean-up to keep (bundleCache.ts). */
 export const modelFiles = (info: { models?: Partial<ModelsInfo> | null }): string[] =>
   MODEL_SLOTS.flatMap((s) => info.models?.[s]?.options ?? []).flatMap((o) => [o.file, o.gallery, o.tflite].filter((f): f is string => !!f));
+
+/**
+ * The file the Android app's native runner loads for `option`: its LiteRT `.tflite` twin where the
+ * server listed one (so LiteRT can try the NPU/GPU), else its `.onnx` file.
+ */
+export function nativeFile(option: Pick<ModelOption, "file" | "bytes" | "tflite" | "tfliteBytes"> | null | undefined): { file: string; bytes: number } | null {
+  const file = option?.tflite ?? option?.file;
+  if (!file) return null;
+  return { file, bytes: option?.tflite ? (option.tfliteBytes ?? 0) : (option?.bytes ?? 0) };
+}

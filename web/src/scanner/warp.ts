@@ -38,6 +38,13 @@ export function wholeCard(frame: RgbaImage, quad: Quad, side = WHOLE, rounded?: 
   const { width: w, height: h, data } = frame;
   const plane = side * side;
   const out = new Float32Array(3 * plane);
+  if (!m.every(Number.isFinite)) {
+    for (let c = 0; c < 3; c += 1) {
+      const zero = -MEAN[c]! / STD[c]!;
+      out.fill(zero, c * plane, (c + 1) * plane);
+    }
+    return out;
+  }
   const px = (x: number, y: number, c: number) => (x >= 0 && x < w && y >= 0 && y < h ? data[(y * w + x) * 4 + c]! : 0);
   for (let i = 0; i < side; i += 1) {
     const v = (i + 0.5) / side;
@@ -46,13 +53,14 @@ export function wholeCard(frame: RgbaImage, quad: Quad, side = WHOLE, rounded?: 
       const z = m[6]! * u + m[7]! * v + 1;
       const x = (m[0]! * u + m[1]! * v + m[2]!) / z;
       const y = (m[3]! * u + m[4]! * v + m[5]!) / z;
+      const bad = !Number.isFinite(z) || Math.abs(z) < 1e-9 || !Number.isFinite(x) || !Number.isFinite(y);
       const x0 = Math.floor(x);
       const y0 = Math.floor(y);
       const fx = x - x0;
       const fy = y - y0;
       for (let c = 0; c < 3; c += 1) {
-        const s = (1 - fx) * (1 - fy) * px(x0, y0, c) + fx * (1 - fy) * px(x0 + 1, y0, c) + (1 - fx) * fy * px(x0, y0 + 1, c) + fx * fy * px(x0 + 1, y0 + 1, c);
-        const r = Math.min(255, Math.max(0, rint(s)));
+        const s = bad ? 0 : (1 - fx) * (1 - fy) * px(x0, y0, c) + fx * (1 - fy) * px(x0 + 1, y0, c) + (1 - fx) * fy * px(x0, y0 + 1, c) + fx * fy * px(x0 + 1, y0 + 1, c);
+        const r = Number.isFinite(s) ? Math.min(255, Math.max(0, rint(s))) : 0;
         if (rounded) rounded[c * plane + i * side + j] = r;
         out[c * plane + i * side + j] = (r / 255 - MEAN[c]!) / STD[c]!;
       }

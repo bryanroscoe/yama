@@ -67,7 +67,12 @@ export function galleryOfV2(g: GalleryV2, calibration: readonly [number, number]
     dim: g.dim,
     search(embeddings, indices, k) {
       if (embeddings.length < g.dim) throw new Error("The embedding is shorter than the v2 gallery's vectors");
-      const e = embeddings.length === g.dim ? embeddings : embeddings.subarray(0, g.dim);
+      const raw = embeddings.length === g.dim ? embeddings : embeddings.subarray(0, g.dim);
+      let normSq = 0;
+      for (let j = 0; j < g.dim; j += 1) normSq += raw[j]! * raw[j]!;
+      const norm = Math.sqrt(normSq);
+      if (!Number.isFinite(norm) || norm === 0) return [];
+      const e = Math.abs(norm - 1) <= 1e-4 ? raw : Float32Array.from(raw, (v) => v / norm);
       // A small sorted list of the best k: k is 5 to 20 here.
       const best: { index: number; score: number }[] = [];
       for (const index of indices) {

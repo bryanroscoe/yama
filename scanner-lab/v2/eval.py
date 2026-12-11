@@ -279,7 +279,9 @@ def main():
             for k, v in r["corpus"].items():
                 print(f"  {k:48s} n={v['n']:4d} top1 {v['top1']:4d} locks {v['locks']:4d} wrong {v['wrong_locks']} unk {v['unknown_locks']}", flush=True)
     if private:
-        json.dump(private, open(out_path.replace(".json", ".private.json"), "w"))
+        pp = out_path.replace(".json", ".private.json")
+        kept = json.load(open(pp)) if os.path.exists(pp) else {}
+        json.dump({**kept, **private}, open(pp, "w"))
 
 
 if __name__ == "__main__":

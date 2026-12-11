@@ -1,6 +1,8 @@
 # Scanner models of our own, sleeves, and a fallback on the server
 
-Status: in progress, updated 21 Nov 2026.
+Status: in progress, updated 10 Dec 2026.
+- **Shipped, 10 Dec (opt-in):** Scanner v2, three whole-card art models and a fine-tuned card finder
+  with `.tflite` files ("Scanner v2" below). No default changed.
 - **Shipped, 18 Nov:** locking on the art's lead (PR #166), and our own art model (PR #167,
   `yama-art-20261118`).
 - **Shipped, 20 Nov:**
@@ -233,6 +235,29 @@ as the phone's browser, and the phone asks for them first (docs/scanner.md, "Vec
   matter for a much bigger model.
 - **Decision:** not pursued for now. Revisit if Yama moves to a larger model; the phone's GPU through
   LiteRT is the open route.
+
+## Scanner v2 (10 Dec 2026, opt-in)
+
+Whole-card art models in three sizes (MobileNetV3-Large, EfficientNet-B0, ResNet-50), trained on
+saget against one shared int8 gallery, plus the 24 Nov card finder fine-tuned on 20,000 PBR captures.
+Full results are in [scanner.md](../scanner.md), "Scanner v2". In short, on 1,517 held-out real photos:
+
+| | Right first | Locked | Locked wrong | Other games locked (of 2,500) |
+|---|---|---|---|---|
+| `yama-art-20261202` | 1,472 | 1,385 | 3 | 18 |
+| v2 accurate | 1,460 | 1,358 | 2 | 3 |
+| v2 balanced → accurate | 1,461 | 1,395 | 3 | |
+
+v2 is far better at saying "not a Magic card" and on surge foils, full art and older sessions, and
+behind on proxies and the newest sessions. More epochs of the teacher didn't help (7 epochs: +7 right
+first, but MPC backs locked as a Magic card went from 37 to 57). Next, if v2 is to become the default:
+
+1. **Proxies and recent sessions.** Find out what v2 misses there (per-photo results on saget) and
+   add matching captures, such as printed proxy paper and the newest sleeves, to the simulator.
+2. **A phone run.** The FP16 files on the app's GPU tier, timed and checked against the CPU, and the
+   live scanner's frame-to-frame lock on a real deck check.
+3. **Real corner truth** for the card finder: a few hundred of Bryan's photos with corners marked, so
+   the PBR gains can be checked.
 
 ## Stages, and a fallback on the server (proposed)
 

@@ -36,6 +36,9 @@ describe("the v2 gallery", () => {
     expect(calibrated[0]!.score).toBeCloseTo(0.9, 2);
     // Only the rows asked about.
     expect(galleryOfV2(g).search(e, [0], 5).map((m) => m.index)).toEqual([0]);
+    // Non-unit vectors are normalised defensively, and zero/non-finite vectors return nothing.
+    expect(galleryOfV2(g).search(Float32Array.from([0, 3, 0, 0]), [0, 1, 2], 1)[0]!.score).toBeCloseTo(0.95, 2);
+    expect(galleryOfV2(g).search(Float32Array.from([0, 0, 0, 0]), [0, 1, 2], 3)).toEqual([]);
   });
 
   it("refuses a file that isn't one or doesn't add up", () => {
@@ -92,5 +95,11 @@ describe("the whole-card warp", () => {
     wholeCard(frame, [[-4, -4], [8, -4], [8, 8], [-4, 8]], 8, rounded);
     expect(rounded[0]).toBe(0);
     expect(rounded[3 * 8 + 3]).toBe(255);
+  });
+
+  it("emits normalized zeros without NaN on a degenerate quad", () => {
+    const frame: RgbaImage = { width: 4, height: 4, data: new Uint8ClampedArray(64).fill(255) };
+    const out = wholeCard(frame, [[1, 1], [1, 1], [1, 1], [1, 1]], 8);
+    expect(Array.from(out).every(Number.isFinite)).toBe(true);
   });
 });

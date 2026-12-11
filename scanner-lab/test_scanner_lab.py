@@ -9,6 +9,8 @@ from pathlib import Path
 
 LAB = Path(__file__).resolve().parent
 SCRIPTS = sorted(p for p in LAB.glob("*.py") if p.name != Path(__file__).name)
+# The v2 lab (whole-card models, LiteRT export) has its own imports (torch, litert-torch, ai-edge-quantizer).
+V2_SCRIPTS = sorted((LAB / "v2").glob("*.py"))
 # Import names to the requirements.txt distributions that provide them.
 THIRD_PARTY = {"numpy": "numpy", "cv2": "opencv-python-headless", "onnx": "onnx", "onnxruntime": "onnxruntime",
                "torch": "torch", "torchvision": "torchvision"}
@@ -26,8 +28,8 @@ def imports(path):
 
 class ScannerLab(unittest.TestCase):
     def test_every_script_compiles(self):
-        self.assertTrue(SCRIPTS)
-        for path in SCRIPTS:
+        self.assertTrue(SCRIPTS and V2_SCRIPTS)
+        for path in SCRIPTS + V2_SCRIPTS:
             with self.subTest(path.name):
                 compile(path.read_text(), str(path), "exec")
 
@@ -46,12 +48,33 @@ class ScannerLab(unittest.TestCase):
                     self.assertIn(THIRD_PARTY[name], required)
 
     def test_no_collectorvision_and_no_machine_paths(self):
-        for path in sorted(LAB.iterdir()):
+        for path in sorted(LAB.iterdir()) + V2_SCRIPTS:
             if path.is_file() and path.suffix in {".py", ".sh", ".md", ".txt"} and path.name != Path(__file__).name:
                 text = path.read_text()
                 with self.subTest(path.name):
                     self.assertNotRegex(text.lower(), r"import\s+collectorvision|from\s+collectorvision|cv_bench")
                     self.assertNotRegex(text, r"/Users/|/home/[a-z]|\.agent-tasks")
+
+    @unittest.skipUnless(__import__("importlib.util").util.find_spec("numpy"), "numpy is not installed")
+    def test_a_v2_gallery_survives_the_ygv2_round_trip(self):
+        import tempfile
+        import numpy as np
+        sys.path.insert(0, str(LAB / "v2"))
+        try:
+            gallery = __import__("gallery")
+        finally:
+            sys.path.remove(str(LAB / "v2"))
+        G = np.random.default_rng(1).normal(size=(5, 256)).astype(np.float32)
+        G /= np.linalg.norm(G, axis=1, keepdims=True)
+        pen = np.linspace(-0.01, 0.02, 5).astype(np.float32)
+        rows = [[f"id{i}", f"Card {i}", "abc", str(i), f"ill{i}", "normal", 1] for i in range(5)]
+        with tempfile.TemporaryDirectory() as d:
+            gallery.write_ygv2(os.path.join(d, "g.ygv2"), rows, G, pen, 0.5)
+            head, q, scale, got = gallery.read_ygv2(os.path.join(d, "g.ygv2"))
+        self.assertEqual((head["count"], head["dim"], head["rows"]), (5, 256, rows))
+        np.testing.assert_allclose(got, pen)
+        back = q.astype(np.float32) * scale[:, None]
+        self.assertGreater(((back * G).sum(1) / np.linalg.norm(back, axis=1)).min(), 0.999)
 
     def test_the_corpus_pull_script_parses(self):
         import subprocess

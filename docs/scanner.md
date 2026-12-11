@@ -1,5 +1,7 @@
 # Card scanner
 
+Status (2026-12-10): **Scanner v2, opt-in.** Three new art models that read the whole card in one look (v2 fast, balanced and accurate) and a fine-tuned card finder, each as `.onnx` and FP16 and INT8 `.tflite`, so the app's GPU and NPU tiers finally have something to run. They reject other games' cards far better than the 2 Dec model (1 to 3 false locks of 2,500 against 18), but none names more of Bryan's 1,517 held-out real photos right first (1,437 to 1,460 against 1,472), so no default changed: they are options in Scan settings. See "Scanner v2".
+
 Status (2026-12-05): **the finish is read off the collector line.** A modern card prints a star between its set code and language when it's foil ("ABC ★ EN") and a dot when it isn't ("ABC • EN"). In a 129-card booster bundle scanned on 5 Dec, that mark on the saved strips showed the sheen had filed 8 foils as regular and 6 regular cards as foil. The scanner now counts the mark wherever it reads the line, reads the line for it when nothing else would (Keep adding waits up to 1.5 s), and lets it decide over the sheen, full-art and borderless printings included. A rarity letter glued to a padded number ("40391" for "L 0391") now counts as that number, which left a surge-foil land waiting for a tap beside its regular twin. See "The star on the collector line".
 
 Status (2026-12-03): **fewer foils filed as regular.** In a booster bundle Bryan checked by hand, foil by its sheen had filed ten traditional foils as regular. There is no trained foil model: it is a two-number rule on the text box, set on 24 foils on 23 Nov and never re-measured, and most misses showed their rainbow over two hues, not three. A frame now looks foil at spread 12 or more over two hues too, though never sure on that alone (", foil?"). Estimated on the saved photos, his hand-checked text-box foils found go from 6/16 to 13/16 with 0 of 96 non-foils called foil before or after; across 518 of his scan photos, recall goes from 64% to 84% and false foils from 3 to 10 of 463. See "Foils the sheen missed".
@@ -250,6 +252,78 @@ Bryan's Westvale photo, through the same steps (`eval/sample.test.ts`): the titl
 - **The "worth it" amount** is $2 by default ("more than a couple bucks"); an amount already set on a device stays.
 
 **The sheet (2026-11-13).** Bryan, on the Pixel 3: "All this extra question stuff should be a tapable expandable thing. There should be a pinch-to-zoom on the picture too. I should be able to drag away this huge bottom drawer if I want as well." So (`sheet.tsx`): the choices that rarely change (finish, where cards go, Keep adding, Close-ups, Mute, Save scan photos) sit in one "Scan settings" row that shows what's set and opens with a tap, remembered per device (`yama.scan.settingsOpen`); progress notes and errors stay in view (`ScannerView`'s `controls` against `settings`). Two fingers on the camera pinch its zoom, within the camera's own range or 1× to 3× digital, alongside the + and − buttons. The sheet has a handle: drag it down to hide the sheet and see the whole camera, drag it up or tap it (or Enter) to bring it back; a card that needs a tap brings it back by itself.
+## Scanner v2 (2026-12-10)
+
+Track E of the scanner speed work ([plans/scanner-models.md](plans/scanner-models.md), [plans/scanner-hardware-accel.md](plans/scanner-hardware-accel.md)). The goal: art models that read the whole card in one look, in `.tflite` as well as `.onnx`, so the Android app's GPU and NPU tiers have something to run. They had to beat the 2 Dec defaults on Bryan's real scan photos before any default changed.
+
+**What was made.** Three art models and a card finder, trained on saget's GTX 1060:
+
+| Option | Network | Input | `.onnx` | FP16 `.tflite` | INT8 `.tflite` |
+|---|---|---|---|---|---|
+| `yama-art-v2-fast-20261210` | MobileNetV3-Large | `card` [1,3,224,224] | 12.9 MB | 6.6 MB | weight-only |
+| `yama-art-v2-balanced-20261210` | EfficientNet-B0 | `card` [1,3,224,224] | 17.3 MB | 9.0 MB | weight-only |
+| `yama-art-v2-accurate-20261210` | ResNet-50 (the teacher) | `card` [1,3,224,224] | 96.1 MB | 48.2 MB | static, 16-bit activations |
+| `yama-corners-20261210` | the 24 Nov finder, fine-tuned | `window` [1,256,256,4] | 4.1 MB | 2.3 MB | weight-only |
+
+- **Whole card, one embedding.** The card is warped to 224 × 224 outside the graph (`warp.ts` on the web, `CardWarp.java` in the app). The network outputs a 256-number L2-normalised `embeddings`. There are no cuts. The graphs keep to the operator rules in the hardware plan: static shapes, no `GridSample`, `NonZero`, `TopK`, loops, dynamic `Slice`/`Gather`, string or int64 tensors.
+- **Its own gallery.** v2 vectors live in another space from the bundle's. `yama-art-v2-gallery-20261210.ygv2` (22.4 MB) holds one int8 vector per artwork with a per-row scale and a hub penalty (half of how far a row's mean cosine to its 10 nearest neighbours sits above the median), so a card that looks like many others has to win by more. `galleryV2.ts` reads it and checks its SHA-256. The art worker searches it when a v2 option is chosen. The bundle's MPC backs and personal supplement don't apply in that space, so a v2 read never names a back.
+- **Training.** The accurate model learned first (CosFace against one fixed vector per artwork, recomputed each epoch from clean renders, 4 epochs). The first run let those vectors learn at ten times the rate and collapsed (accuracy 0.16 → 0.001), which is why they're fixed now. Fast and balanced then learned against the accurate model's gallery. Captures came from the physically based simulator (PBR shards: sleeves, foil, glare, fingers, tilt) and the scan-name corpus, with every artwork and name in the real-photo evaluation left out (1,017 artworks, 925 names). Other games' cards (Pokémon outside TCG-AR's sets, Yu-Gi-Oh!, Lorcana, Flesh and Blood, playing cards, clutter) were trained as negatives, pushed under a cosine of 0.35. The Yu-Gi-Oh! cards used to evaluate are a separate split, and no Digimon card was trained on. The 475 MPCFill backs and the 19 scraped photos were kept out of training.
+- **Lock calibration.** Each model's sure/margin rule was fitted on simulated holdout captures and training negatives only, never on real photos, then mapped onto the app's existing 0.82 / 0.65 / 0.10 thresholds (`calibration` on the option).
+- **Escalation.** Fast and balanced name `yama-art-v2-accurate-20261210` as their escalation. When they aren't sure, the accurate model reads the same warped card.
+
+**How it did on real photos.** The real set is 1,517 photos from 13 of Bryan's scan sessions on saget. Those photos never leave saget, and none of their artworks or names were trained on. The other sets are 2,500 Yu-Gi-Oh! and Digimon cards, the 475 MPCFill backs, and 1,664 crops from TCG-AR's public evaluation photos (51 boards, both ways up; their data only, their GPLv3 code not copied). The numbers count single frames, so the live scanner's frame-to-frame agreement comes on top.
+
+| Model | Right first (of 1,517) | Locked | Locked wrong | Locked, not in gallery | Other games locked (of 2,500) | MPC backs locked as Magic (of 950) | TCG-AR locked (of 1,664) |
+|---|---|---|---|---|---|---|---|
+| `yama-art-20261202` (default) | 1,472 | 1,385 | 3 | 11 | 18 | 40 | 39 |
+| `bundle` | 1,428 | 1,320 | 3 | 23 | 19 | 49 | 85 |
+| v2 fast | 1,437 | 1,254 | 1 | 21 | 1 | 25 | 1 |
+| v2 balanced | 1,459 | 1,343 | 3 | 21 | 3 | 27 | 0 |
+| v2 accurate | 1,460 | 1,358 | 2 | 11 | 3 | 37 | 2 |
+| v2 fast → accurate | 1,462 | 1,383 | 2 | | | | |
+| v2 balanced → accurate | 1,461 | 1,395 | 3 | | | | |
+
+"Locked, not in gallery" counts real photos of cards the model's gallery is missing that it locked on anyway. The escalation rows are a single-frame estimate: the accurate model answers whenever the student isn't sure.
+
+By kind of photo, the accurate model is ahead of 2 Dec on surge foils (55 right first against 52), full art (89 against 86) and the 23 Nov and 1 Dec sessions. It is behind on proxies (locks 386 against 411), on the newest sessions (since 3 Dec, locks 345 against 365) and on photos with little glare.
+
+**The ship gate.** A default changes only for a model that beats 2 Dec on the real strata with no regression on other games' cards. No v2 model does both: each rejects other games' cards and TCG-AR boards far better (1 to 3 false locks against 18 and 39), but none names more of Bryan's real cards right first than 2 Dec, and every one locks fewer on proxies and on the newest sessions. Balanced with escalation locks 10 more cards than 2 Dec but names 11 fewer right first and makes the same 3 wrong locks. So **no default changed**. The three art models and the fine-tuned card finder (each pairing an `.onnx` file with an FP16 `.tflite` twin) are options in Scan settings, for devices with `whole224` (and `tflite` for LiteRT).
+
+A longer run made it worse: three more epochs of the accurate model (7 in all) gained 7 right first on real photos but raised MPC backs locked as a Magic card from 37 to 57. It was rejected, and the 4-epoch model and its gallery ship.
+
+**The `.tflite` files.** Exported with `litert-torch` with named signatures (`card` → `embeddings`; `window` → `quad`, `up`, `centre`, `short`), which the app reads by name. Each file was checked against its PyTorch model on 64 simulated captures of held-out cards (cosine) or 64 validation windows with a card (corner distance):
+
+| File | ONNX | FP16 | INT8 (recipe) |
+|---|---|---|---|
+| fast | 1.0000 | 0.99998 | 0.98272 (weights only) |
+| balanced | 1.0000 | 0.99998 | 0.99438 (weights only) |
+| accurate | 1.0000 | 1.0000 | 0.98412 (16-bit activations) |
+| corners | 0.005 px | 0.083 px | 2.6 px, 4.7% of the short side (weights only) |
+
+Full 8-bit activations failed the 0.97 floor on every art model (`0.968` on the accurate model, `0.657` and `0.614` on the fast and balanced mobile networks). On the card finder they crashed XNNPACK outright. The INT8 files are published with the release (`weights`-only on fast, balanced, and corners; `ai16` 16-bit-activation / float32-L2-tail on accurate), but no option lists them: they haven't run on a phone's NPU yet.
+
+Every exported file's offline numbers against `yama-art-v2-gallery-20261210.ygv2`:
+
+| File | Size | Parity `min_cosine` vs PyTorch | Right first (of 1,517) | Locked | Locked wrong | Locked, not in gallery | Other games locked (of 2,500) | MPC backs locked as Magic (of 950) | TCG-AR locked (of 1,664) |
+|---|---|---|---|---|---|---|---|---|---|
+| `yama-art-v2-fast-20261210.onnx` | 12.9 MB | 1.00000 | 1,437 | 1,254 | 1 | 21 | 1 | 25 | 1 |
+| `yama-art-v2-fast-20261210-fp16.tflite` | 6.6 MB | 0.99998 | 1,437 | 1,254 | 1 | 22 | 1 | 25 | 1 |
+| `yama-art-v2-fast-20261210-int8.tflite` (`weights`) | 4.4 MB | 0.98272 | 1,436 | 1,245 | 1 | 17 | 1 | 22 | 1 |
+| `yama-art-v2-balanced-20261210.onnx` | 17.3 MB | 1.00000 | 1,459 | 1,343 | 3 | 21 | 3 | 27 | 0 |
+| `yama-art-v2-balanced-20261210-fp16.tflite` | 9.0 MB | 0.99998 | 1,459 | 1,343 | 3 | 21 | 3 | 28 | 0 |
+| `yama-art-v2-balanced-20261210-int8.tflite` (`weights`) | 6.0 MB | 0.99438 | 1,459 | 1,339 | 3 | 20 | 4 | 27 | 0 |
+| `yama-art-v2-accurate-20261210.onnx` | 96.1 MB | 1.00000 | 1,460 | 1,358 | 2 | 11 | 3 | 37 | 2 |
+| `yama-art-v2-accurate-20261210-fp16.tflite` | 48.2 MB | 1.00000 | 1,460 | 1,358 | 2 | 11 | 3 | 37 | 2 |
+| `yama-art-v2-accurate-20261210-int8.tflite` (`ai16`, float32 L2 tail) | 26.5 MB | 0.98412 (`max_norm_err 0.0`) | 96-crop sanity: 32/32 holdout top-1 & locks, 0 wrong, 0/64 OOG (`min_cos_vs_fp16 0.99346`) | — | — | — | — | — | — |
+
+The first `accurate-int8.tflite` export had missed `Embedder_net;\d` / `serving_default_.*output` in `export.py`'s float32 tail keep-regex, quantizing the L2 normalization ops to `int16` and blowing up similarity scores; fixing the regex restored `1.00000` unit norms across all 9 art files, and full 8,865-crop CPU `int16` eval was skipped (~4.5 h on unaccelerated x86 reference kernels) in favor of parity + the 96-crop holdout/OOG sanity check.
+
+**The card finder.** `yama-corners-20261210` is the 24 Nov finder fine-tuned on 20,000 PBR captures. On the old validation sets it matches the 24 Nov model (median corner error 1.6% of the card's short side on val, 2.45% on piles, 2.4% on frames). On PBR captures it is much better: 90th percentile 7.4% against 24.4%, and corners off by over a quarter 4.5% of the time against 9.9%. There is no real-photo corner truth yet, so it is an option, not the default.
+
+**Not done.** No phone timings: nothing has run on a real NPU or GPU yet, and the Pixel's TPU timings must not be published in any case (Tensor SDK terms). The 19 scraped photos were not run. The visions set was dropped: its cards overlap and fan, so a whole-card reader can't be scored on it. The MPC printing pack (tier 3) was not trained.
+
+**Where it is.** Lab code in `scanner-lab/v2/` (`train.py`, `export.py`, `eval.py`, `evalsets.py`, `corners_pbr.py`, `corners_bench.py`, `corners_export_v2.py`). Release `scanner-v2-20261210` on GitHub carries every file, the PyTorch checkpoints, parity reports, evaluation summaries and `SHA256SUMS`. Per-photo results stay on saget.
+
 ## The star on the collector line (2026-12-05)
 
 Bryan, 5 Dec 2026, after scanning another booster bundle: "there were one or two cards that were not scanned as foils that should have been and then there was struggle on the Surge foils as well." (The copies and his box are his collection's; they stay out of this file.)

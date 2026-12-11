@@ -124,4 +124,17 @@ describe("a v2 art model", () => {
     const { recognizer } = await scan([0, 1, 0, 0], [1, 0, 0, 0]);
     await expect(recognizer.setEmbed(Uint8Array.of(4), null)).rejects.toThrow(/needs its gallery/);
   });
+
+  it("accelerates the escalation tier under the distinct escalate role so embed state isn't overwritten", async () => {
+    const roles: string[] = [];
+    const fake = fakeOrt([0, 1, 0, 0], [1, 0, 0, 0]);
+    await createRecognizer(fake.ort, graphs, constants, bundleArts, null, {
+      space: { gallery, calibration: [1, 0], escalate: { graph: Uint8Array.of(5), calibration: [1, 0] } },
+      accelerate: async (role, cpu) => {
+        roles.push(role);
+        return cpu;
+      },
+    });
+    expect(roles).toEqual(["detector", "embed", "escalate"]);
+  });
 });

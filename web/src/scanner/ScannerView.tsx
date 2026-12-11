@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { api, API_BASE, type Printing } from "../api";
 import { loadArtRecognizer, NO_ART_MODEL, RECOGNIZER_SHORT_SIDE, scanBundleInfo, type ArtRecognizer, type BundleInfo, type LoadState, type LookDone } from "./artClient";
 import { frameClass, lookBest, lookCandidates, lookGuess as plainGuess, lookLead, lookOrder, lookSettles, lookTimingDetail, proxyPick, withoutMisread, type LookScores } from "./look";
-import { GATE_LOCK, modelsOf, onModelsChange, running, runningAll, saveModel, savedModels, usesLead, type DeviceCan, type ModelChoices, type ModelSlot, type ModelsInfo, type Running } from "./models";
+import { GATE_LOCK, modelsOf, nativeFile, onModelsChange, running, runningAll, saveModel, savedModels, usesLead, type DeviceCan, type ModelChoices, type ModelSlot, type ModelsInfo, type Running } from "./models";
 import { ModelsSetting } from "./ModelsSetting";
 import { scannerSettled, SpeedTest } from "./SpeedTest";
 import { NameIndex } from "./fuzzy";
@@ -2306,10 +2306,11 @@ function ScannerScreen({
     const native = nativeCam.current;
     const constants = bundleInfoRef.current?.constants;
     const option = detectorWant;
-    const file = option?.file;
-    if (!nativeFinderWanted || speedTesting || mode !== "art" || !live || !native || !constants || !option || !file) return;
+    // Use the option's `.tflite` twin for LiteRT in the app when listed; web fallback keeps `.onnx`.
+    const model = nativeFile(option);
+    if (!nativeFinderWanted || speedTesting || mode !== "art" || !live || !native || !constants || !option || !model) return;
     let on = true;
-    void loadNativeFinder({ key: finderKey(file), bytes: () => cachedFile(new URL(file, API_BASE || location.origin).href, option.bytes ?? 0, () => undefined) }, constants).then(
+    void loadNativeFinder({ key: finderKey(model.file), bytes: () => cachedFile(new URL(model.file, API_BASE || location.origin).href, model.bytes, () => undefined) }, constants).then(
       () => {
         if (on) setNativeFinderReady(option.id);
       },
@@ -2323,7 +2324,7 @@ function ScannerScreen({
       on = false;
       setNativeFinderReady(null);
     };
-  }, [nativeFinderWanted, speedTesting, mode, live, detectorWant?.id, detectorWant?.file]);
+  }, [nativeFinderWanted, speedTesting, mode, live, detectorWant?.id, detectorWant?.file, detectorWant?.tflite]);
 
   // While the scanner reads frames (the outline's own rule, below), the app's finder runs on the
   // camera's frames and draws the outline; otherwise it rests, and so does the phone.
@@ -2366,13 +2367,12 @@ function ScannerScreen({
     const option = artWant;
     // A v2 model's LiteRT twin where the server listed one (this app said it runs `.tflite`): the
     // app's NPU or GPU. The `.onnx` file the worker runs is the same network, and reads if this fails.
-    const file = option?.tflite ?? option?.file;
-    const bytes = option?.tflite ? (option.tfliteBytes ?? 0) : (option?.bytes ?? 0);
-    if (!nativeArtWanted || !option || !file) return;
+    const model = nativeFile(option);
+    if (!nativeArtWanted || !option || !model) return;
     let on = true;
     nativeArtMs.current = [];
-    const key = finderKey(file);
-    void loadNativeArt({ key, bytes: () => cachedFile(new URL(file, API_BASE || location.origin).href, bytes, () => undefined) }).then(
+    const key = finderKey(model.file);
+    void loadNativeArt({ key, bytes: () => cachedFile(new URL(model.file, API_BASE || location.origin).href, model.bytes, () => undefined) }).then(
       () => {
         if (!on) return;
         nativeArtKey.current = key;
@@ -2388,7 +2388,7 @@ function ScannerScreen({
       on = false;
       setNativeArtReady(null);
     };
-  }, [nativeArtWanted, artWant?.id, artWant?.file]);
+  }, [nativeArtWanted, artWant?.id, artWant?.file, artWant?.tflite]);
   // Not wanted now (turned off, failed, the app's camera turned off, or the finder isn't running in
   // the app), and no speed test loading its own: the app lets the models go, and stops keeping each
   // frame's card crop. Wherever the plugin is, whichever camera is open (Codex review of #198).

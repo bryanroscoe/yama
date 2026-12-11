@@ -2,12 +2,14 @@
 
 Status: In progress, 10 Dec 2026. The fallback chains are built: NPU, then GPU, then CPU in the
 Android app (LiteRT), and WebGPU, then WASM in the web view. Each model is checked against the CPU
-before it runs. Today's models still run on the CPU everywhere: they are `.onnx` files, and the
-app's NPU and GPU need `.tflite` ones. The web GPU tier is tried by default wherever a browser has
+before it runs. The default models still run on the CPU everywhere: they are `.onnx` files, and the
+app's NPU and GPU need `.tflite` ones. Since 10 Dec 2026 the Scanner v2 options have them: three
+whole-card art models and a card finder, each with an FP16 `.tflite` twin listed to devices that
+name `tflite` (INT8 files published, not yet listed; [scanner.md](../scanner.md), "Scanner v2"). The web GPU tier is tried by default wherever a browser has
 a hardware WebGPU adapter, with "CPU only" in Scan settings to turn it off (Bryan's ask: "attempt
 to do all and let us know which one it's working on"; review of #286, 10 Dec 2026). Nothing has
-been timed on a real phone or a real WebGPU browser yet. Four decisions wait on Bryan ("Open
-decisions").
+been timed on a real phone or a real WebGPU browser yet. Decisions 2 and 3 are answered; two wait
+on Bryan ("Open decisions").
 
 This follows the scanner plans ([scanner-models.md](scanner-models.md), 21 Nov 2026: "the phone's
 GPU through LiteRT is the open route"; [scanner-match-cardvision.md](scanner-match-cardvision.md),
@@ -19,7 +21,7 @@ must look like to use any of it.
 | Where | Tiers, in order | Runs today | Why |
 |---|---|---|---|
 | Android app, a `.onnx` model (every model now) | ONNX Runtime CPU | CPU | ONNX Runtime for Android is CPU-only here. NNAPI is deprecated ("Pixel TPU audit"). |
-| Android app, a `.tflite` model | LiteRT NPU, then LiteRT GPU, then LiteRT CPU | — | No `.tflite` model exists yet ("v2 models"). |
+| Android app, a `.tflite` model | LiteRT NPU, then LiteRT GPU, then LiteRT CPU | Not yet timed | The Scanner v2 options (10 Dec 2026), not defaults ("v2 models"). |
 | Web view or browser, the card finder, art model and look model | WebGPU, then WASM | WebGPU where it passes, else WASM | Tried by default where the browser has a hardware adapter; "CPU only" in Scan settings turns it off. |
 
 Every tier that was tried shows up in three places, with why it wasn't used:
@@ -308,16 +310,30 @@ A model meant to run on the NPU or GPU should keep to these:
 - **Server listing.** A `.tflite` option is listed with `needs: ["tflite"]`, plus `"whole224"` if it
   takes `card`, plus a `litert-*` name only if it's useless without that accelerator.
 
+### What the v2 export found (10 Dec 2026)
+
+- **Named signatures.** `litert-torch` names inputs `args_0` and outputs `output_0` unless the model
+  is converted with keyword inputs (`sample_kwargs={"card": ...}`) and returns a dict
+  (`{"embeddings": ...}`). The app reads the default signature by those names.
+- **FP16** is `quant_recipes.full_fp16_recipe()` passed as `quant_config`. Every file kept a cosine of
+  0.99998 or better, and the card finder 0.083 px.
+- **INT8** uses `ai-edge-quantizer`, with the model's input and output, transposes, the pooling, the
+  final linear layer and the L2 normalisation kept in float. Full 8-bit activations
+  (`static_wi8_ai8`) failed the 0.97 floor on all three art models: 0.968 on ResNet-50, 0.66 on
+  MobileNetV3 and 0.61 on EfficientNet-B0. On the card finder, they crashed XNNPACK (a double free).
+  What shipped is 16-bit activations for the accurate model (0.984) and weight-only INT8 for the others
+  (0.983, 0.994; the card finder 4.7% of the short side at worst). Weight-only INT8 saves download
+  size but still computes in float, so an NPU gains little from it.
+
 ## Open decisions for Bryan
 
 1. **Apply for the Tensor beta?** See the steps above. Recommendation: not yet. The GPU tier needs
    no sign-up, and the TPU is likely closed to a sideloaded app anyway.
-2. **Make v2 models in `.tflite`?** That means a `litert-torch` export of the card finder and the
-   art network (crops in, warp outside), FP16 and INT8, each with an `.onnx` twin for the web view.
-   This is the step that lets the app's GPU and NPU tiers actually run.
-3. **How a `.tflite` option falls back on the web.** Either list it to app devices only (`needs`
-   includes `tflite`, and the web view keeps the `.onnx` default), or pair each `.tflite` option
-   with an `.onnx` twin the web view runs.
+2. ~~**Make v2 models in `.tflite`?**~~ Done 10 Dec 2026 (Track E): every v2 art model and the card
+   finder, FP16 and INT8, with `.onnx` twins.
+3. ~~**How a `.tflite` option falls back on the web.**~~ Answered 10 Dec 2026: each option pairs its
+   `.tflite` file with an `.onnx` twin. The web view runs the `.onnx`; a device naming `tflite` gets
+   the `.tflite`.
 4. **Keep the x86_64 LiteRT library?** It adds 3.4 MB to every APK, and only the emulator uses it.
 
 ## Evidence

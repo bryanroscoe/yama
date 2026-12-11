@@ -11,7 +11,7 @@ import { isNative } from "../native";
 import { Updater } from "../nativeUpdate";
 import { loadArtRecognizer, scanBundleInfo, type ArtRecognizer, type BundleInfo, type LoadState } from "./artClient";
 import type { LookTiming, LookWorkerReply, LookWorkerRequest, WireFrame } from "./look";
-import { defaultOption, modelsOf, running, savedModels, type DeviceCan, type ModelChoices, type ModelOption, type ModelsInfo } from "./models";
+import { defaultOption, modelsOf, nativeFile, running, savedModels, type DeviceCan, type ModelChoices, type ModelOption, type ModelsInfo } from "./models";
 import { finderKey, loadNativeArt, loadNativeFinder, nativeCameraAvailable, nativeEmbed, nativeFind, nativeFinderAbility, nativeAccelerators, NATIVE_GONE, savedNativeCamera, unloadNativeArt, type NativeFound } from "./nativeCamera";
 import { NATIVE_RUNTIME, nativeId, nativeWanted, savedNative } from "./nativeModels";
 import type { Recognition, RemoteEmbed } from "./recognizer";
@@ -658,18 +658,18 @@ export function browserDeps(): SpeedDeps {
             return { can: a.finder, runs: a.finder && savedNativeCamera().on && nativeWanted("detector", savedNative()) };
           },
           async load(info, detector) {
-            const file = detector.file;
-            if (!file || !info.constants) throw new Error(`${detector.label} has no model file`);
+            const model = nativeFile(detector);
+            if (!model || !info.constants) throw new Error(`${detector.label} has no model file`);
             const t0 = performance.now();
-            await loadNativeFinder({ key: finderKey(file), bytes: () => cachedFile(new URL(file, API_BASE || location.origin).href, detector.bytes ?? 0, () => undefined) }, info.constants);
+            await loadNativeFinder({ key: finderKey(model.file), bytes: () => cachedFile(new URL(model.file, API_BASE || location.origin).href, model.bytes, () => undefined) }, info.constants);
             return performance.now() - t0;
           },
           find: (image, reset) => nativeFind(image, reset),
           async loadArt(_info, art) {
-            const file = art.file;
-            if (!file) throw new Error(`${art.label} has no model file`);
+            const model = nativeFile(art);
+            if (!model) throw new Error(`${art.label} has no model file`);
             const t0 = performance.now();
-            await loadNativeArt({ key: finderKey(file), bytes: () => cachedFile(new URL(file, API_BASE || location.origin).href, art.bytes ?? 0, () => undefined) });
+            await loadNativeArt({ key: finderKey(model.file), bytes: () => cachedFile(new URL(model.file, API_BASE || location.origin).href, model.bytes, () => undefined) });
             return performance.now() - t0;
           },
           embed: (seq, quad, cuts) => nativeEmbed(seq, quad, cuts),

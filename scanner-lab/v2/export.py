@@ -67,7 +67,7 @@ class Named(torch.nn.Module):
         return {"embeddings": self.net(card)}
 
 
-def export_tflite(net, path, int8=False, calib=None):
+def export_tflite(net, path, int8=False, calib=None, how="ai8"):
     import litert_torch
     net = Named(net).eval()
     kw = {"card": torch.zeros(1, 3, 224, 224)}
@@ -92,7 +92,7 @@ def export_tflite(net, path, int8=False, calib=None):
             # The app feeds and reads float tensors, so the graph's input
             # layout op and the L2-norm tail stay float; everything between
             # runs int8 with quantize/dequantize at the joins.
-            rec = recipe.static_wi8_ai8()
+            rec = {"ai8": recipe.static_wi8_ai8, "ai16": recipe.static_wi8_ai16, "weights": recipe.weight_only_wi8_afp32}[how]()
             keep = {"algorithm_key": "no_quantize", "op_config": {"compute_precision": "FLOAT", "explicit_dequantize": False}}
             for op in ("INPUT", "OUTPUT", "TRANSPOSE"):
                 rec.append({"regex": ".*", "operation": op, **keep})
@@ -101,7 +101,7 @@ def export_tflite(net, path, int8=False, calib=None):
             for op in ("MEAN", "FULLY_CONNECTED"):
                 rec.append({"regex": ".*", "operation": op, **keep})
             for op in ("MUL", "SUM", "ADD", "SQRT", "DIV"):
-                rec.append({"regex": r"Embedder;\d|serving_default_output", "operation": op, **keep})
+                rec.append({"regex": r"Embedder(_net)?;\d|serving_default_.*output", "operation": op, **keep})
             qt = quantizer.Quantizer(f32, rec)
             data = {key: [{name: normalise(calib[k:k + 1])} for k in range(len(calib))]}
             res = qt.calibrate(data)
@@ -115,9 +115,12 @@ def parity(net, path, crops, floor):
     with torch.no_grad():
         ref = net(torch.from_numpy(normalise(crops))).numpy()
     got = load_embedder(path)(crops)
-    cos = (ref * got).sum(1) / np.maximum(np.linalg.norm(got, axis=1) * np.linalg.norm(ref, axis=1), 1e-12)
+    norms = np.linalg.norm(got, axis=1)
+    max_norm_err = float(np.max(np.abs(norms - 1.0)))
+    cos = (ref * got).sum(1) / np.maximum(norms * np.linalg.norm(ref, axis=1), 1e-12)
     return {"file": os.path.basename(path), "bytes": os.path.getsize(path), "min_cosine": round(float(cos.min()), 5),
-            "mean_cosine": round(float(cos.mean()), 5), "floor": floor, "pass": bool(cos.min() >= floor)}
+            "mean_cosine": round(float(cos.mean()), 5), "max_norm_err": round(max_norm_err, 5),
+            "floor": floor, "pass": bool(cos.min() >= floor and max_norm_err <= 0.01)}
 
 
 def main():
@@ -139,9 +142,17 @@ def main():
         export_tflite(net, a.out + "-fp16.tflite")
         report["tflite_fp16"] = parity(net, a.out + "-fp16.tflite", crops, 0.99)
     if a.int8:
+        # The most integer recipe that keeps the 0.97 floor: int8 activations, else int16 activations
+        # with int8 weights, else int8 weights alone (float compute: smaller, but no NPU gain).
         calib = samples(256, seed=9, train=True)
-        export_tflite(net, a.out + "-int8.tflite", int8=True, calib=calib)
-        report["tflite_int8"] = parity(net, a.out + "-int8.tflite", crops, 0.97)
+        tried = []
+        for how in ("ai8", "ai16", "weights"):
+            export_tflite(net, a.out + "-int8.tflite", int8=True, calib=calib, how=how)
+            got = parity(net, a.out + "-int8.tflite", crops, 0.97)
+            tried.append({"recipe": how, "min_cosine": got["min_cosine"], "max_norm_err": got["max_norm_err"], "pass": got["pass"]})
+            if got["pass"]:
+                break
+        report["tflite_int8"] = {**got, "recipe": how, "tried": tried}
     json.dump(report, open(a.out + ".parity.json", "w"), indent=1)
     print(json.dumps(report, indent=1))
 

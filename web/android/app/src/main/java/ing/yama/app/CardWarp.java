@@ -237,14 +237,19 @@ final class CardWarp {
     static float[] whole(byte[] rgba, int offset, int w, int h, float[] quad, int side, boolean nhwc, float[] rounded) {
         double[] m = homographyD(quad);
         float[] out = new float[3 * side * side];
+        for (double coeff : m) {
+            if (!Double.isFinite(coeff)) return out;
+        }
         int plane = side * side;
         for (int i = 0; i < side; i++) {
             double v = (i + 0.5) / side;
             for (int j = 0; j < side; j++) {
                 double u = (j + 0.5) / side;
                 double z = m[6] * u + m[7] * v + 1.0;
+                if (!Double.isFinite(z) || Math.abs(z) < 1e-9) continue;
                 double px = (m[0] * u + m[1] * v + m[2]) / z;
                 double py = (m[3] * u + m[4] * v + m[5]) / z;
+                if (!Double.isFinite(px) || !Double.isFinite(py)) continue;
                 int x0 = (int) Math.floor(px), y0 = (int) Math.floor(py);
                 double fx = px - x0, fy = py - y0;
                 for (int c = 0; c < 3; c++) {

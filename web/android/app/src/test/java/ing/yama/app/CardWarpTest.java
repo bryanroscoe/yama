@@ -144,4 +144,12 @@ public class CardWarpTest {
         float[] b = CardWarp.whole(padded, 12, w, h, q, 64, false, null);
         for (int i = 0; i < a.length; i++) assertEquals(a[i], b[i], 0.0);
     }
+
+    @Test
+    public void aDegenerateQuadStaysFinite() {
+        byte[] rgba = new byte[16 * 16 * 4];
+        float[] collapsed = { 4f, 4f, 4f, 4f, 4f, 4f, 4f, 4f };
+        float[] out = CardWarp.whole(rgba, 0, 16, 16, collapsed, 8, true, null);
+        for (float v : out) assertTrue(Float.isFinite(v));
+    }
 }

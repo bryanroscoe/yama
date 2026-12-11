@@ -275,7 +275,7 @@ function near(a: Quad, b: Quad): boolean {
 }
 
 /** The models a GPU tier may run (accel.ts): the card finder and the art model's query side. */
-export type AccelRole = "detector" | "embed";
+export type AccelRole = "detector" | "embed" | "escalate";
 /** Gives a model's WASM session a GPU tier, or hands it back (createRecognizer's `extras.accelerate`). */
 export type Accelerate = (role: AccelRole, cpu: Session, graph: Uint8Array, warm: Record<string, unknown>) => Promise<Session>;
 
@@ -569,6 +569,11 @@ export async function createRecognizer(
   // One at a time: three parallel compiles peak higher in memory, which phones notice.
   let detector = await sessionFor("detector", graphs.detector);
   let embed = await sessionFor("embed", graphs.embed);
+  if (embed.inputNames.includes("card") !== !!extras.space) {
+    await detector.release?.().catch(() => undefined);
+    await embed.release?.().catch(() => undefined);
+    throw new Error(extras.space ? "This art model isn't a whole-card v2 model" : "A whole-card v2 art model needs its gallery");
+  }
   /** The v2 space the embed graph searches (null: the bundle's search graph), and its accurate tier. */
   interface Space {
     arts: Art[];
@@ -580,7 +585,9 @@ export async function createRecognizer(
     let escalate: Space["escalate"] = null;
     if (sp.escalate) {
       try {
-        escalate = { session: await sessionFor("embed", sp.escalate.graph), gallery: galleryOfV2(sp.gallery, sp.escalate.calibration) };
+        // Use the distinct `"escalate"` role so the accurate tier's session never overwrites the
+        // primary embed model's accelerator report.
+        escalate = { session: await sessionFor("escalate", sp.escalate.graph), gallery: galleryOfV2(sp.gallery, sp.escalate.calibration) };
       } catch (e) {
         // Without its accurate tier the fast one still reads every frame.
         console.warn("The accurate art model didn't load; the fast one reads alone", e);

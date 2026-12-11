@@ -5,7 +5,7 @@
 
 import * as ort from "onnxruntime-web/wasm";
 import wasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.wasm?url";
-import { createRecognizer, parseArts, parseSupplement, poolIndices, type Art, type ArtSpace, type BundleConstants, type OrtLike, type Recognizer, type Accelerate, type Session, type RemoteEmbed, type Supplement } from "./recognizer";
+import { createRecognizer, parseArts, parseSupplement, poolIndices, type AccelRole, type Art, type ArtSpace, type BundleConstants, type OrtLike, type Recognizer, type Accelerate, type Session, type RemoteEmbed, type Supplement } from "./recognizer";
 import type { ArtWorkerReply, ArtWorkerRequest, BundleInfo, EmbedFile } from "./artClient";
 import { isStale, namedPaths } from "./bundleCache";
 import { leadingCard, LookFrames, lookTops } from "./look";
@@ -69,7 +69,9 @@ const accel: WebAccel = { detector: null, embed: null };
 /** Candidate report staged during a model switch until output validation accepts it. */
 let switchingRole: "detector" | "embed" | null = null;
 let stagedReport: AccelReport | null = null;
-const stageOrCommit = (role: "detector" | "embed", report: AccelReport) => {
+const stageOrCommit = (role: AccelRole, report: AccelReport) => {
+  // Escalation uses the accurate tier privately; keep the primary model's accelerator report intact.
+  if (role === "escalate") return;
   if (switchingRole === role) stagedReport = report;
   else accel[role] = report;
 };
@@ -101,7 +103,7 @@ const accelerateHook: Accelerate = async (role, cpu, graph, warm) => {
       geometry: role === "detector",
       // A session that hands back to the CPU later: the page hears at once, for Scan settings and timing records.
       onChange: (r) => {
-        if (accel[role] === r) reply({ type: "accel-changed", accel: accelNow() });
+        if (role !== "escalate" && accel[role] === r) reply({ type: "accel-changed", accel: accelNow() });
       },
     });
     stageOrCommit(role, report);

@@ -1,5 +1,5 @@
 """The v2 gallery: one 256-d vector per artwork face, from the accurate (teacher) model's view of each clean
-Scryfall picture, with hub penalties, quantised to int8, in one file the app reads (gallery.ts, `readGalleryV2`).
+Scryfall picture, with hub penalties, quantised to int8, in one file the app reads (galleryV2.ts, `readGalleryV2`).
 
     python <lab>/v2/gallery.py MODEL.(pt|onnx) OUT_PREFIX [DB_URI]
 

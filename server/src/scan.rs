@@ -131,10 +131,13 @@ pub(crate) struct ModelOption {
     /// A scanner v2 art model's own files and numbers (docs/scanner.md, "Scanner v2"): it searches its
     /// own gallery, not the bundle's. None for every other option.
     pub v2: Option<&'static V2>,
+    /// The same network for the Android app's LiteRT (`tflite` capability): the `.onnx` file stays in
+    /// `source` for the web view and ONNX fallback, while apps with LiteRT fetch and run this twin.
+    pub tflite: Option<Pinned>,
 }
 
 /// A file of ours beside an option's own, pinned the same way and kept in the bundle's folder as
-/// `<prefix>-<first 12 of the sum>.<ext>`: a v2 model's gallery, or its LiteRT twin.
+/// `<prefix>-<first 12 of the sum>.<ext>`: a v2 model's gallery, or an option's LiteRT twin.
 pub(crate) struct Pinned {
     pub prefix: &'static str,
     pub ext: &'static str,
@@ -153,15 +156,12 @@ impl Pinned {
 /// `.onnx` file (scanner-lab/v2/; docs/plans/scanner-hardware-accel.md, "v2 models"):
 /// - `gallery`: the `.ygv2` gallery every v2 tier searches (the accurate model's view of each
 ///   artwork's clean Scryfall picture, int8, with hub penalties; web/src/scanner/galleryV2.ts);
-/// - `tflite`: the same network for the Android app's LiteRT (FP16, for its GPU), listed only to apps
-///   that say `tflite`; the `.onnx` file is the web view's twin and stands in wherever it fails;
 /// - `calibration`: `[a, b]` putting its scores on the scale the app's lock thresholds read, chosen on
 ///   synthetic hold-out cards and training negatives only (scanner-lab/v2/eval.py);
 /// - `escalate`: the option (the accurate tier) the app asks about a frame this one doesn't settle,
 ///   when that option is listed too.
 pub(crate) struct V2 {
     pub gallery: Pinned,
-    pub tflite: Option<Pinned>,
     pub calibration: (f32, f32),
     pub escalate: Option<&'static str>,
 }
@@ -207,6 +207,7 @@ const BUNDLE_ART: ModelOption = ModelOption {
     needs: &[],
     settles: false,
     v2: None,
+    tflite: None,
 };
 
 /// Yama's own query embedder (docs/scanner.md, "Yama's query embedder", 18 Nov 2026): the bundle's
@@ -236,6 +237,7 @@ pub(crate) const QUERY_MODEL: ModelOption = ModelOption {
     needs: &[],
     settles: false,
     v2: None,
+    tflite: None,
 };
 
 /// The same weights as QUERY_MODEL, with an extra `cuts` input (int64) naming the frame cuts to embed;
@@ -265,6 +267,7 @@ pub(crate) const QUERY_CASCADE: ModelOption = ModelOption {
     needs: &["cuts"],
     settles: false,
     v2: None,
+    tflite: None,
 };
 
 /// Yama's query embedder trained on synthetic surge foils and heavy foil glare (docs/scanner.md,
@@ -291,6 +294,7 @@ pub(crate) const QUERY_SURGE: ModelOption = ModelOption {
     needs: &[],
     settles: false,
     v2: None,
+    tflite: None,
 };
 
 /// The same weights as `QUERY_SURGE` with the `cuts` input (two cuts first, `scanner-lab/cascade.py`).
@@ -315,6 +319,7 @@ pub(crate) const QUERY_SURGE_CASCADE: ModelOption = ModelOption {
     needs: &["cuts"],
     settles: false,
     v2: None,
+    tflite: None,
 };
 
 /// The bundle's own `detector.onnx` (ManaVault, MPL-2.0): four turned views of each window a look.
@@ -331,6 +336,7 @@ const BUNDLE_DETECTOR: ModelOption = ModelOption {
     needs: &[],
     settles: false,
     v2: None,
+    tflite: None,
 };
 
 /// Yama's own card finder (docs/scanner.md, "Speed"; scanner-lab/corners_*.py): torchvision's
@@ -359,6 +365,7 @@ pub(crate) const CORNERS_MODEL: ModelOption = ModelOption {
     needs: &[],
     settles: false,
     v2: None,
+    tflite: None,
 };
 
 /// Yama's card finder fine-tuned on piles (docs/scanner.md, "Cards on a pile, and their borders";
@@ -384,6 +391,156 @@ pub(crate) const CORNERS_PILES: ModelOption = ModelOption {
     needs: &[],
     settles: false,
     v2: None,
+    tflite: None,
+};
+
+/// The scanner v2 gallery (docs/scanner.md, "Scanner v2"; scanner-lab/v2/gallery.py): the accurate
+/// tier's view of each artwork's clean Scryfall picture, 57,955 rows of 256 numbers in int8, with hub
+/// penalties. Every v2 tier searches it, so the app can ask the accurate tier about a frame the fast
+/// one doesn't settle without another download.
+const V2_GALLERY: Pinned = Pinned {
+    prefix: "gallery",
+    ext: "ygv2",
+    url: "https://github.com/bryanroscoe/yama/releases/download/scanner-v2-20261210/yama-art-v2-gallery-20261210.ygv2",
+    bytes: 22_370_444,
+    sha256: "e214b791a3a82aaff8b1c1f66c04eaeba70bbf14a872ca7d1ee0d0d668ee7c0d",
+};
+
+const V2_LICENCE: Option<&str> = Some("Yama's own; initialised from torchvision's ImageNet weights (BSD-3-Clause)");
+
+/// Scanner v2's fast tier (MobileNetV3-Large): the whole card at 224 × 224 in, 256 numbers out. Its
+/// LiteRT twin is FP16 for the app's GPU. Calibrated on synthetic hold-out cards and training negatives
+/// only (scanner-lab/v2/eval.py). An option, not a default: on the 1,517 held-apart real scan photos it
+/// trails `QUERY_SURGE` (1,437 against 1,472 named right), while it locks far fewer other games' cards
+/// (docs/scanner.md, "Scanner v2 (10 Dec 2026)").
+pub(crate) const V2_FAST: ModelOption = ModelOption {
+    slot: Slot::Art,
+    id: "yama-art-v2-fast-20261210",
+    label: "Scanner v2, fast",
+    note: "Reads the whole card in one look and asks v2's accurate model when it isn't sure. Rejects other games' cards far more often; a little behind 2 Dec on real photos so far.",
+    licence: V2_LICENCE,
+    source: Source::File {
+        prefix: "query",
+        url: "https://github.com/bryanroscoe/yama/releases/download/scanner-v2-20261210/yama-art-v2-fast-20261210.onnx",
+        bytes: 12_858_123,
+        sha256: "809b4ade574576eb9ffff7e6f6e6c7d2b50c6949800a83f4b8db71cbd71ab0c9",
+    },
+    recogniser: None,
+    default: false,
+    base: false,
+    needs: &["whole224"],
+    settles: false,
+    v2: Some(&V2 {
+        gallery: V2_GALLERY,
+        calibration: (2.0, -0.54),
+        escalate: Some("yama-art-v2-accurate-20261210"),
+    }),
+    tflite: Some(Pinned {
+        prefix: "query",
+        ext: "tflite",
+        url: "https://github.com/bryanroscoe/yama/releases/download/scanner-v2-20261210/yama-art-v2-fast-20261210-fp16.tflite",
+        bytes: 6_639_376,
+        sha256: "26ca62583736faea03a57e5ebf53d43f39668b82950edfa2bfbd09f4f22359de",
+    }),
+};
+
+/// Scanner v2's balanced tier (EfficientNet-B0): as `V2_FAST`, larger and a little more accurate.
+pub(crate) const V2_BALANCED: ModelOption = ModelOption {
+    slot: Slot::Art,
+    id: "yama-art-v2-balanced-20261210",
+    label: "Scanner v2, balanced",
+    note: "Like v2 fast, a larger model: on real photos with v2 accurate behind it, it locked 1,395 of 1,517 cards against 1,385 for 2 Dec, naming slightly fewer right overall.",
+    licence: V2_LICENCE,
+    source: Source::File {
+        prefix: "query",
+        url: "https://github.com/bryanroscoe/yama/releases/download/scanner-v2-20261210/yama-art-v2-balanced-20261210.onnx",
+        bytes: 17_322_395,
+        sha256: "ba3081fd8e96f6c99763a82c523d804f459fac0b3ef2fa62137a0d9299729fa3",
+    },
+    recogniser: None,
+    default: false,
+    base: false,
+    needs: &["whole224"],
+    settles: false,
+    v2: Some(&V2 {
+        gallery: V2_GALLERY,
+        calibration: (0.8696, 0.2722),
+        escalate: Some("yama-art-v2-accurate-20261210"),
+    }),
+    tflite: Some(Pinned {
+        prefix: "query",
+        ext: "tflite",
+        url: "https://github.com/bryanroscoe/yama/releases/download/scanner-v2-20261210/yama-art-v2-balanced-20261210-fp16.tflite",
+        bytes: 8_971_600,
+        sha256: "8e3d51f2763b22f2b4184e2e81eeef6c4a80ccc82b21feaab5091d5fee96236e",
+    }),
+};
+
+/// Scanner v2's accurate tier (ResNet-50), the model whose view the gallery is: the one the other tiers
+/// ask. 96 MB, so slow on a phone's CPU; its FP16 twin is for the app's GPU.
+pub(crate) const V2_ACCURATE: ModelOption = ModelOption {
+    slot: Slot::Art,
+    id: "yama-art-v2-accurate-20261210",
+    label: "Scanner v2, accurate",
+    note: "The largest v2 model (96 MB): the one the fast and balanced models ask when unsure. Best of v2 at telling other games' cards apart; slow without a GPU.",
+    licence: V2_LICENCE,
+    source: Source::File {
+        prefix: "query",
+        url: "https://github.com/bryanroscoe/yama/releases/download/scanner-v2-20261210/yama-art-v2-accurate-20261210.onnx",
+        bytes: 96_050_855,
+        sha256: "805a57a9e04fbc3052e4b072bdda73bf32cf599efe37e587a48814e52190d42c",
+    },
+    recogniser: None,
+    default: false,
+    base: false,
+    needs: &["whole224"],
+    settles: false,
+    v2: Some(&V2 {
+        gallery: V2_GALLERY,
+        calibration: (0.9091, 0.0745),
+        escalate: None,
+    }),
+    tflite: Some(Pinned {
+        prefix: "query",
+        ext: "tflite",
+        url: "https://github.com/bryanroscoe/yama/releases/download/scanner-v2-20261210/yama-art-v2-accurate-20261210-fp16.tflite",
+        bytes: 48_220_320,
+        sha256: "40db4ade90073e466f75f807321b5fde7a7fac46190734ebc3849695b3bba6ea",
+    }),
+};
+
+/// Yama's card finder fine-tuned on scanner v2's physically rendered captures (scanner-lab/v2/
+/// corners_pbr.py: foils, sleeves, binder pages, held cards, steep tilt) on top of `CORNERS_PILES`.
+/// Same graph, input and outputs. An option: on rendered held-out scenes its corners are much closer
+/// (median 2.5% of the short side against 3.5%, 90th percentile 7.4% against 24%), level on the
+/// earlier held-out windows, and it has no real-photo corner truth to beat `CORNERS_PILES` on yet.
+/// Its FP16 `.tflite` twin rides on `tflite` for LiteRT in the Android app (web and ONNX fallback
+/// keep running `source`'s `.onnx`).
+pub(crate) const CORNERS_V2: ModelOption = ModelOption {
+    slot: Slot::Detector,
+    id: "yama-corners-20261210",
+    label: "Yama's card finder, 10 Dec",
+    note: "The 24 Nov finder trained further on rendered foils, sleeves, binder pages and steeply tilted cards.",
+    licence: CORNERS_MODEL.licence,
+    source: Source::File {
+        prefix: "corners",
+        url: "https://github.com/bryanroscoe/yama/releases/download/scanner-v2-20261210/yama-corners-20261210.onnx",
+        bytes: 4_140_304,
+        sha256: "8a315301f4b127b508d6e2ae3c877f77bbfec3fe32ce6b5258e7999ee94ec88c",
+    },
+    recogniser: None,
+    default: false,
+    base: false,
+    needs: &[],
+    settles: false,
+    v2: None,
+    tflite: Some(Pinned {
+        prefix: "corners",
+        ext: "tflite",
+        url: "https://github.com/bryanroscoe/yama/releases/download/scanner-v2-20261210/yama-corners-20261210-fp16.tflite",
+        bytes: 2_261_472,
+        sha256: "e50a01e7da6ff6745c9e14671bd81f761539fa967066d76aadb0ddc988d868f5",
+    }),
 };
 
 const LOOK_OFF: ModelOption = ModelOption {
@@ -399,6 +556,7 @@ const LOOK_OFF: ModelOption = ModelOption {
     needs: &[],
     settles: false,
     v2: None,
+    tflite: None,
 };
 
 /// Yama's printing look models (docs/scanner.md, "The printing look", 20 Nov 2026): compare the
@@ -429,6 +587,7 @@ const LOOK_V0: ModelOption = ModelOption {
     needs: &[],
     settles: false,
     v2: None,
+    tflite: None,
 };
 
 const LOOK_V1: ModelOption = ModelOption {
@@ -449,6 +608,7 @@ const LOOK_V1: ModelOption = ModelOption {
     needs: &[],
     settles: false,
     v2: None,
+    tflite: None,
 };
 
 /// v1 that also settles the printing by itself when it's sure (docs/scanner.md, "Settling by
@@ -476,6 +636,7 @@ const LOOK_V1_SURE: ModelOption = ModelOption {
     needs: &["settle"],
     settles: true,
     v2: None,
+    tflite: None,
 };
 
 const TEXT_AUTO: ModelOption = ModelOption {
@@ -491,6 +652,7 @@ const TEXT_AUTO: ModelOption = ModelOption {
     needs: &[],
     settles: false,
     v2: None,
+    tflite: None,
 };
 
 const TEXT_MLKIT: ModelOption = ModelOption {
@@ -506,6 +668,7 @@ const TEXT_MLKIT: ModelOption = ModelOption {
     needs: &[],
     settles: false,
     v2: None,
+    tflite: None,
 };
 
 const TEXT_PADDLE: ModelOption = ModelOption {
@@ -521,6 +684,7 @@ const TEXT_PADDLE: ModelOption = ModelOption {
     needs: &[],
     settles: false,
     v2: None,
+    tflite: None,
 };
 
 const TEXT_TESSERACT: ModelOption = ModelOption {
@@ -536,6 +700,7 @@ const TEXT_TESSERACT: ModelOption = ModelOption {
     needs: &[],
     settles: false,
     v2: None,
+    tflite: None,
 };
 
 /// The lead rule (fuse.ts, `leads`; 18 Nov 2026, PR #166).
@@ -552,6 +717,7 @@ const LOCK_LEAD: ModelOption = ModelOption {
     needs: &[],
     settles: false,
     v2: None,
+    tflite: None,
 };
 
 /// The lead rule, read when the card has come to rest (web/src/scanner/gate.ts; 21 Nov 2026):
@@ -571,6 +737,7 @@ const LOCK_LEAD_GATE: ModelOption = ModelOption {
     needs: &[],
     settles: false,
     v2: None,
+    tflite: None,
 };
 
 /// The rule before the lead rule: sure scores only.
@@ -587,10 +754,11 @@ const LOCK_SURE: ModelOption = ModelOption {
     needs: &[],
     settles: false,
     v2: None,
+    tflite: None,
 };
 
 /// Every option the server knows, by slot. The app is offered those on offer (`offered`).
-pub(crate) const MODELS: &[&ModelOption] = &[&BUNDLE_DETECTOR, &CORNERS_MODEL, &CORNERS_PILES, &BUNDLE_ART, &QUERY_MODEL, &QUERY_CASCADE, &QUERY_SURGE, &QUERY_SURGE_CASCADE, &LOOK_OFF, &LOOK_V0, &LOOK_V1, &LOOK_V1_SURE, &TEXT_AUTO, &TEXT_MLKIT, &TEXT_PADDLE, &TEXT_TESSERACT, &LOCK_LEAD, &LOCK_LEAD_GATE, &LOCK_SURE];
+pub(crate) const MODELS: &[&ModelOption] = &[&BUNDLE_DETECTOR, &CORNERS_MODEL, &CORNERS_PILES, &CORNERS_V2, &BUNDLE_ART, &QUERY_MODEL, &QUERY_CASCADE, &QUERY_SURGE, &QUERY_SURGE_CASCADE, &V2_FAST, &V2_BALANCED, &V2_ACCURATE, &LOOK_OFF, &LOOK_V0, &LOOK_V1, &LOOK_V1_SURE, &TEXT_AUTO, &TEXT_MLKIT, &TEXT_PADDLE, &TEXT_TESSERACT, &LOCK_LEAD, &LOCK_LEAD_GATE, &LOCK_SURE];
 
 impl ModelOption {
     /// Its file in the bundle's folder, if it has one. A file of ours is never `embed.onnx`, which
@@ -604,9 +772,9 @@ impl ModelOption {
         }
     }
 
-    /// The files of ours it needs besides its own (a v2 model's gallery and LiteRT twin).
-    fn companions(&self) -> Vec<&'static Pinned> {
-        self.v2.map(|v| std::iter::once(&v.gallery).chain(v.tflite.as_ref()).collect()).unwrap_or_default()
+    /// The files of ours it needs besides its own (a v2 gallery or LiteRT twin).
+    fn companions(&self) -> Vec<&Pinned> {
+        self.v2.map(|v| &v.gallery).into_iter().chain(self.tflite.as_ref()).collect()
     }
 
     /// The SHA-256 its file of ours is pinned to (what the look's vectors are kept by, scan_look.rs).
@@ -877,10 +1045,7 @@ pub async fn ensure_models(data_dir: PathBuf, http: reqwest::Client, off: Withdr
                 if result.is_err() {
                     break;
                 }
-                let have = tokio::fs::metadata(dir.join(c.file())).await.is_ok_and(|m| m.is_file() && m.len() == c.bytes);
-                if !have {
-                    result = download_model(&http, c.url, c.bytes, c.sha256, &c.file(), &dir).await;
-                }
+                result = download_model(&http, c.url, c.bytes, c.sha256, &c.file(), &dir).await;
             }
             let mut states = model_state().lock().await;
             let state = match result {
@@ -916,8 +1081,21 @@ fn wanted(off: &Withdrawn, manifest: &serde_json::Value) -> Vec<&'static ModelOp
         .collect()
 }
 
+fn file_locks() -> &'static Mutex<HashMap<String, std::sync::Arc<Mutex<()>>>> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, std::sync::Arc<Mutex<()>>>>> = OnceLock::new();
+    LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 /// Fetch one pinned file into `dir` as `file`, then tidy the folder (`remove_unpinned`).
 async fn download_model(http: &reqwest::Client, url: &str, bytes: u64, sha256: &str, file: &str, dir: &Path) -> anyhow::Result<()> {
+    // Shared companion files (e.g. V2_GALLERY across all three v2 tiers) are serialized per path
+    // so concurrent downloads never race on the same `.part` file.
+    let key = dir.join(file).to_string_lossy().into_owned();
+    let lock = {
+        let mut locks = file_locks().lock().await;
+        locks.entry(key).or_insert_with(|| std::sync::Arc::new(Mutex::new(()))).clone()
+    };
+    let _guard = lock.lock().await;
     if !tokio::fs::metadata(dir.join(file)).await.is_ok_and(|m| m.is_file() && m.len() == bytes) {
         fetch_checked(http, url, dir, file, bytes, sha256).await?;
     }
@@ -1024,10 +1202,10 @@ pub(crate) async fn recorded_version(cfg: &crate::config::Config, embed: Option<
             return Some(format!("+{}", o.id));
         }
         // A v2 model's LiteRT twin is the same network: recorded as its option.
-        if let Some(o) = MODELS.iter().find(|o| o.v2.and_then(|v| v.tflite.as_ref()).is_some_and(|t| t.file() == file)) {
+        if let Some(o) = MODELS.iter().find(|o| o.slot == Slot::Art && o.tflite.as_ref().is_some_and(|t| t.file() == file)) {
             return Some(format!("+{}", o.id));
         }
-        let sha = file.strip_prefix("query-")?.strip_suffix(".onnx")?;
+        let sha = file.strip_prefix("query-").and_then(|s| s.strip_suffix(".onnx").or_else(|| s.strip_suffix(".tflite")))?;
         (sha.len() == 12 && sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))).then(|| format!("+query-{sha}"))
     };
     match embed {
@@ -1188,7 +1366,7 @@ struct OptionInfo {
 impl OptionInfo {
     fn of(o: &'static ModelOption, url: &dyn Fn(&str) -> String, can: &[&str], listed: &[&'static ModelOption]) -> Self {
         let v2 = o.v2;
-        let tflite = v2.and_then(|v| v.tflite.as_ref()).filter(|_| can.contains(&"tflite"));
+        let tflite = o.tflite.as_ref().filter(|_| can.contains(&"tflite"));
         OptionInfo {
             id: o.id,
             label: o.label,
@@ -1486,6 +1664,7 @@ mod tests {
             needs: &["tflite", "whole224", "litert-gpu"],
             settles: false,
             v2: None,
+            tflite: None,
         };
         assert!(!runs_on(&v2, &capabilities(Some("cuts,settle,webgpu"))));
         assert!(!runs_on(&v2, &capabilities(Some("tflite,whole224"))));
@@ -1502,7 +1681,6 @@ mod tests {
     const TEST_SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     const TEST_V2: V2 = V2 {
         gallery: Pinned { prefix: "gallery", ext: "ygv2", url: "https://github.com/bryanroscoe/yama/releases/download/t/g.ygv2", bytes: 7, sha256: TEST_SHA },
-        tflite: Some(Pinned { prefix: "query", ext: "tflite", url: "https://github.com/bryanroscoe/yama/releases/download/t/q.tflite", bytes: 5, sha256: TEST_SHA }),
         calibration: (1.5, -0.25),
         escalate: Some("test-accurate"),
     };
@@ -1519,27 +1697,36 @@ mod tests {
         needs: &["whole224"],
         settles: false,
         v2: Some(&TEST_V2),
+        tflite: Some(Pinned { prefix: "query", ext: "tflite", url: "https://github.com/bryanroscoe/yama/releases/download/t/q.tflite", bytes: 5, sha256: TEST_SHA }),
     };
     const TEST_ACCURATE: ModelOption = ModelOption { id: "test-accurate", ..TEST_FAST };
 
     #[test]
     fn a_v2_option_lists_its_gallery_and_lists_its_twin_and_escalation_only_when_they_can_be_used() {
         let url = |f: &str| format!("/files/{f}");
-        let info = |can: &[&str], listed: &[&'static ModelOption]| serde_json::to_value(OptionInfo::of(&TEST_FAST, &url, can, listed)).unwrap();
-        let web = info(&["cuts", "whole224"], &[&TEST_FAST]);
+        let info = |o: &'static ModelOption, can: &[&str], listed: &[&'static ModelOption]| serde_json::to_value(OptionInfo::of(o, &url, can, listed)).unwrap();
+        let web = info(&TEST_FAST, &["cuts", "whole224"], &[&TEST_FAST]);
         assert_eq!(web["file"], "/files/query-0123456789ab.onnx");
         assert_eq!(web["gallery"], "/files/gallery-0123456789ab.ygv2");
         assert_eq!(web["galleryBytes"], 7);
         assert_eq!(web["calibration"], serde_json::json!([1.5, -0.25]));
         // No LiteRT twin for an app that didn't say `tflite`, and no escalation to an unlisted option.
         assert!(web.get("tflite").is_none() && web.get("escalate").is_none());
-        let app = info(&["tflite", "whole224"], &[&TEST_FAST, &TEST_ACCURATE]);
+        let app = info(&TEST_FAST, &["tflite", "whole224"], &[&TEST_FAST, &TEST_ACCURATE]);
         assert_eq!(app["tflite"], "/files/query-0123456789ab.tflite");
         assert_eq!(app["tfliteBytes"], 5);
         assert_eq!(app["escalate"], "test-accurate");
+        // The v2 card finder keeps its `.onnx` for web/fallback and emits its `.tflite` twin only when `tflite` is said.
+        let web_det = info(&CORNERS_V2, &["cuts"], &[&CORNERS_V2]);
+        assert!(web_det["file"].as_str().unwrap().ends_with(".onnx"));
+        assert!(web_det.get("tflite").is_none());
+        let app_det = info(&CORNERS_V2, &["tflite"], &[&CORNERS_V2]);
+        assert!(app_det["file"].as_str().unwrap().ends_with(".onnx"));
+        assert!(app_det["tflite"].as_str().unwrap().ends_with(".tflite"));
+        assert_eq!(app_det["tfliteBytes"], 2_261_472);
         // Other options say nothing of v2.
-        let plain = serde_json::to_value(OptionInfo::of(&QUERY_MODEL, &url, &["tflite"], &[])).unwrap();
-        assert!(plain.get("gallery").is_none() && plain.get("calibration").is_none());
+        let plain = info(&QUERY_MODEL, &["tflite"], &[]);
+        assert!(plain.get("gallery").is_none() && plain.get("calibration").is_none() && plain.get("tflite").is_none());
         // Its gallery and twin are its companions, so they're downloaded and kept with it.
         let names: Vec<String> = TEST_FAST.companions().iter().map(|p| p.file()).collect();
         assert_eq!(names, vec!["gallery-0123456789ab.ygv2", "query-0123456789ab.tflite"]);
@@ -1655,6 +1842,8 @@ mod tests {
         // Another pin's model keeps its own name, and a tab open across a bundle change its own
         // bundle; anything else is unknown, never a guess.
         assert_eq!(recorded_version(&cfg, Some(said("query-0123456789ab.onnx").as_str())).await, format!("{BUNDLE_VERSION}+query-0123456789ab"));
+        assert_eq!(recorded_version(&cfg, Some(said("query-0123456789ab.tflite").as_str())).await, format!("{BUNDLE_VERSION}+query-0123456789ab"));
+        assert_eq!(recorded_version(&cfg, Some(said(&V2_FAST.tflite.as_ref().unwrap().file()).as_str())).await, format!("{BUNDLE_VERSION}+{}", V2_FAST.id));
         assert_eq!(recorded_version(&cfg, Some("gallery-20261018T0Z/query-52420d900728.onnx")).await, "gallery-20261018T0Z+yama-art-20261118");
         assert_eq!(recorded_version(&cfg, Some("gallery-20261018T0Z/embed.onnx")).await, "gallery-20261018T0Z");
         for odd in [said("query-../x.onnx"), said("query-0123456789AB.onnx"), said("something.onnx"), said("")] {
@@ -2090,6 +2279,33 @@ mod tests {
         assert!(dir.path().join("supplement-abc.json").exists());
         assert!(dir.path().join("look-000000000000.onnx").exists());
         assert!(dir.path().join(&v0).exists() && dir.path().join(format!("{v1}.part")).exists());
+
+        // Concurrent downloads for the same shared file (e.g. V2_GALLERY across tiers) fetch once cleanly.
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let hits_srv = hits.clone();
+        let shared_srv = axum::Router::new().route("/shared", get(move || {
+            let hits_srv = hits_srv.clone();
+            async move {
+                hits_srv.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+                "shared-companion"
+            }
+        }));
+        let listener2 = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base2 = format!("http://{}", listener2.local_addr().unwrap());
+        let server2 = tokio::spawn(async move { axum::serve(listener2, shared_srv).await.unwrap() });
+        let ssha = hex::encode(Sha256::digest(b"shared-companion"));
+        let sfile = format!("gallery-{}.ygv2", &ssha[..12]);
+        let shared_url = format!("{base2}/shared");
+        let (r1, r2) = tokio::join!(
+            download_model(&http, &shared_url, 16, &ssha, &sfile, dir.path()),
+            download_model(&http, &shared_url, 16, &ssha, &sfile, dir.path()),
+        );
+        r1.unwrap();
+        r2.unwrap();
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(std::fs::read(dir.path().join(&sfile)).unwrap(), b"shared-companion");
+        server2.abort();
         server.abort();
     }
 
