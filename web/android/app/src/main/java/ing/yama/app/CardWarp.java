@@ -246,6 +246,9 @@ final class CardWarp {
             }
         }
         if (!valid) {
+            if (rounded != null) {
+                for (int k = 0; k < 3 * plane; k++) rounded[k] = 0f;
+            }
             for (int i = 0; i < side; i++) {
                 for (int j = 0; j < side; j++) {
                     for (int c = 0; c < 3; c++) {

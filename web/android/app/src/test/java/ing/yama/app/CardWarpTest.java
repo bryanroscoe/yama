@@ -150,6 +150,7 @@ public class CardWarpTest {
         byte[] rgba = new byte[16 * 16 * 4];
         float[] collapsed = { 4f, 4f, 4f, 4f, 4f, 4f, 4f, 4f };
         float[] rounded = new float[3 * 8 * 8];
+        java.util.Arrays.fill(rounded, 255f);
         float[] nhwc = CardWarp.whole(rgba, 0, 16, 16, collapsed, 8, true, rounded);
         float[] nchw = CardWarp.whole(rgba, 0, 16, 16, collapsed, 8, false, null);
         float[] black = { -0.485f / 0.229f, -0.456f / 0.224f, -0.406f / 0.225f };

@@ -793,11 +793,14 @@ export async function createRecognizer(
       try {
         const more = await embedRun(sp.escalate.session, frame, quad, undefined, into);
         const escRank = searchIn(sp.escalate.gallery);
-        out = await escRank(more);
-        embedding = more;
-        rank = escRank;
-        g = sp.escalate.gallery;
-        escalated = true;
+        const escOut = await escRank(more);
+        if (escOut.length > 0) {
+          out = escOut;
+          embedding = more;
+          rank = escRank;
+          g = sp.escalate.gallery;
+          escalated = true;
+        }
       } catch {
         // Optional escalation failure keeps the primary read.
       }

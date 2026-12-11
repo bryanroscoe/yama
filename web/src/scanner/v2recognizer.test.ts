@@ -180,4 +180,13 @@ describe("a v2 art model", () => {
     expect(s3.r.matches[0]!.name).toBe("Sol Ring");
     expect(s3.r.timings.escalated).toBe(true);
   });
+
+  it("keeps the primary read when optional escalation resolves an invalid embedding", async () => {
+    for (const bad of [[0, 0, 0, 0], [Number.NaN, 0, 0, 0]]) {
+      const { r, fed } = await scan(unit([0.7, 0.71, 0, 0]), bad);
+      expect(fed.map((f) => f.model)).toEqual([4, 5]);
+      expect(r.matches[0]!.name).toBe("Island");
+      expect(r.timings.escalated).toBeUndefined();
+    }
+  });
 });

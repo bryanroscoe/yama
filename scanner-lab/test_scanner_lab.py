@@ -202,10 +202,18 @@ class ScannerLab(unittest.TestCase):
             try:
                 with self.assertRaises(SystemExit) as cm:
                     export_mod.main()
+                self.assertEqual(cm.exception.code, 1)
+                self.assertFalse(json.loads(Path(out + ".parity.json").read_text())["onnx"]["pass"])
+                # An invocation whose own requested format passes exits 0 even if another stored format failed earlier.
+                Path(out + ".parity.json").write_text(json.dumps({"tflite_fp16": {"pass": False}}))
+                export_mod.parity = lambda *a, **k: {"file": "model.onnx", "bytes": 1, "min_cosine": 1.0, "mean_cosine": 1.0, "max_norm_err": 0.0, "floor": 0.99, "pass": True}
+                sys.argv = ["export.py", "ckpt.pt", out, "--onnx"]
+                export_mod.main()
+                saved = json.loads(Path(out + ".parity.json").read_text())
+                self.assertTrue(saved["onnx"]["pass"])
+                self.assertFalse(saved["tflite_fp16"]["pass"])
             finally:
                 export_mod.load_net, export_mod.samples, export_mod.export_onnx, export_mod.parity, sys.argv = orig
-            self.assertEqual(cm.exception.code, 1)
-            self.assertFalse(json.loads(Path(out + ".parity.json").read_text())["onnx"]["pass"])
 
 
 if __name__ == "__main__":
