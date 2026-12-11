@@ -323,7 +323,7 @@ The Stats tab also shows the commander's record: the share of recorded games won
 
 Mana curve (creatures and other spells), average mana value with and without lands, land count, colored pips and potential land access per color, without unsupported shortage verdicts ([method and research](deck-stats.md)). Export as names only (EDHbots), Moxfield (set and number of your copy) or MTG Arena; copy or download.
 
-**Archidekt link** (deck page, More): makes the deck on your own Archidekt account, unlisted, and copies its `archidekt.com/decks/…` link to paste into sites that take one (Convoke, Playgroup). Sign in to Archidekt once in the dialog; Yama keeps Archidekt's sign-in token, encrypted, never the password, and Disconnect removes it. Pressing it again updates the same Archidekt deck, so the link stays the same; an unchanged deck gives the link at once. Cards Archidekt doesn't have are named and left out ([ARCHITECTURE.md](../ARCHITECTURE.md#archidekt-links-11-december-2026)).
+**Archidekt link** (deck page, More): makes the deck on your own Archidekt account, unlisted, and shows its `archidekt.com/decks/…` link with Copy link ready (Enter or one tap copies it) to paste into sites that take one (Convoke, Playgroup). Sign in to Archidekt once in the dialog; Yama keeps Archidekt's sign-in token, encrypted, never the password, and Disconnect removes it. Pressing it again updates the same Archidekt deck, so the link stays the same; an unchanged deck gives the link at once. Cards Archidekt doesn't have are named and left out ([ARCHITECTURE.md](../ARCHITECTURE.md#archidekt-links-11-december-2026)).
 
 ### Suggested changes
 

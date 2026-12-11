@@ -19,7 +19,6 @@ const deck = {
 
 let host: HTMLElement;
 let root: Root;
-let writes: string[];
 const flush = async () => {
   for (let i = 0; i < 5; i++) await act(() => new Promise((r) => setTimeout(r, 0)));
 };
@@ -36,8 +35,6 @@ const render = () => {
 
 beforeEach(() => {
   vi.mocked(api).mockReset();
-  writes = [];
-  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: (t: string) => (writes.push(t), Promise.resolve()) } });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -55,7 +52,7 @@ describe("Archidekt link", () => {
     ]);
   });
 
-  it("signed in to Archidekt, sends at once and copies the link", async () => {
+  it("signed in to Archidekt, sends at once and offers the link to copy", async () => {
     vi.mocked(api).mockImplementation(async (path: string) => {
       if (path === "/api/archidekt") return { available: true, username: "bryan" };
       if (path === "/api/decks/d1/archidekt") return { url: "https://archidekt.com/decks/5001", result: "created", missing: ["Gone Card"] };
@@ -65,8 +62,8 @@ describe("Archidekt link", () => {
     await flush();
     const send = vi.mocked(api).mock.calls.find(([p]) => p === "/api/decks/d1/archidekt")!;
     expect(send[1]).toMatchObject({ method: "POST", json: { force: false } });
-    expect(writes).toEqual(["https://archidekt.com/decks/5001"]);
-    expect(document.body.textContent).toContain("Made a deck on Archidekt. Link copied.");
+    expect(document.body.textContent).toContain("Made a deck on Archidekt.");
+    expect(document.activeElement?.textContent).toBe("Copy link");
     expect(document.querySelector<HTMLInputElement>("input[readonly]")!.value).toBe("https://archidekt.com/decks/5001");
     expect(document.body.textContent).toContain("Archidekt has no card for Gone Card");
     expect(document.body.textContent).toContain("Signed in to Archidekt as bryan.");

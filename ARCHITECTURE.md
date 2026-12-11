@@ -4577,8 +4577,8 @@ account), he chose the button.
 
 - **What it does.** Deck page, More, "Archidekt link": the first time, the person signs in to
   Archidekt in the dialog; after that one press makes an unlisted Commander deck on their own
-  Archidekt account (anyone with the link can see it), copies its `archidekt.com/decks/<id>` link
-  and shows it. A later press replaces that deck's cards, so the link stays the same; an unchanged
+  Archidekt account (anyone with the link can see it) and shows its `archidekt.com/decks/<id>` link
+  with Copy link focused (the shared CopyButton; pages don't write the clipboard themselves). A later press replaces that deck's cards, so the link stays the same; an unchanged
   list returns the link without contacting Archidekt. Lines Archidekt has no card for are named and
   left out. `server/src/archidekt.rs`; the requests are in [docs/archidekt.md](docs/archidekt.md).
 - **The list is the server's.** The deck's saved list (commander, main deck, sideboard) is read

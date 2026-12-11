@@ -347,11 +347,12 @@ impl Client<'_> {
         Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
     }
 
-    /// Archidekt's card id for each Scryfall id it has.
+    /// Archidekt's card id for each Scryfall id it has. Scryfall ids are UUIDs (Yama's card data),
+    /// so they go in the query string as they are.
     async fn card_ids(&self, uids: &[String]) -> AppResult<HashMap<String, i64>> {
         let mut found = HashMap::new();
         for chunk in uids.chunks(UIDS_PER_LOOKUP) {
-            let answer = self.json(self.req(reqwest::Method::GET, "/cards/v2/").query(&[("uids", chunk.join(",")), ("pageSize", UIDS_PER_LOOKUP.to_string())]), "look the cards up").await?;
+            let answer = self.json(self.req(reqwest::Method::GET, &format!("/cards/v2/?uids={}&pageSize={UIDS_PER_LOOKUP}", chunk.join(","))), "look the cards up").await?;
             for r in answer.get("results").and_then(Value::as_array).into_iter().flatten() {
                 if let (Some(uid), Some(id)) = (r.get("uid").and_then(Value::as_str), r.get("id").and_then(Value::as_i64)) {
                     found.insert(uid.to_string(), id);

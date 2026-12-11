@@ -4,7 +4,7 @@ import { api, errorMessage, type DeckView } from "../api";
 import { Button, ButtonLink } from "./Button";
 import { CopyButton } from "./CopyButton";
 import { Field } from "./Field";
-import { Dialog } from "./ui";
+import { Dialog, ErrorText, Loading } from "./ui";
 
 /** GET /api/archidekt (server/src/archidekt.rs). */
 export interface ArchidektStatus {
@@ -42,22 +42,13 @@ export function archidektCards(deck: DeckView) {
 /**
  * The deck on its owner's Archidekt account, as a link to paste elsewhere. The first time it asks
  * them to sign in to Archidekt (Yama keeps the sign-in token, never the password); after that one
- * press makes or updates the Archidekt deck and copies its link.
+ * press makes or updates the Archidekt deck and shows its link, with Copy link ready to press.
  */
 export function ArchidektLink({ deck, onClose }: { deck: DeckView; onClose: () => void }) {
   const qc = useQueryClient();
   const status = useQuery({ queryKey: archidektKey, queryFn: ({ signal }) => api<ArchidektStatus>("/api/archidekt", { signal }) });
-  const [copied, setCopied] = useState(false);
   const send = useMutation({
     mutationFn: (force: boolean) => api<ArchidektSent>(`/api/decks/${encodeURIComponent(deck.id)}/archidekt`, { method: "POST", json: { cards: archidektCards(deck), force } }),
-    onSuccess: async (sent) => {
-      try {
-        await navigator.clipboard.writeText(sent.url);
-        setCopied(true);
-      } catch {
-        setCopied(false);
-      }
-    },
     onError: () => void qc.invalidateQueries({ queryKey: archidektKey }),
   });
   // Connected: send straight away, so the link is one press from the deck's menu.
@@ -72,30 +63,24 @@ export function ArchidektLink({ deck, onClose }: { deck: DeckView; onClose: () =
   return (
     <Dialog title="Archidekt link" onClose={onClose}>
       <div className="stack archidekt-link">
-        {status.isPending && <p className="dim">Checking…</p>}
-        {status.isError && <p className="field-error" role="alert">{errorMessage(status.error)}</p>}
+        {status.isPending && <Loading>Checking…</Loading>}
+        <ErrorText error={status.error} />
         {status.data && !status.data.available && <p className="dim">This Yama server can't send decks to Archidekt.</p>}
         {status.data?.available && !status.data.username && <ArchidektSignIn onDone={() => { started.current = false; }} />}
         {status.data?.available && status.data.username && (
           <>
-            {send.isPending && <p className="dim" role="status">Sending {deck.name} to Archidekt…</p>}
-            {send.isError && (
-              <>
-                <p className="field-error" role="alert">{errorMessage(send.error)}</p>
-                <div className="row"><Button variant="primary" onClick={() => send.mutate(false)}>Try again</Button></div>
-              </>
-            )}
+            {send.isPending && <Loading>Sending {deck.name} to Archidekt…</Loading>}
+            <ErrorText error={send.error} retry={() => send.mutate(false)} />
             {send.data && (
               <>
                 <p role="status">
                   {send.data.result === "created" ? "Made a deck on Archidekt." : send.data.result === "updated" ? "Updated the deck on Archidekt." : "The Archidekt deck is up to date."}
-                  {copied ? " Link copied." : ""}
                 </p>
                 <Field label="Link">
                   <input readOnly value={send.data.url} onFocus={(e) => e.currentTarget.select()} spellCheck={false} />
                 </Field>
                 <div className="row">
-                  <CopyButton variant="primary" text={send.data.url} label="Copy link" />
+                  <CopyLink url={send.data.url} />
                   <ButtonLink href={send.data.url} target="_blank" rel="noreferrer">Open on Archidekt</ButtonLink>
                   {send.data.result === "unchanged" && <Button variant="quiet" onClick={() => send.mutate(true)}>Send again</Button>}
                 </div>
@@ -109,6 +94,17 @@ export function ArchidektLink({ deck, onClose }: { deck: DeckView; onClose: () =
         )}
       </div>
     </Dialog>
+  );
+}
+
+/** Copy link, focused as the link arrives, so Enter or one tap copies it. */
+function CopyLink({ url }: { url: string }) {
+  const box = useRef<HTMLSpanElement>(null);
+  useEffect(() => box.current?.querySelector("button")?.focus(), [url]);
+  return (
+    <span ref={box}>
+      <CopyButton variant="primary" text={url} label="Copy link" />
+    </span>
   );
 }
 

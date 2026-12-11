@@ -19,7 +19,7 @@ export const NEWS: NewsEntry[] = [
     date: "2026-12-11",
     title: "An Archidekt link for any deck",
     items: [
-      "On a deck, More, Archidekt link makes the deck on your own Archidekt account and copies its link, ready to paste into sites that take an Archidekt deck.",
+      "On a deck, More, Archidekt link makes the deck on your own Archidekt account and gives you its link with Copy link ready, to paste into sites that take an Archidekt deck.",
       "Sign in to Archidekt once in that dialog. Yama keeps Archidekt's sign-in token, encrypted, never your password, and Disconnect removes it.",
       "Press it again after changing the deck and the same Archidekt deck is updated, so the link stays the same. The deck is unlisted there: anyone with the link can see it.",
     ],
