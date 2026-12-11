@@ -26,5 +26,8 @@ CREATE TABLE archidekt_decks (
     archidekt_uid    TEXT NOT NULL,
     archidekt_id     INTEGER NOT NULL,
     list_hash        TEXT NOT NULL,
+    -- The lines Archidekt had no card for at the last send (JSON array of names), said again when
+    -- the unchanged link is handed back.
+    missing          TEXT NOT NULL DEFAULT '[]',
     sent_at          TEXT NOT NULL
 );

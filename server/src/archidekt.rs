@@ -22,7 +22,9 @@
 //! line's printing (the one its export names). A line's Scryfall printing comes from Yama's card
 //! data, and Archidekt's card id from Archidekt by that Scryfall id (its `uid`), falling back to
 //! another English printing of the card when Archidekt doesn't have that one. Lines Archidekt has
-//! no card for are left out and named. The first send makes an unlisted deck (anyone with the link
+//! no card for are left out and named, then and whenever the unchanged link is handed back. Two
+//! sends of one deck never run at once, and a send that outlives a switch to another Archidekt
+//! account records nothing. The first send makes an unlisted deck (anyone with the link
 //! can see it); later sends replace that deck's cards, so the link stays the same. A list that
 //! hasn't changed since the last send returns the link without asking Archidekt at all.
 
@@ -461,21 +463,49 @@ struct Sent {
     missing: Vec<String>,
 }
 
-async fn remember(pool: &SqlitePool, deck_id: &str, user_id: &str, uid: &str, archidekt_id: i64, hash: &str) -> AppResult<()> {
+/// Record where the deck went, only while the account is still signed in to the Archidekt account
+/// the send used: a send that outlived a switch to another account writes nothing.
+async fn remember(pool: &SqlitePool, deck_id: &str, user_id: &str, uid: &str, archidekt_id: i64, hash: &str, missing: &[String]) -> AppResult<()> {
     sqlx::query(
-        "INSERT INTO archidekt_decks (deck_id, user_id, archidekt_uid, archidekt_id, list_hash, sent_at) VALUES (?, ?, ?, ?, ?, ?)
+        "INSERT INTO archidekt_decks (deck_id, user_id, archidekt_uid, archidekt_id, list_hash, missing, sent_at)
+         SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM archidekt_accounts WHERE user_id = ? AND archidekt_uid = ?)
          ON CONFLICT(deck_id) DO UPDATE SET user_id = excluded.user_id, archidekt_uid = excluded.archidekt_uid,
-           archidekt_id = excluded.archidekt_id, list_hash = excluded.list_hash, sent_at = excluded.sent_at",
+           archidekt_id = excluded.archidekt_id, list_hash = excluded.list_hash, missing = excluded.missing, sent_at = excluded.sent_at",
     )
     .bind(deck_id)
     .bind(user_id)
     .bind(uid)
     .bind(archidekt_id)
     .bind(hash)
+    .bind(serde_json::to_string(missing).unwrap_or_else(|_| "[]".into()))
     .bind(crate::util::now())
+    .bind(user_id)
+    .bind(uid)
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// Decks being sent now: a second send of the same deck (two tabs, a dialog opened again) waits
+/// its turn instead of making a second Archidekt deck. One server process, so this is enough.
+static SENDING: std::sync::LazyLock<std::sync::Mutex<HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
+struct Sending(String);
+
+impl Sending {
+    fn start(deck_id: &str) -> AppResult<Self> {
+        let mut sending = SENDING.lock().unwrap_or_else(|e| e.into_inner());
+        if !sending.insert(deck_id.to_string()) {
+            return Err(AppError::Conflict("This deck is already on its way to Archidekt. Try again in a moment.".into()));
+        }
+        Ok(Self(deck_id.to_string()))
+    }
+}
+
+impl Drop for Sending {
+    fn drop(&mut self) {
+        SENDING.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
 }
 
 async fn send_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(body): Json<SendBody>) -> AppResult<Json<Sent>> {
@@ -493,17 +523,19 @@ async fn send_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, 
     // The Archidekt account signed in now; a deck sent from another one isn't reused.
     let uid: Option<String> = sqlx::query_scalar("SELECT archidekt_uid FROM archidekt_accounts WHERE user_id = ?").bind(&user.id).fetch_optional(&st.pool).await?;
     let Some(uid) = uid else { return Err(AppError::Conflict("Sign in to Archidekt first.".into())) };
-    let before: Option<(i64, String)> = sqlx::query_as("SELECT archidekt_id, list_hash FROM archidekt_decks WHERE deck_id = ? AND user_id = ? AND archidekt_uid = ?")
+    let _sending = Sending::start(&id)?;
+    let before: Option<(i64, String, String)> = sqlx::query_as("SELECT archidekt_id, list_hash, missing FROM archidekt_decks WHERE deck_id = ? AND user_id = ? AND archidekt_uid = ?")
         .bind(&id)
         .bind(&user.id)
         .bind(&uid)
         .fetch_optional(&st.pool)
         .await?;
-    if let Some((archidekt_id, sent)) = &before
+    if let Some((archidekt_id, sent, missing)) = &before
         && *sent == hash
         && !body.force
     {
-        return Ok(Json(Sent { url: format!("{DECK_URL}{archidekt_id}"), result: "unchanged", missing: vec![] }));
+        let missing = serde_json::from_str(missing).unwrap_or_default();
+        return Ok(Json(Sent { url: format!("{DECK_URL}{archidekt_id}"), result: "unchanged", missing }));
     }
     st.limits.archidekt.check_user(&user)?;
     st.limits.archidekt_all.check("all")?;
@@ -535,7 +567,7 @@ async fn send_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, 
     }
 
     let existing = match &before {
-        Some((archidekt_id, _)) => client.deck(*archidekt_id).await?.map(|d| (*archidekt_id, d)),
+        Some((archidekt_id, ..)) => client.deck(*archidekt_id).await?.map(|d| (*archidekt_id, d)),
         None => None,
     };
     let (archidekt_id, relations, categories, result) = match existing {
@@ -546,7 +578,7 @@ async fn send_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, 
         None => {
             let archidekt_id = client.create(&name).await?;
             // Kept at once, so a failure below updates this deck next time instead of making another.
-            remember(&st.pool, &id, &user.id, &uid, archidekt_id, "").await?;
+            remember(&st.pool, &id, &user.id, &uid, archidekt_id, "", &[]).await?;
             let categories = client.deck(archidekt_id).await?.map(|(_, c)| c).unwrap_or_default();
             (archidekt_id, vec![], categories, "created")
         }
@@ -559,7 +591,7 @@ async fn send_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, 
         client.ensure_category(archidekt_id, &categories, "Sideboard", false, false).await;
     }
     client.set_cards(archidekt_id, &relations, &add).await?;
-    remember(&st.pool, &id, &user.id, &uid, archidekt_id, &hash).await?;
+    remember(&st.pool, &id, &user.id, &uid, archidekt_id, &hash, &missing).await?;
     Ok(Json(Sent { url: format!("{DECK_URL}{archidekt_id}"), result, missing }))
 }
 

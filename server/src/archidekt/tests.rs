@@ -353,6 +353,16 @@ async fn sign_in_send_update_and_sign_out() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!((body["result"].clone(), body["url"].clone()), (json!("unchanged"), json!("https://archidekt.com/decks/5001")));
     assert_eq!(fake.lock().unwrap().refreshes, calls);
+    // Still says what Archidekt lacked.
+    assert_eq!(body["missing"], json!(["Mystery Card"]));
+    // A second send of the same deck while one is under way waits its turn.
+    {
+        let _first = Sending::start(&deck_id).unwrap();
+        let (status, body) = send(&app, Method::POST, &path, Some(&token), Some(json!({"force": true}))).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert!(Sending::start(&deck_id).is_err());
+    }
+    assert!(Sending::start(&deck_id).is_ok());
 
     // Changed (a printing): the same Archidekt deck, its old cards swapped for the new list.
     let mut changed = hints();
