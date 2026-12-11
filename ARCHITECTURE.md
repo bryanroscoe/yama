@@ -4589,8 +4589,10 @@ account), he chose the button.
   only the refresh token it answers with, encrypted with ChaCha20-Poly1305 under a key derived
   from YAMA_ADVISOR_KEY_SECRET with its own label, the account id as associated data
   (`archidekt_accounts`). Each send trades it for an access token; a refused one is dropped and the
-  dialog asks again. Disconnect, a new sign-in or deleting the account removes it and the record of
-  which Yama deck went to which Archidekt deck (`archidekt_decks`).
+  dialog asks again. Disconnect removes it too. Which Yama deck went to which Archidekt deck
+  (`archidekt_decks`) is kept with the Archidekt account's id, so signing in to the same account
+  again keeps every link already pasted elsewhere; signing in to another account drops them, and
+  deleting the Yama account removes both. An admin's View as doesn't show the Archidekt account.
 - **Archidekt's terms.** They forbid scripts making automated requests and reverse engineering
   the site (archidekt.com/terms, sections 2.2(b) and 3.2). The deck import still doesn't fetch
   Archidekt links. This feature only acts on a person's press, for their own account, and stays

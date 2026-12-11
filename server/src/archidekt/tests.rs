@@ -389,11 +389,22 @@ async fn sign_in_send_update_and_sign_out() {
     assert!(body["error"].as_str().unwrap().contains("Sign in to Archidekt again"));
     let (_, body) = send(&app, Method::GET, "/api/archidekt", Some(&token), None).await;
     assert_eq!(body["username"], Value::Null);
+
+    // Signing in to the same Archidekt account again keeps the link: the same deck is updated.
+    fake.lock().unwrap().live_refresh.insert("refresh-1".into());
+    let (status, _) = send(&app, Method::PUT, "/api/archidekt/account", Some(&token), Some(json!({"login": "bryan", "password": "right"}))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = send(&app, Method::POST, &path, Some(&token), Some(json!({"force": true}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!((body["result"].clone(), body["url"].clone()), (json!("updated"), json!("https://archidekt.com/decks/5002")));
+    assert_eq!(fake.lock().unwrap().created.len(), 2);
+
+    // Another Archidekt account's decks aren't reused: its sign-in drops them.
+    sqlx::query("UPDATE archidekt_decks SET archidekt_uid = 'someone-else' WHERE user_id = ?").bind(&me).execute(&pool).await.unwrap();
+    send(&app, Method::PUT, "/api/archidekt/account", Some(&token), Some(json!({"login": "bryan", "password": "right"}))).await;
     assert_eq!(sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM archidekt_decks WHERE user_id = ?").bind(&me).fetch_one(&pool).await.unwrap(), 0);
 
     // Disconnecting removes the sign-in.
-    fake.lock().unwrap().live_refresh.insert("refresh-1".into());
-    send(&app, Method::PUT, "/api/archidekt/account", Some(&token), Some(json!({"login": "bryan", "password": "right"}))).await;
     let (status, body) = send(&app, Method::DELETE, "/api/archidekt/account", Some(&token), None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["username"], Value::Null);

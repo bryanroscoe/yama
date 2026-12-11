@@ -13,8 +13,10 @@
 //! them to Archidekt, keeps only the refresh token Archidekt answers with (encrypted like advisor
 //! keys, with YAMA_ADVISOR_KEY_SECRET and the account id as associated data) and forgets the
 //! password. Every send trades the refresh token for an access token. When Archidekt refuses the
-//! refresh token the sign-in is dropped and the page asks again. Disconnecting, or deleting the
-//! account, removes it and the record of which decks went where.
+//! refresh token the sign-in is dropped and the page asks again. Disconnecting removes the sign-in;
+//! which Yama deck went to which Archidekt deck is kept with the Archidekt account's id, so signing
+//! in to the same account again keeps every link, and signing in to another one drops them.
+//! Deleting the Yama account removes both.
 //!
 //! **Sending.** The list is the deck's saved list on the server; the page only suggests each
 //! line's printing (the one its export names). A line's Scryfall printing comes from Yama's card
@@ -89,11 +91,9 @@ fn ready(st: &AppState) -> AppResult<(&str, &str)> {
     }
 }
 
+/// Drop the saved sign-in. The record of which decks went where stays, tied to that Archidekt account.
 async fn forget(pool: &SqlitePool, user_id: &str) -> AppResult<()> {
-    let mut tx = pool.begin().await?;
-    sqlx::query("DELETE FROM archidekt_decks WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;
-    sqlx::query("DELETE FROM archidekt_accounts WHERE user_id = ?").bind(user_id).execute(&mut *tx).await?;
-    tx.commit().await?;
+    sqlx::query("DELETE FROM archidekt_accounts WHERE user_id = ?").bind(user_id).execute(pool).await?;
     Ok(())
 }
 
@@ -164,18 +164,25 @@ async fn connect_route(State(st): State<AppState>, CurrentUser(user): CurrentUse
     }
     let answer: Value = res.json().await.map_err(unreachable)?;
     let refresh = text_at(&answer, &["refresh_token", "refresh"]).ok_or_else(|| AppError::Unavailable("Archidekt signed you in but gave Yama no token to keep. Try again later.".into()))?;
-    let username = answer.get("user").and_then(|u| text_at(u, &["username"])).unwrap_or_else(|| login.to_string());
+    let account = answer.get("user");
+    let username = account.and_then(|u| text_at(u, &["username"])).unwrap_or_else(|| login.to_string());
+    let uid = match account.and_then(|u| u.get("id")) {
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::String(s)) if !s.is_empty() => s.clone(),
+        _ => format!("user:{}", username.to_lowercase()),
+    };
     let (ct, nonce) = encrypt(secret, &user.id, &refresh)?;
     let mut tx = st.pool.begin().await?;
-    // Another Archidekt account's decks aren't this one's to update.
-    sqlx::query("DELETE FROM archidekt_decks WHERE user_id = ?").bind(&user.id).execute(&mut *tx).await?;
+    // Another Archidekt account's decks aren't this one's to update; the same account's stay.
+    sqlx::query("DELETE FROM archidekt_decks WHERE user_id = ? AND archidekt_uid <> ?").bind(&user.id).bind(&uid).execute(&mut *tx).await?;
     sqlx::query(
-        "INSERT INTO archidekt_accounts (user_id, archidekt_user, ciphertext, nonce, created_at) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(user_id) DO UPDATE SET archidekt_user = excluded.archidekt_user, ciphertext = excluded.ciphertext,
-           nonce = excluded.nonce, created_at = excluded.created_at",
+        "INSERT INTO archidekt_accounts (user_id, archidekt_user, archidekt_uid, ciphertext, nonce, created_at) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET archidekt_user = excluded.archidekt_user, archidekt_uid = excluded.archidekt_uid,
+           ciphertext = excluded.ciphertext, nonce = excluded.nonce, created_at = excluded.created_at",
     )
     .bind(&user.id)
     .bind(&username)
+    .bind(&uid)
     .bind(ct)
     .bind(nonce)
     .bind(crate::util::now())
@@ -314,8 +321,10 @@ async fn lines_for(pool: &SqlitePool, version_id: &str, hints: &[Hint]) -> AppRe
     Ok(out)
 }
 
-/// What was sent, so an unchanged deck needn't be sent again.
+/// What was sent, so an unchanged deck needn't be sent again: each line's name, count, category,
+/// finish and own printing (not the fallbacks, which change whenever a new printing comes out).
 fn list_hash(name: &str, lines: &[Line]) -> String {
+    let lines: Vec<Value> = lines.iter().map(|l| json!([l.name, l.qty, l.categories, l.modifier, l.uids.first()])).collect();
     hex::encode(Sha256::digest(serde_json::to_vec(&json!({ "name": name, "lines": lines })).unwrap_or_default()))
 }
 
@@ -452,14 +461,15 @@ struct Sent {
     missing: Vec<String>,
 }
 
-async fn remember(pool: &SqlitePool, deck_id: &str, user_id: &str, archidekt_id: i64, hash: &str) -> AppResult<()> {
+async fn remember(pool: &SqlitePool, deck_id: &str, user_id: &str, uid: &str, archidekt_id: i64, hash: &str) -> AppResult<()> {
     sqlx::query(
-        "INSERT INTO archidekt_decks (deck_id, user_id, archidekt_id, list_hash, sent_at) VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(deck_id) DO UPDATE SET user_id = excluded.user_id, archidekt_id = excluded.archidekt_id,
-           list_hash = excluded.list_hash, sent_at = excluded.sent_at",
+        "INSERT INTO archidekt_decks (deck_id, user_id, archidekt_uid, archidekt_id, list_hash, sent_at) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(deck_id) DO UPDATE SET user_id = excluded.user_id, archidekt_uid = excluded.archidekt_uid,
+           archidekt_id = excluded.archidekt_id, list_hash = excluded.list_hash, sent_at = excluded.sent_at",
     )
     .bind(deck_id)
     .bind(user_id)
+    .bind(uid)
     .bind(archidekt_id)
     .bind(hash)
     .bind(crate::util::now())
@@ -480,9 +490,13 @@ async fn send_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, 
         return Err(AppError::BadRequest("This deck has no cards to send yet.".into()));
     }
     let hash = list_hash(&name, &lines);
-    let before: Option<(i64, String)> = sqlx::query_as("SELECT archidekt_id, list_hash FROM archidekt_decks WHERE deck_id = ? AND user_id = ?")
+    // The Archidekt account signed in now; a deck sent from another one isn't reused.
+    let uid: Option<String> = sqlx::query_scalar("SELECT archidekt_uid FROM archidekt_accounts WHERE user_id = ?").bind(&user.id).fetch_optional(&st.pool).await?;
+    let Some(uid) = uid else { return Err(AppError::Conflict("Sign in to Archidekt first.".into())) };
+    let before: Option<(i64, String)> = sqlx::query_as("SELECT archidekt_id, list_hash FROM archidekt_decks WHERE deck_id = ? AND user_id = ? AND archidekt_uid = ?")
         .bind(&id)
         .bind(&user.id)
+        .bind(&uid)
         .fetch_optional(&st.pool)
         .await?;
     if let Some((archidekt_id, sent)) = &before
@@ -532,7 +546,7 @@ async fn send_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, 
         None => {
             let archidekt_id = client.create(&name).await?;
             // Kept at once, so a failure below updates this deck next time instead of making another.
-            remember(&st.pool, &id, &user.id, archidekt_id, "").await?;
+            remember(&st.pool, &id, &user.id, &uid, archidekt_id, "").await?;
             let categories = client.deck(archidekt_id).await?.map(|(_, c)| c).unwrap_or_default();
             (archidekt_id, vec![], categories, "created")
         }
@@ -545,7 +559,7 @@ async fn send_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, 
         client.ensure_category(archidekt_id, &categories, "Sideboard", false, false).await;
     }
     client.set_cards(archidekt_id, &relations, &add).await?;
-    remember(&st.pool, &id, &user.id, archidekt_id, &hash).await?;
+    remember(&st.pool, &id, &user.id, &uid, archidekt_id, &hash).await?;
     Ok(Json(Sent { url: format!("{DECK_URL}{archidekt_id}"), result, missing }))
 }
 

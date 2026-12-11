@@ -143,7 +143,7 @@ function ArchidektSignIn({ onDone }: { onDone: () => void }) {
       }}
     >
       <p className="dim">
-        Sign in to Archidekt once and Yama makes this deck there, public, and gives you its link. Yama keeps Archidekt's sign-in token, not your password, and you can disconnect any time.
+        Sign in to Archidekt once and Yama makes this deck there, unlisted (anyone with the link can see it), and gives you its link. Yama keeps Archidekt's sign-in token, not your password, and you can disconnect any time.
       </p>
       <Field label="Archidekt email or username">
         <input name="archidekt-login" autoComplete="username" value={login} onChange={(e) => setLogin(e.target.value)} required />
