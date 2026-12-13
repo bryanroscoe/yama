@@ -31,11 +31,21 @@ const mm = (v: number) => `${Math.abs(v).toFixed(1)} mm`;
 const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 export function BackGauges({ settings: s, onToggle, onApply }: { settings: PrintSettings; onToggle: (on: boolean) => void; onApply: (next: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">) => void }) {
-  const gauges = backGauges(s, grid(s));
-  // Readings belong to the sheet they were read off: printed with these gauges and these back
-  // settings. Any change to either (a number typed in by hand, an undo, a profile) clears them,
-  // so a correction is never worked out from settings the sheet wasn't printed with.
-  const layout = [s.backRotate, s.backOffsetX, s.backOffsetY, ...gauges.map((x) => `${x.letter}${x.slot}${x.edge}`)].join(" ");
+  const g = grid(s);
+  const gauges = backGauges(s, g);
+  // Readings belong to the sheet they were read off: printed with these gauges, where they are,
+  // on this page, with these back settings. Any change to those (a number typed in by hand, an
+  // undo, a profile, another card size) clears them, so a correction is never worked out from a
+  // layout or settings the sheet wasn't printed with.
+  const at = (v: number) => Math.round(v * 1000) / 1000;
+  const layout = [
+    g.pageW,
+    g.pageH,
+    s.backRotate,
+    s.backOffsetX,
+    s.backOffsetY,
+    ...gauges.map((x) => `${x.letter}${x.slot}${x.edge}@${at(x.at.x)},${at(x.at.y)}/${at(x.centre.x)},${at(x.centre.y)}`),
+  ].join(" ");
   const [typed, setTyped] = useState<{ layout: string; values: Record<string, string> }>({ layout, values: {} });
   const values = typed.layout === layout ? typed.values : {};
   const readings = gauges.map((x) => parseReading(values[x.letter] ?? ""));
@@ -104,10 +114,14 @@ export function BackGauges({ settings: s, onToggle, onApply }: { settings: Print
                 </fieldset>
               ))}
               {unreadable.length > 0 && <p className="small pp-layout-warn">Not a number: {list(unreadable)}.</p>}
+              {/* Always there, so a screen reader announces the first result as well as later ones. */}
+              <p className="small visually-hidden" aria-live="polite">
+                {fix && typeof fix !== "string" ? `Turned ${Math.abs(fix.turn).toFixed(2)}° ${fix.turn < 0 ? "anticlockwise" : "clockwise"}; Turn the backs ${fix.next.backRotate}, Backs right ${fix.next.backOffsetX}, Backs down ${fix.next.backOffsetY}.` : (fix ?? "")}
+              </p>
               {typeof fix === "string" && <p className="small dim">{fix}</p>}
               {fix && typeof fix !== "string" && (
                 <div className="pp-gauge-result">
-                  <p className="small" aria-live="polite">
+                  <p className="small">
                     The backs came out turned{" "}
                     <strong>{Math.abs(fix.turn) < 0.005 ? "0.00°" : `${Math.abs(fix.turn).toFixed(2)}° ${fix.turn > 0 ? "clockwise" : "anticlockwise"}`}</strong>
                     {fix.shift.x !== null && (

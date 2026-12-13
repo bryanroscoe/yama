@@ -107,6 +107,15 @@ describe("reading the back skew gauges", () => {
     await show(<BackGauges settings={{ ...s, backRotate: -0.45 }} onToggle={() => {}} onApply={() => {}} />);
     expect(box(a!.letter)!.value).toBe("");
     expect(host.querySelector(".pp-gauge-result")).toBeNull();
+    // Nor are readings carried to a layout the sheet wasn't printed with, letters alike.
+    await show(<BackGauges settings={s} onToggle={() => {}} onApply={() => {}} />);
+    await type(a!.letter, "0.5");
+    await type(b!.letter, "1");
+    expect(host.querySelector(".pp-gauge-result")).not.toBeNull();
+    const narrower = cleanSettings({ ...s, card: "custom", cardW: 55 });
+    expect(backGauges(narrower).map((x) => x.letter + x.slot + x.edge)).toEqual(gauges.map((x) => x.letter + x.slot + x.edge));
+    await show(<BackGauges settings={narrower} onToggle={() => {}} onApply={() => {}} />);
+    expect(box(a!.letter)!.value).toBe("");
   });
 
   it("warns when the fronts give the cut nothing to follow", async () => {
