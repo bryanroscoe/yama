@@ -242,8 +242,10 @@ export interface GaugeFix {
    * gauges on an edge whose card nothing else pins down share a misread equally, so both are named.
    */
   worst: { letters: string[]; by: number };
-  /** Whether there were more readings than unknowns, so `spread` can show a misread at all. */
+  /** Whether there were more readings than unknowns and every reading has another to check it against, so a misread would show. */
   checked: boolean;
+  /** Readings nothing else checks: the only one read along its card's side or top and bottom, so it fits whatever it says. */
+  alone: string[];
   /** The settings that would put the backs on the cuts, from the current ones. */
   next: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">;
 }
@@ -326,6 +328,10 @@ export function readGauges(s: PrintSettings, gauges: BackGauge[], readings: (num
     const dy = keys.includes(`y${slot}`) ? solved[keys.indexOf(`y${slot}`)]! : null;
     return { slot, x: dx === null ? null : dx + a * (c.y - oy), y: dy === null ? null : dy - a * (c.x - ox) };
   });
+  // A card's shift seen by one reading alone is fitted to it exactly, so that reading can't be checked.
+  const alone = used
+    .filter(({ gauge }) => used.filter((u) => u.gauge.slot === gauge.slot && !!u.gauge.out.x === !!gauge.out.x).length === 1)
+    .map((u) => u.gauge.letter);
   const mean = (vals: (number | null)[]) => {
     const known = vals.filter((v): v is number => v !== null);
     return known.length ? known.reduce((sum, v) => sum + v, 0) / known.length : null;
@@ -339,7 +345,8 @@ export function readGauges(s: PrintSettings, gauges: BackGauge[], readings: (num
     apart,
     spread,
     worst,
-    checked: used.length > keys.length,
+    checked: used.length > keys.length && !alone.length,
+    alone,
     next: {
       backRotate: clamp(round(s.backRotate - turn, 0.05), -3, 3),
       backOffsetX: shift.x === null ? s.backOffsetX : clamp(round(s.backOffsetX - shift.x, 0.1), -50, 50),

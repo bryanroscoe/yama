@@ -1,7 +1,7 @@
 // The back skew gauges (core gauge.ts) in Layout, Backs: the switch that prints them, a box for
 // each gauge's reading off the cut sheet, and the turn and offsets that would cancel what they
 // show. The readings stay here; the settings change only when "Use these numbers" is pressed.
-import { backGauges, grid, readGauges, type GaugeEdge, type PrintSettings } from "@yama/core/print";
+import { backGauges, grid, readGauges, type BackGauge, type GaugeEdge, type PrintSettings } from "@yama/core/print";
 import { useState } from "react";
 import { ActionBar, Button, CheckRow, Field, StatusPill } from "../components/ui";
 
@@ -12,9 +12,16 @@ const ENDS: Record<GaugeEdge, [string, string]> = {
   right: ["right side, upper end", "right side, lower end"],
 };
 
+/** Where on its card a gauge is, as the back is held: by where it sits, not by how many of its edge's gauges printed. */
+const endOf = (x: BackGauge) => ENDS[x.edge][(x.out.y ? x.at.x > x.centre.x : x.at.y > x.centre.y) ? 1 : 0];
+
 /** A reading as typed ("0.5", "−0.5", "-1,25"); null for an empty box or one that isn't a number. */
 export function parseReading(text: string): number | null {
-  const t = text.trim().replace(/[−–]/g, "-").replace(",", ".");
+  const t = text
+    .trim()
+    .replace(/\s*mm$/i, "")
+    .replace(/[−–]/g, "-")
+    .replace(",", ".");
   if (!t) return null;
   const v = Number(t);
   return Number.isFinite(v) ? v : null;
@@ -25,8 +32,10 @@ const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1)
 
 export function BackGauges({ settings: s, onToggle, onApply }: { settings: PrintSettings; onToggle: (on: boolean) => void; onApply: (next: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">) => void }) {
   const gauges = backGauges(s, grid(s));
-  // Readings belong to the gauges they were typed for: a change of layout letters them afresh.
-  const layout = gauges.map((x) => `${x.letter}${x.slot}${x.edge}`).join(" ");
+  // Readings belong to the sheet they were read off: printed with these gauges and these back
+  // settings. Any change to either (a number typed in by hand, an undo, a profile) clears them,
+  // so a correction is never worked out from settings the sheet wasn't printed with.
+  const layout = [s.backRotate, s.backOffsetX, s.backOffsetY, ...gauges.map((x) => `${x.letter}${x.slot}${x.edge}`)].join(" ");
   const [typed, setTyped] = useState<{ layout: string; values: Record<string, string> }>({ layout, values: {} });
   const values = typed.layout === layout ? typed.values : {};
   const readings = gauges.map((x) => parseReading(values[x.letter] ?? ""));
@@ -70,14 +79,13 @@ export function BackGauges({ settings: s, onToggle, onApply }: { settings: Print
                     {gauges
                       .filter((x) => x.slot === slot)
                       .map((x) => {
-                        const nth = gauges.filter((o) => o.slot === slot && o.edge === x.edge).indexOf(x);
                         return (
                           <Field
                             key={x.letter}
                             className="pp-num"
                             label={
                               <>
-                                {x.letter} <span className="dim">{ENDS[x.edge][nth] ?? x.edge}</span>
+                                {x.letter} <span className="dim">{endOf(x)}</span>
                               </>
                             }
                           >
@@ -85,7 +93,7 @@ export function BackGauges({ settings: s, onToggle, onApply }: { settings: Print
                               type="text"
                               placeholder="mm"
                               autoComplete="off"
-                              aria-label={`Gauge ${x.letter} reading (mm)`}
+                              aria-label={`${x.letter} ${endOf(x)}, reading in mm`}
                               value={values[x.letter] ?? ""}
                               onChange={(e) => setTyped({ layout, values: { ...values, [x.letter]: e.target.value } })}
                             />
@@ -98,8 +106,8 @@ export function BackGauges({ settings: s, onToggle, onApply }: { settings: Print
               {unreadable.length > 0 && <p className="small pp-layout-warn">Not a number: {list(unreadable)}.</p>}
               {typeof fix === "string" && <p className="small dim">{fix}</p>}
               {fix && typeof fix !== "string" && (
-                <div className="pp-gauge-result" role="status">
-                  <p className="small">
+                <div className="pp-gauge-result">
+                  <p className="small" aria-live="polite">
                     The backs came out turned{" "}
                     <strong>{Math.abs(fix.turn) < 0.005 ? "0.00°" : `${Math.abs(fix.turn).toFixed(2)}° ${fix.turn > 0 ? "clockwise" : "anticlockwise"}`}</strong>
                     {fix.shift.x !== null && (
@@ -122,7 +130,13 @@ export function BackGauges({ settings: s, onToggle, onApply }: { settings: Print
                       by {mm(fix.worst.by)}: look again before using these.
                     </p>
                   ) : (
-                    <p className="small dim">{fix.checked ? `The readings agree within about ${mm(Math.max(0.1, fix.spread))}.` : "Read more gauges to check for a misread."}</p>
+                    <p className="small dim">
+                      {fix.checked
+                        ? `The readings agree within about ${mm(Math.max(0.1, fix.spread))}.`
+                        : fix.alone.length
+                          ? `Nothing checks ${list(fix.alone)}: read the other gauge on the same card's side or top and bottom to catch a misread.`
+                          : "Read more gauges to check for a misread."}
+                    </p>
                   )}
                   {fix.apart > 0.25 && (
                     <p className="small dim">The cards sat up to {mm(fix.apart)} apart from one another; the backs move together, so these numbers split the difference.</p>

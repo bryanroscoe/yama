@@ -24,7 +24,7 @@ afterEach(async () => {
 });
 
 const show = async (node: React.ReactNode) => act(async () => root.render(node));
-const box = (letter: string) => host.querySelector<HTMLInputElement>(`input[aria-label="Gauge ${letter} reading (mm)"]`);
+const box = (letter: string) => host.querySelector<HTMLInputElement>(`input[aria-label^="${letter} "]`);
 const type = async (letter: string, value: string) =>
   act(async () => {
     const input = box(letter)!;
@@ -55,11 +55,11 @@ describe("reading the back skew gauges", () => {
     expect(host.textContent).toContain(`Slot ${a!.slot + 1}`);
     expect(host.textContent).toContain("top, left end");
     await type("A", "0.5");
-    expect(host.querySelector('[role="status"]')).toBeNull();
+    expect(host.querySelector(".pp-gauge-result")).toBeNull();
     expect(host.textContent).toContain("at least two");
     // Cut 0.5 mm further out at the right end: the back's top edge runs down to the right, turned clockwise.
     await type("B", "1");
-    const status = host.querySelector('[role="status"]')!.textContent ?? "";
+    const status = host.querySelector(".pp-gauge-result")!.textContent ?? "";
     expect(status).toMatch(/turned 0\.65° clockwise/);
     expect(status).toContain("Turn the backs 0.2° → -0.45°");
     expect(status).toContain("Read more gauges to check for a misread.");
@@ -74,13 +74,39 @@ describe("reading the back skew gauges", () => {
   });
 
   it("takes a typed minus sign and says when a box isn't a number", async () => {
-    expect([parseReading("−0.5"), parseReading(" -1,25 "), parseReading(""), parseReading("x")]).toEqual([-0.5, -1.25, null, null]);
+    expect([parseReading("−0.5"), parseReading(" -1,25 "), parseReading("0.5 mm"), parseReading(""), parseReading("x")]).toEqual([-0.5, -1.25, 0.5, null, null]);
     await show(<BackGauges settings={settings({ backGauges: true })} onToggle={() => {}} onApply={() => {}} />);
     await type("A", "−0.5");
     await type("B", "−0.5");
-    expect(host.querySelector('[role="status"]')!.textContent).toContain("turned 0.00°");
+    expect(host.querySelector(".pp-gauge-result")!.textContent).toContain("turned 0.00°");
     await type("C", "one");
     expect(host.textContent).toContain("Not a number: C.");
+  });
+
+  it("names each gauge's end by where it sits, even when its partner is left off", async () => {
+    // Silhouette marks on Letter: some side gauges near the marks are left off.
+    const s = settings({ backGauges: true, flip: "long", registration: "silhouette" });
+    const gauges = backGauges(s);
+    const lone = gauges.find((x) => x.out.x && gauges.filter((o) => o.slot === x.slot && o.edge === x.edge).length === 1)!;
+    expect(lone).toBeDefined();
+    await show(<BackGauges settings={s} onToggle={() => {}} onApply={() => {}} />);
+    const end = lone.at.y > lone.centre.y ? "lower end" : "upper end";
+    expect(box(lone.letter)!.getAttribute("aria-label")).toContain(end);
+  });
+
+  it("forgets the readings when the back settings change by hand, and says which reading nothing checks", async () => {
+    const s = settings({ backGauges: true });
+    const gauges = backGauges(s);
+    const [a, b] = gauges;
+    const side = gauges.find((x) => x.slot === a!.slot && x.out.x)!;
+    await show(<BackGauges settings={s} onToggle={() => {}} onApply={() => {}} />);
+    await type(a!.letter, "0.5");
+    await type(b!.letter, "1");
+    await type(side.letter, "0.5");
+    expect(host.querySelector(".pp-gauge-result")!.textContent).toContain(`Nothing checks ${side.letter}`);
+    await show(<BackGauges settings={{ ...s, backRotate: -0.45 }} onToggle={() => {}} onApply={() => {}} />);
+    expect(box(a!.letter)!.value).toBe("");
+    expect(host.querySelector(".pp-gauge-result")).toBeNull();
   });
 
   it("warns when the fronts give the cut nothing to follow", async () => {
