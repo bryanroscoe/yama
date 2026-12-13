@@ -11,3 +11,4 @@ export * from "./quality";
 export * from "./resample";
 export * from "./stamp";
 export * from "./silhouette";
+export * from "./gauge";

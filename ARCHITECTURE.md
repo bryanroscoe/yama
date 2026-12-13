@@ -819,6 +819,17 @@ reliability". The ordinary 8-card Letter sheet, which leaves 0.66 mm before the 
   white only where no card's back is beside it, at the sheet's outside or next to an empty slot
   (a last sheet the cards don't fill, a slot left empty), and that's where it goes. A picture printed on the backs needs that much bleed: an MPC Autofill JPEG
   with less is redrawn rather than going in as it is. Saved projects and profiles pick up the 2 mm.
+- Back skew gauges (13 Dec 2026, after the same tool in Bryan's Card Maker app;
+  `packages/core/src/print/gauge.ts`): measuring the back's error off the cut sheet instead of
+  guessing Turn the backs, Backs right and Backs down. They rely on the cut following the fronts,
+  which every flow does (the machine reads the fronts' marks; a trimmer follows the fronts' guides,
+  so the panel says to cut along those and warns when the fronts have none). Yama has no per-card
+  back moves, so the fit keeps a shift per card (robust to a sheet that stretches in the feed) and
+  applies their average, saying how far apart the cards sat. The rulers sit on a white patch, since
+  the default backs are dark; the patch starts on the cut, so a back that lands off it can show a
+  sliver at a card's edge, and the switch is off by default and not part of matching a profile.
+  Letters come from a full sheet, so a short last sheet keeps them. Nothing changes until "Use
+  these numbers".
 - A redrawn picture is saved at JPEG 100 by default, as SCM saves (Bryan: "make sure it's at 100
   now not 95"), with 92 kept as a smaller choice. MPC Autofill's JPEGs that need nothing still go in
   as they are.

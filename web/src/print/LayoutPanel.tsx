@@ -38,6 +38,7 @@ import {
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { HelpPopover } from "../components/HelpPopover";
+import { BackGauges } from "./BackGauges";
 import { ActionBar, Button, CheckRow, Details, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
 import { saveFile } from "../download";
 import { defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, type Profile } from "./api";
@@ -765,6 +766,10 @@ export function LayoutPanel({
                     feed first. A landscape layout prints on portrait pages, as the paper feeds.
                   </p>
                   <p>Print the alignment test and hold it to a light: the gap between the crosses is what to enter in Backs right, Backs down and Turn the backs.</p>
+                  <p>
+                    Or print the skew gauges on a real sheet: after cutting, type where each cut landed on its ruler, and Yama works out those three numbers from how far the backs
+                    were turned and shifted.
+                  </p>
                   <p>Double-faced cards: Beside prints the back face as a card of its own (to sleeve with its front); Behind prints it on the card's back.</p>
                 </>
               }
@@ -803,6 +808,7 @@ export function LayoutPanel({
                 Duplex alignment test (PDF)
               </Button>
             </ActionBar>
+            <BackGauges settings={s} onToggle={field("backGauges")} onApply={(next) => set((x) => ({ ...x, ...next }))} />
             <hr className="pp-rule" />
             <Segmented
               label="Double-faced card's back face"

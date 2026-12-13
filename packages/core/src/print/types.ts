@@ -210,6 +210,12 @@ export interface PrintSettings {
   /** Turns the backs, degrees clockwise as you look at them, to match a printer that feeds the second side a little askew. */
   backRotate: number;
   /**
+   * Small lettered rulers on the back pages just outside the cards' outer edges (gauge.ts), read on
+   * the frame left after cutting to work out Turn the backs, Backs right and Backs down. Off by
+   * default: a back that lands off its cut can show a sliver of one at a card's edge.
+   */
+  backGauges: boolean;
+  /**
    * Extra bleed on the backs' outside edges, mm: the outer cards' backs reach this much further
    * past their cut (Silhouette Card Maker's `--extend_bleed_backs`). The cut follows the fronts,
    * so a back that shifts when the sheet goes through again shows white at the sheet's edge
@@ -316,6 +322,7 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   registrationInset: 10,
   flip: "long",
   backRotate: 0,
+  backGauges: false,
   backOuterBleed: 2,
   cutMaterial: "",
   cutDepth: null,
@@ -442,6 +449,7 @@ export function cleanSettings(v: unknown): PrintSettings {
     registrationInset: num(o.registrationInset, 10, 30, d.registrationInset),
     flip: oneOf(o.flip, ["long", "short", "hand"] as const, d.flip),
     backRotate: num(o.backRotate, -3, 3, d.backRotate),
+    backGauges: o.backGauges === true,
     backOuterBleed: num(o.backOuterBleed, 0, 5, d.backOuterBleed),
     // Silhouette Studio's ranges: blade 1 to 10, force 1 to 33, speed 1 to 30, up to 10 passes.
     // Not trimmed here: this runs on every keystroke, and would eat the space typed between two

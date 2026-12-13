@@ -500,6 +500,20 @@ said instead of a switch that changed nothing.
   one-line cue when previewing Backs). The Silhouette cutting steps in Cutter (folded behind one
   disclosure) also cover blade depth 5–6 for thick card stock, peeling a sticky mat face-down away
   from cards so they stay flat, and Cameo 5 Alpha's Electrostatic Mat.
+- **Back skew gauges** (since 13 Dec 2026, after the same tool in Bryan's Card Maker app: on a
+  sheet turned over by hand the backs land a little turned and shifted, differently each time).
+  Layout → Backs, `Print skew gauges on the backs` (off by default, `backGauges`): the back pages
+  print small lettered rulers just outside the outer cards' edges, two on each edge that faces open
+  paper (the sheet's outside or a slot left empty), with a blue 0 line on the back's own cut and
+  lines every 0.5 mm outward, numbered each mm, on a white patch so they read on a dark back. A
+  ruler is shortened where the paper's edge is near and left off where it would reach another card,
+  the back's label or the place behind a registration mark; nothing prints inside a card. The cut
+  follows the fronts (the cutting machine reads their marks, or a trimmer follows their guides), so
+  on the leftover frame each cut lands on a ruler. Typed in, one box per letter, the readings are
+  fitted by least squares (one turn, a shift per card, averaged since the backs move together):
+  the panel says how far the backs were turned and shifted, flags a reading that doesn't fit the
+  rest, and offers new Turn the backs, Backs right and Backs down, changed only on "Use these
+  numbers". The sheet preview draws the gauges too.
 - **Print profiles.** Save the settings as a named profile with the printer, paper and the
   printer's own settings in your words; use one on a project, update it, or make it the default
   new projects start with.

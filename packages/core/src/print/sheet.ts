@@ -2,6 +2,7 @@
 // bleed is clipped to the bleed asked for, the backs mirrored behind their fronts, then the cut
 // guides and registration marks on top.
 import { backFaceBeside, cellOf, cornerClearing, feedNote, feedWords, grid, guideLines, helveticaWidth, paginate, printedArea, registrationMarks, trimOf, turnedToPortrait, type FeedEdge, type Grid, type Placed, type Rect } from "./layout";
+import { backGauges, gaugeOps } from "./gauge";
 import { pt, rgb, type PdfOp, type PdfPage } from "./pdf";
 import { SCM_CLEAR_ZONE, scmAlphaBands, scmFor, scmReach } from "./silhouette";
 import { backOf, type ImageRef, type PrintProject, type PrintSettings } from "./types";
@@ -346,7 +347,12 @@ export function sheetPages(p: PrintProject, mode: PrintMode, prepared: (ref: Ima
       const chrome = sheetChrome(p, placed, "back", { sheet, total: all.length, mode, made });
       out.push({
         ...size,
-        ops: [...cardOps(g, s, placed, "back", (pl) => pictureAt(p, pl, "back"), prepared), ...guideOps(g, s, slots, "back"), ...chrome.label],
+        ops: [
+          ...cardOps(g, s, placed, "back", (pl) => pictureAt(p, pl, "back"), prepared),
+          ...guideOps(g, s, slots, "back"),
+          ...(s.backGauges ? gaugeOps(g, backGauges(s, g).filter((gauge) => slots.includes(gauge.slot))) : []),
+          ...chrome.label,
+        ],
         ...(s.backRotate ? { rotate: s.backRotate } : {}),
       });
     }
