@@ -49,6 +49,7 @@ export function CalibrationReader({
   onApply,
   log,
   logPending = false,
+  logBusy = false,
   onRecord,
   onSkip,
   onRemove,
@@ -61,6 +62,8 @@ export function CalibrationReader({
   log?: { profile: string; records: CalibrationRecord[] } | null;
   /** The profile's log hasn't loaded (still loading, or failed): a sheet waits for it rather than going unlogged. */
   logPending?: boolean;
+  /** A change to the log is being saved: the average waits for it, so it is never taken from the old log. */
+  logBusy?: boolean;
   /** Adds a sheet to that log; the readings stay until it is saved. */
   onRecord?: (record: CalibrationRecord) => Promise<unknown>;
   /** Leaves a sheet out of the average, or puts it back, by its id. */
@@ -282,7 +285,7 @@ export function CalibrationReader({
                       <input
                         type="checkbox"
                         checked={!r.skip}
-                        disabled={!r.id}
+                        disabled={!r.id || logBusy}
                         aria-label={`Use sheet ${i + 1} in the average`}
                         onChange={(e) => r.id && onSkip?.(r.id, !e.target.checked)}
                       />
@@ -292,7 +295,7 @@ export function CalibrationReader({
                     <td>{fitText(r.says)}</td>
                     <td className="r">{mm(r.spread)}</td>
                     <td>
-                      <Button size="small" variant="quiet" danger disabled={!r.id} aria-label={`Remove sheet ${i + 1} from the log`} onClick={() => r.id && onRemove?.(r.id)}>
+                      <Button size="small" variant="quiet" danger disabled={!r.id || logBusy} aria-label={`Remove sheet ${i + 1} from the log`} onClick={() => r.id && onRemove?.(r.id)}>
                         Remove
                       </Button>
                     </td>
@@ -325,7 +328,10 @@ export function CalibrationReader({
               <ActionBar>
                 <Button
                   size="small"
-                  disabled={summary.average.backRotate === s.backRotate && summary.average.backOffsetX === s.backOffsetX && summary.average.backOffsetY === s.backOffsetY}
+                  disabled={
+                    logBusy ||
+                    (summary.average.backRotate === s.backRotate && summary.average.backOffsetX === s.backOffsetX && summary.average.backOffsetY === s.backOffsetY)
+                  }
                   onClick={() => onApply({ ...summary.average })}
                 >
                   Use the average

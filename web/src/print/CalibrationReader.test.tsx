@@ -217,6 +217,10 @@ describe("reading the calibration sheet", () => {
     expect(onSkip).toHaveBeenLastCalledWith("a", true);
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Remove sheet 2 from the log"]')!.click());
     expect(onRemove).toHaveBeenLastCalledWith("b");
+    // While a change to the log saves, the average waits for it.
+    await show(<CalibrationReader onToggle={() => {}} settings={settings()} onApply={onApply} log={{ profile: "Epson", records }} logBusy />);
+    expect([...host.querySelectorAll("button")].find((b) => b.textContent === "Use the average")!.disabled).toBe(true);
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Use sheet 1 in the average"]')!.disabled).toBe(true);
   });
 
   it("keeps the readings and the settings when the sheet can't be saved", async () => {

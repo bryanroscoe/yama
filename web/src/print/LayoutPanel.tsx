@@ -437,7 +437,7 @@ function CutSettings({ settings: s, set }: { settings: PrintSettings; set: Updat
  * else the default): calibration belongs to the printer, so the log is the profile's, written
  * straight to it, never kept in the project.
  */
-function ProfileCalibration({ settings: s, ...rest }: Omit<Parameters<typeof CalibrationReader>[0], "log" | "logPending" | "onRecord" | "onSkip" | "onRemove">) {
+function ProfileCalibration({ settings: s, ...rest }: Omit<Parameters<typeof CalibrationReader>[0], "log" | "logPending" | "logBusy" | "onRecord" | "onSkip" | "onRemove">) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
   const profiles = q.data?.profiles ?? [];
@@ -456,6 +456,7 @@ function ProfileCalibration({ settings: s, ...rest }: Omit<Parameters<typeof Cal
         log={q.data ? (profile ? { profile: profile.name, records: cleanCalibrationLog(profile.calibration_log) } : null) : undefined}
         // Loading, or failed to load (its error shows below): a sheet waits rather than going unlogged.
         logPending={!q.data}
+        logBusy={add.isPending || skip.isPending || remove.isPending}
         onRecord={(r) => add.mutateAsync(r)}
         onSkip={(id, on) => skip.mutate({ id, on })}
         onRemove={(id) => remove.mutate(id)}
