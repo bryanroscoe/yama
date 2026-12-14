@@ -269,6 +269,25 @@ describe("calibration sheet", () => {
     }
   });
 
+  it("still numbers every card and says how to read it on small custom cards", () => {
+    for (const [w, h] of [[36, 50], [45, 60], [41, 63]] as const) {
+      const s = hand({ card: "custom", cardW: w, cardH: h });
+      const scales = calibrationScales(s);
+      const back = texts(calibrationPages(s)[1]!.ops).map((t) => t.text);
+      const cards = new Set(scales.map((k) => k.card));
+      for (const n of cards) expect(back.some((t) => t === `Card ${n}` || t === String(n))).toBe(true);
+      expect(back.some((t) => t.startsWith("Lines are 0.5 mm") || t.includes("Read where") || t.includes("dark line"))).toBe(true);
+    }
+  });
+
+  it("puts the settings in the words when no margin holds the label", () => {
+    // Letter landscape, 52 × 66 mm cards: no margin reaches 7 mm.
+    const s = settings({ landscape: true, card: "custom", cardW: 52, cardH: 66, backOffsetX: 0.3 });
+    const back = texts(calibrationPages(s)[1]!.ops).map((t) => t.text);
+    expect(back.some((t) => t.startsWith("Calibration sheet back"))).toBe(false);
+    expect(back.join(" ")).toContain("Backs right 0.30 mm");
+  });
+
   it("says when a correction is past what the settings allow", () => {
     const s = hand({ backRotate: 2.9 });
     const fix = readCalibration(s, readingsFor(hand(), { turn: -0.5, x: 0, y: 0 }));

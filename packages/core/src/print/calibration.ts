@@ -404,7 +404,7 @@ export function calibrationPages(s: PrintSettings, made?: string): PdfPage[] {
   const frontCard = trimOf(frontCell(g, s, frontSlot), s);
   // One card alone carries both sides' words: the front's in its top half, the back's in the half behind the other.
   const frontBox = slots.length === 1 ? { ...inner(frontCard), h: inner(frontCard).h / 2 } : inner(frontCard);
-  front.push(...(flowOps(g, frontWords, frontBox, keepOutOn(frontSlot, "front")) ?? flowOps(g, frontWords.slice(0, 4), frontBox, keepOutOn(frontSlot, "front")) ?? []));
+  front.push(...([frontWords, frontWords.slice(0, 4), frontWords.slice(0, 3), frontWords.slice(0, 2)].reduce<PdfOp[] | null>((done, w) => done ?? flowOps(g, w, frontBox, keepOutOn(frontSlot, "front")), null) ?? []));
   const frontAvoid = [...slots.map((slot) => grow(trimOf(frontCell(g, s, slot), s), 1)), ...chrome.label.map((o) => grow(textBox(g, o as Extract<PdfOp, { op: "text" }>), 1)), ...(chrome.noteBox ? [grow(chrome.noteBox, 1)] : [])];
   front.push(...paperGaugeOps(g, paperGauges(g, "front", frontAvoid)));
   front.push(...chrome.label, ...chrome.note);
@@ -441,17 +441,23 @@ export function calibrationPages(s: PrintSettings, made?: string): PdfPage[] {
   for (const slot of slots) {
     if (slot === wordsSlot) continue;
     const t = trimOf(backCell(g, s, slot), s);
-    const number = centred(g, `Card ${slots.indexOf(slot) + 1}`, { x: t.x + t.w / 2, y: t.y + t.h / 2 }, 8) as Extract<PdfOp, { op: "text" }>;
-    // Left off a card too small to hold it clear of its scales.
-    if (!keepOutOn(slot, "back").some((k) => overlaps(grow(textBox(g, number), 0.5), k))) back.push(number);
+    // Smaller, then just the number, on a card too small to hold it clear of its scales.
+    const n = slots.indexOf(slot) + 1;
+    const tries: [string, number][] = [...[8, 6, 5].map((size): [string, number] => [`Card ${n}`, size]), [String(n), 6], [String(n), 4]];
+    const number = tries
+      .map(([text, size]) => centred(g, text, { x: t.x + t.w / 2, y: t.y + t.h / 2 }, size) as Extract<PdfOp, { op: "text" }>)
+      .find((o) => !keepOutOn(slot, "back").some((k) => overlaps(grow(textBox(g, o), 0.3), k)));
+    if (number) back.push(number);
   }
   const wordsCard = trimOf(backCell(g, s, wordsSlot), s);
   // One card alone: its words go on the half of it away from the front's.
   const wordsBox = backSlot === undefined ? backHalfAwayFrom(g, inner(wordsCard)) : inner(wordsCard);
-  const words: Flow[] = [{ text: `Card ${slots.indexOf(wordsSlot) + 1}` }, ...backWords];
-  // On a small card, the words that matter most; on a tiny one, none.
-  back.push(...(flowOps(g, words, wordsBox, keepOutOn(wordsSlot, "back")) ?? flowOps(g, [words[0]!, words[1]!, words[4]!], wordsBox, keepOutOn(wordsSlot, "back")) ?? []));
   const backLabel = labelOps(g, labelled, `Calibration sheet back, printed with ${backSettingsWords(s)}${made ? `, ${made}` : ""}`, "back");
+  // With no margin for the label, the settings go with the words: the sheet must say what it was printed with.
+  const words: Flow[] = [{ text: `Card ${slots.indexOf(wordsSlot) + 1}` }, ...backWords, ...(backLabel.length ? [] : [{ text: `Printed with ${backSettingsWords(s)}.` }])];
+  // On a small card, the words that matter most (how to read it before where to type it); on a tiny one, none.
+  const shorter = [words, [0, 1, 2, 3, 6], [0, 2, 3, 6], [0, 2, 6], [0, 2]].map((pick) => (Array.isArray(pick) && typeof pick[0] === "number" ? (pick as number[]).flatMap((i) => (words[i] ? [words[i]!] : [])) : (pick as Flow[])));
+  back.push(...(shorter.reduce<PdfOp[] | null>((done, w) => done ?? flowOps(g, w, wordsBox, keepOutOn(wordsSlot, "back")), null) ?? []));
   // The back's gauges are where they land on the paper, so what they keep clear of is turned with the page.
   const backAvoid = [...slots.map((slot) => grow(trimOf(backCell(g, s, slot), s), 1)), ...backLabel.map((o) => grow(textBox(g, o as Extract<PdfOp, { op: "text" }>), 1))].map((r) => turnedBox(r, c, s.backRotate));
   back.push(...paperGaugeOps(g, paperGauges(g, "back", backAvoid), s.backRotate));
