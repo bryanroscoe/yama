@@ -48,20 +48,62 @@ export function RecentScans({
   makingRef.current = making;
   const [alsoUse, setAlsoUse] = useState(true);
   const [moving, setMoving] = useState(false);
+  const [reconciling, setReconciling] = useState(false);
+  const [needsReconcile, setNeedsReconcile] = useState(false);
   const [moveError, setMoveError] = useState<unknown>(null);
   const [notice, setNotice] = useState<string | null>(null);
   /** Retains planned ops and their client-generated `op_id`s across retries so `applied_ops` deduplicates split moves. */
-  const pendingMove = useRef<{ key: string; dest: string | null; batch: ReturnType<typeof planRecentMove>; sentChunks: number } | null>(null);
+  const pendingMove = useRef<{
+    key: string;
+    dest: string | null;
+    batch: ReturnType<typeof planRecentMove>;
+    sentChunks: number;
+    attempted: boolean;
+  } | null>(null);
+  const reconcileSeq = useRef(0);
 
   const invalidateCollection = () =>
     qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("collection") || q.queryKey[0] === "containers" });
+
+  const invalidateOtherCollection = () =>
+    qc.invalidateQueries({
+      predicate: (q) => {
+        const key = String(q.queryKey[0]);
+        return (key.startsWith("collection") && key !== "collection-recent") || key === "containers";
+      },
+    });
+
+  const reconcile = async () => {
+    const seq = ++reconcileSeq.current;
+    setReconciling(true);
+    setMoveError(null);
+    try {
+      const [, res] = await Promise.all([
+        invalidateOtherCollection(),
+        recent.refetch({ cancelRefetch: false }),
+      ]);
+      if (reconcileSeq.current !== seq) return;
+      if (res.error) {
+        setMoveError(res.error);
+        return;
+      }
+      setNeedsReconcile(false);
+    } catch (e) {
+      if (reconcileSeq.current === seq) setMoveError(e);
+    } finally {
+      if (reconcileSeq.current === seq) setReconciling(false);
+    }
+  };
 
   const discardPendingMove = (nextDest?: string) => {
     const prev = pendingMove.current;
     if (!prev) return;
     if (nextDest === undefined || (nextDest || null) !== prev.dest) {
       pendingMove.current = null;
-      if (prev.sentChunks > 0) void invalidateCollection();
+      if (prev.attempted || prev.sentChunks > 0) {
+        setNeedsReconcile(true);
+        void reconcile();
+      }
     }
   };
 
@@ -71,12 +113,24 @@ export function RecentScans({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [defaultTo]);
 
+  useEffect(
+    () => () => {
+      if (pendingMove.current?.attempted || (pendingMove.current?.sentChunks ?? 0) > 0) {
+        void invalidateCollection();
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
   // Drop selections that no longer appear in the latest list.
   const validIds = useMemo(() => new Set(items.map((x) => x.op_id)), [items]);
   const chosenItems = useMemo(() => items.filter((x) => selected.has(x.op_id)), [items, selected]);
   const chosenCopies = useMemo(() => chosenItems.reduce((n, x) => n + x.qty, 0), [chosenItems]);
+  const locked = moving || reconciling;
 
   const toggleItem = (opId: string) => {
+    if (locked) return;
     discardPendingMove();
     setSelected((prev) => {
       const next = new Set(prev);
@@ -87,6 +141,7 @@ export function RecentScans({
   };
 
   const toggleSession = (sessionItems: readonly RecentScan[]) => {
+    if (locked) return;
     discardPendingMove();
     const allChosen = sessionItems.every((x) => selected.has(x.op_id) && validIds.has(x.op_id));
     setSelected((prev) => {
@@ -100,7 +155,7 @@ export function RecentScans({
   };
 
   const move = async () => {
-    if (chosenItems.length === 0 || moving || making) return;
+    if (chosenItems.length === 0 || locked || making || needsReconcile) return;
     setMoving(true);
     setMoveError(null);
     setNotice(null);
@@ -113,7 +168,7 @@ export function RecentScans({
     const state =
       pendingMove.current?.key === intentKey
         ? pendingMove.current
-        : { key: intentKey, dest, batch: planRecentMove(chosenItems, dest, () => crypto.randomUUID()), sentChunks: 0 };
+        : { key: intentKey, dest, batch: planRecentMove(chosenItems, dest, () => crypto.randomUUID()), sentChunks: 0, attempted: false };
     pendingMove.current = state;
     try {
       if (state.batch.copies === 0) {
@@ -124,6 +179,7 @@ export function RecentScans({
         return;
       }
       for (let i = state.sentChunks; i < state.batch.chunks.length; i += 1) {
+        state.attempted = true;
         await api("/api/collection/ops", { method: "POST", json: state.batch.chunks[i] });
         state.sentChunks = i + 1;
       }
@@ -142,7 +198,10 @@ export function RecentScans({
   return (
     <div className="recent-scans stack">
       {onClose ? <DialogHead onClose={onClose}>Recent scans</DialogHead> : <h2>Recent scans</h2>}
-      <ErrorText error={recent.error ?? moveError} retry={recent.error ? () => void recent.refetch() : undefined} />
+      <ErrorText
+        error={recent.error ?? moveError}
+        retry={needsReconcile ? () => void reconcile() : recent.error ? () => void recent.refetch() : undefined}
+      />
       {recent.isPending && items.length === 0 ? (
         <Loading>Loading recent scans…</Loading>
       ) : items.length === 0 ? (
@@ -154,7 +213,7 @@ export function RecentScans({
               <Field label="Move selected to">
                 <select
                   value={making ? NEW_PLACE : to}
-                  disabled={moving}
+                  disabled={locked}
                   onChange={(e) => {
                     if (e.target.value === NEW_PLACE) return setMaking(true);
                     setMaking(false);
@@ -171,8 +230,8 @@ export function RecentScans({
                   <option value={NEW_PLACE}>New box, binder or deck box…</option>
                 </select>
               </Field>
-              <Button variant="primary" disabled={moving || making || chosenCopies === 0} onClick={() => void move()}>
-                {moving ? "Moving…" : chosenCopies > 0 ? `Move ${plural(chosenCopies, "card")}` : "Move selected"}
+              <Button variant="primary" disabled={locked || making || needsReconcile || chosenCopies === 0} onClick={() => void move()}>
+                {moving ? "Moving…" : reconciling ? "Refreshing…" : chosenCopies > 0 ? `Move ${plural(chosenCopies, "card")}` : "Move selected"}
               </Button>
             </div>
             {making && (
@@ -188,7 +247,7 @@ export function RecentScans({
               />
             )}
             {onChooseFolder && (
-              <CheckRow checked={alsoUse} disabled={moving} onChange={(e) => setAlsoUse(e.target.checked)}>
+              <CheckRow checked={alsoUse} disabled={locked} onChange={(e) => setAlsoUse(e.target.checked)}>
                 Also file new scans here
               </CheckRow>
             )}
@@ -211,7 +270,7 @@ export function RecentScans({
                         {plural(session.copies, "card")} · {folderSummary(session.items, containers)}
                       </span>
                     </div>
-                    <Button size="small" variant="quiet" onClick={() => toggleSession(session.items)}>
+                    <Button size="small" variant="quiet" disabled={locked} onClick={() => toggleSession(session.items)}>
                       {allChosen ? "Deselect" : "Select all"}
                     </Button>
                   </div>
@@ -222,7 +281,7 @@ export function RecentScans({
                       return (
                         <li key={item.op_id} className="recent-row">
                           <label className="recent-row-pick">
-                            <input type="checkbox" checked={selected.has(item.op_id)} disabled={moving} onChange={() => toggleItem(item.op_id)} />
+                            <input type="checkbox" checked={selected.has(item.op_id)} disabled={locked} onChange={() => toggleItem(item.op_id)} />
                             <CardThumb className="scan-added-thumb" src={item.image_small} fallback={<span className="scan-added-thumb card-fallback" aria-hidden="true" />} />
                             <span className="recent-row-info">
                               <strong>

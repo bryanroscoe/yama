@@ -340,27 +340,26 @@ pub async fn apply_op(tx: &mut Transaction<'_, Sqlite>, owner: &str, op: &Op) ->
         OpKind::Adjust { item_id, delta } => {
             let item_id = &resolve_item(tx, owner, item_id).await?;
             let Some(item) = load_item(tx, owner, item_id).await? else {
-                // Another device may have removed it already; that's fine.
+                record_op_effect(tx, owner, &op.op_id, &op.op, &OpEffect::default()).await?;
                 return Ok(true);
             };
             let qty = item.qty;
-            if qty == 0 {
+            if qty == 0 || *delta == 0 {
+                record_op_effect(tx, owner, &op.op_id, &op.op, &OpEffect::default()).await?;
                 return Ok(true);
             }
-            if *delta != 0 {
-                let actual_qty = if *delta < 0 { qty.min(-*delta) } else { *delta };
-                if actual_qty > 0 {
-                    let eff = OpEffect {
-                        scryfall_id: item.scryfall_id.clone(),
-                        copy: item.copy_kind(),
-                        from_container: item.container_id.clone(),
-                        to_scryfall_id: None,
-                        to_copy: None,
-                        to_container: None,
-                        qty: actual_qty,
-                    };
-                    record_op_effect(tx, owner, &op.op_id, &op.op, &eff).await?;
-                }
+            let actual_qty = if *delta < 0 { qty.min(-*delta) } else { *delta };
+            if actual_qty > 0 {
+                let eff = OpEffect {
+                    scryfall_id: item.scryfall_id.clone(),
+                    copy: item.copy_kind(),
+                    from_container: item.container_id.clone(),
+                    to_scryfall_id: None,
+                    to_copy: None,
+                    to_container: None,
+                    qty: actual_qty,
+                };
+                record_op_effect(tx, owner, &op.op_id, &op.op, &eff).await?;
             }
             let next = (qty + delta).max(0);
             if next == 0 {
@@ -382,7 +381,10 @@ pub async fn apply_op(tx: &mut Transaction<'_, Sqlite>, owner: &str, op: &Op) ->
                 return Err(AppError::bad("split needs a positive number of copies"));
             }
             let item_id = &resolve_item(tx, owner, item_id).await?;
-            let Some(item) = load_item(tx, owner, item_id).await? else { return Ok(true) };
+            let Some(item) = load_item(tx, owner, item_id).await? else {
+                record_op_effect(tx, owner, &op.op_id, &op.op, &OpEffect::default()).await?;
+                return Ok(true);
+            };
             if let Some(Some(c)) = container_id {
                 check_container(tx, owner, Some(c)).await?;
             }
@@ -437,6 +439,8 @@ pub async fn apply_op(tx: &mut Transaction<'_, Sqlite>, owner: &str, op: &Op) ->
                     qty: moved_qty,
                 };
                 record_op_effect(tx, owner, &op.op_id, &op.op, &eff).await?;
+            } else {
+                record_op_effect(tx, owner, &op.op_id, &op.op, &OpEffect::default()).await?;
             }
             if let Some(n) = *split
                 && n < item.qty
@@ -554,6 +558,8 @@ pub async fn apply_op(tx: &mut Transaction<'_, Sqlite>, owner: &str, op: &Op) ->
                     qty: item.qty,
                 };
                 record_op_effect(tx, owner, &op.op_id, &op.op, &eff).await?;
+            } else {
+                record_op_effect(tx, owner, &op.op_id, &op.op, &OpEffect::default()).await?;
             }
             sqlx::query("DELETE FROM collection_items WHERE id = ? AND owner_id = ?")
                 .bind(item_id)
@@ -784,11 +790,13 @@ impl ItemRow {
 /// Server-observed row provenance stored under `_effect` in `applied_ops.payload` for
 /// `adjust`, `update`, and `remove` ops so reverse replay knows the exact source and
 /// destination rows even after deletions or whole-row moves.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 struct OpEffect {
+    #[serde(default)]
     scryfall_id: String,
     #[serde(flatten)]
     copy: CopyKind,
+    #[serde(default)]
     from_container: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     to_scryfall_id: Option<String>,
@@ -796,6 +804,7 @@ struct OpEffect {
     to_copy: Option<CopyKind>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::util::double_option")]
     to_container: Option<Option<String>>,
+    #[serde(default)]
     qty: i64,
 }
 
@@ -1086,16 +1095,26 @@ async fn recent_adds(
     Ok(Json(recent_adds_for(&st.pool, &user.id, p.limit.unwrap_or(150)).await?))
 }
 
+fn is_bulk_source(op_id: &str, device_id: Option<&str>) -> bool {
+    op_id.starts_with("import:")
+        || op_id.starts_with("mythic:")
+        || op_id.starts_with("deckbox:")
+        || matches!(device_id, Some("mythic-import" | "import" | "deck-box"))
+}
+
 pub(crate) async fn recent_adds_for(pool: &SqlitePool, owner: &str, limit: usize) -> AppResult<Vec<RecentAdd>> {
     use std::collections::HashMap;
     let limit = limit.clamp(1, 500);
-    let scan_limit = (limit * 4).clamp(200, 2000) as i64;
+    let add_window = (limit * 2).clamp(100, 1000) as i64;
 
-    let ops: Vec<(String, String, String)> = sqlx::query_as(
-        "SELECT op_id, payload, applied_at
+    // Fetch the window bound from the newest non-bulk adds, then load every collection op
+    // (including deck-box moves, Mythic attribute updates, and imports) from that point on so
+    // non-scan mutations update live inventory attribution without surfacing bulk adds themselves.
+    let window_rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT applied_at, rowid
          FROM applied_ops
          WHERE owner_id = ?
-           AND kind IN ('add', 'adjust', 'update', 'remove')
+           AND kind = 'add'
            AND op_id NOT LIKE 'import:%'
            AND op_id NOT LIKE 'mythic:%'
            AND op_id NOT LIKE 'deckbox:%'
@@ -1104,7 +1123,26 @@ pub(crate) async fn recent_adds_for(pool: &SqlitePool, owner: &str, limit: usize
          LIMIT ?",
     )
     .bind(owner)
-    .bind(scan_limit)
+    .bind(add_window)
+    .fetch_all(pool)
+    .await?;
+    let Some((min_at, min_rowid)) = window_rows.last().cloned() else {
+        return Ok(Vec::new());
+    };
+
+    let raw_ops: Vec<(String, Option<String>, String, String)> = sqlx::query_as(
+        "SELECT op_id, device_id, payload, applied_at
+         FROM applied_ops
+         WHERE owner_id = ?
+           AND kind IN ('add', 'adjust', 'update', 'remove')
+           AND (applied_at > ? OR (applied_at = ? AND rowid >= ?))
+         ORDER BY applied_at DESC, rowid DESC
+         LIMIT 20000",
+    )
+    .bind(owner)
+    .bind(&min_at)
+    .bind(&min_at)
+    .bind(min_rowid)
     .fetch_all(pool)
     .await?;
 
@@ -1152,54 +1190,98 @@ pub(crate) async fn recent_adds_for(pool: &SqlitePool, owner: &str, limit: usize
         by_id.insert(row.id.clone(), row);
     }
 
+    let mut parsed_ops = Vec::with_capacity(raw_ops.len());
+    let mut add_origin: HashMap<String, RowKey> = HashMap::new();
+    for (op_id, device_id, payload, applied_at) in raw_ops {
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&payload) else {
+            continue;
+        };
+        let effect = val.get("_effect").and_then(|v| serde_json::from_value::<OpEffect>(v.clone()).ok());
+        let Ok(op_kind) = serde_json::from_value::<OpKind>(val) else {
+            continue;
+        };
+        if let OpKind::Add { ref scryfall_id, qty, ref copy, ref container_id, .. } = op_kind
+            && qty > 0
+            && !is_bulk_source(&op_id, device_id.as_deref())
+        {
+            let card = card_copy_key(
+                scryfall_id,
+                &copy.condition,
+                &copy.finish,
+                &copy.lang,
+                copy.altered,
+                copy.signed,
+                copy.misprint,
+                copy.proxy,
+            );
+            add_origin.insert(op_id.clone(), row_key_from(&card, container_id.as_deref()));
+        }
+        parsed_ops.push((op_id, device_id, applied_at, effect, op_kind));
+    }
+
     #[derive(Debug, Clone)]
     enum Fate {
         Gone(i64),
         Live { item_id: String, qty: i64 },
     }
 
-    fn draw_stack(stack: &mut Vec<Fate>, want: &mut i64, out: &mut Vec<Fate>) {
-        while *want > 0 {
-            let Some(mut top) = stack.pop() else { break };
-            match &mut top {
+    #[derive(Debug, Clone)]
+    struct TaggedFate {
+        for_op: Option<String>,
+        fate: Fate,
+    }
+
+    fn draw_matching(
+        stack: &mut Vec<TaggedFate>,
+        want: &mut i64,
+        out: &mut Vec<TaggedFate>,
+        pred: impl Fn(&TaggedFate) -> bool,
+    ) {
+        let mut idx = stack.len();
+        while *want > 0 && idx > 0 {
+            idx -= 1;
+            if !pred(&stack[idx]) {
+                continue;
+            }
+            let for_op = stack[idx].for_op.clone();
+            let (taken_qty, taken_fate, remove) = match &mut stack[idx].fate {
                 Fate::Gone(q) => {
                     let take = (*want).min(*q);
-                    if take > 0 {
-                        out.push(Fate::Gone(take));
-                        *q -= take;
-                        *want -= take;
-                    }
-                    if *q > 0 {
-                        stack.push(top);
-                    }
+                    *q -= take;
+                    (take, Fate::Gone(take), *q == 0)
                 }
                 Fate::Live { item_id, qty } => {
                     let take = (*want).min(*qty);
-                    if take > 0 {
-                        out.push(Fate::Live { item_id: item_id.clone(), qty: take });
-                        *qty -= take;
-                        *want -= take;
-                    }
-                    if *qty > 0 {
-                        stack.push(top);
-                    }
+                    *qty -= take;
+                    (take, Fate::Live { item_id: item_id.clone(), qty: take }, *qty == 0)
                 }
+            };
+            if taken_qty > 0 {
+                *want -= taken_qty;
+                out.push(TaggedFate { for_op, fate: taken_fate });
+            }
+            if remove {
+                stack.remove(idx);
             }
         }
     }
 
-    fn draw_from(
+    fn draw_for_op(
+        target_op: &str,
         key: &RowKey,
         want: i64,
-        fates: &mut HashMap<RowKey, Vec<Fate>>,
+        fates: &mut HashMap<RowKey, Vec<TaggedFate>>,
         remaining_by_key: &mut HashMap<RowKey, (String, i64)>,
-    ) -> Vec<Fate> {
+    ) -> Vec<TaggedFate> {
         let mut left = want;
         let mut drawn = Vec::new();
         if left > 0
             && let Some(stack) = fates.get_mut(key)
         {
-            draw_stack(stack, &mut left, &mut drawn);
+            draw_matching(stack, &mut left, &mut drawn, |tf| tf.for_op.as_deref() == Some(target_op));
+            if left > 0 {
+                draw_matching(stack, &mut left, &mut drawn, |tf| tf.for_op.is_none());
+            }
         }
         if left > 0
             && let Some((live_id, live_rem)) = remaining_by_key.get_mut(key)
@@ -1208,64 +1290,110 @@ pub(crate) async fn recent_adds_for(pool: &SqlitePool, owner: &str, limit: usize
             let take = left.min(*live_rem);
             *live_rem -= take;
             left -= take;
-            drawn.push(Fate::Live { item_id: live_id.clone(), qty: take });
+            drawn.push(TaggedFate {
+                for_op: Some(target_op.to_string()),
+                fate: Fate::Live { item_id: live_id.clone(), qty: take },
+            });
         }
         if left > 0 {
-            drawn.push(Fate::Gone(left));
+            drawn.push(TaggedFate { for_op: Some(target_op.to_string()), fate: Fate::Gone(left) });
+        }
+        for tf in &mut drawn {
+            tf.for_op = Some(target_op.to_string());
         }
         drawn
     }
 
-    fn draw_for_op(
-        target_op: &str,
-        key: &RowKey,
+    fn draw_untargeted_move(
+        from_key: &RowKey,
+        to_key: &RowKey,
         want: i64,
-        targeted_fates: &mut HashMap<(String, RowKey), Vec<Fate>>,
-        fates: &mut HashMap<RowKey, Vec<Fate>>,
+        add_origin: &HashMap<String, RowKey>,
+        fates: &mut HashMap<RowKey, Vec<TaggedFate>>,
         remaining_by_key: &mut HashMap<RowKey, (String, i64)>,
-    ) -> Vec<Fate> {
+    ) -> Vec<TaggedFate> {
         let mut left = want;
         let mut drawn = Vec::new();
         if left > 0
-            && let Some(stack) = targeted_fates.get_mut(&(target_op.to_string(), key.clone()))
+            && let Some(stack) = fates.get_mut(to_key)
         {
-            draw_stack(stack, &mut left, &mut drawn);
+            draw_matching(stack, &mut left, &mut drawn, |tf| {
+                tf.for_op.as_deref().is_some_and(|t| add_origin.get(t) == Some(from_key))
+            });
+            if left > 0 {
+                draw_matching(stack, &mut left, &mut drawn, |tf| tf.for_op.is_none());
+            }
+        }
+        if left > 0
+            && let Some((live_id, live_rem)) = remaining_by_key.get_mut(to_key)
+            && *live_rem > 0
+        {
+            let take = left.min(*live_rem);
+            *live_rem -= take;
+            left -= take;
+            drawn.push(TaggedFate {
+                for_op: None,
+                fate: Fate::Live { item_id: live_id.clone(), qty: take },
+            });
+        }
+        if left > 0
+            && let Some(stack) = fates.get_mut(to_key)
+        {
+            draw_matching(stack, &mut left, &mut drawn, |tf| {
+                tf.for_op.as_deref().is_some_and(|t| add_origin.get(t) != Some(to_key))
+            });
         }
         if left > 0 {
-            drawn.extend(draw_from(key, left, fates, remaining_by_key));
+            drawn.push(TaggedFate { for_op: None, fate: Fate::Gone(left) });
         }
         drawn
     }
 
-    fn push_fates_rev(stack: &mut Vec<Fate>, drawn: Vec<Fate>) {
+    fn draw_untargeted_add(
+        key: &RowKey,
+        want: i64,
+        fates: &mut HashMap<RowKey, Vec<TaggedFate>>,
+        remaining_by_key: &mut HashMap<RowKey, (String, i64)>,
+    ) {
+        let mut left = want;
+        let mut discarded = Vec::new();
+        if left > 0
+            && let Some(stack) = fates.get_mut(key)
+        {
+            draw_matching(stack, &mut left, &mut discarded, |tf| tf.for_op.is_none());
+        }
+        if left > 0
+            && let Some((_, live_rem)) = remaining_by_key.get_mut(key)
+            && *live_rem > 0
+        {
+            let take = left.min(*live_rem);
+            *live_rem -= take;
+        }
+    }
+
+    fn push_fates_rev(stack: &mut Vec<TaggedFate>, drawn: Vec<TaggedFate>) {
         stack.extend(drawn.into_iter().rev());
     }
 
-    // LIFO stacks keyed by row at that instant: top of each stack holds the chronologically
+    // Unified LIFO stacks keyed by row at that instant: back of each vec holds the chronologically
     // earliest future event after the op currently being replayed.
-    let mut fates: HashMap<RowKey, Vec<Fate>> = HashMap::new();
-    let mut targeted_fates: HashMap<(String, RowKey), Vec<Fate>> = HashMap::new();
+    let mut fates: HashMap<RowKey, Vec<TaggedFate>> = HashMap::new();
     let mut legacy_whole_moves: HashMap<CardCopyKey, Vec<(Option<String>, i64)>> = HashMap::new();
-    let mut legacy_ambiguous = false;
     let mut out: Vec<RecentAdd> = Vec::new();
 
-    for (op_id, payload, applied_at) in ops {
+    for (op_id, device_id, applied_at, effect, op_kind) in parsed_ops {
         if out.len() >= limit {
             break;
         }
-        let Ok(val) = serde_json::from_str::<serde_json::Value>(&payload) else {
-            continue;
-        };
-        let effect = val.get("_effect").and_then(|v| serde_json::from_value::<OpEffect>(v.clone()).ok());
-        let Ok(op_kind) = serde_json::from_value::<OpKind>(val) else {
-            continue;
-        };
         match op_kind {
             OpKind::Adjust { item_id, delta } => {
                 if delta == 0 {
                     continue;
                 }
-                let target = if let Some(eff) = effect.filter(|e| e.qty > 0) {
+                let target = if let Some(eff) = effect {
+                    if eff.qty <= 0 {
+                        continue;
+                    }
                     let card = card_copy_key(
                         &eff.scryfall_id,
                         &eff.copy.condition,
@@ -1276,36 +1404,38 @@ pub(crate) async fn recent_adds_for(pool: &SqlitePool, owner: &str, limit: usize
                         eff.copy.misprint,
                         eff.copy.proxy,
                     );
-                    Some((row_key_from(&card, eff.from_container.as_deref()), eff.qty))
+                    (row_key_from(&card, eff.from_container.as_deref()), eff.qty)
                 } else {
                     let resolved = resolve_alias(&aliases, &item_id);
-                    if let Some(row) = by_id.get(resolved) {
-                        let card = card_copy_key(
-                            &row.scryfall_id,
-                            &row.condition,
-                            &row.finish,
-                            &row.lang,
-                            row.altered,
-                            row.signed,
-                            row.misprint,
-                            row.proxy,
-                        );
-                        Some((row_key_from(&card, row.container_id.as_deref()), delta.abs()))
-                    } else {
-                        legacy_ambiguous = true;
-                        None
-                    }
+                    let Some(row) = by_id.get(resolved) else {
+                        break;
+                    };
+                    let card = card_copy_key(
+                        &row.scryfall_id,
+                        &row.condition,
+                        &row.finish,
+                        &row.lang,
+                        row.altered,
+                        row.signed,
+                        row.misprint,
+                        row.proxy,
+                    );
+                    (row_key_from(&card, row.container_id.as_deref()), delta.abs())
                 };
-                if let Some((key, qty)) = target {
-                    if delta < 0 {
-                        fates.entry(key).or_default().push(Fate::Gone(qty));
-                    } else {
-                        let _ = draw_from(&key, qty, &mut fates, &mut remaining_by_key);
-                    }
+                if delta < 0 {
+                    fates.entry(target.0).or_default().push(TaggedFate {
+                        for_op: None,
+                        fate: Fate::Gone(target.1),
+                    });
+                } else {
+                    draw_untargeted_add(&target.0, target.1, &mut fates, &mut remaining_by_key);
                 }
             }
             OpKind::Remove { .. } => {
-                if let Some(eff) = effect.filter(|e| e.qty > 0) {
+                if let Some(eff) = effect {
+                    if eff.qty <= 0 {
+                        continue;
+                    }
                     let card = card_copy_key(
                         &eff.scryfall_id,
                         &eff.copy.condition,
@@ -1317,9 +1447,12 @@ pub(crate) async fn recent_adds_for(pool: &SqlitePool, owner: &str, limit: usize
                         eff.copy.proxy,
                     );
                     let key = row_key_from(&card, eff.from_container.as_deref());
-                    fates.entry(key).or_default().push(Fate::Gone(eff.qty));
+                    fates.entry(key).or_default().push(TaggedFate {
+                        for_op: None,
+                        fate: Fate::Gone(eff.qty),
+                    });
                 } else {
-                    legacy_ambiguous = true;
+                    break;
                 }
             }
             OpKind::Update {
@@ -1336,7 +1469,10 @@ pub(crate) async fn recent_adds_for(pool: &SqlitePool, owner: &str, limit: usize
                 for_ops,
                 ..
             } => {
-                if let Some(eff) = effect.filter(|e| e.qty > 0) {
+                if let Some(eff) = effect {
+                    if eff.qty <= 0 {
+                        continue;
+                    }
                     let from_card = card_copy_key(
                         &eff.scryfall_id,
                         &eff.copy.condition,
@@ -1374,21 +1510,11 @@ pub(crate) async fn recent_adds_for(pool: &SqlitePool, owner: &str, limit: usize
                             continue;
                         }
                         left -= take;
-                        let drawn = draw_for_op(
-                            &target.op_id,
-                            &to_key,
-                            take,
-                            &mut targeted_fates,
-                            &mut fates,
-                            &mut remaining_by_key,
-                        );
-                        push_fates_rev(
-                            targeted_fates.entry((target.op_id, from_key.clone())).or_default(),
-                            drawn,
-                        );
+                        let drawn = draw_for_op(&target.op_id, &to_key, take, &mut fates, &mut remaining_by_key);
+                        push_fates_rev(fates.entry(from_key.clone()).or_default(), drawn);
                     }
                     if left > 0 {
-                        let drawn = draw_from(&to_key, left, &mut fates, &mut remaining_by_key);
+                        let drawn = draw_untargeted_move(&from_key, &to_key, left, &add_origin, &mut fates, &mut remaining_by_key);
                         push_fates_rev(fates.entry(from_key).or_default(), drawn);
                     }
                 } else {
@@ -1400,14 +1526,12 @@ pub(crate) async fn recent_adds_for(pool: &SqlitePool, owner: &str, limit: usize
                         || signed.is_some()
                         || scryfall_id.is_some();
                     if attr_changed {
-                        legacy_ambiguous = true;
-                        continue;
+                        break;
                     }
                     if let Some(dest) = container_id {
                         let resolved = resolve_alias(&aliases, &item_id);
                         let Some(row) = by_id.get(resolved) else {
-                            legacy_ambiguous = true;
-                            continue;
+                            break;
                         };
                         let card = card_copy_key(
                             &row.scryfall_id,
@@ -1432,21 +1556,11 @@ pub(crate) async fn recent_adds_for(pool: &SqlitePool, owner: &str, limit: usize
                                     continue;
                                 }
                                 left -= take;
-                                let drawn = draw_for_op(
-                                    &target.op_id,
-                                    &to_key,
-                                    take,
-                                    &mut targeted_fates,
-                                    &mut fates,
-                                    &mut remaining_by_key,
-                                );
-                                push_fates_rev(
-                                    targeted_fates.entry((target.op_id, from_key.clone())).or_default(),
-                                    drawn,
-                                );
+                                let drawn = draw_for_op(&target.op_id, &to_key, take, &mut fates, &mut remaining_by_key);
+                                push_fates_rev(fates.entry(from_key.clone()).or_default(), drawn);
                             }
                             if left > 0 {
-                                let drawn = draw_from(&to_key, left, &mut fates, &mut remaining_by_key);
+                                let drawn = draw_untargeted_move(&from_key, &to_key, left, &add_origin, &mut fates, &mut remaining_by_key);
                                 push_fates_rev(fates.entry(from_key).or_default(), drawn);
                             }
                         } else if split.is_none() && row.container_id == dest && row.qty > 0 {
@@ -1467,15 +1581,17 @@ pub(crate) async fn recent_adds_for(pool: &SqlitePool, owner: &str, limit: usize
                     copy.proxy,
                 );
                 let key = row_key_from(&card, container_id.as_deref());
-                let mut left = qty;
-                let mut drawn: Vec<Fate> = Vec::new();
-                if let Some(stack) = targeted_fates.get_mut(&(op_id.clone(), key.clone())) {
-                    draw_stack(stack, &mut left, &mut drawn);
+                if is_bulk_source(&op_id, device_id.as_deref()) {
+                    draw_untargeted_add(&key, qty, &mut fates, &mut remaining_by_key);
+                    continue;
                 }
-                if left > 0
-                    && let Some(stack) = fates.get_mut(&key)
-                {
-                    draw_stack(stack, &mut left, &mut drawn);
+                let mut left = qty;
+                let mut drawn: Vec<TaggedFate> = Vec::new();
+                if let Some(stack) = fates.get_mut(&key) {
+                    draw_matching(stack, &mut left, &mut drawn, |tf| tf.for_op.as_deref() == Some(&op_id));
+                    if left > 0 {
+                        draw_matching(stack, &mut left, &mut drawn, |tf| tf.for_op.is_none());
+                    }
                 }
                 if left > 0
                     && let Some((live_id, live_rem)) = remaining_by_key.get_mut(&key)
@@ -1484,10 +1600,12 @@ pub(crate) async fn recent_adds_for(pool: &SqlitePool, owner: &str, limit: usize
                     let take = left.min(*live_rem);
                     *live_rem -= take;
                     left -= take;
-                    drawn.push(Fate::Live { item_id: live_id.clone(), qty: take });
+                    drawn.push(TaggedFate {
+                        for_op: None,
+                        fate: Fate::Live { item_id: live_id.clone(), qty: take },
+                    });
                 }
                 if left > 0
-                    && !legacy_ambiguous
                     && let Some(moves) = legacy_whole_moves.get_mut(&card)
                 {
                     for (dest, avail) in moves.iter_mut() {
@@ -1499,15 +1617,15 @@ pub(crate) async fn recent_adds_for(pool: &SqlitePool, owner: &str, limit: usize
                         }
                         let take = left.min(*avail);
                         let dest_key = row_key_from(&card, dest.as_deref());
-                        drawn.extend(draw_from(&dest_key, take, &mut fates, &mut remaining_by_key));
+                        drawn.extend(draw_for_op(&op_id, &dest_key, take, &mut fates, &mut remaining_by_key));
                         *avail -= take;
                         left -= take;
                     }
                 }
 
                 let mut allocations: Vec<(String, i64)> = Vec::new();
-                for f in drawn {
-                    if let Fate::Live { item_id, qty: take } = f {
+                for tf in drawn {
+                    if let Fate::Live { item_id, qty: take } = tf.fate {
                         if let Some(existing) = allocations.iter_mut().find(|(id, _)| id == &item_id) {
                             existing.1 += take;
                         } else {
@@ -1523,7 +1641,7 @@ pub(crate) async fn recent_adds_for(pool: &SqlitePool, owner: &str, limit: usize
                     }
                     let Some(live) = by_id.get(&live_id) else { continue };
                     let row_op_id = if multiple {
-                        format!("{op_id}:{}", live.container_id.as_deref().unwrap_or("none"))
+                        format!("{op_id}:{}", live.id)
                     } else {
                         op_id.clone()
                     };
@@ -3185,11 +3303,19 @@ mod tests {
         .await
         .unwrap();
 
-        // Simulate legacy applied_ops written without `_effect` metadata.
+        // Simulate legacy applied_ops written without `_effect` metadata, plus a later imported replacement in Box A.
+        sqlx::query(
+            "INSERT INTO collection_items (id, owner_id, scryfall_id, qty, condition, finish, lang, altered, signed, misprint, proxy, container_id, created_at, updated_at)
+             VALUES ('live-a-import','u1','p1',1,'NM','nonfoil','en',0,0,0,0,'b1','2026-12-14T10:05:00Z','2026-12-14T10:05:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         for (idx, (op_id, kind, payload)) in [
             ("scan-1", "add", r#"{"kind":"add","scryfall_id":"p1","qty":1,"condition":"NM","finish":"nonfoil","lang":"en","altered":false,"signed":false,"misprint":false,"proxy":false,"container_id":"b1","purchase_price":null,"purchase_currency":null}"#),
             ("rm-legacy", "remove", r#"{"kind":"remove","item_id":"deleted-row"}"#),
             ("mv-legacy", "update", r#"{"kind":"update","item_id":"live-b","condition":null,"finish":null,"lang":null,"container_id":"b2","purchase_price":null,"note":null,"proxy":null,"altered":null,"signed":null,"scryfall_id":null,"split":null}"#),
+            ("import:after:0", "add", r#"{"kind":"add","scryfall_id":"p1","qty":1,"condition":"NM","finish":"nonfoil","lang":"en","altered":false,"signed":false,"misprint":false,"proxy":false,"container_id":"b1","purchase_price":null,"purchase_currency":null}"#),
         ]
         .into_iter()
         .enumerate()
@@ -3204,8 +3330,90 @@ mod tests {
                 .unwrap();
         }
 
-        // Because a legacy remove without `_effect` occurred, legacy whole-row fallback is suppressed so
-        // the unrelated live row in Box B cannot be attributed to `scan-1`.
+        // Because a legacy remove without `_effect` occurred, replay stops before reaching `scan-1` so
+        // neither the unrelated live row in Box B nor the imported replacement in Box A is resurrected.
         assert!(recent_adds_for(&pool, "u1", 50).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn recent_adds_compose_untargeted_and_for_ops_moves_with_unique_row_ids_and_bulk_mutations() {
+        let pool = crate::db::test_pool().await;
+        user(&pool).await;
+        sqlx::query(
+            "INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, finishes, updated_at)
+             VALUES ('p1','o1','Arcane Signet','eoc','Edge','101','en','[\"nonfoil\",\"foil\"]','now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO containers (id, owner_id, kind, name, created_at)
+             VALUES ('b1','u1','box','Box A','now'),('b2','u1','box','Box B','now'),('b3','u1','box','Box C','now'),('d1','u1','deck','Deck Box','now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        // Pre-existing older copy in Box B.
+        sqlx::query(
+            "INSERT INTO collection_items (id, owner_id, scryfall_id, qty, condition, finish, lang, altered, signed, misprint, proxy, container_id, created_at, updated_at)
+             VALUES ('old-b','u1','p1',1,'NM','nonfoil','en',0,0,0,0,'b2','2026-11-01T00:00:00Z','2026-11-01T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let apply = |op_id: &str, device_id: Option<&str>, at: &str, v: serde_json::Value| {
+            let op_id = op_id.to_string();
+            let device_id = device_id.map(str::to_string);
+            let at = at.to_string();
+            let pool = pool.clone();
+            async move {
+                let mut tx = pool.begin().await.unwrap();
+                let op = Op { op_id: op_id.clone(), device_id, op: serde_json::from_value(v).unwrap() };
+                apply_op(&mut tx, "u1", &op).await.unwrap();
+                tx.commit().await.unwrap();
+                sqlx::query("UPDATE applied_ops SET applied_at = ? WHERE owner_id = 'u1' AND op_id = ?")
+                    .bind(&at)
+                    .bind(&op_id)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        };
+
+        // 1. Mixed ordinary (Collection) + targeted (RecentScans) moves with an older twin in B, plus
+        //    an unrelated `scan-b` that stayed in B: `scan-a` moves A->B (untargeted), then `scan-a` moves
+        //    B->C (targeted), leaving `scan-b` and `old-b` in B.
+        apply("scan-a", None, "2026-12-14T10:00:00Z", serde_json::json!({"kind":"add","scryfall_id":"p1","qty":1,"container_id":"b1"})).await;
+        apply("scan-b", None, "2026-12-14T10:01:00Z", serde_json::json!({"kind":"add","scryfall_id":"p1","qty":1,"container_id":"b2"})).await;
+        let a_id: String = sqlx::query_scalar("SELECT id FROM collection_items WHERE container_id = 'b1'").fetch_one(&pool).await.unwrap();
+        apply("mv-coll-ab", None, "2026-12-14T10:02:00Z", serde_json::json!({"kind":"update","item_id":a_id,"container_id":"b2"})).await;
+        let b_id: String = sqlx::query_scalar("SELECT id FROM collection_items WHERE container_id = 'b2'").fetch_one(&pool).await.unwrap();
+        apply(
+            "mv-recent-bc",
+            None,
+            "2026-12-14T10:03:00Z",
+            serde_json::json!({"kind":"update","item_id":b_id,"container_id":"b3","split":1,"for_ops":[{"op_id":"scan-a","qty":1}]}),
+        )
+        .await;
+        // Deck-box fulfillment whole-row move C -> Deck Box must keep `scan-a` visible inside `d1`.
+        let c_id: String = sqlx::query_scalar("SELECT id FROM collection_items WHERE container_id = 'b3'").fetch_one(&pool).await.unwrap();
+        apply("deckbox:d1:0", Some("deck-box"), "2026-12-14T10:04:00Z", serde_json::json!({"kind":"update","item_id":c_id,"container_id":"d1"})).await;
+        // Mythic attribute update changing finish of `scan-b`'s row in B? Test same-folder attribute split separately below!
+
+        // 2. Same-folder attribute split (2 nonfoils scanned into Box A, 1 changed to foil in Box A) yields distinct `op_id`s.
+        apply("scan-two", None, "2026-12-14T11:00:00Z", serde_json::json!({"kind":"add","scryfall_id":"p1","qty":2,"container_id":"b1"})).await;
+        let two_id: String = sqlx::query_scalar("SELECT id FROM collection_items WHERE container_id = 'b1'").fetch_one(&pool).await.unwrap();
+        apply("mythic:m1:finish:1:0", Some("mythic-import"), "2026-12-14T11:01:00Z", serde_json::json!({"kind":"update","item_id":two_id,"finish":"foil","split":1})).await;
+
+        let recent = recent_adds_for(&pool, "u1", 50).await.unwrap();
+        let split_rows: Vec<_> = recent.iter().filter(|r| r.add_op_id == "scan-two").collect();
+        assert_eq!(split_rows.len(), 2);
+        assert_ne!(split_rows[0].op_id, split_rows[1].op_id, "same-folder splits must have distinct row selection IDs");
+
+        let a_row = recent.iter().find(|r| r.add_op_id == "scan-a").expect("scan-a kept across collection + deckbox move");
+        assert_eq!(a_row.container_id.as_deref(), Some("d1"));
+        let b_row = recent.iter().find(|r| r.add_op_id == "scan-b").expect("scan-b stays in Box B");
+        assert_eq!(b_row.container_id.as_deref(), Some("b2"));
     }
 }

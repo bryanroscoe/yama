@@ -14,7 +14,10 @@ const got = vi.hoisted(() => ({
   ops: [] as unknown[][],
   sentOpIds: [] as string[][],
   failNextOp: false,
+  holdNextOp: null as Promise<void> | null,
   holdNewBox: null as Promise<void> | null,
+  failRecentFetch: false,
+  recentFetches: 0,
   made: [] as unknown[],
   recent: [] as RecentScan[],
   containers: [] as Container[],
@@ -37,7 +40,13 @@ vi.mock("../api", async (original) => ({
     if (path === "/api/me") return { id: "u1", email: "a@b.c", display_name: "Bryan", is_admin: true };
     if (path === "/api/collection/summary") return { copies: 5, proxies: 0, market_value_usd: 0, copies_without_price: 5, purchase_total_usd: 0, price_date: null };
     if (path === "/api/decks") return [];
-    if (path.startsWith("/api/collection/recent")) return got.recent;
+    if (path.startsWith("/api/collection/recent")) {
+      got.recentFetches += 1;
+      if (got.failRecentFetch) {
+        throw new Error("recent refresh failed");
+      }
+      return got.recent;
+    }
     if (path === "/api/containers" && init?.method === "POST") {
       got.made.push(init.json);
       await got.holdNewBox;
@@ -49,6 +58,7 @@ vi.mock("../api", async (original) => ({
     if (path === "/api/collection/ops" && init?.method === "POST") {
       const chunk = init.json as { op_id: string }[];
       got.sentOpIds.push(chunk.map((op) => op.op_id));
+      await got.holdNextOp;
       if (got.failNextOp) {
         got.failNextOp = false;
         throw new Error("network timeout after commit");
@@ -103,7 +113,10 @@ beforeEach(() => {
     ops: [],
     sentOpIds: [],
     failNextOp: false,
+    holdNextOp: null,
     holdNewBox: null,
+    failRecentFetch: false,
+    recentFetches: 0,
     made: [],
     containers: [{ id: "box-old", kind: "box", name: "Trade Binder", copies: 4 }],
     recent: [
@@ -330,5 +343,69 @@ describe("RecentScans and remembered scan folder", () => {
     expect(got.ops[0]).toEqual([expect.objectContaining({ kind: "add", scryfall_id: "p-sol", container_id: null })]);
     // Remembering box-old for unscoped /scan stays intact.
     expect(localStorage.getItem(SCAN_CONTAINER_KEY)).toContain("box-old");
+  });
+
+  it("disables session selection while moving and reconciles uncertain moves before allowing a replacement batch", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const prevRecent = got.recent;
+    got.recent = prevRecent.slice(0, 1);
+
+    try {
+      act(() =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <RecentScans containers={got.containers} defaultTo="box-old" />
+          </QueryClientProvider>,
+        ),
+      );
+
+      const selectAllBtn = await until(() => document.querySelector<HTMLButtonElement>(".recent-session button"), "Select all button");
+      act(() => selectAllBtn.click());
+      const moveBtn = await until(
+        () => [...document.querySelectorAll<HTMLButtonElement>(".recent-move-bar button")].find((b) => b.textContent === "Move 1 card"),
+        "Move 1 card button",
+      );
+
+      // Hold the first move in flight: session Select/Deselect must be disabled while moving.
+      let releaseOp = () => undefined as void;
+      got.holdNextOp = new Promise<void>((r) => (releaseOp = r));
+      got.failNextOp = true;
+      act(() => void moveBtn.click());
+      await until(() => moveBtn.disabled && selectAllBtn.disabled, "controls locked while moving");
+
+      // Server actually committed the move to box-old before returning the dropped response.
+      got.recent = [scan({ op_id: "op-3", add_op_id: "op-3", item_id: "item-moved", name: "Sol Ring", applied_at: "2026-12-14T21:00:00Z", container_id: "box-old", container_name: "Trade Binder" })];
+      await act(async () => releaseOp());
+      got.holdNextOp = null;
+      await until(() => document.querySelector(".error")?.textContent?.includes("network timeout"), "move error shown");
+
+      // Deselecting and reselecting invalidates/refetches recent scans; if the first refresh fails, Move stays blocked until Retry succeeds.
+      got.failRecentFetch = true;
+      const fetchesBefore = got.recentFetches;
+      act(() => selectAllBtn.click()); // deselect -> discards uncertain pendingMove -> reconciles
+      const retryBtn = await until(
+        () => [...document.querySelectorAll<HTMLButtonElement>(".error button")].find((b) => b.textContent === "Try again"),
+        "reconcile Try again button",
+      );
+      expect(got.recentFetches).toBeGreaterThan(fetchesBefore);
+      act(() => selectAllBtn.click()); // reselect while needsReconcile is still true
+      await wait(20);
+      expect(moveBtn.disabled).toBe(true);
+      await act(async () => moveBtn.click());
+      expect(got.sentOpIds).toHaveLength(1);
+
+      // Click Retry to complete reconciliation; refreshed item is already in box-old so Move emits no duplicate ops.
+      got.failRecentFetch = false;
+      await act(async () => retryBtn.click());
+      await until(() => !moveBtn.disabled, "Move re-enabled after reconciliation");
+      await act(async () => moveBtn.click());
+      expect(got.sentOpIds).toHaveLength(1);
+      await until(() => document.querySelector(".scan-note")?.textContent?.includes("already in Trade Binder"), "already in destination notice");
+    } finally {
+      got.holdNextOp = null;
+      got.failNextOp = false;
+      got.failRecentFetch = false;
+      got.recent = prevRecent;
+    }
   });
 });
