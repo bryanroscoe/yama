@@ -478,6 +478,33 @@ describe("rearranging seats directly on the table", () => {
     expect(events.filter((e) => e.type === "life")).toHaveLength(countAtUnlock);
   });
 
+  it("ignores overlapping second touches on Hold so unlocking seats leaves no orphaned timer", () => {
+    vi.useFakeTimers();
+    const events: TableEvent[] = [];
+    act(() => root.render(<Harness onEvent={(e) => events.push(e)} />));
+
+    const minus = panelFor(1)!.querySelector<HTMLButtonElement>(".tap.minus")!;
+    minus.setPointerCapture = vi.fn();
+
+    // Two overlapping pointers press the same minus button before unlocking seats.
+    act(() => {
+      minus.dispatchEvent(makePointer("pointerdown", { clientX: 40, clientY: 120, pointerId: 51 }));
+      vi.advanceTimersByTime(100);
+      minus.dispatchEvent(makePointer("pointerdown", { clientX: 45, clientY: 125, pointerId: 52 }));
+      // Releasing the ignored second pointer must not step life or clear the first pointer.
+      minus.dispatchEvent(makePointer("pointerup", { clientX: 45, clientY: 125, pointerId: 52 }));
+      findButton("Move seats")!.click();
+    });
+    expect(document.querySelector(".table.rearranging")).toBeTruthy();
+    expect(events.filter((e) => e.type === "life")).toHaveLength(0);
+
+    // No orphaned timer fires after Hold unmounts.
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(events.filter((e) => e.type === "life")).toHaveLength(0);
+  });
+
   it("cancels a pending name long-press when the automatic lethal dialog opens", () => {
     vi.useFakeTimers();
     const events: TableEvent[] = [];

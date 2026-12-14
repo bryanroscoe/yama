@@ -955,11 +955,13 @@ function bothArtists(a: string | null | undefined, b: string | null | undefined)
 /** Tap for one step; hold to repeat, speeding up to tens. */
 function Hold({ onStep, className, label, children }: { onStep: (n: number) => void; className: string; label: string; children: React.ReactNode }) {
   const timer = useRef<number | null>(null);
+  const pointer = useRef<number | null>(null);
   const count = useRef(0);
   const fired = useRef(false);
   const stop = () => {
-    if (timer.current) window.clearTimeout(timer.current);
+    if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = null;
+    pointer.current = null;
   };
   useEffect(() => stop, []);
   const tick = () => {
@@ -974,12 +976,20 @@ function Hold({ onStep, className, label, children }: { onStep: (n: number) => v
       className={className}
       aria-label={label}
       onPointerDown={(e) => {
-        e.currentTarget.setPointerCapture(e.pointerId);
+        if (pointer.current !== null) return;
+        stop();
+        pointer.current = e.pointerId;
+        try {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+        } catch {
+          // Synthetic or already-ended pointer; up/cancel/unmount still clear it.
+        }
         count.current = 0;
         fired.current = false;
         timer.current = window.setTimeout(tick, 380);
       }}
-      onPointerUp={() => {
+      onPointerUp={(e) => {
+        if (pointer.current !== e.pointerId) return;
         const held = fired.current;
         stop();
         if (!held) {
@@ -987,7 +997,14 @@ function Hold({ onStep, className, label, children }: { onStep: (n: number) => v
           navigator.vibrate?.(8);
         }
       }}
-      onPointerCancel={stop}
+      onPointerCancel={(e) => {
+        if (pointer.current !== e.pointerId) return;
+        stop();
+      }}
+      onLostPointerCapture={(e) => {
+        if (pointer.current !== e.pointerId) return;
+        stop();
+      }}
       onContextMenu={(e) => e.preventDefault()}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
