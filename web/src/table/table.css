@@ -478,17 +478,31 @@
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.4);
 }
 
+/* Centered in the life row above the name chip and commander buttons so it never blocks either
+   and stays inside short panels. */
 .out-prompt {
+  grid-area: life;
   position: absolute;
-  bottom: 22%;
+  align-self: center;
+  justify-self: center;
+  max-width: calc(100% - 16px);
+  max-height: calc(100% - 8px);
+  min-height: min(var(--target), 100%);
+  overflow: hidden;
   z-index: 3;
   background: var(--ground);
   color: var(--text);
   border-color: var(--text);
   font-size: var(--t-sm);
+  line-height: 1.25;
 }
-.panel-inner:has(> .cmdr-btns) > .out-prompt {
-  bottom: max(22%, calc(var(--cmdr-btn) + 16px));
+@container frame ((width < 220px) or (height < 150px)) {
+  .out-prompt {
+    border-radius: var(--r-list);
+    padding: 0.2rem 0.65rem;
+    font-size: var(--t-12);
+    line-height: 1.2;
+  }
 }
 .out-prompt:hover {
   background: var(--ground);
@@ -1385,8 +1399,7 @@
 @container frame (width < 290px) {
   .cmdr-btns,
   .who-row,
-  .panel-credit,
-  .out-prompt {
+  .panel-credit {
     --cmdr-btn: 48px;
     --cmdr-gap: 8px;
   }
@@ -1410,9 +1423,6 @@
   }
   .cmdr-btns {
     bottom: 22px;
-  }
-  .panel-inner:has(> .cmdr-btns) > .out-prompt {
-    bottom: max(22%, calc(var(--cmdr-btn) + 30px));
   }
 }
 /* A short narrow frame has room for the life total and the name, nothing more: the buttons go.
@@ -1472,9 +1482,6 @@
   .hub-bm > .cmdr-btns {
     bottom: 36px;
   }
-  .panel-inner.hub-bm:has(> .cmdr-btns) > .out-prompt {
-    bottom: max(22%, calc(var(--cmdr-btn) + 44px));
-  }
 }
 @container frame (width < 220px) {
   /* No room to step sideways: the buttons and the name go above the hub instead. */
@@ -1497,18 +1504,13 @@
   .panel-inner.hub-bm:has(> .cmdr-btns) > .who-row {
     padding-bottom: calc(var(--cmdr-btn) + 52px);
   }
-  .panel-inner.hub-bl:has(> .cmdr-btns) > .out-prompt,
-  .panel-inner.hub-bm:has(> .cmdr-btns) > .out-prompt {
-    bottom: max(22%, calc(var(--cmdr-btn) + 58px));
-  }
 }
 /* Ultra-narrow panels (e.g. 6-player upright on a 360 px phone): step down to 44 px targets with
    tighter inset so both buttons stay unclipped, and defer to the player sheet below 104 px. */
 @container frame (width < 130px) {
   .cmdr-btns,
   .who-row,
-  .panel-credit,
-  .out-prompt {
+  .panel-credit {
     --cmdr-btn: 44px;
     --cmdr-gap: 6px;
   }
@@ -1520,6 +1522,15 @@
 @container frame (width < 104px) {
   .cmdr-btns {
     display: none;
+  }
+  .panel-inner:has(> .cmdr-btns) > .who-row {
+    padding-bottom: 0;
+  }
+  .panel-inner.hub-bl:has(> .cmdr-btns) > .who-row {
+    padding-bottom: 0;
+  }
+  .panel-inner.hub-bm:has(> .cmdr-btns) > .who-row {
+    padding-bottom: 28px;
   }
 }
 /* While a commander attacks, every other panel becomes its damage counter: a near-solid layer
