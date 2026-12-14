@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { roll } from "./DiceSheet";
-import { layoutOptions, quarterTurn, seatCells, tableLayout, uprightLayout, type Layout } from "./layouts";
+import { layoutOptions, normalizeRotation, quarterTurn, seatCells, seatRotation, tableLayout, uprightLayout, type Layout } from "./layouts";
 
 /** Every grid square a layout covers, with the seat on it. */
 function squares(l: Layout): Map<string, number> {
@@ -81,5 +81,21 @@ describe("dice", () => {
     expect(at(1)).toEqual(cells[1]);
     expect(at(3)).toEqual(cells[3]);
     expect(seatCells(cells, [0, 1, 2, 3])).toEqual(cells);
+  });
+
+  it("reads each seat's current card rotation, including after swaps and in personal view", () => {
+    const cells = tableLayout(4, "ends").cells;
+    expect([0, 1, 2, 3].map((s) => seatRotation(cells, s))).toEqual([0, 90, 180, 270]);
+    const swapped = seatCells(cells, [2, 1, 0, 3]);
+    expect(seatRotation(swapped, 0)).toBe(180);
+    expect(seatRotation(swapped, 2)).toBe(0);
+    // Personal view ("My seat") draws cards upright, regardless of table layout.
+    expect(seatRotation(cells, 1, true)).toBe(0);
+    expect(seatRotation(cells, 2, true)).toBe(0);
+    expect(seatRotation(cells, 99)).toBe(0);
+    expect(normalizeRotation(-90)).toBe(270);
+    expect(normalizeRotation(450)).toBe(90);
+    expect(normalizeRotation(360)).toBe(0);
+    expect(normalizeRotation(Number.NaN)).toBe(0);
   });
 });

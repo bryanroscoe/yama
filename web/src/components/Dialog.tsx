@@ -204,6 +204,9 @@ export function escapeTopLayer(): boolean {
 /** The enclosing Dialog's onClose, for a DialogHead drawn by the dialog's content. */
 const DialogClose = createContext<(() => void) | null>(null);
 
+/** Quarter-turn orientation (0, 90, 180 or 270) of the enclosing Dialog, for portaled layers like PickerSheet. */
+export const DialogRotation = createContext<0 | 90 | 180 | 270>(0);
+
 /**
  * A dialog's first line: its heading, and Close at the end of the row. Dialog draws one itself
  * when given a `title`; content that changes its own heading (an editor with steps inside one
@@ -250,6 +253,7 @@ export function Dialog({
   onClose,
   children,
   centered = false,
+  rotate = 0,
   className,
   alert = false,
   describedBy,
@@ -269,6 +273,8 @@ export function Dialog({
   onClose: () => void;
   children: ReactNode;
   centered?: boolean;
+  /** Quarter-turn clockwise (0, 90, 180 or 270) so a table prompt faces its player's card. */
+  rotate?: number;
   className?: string;
   /** A question that interrupts (a confirmation): announced at once as an alert dialog. */
   alert?: boolean;
@@ -281,12 +287,16 @@ export function Dialog({
   const panel = useRef<HTMLDivElement>(null);
   const layer = useModalLayer(root, onClose, title != null ? heading : panel);
   const titled = title != null && !label;
+  const turn = (Number.isFinite(rotate) ? (((Math.round(rotate / 90) * 90) % 360) + 360) % 360 : 0) as 0 | 90 | 180 | 270;
+  const oriented = turn !== 0;
+  const sideways = turn === 90 || turn === 270;
   return (
     <div className="dialog-layer" ref={root} {...layer}>
       <div className="scrim" onClick={onClose} />
       <div
         ref={panel}
-        className={["sheet", centered && "sheet-centered", className].filter(Boolean).join(" ")}
+        className={["sheet", centered && "sheet-centered", oriented && "sheet-oriented", sideways && "sheet-sideways", className].filter(Boolean).join(" ")}
+        data-rotate={oriented ? String(turn) : undefined}
         role={alert ? "alertdialog" : "dialog"}
         aria-modal="true"
         aria-label={label}
@@ -294,14 +304,16 @@ export function Dialog({
         aria-describedby={describedBy}
         tabIndex={-1}
       >
-        <DialogClose.Provider value={onClose}>
-          {title != null && (
-            <DialogHead id={`${id}-title`} headingRef={heading}>
-              {title}
-            </DialogHead>
-          )}
-          {children}
-        </DialogClose.Provider>
+        <DialogRotation.Provider value={turn}>
+          <DialogClose.Provider value={onClose}>
+            {title != null && (
+              <DialogHead id={`${id}-title`} headingRef={heading}>
+                {title}
+              </DialogHead>
+            )}
+            {children}
+          </DialogClose.Provider>
+        </DialogRotation.Provider>
       </div>
     </div>
   );

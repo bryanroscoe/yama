@@ -165,6 +165,9 @@
      queries further down). Inside it 100cqw is the frame's width. */
   container: frame / size;
   --frame-w: 100cqw;
+  /* Commander defend/attack buttons sit over the life tap zones, so they stay larger than ordinary controls. */
+  --cmdr-btn: clamp(54px, 18cqmin, 64px);
+  --cmdr-gap: 10px;
 }
 .panel-inner.sideways {
   width: 100cqh;
@@ -365,11 +368,11 @@
   min-width: 8px;
 }
 .panel-inner:has(> .cmdr-btns) .who-row::before {
-  flex: 1 0 calc(2 * var(--target) + 26px);
+  flex: 1 0 calc(2 * var(--cmdr-btn) + var(--cmdr-gap) + 18px);
 }
 /* The space on the right gives way first, all of it, before the name is cut. */
 .panel-inner:has(> .cmdr-btns) .who-row::after {
-  flex: 1 9999 calc(2 * var(--target) + 26px);
+  flex: 1 9999 calc(2 * var(--cmdr-btn) + var(--cmdr-gap) + 18px);
 }
 .who {
   flex: 0 1 auto;
@@ -475,14 +478,31 @@
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.4);
 }
 
+/* Centered in the life row above the name chip and commander buttons so it never blocks either
+   and stays inside short panels. */
 .out-prompt {
+  grid-area: life;
   position: absolute;
-  bottom: 22%;
-  z-index: 2;
+  align-self: center;
+  justify-self: center;
+  max-width: calc(100% - 16px);
+  max-height: calc(100% - 8px);
+  min-height: min(var(--target), 100%);
+  overflow: hidden;
+  z-index: 3;
   background: var(--ground);
   color: var(--text);
   border-color: var(--text);
   font-size: var(--t-sm);
+  line-height: 1.25;
+}
+@container frame ((width < 220px) or (height < 150px)) {
+  .out-prompt {
+    border-radius: var(--r-list);
+    padding: 0.2rem 0.65rem;
+    font-size: var(--t-12);
+    line-height: 1.2;
+  }
 }
 .out-prompt:hover {
   background: var(--ground);
@@ -1117,6 +1137,44 @@
     border-radius: var(--r-sheet) 0 0 0;
   }
 }
+/* A player sheet rotated to face its seat keeps its centered padding and all four rounded corners,
+   and trims its hero height when the player's vertical axis is tight (sideways phone, or 180° landscape). */
+.sheet.sheet-oriented .ps-hero.art-panel {
+  height: clamp(128px, 32dvh, 196px);
+  margin: -20px -16px 0;
+  border-radius: var(--r-sheet) var(--r-sheet) 0 0;
+}
+.sheet.sheet-oriented.sheet-sideways .ps-hero.art-panel {
+  height: clamp(128px, 32dvw, 196px);
+}
+.sheet.sheet-oriented .ps-hero > .art-body {
+  padding: 12px 16px;
+}
+.sheet.sheet-oriented .ps-credit {
+  top: 14px;
+  left: 16px;
+}
+.sheet.sheet-oriented .player-sheet .ps-done {
+  top: 10px;
+  right: 12px;
+}
+.sheet.sheet-oriented .ps-name .art-big {
+  font-size: clamp(1.75rem, 6dvh, 2.75rem);
+}
+.sheet.sheet-oriented.sheet-sideways .ps-name .art-big {
+  font-size: clamp(1.75rem, 6dvw, 2.75rem);
+}
+.sheet.sheet-oriented .player-sheet .ps-life,
+.sheet.sheet-oriented .player-sheet .ps-life-set input {
+  font-size: clamp(2.5rem, 11dvh, 4.5rem);
+}
+.sheet.sheet-oriented.sheet-sideways .player-sheet .ps-life,
+.sheet.sheet-oriented.sheet-sideways .player-sheet .ps-life-set input {
+  font-size: clamp(2.5rem, 11dvw, 4.5rem);
+}
+.sheet.sheet-oriented.sheet-sideways .combo-list {
+  max-height: min(14rem, 45dvw);
+}
 
 /* ── guest phone (design/screens/LifeGuest.dc.html) ─────────────────────── */
 
@@ -1298,29 +1356,39 @@
   bottom: max(8px, 2cqmin);
   z-index: 2;
   display: flex;
-  gap: 8px;
+  gap: var(--cmdr-gap);
 }
 .attack-btn {
-  width: var(--target);
-  height: var(--target);
+  width: var(--cmdr-btn);
+  height: var(--cmdr-btn);
   min-height: 0;
   padding: 0;
   border: none;
   border-radius: 50%;
   display: grid;
+  grid-template-columns: 100%;
+  grid-template-rows: 100%;
   place-items: center;
   background: var(--art-chip);
   color: var(--on-art);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16);
+}
+.attack-btn svg {
+  width: calc(var(--cmdr-btn) * 0.5);
+  height: calc(var(--cmdr-btn) * 0.5);
 }
 .attack-btn:hover {
   background: rgb(11 12 14 / 0.92);
 }
+.attack-btn:active {
+  scale: 0.94;
+}
 .panel-inner:has(> .cmdr-btns) > .panel-credit {
-  left: calc(2 * var(--target) + 28px);
+  left: calc(2 * var(--cmdr-btn) + var(--cmdr-gap) + 20px);
 }
 /* Narrow frames (five or six players, "All face this screen" on a phone, a small phone).
-   Under 330 px wide the name has about 130 px beside the buttons: it gives up its color pips. */
-@container frame (max-width: 329px) {
+   Under 350 px wide the name gives up its color pips so it stays readable beside the buttons. */
+@container frame (width < 350px) {
   .who {
     padding-inline: 0.75rem;
   }
@@ -1328,9 +1396,17 @@
     display: none;
   }
 }
+@container frame (width < 290px) {
+  .cmdr-btns,
+  .who-row,
+  .panel-credit {
+    --cmdr-btn: 48px;
+    --cmdr-gap: 8px;
+  }
+}
 /* Under 220 px there is no room beside the buttons at all: the name takes the frame's width,
    on a line of its own. */
-@container frame (max-width: 219px) {
+@container frame (width < 220px) {
   .panel-inner:has(> .cmdr-btns) .who-row::before,
   .panel-inner:has(> .cmdr-btns) .who-row::after {
     flex: 1 1 8px;
@@ -1341,9 +1417,9 @@
 }
 /* A tall narrow frame has the height to spare: the name sits above the buttons, and the art
    credit keeps the bottom edge. */
-@container frame (max-width: 219px) and (min-height: 250px) {
+@container frame (width < 220px) and (height >= 250px) {
   .panel-inner:has(> .cmdr-btns) > .who-row {
-    padding-bottom: calc(var(--target) + 24px);
+    padding-bottom: calc(var(--cmdr-btn) + 24px);
   }
   .cmdr-btns {
     bottom: 22px;
@@ -1351,7 +1427,7 @@
 }
 /* A short narrow frame has room for the life total and the name, nothing more: the buttons go.
    The name still opens the player's sheet, which offers both kinds of commander damage. */
-@container frame (max-width: 219px) and (max-height: 249px) {
+@container frame (width < 220px) and (height < 250px) {
   .cmdr-btns {
     display: none;
   }
@@ -1386,14 +1462,14 @@
   left: 34px;
 }
 .panel-inner.hub-bl:has(> .cmdr-btns) .who-row::before {
-  flex-basis: calc(2 * var(--target) + 50px);
+  flex-basis: calc(2 * var(--cmdr-btn) + var(--cmdr-gap) + 42px);
 }
 .hub-bl > .who-row::before,
 .hub-br > .who-row::after {
   min-width: 36px;
 }
 .panel-inner.hub-bl:has(> .cmdr-btns) > .panel-credit {
-  left: calc(2 * var(--target) + 52px);
+  left: calc(2 * var(--cmdr-btn) + var(--cmdr-gap) + 44px);
 }
 .hub-br > .panel-credit {
   right: 38px;
@@ -1401,13 +1477,13 @@
 .hub-bm > .who-row {
   padding-bottom: 28px;
 }
-@container frame (max-width: 329px) {
+@container frame (width < 370px) {
   /* The hub in the middle of the bottom edge reaches the buttons too: they go above it. */
   .hub-bm > .cmdr-btns {
     bottom: 36px;
   }
 }
-@container frame (max-width: 219px) {
+@container frame (width < 220px) {
   /* No room to step sideways: the buttons and the name go above the hub instead. */
   .hub-bl > .cmdr-btns {
     left: 10px;
@@ -1419,14 +1495,42 @@
     left: 14px;
   }
 }
-@container frame (max-width: 219px) and (min-height: 250px) {
+@container frame (width < 220px) and (height >= 250px) {
   .hub-bl > .cmdr-btns,
   .hub-bm > .cmdr-btns {
     bottom: 50px;
   }
   .panel-inner.hub-bl:has(> .cmdr-btns) > .who-row,
   .panel-inner.hub-bm:has(> .cmdr-btns) > .who-row {
-    padding-bottom: calc(var(--target) + 52px);
+    padding-bottom: calc(var(--cmdr-btn) + 52px);
+  }
+}
+/* Ultra-narrow panels (e.g. 6-player upright on a 360 px phone): step down to 44 px targets with
+   tighter inset so both buttons stay unclipped, and defer to the player sheet below 104 px. */
+@container frame (width < 130px) {
+  .cmdr-btns,
+  .who-row,
+  .panel-credit {
+    --cmdr-btn: 44px;
+    --cmdr-gap: 6px;
+  }
+  .cmdr-btns,
+  .hub-bl > .cmdr-btns {
+    left: 6px;
+  }
+}
+@container frame (width < 104px) {
+  .cmdr-btns {
+    display: none;
+  }
+  .panel-inner:has(> .cmdr-btns) > .who-row {
+    padding-bottom: 0;
+  }
+  .panel-inner.hub-bl:has(> .cmdr-btns) > .who-row {
+    padding-bottom: 0;
+  }
+  .panel-inner.hub-bm:has(> .cmdr-btns) > .who-row {
+    padding-bottom: 28px;
   }
 }
 /* While a commander attacks, every other panel becomes its damage counter: a near-solid layer
@@ -1543,6 +1647,9 @@
 }
 .lethal .primary {
   min-height: var(--target-primary, 52px);
+}
+.sheet.sheet-oriented.sheet-sideways .lethal {
+  gap: 12px;
 }
 
 /* ── player sheet additions ─────────────────────────────────────────────── */

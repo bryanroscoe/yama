@@ -1,5 +1,6 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { pickerPlacement } from "./pickerPlacement";
+import { localBoundsIn, pickerPlacement } from "./pickerPlacement";
 
 describe("picker placement", () => {
   const viewport = { width: 1024, height: 640 };
@@ -30,5 +31,36 @@ describe("picker placement", () => {
     expect(p.maxHeight).toBeLessThanOrEqual(42);
     expect(p.width).toBeLessThanOrEqual(288);
     expect(p.maxHeight).toBeGreaterThanOrEqual(0);
+  });
+
+  it("measures an input's local bounds inside a scrolled rotated sheet so placement opens above when space below is tight", () => {
+    const sheet = document.createElement("div");
+    const wrap = document.createElement("div");
+    const input = document.createElement("input");
+    sheet.append(wrap);
+    wrap.append(input);
+    document.body.append(sheet);
+
+    Object.defineProperty(sheet, "scrollTop", { value: 60, configurable: true });
+    Object.defineProperty(sheet, "scrollLeft", { value: 0, configurable: true });
+    Object.defineProperty(wrap, "offsetParent", { value: sheet, configurable: true });
+    Object.defineProperty(wrap, "offsetLeft", { value: 16, configurable: true });
+    Object.defineProperty(wrap, "offsetTop", { value: 350, configurable: true });
+    Object.defineProperty(wrap, "clientLeft", { value: 1, configurable: true });
+    Object.defineProperty(wrap, "clientTop", { value: 1, configurable: true });
+    Object.defineProperty(input, "offsetParent", { value: wrap, configurable: true });
+    Object.defineProperty(input, "offsetLeft", { value: 0, configurable: true });
+    Object.defineProperty(input, "offsetTop", { value: 0, configurable: true });
+    Object.defineProperty(input, "offsetWidth", { value: 416, configurable: true });
+    Object.defineProperty(input, "offsetHeight", { value: 44, configurable: true });
+
+    const local = localBoundsIn(input, sheet);
+    expect(local).toEqual({ left: 17, top: 291, bottom: 335, width: 416 });
+    const p = pickerPlacement(local!, { width: 478, height: 364 }, { top: 0, bottom: 364 });
+    expect(p.opensAbove).toBe(true);
+    expect(p.maxHeight).toBeGreaterThan(150);
+    expect(local!.top - 4 - p.maxHeight).toBeGreaterThanOrEqual(16);
+
+    sheet.remove();
   });
 });
