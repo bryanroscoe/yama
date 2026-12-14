@@ -1,7 +1,7 @@
 # Scanning proxies: the art decides, and a photo when nothing matches
 
 Status: In progress. Stage 1 built 28 Nov 2026; stage 3 and MPC proxies (below) built 10 Dec
-2026; stage 2 is proposed, and its open decisions wait on Bryan. Asked for by Bryan, 28 Nov 2026.
+2026 (updated 14 Dec 2026: PNG decoding in `scan_mpc`, plain black-border printing selection, cascade stage-1 inclusion for MPC frames, `More → Scan proxies` + `Proxies` pill, and collector-line proxy-cue hardening); stage 2 is proposed, and its open decisions wait on Bryan. Asked for by Bryan, 28 Nov 2026.
 
 Bryan, 28 Nov 2026: "we need a new way to scan proxy cards in because they're not going to have
 the printing number on them all the time... Some of them aren't going to have anything on them

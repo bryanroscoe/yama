@@ -2,13 +2,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { api, ApiError, placeName, type CollectionItem, type Container, type Printing } from "../api";
 import { CardRef } from "../components/CardRef";
-import { Button, CardImage, Dialog, ErrorText, Field, Loading, Segmented } from "../components/ui";
+import { Button, CardImage, Dialog, ErrorText, Field, Loading, ScanOverlay, Segmented } from "../components/ui";
 import type { ScanCandidate } from "../scanner";
 import { changeDone, changeOps, CONDITION_CODES, conditionLabel, conditionWord, finishChoices, finishFor, finishWord, landedRow, languageChoices, markDone, markOps, markWords, opIds, printingLabel, reprintOps, sameCopy, worthLine, type CopyChange, type Mark, type Op, type RowChange, type Scope } from "./collectionEdit";
 // The scan choices and their notes, shown here outside the scanner too.
 import "../scanner/scanner.css";
 import { plural, shortDate, treatmentLabel, usd } from "@yama/core";
 import { optionLabel, placeLabel, treeOrder } from "./containerTree";
+import { unlockSound } from "../sound";
 
 // The scanner pulls in OCR; load it only when someone rescans.
 const ScannerView = lazy(() => import("../scanner").then((m) => ({ default: m.ScannerView })));
@@ -190,7 +191,7 @@ export function CollectionItemSheet({ item: opened, containers, onClose }: { ite
 
   if (rescanning) {
     return (
-      <div className="scan-overlay">
+      <ScanOverlay label={`Rescan ${item.name ?? "card"}`} onClose={() => setRescanning(false)}>
         <Suspense fallback={<Loading padded>Starting the scanner…</Loading>}>
           <ScannerView
             onAccept={(c) =>
@@ -215,7 +216,7 @@ export function CollectionItemSheet({ item: opened, containers, onClose }: { ite
             }
           />
         </Suspense>
-      </div>
+      </ScanOverlay>
     );
   }
 
@@ -280,6 +281,7 @@ export function CollectionItemSheet({ item: opened, containers, onClose }: { ite
             <Button
               disabled={busy}
               onClick={() => {
+                unlockSound();
                 setScanError(null);
                 setScanNote(null);
                 setRescanning(true);

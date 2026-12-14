@@ -21,6 +21,7 @@ import "../scanner/scanner.css";
 import "./deckScan.css";
 import { ask } from "../components/confirm";
 import { DeckBoxPrintings, readPrintingsOn, ReadPrintingsSetting, setReadPrintings, useDraftFiling, type DraftFiling } from "../pages/PrintingFixes";
+import { unlockSound } from "../sound";
 
 // The scanner pulls in OCR; load it only when the camera opens.
 const scanner = () => import("../scanner");
@@ -77,7 +78,7 @@ export function DeckScanPage() {
           </p>
           <ScanProgress draft={draft} setDraft={setDraft} />
           <div className="row deck-scan-start">
-            <Button variant="primary" onClick={() => setCamera(true)}>{p.count ? "Scan more cards" : "Scan with the camera"}</Button>
+            <Button variant="primary" onClick={() => { unlockSound(); setCamera(true); }}>{p.count ? "Scan more cards" : "Scan with the camera"}</Button>
             <NameEntry placeholder="Or type a card's name" onPick={(name) => setDraft((x) => addCard(x, name, { typed: true }))} />
           </div>
           <ScannedList draft={draft} setDraft={setDraft} />

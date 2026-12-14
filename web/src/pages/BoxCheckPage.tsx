@@ -13,7 +13,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { api, type CollectionItem, type Container, type Printing } from "../api";
 import { LoadFailed, queryFailure } from "../components/QueryError";
-import { BackLink, Button, Details, Dialog, ErrorText, Field, Loading } from "../components/ui";
+import { BackLink, Button, Details, Dialog, ErrorText, Field, Loading, ScanOverlay } from "../components/ui";
 import { ask } from "../components/confirm";
 import { NameEntry } from "../scanner/NameEntry";
 import type { ScanCatalog } from "../scanner";
@@ -492,7 +492,7 @@ function Camera({ box, where, draft, items, preview, muted, onMute, readPrinting
     </div>
   );
   return (
-    <div className="scan-overlay">
+    <ScanOverlay label={`Scan ${where}`} onClose={onClose}>
       {catalog ? (
         <Suspense fallback={<Loading padded>Starting the scanner…</Loading>}>
           <ScannerView
@@ -527,6 +527,6 @@ function Camera({ box, where, draft, items, preview, muted, onMute, readPrinting
           <Button onClick={onClose}>Close</Button>
         </div>
       )}
-    </div>
+    </ScanOverlay>
   );
 }

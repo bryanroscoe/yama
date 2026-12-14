@@ -73,4 +73,11 @@ describe("the collector line's crops", () => {
     expect(await readAll(blurred.ocr, { gate: () => false })).toEqual([]);
     expect(blurred.widths).toEqual([]);
   });
+
+  it("caps left crops with maxLeft and omits RIGHT_COLLECTOR_REGION with skipRight", async () => {
+    const r = reader(["a", "b", "c", "d"]);
+    expect(await readAll(r.ocr, { maxLeft: () => 1, skipRight: () => true })).toEqual(["a"]);
+    const r2 = reader(["a", "b", "c", "d"]);
+    expect(await readAll(r2.ocr, { maxLeft: () => 2, skipRight: () => true })).toEqual(["a", "b"]);
+  });
 });

@@ -106,6 +106,9 @@ final class AcceleratorChain implements AutoCloseable {
                 float[][] got = r.run(warm);
                 double ms = (clock.nanos() - t0) / 1e6;
                 String why = disagreement(want, got, floor, geometry);
+                if (why == null && cpuMs >= 1.0 && ms > cpuMs) {
+                    why = String.format(Locale.ROOT, "slower than the CPU (%.1f ms vs %.1f ms)", ms, cpuMs);
+                }
                 if (why != null) {
                     r.close();
                     status.tried(t.tier(), t.engine(), false, ms, why);

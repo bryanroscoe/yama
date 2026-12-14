@@ -32,6 +32,7 @@ import { BugReportProvider } from "./bugs/BugReport";
 import { tablePlay } from "./table/playLoader";
 import { TableHome } from "./table/TableHome";
 import { HomePage } from "./pages/Home";
+import { unlockSound } from "./sound";
 
 // Home, the life counter's setup and card search are part of the app itself: they're where Yama opens and what
 // works offline before anything else has loaded. Every other area loads when first opened
@@ -211,7 +212,7 @@ export function Shell({ pending = false }: { pending?: boolean }) {
           {tabs.map((t) => (
             // Lit on every page that belongs to the tab; only the tab's own address is "the page".
             // Slim, the name is for a screen reader and the tooltip (styles.css hides it from view).
-            <Link key={t.id} to={t.to} className={[t.id === here?.id && "active", `nav-${t.id}`].filter(Boolean).join(" ")} aria-current={t.id === here?.id ? (pathname === t.to ? "page" : "true") : undefined} data-tip={slim ? t.label : undefined}>
+            <Link key={t.id} to={t.to} onClick={t.id === "scan" ? () => void unlockSound() : undefined} className={[t.id === here?.id && "active", `nav-${t.id}`].filter(Boolean).join(" ")} aria-current={t.id === here?.id ? (pathname === t.to ? "page" : "true") : undefined} data-tip={slim ? t.label : undefined}>
               {t.icon}
               <span>{t.label}</span>
             </Link>

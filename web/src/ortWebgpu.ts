@@ -51,7 +51,12 @@ export async function fetchPinned(file: Pinned, cacheName: string, onDownload?: 
   const hit = await cache?.match(file.url);
   if (hit) {
     const bytes = new Uint8Array(await hit.arrayBuffer());
-    if ((await sha256Hex(bytes)) === file.sha256) return bytes;
+    const verified = hit.headers.get("x-yama-sha256") === file.sha256 && bytes.byteLength === file.size;
+    if (verified) return bytes;
+    if ((await sha256Hex(bytes)) === file.sha256) {
+      await cache?.put(file.url, new Response(bytes as BodyInit, { headers: { "x-yama-sha256": file.sha256 } })).catch(() => undefined);
+      return bytes;
+    }
     await cache?.delete(file.url);
   }
   onDownload?.();
@@ -64,6 +69,6 @@ export async function fetchPinned(file: Pinned, cacheName: string, onDownload?: 
     throw new PinnedDownload(e instanceof Error ? e.message : String(e));
   }
   if ((await sha256Hex(bytes)) !== file.sha256) throw new PinnedIntegrity("not the pinned file");
-  await cache?.put(file.url, new Response(bytes as BodyInit)).catch(() => undefined);
+  await cache?.put(file.url, new Response(bytes as BodyInit, { headers: { "x-yama-sha256": file.sha256 } })).catch(() => undefined);
   return bytes;
 }

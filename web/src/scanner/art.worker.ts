@@ -12,7 +12,7 @@ import { leadingCard, LookFrames, lookTops } from "./look";
 import { cachedFile, SCAN_CACHE } from "./scanCache";
 import { speedCards } from "./speed";
 import { mpcModel, parseMpc, type MpcExpect, type MpcSet } from "./mpc";
-import { accelerate, CPU_ONLY_REASON, ENGINE_WASM, ENGINE_WEBGPU, type AccelReport, type GpuOrt, type SessionLike, type WebAccel } from "./accel";
+import { accelerate, ENGINE_WASM, ENGINE_WEBGPU, GPU_OFF_REASON, type AccelReport, type GpuOrt, type SessionLike, type WebAccel } from "./accel";
 import { loadGpuOrt } from "./gpuRuntime";
 import { readGalleryV2, type GalleryV2 } from "./galleryV2";
 
@@ -85,15 +85,15 @@ const stageOrCommit = (role: AccelRole, report: AccelReport) => {
   if (switchingRole === role) stagedReport = report;
   else accel[role] = report;
 };
-/** Whether this device tries the GPU (unless it chose "CPU only" in Scan settings), from the load request. */
+/** Whether this device tries the GPU (when opted in in Scan settings), from the load request. */
 let gpuWanted = false;
 /** The WebGPU build once asked for, or why there isn't one. */
 let gpuOrt: Promise<{ ort: GpuOrt } | { skipped: string }> | null = null;
 
-/** Gives a model's WASM session a GPU tier unless this device chose "CPU only" (recognizer.ts, `extras.accelerate`). */
+/** Gives a model's WASM session a GPU tier when this device opted in (recognizer.ts, `extras.accelerate`). */
 const accelerateHook: Accelerate = async (role, cpu, graph, warm) => {
   if (!gpuWanted) {
-    stageOrCommit(role, { active: "cpu", engine: ENGINE_WASM, vendor: null, tried: [{ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: CPU_ONLY_REASON }, { tier: "cpu", engine: ENGINE_WASM, ok: true }] });
+    stageOrCommit(role, { active: "cpu", engine: ENGINE_WASM, vendor: null, tried: [{ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: GPU_OFF_REASON }, { tier: "cpu", engine: ENGINE_WASM, ok: true }] });
     return cpu;
   }
   gpuOrt ??= loadGpuOrt().then(
@@ -272,116 +272,138 @@ async function useDetector(f: EmbedFile) {
   await keepingAccel("detector", () => recognizer!.setDetector(graph));
 }
 
-self.onmessage = async (event: MessageEvent<ArtWorkerRequest>) => {
+/**
+ * Serialize recognizer and ONNX Runtime operations in FIFO order so WebGPU/JSEP and WASM
+ * sessions never see overlapping `session.run()` calls ("Session already started"). Out-of-band
+ * queries (`embed-reply`, `accel`, `sample`, `keep-frames`, `frames`) bypass this queue.
+ */
+let work: Promise<void> = Promise.resolve();
+const enqueue = (fn: () => Promise<void>): Promise<void> => {
+  const next = work.then(fn, fn);
+  work = next.catch(() => undefined);
+  return next;
+};
+
+self.onmessage = (event: MessageEvent<ArtWorkerRequest>): Promise<void> => {
   const m = event.data;
-  try {
-    if (m.type === "load") {
-      gpuWanted = m.gpu === true;
-      await load(m.info, m.base, m.embed, m.detector);
-    } else if (m.type === "accel") reply({ type: "accel", id: m.id, accel: accelNow() });
-    else if (m.type === "embed") {
-      try {
-        await useEmbed(m.embed);
-        // The new model's tier, told at once (Scan settings and the timing records read it meanwhile).
-        reply({ type: "accel-changed", accel: accelNow() });
-        reply({ type: "embedded", id: m.id, error: null });
-      } catch (e) {
-        reply({ type: "embedded", id: m.id, error: e instanceof Error ? e.message : String(e) });
-      }
+  if (m.type === "embed-reply") {
+    const w = remoteWaiting.get(m.req);
+    remoteWaiting.delete(m.req);
+    if (w) {
+      if (m.data && m.rows && m.dim) w.resolve({ data: m.data, rows: m.rows, dim: m.dim, ms: m.ms });
+      else w.reject(new Error(m.error ?? "The art wasn't read elsewhere"));
     }
-    else if (m.type === "detector") {
-      try {
-        await useDetector(m.file);
-        reply({ type: "accel-changed", accel: accelNow() });
-        reply({ type: "embedded", id: m.id, error: null });
-      } catch (e) {
-        reply({ type: "embedded", id: m.id, error: e instanceof Error ? e.message : String(e) });
-      }
-    }
-    else if (m.type === "keep-frames") {
-      keepFrames = m.on;
-      if (!m.on) {
-        lookFrames.clear();
-        framesOf = null;
-      }
-    } else if (m.type === "frames") {
-      // Copies, handed over: the ring keeps its own for another look at the same card.
-      const frames = lookFrames.of(m.index).map((f) => ({ width: f.image.width, height: f.image.height, quad: f.quad, buffer: f.image.data.slice().buffer as ArrayBuffer }));
-      reply({ type: "frames", id: m.id, frames }, frames.map((f) => f.buffer));
-    }
-    // The frames kept for the look stay: a card filed and then said to be the wrong printing is
-    // still in view (Codex review of #172). A frame with no card ends them, or a photo (`frames`).
-    else if (m.type === "reset") {
-      recognizer?.reset();
-      if (m.frames) {
-        lookFrames.clear();
-        framesOf = null;
-      }
-    }
-    else if (m.type === "mpc") {
-      // The person's own MPC images (the page fetched them signed in): faces matched beside the
-      // gallery, backs beside MPC Autofill's.
-      // (Read once the gallery is loaded; refused when for another embedding model or vector size.)
-      personalRaw = m.personal;
-      applyPersonal();
-    }
-    else if (m.type === "sample") reply({ type: "sampled", id: m.id, cards: speedCards(bundleArts, m.count) });
-    else if (m.type === "pool") {
-      if (!recognizer) throw new Error("The card recognizer isn't loaded");
-      poolKeys = m.keys ?? null;
-      const indices = m.keys ? poolIndices(arts, m.keys) : null;
-      const ok = recognizer.setPool(indices);
-      reply({ type: "pooled", id: m.id, arts: ok ? (indices?.length ?? 0) : -1 });
-    }
-    else if (m.type === "locate") {
-      // The placement gate's pass: the card finder alone. The frame goes back with the answer,
-      // for the gate to keep while it may be the sharpest of the placement.
-      if (!recognizer) throw new Error("The card recognizer isn't loaded");
-      const located = await recognizer.locate({ width: m.width, height: m.height, data: new Uint8ClampedArray(m.buffer) }, m.handed);
-      reply({ type: "located", id: m.id, located, buffer: m.buffer }, [m.buffer]);
-    }
-    else if (m.type === "embed-reply") {
-      const w = remoteWaiting.get(m.req);
-      remoteWaiting.delete(m.req);
-      if (w) {
-        if (m.data && m.rows && m.dim) w.resolve({ data: m.data, rows: m.rows, dim: m.dim, ms: m.ms });
-        else w.reject(new Error(m.error ?? "The art wasn't read elsewhere"));
-      }
-    }
-    else if (m.type === "identify" || m.type === "match-at") {
-      if (!recognizer) throw new Error("The card recognizer isn't loaded");
-      const frame = { width: m.width, height: m.height, data: new Uint8ClampedArray(m.buffer) };
-      // Read in the app's own code: each embedding is asked of the page, which asks the app.
-      const remote: RemoteEmbed | undefined =
-        m.type === "match-at" && m.remote
-          ? (quad, cuts) =>
-              new Promise((resolve, reject) => {
-                const req = remoteNext++;
-                remoteWaiting.set(req, { resolve, reject });
-                reply({ type: "embed-request", id: m.id, req, quad, cuts });
-              })
-          : undefined;
-      const result = m.type === "match-at" ? await recognizer.matchAt(frame, m.handed, { turn: m.turn, remote }) : await recognizer.identify(frame, (quad) => reply({ type: "seen", id: m.id, quad }), m.quad);
-      // With the look on, keep a copy of a frame with a card in it, for the look's side of the
-      // comparison: the frame and quad this match used, under every artwork it matched (a title
-      // read or Not this card can settle on one that wasn't the best). Copied into reused buffers.
-      // A frame with no card ends the ones kept: the next card may be another copy of the same art.
-      // Another card leading (one slid in with no empty frame between) ends them too.
-      if (keepFrames) {
-        const all = [...result.matches, ...(result.pool ?? [])];
-        const leader = result.quad ? leadingCard(all) : null;
-        if (!leader || leader !== framesOf) lookFrames.clear();
-        framesOf = leader;
-        const tops = leader ? lookTops(all) : [];
-        if (tops.length > 0) lookFrames.add(m.width, m.height, new Uint8ClampedArray(m.buffer), result.quad!, tops);
-      }
-      reply({ type: "result", id: m.id, result, buffer: m.buffer }, [m.buffer]);
-    }
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    if (m.type === "identify" || m.type === "match-at" || m.type === "locate") reply({ type: "failed", id: m.id, message, buffer: m.buffer }, [m.buffer]);
-    else if (m.type === "pool") reply({ type: "pooled", id: m.id, arts: -1 });
-    else if (m.type === "sample") reply({ type: "sampled", id: m.id, cards: [] });
-    else reply({ type: "error", message });
+    return Promise.resolve();
   }
+  if (m.type === "accel") {
+    reply({ type: "accel", id: m.id, accel: accelNow() });
+    return Promise.resolve();
+  }
+  if (m.type === "sample") {
+    try {
+      reply({ type: "sampled", id: m.id, cards: speedCards(bundleArts, m.count) });
+    } catch {
+      reply({ type: "sampled", id: m.id, cards: [] });
+    }
+    return Promise.resolve();
+  }
+  if (m.type === "keep-frames") {
+    keepFrames = m.on;
+    if (!m.on) {
+      lookFrames.clear();
+      framesOf = null;
+    }
+    return Promise.resolve();
+  }
+  if (m.type === "frames") {
+    // Copies, handed over: the ring keeps its own for another look at the same card.
+    const frames = lookFrames.of(m.index).map((f) => ({ width: f.image.width, height: f.image.height, quad: f.quad, buffer: f.image.data.slice().buffer as ArrayBuffer }));
+    reply({ type: "frames", id: m.id, frames }, frames.map((f) => f.buffer));
+    return Promise.resolve();
+  }
+
+  return enqueue(async () => {
+    try {
+      if (m.type === "load") {
+        gpuWanted = m.gpu === true;
+        await load(m.info, m.base, m.embed, m.detector);
+      } else if (m.type === "embed") {
+        try {
+          await useEmbed(m.embed);
+          // The new model's tier, told at once (Scan settings and the timing records read it meanwhile).
+          reply({ type: "accel-changed", accel: accelNow() });
+          reply({ type: "embedded", id: m.id, error: null });
+        } catch (e) {
+          reply({ type: "embedded", id: m.id, error: e instanceof Error ? e.message : String(e) });
+        }
+      } else if (m.type === "detector") {
+        try {
+          await useDetector(m.file);
+          reply({ type: "accel-changed", accel: accelNow() });
+          reply({ type: "embedded", id: m.id, error: null });
+        } catch (e) {
+          reply({ type: "embedded", id: m.id, error: e instanceof Error ? e.message : String(e) });
+        }
+      } else if (m.type === "reset") {
+        // The frames kept for the look stay: a card filed and then said to be the wrong printing is
+        // still in view (Codex review of #172). A frame with no card ends them, or a photo (`frames`).
+        recognizer?.reset();
+        if (m.frames) {
+          lookFrames.clear();
+          framesOf = null;
+        }
+      } else if (m.type === "mpc") {
+        // The person's own MPC images (the page fetched them signed in): faces matched beside the
+        // gallery, backs beside MPC Autofill's.
+        // (Read once the gallery is loaded; refused when for another embedding model or vector size.)
+        personalRaw = m.personal;
+        applyPersonal();
+      } else if (m.type === "pool") {
+        if (!recognizer) throw new Error("The card recognizer isn't loaded");
+        poolKeys = m.keys ?? null;
+        const indices = m.keys ? poolIndices(arts, m.keys) : null;
+        const ok = recognizer.setPool(indices);
+        reply({ type: "pooled", id: m.id, arts: ok ? (indices?.length ?? 0) : -1 });
+      } else if (m.type === "locate") {
+        // The placement gate's pass: the card finder alone. The frame goes back with the answer,
+        // for the gate to keep while it may be the sharpest of the placement.
+        if (!recognizer) throw new Error("The card recognizer isn't loaded");
+        const located = await recognizer.locate({ width: m.width, height: m.height, data: new Uint8ClampedArray(m.buffer) }, m.handed);
+        reply({ type: "located", id: m.id, located, buffer: m.buffer }, [m.buffer]);
+      } else if (m.type === "identify" || m.type === "match-at") {
+        if (!recognizer) throw new Error("The card recognizer isn't loaded");
+        const frame = { width: m.width, height: m.height, data: new Uint8ClampedArray(m.buffer) };
+        // Read in the app's own code: each embedding is asked of the page, which asks the app.
+        const remote: RemoteEmbed | undefined =
+          m.type === "match-at" && m.remote
+            ? (quad, cuts) =>
+                new Promise((resolve, reject) => {
+                  const req = remoteNext++;
+                  remoteWaiting.set(req, { resolve, reject });
+                  reply({ type: "embed-request", id: m.id, req, quad, cuts });
+                })
+            : undefined;
+        const result = m.type === "match-at" ? await recognizer.matchAt(frame, m.handed, { turn: m.turn, remote }) : await recognizer.identify(frame, (quad) => reply({ type: "seen", id: m.id, quad }), m.quad);
+        // With the look on, keep a copy of a frame with a card in it, for the look's side of the
+        // comparison: the frame and quad this match used, under every artwork it matched (a title
+        // read or Not this card can settle on one that wasn't the best). Copied into reused buffers.
+        // A frame with no card ends the ones kept: the next card may be another copy of the same art.
+        // Another card leading (one slid in with no empty frame between) ends them too.
+        if (keepFrames) {
+          const all = [...result.matches, ...(result.pool ?? [])];
+          const leader = result.quad ? leadingCard(all) : null;
+          if (!leader || leader !== framesOf) lookFrames.clear();
+          framesOf = leader;
+          const tops = leader ? lookTops(all) : [];
+          if (tops.length > 0) lookFrames.add(m.width, m.height, new Uint8ClampedArray(m.buffer), result.quad!, tops);
+        }
+        reply({ type: "result", id: m.id, result, buffer: m.buffer }, [m.buffer]);
+      }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (m.type === "identify" || m.type === "match-at" || m.type === "locate") reply({ type: "failed", id: m.id, message, buffer: m.buffer }, [m.buffer]);
+      else if (m.type === "pool") reply({ type: "pooled", id: m.id, arts: -1 });
+      else reply({ type: "error", message });
+    }
+  });
 };

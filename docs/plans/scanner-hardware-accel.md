@@ -1,15 +1,16 @@
 # Running the scanner's models on a phone's NPU or GPU
 
-Status: In progress, 10 Dec 2026. The fallback chains are built: NPU, then GPU, then CPU in the
-Android app (LiteRT), and WebGPU, then WASM in the web view. Each model is checked against the CPU
-before it runs. The default models still run on the CPU everywhere: they are `.onnx` files, and the
-app's NPU and GPU need `.tflite` ones. Since 10 Dec 2026 the Scanner v2 options have them: three
-whole-card art models and a card finder, each with an FP16 `.tflite` twin listed to devices that
-name `tflite` (INT8 files published, not yet listed; [scanner.md](../scanner.md), "Scanner v2"). The web GPU tier is tried by default wherever a browser has
-a hardware WebGPU adapter, with "CPU only" in Scan settings to turn it off (Bryan's ask: "attempt
-to do all and let us know which one it's working on"; review of #286, 10 Dec 2026). Nothing has
-been timed on a real phone or a real WebGPU browser yet. Decisions 2 and 3 are answered; two wait
-on Bryan ("Open decisions").
+Status: Updated, 14 Dec 2026. The fallback chains are built: NPU, then GPU, then CPU in the
+Android app (LiteRT), and WebGPU, then WASM in the web view. Each accelerated tier is checked
+against the CPU for both parity and speed (`AcceleratorChain`, `accel.ts`). The default models
+still run on the CPU everywhere: they are `.onnx` files, and the app's NPU and GPU need `.tflite`
+ones. Since 10 Dec 2026 the Scanner v2 options have them: three whole-card art models and a card
+finder, each with an FP16 `.tflite` twin listed to devices that name `tflite` (INT8 files
+published, not yet listed; [scanner.md](../scanner.md), "Scanner v2"). On 14 Dec 2026 real-phone
+timings on Bryan's Pixel 11 Pro showed default-on WebGPU compiling twice into `webgpu+cpu`, hashing
+the 28.7 MB runtime in both workers on every open (~25 s startup), heating the phone, and running
+~3× slower than WASM CPU; WebGPU is therefore opt-in in Scan settings ("Try the GPU in the browser
+(WebGPU)") and speed-gated. Two open decisions wait on Bryan ("Open decisions").
 
 This follows the scanner plans ([scanner-models.md](scanner-models.md), 21 Nov 2026: "the phone's
 GPU through LiteRT is the open route"; [scanner-match-cardvision.md](scanner-match-cardvision.md),
@@ -22,7 +23,7 @@ must look like to use any of it.
 |---|---|---|---|
 | Android app, a `.onnx` model (every model now) | ONNX Runtime CPU | CPU | ONNX Runtime for Android is CPU-only here. NNAPI is deprecated ("Pixel TPU audit"). |
 | Android app, a `.tflite` model | LiteRT NPU, then LiteRT GPU, then LiteRT CPU | Not yet timed | The Scanner v2 options (10 Dec 2026), not defaults ("v2 models"). |
-| Web view or browser, the card finder, art model and look model | WebGPU, then WASM | WebGPU where it passes, else WASM | Tried by default where the browser has a hardware adapter; "CPU only" in Scan settings turns it off. |
+| Web view or browser, the card finder, art model and look model | WebGPU (opt-in), then WASM | WASM by default | Opt-in in Scan settings (`Try the GPU in the browser (WebGPU)`); default `.onnx` models fall back to slower `webgpu+cpu` on phones. |
 
 Every tier that was tried shows up in three places, with why it wasn't used:
 
@@ -41,9 +42,9 @@ The app and the web view report the same shape:
   the reference and fallback". LiteRT's own automatic CPU fallback is turned off
   (`disableAutoFallbackToCpu`). Without that, a model the NPU only partly accepted would run on the
   CPU while reporting the NPU.
-- **A warm-up parity check against the CPU.** The CPU's session loads first and runs a made-up
+- **A warm-up parity and speed check against the CPU.** The CPU's session loads first and runs a made-up
   input twice, and the second run is timed. Each accelerator then runs the same input. It is kept
-  only if every output is a number and agrees with the CPU's. An embedding's cosine with the
+  only if every output is a number, agrees with the CPU's, and is faster than the CPU (`AcceleratorChain.choose` rejects `cpuMs >= 1.0 && ms > cpuMs`; `accel.slowerThanCpu` rejects `accMs > cpuMs`, and requires partial `webgpu+cpu` sessions to beat CPU by at least 20% to cover dynamic-shape and readback overhead). An embedding's cosine with the
   CPU's must be at least **0.99** (FP32 or FP16 models) or **0.97** (INT8: a file whose name says
   `int8`). The card finder's outputs (`quad`, `up`, `centre`, `short`) are geometry, which a cosine
   can't judge (corners scaled up, or a size of 100 against 10, point the same way): each value must
@@ -165,17 +166,19 @@ accelerator.
 
 ## The web view: WebGPU, then WASM
 
-- **The switch.** Scan settings, Models: "CPU only". Unticked by default, so every device tries the
-  GPU and says which one each model runs on; ticked, nothing more downloads or compiles. It is per
-  device and takes effect the next time the scanner starts.
-- **Unless it's ticked:**
+- **The switch.** Scan settings, Models: "Try the GPU in the browser (WebGPU)". Off by default,
+  so every device starts fast on single-threaded WASM with nothing extra downloaded; when ticked,
+  both workers try WebGPU, verify parity and speed against the CPU, and keep it only where it
+  wins. Takes effect the next time the scanner starts.
+- **When ticked:**
   - The art worker and the look worker call `loadGpuOrt()` (`gpuRuntime.ts`).
   - That first asks for a WebGPU adapter. It refuses one flagged `isFallbackAdapter`, or one that
     names a software renderer: SwiftShader, llvmpipe, lavapipe, Microsoft Basic Render.
   - It then loads onnxruntime-web 1.31.1's WebGPU build. That runtime is the print upscaler's pinned
-    copy (`ortWebgpu.ts`): 28.7 MB, fetched once from jsDelivr, checked by SHA-256, and cached as
-    `yama-upscale-v1`. The build's own JavaScript chunk is kept by the service worker once fetched
-    but not saved up front, so a browser without WebGPU never downloads it.
+    copy (`ortWebgpu.ts`): 28.7 MB, fetched once from jsDelivr, checked by SHA-256 on download, and
+    kept in `yama-upscale-v1` with its verified `x-yama-sha256` header so later opens check header +
+    byte length instead of re-hashing 28.7 MB. The build's own JavaScript chunk is kept by the service
+    worker once fetched but not saved up front, so a browser without WebGPU never downloads it.
   - The GPU device is made from that checked adapter and handed to onnxruntime-web
     (`env.webgpu.adapter`, and the device in every session's WebGPU execution provider options,
     `{ name: "webgpu", device }`: onnxruntime-web 1.31 picks a custom device only from there), so
@@ -183,11 +186,12 @@ accelerator.
     from the start.
 - **Each model.** The card finder and the art model go through `recognizer.ts`'s
   `extras.accelerate`; the look model through `look.worker.ts`. Each gets its WASM session as
-  before, then a WebGPU one. The WebGPU session is kept only if it passes the parity check.
-- **CPU only, or no adapter.** Nothing more downloads or compiles, and the WASM session runs as
+  before, then a WebGPU one. The WebGPU session is kept only if it passes both the parity check and
+  the speed gate (`slowerThanCpu`).
+- **Off, or no adapter.** Nothing more downloads or compiles, and the WASM session runs as
   before. Single-threaded WASM stays the zero-download fallback in every case.
 - **What the server is told.** The device says `webgpu` in `GET /api/scan/bundle?can=` only when
-  it hasn't chosen CPU only and a hardware adapter is there (`artClient.bundleCan`).
+  opted in and a hardware adapter is there (`artClient.bundleCan`).
 - **Part on the CPU.** onnxruntime-web would quietly run operators its WebGPU backend lacks on its
   CPU. Each graph is compiled first with that fallback off (`session.disable_cpu_ep_fallback`), so
   `onnxruntime-web-webgpu` means all of it runs on the GPU. A graph that needs the CPU for part is
@@ -205,7 +209,9 @@ accelerator.
 - **Safari 26 on iOS, iPadOS and macOS:** on by default.
 
 On iOS, WebKit gives a page much less GPU memory than a native app. That is why device loss is
-handled as a demotion, not an error. None of this is measured on a phone yet.
+handled as a demotion, not an error. On Bryan's Pixel 11 Pro (14 Dec 2026), all three default `.onnx`
+models fell back to `webgpu+cpu` (adding ~25 s startup compile/hash overhead, thermal throttling,
+and 3.2× slower hold-and-read `locateMs`), motivating the opt-in toggle and speed gate.
 
 ## The server: what a device can run
 

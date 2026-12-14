@@ -14,5 +14,9 @@ public class MainActivity extends BridgeActivity {
         // Before the bridge reads its server path: drop a web build that never started.
         UpdaterPlugin.recoverOnLaunch(this);
         super.onCreate(savedInstanceState);
+        // Allow scanner Web Audio chimes without an extra tap when opening /scan directly.
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
+        }
     }
 }

@@ -35,7 +35,7 @@ import {
   type WireFrame,
 } from "./look";
 import { cachedFile } from "./scanCache";
-import { accelerate, CPU_ONLY_REASON, ENGINE_WASM, ENGINE_WEBGPU, textured, type AccelReport, type SessionLike } from "./accel";
+import { accelerate, ENGINE_WASM, ENGINE_WEBGPU, GPU_OFF_REASON, textured, type AccelReport, type SessionLike } from "./accel";
 import { loadGpuOrt } from "./gpuRuntime";
 
 ort.env.wasm.wasmPaths = { wasm: wasmUrl };
@@ -64,6 +64,16 @@ const SERVER_WAIT_MS = 400;
 
 let model: { session: LookSession; key: string; accel: AccelReport } | null = null;
 let loading: Promise<void> | null = null;
+/**
+ * Serialize ONNX Runtime `embedLook` calls in FIFO order so parallel Scryfall fetches (`AT_ONCE`)
+ * never invoke `session.run()` concurrently ("Session already started" in JSEP/WebGPU).
+ */
+let embedQueue: Promise<unknown> = Promise.resolve();
+function runEmbed<T>(fn: () => Promise<T>): Promise<T> {
+  const next = embedQueue.then(fn, fn);
+  embedQueue = next.catch(() => undefined);
+  return next;
+}
 const runs = new Map<number, AbortController>();
 const keys = new Map<string, LookEmbedding>();
 /** Each look's wait for the server's answer, by look id: settled by a "keys" message, or empty when the look ends. */
@@ -80,11 +90,11 @@ function lookWarm(): Record<string, unknown> {
   };
 }
 
-/** The look model's session: WASM, with a GPU tier unless this device chose "CPU only", where it agrees (accel.ts). */
+/** The look model's session: WASM, with a GPU tier when opted in in Scan settings, where it agrees (accel.ts). */
 async function sessionOf(graph: Uint8Array, gpu: boolean): Promise<{ session: LookSession; accel: AccelReport }> {
   const cpu = await ort.InferenceSession.create(graph, { executionProviders: ["wasm"], graphOptimizationLevel: "all" });
   let g = null;
-  let skipped = CPU_ONLY_REASON;
+  let skipped = GPU_OFF_REASON;
   if (gpu) {
     try {
       g = await loadGpuOrt();
@@ -195,12 +205,15 @@ async function key(m: { session: LookSession; key: string }, c: LookCandidate, t
 async function make(m: { session: LookSession; key: string }, c: LookCandidate, times: Times, signal?: AbortSignal): Promise<LookEmbedding> {
   const { pixels, fetchMs, decodeMs } = await picture(c.url, signal);
   if (signal?.aborted) throw new Error("The server's vector came first");
-  const t2 = performance.now();
-  const e = await embedLook(m.session, Tensor, { width: pixels.width, height: pixels.height, data: pixels.data }, cornersOf(pixels.width, pixels.height));
   times.fetchMs += fetchMs;
   times.decodeMs += decodeMs;
-  times.embedMs += performance.now() - t2;
-  return e;
+  return runEmbed(async () => {
+    if (signal?.aborted) throw new Error("The server's vector came first");
+    const t2 = performance.now();
+    const e = await embedLook(m.session, Tensor, { width: pixels.width, height: pixels.height, data: pixels.data }, cornersOf(pixels.width, pixels.height));
+    times.embedMs += performance.now() - t2;
+    return e;
+  });
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -232,12 +245,12 @@ async function time(id: number, url: string, frame: WireFrame | null) {
     if (!m) throw new Error("No look model is loaded");
     const { pixels, fetchMs, decodeMs } = await picture(url);
     const t0 = performance.now();
-    await embedLook(m.session, Tensor, { width: pixels.width, height: pixels.height, data: pixels.data }, cornersOf(pixels.width, pixels.height));
+    await runEmbed(() => embedLook(m.session, Tensor, { width: pixels.width, height: pixels.height, data: pixels.data }, cornersOf(pixels.width, pixels.height)));
     const pictureMs = performance.now() - t0;
     let frameMs: number | null = null;
     if (frame) {
       const t1 = performance.now();
-      await embedLook(m.session, Tensor, { width: frame.width, height: frame.height, data: new Uint8ClampedArray(frame.buffer) }, frame.quad);
+      await runEmbed(() => embedLook(m.session, Tensor, { width: frame.width, height: frame.height, data: new Uint8ClampedArray(frame.buffer) }, frame.quad));
       frameMs = performance.now() - t1;
     }
     reply({ type: "timed", id, error: null, fetchMs, decodeMs, pictureMs, frameMs });
@@ -279,7 +292,12 @@ async function look(id: number, frames: Extract<LookWorkerRequest, { type: "look
     const seen: LookEmbedding[] = [];
     for (const f of frames) {
       if (stop.signal.aborted) break;
-      seen.push(await embedLook(m.session, Tensor, { width: f.width, height: f.height, data: new Uint8ClampedArray(f.buffer) }, f.quad));
+      seen.push(
+        await runEmbed(() => {
+          if (stop.signal.aborted) throw new Error("The look was stopped");
+          return embedLook(m.session, Tensor, { width: f.width, height: f.height, data: new Uint8ClampedArray(f.buffer) }, f.quad);
+        }),
+      );
     }
     const query = meanEmbedding(seen);
     if (!query) throw new Error("The look was stopped");

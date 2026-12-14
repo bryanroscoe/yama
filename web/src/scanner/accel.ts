@@ -1,20 +1,21 @@
 // Where the scanner's models run, and the GPU tier in the browser (docs/plans/scanner-hardware-accel.md).
 //
 // The web scanner runs its models with onnxruntime-web's WASM build on one thread: built into Yama,
-// nothing more to download, and the same answer everywhere. Unless a device chose "CPU only" (Scan
-// settings, Models), wherever the browser exposes a real hardware WebGPU adapter (not a software
-// fallback such as SwiftShader) the card finder, the art model and the look model also get a WebGPU
-// session (gpuRuntime.ts: onnxruntime-web's WebGPU build, its runtime fetched once, pinned by
-// SHA-256, on a device made from that verified adapter). Nothing is trusted because it compiled:
-// each GPU session runs a warm-up on a made-up input beside the WASM one and runs only when every
-// output is a number and agrees with the CPU's: an embedding within the parity floor (cosine 0.99),
-// the card finder's corners, direction, centre and size each within a few hundredths of the CPU's
-// scale. A GPU session that later fails (the device lost, even mid-run, out of memory on iOS
-// Safari's WebKit) or gives anything but numbers hands that run and every later one back to WASM,
-// which stays loaded for that, and the worker says so at once. Every tensor made for or got from
-// the GPU session is disposed, on every path, including a run's late outputs after the device's
-// loss ended the wait for them. A session WebGPU took only part of is kept only if its warm-up, with
-// the device to itself, gave the GPU work (`computePasses`); otherwise it isn't a GPU session.
+// nothing more to download, and the same answer everywhere. When a device opts in ("Try the GPU
+// in the browser" in Scan settings, Models), wherever the browser exposes a real hardware WebGPU
+// adapter (not a software fallback such as SwiftShader) the card finder, the art model and the look
+// model also get a WebGPU session (gpuRuntime.ts: onnxruntime-web's WebGPU build, its runtime
+// fetched once, pinned by SHA-256, on a device made from that verified adapter). Nothing is trusted
+// because it compiled: each GPU session runs a warm-up on a made-up input beside the WASM one and
+// runs only when every output is a number, agrees with the CPU's (cosine >= PARITY_FLOAT/INT8 or
+// card finder geometry within tolerances), and is actually faster than the CPU (especially for
+// partial `webgpu+cpu` sessions, which pay dynamic-shape and readback overhead on real frames). A
+// GPU session that later fails (the device lost, even mid-run, out of memory on iOS Safari's
+// WebKit) or gives anything but numbers hands that run and every later one back to WASM, which stays
+// loaded for that, and the worker says so at once. Every tensor made for or got from the GPU session
+// is disposed, on every path, including a run's late outputs after the device's loss ended the wait
+// for them. A session WebGPU took only part of is kept only if its warm-up, with the device to
+// itself, gave the GPU work (`computePasses`); otherwise it isn't a GPU session.
 //
 // The report has the Android app's shape (AcceleratorStatus.java, nativeCamera.ts): the tier running
 // (`gpu` or `cpu`; the app adds `npu`), the engine, the vendor, and every tier tried with why not.
@@ -54,33 +55,33 @@ export const PARITY_FLOAT = 0.99;
 export const PARITY_INT8 = 0.97;
 
 /**
- * This device's choice of where the scanner's models run: tried on the GPU by default (checked
- * against the CPU, the CPU taking over if it fails), or `cpu`, "CPU only" in Scan settings.
+ * This device's choice of where the scanner's models run: CPU by default, or `"on"` when the device
+ * opted in to trying WebGPU in Scan settings.
  */
 export const GPU_KEY = "yama.scan.gpu";
-const CPU_ONLY = "cpu";
+const GPU_ON = "on";
 
-/** Whether this device tries the GPU (the default), rather than having chosen "CPU only". */
+/** Whether this device opted in to trying the GPU (off by default). */
 export function savedGpu(): boolean {
   try {
-    return localStorage.getItem(GPU_KEY) !== CPU_ONLY;
+    return localStorage.getItem(GPU_KEY) === GPU_ON;
   } catch {
-    return true;
+    return false;
   }
 }
 
-/** Try the GPU (`true`, the default), or run on the CPU only. */
+/** Try the GPU (`true`), or run on the CPU only (`false`, the default). */
 export function saveGpu(on: boolean) {
   try {
-    if (on) localStorage.removeItem(GPU_KEY);
-    else localStorage.setItem(GPU_KEY, CPU_ONLY);
+    if (on) localStorage.setItem(GPU_KEY, GPU_ON);
+    else localStorage.removeItem(GPU_KEY);
   } catch {
     /* storage off: the default stands */
   }
 }
 
-/** Why the GPU wasn't tried on a device that chose "CPU only". */
-export const CPU_ONLY_REASON = "CPU only in Scan settings";
+/** Why the GPU wasn't tried on a device where WebGPU isn't enabled. */
+export const GPU_OFF_REASON = "off in Scan settings";
 
 /** The parts of WebGPU's adapter this reads (browsers differ in which they have). */
 export interface AdapterLike {
@@ -329,6 +330,8 @@ class Accelerated implements SessionLike {
   readonly inputNames: readonly string[];
   readonly outputNames?: readonly string[];
   private gpu: SessionLike | null;
+  private inFlight = 0;
+  private pendingRelease: SessionLike | null = null;
 
   constructor(
     private readonly cpu: SessionLike,
@@ -346,6 +349,14 @@ class Accelerated implements SessionLike {
     lost.catch((e: unknown) => this.demote(lostWords(messageOf(e))));
   }
 
+  private finishFlight(g: SessionLike) {
+    this.inFlight = Math.max(0, this.inFlight - 1);
+    if (this.inFlight === 0 && this.pendingRelease === g) {
+      this.pendingRelease = null;
+      void g.release?.().catch(() => undefined);
+    }
+  }
+
   async run(feeds: Record<string, unknown>): Promise<Record<string, TensorLike>> {
     const g = this.gpu;
     if (g) {
@@ -354,6 +365,8 @@ class Accelerated implements SessionLike {
       let out: Record<string, TensorLike> | null = null;
       let running: Promise<Record<string, TensorLike>> | null = null;
       let race: Promise<Record<string, TensorLike>> | null = null;
+      let detached = false;
+      this.inFlight += 1;
       try {
         // A warm-up counting what its session gives the GPU has the device to itself.
         while (gpuAlone) await Promise.race([gpuAlone, this.lost]);
@@ -374,19 +387,23 @@ class Accelerated implements SessionLike {
         why = `gave ${bad} while running`;
       } catch (e) {
         why = e instanceof GpuLost ? lostWords(e.message) : `failed while running: ${messageOf(e)}`;
-        // What a run cut short by the loss hands back later still goes.
-        if (e instanceof GpuLost) running?.then(disposeAll, () => undefined);
+        // What a run cut short by the loss hands back later still goes, and release waits until it settles.
+        if (e instanceof GpuLost && running) {
+          detached = true;
+          running.then(disposeAll, () => undefined).finally(() => this.finishFlight(g));
+        }
       } finally {
         if (race) gpuRuns.delete(race);
         disposeAll(handed);
         disposeAll(out);
+        if (!detached) this.finishFlight(g);
       }
       this.demote(why);
     }
     return this.cpu.run(feeds);
   }
 
-  /** Hand every later run to the CPU, for good, and say why. */
+  /** Hand every later run to the CPU, for good, and say why. Defer release if a run is still in flight. */
   demote(why: string) {
     const g = this.gpu;
     if (!g) return;
@@ -394,7 +411,8 @@ class Accelerated implements SessionLike {
     this.report.tried.push({ tier: "gpu", engine: this.report.engine, ok: false, reason: why });
     this.report.active = "cpu";
     this.report.engine = ENGINE_WASM;
-    void g.release?.().catch(() => undefined);
+    if (this.inFlight === 0) void g.release?.().catch(() => undefined);
+    else this.pendingRelease = g;
     try {
       this.onChange?.(this.report);
     } catch {
@@ -405,7 +423,10 @@ class Accelerated implements SessionLike {
   async release() {
     const g = this.gpu;
     this.gpu = null;
-    await g?.release?.().catch(() => undefined);
+    if (g) {
+      if (this.inFlight === 0) await g.release?.().catch(() => undefined);
+      else this.pendingRelease = g;
+    }
     await this.cpu.release?.();
   }
 }
@@ -464,13 +485,27 @@ async function warmRun(
 
 const round1 = (ms: number) => Math.round(ms * 10) / 10;
 
+const SPEED_FLOOR_MS = 1;
+const PART_SPEEDUP = 0.8;
+
+/**
+ * Why an accelerated warm run shouldn't replace the CPU, or null when it's fast enough: any
+ * session slower than CPU is rejected, and partial `webgpu+cpu` sessions must beat CPU by at least
+ * 20% to pay for their dynamic-shape and CPU↔GPU readback overhead on real frames.
+ */
+export function slowerThanCpu(cpuMs: number, accMs: number, partOnCpu = false): string | null {
+  if (cpuMs < SPEED_FLOOR_MS) return null;
+  if (accMs > cpuMs) return `slower than the CPU (${round1(accMs)} ms vs ${round1(cpuMs)} ms)`;
+  if (partOnCpu && accMs > cpuMs * PART_SPEEDUP) return `barely faster than the CPU (${round1(accMs)} ms vs ${round1(cpuMs)} ms) while running partly on the CPU`;
+  return null;
+}
+
 /**
  * The session a model of the web scanner runs with, and where it runs. With no GPU (`gpu` null:
- * "CPU only", or no hardware adapter, or its runtime didn't load: `skipped` says which) the CPU's
- * session as it is, at no cost. With one, the graph compiled for the GPU too, both warmed on
- * `warm`, and the GPU's kept only if it agrees with the CPU: within `floor` (a cosine), or with
- * `geometry` (the card finder) every value within the geometry tolerances. `onChange` hears the
- * report each time it changes later (a GPU session that failed and handed back to the CPU).
+ * off in Scan settings, or no hardware adapter, or its runtime didn't load: `skipped` says which)
+ * the CPU's session as it is, at no cost. With one, the graph compiled for the GPU too, both
+ * warmed on `warm`, and the GPU's kept only if it agrees with the CPU (within `floor` or `geometry`)
+ * and isn't slower than the CPU. `onChange` hears the report each time it changes later.
  */
 export async function accelerate(opts: {
   cpu: SessionLike;
@@ -488,7 +523,7 @@ export async function accelerate(opts: {
   const clock = opts.clock ?? now;
   const report: AccelReport = { active: "cpu", engine: ENGINE_WASM, vendor: gpu?.vendor ?? null, tried: [] };
   if (!gpu) {
-    report.tried.push({ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: opts.skipped ?? CPU_ONLY_REASON }, { tier: "cpu", engine: ENGINE_WASM, ok: true });
+    report.tried.push({ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: opts.skipped ?? GPU_OFF_REASON }, { tier: "cpu", engine: ENGINE_WASM, ok: true });
     return { session: cpu, report };
   }
   const want = await warmRun(cpu, opts.warm, clock);
@@ -521,7 +556,12 @@ export async function accelerate(opts: {
     // A device already lost (before anything listened) can still finish a run: it isn't used.
     const gone = lost.why();
     if (gone != null) throw new GpuLost(gone);
-    const why = g.partOnCpu && passes == null ? UNCHECKED_PART : g.partOnCpu && passes === 0 ? NONE_ON_GPU : disagreement(want.values, got.values, opts.floor ?? PARITY_FLOAT, opts.geometry === true);
+    const why =
+      g.partOnCpu && passes == null
+        ? UNCHECKED_PART
+        : g.partOnCpu && passes === 0
+          ? NONE_ON_GPU
+          : (disagreement(want.values, got.values, opts.floor ?? PARITY_FLOAT, opts.geometry === true) ?? slowerThanCpu(want.ms, got.ms, !!g.partOnCpu));
     if (why) {
       report.tried.push({ tier: "gpu", engine, ok: false, ms: round1(got.ms), reason: why });
     } else {

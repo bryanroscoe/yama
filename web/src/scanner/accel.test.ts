@@ -3,12 +3,12 @@ import {
   accelerate,
   accelLine,
   cosine,
-  CPU_ONLY_REASON,
   disagreement,
   ENGINE_WASM,
   ENGINE_WEBGPU,
   ENGINE_WEBGPU_PART,
   GPU_KEY,
+  GPU_OFF_REASON,
   NONE_ON_GPU,
   UNCHECKED_PART,
   hardwareAdapter,
@@ -18,6 +18,7 @@ import {
   PARITY_INT8,
   saveGpu,
   savedGpu,
+  slowerThanCpu,
   textured,
   type AccelReport,
   type GpuOrt,
@@ -433,6 +434,45 @@ describe("a lost GPU device", () => {
     expect(changes[0]!.active).toBe("cpu");
   });
 
+  it("waits to release the GPU session until an in-flight run cut short by device loss settles", async () => {
+    GpuTensor.live.clear();
+    const g = Object.assign(gpuSession(three), {
+      released: false,
+      async release() {
+        this.released = true;
+      },
+    });
+    const build = gpuBuild(g);
+    let resolveLate!: (out: Record<string, TensorLike>) => void;
+    const baseRun = g.run.bind(g);
+    g.run = async (f) => {
+      if (g.runs + 1 === 3) {
+        g.runs += 1;
+        return new Promise<Record<string, TensorLike>>((resolve) => {
+          resolveLate = resolve;
+        });
+      }
+      return baseRun(f);
+    };
+    const { session: s, report } = await accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: build, graph: new Uint8Array(), warm: warm2 });
+    expect(report.active).toBe("gpu");
+    const running = s.run(warm2);
+    await settle();
+    build.lose("device lost mid-run");
+    const out = await running;
+    expect(Array.from(out.a!.data as Float32Array)).toEqual([1, 2, 3, 4]);
+    expect(report.active).toBe("cpu");
+    // Must not release while run #3 is still executing.
+    expect(g.released).toBe(false);
+    // Once the in-flight run settles, late outputs are disposed and release runs.
+    const lateTensor = new GpuTensor("float32", Float32Array.from([9]), [1]);
+    resolveLate({ a: lateTensor });
+    await settle();
+    await settle();
+    expect(g.released).toBe(true);
+    expect(GpuTensor.live.size).toBe(0);
+  });
+
   it("counts a loss that came before anything listened: the GPU isn't used", async () => {
     const { session: s, report } = await accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: gpuBuild(gpuSession(three), { lostAlready: "device destroyed" }), graph: new Uint8Array(), warm: warm2 });
     expect(report.active).toBe("cpu");
@@ -546,27 +586,83 @@ describe("where the GPU runs", () => {
     expect(report.tried[0]!.reason).toBe(NONE_ON_GPU);
   });
 
-  it("tries the GPU by default, and CPU only is a device's explicit choice", () => {
+  it("is off by default, and opting in remembers it on this device", () => {
     const store = new Map<string, string>();
     vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) });
     try {
-      expect(savedGpu()).toBe(true);
-      // The old opt-in's "on" is the default now.
-      store.set(GPU_KEY, "on");
-      expect(savedGpu()).toBe(true);
-      saveGpu(false);
-      expect(store.get(GPU_KEY)).toBe("cpu");
+      expect(savedGpu()).toBe(false);
+      // Legacy "cpu" or any non-"on" value stays off.
+      store.set(GPU_KEY, "cpu");
       expect(savedGpu()).toBe(false);
       saveGpu(true);
-      expect(store.has(GPU_KEY)).toBe(false);
+      expect(store.get(GPU_KEY)).toBe("on");
       expect(savedGpu()).toBe(true);
+      saveGpu(false);
+      expect(store.has(GPU_KEY)).toBe(false);
+      expect(savedGpu()).toBe(false);
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
-  it("says CPU only when that's the device's choice", async () => {
+  it("says off in Scan settings when that's the device's choice", async () => {
     const { report } = await accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: null, graph: new Uint8Array(), warm: warm2 });
-    expect(report.tried[0]!.reason).toBe(CPU_ONLY_REASON);
+    expect(report.tried[0]!.reason).toBe(GPU_OFF_REASON);
+  });
+
+  it("rejects WebGPU when its warm run is slower than the CPU, or partial webgpu+cpu is barely faster", async () => {
+    expect(slowerThanCpu(20, 45, false)).toBe("slower than the CPU (45 ms vs 20 ms)");
+    expect(slowerThanCpu(20, 18, true)).toBe("barely faster than the CPU (18 ms vs 20 ms) while running partly on the CPU");
+    expect(slowerThanCpu(20, 12, true)).toBeNull();
+    expect(slowerThanCpu(0.5, 5, false)).toBeNull();
+
+    const stampClock = (stamps: number[]) => {
+      let i = 0;
+      return () => stamps[i++]!;
+    };
+
+    const slowGpu = Object.assign(gpuSession(three), { released: false, async release() { this.released = true; } });
+    const slowRes = await accelerate({
+      cpu: cpuSession(three),
+      cpuTensor: FakeTensor as never,
+      gpu: gpuBuild(slowGpu),
+      graph: new Uint8Array(),
+      warm: warm2,
+      clock: stampClock([0, 20, 100, 145]),
+    });
+    expect(slowRes.report.active).toBe("cpu");
+    expect(slowRes.report.tried[0]).toMatchObject({ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, ms: 45, reason: "slower than the CPU (45 ms vs 20 ms)" });
+    expect(slowGpu.released).toBe(true);
+
+    const marginalPart = partly(3);
+    const marginalRes = await accelerate({
+      cpu: cpuSession(three),
+      cpuTensor: FakeTensor as never,
+      gpu: gpuBuild(marginalPart),
+      graph: new Uint8Array(),
+      warm: warm2,
+      clock: stampClock([0, 20, 100, 118]),
+    });
+    expect(marginalRes.report.active).toBe("cpu");
+    expect(marginalRes.report.tried[0]).toMatchObject({
+      tier: "gpu",
+      engine: ENGINE_WEBGPU_PART,
+      ok: false,
+      ms: 18,
+      reason: "barely faster than the CPU (18 ms vs 20 ms) while running partly on the CPU",
+    });
+    expect(marginalPart.released).toBe(true);
+
+    const fastPart = partly(3);
+    const fastRes = await accelerate({
+      cpu: cpuSession(three),
+      cpuTensor: FakeTensor as never,
+      gpu: gpuBuild(fastPart),
+      graph: new Uint8Array(),
+      warm: warm2,
+      clock: stampClock([0, 20, 100, 110]),
+    });
+    expect(fastRes.report.active).toBe("gpu");
+    expect(fastRes.report.engine).toBe(ENGINE_WEBGPU_PART);
   });
 });

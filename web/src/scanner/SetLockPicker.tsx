@@ -39,7 +39,7 @@ export function SetLockPicker({ codes, loading, onChange, onClose }: { codes: st
   return (
     <div className="scan-step scan-lock-picker">
       <p>
-        <strong>Scan only these sets.</strong> The scanner matches their cards first and files that set's printing, with no corner to read. A card from anywhere else is shown as such, and you say whether it's from another set.
+        The scanner matches their cards first and files that set's printing, with no corner to read. A card from anywhere else is shown as such, and you say whether it's from another set.
       </p>
       {codes.length > 0 && (
         <ul className="scan-lock-chosen">
@@ -55,6 +55,21 @@ export function SetLockPicker({ codes, loading, onChange, onClose }: { codes: st
           ))}
         </ul>
       )}
+      <div className="scan-other-ways">
+        <Button variant="primary" onClick={onClose}>
+          {codes.length ? "Scan these sets" : "Scan any set"}
+        </Button>
+        {codes.length > 0 && (
+          <Button
+            onClick={() => {
+              onChange([]);
+              onClose();
+            }}
+          >
+            Any set
+          </Button>
+        )}
+      </div>
       {loading && <Loading className="scan-note">Getting the set's cards…</Loading>}
       <ErrorText error={error} />
       {!full && (
@@ -88,12 +103,6 @@ export function SetLockPicker({ codes, loading, onChange, onClose }: { codes: st
         </div>
       )}
       {full && <p className="scan-note">That's {MAX_LOCKED} sets, the most at once.</p>}
-      <div className="scan-other-ways">
-        <Button variant="primary" onClick={onClose}>
-          {codes.length ? "Scan these sets" : "Scan any set"}
-        </Button>
-        {codes.length > 0 && <Button onClick={() => onChange([])}>Any set</Button>}
-      </div>
     </div>
   );
 }

@@ -367,6 +367,7 @@ async function startRecognizer(
   /** The frames the art worker kept of artwork `index`, as they are when this is asked. */
   const keptFrames = (index: number): Promise<WireFrame[]> => {
     if (disposed) return Promise.reject(new Error("The scanner is closed"));
+    if (workerFailed) return Promise.reject(new Error(workerFailed));
     const fid = nextId++;
     return new Promise<WireFrame[]>((resolve) => {
       framing.set(fid, resolve);
@@ -455,13 +456,14 @@ async function startRecognizer(
       }
       lookNow = "off";
       lookFile = null;
-      worker.postMessage({ type: "keep-frames", on: false } satisfies ArtWorkerRequest);
+      if (!disposed && !workerFailed) worker.postMessage({ type: "keep-frames", on: false } satisfies ArtWorkerRequest);
     };
     lookWorker = w;
     return w;
   };
   let nextId = 1;
   let disposed = false;
+  let workerFailed: string | null = null;
   let now = art;
   /** The card finder running: the one chosen when it started (Scan settings may switch it later). */
   let finder = detector;
@@ -586,12 +588,15 @@ async function startRecognizer(
     else p?.reject(new Error(m.message));
   };
   worker.onerror = (e) => {
-    for (const p of pending.values()) p.reject(new Error(e.message || "The card recognizer stopped"));
+    const why = e.message || "The card recognizer stopped";
+    workerFailed = why;
+    for (const p of pending.values()) p.reject(new Error(why));
     pending.clear();
     seeing.clear();
-    for (const p of locating.values()) p.reject(new Error(e.message || "The card recognizer stopped"));
+    remotes.clear();
+    for (const p of locating.values()) p.reject(new Error(why));
     locating.clear();
-    for (const p of embedding.values()) p(e.message || "The card recognizer stopped");
+    for (const p of embedding.values()) p(why);
     embedding.clear();
     for (const p of framing.values()) p([]);
     framing.clear();
@@ -610,10 +615,12 @@ async function startRecognizer(
     },
     useArt(option) {
       if (disposed) return Promise.reject(new Error("The scanner is closed"));
+      if (workerFailed) return Promise.reject(new Error(workerFailed));
       if (!option.file) return Promise.reject(new Error(`${option.label} has no model file`));
       const next = { id: option.id, file: option.file, bytes: option.bytes ?? 0 };
       const run = () => {
         if (disposed) return Promise.reject(new Error("The scanner is closed"));
+        if (workerFailed) return Promise.reject(new Error(workerFailed));
         if (next.file === now.file) return Promise.resolve();
         const id = nextId++;
         return new Promise<void>((resolve, reject) => {
@@ -741,10 +748,12 @@ async function startRecognizer(
     },
     useDetector(option) {
       if (disposed) return Promise.reject(new Error("The scanner is closed"));
+      if (workerFailed) return Promise.reject(new Error(workerFailed));
       if (!option.file) return Promise.reject(new Error(`${option.label} has no model file`));
       const next = { id: option.id, file: option.file, bytes: option.bytes ?? 0 };
       const run = () => {
         if (disposed) return Promise.reject(new Error("The scanner is closed"));
+        if (workerFailed) return Promise.reject(new Error(workerFailed));
         if (next.file === finder.file) return Promise.resolve();
         const id = nextId++;
         return new Promise<void>((resolve, reject) => {
@@ -762,6 +771,7 @@ async function startRecognizer(
     },
     locate(image, handed) {
       if (disposed) return Promise.reject(new Error("The scanner is closed"));
+      if (workerFailed) return Promise.reject(new Error(workerFailed));
       const id = nextId++;
       const { width, height } = image;
       const buffer = image.data.buffer as ArrayBuffer;
@@ -772,6 +782,7 @@ async function startRecognizer(
     },
     matchAt(image, handed, opts) {
       if (disposed) return Promise.reject(new Error("The scanner is closed"));
+      if (workerFailed) return Promise.reject(new Error(workerFailed));
       const id = nextId++;
       const buffer = image.data.buffer as ArrayBuffer;
       if (opts?.remote) remotes.set(id, opts.remote);
@@ -791,6 +802,7 @@ async function startRecognizer(
     },
     identify(image, onSeen, at) {
       if (disposed) return Promise.reject(new Error("The scanner is closed"));
+      if (workerFailed) return Promise.reject(new Error(workerFailed));
       const id = nextId++;
       if (onSeen) seeing.set(id, onSeen);
       const buffer = image.data.buffer as ArrayBuffer;

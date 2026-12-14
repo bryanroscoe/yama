@@ -51,8 +51,8 @@ describe("the switch for the card finder in the app", () => {
   });
 });
 
-describe("CPU only", () => {
-  it("is unticked by default (the GPU is tried), says where each model runs, and ticking it asks for the CPU", () => {
+describe("Try the GPU in the browser", () => {
+  it("is unchecked when off, says where each model runs, and checking opts in", () => {
     const changes: boolean[] = [];
     const render = (on: boolean) =>
       act(() =>
@@ -69,17 +69,17 @@ describe("CPU only", () => {
           />,
         ),
       );
-    render(true);
-    const box = host.querySelector<HTMLInputElement>("#scan-cpu-only")!;
-    expect(box.checked).toBe(false);
-    expect(host.textContent).toContain("CPU only");
-    expect(host.textContent).toContain("tries the card finder, art model and printing look on the GPU");
-    act(() => box.click());
-    expect(changes).toEqual([false]);
     render(false);
-    expect(host.querySelector<HTMLInputElement>("#scan-cpu-only")!.checked).toBe(true);
+    const box = host.querySelector<HTMLInputElement>("#scan-gpu")!;
+    expect(box.checked).toBe(false);
+    expect(host.textContent).toContain("Try the GPU in the browser (WebGPU)");
     expect(host.textContent).toContain("every model runs on the CPU");
-    act(() => host.querySelector<HTMLInputElement>("#scan-cpu-only")!.click());
-    expect(changes).toEqual([false, true]);
+    act(() => box.click());
+    expect(changes).toEqual([true]);
+    render(true);
+    expect(host.querySelector<HTMLInputElement>("#scan-gpu")!.checked).toBe(true);
+    expect(host.textContent).toContain("tries the card finder, art model and printing look on this browser's GPU");
+    act(() => host.querySelector<HTMLInputElement>("#scan-gpu")!.click());
+    expect(changes).toEqual([true, false]);
   });
 });

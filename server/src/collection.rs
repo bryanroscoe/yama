@@ -29,6 +29,7 @@ use sqlx::{Sqlite, SqlitePool, Transaction};
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/collection", get(list_items))
+        .route("/api/collection/recent", get(recent_adds))
         .route("/api/collection/summary", get(summary))
         .route("/api/collection/ops", post(apply_ops))
         .route("/api/collection/export.csv", get(export_csv))
@@ -823,6 +824,359 @@ async fn list_items(
         q = q.bind(format!("%{}%", text.trim()));
     }
     Ok(Json(q.fetch_all(&st.pool).await?))
+}
+
+#[derive(Deserialize)]
+struct RecentParams {
+    limit: Option<usize>,
+}
+
+/// One recent add to the collection (from the scanner or card sheet), resolved to its current live
+/// row and folder after any later moves, splits, or merges.
+#[derive(Serialize)]
+pub struct RecentAdd {
+    pub op_id: String,
+    pub applied_at: String,
+    pub item_id: String,
+    pub scryfall_id: String,
+    pub oracle_id: Option<String>,
+    pub name: Option<String>,
+    pub set_code: Option<String>,
+    pub set_name: Option<String>,
+    pub collector_number: Option<String>,
+    pub image_small: Option<String>,
+    pub qty: i64,
+    pub condition: String,
+    pub finish: String,
+    pub lang: String,
+    pub altered: bool,
+    pub signed: bool,
+    pub misprint: bool,
+    pub proxy: bool,
+    pub container_id: Option<String>,
+    pub container_name: Option<String>,
+    pub unit_price_usd: Option<f64>,
+    pub price_date: Option<String>,
+    #[serde(flatten)]
+    pub treatment: crate::cards::treatment::Treatment,
+}
+
+#[derive(sqlx::FromRow, Clone)]
+struct LiveRecentRow {
+    id: String,
+    scryfall_id: String,
+    qty: i64,
+    condition: String,
+    finish: String,
+    lang: String,
+    altered: bool,
+    signed: bool,
+    misprint: bool,
+    proxy: bool,
+    container_id: Option<String>,
+    container_name: Option<String>,
+    oracle_id: Option<String>,
+    name: Option<String>,
+    set_code: Option<String>,
+    set_name: Option<String>,
+    collector_number: Option<String>,
+    image_small: Option<String>,
+    unit_price_usd: Option<f64>,
+    price_date: Option<String>,
+    #[sqlx(flatten)]
+    treatment: crate::cards::treatment::Treatment,
+}
+
+type CardCopyKey = (String, String, String, String, bool, bool, bool, bool);
+type RowKey = (String, String, String, String, bool, bool, bool, bool, Option<String>);
+
+fn card_copy_key(
+    scryfall_id: &str,
+    condition: &str,
+    finish: &str,
+    lang: &str,
+    altered: bool,
+    signed: bool,
+    misprint: bool,
+    proxy: bool,
+) -> CardCopyKey {
+    (
+        scryfall_id.to_string(),
+        condition.to_string(),
+        finish.to_string(),
+        lang.to_string(),
+        altered,
+        signed,
+        misprint,
+        proxy,
+    )
+}
+
+fn row_key_from(card: &CardCopyKey, container_id: Option<&str>) -> RowKey {
+    (
+        card.0.clone(),
+        card.1.clone(),
+        card.2.clone(),
+        card.3.clone(),
+        card.4,
+        card.5,
+        card.6,
+        card.7,
+        container_id.map(str::to_string),
+    )
+}
+
+fn resolve_alias<'a>(aliases: &'a std::collections::HashMap<String, String>, id: &'a str) -> &'a str {
+    let mut cur = id;
+    for _ in 0..32 {
+        match aliases.get(cur) {
+            Some(next) if next.as_str() != cur => cur = next.as_str(),
+            _ => break,
+        }
+    }
+    cur
+}
+
+async fn recent_adds(
+    State(st): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Query(p): Query<RecentParams>,
+) -> AppResult<Json<Vec<RecentAdd>>> {
+    Ok(Json(recent_adds_for(&st.pool, &user.id, p.limit.unwrap_or(150)).await?))
+}
+
+pub(crate) async fn recent_adds_for(pool: &SqlitePool, owner: &str, limit: usize) -> AppResult<Vec<RecentAdd>> {
+    use std::collections::HashMap;
+    let limit = limit.clamp(1, 500);
+    let scan_limit = (limit * 4).clamp(200, 2000) as i64;
+
+    let ops: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT op_id, payload, applied_at
+         FROM applied_ops
+         WHERE owner_id = ?
+           AND kind IN ('add', 'adjust', 'update', 'remove')
+           AND op_id NOT LIKE 'import:%'
+           AND op_id NOT LIKE 'mythic:%'
+           AND op_id NOT LIKE 'deckbox:%'
+           AND COALESCE(device_id, '') NOT IN ('mythic-import', 'import', 'deck-box')
+         ORDER BY applied_at DESC, rowid DESC
+         LIMIT ?",
+    )
+    .bind(owner)
+    .bind(scan_limit)
+    .fetch_all(pool)
+    .await?;
+
+    let alias_rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT old_id, new_id FROM item_aliases WHERE owner_id = ?")
+            .bind(owner)
+            .fetch_all(pool)
+            .await?;
+    let aliases: HashMap<String, String> = alias_rows.into_iter().collect();
+
+    let live_rows: Vec<LiveRecentRow> = sqlx::query_as(
+        "SELECT i.id, i.scryfall_id, i.qty, i.condition, i.finish, i.lang, i.altered, i.signed,
+                i.misprint, i.proxy, i.container_id, ct.name AS container_name,
+                p.oracle_id, p.name, p.set_code, p.set_name, p.collector_number, p.image_small,
+                p.promo_types, p.frame_effects, p.border_color, p.full_art,
+                CASE i.finish WHEN 'foil' THEN ps.usd_foil WHEN 'etched' THEN ps.usd_etched ELSE ps.usd END AS unit_price_usd,
+                ps.date AS price_date
+         FROM collection_items i
+         LEFT JOIN containers ct ON ct.id = i.container_id
+         LEFT JOIN printings p ON p.scryfall_id = i.scryfall_id
+         LEFT JOIN price_latest ps ON ps.scryfall_id = i.scryfall_id
+         WHERE i.owner_id = ?",
+    )
+    .bind(owner)
+    .fetch_all(pool)
+    .await?;
+
+    let mut by_id: HashMap<String, LiveRecentRow> = HashMap::with_capacity(live_rows.len());
+    let mut remaining_by_key: HashMap<RowKey, (String, i64)> = HashMap::with_capacity(live_rows.len());
+    for row in live_rows {
+        let card = card_copy_key(
+            &row.scryfall_id,
+            &row.condition,
+            &row.finish,
+            &row.lang,
+            row.altered,
+            row.signed,
+            row.misprint,
+            row.proxy,
+        );
+        let key = row_key_from(&card, row.container_id.as_deref());
+        if row.qty > 0 {
+            remaining_by_key.insert(key, (row.id.clone(), row.qty));
+        }
+        by_id.insert(row.id.clone(), row);
+    }
+
+    let mut removed_by_key: HashMap<RowKey, i64> = HashMap::new();
+    let mut split_from: HashMap<RowKey, i64> = HashMap::new();
+    let mut moved_any: HashMap<CardCopyKey, Vec<(Option<String>, i64)>> = HashMap::new();
+    let mut out: Vec<RecentAdd> = Vec::new();
+
+    for (op_id, payload, applied_at) in ops {
+        if out.len() >= limit {
+            break;
+        }
+        let Ok(op_kind) = serde_json::from_str::<OpKind>(&payload) else {
+            continue;
+        };
+        match op_kind {
+            OpKind::Adjust { item_id, delta } if delta < 0 => {
+                let resolved = resolve_alias(&aliases, &item_id);
+                if let Some(row) = by_id.get(resolved) {
+                    let card = card_copy_key(
+                        &row.scryfall_id,
+                        &row.condition,
+                        &row.finish,
+                        &row.lang,
+                        row.altered,
+                        row.signed,
+                        row.misprint,
+                        row.proxy,
+                    );
+                    let key = row_key_from(&card, row.container_id.as_deref());
+                    *removed_by_key.entry(key).or_insert(0) += -delta;
+                }
+            }
+            OpKind::Update { item_id, container_id: Some(dest), split, .. } => {
+                let resolved = resolve_alias(&aliases, &item_id);
+                if let Some(row) = by_id.get(resolved) {
+                    let qty = split.unwrap_or(row.qty).max(0);
+                    if qty == 0 {
+                        continue;
+                    }
+                    let card = card_copy_key(
+                        &row.scryfall_id,
+                        &row.condition,
+                        &row.finish,
+                        &row.lang,
+                        row.altered,
+                        row.signed,
+                        row.misprint,
+                        row.proxy,
+                    );
+                    if row.container_id == dest {
+                        moved_any.entry(card).or_default().push((dest, qty));
+                    } else if split.is_some() {
+                        let key = row_key_from(&card, row.container_id.as_deref());
+                        *removed_by_key.entry(key.clone()).or_insert(0) += qty;
+                        *split_from.entry(key).or_insert(0) += qty;
+                        moved_any.entry(card).or_default().push((dest, qty));
+                    }
+                }
+            }
+            OpKind::Add { scryfall_id, qty, copy, container_id, .. } if qty > 0 => {
+                let card = card_copy_key(
+                    &scryfall_id,
+                    &copy.condition,
+                    &copy.finish,
+                    &copy.lang,
+                    copy.altered,
+                    copy.signed,
+                    copy.misprint,
+                    copy.proxy,
+                );
+                let key = row_key_from(&card, container_id.as_deref());
+                let rem_entry = removed_by_key.entry(key.clone()).or_insert(0);
+                let cancelled = (*rem_entry).min(qty);
+                *rem_entry -= cancelled;
+
+                let split_entry = split_from.entry(key.clone()).or_insert(0);
+                let split_moved = (*split_entry).min(cancelled);
+                *split_entry -= split_moved;
+
+                let mut left_in_place = qty - cancelled;
+                let mut allocations: Vec<(String, i64)> = Vec::new();
+                let mut push_alloc = |item_id: String, take: i64| {
+                    if let Some(existing) = allocations.iter_mut().find(|(id, _)| id == &item_id) {
+                        existing.1 += take;
+                    } else {
+                        allocations.push((item_id, take));
+                    }
+                };
+
+                if left_in_place > 0
+                    && let Some((live_id, live_rem)) = remaining_by_key.get_mut(&key)
+                    && *live_rem > 0
+                {
+                    let take = left_in_place.min(*live_rem);
+                    *live_rem -= take;
+                    left_in_place -= take;
+                    push_alloc(live_id.clone(), take);
+                }
+
+                let mut need_moved = left_in_place + split_moved;
+                if need_moved > 0
+                    && let Some(moves) = moved_any.get_mut(&card)
+                {
+                    for (dest, avail) in moves.iter_mut() {
+                        if need_moved <= 0 {
+                            break;
+                        }
+                        if *avail <= 0 {
+                            continue;
+                        }
+                        let dest_key = row_key_from(&card, dest.as_deref());
+                        if let Some((live_id, live_rem)) = remaining_by_key.get_mut(&dest_key)
+                            && *live_rem > 0
+                        {
+                            let take = need_moved.min(*avail).min(*live_rem);
+                            if take > 0 {
+                                *avail -= take;
+                                *live_rem -= take;
+                                need_moved -= take;
+                                push_alloc(live_id.clone(), take);
+                            }
+                        }
+                    }
+                }
+
+                let multiple = allocations.len() > 1;
+                for (live_id, take) in allocations {
+                    if out.len() >= limit {
+                        break;
+                    }
+                    let Some(live) = by_id.get(&live_id) else { continue };
+                    let row_op_id = if multiple {
+                        format!("{op_id}:{}", live.container_id.as_deref().unwrap_or("none"))
+                    } else {
+                        op_id.clone()
+                    };
+                    out.push(RecentAdd {
+                        op_id: row_op_id,
+                        applied_at: applied_at.clone(),
+                        item_id: live.id.clone(),
+                        scryfall_id: live.scryfall_id.clone(),
+                        oracle_id: live.oracle_id.clone(),
+                        name: live.name.clone(),
+                        set_code: live.set_code.clone(),
+                        set_name: live.set_name.clone(),
+                        collector_number: live.collector_number.clone(),
+                        image_small: live.image_small.clone(),
+                        qty: take,
+                        condition: live.condition.clone(),
+                        finish: live.finish.clone(),
+                        lang: live.lang.clone(),
+                        altered: live.altered,
+                        signed: live.signed,
+                        misprint: live.misprint,
+                        proxy: live.proxy,
+                        container_id: live.container_id.clone(),
+                        container_name: live.container_name.clone(),
+                        unit_price_usd: live.unit_price_usd,
+                        price_date: live.price_date.clone(),
+                        treatment: live.treatment.clone(),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    Ok(out)
 }
 
 /// How many real copies and proxies of each card (by oracle id) an owner has, counted in SQL
@@ -2148,5 +2502,133 @@ mod tests {
         assert_eq!(stayed, signed);
         send(&pool, serde_json::json!({"op_id": "h", "kind": "adjust", "item_id": id, "delta": -1})).await;
         assert_eq!(rows(&pool).await, vec![(2, "en".to_string(), true, false)]);
+    }
+
+    #[tokio::test]
+    async fn recent_adds_resolve_moves_exclude_undone_and_imports_and_isolate_owners() {
+        let pool = crate::db::test_pool().await;
+        user(&pool).await;
+        sqlx::query("INSERT INTO users (id, email, display_name, created_at) VALUES ('u2','b@b.c','B','now')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, finishes, updated_at)
+             VALUES
+               ('p1','o1','Arcane Signet','eoc','Edge','101','en','[\"nonfoil\",\"foil\"]','now'),
+               ('p2','o2','Sol Ring','cmd','Commander','200','en','[\"nonfoil\"]','now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd, usd_foil) VALUES ('p1','2026-12-14',1.5,3.5)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO containers (id, owner_id, kind, name, created_at) VALUES ('b1','u1','box','Box A','now'),('b2','u1','box','Box B','now'),('b3','u2','box','Other Box','now')")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        // Pre-existing older copy in None (added directly, not via recent scan) and one imported op that must stay out.
+        sqlx::query(
+            "INSERT INTO collection_items (id, owner_id, scryfall_id, qty, condition, finish, lang, altered, signed, misprint, proxy, container_id, created_at, updated_at)
+             VALUES ('old-p1','u1','p1',1,'NM','nonfoil','en',0,0,0,0,NULL,'2026-11-01T00:00:00Z','2026-11-01T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        async fn record(pool: &SqlitePool, owner: &str, op_id: &str, payload: serde_json::Value, at: &str) {
+            let mut tx = pool.begin().await.unwrap();
+            let op = Op { op_id: op_id.into(), device_id: None, op: serde_json::from_value(payload).unwrap() };
+            apply_op(&mut tx, owner, &op).await.unwrap();
+            tx.commit().await.unwrap();
+            sqlx::query("UPDATE applied_ops SET applied_at = ? WHERE owner_id = ? AND op_id = ?")
+                .bind(at)
+                .bind(owner)
+                .bind(op_id)
+                .execute(pool)
+                .await
+                .unwrap();
+        }
+
+        // 1. Bulk import add must be ignored by recent_adds_for even though it lives in collection_items.
+        record(&pool, "u1", "import:t1:0", serde_json::json!({"kind":"add","scryfall_id":"p2","qty":1,"container_id":"b1"}), "2026-12-14T10:00:00Z").await;
+
+        // 2. Scan p1 (2 copies) into None (merges into 'old-p1' -> qty 3), then undo 1 copy -> qty 2 (1 older, 1 scanned).
+        record(&pool, "u1", "scan-1", serde_json::json!({"kind":"add","scryfall_id":"p1","qty":2,"container_id":null}), "2026-12-14T10:01:00Z").await;
+        record(&pool, "u1", "undo-1", serde_json::json!({"kind":"adjust","item_id":"old-p1","delta":-1}), "2026-12-14T10:02:00Z").await;
+
+        // 3. Move that 1 remaining scanned copy None -> Box A (split: 1), leaving older copy in None; then move it Box A -> Box B (whole row).
+        record(&pool, "u1", "move-a", serde_json::json!({"kind":"update","item_id":"old-p1","container_id":"b1","split":1}), "2026-12-14T10:03:00Z").await;
+        let box_a_p1: String = sqlx::query_scalar("SELECT id FROM collection_items WHERE owner_id='u1' AND scryfall_id='p1' AND container_id='b1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        record(&pool, "u1", "move-b", serde_json::json!({"kind":"update","item_id":box_a_p1,"container_id":"b2"}), "2026-12-14T10:04:00Z").await;
+
+        // 4. Scan a second p2 directly into None (still there, newest).
+        record(&pool, "u1", "scan-2", serde_json::json!({"kind":"add","scryfall_id":"p2","qty":1,"container_id":null}), "2026-12-14T10:05:00Z").await;
+
+        // 5. Other account scans into b3 — must never appear for u1.
+        record(&pool, "u2", "u2-scan", serde_json::json!({"kind":"add","scryfall_id":"p1","qty":1,"container_id":"b3"}), "2026-12-14T10:06:00Z").await;
+
+        let recent = recent_adds_for(&pool, "u1", 50).await.unwrap();
+        assert_eq!(recent.len(), 2);
+
+        // Newest first: scan-2 (Sol Ring in None), then scan-1 (1 copy of Arcane Signet resolved to Box B).
+        assert_eq!(recent[0].op_id, "scan-2");
+        assert_eq!(recent[0].name.as_deref(), Some("Sol Ring"));
+        assert_eq!(recent[0].qty, 1);
+        assert_eq!(recent[0].container_id, None);
+
+        assert_eq!(recent[1].op_id, "scan-1");
+        assert_eq!(recent[1].name.as_deref(), Some("Arcane Signet"));
+        assert_eq!(recent[1].qty, 1);
+        assert_eq!(recent[1].container_id.as_deref(), Some("b2"));
+        assert_eq!(recent[1].container_name.as_deref(), Some("Box B"));
+        assert_eq!(recent[1].unit_price_usd, Some(1.5));
+    }
+
+    #[tokio::test]
+    async fn recent_adds_skip_older_copies_after_partial_split_and_remove() {
+        let pool = crate::db::test_pool().await;
+        user(&pool).await;
+        sqlx::query(
+            "INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, finishes, updated_at)
+             VALUES ('p1','o1','Arcane Signet','eoc','Edge','101','en','[\"nonfoil\"]','now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO containers (id, owner_id, kind, name, created_at) VALUES ('b1','u1','box','Box A','now')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO collection_items (id, owner_id, scryfall_id, qty, condition, finish, lang, altered, signed, misprint, proxy, container_id, created_at, updated_at)
+             VALUES ('old-p1','u1','p1',2,'NM','nonfoil','en',0,0,0,0,NULL,'2026-11-01T00:00:00Z','2026-11-01T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let mut tx = pool.begin().await.unwrap();
+        let add = Op { op_id: "scan-1".into(), device_id: None, op: serde_json::from_value(serde_json::json!({"kind":"add","scryfall_id":"p1","qty":1,"container_id":null})).unwrap() };
+        apply_op(&mut tx, "u1", &add).await.unwrap();
+        let mv = Op { op_id: "move-1".into(), device_id: None, op: serde_json::from_value(serde_json::json!({"kind":"update","item_id":"old-p1","container_id":"b1","split":1})).unwrap() };
+        apply_op(&mut tx, "u1", &mv).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let b1_id: String = sqlx::query_scalar("SELECT id FROM collection_items WHERE container_id = 'b1'").fetch_one(&pool).await.unwrap();
+        let mut tx = pool.begin().await.unwrap();
+        let rm = Op { op_id: "rm-1".into(), device_id: None, op: OpKind::Remove { item_id: b1_id } };
+        apply_op(&mut tx, "u1", &rm).await.unwrap();
+        tx.commit().await.unwrap();
+
+        // Both the moved copy and the removed copy are gone; the 2 pre-existing copies in None must not appear as recent scans.
+        let recent = recent_adds_for(&pool, "u1", 50).await.unwrap();
+        assert!(recent.is_empty());
     }
 }

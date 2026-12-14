@@ -3,7 +3,7 @@
 // read. A card whose art clearly isn't in the set is shown as such, and the person says whether
 // it's from another set.
 
-import { api, type Printing } from "../api";
+import { api, ApiError, type Printing } from "../api";
 import type { PoolKeys } from "./artClient";
 import type { ArtMatch } from "./recognizer";
 
@@ -31,13 +31,18 @@ export const LOCK_KEY = "yama.scan.sets";
 export const MAX_LOCKED = 4;
 
 let setsCache: Promise<ScanSet[]> | null = null;
+let knownSetCodes: Set<string> | null = null;
 export function scanSets(): Promise<ScanSet[]> {
-  setsCache ??= api<ScanSet[]>("/api/scan/sets");
+  setsCache ??= api<ScanSet[]>("/api/scan/sets").then((sets) => {
+    knownSetCodes = new Set(sets.map((s) => s.code.toLowerCase()));
+    return sets;
+  });
   setsCache.catch(() => (setsCache = null));
   return setsCache;
 }
 
 const setCache = new Map<string, Promise<LockedSet>>();
+const missingSets = new Set<string>();
 export function lockedSet(code: string): Promise<LockedSet> {
   const key = code.toLowerCase();
   let hit = setCache.get(key);
@@ -47,6 +52,23 @@ export function lockedSet(code: string): Promise<LockedSet> {
     setCache.set(key, hit);
   }
   return hit;
+}
+
+/**
+ * Look up a set's printings for proxy-cue checks, skipping set codes known not to exist (once
+ * `scanSets` has resolved) and negative-caching HTTP 404 responses so OCR noise never repeats
+ * pointless network round-trips.
+ */
+export async function setPrintingsForCue(code: string): Promise<SetPrinting[] | null> {
+  const key = code.toLowerCase();
+  if (missingSets.has(key)) return null;
+  if (knownSetCodes && !knownSetCodes.has(key)) return null;
+  try {
+    return (await lockedSet(key)).printings;
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) missingSets.add(key);
+    return null;
+  }
 }
 
 export function savedLock(): string[] {

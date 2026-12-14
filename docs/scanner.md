@@ -1021,21 +1021,22 @@ Bryan, 22 Nov 2026, after scanning with app 0.2.104 on his Pixel: "it's a little
 - **Not changed, and why.** The page still takes each frame the finder found a card on as RGBA (2.9 MB at 640 × 1138), because the art worker reads more than the art from it: the card-back check, the placement gate's sharpness and thumbnail, the printing look's frames, the border and the scan photo all come from the page's frame. Taking only the corners and asking for pixels when one of those needs them [proposal] would save the 22 ms crossing and about 2 ms drawing a frame, not the 66 ms, which was the finder's own scaling.
 - **Not checked, needs Bryan's Pixel.** The live numbers after this change ("Left for a real phone test", 11).
 
-### Where the models run: NPU, GPU or CPU (2026-12-10)
+### Where the models run: NPU, GPU or CPU (2026-12-10, updated 2026-12-14)
 
 The plan, the research and the open decisions are in
 [plans/scanner-hardware-accel.md](plans/scanner-hardware-accel.md).
 
 - **In the app.** A `.tflite` model runs on LiteRT's NPU, then its GPU, then its CPU (`LiteRtRuntime`,
-  `AcceleratorChain`). It takes the first tier whose warm-up agrees with the CPU's: a cosine of 0.99,
-  or 0.97 for INT8; a card finder's corners, direction, centre and size each within a few hundredths
-  of the CPU's scale. An `.onnx` model runs on ONNX Runtime's CPU, as before. Today every model is
-  `.onnx`.
-- **In the web view.** Unless a device chose "CPU only" (Scan settings, Models), the card finder,
-  the art model and the look model get a WebGPU session where the browser has a hardware adapter.
-  Each is checked the same way (the card finder's corners, direction, centre and size value by
-  value), and WASM takes over on any failure, a lost device included, which Scan settings and the
-  next timing record say at once.
+  `AcceleratorChain`). It takes the first tier whose warm-up agrees with the CPU's (cosine 0.99, or
+  0.97 for INT8; card finder geometry within a few hundredths of CPU scale) and isn't slower than the
+  CPU. `LiteRtRuntime.inputFloats` inspects all input tensor shapes in a single CPU compile. An
+  `.onnx` model runs on ONNX Runtime's CPU, as before. Today default models are `.onnx`.
+- **In the web view.** Off by default (WASM CPU); when a device opts in via "Try the GPU in the
+  browser (WebGPU)" in Scan settings and the browser has a hardware adapter, the card finder, the
+  art model and the look model get a WebGPU session. Each is checked for parity and speed
+  (`slowerThanCpu`, rejecting slower WebGPU and marginal `webgpu+cpu` sessions), and WASM takes
+  over on any failure, a lost device included, which Scan settings and the next timing record say at
+  once.
 - **What's recorded.** Scan settings say where each model runs and why not elsewhere. So do the speed
   test (`accel`; `runtime` `webgpu`) and the timing records (`accel_detector`, `accel_art` and
   `accel_look`, as `tier:engine`).
