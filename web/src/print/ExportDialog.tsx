@@ -4,12 +4,12 @@
 import { isDriveId, MPC_DEFAULT_STOCK, MPC_MAX, MPC_STOCKS, mpcBracket, mpcQuery, mpcXml, type MpcOrder, type MpcSlotImage, type MpcStock } from "@yama/core/plan";
 import {
   backOf,
+  calibrationSheetSettings,
   cardCount,
   pictureAt,
   cleanSettings,
   feedNoteProblem,
   feedWords,
-  calibrationSheetSettings,
   grid,
   imagesNeeded,
   missingFaces,
@@ -502,7 +502,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
             Cutting template (SVG)
           </Button>
           <Button disabled={!!busy || !!grid(calibrationSheetSettings(s)).backProblem} onClick={() => void run("Drawing the sheet", () => calibrationPdf(s), "Calibration sheet.pdf", "alignment")}>
-            Calibration sheet
+            Calibration sheet ({s.calibrationCorrected ? "corrections on" : "raw"})
           </Button>
         </ActionBar>
         <CheckRow checked={zipBacks} onChange={(e) => setZipBacks(e.target.checked)}>

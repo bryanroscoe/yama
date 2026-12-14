@@ -134,9 +134,13 @@ describe("reading the calibration sheet", () => {
     await show(<CalibrationReader onToggle={() => {}} settings={settings({ backRotate: 0.35 })} onApply={() => {}} />);
     await zeros();
     expect(result()).toContain("the corrections work");
+    expect(result()).toContain("so it is optional");
+    expect(result()).not.toContain("print it again");
+    expect(host.querySelector("[aria-live]")!.textContent).toContain("the corrections work");
     await show(<CalibrationReader onToggle={() => {}} settings={settings({ backRotate: 0.35, calibrationCorrected: false })} onApply={() => {}} />);
     await zeros();
     expect(result()).not.toContain("the corrections work");
+    expect(result()).toContain("turn on Print the calibration sheet with these corrections and print it again");
   });
 
   it("clears the readings when the back settings change", async () => {
@@ -144,5 +148,19 @@ describe("reading the calibration sheet", () => {
     await type(1, "top", "R 0.5");
     await show(<CalibrationReader onToggle={() => {}} settings={settings({ backOffsetX: 0.5 })} onApply={() => {}} />);
     expect(box(1, "top")!.value).toBe("");
+  });
+
+  it("keeps a raw sheet's readings when only the corrections change, since it prints without them", async () => {
+    await show(<CalibrationReader onToggle={() => {}} settings={settings({ calibrationCorrected: false })} onApply={() => {}} />);
+    await type(1, "top", "R 0.5");
+    await show(<CalibrationReader onToggle={() => {}} settings={settings({ calibrationCorrected: false, backOffsetX: 0.5 })} onApply={() => {}} />);
+    expect(box(1, "top")!.value).toBe("R 0.5");
+  });
+
+  it("explains the switch as its hint", async () => {
+    await show(<CalibrationReader onToggle={() => {}} settings={settings()} onApply={() => {}} />);
+    const toggle = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    const hint = document.getElementById(toggle.getAttribute("aria-describedby") ?? "");
+    expect(hint?.textContent).toContain("a working fix reads 0 on every scale");
   });
 });
