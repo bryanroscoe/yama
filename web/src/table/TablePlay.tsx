@@ -956,18 +956,32 @@ function bothArtists(a: string | null | undefined, b: string | null | undefined)
 function Hold({ onStep, className, label, children }: { onStep: (n: number) => void; className: string; label: string; children: React.ReactNode }) {
   const timer = useRef<number | null>(null);
   const pointer = useRef<number | null>(null);
+  const cleanup = useRef<(() => void) | null>(null);
   const count = useRef(0);
   const fired = useRef(false);
+  const onStepRef = useRef(onStep);
+  onStepRef.current = onStep;
   const stop = () => {
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = null;
     pointer.current = null;
+    cleanup.current?.();
+    cleanup.current = null;
   };
   useEffect(() => stop, []);
+  const finish = (pointerId: number, applyTap: boolean) => {
+    if (pointer.current !== pointerId) return;
+    const held = fired.current;
+    stop();
+    if (applyTap && !held) {
+      onStepRef.current(1);
+      navigator.vibrate?.(8);
+    }
+  };
   const tick = () => {
     count.current += 1;
     fired.current = true;
-    onStep(count.current > 8 ? 10 : 1);
+    onStepRef.current(count.current > 8 ? 10 : 1);
     navigator.vibrate?.(8);
     timer.current = window.setTimeout(tick, count.current > 8 ? 450 : 140);
   };
@@ -979,32 +993,28 @@ function Hold({ onStep, className, label, children }: { onStep: (n: number) => v
         if (pointer.current !== null) return;
         stop();
         pointer.current = e.pointerId;
+        const onEnd = (ev: PointerEvent) => finish(ev.pointerId, false);
+        const onBlur = () => stop();
+        window.addEventListener("pointerup", onEnd);
+        window.addEventListener("pointercancel", onEnd);
+        window.addEventListener("blur", onBlur);
+        cleanup.current = () => {
+          window.removeEventListener("pointerup", onEnd);
+          window.removeEventListener("pointercancel", onEnd);
+          window.removeEventListener("blur", onBlur);
+        };
         try {
           e.currentTarget.setPointerCapture?.(e.pointerId);
         } catch {
-          // Synthetic or already-ended pointer; up/cancel/unmount still clear it.
+          // Window listeners above still catch release or cancel outside the button.
         }
         count.current = 0;
         fired.current = false;
         timer.current = window.setTimeout(tick, 380);
       }}
-      onPointerUp={(e) => {
-        if (pointer.current !== e.pointerId) return;
-        const held = fired.current;
-        stop();
-        if (!held) {
-          onStep(1);
-          navigator.vibrate?.(8);
-        }
-      }}
-      onPointerCancel={(e) => {
-        if (pointer.current !== e.pointerId) return;
-        stop();
-      }}
-      onLostPointerCapture={(e) => {
-        if (pointer.current !== e.pointerId) return;
-        stop();
-      }}
+      onPointerUp={(e) => finish(e.pointerId, true)}
+      onPointerCancel={(e) => finish(e.pointerId, false)}
+      onLostPointerCapture={(e) => finish(e.pointerId, false)}
       onContextMenu={(e) => e.preventDefault()}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {

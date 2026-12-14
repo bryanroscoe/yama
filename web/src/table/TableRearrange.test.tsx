@@ -505,6 +505,34 @@ describe("rearranging seats directly on the table", () => {
     expect(events.filter((e) => e.type === "life")).toHaveLength(0);
   });
 
+  it("stops Hold via window listeners when pointer capture throws and pointer releases outside", () => {
+    vi.useFakeTimers();
+    const events: TableEvent[] = [];
+    act(() => root.render(<Harness onEvent={(e) => events.push(e)} />));
+
+    const minus = panelFor(1)!.querySelector<HTMLButtonElement>(".tap.minus")!;
+    minus.setPointerCapture = vi.fn(() => {
+      throw new DOMException("Failed", "InvalidStateError");
+    });
+
+    // Pointer presses the button when capture throws, then releases outside on window.
+    act(() => {
+      minus.dispatchEvent(makePointer("pointerdown", { clientX: 40, clientY: 120, pointerId: 61 }));
+      vi.advanceTimersByTime(200);
+      window.dispatchEvent(makePointer("pointerup", { clientX: 300, clientY: 300, pointerId: 61 }));
+      vi.advanceTimersByTime(1500);
+    });
+    expect(events.filter((e) => e.type === "life")).toHaveLength(0);
+
+    // Subsequent tap works cleanly (button is not wedged) and stops its timer.
+    act(() => {
+      minus.dispatchEvent(makePointer("pointerdown", { clientX: 40, clientY: 120, pointerId: 62 }));
+      minus.dispatchEvent(makePointer("pointerup", { clientX: 40, clientY: 120, pointerId: 62 }));
+      vi.advanceTimersByTime(1000);
+    });
+    expect(events).toEqual([{ type: "life", seat: 1, delta: -1 }]);
+  });
+
   it("cancels a pending name long-press when the automatic lethal dialog opens", () => {
     vi.useFakeTimers();
     const events: TableEvent[] = [];
