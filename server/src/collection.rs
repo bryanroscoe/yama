@@ -1232,8 +1232,11 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
     }
     tx.commit().await?;
 
-    // Halt conservatively before any legacy inventory/location/attribute mutation lacking `_effect`,
-    // including legacy `split` moves whose historical source container cannot be reconstructed.
+    // Halt conservatively before any legacy inventory/location/attribute mutation lacking `_effect`.
+    // Legacy `OpKind::Update` serialized absent `container_id` as JSON `null`, which `double_option`
+    // decodes identically to an explicit move to Loose (`Some(None)`), so note/price-only legacy
+    // updates are indistinguishable from container moves and also trigger the cutoff; modern updates
+    // always write `_effect` (with `qty: 0` when metadata-only) and continue past this check.
     let stop_at = parsed_ops
         .iter()
         .position(|(_, _, _, effect, op_kind)| {
@@ -1425,6 +1428,12 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
                     if full_drain && let Some(rem) = row_ops.remove(&from_key) {
                         out.extend(rem.into_iter().rev());
                     }
+                    // Pre-window copies arriving via an untargeted move occupy the lower LIFO slots
+                    // in `to_key` so subsequent decrements consume them before older in-window scans.
+                    let popped_qty: i64 = out.iter().map(|(_, q)| *q).sum();
+                    if popped_qty < left {
+                        out.push((None, left - popped_qty));
+                    }
                     out
                 } else {
                     if full_drain {
@@ -1444,7 +1453,8 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
                 }
                 let dest_stack = row_ops.entry(to_key).or_default();
                 dest_stack.extend(popped.into_iter().rev());
-                dest_stack.extend(targeted_to_dest);
+                // Match reverse replay where `for_ops[0]` draws first from the LIFO top of `to_key`.
+                dest_stack.extend(targeted_to_dest.into_iter().rev());
             }
             _ => {}
         }
@@ -3928,5 +3938,109 @@ mod tests {
         let recent = recent_adds_for(&pool, "u1", 50).await.unwrap();
         assert_eq!(recent.len(), 1);
         assert_eq!((recent[0].add_op_id.as_str(), recent[0].container_id.as_deref()), ("scan-after", Some("b1")));
+    }
+
+    #[tokio::test]
+    async fn recent_adds_align_for_ops_and_prewindow_carries_with_modern_note_edits() {
+        let pool = crate::db::test_pool().await;
+        user(&pool).await;
+        sqlx::query(
+            "INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, finishes, updated_at)
+             VALUES ('p1','o1','Arcane Signet','eoc','Edge','101','en','[\"nonfoil\"]','now'),
+                    ('p2','o2','Sol Ring','eoc','Edge','200','en','[\"nonfoil\"]','now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO containers (id, owner_id, kind, name, created_at)
+             VALUES ('b1','u1','box','Box A','now'),('b2','u1','box','Box B','now'),('b3','u1','box','Box C','now'),('b4','u1','box','Box D','now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let apply = |op_id: &str, at: &str, v: serde_json::Value| {
+            let op_id = op_id.to_string();
+            let at = at.to_string();
+            let pool = pool.clone();
+            async move {
+                let mut tx = pool.begin().await.unwrap();
+                let op = Op { op_id: op_id.clone(), device_id: None, op: serde_json::from_value(v).unwrap() };
+                apply_op(&mut tx, "u1", &op).await.unwrap();
+                tx.commit().await.unwrap();
+                sqlx::query("UPDATE applied_ops SET applied_at = ? WHERE owner_id = 'u1' AND op_id = ?")
+                    .bind(&at)
+                    .bind(&op_id)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        };
+
+        // Finding 2a: scan old & new into A -> move both to B with `for_ops=[new,old]` -> untargeted split B->C -> targeted `new` C->D.
+        apply("scan-old", "2026-12-14T10:00:00Z", serde_json::json!({"kind":"add","scryfall_id":"p1","qty":1,"container_id":"b1"})).await;
+        apply("scan-new", "2026-12-14T10:01:00Z", serde_json::json!({"kind":"add","scryfall_id":"p1","qty":1,"container_id":"b1"})).await;
+        let id_a: String = sqlx::query_scalar("SELECT id FROM collection_items WHERE scryfall_id='p1' AND container_id='b1'").fetch_one(&pool).await.unwrap();
+        apply(
+            "mv-both-ab",
+            "2026-12-14T10:02:00Z",
+            serde_json::json!({"kind":"update","item_id":id_a,"container_id":"b2","for_ops":[{"op_id":"scan-new","qty":1},{"op_id":"scan-old","qty":1}]}),
+        )
+        .await;
+        let id_b: String = sqlx::query_scalar("SELECT id FROM collection_items WHERE scryfall_id='p1' AND container_id='b2'").fetch_one(&pool).await.unwrap();
+        // Modern metadata-only note edit writes `_effect` with `qty: 0` and must not halt replay.
+        apply("edit-note", "2026-12-14T10:02:30Z", serde_json::json!({"kind":"update","item_id":id_b,"note":"signed copy"})).await;
+        apply("mv-one-bc", "2026-12-14T10:03:00Z", serde_json::json!({"kind":"update","item_id":id_b,"container_id":"b3","split":1})).await;
+        let id_c: String = sqlx::query_scalar("SELECT id FROM collection_items WHERE scryfall_id='p1' AND container_id='b3'").fetch_one(&pool).await.unwrap();
+        apply(
+            "mv-new-cd",
+            "2026-12-14T10:04:00Z",
+            serde_json::json!({"kind":"update","item_id":id_c,"container_id":"b4","split":1,"for_ops":[{"op_id":"scan-new","qty":1}]}),
+        )
+        .await;
+
+        let recent1 = recent_adds_for(&pool, "u1", 50).await.unwrap();
+        let new_row = recent1.iter().find(|r| r.add_op_id == "scan-new").expect("scan-new preserved in D");
+        let old_row = recent1.iter().find(|r| r.add_op_id == "scan-old").expect("scan-old preserved in B");
+        assert_eq!(new_row.container_id.as_deref(), Some("b4"));
+        assert_eq!(old_row.container_id.as_deref(), Some("b2"));
+
+        // Finding 2b: pre-window twin moved B->A sits above X on A's stack, absorbs Adjust(-1), and lets survivor X move A->C->D.
+        sqlx::query(
+            "INSERT INTO collection_items (id, owner_id, scryfall_id, qty, condition, finish, lang, altered, signed, misprint, proxy, container_id, created_at, updated_at)
+             VALUES ('old-p2-b','u1','p2',1,'NM','nonfoil','en',0,0,0,0,'b2','2026-11-01T00:00:00Z','2026-11-01T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        apply("scan-x2", "2026-12-14T11:00:00Z", serde_json::json!({"kind":"add","scryfall_id":"p2","qty":1,"container_id":"b1"})).await;
+        apply("mv-prewin-ba", "2026-12-14T11:01:00Z", serde_json::json!({"kind":"update","item_id":"old-p2-b","container_id":"b1"})).await;
+        let id_p2_a: String = sqlx::query_scalar("SELECT id FROM collection_items WHERE scryfall_id='p2' AND container_id='b1'").fetch_one(&pool).await.unwrap();
+        apply("adj-p2-a", "2026-12-14T11:02:00Z", serde_json::json!({"kind":"adjust","item_id":id_p2_a,"delta":-1})).await;
+        apply("mv-p2-ac", "2026-12-14T11:03:00Z", serde_json::json!({"kind":"update","item_id":id_p2_a,"container_id":"b3"})).await;
+        let id_p2_c: String = sqlx::query_scalar("SELECT id FROM collection_items WHERE scryfall_id='p2' AND container_id='b3'").fetch_one(&pool).await.unwrap();
+        apply(
+            "mv-p2-cd",
+            "2026-12-14T11:04:00Z",
+            serde_json::json!({"kind":"update","item_id":id_p2_c,"container_id":"b4","split":1,"for_ops":[{"op_id":"scan-x2","qty":1}]}),
+        )
+        .await;
+
+        let recent2 = recent_adds_for(&pool, "u1", 50).await.unwrap();
+        let x2_row = recent2.iter().find(|r| r.add_op_id == "scan-x2").expect("scan-x2 survived pre-window move + decrement");
+        assert_eq!(x2_row.container_id.as_deref(), Some("b4"));
+
+        // Finding 3: legacy metadata update with serialized `"container_id":null` and no `_effect` acts as a conservative boundary.
+        sqlx::query("INSERT INTO applied_ops (op_id, owner_id, kind, payload, applied_at) VALUES ('legacy-note', 'u1', 'update', ?, '2026-12-14T12:00:00Z')")
+            .bind(r#"{"kind":"update","item_id":"missing","condition":null,"finish":null,"lang":null,"container_id":null,"purchase_price":null,"note":"edited","proxy":null,"altered":null,"signed":null,"scryfall_id":null,"split":null}"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+        apply("scan-after-legacy", "2026-12-14T12:01:00Z", serde_json::json!({"kind":"add","scryfall_id":"p2","qty":1,"container_id":"b1"})).await;
+
+        let recent3 = recent_adds_for(&pool, "u1", 50).await.unwrap();
+        assert_eq!(recent3.len(), 1);
+        assert_eq!(recent3[0].add_op_id, "scan-after-legacy");
     }
 }

@@ -26,6 +26,8 @@ interface ReconcileSnapshot {
 
 interface ReconcileStore extends ReconcileSnapshot {
   seq: number;
+  activeMoves: number;
+  controller: AbortController | null;
   listeners: Set<() => void>;
 }
 
@@ -35,7 +37,18 @@ const reconcileStores = new WeakMap<QueryClient, ReconcileStore>();
 function storeFor(qc: QueryClient): ReconcileStore {
   let store = reconcileStores.get(qc);
   if (!store) {
-    store = { needs: false, reconciling: false, moving: false, owner: null, error: null, gen: 0, seq: 0, listeners: new Set() };
+    store = {
+      needs: false,
+      reconciling: false,
+      moving: false,
+      owner: null,
+      error: null,
+      gen: 0,
+      seq: 0,
+      activeMoves: 0,
+      controller: null,
+      listeners: new Set(),
+    };
     reconcileStores.set(qc, store);
   }
   return store;
@@ -64,7 +77,18 @@ const invalidateOtherCollection = (qc: QueryClient) =>
 
 async function reconcileStore(qc: QueryClient): Promise<boolean> {
   const store = storeFor(qc);
+  // Defer reconciliation until every in-flight write settles so an outstanding POST cannot
+  // commit or fail ambiguously after the refresh already ran.
+  if (store.activeMoves > 0) {
+    store.needs = true;
+    store.reconciling = false;
+    notify(store);
+    return false;
+  }
   const runId = ++store.seq;
+  store.controller?.abort();
+  const controller = new AbortController();
+  store.controller = controller;
   store.needs = true;
   store.reconciling = true;
   store.error = null;
@@ -72,11 +96,14 @@ async function reconcileStore(qc: QueryClient): Promise<boolean> {
   notify(store);
   try {
     await qc.cancelQueries({ queryKey: RECENT_QUERY_KEY, exact: true });
-    await Promise.all([
-      invalidateOtherCollection(qc),
-      qc.fetchQuery({ queryKey: RECENT_QUERY_KEY, queryFn: fetchRecentScans, staleTime: 0 }),
-    ]);
-    if (store.seq !== runId) return false;
+    if (store.seq !== runId || store.activeMoves > 0 || controller.signal.aborted) return false;
+    // Fetch directly on the store's own signal so unmounting the last observer (or Strict Mode)
+    // cannot abort the request and let fetchQuery resolve with restored stale cache data.
+    const fresh = await fetchRecentScans({ signal: controller.signal });
+    if (store.seq !== runId || store.activeMoves > 0 || controller.signal.aborted) return false;
+    qc.setQueryData(RECENT_QUERY_KEY, fresh);
+    void invalidateOtherCollection(qc);
+    store.controller = null;
     store.needs = false;
     store.owner = null;
     store.error = null;
@@ -85,13 +112,19 @@ async function reconcileStore(qc: QueryClient): Promise<boolean> {
     notify(store);
     return true;
   } catch (e) {
-    if (store.seq === runId) {
+    if (store.seq === runId && store.activeMoves === 0 && !controller.signal.aborted) {
+      store.controller = null;
       store.error = e;
       store.reconciling = false;
       notify(store);
     }
     return false;
   }
+}
+
+function pricedUsd(item: RecentScan): string | null {
+  if (item.proxy || item.unit_price_usd == null || !Number.isFinite(item.unit_price_usd)) return null;
+  return usd(item.unit_price_usd);
 }
 
 function folderSummary(items: readonly RecentScan[], containers: Container[]): string {
@@ -109,11 +142,15 @@ export function RecentScans({
   containers,
   defaultTo = "",
   onChooseFolder,
+  onMoved,
+  onMoveUncertain,
   onClose,
 }: {
   containers: Container[];
   defaultTo?: string;
   onChooseFolder?: (id: string) => void;
+  onMoved?: (moved: readonly RecentScan[], dest: string | null, uncertain: boolean) => void;
+  onMoveUncertain?: (attempted: readonly RecentScan[], dest: string | null) => void;
   onClose?: () => void;
 }) {
   const qc = useQueryClient();
@@ -147,7 +184,7 @@ export function RecentScans({
   const items = useMemo(() => recent.data ?? [], [recent.data]);
   const sessions = useMemo(() => groupRecentScans(items), [items]);
   const priceAttribution = useMemo(() => {
-    const priced = items.filter((item) => !item.proxy && usd(item.unit_price_usd) !== null);
+    const priced = items.filter((item) => pricedUsd(item) !== null);
     if (priced.length === 0) return { newest: null as string | null, label: null as string | null };
     const dates = priced
       .map((item) => item.price_date)
@@ -177,12 +214,15 @@ export function RecentScans({
     gen: number;
     dest: string | null;
     batch: ReturnType<typeof planRecentMove>;
+    movedItems: RecentScan[];
     sentChunks: number;
     attempted: boolean;
+    discarded: boolean;
+    hadDuplicate: boolean;
   } | null>(null);
 
   const reconcile = () => {
-    setMoveError(null);
+    if (mountedRef.current) setMoveError(null);
     return reconcileStore(qc);
   };
 
@@ -194,12 +234,14 @@ export function RecentScans({
     const prev = pendingMove.current;
     if (!prev) return;
     if (nextDest === undefined || (nextDest || null) !== prev.dest) {
+      prev.discarded = true;
       pendingMove.current = null;
       if (prev.attempted || prev.sentChunks > 0) {
         store.needs = true;
         if (store.owner === instanceId.current) store.owner = null;
+        setMoveError(null);
         notify(store);
-        void reconcile();
+        if (store.activeMoves === 0) void reconcile();
       }
     }
   };
@@ -216,11 +258,12 @@ export function RecentScans({
       mountedRef.current = false;
       const prev = pendingMove.current;
       if (prev && (prev.attempted || prev.sentChunks > 0)) {
+        prev.discarded = true;
         pendingMove.current = null;
         store.needs = true;
         if (store.owner === instanceId.current) store.owner = null;
         notify(store);
-        if (!store.moving) void reconcileStore(qc);
+        if (store.activeMoves === 0) void reconcileStore(qc);
       }
     };
   }, [qc, store]);
@@ -274,10 +317,22 @@ export function RecentScans({
   };
 
   const move = async () => {
-    if (chosenItems.length === 0 || locked || making || blockedByReconcile) return;
+    if (chosenItems.length === 0 || store.activeMoves > 0 || store.reconciling || locked || making || blockedByReconcile) return;
     setMoving(true);
+    store.activeMoves += 1;
     store.moving = true;
+    store.seq += 1;
+    store.controller?.abort();
+    store.controller = null;
+    store.reconciling = false;
     notify(store);
+    let released = false;
+    const releaseMove = () => {
+      if (released) return;
+      released = true;
+      store.activeMoves = Math.max(0, store.activeMoves - 1);
+      store.moving = store.activeMoves > 0;
+    };
     setMoveError(null);
     setNotice(null);
     const where = placeLabel(to, containers);
@@ -289,8 +344,11 @@ export function RecentScans({
             gen: store.gen,
             dest,
             batch: planRecentMove(chosenItems, dest, () => crypto.randomUUID()),
+            movedItems: chosenItems.filter((x) => (x.container_id ?? null) !== dest),
             sentChunks: 0,
             attempted: false,
+            discarded: false,
+            hadDuplicate: false,
           };
     pendingMove.current = state;
     try {
@@ -309,10 +367,13 @@ export function RecentScans({
         store.owner = instanceId.current;
         store.error = null;
         notify(store);
-        await api("/api/collection/ops", { method: "POST", json: state.batch.chunks[i] });
+        const res = await api<{ applied?: number; skipped_duplicates?: number }>("/api/collection/ops", { method: "POST", json: state.batch.chunks[i] });
+        if ((res?.skipped_duplicates ?? 0) > 0) state.hadDuplicate = true;
         state.sentChunks = i + 1;
       }
       pendingMove.current = null;
+      releaseMove();
+      onMoved?.(state.movedItems, dest, state.hadDuplicate);
       store.needs = true;
       store.owner = null;
       notify(store);
@@ -323,16 +384,27 @@ export function RecentScans({
       }
       await reconcile();
     } catch (e) {
-      if (mountedRef.current) {
-        setMoveError(e);
-      } else if (state.attempted || state.sentChunks > 0) {
-        store.needs = true;
-        if (store.owner === instanceId.current) store.owner = null;
+      releaseMove();
+      if (state.attempted || state.sentChunks > 0) {
+        onMoveUncertain?.(state.movedItems, dest);
+        if (mountedRef.current && !state.discarded) {
+          store.needs = true;
+          store.owner = instanceId.current;
+          notify(store);
+          setMoveError(e);
+        } else {
+          store.needs = true;
+          if (store.owner === instanceId.current) store.owner = null;
+          notify(store);
+          if (mountedRef.current) setMoveError(null);
+          void reconcileStore(qc);
+        }
+      } else {
         notify(store);
-        void reconcileStore(qc);
+        if (mountedRef.current) setMoveError(e);
       }
     } finally {
-      store.moving = false;
+      releaseMove();
       notify(store);
       if (mountedRef.current) setMoving(false);
     }
@@ -420,7 +492,7 @@ export function RecentScans({
                     <div>
                       <strong>{fmtWhen(session.endedAt)}</strong>{" "}
                       <span className="dim small">
-                        {plural(session.copies, "card")} · {folderSummary(session.items, containers)}
+                        {plural(session.copies, "card")}, {folderSummary(session.items, containers)}
                       </span>
                     </div>
                     <Button size="small" variant="quiet" disabled={locked} onClick={() => toggleSession(session.items)}>
@@ -430,7 +502,7 @@ export function RecentScans({
                   <ul className="recent-list">
                     {session.items.map((item) => {
                       const place = placeLabel(item.container_id ?? "", containers) ?? item.container_name ?? "Not filed anywhere";
-                      const price = item.proxy ? null : usd(item.unit_price_usd);
+                      const price = pricedUsd(item);
                       return (
                         <li key={item.op_id} className="recent-row">
                           <label className="recent-row-pick">

@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act } from "react";
+import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Container, RecentScan } from "../api";
+import type { CollectionItem, Container, RecentScan } from "../api";
 import type { ScannerViewProps } from "../scanner";
 import { SCAN_CONTAINER_KEY } from "../scanner/recentScans";
 import { ME_KEY } from "../session";
@@ -22,6 +22,7 @@ const got = vi.hoisted(() => ({
   made: [] as unknown[],
   recent: [] as RecentScan[],
   containers: [] as Container[],
+  collectionRows: [] as CollectionItem[],
 }));
 
 vi.mock("../plan/store", () => ({ usePlan: () => ({ bundle: null }) }));
@@ -76,7 +77,12 @@ vi.mock("../api", async (original) => ({
       got.ops.push(chunk);
       return { applied: 1, skipped_duplicates: 0 };
     }
-    if (path.startsWith("/api/collection")) return [];
+    if (path.startsWith("/api/collection")) {
+      const box = new URL(path, "http://y.test").searchParams.get("container");
+      if (box === "none") return got.collectionRows.filter((r) => r.container_id === null);
+      if (box) return got.collectionRows.filter((r) => r.container_id === box);
+      return got.collectionRows;
+    }
     throw new Error(`offline: ${path}`);
   },
 }));
@@ -129,6 +135,7 @@ beforeEach(() => {
     failRecentFetch: false,
     recentFetches: 0,
     made: [],
+    collectionRows: [],
     containers: [{ id: "box-old", kind: "box", name: "Trade Binder", copies: 4 }],
     recent: [
       scan({ op_id: "op-3", add_op_id: "op-3", item_id: "item-3", name: "Sol Ring", applied_at: "2026-12-14T21:00:00Z", container_id: null }),
@@ -197,6 +204,7 @@ describe("RecentScans and remembered scan folder", () => {
     expect(sessions[0]!.textContent).toContain("Sol Ring");
     expect(sessions[0]!.textContent).toContain("Command Tower");
     expect(sessions[1]!.textContent).toContain("Rhystic Study");
+    expect(sessions[0]!.querySelector(".recent-session-head")!.textContent).not.toContain("·");
     expect(document.querySelector(".recent-scans")!.textContent).toContain("Prices: TCGplayer market via Scryfall, Dec 14.");
 
     // Select all cards in the newest session.
@@ -492,6 +500,162 @@ describe("RecentScans and remembered scan folder", () => {
     }
   });
 
+  it("keeps StrictMode remounts locked until an independent post-write refresh completes and omits prices when none are available", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const prevRecent = got.recent;
+    got.recent = [scan({ op_id: "op-3", add_op_id: "op-3", item_id: "item-3", name: "Sol Ring", unit_price_usd: null, price_date: null, container_id: null })];
+
+    try {
+      act(() =>
+        root.render(
+          <StrictMode>
+            <QueryClientProvider client={client}>
+              <RecentScans containers={got.containers} defaultTo="box-old" />
+            </QueryClientProvider>
+          </StrictMode>,
+        ),
+      );
+
+      const selectAll = await until(() => document.querySelector<HTMLButtonElement>(".recent-session button"), "StrictMode Select all");
+      expect(document.querySelector(".recent-scans")!.textContent).not.toContain("Prices:");
+      expect(document.querySelector(".recent-scans")!.textContent).not.toContain("No price");
+
+      act(() => selectAll.click());
+      let releaseOp = () => undefined as void;
+      let releaseRefresh = () => undefined as void;
+      got.holdNextOp = new Promise<void>((r) => (releaseOp = r));
+      got.holdRecentFetch = new Promise<void>((r) => (releaseRefresh = r));
+      const fetchesBeforeMove = got.recentFetches;
+      const moveBtn = [...document.querySelectorAll<HTMLButtonElement>(".recent-move-bar button")].find((b) => b.textContent === "Move 1 card")!;
+      act(() => void moveBtn.click());
+      await until(() => got.sentOpIds.length === 1, "POST sent");
+
+      // Server commits the move before responding, then post-write refresh starts and blocks in flight.
+      got.recent = [
+        scan({
+          op_id: "op-3",
+          add_op_id: "op-3",
+          item_id: "item-moved",
+          name: "Sol Ring",
+          unit_price_usd: null,
+          price_date: null,
+          container_id: "box-old",
+          container_name: "Trade Binder",
+        }),
+      ];
+      got.holdNextOp = null;
+      await act(async () => releaseOp());
+      await until(() => got.recentFetches > fetchesBeforeMove, "post-write refresh in flight");
+
+      // User closes and reopens StrictMode RecentScans before the independent refresh finishes.
+      act(() => root.unmount());
+      root = createRoot(host);
+      act(() =>
+        root.render(
+          <StrictMode>
+            <QueryClientProvider client={client}>
+              <RecentScans containers={got.containers} defaultTo="" />
+            </QueryClientProvider>
+          </StrictMode>,
+        ),
+      );
+      const selectAllReopened = await until(() => document.querySelector<HTMLButtonElement>(".recent-session button"), "reopened StrictMode Select all");
+      // While the post-write refresh is still in flight, selection/Move remain locked against stale cache.
+      expect(selectAllReopened.disabled).toBe(true);
+      const moveReopened = [...document.querySelectorAll<HTMLButtonElement>(".recent-move-bar button")].find((b) => b.disabled)!;
+      await act(async () => moveReopened.click());
+      expect(got.sentOpIds).toHaveLength(1);
+      expect(document.querySelector(".recent-place")?.textContent).toBe("Not filed anywhere");
+
+      // Resolving the observer-independent refresh updates cache with post-write data and unlocks controls.
+      got.holdRecentFetch = null;
+      await act(async () => releaseRefresh());
+      await until(() => document.querySelector(".recent-place")?.textContent === "Trade Binder", "post-write destination after independent refresh");
+      await until(() => !selectAllReopened.disabled, "controls unlocked after independent refresh");
+    } finally {
+      got.holdRecentFetch = null;
+      got.holdNextOp = null;
+      got.failNextOp = false;
+      got.failRecentFetch = false;
+      got.recent = prevRecent;
+    }
+  });
+
+  it("defers reconciliation until an outstanding POST settles when defaultTo changes with two mounted observers", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const prevRecent = got.recent;
+    got.recent = prevRecent.slice(0, 1);
+
+    const renderBoth = (defaultA: string) =>
+      act(() =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <div className="obs-a">
+              <RecentScans containers={got.containers} defaultTo={defaultA} />
+            </div>
+            <div className="obs-b">
+              <RecentScans containers={got.containers} defaultTo="box-old" />
+            </div>
+          </QueryClientProvider>,
+        ),
+      );
+
+    try {
+      renderBoth("box-old");
+      const selectA = await until(() => document.querySelector<HTMLButtonElement>(".obs-a .recent-session button"), "observer A Select all");
+      const selectB = await until(() => document.querySelector<HTMLButtonElement>(".obs-b .recent-session button"), "observer B Select all");
+      act(() => {
+        selectA.click();
+        selectB.click();
+      });
+
+      let releaseOp = () => undefined as void;
+      got.holdNextOp = new Promise<void>((r) => (releaseOp = r));
+      got.failNextOp = true;
+      const fetchesAtPostStart = got.recentFetches;
+      const moveA = [...document.querySelectorAll<HTMLButtonElement>(".obs-a .recent-move-bar button")].find((b) => b.textContent === "Move 1 card")!;
+      const moveB = [...document.querySelectorAll<HTMLButtonElement>(".obs-b .recent-move-bar button")].find((b) => b.textContent === "Move 1 card")!;
+      act(() => void moveA.click());
+      await until(() => moveA.disabled && moveB.disabled, "both observers locked while POST is in flight");
+
+      // Change defaultTo mid-POST: must not start reconciliation prematurely before the POST settles.
+      renderBoth("");
+      await wait(20);
+      expect(got.recentFetches).toBe(fetchesAtPostStart);
+      expect(moveA.disabled).toBe(true);
+      expect(moveB.disabled).toBe(true);
+
+      // Post settles with an uncertain failure while refresh also fails: post-settlement reconcile runs,
+      // and BOTH observers remain blocked until reconciliation succeeds.
+      got.failRecentFetch = true;
+      await act(async () => releaseOp());
+      got.holdNextOp = null;
+      await until(() => got.recentFetches > fetchesAtPostStart, "post-settlement reconcile ran");
+      const retryA = await until(
+        () => [...document.querySelectorAll<HTMLButtonElement>(".obs-a .error button")].find((b) => b.textContent === "Try again"),
+        "observer A Try again",
+      );
+      await until(
+        () => [...document.querySelectorAll<HTMLButtonElement>(".obs-b .error button")].find((b) => b.textContent === "Try again"),
+        "observer B Try again",
+      );
+      expect(moveA.disabled).toBe(true);
+      expect(moveB.disabled).toBe(true);
+
+      got.failRecentFetch = false;
+      got.recent = [scan({ op_id: "op-3", add_op_id: "op-3", item_id: "item-moved", name: "Sol Ring", applied_at: "2026-12-14T21:00:00Z", container_id: "box-old", container_name: "Trade Binder" })];
+      await act(async () => retryA.click());
+      await until(() => !moveB.disabled, "both observers unlocked after reconciliation succeeds");
+      expect(document.querySelector(".obs-b .recent-place")?.textContent).toBe("Trade Binder");
+    } finally {
+      got.holdRecentFetch = null;
+      got.holdNextOp = null;
+      got.failNextOp = false;
+      got.failRecentFetch = false;
+      got.recent = prevRecent;
+    }
+  });
+
   it("keeps reconciliation lock across close and reopen when post-move refresh fails or a failed move is abandoned", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const prevRecent = got.recent;
@@ -582,6 +746,86 @@ describe("RecentScans and remembered scan folder", () => {
       got.holdNextOp = null;
       got.failNextOp = false;
       got.failRecentFetch = false;
+      got.recent = prevRecent;
+    }
+  });
+
+  it("reconciles active ScanToCollection entries so Undo works after moving a scan via RecentScans", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const prevRecent = got.recent;
+    const prevRows = got.collectionRows;
+
+    try {
+      const router = createMemoryRouter([
+        {
+          path: "/",
+          element: (
+            <QueryClientProvider client={client}>
+              <ScanToCollection containers={got.containers} containersLoaded onClose={() => undefined} />
+            </QueryClientProvider>
+          ),
+        },
+      ]);
+      act(() => root.render(<RouterProvider router={router} />));
+      const props = await until(() => got.props, "scanner mounted");
+
+      const candidate = { name: "Sol Ring", set: "cmd", number: "200", scryfall_id: "p-sol", oracle_id: "o-sol", finishes: ["nonfoil"], confidence: 1, method: "art" as const };
+      got.collectionRows = [
+        {
+          id: "row-sol-loose",
+          scryfall_id: "p-sol",
+          oracle_id: "o-sol",
+          name: "Sol Ring",
+          set_code: "cmd",
+          set_name: "Commander",
+          collector_number: "200",
+          rarity: "uncommon",
+          image_small: null,
+          image_normal: null,
+          type_line: "Artifact",
+          color_identity: "",
+          qty: 1,
+          condition: "NM",
+          finish: "nonfoil",
+          lang: "en",
+          altered: false,
+          signed: false,
+          misprint: false,
+          proxy: false,
+          container_id: null,
+          container_name: null,
+          container_kind: null,
+          purchase_price: null,
+          unit_price_usd: 1.5,
+          price_date: "2026-12-14",
+        },
+      ];
+      await act(async () => void (await props.onAccept!(candidate, 1, false)));
+      await until(() => got.ops.length === 1, "scanned card saved");
+      const addOp = got.ops[0]![0] as { op_id: string };
+      got.recent = [scan({ op_id: addOp.op_id, add_op_id: addOp.op_id, item_id: "row-sol-loose", scryfall_id: "p-sol", name: "Sol Ring", container_id: null })];
+
+      // Open Recent scans without closing the scanner, move the scanned card into box-old, and close it.
+      act(() => props.onShowRecent!());
+      const selectAll = await until(() => document.querySelector<HTMLButtonElement>(".recent-session button"), "RecentScans Select all");
+      act(() => selectAll.click());
+      const destSelect = document.querySelector<HTMLSelectElement>(".recent-move-bar select")!;
+      await setValue(destSelect, "box-old");
+      const moveBtn = [...document.querySelectorAll<HTMLButtonElement>(".recent-move-bar button")].find((b) => b.textContent === "Move 1 card")!;
+      got.collectionRows = [{ ...got.collectionRows[0]!, id: "row-sol-box", container_id: "box-old", container_name: "Trade Binder" }];
+      got.recent = [scan({ op_id: addOp.op_id, add_op_id: addOp.op_id, item_id: "row-sol-box", scryfall_id: "p-sol", name: "Sol Ring", container_id: "box-old", container_name: "Trade Binder" })];
+      await act(async () => moveBtn.click());
+      await until(() => got.ops.length === 2, "RecentScans move saved");
+      await until(() => !document.querySelector(".recent-move-bar button")?.textContent?.includes("Refreshing"), "reconcile settled");
+      const closeBtn = document.querySelector<HTMLButtonElement>(".recent-scans button.dialog-close")!;
+      act(() => closeBtn.click());
+
+      // Returning to the scanner, Undo targets the moved row in box-old cleanly.
+      await act(async () => await props.onUndo!(candidate));
+      await until(() => got.ops.length === 3, "Undo adjust op saved");
+      expect(got.ops[2]).toEqual([expect.objectContaining({ kind: "adjust", item_id: "row-sol-box", delta: -1 })]);
+    } finally {
+      got.collectionRows = prevRows;
       got.recent = prevRecent;
     }
   });
