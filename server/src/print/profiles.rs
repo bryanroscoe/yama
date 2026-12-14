@@ -280,9 +280,10 @@ fn keep_newest(log: &mut Vec<Value>) {
     }
 }
 
-/// Adds a sheet to a profile's log (once: a record whose id is already there is left as it is) and,
-/// when given, sets the profile's back alignment. Returns the profile and whether the sheet was new.
-pub async fn add_calibration(pool: &SqlitePool, owner: &str, id: &str, record: &Value, back: Option<&Value>) -> AppResult<(Value, bool)> {
+/// Adds a sheet to a profile's log (once: a record whose id is already there is left as it is) and
+/// sets the back alignment `back` picks from the log with the sheet in it, if any, in one
+/// transaction. Returns the profile, whether the sheet was new and the settings before.
+pub async fn add_calibration(pool: &SqlitePool, owner: &str, id: &str, record: &Value, back: impl FnOnce(&[Value]) -> AppResult<Option<Value>>) -> AppResult<(Value, bool, Value)> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let found: Option<(String, String)> = sqlx::query_as("SELECT calibration_log, settings FROM print_profiles WHERE id = ? AND owner_id = ?").bind(id).bind(owner).fetch_optional(&mut *tx).await?;
     let (log, settings) = found.ok_or(AppError::NotFound("print profile"))?;
@@ -293,7 +294,8 @@ pub async fn add_calibration(pool: &SqlitePool, owner: &str, id: &str, record: &
         keep_newest(&mut log);
     }
     let mut settings: Value = serde_json::from_str(&settings).unwrap_or_else(|_| json!({}));
-    if let (Some(back), Some(o)) = (back, settings.as_object_mut()) {
+    let before = settings.clone();
+    if let (Some(back), Some(o)) = (back(&log)?, settings.as_object_mut()) {
         for k in ["backRotate", "backOffsetX", "backOffsetY"] {
             o.insert(k.into(), back[k].clone());
         }
@@ -308,7 +310,7 @@ pub async fn add_calibration(pool: &SqlitePool, owner: &str, id: &str, record: &
         .await?;
     let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
     tx.commit().await?;
-    Ok((row.to_json(), added))
+    Ok((row.to_json(), added, before))
 }
 
 /// Leaves one sheet out of the average (or puts it back), or takes it away, by its id: one sheet at
@@ -349,7 +351,7 @@ async fn add_calibration_route(State(st): State<AppState>, CurrentUser(user): Cu
         record["id"] = json!(uuid::Uuid::new_v4().simple().to_string());
     }
     let back = body.get("back").filter(|b| !b.is_null()).map(clean_back).transpose()?;
-    Ok(Json(add_calibration(&st.pool, &user.id, &id, &record, back.as_ref()).await?.0))
+    Ok(Json(add_calibration(&st.pool, &user.id, &id, &record, |_| Ok(back)).await?.0))
 }
 
 async fn skip_calibration_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path((id, record)): Path<(String, String)>, Json(body): Json<Value>) -> AppResult<Json<Value>> {

@@ -239,6 +239,36 @@ describe("reading the calibration sheet", () => {
     expect(ids[1]).toBe(ids[0]);
   });
 
+  it("uses a misread sheet's numbers but keeps it out of the log", async () => {
+    const onApply = vi.fn();
+    const onRecord = vi.fn(async () => ({}));
+    await show(<CalibrationReader onToggle={() => {}} settings={settings()} onApply={onApply} log={{ profile: "Epson", records: [] }} onRecord={onRecord} />);
+    for (let card = 1; card <= 2; card++) {
+      await type(card, "top", "R 140");
+      await type(card, "left side", "D 0.3");
+    }
+    await press("Use these numbers");
+    expect(onRecord).not.toHaveBeenCalled();
+    expect(onApply).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("The last sheet wasn't added to the log");
+  });
+
+  it("sends one sheet once when its button is pressed twice", async () => {
+    const onRecord = vi.fn<(r: CalibrationRecord) => Promise<unknown>>(() => new Promise(() => {}));
+    await show(<CalibrationReader onToggle={() => {}} settings={settings()} onApply={() => {}} log={{ profile: "Epson", records: [] }} onRecord={onRecord} />);
+    for (let card = 1; card <= 2; card++) {
+      await type(card, "top", "R 0.5");
+      await type(card, "left side", "D 0.3");
+    }
+    const button = [...host.querySelectorAll("button")].find((b) => b.textContent === "Only add this sheet to the log")!;
+    await act(async () => {
+      button.click();
+      button.click();
+    });
+    const ids = onRecord.mock.calls.map(([r]) => r.id);
+    expect(new Set(ids).size).toBe(1);
+  });
+
   it("says where a log would go when the project uses no profile", async () => {
     await show(<CalibrationReader onToggle={() => {}} settings={settings()} onApply={() => {}} log={null} />);
     for (let card = 1; card <= 2; card++) {

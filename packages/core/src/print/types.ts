@@ -327,6 +327,15 @@ const fitOf = (v: unknown): BackFit | null => {
     : null;
 };
 
+/**
+ * Whether the server keeps a sheet (print/profiles.rs `clean_calibration_record`): readings and
+ * offsets within ±100 mm, turns within ±10°, a fit from 0 to 100 mm. Past those it was misread.
+ */
+export function calibrationRecordFits(r: CalibrationRecord): boolean {
+  const fit = (f: BackFit) => Math.abs(f.backRotate) <= 10 && Math.abs(f.backOffsetX) <= 100 && Math.abs(f.backOffsetY) <= 100;
+  return fit(r.says) && fit(r.printedWith) && r.spread >= 0 && r.spread <= 100 && Object.values(r.readings).every((v) => Math.abs(v) <= 100);
+}
+
 /** A calibration log as stored: broken records dropped, the newest MAX_CALIBRATION_LOG kept. */
 export function cleanCalibrationLog(v: unknown): CalibrationRecord[] {
   if (!Array.isArray(v)) return [];

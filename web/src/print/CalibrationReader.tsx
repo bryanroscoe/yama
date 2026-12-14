@@ -10,6 +10,7 @@ import {
   backSettingsWords,
   CALIBRATION_MISFIT,
   calibrationRecord,
+  calibrationRecordFits,
   calibrationScales,
   calibrationSheetSettings,
   calibrationSummary,
@@ -94,15 +95,19 @@ export function CalibrationReader({
   // One id per set of readings, kept across a failed save: a save the server took whose answer
   // was lost then comes back as the same sheet, which the log keeps once.
   const [sheetId, setSheetId] = useState(newId);
+  const [unlogged, setUnlogged] = useState(false);
   /**
    * Keeps this sheet in the profile's log, then uses its numbers if asked and clears the boxes for
    * the next one. If saving fails, nothing changes, so the readings stay to try again.
    */
   const keep = async (next?: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">) => {
-    if (fix && typeof fix !== "string" && log && onRecord) {
+    const record = fix && typeof fix !== "string" ? calibrationRecord(s, readings, fix, today(), sheetId, scales) : null;
+    // A sheet read this far off was misread: its numbers still apply (held at the limits), but it stays out of the log.
+    setUnlogged(!!record && !!log && !calibrationRecordFits(record));
+    if (record && log && onRecord && calibrationRecordFits(record)) {
       setSaving(true);
       try {
-        await onRecord(calibrationRecord(s, readings, fix, today(), sheetId, scales));
+        await onRecord(record);
       } catch {
         return; // the caller shows the error
       } finally {
@@ -170,6 +175,7 @@ export function CalibrationReader({
                         onChange={(e) => {
                           setTyped({ layout, values: { ...values, [key(i)]: e.target.value } });
                           setSheetId(newId());
+                          setUnlogged(false);
                         }}
                       />
                     </Field>
@@ -244,6 +250,11 @@ export function CalibrationReader({
                 log === null && <p className="small dim">Save these settings as a profile to keep a calibration log.</p>
               )}
             </div>
+          )}
+          {unlogged && (
+            <p className="small pp-layout-warn">
+              <StatusPill tone="warn">Check</StatusPill> The last sheet wasn't added to the log: a reading is further off than a calibration sheet can measure, so it was misread.
+            </p>
           )}
         </Details>
       )}

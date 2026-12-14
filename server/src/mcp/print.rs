@@ -798,24 +798,21 @@ pub(super) async fn record_calibration(c: Ctx<'_>, args: &Value) -> AppResult<St
         return Err(AppError::bad("Give use_average or set_back, not both."));
     }
     st.limits.print_saves.check_user(user)?;
-    let (saved, added) = print::profiles::add_calibration(pool, &user.id, &id, &record, None).await?;
-    let before = BACK_KEYS.map(|k| saved["settings"][k].as_f64().unwrap_or(0.0));
-    let back = if use_average {
-        let log = saved["calibration_log"].as_array().cloned().unwrap_or_default();
-        let (_, avg, _, _) = calibration_summary(&log).ok_or_else(|| AppError::bad("Every sheet in the log is left out of the average: nothing to set."))?;
-        Some(json!({"backRotate": avg[0], "backOffsetX": avg[1], "backOffsetY": avg[2]}))
-    } else {
-        set_back
-    };
-    let mut said = vec![if added { format!("added the sheet of {} to its calibration log", record["date"].as_str().unwrap_or("")) } else { "already had that sheet (same op_id), so left the log as it was".into() }];
-    let saved = match &back {
-        Some(b) => {
-            let (saved, _) = print::profiles::add_calibration(pool, &user.id, &id, &record, Some(b)).await?;
-            said.push(format!("set its back alignment from turn {}°, right {} mm, down {} mm to {}", before[0], before[1], before[2], fit_words(b)));
-            saved
+    // The average is taken in the same transaction as the sheet goes in, so a sheet skipped or
+    // removed on the page meanwhile can't slip into it.
+    let (saved, added, before) = print::profiles::add_calibration(pool, &user.id, &id, &record, |log| {
+        if !use_average {
+            return Ok(set_back.clone());
         }
-        None => saved,
-    };
+        let (_, avg, _, _) = calibration_summary(log).ok_or_else(|| AppError::bad("Every sheet in the log is left out of the average: nothing to set."))?;
+        Ok(Some(json!({"backRotate": avg[0], "backOffsetX": avg[1], "backOffsetY": avg[2]})))
+    })
+    .await?;
+    let mut said = vec![if added { format!("added the sheet of {} to its calibration log", record["date"].as_str().unwrap_or("")) } else { "already had that sheet (same op_id), so left the log as it was".into() }];
+    if use_average || set_back.is_some() {
+        let was = BACK_KEYS.map(|k| before[k].as_f64().unwrap_or(0.0));
+        said.push(format!("set its back alignment from turn {}°, right {} mm, down {} mm to {}", was[0], was[1], was[2], fit_words(&saved["settings"])));
+    }
     Ok(format!(
         "Print profile \"{}\": {}. A project keeps its own copy of the settings until the profile is applied to it in Yama's print page.\n{}",
         saved["name"].as_str().unwrap_or(""),
