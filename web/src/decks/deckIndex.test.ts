@@ -89,7 +89,7 @@ describe("filters", () => {
       group("Banned", { estimate: suggested("B", null) }),
     ];
     expect(names(some, { bracket: "4" })).toEqual(["Suggested four"]);
-    // A declared bracket wins over the suggestion, and E is the provisional Core (2).
+    // A declared bracket wins over the suggestion, and E is the provisional Battlecruiser (2).
     expect(names(some, { bracket: "2" })).toEqual(["Core start", "Declared two"]);
     expect(names(some, { bracket: "none" })).toEqual(["Banned", "Core start", "Suggested four"]);
   });

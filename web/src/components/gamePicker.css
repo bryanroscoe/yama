@@ -191,6 +191,42 @@ span.combo-toggle {
   background: var(--surface);
   animation: sheet-in 180ms ease-out;
 }
+/* Opened from inside a rotated table sheet: keep the picker facing the same player, mapping each
+   edge's safe-area inset to the physical screen edge it lands on. */
+.picker.picker-oriented {
+  inset: auto;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  width: 100dvw;
+  height: 100dvh;
+  animation: sheet-pop 180ms ease-out;
+}
+.picker.picker-oriented.picker-sideways {
+  width: 100dvh;
+  height: 100dvw;
+}
+.picker.picker-oriented[data-rotate="90"] {
+  rotate: 90deg;
+  padding: calc(12px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) 0 calc(16px + env(safe-area-inset-top, 0px));
+}
+.picker.picker-oriented[data-rotate="90"] .picker-list {
+  padding-bottom: calc(16px + env(safe-area-inset-left, 0px));
+}
+.picker.picker-oriented[data-rotate="180"] {
+  rotate: 180deg;
+  padding: calc(12px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px)) 0 calc(16px + env(safe-area-inset-right, 0px));
+}
+.picker.picker-oriented[data-rotate="180"] .picker-list {
+  padding-bottom: calc(16px + env(safe-area-inset-top, 0px));
+}
+.picker.picker-oriented[data-rotate="270"] {
+  rotate: 270deg;
+  padding: calc(12px + env(safe-area-inset-left, 0px)) calc(16px + env(safe-area-inset-top, 0px)) 0 calc(16px + env(safe-area-inset-bottom, 0px));
+}
+.picker.picker-oriented[data-rotate="270"] .picker-list {
+  padding-bottom: calc(16px + env(safe-area-inset-right, 0px));
+}
 .picker > * {
   width: 100%;
   max-width: 40rem;

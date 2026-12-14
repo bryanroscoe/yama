@@ -2668,10 +2668,13 @@ fn legality(card: &Card) -> String {
     }
 }
 
-fn game_changer(card: &Card) -> &'static str {
+fn game_changer(card: &Card) -> String {
     match card.game_changer {
-        Some(true) => ", Game Changer",
-        _ => "",
+        Some(true) => match crate::brackets::game_changer_category(&card.name) {
+            Some(cat) => format!(", Game Changer ({})", cat.label()),
+            None => ", Game Changer".into(),
+        },
+        _ => String::new(),
     }
 }
 
@@ -2725,7 +2728,16 @@ pub(super) fn checks(cards: &[DeckCard], info: &HashMap<String, Card>) -> String
     match crate::decks::game_changers(cards, info) {
         Some(g) if g.is_empty() => out.push_str("Game Changers: none.\n"),
         Some(g) => {
-            let _ = writeln!(out, "Game Changers ({}): {}", g.len(), g.join(", "));
+            let fast = crate::brackets::permanent_fast_mana(&g).len();
+            let head = if fast > 0 { format!("{} ({fast} Permanent Fast Mana)", g.len()) } else { g.len().to_string() };
+            let labeled: Vec<String> = g
+                .iter()
+                .map(|n| match crate::brackets::game_changer_category(n) {
+                    Some(cat) => format!("{n} [{}]", cat.label()),
+                    None => n.clone(),
+                })
+                .collect();
+            let _ = writeln!(out, "Game Changers ({head}): {}", labeled.join(", "));
         }
         None => out.push_str("Game Changers: unknown (the list isn't loaded for every card).\n"),
     }
@@ -2833,6 +2845,7 @@ fn search_row(c: &SearchCard, history: Option<&crate::cards::history::PrintingHi
         "color_identity": card.color_identity,
         "commander": card.legalities.get("commander"),
         "game_changer": card.game_changer,
+        "game_changer_category": card.game_changer.filter(|&g| g).and_then(|_| crate::brackets::game_changer_category(&card.name).map(|cat| cat.label())),
         "reserved": card.reserved,
         "printing_history": history,
         "edhrec_rank": card.edhrec_rank,

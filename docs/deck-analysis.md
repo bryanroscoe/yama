@@ -168,12 +168,15 @@ analysis's `bracket` field):
   reaches the next band. This is the headline on the deck page, the shared deck page and
   `/precons`. Game Changers count here only as the strong cards they are, through their
   points. Never 1 or 5: those depend on intent and the cEDH metagame.
-- **Card rules.** The least bracket Wizards' rules allow the list: none of the Game Changers
-  in Bracket 2, up to three in Bracket 3, and with a Commander Spellbook check at least the
-  bracket its tag names (mass land denial, chained extra turns, early two-card combos). It
-  comes with what it found, in words. `/precons` shows it only when it asks for more than
-  the list plays like ("Bracket 3 by the card rules: 1 Game Changer: Narset, Parter of
-  Veils"); the deck page's Bracket panel already lists the same things.
+- **Card rules.** The least bracket Wizards' rules allow the list (updated for the December 14,
+  2026 Commander Brackets update): none of the Game Changers in Bracket 2, up to three
+  non-fast-mana Game Changers in Bracket 3, up to six Game Changers (up to three from Permanent
+  Fast Mana) in Bracket 4, and 7+ Game Changers, 4+ Permanent Fast Mana Game Changers or mass
+  land denial in Bracket 5 (Unlimited); with a Commander Spellbook check, any definitely
+  two-card combo or more than one extra-turn card requires at least Bracket 4, and at least the
+  bracket Spellbook's tag names. It comes with what it found, in words. `/precons` shows it only
+  when it asks for more than the list plays like ("Bracket 3 by the card rules: 1 Game Changer:
+  Narset, Parter of Veils"); the deck page's Bracket panel already lists the same things.
 
 ScryCheck and ScrollVault both let a rule marker set a floor under the power reading. Yama
 doesn't, on the evidence above; it shows the rule beside the reading. `power_bracket` stays in
@@ -198,8 +201,9 @@ rule, point, weight, curve, cap or margin, and put both outputs in the PR.
 
 It prints:
 
-- **Stock precons.** How many land in Brackets 2, 3 and 4 under each way of reading a bracket:
-  the power band, Wizards' Game Changer rule (none in Bracket 2, up to three in Bracket 3), the
+- **Stock precons.** How many land in Brackets 2, 3, 4 and 5 under each way of reading a bracket:
+  the power band, Wizards' Game Changer rule (none in Bracket 2, up to three non-fast-mana in
+  Bracket 3, up to six with up to three Permanent Fast Mana in Bracket 4, else Bracket 5), the
   higher of the two and the lower.
 - **Stock precons against real games.** The rank correlation, with a 95% interval, between the
   stock list's real win rate and power, each vector, the Game Changer count and the

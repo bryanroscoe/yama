@@ -244,32 +244,35 @@ pub(crate) fn legality(v: &Validation) -> String {
     s
 }
 
-/// The Commander brackets, as Wizards names them (components/Bracket.tsx).
+/// The Commander brackets, as Wizards names them (December 14, 2026; `brackets.rs` and `packages/core/src/brackets.ts`).
 pub(crate) fn bracket_name(n: i64) -> &'static str {
-    match n {
-        1 => "Exhibition",
-        2 => "Core",
-        3 => "Upgraded",
-        4 => "Optimized",
-        5 => "cEDH",
-        _ => "",
-    }
+    crate::brackets::name(n)
 }
 
-/// Yama's starting suggestion from a Spellbook tag (components/deckCheck.ts, estimateValue and
+/// Yama's starting suggestion from a Spellbook check (components/deckCheck.ts, estimateValue and
 /// estimateExplanation; keep them in step): the value, the line under it, and why.
 pub(crate) fn suggestion(r: &CheckResult) -> (String, String, &'static str) {
     let checked = ["C", "O", "P", "S", "R"].contains(&r.bracket_tag.as_str());
+    let (_, raw_base) = crate::deck_checks::bracket_of_tag(&r.bracket_tag);
     match (r.bracket_tag.as_str(), r.bracket) {
-        ("E", _) => (
+        ("E", None) | ("E", Some(..=2)) => (
             "2".into(),
-            "Core starting point, confirm speed and intent".into(),
-            "Start with Core (2): the card-list check found no signals that suggest a higher bracket among the cards it recognized. This doesn't prove the deck's power or speed. Exhibition (1) is for decks deliberately built around theme over power, so Yama never assigns it automatically. A highly tuned deck may still belong above Core without any Game Changers.",
+            "Battlecruiser starting point, confirm speed and intent".into(),
+            "Start with Battlecruiser (2): the card-list check found no signals that suggest a higher bracket among the cards it recognized. This doesn't prove the deck's power or speed. Exhibition (1) is for decks deliberately built around theme over power, so Yama never assigns it automatically. A highly tuned deck may still belong above Battlecruiser without any Game Changers.",
         ),
-        (_, Some(b)) if checked && (2..=4).contains(&b) => (
+        ("E", Some(b)) if (3..=5).contains(&b) => (
             b.to_string(),
-            format!("From Commander Spellbook's \"{}\" signals", r.bracket_label),
-            "This starting suggestion uses the Game Changers, mass land denial, extra turns and known combos found by Commander Spellbook. Confirm how early and consistently the deck can win before choosing a bracket. Yama never assigns Exhibition (1) or cEDH (5) automatically: those depend on how and why the deck was built.",
+            "From Commander Spellbook's signals and December 2026 rules".into(),
+            "This starting suggestion uses the Game Changers (including Permanent Fast Mana), mass land denial, extra turns and known two-card combos found by Commander Spellbook under Wizards' December 2026 rules. Confirm how early and consistently the deck can win before choosing a bracket. Yama never assigns Exhibition (1) automatically, and only suggests Unlimited (5) when card-list signals exceed Bracket 4's limits: choose it yourself for cEDH or other no-holds-barred builds under those counts.",
+        ),
+        (_, Some(b)) if checked && (2..=5).contains(&b) => (
+            b.to_string(),
+            if raw_base.is_some_and(|raw| b > raw) {
+                format!("From Commander Spellbook's \"{}\" signals and December 2026 rules", r.bracket_label)
+            } else {
+                format!("From Commander Spellbook's \"{}\" signals", r.bracket_label)
+            },
+            "This starting suggestion uses the Game Changers (including Permanent Fast Mana), mass land denial, extra turns and known two-card combos found by Commander Spellbook under Wizards' December 2026 rules. Confirm how early and consistently the deck can win before choosing a bracket. Yama never assigns Exhibition (1) automatically, and only suggests Unlimited (5) when card-list signals exceed Bracket 4's limits: choose it yourself for cEDH or other no-holds-barred builds under those counts.",
         ),
         ("B", _) => (
             "Banned".into(),
@@ -285,12 +288,8 @@ pub(crate) fn suggestion(r: &CheckResult) -> (String, String, &'static str) {
 }
 
 /// The ordinary deck-building limits, not a complete assessment (deckCheck.ts, gameChangerFloor).
-pub(crate) fn game_changer_floor(n: usize) -> String {
-    match n {
-        0 => "No Game Changers. That alone doesn't establish a bracket: speed, consistency and combos still matter.".into(),
-        1..=3 => format!("{n} Game {}: within bracket 3's limit, but the deck may belong higher.", if n == 1 { "Changer" } else { "Changers" }),
-        _ => format!("{n} Game Changers: above bracket 3's limit of three, so bracket 4 or 5 under the usual guidelines."),
-    }
+pub(crate) fn game_changer_floor(names: &[String]) -> String {
+    crate::brackets::game_changer_floor_text(names)
 }
 
 fn names(list: &[String]) -> String {
@@ -366,7 +365,7 @@ pub(crate) fn bracket_panel(declared: Declared, result: Option<&CheckResult>, ga
     s.push_str("</div>");
     let Some(r) = result else {
         match game_changers {
-            Some(gc) => write!(s, "<p class=\"dim\">From our card data: {}</p>", e(&game_changer_floor(gc.len()))).unwrap(),
+            Some(gc) => write!(s, "<p class=\"dim\">From our card data: {}</p>", e(&game_changer_floor(gc))).unwrap(),
             None => s.push_str("<p class=\"dim\">Game Changer flags aren't loaded on this server yet.</p>"),
         }
         s.push_str("</section>");
@@ -374,12 +373,15 @@ pub(crate) fn bracket_panel(declared: Declared, result: Option<&CheckResult>, ga
     };
     let (_, _, why) = suggestion(r);
     write!(s, "<h3>Why this suggestion?</h3><p class=\"dim\">{}</p>", e(why)).unwrap();
+    let fast = crate::brackets::permanent_fast_mana(&r.game_changers).len();
+    let fast_note = if fast > 0 { format!(" ({fast} Permanent Fast Mana)") } else { String::new() };
     write!(
         s,
-        "<ul class=\"public-flags\"><li><b>Game Changers: {}</b>{}<p class=\"dim\">{}</p></li><li><b>Mass land denial:</b> {}</li><li><b>Extra turns:</b> {}</li>",
+        "<ul class=\"public-flags\"><li><b>Game Changers: {}{}</b>{}<p class=\"dim\">{}</p></li><li><b>Mass land denial:</b> {}</li><li><b>Extra turns:</b> {}</li>",
         r.game_changers.len(),
+        fast_note,
         if r.game_changers.is_empty() { String::new() } else { format!(". {}", e(&r.game_changers.join(", "))) },
-        e(&game_changer_floor(r.game_changers.len())),
+        e(&game_changer_floor(&r.game_changers)),
         names(&r.mld),
         names(&r.extra_turns),
     )

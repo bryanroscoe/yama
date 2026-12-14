@@ -232,12 +232,14 @@ pub struct Reading {
     /// The lowest and highest bracket that power ± margin reaches (2-4): the same number twice
     /// when the margin stays inside one band. Never 1 or 5, as with `power_bracket`.
     pub plays_like: [i64; 2],
-    /// The least bracket the card rules allow: none of the Game Changers in Bracket 2, up to
-    /// three in Bracket 3, and with a Commander Spellbook check at least the bracket its tag
-    /// names (mass land denial, chained extra turns, early two-card combos). `None` when the
-    /// card data has no Game Changer flags and there is no check, and when nothing was found
-    /// but some of the list couldn't be read (a card missing from the card data, a name that
-    /// matched nothing).
+    /// The least bracket the card rules allow (December 14, 2026): none of the Game Changers in
+    /// Bracket 2, up to three non-fast-mana Game Changers in Bracket 3, up to six Game Changers
+    /// (up to three Permanent Fast Mana) in Bracket 4, and 7+ Game Changers, 4+ Permanent Fast
+    /// Mana or mass land denial in Bracket 5 (Unlimited); with a Commander Spellbook check,
+    /// two-card combos or multiple extra turns require at least Bracket 4, and at least the
+    /// bracket Spellbook's tag names. `None` when the card data has no Game Changer flags and
+    /// there is no check, and when nothing was found but some of the list couldn't be read (a card
+    /// missing from the card data, a name that matched nothing).
     pub rules: Option<i64>,
     /// What the rules look at that this list holds, in words: its Game Changers, and from a
     /// Spellbook check its mass land denial, extra turns and two-card combos.
@@ -284,35 +286,61 @@ fn plays_like(power: f64, margin: f64) -> [i64; 2] {
 fn reading(power: f64, margin: f64, game_changers: Option<&[String]>, check: Option<&CheckResult>, incomplete: bool) -> Reading {
     let plural = |n: usize| if n == 1 { "" } else { "s" };
     let changers: Option<Vec<String>> = game_changers.map(<[String]>::to_vec).or_else(|| check.map(|c| c.game_changers.clone()));
-    let mut rules = changers.as_ref().map(|g| match g.len() {
-        0 => 2,
-        1..=3 => 3,
-        _ => 4,
-    });
+    let mut rules = changers.as_ref().map(|g| crate::brackets::game_changer_floor(g));
     let mut flags = vec![];
     if let Some(g) = changers.as_ref().filter(|g| !g.is_empty()) {
-        flags.push(format!("{} Game Changer{}: {}", g.len(), plural(g.len()), g.join(", ")));
+        let fast = crate::brackets::permanent_fast_mana(g).len();
+        let fast_note = if fast > 0 { format!(" ({fast} Permanent Fast Mana)") } else { String::new() };
+        flags.push(format!("{} Game Changer{}{fast_note}: {}", g.len(), plural(g.len()), g.join(", ")));
     }
     if let Some(c) = check {
-        let found = flags.len();
+        let mut raised_by_flag = false;
+        let raise = |rules: &mut Option<i64>, floor: i64| {
+            *rules = Some(rules.map_or(floor, |r| r.max(floor)));
+        };
         if !c.mld.is_empty() {
             flags.push(format!("Mass land denial: {}", c.mld.join(", ")));
+            raise(&mut rules, 5);
+            raised_by_flag = true;
+        } else {
+            let mld_combos: Vec<String> = c.combos.iter().filter(|x| x.flags.iter().any(|f| f == "mass land denial")).map(|x| x.cards.join(" + ")).collect();
+            if !mld_combos.is_empty() {
+                flags.push(format!("Mass land denial combo{}: {}", plural(mld_combos.len()), mld_combos[..mld_combos.len().min(3)].join("; ")));
+                raise(&mut rules, 5);
+                raised_by_flag = true;
+            }
         }
         if !c.extra_turns.is_empty() {
-            flags.push(format!("Extra turns: {}", c.extra_turns.join(", ")));
+            if c.extra_turns.len() > 1 {
+                flags.push(format!("Extra turns: {}", c.extra_turns.join(", ")));
+                raise(&mut rules, 4);
+                raised_by_flag = true;
+            } else {
+                flags.push(format!("Extra turn (1, allowed in Brackets 1 to 3 if not repeated): {}", c.extra_turns[0]));
+            }
+        }
+        let turn_combos: Vec<String> = c.combos.iter().filter(|x| x.flags.iter().any(|f| f == "extra turns")).map(|x| x.cards.join(" + ")).collect();
+        if !turn_combos.is_empty() {
+            if c.extra_turns.len() <= 1 {
+                flags.push(format!("Extra-turn combo{}: {}", plural(turn_combos.len()), turn_combos[..turn_combos.len().min(3)].join("; ")));
+            }
+            raise(&mut rules, 4);
+            raised_by_flag = true;
         }
         let two: Vec<String> = c.combos.iter().filter(|x| x.definitely_two_card).map(|x| x.cards.join(" + ")).collect();
         if !two.is_empty() {
             let more = if two.len() > 3 { format!(" and {} more", two.len() - 3) } else { String::new() };
             flags.push(format!("Two-card combo{}: {}{more}", plural(two.len()), two[..two.len().min(3)].join("; ")));
+            raise(&mut rules, 4);
+            raised_by_flag = true;
         }
         if let Some(b) = c.bracket {
             // Its tag can come from something not listed above (a combo that is arguably
             // two cards, a Game Changer Yama's data doesn't flag yet): say whose reading it is.
-            if rules.is_none_or(|r| b > r) && b > 2 && flags.len() == found {
+            if rules.is_none_or(|r| b > r) && b > 2 && !raised_by_flag {
                 flags.push(format!("Commander Spellbook's estimate: {}", c.bracket_label));
             }
-            rules = Some(rules.map_or(b, |r| r.max(b)));
+            raise(&mut rules, b);
         }
     }
     Reading { plays_like: plays_like(power, margin), rules: rules.filter(|r| !incomplete || *r > 2), flags }

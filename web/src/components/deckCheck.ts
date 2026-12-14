@@ -3,39 +3,57 @@
 // without a browser.
 
 import type { DeckCheck } from "../api";
-import { fmtWhen } from "@yama/core";
+import { fmtWhen, gameChangerFloorText } from "@yama/core";
 
 /** What Yama sends where, said wherever a check can start. */
 export const SENDS_LIST = "Yama sends this deck's card list (commander and main deck) to Commander Spellbook after each save, for the card flags and combos used in the suggestion.";
 
-/** The ordinary deck-building limits, not a complete assessment of a deck's bracket. */
-export function gameChangerFloor(count: number): string {
+/** The ordinary deck-building limits, not a complete assessment of a deck's bracket.
+ *  Pass card names to account for Permanent Fast Mana; a plain count falls back to count caps. */
+export function gameChangerFloor(cardsOrCount: readonly string[] | number): string {
+  if (typeof cardsOrCount !== "number") return gameChangerFloorText(cardsOrCount);
+  const count = cardsOrCount;
   if (count === 0) return "No Game Changers. That alone doesn't establish a bracket: speed, consistency and combos still matter.";
-  if (count <= 3) return `${count} Game ${count === 1 ? "Changer" : "Changers"}: within bracket 3's limit, but the deck may belong higher.`;
-  return `${count} Game Changers: above bracket 3's limit of three, so bracket 4 or 5 under the usual guidelines.`;
+  if (count <= 3) return `${count} Game ${count === 1 ? "Changer" : "Changers"}: within Bracket 3's limit if none are Permanent Fast Mana, but the deck may belong higher.`;
+  if (count <= 6) return `${count} Game Changers: within Bracket 4's limit of six (up to three Permanent Fast Mana), so Bracket 4 or 5 under the usual guidelines.`;
+  return `${count} Game Changers: above Bracket 4's limit of six, so Bracket 5 (Unlimited) under the usual guidelines.`;
 }
 
+const RAW_TAG_BRACKET: Record<string, number> = { E: 2, C: 2, O: 2, P: 3, S: 3, R: 4 };
+
 /** E is Spellbook's fallback, not proof of Exhibition intent. Handle it before the numeric
- * field so old cached E/1 responses also show Yama's provisional Core starting point. */
+ * field so old cached E/1 responses also show Yama's provisional Battlecruiser starting point. */
 export function estimateValue(tag: string, bracket: number | null): { value: string; sub: (label: string) => string } {
-  if (tag === "E") return { value: "2", sub: () => "Core starting point, confirm speed and intent" };
-  if (["C", "O", "P", "S", "R"].includes(tag) && bracket != null && bracket >= 2 && bracket <= 4) return { value: String(bracket), sub: (label) => `From Commander Spellbook's "${label}" signals` };
+  if (tag === "E") {
+    if (bracket == null || bracket <= 2) return { value: "2", sub: () => "Battlecruiser starting point, confirm speed and intent" };
+    if (bracket >= 3 && bracket <= 5) return { value: String(bracket), sub: () => "From Commander Spellbook's signals and December 2026 rules" };
+    return { value: "Unknown", sub: () => `Commander Spellbook answered with a tag Yama doesn't know yet ("${tag}")` };
+  }
+  if (["C", "O", "P", "S", "R"].includes(tag) && bracket != null && bracket >= 2 && bracket <= 5) {
+    const raised = bracket > (RAW_TAG_BRACKET[tag] ?? bracket);
+    return {
+      value: String(bracket),
+      sub: (label) => (raised ? `From Commander Spellbook's "${label}" signals and December 2026 rules` : `From Commander Spellbook's "${label}" signals`),
+    };
+  }
   if (tag === "B") return { value: "Banned", sub: () => "A card is banned in Commander" };
   return { value: "Unknown", sub: () => `Commander Spellbook answered with a tag Yama doesn't know yet ("${tag}")` };
 }
 
-/** The starting suggestion as a number, 2-4, when the check gives one (E is the provisional
- *  Core starting point); null for a banned card or a tag Yama doesn't know. */
+/** The starting suggestion as a number, 2-5, when the check gives one (E is the provisional
+ *  Battlecruiser starting point); null for a banned card or a tag Yama doesn't know. */
 export function suggestedBracket(tag: string, bracket: number | null): number | null {
   const v = Number(estimateValue(tag, bracket).value);
   return Number.isInteger(v) ? v : null;
 }
 
-export function estimateExplanation(tag: string): string {
-  if (tag === "E") return "Start with Core (2): the card-list check found no signals that suggest a higher bracket among the cards it recognized. This doesn't prove the deck's power or speed. Exhibition (1) is for decks deliberately built around theme over power, so Yama never assigns it automatically. A highly tuned deck may still belong above Core without any Game Changers.";
+export function estimateExplanation(tag: string, bracket: number | null = null): string {
+  if (tag === "E" && (bracket == null || bracket <= 2)) {
+    return "Start with Battlecruiser (2): the card-list check found no signals that suggest a higher bracket among the cards it recognized. This doesn't prove the deck's power or speed. Exhibition (1) is for decks deliberately built around theme over power, so Yama never assigns it automatically. A highly tuned deck may still belong above Battlecruiser without any Game Changers.";
+  }
   if (tag === "B") return "The card-list check found a card banned in Commander. Review it before choosing a bracket; a bracket doesn't override card legality.";
-  if (!["C", "O", "P", "S", "R"].includes(tag)) return "The card-list check returned a result Yama can't interpret yet. No starting bracket is available from this check; use the bracket guide and review the deck before declaring one.";
-  return "This starting suggestion uses the Game Changers, mass land denial, extra turns and known combos found by Commander Spellbook. Confirm how early and consistently the deck can win before choosing your bracket. Yama never assigns Exhibition (1) or cEDH (5) automatically: those depend on how and why the deck was built.";
+  if (!["E", "C", "O", "P", "S", "R"].includes(tag)) return "The card-list check returned a result Yama can't interpret yet. No starting bracket is available from this check; use the bracket guide and review the deck before declaring one.";
+  return "This starting suggestion uses the Game Changers (including Permanent Fast Mana), mass land denial, extra turns and known two-card combos found by Commander Spellbook under Wizards' December 2026 rules. Confirm how early and consistently the deck can win before choosing your bracket. Yama never assigns Exhibition (1) automatically, and only suggests Unlimited (5) when card-list signals exceed Bracket 4's limits: choose it yourself for cEDH or other no-holds-barred builds under those counts.";
 }
 
 /** How soon to ask about a check again: every few seconds while a try is due or running, then

@@ -218,7 +218,11 @@ pub async fn analyze(st: &AppState, user: &User, args: &Value) -> AppResult<Valu
                 .ok_or_else(|| AppError::bad("budget_usd must be a nonnegative number"))
         })
         .transpose()?;
-    let mut policy = json!({"declared_bracket": null, "note": "Game Changers and combo flags do not determine a bracket. Intent, speed, consistency and pregame agreement still matter."});
+    let mut policy = json!({
+        "declared_bracket": null,
+        "brackets_as_of": crate::brackets::BRACKETS_AS_OF,
+        "note": "Game Changers (including Permanent Fast Mana), extra turns, mass land denial and combo flags set baseline expectations under Wizards' December 2026 rules, not a complete bracket assignment. Intent, speed, consistency and pregame agreement still matter."
+    });
     if let Some(id) = &list.deck_id {
         policy["declared_bracket"] = sqlx::query_scalar::<_, Option<i64>>(
             "SELECT bracket FROM decks WHERE id = ? AND owner_id = ?",
@@ -246,10 +250,19 @@ pub async fn analyze(st: &AppState, user: &User, args: &Value) -> AppResult<Valu
     }
     let commander_record = crate::public_commanders::record_for(&st.pool, &list.cards).await;
     let computer_plan = crate::combo_plans::for_analysis(st, &list.cards, list.deck_id.is_some()).await;
+    let game_changers = crate::decks::game_changers(&list.cards, &info);
+    let permanent_fast_mana_game_changers: Option<Vec<&str>> = game_changers.as_deref().map(crate::brackets::permanent_fast_mana);
+    let game_changer_categories: Option<BTreeMap<&str, &str>> = game_changers.as_deref().map(|g| {
+        g.iter()
+            .filter_map(|n| Some((n.as_str(), crate::brackets::game_changer_category(n)?.label())))
+            .collect()
+    });
     Ok(
         json!({"computed_at": crate::util::now(), "deck_id": list.deck_id, "version": list.version,
         "validation": crate::decks::validate(&list.cards,&info), "unknown_names": list.unknown,
-        "game_changers": crate::decks::game_changers(&list.cards,&info),
+        "game_changers": game_changers,
+        "permanent_fast_mana_game_changers": permanent_fast_mana_game_changers,
+        "game_changer_categories": game_changer_categories,
         "reserved_list": reserved_list, "policy": policy,
         "commander_record": commander_record,
         "computer_plan": computer_plan,

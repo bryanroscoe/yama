@@ -170,6 +170,26 @@ export function seatCells(cells: Cell[], order: number[]): Cell[] {
   return cells.flatMap((c) => (order[c.seat] === undefined ? [] : [{ ...c, seat: order[c.seat]! }]));
 }
 
+/** Quarter-turn orientation of a player panel (degrees clockwise). */
+export type PanelRotation = 0 | 90 | 180 | 270;
+
+/** Normalize an angle to the nearest quarter-turn: 0, 90, 180 or 270. */
+export function normalizeRotation(deg = 0): PanelRotation {
+  if (!Number.isFinite(deg)) return 0;
+  const n = ((Math.round(deg / 90) * 90) % 360 + 360) % 360;
+  return (n === 90 || n === 180 || n === 270 ? n : 0) as PanelRotation;
+}
+
+/**
+ * How a seat's card is turned on screen right now, so prompts and sheets for that player face
+ * them instead of the screen's upright edge. Personal view ("My seat") draws every card upright.
+ */
+export function seatRotation(cells: Pick<Cell, "seat" | "rot">[], seat: number, personal = false): PanelRotation {
+  if (personal) return 0;
+  const cell = cells.find((c) => c.seat === seat);
+  return normalizeRotation(cell?.rot ?? 0);
+}
+
 /** "r / c" or "r1 / c1 / r2 / c2" as start and end lines (ends exclusive). */
 function parseArea(area: string): [number, number, number, number] {
   const [r1, c1, r2, c2] = area.split("/").map((s) => Number(s.trim()));

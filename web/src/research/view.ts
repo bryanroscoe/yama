@@ -1,7 +1,7 @@
 import { api } from "../api";
 import { listEntries } from "./details";
 import type { Build, ResearchBundle, ResearchDeck } from "./api";
-import { plural } from "@yama/core";
+import { bracketName, plural } from "@yama/core";
 
 /**
  * A note's pages as the server works them out for its owner (`/api/research/{id}/view`,
@@ -175,11 +175,11 @@ export function moved(build: Build): { added: number; removed: number } {
   return { added: swaps.filter((s) => s.card_in).reduce((a, s) => a + n(s), 0), removed: swaps.filter((s) => s.card_out).reduce((a, s) => a + n(s), 0) };
 }
 
-const BRACKETS: Record<number, string> = { 1: "Exhibition", 2: "Core", 3: "Upgraded", 4: "Optimized", 5: "cEDH" };
-/** "Bracket 3, Upgraded", as the shared page labels a build's bracket. */
+/** "Bracket 3, Clash", as the shared page labels a build's bracket. */
 export function bracketLabel(build: Build): string | null {
   const n = build.bracket;
-  return n != null && n >= 1 && n <= 5 ? `Bracket ${n}, ${BRACKETS[n]}` : null;
+  const name = n != null ? bracketName(n) : "";
+  return name ? `Bracket ${n}, ${name}` : null;
 }
 
 export const cardsWord = (n: number) => plural(n, "card");
