@@ -464,6 +464,67 @@ pub(super) const TOOLS: &[Tool] = &[
         needs: Needs::Nothing,
     },
     Tool {
+        name: "get_print_profiles",
+        aliases: &[],
+        title: "Their print profiles and calibration logs",
+        description: "Their print profiles: page, how the sheet is turned over, the back alignment and the calibration log with its \
+                      average. Give profile for every sheet in its log.",
+        schema: || {
+            json!({"type":"object","properties":{
+                "profile":{"type":"string","maxLength":200,"description":"Optional: a profile's id or name, for its whole calibration log."}
+            },"additionalProperties":false})
+        },
+        kind: Kind::Read,
+        offer: Offer::Everyone,
+        search: false,
+        handler: run!(super::print::profiles),
+        stages: None,
+        output: None,
+        untrusted: Some("profile names, printer and paper names, notes and calibration notes they typed"),
+        renamed: &[],
+        needs: Needs::Nothing,
+    },
+    Tool {
+        name: "record_print_calibration",
+        aliases: &[],
+        title: "Add a calibration sheet to a print profile",
+        description: "Add a calibration sheet they read to a print profile's log (default: their default profile); optionally set \
+                      its back alignment to the log's average. Saves directly.",
+        schema: || {
+            let fit = |what: &str| json!({"type":"object","description":what,"properties":{
+                "backRotate":{"type":"number","description":"Degrees clockwise as the back reads."},
+                "backOffsetX":{"type":"number","description":"mm, plus is right."},
+                "backOffsetY":{"type":"number","description":"mm, plus is down."}
+            },"required":["backRotate","backOffsetX","backOffsetY"],"additionalProperties":false});
+            let mut printed = fit("The back settings the sheet was printed with (all 0 for a raw sheet).");
+            printed["properties"]["corrected"] = json!({"type":"boolean","description":"Printed with the corrections on (default true)."});
+            json!({"type":"object","properties":{
+                "profile":{"type":"string","maxLength":200,"description":"Optional: the profile's id or name. Default: their default profile."},
+                "sheet":{"type":"object","properties":{
+                    "date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$","description":"The day it was read."},
+                    "printed_with":printed,
+                    "says":fit("The back settings this sheet says are right, unrounded."),
+                    "spread":{"type":"number","minimum":0,"description":"How far its readings miss one whole-page move (RMS, mm)."},
+                    "readings":{"type":"object","description":"Optional: Yama scale readings only, mm (plus is R or D), by <card>-<edge> as Yama's sheet numbers them.","additionalProperties":{"type":"number"}},
+                    "note":{"type":"string","maxLength":500},
+                    "skip":{"type":"boolean","description":"Optional: leave it out of the average (misfed or misread)."}
+                },"required":["date","printed_with","says","spread"],"additionalProperties":false},
+                "use_average":{"type":"boolean","description":"Optional: then set the back alignment to the log's average."},
+                "set_back":fit("Optional: instead, the back alignment to set."),
+                "op_id":{"type":"string","minLength":8,"maxLength":64,"pattern":"^[A-Za-z0-9_-]+$","description":"Optional: your own id for the sheet, so a retry adds it once."}
+            },"required":["sheet"],"additionalProperties":false})
+        },
+        kind: Kind::Write { destroys: false },
+        offer: Offer::Everyone,
+        search: false,
+        handler: run!(super::print::record_calibration),
+        stages: None,
+        output: None,
+        untrusted: Some("profile, printer and paper names and calibration notes they typed"),
+        renamed: &[],
+        needs: Needs::Nothing,
+    },
+    Tool {
         name: "list_custom_cards",
         aliases: &[],
         title: "Their custom proxy cards",

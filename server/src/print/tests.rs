@@ -409,6 +409,71 @@ async fn keeps_print_profiles_with_one_default() {
 }
 
 #[tokio::test]
+async fn keeps_a_calibration_log_on_the_profile_through_saves_and_out_of_shared_projects() {
+    let (app, pool) = testutil::app().await;
+    let (_, token) = testutil::user(&pool, "calibration@example.com").await;
+    let (_, other) = testutil::user(&pool, "calibration-other@example.com").await;
+    let (_, made) = profile_req(&app, &token, "profile-epson-1", json!({"name": "Epson", "settings": {"page": "letter", "flip": "hand"}, "default": true})).await;
+    assert_eq!(made["calibration_log"], json!([]));
+    let sheet = |id: &str| {
+        json!({"id": id, "date": "2026-12-14", "printedWith": {"backRotate": 0.35, "backOffsetX": 0, "backOffsetY": -0.9, "corrected": true},
+               "readings": {"1-top": 0.25, "2-left": -0.4}, "says": {"backRotate": 0.22, "backOffsetX": 0.16, "backOffsetY": -1.44}, "spread": 0.04, "note": "Photos 872-873."})
+    };
+    let add = |body: Value| testutil::send(&app, Method::POST, "/api/print/profiles/profile-epson-1/calibration", Some(&token), Some(body));
+    let (s, p) = add(json!({"record": sheet("sheet-1")})).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert_eq!(p["calibration_log"][0]["says"]["backOffsetY"], -1.44);
+    assert_eq!(p["settings"], json!({"page": "letter", "flip": "hand"}), "a sheet alone leaves the alignment as it is");
+    // Sent again (a retry), it stays one sheet; with back, the alignment is set too.
+    add(json!({"record": sheet("sheet-1")})).await;
+    let (_, p) = add(json!({"record": sheet("sheet-2"), "back": {"backRotate": 0.35, "backOffsetX": 0, "backOffsetY": -0.9}})).await;
+    assert_eq!(p["calibration_log"].as_array().unwrap().len(), 2);
+    assert_eq!((p["settings"]["backRotate"].as_f64(), p["settings"]["backOffsetY"].as_f64()), (Some(0.35), Some(-0.9)));
+    // Saving the profile's settings (the page's Save into profile, or My defaults) keeps its log.
+    profile_req(&app, &token, "profile-epson-1", json!({"name": "Epson", "settings": {"page": "letter", "backRotate": 0.4}, "default": true})).await;
+    testutil::send(&app, Method::PUT, "/api/print/defaults", Some(&token), Some(json!({"settings": {"page": "letter"}}))).await;
+    let (_, list) = testutil::send(&app, Method::GET, "/api/print/profiles", Some(&token), None).await;
+    assert_eq!(list["profiles"][0]["calibration_log"].as_array().unwrap().len(), 2);
+    // A new project starts with the profile's settings, never its log, and a shared one shows none.
+    let (_, d) = testutil::send(&app, Method::GET, "/api/print/defaults", Some(&token), None).await;
+    assert!(d["settings"].get("calibrationLog").is_none() && d["settings"].get("calibration_log").is_none(), "{d}");
+    let mut with_log = doc();
+    with_log["settings"]["calibrationLog"] = json!([sheet("sheet-3")]);
+    let (s, saved) = put(&app, &token, PID, json!({"name": "Blue", "doc": with_log, "version": 0})).await;
+    assert_eq!(s, StatusCode::OK, "{saved}");
+    let (_, read) = testutil::send(&app, Method::GET, &format!("/api/print/projects/{PID}"), Some(&token), None).await;
+    assert!(read["doc"]["settings"].get("calibrationLog").is_none(), "a project holds no log");
+    // One sheet left out of the average, then put back; one taken away; an unknown one not found.
+    let sheet_url = |r: &str| format!("/api/print/profiles/profile-epson-1/calibration/{r}");
+    let (s, p) = testutil::send(&app, Method::PUT, &sheet_url("sheet-1"), Some(&token), Some(json!({"skip": true}))).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert_eq!((p["calibration_log"][0]["skip"].as_bool(), p["calibration_log"][1].get("skip")), (Some(true), None));
+    let (_, p) = testutil::send(&app, Method::PUT, &sheet_url("sheet-1"), Some(&token), Some(json!({"skip": false}))).await;
+    assert!(p["calibration_log"][0].get("skip").is_none(), "{p}");
+    let (_, p) = testutil::send(&app, Method::DELETE, &sheet_url("sheet-2"), Some(&token), None).await;
+    assert_eq!(p["calibration_log"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect::<Vec<_>>(), ["sheet-1"]);
+    let (s, _) = testutil::send(&app, Method::DELETE, &sheet_url("sheet-9"), Some(&token), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // Malformed sheets are refused; someone else's profile is not found.
+    for bad in [
+        json!({"record": {"date": "14 Dec", "printedWith": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "says": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "spread": 0}}),
+        json!({"record": {"date": "2026-12-14", "printedWith": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "says": {"backRotate": 0, "backOffsetX": 0}, "spread": 0}}),
+        json!({"record": {"date": "2026-12-14", "printedWith": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "says": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "spread": 0, "readings": {"0-top-cm": 0.2}}}),
+        json!({"record": sheet("sheet-4"), "back": {"backRotate": 5, "backOffsetX": 0, "backOffsetY": 0}}),
+        json!({"record": {"date": "2026-12-14", "printedWith": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "says": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "spread": -0.1}}),
+    ] {
+        let (s, said) = add(bad).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{said}");
+    }
+    let (s, _) = testutil::send(&app, Method::POST, "/api/print/profiles/profile-epson-1/calibration", Some(&other), Some(json!({"record": sheet("sheet-5")}))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = testutil::send(&app, Method::DELETE, "/api/print/profiles/profile-epson-1/calibration/sheet-1", Some(&other), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = testutil::send(&app, Method::PUT, "/api/print/profiles/profile-epson-1/calibration/sheet-1", Some(&other), Some(json!({"skip": true}))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn logs_prints_once_each_with_notes_afterwards() {
     let (app, pool) = testutil::app().await;
     let (_, token) = testutil::user(&pool, "log@example.com").await;

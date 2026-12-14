@@ -15,6 +15,16 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-14-calibration-log",
+    date: "2026-12-14",
+    title: "A calibration log for each print profile",
+    items: [
+      "Every calibration sheet you read goes in the log of the print profile you use, with what it was printed with and what it says the back settings should be.",
+      "The log shows whether the sheets agree and offers their average: a printer fed by hand lands each sheet a little differently, so the average beats the last sheet.",
+    ],
+    link: { to: "/print", label: "Open Print proxies" },
+  },
+  {
     id: "2026-12-14-commander-brackets-update",
     date: "2026-12-14",
     title: "Updated Commander brackets and Game Changer categories",

@@ -538,6 +538,15 @@ said instead of a switch that changed nothing.
   shift under 0.15 mm); off, they print raw, as if every correction were 0, and the readings are
   the whole fix, from 0. The sheet's labels say which it was and the back settings used (the turn
   to 0.01°).
+- **Calibration log** (14 Dec 2026, after Card Maker's). Every sheet read goes in the calibration
+  log of the print profile the project uses (the one it last applied, else the default): "Use these
+  numbers" adds it, and "Only add this sheet to the log" adds it without changing the settings. The
+  log shows each sheet's date, what it was printed with, what it says the settings should be and
+  its fit; a sheet can be left out of the average or removed. Under it, the average (to 0.05° and
+  0.1 mm), how far the sheets differ, whether they agree (within 0.1° and 0.3 mm) and "Use the
+  average". Hand feeding lands each sheet a little differently (about ±0.5 mm a sheet on the
+  ET-8550's rear slot), so the average of several sheets beats the last. The log is the profile's
+  own: saving settings into the profile keeps it, and no project or shared project holds a copy.
 - **Print profiles.** Save the settings as a named profile with the printer, paper and the
   printer's own settings in your words; use one on a project, update it, or make it the default
   new projects start with.
@@ -593,7 +602,10 @@ AI upscaling (7 Dec 2026, Bryan: "I don't know why there's no AI upscaling"): Re
 the browser, on the GPU where it can; its model and GPU runtime download once on first use
 (about 11 MB, pinned and checked). An assistant can read print projects, make one from a deck or a
 list, mark one in progress or done, and note a cut tried on a print or how it came out
-(`get_print_projects`, `make_print_project`, `update_print_project`). Not yet: printing without an account, Cricut layouts, deck links and CSV
+(`get_print_projects`, `make_print_project`, `update_print_project`). It can also read print
+profiles with their back alignment and calibration log, and add a sheet to a profile's log, setting
+the back alignment to the log's average when asked (`get_print_profiles`,
+`record_print_calibration`). Not yet: printing without an account, Cricut layouts, deck links and CSV
 import, a deck's tokens added for it.
 
 ## Game night

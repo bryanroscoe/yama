@@ -617,6 +617,210 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     Ok(format!("Print project {id}: {}. Page: {}; print log: /print/log.", said.join(" and "), page(&id)))
 }
 
+// ── print profiles: the printer's layout, back alignment and calibration log ─
+
+/// The caller's print profile by id or (case-insensitive) name, else their default when none is named.
+async fn profile_id(pool: &SqlitePool, owner: &str, wanted: Option<&str>) -> AppResult<String> {
+    let rows: Vec<(String, String, bool)> = sqlx::query_as(
+        "SELECT id, name, is_default FROM print_profiles WHERE owner_id = ?1 AND (?2 IS NULL OR id = ?2 OR lower(name) = lower(?2) OR instr(lower(name), lower(?2)) > 0)
+         ORDER BY id = ?2 DESC, lower(name) = lower(?2) DESC, is_default DESC, name LIMIT 50",
+    )
+    .bind(owner)
+    .bind(wanted)
+    .fetch_all(pool)
+    .await?;
+    let Some(wanted) = wanted else {
+        return rows.iter().find(|r| r.2).map(|r| r.0.clone()).ok_or_else(|| AppError::bad("They have no default print profile: give profile (get_print_profiles lists them)."));
+    };
+    match rows.as_slice() {
+        [] => Err(AppError::NotFound("print profile")),
+        [(id, _, _), ..] if id == wanted => Ok(id.clone()),
+        [(id, _, _)] => Ok(id.clone()),
+        [(id, name, _), ..] if name.eq_ignore_ascii_case(wanted) => Ok(id.clone()),
+        many => Err(AppError::bad(format!("Several print profiles match \"{wanted}\": {}. Say which.", many.iter().map(|r| r.1.as_str()).collect::<Vec<_>>().join(", ")))),
+    }
+}
+
+const BACK_KEYS: [&str; 3] = ["backRotate", "backOffsetX", "backOffsetY"];
+
+/// Rounded as the settings are (packages/core calibration.ts `calibrationSummary`): 0.05° and 0.1 mm.
+fn round_to(v: f64, step: f64) -> f64 {
+    // Halves round up, as JavaScript's Math.round does, so the page and this agree.
+    let r = (((v / step) + 0.5).floor() * step * 1000.0).round() / 1000.0;
+    if r == 0.0 { 0.0 } else { r }
+}
+
+/// What a log's sheets say together (core `calibrationSummary`): sheets used, their average,
+/// their range and whether they agree (within 0.1° and 0.3 mm).
+fn calibration_summary(log: &[Value]) -> Option<(usize, [f64; 3], [f64; 3], bool)> {
+    let used: Vec<&Value> = log.iter().filter(|r| r["skip"] != true).collect();
+    if used.is_empty() {
+        return None;
+    }
+    let mut mean = [0.0; 3];
+    let mut range = [0.0; 3];
+    for (i, k) in BACK_KEYS.iter().enumerate() {
+        let vals: Vec<f64> = used.iter().map(|r| r["says"][k].as_f64().unwrap_or(0.0)).collect();
+        mean[i] = vals.iter().sum::<f64>() / vals.len() as f64;
+        range[i] = vals.iter().cloned().fold(f64::MIN, f64::max) - vals.iter().cloned().fold(f64::MAX, f64::min);
+    }
+    let average = [round_to(mean[0], 0.05).clamp(-3.0, 3.0), round_to(mean[1], 0.1).clamp(-50.0, 50.0), round_to(mean[2], 0.1).clamp(-50.0, 50.0)];
+    // The same slack as core's AGREE_SLACK, so 0.4 − 0.1 counts as 0.3.
+    let agree = range[0] <= 0.1 + 1e-9 && range[1] <= 0.3 + 1e-9 && range[2] <= 0.3 + 1e-9;
+    Some((used.len(), average, range, agree))
+}
+
+fn signed(v: f64, digits: usize) -> String {
+    format!("{}{:.*}", if v > 0.0 { "+" } else { "" }, digits, v)
+}
+
+fn fit_words(f: &Value) -> String {
+    let n = |k: &str| f[k].as_f64().unwrap_or(0.0);
+    format!("turn {}°, right {} mm, down {} mm", signed(n("backRotate"), 2), signed(n("backOffsetX"), 2), signed(n("backOffsetY"), 2))
+}
+
+/// A profile's layout, back alignment and calibration log, in words.
+fn profile_words(p: &Value, full: bool) -> String {
+    let s = &p["settings"];
+    // A setting the profile doesn't hold is Yama's default (types.ts DEFAULT_SETTINGS).
+    let num = |k: &str| s[k].as_f64().unwrap_or(0.0);
+    let page = s["page"].as_str().unwrap_or("letter");
+    let flip = match s["flip"].as_str().unwrap_or("long") {
+        "hand" => "turned over by hand (fed other end first)",
+        "short" => "duplex, short edge",
+        _ => "duplex, long edge",
+    };
+    let mut out = format!(
+        "- \"{}\" (id {}){}: printer \"{}\", paper \"{}\". {page} {}, {flip}. Back alignment: Turn the backs {}°, Backs right {} mm, Backs down {} mm; calibration sheet printed {}.",
+        p["name"].as_str().unwrap_or(""),
+        p["id"].as_str().unwrap_or(""),
+        if p["default"] == true { " (default)" } else { "" },
+        p["printer"].as_str().unwrap_or(""),
+        p["paper"].as_str().unwrap_or(""),
+        if s["landscape"] == true { "landscape" } else { "portrait" },
+        num("backRotate"),
+        num("backOffsetX"),
+        num("backOffsetY"),
+        if s["calibrationCorrected"] == false { "raw (corrections off)" } else { "with the corrections" },
+    );
+    let log: Vec<Value> = p["calibration_log"].as_array().cloned().unwrap_or_default();
+    if log.is_empty() {
+        out.push_str(" Calibration log: empty.\n");
+        return out;
+    }
+    let _ = write!(out, " Calibration log: {} {}", log.len(), if log.len() == 1 { "sheet" } else { "sheets" });
+    match calibration_summary(&log) {
+        Some((n, avg, range, agree)) => {
+            let _ = write!(
+                out,
+                "; the {n} used average turn {}°, right {} mm, down {} mm (rounded as the settings are), differing by up to {:.2}°, {:.2} mm right and {:.2} mm down: {}.\n",
+                signed(avg[0], 2),
+                signed(avg[1], 1),
+                signed(avg[2], 1),
+                range[0],
+                range[1],
+                range[2],
+                if n < 2 { "one sheet can't show whether the printer lands the same way twice" } else if agree { "they agree" } else { "they don't agree, so the average beats any one sheet" },
+            );
+        }
+        None => out.push_str("; every sheet is left out of the average.\n"),
+    }
+    if full {
+        for (i, r) in log.iter().enumerate() {
+            let printed = &r["printedWith"];
+            let _ = write!(
+                out,
+                "  {}. {}{} (id {}): printed with {}; says {}; fit {:.2} mm",
+                i + 1,
+                r["date"].as_str().unwrap_or(""),
+                if r["skip"] == true { ", left out of the average" } else { "" },
+                r["id"].as_str().unwrap_or("none"),
+                if printed["corrected"] == false { "no corrections (raw)".to_string() } else { fit_words(printed) },
+                fit_words(&r["says"]),
+                r["spread"].as_f64().unwrap_or(0.0),
+            );
+            if let Some(n) = r["note"].as_str() {
+                let _ = write!(out, ". Note: {n}");
+            }
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// `get_print_profiles`: their print profiles' layout, back alignment and calibration log.
+pub(super) async fn profiles(c: Ctx<'_>, args: &Value) -> AppResult<String> {
+    let Ctx { st, user, .. } = c;
+    let pool = &st.pool;
+    if let Some(wanted) = arg::opt_text(args, "profile", 200)? {
+        let id = profile_id(pool, &user.id, Some(wanted)).await?;
+        let all = print::profiles::list(pool, &user.id).await?;
+        let p = all.iter().find(|p| p["id"].as_str() == Some(&id)).ok_or(AppError::NotFound("print profile"))?;
+        return Ok(format!("{}Their notes on it: {}", profile_words(p, true), p["notes"].as_str().filter(|n| !n.is_empty()).unwrap_or("none")));
+    }
+    let all = print::profiles::list(pool, &user.id).await?;
+    if all.is_empty() {
+        return Ok("They have no print profiles: they save one in Yama's print page (Layout, Profiles).".into());
+    }
+    let mut out = format!("{} print profiles (the default first):\n", all.len());
+    for p in &all {
+        out.push_str(&profile_words(p, false));
+    }
+    out.push_str("Give profile for each calibration sheet in its log and their notes.");
+    Ok(out)
+}
+
+/// `record_print_calibration`: adds a calibration sheet to a profile's log and, when asked, sets
+/// its back alignment (to the log's average, or numbers given).
+pub(super) async fn record_calibration(c: Ctx<'_>, args: &Value) -> AppResult<String> {
+    let Ctx { st, user, .. } = c;
+    let pool = &st.pool;
+    let id = profile_id(pool, &user.id, arg::opt_text(args, "profile", 200)?).await?;
+    let op = arg::opt_text(args, "op_id", 64)?;
+    if let Some(op) = op
+        && (op.len() < 8 || !op.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
+    {
+        return Err(AppError::bad("op_id: 8 to 64 letters, digits, - or _"));
+    }
+    let sheet = args.get("sheet").filter(|v| !v.is_null()).ok_or_else(|| AppError::bad("sheet: the calibration sheet to add"))?;
+    let given = json!({
+        "date": sheet.get("date"), "printedWith": sheet.get("printed_with"), "says": sheet.get("says"), "spread": sheet.get("spread"),
+        "readings": sheet.get("readings"), "note": sheet.get("note"), "skip": sheet.get("skip"),
+        "id": match op {
+            Some(op) => format!("mcp-{}", &crate::util::sha256_hex(&format!("{}\n{op}", user.id))[..32]),
+            None => uuid::Uuid::new_v4().simple().to_string(),
+        },
+    });
+    let record = print::profiles::clean_calibration_record(&given)?;
+    let use_average = arg::flag(args, "use_average", false)?;
+    let set_back = args.get("set_back").filter(|v| !v.is_null()).map(print::profiles::clean_back).transpose()?;
+    if use_average && set_back.is_some() {
+        return Err(AppError::bad("Give use_average or set_back, not both."));
+    }
+    st.limits.print_saves.check_user(user)?;
+    // The average is taken in the same transaction as the sheet goes in, so a sheet skipped or
+    // removed on the page meanwhile can't slip into it.
+    let (saved, added, before) = print::profiles::add_calibration(pool, &user.id, &id, &record, |log| {
+        if !use_average {
+            return Ok(set_back.clone());
+        }
+        let (_, avg, _, _) = calibration_summary(log).ok_or_else(|| AppError::bad("Every sheet in the log is left out of the average: nothing to set."))?;
+        Ok(Some(json!({"backRotate": avg[0], "backOffsetX": avg[1], "backOffsetY": avg[2]})))
+    })
+    .await?;
+    let mut said = vec![if added { format!("added the sheet of {} to its calibration log", record["date"].as_str().unwrap_or("")) } else { "already had that sheet (same op_id), so left the log as it was".into() }];
+    if use_average || set_back.is_some() {
+        let was = BACK_KEYS.map(|k| before[k].as_f64().unwrap_or(0.0));
+        said.push(format!("set its back alignment from turn {}°, right {} mm, down {} mm to {}", was[0], was[1], was[2], fit_words(&saved["settings"])));
+    }
+    Ok(format!(
+        "Print profile \"{}\": {}. A project keeps its own copy of the settings until the profile is applied to it in Yama's print page.\n{}",
+        saved["name"].as_str().unwrap_or(""),
+        said.join(" and "),
+        profile_words(&saved, false).trim_start_matches("- ")
+    ))
+}
+
 /// `list_custom_cards`: list the owner's saved custom proxy cards, optionally filtered by group or
 /// search text, paged with `limit` and `cursor`.
 pub(super) async fn list_custom(c: Ctx<'_>, args: &Value) -> AppResult<String> {
@@ -797,8 +1001,69 @@ mod tests {
     }
 
     #[test]
+    fn rounds_and_agrees_as_the_page_does() {
+        // Math.round takes a half up, toward +infinity: -0.25 to the 0.1 mm is -0.2 on both.
+        assert_eq!((super::round_to(-0.25, 0.1), super::round_to(0.25, 0.1), super::round_to(0.3315, 0.05)), (-0.2, 0.3, 0.35));
+        let sheet = |x: f64| json!({"says": {"backRotate": 0.0, "backOffsetX": x, "backOffsetY": 0.0}});
+        assert!(super::calibration_summary(&[sheet(0.4), sheet(0.1)]).unwrap().3, "0.4 and 0.1 are 0.3 apart: they agree");
+    }
+
+    #[test]
     fn names_yamas_scan_of_the_card_back() {
         assert_eq!(super::picture(&json!({"src": "yama", "id": "magic-back"})), "the official Magic card back, scanned for Yama, 1200 dpi (best)");
+    }
+
+    #[tokio::test]
+    async fn reads_print_profiles_and_records_calibration_sheets_once() {
+        let (app, pool) = app().await;
+        let (a, a_session) = power_user(&pool, "owner@example.com").await;
+        let (_, b_session) = power_user(&pool, "other@example.com").await;
+        let a_key = super::super::tests::key(&app, &a_session, Some("mcp")).await;
+        let b_key = super::super::tests::key(&app, &b_session, Some("mcp")).await;
+        let (err, none) = call(&app, &a_key, "record_print_calibration", json!({"sheet": sheet("2026-12-13", 0.36, -0.25, -0.33)})).await;
+        assert!(err && none.contains("no default print profile"), "{none}");
+        let profile = crate::print::profiles::Profile::from_json(&json!({"name": "SECRET Epson", "printer": "Epson ET-8550", "default": true, "settings": {"page": "letter", "flip": "hand", "backRotate": 0.2}})).unwrap();
+        crate::print::profiles::put(&pool, &a, "profile-secret-1", &profile).await.unwrap();
+
+        let (err, list) = call(&app, &a_key, "get_print_profiles", json!({})).await;
+        assert!(!err && list.contains("SECRET Epson") && list.contains("(default)") && list.contains("letter portrait, turned over by hand"), "{list}");
+        assert!(list.contains("Turn the backs 0.2°, Backs right 0 mm, Backs down 0 mm") && list.contains("Calibration log: empty"), "{list}");
+
+        // Card Maker's four sheets: a retry with the same op_id adds a sheet once.
+        let sheets = [sheet("2026-12-13", 0.35976888104623544, -0.25, -0.325), sheet("2026-12-14", 0.3429539901067711, 0.23253689282152962, -1.3625368928215296), sheet("2026-12-14", 0.222106696048238, 0.16450894332069094, -1.4375), sheet("2026-12-14", 0.40117886843235184, -0.15247226614262044, -0.6503531808775173)];
+        for (i, s) in sheets.iter().enumerate() {
+            let (err, said) = call(&app, &a_key, "record_print_calibration", json!({"sheet": s, "op_id": format!("cm-sheet-{i:04}")})).await;
+            assert!(!err && said.contains("added the sheet"), "{said}");
+        }
+        let (err, again) = call(&app, &a_key, "record_print_calibration", json!({"sheet": sheets[0], "op_id": "cm-sheet-0000"})).await;
+        assert!(!err && again.contains("already had that sheet"), "{again}");
+        let (_, one) = call(&app, &a_key, "get_print_profiles", json!({"profile": "secret epson"})).await;
+        assert!(one.contains("4 sheets; the 4 used average turn +0.35°, right 0.0 mm, down -0.9 mm") && one.contains("they don't agree"), "{one}");
+        assert!(one.contains("4. 2026-12-14") && one.contains("Note: From Card Maker"), "{one}");
+        assert!(one.contains("Turn the backs 0.2°"), "the alignment stays until asked: {one}");
+
+        // Set to the average, then given numbers; both at once, or out of range, refused.
+        let (err, said) = call(&app, &a_key, "record_print_calibration", json!({"sheet": sheet("2026-12-15", 0.35, 0.0, -0.9), "use_average": true, "op_id": "cm-sheet-0005"})).await;
+        assert!(!err && said.contains("from turn 0.2°, right 0 mm, down 0 mm to turn +0.35°, right 0.00 mm, down -0.90 mm"), "{said}");
+        let (err, _) = call(&app, &a_key, "record_print_calibration", json!({"sheet": sheets[0], "use_average": true, "set_back": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}})).await;
+        assert!(err);
+        let (err, _) = call(&app, &a_key, "record_print_calibration", json!({"sheet": sheets[0], "set_back": {"backRotate": 9, "backOffsetX": 0, "backOffsetY": 0}})).await;
+        assert!(err);
+        let (_, settings): (String, String) = sqlx::query_as("SELECT calibration_log, settings FROM print_profiles WHERE id = 'profile-secret-1'").fetch_one(&pool).await.unwrap();
+        let settings: Value = serde_json::from_str(&settings).unwrap();
+        assert_eq!((settings["backRotate"].as_f64(), settings["backOffsetX"].as_f64(), settings["backOffsetY"].as_f64(), settings["flip"].as_str()), (Some(0.35), Some(0.0), Some(-0.9), Some("hand")));
+
+        // Someone else sees none of it and can't add to it.
+        let (_, theirs) = call(&app, &b_key, "get_print_profiles", json!({})).await;
+        assert!(!theirs.contains("SECRET"), "{theirs}");
+        let (err, _) = call(&app, &b_key, "record_print_calibration", json!({"profile": "profile-secret-1", "sheet": sheets[0]})).await;
+        assert!(err);
+        let (err, _) = call(&app, &b_key, "get_print_profiles", json!({"profile": "profile-secret-1"})).await;
+        assert!(err);
+    }
+
+    fn sheet(date: &str, r: f64, x: f64, y: f64) -> Value {
+        json!({"date": date, "printed_with": {"backRotate": 0.35, "backOffsetX": 0, "backOffsetY": -0.9, "corrected": true}, "says": {"backRotate": r, "backOffsetX": x, "backOffsetY": y}, "spread": 0.05, "note": "From Card Maker's sheets."})
     }
 
     #[tokio::test]

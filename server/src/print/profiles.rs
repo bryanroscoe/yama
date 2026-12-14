@@ -11,7 +11,7 @@ use crate::routes::AppState;
 use crate::util::now;
 use axum::extract::{Path, State};
 use axum::{Json, Router};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sqlx::SqlitePool;
 
 /// Profiles one account may keep.
@@ -25,6 +25,8 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/print/profiles", get(list_route))
         .route("/api/print/profiles/{id}", axum::routing::put(put_route).delete(delete_route))
+        .route("/api/print/profiles/{id}/calibration", axum::routing::post(add_calibration_route))
+        .route("/api/print/profiles/{id}/calibration/{record}", axum::routing::put(skip_calibration_route).delete(remove_calibration_route))
 }
 
 #[derive(sqlx::FromRow)]
@@ -36,6 +38,7 @@ struct Row {
     paper: String,
     notes: String,
     is_default: bool,
+    calibration_log: String,
     created_at: String,
     updated_at: String,
 }
@@ -46,11 +49,12 @@ impl Row {
             "id": self.id, "name": self.name, "printer": self.printer, "paper": self.paper, "notes": self.notes,
             "default": self.is_default, "created_at": self.created_at, "updated_at": self.updated_at,
             "settings": serde_json::from_str::<Value>(&self.settings).unwrap_or_else(|_| json!({})),
+            "calibration_log": serde_json::from_str::<Value>(&self.calibration_log).unwrap_or_else(|_| json!([])),
         })
     }
 }
 
-const COLUMNS: &str = "id, name, settings, printer, paper, notes, is_default, created_at, updated_at";
+const COLUMNS: &str = "id, name, settings, printer, paper, notes, is_default, calibration_log, created_at, updated_at";
 
 /// The account's profiles, the default first, then by name.
 pub async fn list(pool: &SqlitePool, owner: &str) -> AppResult<Vec<Value>> {
@@ -175,6 +179,190 @@ pub async fn set_defaults(pool: &SqlitePool, owner: &str, settings: Option<Value
     let (id, name, printer, paper, notes) = current.unwrap_or_else(|| (uuid::Uuid::new_v4().simple().to_string(), "My defaults".into(), String::new(), String::new(), String::new()));
     let saved = put(pool, owner, &id, &Profile { name, settings, printer, paper, notes, default: true }).await?;
     Ok(Some(saved["settings"].clone()))
+}
+
+// ── the calibration log: every calibration sheet read for this printer and paper ──
+
+/// Sheets one profile's log keeps: the newest (packages/core types.ts `MAX_CALIBRATION_LOG`).
+pub const MAX_CALIBRATION_LOG: usize = 100;
+const CALIBRATION_NOTE_MAX: usize = 500;
+/// Four scales a card, for the most cards a sheet lays out (a project's empty slots stop at 400).
+const READINGS_MAX: usize = 1600;
+
+/// A number in range, or a refusal naming the field.
+fn number(v: Option<&Value>, what: &str, limit: f64) -> AppResult<f64> {
+    v.and_then(Value::as_f64).filter(|n| n.is_finite() && n.abs() <= limit).ok_or_else(|| bad(format!("{what}: a number from -{limit} to {limit}")))
+}
+
+/// Turn the backs, Backs right and Backs down as a record holds them. A sheet's own reading may
+/// say more than the settings allow (±3°, ±50 mm), so it is checked against wider bounds.
+fn back_fit(v: Option<&Value>, what: &str) -> AppResult<Value> {
+    let o = v.and_then(Value::as_object).ok_or_else(|| bad(format!("{what}: an object with backRotate, backOffsetX and backOffsetY")))?;
+    Ok(json!({
+        "backRotate": number(o.get("backRotate"), &format!("{what}.backRotate"), 10.0)?,
+        "backOffsetX": number(o.get("backOffsetX"), &format!("{what}.backOffsetX"), 100.0)?,
+        "backOffsetY": number(o.get("backOffsetY"), &format!("{what}.backOffsetY"), 100.0)?,
+    }))
+}
+
+fn is_record_id(id: &str) -> bool {
+    (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// One calibration sheet's record as stored (packages/core types.ts `CalibrationRecord`). Refuses
+/// anything malformed rather than guessing: the page and the MCP both write Yama's own shape.
+pub fn clean_calibration_record(v: &Value) -> AppResult<Value> {
+    let o = v.as_object().ok_or_else(|| bad("a calibration record is an object"))?;
+    let date = o.get("date").and_then(Value::as_str).unwrap_or("");
+    let b = date.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' || !b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit()) {
+        return Err(bad("date: YYYY-MM-DD"));
+    }
+    let mut printed = back_fit(o.get("printedWith"), "printedWith")?;
+    let corrected = match o.get("printedWith").and_then(|p| p.get("corrected")) {
+        None | Some(Value::Null) => true,
+        Some(Value::Bool(c)) => *c,
+        Some(_) => return Err(bad("printedWith.corrected: true or false")),
+    };
+    printed["corrected"] = json!(corrected);
+    let mut readings = Map::new();
+    match o.get("readings") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(r)) if r.len() <= READINGS_MAX => {
+            for (k, val) in r {
+                let ok_key = k.split_once('-').is_some_and(|(card, edge)| (1..=3).contains(&card.len()) && card.bytes().all(|c| c.is_ascii_digit()) && ["top", "bottom", "left", "right"].contains(&edge));
+                if !ok_key {
+                    return Err(bad(format!("readings.{k}: Yama's scales are named <card>-<edge>, like 1-top")));
+                }
+                readings.insert(k.clone(), json!(number(Some(val), &format!("readings.{k}"), 100.0)?));
+            }
+        }
+        Some(_) => return Err(bad(format!("readings: an object of at most {READINGS_MAX} scale readings"))),
+    }
+    let spread = number(o.get("spread"), "spread", 100.0)?;
+    if spread < 0.0 {
+        return Err(bad("spread: a number from 0 to 100"));
+    }
+    let mut out = json!({"date": date, "printedWith": printed, "readings": readings, "says": back_fit(o.get("says"), "says")?, "spread": spread});
+    match o.get("id") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(id)) if is_record_id(id) => out["id"] = json!(id),
+        Some(_) => return Err(bad("id: 1 to 64 letters, digits, - or _")),
+    }
+    match o.get("skip") {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => {}
+        Some(Value::Bool(true)) => out["skip"] = json!(true),
+        Some(_) => return Err(bad("skip: true or false")),
+    }
+    if let Some(note) = o.get("note").filter(|n| !n.is_null()) {
+        let note = note.as_str().ok_or_else(|| bad("note: text"))?;
+        let note: String = note.chars().filter(|c| *c == '\n' || !c.is_control()).take(CALIBRATION_NOTE_MAX).collect();
+        if !note.trim().is_empty() {
+            out["note"] = json!(note.trim());
+        }
+    }
+    Ok(out)
+}
+
+/// The back alignment to set with a sheet, checked as the settings are (±3°, ±50 mm).
+pub fn clean_back(v: &Value) -> AppResult<Value> {
+    let o = v.as_object().ok_or_else(|| bad("back: an object with backRotate, backOffsetX and backOffsetY"))?;
+    Ok(json!({
+        "backRotate": number(o.get("backRotate"), "back.backRotate", 3.0)?,
+        "backOffsetX": number(o.get("backOffsetX"), "back.backOffsetX", 50.0)?,
+        "backOffsetY": number(o.get("backOffsetY"), "back.backOffsetY", 50.0)?,
+    }))
+}
+
+fn keep_newest(log: &mut Vec<Value>) {
+    if log.len() > MAX_CALIBRATION_LOG {
+        log.drain(..log.len() - MAX_CALIBRATION_LOG);
+    }
+}
+
+/// Adds a sheet to a profile's log (once: a record whose id is already there is left as it is) and
+/// sets the back alignment `back` picks from the log with the sheet in it, if any, in one
+/// transaction. Returns the profile, whether the sheet was new and the settings before.
+pub async fn add_calibration(pool: &SqlitePool, owner: &str, id: &str, record: &Value, back: impl FnOnce(&[Value]) -> AppResult<Option<Value>>) -> AppResult<(Value, bool, Value)> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let found: Option<(String, String)> = sqlx::query_as("SELECT calibration_log, settings FROM print_profiles WHERE id = ? AND owner_id = ?").bind(id).bind(owner).fetch_optional(&mut *tx).await?;
+    let (log, settings) = found.ok_or(AppError::NotFound("print profile"))?;
+    let mut log: Vec<Value> = serde_json::from_str(&log).unwrap_or_default();
+    let added = !record["id"].as_str().is_some_and(|rid| log.iter().any(|r| r["id"].as_str() == Some(rid)));
+    if added {
+        log.push(record.clone());
+        keep_newest(&mut log);
+    }
+    let mut settings: Value = serde_json::from_str(&settings).unwrap_or_else(|_| json!({}));
+    let before = settings.clone();
+    if let (Some(back), Some(o)) = (back(&log)?, settings.as_object_mut()) {
+        for k in ["backRotate", "backOffsetX", "backOffsetY"] {
+            o.insert(k.into(), back[k].clone());
+        }
+    }
+    sqlx::query("UPDATE print_profiles SET calibration_log = ?, settings = ?, updated_at = ? WHERE id = ? AND owner_id = ?")
+        .bind(Value::Array(log).to_string())
+        .bind(settings.to_string())
+        .bind(now())
+        .bind(id)
+        .bind(owner)
+        .execute(&mut *tx)
+        .await?;
+    let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
+    Ok((row.to_json(), added, before))
+}
+
+/// Leaves one sheet out of the average (or puts it back), or takes it away, by its id: one sheet at
+/// a time, so a sheet added meanwhile (by an assistant, or the page's own add in flight) is kept.
+pub async fn change_calibration(pool: &SqlitePool, owner: &str, id: &str, record: &str, skip: Option<bool>) -> AppResult<Value> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let found: Option<(String,)> = sqlx::query_as("SELECT calibration_log FROM print_profiles WHERE id = ? AND owner_id = ?").bind(id).bind(owner).fetch_optional(&mut *tx).await?;
+    let (log,) = found.ok_or(AppError::NotFound("print profile"))?;
+    let mut log: Vec<Value> = serde_json::from_str(&log).unwrap_or_default();
+    let at = log.iter().position(|r| r["id"].as_str() == Some(record)).ok_or(AppError::NotFound("calibration sheet"))?;
+    match skip {
+        Some(true) => log[at]["skip"] = json!(true),
+        Some(false) => {
+            if let Some(o) = log[at].as_object_mut() {
+                o.remove("skip");
+            }
+        }
+        None => {
+            log.remove(at);
+        }
+    }
+    sqlx::query("UPDATE print_profiles SET calibration_log = ?, updated_at = ? WHERE id = ? AND owner_id = ?")
+        .bind(Value::Array(log).to_string())
+        .bind(now())
+        .bind(id)
+        .bind(owner)
+        .execute(&mut *tx)
+        .await?;
+    let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(row.to_json())
+}
+
+async fn add_calibration_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(body): Json<Value>) -> AppResult<Json<Value>> {
+    st.limits.print_saves.check_user(&user)?;
+    let mut record = clean_calibration_record(body.get("record").ok_or_else(|| bad("record: the sheet to add"))?)?;
+    if record.get("id").is_none() {
+        record["id"] = json!(uuid::Uuid::new_v4().simple().to_string());
+    }
+    let back = body.get("back").filter(|b| !b.is_null()).map(clean_back).transpose()?;
+    Ok(Json(add_calibration(&st.pool, &user.id, &id, &record, |_| Ok(back)).await?.0))
+}
+
+async fn skip_calibration_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path((id, record)): Path<(String, String)>, Json(body): Json<Value>) -> AppResult<Json<Value>> {
+    st.limits.print_saves.check_user(&user)?;
+    let skip = body.get("skip").and_then(Value::as_bool).ok_or_else(|| bad("skip: true or false"))?;
+    Ok(Json(change_calibration(&st.pool, &user.id, &id, &record, Some(skip)).await?))
+}
+
+async fn remove_calibration_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path((id, record)): Path<(String, String)>) -> AppResult<Json<Value>> {
+    st.limits.print_saves.check_user(&user)?;
+    Ok(Json(change_calibration(&st.pool, &user.id, &id, &record, None).await?))
 }
 
 async fn list_route(State(st): State<AppState>, CurrentUser(user): CurrentUser) -> AppResult<Json<Value>> {
