@@ -13,7 +13,7 @@ import {
   type CustomCardSpec,
 } from "@yama/core/print";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { api } from "../api";
 import { renderCustomCardBlob } from "./customRender";
 import { getUpload, putUpload } from "./images";
@@ -62,8 +62,20 @@ const previewUrls = new Map<string, string>();
 const inflight = new Map<string, Promise<string | null>>();
 let globalEpoch = 0;
 const cardEpochs = new Map<string, number>();
+const epochListeners = new Set<() => void>();
 
 const epochFor = (id: string) => `${globalEpoch}:${cardEpochs.get(id) ?? 0}`;
+
+function subscribeEpoch(listener: () => void) {
+  epochListeners.add(listener);
+  return () => {
+    epochListeners.delete(listener);
+  };
+}
+
+function emitEpochChange() {
+  for (const listener of epochListeners) listener();
+}
 
 function putPreviewUrl(key: string, url: string) {
   if (previewUrls.has(key)) {
@@ -109,6 +121,7 @@ export function invalidateCustomPreview(id?: string) {
       inflight.delete(k);
     }
   }
+  emitEpochChange();
 }
 
 // Lightweight render semaphore so a large library never starts hundreds of canvas renders at once.
@@ -179,6 +192,11 @@ export function useCustomCardUrl(
   size: "small" | "large" | "zoom" = "small",
   active = true,
 ): CustomPreviewState {
+  const epoch = useSyncExternalStore(
+    subscribeEpoch,
+    () => (id ? epochFor(id) : ""),
+    () => "",
+  );
   const list = useQuery({
     queryKey: customCardsKey,
     queryFn: ({ signal }) => listCustomCards({ signal }),
@@ -187,17 +205,18 @@ export function useCustomCardUrl(
   });
   const card = id ? (list.data?.cards.find((c) => c.id === id) ?? null) : null;
   const cacheKey = card ? `${card.id}:${card.version}:${size}` : null;
+  const renderId = cacheKey ? `${cacheKey}:${epoch}` : null;
   const [rendered, setRendered] = useState<{ key: string; state: CustomPreviewState } | null>(() => {
-    if (!cacheKey) return null;
+    if (!cacheKey || !renderId) return null;
     const hit = getPreviewUrl(cacheKey);
-    return hit ? { key: cacheKey, state: { status: "ready", src: hit } } : null;
+    return hit ? { key: renderId, state: { status: "ready", src: hit } } : null;
   });
 
   useEffect(() => {
-    if (!id || !card || !cacheKey) return;
+    if (!id || !card || !cacheKey || !renderId) return;
     const known = getPreviewUrl(cacheKey);
     if (known) {
-      setRendered({ key: cacheKey, state: { status: "ready", src: known } });
+      setRendered({ key: renderId, state: { status: "ready", src: known } });
       return;
     }
     if (!active) return;
@@ -205,22 +224,22 @@ export function useCustomCardUrl(
     void renderCachedUrl(card, size).then((u) => {
       if (!live) return;
       setRendered({
-        key: cacheKey,
+        key: renderId,
         state: u ? { status: "ready", src: u } : { status: "error", src: null },
       });
     });
     return () => {
       live = false;
     };
-  }, [id, card, cacheKey, size, rev, active]);
+  }, [id, card, cacheKey, renderId, size, rev, active]);
 
   if (!id) return { status: "missing", src: null };
   if (list.isPending) return { status: "loading", src: null };
   if (list.isError) return { status: "error", src: null };
-  if (!card || !cacheKey) return { status: "missing", src: null };
+  if (!card || !cacheKey || !renderId) return { status: "missing", src: null };
   const hit = getPreviewUrl(cacheKey);
   if (hit) return { status: "ready", src: hit };
-  if (rendered && rendered.key === cacheKey) return rendered.state;
+  if (rendered && rendered.key === renderId) return rendered.state;
   return { status: "loading", src: null };
 }
 

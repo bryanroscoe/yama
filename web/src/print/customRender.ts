@@ -381,14 +381,15 @@ function drawArtworkInBox(
   transform: CustomCardSpec["artTransform"],
   pal: ColorPalette,
   dual: [ManaLetter, ManaLetter] | null,
+  refBox: { x: number; y: number; w: number; h: number } = box,
 ) {
   ctx.save();
   ctx.beginPath();
   ctx.rect(box.x, box.y, box.w, box.h);
   ctx.clip();
   if (!art) {
-    // Atmospheric dark-fantasy placeholder gradient when no art is chosen yet.
-    const bg = ctx.createRadialGradient(box.x + box.w * 0.5, box.y + box.h * 0.36, box.w * 0.05, box.x + box.w * 0.5, box.y + box.h * 0.5, Math.max(box.w, box.h) * 0.85);
+    // Atmospheric dark-fantasy placeholder gradient anchored to the trimmed card bounds.
+    const bg = ctx.createRadialGradient(refBox.x + refBox.w * 0.5, refBox.y + refBox.h * 0.36, refBox.w * 0.05, refBox.x + refBox.w * 0.5, refBox.y + refBox.h * 0.5, Math.max(refBox.w, refBox.h) * 0.85);
     bg.addColorStop(0, dual ? PALETTES[dual[0]].frameTop : pal.frameTop);
     bg.addColorStop(0.55, dual ? PALETTES[dual[1]].frameBot : pal.frameBot);
     bg.addColorStop(1, "#090a0c");
@@ -396,10 +397,10 @@ function drawArtworkInBox(
     ctx.fillRect(box.x, box.y, box.w, box.h);
     // Subtle center filigree diamond.
     ctx.strokeStyle = "rgba(255,255,255,0.09)";
-    ctx.lineWidth = Math.max(1, box.w * 0.0025);
-    const cx = box.x + box.w / 2;
-    const cy = box.y + box.h * 0.36;
-    const r = box.w * 0.14;
+    ctx.lineWidth = Math.max(1, refBox.w * 0.0025);
+    const cx = refBox.x + refBox.w / 2;
+    const cy = refBox.y + refBox.h * 0.36;
+    const r = refBox.w * 0.14;
     ctx.beginPath();
     ctx.moveTo(cx, cy - r * 1.4);
     ctx.lineTo(cx + r, cy);
@@ -412,14 +413,29 @@ function drawArtworkInBox(
   }
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
-  const cover = Math.max(box.w / art.width, box.h / art.height);
+  // Compute cover scale and pan strictly against `refBox` (trimmed card bounds) so changing bleed
+  // never shifts or zooms the artwork inside the cut line.
+  const cover = Math.max(refBox.w / art.width, refBox.h / art.height);
   const scale = cover * transform.scale;
   const dw = art.width * scale;
   const dh = art.height * scale;
-  const dx = box.x + (box.w - dw) / 2 + transform.x * box.w * 0.5;
-  const dy = box.y + (box.h - dh) / 2 + transform.y * box.h * 0.5;
+  const dx = refBox.x + (refBox.w - dw) / 2 + transform.x * refBox.w * 0.5;
+  const dy = refBox.y + (refBox.h - dh) / 2 + transform.y * refBox.h * 0.5;
   ctx.fillStyle = "#08090b";
   ctx.fillRect(box.x, box.y, box.w, box.h);
+  // Extend edge pixels smoothly into any bleed region beyond the source image bounds.
+  const leftGap = dx - box.x;
+  const topGap = dy - box.y;
+  const rightGap = box.x + box.w - (dx + dw);
+  const bottomGap = box.y + box.h - (dy + dh);
+  if (topGap > 0.5) ctx.drawImage(art.source, 0, 0, art.width, 1, dx, box.y, dw, topGap + 1);
+  if (bottomGap > 0.5) ctx.drawImage(art.source, 0, art.height - 1, art.width, 1, dx, dy + dh - 1, dw, bottomGap + 1);
+  if (leftGap > 0.5) ctx.drawImage(art.source, 0, 0, 1, art.height, box.x, dy, leftGap + 1, dh);
+  if (rightGap > 0.5) ctx.drawImage(art.source, art.width - 1, 0, 1, art.height, dx + dw - 1, dy, rightGap + 1, dh);
+  if (leftGap > 0.5 && topGap > 0.5) ctx.drawImage(art.source, 0, 0, 1, 1, box.x, box.y, leftGap + 1, topGap + 1);
+  if (rightGap > 0.5 && topGap > 0.5) ctx.drawImage(art.source, art.width - 1, 0, 1, 1, dx + dw - 1, box.y, rightGap + 1, topGap + 1);
+  if (leftGap > 0.5 && bottomGap > 0.5) ctx.drawImage(art.source, 0, art.height - 1, 1, 1, box.x, dy + dh - 1, leftGap + 1, bottomGap + 1);
+  if (rightGap > 0.5 && bottomGap > 0.5) ctx.drawImage(art.source, art.width - 1, art.height - 1, 1, 1, dx + dw - 1, dy + dh - 1, rightGap + 1, bottomGap + 1);
   ctx.drawImage(art.source, dx, dy, dw, dh);
   ctx.restore();
 }
@@ -461,7 +477,8 @@ function wrapParagraph(
       atoms.push({ kind: "symbol", code: run.code, w: symSize + sizePx * 0.06 });
     } else {
       setRunFont(ctx, bodyFont, sizePx, run.italic, run.bold);
-      const tokens = run.text.split(/(\s+)/);
+      // Split on whitespace while allowing CJK ideographs/kana/hangul to wrap between characters.
+      const tokens = run.text.split(/(\s+|[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af])/);
       for (const tok of tokens) {
         if (!tok) continue;
         if (/^\s+$/.test(tok)) {
@@ -473,6 +490,7 @@ function wrapParagraph(
     }
   }
   // Keep trailing punctuation attached to preceding symbol (e.g. "{2}." or "{T},") so punctuation never wraps alone.
+  const isCjkChar = (a: LayoutAtom) => a.kind === "word" && /^[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af]$/.test(a.text);
   const lines: WrappedLine[] = [];
   let cur: LayoutAtom[] = [];
   let curW = 0;
@@ -483,11 +501,11 @@ function wrapParagraph(
       i++;
       continue;
     }
-    // Group consecutive non-space atoms (word/symbol runs with no space between them, like "{2}{W}{W},") into one break unit.
+    // Group consecutive non-space, non-CJK atoms (e.g. "{2}{W}{W},") into one break unit.
     const unit: LayoutAtom[] = [atom];
     let unitW = atom.w;
-    if (atom.kind !== "space") {
-      while (i + 1 < atoms.length && atoms[i + 1]!.kind !== "space") {
+    if (atom.kind !== "space" && !isCjkChar(atom)) {
+      while (i + 1 < atoms.length && atoms[i + 1]!.kind !== "space" && !isCjkChar(atoms[i + 1]!)) {
         i++;
         unit.push(atoms[i]!);
         unitW += atoms[i]!.w;
@@ -521,6 +539,7 @@ interface TextBlockLayout {
   rules: LaidOutParagraph[];
   flavor: LaidOutParagraph[];
   totalHeight: number;
+  widthOverflow: boolean;
 }
 
 function layoutTextBlock(
@@ -541,20 +560,24 @@ function layoutTextBlock(
     const rules = rulesParas.map((p) => wrapParagraph(ctx, p, boxW - (p.loyalty ? loyaltyIndentPx : 0), fontSize, bodyFont, false));
     const flavor = flavorParas.map((p) => wrapParagraph(ctx, p, boxW, fontSize * 0.94, bodyFont, true));
     let h = 0;
+    let widthOverflow = false;
     rules.forEach((p, idx) => {
+      const availW = boxW - (p.loyalty ? loyaltyIndentPx : 0);
+      if (p.lines.some((l) => l.width > availW + 0.5)) widthOverflow = true;
       const ph = Math.max(p.loyalty ? lineHeight * 1.25 : 0, p.lines.length * lineHeight);
       h += ph + (idx > 0 ? paraGap : 0);
     });
     h += dividerGap;
     flavor.forEach((p, idx) => {
+      if (p.lines.some((l) => l.width > boxW + 0.5)) widthOverflow = true;
       h += p.lines.length * (lineHeight * 0.94) + (idx > 0 ? paraGap * 0.7 : 0);
     });
-    return { fontSize, lineHeight, paraGap, dividerGap, rules, flavor, totalHeight: h };
+    return { fontSize, lineHeight, paraGap, dividerGap, rules, flavor, totalHeight: h, widthOverflow };
   };
 
   let size = baseFontPx;
   let result = measureAt(size);
-  while (result.totalHeight > maxH && size > minFontPx) {
+  while ((result.totalHeight > maxH || result.widthOverflow) && size > minFontPx) {
     size = Math.max(minFontPx, size * 0.93);
     result = measureAt(size);
     if (size === minFontPx) break;
@@ -875,24 +898,24 @@ export async function renderCustomCardCanvas(rawSpec: CustomCardSpec, opts: Cust
     const innerH = H - u(borderMm * 2);
 
     if (isFullBleedArt) {
-      drawArtworkInBox(ctx, art, { x: 0, y: 0, w: canvasW, h: canvasH }, spec.artTransform, pal, dual);
-      // Subtle edge readability washes only near the top and bottom chrome.
+      drawArtworkInBox(ctx, art, { x: 0, y: 0, w: canvasW, h: canvasH }, spec.artTransform, pal, dual, { x: ox, y: oy, w: W, h: H });
+      // Subtle edge readability washes anchored to the trimmed card edges so bleed never shifts tones.
       const topWash = ctx.createLinearGradient(0, oy, 0, oy + u(19));
       topWash.addColorStop(0, "rgba(6, 7, 10, 0.56)");
       topWash.addColorStop(1, "rgba(6, 7, 10, 0)");
       ctx.fillStyle = topWash;
       ctx.fillRect(0, 0, canvasW, oy + u(19));
 
-      const botWash = ctx.createLinearGradient(0, oy + H - u(32), 0, canvasH);
+      const botWash = ctx.createLinearGradient(0, oy + H - u(32), 0, oy + H);
       botWash.addColorStop(0, "rgba(6, 7, 10, 0)");
       botWash.addColorStop(0.55, "rgba(6, 7, 10, 0.42)");
       botWash.addColorStop(1, "rgba(6, 7, 10, 0.82)");
       ctx.fillStyle = botWash;
-      ctx.fillRect(0, oy + H - u(32), canvasW, H - (H - u(32)) + u(bleed));
+      ctx.fillRect(0, oy + H - u(32), canvasW, canvasH - (oy + H - u(32)));
     } else if (isExtended) {
       // Top 62% full-bleed edge-to-edge art; bottom 42% fades smoothly into classic framed base.
       const artBottomY = oy + H * 0.62;
-      drawArtworkInBox(ctx, art, { x: 0, y: 0, w: canvasW, h: artBottomY }, spec.artTransform, pal, dual);
+      drawArtworkInBox(ctx, art, { x: 0, y: 0, w: canvasW, h: artBottomY }, spec.artTransform, pal, dual, { x: ox, y: oy, w: W, h: H * 0.62 });
       // Bottom black border area & frame transition.
       const fade = ctx.createLinearGradient(0, oy + H * 0.5, 0, oy + H * 0.62);
       fade.addColorStop(0, "rgba(10, 11, 13, 0)");
@@ -1195,7 +1218,7 @@ export async function renderCustomCardCanvas(rawSpec: CustomCardSpec, opts: Cust
         const innerPadBottom = textPadY + (hasPT || hasLoyalty ? u(1.4) : 0);
         const availH = Math.max(u(4), boxH - textPadY - innerPadBottom);
         const layout = layoutTextBlock(ctx, rulesParas, flavorParas, boxInnerW, availH, baseRulesPx, minRulesPx, fonts.body, loyaltyIndentPx);
-        overflowed = layout.totalHeight > availH + 0.5;
+        overflowed = layout.totalHeight > availH + 0.5 || layout.widthOverflow;
         const useLightInk = !isModern;
         drawTextBlock(
           ctx,
