@@ -452,9 +452,11 @@ export function calibrationPages(s: PrintSettings, made?: string): PdfPage[] {
   const wordsCard = trimOf(backCell(g, s, wordsSlot), s);
   // One card alone: its words go on the half of it away from the front's.
   const wordsBox = backSlot === undefined ? backHalfAwayFrom(g, inner(wordsCard)) : inner(wordsCard);
-  const backLabel = labelOps(g, labelled, `Calibration sheet back, printed with ${backSettingsWords(s)}${made ? `, ${made}` : ""}`, "back");
-  // With no margin for the label, the settings go with the words: the sheet must say what it was printed with.
-  const words: Flow[] = [{ text: `Card ${slots.indexOf(wordsSlot) + 1}` }, ...backWords, ...(backLabel.length ? [] : [{ text: `Printed with ${backSettingsWords(s)}.` }])];
+  // The settings lead, so a label cut short on a narrow page loses the date and name first.
+  const backLabel = labelOps(g, labelled, `Back printed with ${backSettingsWords(s)}, calibration sheet${made ? `, ${made}` : ""}`, "back");
+  // With no margin for the label, or one too short for all the settings, they go with the words: the sheet must say what it was printed with.
+  const labelHasAll = backLabel.some((o) => o.op === "text" && o.text.includes(backSettingsWords(s)));
+  const words: Flow[] = [{ text: `Card ${slots.indexOf(wordsSlot) + 1}` }, ...backWords, ...(labelHasAll ? [] : [{ text: `Printed with ${backSettingsWords(s)}.` }])];
   // On a small card, the words that matter most (how to read it before where to type it); on a tiny one, none.
   const shorter = [words, [0, 1, 2, 3, 6], [0, 2, 3, 6], [0, 2, 6], [0, 2]].map((pick) => (Array.isArray(pick) && typeof pick[0] === "number" ? (pick as number[]).flatMap((i) => (words[i] ? [words[i]!] : [])) : (pick as Flow[])));
   back.push(...(shorter.reduce<PdfOp[] | null>((done, w) => done ?? flowOps(g, w, wordsBox, keepOutOn(wordsSlot, "back")), null) ?? []));

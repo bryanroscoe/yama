@@ -284,8 +284,12 @@ describe("calibration sheet", () => {
     // Letter landscape, 52 × 66 mm cards: no margin reaches 7 mm.
     const s = settings({ landscape: true, card: "custom", cardW: 52, cardH: 66, backOffsetX: 0.3 });
     const back = texts(calibrationPages(s)[1]!.ops).map((t) => t.text);
-    expect(back.some((t) => t.startsWith("Calibration sheet back"))).toBe(false);
+    expect(back.some((t) => t.startsWith("Back printed with"))).toBe(false);
     expect(back.join(" ")).toContain("Backs right 0.30 mm");
+    // A label cut short on a small page: the settings go in the words too.
+    const small = settings({ page: "custom", pageW: 100, pageH: 150, columns: 1, rows: 1, flip: "hand", backOffsetY: 0.7 });
+    const said = texts(calibrationPages(small, "2026-12-13")[1]!.ops).map((t) => t.text);
+    expect(said.join(" ")).toContain("Backs down 0.70 mm");
   });
 
   it("says when a correction is past what the settings allow", () => {
