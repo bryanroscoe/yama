@@ -16,6 +16,7 @@ const got = vi.hoisted(() => ({
   failNextOp: false,
   holdNextOp: null as Promise<void> | null,
   holdNewBox: null as Promise<void> | null,
+  holdRecentFetch: null as Promise<void> | null,
   failRecentFetch: false,
   recentFetches: 0,
   made: [] as unknown[],
@@ -36,12 +37,21 @@ vi.mock("../scanner", async (original) => ({
 
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
-  api: async (path: string, init?: { method?: string; json?: unknown }) => {
+  api: async (path: string, init?: { method?: string; json?: unknown; signal?: AbortSignal }) => {
     if (path === "/api/me") return { id: "u1", email: "a@b.c", display_name: "Bryan", is_admin: true };
     if (path === "/api/collection/summary") return { copies: 5, proxies: 0, market_value_usd: 0, copies_without_price: 5, purchase_total_usd: 0, price_date: null };
     if (path === "/api/decks") return [];
     if (path.startsWith("/api/collection/recent")) {
       got.recentFetches += 1;
+      if (got.holdRecentFetch) {
+        const snapshot = got.recent;
+        await new Promise<void>((resolve, reject) => {
+          if (init?.signal?.aborted) return reject(new DOMException("Aborted", "AbortError"));
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+          void got.holdRecentFetch!.then(resolve, reject);
+        });
+        return snapshot;
+      }
       if (got.failRecentFetch) {
         throw new Error("recent refresh failed");
       }
@@ -115,6 +125,7 @@ beforeEach(() => {
     failNextOp: false,
     holdNextOp: null,
     holdNewBox: null,
+    holdRecentFetch: null,
     failRecentFetch: false,
     recentFetches: 0,
     made: [],
@@ -402,6 +413,77 @@ describe("RecentScans and remembered scan folder", () => {
       expect(got.sentOpIds).toHaveLength(1);
       await until(() => document.querySelector(".scan-note")?.textContent?.includes("already in Trade Binder"), "already in destination notice");
     } finally {
+      got.holdNextOp = null;
+      got.failNextOp = false;
+      got.failRecentFetch = false;
+      got.recent = prevRecent;
+    }
+  });
+
+  it("cancels pre-write in-flight recent reads during reconciliation and keeps Move disabled if post-move refresh fails", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const prevRecent = got.recent;
+    got.recent = prevRecent.slice(0, 1);
+
+    try {
+      act(() =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <RecentScans containers={got.containers} defaultTo="box-old" />
+          </QueryClientProvider>,
+        ),
+      );
+
+      const selectAllBtn = await until(() => document.querySelector<HTMLButtonElement>(".recent-session button"), "Select all button");
+      act(() => selectAllBtn.click());
+
+      // Start an in-flight background refetch carrying pre-write inventory while a move runs and fails.
+      let releasePreWriteFetch = () => undefined as void;
+      got.holdRecentFetch = new Promise<void>((r) => (releasePreWriteFetch = r));
+      void client.invalidateQueries({ queryKey: ["collection-recent"] });
+      await until(() => got.recentFetches >= 2, "pre-write refetch started");
+
+      got.failNextOp = true;
+      const moveBtn = [...document.querySelectorAll<HTMLButtonElement>(".recent-move-bar button")].find((b) => b.textContent === "Move 1 card")!;
+      await act(async () => moveBtn.click());
+      await until(() => document.querySelector(".error")?.textContent?.includes("network timeout"), "move error shown");
+
+      // Post-write inventory moved the item on the server while the pre-write refetch is still hung.
+      const postWriteItem = scan({ op_id: "op-3", add_op_id: "op-3", item_id: "item-moved", name: "Sol Ring", applied_at: "2026-12-14T21:00:00Z", container_id: "box-old", container_name: "Trade Binder" });
+      got.recent = [postWriteItem];
+      got.holdRecentFetch = null;
+
+      // Deselecting triggers reconcile() with cancelRefetch: true, cancelling the stale pre-write request and
+      // rendering the fresh post-write folder instead of settling for the stale in-flight response.
+      const fetchesBeforeReconcile = got.recentFetches;
+      act(() => selectAllBtn.click());
+      await act(async () => releasePreWriteFetch());
+      await until(() => got.recentFetches > fetchesBeforeReconcile, "fresh post-write fetch started");
+      await until(() => document.querySelector(".recent-place")?.textContent === "Trade Binder", "post-write inventory shown");
+
+      // If a successful POST's follow-up refresh fails, Move remains locked until Retry succeeds.
+      const selectEl = document.querySelector<HTMLSelectElement>(".recent-move-bar select")!;
+      await setValue(selectEl, "");
+      const postSuccessRetry = await until(
+        () => [...document.querySelectorAll<HTMLButtonElement>(".recent-session button")][0],
+        "session button",
+      );
+      act(() => postSuccessRetry.click());
+      got.failRecentFetch = true;
+      const moveSecondBtn = [...document.querySelectorAll<HTMLButtonElement>(".recent-move-bar button")].find((b) => b.textContent === "Move 1 card")!;
+      await act(async () => moveSecondBtn.click());
+      const tryAgainBtn = await until(
+        () => [...document.querySelectorAll<HTMLButtonElement>(".error button")].find((b) => b.textContent === "Try again"),
+        "post-success refresh Try again button",
+      );
+      act(() => postSuccessRetry.click());
+      await wait(20);
+      expect(moveSecondBtn.disabled).toBe(true);
+      got.failRecentFetch = false;
+      await act(async () => tryAgainBtn.click());
+      await until(() => !moveSecondBtn.disabled, "Move unlocked after post-move refresh");
+    } finally {
+      got.holdRecentFetch = null;
       got.holdNextOp = null;
       got.failNextOp = false;
       got.failRecentFetch = false;

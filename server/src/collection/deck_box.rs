@@ -22,7 +22,7 @@
 //! views as someone the POST is refused like every write (`view_as::guard`).
 //! `yama-server collection add-deck` does the same from the command line.
 
-use super::{CopyKind, Op, OpKind, OwnedCopy, apply_op, en, nm, op_stamp, owned_copies};
+use super::{CopyKind, Op, OpKind, apply_op, en, nm, op_stamp, owned_copies};
 use crate::auth::CurrentUser;
 use crate::deck_import::DeckPrint;
 use crate::decks::{Board, DeckCard, collection_printing, printing_choices};
@@ -366,8 +366,8 @@ async fn add_deck_with_proxies(
             let take = to_move.min(e.qty);
             to_move -= take;
             let source = copies.iter().find(|c| c.id == e.item_id).expect("listed from copies");
-            if take == source.qty {
-                // The whole row moves, keeping its id, note and purchase price.
+            if take > 0 {
+                // Keep provenance in one update (splitting when partial; keeping row id when whole).
                 ops.push(OpKind::Update {
                     item_id: source.id.clone(),
                     condition: None,
@@ -380,12 +380,9 @@ async fn add_deck_with_proxies(
                     altered: None,
                     signed: None,
                     scryfall_id: None,
-                    split: None,
+                    split: (take < source.qty).then_some(take),
                     for_ops: vec![],
                 });
-            } else {
-                ops.push(OpKind::Adjust { item_id: source.id.clone(), delta: -take });
-                ops.push(add_op(source, take, &box_id));
             }
         }
         if line.outcome.added > 0 {
@@ -414,18 +411,6 @@ fn pick(o: &Options, same: SamePrinting) -> Outcome {
         SamePrinting::Move => o.move_,
         SamePrinting::Add => o.add,
         SamePrinting::Skip => o.skip,
-    }
-}
-
-/// An `add` op for `qty` copies like `source` (condition, finish, language, flags, price paid).
-fn add_op(source: &OwnedCopy, qty: i64, container: &str) -> OpKind {
-    OpKind::Add {
-        scryfall_id: source.scryfall_id.clone(),
-        qty,
-        copy: source.copy_kind(),
-        container_id: Some(container.to_string()),
-        purchase_price: source.purchase_price,
-        purchase_currency: source.purchase_currency.clone(),
     }
 }
 

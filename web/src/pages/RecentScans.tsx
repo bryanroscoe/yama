@@ -62,9 +62,6 @@ export function RecentScans({
   } | null>(null);
   const reconcileSeq = useRef(0);
 
-  const invalidateCollection = () =>
-    qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("collection") || q.queryKey[0] === "containers" });
-
   const invalidateOtherCollection = () =>
     qc.invalidateQueries({
       predicate: (q) => {
@@ -73,23 +70,25 @@ export function RecentScans({
       },
     });
 
-  const reconcile = async () => {
+  const reconcile = async (): Promise<boolean> => {
     const seq = ++reconcileSeq.current;
     setReconciling(true);
     setMoveError(null);
     try {
       const [, res] = await Promise.all([
         invalidateOtherCollection(),
-        recent.refetch({ cancelRefetch: false }),
+        recent.refetch({ cancelRefetch: true }),
       ]);
-      if (reconcileSeq.current !== seq) return;
-      if (res.error) {
-        setMoveError(res.error);
-        return;
+      if (reconcileSeq.current !== seq) return false;
+      if (res.status !== "success" || res.isError || res.error) {
+        setMoveError(res.error ?? new Error("Couldn't refresh recent scans"));
+        return false;
       }
       setNeedsReconcile(false);
+      return true;
     } catch (e) {
       if (reconcileSeq.current === seq) setMoveError(e);
+      return false;
     } finally {
       if (reconcileSeq.current === seq) setReconciling(false);
     }
@@ -116,7 +115,8 @@ export function RecentScans({
   useEffect(
     () => () => {
       if (pendingMove.current?.attempted || (pendingMove.current?.sentChunks ?? 0) > 0) {
-        void invalidateCollection();
+        void invalidateOtherCollection();
+        void qc.invalidateQueries({ queryKey: ["collection-recent"] });
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -184,10 +184,11 @@ export function RecentScans({
         state.sentChunks = i + 1;
       }
       pendingMove.current = null;
-      await invalidateCollection();
       setSelected(new Set());
       if (alsoUse && onChooseFolder) onChooseFolder(to);
       setNotice(`Moved ${plural(state.batch.copies, "card")} ${dest ? (where ? `into ${where}` : "into the chosen folder") : "out of their box"}.`);
+      setNeedsReconcile(true);
+      await reconcile();
     } catch (e) {
       setMoveError(e);
     } finally {
