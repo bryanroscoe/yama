@@ -67,13 +67,10 @@ pub struct Row {
     pub commander_rate: Option<f64>,
 }
 
-/// The least bracket Wizards' Game Changer rule allows: none in Bracket 2, up to three in 3.
-pub fn floor(game_changers: usize) -> i64 {
-    match game_changers {
-        0 => 2,
-        1..=3 => 3,
-        _ => 4,
-    }
+/// The least bracket Wizards' December 14, 2026 Game Changer rule allows: none in Bracket 2,
+/// up to three non-fast-mana in 3, up to six (up to three Permanent Fast Mana) in 4, else 5.
+pub fn floor(game_changers: &[String]) -> i64 {
+    crate::brackets::game_changer_floor(game_changers)
 }
 
 /// The ways of reading one bracket from a list that the report compares.
@@ -97,7 +94,7 @@ impl Rule {
     }
     /// `None` when the rule needs Game Changer flags the card data lacks.
     fn read(self, r: &Row) -> Option<i64> {
-        let rule = r.game_changers.as_ref().map(|g| floor(g.len()));
+        let rule = r.game_changers.as_deref().map(floor);
         match self {
             Rule::Band => Some(r.band),
             Rule::Floor => rule,
@@ -292,10 +289,10 @@ fn stock_gaps(rows: &[Row]) -> Vec<f64> {
     out
 }
 
-fn counts(rows: &[Row], rule: Rule) -> Option<[usize; 3]> {
-    let mut n = [0; 3];
+fn counts(rows: &[Row], rule: Rule) -> Option<[usize; 4]> {
+    let mut n = [0; 4];
     for r in rows {
-        n[(rule.read(r)?.clamp(2, 4) - 2) as usize] += 1;
+        n[(rule.read(r)?.clamp(2, 5) - 2) as usize] += 1;
     }
     Some(n)
 }
@@ -315,10 +312,10 @@ pub fn report(precons: &[Row], lists: &[Row]) -> String {
     if !powers.is_empty() {
         writeln!(out, "  power median {:.1}, 10th to 90th {:.1} to {:.1}, range {:.1} to {:.1}", median(&mut powers.clone()).unwrap_or(0.0), quantile(&powers, 0.1), quantile(&powers, 0.9), powers[0], powers[powers.len() - 1]).unwrap();
     }
-    writeln!(out, "  {:<22} {:>9} {:>9} {:>9}", "bracket read by", "Bracket 2", "Bracket 3", "Bracket 4").unwrap();
+    writeln!(out, "  {:<22} {:>9} {:>9} {:>9} {:>9}", "bracket read by", "Bracket 2", "Bracket 3", "Bracket 4", "Bracket 5").unwrap();
     for rule in Rule::ALL {
         match counts(precons, rule) {
-            Some(n) => writeln!(out, "  {:<22} {:>9} {:>9} {:>9}", rule.label(), n[0], n[1], n[2]).unwrap(),
+            Some(n) => writeln!(out, "  {:<22} {:>9} {:>9} {:>9} {:>9}", rule.label(), n[0], n[1], n[2], n[3]).unwrap(),
             None => writeln!(out, "  {:<22} needs Game Changer flags the card data lacks", rule.label()).unwrap(),
         }
     }
@@ -460,7 +457,20 @@ mod tests {
 
     #[test]
     fn rules_read_the_band_the_game_changer_count_or_both() {
-        assert_eq!([floor(0), floor(1), floor(3), floor(4)], [2, 3, 3, 4]);
+        let gcs = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            [
+                floor(&[]),
+                floor(&gcs(&["Rhystic Study"])),
+                floor(&gcs(&["Rhystic Study", "Mana Drain", "Entomb"])),
+                floor(&gcs(&["Ancient Tomb"])),
+                floor(&gcs(&["a", "b", "c", "d"])),
+                floor(&gcs(&["a", "b", "c", "d", "e", "f"])),
+                floor(&gcs(&["a", "b", "c", "d", "e", "f", "g"])),
+                floor(&gcs(&["Ancient Tomb", "Chrome Mox", "Mox Opal", "Mox Amber"])),
+            ],
+            [2, 3, 3, 4, 4, 4, 5, 5]
+        );
         // A weak list holding one Game Changer: the rule says 3, the band 2.
         let weak = row("a", "stock", None, 3.8, 1);
         assert_eq!(Rule::ALL.map(|r| r.read(&weak)), [Some(2), Some(3), Some(3), Some(2)]);
@@ -470,7 +480,7 @@ mod tests {
         // Without flags only the band can be read.
         let blind = Row { game_changers: None, ..weak.clone() };
         assert_eq!(Rule::ALL.map(|r| r.read(&blind)), [Some(2), None, None, None]);
-        assert_eq!(counts(&[weak, tuned], Rule::Higher), Some([0, 1, 1]));
+        assert_eq!(counts(&[weak, tuned], Rule::Higher), Some([0, 1, 1, 0]));
     }
 
     #[test]

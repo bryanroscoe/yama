@@ -15,6 +15,17 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-14-commander-brackets-update",
+    date: "2026-12-14",
+    title: "Updated Commander brackets and Game Changer categories",
+    items: [
+      "Brackets now use Wizards' December 14, 2026 names: 1 Exhibition, 2 Battlecruiser, 3 Clash, 4 High-Power and 5 Unlimited (which includes cEDH, without being limited to it).",
+      "Game Changers show their official category (Disruption, Tutors, Resource Advantage, Permanent Fast Mana or Combo Pieces) on card pages, deck bracket panels and MCP tools.",
+      "Deck suggestions and card-rule checks now apply the December 14 rule limits (no Permanent Fast Mana Game Changers or two-card combos in Bracket 3, up to six Game Changers with up to three Permanent Fast Mana and no mass land denial in Bracket 4, and 0 to 1 intentional extra turns in Brackets 1 to 3). Card additions, removals and unbans follow automatically as Scryfall updates its card data; press Check again on a deck once Commander Spellbook updates to refresh older checks.",
+    ],
+    link: { to: "/decks", label: "Open Decks" },
+  },
+  {
     id: "2026-12-11-archidekt-link",
     date: "2026-12-11",
     title: "An Archidekt link for any deck",

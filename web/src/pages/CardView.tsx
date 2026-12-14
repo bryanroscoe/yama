@@ -22,7 +22,7 @@ import { CardInDecks } from "./CardInDecks";
 import { CardRating } from "./CardRating";
 import { opIds, ownedFinishes } from "./collectionEdit";
 import "./cards.css";
-import { foilKind, plural, priceSource, shortDate, treatmentLabel, usd } from "@yama/core";
+import { foilKind, gameChangerCategory, plural, priceSource, shortDate, treatmentLabel, usd } from "@yama/core";
 
 type Finish = "nonfoil" | "foil" | "etched";
 const CONDITIONS: Record<string, string> = { NM: "near mint", LP: "lightly played", MP: "moderately played", HP: "heavily played", DMG: "damaged" };
@@ -303,7 +303,14 @@ export function CardView({ oracleId, onBack, backLabel, readOnly = false, close 
             <div className="cp-chips">
               <Legality status={card.legalities.commander} />
               {canBeCommander(card) && <span className="cp-chip">Can be your commander</span>}
-              {card.game_changer === true && <Tag className="gc" title="On the Commander Game Changers list, per Scryfall">Game Changer</Tag>}
+              {card.game_changer === true && (() => {
+                const gcCat = gameChangerCategory(card.name);
+                return (
+                  <Tag className="gc" title={gcCat ? `On Wizards' Commander Game Changers list (${gcCat}), per Scryfall` : "On the Commander Game Changers list, per Scryfall"}>
+                    {gcCat ? `Game Changer: ${gcCat}` : "Game Changer"}
+                  </Tag>
+                );
+              })()}
               {card.reserved === true && <ReserveMark long />}
             </div>
             <CardRating mark={card.rating} rank={card.edhrec_rank} detail={detail.data?.rating_detail} />

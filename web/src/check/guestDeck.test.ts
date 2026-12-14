@@ -190,8 +190,9 @@ describe("the list as the deck page's parts read it", () => {
     // One Game Changer in a list that plays like 2 to 3: the rules' number, named as theirs.
     expect(rulesNote({ bracket: { plays_like: [2, 3], rules: 3, flags: ["1 Game Changer: Demonic Tutor"] } })).toBe("The rules say 3 or higher: 1 Game Changer");
     expect(rulesNote({ bracket: { plays_like: [2, 2], rules: 4, flags: ["5 Game Changers: A, B, C, D, E"] } })).toBe("The rules say 4 or higher: 5 Game Changers");
+    expect(rulesNote({ bracket: { plays_like: [2, 2], rules: 5, flags: ["Mass land denial: Armageddon"] } })).toBe("The rules say 5: Mass land denial");
     // Several reasons don't fit the tile; the Bracket panel lists them.
-    expect(rulesNote({ bracket: { plays_like: [2, 2], rules: 4, flags: ["1 Game Changer: A", "Mass land denial: Armageddon"] } })).toBe("The rules say 4 or higher");
+    expect(rulesNote({ bracket: { plays_like: [2, 2], rules: 5, flags: ["1 Game Changer: A", "Mass land denial: Armageddon"] } })).toBe("The rules say 5");
     // The range itself is never moved by the rules.
     expect(playsLikeRange({ power_bracket: 2, bracket: { plays_like: [2, 3], rules: 3, flags: [] } })).toBe("2 to 3");
   });

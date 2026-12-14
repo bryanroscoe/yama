@@ -67,34 +67,44 @@ describe("polling", () => {
 });
 
 describe("estimate value", () => {
-  it("treats Spellbook's E fallback as provisional Core, including old cached E/1 results", () => {
+  it("treats Spellbook's E fallback as provisional Battlecruiser, including old cached E/1 results", () => {
     for (const bracket of [1, 2, null]) {
       const shown = estimateValue("E", bracket);
       expect(shown.value).toBe("2");
-      expect(shown.sub("Exhibition")).toContain("Core starting point");
+      expect(shown.sub("Exhibition")).toContain("Battlecruiser starting point");
     }
     expect(estimateExplanation("E")).toContain("never assigns it automatically");
-    expect(estimateExplanation("E")).toContain("may still belong above Core");
+    expect(estimateExplanation("E")).toContain("may still belong above Battlecruiser");
   });
 
-  it("calls only Spellbook's B tag banned", () => {
+  it("supports Bracket 5 (Unlimited) under December 2026 rules and calls only B banned", () => {
     expect(estimateValue("R", 4).value).toBe("4");
+    expect(estimateValue("R", 4).sub("Ruthless")).toBe('From Commander Spellbook\'s "Ruthless" signals');
+    expect(estimateValue("R", 5).value).toBe("5");
+    expect(estimateValue("R", 5).sub("Ruthless")).toContain("December 2026 rules");
+    expect(estimateValue("P", 4).value).toBe("4");
+    expect(estimateValue("P", 4).sub("Powerful")).toContain("December 2026 rules");
     expect(estimateValue("B", null).value).toBe("Banned");
     const unknown = estimateValue("X", null);
     expect(unknown.value).toBe("Unknown");
     expect(unknown.sub("Unknown tag")).toContain('"X"');
     expect(estimateValue("X", 1).value).toBe("Unknown");
-    expect(estimateValue("R", 5).value).toBe("Unknown");
+    expect(estimateValue("R", 6).value).toBe("Unknown");
     expect(estimateValue("B", 4).value).toBe("Banned");
   });
 });
 
 describe("Game Changer limits", () => {
-  it("doesn't assign a bracket from a zero count or treat the allowance as a power rating", () => {
+  it("checks Permanent Fast Mana and Bracket 4 limits without treating counts as a power rating", () => {
+    expect(gameChangerFloor([])).toContain("doesn't establish a bracket");
+    expect(gameChangerFloor(["Mana Drain"])).toContain("1 Game Changer, none from Permanent Fast Mana: within Bracket 3's limit");
+    expect(gameChangerFloor(["Ancient Tomb"])).toContain("Bracket 3 allows no fast-mana Game Changers");
+    expect(gameChangerFloor(["Ancient Tomb", "Demonic Tutor", "Rhystic Study", "Mana Drain"])).toContain("within Bracket 4's limit of six");
+    expect(gameChangerFloor(["Ancient Tomb", "Chrome Mox", "Mox Opal", "Mox Amber"])).toContain("Bracket 5 (Unlimited)");
     expect(gameChangerFloor(0)).toContain("doesn't establish a bracket");
-    expect(gameChangerFloor(1)).toContain("1 Game Changer: within bracket 3's limit");
-    expect(gameChangerFloor(3)).toContain("deck may belong higher");
-    expect(gameChangerFloor(4)).toContain("bracket 4 or 5");
+    expect(gameChangerFloor(1)).toContain("within Bracket 3's limit");
+    expect(gameChangerFloor(4)).toContain("Bracket 4 or 5");
+    expect(gameChangerFloor(7)).toContain("Bracket 5 (Unlimited)");
   });
 });
 

@@ -7,6 +7,7 @@ mod advisor;
 mod archidekt;
 mod analysis;
 mod auth;
+mod brackets;
 mod bridges;
 mod bug_reports;
 mod calendar;

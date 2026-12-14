@@ -298,8 +298,9 @@ pub struct CheckResult {
     /// doesn't know yet reads as unknown rather than as anything else.
     pub bracket_tag: String,
     pub bracket_label: &'static str,
-    /// Yama's starting suggestion: E defaults to Core (2), never automatic Exhibition.
-    /// Other known tags keep Spellbook's number; `None` for B and unknown tags.
+    /// Yama's starting suggestion: E defaults to Battlecruiser (2), never automatic Exhibition.
+    /// Known tags take the higher of Spellbook's number and Yama's December 2026 card-list rules
+    /// (up to 5, Unlimited); `None` for B and unknown tags.
     pub bracket: Option<i64>,
     pub game_changers: Vec<String>,
     pub mld: Vec<String>,
@@ -337,13 +338,14 @@ pub struct Combo {
     pub bracket_tag: Option<String>,
 }
 
-/// Yama's starting suggestion from Spellbook's card-list signals. E is its fallback when no
-/// higher signal matches, not evidence of theme-over-power intent: suggest Core provisionally.
-/// Keep the raw tag for attribution. This mapping is applied on reads too, so stored answers
-/// are corrected without a new third-party request or a database rewrite.
+/// Yama's base reading from Spellbook's tag alone. E is its fallback when no higher signal
+/// matches, not evidence of theme-over-power intent: suggest Battlecruiser provisionally.
+/// Keep the raw tag for attribution. [`suggested_bracket`] also applies the December 2026
+/// card-list rules on reads, so stored answers stay current without a new third-party request
+/// or a database rewrite.
 pub fn bracket_of_tag(tag: &str) -> (&'static str, Option<i64>) {
     match tag {
-        "E" => ("Core starting point", Some(2)),
+        "E" => ("Battlecruiser starting point", Some(2)),
         "C" => ("Core", Some(2)),
         "O" => ("Oddball", Some(2)),
         "P" => ("Powerful", Some(3)),
@@ -352,6 +354,15 @@ pub fn bracket_of_tag(tag: &str) -> (&'static str, Option<i64>) {
         "B" => ("Banned card", None),
         _ => ("Unknown tag", None),
     }
+}
+
+/// Yama's starting suggestion from Spellbook's tag and its flagged cards/combos, applying the
+/// December 14, 2026 card-list rules (Permanent Fast Mana, Bracket 4's six-GC / three-fast-mana
+/// caps, no two-card combos in Bracket 3, and mass land denial in Bracket 5).
+pub fn suggested_bracket(tag: &str, game_changers: &[String], mld: &[String], extra_turns: &[String], combos: &[Combo]) -> (&'static str, Option<i64>) {
+    let (label, base) = bracket_of_tag(tag);
+    let bracket = base.map(|b| b.max(crate::brackets::rules_floor(game_changers, mld, extra_turns, combos)));
+    (label, bracket)
 }
 
 /// Whether [`bracket_of_tag`] knows a tag. A new tag from Spellbook is stored as sent and shown
@@ -515,7 +526,7 @@ pub fn summarize(est: Estimate, deck: &[DeckCard], checked_at: &str) -> CheckRes
         (b.definitely_two_card, b.arguably_two_card).cmp(&(a.definitely_two_card, a.arguably_two_card)).then_with(|| a.cards.cmp(&b.cards))
     });
 
-    let (bracket_label, bracket) = bracket_of_tag(&est.bracket_tag);
+    let (bracket_label, bracket) = suggested_bracket(&est.bracket_tag, &game_changers, &mld, &extra_turns, &combos);
     CheckResult {
         checked_at: checked_at.to_string(),
         bracket_tag: est.bracket_tag,
@@ -569,16 +580,20 @@ fn list<T: serde::de::DeserializeOwned>(json: &Option<String>) -> Vec<T> {
 impl Row {
     fn result(&self) -> Option<CheckResult> {
         let (checked_at, tag) = (self.checked_at.as_ref()?, self.bracket_tag.as_ref()?);
-        let (bracket_label, bracket) = bracket_of_tag(tag);
+        let game_changers: Vec<String> = list(&self.game_changers);
+        let mld: Vec<String> = list(&self.mld);
+        let extra_turns: Vec<String> = list(&self.extra_turns);
+        let combos: Vec<Combo> = list(&self.combos);
+        let (bracket_label, bracket) = suggested_bracket(tag, &game_changers, &mld, &extra_turns, &combos);
         Some(CheckResult {
             checked_at: checked_at.clone(),
             bracket_tag: tag.clone(),
             bracket_label,
             bracket,
-            game_changers: list(&self.game_changers),
-            mld: list(&self.mld),
-            extra_turns: list(&self.extra_turns),
-            combos: list(&self.combos),
+            game_changers,
+            mld,
+            extra_turns,
+            combos,
             unrecognized: list(&self.unrecognized),
         })
     }
@@ -673,8 +688,8 @@ pub async fn estimates(pool: &SqlitePool, version_ids: &[String]) -> sqlx::Resul
         return Ok(HashMap::new());
     }
     // One query for every version, however many decks.
-    let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
-        "SELECT version_id, bracket_tag, checked_at FROM deck_version_checks
+    let rows: Vec<(String, String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT version_id, bracket_tag, checked_at, game_changers, mld, extra_turns, combos FROM deck_version_checks
           WHERE source = ? AND bracket_tag IS NOT NULL AND version_id IN (SELECT value FROM json_each(?))",
     )
     .bind(SPELLBOOK)
@@ -683,8 +698,12 @@ pub async fn estimates(pool: &SqlitePool, version_ids: &[String]) -> sqlx::Resul
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(v, tag, checked_at)| {
-            let (label, bracket) = bracket_of_tag(&tag);
+        .map(|(v, tag, checked_at, game_changers, mld, extra_turns, combos)| {
+            let gcs: Vec<String> = list(&game_changers);
+            let mld: Vec<String> = list(&mld);
+            let extra_turns: Vec<String> = list(&extra_turns);
+            let combos: Vec<Combo> = list(&combos);
+            let (label, bracket) = suggested_bracket(&tag, &gcs, &mld, &extra_turns, &combos);
             (v, Estimated { tag, label, bracket, checked_at })
         })
         .collect())
@@ -1063,12 +1082,12 @@ mod tests {
     }
 
     #[test]
-    fn tags_suggest_core_instead_of_automatically_assigning_exhibition() {
+    fn tags_suggest_battlecruiser_instead_of_automatically_assigning_exhibition() {
         let n = |t| bracket_of_tag(t).1;
         assert_eq!([n("E"), n("C"), n("O"), n("P"), n("S"), n("R"), n("B")], [Some(2), Some(2), Some(2), Some(3), Some(3), Some(4), None]);
-        assert_eq!(bracket_of_tag("E"), ("Core starting point", Some(2)));
+        assert_eq!(bracket_of_tag("E"), ("Battlecruiser starting point", Some(2)));
         let r = summarize(serde_json::from_value(serde_json::json!({"bracketTag": "E"})).unwrap(), &rohan_sample(), "2026-10-25T00:00:00.000Z");
-        assert_eq!((r.bracket_tag.as_str(), r.bracket_label, r.bracket), ("E", "Core starting point", Some(2)));
+        assert_eq!((r.bracket_tag.as_str(), r.bracket_label, r.bracket), ("E", "Battlecruiser starting point", Some(2)));
         // A tag Yama doesn't know isn't "banned": it keeps its own label, and the tag as sent.
         assert_eq!(bracket_of_tag("X"), ("Unknown tag", None));
         assert!(is_known_tag("B") && !is_known_tag("X"));
@@ -1076,6 +1095,34 @@ mod tests {
         raw["bracketTag"] = "X".into();
         let r = summarize(serde_json::from_value(raw).unwrap(), &rohan_sample(), "2026-10-19T06:00:00.000Z");
         assert_eq!((r.bracket_tag.as_str(), r.bracket_label, r.bracket), ("X", "Unknown tag", None));
+    }
+
+    #[test]
+    fn december_2026_rules_raise_stored_spellbook_suggestions_for_fast_mana_combos_and_mld() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // Permanent Fast Mana raises a Spellbook Powerful (3) tag to Bracket 4.
+        assert_eq!(suggested_bracket("P", &s(&["Ancient Tomb"]), &[], &[], &[]).1, Some(4));
+        // Four Permanent Fast Mana or 7+ Game Changers raise Ruthless (4) to Bracket 5 (Unlimited).
+        assert_eq!(suggested_bracket("R", &s(&["Ancient Tomb", "Chrome Mox", "Mox Opal", "Mox Amber"]), &[], &[], &[]).1, Some(5));
+        assert_eq!(suggested_bracket("R", &s(&["Demonic Tutor", "Vampiric Tutor", "Imperial Seal", "Entomb", "Mana Drain", "Rhystic Study", "The One Ring"]), &[], &[], &[]).1, Some(5));
+        // Mass land denial raises Ruthless (4) to Bracket 5 (Unlimited).
+        assert_eq!(suggested_bracket("R", &[], &s(&["Armageddon"]), &[], &[]).1, Some(5));
+        // Any definitely two-card combo raises Spicy (3) to Bracket 4.
+        let two = Combo {
+            id: "c1".into(),
+            cards: s(&["A", "B"]),
+            templates: vec![],
+            results: s(&["Win"]),
+            definitely_two_card: true,
+            arguably_two_card: true,
+            mana_needed: None,
+            flags: vec![],
+            bracket_tag: Some("S".into()),
+        };
+        assert_eq!(suggested_bracket("S", &[], &[], &[], &[two]).1, Some(4));
+        // Banned and unknown tags stay None even when signals exist.
+        assert_eq!(suggested_bracket("B", &s(&["Ancient Tomb"]), &s(&["Armageddon"]), &[], &[]).1, None);
+        assert_eq!(suggested_bracket("X", &s(&["Ancient Tomb"]), &[], &[], &[]).1, None);
     }
 
     #[test]

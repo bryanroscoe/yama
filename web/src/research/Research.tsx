@@ -266,7 +266,7 @@ function NotePage({ bundle }: { bundle: ResearchBundle }) {
               </li>
             ))}
           </ul>
-          <p className="small dim">Estimates are advice, not game results. Bracket and power are separate. Official brackets run 1–5; cEDH is Bracket 5.</p>
+          <p className="small dim">Estimates are advice, not game results. Bracket and power are separate. Official brackets run 1–5; Bracket 5 (Unlimited) includes cEDH.</p>
         </details>
       )}
       {retired.length > 0 && (

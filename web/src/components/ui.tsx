@@ -154,7 +154,7 @@ export interface Segment<T> {
   value: T;
   label: ReactNode;
   disabled?: boolean;
-  /** A longer name for a short label ("3" is "3, Upgraded"): the tooltip and the accessible name. */
+  /** A longer name for a short label ("3" is "3, Clash"): the tooltip and the accessible name. */
   title?: string;
 }
 

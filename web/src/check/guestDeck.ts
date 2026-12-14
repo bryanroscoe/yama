@@ -215,7 +215,8 @@ export function rulesNote(a: Pick<DeckAnalysis, "bracket">): string | null {
   // The analysis says what it found in words ("1 Game Changer: Demonic Tutor"); the tile has
   // room for the count, and the Bracket panel it opens names the cards.
   const why = b.flags.length === 1 ? (b.flags[0]!.split(":")[0] ?? "").trim() : "";
-  return `The rules say ${b.rules} or higher${why ? `: ${why}` : ""}`;
+  const level = b.rules >= 5 ? "5" : `${b.rules} or higher`;
+  return `The rules say ${level}${why ? `: ${why}` : ""}`;
 }
 
 /** What may follow a card's name on its line: a printing, a foil mark or a tag. */

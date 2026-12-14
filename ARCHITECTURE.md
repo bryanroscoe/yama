@@ -4633,3 +4633,17 @@ account), he chose the button.
   (Archidekt was measured at about 80 requests a minute per address; a send makes five to eight).
   `YAMA_ARCHIDEKT=0` turns it off; `YAMA_ARCHIDEKT_API` points it elsewhere (tests).
 
+### Commander Brackets update (14 December 2026)
+
+Wizards of the Coast and the Commander Format Panel published the [December 14, 2026 Commander Brackets Beta Update](https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-december-14-2026) (alongside unbanning Griselbrand and Sylvan Primordial straight onto the Game Changers list). Yama updates its bracket definitions, Game Changer categories and card-list rule floors in `server/src/brackets.rs` and `packages/core/src/brackets.ts`:
+
+- **New bracket names.** 1 Exhibition, 2 Battlecruiser (was Core), 3 Clash (was Upgraded), 4 High-Power (was Optimized), 5 Unlimited (was cEDH; now includes cEDH without being limited to it). Unflagged decks still start provisionally at Battlecruiser (2), never Exhibition (1).
+- **Five Game Changer categories.** Scryfall carries the boolean `game_changer` flag (and updates via Yama's daily `oracle_cards` import, which handles future additions and removals without a code release), but does not carry Wizards' five categories. Yama keeps the December 14, 2026 category map (`Disruption`, `Tutors`, `Resource Advantage`, `Permanent Fast Mana`, `Combo Pieces`) for all 59 Game Changers (matching double-faced cards like `Tergrid, God of Fright // Tergrid's Lantern` by front face), shows the category on card pages, deck panels and MCP tools, and leaves unknown future additions uncategorized rather than guessing.
+- **Updated card-list rule floors.** Applied on reads of stored Commander Spellbook checks (`deck_checks::suggested_bracket`), in deck analysis (`analysis::reading`), in `power-eval` (`analysis::eval::floor`), and in the UI and public pages without rewriting stored check rows or waiting for Spellbook's tags to change (Game Changer membership and unbans follow Scryfall's daily oracle import, and stored Spellbook checks keep their previously flagged card lists until re-checked):
+  - Bracket 1 (Exhibition): theme over power with flexible rules guided by the "rule of cool"; 0 Game Changers, 0–1 intentional extra turns, no two-card combos, no mass land denial (~9 turns of setup).
+  - Bracket 2 (Battlecruiser): 0 Game Changers, 0–1 intentional extra turns, no two-card combos, no mass land denial (~8 turns of setup).
+  - Bracket 3 (Clash): 0–3 Game Changers, **none from Permanent Fast Mana**, 0–1 intentional extra turns, **no two-card combos** (the "before turn six" exception is retired), no mass land denial (~7 turns of setup).
+  - Bracket 4 (High-Power): **0–6 Game Changers, up to 3 from Permanent Fast Mana**, extra turns and two-card combos allowed, **no mass land denial** (~5 turns of setup).
+  - Bracket 5 (Unlimited): no deck restrictions (7+ Game Changers, 4+ Permanent Fast Mana Game Changers, or mass land denial all raise the card-rules floor and starting suggestion to 5; cEDH and other no-holds-barred builds under those counts are still declared 5 by the player).
+- **Power level unchanged.** The 1–10 card-text power score and its ScryCheck-calibrated curve stay separate from the card-rules floor (`Two bracket readings, kept apart`, 2026-11-11).
+
