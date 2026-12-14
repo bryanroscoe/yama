@@ -846,6 +846,12 @@ reliability". The ordinary 8-card Letter sheet, which leaves 0.66 mm before the 
   with any settings on a perfect printer reads back as their exact undo. It prints no registration
   marks (nothing is cut) and is logged as the print log's `alignment` mode, now "a duplex test
   sheet". The skew gauges stay for reading a real cut sheet.
+  Bryan, the same day: "We should probably make it so that the corrections can apply, if we want
+  them to, to the calibrations sheet. Then we can make sure the calibration is working." So the
+  sheet prints with the back corrections (default, `calibrationCorrected`) to check them, or raw to
+  measure the printer from scratch, and the reader works from whichever it was printed with
+  (`calibrationBase`: the current settings, or 0). Like the skew-gauge switch it is the project's
+  own, not a printer's, so it is never saved into a print profile and is ignored when matching one.
 - A redrawn picture is saved at JPEG 100 by default, as SCM saves (Bryan: "make sure it's at 100
   now not 95"), with 92 kept as a smaller choice. MPC Autofill's JPEGs that need nothing still go in
   as they are.

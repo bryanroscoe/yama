@@ -38,10 +38,10 @@ const result = () => host.querySelector(".pp-gauge-result")?.textContent ?? "";
 
 describe("reading the calibration sheet", () => {
   it("has the sheet's PDF and a box for each of every card's four scales", async () => {
-    await show(<CalibrationReader settings={settings()} onApply={() => {}} />);
+    await show(<CalibrationReader onToggle={() => {}} settings={settings()} onApply={() => {}} />);
     expect([...host.querySelectorAll("button")].some((b) => b.textContent === "Calibration sheet (PDF)")).toBe(true);
     expect(host.querySelectorAll("fieldset")).toHaveLength(9);
-    expect(host.querySelectorAll("input")).toHaveLength(36);
+    expect(host.querySelectorAll('input[type="text"]')).toHaveLength(36);
     expect(box(1, "top")).not.toBeNull();
     expect(box(9, "right side")).not.toBeNull();
   });
@@ -49,7 +49,7 @@ describe("reading the calibration sheet", () => {
   it("works out one move of the whole back page and changes nothing until asked", async () => {
     const s = settings({ backRotate: 0.2, backOffsetX: 0.4 });
     const onApply = vi.fn();
-    await show(<CalibrationReader settings={s} onApply={onApply} />);
+    await show(<CalibrationReader onToggle={() => {}} settings={s} onApply={onApply} />);
     // Every card's back 0.5 mm too far right and 0.3 mm too high: read L 0.5 on tops and bottoms, D 0.3 on sides.
     for (let card = 1; card <= 3; card++) {
       await type(card, "top", "L 0.5");
@@ -73,7 +73,7 @@ describe("reading the calibration sheet", () => {
   it("finds the turn from cards that disagree, and warns of a misread", async () => {
     const s = settings();
     const g = grid(s);
-    await show(<CalibrationReader settings={s} onApply={() => {}} />);
+    await show(<CalibrationReader onToggle={() => {}} settings={s} onApply={() => {}} />);
     // Turned 0.3° anticlockwise to undo: each scale reads −a·ry or a·rx with a = −0.3°.
     const a = (-0.3 * Math.PI) / 180;
     const scales = calibrationScales(s);
@@ -92,7 +92,7 @@ describe("reading the calibration sheet", () => {
   });
 
   it("says when a box isn't a reading or has a letter for the other kind of scale", async () => {
-    await show(<CalibrationReader settings={settings()} onApply={() => {}} />);
+    await show(<CalibrationReader onToggle={() => {}} settings={settings()} onApply={() => {}} />);
     await type(1, "top", "x");
     expect(host.textContent).toContain("Not a reading: card 1 top");
     await type(1, "top", "D 0.5");
@@ -101,10 +101,48 @@ describe("reading the calibration sheet", () => {
     expect(result()).toBe("");
   });
 
+  it("switches the sheet between corrected and raw, and says which it expects", async () => {
+    const onToggle = vi.fn();
+    await show(<CalibrationReader settings={settings({ backRotate: 0.35 })} onToggle={onToggle} onApply={() => {}} />);
+    const check = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((c) => c.closest("label")?.textContent?.includes("Print the calibration sheet with these corrections"))!;
+    expect(check.checked).toBe(true);
+    expect(host.textContent).toContain("printed with the corrections on, at the numbers set now (Turn the backs 0.35°");
+    await act(async () => check.click());
+    expect(onToggle).toHaveBeenCalledWith(false);
+    await show(<CalibrationReader settings={settings({ backRotate: 0.35, calibrationCorrected: false })} onToggle={onToggle} onApply={() => {}} />);
+    expect(host.textContent).toContain("a raw sheet, printed with the corrections off: the readings are the whole fix, from 0");
+  });
+
+  it("on a raw sheet, gives the whole fix from 0, not from the settings", async () => {
+    const onApply = vi.fn();
+    await show(<CalibrationReader onToggle={() => {}} settings={settings({ backOffsetX: 2, backRotate: 1, calibrationCorrected: false })} onApply={onApply} />);
+    for (let card = 1; card <= 3; card++) {
+      await type(card, "top", "L 0.5");
+      await type(card, "bottom", "L 0.5");
+      await type(card, "left side", "D 0.3");
+      await type(card, "right side", "D 0.3");
+    }
+    expect(result()).toContain("Turn the backs 1° → 0°, Backs right 2 → -0.5 mm, Backs down 0 → 0.3 mm");
+    await press("Use these numbers");
+    expect(onApply).toHaveBeenCalledWith({ backRotate: 0, backOffsetX: -0.5, backOffsetY: 0.3 });
+  });
+
+  it("says plainly when a corrected sheet reads 0, and not for a raw one", async () => {
+    const zeros = async () => {
+      for (let card = 1; card <= 3; card++) for (const edge of ["top", "bottom", "left side", "right side"]) await type(card, edge, edge === "top" && card === 2 ? "R 0.1" : "0");
+    };
+    await show(<CalibrationReader onToggle={() => {}} settings={settings({ backRotate: 0.35 })} onApply={() => {}} />);
+    await zeros();
+    expect(result()).toContain("the corrections work");
+    await show(<CalibrationReader onToggle={() => {}} settings={settings({ backRotate: 0.35, calibrationCorrected: false })} onApply={() => {}} />);
+    await zeros();
+    expect(result()).not.toContain("the corrections work");
+  });
+
   it("clears the readings when the back settings change", async () => {
-    await show(<CalibrationReader settings={settings()} onApply={() => {}} />);
+    await show(<CalibrationReader onToggle={() => {}} settings={settings()} onApply={() => {}} />);
     await type(1, "top", "R 0.5");
-    await show(<CalibrationReader settings={settings({ backOffsetX: 0.5 })} onApply={() => {}} />);
+    await show(<CalibrationReader onToggle={() => {}} settings={settings({ backOffsetX: 0.5 })} onApply={() => {}} />);
     expect(box(1, "top")!.value).toBe("");
   });
 });

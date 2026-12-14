@@ -2,9 +2,9 @@
 // reading, card by card, and the one turn and move of the whole back page they add up to. The
 // readings stay here; the settings change only when "Use these numbers" is pressed. Yama moves
 // every back together, so nothing here moves one card on its own.
-import { CALIBRATION_MISFIT, calibrationScales, grid, parseCalibrationReading, readCalibration, readingFits, type CalibrationEdge, type PrintSettings } from "@yama/core/print";
+import { CALIBRATION_MISFIT, calibrationScales, calibrationSheetSettings, grid, parseCalibrationReading, readCalibration, readingFits, type CalibrationEdge, type PrintSettings } from "@yama/core/print";
 import { useState } from "react";
-import { ActionBar, Button, Details, Field, StatusPill } from "../components/ui";
+import { ActionBar, Button, CheckRow, Details, Field, StatusPill } from "../components/ui";
 import { saveFile } from "../download";
 import { calibrationPdf } from "./render";
 
@@ -12,14 +12,27 @@ const EDGE_WORDS: Record<CalibrationEdge, string> = { top: "Top", bottom: "Botto
 const mm = (v: number) => `${Math.abs(v).toFixed(2)} mm`;
 const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
-export function CalibrationReader({ settings: s, onApply }: { settings: PrintSettings; onApply: (next: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">) => void }) {
-  const g = grid(s);
+/** A corrected sheet whose readings come out this near 0 says the corrections work (as Card Maker's does). */
+const WORKS = { spread: 0.35, turn: 0.05, shift: 0.15 };
+
+export function CalibrationReader({
+  settings: s,
+  onToggle,
+  onApply,
+}: {
+  settings: PrintSettings;
+  onToggle: (corrected: boolean) => void;
+  onApply: (next: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">) => void;
+}) {
+  // The sheet as printed: with the back corrections, or raw.
+  const g = grid(calibrationSheetSettings(s));
   const scales = calibrationScales(s, g);
+  const corrected = s.calibrationCorrected;
   // Readings belong to the sheet they were read off: this page, these cards, these back settings.
   // Any change to those (a number typed in, an undo, a profile, another card size) clears them, so
   // a correction is never worked out from settings the sheet wasn't printed with.
   const at = (v: number) => Math.round(v * 1000) / 1000;
-  const layout = [g.pageW, g.pageH, s.backRotate, s.backOffsetX, s.backOffsetY, ...scales.map((k) => `${k.card}${k.edge}@${at(k.zero.x)},${at(k.zero.y)}`)].join(" ");
+  const layout = [g.pageW, g.pageH, corrected, s.backRotate, s.backOffsetX, s.backOffsetY, ...scales.map((k) => `${k.card}${k.edge}@${at(k.zero.x)},${at(k.zero.y)}`)].join(" ");
   const [typed, setTyped] = useState<{ layout: string; values: Record<string, string> }>({ layout, values: {} });
   const values = typed.layout === layout ? typed.values : {};
   const key = (i: number) => `${scales[i]!.card}-${scales[i]!.edge}`;
@@ -30,6 +43,10 @@ export function CalibrationReader({ settings: s, onApply }: { settings: PrintSet
   const readings = scales.map((k, i) => (parsed[i] && readingFits(k, parsed[i]!) ? parsed[i]!.value : null));
   const fix = readings.some((v) => v !== null) ? readCalibration(s, readings, scales) : null;
   const cards = [...new Set(scales.map((k) => k.card))];
+  const works = fix && typeof fix !== "string" && corrected && fix.checked && fix.spread <= WORKS.spread && Math.abs(fix.turn) < WORKS.turn && Math.hypot(fix.x, fix.y) < WORKS.shift;
+  const sheetWords = corrected
+    ? `a sheet printed with the corrections on, at the numbers set now (Turn the backs ${s.backRotate}°, Backs right ${s.backOffsetX} mm, Backs down ${s.backOffsetY} mm): if they work, every scale reads 0`
+    : "a raw sheet, printed with the corrections off: the readings are the whole fix, from 0";
 
   return (
     <div className="pp-gauges">
@@ -38,6 +55,15 @@ export function CalibrationReader({ settings: s, onApply }: { settings: PrintSet
           Calibration sheet (PDF)
         </Button>
       </ActionBar>
+      <CheckRow checked={corrected} onChange={(e) => onToggle(e.target.checked)}>
+        Print the calibration sheet with these corrections
+      </CheckRow>
+      <p className="small dim">
+        {corrected
+          ? "On: its backs print with Turn the backs, Backs right and Backs down, so a working fix reads 0 on every scale. "
+          : "Off: its backs print raw, as if those were all 0, to measure the printer from scratch. "}
+        The sheet's label says which it was.
+      </p>
       <p className="small dim">
         Two pages on plain paper, almost all thin lines. Print page 1, then page 2 on its other side, fed just as you feed a sheet of cards. Hold it against a light from the back with
         its writing upright: where the dark line from the front crosses each card's scales is how far to move the back there.
@@ -46,7 +72,7 @@ export function CalibrationReader({ settings: s, onApply }: { settings: PrintSet
         <Details label="Type the calibration readings">
           <p className="small dim">
             For each card, by the number printed on it, type where the line crosses each scale: R or L and the mm on its top and bottom scales, D or U on its sides, like R 0.5 or
-            U 0.3 (0 on the blue line, or a signed number: plus is R or D). Leave a box empty if you can't read it. Read a sheet printed with the numbers set now. Yama works out one
+            U 0.3 (0 on the blue line, or a signed number: plus is R or D). Leave a box empty if you can't read it. Read {sheetWords}. Yama works out one
             turn and one move for the whole back page: the printer prints it as one piece.
           </p>
           {cards.map((card) => (
@@ -106,6 +132,11 @@ export function CalibrationReader({ settings: s, onApply }: { settings: PrintSet
                 </p>
               ) : (
                 <p className="small dim">{fix.checked ? `The readings fit one move of the whole page within ${mm(fix.spread)}.` : "Read more scales to check for a misread."}</p>
+              )}
+              {works && (
+                <p className="small" role="status">
+                  <StatusPill tone="good">Working</StatusPill> Every scale reads about 0: the corrections work. Nothing needs changing.
+                </p>
               )}
               {fix.clamped && (
                 <p className="small pp-layout-warn">

@@ -216,6 +216,12 @@ export interface PrintSettings {
    */
   backGauges: boolean;
   /**
+   * Print the calibration sheet's backs with Turn the backs, Backs right and Backs down, to check
+   * them: a working fix reads 0 everywhere. Off prints them raw, as if each were 0, to measure the
+   * printer from scratch; the reading is then the whole fix (calibration.ts, calibrationBase).
+   */
+  calibrationCorrected: boolean;
+  /**
    * Extra bleed on the backs' outside edges, mm: the outer cards' backs reach this much further
    * past their cut (Silhouette Card Maker's `--extend_bleed_backs`). The cut follows the fronts,
    * so a back that shifts when the sheet goes through again shows white at the sheet's edge
@@ -323,6 +329,7 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   flip: "long",
   backRotate: 0,
   backGauges: false,
+  calibrationCorrected: true,
   backOuterBleed: 2,
   cutMaterial: "",
   cutDepth: null,
@@ -450,6 +457,7 @@ export function cleanSettings(v: unknown): PrintSettings {
     flip: oneOf(o.flip, ["long", "short", "hand"] as const, d.flip),
     backRotate: num(o.backRotate, -3, 3, d.backRotate),
     backGauges: o.backGauges === true,
+    calibrationCorrected: typeof o.calibrationCorrected === "boolean" ? o.calibrationCorrected : d.calibrationCorrected,
     backOuterBleed: num(o.backOuterBleed, 0, 5, d.backOuterBleed),
     // Silhouette Studio's ranges: blade 1 to 10, force 1 to 33, speed 1 to 30, up to 10 passes.
     // Not trimmed here: this runs on every keystroke, and would eat the space typed between two

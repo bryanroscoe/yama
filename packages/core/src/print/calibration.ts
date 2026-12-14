@@ -106,8 +106,23 @@ function cardSlots(g: Grid, s: PrintSettings): number[] {
 
 const insetOf = (s: PrintSettings) => Math.min(INSET, s.cardW / 4, s.cardH / 4);
 
+/**
+ * The back corrections a calibration sheet prints with: the current Turn the backs, Backs right and
+ * Backs down, or none when it is printed raw (`calibrationCorrected` off) to measure the printer
+ * from scratch. Bryan, 13 Dec 2026: "We should probably make it so that the corrections can apply,
+ * if we want them to, to the calibrations sheet. Then we can make sure the calibration is working."
+ */
+export function calibrationBase(s: Pick<PrintSettings, "calibrationCorrected" | "backRotate" | "backOffsetX" | "backOffsetY">): Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY"> {
+  return s.calibrationCorrected ? { backRotate: s.backRotate, backOffsetX: s.backOffsetX, backOffsetY: s.backOffsetY } : { backRotate: 0, backOffsetX: 0, backOffsetY: 0 };
+}
+
+/** The settings a calibration sheet is drawn with: the project's, with its back corrections or none. */
+export const calibrationSheetSettings = (s: PrintSettings): PrintSettings => ({ ...s, ...calibrationBase(s) });
+
 /** The scales on a calibration sheet, card by card in the order the back reads, each card's top, bottom, left then right. */
-export function calibrationScales(s: PrintSettings, g: Grid = grid(s)): CalibrationScale[] {
+export function calibrationScales(project: PrintSettings, sheetGrid?: Grid): CalibrationScale[] {
+  const s = calibrationSheetSettings(project);
+  const g = sheetGrid ?? grid(s);
   if (g.problem || !g.perPage) return [];
   const plain: PrintSettings = { ...s, backOffsetX: 0, backOffsetY: 0 };
   const inset = insetOf(s);
@@ -359,8 +374,10 @@ export const backSettingsWords = (s: Pick<PrintSettings, "backRotate" | "backOff
  * side, turned by Turn the backs like any back page. Only thin lines, small text and the feed
  * note's two small arrows: no cards, no fills, no registration marks (nothing is cut).
  */
-export function calibrationPages(s: PrintSettings, made?: string): PdfPage[] {
+export function calibrationPages(project: PrintSettings, made?: string): PdfPage[] {
+  const s = calibrationSheetSettings(project);
   const g = grid(s);
+  const kind = s.calibrationCorrected ? "corrections on" : "raw, corrections off";
   if (g.problem || !g.perPage) return [];
   const size = { width: pt(g.pageW), height: pt(g.pageH), ...(turnedToPortrait(g, s) ? { portrait: true } : {}) };
   const line = lineOp(g);
@@ -384,7 +401,7 @@ export function calibrationPages(s: PrintSettings, made?: string): PdfPage[] {
   // ---- Page 1, the front: card outlines, the pointers, the words, the feed note and the label.
   // Labelled whatever the cards' sheets do: the back's label is the record of what it was printed with.
   const labelled: PrintSettings = { ...s, pageLabels: true };
-  const chrome = sheetChrome({ v: 1, name: "Calibration sheet", cards: [], back: null, settings: labelled }, [], "front", { sheet: 0, total: 1, mode: "duplex", backPage: 2, made });
+  const chrome = sheetChrome({ v: 1, name: `Calibration sheet (${kind})`, cards: [], back: null, settings: labelled }, [], "front", { sheet: 0, total: 1, mode: "duplex", backPage: 2, made });
   const front: PdfOp[] = [];
   for (const slot of slots) front.push(...outline(trimOf(frontCell(g, s, slot), s), GREY));
   for (const k of scales) front.push(line(k.pointer[0], k.pointer[1], POINTER_WIDTH));
@@ -453,10 +470,11 @@ export function calibrationPages(s: PrintSettings, made?: string): PdfPage[] {
   // One card alone: its words go on the half of it away from the front's.
   const wordsBox = backSlot === undefined ? backHalfAwayFrom(g, inner(wordsCard)) : inner(wordsCard);
   // The settings lead, so a label cut short on a narrow page loses the date and name first.
-  const backLabel = labelOps(g, labelled, `Back printed with ${backSettingsWords(s)}, calibration sheet${made ? `, ${made}` : ""}`, "back");
+  const printedWith = s.calibrationCorrected ? `Back printed with corrections on: ${backSettingsWords(s)}` : `Back printed raw, corrections off (${backSettingsWords(s)})`;
+  const backLabel = labelOps(g, labelled, `${printedWith}, calibration sheet${made ? `, ${made}` : ""}`, "back");
   // With no margin for the label, or one too short for all the settings, they go with the words: the sheet must say what it was printed with.
   const labelHasAll = backLabel.some((o) => o.op === "text" && o.text.includes(backSettingsWords(s)));
-  const words: Flow[] = [{ text: `Card ${slots.indexOf(wordsSlot) + 1}` }, ...backWords, ...(labelHasAll ? [] : [{ text: `Printed with ${backSettingsWords(s)}.` }])];
+  const words: Flow[] = [{ text: `Card ${slots.indexOf(wordsSlot) + 1}` }, ...backWords, ...(labelHasAll ? [] : [{ text: `${printedWith}.` }])];
   // On a small card, the words that matter most (how to read it before where to type it); on a tiny one, none.
   const shorter = [words, [0, 1, 2, 3, 6], [0, 2, 3, 6], [0, 2, 6], [0, 2]].map((pick) => (Array.isArray(pick) && typeof pick[0] === "number" ? (pick as number[]).flatMap((i) => (words[i] ? [words[i]!] : [])) : (pick as Flow[])));
   back.push(...(shorter.reduce<PdfOp[] | null>((done, w) => done ?? flowOps(g, w, wordsBox, keepOutOn(wordsSlot, "back")), null) ?? []));
@@ -494,7 +512,7 @@ export interface CalibrationFix {
   checked: boolean;
   /** Whether a new setting was held to what Yama allows (±3°, ±50 mm): the sheet is far off, or misread. */
   clamped: boolean;
-  /** The settings that make that move, from the ones the sheet was printed with. */
+  /** The settings that make that move, from the ones the sheet was printed with (none, on a raw sheet: then it is the whole fix). */
   next: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">;
 }
 
@@ -509,13 +527,16 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
  *
  * `readings` follow calibrationScales' order: mm, plus for R or D, null where unread.
  *
- * The new settings are the old ones with that move added: Turn the backs plus the turn, and the
+ * The new settings are the ones the sheet was printed with (calibrationBase: the current ones, or
+ * all 0 on a raw sheet) with that move added: Turn the backs plus the turn, and the
  * offsets plus the shift, the old offsets carried round by the new turn (the backs are moved, then
  * turned about the page's middle, so with turn θ and offsets o a back lands turned θ about the
  * middle and shifted by o turned θ). With a perfect printer, a sheet printed with any settings
  * reads back exactly as their undo.
  */
-export function readCalibration(s: PrintSettings, readings: (number | null | undefined)[], scales: CalibrationScale[] = calibrationScales(s)): CalibrationFix | string {
+export function readCalibration(project: PrintSettings, readings: (number | null | undefined)[], scales: CalibrationScale[] = calibrationScales(project)): CalibrationFix | string {
+  // From the corrections the sheet was printed with: the current ones, or none on a raw sheet (the whole fix).
+  const s = calibrationSheetSettings(project);
   const g = grid(s);
   const used = scales.flatMap((k, i) => {
     const v = readings[i];

@@ -532,6 +532,12 @@ said instead of a switch that changed nothing.
   page by least squares (a shift and a small turn about the page's middle), shows how far the
   readings miss it and warns past 0.35 mm, and offers new Turn the backs, Backs right and Backs
   down (to 0.05° and 0.1 mm), changed only on "Use these numbers". Nothing moves one card alone.
+  `Print the calibration sheet with these corrections` (since 13 Dec 2026, on by default, kept
+  with the project, `calibrationCorrected`): on, the backs print with the current corrections, so a
+  working fix reads 0 on every scale and the reader says so (misfit ≤ 0.35 mm, turn under 0.05°,
+  shift under 0.15 mm); off, they print raw, as if every correction were 0, and the readings are
+  the whole fix, from 0. The sheet's labels say which it was and the back settings used (the turn
+  to 0.01°).
 - **Print profiles.** Save the settings as a named profile with the printer, paper and the
   printer's own settings in your words; use one on a project, update it, or make it the default
   new projects start with.
