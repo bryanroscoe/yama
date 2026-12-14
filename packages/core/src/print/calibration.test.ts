@@ -241,7 +241,40 @@ describe("calibration sheet", () => {
 
   it("labels the back with the settings it was printed with", () => {
     const [, back] = calibrationPages(hand({ backRotate: 0.2, backOffsetX: 0.4, backOffsetY: -0.2 }), "2026-12-13");
-    expect(texts(back!.ops).some((t) => t.text.includes("Turn the backs 0.20°, Backs right 0.4 mm, Backs down -0.2 mm"))).toBe(true);
+    expect(texts(back!.ops).some((t) => t.text.includes("Turn the backs 0.20°, Backs right 0.40 mm, Backs down -0.20 mm"))).toBe(true);
+    // Even when the cards' sheets go unlabelled: it is the only record of what the sheet was printed with.
+    const [, bare] = calibrationPages(hand({ pageLabels: false, backOffsetX: 0.25 }));
+    expect(texts(bare!.ops).some((t) => t.text.includes("Backs right 0.25 mm"))).toBe(true);
+  });
+
+  it("keeps a one-card sheet's two sides' words, ruler included, off each other through the sheet", () => {
+    for (const s of [settings({ columns: 1, rows: 1 }), hand({ columns: 1, rows: 1 }), settings({ columns: 1, rows: 1, flip: "short" }), hand({ columns: 1, rows: 2, skip: [1] })]) {
+      const g = grid(s);
+      const [front, back] = calibrationPages(s);
+      const words = (ops: PdfOp[]) => ops.filter((o) => (o.op === "text" && o.size <= 6 && o.size >= 4 && !/^\d$|^[LRUD]$/.test(o.text)) || (o.op === "line" && o.color[0] === 0 && Math.abs(o.x2 - o.x1) / PT > 40));
+      const box = (o: PdfOp): Rect => (o.op === "text" ? textBox(g, o) : o.op === "line" ? { x: Math.min(o.x1, o.x2) / PT, y: g.pageH - Math.max(o.y1, o.y2) / PT - 1.5, w: Math.abs(o.x2 - o.x1) / PT, h: Math.abs(o.y2 - o.y1) / PT + 1.5 } : { x: 0, y: 0, w: 0, h: 0 });
+      const f = words(front!.ops).map(box);
+      // The back's, through the sheet onto the front.
+      const b = words(back!.ops)
+        .map(box)
+        .map((r) => {
+          const [p, q] = [throughSheet(g, { x: r.x, y: r.y }), throughSheet(g, { x: r.x + r.w, y: r.y + r.h })];
+          return { x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), w: Math.abs(q.x - p.x), h: Math.abs(q.y - p.y) };
+        });
+      expect(f.length).toBeGreaterThan(3);
+      expect(b.length).toBeGreaterThan(3);
+      // The 50 mm ruler is among the front's.
+      expect(front!.ops.some((o) => o.op === "line" && o.color[0] === 0 && Math.abs(Math.abs(o.x2 - o.x1) / PT - 50) < 1e-6)).toBe(true);
+      for (const r of f) for (const t of b) expect(overlaps(r, t)).toBe(false);
+    }
+  });
+
+  it("says when a correction is past what the settings allow", () => {
+    const s = hand({ backRotate: 2.9 });
+    const fix = readCalibration(s, readingsFor(hand(), { turn: -0.5, x: 0, y: 0 }));
+    if (typeof fix === "string") throw new Error(fix);
+    expect(fix.clamped).toBe(true);
+    expect(fix.next.backRotate).toBe(3);
   });
 });
 

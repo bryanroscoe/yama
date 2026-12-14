@@ -352,7 +352,7 @@ const signed = (v: number, places: number) => (v < 0 ? "-" : "") + Math.abs(v).t
 
 /** The back settings a sheet was printed with, as the Backs tab names them. */
 export const backSettingsWords = (s: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">) =>
-  `Turn the backs ${signed(s.backRotate, 2)}°, Backs right ${signed(s.backOffsetX, 1)} mm, Backs down ${signed(s.backOffsetY, 1)} mm`;
+  `Turn the backs ${signed(s.backRotate, 2)}°, Backs right ${signed(s.backOffsetX, 2)} mm, Backs down ${signed(s.backOffsetY, 2)} mm`;
 
 /**
  * The calibration sheet's two pages: page 1 for the first pass (the front), page 2 for the other
@@ -382,7 +382,9 @@ export function calibrationPages(s: PrintSettings, made?: string): PdfPage[] {
   const inner = (t: Rect): Rect => ({ x: t.x + 2, y: t.y + inset + RUNG + 3.6, w: t.w - 4, h: t.h - 2 * (inset + RUNG + 3.6) });
 
   // ---- Page 1, the front: card outlines, the pointers, the words, the feed note and the label.
-  const chrome = sheetChrome({ v: 1, name: "Calibration sheet", cards: [], back: null, settings: s }, [], "front", { sheet: 0, total: 1, mode: "duplex", backPage: 2, made });
+  // Labelled whatever the cards' sheets do: the back's label is the record of what it was printed with.
+  const labelled: PrintSettings = { ...s, pageLabels: true };
+  const chrome = sheetChrome({ v: 1, name: "Calibration sheet", cards: [], back: null, settings: labelled }, [], "front", { sheet: 0, total: 1, mode: "duplex", backPage: 2, made });
   const front: PdfOp[] = [];
   for (const slot of slots) front.push(...outline(trimOf(frontCell(g, s, slot), s), GREY));
   for (const k of scales) front.push(line(k.pointer[0], k.pointer[1], POINTER_WIDTH));
@@ -400,7 +402,9 @@ export function calibrationPages(s: PrintSettings, made?: string): PdfPage[] {
     { ruler: 50 },
   ];
   const frontCard = trimOf(frontCell(g, s, frontSlot), s);
-  front.push(...(flowOps(g, frontWords, inner(frontCard), keepOutOn(frontSlot, "front")) ?? flowOps(g, frontWords.slice(0, 4), inner(frontCard), keepOutOn(frontSlot, "front")) ?? []));
+  // One card alone carries both sides' words: the front's in its top half, the back's in the half behind the other.
+  const frontBox = slots.length === 1 ? { ...inner(frontCard), h: inner(frontCard).h / 2 } : inner(frontCard);
+  front.push(...(flowOps(g, frontWords, frontBox, keepOutOn(frontSlot, "front")) ?? flowOps(g, frontWords.slice(0, 4), frontBox, keepOutOn(frontSlot, "front")) ?? []));
   const frontAvoid = [...slots.map((slot) => grow(trimOf(frontCell(g, s, slot), s), 1)), ...chrome.label.map((o) => grow(textBox(g, o as Extract<PdfOp, { op: "text" }>), 1)), ...(chrome.noteBox ? [grow(chrome.noteBox, 1)] : [])];
   front.push(...paperGaugeOps(g, paperGauges(g, "front", frontAvoid)));
   front.push(...chrome.label, ...chrome.note);
@@ -437,14 +441,17 @@ export function calibrationPages(s: PrintSettings, made?: string): PdfPage[] {
   for (const slot of slots) {
     if (slot === wordsSlot) continue;
     const t = trimOf(backCell(g, s, slot), s);
-    back.push(centred(g, `Card ${slots.indexOf(slot) + 1}`, { x: t.x + t.w / 2, y: t.y + t.h / 2 }, 8));
+    const number = centred(g, `Card ${slots.indexOf(slot) + 1}`, { x: t.x + t.w / 2, y: t.y + t.h / 2 }, 8) as Extract<PdfOp, { op: "text" }>;
+    // Left off a card too small to hold it clear of its scales.
+    if (!keepOutOn(slot, "back").some((k) => overlaps(grow(textBox(g, number), 0.5), k))) back.push(number);
   }
   const wordsCard = trimOf(backCell(g, s, wordsSlot), s);
   // One card alone: its words go on the half of it away from the front's.
   const wordsBox = backSlot === undefined ? backHalfAwayFrom(g, inner(wordsCard)) : inner(wordsCard);
   const words: Flow[] = [{ text: `Card ${slots.indexOf(wordsSlot) + 1}` }, ...backWords];
-  back.push(...(flowOps(g, words, wordsBox, keepOutOn(wordsSlot, "back")) ?? []));
-  const backLabel = labelOps(g, s, `Calibration sheet back, printed with ${backSettingsWords(s)}${made ? `, ${made}` : ""}`, "back");
+  // On a small card, the words that matter most; on a tiny one, none.
+  back.push(...(flowOps(g, words, wordsBox, keepOutOn(wordsSlot, "back")) ?? flowOps(g, [words[0]!, words[1]!, words[4]!], wordsBox, keepOutOn(wordsSlot, "back")) ?? []));
+  const backLabel = labelOps(g, labelled, `Calibration sheet back, printed with ${backSettingsWords(s)}${made ? `, ${made}` : ""}`, "back");
   // The back's gauges are where they land on the paper, so what they keep clear of is turned with the page.
   const backAvoid = [...slots.map((slot) => grow(trimOf(backCell(g, s, slot), s), 1)), ...backLabel.map((o) => grow(textBox(g, o as Extract<PdfOp, { op: "text" }>), 1))].map((r) => turnedBox(r, c, s.backRotate));
   back.push(...paperGaugeOps(g, paperGauges(g, "back", backAvoid), s.backRotate));
@@ -477,6 +484,8 @@ export interface CalibrationFix {
   used: number;
   /** Whether there were more readings than the three unknowns, so a misread could show at all. */
   checked: boolean;
+  /** Whether a new setting was held to what Yama allows (±3°, ±50 mm): the sheet is far off, or misread. */
+  clamped: boolean;
   /** The settings that make that move, from the ones the sheet was printed with. */
   next: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">;
 }
@@ -531,6 +540,7 @@ export function readCalibration(s: PrintSettings, readings: (number | null | und
     worst: { index: used[most]!.i, by: misses[most]! },
     used: used.length,
     checked: used.length > 3,
+    clamped: Math.abs(s.backRotate + turn) > 3 + 0.025 || Math.abs(bx) > 50 + 0.05 || Math.abs(by) > 50 + 0.05,
     next: {
       backRotate: clamp(round(s.backRotate + turn, 0.05), -3, 3),
       backOffsetX: clamp(round(bx, 0.1), -50, 50),

@@ -107,6 +107,11 @@ export function CalibrationReader({ settings: s, onApply }: { settings: PrintSet
               ) : (
                 <p className="small dim">{fix.checked ? `The readings fit one move of the whole page within ${mm(fix.spread)}.` : "Read more scales to check for a misread."}</p>
               )}
+              {fix.clamped && (
+                <p className="small pp-layout-warn">
+                  <StatusPill tone="warn">Check</StatusPill> That's further than Turn the backs (±3°) or Backs right and down (±50 mm) go, so these are held at the limit: check the readings.
+                </p>
+              )}
               <p className="small">
                 Turn the backs {s.backRotate}° → <strong>{fix.next.backRotate}°</strong>, Backs right {s.backOffsetX} → <strong>{fix.next.backOffsetX}</strong> mm, Backs down{" "}
                 {s.backOffsetY} → <strong>{fix.next.backOffsetY}</strong> mm.
