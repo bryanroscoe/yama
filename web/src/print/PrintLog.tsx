@@ -1,5 +1,5 @@
 // `/print/log`: every PDF made for printing, newest first: which project, what it printed (fronts,
-// fronts and backs, backs, the alignment test), how many sheets and cards, at what resolution and
+// fronts and backs, backs, a duplex test sheet), how many sheets and cards, at what resolution and
 // with which profile, and the note and verdict the person left afterwards. Bryan, 7 Dec 2026:
 // "maybe a log for prints as well as printer settings". Each cut tried on a print too, with the
 // cutting machine's settings and whether it went through (8 Dec 2026: his first cut, on a print
@@ -13,7 +13,7 @@ import { ActionBar, BackLink, Button, EmptyState, ErrorText, Field, Loading, Pag
 import { deleteLog, listLog, logKey, putLog, type CutTry, type LogEntry } from "./api";
 import "./print.css";
 
-export const MODE_WORDS: Record<LogEntry["mode"], string> = { fronts: "Fronts", duplex: "Fronts and backs", backs: "Backs", alignment: "Duplex alignment test" };
+export const MODE_WORDS: Record<LogEntry["mode"], string> = { fronts: "Fronts", duplex: "Fronts and backs", backs: "Backs", alignment: "Duplex test sheet" };
 
 const RESULT_WORDS: Record<CutTry["result"], string> = { through: "Went through", partly: "Only in places", not_through: "Didn't go through" };
 

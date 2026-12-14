@@ -138,9 +138,6 @@ function guideOps(g: Grid, s: PrintSettings, slots: number[], side: "front" | "b
   }));
 }
 
-/** The alignment test's ruler, mm. */
-const RULER = 50;
-
 /** A margin this wide, mm, holds a label clear of the cards and of most printers' unprintable edge. */
 const LABEL_ROOM = 7;
 
@@ -170,7 +167,7 @@ function fitLabel(text: string, size: number, room: number): string | null {
  * 10 mm at the sides), then top or right if needed. Left off when none has room. `avoid`: a margin
  * the feed note holds; `noteBox`: the feed note's box on SCM fronts.
  */
-function labelOps(g: Grid, s: PrintSettings, text: string, side: "front" | "back", avoid?: FeedEdge, noteBox?: Rect): PdfOp[] {
+export function labelOps(g: Grid, s: PrintSettings, text: string, side: "front" | "back", avoid?: FeedEdge, noteBox?: Rect): PdfOp[] {
   if (!s.pageLabels || !g.perPage) return [];
   if (side === "front" && s.registration === "scm") return scmLabelOps(g, s, text, noteBox);
   // As far as the cards print: on the backs, the outer cards' extra bleed too.
@@ -358,47 +355,4 @@ export function sheetPages(p: PrintProject, mode: PrintMode, prepared: (ref: Ima
     }
   });
   return out;
-}
-
-/**
- * Two pages for checking a duplex printer: every slot outlined, with a cross at its centre, on
- * the front and again where its back lands. Held up to a light, the crosses should meet; the
- * distance between them is the back offset to set.
- */
-export function alignmentPages(s: PrintSettings): PdfPage[] {
-  const g = grid(s);
-  const size = { width: pt(g.pageW), height: pt(g.pageH) };
-  const page = (side: "front" | "back"): PdfPage => {
-    const ops: PdfOp[] = [];
-    const black: [number, number, number] = [0, 0, 0];
-    const line = (x1: number, y1: number, x2: number, y2: number, width = 0.5): PdfOp => ({ op: "line", x1: pt(x1), y1: pt(g.pageH - y1), x2: pt(x2), y2: pt(g.pageH - y2), width, color: black });
-    for (let i = 0; i < g.perPage; i++) {
-      const t = trimOf(cellOf(g, s, i, side), s);
-      ops.push(line(t.x, t.y, t.x + t.w, t.y), line(t.x + t.w, t.y, t.x + t.w, t.y + t.h), line(t.x + t.w, t.y + t.h, t.x, t.y + t.h), line(t.x, t.y + t.h, t.x, t.y));
-      const cx = t.x + t.w / 2;
-      const cy = t.y + t.h / 2;
-      ops.push(line(cx - 10, cy, cx + 10, cy, 0.3), line(cx, cy - 10, cx, cy + 10, 0.3));
-      // Ticks every millimetre along the cross's arms, a longer one every 5, to read the offset.
-      for (let d = -10; d <= 10; d++) {
-        if (!d) continue;
-        const len = d % 5 === 0 ? 1.5 : 0.7;
-        ops.push(line(cx + d, cy - len, cx + d, cy + len, 0.2), line(cx - len, cy + d, cx + len, cy + d, 0.2));
-      }
-    }
-    // A 50 mm ruler in the first slot: measured on paper, it shows whether the page printed at
-    // actual size (a dialog left on "Fit" prints it a few percent short).
-    if (side === "front" && g.perPage) {
-      const t = trimOf(cellOf(g, s, 0, "front"), s);
-      const x = t.x + Math.max(1, (t.w - RULER) / 2);
-      const y = t.y + 8;
-      ops.push(line(x, y, x + RULER, y, 0.4));
-      for (let d = 0; d <= RULER; d += 5) ops.push(line(x + d, y - (d % 10 === 0 ? 2 : 1), x + d, y, 0.3));
-      const grey: [number, number, number] = [0.3, 0.3, 0.3];
-      ops.push({ op: "text", x: pt(x), y: pt(g.pageH - y - 4), size: 6, text: `This line is ${RULER} mm at actual size (100%).`, color: grey });
-    }
-    // The same note as a sheet of cards, for trying the turn on plain paper.
-    if (side === "front") ops.push(...noteOps(g, s, `PAGE 2: ${feedWords(s)}`));
-    return { ...size, ops, ...(side === "back" && s.backRotate ? { rotate: s.backRotate } : {}), ...(turnedToPortrait(g, s) ? { portrait: true } : {}) };
-  };
-  return [page("front"), page("back")];
 }

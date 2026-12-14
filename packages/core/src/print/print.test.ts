@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mpcOrder, mpcXml, type MpcImage } from "../plan/mpc";
 import {
-  alignmentPages,
+  calibrationPages,
   backCell,
   bleedMm,
   cardsFromMpcXml,
@@ -280,11 +280,12 @@ describe("the PDF", () => {
     expect(() => writePdf([{ width: 10, height: 10, ops: [{ op: "image", image: "nope", x: 0, y: 0, w: 1, h: 1 }] }], new Map())).toThrow(/No image/);
   });
 
-  it("makes a two-page alignment test", () => {
-    const pages = alignmentPages(settings());
+  it("makes a two-page calibration sheet", () => {
+    const pages = calibrationPages(settings());
     expect(pages.length).toBe(2);
-    // The front also has the 50 mm ruler (its line, 11 ticks and a caption) and the note saying how to turn it.
-    expect(pages[0]!.ops.length).toBe(pages[1]!.ops.length + 14);
+    // The front has the 50 mm ruler (its line and 11 ticks) and the note saying how to turn it.
+    expect(pages[0]!.ops.some((o) => o.op === "text" && o.text.startsWith("PAGE 2: "))).toBe(true);
+    expect(pages[0]!.ops.filter((o) => o.op === "line" && Math.abs(o.x2 - o.x1 - (50 * 72) / 25.4) < 1e-6)).toHaveLength(1);
   });
 
   it("asks for pictures only on the sheets being printed", () => {

@@ -1,6 +1,6 @@
 // Printing: the PDF for a home printer (fronts, fronts and backs for a duplex printer, or the
-// backs alone), every card's picture as a ZIP, a cutting machine's template, a duplex alignment
-// test, the list, and the same cards as a MakePlayingCards order. All made in this browser.
+// backs alone), every card's picture as a ZIP, a cutting machine's template, the calibration
+// sheet, the list, and the same cards as a MakePlayingCards order. All made in this browser.
 import { isDriveId, MPC_DEFAULT_STOCK, MPC_MAX, MPC_STOCKS, mpcBracket, mpcQuery, mpcXml, type MpcOrder, type MpcSlotImage, type MpcStock } from "@yama/core/plan";
 import {
   backOf,
@@ -44,7 +44,7 @@ import { listProfiles, logKey, profilesKey, projectsKey, putLog, type LogEntry, 
 import { newLineId } from "./fill";
 import { FeedGuide } from "./FeedGuide";
 import { getUpload } from "./images";
-import { alignmentPdf, buildPdf, buildZip, cutTemplate, fileName, type Progress, type Report } from "./render";
+import { buildPdf, calibrationPdf, buildZip, cutTemplate, fileName, type Progress, type Report } from "./render";
 import { cutWords, ScmSteps } from "./ScmSteps";
 
 /**
@@ -347,7 +347,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
                   {backsTurned(g) ? " (on this sheet, upside down too, so they come out upright once a card is turned over)" : ""}.
                 </>
               )}{" "}
-              Print the alignment test first.
+              Print the calibration sheet first (Layout, Backs).
             </p>
           )}
           {mode === "backs" && (
@@ -454,7 +454,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           <li>
             Print at <b>actual size (100%)</b>. "Fit to page" shrinks the cards a few percent and a borderless paper size enlarges them; either way cuts drift. On a sheet of
             fronts with every slot filled, the printed cards measure {Math.round(sizes.cards.w * 10) / 10} × {Math.round(sizes.cards.h * 10) / 10} mm from outside edge to
-            outside edge. The alignment test's 50 mm ruler shows it too.
+            outside edge. The calibration sheet's 50 mm ruler shows it too.
           </li>
           {s.registration === "scm" && s.scmBorderless ? (
             <li>
@@ -464,16 +464,16 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           ) : (
             <li>Set the paper type in the printer's own settings to your card stock or photo paper, at its best quality, and turn borderless printing off.</li>
           )}
-          <li>Print one sheet first. With backs, print the alignment test, hold it to a light, and set the backs' offset (Layout, Backs).</li>
+          <li>Print one sheet first. With backs, print the calibration sheet on plain paper, hold it to a light, and type its readings in Layout, Backs.</li>
           {s.flip === "hand" ? (
             <li>
-              Turning the sheet by hand: print the fronts, turn the sheet over and put the other end into the printer first, then print the backs. Try it first with the alignment
-              test on plain paper.
+              Turning the sheet by hand: print the fronts, turn the sheet over and put the other end into the printer first, then print the backs. Try it first with the
+              calibration sheet on plain paper.
             </li>
           ) : (
             <li>
               No duplex printer? Choose By hand under Layout, Backs, or print the fronts, let them dry, then put the sheets back turned over their {s.flip} edge and print the
-              backs only{s.flip === "long" ? " (on a printer that takes paper short edge first, the same edge goes in first again)" : ""}. Try it first with the alignment test
+              backs only{s.flip === "long" ? " (on a printer that takes paper short edge first, the same edge goes in first again)" : ""}. Try it first with the calibration sheet
               on plain paper, marking which edge went in first and which side printed.
             </li>
           )}
@@ -489,7 +489,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           <ul className="pp-tips">
             <li>Pictures (ZIP): each card with bleed, numbered in print order.</li>
             <li>Cutting template: cut lines and marks for a cutting machine.</li>
-            <li>Alignment test: hold it to a light; the gap between the crosses is the back offset to set, and the 50 mm ruler checks actual size.</li>
+            <li>Calibration sheet: two plain-paper pages; held to a light, its scales say how to turn and move the backs (read them in Layout, Backs), and the 50 mm ruler checks actual size.</li>
           </ul>
         }
       >
@@ -500,8 +500,8 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           <Button disabled={!!busy || !!g.problem} onClick={() => void run("Drawing the template", () => cutTemplate(project), fileName({ name: `${project.name} cut template` }, "svg"))}>
             Cutting template (SVG)
           </Button>
-          <Button disabled={!!busy || !!g.backProblem} onClick={() => void run("Drawing the test", () => alignmentPdf(s), "Duplex alignment test.pdf", "alignment")}>
-            Duplex alignment test
+          <Button disabled={!!busy || !!g.backProblem} onClick={() => void run("Drawing the sheet", () => calibrationPdf(s), "Calibration sheet.pdf", "alignment")}>
+            Calibration sheet
           </Button>
         </ActionBar>
         <CheckRow checked={zipBacks} onChange={(e) => setZipBacks(e.target.checked)}>

@@ -86,6 +86,7 @@ export const deleteProfile = (id: string) => api<{ deleted: string }>(`/api/prin
 
 // ── the print log ───────────────────────────────────────────────────────────
 
+/** "alignment": a duplex test sheet (the calibration sheet since 13 Dec 2026, the alignment test before). */
 export type LogMode = "fronts" | "duplex" | "backs" | "alignment";
 /** A cut tried on a print (8 Dec 2026): the cutting machine's settings, null when not noted, and whether it went through. */
 export interface CutTry {

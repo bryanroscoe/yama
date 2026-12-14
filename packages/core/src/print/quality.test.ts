@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   adjustColour,
-  alignmentPages,
+  calibrationPages,
   DEFAULT_SETTINGS,
   grid,
   isOdd,
@@ -139,8 +139,8 @@ describe("printing pitfalls", () => {
     expect(slotsUnderMarks(g, s, [4])).toEqual([]);
   });
 
-  it("puts a 50 mm ruler on the alignment test and turns its back", () => {
-    const [front, back] = alignmentPages(settings({ backRotate: -0.5 }));
+  it("puts a 50 mm ruler on the calibration sheet and turns its back", () => {
+    const [front, back] = calibrationPages(settings({ backRotate: -0.5 }));
     expect(front!.ops.some((o) => o.op === "text" && o.text.includes("50 mm"))).toBe(true);
     expect(back!.rotate).toBe(-0.5);
     const p = newProject();

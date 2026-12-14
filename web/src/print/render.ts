@@ -3,8 +3,8 @@
 // cut or grown to what the sheet asks for), then the PDF, the ZIP of card pictures, or the
 // cutting template. Nothing goes to Yama's server.
 import {
-  alignmentPages,
   bleedMm,
+  calibrationPages,
   changesColour,
   cutTemplateSvg,
   detectBleedPx,
@@ -405,9 +405,10 @@ export async function buildPdf(p: PrintProject, mode: PrintMode, opts: { pages?:
   }
 }
 
-/** Two pages to check how a duplex printer lines the backs up, with a ruler to check the scale. */
-export function alignmentPdf(s: PrintSettings): Blob {
-  return new Blob(writePdf(alignmentPages(s), new Map(), { title: "Duplex alignment test", duplex: s.flip === "hand" ? undefined : s.flip }) as BlobPart[], { type: "application/pdf" });
+/** The calibration sheet: two plain-paper pages to read how the backs land against the fronts, with a ruler to check the scale. */
+export function calibrationPdf(s: PrintSettings): Blob {
+  const made = new Date().toISOString().slice(0, 10);
+  return new Blob(writePdf(calibrationPages(s, made), new Map(), { title: "Calibration sheet", duplex: s.flip === "hand" ? undefined : s.flip }) as BlobPart[], { type: "application/pdf" });
 }
 
 const fileSafe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, "").trim() || "card";

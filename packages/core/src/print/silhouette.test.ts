@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  alignmentPages,
+  calibrationPages,
   alphaBandWords,
   backCell,
   backsTurned,
@@ -470,8 +470,8 @@ describe("a sheet turned over by hand", () => {
     expect(pdf).toContain("/MediaBox [0 0 612 792]");
     expect(pdf).toContain("q 0 1 -1 0 612 0 cm");
     expect(pdf).not.toContain("/Duplex");
-    // The alignment test turns the same way, with the same note.
-    const test = alignmentPages(s);
+    // The calibration sheet turns the same way, with the same note.
+    const test = calibrationPages(s);
     expect(test.map((p) => p.portrait)).toEqual([true, true]);
     expect(test[0]!.ops.some((o) => o.op === "text" && o.text === `PAGE 2: ${HAND_NOTE}`)).toBe(true);
   });
@@ -499,7 +499,7 @@ describe("a sheet turned over by hand", () => {
     // Fronts printed now for backs printed later.
     expect(said(sheetPages(project, "fronts", () => null))).toEqual([["BACKS: TURN THE SHEET OVER ITS SHORT EDGE"]]);
     expect(said(sheetPages({ ...project, back: null }, "fronts", () => null))).toEqual([[]]);
-    expect(said(alignmentPages(s))).toEqual([["PAGE 2: TURN THE SHEET OVER ITS SHORT EDGE"], []]);
+    expect(said(calibrationPages(s))).toEqual([["PAGE 2: TURN THE SHEET OVER ITS SHORT EDGE"], []]);
   });
 
   it("fits the note into Letter's thin bottom margin, inside the printer's unprintable edge", () => {
@@ -557,7 +557,7 @@ describe("a sheet turned over by hand", () => {
     expect(feedNoteProblem(grid(off), off)).toBeNull();
     const project = { v: 1 as const, name: "Test", cards: [{ id: "a", name: "A", count: 8, front: null }], back: { src: "mpc" as const, id: "x".repeat(33), dpi: 1200 }, settings: off };
     expect(sheetPages(project, "duplex", () => null)[0]!.ops.some((o) => o.op === "text" && o.text.includes("TURN THE SHEET"))).toBe(false);
-    expect(alignmentPages(off)[0]!.ops.some((o) => o.op === "text" && o.text.includes("TURN THE SHEET"))).toBe(false);
+    expect(calibrationPages(off)[0]!.ops.some((o) => o.op === "text" && o.text.includes("TURN THE SHEET"))).toBe(false);
 
     // Letter 3 × 3 with 1.5 mm bleed leaves only 3.2 mm at the bottom (< 4.6 mm), but 9.45 mm on the left:
     // non-hand duplex falls back to the left edge, and the sheet label moves off the left so they never collide.

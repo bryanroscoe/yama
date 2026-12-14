@@ -17,6 +17,7 @@ use sqlx::SqlitePool;
 
 /// Entries an account keeps: the oldest go.
 pub const MAX_ENTRIES: i64 = 5000;
+/// "alignment" is a duplex test sheet: the calibration sheet since 13 Dec 2026, the alignment test before.
 pub const MODES: &[&str] = &["fronts", "duplex", "backs", "alignment"];
 pub const OUTCOMES: &[&str] = &["good", "reprint"];
 /// Whether a cut went through: every card, only some of it, or not at all.

@@ -492,10 +492,10 @@ said instead of a switch that changed nothing.
   Sheet), so a back that shifts on the second pass through the printer shows no white there. Turned
   over by hand (other end first), a landscape sheet prints turned to portrait so backs land behind
   their fronts upright. Every front whose backs follow (Fronts and backs, Fronts with backs still to
-  print, the alignment test) prints turn-over directions in the margin (falling back to the left or
+  print, the calibration sheet) prints turn-over directions in the margin (falling back to the left or
   top margin on tight duplex sheets or Cameo 5 Alpha 4-mark sheets), with a switch in Layout → Backs
   (`Print turn-over directions on fronts`), a warning when a tight margin or 4-mark scan band leaves
-  no room, a direct Duplex alignment test PDF button, and a visual rear-feed flip diagram showing
+  no room, and a visual rear-feed flip diagram showing
   whether the corner square (■) end goes in first or last (also shown in the print dialog and as a
   one-line cue when previewing Backs). The Silhouette cutting steps in Cutter (folded behind one
   disclosure) also cover blade depth 5–6 for thick card stock, peeling a sticky mat face-down away
@@ -514,6 +514,24 @@ said instead of a switch that changed nothing.
   the panel says how far the backs were turned and shifted, flags a reading that doesn't fit the
   rest, and offers new Turn the backs, Backs right and Backs down, changed only on "Use these
   numbers". The sheet preview draws the gauges too.
+- **Calibration sheet** (since 13 Dec 2026, in place of the duplex alignment test, after the same
+  sheet in Bryan's Card Maker app). Layout → Backs, `Calibration sheet (PDF)` (also under the
+  print dialog's More files): two plain-paper pages fed exactly as a sheet of cards is, almost all
+  thin black line. Every card slot gets four see-through scales about 10 mm in from the middle of
+  each edge: the back prints the scale (0.5 mm rungs, longer each mm, ±4 mm, a blue 0, numbered
+  every 2 mm, L/R on tops and bottoms, U/D on sides) drawn with the current Turn the backs, Backs
+  right and Backs down, exactly where that slot's back prints; the front prints one 0.3 mm pointer
+  line where a perfect back's 0 would be, through the sheet as the backs are mirrored. Held to a
+  light from the back, where each pointer crosses its scale is the correction there. Both sides
+  carry paper-edge gauges (lettered on the back, numbered on the front, the blue line 4 mm in,
+  drawn square to the paper on a turned back) clear of the label and feed note; the front's words,
+  with a 50 mm ruler, are on one card and the back's on another, so they don't show through each
+  other; the back's label names the settings it was printed with and each back card its number.
+  Below the button, `Type the calibration readings` takes each card's four readings (R0.5, L0.3,
+  D0.2, U0.1 or a signed number; any box may be empty) and fits one rigid move of the whole back
+  page by least squares (a shift and a small turn about the page's middle), shows how far the
+  readings miss it and warns past 0.35 mm, and offers new Turn the backs, Backs right and Backs
+  down (to 0.05° and 0.1 mm), changed only on "Use these numbers". Nothing moves one card alone.
 - **Print profiles.** Save the settings as a named profile with the printer, paper and the
   printer's own settings in your words; use one on a project, update it, or make it the default
   new projects start with.
@@ -529,7 +547,7 @@ said instead of a switch that changed nothing.
   "needs a reprint", and each cut tried on it with the machine's settings and whether it went
   through (since 8 Dec 2026). More files: every card's picture (and its back) with its bleed as a ZIP, a
   cutting template (SVG, the first sheet's cuts with rounded corners and the registration marks),
-  a two-page duplex alignment test with a 50 mm ruler, printing tips, and the list (with each
+  the two-page calibration sheet with a 50 mm ruler, printing tips, and the list (with each
   scan's id and each printing).
 - **Status.** A project is in progress or done: on its page, the list (filtered by it) and the
   More menu of the deck it was made from.

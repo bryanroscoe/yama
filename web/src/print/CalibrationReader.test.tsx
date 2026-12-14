@@ -1,0 +1,110 @@
+// @vitest-environment jsdom
+import { calibrationScales, cleanSettings, DEFAULT_SETTINGS, grid, type PrintSettings } from "@yama/core/print";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CalibrationReader } from "./CalibrationReader";
+
+const settings = (over: Partial<PrintSettings> = {}) => cleanSettings({ ...DEFAULT_SETTINGS, flip: "hand", ...over });
+
+let host: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+});
+
+const show = async (node: React.ReactNode) => act(async () => root.render(node));
+const box = (card: number, edge: string) => host.querySelector<HTMLInputElement>(`input[aria-label="Card ${card}, ${edge} scale, reading in mm"]`);
+const type = async (card: number, edge: string, value: string) =>
+  act(async () => {
+    const input = box(card, edge)!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+const press = async (words: string) =>
+  act(async () => {
+    [...host.querySelectorAll("button")].find((b) => b.textContent === words)!.click();
+  });
+const result = () => host.querySelector(".pp-gauge-result")?.textContent ?? "";
+
+describe("reading the calibration sheet", () => {
+  it("has the sheet's PDF and a box for each of every card's four scales", async () => {
+    await show(<CalibrationReader settings={settings()} onApply={() => {}} />);
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent === "Calibration sheet (PDF)")).toBe(true);
+    expect(host.querySelectorAll("fieldset")).toHaveLength(9);
+    expect(host.querySelectorAll("input")).toHaveLength(36);
+    expect(box(1, "top")).not.toBeNull();
+    expect(box(9, "right side")).not.toBeNull();
+  });
+
+  it("works out one move of the whole back page and changes nothing until asked", async () => {
+    const s = settings({ backRotate: 0.2, backOffsetX: 0.4 });
+    const onApply = vi.fn();
+    await show(<CalibrationReader settings={s} onApply={onApply} />);
+    // Every card's back 0.5 mm too far right and 0.3 mm too high: read L 0.5 on tops and bottoms, D 0.3 on sides.
+    for (let card = 1; card <= 3; card++) {
+      await type(card, "top", "L 0.5");
+      await type(card, "bottom", "l0.5");
+      await type(card, "left side", "D 0.3");
+      await type(card, "right side", "0.3");
+    }
+    const said = result();
+    expect(said).toContain("0.00°");
+    expect(said).toContain("0.50 mm left");
+    expect(said).toContain("0.30 mm down");
+    expect(said).toContain("12 readings");
+    expect(said).toContain("within 0.00 mm");
+    expect(said).toContain("Turn the backs 0.2° → 0.2°, Backs right 0.4 → -0.1 mm, Backs down 0 → 0.3 mm");
+    expect(onApply).not.toHaveBeenCalled();
+    await press("Use these numbers");
+    expect(onApply).toHaveBeenCalledWith({ backRotate: 0.2, backOffsetX: -0.1, backOffsetY: 0.3 });
+    expect(box(1, "top")!.value).toBe("");
+  });
+
+  it("finds the turn from cards that disagree, and warns of a misread", async () => {
+    const s = settings();
+    const g = grid(s);
+    await show(<CalibrationReader settings={s} onApply={() => {}} />);
+    // Turned 0.3° anticlockwise to undo: each scale reads −a·ry or a·rx with a = −0.3°.
+    const a = (-0.3 * Math.PI) / 180;
+    const scales = calibrationScales(s);
+    for (const k of scales.filter((x) => x.card <= 4)) {
+      const v = k.reads === "x" ? -a * (k.zero.y - g.pageH / 2) : a * (k.zero.x - g.pageW / 2);
+      await type(k.card, k.edge === "left" || k.edge === "right" ? `${k.edge} side` : k.edge, v.toFixed(3));
+    }
+    expect(result()).toContain("0.30° anticlockwise");
+    expect(result()).toContain("Turn the backs 0° → -0.3°");
+    // One box with R typed for L: the fit misses it, and says where.
+    const top = scales.find((x) => x.card === 2 && x.edge === "top")!;
+    const v = -a * (top.zero.y - g.pageH / 2);
+    await type(2, "top", `${v > 0 ? "L" : "R"} ${(Math.abs(v) + 1.5).toFixed(2)}`);
+    expect(result()).toContain("Check");
+    expect(result()).toContain("card 2 top");
+  });
+
+  it("says when a box isn't a reading or has a letter for the other kind of scale", async () => {
+    await show(<CalibrationReader settings={settings()} onApply={() => {}} />);
+    await type(1, "top", "x");
+    expect(host.textContent).toContain("Not a reading: card 1 top");
+    await type(1, "top", "D 0.5");
+    expect(host.textContent).toContain("check card 1 top");
+    // Neither counts: nothing to work out yet.
+    expect(result()).toBe("");
+  });
+
+  it("clears the readings when the back settings change", async () => {
+    await show(<CalibrationReader settings={settings()} onApply={() => {}} />);
+    await type(1, "top", "R 0.5");
+    await show(<CalibrationReader settings={settings({ backOffsetX: 0.5 })} onApply={() => {}} />);
+    expect(box(1, "top")!.value).toBe("");
+  });
+});

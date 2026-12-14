@@ -832,6 +832,20 @@ reliability". The ordinary 8-card Letter sheet, which leaves 0.66 mm before the 
   Letters come from a full sheet, so a short last sheet keeps them. Nothing changes until "Use
   these numbers", and readings are dropped when the back settings change, so a correction is
   never worked out from settings the sheet wasn't printed with.
+- The calibration sheet replaces the duplex alignment test (13 Dec 2026, after Bryan's Card Maker
+  app; `packages/core/src/print/calibration.ts`, `web/src/print/CalibrationReader.tsx`). Bryan, on
+  the per-card offsets the gauges suggested: "We won't be able to offset a single card like that
+  by the way. We'll have to somehow adjust the entire piece of paper. I think adjusting it per card
+  is probably wrong." The printer prints the back page as one piece, so the reader fits one rigid
+  move of the whole back page (a shift and a small turn about the page's middle, Turn the backs'
+  pivot) to every scale reading and never moves a card alone; on Card Maker's sheet that one move
+  explained all 8 real readings to about 0.13 mm, within what a photo can read. A reading is
+  measured against the front's pointer at the perfect place (no back settings), so it is the
+  correction from the settings the sheet was printed with; the new offsets carry the old ones round
+  by the new turn (the backs are moved, then turned about the page's middle), so a sheet printed
+  with any settings on a perfect printer reads back as their exact undo. It prints no registration
+  marks (nothing is cut) and is logged as the print log's `alignment` mode, now "a duplex test
+  sheet". The skew gauges stay for reading a real cut sheet.
 - A redrawn picture is saved at JPEG 100 by default, as SCM saves (Bryan: "make sure it's at 100
   now not 95"), with 92 kept as a smaller choice. MPC Autofill's JPEGs that need nothing still go in
   as they are.
