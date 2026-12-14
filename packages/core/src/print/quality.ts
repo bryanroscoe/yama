@@ -58,6 +58,7 @@ export function pictureDpi(ref: ImageRef | null | undefined): number | null {
   if (!ref) return null;
   if (ref.src === "scryfall") return SCRYFALL_DPI;
   if (ref.src === "yama") return YAMA_PICTURES[ref.id].dpi;
+  if (ref.src === "custom") return TARGET_DPI;
   // A dpi of 0 (or less) is one nobody knows.
   return ref.dpi && ref.dpi > 0 ? ref.dpi : null;
 }

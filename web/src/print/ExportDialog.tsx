@@ -42,6 +42,7 @@ import { ActionBar, Button, CheckRow, CopyButton, Details, Dialog, ErrorText, Fi
 import { saveFile } from "../download";
 import { useHelper } from "../plan/mpcHelper";
 import { listProfiles, logKey, profilesKey, projectsKey, putLog, type LogEntry, type Profile } from "./api";
+import { customCardsKey, listCustomCards } from "./customApi";
 import { newLineId } from "./fill";
 import { FeedGuide } from "./FeedGuide";
 import { getUpload } from "./images";
@@ -76,7 +77,14 @@ function plan(p: PrintProject, mode: PrintMode, pages: number[] | undefined) {
   // An upscaled picture is saved again: at best quality, about twice the size.
   const redrawn = Object.values(by).reduce((n, k) => n + (k ?? 0), 0);
   const mb = Math.round((refs.length + (s.pictureQuality === "best" ? redrawn : 0)) * (MB_PER_PICTURE[s.dpi] ?? 1.2));
-  return { pictures: refs.length, by, stamps, mb, uploads: refs.filter((r): r is Extract<ImageRef, { src: "upload" }> => r.src === "upload") };
+  return {
+    pictures: refs.length,
+    by,
+    stamps,
+    mb,
+    uploads: refs.filter((r): r is Extract<ImageRef, { src: "upload" }> => r.src === "upload"),
+    customs: refs.filter((r): r is Extract<ImageRef, { src: "custom" }> => r.src === "custom"),
+  };
 }
 
 
@@ -261,9 +269,12 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   const noteText = mode === "duplex" ? `PAGE ${2 * exportSheets}: ${feedWords(s)}` : `BACKS: ${feedWords(s)}`;
   const feedIssue = mode !== "backs" && (mode === "duplex" || backs.some(Boolean)) ? feedNoteProblem(g, s, noteText) : null;
   const ahead = plan(project, mode, pages ?? undefined);
-  // An upload this browser doesn't have can't print: said before anything downloads.
+  const customList = useQuery({ queryKey: customCardsKey, queryFn: ({ signal }) => listCustomCards({ signal }), enabled: ahead.customs.length > 0 && !!me.data, staleTime: 60_000 });
+  // An upload or custom card art this browser doesn't have: said before anything downloads.
   const [lostUploads, setLostUploads] = useState<string[]>([]);
+  const [lostCustomArt, setLostCustomArt] = useState<string[]>([]);
   const uploadKeys = ahead.uploads.map((u) => u.key).join(",");
+  const customIds = ahead.customs.map((c) => c.id).join(",");
   useEffect(() => {
     let live = true;
     void Promise.all(ahead.uploads.map(async (u) => ((await getUpload(u.key)) ? null : u.name || "an upload"))).then((lost) => live && setLostUploads(lost.filter((x): x is string => !!x)));
@@ -273,6 +284,26 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
     // The uploads the print needs, by key.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uploadKeys]);
+  useEffect(() => {
+    let live = true;
+    const saved = customList.data?.cards;
+    if (!ahead.customs.length || !saved) {
+      setLostCustomArt([]);
+      return;
+    }
+    void Promise.all(
+      ahead.customs.map(async (ref) => {
+        const card = saved.find((c) => c.id === ref.id);
+        if (!card) return `${ref.name || "A custom card"} (deleted)`;
+        if (card.spec.art.src === "upload" && !(await getUpload(card.spec.art.key))) return card.name;
+        return null;
+      }),
+    ).then((lost) => live && setLostCustomArt(lost.filter((x): x is string => !!x)));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customIds, customList.data]);
   const gpu = typeof navigator !== "undefined" && "gpu" in navigator;
 
   const run = async (what: string, make: (signal: AbortSignal, onProgress: (p: Progress) => void) => Promise<Blob | { blob: Blob; report: Report }> | Blob, name: string, log?: LogEntry["mode"]) => {
@@ -412,6 +443,12 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           {lostUploads.length > 5 ? ` and ${lostUploads.length - 5} more` : ""}: an uploaded picture this browser doesn't have. Upload it again here, or choose another picture.
         </p>
       )}
+      {lostCustomArt.length > 0 && (
+        <p className="small">
+          <StatusPill tone="warn">Check</StatusPill> {lostCustomArt.slice(0, 5).join(", ")}
+          {lostCustomArt.length > 5 ? ` and ${lostCustomArt.length - 5} more` : ""}: custom card artwork isn't in this browser (import its .yama.zip pack in Custom cards, or re-upload the art).
+        </p>
+      )}
       <p className="small dim">
         {ahead.pictures} {ahead.pictures === 1 ? "picture" : "pictures"}, about {ahead.mb} MB of PDF at {s.dpi} dpi.
         {Object.entries(ahead.by).map(([how, n]) => ` ${n} below ${s.dpi} dpi will be upscaled (${UPSCALE_WORDS[how as Upscale]}).`)}
@@ -438,7 +475,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         <ActionBar>
           <Button
             variant="primary"
-            disabled={!sheets || !pages?.length || missing.length > 0 || !!problem || underMarks.length > 0 || banded.length > 0 || lostUploads.length > 0 || noScmTemplate}
+            disabled={!sheets || !pages?.length || missing.length > 0 || !!problem || underMarks.length > 0 || banded.length > 0 || lostUploads.length > 0 || lostCustomArt.length > 0 || noScmTemplate}
             onClick={() => void run("Getting the pictures", (signal, onProgress) => buildPdf(project, mode, { pages: pages ?? undefined, signal, onProgress }), fileName({ name: project.name + suffix }, "pdf"), mode)}
           >
             Make the PDF
@@ -495,7 +532,10 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         }
       >
         <ActionBar>
-          <Button disabled={!!busy || !project.cards.some((c) => c.front)} onClick={() => void run("Making the pictures", (signal, onProgress) => buildZip(project, { signal, onProgress, backs: zipBacks }), fileName(project, "zip"))}>
+          <Button
+            disabled={!!busy || !project.cards.some((c) => c.front) || lostUploads.length > 0 || lostCustomArt.length > 0}
+            onClick={() => void run("Making the pictures", (signal, onProgress) => buildZip(project, { signal, onProgress, backs: zipBacks }), fileName(project, "zip"))}
+          >
             Card pictures (ZIP)
           </Button>
           <Button disabled={!!busy || !!g.problem} onClick={() => void run("Drawing the template", () => cutTemplate(project), fileName({ name: `${project.name} cut template` }, "svg"))}>

@@ -156,6 +156,7 @@ function Builder({ id }: { id: string }) {
     const tokens = new Set<string>();
     for (const c of project.cards) {
       if (c.nameFromFile) continue;
+      if (c.front?.src === "custom" && !c.oracleId) continue;
       (c.token ? tokens : cards).add(c.name);
       if (c.backName) (c.token ? tokens : cards).add(c.backName);
     }
@@ -320,7 +321,10 @@ function Builder({ id }: { id: string }) {
   const sheetRatio = portraitPdf ? g.pageH / g.pageW : g.pageW / g.pageH;
   const guide = !g.problem ? feedGuide(g, s, `PAGE ${2 * Math.max(1, pages.length)}: ${feedWords(s)}`) : null;
   const set = (f: (x: PrintSettings) => PrintSettings, group?: string) => ed.change((p) => ({ ...p, settings: cleanSettings(f(p.settings)) }), group ?? null);
-  const hasUploads = project.cards.some((c) => c.front?.src === "upload" || c.back?.src === "upload") || project.back?.src === "upload";
+  const hasUploads =
+    project.cards.some((c) => c.front?.src === "upload" || c.front?.src === "custom" || c.back?.src === "upload" || c.back?.src === "custom") ||
+    project.back?.src === "upload" ||
+    project.back?.src === "custom";
 
   const pick = (image: ImageRef | null, everyLine: boolean) => {
     if (!picking) return;

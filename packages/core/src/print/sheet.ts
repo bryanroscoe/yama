@@ -45,6 +45,7 @@ export function imageKey(ref: ImageRef): string {
   if (ref.src === "mpc") return `mpc:${ref.id}`;
   if (ref.src === "scryfall") return `scryfall:${ref.id}:${ref.face ?? "front"}`;
   if (ref.src === "yama") return `yama:${ref.id}`;
+  if (ref.src === "custom") return `custom:${ref.id}:${ref.rev ?? 0}`;
   return `upload:${ref.key}`;
 }
 

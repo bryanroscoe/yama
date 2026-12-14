@@ -6,6 +6,7 @@ import type { ImageRef } from "@yama/core/print";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { SearchIcon } from "../components/icons";
 import { ActionBar, Button, Dialog } from "../components/ui";
+import { useCustomCardUrl } from "./customApi";
 import { mpcFull, scryfallImage, shownUrl, sourceLine, useUploadUrl, yamaImage } from "./images";
 
 /** The steps + and − go through; 1 fits the whole card in the window. */
@@ -26,10 +27,24 @@ export function stepZoom(zoom: number, by: 1 | -1): number {
   return ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, at + by))]!;
 }
 
+function CustomZoomImg({ id, rev, zoom, name }: { id: string; rev?: number; zoom: number; name: string }) {
+  const preview = useCustomCardUrl(id, rev, zoom >= 2 ? "zoom" : "large");
+  if (preview.status === "ready") {
+    return <img className={["pp-zoom-img", zoom === 1 && "is-fit"].filter(Boolean).join(" ")} src={preview.src} alt={name} decoding="async" referrerPolicy="no-referrer" />;
+  }
+  const msg =
+    preview.status === "missing"
+      ? "This custom card wasn't found."
+      : preview.status === "error"
+        ? "Couldn't load or render this custom card."
+        : "Loading…";
+  return <p className="small dim">{msg}</p>;
+}
+
 export function ZoomView({ image, name, facts }: { image: ImageRef; name: string; facts?: string }) {
   const [zoom, setZoom] = useState(1);
   const upload = useUploadUrl(image.src === "upload" ? image.key : null);
-  const src = image.src === "upload" ? upload : zoomUrl(image, zoom);
+  const src = image.src === "upload" ? upload : image.src === "custom" ? null : zoomUrl(image, zoom);
   return (
     <div className="pp-zoom">
       <ActionBar>
@@ -51,7 +66,13 @@ export function ZoomView({ image, name, facts }: { image: ImageRef; name: string
       <p className="small dim">{facts ?? sourceLine(image)}</p>
       {/* Double-click (or tap twice) to go in a step, or back to the whole card from the closest. */}
       <div className="pp-zoom-view" style={{ "--pp-zoom": zoom } as CSSProperties} onDoubleClick={() => setZoom((z) => (z >= ZOOMS[ZOOMS.length - 1]! ? 1 : stepZoom(z, 1)))}>
-        {src ? <img className={["pp-zoom-img", zoom === 1 && "is-fit"].filter(Boolean).join(" ")} src={src} alt={name} decoding="async" referrerPolicy="no-referrer" /> : <p className="small dim">{src === null ? "This upload isn't in this browser." : "Loading…"}</p>}
+        {image.src === "custom" ? (
+          <CustomZoomImg id={image.id} rev={image.rev} zoom={zoom} name={name} />
+        ) : src ? (
+          <img className={["pp-zoom-img", zoom === 1 && "is-fit"].filter(Boolean).join(" ")} src={src} alt={name} decoding="async" referrerPolicy="no-referrer" />
+        ) : (
+          <p className="small dim">{src === null ? "This upload isn't in this browser." : "Loading…"}</p>
+        )}
       </div>
     </div>
   );

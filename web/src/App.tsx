@@ -126,6 +126,8 @@ const NewPrintProject = print.page("NewPrintProject");
 const PrintBuilder = print.page("PrintBuilder");
 const SharedPrint = print.page("SharedPrint");
 const PrintLog = print.page("PrintLog");
+const CustomCards = print.page("CustomCards");
+const CustomCardPage = print.page("CustomCardPage");
 const GameDetailPage = gameDetail.page("GameDetailPage");
 const GameHistoryPage = gameHistory.page("GameHistoryPage");
 const TablePlay = tablePlay.page("TablePlay");
@@ -360,10 +362,13 @@ export function App() {
           <Route path="decks/builds" element={<Paged page={BuildChoicesPage} />} />
           <Route path="decks/checklists" element={<Paged page={ChecklistsPage} title="Checklists" />} />
           <Route path="decks/checklists/:id" element={<Paged page={ChecklistPage} kind="detail" />} />
-          {/* Print proxies (6 Dec 2026): proxy sheets printed at home. "new" and "log" outrank ":id". */}
+          {/* Print proxies (6 Dec 2026): proxy sheets printed at home. Static paths outrank ":id". */}
           <Route path="print" element={<Paged page={PrintProjects} title="Print proxies" />} />
           <Route path="print/new" element={<Paged page={NewPrintProject} title="Print proxies" />} />
           <Route path="print/log" element={<Paged page={PrintLog} title="Print log" />} />
+          <Route path="print/custom" element={<Paged page={CustomCards} title="Custom cards" />} />
+          <Route path="print/custom/new" element={<Paged page={CustomCardPage} title="New custom card" kind="detail" />} />
+          <Route path="print/custom/:id" element={<Paged page={CustomCardPage} title="Custom card" kind="detail" />} />
           <Route path="print/:id" element={<Paged page={PrintBuilder} title="Print proxies" kind="detail" />} />
           {/* `/decks/research` keeps `?copy=` for shared plans' Save a copy; a note is an archived plan. */}
           <Route path="decks/research" element={<Paged page={ResearchPage} />} />

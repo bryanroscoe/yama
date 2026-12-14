@@ -305,6 +305,7 @@ struct Fixture {
     change: String,
     checklist: String,
     print: String,
+    custom_card: String,
 }
 
 /// One of everything for account A, each carrying `SECRET` in text that only reading A's rows
@@ -388,7 +389,9 @@ async fn one_of_everything(app: &axum::Router, pool: &SqlitePool, owner: &str, t
     let (checklist, _) = crate::checklists::create(pool, owner, &new, "assistant", None).await.unwrap();
     let (doc, copies) = crate::print::clean_doc(&json!({"cards": [{"id": "l1", "name": "Sol Ring", "count": 1, "front": null}]})).unwrap();
     crate::print::save(pool, owner, "print-a-0001", "SECRET proxies", &doc, copies, crate::print::Base::New, Some(&deck)).await.unwrap();
-    Fixture { deck, change, checklist, print: "print-a-0001".into() }
+    let custom_clean = crate::print::custom::clean_spec(&json!({"name": "SECRET blade", "typeLine": "Artifact", "group": "SECRET deck"})).unwrap();
+    crate::print::custom::save(pool, owner, "custom-a-0001", &custom_clean, crate::print::custom::SaveBase::New).await.unwrap();
+    Fixture { deck, change, checklist, print: "print-a-0001".into(), custom_card: "custom-a-0001".into() }
 }
 
 /// What account A must get from a call, so a case can't pass only because its arguments are wrong.
@@ -478,6 +481,7 @@ fn isolation_cases(f: &Fixture) -> Vec<(&'static str, Value, ForOwner)> {
         ("get_print_projects", json!({"project": f.print}), Shows),
         ("get_print_projects", json!({"deck": deck}), Works),
         ("update_print_project", json!({"project": f.print, "status": "done"}), Works),
+        ("save_custom_card", json!({"id": f.custom_card, "name": "Renamed blade"}), Works),
         // It asks MPC Autofill: the owner's call is in print.rs's own tests, offline.
         ("make_print_project", json!({"deck": deck}), Unchecked),
     ]
@@ -763,8 +767,9 @@ fn descriptions_are_short_and_written_for_anyone() {
     // the card rating on the same three (8 Dec 2026, Bryan: "a little rank symbol or power symbol
     // or something next to every card") about 60, to about 32,790; cuts tried and notes on a print
     // on update_print_project (8 Dec 2026, Bryan's cut that didn't go through everywhere) about
-    // 140, to about 32,930.
-    assert!(total <= 32_990, "the descriptions are {total} characters in all");
+    // 140, to about 32,930; list_custom_cards and save_custom_card (14 Dec 2026, custom proxy card
+    // recipes for /print/custom) about 390, to about 33,320.
+    assert!(total <= 33_450, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {

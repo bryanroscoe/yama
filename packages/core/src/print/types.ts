@@ -31,7 +31,9 @@ export type ImageRef =
   /** An image the person uploaded, kept in their browser only, by the SHA-256 of its bytes. `dpi`: its resolution on the card, measured when it was added. */
   | { src: "upload"; key: string; name?: string; dpi?: number | null }
   /** A picture Yama serves itself (YAMA_PICTURES): only the scanned Magic card back. */
-  | { src: "yama"; id: YamaPictureId; picked?: boolean };
+  | { src: "yama"; id: YamaPictureId; picked?: boolean }
+  /** A custom card designed in Yama's card maker: rendered at print DPI from the owner's saved spec. */
+  | { src: "custom"; id: string; rev?: number; name?: string };
 
 /**
  * Magic's own card back, as Scryfall serves it (backs.scryfall.io, 745 × 1040, about 300 dpi):
@@ -76,6 +78,7 @@ export type MpcRef = Extract<ImageRef, { src: "mpc" }>;
 export type ScryfallRef = Extract<ImageRef, { src: "scryfall" }>;
 export type UploadRef = Extract<ImageRef, { src: "upload" }>;
 export type YamaRef = Extract<ImageRef, { src: "yama" }>;
+export type CustomRef = Extract<ImageRef, { src: "custom" }>;
 
 /** One card line of a project: a card, how many copies, and the image for each face. */
 export interface PrintCard {
@@ -408,6 +411,13 @@ export function cleanImage(v: unknown): ImageRef | null {
   if (o.src === "yama" && isYamaPictureId(o.id)) {
     const out: YamaRef = { src: "yama", id: o.id };
     if (o.picked === true) out.picked = true;
+    return out;
+  }
+  if (o.src === "custom" && typeof o.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(o.id)) {
+    const out: CustomRef = { src: "custom", id: o.id };
+    if (typeof o.rev === "number" && Number.isInteger(o.rev) && o.rev >= 0 && o.rev <= 1_000_000_000) out.rev = o.rev;
+    const name = str(o.name, MAX_NAME);
+    if (name) out.name = name;
     return out;
   }
   return null;

@@ -21,6 +21,7 @@
 //!   refused (409) instead of overwriting newer work. A project's id is made by the client, so a
 //!   retried first save makes it once.
 
+pub mod custom;
 pub mod log;
 pub mod profiles;
 #[cfg(test)]
@@ -67,6 +68,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/print/resolve", post(resolve_route))
         .route("/api/print/printings/{oracle_id}", get(printings_route))
         .route("/api/public/print/{token}", get(shared_route))
+        .merge(custom::router())
         .merge(profiles::router())
         .merge(log::router())
         .layer(DefaultBodyLimit::max(MAX_BODY))
@@ -192,6 +194,16 @@ pub fn clean_image(v: &Value) -> Option<Value> {
             }
             if let Some(d) = o.get("dpi").and_then(Value::as_u64).filter(|d| (1..=10_000).contains(d)) {
                 out.insert("dpi".into(), json!(d));
+            }
+        }
+        "custom" if is_line_id(id) => {
+            out.insert("src".into(), json!("custom"));
+            out.insert("id".into(), json!(id));
+            if let Some(r) = o.get("rev").and_then(Value::as_u64).filter(|r| *r <= 1_000_000_000) {
+                out.insert("rev".into(), json!(r));
+            }
+            if let Some(n) = o.get("name").and_then(|n| text(n, MAX_NAME)) {
+                out.insert("name".into(), json!(n));
             }
         }
         _ => return None,
@@ -683,10 +695,10 @@ pub async fn shared(pool: &SqlitePool, token: &str) -> AppResult<Value> {
     let mut doc: Value = serde_json::from_str(&doc).unwrap_or_else(|_| json!({}));
     // A picture's words are the owner's too (MPC Autofill's file name and source, a printing's set
     // and number are saved as sent): each goes through the filter, and an upload's file name goes.
-    // An upload isn't shared at all: its key would find the picture in any browser that has it
-    // (another account's, on a shared computer), so the face shows as the owner's own picture.
+    // An upload or custom card isn't shared at all: its key or private spec belongs to the owner,
+    // so the face shows as the owner's own picture.
     let filter_image = |img: &mut Value| -> bool {
-        if img["src"] == "upload" {
+        if img["src"] == "upload" || img["src"] == "custom" {
             *img = Value::Null;
             return true;
         }
@@ -705,9 +717,17 @@ pub async fn shared(pool: &SqlitePool, token: &str) -> AppResult<Value> {
     };
     if let Some(cards) = doc["cards"].as_array_mut() {
         for c in cards {
-            // A card named after its uploaded file (which can say anything) shows as a custom card.
-            if c.get("nameFromFile").and_then(Value::as_bool) == Some(true) {
+            // A card named after an uploaded file, or a standalone custom card with no official
+            // oracleId, may hold private text that should not leak through a shared project.
+            let has_custom = c["front"]["src"] == "custom" || c["back"]["src"] == "custom";
+            let private_line = c.get("nameFromFile").and_then(Value::as_bool) == Some(true)
+                || (has_custom && c.get("oracleId").and_then(Value::as_str).is_none());
+            if private_line {
                 c["name"] = json!("Custom card");
+                if let Some(o) = c.as_object_mut() {
+                    o.remove("backName");
+                    o.remove("type");
+                }
             }
             for key in ["name", "backName", "type"] {
                 if let Some(n) = c[key].as_str().map(shown) {

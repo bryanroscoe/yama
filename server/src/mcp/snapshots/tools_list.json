@@ -995,6 +995,193 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
+      "description": "List saved custom proxy card designs (title, reskin name, frame, group), newest first, 50 at a time (next_cursor continues). Filter by group or query.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "chunk": {
+            "description": "Continues an answer that was cut for length: the chunk it gave, with the same other arguments.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "cursor": {
+            "description": "next_cursor from the previous page, with the same filters.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "group": {
+            "description": "Optional: filter to a group or deck tag.",
+            "maxLength": 80,
+            "type": "string"
+          },
+          "limit": {
+            "description": "Cards to list (default 50).",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "description": "Optional: filter by title, real card name, or group.",
+            "maxLength": 150,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "list_custom_cards",
+      "title": "Their custom proxy cards"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Create or update a private custom proxy card recipe (/print/custom). Give base_card to prefill cost, type, rules and nickname bar from a Magic card. Saves privately without changing decks; custom art uploads stay in the browser.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "artist": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "base_card": {
+            "description": "Optional: real Magic card name from Yama's catalog to prefill rules, cost, type and nickname.",
+            "maxLength": 150,
+            "type": "string"
+          },
+          "collector_number": {
+            "maxLength": 24,
+            "type": "string"
+          },
+          "color": {
+            "enum": [
+              "auto",
+              "W",
+              "U",
+              "B",
+              "R",
+              "G",
+              "gold",
+              "artifact",
+              "land",
+              "colorless"
+            ],
+            "type": "string"
+          },
+          "flavor_text": {
+            "description": "Optional italic flavor text.",
+            "maxLength": 600,
+            "type": "string"
+          },
+          "font_style": {
+            "enum": [
+              "classic",
+              "gothic",
+              "clean"
+            ],
+            "type": "string"
+          },
+          "footer_note": {
+            "maxLength": 80,
+            "type": "string"
+          },
+          "frame": {
+            "enum": [
+              "borderless",
+              "showcase",
+              "modern",
+              "extended",
+              "fullart-land"
+            ],
+            "type": "string"
+          },
+          "group": {
+            "description": "Optional: deck or theme group, e.g. Berserk.",
+            "maxLength": 80,
+            "type": "string"
+          },
+          "id": {
+            "description": "Optional: existing custom card id to update.",
+            "maxLength": 64,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "legendary": {
+            "type": "boolean"
+          },
+          "loyalty": {
+            "maxLength": 12,
+            "type": "string"
+          },
+          "mana_cost": {
+            "description": "Mana cost in brace notation, e.g. {3}{R}{W}{B}.",
+            "maxLength": 80,
+            "type": "string"
+          },
+          "name": {
+            "description": "Custom printed title of the card.",
+            "maxLength": 150,
+            "type": "string"
+          },
+          "op_id": {
+            "description": "Optional: idempotency key so a retry returns the saved receipt without overwriting later edits.",
+            "maxLength": 64,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "power": {
+            "maxLength": 12,
+            "type": "string"
+          },
+          "rarity": {
+            "enum": [
+              "none",
+              "common",
+              "uncommon",
+              "rare",
+              "mythic",
+              "special"
+            ],
+            "type": "string"
+          },
+          "real_name": {
+            "description": "Optional: official Magic card name shown in the nickname bar beneath the title.",
+            "maxLength": 150,
+            "type": "string"
+          },
+          "rules_text": {
+            "description": "Rules text with {W}/{2}/{T} symbols and newlines.",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "set_code": {
+            "maxLength": 16,
+            "type": "string"
+          },
+          "toughness": {
+            "maxLength": 12,
+            "type": "string"
+          },
+          "type_line": {
+            "description": "Card type line, e.g. Legendary Artifact — Equipment.",
+            "maxLength": 160,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "save_custom_card",
+      "title": "Save a custom proxy card design"
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Plan a trip to their stores for the cards they want to buy: the fewest stores covering the most cards under their buy rule and store preferences. Needed cards are the buys in their approved plans with no order yet; their wishlist only comes along from stores already on the trip. Gives each store's cards, total and cart or search links, what to print instead and why, and the wishlist by price tier. Listings are dated quotes, not purchases; a missing price is unknown, never $0. For a build that isn't approved, read yama://shopping/workflow first.",
       "inputSchema": {
         "additionalProperties": false,

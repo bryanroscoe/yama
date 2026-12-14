@@ -559,6 +559,21 @@ said instead of a switch that changed nothing.
   More menu of the deck it was made from.
   The same cards can be ordered from MakePlayingCards instead (the Yama print helper or
   `order.xml`, as Print with MakePlayingCards does) when every face is an MPC Autofill image.
+- **Custom cards.** Since 14 Dec 2026, **Custom cards** (`/print/custom`, from Print proxies' header,
+  or right inside a print project's Add cards panel, each card line's More menu, and the picture
+  picker's Custom card tab) lets you reskin real Magic cards or create new custom cards and tokens
+  for printing. Start from any Magic card in Yama's catalog to prefill its mana cost, type line,
+  rules text and stats; renaming it fills the Godzilla-style official-name nickname bar beneath the
+  title automatically. Drop in custom artwork (or use Scryfall's art crop), drag on the live preview
+  to frame and zoom, choose from five frames (Borderless full-art, Dark showcase, Classic modern,
+  Extended art, Full-art land), adjust color scheme, legendary crown, rarity gem, text box opacity,
+  font style, and set/collector footer, preview the 3 mm bleed cut line, or download standalone
+  1200 dpi PNGs with or without bleed. Recipes save privately to your account while custom artwork
+  stays in your browser; **Import pack** and **Export pack** bundle recipes and artwork into a
+  single `.yama.zip` file to move whole themed decks between devices. Print projects reference
+  custom cards directly and render them natively at the sheet's exact DPI (up to 1200 dpi) and
+  bleed; shared projects hide custom faces just like local uploads. Assistants can list and draft
+  private recipes with `list_custom_cards` and `save_custom_card`.
 - **Sharing.** Private, Link only (anyone with `/print/s/<token>` sees the sheets and can make the
   PDF or, signed in, save a copy) or Public (that, and listed on the profile under Proxy sheets).
   Shared names and pictures' words go through the public text filter, an upload's file name isn't

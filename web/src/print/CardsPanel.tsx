@@ -6,6 +6,8 @@ import { useRef, useState } from "react";
 import { api, type DeckSummary, type DeckView } from "../api";
 import { ActionBar, Button, Details, EmptyState, ErrorText, Field, StatusPill } from "../components/ui";
 import { seedMpc } from "./ArtPicker";
+import { customCardsKey, listCustomCards } from "./customApi";
+import { CustomCardDialog } from "./CustomCardStudio";
 import { addLines, fillPictures, linesFor, linesFromText, newLineId } from "./fill";
 import { putUpload, sourceLine, uploadDpi } from "./images";
 import { PrintImage } from "./PrintImage";
@@ -72,6 +74,7 @@ function AddCards({ project, change }: { project: PrintProject; change: Change }
   const [error, setError] = useState<unknown>(null);
   const [note, setNote] = useState<string | null>(null);
   const [deck, setDeck] = useState("");
+  const [makingCustom, setMakingCustom] = useState(false);
   const xml = useRef<HTMLInputElement>(null);
   const pics = useRef<HTMLInputElement>(null);
   const decks = useQuery({ queryKey: ["decks"], queryFn: ({ signal }) => api<DeckSummary[]>("/api/decks", { signal }) });
@@ -223,7 +226,33 @@ function AddCards({ project, change }: { project: PrintProject; change: Change }
         <Button variant="outline" size="small" disabled={!!busy} onClick={() => pics.current?.click()}>
           Upload pictures
         </Button>
+        <Button variant="outline" size="small" disabled={!!busy} onClick={() => setMakingCustom(true)}>
+          Make custom card
+        </Button>
       </ActionBar>
+      {makingCustom && (
+        <CustomCardDialog
+          title="Make a custom card"
+          onSaveAndUse={(saved) => {
+            const line: PrintCard = {
+              id: newLineId(),
+              name: saved.real_name || saved.name,
+              count: 1,
+              oracleId: saved.oracle_id ?? null,
+              ...(saved.oracle_id ? {} : { nameFromFile: true }),
+              front: { src: "custom", id: saved.id, rev: saved.version, name: saved.name },
+              type: saved.spec.typeLine || undefined,
+            };
+            const { added } = addLines(project, [line]);
+            change((p) => {
+              const { added: _, ...next } = addLines(p, [line]);
+              return next;
+            });
+            setNote(added > 0 ? `Added custom card "${saved.name}".` : addedWords(1, added));
+          }}
+          onClose={() => setMakingCustom(false)}
+        />
+      )}
       {note && <p className="small" role="status">{note}</p>}
       {!!error && <ErrorText error={error} small />}
     </div>
@@ -260,6 +289,15 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
     });
   const back: ImageRef | null = card.back ?? null;
   const [look, setLook] = useState<"front" | "back" | null>(null);
+  const [customizing, setCustomizing] = useState(false);
+  const customCards = useQuery({
+    queryKey: customCardsKey,
+    queryFn: ({ signal }) => listCustomCards({ signal }),
+    enabled: customizing && card.front?.src === "custom",
+    staleTime: 60_000,
+  });
+  const existingCustom =
+    card.front?.src === "custom" ? (customCards.data?.cards.find((c) => c.id === (card.front as { id: string }).id) ?? null) : null;
   return (
     <li className="pp-line">
       <span className="pp-line-pics">
@@ -309,6 +347,17 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
       </span>
       {look === "front" && card.front && <ZoomDialog image={card.front} name={card.name} onClose={() => setLook(null)} />}
       {look === "back" && back && <ZoomDialog image={back} name={card.backName ?? `${card.name}'s back`} onClose={() => setLook(null)} />}
+      {customizing && (
+        <CustomCardDialog
+          title={existingCustom ? `Edit ${existingCustom.name}` : card.front?.src === "custom" ? `Edit ${card.front.name || card.name}` : `Customize ${card.name}`}
+          existing={existingCustom}
+          existingId={card.front?.src === "custom" ? card.front.id : null}
+          seedOracleId={card.oracleId}
+          seedCardName={card.name}
+          onSaveAndUse={(saved) => edit((c) => ({ ...c, front: { src: "custom", id: saved.id, rev: saved.version, name: saved.name } }))}
+          onClose={() => setCustomizing(false)}
+        />
+      )}
       <Details label="More" className="pp-line-more">
         <NameField card={card} edit={edit} />
         <Field label="Bleed">
@@ -318,6 +367,9 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
           </select>
         </Field>
         <ActionBar>
+          <Button size="small" variant="quiet" onClick={() => setCustomizing(true)}>
+            Customize art &amp; frame
+          </Button>
           {!card.backName && (
             <Button size="small" variant="quiet" onClick={() => onPick(card, "back")}>
               {card.back ? "Change this card's back" : "Give this card a different back"}

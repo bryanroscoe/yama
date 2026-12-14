@@ -26,6 +26,8 @@ import {
   type PrintSettings,
   type Upscale,
 } from "@yama/core/print";
+import { getCustomCard } from "./customApi";
+import { renderCustomCardCanvas } from "./customRender";
 import { getUpload, mpcFull, scryfallImage, yamaImage } from "./images";
 import { processPicture, stopWorker } from "./upscaler";
 
@@ -73,6 +75,9 @@ async function fetchBytes(ref: ImageRef, dpi: number, signal?: AbortSignal): Pro
     const blob = await getUpload(ref.key);
     if (!blob) throw new Error(`An uploaded picture${ref.name ? ` (${ref.name})` : ""} isn't in this browser. Upload it again here, or pick another picture.`);
     return blob;
+  }
+  if (ref.src === "custom") {
+    throw new Error("Custom cards render directly via prepareCustom.");
   }
   const url = ref.src === "mpc" ? mpcFull(ref.id, dpi) : ref.src === "yama" ? yamaImage(ref.id, "print") : scryfallImage(ref.id, ref.face ?? "front", "png");
   let last: unknown = null;
@@ -308,15 +313,72 @@ export function asIsBleed(info: { width: number; height: number }, s: PrintSetti
   return own <= MAX_BLEED_MM && shape < 0.015 && own + 0.05 >= need && dpi <= s.dpi * 1.5 && upscaleFor(dpi, s) === "none" ? own : null;
 }
 
-// Painted out when asked, unless the picture is known to have none: Yama's scanned card back has no stamp,
-// and sending its 12 megapixels through the worker to find none costs a phone its memory.
-export const coversStamp = (ref: ImageRef, s: Pick<PrintSettings, "coverStamp">) => !!s.coverStamp && ref.src !== "yama" && !(ref.src === "mpc" && ref.stamp === false);
+// Painted out when asked, unless the picture is known to have none: Yama's scanned card back and
+// custom cards have no holo stamp, and scanning 12 megapixels wastes memory.
+export const coversStamp = (ref: ImageRef, s: Pick<PrintSettings, "coverStamp">) => !!s.coverStamp && ref.src !== "yama" && ref.src !== "custom" && !(ref.src === "mpc" && ref.stamp === false);
+
+/** Render a custom card directly at the sheet's exact DPI and requested bleed mm, preserving exact geometry through optional colour adjustments. */
+async function prepareCustom(ref: Extract<ImageRef, { src: "custom" }>, s: PrintSettings, bleed: number, opts: { signal?: AbortSignal; onProgress?: (label: string) => void }): Promise<Ready> {
+  opts.onProgress?.(`Rendering custom card${ref.name ? ` (${ref.name})` : ""}`);
+  const card = await getCustomCard(ref.id, opts.signal);
+  let actualBleed = Math.max(0, Math.min(10, bleed));
+  const canvas = await renderCustomCardCanvas(card.spec, {
+    dpi: s.dpi,
+    cardW: s.cardW,
+    cardH: s.cardH,
+    bleedMm: actualBleed,
+    strictArt: true,
+    strictText: true,
+    onMetrics: (m) => {
+      actualBleed = m.bleedMm;
+    },
+  });
+  try {
+    if (opts.signal?.aborted) throw new DOMException("Stopped", "AbortError");
+    if (changesColour(s)) {
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) throw new Error("The browser couldn't adjust colours on that custom card.");
+      const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data.buffer as ArrayBuffer;
+      const done = await processPicture(
+        {
+          pixels,
+          width: canvas.width,
+          height: canvas.height,
+          cover: false,
+          cardW: s.cardW,
+          cardH: s.cardH,
+          method: "none",
+          target: null,
+          colour: { brightness: s.brightness, contrast: s.contrast, saturation: s.saturation, gamma: s.gamma },
+        },
+        opts.onProgress,
+        opts.signal,
+      );
+      ctx.putImageData(new ImageData(new Uint8ClampedArray(done.pixels), done.width, done.height), 0, 0);
+    }
+    const rendered = await toJpeg(canvas, jpegQuality(s));
+    const info = jpegInfo(new Uint8Array(await rendered.slice(0, 256 * 1024).arrayBuffer()));
+    if (!info) throw new Error("The browser made a custom card picture the PDF can't hold.");
+    return {
+      key: imageKey(ref),
+      info,
+      data: rendered,
+      extent: { l: actualBleed, t: actualBleed, r: actualBleed, b: actualBleed },
+      upscaled: "none",
+      covered: false,
+      engine: null,
+    };
+  } finally {
+    release(canvas);
+  }
+}
 
 export async function prepare(ref: ImageRef, s: PrintSettings, opts: { signal?: AbortSignal; onProgress?: (label: string) => void; bleed?: number } = {}): Promise<Ready> {
-  const blob = await fetchBytes(ref, s.dpi, opts.signal);
-  const key = imageKey(ref);
   // The bleed it needs: more than the sheet's when it prints on the backs, for their outside edges.
   const need = Math.max(s.bleed, opts.bleed ?? 0);
+  if (ref.src === "custom") return prepareCustom(ref, s, need, opts);
+  const blob = await fetchBytes(ref, s.dpi, opts.signal);
+  const key = imageKey(ref);
   const cover = coversStamp(ref, s);
   // Only MPC Autofill's JPEGs go in as they are: an upload may carry an EXIF turn a PDF wouldn't
   // follow, and Scryfall's are PNGs.
@@ -434,8 +496,10 @@ export async function buildZip(p: PrintProject, opts: { signal?: AbortSignal; on
     const files = await pool(
       jobs,
       async (job, _i, signal) => {
-        const blob = await fetchBytes(job.ref, s.dpi, signal);
-        const made = await redraw(blob, s, job.bleed, { source: job.ref.src, cover: coversStamp(job.ref, s), signal });
+        const made =
+          job.ref.src === "custom"
+            ? await prepareCustom(job.ref, s, job.bleed, { signal })
+            : await redraw(await fetchBytes(job.ref, s.dpi, signal), s, job.bleed, { source: job.ref.src, cover: coversStamp(job.ref, s), signal });
         done++;
         if (live) opts.onProgress?.({ done, total: jobs.length, label: `Made ${done} of ${jobs.length} pictures` });
         return { name: job.name, data: new Uint8Array(await made.data.arrayBuffer()) };
