@@ -233,6 +233,10 @@ describe("reading the calibration sheet", () => {
     expect(onRecord).toHaveBeenCalledTimes(1);
     expect(onApply).not.toHaveBeenCalled();
     expect(box(1, "top")!.value).toBe("R 0.5");
+    // Tried again, it is the same sheet, so a save the server took but whose answer was lost isn't logged twice.
+    await press("Use these numbers");
+    const ids = (onRecord.mock.calls as unknown as [CalibrationRecord][]).map(([r]) => r.id);
+    expect(ids[1]).toBe(ids[0]);
   });
 
   it("says where a log would go when the project uses no profile", async () => {

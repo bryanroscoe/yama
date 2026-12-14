@@ -91,6 +91,9 @@ export function CalibrationReader({
   const records = log?.records ?? [];
   const summary = calibrationSummary(records);
   const [saving, setSaving] = useState(false);
+  // One id per set of readings, kept across a failed save: a save the server took whose answer
+  // was lost then comes back as the same sheet, which the log keeps once.
+  const [sheetId, setSheetId] = useState(newId);
   /**
    * Keeps this sheet in the profile's log, then uses its numbers if asked and clears the boxes for
    * the next one. If saving fails, nothing changes, so the readings stay to try again.
@@ -99,7 +102,7 @@ export function CalibrationReader({
     if (fix && typeof fix !== "string" && log && onRecord) {
       setSaving(true);
       try {
-        await onRecord(calibrationRecord(s, readings, fix, today(), newId(), scales));
+        await onRecord(calibrationRecord(s, readings, fix, today(), sheetId, scales));
       } catch {
         return; // the caller shows the error
       } finally {
@@ -108,6 +111,7 @@ export function CalibrationReader({
     }
     if (next) onApply(next);
     setTyped({ layout, values: {} });
+    setSheetId(newId());
   };
   const sheetWords = corrected
     ? `a sheet printed with the corrections on, at the numbers set now (${backSettingsWords(s)}): if they work, every scale reads 0`
@@ -163,7 +167,10 @@ export function CalibrationReader({
                         autoComplete="off"
                         aria-label={`Card ${card}, ${EDGE_WORDS[k.edge].toLowerCase()} scale, reading in mm`}
                         value={values[key(i)] ?? ""}
-                        onChange={(e) => setTyped({ layout, values: { ...values, [key(i)]: e.target.value } })}
+                        onChange={(e) => {
+                          setTyped({ layout, values: { ...values, [key(i)]: e.target.value } });
+                          setSheetId(newId());
+                        }}
                       />
                     </Field>
                   ) : null,
