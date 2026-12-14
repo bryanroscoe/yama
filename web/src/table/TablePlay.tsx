@@ -61,6 +61,7 @@ import { setTableClock, useTableClock } from "./clock";
 import { TableClock } from "./TableClock";
 import { useFullscreen, useInstall } from "../install";
 import { useScreenAwake } from "./wakeLock";
+import { canRearrangeSeats, useSeatRearrange, type SeatRearrangeController } from "./seatDrag";
 import { isGuest } from "../guest";
 
 /** Where panel taps go: this device's game, or the host's game for a guest phone. */
@@ -130,6 +131,7 @@ export function TableScreen({ game, state, following, onSaved }: {
     if (next === "mine" && !me) setChoosingSeat(true);
     setAttack(null);
     setTaking(null);
+    rearrange.lock(false);
   };
   const chooseSeat = (seat: number) => {
     if (following) following.onChooseSeat(seat);
@@ -187,7 +189,35 @@ export function TableScreen({ game, state, following, onSaved }: {
   const leave = () => navigate("/play/table");
   // The strip under the bar: the clock, and day or night once the table has set it.
   const strip = clock || state.dayNight !== null;
+  const tableDispatch = useContext(DispatchContext);
+  const tableRef = useRef<HTMLDivElement>(null);
   const personal = view === "mine" && !!me && !attack && taking === null;
+  const canShowMoveSeats = !following && !personal && state.players.length > 1;
+  const canMoveSeats = canRearrangeSeats({
+    following: !!following,
+    personal,
+    playerCount: state.players.length,
+    attack: !!attack,
+    taking: taking !== null,
+  });
+  const dialogOpen = choosingSeat || menu || sheetSeat !== null || knockSeat !== null || !!finishing || joining || dice || askFirst;
+  const rearrange = useSeatRearrange({
+    eligible: canMoveSeats,
+    dialogOpen,
+    tableRef,
+    nameOf: (seat) => state.players.find((p) => p.seat === seat)?.name ?? "Player",
+    onSwap: (a, b) => tableDispatch({ type: "swap_places", a, b }),
+  });
+  const enterMoveSeats = () => {
+    if (view !== "table") {
+      setView("table");
+      localStorage.setItem("yama.table.view", "table");
+    }
+    setAttack(null);
+    setTaking(null);
+    setMenu(false);
+    rearrange.unlock();
+  };
   const panel = (seat: number, rot: number, area: string, vertical = false) => {
     const p = state.players.find((x) => x.seat === seat);
     if (!p) return null;
@@ -196,8 +226,9 @@ export function TableScreen({ game, state, following, onSaved }: {
       active={counting && state.activeSeat === seat} state={state} pending={pendingDelta(game.log, seat)}
       fill={fills[state.players.indexOf(p)]!} artFor={artFor} showArt={showArt}
       onOpen={() => setSheetSeat(seat)} onKnockOut={() => setKnockSeat(seat)} attack={attack}
-      onAttack={(partner) => { setTaking(null); setAttack(attack?.seat === seat && attack.partner === partner ? null : { seat, partner }); }}
-      taking={taking} onTake={() => { setAttack(null); setTaking(taking === seat ? null : seat); }} />;
+      onAttack={(partner) => { rearrange.lock(false); setTaking(null); setAttack(attack?.seat === seat && attack.partner === partner ? null : { seat, partner }); }}
+      taking={taking} onTake={() => { rearrange.lock(false); setAttack(null); setTaking(taking === seat ? null : seat); }}
+      rearrange={vertical ? undefined : rearrange} canLongPress={!vertical && canMoveSeats && !rearrange.active} />;
   };
 
   return (
@@ -205,7 +236,18 @@ export function TableScreen({ game, state, following, onSaved }: {
       <div className="table-view-switch">
         <Segmented label="View" value={personal ? "mine" : "table"} onChange={chooseView} options={[["mine", "My seat"], ["table", "Whole table"]]} />
         <Button variant="quiet" size="small" onClick={() => setChoosingSeat(true)}>{me ? "Change seat" : "Pick a seat"}</Button>
-        <Button variant="quiet" size="small" onClick={() => setMenu(true)} aria-label="Table menu"><MenuIcon /></Button>
+        {canShowMoveSeats && (
+          <Button
+            variant={rearrange.active ? "primary" : "quiet"}
+            size="small"
+            className="seats-toggle"
+            onClick={() => (rearrange.active ? rearrange.lock(true) : enterMoveSeats())}
+            aria-label={rearrange.active ? "Done moving seats" : "Move seats"}
+          >
+            {rearrange.active ? "Done" : <><MoveSeatsIcon /> Seats</>}
+          </Button>
+        )}
+        <Button variant="quiet" size="small" className="table-menu-btn" onClick={() => setMenu(true)} aria-label="Table menu"><MenuIcon /></Button>
       </div>
       {/* The clock is a strip of its own under the bar, and the table starts below it: it covers nothing.
           Day or night is spelled out there too once it's set (and in "My seat", which has no hub). */}
@@ -220,7 +262,8 @@ export function TableScreen({ game, state, following, onSaved }: {
           )}
         </div>
       )}
-      <div className={`table with-view-switch${strip ? " with-clock" : ""}${personal ? " table-personal" : ""}${attack || taking !== null ? " attacking" : ""}`} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)`, gridTemplateRows: `repeat(${rows}, 1fr)` }}>
+      <div ref={tableRef} className={`table with-view-switch${strip ? " with-clock" : ""}${personal ? " table-personal" : ""}${attack || taking !== null ? " attacking" : ""}${rearrange.active ? " rearranging" : ""}`} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)`, gridTemplateRows: `repeat(${rows}, 1fr)` }}>
+      <span className="visually-hidden" role="status" aria-live="polite">{rearrange.status}</span>
       {personal ? <>
         <ul className="personal-others" aria-label="Everyone else">
           {state.players.filter((p) => p.seat !== me.seat).map((p) => {
@@ -240,6 +283,10 @@ export function TableScreen({ game, state, following, onSaved }: {
       </> : cells.map(({ seat, rot, area }) => panel(seat, rot, area))}
       {attack || taking !== null ? (
         <Button className="hub hub-done" onClick={() => { setAttack(null); setTaking(null); }} aria-label="Done with commander damage">
+          <span>Done</span>
+        </Button>
+      ) : rearrange.active ? (
+        <Button className="hub hub-done" onClick={() => rearrange.lock(true)} aria-label="Done moving seats">
           <span>Done</span>
         </Button>
       ) : (
@@ -285,6 +332,7 @@ export function TableScreen({ game, state, following, onSaved }: {
               setMenu(false);
               setDice(true);
             }}
+            onMoveSeats={!following && state.players.length > 1 ? enterMoveSeats : undefined}
             aliveCount={alive.length}
             artFor={artFor}
             log={game.log}
@@ -385,12 +433,12 @@ export function TableScreen({ game, state, following, onSaved }: {
           <FirstSheet state={state} artFor={artFor} onDone={() => setAskFirst(false)} />
         </Dialog>
       )}
-      {lethal.ask && !menu && !finishing && !attack && taking === null && !askFirst && !joining && !dice && sheetSeat === null && knockSeat === null && (
+      {lethal.ask && !menu && !finishing && !attack && taking === null && !rearrange.active && !askFirst && !joining && !dice && sheetSeat === null && knockSeat === null && (
         <Dialog centered label="Out of the game?" onClose={lethal.dismiss}>
           <LethalSheet state={state} seat={lethal.ask.seat} loss={lethal.ask.loss} onDone={lethal.dismiss} />
         </Dialog>
       )}
-      {!following && alive.length === 1 && state.players.length > 1 && !menu && !finishing && (
+      {!following && alive.length === 1 && state.players.length > 1 && !menu && !finishing && !rearrange.active && (
         <div className="winner-banner" role="status">
           <p>{alive[0]!.name} is the last one standing.</p>
           <div className="row">
@@ -401,6 +449,28 @@ export function TableScreen({ game, state, following, onSaved }: {
         </div>
       )}
     </div>
+    {rearrange.drag && (() => {
+      const moving = state.players.find((p) => p.seat === rearrange.drag!.seat);
+      if (!moving) return null;
+      const target = rearrange.drag.hoverSeat !== null ? state.players.find((p) => p.seat === rearrange.drag!.hoverSeat) : null;
+      return (
+        <div
+          className={`seat-drag-ghost${target ? " has-target" : ""}`}
+          style={{ transform: `translate3d(${rearrange.drag.x}px, ${rearrange.drag.y}px, 0) translate(-50%, -55%)` }}
+          aria-hidden="true"
+        >
+          <SeatDot art={artFor(moving.seat)} colorIdentity={moving.colorIdentity} className="seat-drag-dot" />
+          <span className="seat-drag-text">
+            <span className="seat-drag-name">{moving.name}</span>
+            {target ? (
+              <span className="seat-drag-sub">Swap with {target.name}</span>
+            ) : (
+              moving.commanderName && <span className="seat-drag-sub">{moving.commanderName}</span>
+            )}
+          </span>
+        </div>
+      );
+    })()}
     </>
   );
 }
@@ -581,8 +651,12 @@ export function Panel(props: {
   taking?: number | null;
   /** Start (or stop) taking commander damage for this seat, Lifetap's way. */
   onTake?: () => void;
+  /** Rearrange-seats controller when whole-table seat moving is available on the host. */
+  rearrange?: SeatRearrangeController;
+  /** Whether holding this panel's `.who` name chip unlocks rearrange mode and starts dragging. */
+  canLongPress?: boolean;
 }) {
-  const { p, rot, area, active, pending, onOpen, onKnockOut, state, fill, artFor, vertical = false, attack = null, onAttack, taking = null, onTake } = props;
+  const { p, rot, area, active, pending, onOpen, onKnockOut, state, fill, artFor, vertical = false, attack = null, onAttack, taking = null, onTake, rearrange, canLongPress = false } = props;
   useTick(pending !== null); // clear the bubble once the burst ends
   const dispatch = useContext(DispatchContext);
   const localShowArt = useShowArt();
@@ -609,7 +683,15 @@ export function Panel(props: {
   const attackName = attacker ? ((attack!.partner ? attacker.partnerName : attacker.commanderName) ?? `${attacker.name}'s commander`) : "";
   const attackArt = attack ? (artFor?.(attack.seat, attack.partner) ?? null) : null;
   const victim = taking === null ? undefined : state.players.find((x) => x.seat === taking);
-  const busy = !!attack || taking !== null;
+  const rearranging = !!rearrange?.active;
+  const isDragSource = rearranging && rearrange?.drag?.seat === p.seat;
+  const isDropTarget = rearranging && !!rearrange?.drag && rearrange.drag.seat !== p.seat && rearrange.drag.hoverSeat === p.seat;
+  const isSelected = rearranging && !rearrange?.drag && rearrange?.selectedSeat === p.seat;
+  const selectedPlayer =
+    rearranging && rearrange?.selectedSeat !== null && rearrange.selectedSeat !== p.seat
+      ? state.players.find((x) => x.seat === rearrange.selectedSeat)
+      : undefined;
+  const busy = !!attack || taking !== null || rearranging;
   const style = {
     gridArea: area,
     "--fill": base.fill,
@@ -647,8 +729,9 @@ export function Panel(props: {
 
   return (
     <section
-      className={`panel${active ? " active" : ""}${out ? " out" : ""}${attack?.seat === p.seat || taking === p.seat ? " attacker" : ""}${art ? " has-art" : ""}${noArt ? " no-art" : ""}${!p.colorIdentity ? " no-identity" : ""}${danger ? ` danger danger-${danger.level} danger-${danger.kind}` : ""}`}
+      className={`panel${active ? " active" : ""}${out ? " out" : ""}${attack?.seat === p.seat || taking === p.seat ? " attacker" : ""}${art ? " has-art" : ""}${noArt ? " no-art" : ""}${!p.colorIdentity ? " no-identity" : ""}${danger ? ` danger danger-${danger.level} danger-${danger.kind}` : ""}${rearranging ? " is-rearranging" : ""}${isDragSource ? " is-dragging" : ""}${isDropTarget ? " is-drop-target" : ""}${isSelected ? " is-selected" : ""}`}
       style={style}
+      data-seat={p.seat}
       aria-label={`${p.name}, ${p.life} life${danger ? `, ${danger.text}` : ""}`}
     >
       <div className={`panel-inner${sideways ? " sideways" : ""}${vertical ? " vertical" : ""}${props.hub ? ` hub-${props.hub.side}` : ""}`} style={{ transform: `translate(-50%, -50%) rotate(${rot}deg)`, ...(props.hub ? { "--hub-x": props.hub.x } : {}) } as CSSProperties}>
@@ -662,12 +745,16 @@ export function Panel(props: {
         )}
         <div className="bands" />
         {danger && <div className="danger-glow" />}
-        <Hold onStep={(n) => dispatch({ type: "life", seat: p.seat, delta: -n })} className="tap minus" label={`${p.name} loses 1 life`}>
-          <span aria-hidden="true">−</span>
-        </Hold>
-        <Hold onStep={(n) => dispatch({ type: "life", seat: p.seat, delta: n })} className="tap plus" label={`${p.name} gains 1 life`}>
-          <span aria-hidden="true">+</span>
-        </Hold>
+        {!rearranging && (
+          <>
+            <Hold onStep={(n) => dispatch({ type: "life", seat: p.seat, delta: -n })} className="tap minus" label={`${p.name} loses 1 life`}>
+              <span aria-hidden="true">−</span>
+            </Hold>
+            <Hold onStep={(n) => dispatch({ type: "life", seat: p.seat, delta: n })} className="tap plus" label={`${p.name} gains 1 life`}>
+              <span aria-hidden="true">+</span>
+            </Hold>
+          </>
+        )}
         <div ref={lifeRef} className={`life num${pendingAbove ? " pending-above" : ""}`} aria-live="polite" data-digits={digits > 3 ? "4" : String(digits)}>
           {/* Keyed by the total, so each change replays a short pop (CSS, off for reduced motion). */}
           <span key={p.life} className="life-value">{p.life}</span>
@@ -704,7 +791,17 @@ export function Panel(props: {
         </div>
         {/* A row of its own, so the name can keep clear of the buttons in its corner (table.css). */}
         <div className="who-row">
-          <Button className="who" onClick={onOpen}>
+          <Button
+            className={`who${canLongPress ? " can-long-press" : ""}`}
+            tabIndex={rearranging ? -1 : undefined}
+            aria-hidden={rearranging || undefined}
+            onPointerDown={canLongPress ? (e) => rearrange?.onWhoPointerDown(p.seat, e) : undefined}
+            onContextMenu={canLongPress || rearranging ? (e) => e.preventDefault() : undefined}
+            onClick={() => {
+              if (rearrange && !rearrange.shouldOpenPlayerSheet()) return;
+              onOpen();
+            }}
+          >
             <span className="name">
               <span className="name-text">{p.name}</span>
               {p.colorIdentity && <Pips identity={p.colorIdentity} label={false} />}
@@ -806,6 +903,41 @@ export function Panel(props: {
               {attackArt?.art && <span className="attack-credit">{artCredit(attackArt.artist)}</span>}
             </div>
           )
+        )}
+        {rearranging && rearrange && (
+          <Button
+            className={`rearrange-surface${isDragSource ? " is-dragging" : ""}${isDropTarget ? " is-drop-target" : ""}${isSelected ? " is-selected" : ""}`}
+            aria-pressed={isSelected}
+            aria-label={
+              isSelected
+                ? `${p.name} selected. Press again to cancel, or pick another seat to swap with.`
+                : selectedPlayer
+                  ? `Swap ${selectedPlayer.name} with ${p.name}`
+                  : `Move ${p.name}. Drag to another seat, or press to select and swap.`
+            }
+            onPointerDown={(e) => rearrange.onPanelPointerDown(p.seat, e)}
+            onPointerMove={rearrange.onPanelPointerMove}
+            onPointerUp={rearrange.onPanelPointerUp}
+            onPointerCancel={rearrange.onPanelPointerCancel}
+            onClick={() => rearrange.onPanelClick(p.seat)}
+            onKeyDown={rearrange.onPanelKeyDown}
+            onContextMenu={(e) => e.preventDefault()}
+          >
+            <span className="rearrange-chip">
+              <DragGripIcon />
+              <span className="rearrange-label">
+                {isDropTarget
+                  ? `Swap with ${p.name}`
+                  : isDragSource
+                    ? `Moving ${p.name}`
+                    : isSelected
+                      ? "Selected — pick another"
+                      : selectedPlayer
+                        ? `Swap with ${selectedPlayer.name}`
+                        : "Drag or tap to move"}
+              </span>
+            </span>
+          </Button>
         )}
       </div>
     </section>
@@ -1308,7 +1440,7 @@ function MatchBadge({ match, seat }: { match: MatchSetup; seat: number }) {
  * People sat down somewhere other than setup put them: select two and they trade places. Their
  * panels move, and turns go around in the new order; everything else stays with each player.
  */
-function SwapPlaces({ state, artFor }: { state: TableState; artFor: ArtFor }) {
+function SwapPlaces({ state, artFor, onMoveSeats }: { state: TableState; artFor: ArtFor; onMoveSeats?: () => void }) {
   const dispatch = useContext(DispatchContext);
   const [first, setFirst] = useState<number | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -1340,6 +1472,13 @@ function SwapPlaces({ state, artFor }: { state: TableState; artFor: ArtFor }) {
           );
         })}
       </div>
+      {onMoveSeats && (
+        <div className="tm-move-row">
+          <Button variant="outline" onClick={onMoveSeats}>
+            <MoveSeatsIcon /> Move seats on the table
+          </Button>
+        </div>
+      )}
     </section>
   );
 }
@@ -1386,10 +1525,27 @@ export const CloseIcon = () => (
     <path d="M6 6l12 12M18 6 6 18" />
   </svg>
 );
+/** Two opposing arrows: swap or rearrange seats around the table. */
+const MoveSeatsIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m7 16-4-4 4-4M3 12h18M17 8l4 4-4 4" />
+  </svg>
+);
+/** Six-dot grip handle on unlocked panels in rearrange mode. */
+const DragGripIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+    <circle cx="5.5" cy="3.5" r="1.35" />
+    <circle cx="10.5" cy="3.5" r="1.35" />
+    <circle cx="5.5" cy="8" r="1.35" />
+    <circle cx="10.5" cy="8" r="1.35" />
+    <circle cx="5.5" cy="12.5" r="1.35" />
+    <circle cx="10.5" cy="12.5" r="1.35" />
+  </svg>
+);
 
 type Marker = "monarch" | "initiative" | "first";
 
-function TableMenu({ state, following, onClose, onLeave, onFinish, onJoin, onDice, aliveCount, artFor, log, turnSince }: {
+function TableMenu({ state, following, onClose, onLeave, onFinish, onJoin, onDice, onMoveSeats, aliveCount, artFor, log, turnSince }: {
   following?: FollowingTable;
   state: TableState;
   onClose: () => void;
@@ -1398,6 +1554,8 @@ function TableMenu({ state, following, onClose, onLeave, onFinish, onJoin, onDic
   /** The QR code, full size. */
   onJoin: () => void;
   onDice: () => void;
+  /** Close the menu and unlock drag-to-swap seats on the table. */
+  onMoveSeats?: () => void;
   aliveCount: number;
   artFor: ArtFor;
   log: LoggedEvent[];
@@ -1564,7 +1722,7 @@ function TableMenu({ state, following, onClose, onLeave, onFinish, onJoin, onDic
         <Button onClick={onDice}>Dice and coin</Button>
       </div>
       {!following && <LayoutPicker n={state.players.length} className="tm-layout" />}
-      {!following && state.players.length > 1 && <SwapPlaces state={state} artFor={artFor} />}
+      {!following && state.players.length > 1 && <SwapPlaces state={state} artFor={artFor} onMoveSeats={onMoveSeats} />}
       <GameLog state={state} log={log} />
 
       <section className="tm-section tm-settings" aria-labelledby="tm-settings">
