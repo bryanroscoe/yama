@@ -588,6 +588,31 @@ span.pp-slot {
   margin: 0;
 }
 
+/* Back skew gauges (BackGauges.tsx): a box per gauge, grouped by card, and what they add up to. */
+.pp-gauges {
+  display: grid;
+  gap: var(--s-1);
+}
+
+.pp-gauges p {
+  margin: 0;
+}
+
+.pp-gauge-card {
+  border: 1px solid var(--line);
+  border-radius: var(--r-tile);
+  padding: var(--s-1) var(--s-2) var(--s-2);
+  margin: 0;
+}
+
+.pp-gauge-result {
+  display: grid;
+  gap: var(--s-1);
+  padding: var(--s-1) var(--s-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-tile);
+}
+
 .pp-slot-grid {
   display: grid;
   gap: 2px var(--s-2);
