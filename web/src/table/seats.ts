@@ -2,6 +2,7 @@
 // you say so ("This is me", or your own row in the playgroup's list), never because it happens
 // to hold your name, and typing someone else's name over your seat makes it theirs.
 
+import type { DeckPower } from "@yama/core";
 import type { Playgroup } from "../api";
 
 export interface SeatDraft {
@@ -15,10 +16,14 @@ export interface SeatDraft {
   /** One of your decks. */
   deckId?: string;
   deckVersionId?: string;
+  /** Stock precon catalog id when playing an unmodified precon (never set alongside deckVersionId). */
+  preconId?: string;
   /** A deck picked that isn't one of yours: a precon, one of the player's public decks, or one played before. */
   deckLabel?: string;
   /** The deck's name was typed (a deck Yama doesn't know): its commander is named separately. */
   deckTyped?: boolean;
+  /** Computed 1–10 power reading for the exact list currently selected on this seat, if known. */
+  deckPower?: DeckPower;
   commanderName: string;
   colorIdentity: string;
   art?: string;
@@ -47,7 +52,7 @@ export interface Me {
 }
 
 /** What a seat drops when it stops being someone's: their account, profile and deck. */
-export const NOT_AN_ACCOUNT = { userId: undefined, handle: undefined, deckId: undefined, deckVersionId: undefined, deckLabel: undefined, deckTyped: undefined, commanderChoices: undefined } as const;
+export const NOT_AN_ACCOUNT = { userId: undefined, handle: undefined, deckId: undefined, deckVersionId: undefined, preconId: undefined, deckLabel: undefined, deckTyped: undefined, deckPower: undefined, commanderChoices: undefined } as const;
 
 /**
  * The seat's label on the server: the deck picked (a precon, or the player's public deck), else
@@ -122,8 +127,8 @@ export function stillHolds(now: SeatDraft, then: Pick<SeatDraft, "deckId" | "dec
 export function commandersPatch(seat: SeatDraft, d: Partial<SeatDraft>): Partial<SeatDraft> {
   const changed = (d.commanderName ?? "") !== seat.commanderName || (d.partnerName ?? "") !== (seat.partnerName ?? "");
   const drop = seat.deckTyped
-    ? { deckId: undefined, deckVersionId: undefined, commanderChoices: undefined }
-    : { deckId: undefined, deckVersionId: undefined, deckLabel: undefined, deckTyped: undefined, commanderChoices: undefined };
+    ? { deckId: undefined, deckVersionId: undefined, preconId: undefined, deckPower: undefined, commanderChoices: undefined }
+    : { deckId: undefined, deckVersionId: undefined, preconId: undefined, deckLabel: undefined, deckTyped: undefined, deckPower: undefined, commanderChoices: undefined };
   return {
     ...d,
     commanderName: d.commanderName ?? "",
@@ -255,7 +260,7 @@ export function personPatch(p: SeatPerson, group: Playgroup | undefined, me: Me 
     if (!m) return null;
     return { ...NOT_AN_ACCOUNT, memberId: m.id, userId: m.user_id ?? undefined, handle: m.handle ?? undefined, name: m.display_name };
   }
-  if (!group && me && p.userId === me.id) return { userId: me.id, name: me.display_name, memberId: undefined };
+  if (!group && me && p.userId === me.id) return { ...NOT_AN_ACCOUNT, userId: me.id, name: me.display_name, memberId: undefined };
   return { ...NOT_AN_ACCOUNT, memberId: undefined, name: p.name, handle: p.handle };
 }
 

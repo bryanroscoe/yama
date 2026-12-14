@@ -338,7 +338,47 @@ async fn scrub_game_history(tx: &mut Transaction<'_, Sqlite>, id: &str) -> AppRe
             }
         }
     }
+    // Mid-game "seat" events referencing this account's decks lose the deck version id and power reading.
+    let seat_events: Vec<(String, i64, String)> = sqlx::query_as(
+        "SELECT e.game_id, e.seq, e.payload
+           FROM game_events e
+          WHERE e.kind = 'seat'
+            AND json_extract(e.payload, '$.deckVersionId') IN (
+                SELECT v.id FROM deck_versions v JOIN decks d ON d.id = v.deck_id WHERE d.owner_id = ?
+            )",
+    )
+    .bind(id)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (game, seq, payload) in seat_events {
+        let Ok(mut e) = serde_json::from_str::<serde_json::Value>(&payload) else { continue };
+        if scrub_deleted_deck(&mut e) {
+            sqlx::query("UPDATE game_events SET payload = ? WHERE game_id = ? AND seq = ?")
+                .bind(e.to_string())
+                .bind(&game)
+                .bind(seq)
+                .execute(&mut **tx)
+                .await?;
+        }
+    }
     Ok(())
+}
+
+/// Remove a deleted deck version's id and power reading from one "seat" event (`scrub_game_history`
+/// and late-arriving offline uploads in `games::insert_events`). Returns whether anything changed.
+pub fn scrub_deleted_deck(payload: &mut serde_json::Value) -> bool {
+    let Some(obj) = payload.as_object_mut() else { return false };
+    let v = obj.remove("deckVersionId").is_some();
+    let p = obj.remove("deckPower").is_some();
+    v || p
+}
+
+/// Whether `stored` is the "seat" event `sent` after a deck/account deletion scrubbed its
+/// `deckVersionId` and `deckPower` (`scrub_game_history`). Caller must first verify that `sent`'s
+/// `deckVersionId` no longer exists; every other field must match `stored` exactly.
+pub fn is_scrubbed_seat_event(stored: &serde_json::Value, sent: &serde_json::Value) -> bool {
+    let mut normalized = sent.clone();
+    scrub_deleted_deck(&mut normalized) && &normalized == stored
 }
 
 /// Take deleted accounts out of one "player" event: one it seats (`userId`) loses the tie and its

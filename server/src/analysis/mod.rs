@@ -13,6 +13,7 @@ pub mod classify;
 pub mod eval;
 pub mod history;
 pub mod lands;
+pub mod summary;
 mod text;
 pub mod themes;
 #[cfg(test)]

@@ -37,6 +37,11 @@ pub struct Seat {
     pub guest_name: Option<String>,
     pub ai_kind: Option<String>,
     pub deck_version_id: Option<String>,
+    /// Stock precon id from `precons`, when a seat picked a catalog precon (never set alongside
+    /// `deck_version_id`).
+    #[sqlx(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub precon_id: Option<String>,
     pub deck_label: Option<String>,
     pub commander_name: Option<String>,
     pub final_life: Option<i64>,
@@ -52,6 +57,13 @@ pub struct Seat {
     #[sqlx(default)]
     #[serde(default)]
     pub colors: Option<String>,
+    /// Computed 1-10 power reading for this seat's recorded `deck_version_id` or stock `precon_id`,
+    /// populated only on `GET /api/games/{id}` (and for `deck_version_id`, only when the caller owns
+    /// the deck or that exact version is currently public on an enabled account with a handle).
+    /// Never read from client input on writes.
+    #[sqlx(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck_power: Option<crate::analysis::summary::PowerSummary>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -271,6 +283,8 @@ struct StoredSeat {
     guest_name: Option<String>,
     ai_kind: Option<String>,
     deck_version_id: Option<String>,
+    #[sqlx(default)]
+    precon_id: Option<String>,
     deck_label: Option<String>,
     commander_name: Option<String>,
     /// Not part of who sits there: a retry compares seats without it.
@@ -334,6 +348,12 @@ async fn resolve_seat(conn: &mut sqlx::SqliteConnection, user: &str, playgroup: 
         }
         None => None,
     };
+    // Stock precon id: valid catalog precon only, and mutually exclusive with a saved deck version
+    // (an upgraded saved deck always uses its own list, never a stock precon fallback).
+    let precon_id: Option<String> = match (&deck_version, &s.precon_id) {
+        (None, Some(id)) => sqlx::query_scalar("SELECT id FROM precons WHERE id = ?").bind(id).fetch_optional(&mut *conn).await?,
+        _ => None,
+    };
     Ok(StoredSeat {
         seat: s.seat,
         member_id: if playgroup.is_some() { s.member_id.clone() } else { None },
@@ -343,6 +363,7 @@ async fn resolve_seat(conn: &mut sqlx::SqliteConnection, user: &str, playgroup: 
         user_id: account,
         ai_kind: s.ai_kind.clone(),
         deck_version_id: deck_version,
+        precon_id,
         deck_label: s.deck_label.clone(),
         commander_name: s.commander_name.clone(),
         colors: clean_colors(s.colors.as_deref()),
@@ -352,8 +373,8 @@ async fn resolve_seat(conn: &mut sqlx::SqliteConnection, user: &str, playgroup: 
 async fn insert_seats(conn: &mut sqlx::SqliteConnection, game: &str, seats: &[StoredSeat]) -> AppResult<()> {
     for s in seats {
         sqlx::query(
-            "INSERT INTO game_seats (game_id, seat, member_id, user_id, guest_name, ai_kind, deck_version_id, deck_label, commander_name, colors)
-             VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO game_seats (game_id, seat, member_id, user_id, guest_name, ai_kind, deck_version_id, precon_id, deck_label, commander_name, colors)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?)",
         )
         .bind(game)
         .bind(s.seat)
@@ -362,6 +383,7 @@ async fn insert_seats(conn: &mut sqlx::SqliteConnection, game: &str, seats: &[St
         .bind(&s.guest_name)
         .bind(&s.ai_kind)
         .bind(&s.deck_version_id)
+        .bind(&s.precon_id)
         .bind(&s.deck_label)
         .bind(&s.commander_name)
         .bind(&s.colors)
@@ -504,7 +526,7 @@ pub(crate) async fn create_game_in(tx: &mut sqlx::SqliteConnection, user: &str, 
                 insert_seats(&mut *tx, &g.id, &seats).await?;
             } else {
                 let stored: Vec<StoredSeat> = sqlx::query_as(
-                    "SELECT seat, member_id, user_id, guest_name, ai_kind, deck_version_id, deck_label, commander_name
+                    "SELECT seat, member_id, user_id, guest_name, ai_kind, deck_version_id, precon_id, deck_label, commander_name
                      FROM game_seats WHERE game_id = ? ORDER BY seat",
                 )
                 .bind(&g.id)
@@ -560,13 +582,23 @@ pub(crate) async fn create_game_in(tx: &mut sqlx::SqliteConnection, user: &str, 
                     .filter_map(|(seat, payload)| Some((seat?, serde_json::from_str(&payload).ok()?))).collect();
                 for (s, old) in sent.iter().zip(&stored) {
                     let change = commander_events.get(&s.seat);
-                    if change.is_none() && s.deck_label == old.deck_label && s.commander_name == old.commander_name && s.deck_version_id == old.deck_version_id {
+                    if change.is_none()
+                        && s.deck_label == old.deck_label
+                        && s.commander_name == old.commander_name
+                        && s.deck_version_id == old.deck_version_id
+                        && s.precon_id == old.precon_id
+                    {
                         continue;
                     }
-                    // Older clients can omit the recorder's unchanged version on a player
+                    // Older clients can omit the recorder's unchanged version or precon on a player
                     // rename. Preserve that attribution instead of treating omission as a cut.
-                    if change.is_none() && s.deck_label == old.deck_label && s.commander_name == old.commander_name && s.deck_version_id.is_none()
-                        && !changed.iter().any(|(player, _)| player.seat == s.seat) {
+                    if change.is_none()
+                        && s.deck_label == old.deck_label
+                        && s.commander_name == old.commander_name
+                        && (s.deck_version_id == old.deck_version_id || s.deck_version_id.is_none())
+                        && (s.precon_id == old.precon_id || s.precon_id.is_none())
+                        && !changed.iter().any(|(player, _)| player.seat == s.seat)
+                    {
                         continue;
                     }
                     let label = change.and_then(|p| {
@@ -583,20 +615,28 @@ pub(crate) async fn create_game_in(tx: &mut sqlx::SqliteConnection, user: &str, 
                             .bind(v).bind(s.user_id.as_deref().unwrap_or(user)).fetch_optional(&mut *tx).await?,
                         None => None,
                     };
+                    let precon: Option<String> = match (&version, change.and_then(|p| p.get("preconId")).and_then(|v| v.as_str())) {
+                        (None, Some(id)) => sqlx::query_scalar("SELECT id FROM precons WHERE id = ?").bind(id).fetch_optional(&mut *tx).await?,
+                        _ => None,
+                    };
                     // Reassigning a player can detach the previous account's private deck
                     // version without changing commanders; that identity change was checked above.
-                    let detached = s.deck_label == old.deck_label && s.commander_name == old.commander_name && s.deck_version_id.is_none()
+                    let detached = s.deck_label == old.deck_label
+                        && s.commander_name == old.commander_name
+                        && s.deck_version_id.is_none()
+                        && s.precon_id == old.precon_id
                         && changed.iter().any(|(player, _)| player.seat == s.seat);
                     if !detached && change.is_none_or(|p| p.get("type").and_then(|v| v.as_str()) != Some("seat")
                         || p.get("seat").and_then(|v| v.as_i64()) != Some(s.seat)
                         || p.get("commanderName").and_then(|v| v.as_str()) != s.commander_name.as_deref()
-                        || label != s.deck_label || version != s.deck_version_id) {
+                        || label != s.deck_label || version != s.deck_version_id || precon != s.precon_id) {
                         return Err(AppError::Conflict("This game's decks changed in another window. Refresh to see the saved game.".into()));
                     }
-                    sqlx::query("UPDATE game_seats SET deck_label = ?, commander_name = ?, deck_version_id = ? WHERE game_id = ? AND seat = ?")
+                    sqlx::query("UPDATE game_seats SET deck_label = ?, commander_name = ?, deck_version_id = ?, precon_id = ? WHERE game_id = ? AND seat = ?")
                         .bind(&s.deck_label)
                         .bind(&s.commander_name)
                         .bind(&s.deck_version_id)
+                        .bind(&s.precon_id)
                         .bind(&g.id)
                         .bind(s.seat)
                         .execute(&mut *tx)
@@ -642,18 +682,30 @@ async fn departed_accounts(tx: &mut sqlx::SqliteConnection, payload: &serde_json
     Ok(gone)
 }
 
+/// Whether a "seat" event references a `deckVersionId` that no longer exists (the deck or its
+/// owner's account was deleted since the phone recorded the event).
+async fn missing_deck_version(tx: &mut sqlx::SqliteConnection, payload: &serde_json::Value) -> AppResult<bool> {
+    let Some(id) = payload.get("deckVersionId").and_then(|v| v.as_str()) else {
+        return Ok(false);
+    };
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM deck_versions WHERE id = ?)").bind(id).fetch_one(&mut *tx).await?;
+    Ok(!exists)
+}
+
 async fn insert_events(tx: &mut sqlx::SqliteConnection, game: &str, events: &[Event]) -> AppResult<u64> {
     check_history_write(&mut *tx, game).await?;
     let mut n = 0;
     for e in events {
-        // A "player" event recorded before the account it names was deleted, arriving after:
-        // stored as the deletion would have left it (admin/delete.rs).
+        // A "player" or "seat" event recorded before an account or deck it names was deleted,
+        // arriving after: stored as the deletion would have left it (admin/delete.rs).
         let mut payload = e.payload.clone();
         if e.kind == "player" {
             let gone = departed_accounts(&mut *tx, &e.payload).await?;
             if !gone.is_empty() {
                 crate::admin::delete::scrub_departed(&mut payload, &|id: &str| gone.contains(id));
             }
+        } else if e.kind == "seat" && missing_deck_version(&mut *tx, &e.payload).await? {
+            crate::admin::delete::scrub_deleted_deck(&mut payload);
         }
         let added = sqlx::query(
             "INSERT INTO game_events (game_id, seq, actor_seat, kind, payload, created_at) VALUES (?,?,?,?,?,?)
@@ -688,6 +740,11 @@ async fn insert_events(tx: &mut sqlx::SqliteConnection, game: &str, events: &[Ev
             {
                 let gone = departed_accounts(&mut *tx, &e.payload).await?;
                 same = crate::admin::delete::is_scrubbed_player_event(stored, &e.payload, &|id: &str| gone.contains(id));
+            } else if !same && kind == "seat" && kind == e.kind && e.created_at.as_ref().is_none_or(|t| *t == created_at)
+                && let Some(stored) = &stored
+                && missing_deck_version(&mut *tx, &e.payload).await?
+            {
+                same = crate::admin::delete::is_scrubbed_seat_event(stored, &e.payload);
             }
             if !same {
                 return Err(AppError::Conflict(
@@ -887,7 +944,7 @@ const GAME_COLUMNS: &str =
 
 async fn seats(pool: &SqlitePool, game: &str) -> AppResult<Vec<Seat>> {
     Ok(sqlx::query_as(
-        "SELECT s.seat, s.member_id, s.user_id, s.guest_name, s.ai_kind, s.deck_version_id, s.deck_label, s.commander_name,
+        "SELECT s.seat, s.member_id, s.user_id, s.guest_name, s.ai_kind, s.deck_version_id, s.precon_id, s.deck_label, s.commander_name,
                 s.final_life, s.eliminated_turn, s.eliminated_by_seat, s.fun, s.colors,
                 COALESCE(u.display_name, s.guest_name, m.guest_name, s.ai_kind) AS display_name
          FROM game_seats s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN playgroup_members m ON m.id = s.member_id
@@ -912,7 +969,7 @@ async fn seats_for(pool: &SqlitePool, games: &[&str]) -> AppResult<HashMap<Strin
         return Ok(out);
     }
     let rows: Vec<GameSeat> = sqlx::query_as(
-        "SELECT s.game_id, s.seat, s.member_id, s.user_id, s.guest_name, s.ai_kind, s.deck_version_id, s.deck_label, s.commander_name,
+        "SELECT s.game_id, s.seat, s.member_id, s.user_id, s.guest_name, s.ai_kind, s.deck_version_id, s.precon_id, s.deck_label, s.commander_name,
                 s.final_life, s.eliminated_turn, s.eliminated_by_seat, s.fun, s.colors,
                 COALESCE(u.display_name, s.guest_name, m.guest_name, s.ai_kind) AS display_name
          FROM game_seats s LEFT JOIN users u ON u.id = s.user_id LEFT JOIN playgroup_members m ON m.id = s.member_id
@@ -1187,7 +1244,7 @@ pub(crate) async fn game_detail(pool: &SqlitePool, user_id: &str, id: &str) -> A
             .bind(id)
             .fetch_all(pool)
             .await?;
-    let events: Vec<Event> = rows
+    let mut events: Vec<Event> = rows
         .into_iter()
         .map(|(seq, actor_seat, kind, payload, created_at)| Event {
             seq,
@@ -1215,16 +1272,112 @@ pub(crate) async fn game_detail(pool: &SqlitePool, user_id: &str, id: &str) -> A
     let can_take_back = going && mine && keeper.is_some() && !corrected;
     let can_edit = mine && !corrected && is_logged(&game, &events);
     let mut your_decks = std::collections::BTreeMap::new();
-    for s in &game.seats {
-        if let Some(v) = &s.deck_version_id {
-            let deck: Option<String> = sqlx::query_scalar("SELECT d.id FROM deck_versions v JOIN decks d ON d.id = v.deck_id WHERE v.id = ? AND d.owner_id = ?")
-                .bind(v)
-                .bind(user_id)
-                .fetch_optional(pool)
-                .await?;
-            if let Some(d) = deck {
-                your_decks.insert(s.seat, d);
+    let mut version_ids: Vec<String> = game.seats.iter().filter_map(|s| s.deck_version_id.clone()).collect();
+    for e in &events {
+        if e.kind == "seat"
+            && let Some(v) = e.payload.get("deckVersionId").and_then(|v| v.as_str())
+        {
+            version_ids.push(v.to_string());
+        }
+    }
+    version_ids.sort();
+    version_ids.dedup();
+    let mut readable_versions: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut owned_decks: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    if !version_ids.is_empty() {
+        let rows: Vec<(String, String, bool, bool)> = sqlx::query_as(
+            "SELECT v.id, d.id, d.owner_id = ?,
+                    (d.visibility = 'public' AND d.archived = 0 AND d.taken_down_at IS NULL
+                     AND d.share_token IS NOT NULL AND u.disabled_at IS NULL AND u.handle IS NOT NULL
+                     AND d.current_version_id = v.id)
+             FROM deck_versions v
+             JOIN decks d ON d.id = v.deck_id
+             JOIN users u ON u.id = d.owner_id
+             WHERE v.id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(user_id)
+        .bind(serde_json::to_string(&version_ids).map_err(anyhow::Error::from)?)
+        .fetch_all(pool)
+        .await?;
+        for (version_id, deck_id, is_mine, is_public_current) in rows {
+            if is_mine {
+                owned_decks.insert(version_id.clone(), deck_id);
             }
+            if is_mine || is_public_current {
+                readable_versions.insert(version_id);
+            }
+        }
+    }
+    for s in &game.seats {
+        if let Some(v) = &s.deck_version_id
+            && let Some(deck_id) = owned_decks.get(v)
+        {
+            your_decks.insert(s.seat, deck_id.clone());
+        }
+    }
+    let seat_readable: Vec<String> = game
+        .seats
+        .iter()
+        .filter_map(|s| s.deck_version_id.as_ref().filter(|v| readable_versions.contains(*v)).cloned())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if !seat_readable.is_empty() {
+        let lists = crate::decks::load_versions_cards(pool, &seat_readable).await?;
+        let powers = crate::analysis::summary::for_versions(pool, &lists).await?;
+        for s in &mut game.seats {
+            s.deck_power = s.deck_version_id.as_ref().and_then(|v| powers.get(v).cloned());
+        }
+    }
+    let seat_precons: Vec<String> = game
+        .seats
+        .iter()
+        .filter(|s| s.deck_version_id.is_none())
+        .filter_map(|s| s.precon_id.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if !seat_precons.is_empty() {
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT id, cards FROM precons WHERE id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(serde_json::to_string(&seat_precons).map_err(anyhow::Error::from)?)
+        .fetch_all(pool)
+        .await?;
+        let stock_lists: Vec<(String, Vec<crate::decks::DeckCard>)> = rows
+            .into_iter()
+            .map(|(pid, cards_json)| {
+                let parsed: Vec<crate::lab::PreconCard> = serde_json::from_str(&cards_json).unwrap_or_default();
+                let cards = parsed
+                    .into_iter()
+                    .map(|c| crate::decks::DeckCard {
+                        oracle_id: c.oracle_id.unwrap_or_default(),
+                        name: c.name,
+                        qty: c.qty as i64,
+                        board: c.board,
+                    })
+                    .collect();
+                (pid, cards)
+            })
+            .collect();
+        let precon_powers = crate::analysis::summary::for_stock_lists(pool, stock_lists).await?;
+        for s in &mut game.seats {
+            if s.deck_version_id.is_none()
+                && let Some(pid) = &s.precon_id
+            {
+                s.deck_power = precon_powers.get(pid).cloned();
+            }
+        }
+    }
+    // Never let a mid-game "seat" event leak a deck's power to someone who cannot read that list.
+    for e in &mut events {
+        if e.kind == "seat"
+            && let Some(obj) = e.payload.as_object_mut()
+            && let Some(raw_v) = obj.get("deckVersionId")
+            && !raw_v.is_null()
+            && !raw_v.as_str().is_some_and(|v| readable_versions.contains(v))
+        {
+            obj.remove("deckPower");
         }
     }
     let match_games = match &game.match_id {

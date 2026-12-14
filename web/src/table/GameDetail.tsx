@@ -16,6 +16,7 @@ import { useCardArt } from "../components/useCardArt";
 import { history } from "./history";
 import { useLoggedQueue } from "./loggedQueue";
 import { seatResultText, turnsText } from "./recent";
+import { toDeckPower } from "./deckPower";
 import { isLoggedGame, splitPair } from "./logEdit";
 import { cardNamed, unionIdentity } from "./pickers";
 import { deleteGame, resumeGame, useOutbox, useTable } from "./store";
@@ -68,7 +69,27 @@ export function setupFromServer(g: GameDetail): { setup: TableSetup; log: Logged
   }
   // The server keeps a seat's newest commander; a seat that changed says what it started with.
   const started = new Map<number, { commanderName?: string; partnerName?: string }>();
-  for (const { event: e } of log) if (e.type === "seat" && e.was && !started.has(e.seat)) started.set(e.seat, e.was);
+  const finalSeatEvent = new Map<number, number>();
+  log.forEach(({ event: e }, idx) => {
+    if (e.type === "seat") {
+      if (e.was && !started.has(e.seat)) started.set(e.seat, e.was);
+      finalSeatEvent.set(e.seat, idx);
+    }
+  });
+  // Refresh the final mid-game "seat" event with the server's current reading for that exact version
+  // or stock precon (covers older events saved without deckPower and refreshes any stale/offline estimate).
+  for (const s of g.seats) {
+    const idx = finalSeatEvent.get(s.seat);
+    const power = toDeckPower(s.deck_power);
+    if (idx !== undefined && power) {
+      const row = log[idx]!;
+      const matchesVersion = !!s.deck_version_id && row.event.type === "seat" && row.event.deckVersionId === s.deck_version_id;
+      const matchesPrecon = !s.deck_version_id && !!s.precon_id && row.event.type === "seat" && row.event.preconId === s.precon_id;
+      if (row.event.type === "seat" && (matchesVersion || matchesPrecon)) {
+        log[idx] = { ...row, event: { ...row.event, deckPower: power } };
+      }
+    }
+  }
   // Its newest player too: a seat someone else took says who sat there first. The replay's
   // "player" event puts the newest one (member and account included) back.
   const firstPlayer = new Map<number, string>();
@@ -92,7 +113,9 @@ export function setupFromServer(g: GameDetail): { setup: TableSetup; log: Logged
         memberId: firstName === undefined ? (s.member_id ?? undefined) : undefined,
         userId: firstName === undefined ? (s.user_id ?? undefined) : undefined,
         deckVersionId: before ? undefined : (s.deck_version_id ?? undefined),
+        preconId: before || s.deck_version_id ? undefined : (s.precon_id ?? undefined),
         deckLabel: before ? commander : (s.deck_label ?? commander),
+        deckPower: before ? undefined : toDeckPower(s.deck_power),
         commanderName: commander,
         partnerName: partner,
         // A commander's colors come from its card, looked up later; outside Commander, the deck's as picked.

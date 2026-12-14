@@ -541,6 +541,15 @@ export interface DeckCard {
   board: Board;
 }
 
+/** Compact computed 1–10 power reading for one exact list (server/src/analysis/summary.rs). */
+export interface PowerSummary {
+  power: number;
+  margin: number;
+  power_bracket: number;
+  plays_like: [number, number];
+  label: string;
+}
+
 export interface DeckSummary {
   /** Owner-confirmed deck acquisition, independent of collection overlap. Private. */
   acquisition_status?: "owned" | "planned" | null;
@@ -575,6 +584,8 @@ export interface DeckSummary {
   bracket: number | null;
   /** Commander Spellbook's estimate for the current version, once it has answered. */
   estimate: Estimated | null;
+  /** Computed 1–10 power reading for the current version's exact list; null when empty or unassessed. */
+  power?: PowerSummary | null;
   /** The main deck this is a configuration of, and its label ("stock"). */
   parent_id: string | null;
   configuration: string | null;
@@ -904,6 +915,8 @@ export interface ProfileDeck {
   artist: string | null;
   card_count: number;
   version_id: string | null;
+  /** Computed 1–10 power reading for this public deck's current version; null when unassessed. */
+  power?: PowerSummary | null;
 }
 
 export interface Playgroup {
@@ -993,6 +1006,7 @@ export interface GameSeat {
   /** Set for a computer seat in an online game ("phase-ai easy"). */
   ai_kind?: string | null;
   deck_version_id?: string | null;
+  precon_id?: string | null;
   deck_label: string | null;
   commander_name: string | null;
   final_life: number | null;
@@ -1002,6 +1016,9 @@ export interface GameSeat {
   display_name: string | null;
   /** Outside Commander, the deck colors picked for the seat ("WU"). Absent from older servers. */
   colors?: string | null;
+  /** Computed 1–10 power reading for this seat's recorded `deck_version_id` on `GET /api/games/:id`
+   *  when the caller owns the deck or that version is currently public. Absent on game lists. */
+  deck_power?: PowerSummary | null;
 }
 
 export interface GameRow {
