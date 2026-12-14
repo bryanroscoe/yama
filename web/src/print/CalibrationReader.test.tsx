@@ -267,6 +267,17 @@ describe("reading the calibration sheet", () => {
     });
     const ids = onRecord.mock.calls.map(([r]) => r.id);
     expect(new Set(ids).size).toBe(1);
+    // While it saves, its readings can't change under it.
+    expect(box(1, "top")!.disabled).toBe(true);
+  });
+
+  it("waits for the profile's log before using a sheet", async () => {
+    await show(<CalibrationReader onToggle={() => {}} settings={settings()} onApply={() => {}} logPending />);
+    for (let card = 1; card <= 2; card++) {
+      await type(card, "top", "R 0.5");
+      await type(card, "left side", "D 0.3");
+    }
+    expect([...host.querySelectorAll("button")].find((b) => b.textContent === "Use these numbers")!.disabled).toBe(true);
   });
 
   it("says where a log would go when the project uses no profile", async () => {

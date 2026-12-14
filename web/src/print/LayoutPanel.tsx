@@ -454,7 +454,8 @@ function ProfileCalibration({ settings: s, ...rest }: Omit<Parameters<typeof Cal
         settings={s}
         {...rest}
         log={q.data ? (profile ? { profile: profile.name, records: cleanCalibrationLog(profile.calibration_log) } : null) : undefined}
-        logPending={q.isPending}
+        // Loading, or failed to load (its error shows below): a sheet waits rather than going unlogged.
+        logPending={!q.data}
         onRecord={(r) => add.mutateAsync(r)}
         onSkip={(id, on) => skip.mutate({ id, on })}
         onRemove={(id) => remove.mutate(id)}

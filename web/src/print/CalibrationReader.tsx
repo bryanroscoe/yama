@@ -59,7 +59,7 @@ export function CalibrationReader({
   onApply: (next: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">) => void;
   /** The calibration log of the profile this project uses; null when it uses none, so there's nowhere to keep one. */
   log?: { profile: string; records: CalibrationRecord[] } | null;
-  /** The profile's log is still loading: a sheet waits for it rather than going unlogged. */
+  /** The profile's log hasn't loaded (still loading, or failed): a sheet waits for it rather than going unlogged. */
   logPending?: boolean;
   /** Adds a sheet to that log; the readings stay until it is saved. */
   onRecord?: (record: CalibrationRecord) => Promise<unknown>;
@@ -172,6 +172,8 @@ export function CalibrationReader({
                         autoComplete="off"
                         aria-label={`Card ${card}, ${EDGE_WORDS[k.edge].toLowerCase()} scale, reading in mm`}
                         value={values[key(i)] ?? ""}
+                        // The sheet being saved is these readings: they clear once it is in the log.
+                        disabled={saving}
                         onChange={(e) => {
                           setTyped({ layout, values: { ...values, [key(i)]: e.target.value } });
                           setSheetId(newId());
