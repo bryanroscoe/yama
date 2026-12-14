@@ -486,7 +486,7 @@ art on it, specifically like Buster Sword should be Gut Sword, etc., etc."
 **What was decided.**
 
 - **Recipes on the server, artwork in the browser.** Custom card recipes live privately per account
-  in SQLite (`custom_cards`, migration `0120_custom_cards.sql`, `server/src/print/custom.rs`, up to
+  in SQLite (`custom_cards`, migration `0121_custom_cards.sql`, `server/src/print/custom.rs`, up to
   1,000 cards per account, deleted with the account in `admin/delete.rs`). Each recipe stores its
   validated JSON spec (`CustomCardSpec` in `packages/core/src/print/custom.ts`: custom title,
   optional Godzilla-style `realName` nickname plate, linked `oracleId`, mana cost, type line, rules

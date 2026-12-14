@@ -706,28 +706,40 @@ pub(super) async fn save_custom(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     };
     if let Some(base_name) = arg::opt_text(args, "base_card", 150)? {
         let seed = print::custom::card_seed_by_name(pool, base_name).await?;
+        let face = seed["faces"]
+            .as_array()
+            .and_then(|faces| {
+                faces
+                    .iter()
+                    .find(|f| f["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(base_name)))
+                    .or_else(|| faces.first())
+            })
+            .unwrap_or(&seed);
         if let Some(o) = spec.as_object_mut() {
-            o.entry("name").or_insert_with(|| seed["name"].clone());
+            let face_name = face["name"].as_str().filter(|s| !s.is_empty()).unwrap_or(seed["name"].as_str().unwrap_or(""));
+            o.entry("name").or_insert_with(|| json!(face_name));
             o.insert("oracleId".into(), seed["oracle_id"].clone());
-            o.entry("manaCost").or_insert_with(|| seed["mana_cost"].clone());
-            o.entry("typeLine").or_insert_with(|| seed["type_line"].clone());
-            o.entry("rulesText").or_insert_with(|| seed["oracle_text"].clone());
-            if !seed["power"].is_null() {
-                o.entry("power").or_insert_with(|| seed["power"].clone());
+            if !face["mana_cost"].is_null() {
+                o.entry("manaCost").or_insert_with(|| face["mana_cost"].clone());
             }
-            if !seed["toughness"].is_null() {
-                o.entry("toughness").or_insert_with(|| seed["toughness"].clone());
+            o.entry("typeLine").or_insert_with(|| face["type_line"].clone());
+            o.entry("rulesText").or_insert_with(|| face["oracle_text"].clone());
+            if !face["power"].is_null() {
+                o.entry("power").or_insert_with(|| face["power"].clone());
             }
-            if !seed["loyalty"].is_null() {
-                o.entry("loyalty").or_insert_with(|| seed["loyalty"].clone());
+            if !face["toughness"].is_null() {
+                o.entry("toughness").or_insert_with(|| face["toughness"].clone());
+            }
+            if !face["loyalty"].is_null() {
+                o.entry("loyalty").or_insert_with(|| face["loyalty"].clone());
             }
             if !seed["rarity"].is_null() {
                 o.entry("rarity").or_insert_with(|| seed["rarity"].clone());
             }
             if let Some(new_name) = arg::opt_text(args, "name", 150)?
-                && !new_name.eq_ignore_ascii_case(seed["name"].as_str().unwrap_or(""))
+                && !new_name.eq_ignore_ascii_case(face_name)
             {
-                o.entry("realName").or_insert_with(|| seed["name"].clone());
+                o.entry("realName").or_insert_with(|| json!(face_name));
             }
         }
     }
@@ -976,5 +988,41 @@ mod tests {
         let cursor = page1.lines().find_map(|l| l.strip_prefix("next_cursor: ")).unwrap().trim().to_string();
         let (err, page2) = call(&app, &a_key, "list_custom_cards", json!({"group": "Berserk", "limit": 2, "cursor": cursor})).await;
         assert!(!err && !page2.contains("next_cursor:"), "{page2}");
+
+        // Seeding a multi-faced card picks a single printable face (matching base_card name, or front face).
+        const FABLE_ID: &str = "7e8e6e20-6f7f-4a4c-9b1f-111111111111";
+        let faces = json!([
+            {"name": "Fable of the Mirror-Breaker", "mana_cost": "{2}{R}", "type_line": "Enchantment — Saga", "oracle_text": "I — Create a Goblin Shaman token.", "colors": ["R"]},
+            {"name": "Reflection of Kiki-Jiki", "mana_cost": "", "type_line": "Enchantment Creature — Goblin Shaman", "oracle_text": "{1}, {T}: Create a token copy.", "power": "2", "toughness": "2", "colors": ["R"]}
+        ]);
+        sqlx::query(
+            "INSERT INTO cards (oracle_id, name, mana_cost, cmc, type_line, oracle_text, colors, color_identity, rarity, faces, updated_at)
+             VALUES (?1, 'Fable of the Mirror-Breaker // Reflection of Kiki-Jiki', '{2}{R}', 3.0, 'Enchantment — Saga // Enchantment Creature — Goblin Shaman', 'I — Create a Goblin Shaman token.\n//\n{1}, {T}: Create a token copy.', 'R', 'R', 'rare', ?2, '2026-12-14')",
+        )
+        .bind(FABLE_ID)
+        .bind(faces.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO card_names (name, oracle_id) VALUES ('Fable of the Mirror-Breaker', ?1), ('Reflection of Kiki-Jiki', ?1)")
+            .bind(FABLE_ID)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (err, front_msg) = call(&app, &a_key, "save_custom_card", json!({"base_card": "Fable of the Mirror-Breaker", "name": "Band of the Hawk"})).await;
+        assert!(!err && front_msg.contains("reskin of Fable of the Mirror-Breaker"), "{front_msg}");
+        let (front_spec_str,): (String,) = sqlx::query_as("SELECT spec FROM custom_cards WHERE name = 'Band of the Hawk'").fetch_one(&pool).await.unwrap();
+        let front_spec: Value = serde_json::from_str(&front_spec_str).unwrap();
+        assert_eq!(front_spec["typeLine"], "Enchantment — Saga");
+        assert_eq!(front_spec["rulesText"], "I — Create a Goblin Shaman token.");
+        assert!(front_spec.get("power").is_none());
+
+        let (err, back_msg) = call(&app, &a_key, "save_custom_card", json!({"base_card": "Reflection of Kiki-Jiki", "name": "Phantom Twin"})).await;
+        assert!(!err && back_msg.contains("reskin of Reflection of Kiki-Jiki"), "{back_msg}");
+        let (back_spec_str,): (String,) = sqlx::query_as("SELECT spec FROM custom_cards WHERE name = 'Phantom Twin'").fetch_one(&pool).await.unwrap();
+        let back_spec: Value = serde_json::from_str(&back_spec_str).unwrap();
+        assert_eq!(back_spec["typeLine"], "Enchantment Creature — Goblin Shaman");
+        assert_eq!(back_spec["rulesText"], "{1}, {T}: Create a token copy.");
+        assert_eq!((back_spec["power"].as_str(), back_spec["toughness"].as_str()), (Some("2"), Some("2")));
     }
 }

@@ -1051,6 +1051,7 @@ export async function renderCustomCardCanvas(rawSpec: CustomCardSpec, opts: Cust
 
       drawFooter(ctx, spec, ox, oy, W, H, u, fonts.meta);
       if (opts.showGuides) drawBleedGuides(ctx, ox, oy, W, H, u);
+      opts.onMetrics?.({ overflowed: false, bleedMm: bleed });
       return canvas;
     }
 
