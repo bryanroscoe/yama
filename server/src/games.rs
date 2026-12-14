@@ -52,6 +52,12 @@ pub struct Seat {
     #[sqlx(default)]
     #[serde(default)]
     pub colors: Option<String>,
+    /// Computed 1-10 power reading for this seat's recorded `deck_version_id`, populated only on
+    /// `GET /api/games/{id}` and only when the caller owns the deck or that exact version is
+    /// currently public. Never read from client input on writes.
+    #[sqlx(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck_power: Option<crate::analysis::summary::PowerSummary>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -1187,7 +1193,7 @@ pub(crate) async fn game_detail(pool: &SqlitePool, user_id: &str, id: &str) -> A
             .bind(id)
             .fetch_all(pool)
             .await?;
-    let events: Vec<Event> = rows
+    let mut events: Vec<Event> = rows
         .into_iter()
         .map(|(seq, actor_seat, kind, payload, created_at)| Event {
             seq,
@@ -1215,16 +1221,72 @@ pub(crate) async fn game_detail(pool: &SqlitePool, user_id: &str, id: &str) -> A
     let can_take_back = going && mine && keeper.is_some() && !corrected;
     let can_edit = mine && !corrected && is_logged(&game, &events);
     let mut your_decks = std::collections::BTreeMap::new();
-    for s in &game.seats {
-        if let Some(v) = &s.deck_version_id {
-            let deck: Option<String> = sqlx::query_scalar("SELECT d.id FROM deck_versions v JOIN decks d ON d.id = v.deck_id WHERE v.id = ? AND d.owner_id = ?")
-                .bind(v)
-                .bind(user_id)
-                .fetch_optional(pool)
-                .await?;
-            if let Some(d) = deck {
-                your_decks.insert(s.seat, d);
+    let mut version_ids: Vec<String> = game.seats.iter().filter_map(|s| s.deck_version_id.clone()).collect();
+    for e in &events {
+        if e.kind == "seat"
+            && let Some(v) = e.payload.get("deckVersionId").and_then(|v| v.as_str())
+        {
+            version_ids.push(v.to_string());
+        }
+    }
+    version_ids.sort();
+    version_ids.dedup();
+    let mut readable_versions: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut owned_decks: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    if !version_ids.is_empty() {
+        let rows: Vec<(String, String, bool, bool)> = sqlx::query_as(
+            "SELECT v.id, d.id, d.owner_id = ?,
+                    (d.visibility = 'public' AND d.archived = 0 AND d.taken_down_at IS NULL
+                     AND d.share_token IS NOT NULL AND u.disabled_at IS NULL AND u.handle IS NOT NULL
+                     AND d.current_version_id = v.id)
+             FROM deck_versions v
+             JOIN decks d ON d.id = v.deck_id
+             JOIN users u ON u.id = d.owner_id
+             WHERE v.id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(user_id)
+        .bind(serde_json::to_string(&version_ids).map_err(anyhow::Error::from)?)
+        .fetch_all(pool)
+        .await?;
+        for (version_id, deck_id, is_mine, is_public_current) in rows {
+            if is_mine {
+                owned_decks.insert(version_id.clone(), deck_id);
             }
+            if is_mine || is_public_current {
+                readable_versions.insert(version_id);
+            }
+        }
+    }
+    for s in &game.seats {
+        if let Some(v) = &s.deck_version_id
+            && let Some(deck_id) = owned_decks.get(v)
+        {
+            your_decks.insert(s.seat, deck_id.clone());
+        }
+    }
+    let seat_readable: Vec<String> = game
+        .seats
+        .iter()
+        .filter_map(|s| s.deck_version_id.as_ref().filter(|v| readable_versions.contains(*v)).cloned())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if !seat_readable.is_empty() {
+        let lists = crate::decks::load_versions_cards(pool, &seat_readable).await?;
+        let powers = crate::analysis::summary::for_versions(pool, &lists).await?;
+        for s in &mut game.seats {
+            s.deck_power = s.deck_version_id.as_ref().and_then(|v| powers.get(v).cloned());
+        }
+    }
+    // Never let a mid-game "seat" event leak a deck's power to someone who cannot read that list.
+    for e in &mut events {
+        if e.kind == "seat"
+            && let Some(obj) = e.payload.as_object_mut()
+            && let Some(raw_v) = obj.get("deckVersionId")
+            && !raw_v.is_null()
+            && !raw_v.as_str().is_some_and(|v| readable_versions.contains(v))
+        {
+            obj.remove("deckPower");
         }
     }
     let match_games = match &game.match_id {

@@ -18,6 +18,73 @@ export const keySeat = (k: string): Seat => Number.parseInt(k, 10);
 /** Player counters beyond life and poison. "blessing" is the city's blessing: 0 or 1, kept for good. */
 export type CounterKind = "energy" | "experience" | "rad" | "tickets" | "storm" | "treasure" | "blessing";
 
+/**
+ * Yama's computed 1–10 power reading for the exact deck list a seat is playing (its current
+ * version, chosen configuration, shared public list, or stock precon). Absent when only a
+ * commander or typed deck name was entered with no list behind it.
+ */
+export interface DeckPower {
+  /** 1–10, one decimal. */
+  power: number;
+  /** The score's ± range, one decimal. */
+  margin: number;
+  /** The bracket band the score falls in (2, 3, or 4). */
+  powerBracket: number;
+  /** Lowest and highest bracket that power ± margin reaches ([low, high]). */
+  playsLike: [number, number];
+  /** Short scale label ("Precon", "Focused casual", "Tuned", ...). */
+  label?: string;
+}
+
+/** Validate a stored or relayed deck power object; undefined for missing or malformed data. */
+export function parseDeckPower(v: unknown): DeckPower | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  const power = typeof o.power === "number" && Number.isFinite(o.power) && o.power >= 1 && o.power <= 10 ? Math.round(o.power * 10) / 10 : null;
+  const margin = typeof o.margin === "number" && Number.isFinite(o.margin) && o.margin >= 0 && o.margin <= 10 ? Math.round(o.margin * 10) / 10 || 0 : null;
+  const powerBracket = typeof o.powerBracket === "number" && Number.isInteger(o.powerBracket) && o.powerBracket >= 1 && o.powerBracket <= 5 ? o.powerBracket : null;
+  const raw = Array.isArray(o.playsLike) ? o.playsLike : null;
+  const playsLike: [number, number] | null =
+    raw && raw.length === 2 && typeof raw[0] === "number" && typeof raw[1] === "number" && Number.isInteger(raw[0]) && Number.isInteger(raw[1]) && raw[0] >= 1 && raw[1] <= 5 && raw[0] <= raw[1]
+      ? [raw[0], raw[1]]
+      : null;
+  if (power === null || margin === null || powerBracket === null || playsLike === null) return undefined;
+  const label = typeof o.label === "string" && o.label.trim() ? o.label.trim().slice(0, 64) : undefined;
+  return label ? { power, margin, powerBracket, playsLike, label } : { power, margin, powerBracket, playsLike };
+}
+
+/** Inline sentence-case for a power scale label ("Upgraded" -> "upgraded", keeping "cEDH" / "fringe cEDH"). */
+export function deckPowerLabel(label: string | undefined): string {
+  const trimmed = label?.trim() ?? "";
+  if (!trimmed) return "";
+  return trimmed.startsWith("cEDH") ? trimmed : trimmed.charAt(0).toLowerCase() + trimmed.slice(1);
+}
+
+/** Compact label for panels and setup rows: "Power 6.3". */
+export function formatDeckPower(p: Pick<DeckPower, "power">): string {
+  return `Power ${p.power.toFixed(1)}`;
+}
+
+/** "Plays like Bracket 3" or "Plays like Bracket 2 to 3". */
+export function playsLikeText(p: Pick<DeckPower, "playsLike">): string {
+  const [low, high] = p.playsLike;
+  return low === high ? `Plays like Bracket ${low}` : `Plays like Bracket ${low} to ${high}`;
+}
+
+/** Structural equality for two optional deck power readings. */
+export function sameDeckPower(a: DeckPower | undefined, b: DeckPower | undefined): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    a.power === b.power &&
+    a.margin === b.margin &&
+    a.powerBracket === b.powerBracket &&
+    a.playsLike[0] === b.playsLike[0] &&
+    a.playsLike[1] === b.playsLike[1] &&
+    a.label === b.label
+  );
+}
+
 export interface PlayerSetup {
   seat: Seat;
   name: string;
@@ -25,6 +92,8 @@ export interface PlayerSetup {
   userId?: string;
   deckVersionId?: string;
   deckLabel?: string;
+  /** Computed 1–10 power reading for the exact deck list this seat is playing, if known. */
+  deckPower?: DeckPower;
   commanderName?: string;
   partnerName?: string;
   /** WUBRG subset, e.g. "UG". Drives the panel colors. */
@@ -39,7 +108,7 @@ export interface PlayerSetup {
 }
 
 /** The commander fields a seat can change mid-game (someone grabbed another deck, or a typo). */
-export type CommanderPick = Pick<PlayerSetup, "commanderName" | "partnerName" | "colorIdentity" | "art" | "artist" | "partnerArt" | "partnerArtist" | "deckLabel" | "deckVersionId">;
+export type CommanderPick = Pick<PlayerSetup, "commanderName" | "partnerName" | "colorIdentity" | "art" | "artist" | "partnerArt" | "partnerArtist" | "deckLabel" | "deckVersionId" | "deckPower">;
 
 /** Who sits at a seat: renamed mid-game, or tied to a playgroup member or account after all. */
 export type PlayerPick = Pick<PlayerSetup, "name" | "memberId" | "userId">;
@@ -326,6 +395,7 @@ export function initialState(setup: TableSetup): TableState {
     setup,
     players: setup.players.map((p) => ({
       ...p,
+      deckPower: parseDeckPower(p.deckPower),
       life: setup.startingLife,
       poison: 0,
       commanderDamage: {},
@@ -445,6 +515,7 @@ export function apply(state: TableState, e: TableEvent): TableState {
         partnerCasts: pick.partnerName === p.partnerName ? p.partnerCasts : 0,
         // Another commander is another deck: the seat keeps its deck only if the event says so.
         deckVersionId: pick.deckVersionId,
+        deckPower: parseDeckPower(pick.deckPower),
       }));
     }
     case "player":

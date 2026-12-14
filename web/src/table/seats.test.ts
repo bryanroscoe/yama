@@ -17,8 +17,10 @@ const group: Playgroup = {
 };
 
 describe("renameSeat", () => {
-  it("typing someone else's name over your seat drops your account and deck", () => {
+  it("typing someone else's name over your seat drops your account, deck and deck power", () => {
+    const withPower: SeatDraft = { ...mine, deckPower: { power: 6.3, margin: 0.7, powerBracket: 3, playsLike: [3, 3], label: "Upgraded" } };
     expect(renameSeat(mine, "Sam", me)).toEqual({ name: "Sam", userId: undefined, deckId: undefined, deckVersionId: undefined });
+    expect(renameSeat(withPower, "Sam", me)).toHaveProperty("deckPower", undefined);
   });
 
   it("keeps the seat yours while it still has your name, and leaves guest seats alone", () => {
@@ -111,14 +113,17 @@ describe("afterRemoving", () => {
 });
 
 describe("commandersPatch", () => {
-  const saved: SeatDraft = { ...emptySeat(), name: "Sam", commanderName: "Tymna the Weaver", partnerName: "Kraum, Ludevic's Opus", deckVersionId: "v-sam" };
-  it("drops the deck a seat was saved with once its commanders change", () => {
-    expect(commandersPatch(saved, { commanderName: "Atraxa, Praetors' Voice" })).toMatchObject({ commanderName: "Atraxa, Praetors' Voice", deckVersionId: undefined });
-    expect(commandersPatch(saved, { commanderName: "Tymna the Weaver", partnerName: undefined })).toHaveProperty("deckVersionId", undefined);
+  const power = { power: 6.5, margin: 0.7, powerBracket: 3, playsLike: [3, 3] as [number, number], label: "Upgraded" };
+  const saved: SeatDraft = { ...emptySeat(), name: "Sam", commanderName: "Tymna the Weaver", partnerName: "Kraum, Ludevic's Opus", deckVersionId: "v-sam", deckPower: power };
+  it("drops the deck and its power a seat was saved with once its commanders change", () => {
+    expect(commandersPatch(saved, { commanderName: "Atraxa, Praetors' Voice" })).toMatchObject({ commanderName: "Atraxa, Praetors' Voice", deckVersionId: undefined, deckPower: undefined });
+    expect(commandersPatch(saved, { commanderName: "Tymna the Weaver", partnerName: undefined })).toMatchObject({ deckVersionId: undefined, deckPower: undefined });
   });
 
   it("keeps it while the commanders are the same (art and colors filled in)", () => {
-    expect(commandersPatch(saved, { commanderName: "Tymna the Weaver", partnerName: "Kraum, Ludevic's Opus", art: "a.jpg" })).not.toHaveProperty("deckVersionId");
+    const kept = commandersPatch(saved, { commanderName: "Tymna the Weaver", partnerName: "Kraum, Ludevic's Opus", art: "a.jpg" });
+    expect(kept).not.toHaveProperty("deckVersionId");
+    expect(kept).not.toHaveProperty("deckPower");
   });
 });
 

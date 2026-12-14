@@ -360,6 +360,7 @@ fn build(g: &MGame, ctx: &Ctx) -> Result<Built, String> {
             fun: None,
             display_name: None,
             colors: None,
+            deck_power: None,
         });
         rows.push(SeatRow { name, deck, commander, won, me });
     }

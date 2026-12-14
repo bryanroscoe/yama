@@ -336,6 +336,30 @@ async fn scrub_game_history(tx: &mut Transaction<'_, Sqlite>, id: &str) -> AppRe
             }
         }
     }
+    // Mid-game "seat" events referencing this account's decks lose the deck version id and power reading.
+    let seat_events: Vec<(String, i64, String)> = sqlx::query_as(
+        "SELECT e.game_id, e.seq, e.payload
+           FROM game_events e
+          WHERE e.kind = 'seat'
+            AND json_extract(e.payload, '$.deckVersionId') IN (
+                SELECT v.id FROM deck_versions v JOIN decks d ON d.id = v.deck_id WHERE d.owner_id = ?
+            )",
+    )
+    .bind(id)
+    .fetch_all(&mut **tx)
+    .await?;
+    for (game, seq, payload) in seat_events {
+        let Ok(mut e) = serde_json::from_str::<serde_json::Value>(&payload) else { continue };
+        let Some(obj) = e.as_object_mut() else { continue };
+        obj.remove("deckVersionId");
+        obj.remove("deckPower");
+        sqlx::query("UPDATE game_events SET payload = ? WHERE game_id = ? AND seq = ?")
+            .bind(e.to_string())
+            .bind(&game)
+            .bind(seq)
+            .execute(&mut **tx)
+            .await?;
+    }
     Ok(())
 }
 

@@ -69,6 +69,8 @@ struct PublicDeck {
     artist: Option<String>,
     card_count: i64,
     version_id: Option<String>,
+    /// Computed 1-10 power reading for this public deck's current version (None when empty or unassessed).
+    power: Option<crate::analysis::summary::PowerSummary>,
 }
 
 /// A handle's public decks, as their profile lists them, with each public configuration as a
@@ -91,6 +93,9 @@ async fn decks(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(
     .bind(&owner)
     .fetch_all(&st.pool)
     .await?;
+    let versions: Vec<String> = rows.iter().filter_map(|(_, _, _, v)| v.clone()).collect();
+    let cards_by_version = crate::decks::load_versions_cards(&st.pool, &versions).await?;
+    let mut powers = crate::analysis::summary::for_versions(&st.pool, &cards_by_version).await?;
     let mut out = Vec::with_capacity(rows.len());
     for (name, parent, configuration, version) in rows {
         let face = deck_face(&st.pool, version.as_deref()).await?;
@@ -101,7 +106,8 @@ async fn decks(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(
         // As the profile page shows it: through the public text filter.
         let name = crate::sharing::public_text(&name, true);
         let (art, artist) = face.art.map(|(url, artist, _)| (Some(url), artist)).unwrap_or_default();
-        out.push(PublicDeck { name, commanders: face.commanders, color_identity: face.color_identity, art, artist, card_count: face.card_count, version_id: version });
+        let power = version.as_ref().and_then(|v| powers.remove(v));
+        out.push(PublicDeck { name, commanders: face.commanders, color_identity: face.color_identity, art, artist, card_count: face.card_count, version_id: version, power });
     }
     Ok(Json(out))
 }

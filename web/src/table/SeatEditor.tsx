@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { identityName, MANA, type CommanderPick, type TableState } from "@yama/core";
+import { identityName, MANA, parseDeckPower, sameDeckPower, type CommanderPick, type TableState } from "@yama/core";
 import { api, type DeckSummary, type GameRow, type Playgroup } from "../api";
 import { useMe } from "../auth";
 import { ArtPanel } from "../components/ArtPanel";
@@ -14,6 +14,7 @@ import { dispatch } from "./store";
 import { isGuest } from "../guest";
 import { suggestedPeople } from "./playerNames";
 import { DeckChoice as SeatChoice } from "../components/DeckPicker";
+import { seatDeckPower, toDeckPower } from "./deckPower";
 import "./seats.css";
 
 const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -116,8 +117,8 @@ export function SeatEditor({ index, seat, onChange, group, decks, deckName, wher
     const patch = personPatch(p, group, me);
     if (!patch) return;
     // Your deck stays only on your own seat.
-    const keepDeck = !!patch.memberId && !!patch.userId && patch.userId === seat.userId;
-    onChange(keepDeck ? { ...patch, deckId: seat.deckId, deckVersionId: seat.deckVersionId, deckLabel: seat.deckLabel, deckTyped: seat.deckTyped, commanderChoices: seat.commanderChoices } : patch);
+    const keepDeck = !!patch.userId && patch.userId === seat.userId;
+    onChange(keepDeck ? { ...patch, deckId: seat.deckId, deckVersionId: seat.deckVersionId, deckLabel: seat.deckLabel, deckTyped: seat.deckTyped, deckPower: seat.deckPower, commanderChoices: seat.commanderChoices } : patch);
   };
   const typeName = (t: string) => {
     // Typing over a playgroup member, or someone found by handle, makes the seat a guest of that name.
@@ -128,7 +129,7 @@ export function SeatEditor({ index, seat, onChange, group, decks, deckName, wher
     setDeckText(null);
     if (p.kind === "named") {
       // A deck Yama doesn't know: its name now, its commander in the fields below.
-      onChange({ deckId: undefined, deckVersionId: undefined, deckLabel: p.name, deckTyped: true, commanderChoices: undefined });
+      onChange({ deckId: undefined, deckVersionId: undefined, deckLabel: p.name, deckTyped: true, deckPower: undefined, commanderChoices: undefined });
       return;
     }
     const listed = p.kind === "precon" ? p.precon.commanders : p.deck.commanders;
@@ -152,6 +153,14 @@ export function SeatEditor({ index, seat, onChange, group, decks, deckName, wher
         p.kind === "mine" ? (me && seat.userId === me.id ? undefined : p.deck.name) : p.kind === "theirs" ? p.deck.name : p.kind === "played" ? (p.deck.named ? p.deck.name : undefined) : p.precon.name,
       // A deck saved by its name alone still needs its commander named.
       deckTyped: p.kind === "played" && p.deck.named && !p.deck.commanders.length ? true : undefined,
+      deckPower:
+        p.kind === "mine"
+          ? toDeckPower(p.deck.power)
+          : p.kind === "theirs"
+            ? toDeckPower(p.deck.power)
+            : p.kind === "precon"
+              ? toDeckPower(p.precon.power)
+              : undefined,
       commanderName: d.commanders[0] ?? "",
       // Two or more are a choice until the cards say two can pair (deckCommanders), so a game
       // started before the lookup answers, or offline, never pairs alternatives.
@@ -184,7 +193,7 @@ export function SeatEditor({ index, seat, onChange, group, decks, deckName, wher
     setDeckText(t);
     // Typing over a deck puts the seat back on its commander alone.
     if (deckShown) {
-      onChange({ deckId: undefined, deckVersionId: undefined, deckLabel: undefined, deckTyped: undefined, commanderChoices: undefined });
+      onChange({ deckId: undefined, deckVersionId: undefined, deckLabel: undefined, deckTyped: undefined, deckPower: undefined, commanderChoices: undefined });
     }
   };
   // The deck picked, then which of its lists: the main one or a configuration (stock, after prints).
@@ -214,6 +223,7 @@ export function SeatEditor({ index, seat, onChange, group, decks, deckName, wher
 
   const who = seat.name.trim() || `Player ${index + 1}`;
   const isMe = !!me && seat.userId === me.id;
+  const power = commander ? seatDeckPower(seat, decks) : undefined;
   return (
     <fieldset className="seat seat-card2">
       <legend className="visually-hidden">Seat {index + 1}</legend>
@@ -273,7 +283,7 @@ export function SeatEditor({ index, seat, onChange, group, decks, deckName, wher
         {commander && seat.deckTyped && seat.partnerName?.trim() && <span className="small dim">With two commanders the game is saved under their names.</span>}
         {commander && <span className="seat-credit">{seatCredit(seat, deckShown && !seat.deckTyped ? (deckName ?? deckShown) : undefined)}</span>}
         {!commander && <DeckColors value={seat.deckColors ?? ""} onChange={(deckColors) => onChange({ deckColors: deckColors || undefined })} />}
-        {chosen && (chosen.bracket != null || chosen.estimate) && <BracketChips declared={chosen.bracket} estimate={chosen.estimate} />}
+        {commander && (chosen?.bracket != null || chosen?.estimate || power) && <BracketChips declared={chosen?.bracket} estimate={chosen?.estimate} power={power} />}
         {footer && <div className="seat-foot">{footer}</div>}
       </div>
     </fieldset>
@@ -322,6 +332,7 @@ function draftFromPlayer(p: TableState["players"][number], decks: DeckSummary[] 
     deckLabel: label,
     // Any other named deck can have its commander changed under the same name.
     deckTyped: !deck && !!label ? true : undefined,
+    deckPower: deck ? toDeckPower(deck.power) : toDeckPower(p.deckPower),
     commanderName: p.commanderName ?? "",
     colorIdentity: p.colorIdentity,
     // Outside Commander the colors are the deck's, as setup chose them.
@@ -368,6 +379,12 @@ export function EditSeat({ state, seat, onDone }: { state: TableState; seat: num
       dispatch({ type: "player", seat, name, memberId: d.memberId, userId: d.userId, was: { name: p.name, ...(p.userId ? { userId: p.userId } : {}) } });
     }
     if (commander) {
+      const chosenDeck = d.deckId ? decks.data?.find((x) => x.id === d.deckId) : undefined;
+      // Only take live power from /api/decks when it still matches this seat's exact deckVersionId.
+      const power =
+        chosenDeck && chosenDeck.current_version_id === d.deckVersionId
+          ? toDeckPower(chosenDeck.power)
+          : toDeckPower(d.deckPower);
       const pick: CommanderPick = {
         commanderName: d.commanderName?.trim() || undefined,
         partnerName: d.partnerName?.trim() || undefined,
@@ -378,9 +395,18 @@ export function EditSeat({ state, seat, onDone }: { state: TableState; seat: num
         partnerArtist: d.partnerName ? d.partnerArtist : undefined,
         deckLabel: seatDeckLabel(d),
         deckVersionId: d.deckVersionId,
+        deckPower: power,
       };
       const was = { commanderName: p.commanderName, partnerName: p.partnerName };
-      const same = pick.commanderName === p.commanderName && pick.partnerName === p.partnerName && pick.art === p.art && pick.partnerArt === p.partnerArt && pick.deckVersionId === p.deckVersionId && pick.colorIdentity === p.colorIdentity && pick.deckLabel === (p.deckLabel ?? seatDeckLabel({ commanderName: p.commanderName ?? "", partnerName: p.partnerName }));
+      const same =
+        pick.commanderName === p.commanderName &&
+        pick.partnerName === p.partnerName &&
+        pick.art === p.art &&
+        pick.partnerArt === p.partnerArt &&
+        pick.deckVersionId === p.deckVersionId &&
+        sameDeckPower(pick.deckPower, parseDeckPower(p.deckPower)) &&
+        pick.colorIdentity === p.colorIdentity &&
+        pick.deckLabel === (p.deckLabel ?? seatDeckLabel({ commanderName: p.commanderName ?? "", partnerName: p.partnerName }));
       if (!same) dispatch({ type: "seat", seat, ...pick, was });
     } else if ((d.deckColors ?? "") !== p.colorIdentity) {
       // Outside Commander a seat's deck is only its colors.

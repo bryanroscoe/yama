@@ -373,6 +373,9 @@ struct DeckSummary {
     /// Commander Spellbook's estimate for the current version, once it has answered.
     #[sqlx(skip)]
     estimate: Option<crate::deck_checks::Estimated>,
+    /// Computed 1-10 power reading for the current version's exact list (None when empty or unassessed).
+    #[sqlx(skip)]
+    power: Option<crate::analysis::summary::PowerSummary>,
     #[sqlx(skip)]
     commanders: Vec<String>,
     #[sqlx(skip)]
@@ -421,6 +424,7 @@ async fn list_decks(State(st): State<AppState>, CurrentUser(user): CurrentUser) 
     let versions: Vec<String> = decks.iter().filter_map(|d| d.current_version_id.clone()).collect();
     let mut estimates = crate::deck_checks::estimates(&st.pool, &versions).await?;
     let cards_by_version = load_versions_cards(&st.pool, &versions).await?;
+    let mut powers = crate::analysis::summary::for_versions(&st.pool, &cards_by_version).await?;
     // Price only the cards these decks hold, not every card Yama knows.
     let ids: std::collections::BTreeSet<&str> = cards_by_version.values().flatten().map(|c| c.oracle_id.as_str()).collect();
     let market_prices = crate::deck_prices::prices_for(&st.pool, &ids.into_iter().collect::<Vec<_>>()).await?;
@@ -463,6 +467,7 @@ async fn list_decks(State(st): State<AppState>, CurrentUser(user): CurrentUser) 
     for d in &mut decks {
         d.printings_value = at_printings.next().unwrap_or_default();
         d.estimate = d.current_version_id.as_ref().and_then(|v| estimates.remove(v));
+        d.power = d.current_version_id.as_ref().and_then(|v| powers.remove(v));
         (d.games, d.wins, d.draws) = results.get(&d.id).copied().unwrap_or_default();
         let Some(cards) = d.current_version_id.as_ref().and_then(|v| cards_by_version.get(v)) else { continue };
         d.singles_value = crate::deck_prices::singles_cards(cards, &market_prices);

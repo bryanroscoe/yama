@@ -38,6 +38,10 @@ import {
   type TableState,
   type WinCondition,
   fmtTime,
+  deckPowerLabel,
+  formatDeckPower,
+  parseDeckPower,
+  playsLikeText,
 } from "@yama/core";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
@@ -56,6 +60,7 @@ import { DiceSheet, roll as rollDie } from "./DiceSheet";
 import { spinSchedule } from "./spin";
 import { LayoutPicker } from "./LayoutPicker";
 import { EditSeat } from "./SeatEditor";
+import { seatDeckTitle } from "./deckPower";
 import { setCountTurns, useCountTurns } from "./turns";
 import { setTableClock, useTableClock } from "./clock";
 import { TableClock } from "./TableClock";
@@ -270,10 +275,14 @@ export function TableScreen({ game, state, following, onSaved }: {
         <ul className="personal-others" aria-label="Everyone else">
           {state.players.filter((p) => p.seat !== me.seat).map((p) => {
             const a = artFor(p.seat);
+            const power = state.setup.format === "commander" ? parseDeckPower(p.deckPower) : undefined;
             return <li key={p.seat}>
-              <Button className="guest-tile-btn" onClick={() => setSheetSeat(p.seat)} aria-label={`${p.name}, ${p.eliminated ? "out" : `${p.life} life`}. Open`}>
+              <Button className="guest-tile-btn" onClick={() => setSheetSeat(p.seat)} aria-label={`${p.name}, ${p.eliminated ? "out" : `${p.life} life`}${power ? `, ${formatDeckPower(power)}` : ""}. Open`}>
                 <ArtPanel as="span" className={`guest-tile${p.eliminated ? " out" : ""}`} art={a?.art} artist={a?.artist} wash="bottom" credit={false}>
-                  <span className="guest-tile-name">{p.name}</span>
+                  <span className="guest-tile-who">
+                    <span className="guest-tile-name">{p.name}</span>
+                    {power && <span className="guest-tile-note num">{formatDeckPower(power)}</span>}
+                  </span>
                   <b className="num">{p.eliminated ? "Out" : p.life}</b>
                 </ArtPanel>
               </Button>
@@ -404,8 +413,8 @@ export function TableScreen({ game, state, following, onSaved }: {
                 id,
                 startedAt: new Date().toISOString(),
                 ...(match ? { match } : {}),
-                players: seatOrder(state).flatMap((s, i) => state.players.filter((p) => p.seat === s).map((p) => ({ ...p, seat: i }))).map(({ seat, name, memberId, userId, deckVersionId, deckLabel, commanderName, partnerName, colorIdentity, art, artist, partnerArt, partnerArtist }) =>
-                  ({ seat, name, ...(outsider ? {} : { memberId }), userId, deckVersionId, deckLabel, commanderName, partnerName, colorIdentity, art, artist, partnerArt, partnerArtist })),
+                players: seatOrder(state).flatMap((s, i) => state.players.filter((p) => p.seat === s).map((p) => ({ ...p, seat: i }))).map(({ seat, name, memberId, userId, deckVersionId, deckLabel, deckPower, commanderName, partnerName, colorIdentity, art, artist, partnerArt, partnerArtist }) =>
+                  ({ seat, name, ...(outsider ? {} : { memberId }), userId, deckVersionId, deckLabel, deckPower, commanderName, partnerName, colorIdentity, art, artist, partnerArt, partnerArtist })),
               });
               // This device's seat follows its player into the renumbered seats.
               if (ownSeat !== null) {
@@ -679,6 +688,8 @@ export function Panel(props: {
   const loss = lossOf(state, p);
   // Close to a loss (low life, poison or commander damage nearly lethal): the panel's edge glows.
   const danger = dangerOf(state, p);
+  const power = state.setup.format === "commander" ? parseDeckPower(p.deckPower) : undefined;
+  const sub = p.commanderName || (state.setup.format !== "commander" && p.colorIdentity ? identityName(p.colorIdentity) : undefined);
   const commanderGame = state.setup.format === "commander" && state.players.length > 1;
   const attacker = attack ? state.players.find((x) => x.seat === attack.seat) : undefined;
   const attackKey = attack ? (`${attack.seat}${attack.partner ? "b" : ""}` as CommanderKey) : null;
@@ -734,7 +745,7 @@ export function Panel(props: {
       className={`panel${active ? " active" : ""}${out ? " out" : ""}${attack?.seat === p.seat || taking === p.seat ? " attacker" : ""}${art ? " has-art" : ""}${noArt ? " no-art" : ""}${!p.colorIdentity ? " no-identity" : ""}${danger ? ` danger danger-${danger.level} danger-${danger.kind}` : ""}${rearranging ? " is-rearranging" : ""}${isDragSource ? " is-dragging" : ""}${isDropTarget ? " is-drop-target" : ""}${isSelected ? " is-selected" : ""}`}
       style={style}
       data-seat={p.seat}
-      aria-label={`${p.name}, ${p.life} life${danger ? `, ${danger.text}` : ""}`}
+      aria-label={`${p.name}, ${p.life} life${power ? `, ${formatDeckPower(power)}` : ""}${danger ? `, ${danger.text}` : ""}`}
     >
       <div className={`panel-inner${sideways ? " sideways" : ""}${vertical ? " vertical" : ""}${props.hub ? ` hub-${props.hub.side}` : ""}`} style={{ transform: `translate(-50%, -50%) rotate(${rot}deg)`, ...(props.hub ? { "--hub-x": props.hub.x } : {}) } as CSSProperties}>
         {art && partnerArt ? (
@@ -808,7 +819,12 @@ export function Panel(props: {
               <span className="name-text">{p.name}</span>
               {p.colorIdentity && <Pips identity={p.colorIdentity} label={false} />}
             </span>
-            {p.commanderName ? <span className="cmdr">{p.commanderName}</span> : state.setup.format !== "commander" && p.colorIdentity && <span className="cmdr">{identityName(p.colorIdentity)}</span>}
+            {(sub || power) && (
+              <span className="who-sub">
+                {sub && <span className="cmdr">{sub}</span>}
+                {power && <span className="who-power num">{formatDeckPower(power)}</span>}
+              </span>
+            )}
           </Button>
         </div>
         {/* Scryfall asks for the artist and copyright wherever an art crop shows. */}
@@ -1095,6 +1111,8 @@ export function PlayerSheet({ state, seat, onClose, artFor, onAttack, onTake, on
   if (changing) return host ? <EditSeat state={state} seat={seat} onDone={() => setChanging(false)} /> : <ChangeCommander p={p} onDone={() => setChanging(false)} />;
   const art = artFor ? artFor(seat) : showArt && panelArt(p) ? { art: p.art!, artist: p.artist ?? null } : null;
   const partnerArt = artFor?.(seat, true) ?? null;
+  const power = commanderGame ? parseDeckPower(p.deckPower) : undefined;
+  const deckTitle = seatDeckTitle(p);
   const tax = (partner: boolean) => {
     const name = partner ? p.partnerName! : (p.commanderName ?? "Commander");
     const casts = partner ? p.partnerCasts : p.commanderCasts;
@@ -1129,6 +1147,21 @@ export function PlayerSheet({ state, seat, onClose, artFor, onAttack, onTake, on
           <SetLife life={p.life} onSet={(n) => n !== p.life && dispatch({ type: "life", seat, delta: n - p.life })} />
         </span>
       </ArtPanel>
+      {power && (
+        <div className="ps-power">
+          <span className="ps-power-main">
+            <span className="ps-power-label">Deck power</span>
+            <strong className="ps-power-value num">
+              {power.power.toFixed(1)}
+              <span className="ps-power-margin"> ±{power.margin.toFixed(1)}</span>
+            </strong>
+          </span>
+          <span className="ps-power-detail">
+            {deckTitle && <span className="ps-power-deck">{deckTitle}</span>}
+            <span className="small dim">{playsLikeText(power)}{power.label ? `, ${deckPowerLabel(power.label)}` : ""}</span>
+          </span>
+        </div>
+      )}
       <div className="ps-actions">
         <ActionBar as="span" className="ps-actions-row">
           {[-10, -5, 5, 10].map((d) => (
@@ -1319,9 +1352,17 @@ function ChangeCommander({ p, onDone }: { p: PlayerState; onDone: () => void }) 
       partnerArt: draft.partnerName ? draft.partnerArt : undefined,
       partnerArtist: draft.partnerName ? draft.partnerArtist : undefined,
     };
-    // The same commander (a fix to its art or partner) is still the same deck.
-    const sameDeck = pick.commanderName === p.commanderName;
-    dispatch({ type: "seat", seat: p.seat, ...pick, deckVersionId: sameDeck ? p.deckVersionId : undefined, was: { commanderName: p.commanderName, partnerName: p.partnerName } });
+    // The same commanders (an art-only fix) keep the same deck and its power reading.
+    const sameDeck = pick.commanderName === p.commanderName && pick.partnerName === p.partnerName;
+    dispatch({
+      type: "seat",
+      seat: p.seat,
+      ...pick,
+      deckLabel: sameDeck ? p.deckLabel : undefined,
+      deckVersionId: sameDeck ? p.deckVersionId : undefined,
+      deckPower: sameDeck ? parseDeckPower(p.deckPower) : undefined,
+      was: { commanderName: p.commanderName, partnerName: p.partnerName },
+    });
     onDone();
   };
   return (

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FORMATS, formatLabel, identityName, MATCH_LENGTHS, newMatch, wonText, type FunRating, type PlayerSetup, type TableFormat, type TableSetup, type WinCondition, fmtDateTime } from "@yama/core";
+import { FORMATS, formatDeckPower, formatLabel, identityName, MATCH_LENGTHS, newMatch, parseDeckPower, wonText, type DeckPower, type FunRating, type PlayerSetup, type TableFormat, type TableSetup, type WinCondition, fmtDateTime } from "@yama/core";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { api, type DeckSummary, type GameDetail, type GameRow, type Playgroup } from "../api";
@@ -20,6 +20,7 @@ import { localGameRow } from "./recent";
 import { ShowMore } from "../components/Pager";
 import { resolveDraft, type CommanderDraft, type Person } from "./pickers";
 import { availablePeople, deckCommanders, SeatEditor, usePeople } from "./SeatEditor";
+import { seatDeckPower, toDeckPower } from "./deckPower";
 import { gameSummary } from "./history";
 import { formFromGame, seatResults, settleRebuilt } from "./logEdit";
 import { useFormChanges } from "./formChanges";
@@ -159,16 +160,23 @@ export function TableHome() {
           <ol className="ip-rows" aria-label="Choose a player to go back to the table">
             {state.players.map((p) => {
               const art = showArt ? panelArt(p) : null;
+              const power = state.setup.format === "commander" ? parseDeckPower(p.deckPower) : undefined;
               return (
                 <li key={p.seat}>
-                  <Button className="ip-row-btn" onClick={() => navigate("/table/play")} aria-label={`${p.name}, ${p.eliminated ? "out" : `${p.life} life`}. Back to the table`}>
+                  <Button className="ip-row-btn" onClick={() => navigate("/table/play")} aria-label={`${p.name}, ${p.eliminated ? "out" : `${p.life} life`}${power ? `, ${formatDeckPower(power)}` : ""}. Back to the table`}>
                   <ArtPanel as="span" className="ip-row" art={art} artist={p.artist} wash="left" credit={false}>
                     <span className="ip-text">
                       <span className="ip-name">
                         {p.name}
                         {p.colorIdentity && <Pips identity={p.colorIdentity} />}
                       </span>
-                      {p.commanderName && <span className="ip-cmdr">{p.commanderName}</span>}
+                      {(p.commanderName || power) && (
+                        <span className="ip-cmdr">
+                          {p.commanderName}
+                          {p.commanderName && power ? ", " : ""}
+                          {power ? formatDeckPower(power) : ""}
+                        </span>
+                      )}
                     </span>
                     <span className="ip-life num">{p.eliminated ? "Out" : p.life}</span>
                   </ArtPanel>
@@ -340,6 +348,9 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
         userId: me.data?.id,
         deckId: d.id,
         deckVersionId: d.current_version_id ?? undefined,
+        deckLabel: undefined,
+        deckTyped: undefined,
+        deckPower: toDeckPower(d.power),
         commanderName: d.commanders[0] ?? "",
         colorIdentity: d.color_identity,
         art: d.commander_image ?? undefined,
@@ -397,13 +408,26 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
     // Only a Commander game names commanders and Commander decks; a 20-life game left with a
     // seat's last commander would count toward that commander's and deck's results.
     const cmdr = format === "commander";
-    const players: PlayerSetup[] = seatsNow.map((s, i) => ({
+    const resolvedSeats = seatsNow.map((s) => {
+      if (!cmdr) return s;
+      const chosen = s.deckId ? decks.data?.find((d) => d.id === s.deckId) : undefined;
+      if (s.deckId && decks.data && !chosen) {
+        return { ...s, deckId: undefined, deckVersionId: undefined, deckPower: undefined };
+      }
+      return {
+        ...s,
+        deckVersionId: chosen ? (chosen.current_version_id ?? undefined) : s.deckVersionId,
+        deckPower: seatDeckPower(s, decks.data),
+      };
+    });
+    const players: PlayerSetup[] = resolvedSeats.map((s, i) => ({
       seat: i,
       name: s.name.trim() || `Player ${i + 1}`,
       memberId: s.memberId,
       userId: s.userId,
       deckVersionId: cmdr ? s.deckVersionId : undefined,
       deckLabel: (cmdr && seatDeckLabel(s)) || undefined,
+      deckPower: cmdr ? s.deckPower : undefined,
       commanderName: (cmdr && s.commanderName) || undefined,
       partnerName: (cmdr && s.partnerName?.trim()) || undefined,
       // Outside Commander a seat may say its deck's colors (a white-blue draft deck), for its panel.
@@ -422,7 +446,7 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
       players,
       ...(matchOn ? { match: newMatch(crypto.randomUUID(), bestOf) } : {}),
     };
-    writeLastSetup(localStorage, guest ? null : me.data?.id, { seats: seatsNow, groupId, life, format, bestOf, phones, at: new Date().toISOString() });
+    writeLastSetup(localStorage, guest ? null : me.data?.id, { seats: resolvedSeats, groupId, life, format, bestOf, phones, at: new Date().toISOString() });
     const followed = followedTable(me.data?.id ?? null);
     if (followed) forgetTable(me.data?.id ?? null, followed.gameId);
     startGame(setup);
@@ -518,7 +542,7 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
           <ol className="ng-rows" aria-label="Seats, clockwise from you">
             {seats.map((s, i) => (
               <li key={s.draftId}>
-                <SeatRow index={i} seat={s} deckName={seatProps(i).deckName} onOpen={() => setEditing(i)} commander={format === "commander"} />
+                <SeatRow index={i} seat={s} deckName={seatProps(i).deckName} power={format === "commander" ? seatDeckPower(s, decks.data) : undefined} onOpen={() => setEditing(i)} commander={format === "commander"} />
               </li>
             ))}
           </ol>
@@ -664,15 +688,15 @@ function SeatSheetEnd({ next, commander, onDone, onNext }: { next: { index: numb
 }
 
 /** A seat on a phone: the commander art washed from the left, name and commander on it. Opens the seat's fields. */
-function SeatRow({ index, seat, deckName, onOpen, commander = true }: { index: number; seat: SeatDraft; deckName?: string; onOpen: () => void; commander?: boolean }) {
+function SeatRow({ index, seat, deckName, power, onOpen, commander = true }: { index: number; seat: SeatDraft; deckName?: string; power?: DeckPower; onOpen: () => void; commander?: boolean }) {
   const who = seat.name.trim() || `Player ${index + 1}`;
   const cmdr = seat.partnerName ? `${seat.commanderName} and ${seat.partnerName}` : seat.commanderName;
   const what = !commander ? (seat.deckColors ? identityName(seat.deckColors) : "Change player") : seat.commanderName ? (deckName ? `${deckName}, ${cmdr}` : cmdr) : "Pick a commander";
   return (
-    <Button className="seat-row" onClick={onOpen} aria-label={`Seat ${index + 1}: ${who}, ${what}. Change`}>
+    <Button className="seat-row" onClick={onOpen} aria-label={`Seat ${index + 1}: ${who}, ${what}${power ? `, ${formatDeckPower(power)}` : ""}. Change`}>
       <ArtPanel as="span" className="seat-row-art" art={seat.art} artist={seat.artist} wash="left" empty={!seat.commanderName} credit={false}>
         <span className="seat-row-text">
-          <span className="seat-row-n">Seat {index + 1}</span>
+          <span className="seat-row-n">Seat {index + 1}{power ? `, ${formatDeckPower(power)}` : ""}</span>
           <span className="seat-row-name">{who}</span>
           <span className="seat-row-what">{what}</span>
         </span>

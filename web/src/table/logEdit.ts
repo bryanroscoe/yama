@@ -5,6 +5,7 @@ import { FORMATS, noteText, type FunRating, type TableFormat, type WinCondition 
 import type { KnockoutAnswer } from "../components/GameCapture";
 import type { DeckSummary, GameDetail, GameSeat } from "../api";
 import { emptySeat, type SeatDraft } from "./seats";
+import { toDeckPower } from "./deckPower";
 import { localDay } from "./versions";
 
 /** "Tana and Tymna" on the server's label, back into a commander and a partner. */
@@ -110,6 +111,7 @@ export function formFromGame(g: GameDetail, decks: DeckSummary[] = []): LogForm 
         deckLabel: label,
         // A named deck that isn't yours keeps its name while its commander is edited.
         deckTyped: !mine && !!label ? true : undefined,
+        deckPower: mine ? toDeckPower(mine.power) : toDeckPower(s.deck_power),
         commanderName: commander ?? "",
         partnerName: partner,
         colorIdentity: mine?.color_identity ?? "",

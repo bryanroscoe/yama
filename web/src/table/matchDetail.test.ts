@@ -50,4 +50,64 @@ describe("a game's match on its page", () => {
     expect(setupFromServer(g).setup.players.map((p) => p.colorIdentity)).toEqual(["WU", ""]);
     expect(setupFromServer(g).setup.match).toMatchObject({ game: 2, wins: [0, 1] });
   });
+
+  it("carries server deck power into resumed setups and legacy mid-game seat switches", () => {
+    const deckPower = { power: 6.4, margin: 0.7, power_bracket: 3, plays_like: [3, 3] as [number, number], label: "Upgraded" };
+    const plain = {
+      ...game2,
+      id: "g-power",
+      mode: "in_person",
+      playgroup_id: null,
+      format: "commander",
+      starting_life: 40,
+      started_at: "2026-12-14T18:00:00Z",
+      ended_at: null,
+      turns: null,
+      first_seat: null,
+      win_condition: null,
+      events: [],
+      can_continue: true,
+      seats: [
+        seat(0, "Sam", { deck_version_id: "v1", deck_label: "Riders of Rohan", commander_name: "Éowyn, Shieldmaiden", deck_power: deckPower }),
+        seat(1, "Alex", { commander_name: "Atraxa, Praetors' Voice" }),
+      ],
+    } as GameDetail;
+    const rebuilt = setupFromServer(plain);
+    expect(rebuilt.setup.players[0]!.deckPower).toEqual({
+      power: 6.4,
+      margin: 0.7,
+      powerBracket: 3,
+      playsLike: [3, 3],
+      label: "Upgraded",
+    });
+    expect(rebuilt.setup.players[1]!.deckPower).toBeUndefined();
+
+    // A legacy game whose mid-game "seat" event stored deckVersionId without deckPower still recovers
+    // the server's power reading on that final seat event, while leaving the pre-switch setup empty.
+    const switched = {
+      ...plain,
+      events: [
+        {
+          seq: 1,
+          actor_seat: 0,
+          kind: "seat",
+          created_at: "2026-12-14T18:05:00Z",
+          payload: {
+            type: "seat",
+            seat: 0,
+            commanderName: "Éowyn, Shieldmaiden",
+            deckVersionId: "v1",
+            was: { commanderName: "Old Commander" },
+          },
+        },
+      ],
+    } as GameDetail;
+    const rebuiltSwitched = setupFromServer(switched);
+    expect(rebuiltSwitched.setup.players[0]!.deckPower).toBeUndefined();
+    expect(rebuiltSwitched.log[0]!.event).toMatchObject({
+      type: "seat",
+      deckVersionId: "v1",
+      deckPower: { power: 6.4, margin: 0.7, powerBracket: 3, playsLike: [3, 3], label: "Upgraded" },
+    });
+  });
 });
