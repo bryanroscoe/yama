@@ -278,20 +278,57 @@ fn the_bracket_reading_keeps_power_and_the_card_rules_apart() {
     // A tuned list with none: the rules allow Bracket 2, and the margin reaches Bracket 3.
     let tuned = reading(4.6, 0.7, Some(&[]), None, false);
     assert_eq!((tuned.plays_like, tuned.rules, tuned.flags.len()), ([2, 3], Some(2), 0));
-    // Four Game Changers are Bracket 4 by the rules whatever the power.
+    // Four Game Changers (up to six) are Bracket 4 by the rules; seven are Bracket 5 (Unlimited).
     assert_eq!(reading(5.5, 0.7, Some(&names(&["a", "b", "c", "d"])), None, false).rules, Some(4));
+    assert_eq!(reading(5.5, 0.7, Some(&names(&["a", "b", "c", "d", "e", "f"])), None, false).rules, Some(4));
+    assert_eq!(reading(5.5, 0.7, Some(&names(&["a", "b", "c", "d", "e", "f", "g"])), None, false).rules, Some(5));
+    // Even one Permanent Fast Mana Game Changer requires Bracket 4; four require Bracket 5.
+    let fast = reading(5.5, 0.7, Some(&names(&["Ancient Tomb"])), None, false);
+    assert_eq!(fast.rules, Some(4));
+    assert_eq!(fast.flags, ["1 Game Changer (1 Permanent Fast Mana): Ancient Tomb"]);
+    assert_eq!(reading(5.5, 0.7, Some(&names(&["Ancient Tomb", "Chrome Mox", "Mox Opal", "Mox Amber"])), None, false).rules, Some(5));
     // No flags in the card data and no check: the rules can't be read.
     assert_eq!(reading(7.5, 0.7, None, None, false), Reading { plays_like: [3, 4], rules: None, flags: vec![] });
 
-    // A Spellbook check adds what it flags, and its tag can only raise the rules reading.
+    // A Spellbook check adds what it flags: mass land denial is Bracket 5 under December 2026 rules.
     let mut r = check(&serde_json::json!([])).unwrap();
     r.mld = names(&["Ruination"]);
     (r.bracket_tag, r.bracket) = ("R".into(), Some(4));
     let ruined = reading(3.0, 0.7, Some(&[]), Some(&r), false);
-    assert_eq!((ruined.plays_like, ruined.rules), ([2, 2], Some(4)));
+    assert_eq!((ruined.plays_like, ruined.rules), ([2, 2], Some(5)));
     assert_eq!(ruined.flags, ["Mass land denial: Ruination"]);
     (r.bracket_tag, r.bracket) = ("C".into(), Some(2));
     r.mld.clear();
+    // One extra-turn card alone fits Brackets 1-3 (0-1 intentional extra turns); two require Bracket 4.
+    r.extra_turns = names(&["Time Warp"]);
+    let one_turn = reading(3.0, 0.7, Some(&[]), Some(&r), false);
+    assert_eq!(one_turn.rules, Some(2));
+    assert!(one_turn.flags[0].contains("Time Warp"));
+    // When a higher Spellbook tag raises the rules alongside a single extra-turn card, Spellbook's reason is still shown.
+    (r.bracket_tag, r.bracket_label, r.bracket) = ("S".into(), "Spicy", Some(3));
+    let one_turn_spicy = reading(3.0, 0.7, Some(&[]), Some(&r), false);
+    assert_eq!(one_turn_spicy.rules, Some(3));
+    assert!(one_turn_spicy.flags.iter().any(|f| f.contains("Commander Spellbook's estimate: Spicy")));
+    (r.bracket_tag, r.bracket_label, r.bracket) = ("C".into(), "Core", Some(2));
+    r.extra_turns = names(&["Time Warp", "Temporal Manipulation"]);
+    assert_eq!(reading(3.0, 0.7, Some(&[]), Some(&r), false).rules, Some(4));
+    r.extra_turns.clear();
+    // Any definitely two-card combo requires Bracket 4 (even if Spellbook tagged it Spicy / 3).
+    (r.bracket_tag, r.bracket_label, r.bracket) = ("S".into(), "Spicy", Some(3));
+    r.combos = vec![crate::deck_checks::Combo {
+        id: "1".into(),
+        cards: names(&["Exquisite Blood", "Sanguine Bond"]),
+        templates: vec![],
+        results: names(&["Infinite lifeloss"]),
+        definitely_two_card: true,
+        arguably_two_card: true,
+        mana_needed: None,
+        flags: vec![],
+        bracket_tag: Some("S".into()),
+    }];
+    assert_eq!(reading(3.0, 0.7, Some(&[]), Some(&r), false).rules, Some(4));
+    r.combos.clear();
+    (r.bracket_tag, r.bracket) = ("C".into(), Some(2));
     assert_eq!(reading(3.0, 0.7, Some(&names(&["Rhystic Study"])), Some(&r), false).rules, Some(3));
     // A tag raised by something the flags don't list still says whose reading it is.
     (r.bracket_tag, r.bracket_label, r.bracket) = ("S".into(), "Spicy", Some(3));

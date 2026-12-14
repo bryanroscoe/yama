@@ -1045,7 +1045,7 @@ async fn a_shared_deck_page_says_what_the_deck_page_says() {
     let (status, _, body) = page(&app, &format!("/d/{token}")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("Not legal yet"), "a two-card deck isn't legal");
-    assert!(body.contains("Bracket 3 declared") && body.contains("Upgraded"));
+    assert!(body.contains("Bracket 3 declared") && body.contains("Clash"));
     assert!(body.contains("Not checked yet"));
     assert!(body.contains("Deck stats") && body.contains("Mana curve"));
     // Both totals: the list names no printings and the collection isn't shared, so these
@@ -1071,7 +1071,7 @@ async fn a_shared_deck_page_says_what_the_deck_page_says() {
     .unwrap();
     let (_, _, body) = page(&app, &format!("/d/{token}")).await;
     assert!(body.contains("Suggested 3") && body.contains("Why this suggestion?"), "{body}");
-    assert!(body.contains("Game Changers: 1") && body.contains("within bracket 3"));
+    assert!(body.contains("Game Changers: 1") && body.contains("within Bracket 3"));
 }
 
 #[tokio::test]

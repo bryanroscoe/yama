@@ -25,7 +25,7 @@ struct Stored {
 
 impl Stored {
     fn result(self, checked_at: String) -> CheckResult {
-        let (bracket_label, bracket) = bracket_of_tag(&self.bracket_tag);
+        let (bracket_label, bracket) = suggested_bracket(&self.bracket_tag, &self.game_changers, &self.mld, &self.extra_turns, &self.combos);
         CheckResult {
             checked_at,
             bracket_tag: self.bracket_tag,

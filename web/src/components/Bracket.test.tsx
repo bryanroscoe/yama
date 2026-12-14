@@ -13,7 +13,7 @@ describe("bracket suggestions", () => {
     expect(html).toContain("Bracket <b>1</b>");
     expect(html).toContain("Suggested <b>2</b>");
     expect(html).not.toContain("Suggested <b>1</b>");
-    expect(html).toContain("Core starting point");
+    expect(html).toContain("Battlecruiser starting point");
   });
 
   it("keeps the provisional explanation available beside the suggestion and bracket action", () => {
@@ -32,10 +32,14 @@ describe("bracket suggestions", () => {
       <BracketPanel deckId="deck" versionId="v1" declared={null} gameChangers={[]} onCard={() => {}} />
     </QueryClientProvider>);
     const explanation = html.match(/<details class="details-fold"><summary>Why this suggestion\?<\/summary>(.*?)<\/details>/s)?.[1];
-    expect(explanation).toContain("Start with Core (2)");
+    expect(explanation).toContain("Start with Battlecruiser (2)");
     expect(explanation).toContain("never assigns it automatically");
     expect(html).toContain("Your bracket");
     expect(html).toContain("How Yama suggests a bracket");
+    expect(html).toContain("2, Battlecruiser");
+    expect(html).toContain("3, Clash");
+    expect(html).toContain("4, High-Power");
+    expect(html).toContain("5, Unlimited");
     client.clear();
   });
 

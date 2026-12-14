@@ -9,19 +9,10 @@ import { NameList } from "./OnlineSupport";
 import { HelpPopover } from "./HelpPopover";
 import { Details, ErrorText } from "./ui";
 import "./decks.css";
-import { fmtDate } from "@yama/core";
+import { BRACKETS, bracketName, fmtDate, permanentFastManaIn } from "@yama/core";
 import { Button } from "./Button";
 
-/** The Commander brackets, as Wizards names them. */
-export const BRACKETS: { value: number; name: string }[] = [
-  { value: 1, name: "Exhibition" },
-  { value: 2, name: "Core" },
-  { value: 3, name: "Upgraded" },
-  { value: 4, name: "Optimized" },
-  { value: 5, name: "cEDH" },
-];
-
-export const bracketName = (n: number) => BRACKETS.find((b) => b.value === n)?.name ?? "";
+export { BRACKETS, bracketName };
 
 export const SPELLBOOK = "https://commanderspellbook.com/";
 
@@ -41,7 +32,7 @@ export function BracketChips({ declared, estimate }: { declared: number | null |
       {estimate && (
         <span
           className="bracket-chip estimate"
-          title={`${estimateValue(estimate.tag, estimate.bracket).sub(estimate.label)}. ${estimateExplanation(estimate.tag)}${estimate.checked_at ? ` Checked ${fmtDate(estimate.checked_at)}.` : ""}`}
+          title={`${estimateValue(estimate.tag, estimate.bracket).sub(estimate.label)}. ${estimateExplanation(estimate.tag, estimate.bracket)}${estimate.checked_at ? ` Checked ${fmtDate(estimate.checked_at)}.` : ""}`}
         >
           Suggested <b>{estimateValue(estimate.tag, estimate.bracket).value.toLowerCase()}</b>
         </span>
@@ -102,7 +93,7 @@ export function BracketPanel({ deckId, versionId, declared, gameChangers, onCard
   const status = checkStatus(c);
   const shown = r ? estimateValue(r.bracket_tag, r.bracket) : null;
   const power = useDeckAnalysis(deckId, versionId).data?.current ?? null;
-
+  const fastMana = r ? permanentFastManaIn(r.game_changers) : [];
 
   return (
     <section className="deck-panel" aria-labelledby="bracket-head">
@@ -170,7 +161,7 @@ export function BracketPanel({ deckId, versionId, declared, gameChangers, onCard
         <>
           <ul className="flag-list">
             <li>
-              <b>Game Changers: {r.game_changers.length}</b>
+              <b>Game Changers: {r.game_changers.length}{fastMana.length > 0 ? ` (${fastMana.length} Permanent Fast Mana)` : ""}</b>
               {r.game_changers.length > 0 &&
                 (!open && sameNames(r.game_changers, gameChangers) ? (
                   <>, the same cards as Scryfall's list above</>
@@ -214,7 +205,7 @@ export function BracketPanel({ deckId, versionId, declared, gameChangers, onCard
       ) : (
         <p className="note">
           From our card data:{" "}
-          {gameChangers ? gameChangerFloor(gameChangers.length) : "Game Changer flags aren't loaded on this server yet."}
+          {gameChangers ? gameChangerFloor(gameChangers) : "Game Changer flags aren't loaded on this server yet."}
         </p>
       )}
       {c?.enabled && <p className="note">{SENDS_LIST}</p>}
@@ -225,9 +216,9 @@ export function BracketPanel({ deckId, versionId, declared, gameChangers, onCard
 function BracketWhy({ result: r }: { result: DeckCheck["result"] }) {
   return (
     <>
-      <p>{r ? estimateExplanation(r.bracket_tag) : "Yama suggests a starting bracket from the card list. Your declared bracket is what you tell the table, based on the deck's speed, consistency and intended play experience."}</p>
-      {r && <p>{gameChangerFloor(r.game_changers.length)}</p>}
-      {r && <p>Commander Spellbook counts your commander as always available, so it isn't counted as a combo piece. A listed combo doesn't establish how early it wins. Yama uses Core (2) as a provisional starting point when no higher-bracket signals are found.</p>}
+      <p>{r ? estimateExplanation(r.bracket_tag, r.bracket) : "Yama suggests a starting bracket from the card list. Your declared bracket is what you tell the table, based on the deck's speed, consistency and intended play experience."}</p>
+      {r && <p>{gameChangerFloor(r.game_changers)}</p>}
+      {r && <p>Commander Spellbook counts your commander as always available, so it isn't counted as a combo piece. Yama uses Battlecruiser (2) as a provisional starting point when no higher-bracket signals are found.</p>}
     </>
   );
 }
@@ -241,21 +232,21 @@ export function BracketGuide() {
   );
 }
 
-/** How the brackets work, with Wizards' sources. */
+/** How the brackets work, with Wizards' sources (December 14, 2026 update). */
 function BracketGuideText() {
   return (
     <>
-      <p className="note">Game Changers set deck-building limits; they don't measure the whole deck. Intent, speed, consistency, game-ending combos, extra-turn chains and mass land denial also matter.</p>
-      <p className="note">How Yama suggests a bracket: start provisionally at Core (2) when the check finds no higher-bracket signals. One to three Game Changers suggest at least 3; four or more suggest at least 4. Known combos and other flagged effects can raise the suggestion too. Choose Exhibition (1) yourself for a deliberately theme-first deck, or cEDH (5) for a deck built for that competitive metagame. A suggestion never changes your declared bracket.</p>
+      <p className="note">Brackets are baseline pregame expectations, not hard rules or a complete rating. Intent, speed, consistency, Game Changers (grouped into Disruption, Tutors, Resource Advantage, Permanent Fast Mana and Combo Pieces), intentional extra turns, two-card combos and mass land denial all matter.</p>
+      <p className="note">How Yama suggests a bracket: start provisionally at Battlecruiser (2) when the check finds no higher-bracket signals. Up to three non-fast-mana Game Changers suggest at least 3; any Permanent Fast Mana Game Changer, 4 to 6 Game Changers, two-card combos or multiple extra-turn cards suggest at least 4; more than six Game Changers, more than three Permanent Fast Mana Game Changers or mass land denial suggest 5 (Unlimited). Choose Exhibition (1) yourself for a theme-first deck, or Unlimited (5) for a cEDH or no-holds-barred deck under those counts. A suggestion never changes your declared bracket.</p>
       <dl>
-        <div><dt>1, Exhibition</dt><dd>Theme over power. No Game Changers by default; thematic exceptions belong in the pregame conversation. Expect at least nine turns before a win or loss.</dd></div>
-        <div><dt>2, Core</dt><dd>No Game Changers. Straightforward, unoptimized play with visible, disruptable wins. Expect at least eight turns before a win or loss.</dd></div>
-        <div><dt>3, Upgraded</dt><dd>Up to three Game Changers. Strong synergy and interaction. Expect at least six turns before a win or loss.</dd></div>
-        <div><dt>4, Optimized</dt><dd>Unlimited Game Changers. Fast, consistent, efficient play. Expect at least four turns before a win or loss.</dd></div>
-        <div><dt>5, cEDH</dt><dd>Unlimited Game Changers. Built for the competitive Commander metagame; games can end on any turn.</dd></div>
+        <div><dt>1, Exhibition</dt><dd>Theme over power, with flexible format rules guided by the "rule of cool" as agreed upon by the table. No Game Changers, 0 to 1 intentional extra turns, no two-card combos, no mass land denial. Around nine turns of setup before losing.</dd></div>
+        <div><dt>2, Battlecruiser</dt><dd>Low-pressure, proactive play with incremental, telegraphed wins. No Game Changers, 0 to 1 intentional extra turns, no two-card combos, no mass land denial. Around eight turns of setup before losing.</dd></div>
+        <div><dt>3, Clash</dt><dd>Dynamic, splashy play with consistent game plans and regular disruption. Up to three Game Changers (none from Permanent Fast Mana), 0 to 1 intentional extra turns, no two-card combos, no mass land denial. Around seven turns of setup before losing.</dd></div>
+        <div><dt>4, High-Power</dt><dd>Explosive, powerful play with abrupt win conditions. Up to six Game Changers (up to three from Permanent Fast Mana), extra turns and two-card combos allowed, no mass land denial. Around five turns of setup before losing.</dd></div>
+        <div><dt>5, Unlimited</dt><dd>No deck restrictions. Fast, intricate play prioritizing victory; includes cEDH, though not limited to the cEDH metagame. Games can end on any turn.</dd></div>
       </dl>
-      <p className="note">These are play expectations, not a rule that one unusually fast win changes your bracket. Precons aren't automatically bracket 2: Wizards removed that benchmark in October 2025. Farewell became a Game Changer in February 2026, including in stock precons that contain it.</p>
-      <p className="note">Sources, reviewed October 25, 2026: <a href="https://magic.wizards.com/en/formats/commander" target="_blank" rel="noreferrer">Wizards' bracket overview</a>, <a href="https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-october-21-2025" target="_blank" rel="noreferrer">October 2025 update</a> and <a href="https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-february-9-2026" target="_blank" rel="noreferrer">February 2026 update</a>.</p>
+      <p className="note">Sol Ring is intentionally kept off the Game Changers list. Precons aren't automatically Bracket 2 (Wizards removed that benchmark in October 2025). The extra-turn expectation in Brackets 1 to 3 is whether you intend to take more than one additional turn (a single extra-turn card with no recursion plan is generally fine).</p>
+      <p className="note">Sources, reviewed December 14, 2026: <a href="https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-december-14-2026" target="_blank" rel="noreferrer">December 2026 update</a>, <a href="https://magic.wizards.com/en/formats/commander" target="_blank" rel="noreferrer">Wizards' bracket overview</a>, <a href="https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-february-9-2026" target="_blank" rel="noreferrer">February 2026 update</a> and <a href="https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-october-21-2025" target="_blank" rel="noreferrer">October 2025 update</a>.</p>
     </>
   );
 }

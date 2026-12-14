@@ -55,7 +55,7 @@ describe("finding a deck on the Decks list", () => {
     expect(page("/decks?colors=UG")).toMatch(/<div class="deck-index-tools is-open"/);
     expect(html).toContain(">In Precons</span>");
     expect(html).toContain(">In Brews</span>");
-    for (const option of ["All folders", "Brews", "Precons", "No folder", "Any", "3, Upgraded", "None declared"]) {
+    for (const option of ["All folders", "Brews", "Precons", "No folder", "Any", "3, Clash", "None declared"]) {
       expect(html).toContain(`>${option}</option>`);
     }
     // The sort is three choices: one pill track, name pressed.

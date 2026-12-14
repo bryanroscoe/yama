@@ -4,7 +4,7 @@
 // results, every section open. Explanations sit behind one "?" per section.
 
 import { useQuery } from "@tanstack/react-query";
-import { count, deckStats, MANA, fmtDate, percent } from "@yama/core";
+import { count, deckStats, MANA, fmtDate, percent, permanentFastManaIn } from "@yama/core";
 import { useMemo, useState } from "react";
 import { api, type AnalysisSummary, type CommanderRecord, type DeckSummary, type Combo, type DeckAnalysis, type DeckAnalysisView, type DeckEntry, type DeckView } from "../api";
 import { BracketPanel, SPELLBOOK, useDeckCheck } from "../components/Bracket";
@@ -293,7 +293,7 @@ function PowerHelp({ analysis: a, unsaved = false }: { analysis: DeckAnalysis; u
       <p>A land's points are its quality for this deck's colors. Points are per copy; every copy counts. Combos Commander Spellbook found add to Threats.</p>
       <p>{a.description}</p>
       <p>{confidenceText(a, unsaved)}</p>
-      <p>"Plays like" is the bracket whose usual power range holds the score, give or take the margin. Wizards' card rules are a separate question: Game Changers, mass land denial and early combos can put a list in a higher bracket than it plays like, and the deck's Bracket panel lists them.</p>
+      <p>"Plays like" is the bracket whose usual power range holds the score, give or take the margin. Wizards' card rules are a separate question: Game Changers (including Permanent Fast Mana), two-card combos, multiple extra turns and mass land denial can put a list in a higher bracket than it plays like, and the deck's Bracket panel lists them.</p>
       <p>Your declared bracket is still yours to choose: intent and the table matter more than a score. Other sites use their own formulas.</p>
       {a.unknown_cards.length > 0 && <p>Not counted: {a.unknown_cards.join(", ")}.</p>}
     </>
@@ -520,18 +520,19 @@ function CombosSection({ deckId, versionId, images, inDeck, onCard }: { deckId: 
 /* ── Game Changers, Reserve List, online play, history ───────────────── */
 
 export function FlagsSection({ deck: d, onCard }: { deck: Pick<DeckView, "game_changers" | "game_changers_as_of" | "reserved_list" | "reserved_list_as_of">; onCard: OnCard }) {
+  const fastMana = d.game_changers ? permanentFastManaIn(d.game_changers).length : 0;
   return (
     <section className="stats-panel stats-flags" aria-labelledby="stats-flags-h">
       <span className="stats-title">
         <h2 id="stats-flags-h" className="stats-h">Game Changers and Reserve List</h2>
         <HelpPopover label="Game Changers and Reserve List">
-          <p>Game Changers are Wizards' list of cards that set a deck's bracket floor. The Reserve List is cards Wizards has promised never to reprint: it says a card is scarce, not that it's strong, so the power level leaves it out.</p>
+          <p>Game Changers are Wizards' list of cards that set baseline bracket expectations (grouped into Disruption, Tutors, Resource Advantage, Permanent Fast Mana and Combo Pieces). The Reserve List is cards Wizards has promised never to reprint: it says a card is scarce, not that it's strong, so the power level leaves it out.</p>
         </HelpPopover>
       </span>
       <div className="flag-cols">
         <div>
           <span className="stats-head-line">
-            <b>Game Changers {d.game_changers ? d.game_changers.length : ""}</b>
+            <b>Game Changers {d.game_changers ? `${d.game_changers.length}${fastMana > 0 ? ` (${fastMana} Permanent Fast Mana)` : ""}` : ""}</b>
             {d.game_changers_as_of && <span className="dim small">Scryfall, {fmtDate(d.game_changers_as_of)}</span>}
           </span>
           {d.game_changers == null ? <span className="dim">Not checked yet</span> : d.game_changers.length > 0 ? <span className="names"><NameList names={d.game_changers} onCard={onCard} /></span> : <span className="dim">None</span>}

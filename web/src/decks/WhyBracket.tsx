@@ -12,7 +12,7 @@ import { DeclareBracket } from "../components/DeclareBracket";
 import { gameChangerFloor, SENDS_LIST } from "../components/deckCheck";
 import { CardHover } from "../components/CardRef";
 import { HelpPopover } from "../components/HelpPopover";
-import { fmtDate } from "@yama/core";
+import { fmtDate, gameChangerCategory, permanentFastManaIn } from "@yama/core";
 import { Button } from "../components/ui";
 
 /** The Game Changers at the bracket shown: the list's own, minus any the swap bag takes out. */
@@ -76,7 +76,9 @@ export function WhyBracketPanel({
   children?: ReactNode;
 }) {
   const gcs = gameChangersAt(deck.game_changers, outAt);
-  const kept = gcs.filter((g) => !g.out).length;
+  const keptNames = gcs.filter((g) => !g.out).map((g) => g.name);
+  const kept = keptNames.length;
+  const keptFastMana = permanentFastManaIn(keptNames).length;
   const twoCard = r?.combos.filter((x) => x.definitely_two_card) ?? [];
   const reserved = deck.reserved_list ?? null;
   const proxied = new Set(deck.cards.filter((e) => e.proxies > 0 && e.owned === 0).map((e) => e.name));
@@ -95,7 +97,7 @@ export function WhyBracketPanel({
       <span className="why-bracket-title">
         <h2 id="why-bracket-head">{shown != null ? `Why Bracket ${shown}` : "Why this bracket"}</h2>
         <HelpPopover label="brackets">
-          <p>{deck.game_changers ? gameChangerFloor(kept) : "Game Changer flags aren't loaded on this server yet."}</p>
+          <p>{deck.game_changers ? gameChangerFloor(keptNames) : "Game Changer flags aren't loaded on this server yet."}</p>
           <p>
             {[
               deck.game_changers_as_of ? `Game Changers: Scryfall, ${fmtDate(deck.game_changers_as_of)}` : null,
@@ -122,17 +124,21 @@ export function WhyBracketPanel({
         )}
         <div>
           <dt>Game Changers</dt>
-          <dd>{deck.game_changers ? n(kept) : "Not checked yet"}</dd>
+          <dd>{deck.game_changers ? (keptFastMana > 0 ? `${kept}, ${keptFastMana} Permanent Fast Mana` : n(kept)) : "Not checked yet"}</dd>
         </div>
         {gcs.length > 0 && (
           <ul className="why-bracket-chips" aria-label="Game Changers">
-            {gcs.map((g) => (
-              <li key={g.name}>
-                <Button className={g.out ? "out" : ""} onClick={() => onCard(g.name)} aria-label={g.out ? `${g.name}, out at Bracket ${at}` : g.name}>
-                  <CardHover name={g.name} image={imageOf(g.name)} />
-                </Button>
-              </li>
-            ))}
+            {gcs.map((g) => {
+              const cat = gameChangerCategory(g.name);
+              const label = g.out ? `${g.name}, out at Bracket ${at}` : cat ? `${g.name}, ${cat}` : g.name;
+              return (
+                <li key={g.name}>
+                  <Button className={g.out ? "out" : ""} onClick={() => onCard(g.name)} title={cat ?? undefined} aria-label={label}>
+                    <CardHover name={g.name} image={imageOf(g.name)} />
+                  </Button>
+                </li>
+              );
+            })}
           </ul>
         )}
         <div>
