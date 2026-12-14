@@ -65,15 +65,20 @@ export async function reconcileRestoredSeat(
   }
   const chosen = decks.find((d) => d.id === seat.deckId);
   if (!chosen) {
-    return { ...seat, deckId: undefined, deckVersionId: undefined, deckPower: undefined };
+    return { ...seat, deckId: undefined, deckVersionId: undefined, deckPower: undefined, commanderChoices: undefined };
   }
   const versionChanged = chosen.current_version_id !== seat.deckVersionId;
   const savedCmdrs = [seat.commanderName, seat.partnerName].map((n) => n?.trim() ?? "").filter(Boolean);
+  const prevChoices = seat.commanderChoices ?? [];
+  const choicesChanged =
+    versionChanged &&
+    (prevChoices.length !== (chosen.commanders.length > 1 ? chosen.commanders.length : 0) ||
+      (chosen.commanders.length > 1 && chosen.commanders.some((c, i) => prevChoices[i] !== c)));
   const commandersChanged =
     versionChanged &&
     (savedCmdrs.length === 0 ||
       !savedCmdrs.every((n) => chosen.commanders.includes(n)) ||
-      (chosen.commanders.length === 2 && savedCmdrs.length === 1 && !seat.commanderChoices?.length));
+      (chosen.commanders.length === 2 && savedCmdrs.length === 1 && !prevChoices.length));
 
   let cmdrPatch: Partial<SeatDraft> = {};
   if (commandersChanged) {
@@ -93,6 +98,16 @@ export async function reconcileRestoredSeat(
       artist: chosen.commander_artist ?? undefined,
       commanderChoices: chosen.commanders.length > 1 ? chosen.commanders : undefined,
     };
+  } else if (choicesChanged) {
+    const resolved = chosen.commanders.length > 1 ? await resolveCommanders(chosen) : null;
+    if (resolved?.partnerName) {
+      cmdrPatch = resolved;
+    } else {
+      cmdrPatch = {
+        colorIdentity: chosen.color_identity,
+        commanderChoices: chosen.commanders.length > 1 ? chosen.commanders : undefined,
+      };
+    }
   } else if (versionChanged) {
     cmdrPatch = { colorIdentity: chosen.color_identity };
   }

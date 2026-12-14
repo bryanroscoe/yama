@@ -605,5 +605,66 @@ mod tests {
         assert_eq!(p_seats[1]["deck_power"]["power"], precon_row["power"]["power"], "stock precon restores its exact power on resume");
         assert!(p_seats[2].get("precon_id").is_none(), "unknown precon_id is dropped");
         assert!(p_seats[2].get("deck_power").is_none());
+
+        // 6. Retry equivalence after account deletion scrubs a "seat" event:
+        // Bob hosts a game in the playgroup where Alice switched to her private deck; Alice's
+        // account is then deleted (scrubbing deckVersionId & deckPower from the retained event).
+        // Bob's phone retrying the original upload must succeed (not 409), while a genuinely
+        // different event at the same seq still fails with 409, and a late upload referencing
+        // the deleted version is stored scrubbed.
+        let retry_game = "33333333-3333-4333-8333-333333333333";
+        let seat_ev = json!({
+            "seq": 1,
+            "actor_seat": 1,
+            "kind": "seat",
+            "created_at": "2026-12-14T19:00:00Z",
+            "payload": {
+                "type": "seat",
+                "seat": 1,
+                "commanderName": "Test Legend",
+                "deckVersionId": priv_version,
+                "deckPower": { "power": 7.5, "margin": 0.7, "powerBracket": 3, "playsLike": [3, 3], "label": "Upgraded" }
+            }
+        });
+        let (s, r_created) = send(&app, Method::POST, "/api/games", Some(&bob_token), Some(json!({
+            "id": retry_game,
+            "playgroup_id": "pg1",
+            "seats": [
+                { "seat": 0, "member_id": "m-bob", "commander_name": "Test Legend" },
+                { "seat": 1, "member_id": "m-alice", "commander_name": "Test Legend" }
+            ],
+            "events": [seat_ev]
+        }))).await;
+        assert_eq!(s, StatusCode::OK, "{r_created}");
+
+        let mut tx = pool.begin().await.unwrap();
+        crate::admin::delete::delete_rows(&mut tx, &alice).await.unwrap();
+        tx.commit().await.unwrap();
+
+        // Exact retry of the original seat event succeeds after scrubbing.
+        let (s, retry_ok) = send(&app, Method::POST, &format!("/api/games/{retry_game}/events"), Some(&bob_token), Some(json!([seat_ev]))).await;
+        assert_eq!(s, StatusCode::OK, "retrying scrubbed seat event must succeed: {retry_ok}");
+
+        // A genuinely different seat event at seq 1 is still rejected with 409.
+        let mut altered = seat_ev.clone();
+        altered["payload"]["commanderName"] = json!("Different Commander");
+        let (s, _) = send(&app, Method::POST, &format!("/api/games/{retry_game}/events"), Some(&bob_token), Some(json!([altered]))).await;
+        assert_eq!(s, StatusCode::CONFLICT);
+
+        // A late-arriving seat event at seq 2 referencing the deleted version is stored scrubbed.
+        let mut late_ev = seat_ev.clone();
+        late_ev["seq"] = json!(2);
+        let (s, late_ok) = send(&app, Method::POST, &format!("/api/games/{retry_game}/events"), Some(&bob_token), Some(json!([late_ev]))).await;
+        assert_eq!(s, StatusCode::OK, "{late_ok}");
+        let stored_payloads: Vec<String> = sqlx::query_scalar("SELECT payload FROM game_events WHERE game_id = ? ORDER BY seq")
+            .bind(retry_game)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        for raw in stored_payloads {
+            let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            assert!(v.get("deckVersionId").is_none(), "deleted deckVersionId must be scrubbed: {v}");
+            assert!(v.get("deckPower").is_none(), "deleted deckPower must be scrubbed: {v}");
+        }
     }
 }

@@ -350,17 +350,33 @@ async fn scrub_game_history(tx: &mut Transaction<'_, Sqlite>, id: &str) -> AppRe
     .await?;
     for (game, seq, payload) in seat_events {
         let Ok(mut e) = serde_json::from_str::<serde_json::Value>(&payload) else { continue };
-        let Some(obj) = e.as_object_mut() else { continue };
-        obj.remove("deckVersionId");
-        obj.remove("deckPower");
-        sqlx::query("UPDATE game_events SET payload = ? WHERE game_id = ? AND seq = ?")
-            .bind(e.to_string())
-            .bind(&game)
-            .bind(seq)
-            .execute(&mut **tx)
-            .await?;
+        if scrub_deleted_deck(&mut e) {
+            sqlx::query("UPDATE game_events SET payload = ? WHERE game_id = ? AND seq = ?")
+                .bind(e.to_string())
+                .bind(&game)
+                .bind(seq)
+                .execute(&mut **tx)
+                .await?;
+        }
     }
     Ok(())
+}
+
+/// Remove a deleted deck version's id and power reading from one "seat" event (`scrub_game_history`
+/// and late-arriving offline uploads in `games::insert_events`). Returns whether anything changed.
+pub fn scrub_deleted_deck(payload: &mut serde_json::Value) -> bool {
+    let Some(obj) = payload.as_object_mut() else { return false };
+    let v = obj.remove("deckVersionId").is_some();
+    let p = obj.remove("deckPower").is_some();
+    v || p
+}
+
+/// Whether `stored` is the "seat" event `sent` after a deck/account deletion scrubbed its
+/// `deckVersionId` and `deckPower` (`scrub_game_history`). Caller must first verify that `sent`'s
+/// `deckVersionId` no longer exists; every other field must match `stored` exactly.
+pub fn is_scrubbed_seat_event(stored: &serde_json::Value, sent: &serde_json::Value) -> bool {
+    let mut normalized = sent.clone();
+    scrub_deleted_deck(&mut normalized) && &normalized == stored
 }
 
 /// Take deleted accounts out of one "player" event: one it seats (`userId`) loses the tie and its

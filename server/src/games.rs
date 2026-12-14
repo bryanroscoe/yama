@@ -57,9 +57,10 @@ pub struct Seat {
     #[sqlx(default)]
     #[serde(default)]
     pub colors: Option<String>,
-    /// Computed 1-10 power reading for this seat's recorded `deck_version_id`, populated only on
-    /// `GET /api/games/{id}` and only when the caller owns the deck or that exact version is
-    /// currently public. Never read from client input on writes.
+    /// Computed 1-10 power reading for this seat's recorded `deck_version_id` or stock `precon_id`,
+    /// populated only on `GET /api/games/{id}` (and for `deck_version_id`, only when the caller owns
+    /// the deck or that exact version is currently public on an enabled account with a handle).
+    /// Never read from client input on writes.
     #[sqlx(skip)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deck_power: Option<crate::analysis::summary::PowerSummary>,
@@ -681,18 +682,30 @@ async fn departed_accounts(tx: &mut sqlx::SqliteConnection, payload: &serde_json
     Ok(gone)
 }
 
+/// Whether a "seat" event references a `deckVersionId` that no longer exists (the deck or its
+/// owner's account was deleted since the phone recorded the event).
+async fn missing_deck_version(tx: &mut sqlx::SqliteConnection, payload: &serde_json::Value) -> AppResult<bool> {
+    let Some(id) = payload.get("deckVersionId").and_then(|v| v.as_str()) else {
+        return Ok(false);
+    };
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM deck_versions WHERE id = ?)").bind(id).fetch_one(&mut *tx).await?;
+    Ok(!exists)
+}
+
 async fn insert_events(tx: &mut sqlx::SqliteConnection, game: &str, events: &[Event]) -> AppResult<u64> {
     check_history_write(&mut *tx, game).await?;
     let mut n = 0;
     for e in events {
-        // A "player" event recorded before the account it names was deleted, arriving after:
-        // stored as the deletion would have left it (admin/delete.rs).
+        // A "player" or "seat" event recorded before an account or deck it names was deleted,
+        // arriving after: stored as the deletion would have left it (admin/delete.rs).
         let mut payload = e.payload.clone();
         if e.kind == "player" {
             let gone = departed_accounts(&mut *tx, &e.payload).await?;
             if !gone.is_empty() {
                 crate::admin::delete::scrub_departed(&mut payload, &|id: &str| gone.contains(id));
             }
+        } else if e.kind == "seat" && missing_deck_version(&mut *tx, &e.payload).await? {
+            crate::admin::delete::scrub_deleted_deck(&mut payload);
         }
         let added = sqlx::query(
             "INSERT INTO game_events (game_id, seq, actor_seat, kind, payload, created_at) VALUES (?,?,?,?,?,?)
@@ -727,6 +740,11 @@ async fn insert_events(tx: &mut sqlx::SqliteConnection, game: &str, events: &[Ev
             {
                 let gone = departed_accounts(&mut *tx, &e.payload).await?;
                 same = crate::admin::delete::is_scrubbed_player_event(stored, &e.payload, &|id: &str| gone.contains(id));
+            } else if !same && kind == "seat" && kind == e.kind && e.created_at.as_ref().is_none_or(|t| *t == created_at)
+                && let Some(stored) = &stored
+                && missing_deck_version(&mut *tx, &e.payload).await?
+            {
+                same = crate::admin::delete::is_scrubbed_seat_event(stored, &e.payload);
             }
             if !same {
                 return Err(AppError::Conflict(
