@@ -130,7 +130,7 @@ async fn log_lines(pool: &SqlitePool, owner: &str, project: Option<&str>, limit:
         let mode = match e["mode"].as_str() {
             Some("duplex") => "fronts and backs",
             Some("backs") => "backs",
-            Some("alignment") => "the duplex alignment test",
+            Some("alignment") => "a duplex test sheet",
             _ => "fronts",
         };
         let _ = write!(out, "- {}: {} of \"{}\", {} sheets, {} cards", e["printed_at"].as_str().unwrap_or(""), mode, e["project_name"].as_str().unwrap_or(""), e["sheets"], e["cards"]);
@@ -533,7 +533,7 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     {
         return Err(AppError::bad("print_outcome: good or reprint"));
     }
-    // The print noted on: the one named, else the project's newest (the alignment test aside).
+    // The print noted on: the one named, else the project's newest (duplex test sheets aside).
     let entry = if print_note.is_some() || print_outcome.is_some() || cut.is_some() {
         let wanted = arg::opt_text(args, "print", 64)?;
         let found: Option<(String, String, String)> = sqlx::query_as(
@@ -713,7 +713,7 @@ mod tests {
                 .await
                 .unwrap();
         }
-        // On the newest print, not the alignment test; sent twice (a retry), noted once.
+        // On the newest print, not the duplex test sheet; sent twice (a retry), noted once.
         let (err, said) = call(&app, &a_key, "update_print_project", cut.clone()).await;
         assert!(!err && said.contains("blade 4, force 25, speed 4, passes not noted; went through only in places"), "{said}");
         assert!(said.contains("print-new-0001"), "{said}");

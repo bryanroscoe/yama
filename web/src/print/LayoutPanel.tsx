@@ -39,13 +39,12 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import { useState, type ReactNode } from "react";
 import { HelpPopover } from "../components/HelpPopover";
 import { BackGauges } from "./BackGauges";
+import { CalibrationReader } from "./CalibrationReader";
 import { ActionBar, Button, CheckRow, Details, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
-import { saveFile } from "../download";
 import { defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, type Profile } from "./api";
 import { matchingProfile } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
 import { newLineId } from "./fill";
-import { alignmentPdf } from "./render";
 import { ScmSteps } from "./ScmSteps";
 
 /** Shared mutation key so ProfileBar and Profiles never send overlapping profile writes. */
@@ -766,7 +765,10 @@ export function LayoutPanel({
                     By hand: print the fronts, hold Page 1 right-side up, turn it left-to-right so the blank side faces you, and drop the bottom (arrow) end straight into the rear
                     feed first. A landscape layout prints on portrait pages, as the paper feeds.
                   </p>
-                  <p>Print the alignment test and hold it to a light: the gap between the crosses is what to enter in Backs right, Backs down and Turn the backs.</p>
+                  <p>
+                    Print the calibration sheet on plain paper, fed as you feed the cards, and hold it to a light from the back: type where each dark line crosses its scale, and
+                    Yama works out one turn and one move of the whole back page for Turn the backs, Backs right and Backs down.
+                  </p>
                   <p>
                     Or print the skew gauges on a real sheet: after cutting, type where each cut landed on its ruler, and Yama works out those three numbers from how far the backs
                     were turned and shifted.
@@ -804,11 +806,7 @@ export function LayoutPanel({
               <Num label="Backs down" value={s.backOffsetY} onChange={field("backOffsetY")} min={-50} max={50} step={0.1} />
             </div>
             <Num label="Turn the backs (clockwise)" value={s.backRotate} onChange={field("backRotate")} min={-3} max={3} step={0.05} unit="°" />
-            <ActionBar>
-              <Button size="small" disabled={!!g.backProblem} onClick={() => void saveFile(alignmentPdf(s), "Duplex alignment test.pdf")}>
-                Duplex alignment test (PDF)
-              </Button>
-            </ActionBar>
+            <CalibrationReader settings={s} onApply={(next) => set((x) => ({ ...x, ...next }))} />
             <BackGauges settings={s} onToggle={field("backGauges")} onApply={(next) => set((x) => ({ ...x, ...next }))} />
             <hr className="pp-rule" />
             <Segmented
