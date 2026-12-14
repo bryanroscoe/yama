@@ -290,15 +290,27 @@ export function useSeatRearrange(options: UseSeatRearrangeOptions): SeatRearrang
     const onMove = (ev: PointerEvent) => handleMove(ev.pointerId, ev.clientX, ev.clientY);
     const onUp = (ev: PointerEvent) => handleUp(ev.pointerId, ev.clientX, ev.clientY);
     const onCancel = (ev: PointerEvent) => handleCancel(ev.pointerId);
+    const onBlur = () => {
+      if (!gestureRef.current) return;
+      clearGesture();
+      setDrag(null);
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) onBlur();
+    };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVisibilityChange);
     windowCleanupRef.current = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [handleCancel, handleMove, handleUp]);
+  }, [clearGesture, handleCancel, handleMove, handleUp]);
 
   const unlock = useCallback(() => {
     clearGesture();

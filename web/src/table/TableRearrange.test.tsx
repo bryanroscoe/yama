@@ -577,4 +577,47 @@ describe("rearranging seats directly on the table", () => {
     });
     expect(events).toEqual([]);
   });
+
+  it("cancels an active seat drag on window blur so returning and clicking another seat does not swap", () => {
+    const events: TableEvent[] = [];
+    act(() => root.render(<Harness onEvent={(e) => events.push(e)} />));
+    act(() => findButton("Move seats")!.click());
+    mockPanelRects();
+
+    const surface0 = surfaceFor(0)!;
+    const surface2 = surfaceFor(2)!;
+    // Simulate capture unavailable, start dragging seat 0, then lose window focus.
+    surface0.setPointerCapture = undefined as unknown as typeof surface0.setPointerCapture;
+    act(() => {
+      surface0.dispatchEvent(makePointer("pointerdown", { clientX: 90, clientY: 380, pointerId: 71 }));
+      window.dispatchEvent(makePointer("pointermove", { clientX: 260, clientY: 120, pointerId: 71 }));
+    });
+    expect(document.querySelector(".seat-drag-ghost")).toBeTruthy();
+
+    act(() => {
+      window.dispatchEvent(new Event("blur"));
+    });
+    expect(document.querySelector(".seat-drag-ghost")).toBeNull();
+
+    // Returning and clicking seat 2 (same or different pointerId) selects seat 2 instead of swapping 0 and 2.
+    act(() => {
+      surface2.dispatchEvent(makePointer("pointerdown", { clientX: 280, clientY: 120, pointerId: 71 }));
+      surface2.dispatchEvent(makePointer("pointerup", { clientX: 280, clientY: 120, pointerId: 71 }));
+      surface2.click();
+    });
+    expect(events).toEqual([]);
+    expect(panelFor(2)!.classList.contains("is-selected")).toBe(true);
+  });
+
+  it("cancels a pending name long-press when the window loses focus", () => {
+    vi.useFakeTimers();
+    act(() => root.render(<Harness onEvent={() => {}} />));
+    act(() => {
+      whoFor(0)!.dispatchEvent(makePointer("pointerdown", { clientX: 90, clientY: 460, pointerId: 72 }));
+      vi.advanceTimersByTime(200);
+      window.dispatchEvent(new Event("blur"));
+      vi.advanceTimersByTime(500);
+    });
+    expect(document.querySelector(".table.rearranging")).toBeNull();
+  });
 });
