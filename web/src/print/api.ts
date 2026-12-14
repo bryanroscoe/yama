@@ -1,7 +1,7 @@
 // The print project endpoints (server/src/print.rs) and MPC Autofill's image search
 // (server/src/mpc.rs, through the server: mpcfill.com sends no CORS headers).
 import type { MpcImage } from "@yama/core/plan";
-import type { ImageRef, PrintProject } from "@yama/core/print";
+import type { CalibrationRecord, ImageRef, PrintProject } from "@yama/core/print";
 import { api } from "../api";
 
 export type Visibility = "private" | "link" | "public";
@@ -74,6 +74,8 @@ export interface Profile {
   notes: string;
   default: boolean;
   settings: unknown;
+  /** Every calibration sheet read for this printer and paper (core cleanCalibrationLog reads it). */
+  calibration_log?: unknown;
   created_at: string;
   updated_at: string;
 }
@@ -82,6 +84,12 @@ export const profilesKey = ["print-profiles"] as const;
 export const listProfiles = (signal?: AbortSignal) => api<{ profiles: Profile[]; max: number }>("/api/print/profiles", { signal });
 export const putProfile = (id: string, p: { name: string; printer: string; paper: string; notes: string; default: boolean; settings: unknown }) =>
   api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "PUT", json: p });
+/** Adds a calibration sheet to a profile's log (once per record id). */
+export const addCalibration = (id: string, record: CalibrationRecord) =>
+  api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}/calibration`, { method: "POST", json: { record } });
+/** Replaces a profile's calibration log. */
+export const setCalibrationLog = (id: string, log: CalibrationRecord[]) =>
+  api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}/calibration`, { method: "PUT", json: { log } });
 export const deleteProfile = (id: string) => api<{ deleted: string }>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "DELETE" });
 
 // ── the print log ───────────────────────────────────────────────────────────

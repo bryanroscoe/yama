@@ -4,6 +4,7 @@
 import {
   alphaBandWords,
   CARD_SIZES,
+  cleanCalibrationLog,
   cleanSettings,
   DEFAULT_SETTINGS,
   DPIS,
@@ -27,6 +28,7 @@ import {
   slotsInAlphaBands,
   UPSCALE_WORDS,
   upscaleFor,
+  type CalibrationRecord,
   type CardSize,
   type ImageOrder,
   type PageSize,
@@ -41,7 +43,7 @@ import { HelpPopover } from "../components/HelpPopover";
 import { BackGauges } from "./BackGauges";
 import { CalibrationReader } from "./CalibrationReader";
 import { ActionBar, Button, CheckRow, Details, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
-import { defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, type Profile } from "./api";
+import { addCalibration, defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, setCalibrationLog, type Profile } from "./api";
 import { matchingProfile } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
 import { newLineId } from "./fill";
@@ -431,6 +433,34 @@ function CutSettings({ settings: s, set }: { settings: PrintSettings; set: Updat
 }
 
 /**
+ * The calibration reader with the log of the profile this project uses (the one it last applied,
+ * else the default): calibration belongs to the printer, so the log is the profile's, written
+ * straight to it, never kept in the project.
+ */
+function ProfileCalibration({ settings: s, ...rest }: Omit<Parameters<typeof CalibrationReader>[0], "log" | "onRecord" | "onSetLog">) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
+  const profiles = q.data?.profiles ?? [];
+  const profile = profiles.find((p) => p.id === s.profileId) ?? profiles.find((p) => p.default) ?? null;
+  const saved = (p: Profile) => qc.setQueryData<{ profiles: Profile[]; max: number }>(profilesKey, (old) => old && { ...old, profiles: old.profiles.map((x) => (x.id === p.id ? p : x)) });
+  const add = useMutation({ mutationFn: (r: CalibrationRecord) => addCalibration(profile!.id, r), onSuccess: saved });
+  const replace = useMutation({ mutationFn: (log: CalibrationRecord[]) => setCalibrationLog(profile!.id, log), onSuccess: saved });
+  return (
+    <>
+      <CalibrationReader
+        settings={s}
+        {...rest}
+        log={q.isPending ? undefined : profile ? { profile: profile.name, records: cleanCalibrationLog(profile.calibration_log) } : null}
+        onRecord={(r) => add.mutate(r)}
+        onSetLog={(log) => replace.mutate(log)}
+        newId={newProfileId}
+      />
+      {!!(add.error || replace.error) && <ErrorText error={add.error ?? replace.error} small />}
+    </>
+  );
+}
+
+/**
  * Which profile this project's settings follow, at the top of the layout (Bryan, 8 Dec 2026: his
  * changes never reached his profile, and "Need to be able to set the default back easily"): the
  * one it matches, or what it was changed from, with the changes saved into that profile or put
@@ -806,7 +836,7 @@ export function LayoutPanel({
               <Num label="Backs down" value={s.backOffsetY} onChange={field("backOffsetY")} min={-50} max={50} step={0.1} />
             </div>
             <Num label="Turn the backs (clockwise)" value={s.backRotate} onChange={field("backRotate")} min={-3} max={3} step={0.05} unit="°" />
-            <CalibrationReader settings={s} onToggle={field("calibrationCorrected")} onApply={(next) => set((x) => ({ ...x, ...next }))} />
+            <ProfileCalibration settings={s} onToggle={field("calibrationCorrected")} onApply={(next) => set((x) => ({ ...x, ...next }))} />
             <BackGauges settings={s} onToggle={field("backGauges")} onApply={(next) => set((x) => ({ ...x, ...next }))} />
             <hr className="pp-rule" />
             <Segmented

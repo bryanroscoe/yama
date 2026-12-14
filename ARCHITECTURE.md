@@ -890,6 +890,15 @@ reliability". The ordinary 8-card Letter sheet, which leaves 0.66 mm before the 
   measure the printer from scratch, and the reader works from whichever it was printed with
   (`calibrationBase`: the current settings, or 0). Like the skew-gauge switch it is the project's
   own, not a printer's, so it is never saved into a print profile and is ignored when matching one.
+- The calibration log lives on the print profile (14 Dec 2026, Bryan: "Let's make sure Yama knows
+  about these ratings"; after Card Maker's log, which keeps it per card). Calibration belongs to the
+  printer, so each profile has its own `calibration_log` column (migration 0122), not a setting:
+  a project's settings never hold it, so saving them into a profile, "My defaults" or a new project
+  can't clear or copy it, and a shared project can't show it. The page adds and edits sheets with
+  `POST`/`PUT /api/print/profiles/{id}/calibration`; the MCP reads it with `get_print_profiles`
+  and adds a sheet with `record_print_calibration` (direct save, `op_id` for a retry), optionally
+  setting the profile's back alignment to the log's average. The average is what to use: the
+  ET-8550's rear slot lands each sheet about ±0.5 mm differently, so one sheet over-corrects.
 - A redrawn picture is saved at JPEG 100 by default, as SCM saves (Bryan: "make sure it's at 100
   now not 95"), with 92 kept as a smaller choice. MPC Autofill's JPEGs that need nothing still go in
   as they are.

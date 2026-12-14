@@ -285,6 +285,74 @@ export interface PrintSettings {
   cardBack: string | null;
 }
 
+/** Back settings as a calibration sheet reads them: Turn the backs, Backs right and Backs down. */
+export interface BackFit {
+  backRotate: number;
+  backOffsetX: number;
+  backOffsetY: number;
+}
+
+/**
+ * One calibration sheet as read, kept in its print profile's calibration log (calibration belongs
+ * to the printer, not a project). After Card Maker's log (14 Dec 2026): hand feeding lands each
+ * sheet a little differently, so the settings to use are the average of several sheets, not the last.
+ */
+export interface CalibrationRecord {
+  /** The record's own id (made by the client, or from an assistant's op_id), so a retry adds it once. */
+  id?: string;
+  /** The day it was read, YYYY-MM-DD. */
+  date: string;
+  /** What its back was printed with (all 0 on a raw sheet), and whether the corrections were on. */
+  printedWith: BackFit & { corrected: boolean };
+  /** Its scale readings, mm (plus is R or D), by "<card>-<edge>" as Yama's sheet numbers them. */
+  readings: Record<string, number>;
+  /** The back settings this sheet says are right, unrounded. */
+  says: BackFit;
+  /** How far its readings miss one whole-page move (root mean square, mm). */
+  spread: number;
+  /** Left out of the average (a misfed or misread sheet). */
+  skip?: boolean;
+  note?: string;
+}
+
+/** Sheets one profile's log keeps: the newest. */
+export const MAX_CALIBRATION_LOG = 100;
+export const MAX_CALIBRATION_NOTE = 500;
+
+const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const fitOf = (v: unknown): BackFit | null => {
+  const o = v as Partial<BackFit> | null;
+  return o && typeof o === "object" && finite(o.backRotate) && finite(o.backOffsetX) && finite(o.backOffsetY)
+    ? { backRotate: o.backRotate, backOffsetX: o.backOffsetX, backOffsetY: o.backOffsetY }
+    : null;
+};
+
+/** A calibration log as stored: broken records dropped, the newest MAX_CALIBRATION_LOG kept. */
+export function cleanCalibrationLog(v: unknown): CalibrationRecord[] {
+  if (!Array.isArray(v)) return [];
+  return v.slice(-MAX_CALIBRATION_LOG).flatMap((raw): CalibrationRecord[] => {
+    const o = (raw && typeof raw === "object" ? raw : null) as Partial<CalibrationRecord> | null;
+    const printed = fitOf(o?.printedWith);
+    const says = fitOf(o?.says);
+    if (!o || typeof o.date !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(o.date) || !printed || !says || !finite(o.spread)) return [];
+    const readings = Object.fromEntries(
+      Object.entries(o.readings && typeof o.readings === "object" ? o.readings : {}).filter(([k, r]) => /^\d+-(top|bottom|left|right)$/.test(k) && finite(r)),
+    );
+    return [
+      {
+        ...(typeof o.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(o.id) ? { id: o.id } : {}),
+        date: o.date.slice(0, 10),
+        printedWith: { ...printed, corrected: o.printedWith?.corrected !== false },
+        readings,
+        says,
+        spread: o.spread,
+        ...(o.skip === true ? { skip: true } : {}),
+        ...(typeof o.note === "string" && o.note.trim() ? { note: o.note.trim().slice(0, MAX_CALIBRATION_NOTE) } : {}),
+      },
+    ];
+  });
+}
+
 export interface PrintProject {
   v: 1;
   name: string;

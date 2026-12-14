@@ -1,8 +1,27 @@
 // The calibration sheet (core calibration.ts) in Layout, Backs: its PDF, a box for each scale's
 // reading, card by card, and the one turn and move of the whole back page they add up to. The
 // readings stay here; the settings change only when "Use these numbers" is pressed. Yama moves
-// every back together, so nothing here moves one card on its own.
-import { backSettingsWords, CALIBRATION_MISFIT, calibrationScales, calibrationSheetSettings, grid, parseCalibrationReading, readCalibration, readingFits, type CalibrationEdge, type PrintSettings } from "@yama/core/print";
+// every back together, so nothing here moves one card on its own. Each sheet read goes in the
+// calibration log of the print profile the project uses (calibration belongs to the printer): hand
+// feeding lands each sheet a little differently, so the average of several sheets beats the last.
+import {
+  AGREE_DEG,
+  AGREE_MM,
+  backSettingsWords,
+  CALIBRATION_MISFIT,
+  calibrationRecord,
+  calibrationScales,
+  calibrationSheetSettings,
+  calibrationSummary,
+  grid,
+  parseCalibrationReading,
+  readCalibration,
+  readingFits,
+  type BackFit,
+  type CalibrationEdge,
+  type CalibrationRecord,
+  type PrintSettings,
+} from "@yama/core/print";
 import { useState } from "react";
 import { ActionBar, Button, CheckRow, Details, Field, StatusPill } from "../components/ui";
 import { saveFile } from "../download";
@@ -10,6 +29,13 @@ import { calibrationPdf } from "./render";
 
 const EDGE_WORDS: Record<CalibrationEdge, string> = { top: "Top", bottom: "Bottom", left: "Left side", right: "Right side" };
 const mm = (v: number) => `${Math.abs(v).toFixed(2)} mm`;
+const signed = (v: number, digits: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(digits)}`;
+/** A set of back settings in one short line: "+0.35°, right 0.00, down −0.90". */
+const fitText = (f: BackFit) => `${signed(f.backRotate, 2)}°, right ${signed(f.backOffsetX, 2)}, down ${signed(f.backOffsetY, 2)}`;
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
 /** A corrected sheet whose readings come out this near 0 says the corrections work (as Card Maker's does). */
@@ -20,10 +46,21 @@ export function CalibrationReader({
   settings: s,
   onToggle,
   onApply,
+  log,
+  onRecord,
+  onSetLog,
+  newId = () => crypto.randomUUID().replace(/-/g, ""),
 }: {
   settings: PrintSettings;
   onToggle: (corrected: boolean) => void;
   onApply: (next: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">) => void;
+  /** The calibration log of the profile this project uses; null when it uses none, so there's nowhere to keep one. */
+  log?: { profile: string; records: CalibrationRecord[] } | null;
+  /** Adds a sheet to that log. */
+  onRecord?: (record: CalibrationRecord) => void;
+  /** Replaces the log: a sheet left out of the average, or taken away. */
+  onSetLog?: (records: CalibrationRecord[]) => void;
+  newId?: () => string;
 }) {
   // The sheet as printed: with the back corrections, or raw.
   const g = grid(calibrationSheetSettings(s));
@@ -45,6 +82,13 @@ export function CalibrationReader({
   const fix = readings.some((v) => v !== null) ? readCalibration(s, readings, scales) : null;
   const cards = [...new Set(scales.map((k) => k.card))];
   const works = fix && typeof fix !== "string" && corrected && fix.checked && fix.spread <= WORKS.spread && Math.abs(fix.turn) < WORKS.turn && Math.hypot(fix.x, fix.y) < WORKS.shift;
+  const records = log?.records ?? [];
+  const summary = calibrationSummary(records);
+  /** Keeps this sheet in the profile's log, and clears the boxes for the next one. */
+  const keep = () => {
+    if (fix && typeof fix !== "string" && log && onRecord) onRecord(calibrationRecord(s, readings, fix, today(), newId(), scales));
+    setTyped({ layout, values: {} });
+  };
   const sheetWords = corrected
     ? `a sheet printed with the corrections on, at the numbers set now (${backSettingsWords(s)}): if they work, every scale reads 0`
     : "a raw sheet, printed with the corrections off: the readings are the whole fix, from 0";
@@ -158,13 +202,95 @@ export function CalibrationReader({
                   size="small"
                   onClick={() => {
                     onApply(fix.next);
-                    setTyped({ layout, values: {} });
+                    keep();
                   }}
                 >
                   Use these numbers
                 </Button>
+                {log && (
+                  <Button size="small" variant="outline" onClick={keep}>
+                    Only add this sheet to the log
+                  </Button>
+                )}
+              </ActionBar>
+              <p className="small dim">{log ? `Either way the sheet goes in the calibration log of "${log.profile}".` : "Save these settings as a profile to keep a calibration log."}</p>
+            </div>
+          )}
+        </Details>
+      )}
+      {log && records.length > 0 && (
+        <Details label={`Calibration log (${records.length})`}>
+          <p className="small dim">The calibration log of "{log.profile}". Untick a sheet that was misfed or misread to leave it out of the average.</p>
+          <div className="pp-cal-log">
+            <table className="plain">
+              <thead>
+                <tr>
+                  <th>Use</th>
+                  <th>Date</th>
+                  <th>Printed with</th>
+                  <th>Says it should be</th>
+                  <th className="r">Fit</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {records.map((r, i) => (
+                  <tr key={r.id ?? i} className={r.skip ? "few" : undefined}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        checked={!r.skip}
+                        aria-label={`Use sheet ${i + 1} in the average`}
+                        onChange={(e) => onSetLog?.(records.map((q, j) => (j === i ? { ...q, skip: e.target.checked ? undefined : true } : q)))}
+                      />
+                    </td>
+                    <td title={r.note}>{r.date}</td>
+                    <td>{r.printedWith.corrected ? fitText(r.printedWith) : "Raw"}</td>
+                    <td>{fitText(r.says)}</td>
+                    <td className="r">{mm(r.spread)}</td>
+                    <td>
+                      <Button size="small" variant="quiet" danger aria-label={`Remove sheet ${i + 1} from the log`} onClick={() => onSetLog?.(records.filter((_, j) => j !== i))}>
+                        Remove
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {summary ? (
+            <div className="pp-gauge-result">
+              <p className="small">
+                {summary.sheets === 1 ? "One sheet says" : `${summary.sheets} sheets average`} <strong>{fitText(summary.average)}</strong>.
+                {summary.sheets > 1 && ` They differ by up to ${summary.range.backRotate.toFixed(2)}°, ${summary.range.backOffsetX.toFixed(2)} mm right and ${summary.range.backOffsetY.toFixed(2)} mm down.`}
+              </p>
+              {summary.sheets < 2 ? (
+                <p className="small dim">Print another sheet to see whether the printer lands the same way twice.</p>
+              ) : summary.agree ? (
+                <p className="small dim">
+                  They agree within {AGREE_DEG}° and {AGREE_MM} mm: the average is as close as this printer feeds.
+                </p>
+              ) : (
+                <p className="small pp-layout-warn">
+                  <StatusPill tone="warn">Varies</StatusPill> They don't agree: each sheet lands a little differently. Use the average rather than the last sheet, and feed the same way every time.
+                </p>
+              )}
+              <p className="small">
+                Turn the backs {s.backRotate}° → <strong>{summary.average.backRotate}°</strong>, Backs right {s.backOffsetX} → <strong>{summary.average.backOffsetX}</strong> mm, Backs down{" "}
+                {s.backOffsetY} → <strong>{summary.average.backOffsetY}</strong> mm.
+              </p>
+              <ActionBar>
+                <Button
+                  size="small"
+                  disabled={summary.average.backRotate === s.backRotate && summary.average.backOffsetX === s.backOffsetX && summary.average.backOffsetY === s.backOffsetY}
+                  onClick={() => onApply({ ...summary.average })}
+                >
+                  Use the average
+                </Button>
               </ActionBar>
             </div>
+          ) : (
+            <p className="small dim">Every sheet is left out of the average.</p>
           )}
         </Details>
       )}

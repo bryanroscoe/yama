@@ -17,7 +17,7 @@
 import { backCell, frontCell, grid, helveticaWidth, trimOf, turnedToPortrait, type Grid, type Rect } from "./layout";
 import { pt, type PdfOp, type PdfPage } from "./pdf";
 import { labelOps, sheetChrome } from "./sheet";
-import type { PrintSettings } from "./types";
+import type { BackFit, CalibrationRecord, PrintSettings } from "./types";
 
 /** How far each scale reaches either way from its 0 line, and its step, mm. */
 export const CALIBRATION_REACH = 4;
@@ -514,6 +514,8 @@ export interface CalibrationFix {
   clamped: boolean;
   /** The settings that make that move, from the ones the sheet was printed with (none, on a raw sheet: then it is the whole fix). */
   next: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">;
+  /** The settings this sheet says are right, unrounded and unclamped (what the calibration log keeps). */
+  says: BackFit;
 }
 
 const round = (v: number, step: number) => Number((Math.round(v / step) * step).toFixed(3)) + 0; // + 0 turns −0 into 0
@@ -575,6 +577,58 @@ export function readCalibration(project: PrintSettings, readings: (number | null
       backOffsetX: clamp(round(bx, 0.1), -50, 50),
       backOffsetY: clamp(round(by, 0.1), -50, 50),
     },
+    says: { backRotate: s.backRotate + turn, backOffsetX: bx, backOffsetY: by },
+  };
+}
+
+/** A sheet's record for its profile's calibration log, from its readings (in calibrationScales' order). */
+export function calibrationRecord(
+  project: PrintSettings,
+  readings: (number | null | undefined)[],
+  fix: CalibrationFix,
+  date: string,
+  id: string,
+  scales: CalibrationScale[] = calibrationScales(project),
+): CalibrationRecord {
+  const base = calibrationBase(project);
+  return {
+    id,
+    date,
+    printedWith: { ...base, corrected: project.calibrationCorrected },
+    readings: Object.fromEntries(scales.flatMap((k, i) => (typeof readings[i] === "number" ? [[`${k.card}-${k.edge}`, readings[i]!] as const] : []))),
+    says: fix.says,
+    spread: fix.spread,
+  };
+}
+
+/** How far apart sheets may say the settings are and still agree: about what one sheet can read. */
+export const AGREE_MM = 0.3;
+export const AGREE_DEG = 0.1;
+
+export interface CalibrationSummary {
+  /** Sheets that went in (not skipped). */
+  sheets: number;
+  /** Their average, rounded as the settings are (0.05°, 0.1 mm). */
+  average: BackFit;
+  /** How far apart they are: largest minus smallest. */
+  range: BackFit;
+  /** Within AGREE_DEG and AGREE_MM of each other on every setting. */
+  agree: boolean;
+}
+
+/** What a log's sheets say together: their average and how far apart they are; null with none to use. */
+export function calibrationSummary(log: CalibrationRecord[]): CalibrationSummary | null {
+  const used = log.filter((r) => !r.skip);
+  if (!used.length) return null;
+  const keys = ["backRotate", "backOffsetX", "backOffsetY"] as const;
+  const of = (f: (vals: number[]) => number) => Object.fromEntries(keys.map((k) => [k, f(used.map((r) => r.says[k]))])) as unknown as BackFit;
+  const mean = of((v) => v.reduce((a, b) => a + b, 0) / v.length);
+  const range = of((v) => Math.max(...v) - Math.min(...v));
+  return {
+    sheets: used.length,
+    average: { backRotate: clamp(round(mean.backRotate, 0.05), -3, 3), backOffsetX: clamp(round(mean.backOffsetX, 0.1), -50, 50), backOffsetY: clamp(round(mean.backOffsetY, 0.1), -50, 50) },
+    range,
+    agree: range.backRotate <= AGREE_DEG && range.backOffsetX <= AGREE_MM && range.backOffsetY <= AGREE_MM,
   };
 }
 
