@@ -250,12 +250,12 @@ export function CustomCardEditor({
   const didSeed = useRef(false);
   useEffect(() => {
     if (didSeed.current || initialVersion > 0 || (!seedOracleId && !seedCardName)) return;
-    didSeed.current = true;
     const ctrl = new AbortController();
     const load = seedOracleId ? getCardSeed(seedOracleId, ctrl.signal) : getCardSeedByName(seedCardName!, ctrl.signal);
     void load
       .then((seed) => {
         if (ctrl.signal.aborted || editGen.current > 0) return;
+        didSeed.current = true;
         applySeed(seed, seedFace, true);
       })
       .catch(() => undefined);
