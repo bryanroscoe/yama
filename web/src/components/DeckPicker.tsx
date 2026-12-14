@@ -1,7 +1,9 @@
 // The Table deck browser shared by Table, Play, joining a game and watching AIs.
 import { useQuery } from "@tanstack/react-query";
+import { formatDeckPower } from "@yama/core";
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { api, type DeckSummary, type GameRow, type ProfileDeck } from "../api";
+import { toDeckPower } from "../table/deckPower";
 import type { PreconItem, PreconList } from "../lab/api";
 import { artCredits } from "./ArtPanel";
 import { useCardArt } from "./useCardArt";
@@ -206,11 +208,13 @@ export function DeckPicker({ text, onText, onPick, decks = NO_DECKS, handle, who
         const d = p.deck;
         const lists = 1 + decks.filter((x) => x.parent_id === d.id).length;
         const whose = yours ? "your deck" : "your deck, lent";
-        return { key: `mine:${d.id}`, value: p, label: d.name, sub: `${lead(d.commanders) || "No commander set"} (${lists > 1 ? `${whose}, ${lists} lists` : whose})`, art: d.commander_image, identity: d.color_identity };
+        const power = lists === 1 ? toDeckPower(d.power) : undefined;
+        return { key: `mine:${d.id}`, value: p, label: d.name, sub: `${lead(d.commanders) || "No commander set"} (${lists > 1 ? `${whose}, ${lists} lists` : power ? `${whose}, ${formatDeckPower(power)}` : whose})`, art: d.commander_image, identity: d.color_identity };
       }
       case "theirs": {
         const d = p.deck;
-        return { key: `theirs:${d.version_id ?? d.name}`, value: p, label: d.name, sub: `${lead(d.commanders) || "No commander set"} (@${p.handle})`, art: d.art, identity: d.color_identity };
+        const power = toDeckPower(d.power);
+        return { key: `theirs:${d.version_id ?? d.name}`, value: p, label: d.name, sub: `${lead(d.commanders) || "No commander set"} (@${p.handle}${power ? `, ${formatDeckPower(power)}` : ""})`, art: d.art, identity: d.color_identity };
       }
       case "played": {
         const d = p.deck;
@@ -220,7 +224,8 @@ export function DeckPicker({ text, onText, onPick, decks = NO_DECKS, handle, who
       case "precon": {
         const d = p.precon;
         const year = d.released?.slice(0, 4);
-        return { key: `precon:${d.id}`, value: p, label: d.name, sub: `${lead(d.commanders)} (precon${year ? `, ${year}` : ""})`, art: d.art?.url ?? null, identity: d.color_identity };
+        const power = toDeckPower(d.power);
+        return { key: `precon:${d.id}`, value: p, label: d.name, sub: `${lead(d.commanders)} (precon${year ? `, ${year}` : ""}${power ? `, ${formatDeckPower(power)}` : ""})`, art: d.art?.url ?? null, identity: d.color_identity };
       }
       case "named":
         return { key: `named:${p.name}`, value: p, label: `Use "${p.name}"`, sub: "A deck Yama doesn't know. Name its commander next." };

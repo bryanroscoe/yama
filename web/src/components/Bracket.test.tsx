@@ -88,6 +88,19 @@ describe("bracket suggestions", () => {
     client.clear();
   });
 
+  it("shows a deck's power chip beside its bracket chips or on its own", () => {
+    const power = { power: 6.3, margin: 0.7, powerBracket: 3, playsLike: [3, 3] as [number, number], label: "Upgraded" };
+    const both = renderToStaticMarkup(<BracketChips declared={3} estimate={cached} power={power} />);
+    expect(both).toContain("Bracket <b>3</b>");
+    expect(both).toContain('Power <b class="num">6.3</b>');
+    expect(both).toContain("6.3 ±0.7");
+    expect(both).toContain("Plays like Bracket 3, upgraded");
+
+    const powerOnly = renderToStaticMarkup(<BracketChips power={power} />);
+    expect(powerOnly).toContain('Power <b class="num">6.3</b>');
+    expect(powerOnly).not.toContain("Bracket <b>");
+  });
+
   it("shows no power estimate for a tag Yama can't turn into a bracket", () => {
     const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
     const check: DeckCheck = {

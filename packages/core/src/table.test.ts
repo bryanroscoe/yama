@@ -33,6 +33,12 @@ import {
   matchResult,
   newMatch,
   nextMatchGame,
+  parseDeckPower,
+  deckPowerLabel,
+  formatDeckPower,
+  playsLikeText,
+  sameDeckPower,
+  type DeckPower,
   winConditionsFor,
   type LoggedEvent,
   type TableEvent,
@@ -561,5 +567,73 @@ describe("ways to win", () => {
     expect(winConditionsFor("commander").map((w) => w.key)).toContain("commander_damage");
     expect(winConditionsFor("limited").map((w) => w.key)).not.toContain("commander_damage");
     expect(winConditionsFor("standard").map((w) => w.key)).toContain("combat");
+  });
+});
+
+describe("deck power on table seats", () => {
+  const b3: DeckPower = { power: 6.3, margin: 0.7, powerBracket: 3, playsLike: [3, 3], label: "Tuned" };
+  const b2: DeckPower = { power: 4.8, margin: 0.9, powerBracket: 2, playsLike: [2, 3], label: "Upgraded precon" };
+
+  it("carries deckPower from setup, updates on deck/config switches, and clears for commander-only picks", () => {
+    const start = initialState({
+      id: "g-power",
+      startedAt: "2026-12-14T18:00:00Z",
+      format: "commander",
+      startingLife: 40,
+      players: [
+        { seat: 0, name: "Bryan", commanderName: "Éowyn, Shieldmaiden", colorIdentity: "WUR", deckVersionId: "v-b3", deckPower: b3 },
+        { seat: 1, name: "Sam", commanderName: "Atraxa, Praetors' Voice", colorIdentity: "WUBG" },
+      ],
+    });
+    expect(start.players[0]!.deckPower).toEqual(b3);
+    expect(start.players[1]!.deckPower).toBeUndefined();
+
+    // Switching configuration mid-game (same commander, different version and power) updates deckPower.
+    const switched = apply(start, {
+      type: "seat",
+      seat: 0,
+      commanderName: "Éowyn, Shieldmaiden",
+      colorIdentity: "WUR",
+      deckVersionId: "v-b2",
+      deckPower: b2,
+    });
+    expect(switched.players[0]!.deckVersionId).toBe("v-b2");
+    expect(switched.players[0]!.deckPower).toEqual(b2);
+
+    // Switching to a commander-only or typed custom deck clears deckPower.
+    const custom = apply(switched, {
+      type: "seat",
+      seat: 0,
+      commanderName: "Krenko, Mob Boss",
+      colorIdentity: "R",
+      deckLabel: "My goblin pile",
+    });
+    expect(custom.players[0]!.deckVersionId).toBeUndefined();
+    expect(custom.players[0]!.deckPower).toBeUndefined();
+  });
+
+  it("formats and validates deckPower cleanly", () => {
+    expect(formatDeckPower(b3)).toBe("Power 6.3");
+    expect(playsLikeText(b3)).toBe("Plays like Bracket 3");
+    expect(playsLikeText(b2)).toBe("Plays like Bracket 2 to 3");
+    expect(sameDeckPower(b3, { ...b3 })).toBe(true);
+    expect(sameDeckPower(b3, b2)).toBe(false);
+    expect(sameDeckPower(undefined, undefined)).toBe(true);
+    expect(parseDeckPower({ power: Number.NaN, margin: 0.7, powerBracket: 3, playsLike: [3, 3] })).toBeUndefined();
+    expect(parseDeckPower({ power: 12, margin: 0.7, powerBracket: 3, playsLike: [3, 3] })).toBeUndefined();
+    expect(parseDeckPower({ power: 6.34, margin: 0.7, powerBracket: 3, playsLike: [3, 3], label: " Tuned " })).toEqual(b3);
+    expect(Object.is(parseDeckPower({ power: 6.3, margin: -0, powerBracket: 3, playsLike: [3, 3] })?.margin, 0)).toBe(true);
+    expect(parseDeckPower({ power: 6.3, margin: 0.7, powerBracket: 3, playsLike: [3, 3], label: "x".repeat(100) })?.label?.length).toBe(64);
+    expect(deckPowerLabel("Upgraded precon")).toBe("upgraded precon");
+    expect(deckPowerLabel("Fringe cEDH")).toBe("fringe cEDH");
+    expect(deckPowerLabel("cEDH")).toBe("cEDH");
+    const badStart = initialState({
+      id: "g-bad-power",
+      startedAt: "2026-12-14T18:00:00Z",
+      format: "commander",
+      startingLife: 40,
+      players: [{ seat: 0, name: "Bryan", colorIdentity: "W", deckPower: { power: 99, margin: 0, powerBracket: 3, playsLike: [3, 3] } as DeckPower }],
+    });
+    expect(badStart.players[0]!.deckPower).toBeUndefined();
   });
 });

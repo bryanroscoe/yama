@@ -9,7 +9,7 @@ import { NameList } from "./OnlineSupport";
 import { HelpPopover } from "./HelpPopover";
 import { Details, ErrorText } from "./ui";
 import "./decks.css";
-import { BRACKETS, bracketName, fmtDate, permanentFastManaIn } from "@yama/core";
+import { BRACKETS, bracketName, deckPowerLabel, fmtDate, permanentFastManaIn, playsLikeText, type DeckPower } from "@yama/core";
 import { Button } from "./Button";
 
 export { BRACKETS, bracketName };
@@ -20,8 +20,8 @@ export const SPELLBOOK = "https://commanderspellbook.com/";
  * The declared bracket and Yama's starting suggestion as two chips side by side. The suggestion
  * is dashed and labelled, so it never passes for what the owner declared.
  */
-export function BracketChips({ declared, estimate }: { declared: number | null | undefined; estimate?: Estimated | null }) {
-  if (declared == null && !estimate) return null;
+export function BracketChips({ declared, estimate, power }: { declared?: number | null; estimate?: Estimated | null; power?: DeckPower | null }) {
+  if (declared == null && !estimate && !power) return null;
   return (
     <span className="bracket-chips">
       {declared != null && (
@@ -35,6 +35,14 @@ export function BracketChips({ declared, estimate }: { declared: number | null |
           title={`${estimateValue(estimate.tag, estimate.bracket).sub(estimate.label)}. ${estimateExplanation(estimate.tag, estimate.bracket)}${estimate.checked_at ? ` Checked ${fmtDate(estimate.checked_at)}.` : ""}`}
         >
           Suggested <b>{estimateValue(estimate.tag, estimate.bracket).value.toLowerCase()}</b>
+        </span>
+      )}
+      {power && (
+        <span
+          className="bracket-chip estimate"
+          title={`Unofficial Yama estimate: ${power.power.toFixed(1)} ±${power.margin.toFixed(1)} (${playsLikeText(power)}${power.label ? `, ${deckPowerLabel(power.label)}` : ""})`}
+        >
+          Power <b className="num">{power.power.toFixed(1)}</b>
         </span>
       )}
     </span>

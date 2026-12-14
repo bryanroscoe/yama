@@ -1,4 +1,4 @@
-import type { PrintingsValue, SinglesValue, SealedPrice } from "../api";
+import type { PowerSummary, PrintingsValue, SinglesValue, SealedPrice } from "../api";
 // Types for the simulation lab's API (server/src/lab.rs and server/src/lab/). Every simulated
 // number travels with a label (engine, card data, AI level, games, dates); real-game numbers from
 // playgroup.gg carry their own source and date and are never mixed in.
@@ -170,6 +170,8 @@ export interface PreconItem {
   playgroup: Playgroup | null;
   evidence?: PreconEvidence | null;
   rating: Rating | null;
+  /** Computed 1–10 power reading for the stock list (reads only public precon checks). */
+  power?: PowerSummary | null;
 }
 
 export interface PreconList {

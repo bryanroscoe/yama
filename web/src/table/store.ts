@@ -772,6 +772,7 @@ async function pushGame(g: LocalGame): Promise<boolean> {
           user_id: c.userId ?? null,
           guest_name: c.memberId || c.userId ? null : c.name,
           deck_version_id: c.deckVersionId ?? null,
+          precon_id: c.deckVersionId ? null : (c.preconId ?? null),
           deck_label: deckLabel(c),
           commander_name: now.get(p.seat)?.commanderName ?? null,
           // Outside Commander, the deck colors the seat started with (later changes are its "seat" events).

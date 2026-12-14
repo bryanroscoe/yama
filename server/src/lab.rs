@@ -687,6 +687,8 @@ pub struct PreconItem {
     pub evidence: Option<crate::precon_evidence::PreconEvidence>,
     /// Simulated, from the run in the response's `run` label.
     pub rating: Option<Rating>,
+    /// Computed 1-10 power reading for the stock list (reads only public `precon_checks`).
+    pub power: Option<crate::analysis::summary::PowerSummary>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -742,6 +744,7 @@ impl PreconRow {
             same_list_as: self.same_list_as,
             card_count: self.card_count,
             rating,
+            power: None,
         }
     }
 }
@@ -784,12 +787,32 @@ async fn precon_list_with_key(pool: &SqlitePool, ev_key: String) -> AppResult<Pr
     let boxes: Vec<crate::deck_prices::BoxList> = precons.iter().zip(&parsed).map(|(p, cards)| crate::deck_prices::BoxList { set_code: &p.set_code, cards }).collect();
     let at_box = crate::deck_prices::box_values(pool, &boxes, &prices).await?;
     let evidence = crate::precon_evidence::cached_load_exact(pool, ev_key).await?;
+    let stock_lists: Vec<(String, Vec<crate::decks::DeckCard>)> = precons
+        .iter()
+        .zip(&parsed)
+        .map(|(p, cards)| {
+            (
+                p.id.clone(),
+                cards
+                    .iter()
+                    .map(|c| crate::decks::DeckCard {
+                        oracle_id: c.oracle_id.clone().unwrap_or_default(),
+                        name: c.name.clone(),
+                        qty: i64::from(c.qty),
+                        board: c.board.clone(),
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    let mut powers = crate::analysis::summary::for_stock_lists(pool, stock_lists).await?;
     for (p, at_box) in precons.iter_mut().zip(at_box) {
         // The list carries each precon's summary; its page has the full history.
         p.evidence = evidence.by_precon.get(&p.id).cloned().map(crate::precon_evidence::PreconEvidence::summary);
         p.singles_value = crate::deck_prices::singles(&serde_json::from_str(&lists[&p.id]).map_err(anyhow::Error::from)?, &prices);
         p.printings_value = at_box;
         p.sealed_price = sealed.remove(&p.id);
+        p.power = powers.remove(&p.id);
     }
     // Strongest first; unrated precons after, by name.
     precons.sort_by(|a, b| {
@@ -944,6 +967,16 @@ pub async fn precon_detail_with(pool: &SqlitePool, id: &str, evidence: &crate::p
     precon.printings_value = crate::deck_prices::box_values(pool, &[crate::deck_prices::BoxList { set_code: &precon.set_code, cards: &stock }], &market_prices).await?.pop().unwrap_or_default();
     precon.sealed_price = crate::deck_prices::sealed(pool).await?.remove(id);
     precon.evidence = evidence.by_precon.get(id).cloned();
+    let stock_cards: Vec<crate::decks::DeckCard> = stock
+        .iter()
+        .map(|c| crate::decks::DeckCard {
+            oracle_id: c.oracle_id.clone().unwrap_or_default(),
+            name: c.name.clone(),
+            qty: i64::from(c.qty),
+            board: c.board.clone(),
+        })
+        .collect();
+    precon.power = crate::analysis::summary::for_stock_list(pool, &stock_cards).await?;
 
     let cards: Vec<PreconCard> = serde_json::from_str(&cards_json).map_err(anyhow::Error::from)?;
     let reference_matches = crate::upgradeability::allows_reference_results(id, &cards);
