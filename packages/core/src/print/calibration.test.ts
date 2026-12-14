@@ -4,6 +4,7 @@ import {
   CALIBRATION_MISFIT,
   calibrationPages,
   calibrationScales,
+  calibrationSheetSettings,
   cleanSettings,
   DEFAULT_SETTINGS,
   frontCell,
@@ -45,7 +46,7 @@ function readingsFor(s: PrintSettings, error: { turn: number; x: number; y: numb
   const g = grid(s);
   const c = { x: g.pageW / 2, y: g.pageH / 2 };
   const printed = (p: Pt) => {
-    const q = turn(turn(p, c, s.backRotate), c, error.turn);
+    const q = turn(turn(p, c, calibrationSheetSettings(s).backRotate), c, error.turn);
     return { x: q.x + error.x, y: q.y + error.y };
   };
   return calibrationScales(s).map((k) => {
@@ -241,7 +242,9 @@ describe("calibration sheet", () => {
 
   it("labels the back with the settings it was printed with", () => {
     const [, back] = calibrationPages(hand({ backRotate: 0.2, backOffsetX: 0.4, backOffsetY: -0.2 }), "2026-12-13");
-    expect(texts(back!.ops).some((t) => t.text.includes("Turn the backs 0.20°, Backs right 0.40 mm, Backs down -0.20 mm"))).toBe(true);
+    expect(texts(back!.ops).some((t) => t.text.includes("Back printed with corrections on: Turn the backs 0.20°, Backs right 0.40 mm, Backs down -0.20 mm"))).toBe(true);
+    // The turn to 0.01°, so 0.35° doesn't print as 0.3°.
+    expect(texts(calibrationPages(hand({ backRotate: 0.35 }))[1]!.ops).some((t) => t.text.includes("Turn the backs 0.35°"))).toBe(true);
     // Even when the cards' sheets go unlabelled: it is the only record of what the sheet was printed with.
     const [, bare] = calibrationPages(hand({ pageLabels: false, backOffsetX: 0.25 }));
     expect(texts(bare!.ops).some((t) => t.text.includes("Backs right 0.25 mm"))).toBe(true);
@@ -284,12 +287,59 @@ describe("calibration sheet", () => {
     // Letter landscape, 52 × 66 mm cards: no margin reaches 7 mm.
     const s = settings({ landscape: true, card: "custom", cardW: 52, cardH: 66, backOffsetX: 0.3 });
     const back = texts(calibrationPages(s)[1]!.ops).map((t) => t.text);
-    expect(back.some((t) => t.startsWith("Back printed with"))).toBe(false);
+    expect(texts(calibrationPages(s)[1]!.ops).some((t) => t.size === 7)).toBe(false);
     expect(back.join(" ")).toContain("Backs right 0.30 mm");
     // A label cut short on a small page: the settings go in the words too.
     const small = settings({ page: "custom", pageW: 100, pageH: 150, columns: 1, rows: 1, flip: "hand", backOffsetY: 0.7 });
     const said = texts(calibrationPages(small, "2026-12-13")[1]!.ops).map((t) => t.text);
     expect(said.join(" ")).toContain("Backs down 0.70 mm");
+  });
+
+  it("prints with the corrections on by default, or raw with them off, and says which", () => {
+    const set = { backRotate: 0.35, backOffsetX: 0.6, backOffsetY: -0.4 };
+    const on = hand(set);
+    expect(on.calibrationCorrected).toBe(true);
+    const off = hand({ ...set, calibrationCorrected: false });
+    const [frontOn, backOn] = calibrationPages(on);
+    const [frontOff, backOff] = calibrationPages(off);
+    expect(backOn!.rotate).toBe(0.35);
+    expect(backOff!.rotate).toBeUndefined();
+    // Raw: drawn where the backs print with no corrections at all.
+    for (const k of calibrationScales(off)) expect(k.drawn).toEqual(k.zero);
+    for (const k of calibrationScales(on)) expect(k.drawn.x - k.zero.x).toBeCloseTo(0.6, 9);
+    const all = (ops: PdfOp[]) => texts(ops).map((t) => t.text).join(" | ");
+    expect(all(frontOn!.ops)).toContain("Calibration sheet (corrections on)");
+    expect(all(frontOff!.ops)).toContain("Calibration sheet (raw, corrections off)");
+    expect(all(backOn!.ops)).toContain("Back printed with corrections on: Turn the backs 0.35°, Backs right 0.60 mm, Backs down -0.40 mm");
+    expect(all(backOff!.ops)).toContain("Back printed raw, corrections off (Turn the backs 0.00°, Backs right 0.00 mm, Backs down 0.00 mm)");
+    // A setting kept like any other, and the sheet's pointers don't move with it.
+    expect(cleanSettings({ calibrationCorrected: false }).calibrationCorrected).toBe(false);
+    expect(cleanSettings({}).calibrationCorrected).toBe(true);
+    expect(calibrationScales(off).map((k) => k.pointer)).toEqual(calibrationScales(on).map((k) => k.pointer));
+  });
+
+  it("reads 0 on a corrected sheet when the corrections are right, and the whole fix on a raw one", () => {
+    const set = { backRotate: 0.35, backOffsetX: 0.6, backOffsetY: -0.4 };
+    // A printer that needs exactly these corrections: after turning the back page by θ and moving it by o, it turns it back by θ and moves it back by o.
+    const printer = { turn: -set.backRotate, x: -set.backOffsetX, y: -set.backOffsetY };
+
+    const on = hand(set);
+    const zero = readingsFor(on, printer);
+    for (const v of zero) expect(Math.abs(v)).toBeLessThan(1e-9);
+    const fixOn = readCalibration(on, zero);
+    if (typeof fixOn === "string") throw new Error(fixOn);
+    expect(fixOn.next).toEqual(set);
+    expect(fixOn.spread).toBeLessThan(0.01);
+    expect(Math.abs(fixOn.turn)).toBeLessThan(0.01);
+
+    const off = hand({ ...set, calibrationCorrected: false });
+    const whole = readingsFor(off, printer);
+    expect(Math.max(...whole.map(Math.abs))).toBeGreaterThan(0.5);
+    const fixOff = readCalibration(off, whole);
+    if (typeof fixOff === "string") throw new Error(fixOff);
+    // From 0, not from the settings: the whole fix.
+    expect(fixOff.turn).toBeCloseTo(0.35, 2);
+    expect(fixOff.next).toEqual(set);
   });
 
   it("says when a correction is past what the settings allow", () => {

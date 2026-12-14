@@ -4,6 +4,7 @@
 import { isDriveId, MPC_DEFAULT_STOCK, MPC_MAX, MPC_STOCKS, mpcBracket, mpcQuery, mpcXml, type MpcOrder, type MpcSlotImage, type MpcStock } from "@yama/core/plan";
 import {
   backOf,
+  calibrationSheetSettings,
   cardCount,
   pictureAt,
   cleanSettings,
@@ -53,7 +54,7 @@ import { cutWords, ScmSteps } from "./ScmSteps";
  * "Use it" keeps).
  */
 export function matchingProfile(s: PrintSettings, profiles: Profile[]): Profile | null {
-  const key = (x: PrintSettings) => JSON.stringify({ ...x, sort: "added", skip: [], profileId: null, backGauges: false });
+  const key = (x: PrintSettings) => JSON.stringify({ ...x, sort: "added", skip: [], profileId: null, backGauges: false, calibrationCorrected: true });
   const same = profiles.filter((p) => key(cleanSettings(p.settings)) === key(s));
   return same.find((p) => p.id === s.profileId) ?? same[0] ?? null;
 }
@@ -500,8 +501,8 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           <Button disabled={!!busy || !!g.problem} onClick={() => void run("Drawing the template", () => cutTemplate(project), fileName({ name: `${project.name} cut template` }, "svg"))}>
             Cutting template (SVG)
           </Button>
-          <Button disabled={!!busy || !!g.backProblem} onClick={() => void run("Drawing the sheet", () => calibrationPdf(s), "Calibration sheet.pdf", "alignment")}>
-            Calibration sheet
+          <Button disabled={!!busy || !!grid(calibrationSheetSettings(s)).backProblem} onClick={() => void run("Drawing the sheet", () => calibrationPdf(s), "Calibration sheet.pdf", "alignment")}>
+            Calibration sheet ({s.calibrationCorrected ? "corrections on" : "raw"})
           </Button>
         </ActionBar>
         <CheckRow checked={zipBacks} onChange={(e) => setZipBacks(e.target.checked)}>

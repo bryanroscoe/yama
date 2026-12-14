@@ -237,7 +237,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
         notes: snap.notes,
         default: snap.default,
         // The skew gauges are for one calibration sheet, not the printer: never kept in a profile.
-        settings: { ...(snap.settings as object), sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null, backGauges: false },
+        settings: { ...(snap.settings as object), sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null, backGauges: false, calibrationCorrected: DEFAULT_SETTINGS.calibrationCorrected },
       }),
     onSuccess: (_, snap) => {
       void qc.invalidateQueries({ queryKey: profilesKey });
@@ -271,7 +271,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
               </span>
               {p.notes && <span className="small dim pp-profile-notes">{p.notes}</span>}
               <ActionBar>
-                <Button size="small" disabled={anySaving || using?.id === p.id} onClick={() => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, backGauges: x.backGauges, profileId: p.id }), "profile")}>
+                <Button size="small" disabled={anySaving || using?.id === p.id} onClick={() => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, backGauges: x.backGauges, calibrationCorrected: x.calibrationCorrected, profileId: p.id }), "profile")}>
                   Use
                 </Button>
                 <Button size="small" variant="quiet" disabled={anySaving} onClick={() => (save.reset(), setDraft(edit(p, s)))}>
@@ -450,14 +450,14 @@ export function ProfileBar({ settings: s, set, onOpenProfiles }: { settings: Pri
     mutationKey: PROFILE_SAVE_KEY,
     scope: { id: "print-profile-save" },
     // A profile holds the printer's settings: the project's own order and empty slots stay the project's.
-    mutationFn: (p: Profile) => putProfile(p.id, { name: p.name, printer: p.printer, paper: p.paper, notes: p.notes, default: p.default, settings: { ...s, sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null, backGauges: false } }),
+    mutationFn: (p: Profile) => putProfile(p.id, { name: p.name, printer: p.printer, paper: p.paper, notes: p.notes, default: p.default, settings: { ...s, sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null, backGauges: false, calibrationCorrected: DEFAULT_SETTINGS.calibrationCorrected } }),
     onSuccess: (_, p) => {
       void qc.invalidateQueries({ queryKey: profilesKey });
       void qc.invalidateQueries({ queryKey: defaultsKey });
       set((x) => ({ ...x, profileId: p.id }), "profile");
     },
   });
-  const putBack = (p: Profile) => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, backGauges: x.backGauges, profileId: p.id }), "profile");
+  const putBack = (p: Profile) => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, backGauges: x.backGauges, calibrationCorrected: x.calibrationCorrected, profileId: p.id }), "profile");
   if (!q.data) return null;
   return (
     <div className="pp-profile-bar">
@@ -806,7 +806,7 @@ export function LayoutPanel({
               <Num label="Backs down" value={s.backOffsetY} onChange={field("backOffsetY")} min={-50} max={50} step={0.1} />
             </div>
             <Num label="Turn the backs (clockwise)" value={s.backRotate} onChange={field("backRotate")} min={-3} max={3} step={0.05} unit="°" />
-            <CalibrationReader settings={s} onApply={(next) => set((x) => ({ ...x, ...next }))} />
+            <CalibrationReader settings={s} onToggle={field("calibrationCorrected")} onApply={(next) => set((x) => ({ ...x, ...next }))} />
             <BackGauges settings={s} onToggle={field("backGauges")} onApply={(next) => set((x) => ({ ...x, ...next }))} />
             <hr className="pp-rule" />
             <Segmented
