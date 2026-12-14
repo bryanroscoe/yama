@@ -2152,19 +2152,27 @@
 }
 @media (max-width: 599px) {
   .table-view-switch {
-    padding-inline: 6px;
+    padding-inline: 4px;
+    gap: 2px;
+  }
+  .table-view-switch .segmented {
+    flex: 0 0 auto;
   }
   .table-view-switch .segmented button {
-    padding: 6px 7px;
+    padding: 6px 6px;
     font-size: var(--t-12);
   }
   .table-view-switch > button {
     font-size: var(--t-12);
-    padding: 0 6px;
+    padding: 0 5px;
   }
   .table-view-switch .seats-toggle {
-    gap: 4px;
-    padding: 0 7px;
+    gap: 3px;
+    padding: 0 6px;
+  }
+  .table-view-switch .seats-toggle svg {
+    width: 14px;
+    height: 14px;
   }
   .table-view-switch .table-menu-btn {
     width: var(--target-compact);

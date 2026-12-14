@@ -201,9 +201,11 @@ export function TableScreen({ game, state, following, onSaved }: {
     taking: taking !== null,
   });
   const dialogOpen = choosingSeat || menu || sheetSeat !== null || knockSeat !== null || !!finishing || joining || dice || askFirst;
+  const lethalOpen = !!lethal.ask && !dialogOpen && !attack && taking === null;
   const rearrange = useSeatRearrange({
     eligible: canMoveSeats,
     dialogOpen,
+    lethalOpen,
     tableRef,
     nameOf: (seat) => state.players.find((p) => p.seat === seat)?.name ?? "Player",
     onSwap: (a, b) => tableDispatch({ type: "swap_places", a, b }),
@@ -959,6 +961,7 @@ function Hold({ onStep, className, label, children }: { onStep: (n: number) => v
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = null;
   };
+  useEffect(() => stop, []);
   const tick = () => {
     count.current += 1;
     fired.current = true;

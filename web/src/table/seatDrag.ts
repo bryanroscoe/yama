@@ -13,12 +13,15 @@ export const LONG_PRESS_MS = 450;
 /** Pointer travel (px) that cancels a pending long-press or turns a press in rearrange mode into a drag. */
 export const DRAG_THRESHOLD_PX = 10;
 
-export interface SeatRect {
-  seat: number;
+export interface Rect {
   left: number;
   right: number;
   top: number;
   bottom: number;
+}
+
+export interface SeatRect extends Rect {
+  seat: number;
 }
 
 export interface DragState {
@@ -34,16 +37,29 @@ export function exceededThreshold(startX: number, startY: number, x: number, y: 
 }
 
 /**
- * Which seat's panel contains screen-space point `(x, y)`. Returns null when outside every panel
- * or when the hit panel is `excludeSeat` (a seat cannot swap with itself).
+ * Which seat's panel contains screen-space point `(x, y)`. Returns null when the point lies over
+ * `blocked` (the center hub button), outside every panel, or on `excludeSeat` (a seat cannot swap
+ * with itself).
  */
-export function hitTestSeat(rects: readonly SeatRect[], x: number, y: number, excludeSeat?: number): number | null {
+export function hitTestSeat(rects: readonly SeatRect[], x: number, y: number, excludeSeat?: number, blocked?: Rect | null): number | null {
+  if (blocked && x >= blocked.left && x <= blocked.right && y >= blocked.top && y <= blocked.bottom) {
+    return null;
+  }
   for (const r of rects) {
     if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
       return r.seat === excludeSeat ? null : r.seat;
     }
   }
   return null;
+}
+
+/** Measure the center hub button inside the table container, if visible, so drops on it never swap seats. */
+export function readHubRect(container: ParentNode | null): Rect | null {
+  const hub = container?.querySelector<HTMLElement>(".hub");
+  if (!hub) return null;
+  const r = hub.getBoundingClientRect();
+  if (r.width === 0 && r.height === 0) return null;
+  return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
 }
 
 /** Measure every rendered seat panel inside the table container in viewport coordinates. */
@@ -110,6 +126,8 @@ type Gesture =
 export interface UseSeatRearrangeOptions {
   eligible: boolean;
   dialogOpen: boolean;
+  /** True when the automatic lethal-loss dialog is showing (suppressed once rearrange mode is active). */
+  lethalOpen?: boolean;
   tableRef: RefObject<HTMLElement | null>;
   nameOf: (seat: number) => string;
   onSwap: (a: number, b: number) => void;
@@ -147,9 +165,12 @@ export function useSeatRearrange(options: UseSeatRearrangeOptions): SeatRearrang
   const [status, setStatus] = useState("");
 
   const active = unlocked && options.eligible;
+  const blockingDialog = options.dialogOpen || (!active && !!options.lethalOpen);
 
   const optsRef = useRef(options);
   optsRef.current = options;
+  const blockingDialogRef = useRef(blockingDialog);
+  blockingDialogRef.current = blockingDialog;
   const activeRef = useRef(active);
   activeRef.current = active;
   const selectedRef = useRef<number | null>(selectedSeat);
@@ -224,7 +245,8 @@ export function useSeatRearrange(options: UseSeatRearrangeOptions): SeatRearrang
       }
       g.x = x;
       g.y = y;
-      const hoverSeat = hitTestSeat(readSeatRects(optsRef.current.tableRef.current), x, y, g.seat);
+      const table = optsRef.current.tableRef.current;
+      const hoverSeat = hitTestSeat(readSeatRects(table), x, y, g.seat, readHubRect(table));
       g.hoverSeat = hoverSeat;
       setDrag({ seat: g.seat, x, y, hoverSeat });
     },
@@ -240,7 +262,8 @@ export function useSeatRearrange(options: UseSeatRearrangeOptions): SeatRearrang
       setDrag(null);
       if (!g.dragging) return;
       armSuppressClick();
-      const target = hitTestSeat(readSeatRects(optsRef.current.tableRef.current), x, y, g.seat);
+      const table = optsRef.current.tableRef.current;
+      const target = hitTestSeat(readSeatRects(table), x, y, g.seat, readHubRect(table));
       if (target !== null && target !== g.seat) {
         optsRef.current.onSwap(g.seat, target);
         navigator.vibrate?.(12);
@@ -315,17 +338,17 @@ export function useSeatRearrange(options: UseSeatRearrangeOptions): SeatRearrang
 
   // Opening any dialog cancels an in-flight drag or pending long-press so nothing stays stuck under it.
   useEffect(() => {
-    if (options.dialogOpen) {
+    if (blockingDialog) {
       clearGesture();
       setDrag(null);
     }
-  }, [options.dialogOpen, clearGesture]);
+  }, [blockingDialog, clearGesture]);
 
   // Escape exits rearrange mode when no dialog or modal layer is open.
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || optsRef.current.dialogOpen || openLayers() > 0) return;
+      if (e.key !== "Escape" || e.defaultPrevented || blockingDialogRef.current || openLayers() > 0) return;
       e.preventDefault();
       lock(true);
     };
@@ -340,7 +363,7 @@ export function useSeatRearrange(options: UseSeatRearrangeOptions): SeatRearrang
 
   const onWhoPointerDown = useCallback(
     (seat: number, e: ReactPointerEvent<HTMLElement>) => {
-      if (!optsRef.current.eligible || activeRef.current || optsRef.current.dialogOpen) return;
+      if (!optsRef.current.eligible || activeRef.current || blockingDialogRef.current) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
       if (gestureRef.current) return;
       clearSuppressClick();
@@ -350,7 +373,7 @@ export function useSeatRearrange(options: UseSeatRearrangeOptions): SeatRearrang
       const timer = window.setTimeout(() => {
         const g = gestureRef.current;
         if (!g || g.kind !== "longpress" || g.pointerId !== pointerId) return;
-        if (!optsRef.current.eligible || optsRef.current.dialogOpen) {
+        if (!optsRef.current.eligible || blockingDialogRef.current) {
           clearGesture();
           return;
         }
@@ -365,7 +388,7 @@ export function useSeatRearrange(options: UseSeatRearrangeOptions): SeatRearrang
         } catch {
           // Window listeners still track the pointer when capture is unavailable.
         }
-        const hoverSeat = hitTestSeat(readSeatRects(captureEl), g.x, g.y, seat);
+        const hoverSeat = hitTestSeat(readSeatRects(captureEl), g.x, g.y, seat, readHubRect(captureEl));
         gestureRef.current = {
           kind: "panel",
           seat,
@@ -407,7 +430,7 @@ export function useSeatRearrange(options: UseSeatRearrangeOptions): SeatRearrang
 
   const onPanelPointerDown = useCallback(
     (seat: number, e: ReactPointerEvent<HTMLElement>) => {
-      if (!activeRef.current || optsRef.current.dialogOpen) return;
+      if (!activeRef.current || blockingDialogRef.current) return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
       if (gestureRef.current) return;
       clearSuppressClick();

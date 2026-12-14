@@ -7,6 +7,7 @@ import {
   hitTestSeat,
   LONG_PRESS_MS,
   nextTapSelection,
+  readHubRect,
   readSeatRects,
   type SeatRect,
 } from "./seatDrag";
@@ -36,6 +37,22 @@ describe("seat drag helpers", () => {
     expect(hitTestSeat(rects, 280, 5, 0)).toBeNull(); // above the grid
     // Inclusive edge bounds
     expect(hitTestSeat(rects, 190, 260, 0)).toBe(3);
+    // Point over the center hub returns null even when a panel sits behind it.
+    const hub = { left: 150, right: 220, top: 230, bottom: 280 };
+    expect(hitTestSeat(rects, 200, 265, 0, hub)).toBeNull();
+    expect(hitTestSeat(rects, 230, 265, 0, hub)).toBe(3);
+  });
+
+  it("reads the center hub bounding box when present and visible", () => {
+    const container = document.createElement("div");
+    expect(readHubRect(container)).toBeNull();
+    const hub = document.createElement("button");
+    hub.className = "hub hub-done";
+    hub.getBoundingClientRect = () =>
+      ({ left: 140, right: 220, top: 290, bottom: 350, width: 80, height: 60, x: 140, y: 290, toJSON: () => ({}) }) as DOMRect;
+    container.append(hub);
+    expect(readHubRect(container)).toEqual({ left: 140, right: 220, top: 290, bottom: 350 });
+    expect(readHubRect(null)).toBeNull();
   });
 
   it("reads mounted seat panels with non-zero bounding boxes", () => {

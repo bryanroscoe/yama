@@ -155,22 +155,27 @@ describe("rearranging seats directly on the table", () => {
 
     // Switching to "My seat" hides the toggle.
     act(() => findButton("My seat")!.click());
+    expect(document.querySelector(".table.table-personal")).toBeTruthy();
     expect(findButton("Move seats")).toBeUndefined();
 
-    // Solo game hides the toggle.
+    // Solo game in whole-table view hides the toggle (fresh mount so view state initializes to "table").
     localStorage.setItem("yama.table.view", "table");
-    act(() => root.render(<Harness setup={soloSetup} onEvent={(e) => events.push(e)} />));
+    act(() => root.render(<Harness key="solo" setup={soloSetup} onEvent={(e) => events.push(e)} />));
+    expect(document.querySelector(".table.table-personal")).toBeNull();
     expect(findButton("Move seats")).toBeUndefined();
 
-    // Following a shared table hides the toggle.
+    // Following a shared table in whole-table view hides the toggle.
+    localStorage.setItem("yama.table.view", "table");
     act(() =>
       root.render(
         <Harness
+          key="following"
           onEvent={(e) => events.push(e)}
           following={{ seat: 1, onChooseSeat: () => {}, status: "Connected" }}
         />,
       ),
     );
+    expect(document.querySelector(".table.table-personal")).toBeNull();
     expect(findButton("Move seats")).toBeUndefined();
   });
 
@@ -446,5 +451,75 @@ describe("rearranging seats directly on the table", () => {
     });
     expect(events).toEqual([]);
     expect(surface0.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("stops an active Hold life repeat when unlocking seats via multitouch long-press", () => {
+    vi.useFakeTimers();
+    const events: TableEvent[] = [];
+    act(() => root.render(<Harness onEvent={(e) => events.push(e)} />));
+
+    const minus = panelFor(1)!.querySelector<HTMLButtonElement>(".tap.minus")!;
+    minus.setPointerCapture = vi.fn();
+    const who0 = whoFor(0)!;
+
+    // Hold minus on seat 1 while simultaneously long-pressing Alice's name on seat 0.
+    act(() => {
+      minus.dispatchEvent(makePointer("pointerdown", { clientX: 40, clientY: 120, pointerId: 21 }));
+      who0.dispatchEvent(makePointer("pointerdown", { clientX: 90, clientY: 460, pointerId: 22 }));
+      vi.advanceTimersByTime(LONG_PRESS_MS + 10);
+    });
+    expect(document.querySelector(".table.rearranging")).toBeTruthy();
+    const countAtUnlock = events.filter((e) => e.type === "life").length;
+
+    // Once Hold unmounts, advancing timers must not emit any further life events.
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(events.filter((e) => e.type === "life")).toHaveLength(countAtUnlock);
+  });
+
+  it("cancels a pending name long-press when the automatic lethal dialog opens", () => {
+    vi.useFakeTimers();
+    const events: TableEvent[] = [];
+    const lethalState = apply(initialState(fourPlayerSetup), { type: "life", seat: 2, delta: -40 });
+    act(() => root.render(<Harness initial={lethalState} onEvent={(e) => events.push(e)} />));
+
+    // Start long-pressing Alice at 600ms; lethal dialog fires at 900ms (before the 1050ms long-press).
+    act(() => {
+      vi.advanceTimersByTime(600);
+      whoFor(0)!.dispatchEvent(makePointer("pointerdown", { clientX: 90, clientY: 460, pointerId: 31 }));
+      vi.advanceTimersByTime(350);
+    });
+    expect(document.querySelector('[role="dialog"][aria-label="Out of the game?"]')).toBeTruthy();
+
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    // Lethal dialog remains open and rearrange mode did not activate.
+    expect(document.querySelector('[role="dialog"][aria-label="Out of the game?"]')).toBeTruthy();
+    expect(document.querySelector(".table.rearranging")).toBeNull();
+  });
+
+  it("ignores drops over the center Done hub even when a seat panel extends behind it", () => {
+    const events: TableEvent[] = [];
+    act(() => root.render(<Harness onEvent={(e) => events.push(e)} />));
+    act(() => findButton("Move seats")!.click());
+    mockPanelRects();
+    const hub = document.querySelector<HTMLElement>(".hub.hub-done")!;
+    hub.getBoundingClientRect = () =>
+      ({ left: 150, right: 230, top: 230, bottom: 290, width: 80, height: 60, x: 150, y: 230, toJSON: () => ({}) }) as DOMRect;
+
+    const surface0 = surfaceFor(0)!;
+    surface0.setPointerCapture = vi.fn();
+    act(() => {
+      surface0.dispatchEvent(makePointer("pointerdown", { clientX: 90, clientY: 380, pointerId: 41 }));
+      // Move to (200, 270): inside seat 3's rect AND inside the Done hub's rect.
+      surface0.dispatchEvent(makePointer("pointermove", { clientX: 200, clientY: 270, pointerId: 41 }));
+    });
+    expect(panelFor(3)!.classList.contains("is-drop-target")).toBe(false);
+    act(() => {
+      surface0.dispatchEvent(makePointer("pointerup", { clientX: 200, clientY: 270, pointerId: 41 }));
+    });
+    expect(events).toEqual([]);
   });
 });
