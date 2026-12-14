@@ -4,6 +4,7 @@
 import {
   alphaBandWords,
   CARD_SIZES,
+  cleanCalibrationLog,
   cleanSettings,
   DEFAULT_SETTINGS,
   DPIS,
@@ -27,6 +28,7 @@ import {
   slotsInAlphaBands,
   UPSCALE_WORDS,
   upscaleFor,
+  type CalibrationRecord,
   type CardSize,
   type ImageOrder,
   type PageSize,
@@ -41,7 +43,7 @@ import { HelpPopover } from "../components/HelpPopover";
 import { BackGauges } from "./BackGauges";
 import { CalibrationReader } from "./CalibrationReader";
 import { ActionBar, Button, CheckRow, Details, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
-import { defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, type Profile } from "./api";
+import { addCalibration, defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, removeCalibration, skipCalibration, type Profile } from "./api";
 import { matchingProfile } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
 import { newLineId } from "./fill";
@@ -431,6 +433,41 @@ function CutSettings({ settings: s, set }: { settings: PrintSettings; set: Updat
 }
 
 /**
+ * The calibration reader with the log of the profile this project uses (the one it last applied,
+ * else the default): calibration belongs to the printer, so the log is the profile's, written
+ * straight to it, never kept in the project.
+ */
+function ProfileCalibration({ settings: s, ...rest }: Omit<Parameters<typeof CalibrationReader>[0], "log" | "logPending" | "logBusy" | "onRecord" | "onSkip" | "onRemove">) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
+  const profiles = q.data?.profiles ?? [];
+  const profile = profiles.find((p) => p.id === s.profileId) ?? profiles.find((p) => p.default) ?? null;
+  const saved = (p: Profile) => qc.setQueryData<{ profiles: Profile[]; max: number }>(profilesKey, (old) => old && { ...old, profiles: old.profiles.map((x) => (x.id === p.id ? p : x)) });
+  // Each change is to one sheet, by id, so none overwrites a sheet added meanwhile.
+  const add = useMutation({ mutationFn: (r: CalibrationRecord) => addCalibration(profile!.id, r), onSuccess: saved });
+  const skip = useMutation({ mutationFn: ({ id, on }: { id: string; on: boolean }) => skipCalibration(profile!.id, id, on), onSuccess: saved });
+  const remove = useMutation({ mutationFn: (id: string) => removeCalibration(profile!.id, id), onSuccess: saved });
+  const error = q.error ?? add.error ?? skip.error ?? remove.error;
+  return (
+    <>
+      <CalibrationReader
+        settings={s}
+        {...rest}
+        log={q.data ? (profile ? { profile: profile.name, records: cleanCalibrationLog(profile.calibration_log) } : null) : undefined}
+        // Loading, or failed to load (its error shows below): a sheet waits rather than going unlogged.
+        logPending={!q.data}
+        logBusy={add.isPending || skip.isPending || remove.isPending}
+        onRecord={(r) => add.mutateAsync(r)}
+        onSkip={(id, on) => skip.mutate({ id, on })}
+        onRemove={(id) => remove.mutate(id)}
+        newId={newProfileId}
+      />
+      {!!error && <ErrorText error={error} small />}
+    </>
+  );
+}
+
+/**
  * Which profile this project's settings follow, at the top of the layout (Bryan, 8 Dec 2026: his
  * changes never reached his profile, and "Need to be able to set the default back easily"): the
  * one it matches, or what it was changed from, with the changes saved into that profile or put
@@ -806,7 +843,7 @@ export function LayoutPanel({
               <Num label="Backs down" value={s.backOffsetY} onChange={field("backOffsetY")} min={-50} max={50} step={0.1} />
             </div>
             <Num label="Turn the backs (clockwise)" value={s.backRotate} onChange={field("backRotate")} min={-3} max={3} step={0.05} unit="°" />
-            <CalibrationReader settings={s} onToggle={field("calibrationCorrected")} onApply={(next) => set((x) => ({ ...x, ...next }))} />
+            <ProfileCalibration settings={s} onToggle={field("calibrationCorrected")} onApply={(next) => set((x) => ({ ...x, ...next }))} />
             <BackGauges settings={s} onToggle={field("backGauges")} onApply={(next) => set((x) => ({ ...x, ...next }))} />
             <hr className="pp-rule" />
             <Segmented

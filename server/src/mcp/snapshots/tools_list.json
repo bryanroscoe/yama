@@ -995,6 +995,181 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
+      "description": "Their print profiles: page, how the sheet is turned over, the back alignment and the calibration log with its average. Give profile for every sheet in its log.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "chunk": {
+            "description": "Continues an answer that was cut for length: the chunk it gave, with the same other arguments.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "profile": {
+            "description": "Optional: a profile's id or name, for its whole calibration log.",
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "get_print_profiles",
+      "title": "Their print profiles and calibration logs"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Add a calibration sheet they read to a print profile's log (default: their default profile); optionally set its back alignment to the log's average. Saves directly.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "op_id": {
+            "description": "Optional: your own id for the sheet, so a retry adds it once.",
+            "maxLength": 64,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "profile": {
+            "description": "Optional: the profile's id or name. Default: their default profile.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "set_back": {
+            "additionalProperties": false,
+            "description": "Optional: instead, the back alignment to set.",
+            "properties": {
+              "backOffsetX": {
+                "description": "mm, plus is right.",
+                "type": "number"
+              },
+              "backOffsetY": {
+                "description": "mm, plus is down.",
+                "type": "number"
+              },
+              "backRotate": {
+                "description": "Degrees clockwise as the back reads.",
+                "type": "number"
+              }
+            },
+            "required": [
+              "backRotate",
+              "backOffsetX",
+              "backOffsetY"
+            ],
+            "type": "object"
+          },
+          "sheet": {
+            "additionalProperties": false,
+            "properties": {
+              "date": {
+                "description": "The day it was read.",
+                "maxLength": 300,
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              "note": {
+                "maxLength": 500,
+                "type": "string"
+              },
+              "printed_with": {
+                "additionalProperties": false,
+                "description": "The back settings the sheet was printed with (all 0 for a raw sheet).",
+                "properties": {
+                  "backOffsetX": {
+                    "description": "mm, plus is right.",
+                    "type": "number"
+                  },
+                  "backOffsetY": {
+                    "description": "mm, plus is down.",
+                    "type": "number"
+                  },
+                  "backRotate": {
+                    "description": "Degrees clockwise as the back reads.",
+                    "type": "number"
+                  },
+                  "corrected": {
+                    "description": "Printed with the corrections on (default true).",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "backRotate",
+                  "backOffsetX",
+                  "backOffsetY"
+                ],
+                "type": "object"
+              },
+              "readings": {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "description": "Optional: Yama scale readings only, mm (plus is R or D), by <card>-<edge> as Yama's sheet numbers them.",
+                "type": "object"
+              },
+              "says": {
+                "additionalProperties": false,
+                "description": "The back settings this sheet says are right, unrounded.",
+                "properties": {
+                  "backOffsetX": {
+                    "description": "mm, plus is right.",
+                    "type": "number"
+                  },
+                  "backOffsetY": {
+                    "description": "mm, plus is down.",
+                    "type": "number"
+                  },
+                  "backRotate": {
+                    "description": "Degrees clockwise as the back reads.",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "backRotate",
+                  "backOffsetX",
+                  "backOffsetY"
+                ],
+                "type": "object"
+              },
+              "skip": {
+                "description": "Optional: leave it out of the average (misfed or misread).",
+                "type": "boolean"
+              },
+              "spread": {
+                "description": "How far its readings miss one whole-page move (RMS, mm).",
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "date",
+              "printed_with",
+              "says",
+              "spread"
+            ],
+            "type": "object"
+          },
+          "use_average": {
+            "description": "Optional: then set the back alignment to the log's average.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sheet"
+        ],
+        "type": "object"
+      },
+      "name": "record_print_calibration",
+      "title": "Add a calibration sheet to a print profile"
+    },
+    {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "List saved custom proxy card designs (title, reskin name, frame, group), newest first, 50 at a time (next_cursor continues). Filter by group or query.",
       "inputSchema": {
         "additionalProperties": false,

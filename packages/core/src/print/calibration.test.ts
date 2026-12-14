@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   backCell,
   CALIBRATION_MISFIT,
+  calibrationRecord,
+  calibrationSummary,
+  cleanCalibrationLog,
   calibrationPages,
   calibrationScales,
   calibrationSheetSettings,
@@ -420,5 +423,61 @@ describe("calibration readings as typed", () => {
     expect(readingFits(side, parseCalibrationReading("U 0.5")!)).toBe(true);
     expect(readingFits(side, parseCalibrationReading("L 0.5")!)).toBe(false);
     expect(readingFits(side, parseCalibrationReading("-0.5")!)).toBe(true);
+  });
+});
+
+describe("calibration log", () => {
+  const rec = (r: number, x: number, y: number) => ({
+    date: "2026-12-14",
+    printedWith: { backRotate: 0.35, backOffsetX: 0, backOffsetY: -0.9, corrected: true },
+    readings: { "1-top": 0.2 },
+    says: { backRotate: r, backOffsetX: x, backOffsetY: y },
+    spread: 0.05,
+  });
+
+  it("keeps good records, drops broken ones and keeps the newest hundred", () => {
+    const log = cleanCalibrationLog([rec(0.3, 0.1, -1), { date: "x" }, "junk", null, { ...rec(0.2, 0, 0), readings: { "0-top": 0.3, bad: 1, "1-left": "2", "2-right": 0.4 }, note: "  ok  ", skip: true, id: "a b" }]);
+    expect(log).toHaveLength(2);
+    expect(log[1]).toEqual({ ...rec(0.2, 0, 0), readings: { "0-top": 0.3, "2-right": 0.4 }, note: "ok", skip: true });
+    expect(cleanCalibrationLog(undefined)).toEqual([]);
+    const many = cleanCalibrationLog(Array.from({ length: 130 }, (_, i) => ({ ...rec(0, 0, i), id: `r${i}` })));
+    expect(many).toHaveLength(100);
+    expect(many[0]!.id).toBe("r30");
+  });
+
+  it("averages the sheets it uses, rounded as the settings are, and says whether they agree", () => {
+    expect(calibrationSummary([])).toBeNull();
+    const close = calibrationSummary([rec(0.3, 0.2, -1.4), rec(0.28, 0.25, -1.35)])!;
+    expect(close.agree).toBe(true);
+    expect(close.average).toEqual({ backRotate: 0.3, backOffsetX: 0.2, backOffsetY: -1.4 });
+    expect(calibrationSummary([rec(0, 0.4, 0), rec(0, 0.1, 0)])!.agree).toBe(true);
+    // Card Maker's four Christmas-card sheets (13 and 14 Dec 2026): they don't agree, and their average is what printed right.
+    const four = [rec(0.35976888104623544, -0.25, -0.325), rec(0.3429539901067711, 0.23253689282152962, -1.3625368928215296), rec(0.222106696048238, 0.16450894332069094, -1.4375), rec(0.40117886843235184, -0.15247226614262044, -0.6503531808775173)];
+    const all = calibrationSummary(four)!;
+    expect(all.sheets).toBe(4);
+    expect(all.agree).toBe(false);
+    expect(all.average).toEqual({ backRotate: 0.35, backOffsetX: 0, backOffsetY: -0.9 });
+    expect(all.range.backOffsetY).toBeCloseTo(1.1125, 4);
+    const skipped = calibrationSummary([{ ...four[0]!, skip: true }, ...four.slice(1)])!;
+    expect(skipped.sheets).toBe(3);
+    expect(calibrationSummary([{ ...four[0]!, skip: true }])).toBeNull();
+  });
+
+  it("records a sheet with what it was printed with and what it says", () => {
+    const s = cleanSettings({ ...DEFAULT_SETTINGS, flip: "hand", backRotate: 0.2, backOffsetX: 0.4 });
+    const scales = calibrationScales(s);
+    const readings = scales.map((k) => (k.reads === "x" ? 0.5 : 0));
+    const fix = readCalibration(s, readings, scales);
+    if (typeof fix === "string") throw new Error(fix);
+    const r = calibrationRecord(s, readings, fix, "2026-12-14", "sheet-1", scales);
+    expect(r.printedWith).toEqual({ backRotate: 0.2, backOffsetX: 0.4, backOffsetY: 0, corrected: true });
+    expect(r.says.backOffsetX).toBeCloseTo(0.9, 6);
+    expect(r.says.backRotate).toBeCloseTo(0.2, 6);
+    expect(Object.keys(r.readings)).toHaveLength(scales.length);
+    expect(r.readings[`${scales[0]!.card}-${scales[0]!.edge}`]).toBe(readings[0]);
+    // A raw sheet was printed with nothing: what it says is the whole fix.
+    const raw = calibrationRecord({ ...s, calibrationCorrected: false }, readings, fix, "2026-12-14", "sheet-2", scales);
+    expect(raw.printedWith).toEqual({ backRotate: 0, backOffsetX: 0, backOffsetY: 0, corrected: false });
+    expect(cleanCalibrationLog([r, raw])).toEqual([r, raw]);
   });
 });

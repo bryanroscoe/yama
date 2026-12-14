@@ -613,6 +613,11 @@ span.pp-slot {
   border-radius: var(--r-tile);
 }
 
+.pp-cal-log {
+  overflow-x: auto;
+  font-variant-numeric: tabular-nums;
+}
+
 .pp-slot-grid {
   display: grid;
   gap: 2px var(--s-2);
