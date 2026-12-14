@@ -1637,6 +1637,38 @@ button.list-row:hover {
     opacity: 0;
   }
 }
+/* A table dialog turned to face its player's card (90°, 180° or 270°). Centered in the safe area
+   so it stays clear of notches and edges; sideways turns swap viewport width and height bounds so
+   the dialog stays on screen and scrolls along its player's up-down axis. */
+.sheet.sheet-oriented {
+  inset: auto;
+  left: calc(50% + (env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)) / 2);
+  top: calc(50% + (env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 2);
+  translate: -50% -50%;
+  width: min(30rem, calc(100dvw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  max-height: calc(100dvh - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  border: 1px solid var(--line);
+  border-radius: var(--r-sheet);
+  padding: 20px 16px;
+  overscroll-behavior: contain;
+  animation: sheet-pop 220ms cubic-bezier(0.2, 0.9, 0.3, 1.15);
+}
+.sheet.sheet-centered.sheet-oriented {
+  padding: 22px 20px;
+}
+.sheet.sheet-oriented[data-rotate="90"] {
+  rotate: 90deg;
+}
+.sheet.sheet-oriented[data-rotate="180"] {
+  rotate: 180deg;
+}
+.sheet.sheet-oriented[data-rotate="270"] {
+  rotate: 270deg;
+}
+.sheet.sheet-oriented.sheet-sideways {
+  width: min(30rem, calc(100dvh - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+  max-height: calc(100dvw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+}
 /* Dialog (components/Dialog.tsx): the scrim and the sheet share one wrapper that takes no box
    of its own, so a dialog drawn inside a grid or a flex row doesn't add a gap to it. */
 .dialog-layer {

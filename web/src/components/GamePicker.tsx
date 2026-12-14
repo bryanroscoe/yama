@@ -93,6 +93,11 @@ export function Combobox<T>({
     if (!showList) return;
     const place = () => {
       if (!input.current) return;
+      // Inside a rotated table sheet, screen-space bounds are rotated; keep the list in local CSS flow.
+      if (input.current.closest(".sheet-oriented")) {
+        setListStyle((prev) => (prev === undefined ? prev : undefined));
+        return;
+      }
       const r = input.current.getBoundingClientRect();
       if (r.bottom < 0 || r.top > window.innerHeight) { setOpen(false); return; }
       // A Table editor can live inside a scrolling sheet. Its clipping edges count too.

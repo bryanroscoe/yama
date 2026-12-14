@@ -369,4 +369,45 @@ describe("Dialog", () => {
     expect(pageEscape).not.toHaveBeenCalled();
     window.removeEventListener("keydown", pageEscape);
   });
+
+  it("rotates to match a table card's quarter-turn orientation when asked", () => {
+    const onClose = vi.fn();
+    show(
+      <Dialog label="Player" rotate={0} onClose={onClose}>
+        <button>Done</button>
+      </Dialog>,
+    );
+    expect(dialog().className).toBe("sheet");
+    expect(dialog().hasAttribute("data-rotate")).toBe(false);
+
+    show(
+      <Dialog label="Out of the game?" centered rotate={90} onClose={onClose}>
+        <button>Keep playing</button>
+      </Dialog>,
+    );
+    expect(dialog().classList.contains("sheet-oriented")).toBe(true);
+    expect(dialog().classList.contains("sheet-sideways")).toBe(true);
+    expect(dialog().getAttribute("data-rotate")).toBe("90");
+
+    show(
+      <Dialog label="Out of the game?" centered rotate={180} onClose={onClose}>
+        <button>Keep playing</button>
+      </Dialog>,
+    );
+    expect(dialog().classList.contains("sheet-oriented")).toBe(true);
+    expect(dialog().classList.contains("sheet-sideways")).toBe(false);
+    expect(dialog().getAttribute("data-rotate")).toBe("180");
+
+    show(
+      <Dialog label="Player" rotate={-90} onClose={onClose}>
+        <button>Done</button>
+      </Dialog>,
+    );
+    expect(dialog().classList.contains("sheet-oriented")).toBe(true);
+    expect(dialog().classList.contains("sheet-sideways")).toBe(true);
+    expect(dialog().getAttribute("data-rotate")).toBe("270");
+
+    press("Escape");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

@@ -250,6 +250,7 @@ export function Dialog({
   onClose,
   children,
   centered = false,
+  rotate = 0,
   className,
   alert = false,
   describedBy,
@@ -269,6 +270,8 @@ export function Dialog({
   onClose: () => void;
   children: ReactNode;
   centered?: boolean;
+  /** Quarter-turn clockwise (0, 90, 180 or 270) so a table prompt faces its player's card. */
+  rotate?: number;
   className?: string;
   /** A question that interrupts (a confirmation): announced at once as an alert dialog. */
   alert?: boolean;
@@ -281,12 +284,16 @@ export function Dialog({
   const panel = useRef<HTMLDivElement>(null);
   const layer = useModalLayer(root, onClose, title != null ? heading : panel);
   const titled = title != null && !label;
+  const turn = Number.isFinite(rotate) ? (((Math.round(rotate / 90) * 90) % 360) + 360) % 360 : 0;
+  const oriented = turn !== 0;
+  const sideways = turn === 90 || turn === 270;
   return (
     <div className="dialog-layer" ref={root} {...layer}>
       <div className="scrim" onClick={onClose} />
       <div
         ref={panel}
-        className={["sheet", centered && "sheet-centered", className].filter(Boolean).join(" ")}
+        className={["sheet", centered && "sheet-centered", oriented && "sheet-oriented", sideways && "sheet-sideways", className].filter(Boolean).join(" ")}
+        data-rotate={oriented ? String(turn) : undefined}
         role={alert ? "alertdialog" : "dialog"}
         aria-modal="true"
         aria-label={label}

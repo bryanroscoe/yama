@@ -47,7 +47,7 @@ import { DayNightIcon } from "../components/icons";
 import { useCardArt, type CardArt } from "../components/useCardArt";
 import { FirstPlayerPicker, FunPicker, NotePicker, WinConditionPicker } from "../components/GameCapture";
 import { panelArt, setShowArt, useShowArt } from "./art";
-import { hubSide, seatCells, tableLayout, useLandscape, useLayoutChoice } from "./layouts";
+import { hubSide, seatCells, seatRotation, tableLayout, useLandscape, useLayoutChoice } from "./layouts";
 import { CommanderFields, resolveDraft, type CommanderDraft } from "./pickers";
 import { announceNext, JoinSheet, ShareCard, startHosting, useHosting, joinUrl } from "./share";
 import { canRedo, canUndo, discardGame, dispatch, finishGame, getGame, redo, startGame, undo, undoStuck, useSyncStatus, useTable, type LocalGame, DISCARD_GAME } from "./store";
@@ -293,7 +293,7 @@ export function TableScreen({ game, state, following, onSaved }: {
         </Dialog>
       )}
       {sheetSeat !== null && (
-        <Dialog label="Player" onClose={() => setSheetSeat(null)}>
+        <Dialog label="Player" rotate={seatRotation(cells, sheetSeat, personal)} onClose={() => setSheetSeat(null)}>
           <PlayerSheet
             state={state}
             seat={sheetSeat}
@@ -316,7 +316,7 @@ export function TableScreen({ game, state, following, onSaved }: {
         </Dialog>
       )}
       {knockSeat !== null && (
-        <Dialog centered label="Knock out" onClose={() => setKnockSeat(null)}>
+        <Dialog centered label="Knock out" rotate={seatRotation(cells, knockSeat, personal)} onClose={() => setKnockSeat(null)}>
           <KnockOut state={state} seat={knockSeat} onDone={() => setKnockSeat(null)} />
         </Dialog>
       )}
@@ -386,7 +386,7 @@ export function TableScreen({ game, state, following, onSaved }: {
         </Dialog>
       )}
       {lethal.ask && !menu && !finishing && !attack && taking === null && !askFirst && !joining && !dice && sheetSeat === null && knockSeat === null && (
-        <Dialog centered label="Out of the game?" onClose={lethal.dismiss}>
+        <Dialog centered label="Out of the game?" rotate={seatRotation(cells, lethal.ask.seat, personal)} onClose={lethal.dismiss}>
           <LethalSheet state={state} seat={lethal.ask.seat} loss={lethal.ask.loss} onDone={lethal.dismiss} />
         </Dialog>
       )}
