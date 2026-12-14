@@ -643,7 +643,7 @@ export function CollectionPage() {
       }} />}
       {importing === "cards" && <ImportCollectionSheet containers={containers.data ?? []} place={chosen?.id} onClose={() => setImporting(null)} onMythic={() => setImporting("mythic")} />}
       {importing === "mythic" && <MythicImportSheet onClose={() => setImporting(null)} />}
-      {scanning && <ScanToCollection containers={containers.data ?? []} initialContainer={chosen?.id} containersLoaded={containers.isSuccess} onClose={() => setScanning(false)} />}
+      {scanning && <ScanToCollection containers={containers.data ?? []} initialContainer={container === "none" ? "" : chosen?.id} containersLoaded={containers.isSuccess} onClose={() => setScanning(false)} />}
     </main>
   );
 }
@@ -1536,7 +1536,7 @@ export function ScanToCollection({
 /** "Moving 12 of 80…": a long move says how far it has got, so it doesn't look stuck. */
 const movingLabel = (p: { done: number; of: number }) => (p.of > 1 ? `Moving ${p.done + 1} of ${p.of}…` : "Moving…");
 
-function MoveAllBar({
+export function MoveAllBar({
   containers,
   chosen,
   moving: progress,
@@ -1594,7 +1594,7 @@ function MoveAllBar({
             <option value={NEW_PLACE}>New box, binder or deck box…</option>
           </select>
         </Field>
-        <Button variant="primary" disabled={moving} onClick={() => onMove(to || null)}>
+        <Button variant="primary" disabled={moving || making} onClick={() => { if (!making) onMove(to || null); }}>
           {progress ? movingLabel(progress) : `Move ${plural(count, "card")}`}
         </Button>
         <Button variant="quiet" disabled={moving} onClick={onClear}>

@@ -274,6 +274,7 @@ fn move_ops(copies: &mut [OwnedCopy], from: &dyn Fn(&OwnedCopy) -> bool, oracle_
                     signed: None,
                     scryfall_id: None,
                     split: None,
+                    for_ops: vec![],
                 });
             } else {
                 ops.push(OpKind::Adjust { item_id: c.id.clone(), delta: -take });

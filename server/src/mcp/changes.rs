@@ -2321,6 +2321,7 @@ async fn apply_move(
                 signed: None,
                 scryfall_id: None,
                 split: None,
+                for_ops: vec![],
             };
             apply_op(tx, owner, &op(*n, update)).await?;
             *n += 1;
@@ -2442,6 +2443,7 @@ async fn apply_collection(st: &AppState, user: &User, kind: &str, id: &str, p: &
                 signed: None,
                 scryfall_id: None,
                 split: None,
+                for_ops: vec![],
             };
             apply_op(&mut tx, &user.id, &op(n, update)).await?;
         }
@@ -3363,6 +3365,7 @@ async fn apply_edit_copies(st: &AppState, user: &User, id: &str, p: &Value) -> A
             scryfall_id: None,
             // Fewer than the row holds: those copies split off into a row of their own.
             split: (take < r.qty).then_some(take),
+            for_ops: vec![],
         };
         apply_op(&mut tx, &user.id, &op(n, change)).await?;
     }
@@ -3700,6 +3703,7 @@ async fn apply_change_printing(st: &AppState, user: &User, id: &str, p: &Value) 
                 signed: None,
                 scryfall_id: Some(to.to_string()),
                 split: (take < r.qty).then_some(take),
+                for_ops: vec![],
             };
             apply_op(&mut tx, &user.id, &op(n, change)).await?;
             n += 1;

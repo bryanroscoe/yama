@@ -177,4 +177,26 @@ describe("where the models run", () => {
     expect(art.accelNow!().look).toBeNull();
     art.dispose();
   });
+
+  it("settles pooling and subsequent accel, sample, and setPool calls when the art worker crashes", async () => {
+    const art = (await loadArtRecognizer(undefined, { info }))!;
+    const artWorker = workers[0]!;
+    answerAccel = false;
+    const inFlightPool = art.setPool!({ illustrations: ["a", "b"], ids: [] });
+    const inFlightAccel = art.accel!();
+    const inFlightSample = art.sample!(3);
+    await settle();
+
+    artWorker.onerror!(new ErrorEvent("error", { message: "worker crashed" }));
+
+    await expect(inFlightPool).resolves.toBe(-1);
+    await expect(inFlightSample).resolves.toEqual([]);
+    await expect(inFlightAccel).resolves.toEqual({ detector: null, embed: null, look: null });
+
+    // Subsequent calls after worker crash resolve immediately instead of hanging.
+    await expect(art.setPool!({ illustrations: ["c"], ids: [] })).resolves.toBe(-1);
+    await expect(art.sample!(2)).resolves.toEqual([]);
+    await expect(art.accel!()).resolves.toEqual({ detector: null, embed: null, look: null });
+    art.dispose();
+  });
 });

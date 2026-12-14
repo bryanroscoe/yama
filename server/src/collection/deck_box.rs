@@ -381,6 +381,7 @@ async fn add_deck_with_proxies(
                     signed: None,
                     scryfall_id: None,
                     split: None,
+                    for_ops: vec![],
                 });
             } else {
                 ops.push(OpKind::Adjust { item_id: source.id.clone(), delta: -take });

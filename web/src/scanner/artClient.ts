@@ -513,7 +513,7 @@ async function startRecognizer(
   const stopMpc = followPersonalMpc(
     (path) => api<unknown>(path),
     (personal) => {
-      if (!disposed) worker.postMessage({ type: "mpc", personal } satisfies ArtWorkerRequest);
+      if (!disposed && !workerFailed) worker.postMessage({ type: "mpc", personal } satisfies ArtWorkerRequest);
     },
   );
 
@@ -545,7 +545,7 @@ async function startRecognizer(
     }
     if (m.type === "embed-request") {
       const reply = (r: Omit<Extract<ArtWorkerRequest, { type: "embed-reply" }>, "type" | "req">, transfer: Transferable[] = []) => {
-        if (!disposed) worker.postMessage({ type: "embed-reply", req: m.req, ...r } satisfies ArtWorkerRequest, transfer);
+        if (!disposed && !workerFailed) worker.postMessage({ type: "embed-reply", req: m.req, ...r } satisfies ArtWorkerRequest, transfer);
       };
       const remote = remotes.get(m.id);
       if (!remote) reply({ error: "Nothing reads the art elsewhere now" });
@@ -590,12 +590,15 @@ async function startRecognizer(
   worker.onerror = (e) => {
     const why = e.message || "The card recognizer stopped";
     workerFailed = why;
+    artAccel = { detector: null, embed: null };
     for (const p of pending.values()) p.reject(new Error(why));
     pending.clear();
     seeing.clear();
     remotes.clear();
     for (const p of locating.values()) p.reject(new Error(why));
     locating.clear();
+    for (const p of pooling.values()) p(-1);
+    pooling.clear();
     for (const p of embedding.values()) p(why);
     embedding.clear();
     for (const p of framing.values()) p([]);
@@ -604,6 +607,7 @@ async function startRecognizer(
     sampling.clear();
     for (const p of accelAsks.values()) p({ detector: null, embed: null, look: null });
     accelAsks.clear();
+    accelChanged();
   };
 
   return {
@@ -653,7 +657,7 @@ async function startRecognizer(
         }
         if (!want) {
           // Off: the look's worker goes, and with it its model and the frames kept for it.
-          worker.postMessage({ type: "keep-frames", on: false } satisfies ArtWorkerRequest);
+          if (!workerFailed) worker.postMessage({ type: "keep-frames", on: false } satisfies ArtWorkerRequest);
           lookStopped("The printing look is off");
           lookWorker?.terminate();
           lookWorker = null;
@@ -675,7 +679,7 @@ async function startRecognizer(
               for (const l of looks.values()) l.done(null, error);
               looks.clear();
               settleLookAccel();
-              worker.postMessage({ type: "keep-frames", on: false } satisfies ArtWorkerRequest);
+              if (!disposed && !workerFailed) worker.postMessage({ type: "keep-frames", on: false } satisfies ArtWorkerRequest);
               w.terminate();
               if (lookWorker === w) {
                 lookWorker = null;
@@ -687,7 +691,7 @@ async function startRecognizer(
             lookNow = want.id;
             lookFile = want.file;
             // Frames are kept (copied in the art worker) only once there's a model to use them.
-            worker.postMessage({ type: "keep-frames", on: true } satisfies ArtWorkerRequest);
+            if (!disposed && !workerFailed) worker.postMessage({ type: "keep-frames", on: true } satisfies ArtWorkerRequest);
             resolve();
           });
           w.postMessage({ type: "model", id, url: new URL(want.file, base).href, bytes: want.bytes, gpu } satisfies LookWorkerRequest);
@@ -704,10 +708,12 @@ async function startRecognizer(
       const w = lookNow === "off" ? null : lookWorker;
       // Both workers asked at once: the art worker for the card finder and art model, the look's for its model.
       await Promise.all([
-        new Promise<WebAccel>((resolve) => {
-          accelAsks.set(id, resolve);
-          worker.postMessage({ type: "accel", id } satisfies ArtWorkerRequest);
-        }),
+        workerFailed
+          ? Promise.resolve<WebAccel>({ detector: null, embed: null })
+          : new Promise<WebAccel>((resolve) => {
+              accelAsks.set(id, resolve);
+              worker.postMessage({ type: "accel", id } satisfies ArtWorkerRequest);
+            }),
         w
           ? new Promise<AccelReport | null>((resolve) => {
               lookAccelAsks.set(id, resolve);
@@ -812,10 +818,10 @@ async function startRecognizer(
       });
     },
     reset(opts) {
-      if (!disposed) worker.postMessage({ type: "reset", frames: opts?.frames } satisfies ArtWorkerRequest);
+      if (!disposed && !workerFailed) worker.postMessage({ type: "reset", frames: opts?.frames } satisfies ArtWorkerRequest);
     },
     sample(count) {
-      if (disposed) return Promise.resolve([]);
+      if (disposed || workerFailed) return Promise.resolve([]);
       const id = nextId++;
       return new Promise<SpeedCard[]>((resolve) => {
         sampling.set(id, resolve);
@@ -823,7 +829,7 @@ async function startRecognizer(
       });
     },
     setPool(keys) {
-      if (disposed) return Promise.resolve(-1);
+      if (disposed || workerFailed) return Promise.resolve(-1);
       const id = nextId++;
       return new Promise<number>((resolve) => {
         pooling.set(id, resolve);

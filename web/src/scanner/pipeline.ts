@@ -187,7 +187,7 @@ export async function* readCollectorLines(
     gate?: (q: StripQuality) => boolean;
     timed?: (t: CropTime) => void;
     done?: (reads: readonly string[]) => boolean;
-    skipRight?: () => boolean;
+    skipRight?: (leftReads: number) => boolean;
     maxLeft?: () => number;
   } = {},
 ): AsyncGenerator<string> {
@@ -216,7 +216,7 @@ export async function* readCollectorLines(
       if (reads.length >= (opts.maxLeft?.() ?? Infinity)) break;
     }
   }
-  if (opts.skipRight?.()) return;
+  if (opts.skipRight?.(reads.length)) return;
   if (!leftOk && !opts.gate!(stripQuality(gray, q, RIGHT_STRIP))) return;
   yield await read(q, RIGHT_COLLECTOR_REGION, 16);
 }

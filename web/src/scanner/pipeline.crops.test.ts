@@ -80,4 +80,28 @@ describe("the collector line's crops", () => {
     const r2 = reader(["a", "b", "c", "d"]);
     expect(await readAll(r2.ocr, { maxLeft: () => 2, skipRight: () => true })).toEqual(["a", "b"]);
   });
+
+  it("preserves the right-strip fallback for proxy checks when the left strip is unreadable", async () => {
+    // Bottom-left strip blank (glare), bottom-right strip crisp with a right-side proxy stamp.
+    const img = image(730, 980);
+    for (let y = 842; y < 922; y += 1) for (let x = 370; x < 660; x += 1) if (x % 6 < 3) img.data.fill(20, (y * 730 + x) * 4, (y * 730 + x) * 4 + 3);
+    const sharp = (q: StripQuality) => q.sharpness > 50;
+    const readFrom = async (ocr: OcrEngine, opts: Parameters<typeof readCollectorLines>[3]) => {
+      const reads: string[] = [];
+      for await (const text of readCollectorLines(img, quad, ocr, opts)) reads.push(text);
+      return reads;
+    };
+
+    // Proxy-only check (`skipRight: () => false`): reads the right strip.
+    const proxyOnly = reader(["PROXY · NOT FOR SALE"]);
+    expect(await readFrom(proxyOnly.ocr, { gate: sharp, skipRight: () => false })).toEqual(["PROXY · NOT FOR SALE"]);
+
+    // Combined mark + proxy check (`skipRight: (leftReads) => leftReads > 0`): falls back to right when left had 0 reads.
+    const withMark = reader(["PROXY · NOT FOR SALE"]);
+    expect(await readFrom(withMark.ocr, { gate: sharp, skipRight: (leftReads) => leftReads > 0 })).toEqual(["PROXY · NOT FOR SALE"]);
+
+    // Regression guard: `skipRight: () => true` skips the right strip completely.
+    const skipped = reader(["PROXY · NOT FOR SALE"]);
+    expect(await readFrom(skipped.ocr, { gate: sharp, skipRight: () => true })).toEqual([]);
+  });
 });

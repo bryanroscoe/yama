@@ -695,7 +695,7 @@ interface FirstRead {
  * number and set code (evidence.ts, `frameDone`).
  */
 /** What a read of the collector line stops early for: a frame's reads that hold all it can add (evidence.ts `frameDone`). */
-type Judge = Pick<Evidence, "frameDone"> & { skipRight?: boolean; maxLeft?: number };
+type Judge = Pick<Evidence, "frameDone"> & { skipRight?: boolean | ((leftReads: number) => boolean); maxLeft?: number };
 
 /** How long Keep adding waits on a read of the collector line for its finish mark alone. */
 export const MARK_WAIT_MS = 1500;
@@ -744,7 +744,7 @@ function startFirstRead(read: Shot, ocr: () => Promise<OcrEngine>, live: () => b
         gate: (q) => ((out.quality = q), (out.skipped = !read.still && !worthReading(q)), !out.skipped),
         timed: (t) => out.times.push(t),
         done: (reads) => !!ev?.frameDone(reads),
-        skipRight: () => !!ev?.skipRight,
+        skipRight: (leftReads) => (typeof ev?.skipRight === "function" ? ev.skipRight(leftReads) : !!ev?.skipRight),
         maxLeft: () => ev?.maxLeft ?? Infinity,
       });
       for await (const text of lines) {
@@ -5147,7 +5147,12 @@ function ScannerScreen({
           if (ev) marks.ev = ev;
           const sets = marker ? [expectedOf(only).set] : [];
           const bare = weakOnly(f.foil) ? BARE_AGAINST_WEAK : 1;
-          onlyCheck.judge({ frameDone: (reads) => (marker ? markDone(finishMarks(reads, sets), bare) : proxyStamp(reads) !== null), skipRight: true, maxLeft: marker && weakOnly(f.foil) ? 3 : 2 });
+          const checkProxy = allowProxyCheck && pathAt === "exact" && !proxyCueSeen;
+          onlyCheck.judge({
+            frameDone: (reads) => (marker ? markDone(finishMarks(reads, sets), bare) : proxyStamp(reads) !== null),
+            skipRight: marker ? (checkProxy ? (leftReads) => leftReads > 0 : true) : false,
+            maxLeft: marker ? (weakOnly(f.foil) ? 3 : 2) : Infinity,
+          });
           const got = await readForMark(onlyCheck);
           if (got && camGen.current === gen) {
             if (allowProxyCheck) noteProxyCue((await cueOf(f, got.reads, pathAt, [...opts.printings, ...lockedOut])).cue);

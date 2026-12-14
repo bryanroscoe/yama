@@ -742,14 +742,21 @@ async fn printing_for(pool: &SqlitePool, oracle: Option<&str>, name: &str) -> an
           WHERE oracle_id = ? AND lang = 'en' AND IFNULL(digital, 0) = 0
           ORDER BY
             CASE
-              WHEN IFNULL(set_type, '') IN ('', 'expansion', 'core', 'commander', 'draft_innovation', 'masters', 'starter', 'box', 'duel_deck', 'from_the_vault', 'spellbook', 'arsenal')
+              WHEN set_type IN ('expansion', 'core', 'commander', 'draft_innovation', 'masters', 'starter', 'box', 'duel_deck', 'from_the_vault', 'spellbook', 'arsenal')
                    AND set_code NOT IN ('plst', 'plist', 'mb1', 'mb2')
                    AND (promo_types IS NULL OR promo_types = '' OR promo_types = '[]') THEN 0
-              WHEN IFNULL(set_type, '') NOT IN ('memorabilia', 'promo', 'token', 'minigame', 'funny') THEN 1
-              WHEN set_type = 'promo' THEN 2
-              ELSE 3
+              WHEN (set_type IS NULL OR set_type = '')
+                   AND set_code NOT IN ('plst', 'plist', 'mb1', 'mb2')
+                   AND (promo_types IS NULL OR promo_types = '' OR promo_types = '[]') THEN 1
+              WHEN IFNULL(set_type, '') NOT IN ('memorabilia', 'promo', 'token', 'minigame', 'funny') THEN 2
+              WHEN set_type = 'promo' THEN 3
+              ELSE 4
             END,
-            CASE WHEN IFNULL(border_color, 'black') = 'black' THEN 0 ELSE 1 END,
+            CASE
+              WHEN border_color = 'black' THEN 0
+              WHEN border_color IS NULL OR border_color = '' THEN 1
+              ELSE 2
+            END,
             IFNULL(released_at, '') DESC,
             set_code,
             collector_number

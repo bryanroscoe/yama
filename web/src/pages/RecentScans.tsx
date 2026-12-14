@@ -50,9 +50,25 @@ export function RecentScans({
   const [moving, setMoving] = useState(false);
   const [moveError, setMoveError] = useState<unknown>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** Retains planned ops and their client-generated `op_id`s across retries so `applied_ops` deduplicates split moves. */
+  const pendingMove = useRef<{ key: string; dest: string | null; batch: ReturnType<typeof planRecentMove>; sentChunks: number } | null>(null);
+
+  const invalidateCollection = () =>
+    qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("collection") || q.queryKey[0] === "containers" });
+
+  const discardPendingMove = (nextDest?: string) => {
+    const prev = pendingMove.current;
+    if (!prev) return;
+    if (nextDest === undefined || (nextDest || null) !== prev.dest) {
+      pendingMove.current = null;
+      if (prev.sentChunks > 0) void invalidateCollection();
+    }
+  };
 
   useEffect(() => {
+    discardPendingMove(defaultTo);
     setTo(defaultTo);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [defaultTo]);
 
   // Drop selections that no longer appear in the latest list.
@@ -61,6 +77,7 @@ export function RecentScans({
   const chosenCopies = useMemo(() => chosenItems.reduce((n, x) => n + x.qty, 0), [chosenItems]);
 
   const toggleItem = (opId: string) => {
+    discardPendingMove();
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(opId)) next.delete(opId);
@@ -70,6 +87,7 @@ export function RecentScans({
   };
 
   const toggleSession = (sessionItems: readonly RecentScan[]) => {
+    discardPendingMove();
     const allChosen = sessionItems.every((x) => selected.has(x.op_id) && validIds.has(x.op_id));
     setSelected((prev) => {
       const next = new Set(prev);
@@ -82,31 +100,39 @@ export function RecentScans({
   };
 
   const move = async () => {
-    if (chosenItems.length === 0 || moving) return;
+    if (chosenItems.length === 0 || moving || making) return;
     setMoving(true);
     setMoveError(null);
     setNotice(null);
     const dest = to || null;
     const where = placeLabel(to, containers);
-    const batch = planRecentMove(chosenItems, dest, () => crypto.randomUUID());
-    let sent = false;
+    const intentKey = `${dest ?? ""}::${chosenItems
+      .map((x) => `${x.op_id}:${x.item_id}:${x.qty}:${x.container_id ?? ""}`)
+      .sort()
+      .join("|")}`;
+    const state =
+      pendingMove.current?.key === intentKey
+        ? pendingMove.current
+        : { key: intentKey, dest, batch: planRecentMove(chosenItems, dest, () => crypto.randomUUID()), sentChunks: 0 };
+    pendingMove.current = state;
     try {
-      if (batch.copies === 0) {
+      if (state.batch.copies === 0) {
+        pendingMove.current = null;
         setSelected(new Set());
         if (alsoUse && onChooseFolder) onChooseFolder(to);
         setNotice(`Selected cards are already ${where ? `in ${where}` : "not filed anywhere"}.`);
         return;
       }
-      for (const chunk of batch.chunks) {
-        await api("/api/collection/ops", { method: "POST", json: chunk });
-        sent = true;
+      for (let i = state.sentChunks; i < state.batch.chunks.length; i += 1) {
+        await api("/api/collection/ops", { method: "POST", json: state.batch.chunks[i] });
+        state.sentChunks = i + 1;
       }
-      await qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("collection") || q.queryKey[0] === "containers" });
+      pendingMove.current = null;
+      await invalidateCollection();
       setSelected(new Set());
       if (alsoUse && onChooseFolder) onChooseFolder(to);
-      setNotice(`Moved ${plural(batch.copies, "card")} ${dest ? (where ? `into ${where}` : "into the chosen folder") : "out of their box"}.`);
+      setNotice(`Moved ${plural(state.batch.copies, "card")} ${dest ? (where ? `into ${where}` : "into the chosen folder") : "out of their box"}.`);
     } catch (e) {
-      if (sent) await qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("collection") || q.queryKey[0] === "containers" });
       setMoveError(e);
     } finally {
       setMoving(false);
@@ -132,6 +158,7 @@ export function RecentScans({
                   onChange={(e) => {
                     if (e.target.value === NEW_PLACE) return setMaking(true);
                     setMaking(false);
+                    discardPendingMove(e.target.value);
                     setTo(e.target.value);
                   }}
                 >
@@ -144,7 +171,7 @@ export function RecentScans({
                   <option value={NEW_PLACE}>New box, binder or deck box…</option>
                 </select>
               </Field>
-              <Button variant="primary" disabled={moving || chosenCopies === 0} onClick={() => void move()}>
+              <Button variant="primary" disabled={moving || making || chosenCopies === 0} onClick={() => void move()}>
                 {moving ? "Moving…" : chosenCopies > 0 ? `Move ${plural(chosenCopies, "card")}` : "Move selected"}
               </Button>
             </div>
@@ -153,7 +180,10 @@ export function RecentScans({
                 kind="box"
                 onClose={() => setMaking(false)}
                 onCreated={(id) => {
-                  if (makingRef.current) setTo(id);
+                  if (makingRef.current) {
+                    discardPendingMove(id);
+                    setTo(id);
+                  }
                 }}
               />
             )}

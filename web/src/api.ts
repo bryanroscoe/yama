@@ -496,6 +496,7 @@ export interface CollectionItem {
 /** One recently scanned / added collection entry (GET /api/collection/recent), resolved to its live row and folder. */
 export interface RecentScan {
   op_id: string;
+  add_op_id?: string;
   applied_at: string;
   item_id: string;
   scryfall_id: string;

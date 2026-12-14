@@ -40,24 +40,23 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/**
- * A pinned file from `cacheName`, or downloaded, checked and cached there. Refuses any other bytes
- * (PinnedIntegrity); a download that fails is a PinnedDownload. `onDownload` hears when it isn't
- * cached and is being downloaded.
- */
-export async function fetchPinned(file: Pinned, cacheName: string, onDownload?: () => void): Promise<Uint8Array> {
+const verifiedMemory = new Map<string, Promise<Uint8Array>>();
+
+/** Clear verified in-memory bytes (for unit tests). */
+export function clearPinnedMemoryForTests(): void {
+  verifiedMemory.clear();
+}
+
+async function loadPinned(file: Pinned, cacheName: string, onDownload?: () => void): Promise<Uint8Array> {
   // No Cache API (some private windows): downloaded each time.
   const cache = (await globalThis.caches?.open(cacheName).catch(() => null)) ?? null;
   const hit = await cache?.match(file.url);
   if (hit) {
     const bytes = new Uint8Array(await hit.arrayBuffer());
-    const verified = hit.headers.get("x-yama-sha256") === file.sha256 && bytes.byteLength === file.size;
-    if (verified) return bytes;
-    if ((await sha256Hex(bytes)) === file.sha256) {
-      await cache?.put(file.url, new Response(bytes as BodyInit, { headers: { "x-yama-sha256": file.sha256 } })).catch(() => undefined);
+    if (bytes.byteLength === file.size && (await sha256Hex(bytes)) === file.sha256) {
       return bytes;
     }
-    await cache?.delete(file.url);
+    await cache?.delete(file.url).catch(() => undefined);
   }
   onDownload?.();
   let bytes: Uint8Array;
@@ -69,6 +68,24 @@ export async function fetchPinned(file: Pinned, cacheName: string, onDownload?: 
     throw new PinnedDownload(e instanceof Error ? e.message : String(e));
   }
   if ((await sha256Hex(bytes)) !== file.sha256) throw new PinnedIntegrity("not the pinned file");
-  await cache?.put(file.url, new Response(bytes as BodyInit, { headers: { "x-yama-sha256": file.sha256 } })).catch(() => undefined);
+  await cache?.put(file.url, new Response(bytes as BodyInit)).catch(() => undefined);
   return bytes;
+}
+
+/**
+ * A pinned file from `cacheName`, or downloaded, verified byte-for-byte against its SHA-256
+ * pin and cached there. Repeated loads in the same worker/session reuse the already-verified
+ * in-memory bytes. Refuses any other bytes (PinnedIntegrity); a download that fails is a
+ * PinnedDownload. `onDownload` hears when it isn't cached and is being downloaded.
+ */
+export function fetchPinned(file: Pinned, cacheName: string, onDownload?: () => void): Promise<Uint8Array> {
+  const key = `${cacheName}\0${file.url}\0${file.sha256}`;
+  const hit = verifiedMemory.get(key);
+  if (hit) return hit;
+  const loading = loadPinned(file, cacheName, onDownload).catch((e) => {
+    if (verifiedMemory.get(key) === loading) verifiedMemory.delete(key);
+    throw e;
+  });
+  verifiedMemory.set(key, loading);
+  return loading;
 }

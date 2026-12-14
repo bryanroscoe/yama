@@ -77,12 +77,18 @@ export function groupRecentScans(items: readonly RecentScan[], gapMs = SESSION_G
   return sessions;
 }
 
+export type RecentMoveTarget = {
+  op_id: string;
+  qty: number;
+};
+
 export type RecentMoveOp = {
   op_id: string;
   kind: "update";
   item_id: string;
   container_id: string | null;
   split: number;
+  for_ops: RecentMoveTarget[];
 };
 
 export interface RecentMoveBatch {
@@ -93,29 +99,37 @@ export interface RecentMoveBatch {
 /**
  * Plan idempotent partial/whole-row moves for selected recent scans into `to`, aggregating
  * multiple selected ops that live in the same `item_id` into one update op so copies are never
- * moved or counted twice.
+ * moved or counted twice, while preserving per-scan `for_ops` provenance.
  */
 export function planRecentMove(
   selected: readonly RecentScan[],
   to: string | null,
   newId: () => string,
 ): RecentMoveBatch {
-  const byItem = new Map<string, number>();
+  const byItem = new Map<string, { split: number; bySourceOp: Map<string, number> }>();
   let copies = 0;
   for (const item of selected) {
     if (item.qty <= 0) continue;
     if ((item.container_id ?? null) === to) continue;
-    byItem.set(item.item_id, (byItem.get(item.item_id) ?? 0) + item.qty);
+    let entry = byItem.get(item.item_id);
+    if (!entry) {
+      entry = { split: 0, bySourceOp: new Map() };
+      byItem.set(item.item_id, entry);
+    }
+    entry.split += item.qty;
+    const sourceOpId = item.add_op_id ?? item.op_id;
+    entry.bySourceOp.set(sourceOpId, (entry.bySourceOp.get(sourceOpId) ?? 0) + item.qty);
     copies += item.qty;
   }
   const ops: RecentMoveOp[] = [];
-  for (const [item_id, split] of byItem) {
+  for (const [item_id, entry] of byItem) {
     ops.push({
       op_id: newId(),
       kind: "update",
       item_id,
       container_id: to,
-      split,
+      split: entry.split,
+      for_ops: Array.from(entry.bySourceOp, ([op_id, qty]) => ({ op_id, qty })),
     });
   }
   const chunks: RecentMoveOp[][] = [];

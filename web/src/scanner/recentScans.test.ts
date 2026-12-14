@@ -73,7 +73,7 @@ describe("planRecentMove", () => {
     let n = 0;
     const nextId = () => `mv-${++n}`;
     const selected = [
-      scan({ op_id: "a", item_id: "item-1", qty: 1, container_id: null }),
+      scan({ op_id: "a:none", add_op_id: "a", item_id: "item-1", qty: 1, container_id: null }),
       scan({ op_id: "b", item_id: "item-1", qty: 2, container_id: null }),
       scan({ op_id: "c", item_id: "item-2", qty: 1, container_id: "box-a" }),
       scan({ op_id: "d", item_id: "item-3", qty: 0, container_id: null }),
@@ -81,7 +81,19 @@ describe("planRecentMove", () => {
     const batch = planRecentMove(selected, "box-a", nextId);
     expect(batch.copies).toBe(3);
     expect(batch.chunks).toEqual([
-      [{ op_id: "mv-1", kind: "update", item_id: "item-1", container_id: "box-a", split: 3 }],
+      [
+        {
+          op_id: "mv-1",
+          kind: "update",
+          item_id: "item-1",
+          container_id: "box-a",
+          split: 3,
+          for_ops: [
+            { op_id: "a", qty: 1 },
+            { op_id: "b", qty: 2 },
+          ],
+        },
+      ],
     ]);
 
     const toUnfiled = planRecentMove(
@@ -91,7 +103,7 @@ describe("planRecentMove", () => {
     );
     expect(toUnfiled.copies).toBe(2);
     expect(toUnfiled.chunks).toEqual([
-      [{ op_id: "mv-2", kind: "update", item_id: "item-2", container_id: null, split: 2 }],
+      [{ op_id: "mv-2", kind: "update", item_id: "item-2", container_id: null, split: 2, for_ops: [{ op_id: "c", qty: 2 }] }],
     ]);
 
     const many = Array.from({ length: 450 }, (_, i) =>

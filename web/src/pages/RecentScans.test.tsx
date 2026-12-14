@@ -12,10 +12,16 @@ import { ME_KEY } from "../session";
 const got = vi.hoisted(() => ({
   props: null as ScannerViewProps | null,
   ops: [] as unknown[][],
+  sentOpIds: [] as string[][],
+  failNextOp: false,
+  holdNewBox: null as Promise<void> | null,
   made: [] as unknown[],
   recent: [] as RecentScan[],
   containers: [] as Container[],
 }));
+
+vi.mock("../plan/store", () => ({ usePlan: () => ({ bundle: null }) }));
+vi.mock("../plan/outbox", () => ({ outbox: { localOps: () => [] }, useOutbox: () => ({}) }));
 
 vi.mock("../scanner", async (original) => ({
   ...(await original<typeof import("../scanner")>()),
@@ -29,16 +35,25 @@ vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
   api: async (path: string, init?: { method?: string; json?: unknown }) => {
     if (path === "/api/me") return { id: "u1", email: "a@b.c", display_name: "Bryan", is_admin: true };
+    if (path === "/api/collection/summary") return { copies: 5, proxies: 0, market_value_usd: 0, copies_without_price: 5, purchase_total_usd: 0, price_date: null };
+    if (path === "/api/decks") return [];
     if (path.startsWith("/api/collection/recent")) return got.recent;
     if (path === "/api/containers" && init?.method === "POST") {
       got.made.push(init.json);
+      await got.holdNewBox;
       const made: Container = { id: "box-new", kind: "box", name: (init.json as { name: string }).name, copies: 0 };
       got.containers = [...got.containers, made];
       return { id: "box-new" };
     }
     if (path === "/api/containers") return got.containers;
     if (path === "/api/collection/ops" && init?.method === "POST") {
-      got.ops.push(init.json as unknown[]);
+      const chunk = init.json as { op_id: string }[];
+      got.sentOpIds.push(chunk.map((op) => op.op_id));
+      if (got.failNextOp) {
+        got.failNextOp = false;
+        throw new Error("network timeout after commit");
+      }
+      got.ops.push(chunk);
       return { applied: 1, skipped_duplicates: 0 };
     }
     if (path.startsWith("/api/collection")) return [];
@@ -47,7 +62,7 @@ vi.mock("../api", async (original) => ({
 }));
 
 const { RecentScans } = await import("./RecentScans");
-const { ScanToCollection } = await import("./Collection");
+const { CollectionPage, MoveAllBar, ScanToCollection } = await import("./Collection");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -86,12 +101,15 @@ beforeEach(() => {
   Object.assign(got, {
     props: null,
     ops: [],
+    sentOpIds: [],
+    failNextOp: false,
+    holdNewBox: null,
     made: [],
     containers: [{ id: "box-old", kind: "box", name: "Trade Binder", copies: 4 }],
     recent: [
-      scan({ op_id: "op-3", item_id: "item-3", name: "Sol Ring", applied_at: "2026-12-14T21:00:00Z", container_id: null }),
-      scan({ op_id: "op-2", item_id: "item-2", name: "Command Tower", applied_at: "2026-12-14T20:55:00Z", container_id: null }),
-      scan({ op_id: "op-1", item_id: "item-1", name: "Rhystic Study", applied_at: "2026-12-14T18:00:00Z", container_id: "box-old", container_name: "Trade Binder" }),
+      scan({ op_id: "op-3", add_op_id: "op-3", item_id: "item-3", name: "Sol Ring", applied_at: "2026-12-14T21:00:00Z", container_id: null }),
+      scan({ op_id: "op-2", add_op_id: "op-2", item_id: "item-2", name: "Command Tower", applied_at: "2026-12-14T20:55:00Z", container_id: null }),
+      scan({ op_id: "op-1", add_op_id: "op-1", item_id: "item-1", name: "Rhystic Study", applied_at: "2026-12-14T18:00:00Z", container_id: "box-old", container_name: "Trade Binder" }),
     ],
   });
   host = document.createElement("div");
@@ -160,25 +178,32 @@ describe("RecentScans and remembered scan folder", () => {
     const selectAllBtn = sessions[0]!.querySelector("button")!;
     act(() => selectAllBtn.click());
 
-    // Choose "New box, binder or deck box..." in Move selected to and create a new box.
+    // Choose "New box, binder or deck box..." in Move selected to: Move stays disabled while creating.
     const select = document.querySelector<HTMLSelectElement>(".recent-move-bar select")!;
     await setValue(select, "__new");
     const nameInput = await until(() => document.querySelector<HTMLInputElement>('input[placeholder="Trade binder"]'), "new box name");
+    const disabledWhileMaking = [...document.querySelectorAll<HTMLButtonElement>(".recent-move-bar button")].find((b) => b.textContent === "Move 2 cards")!;
+    expect(disabledWhileMaking.disabled).toBe(true);
+    let releaseNewBox = () => undefined as void;
+    got.holdNewBox = new Promise<void>((r) => (releaseNewBox = r));
     await setValue(nameInput, "Star Trek Pulls");
     await act(async () => nameInput.form!.requestSubmit());
-    await until(() => got.made.length === 1, "new box created");
+    await until(() => got.made.length === 1, "new box request sent");
+    expect(disabledWhileMaking.disabled).toBe(true);
+    await act(async () => releaseNewBox());
+    got.holdNewBox = null;
     expect(got.made[0]).toEqual({ kind: "box", name: "Star Trek Pulls" });
 
-    // Click Move 2 cards.
+    // Click Move 2 cards once creation settles.
     const moveBtn = await until(
-      () => [...document.querySelectorAll<HTMLButtonElement>(".recent-move-bar button")].find((b) => b.textContent === "Move 2 cards"),
+      () => [...document.querySelectorAll<HTMLButtonElement>(".recent-move-bar button")].find((b) => b.textContent === "Move 2 cards" && !b.disabled),
       "Move 2 cards button",
     );
     await act(async () => moveBtn.click());
     await until(() => got.ops.length === 1, "move ops sent");
     expect(got.ops[0]).toEqual([
-      expect.objectContaining({ kind: "update", item_id: "item-3", container_id: "box-new", split: 1 }),
-      expect.objectContaining({ kind: "update", item_id: "item-2", container_id: "box-new", split: 1 }),
+      expect.objectContaining({ kind: "update", item_id: "item-3", container_id: "box-new", split: 1, for_ops: [{ op_id: "op-3", qty: 1 }] }),
+      expect.objectContaining({ kind: "update", item_id: "item-2", container_id: "box-new", split: 1, for_ops: [{ op_id: "op-2", qty: 1 }] }),
     ]);
 
     // The chosen destination persisted to localStorage so closing and reopening ScanToCollection files into it.
@@ -194,5 +219,116 @@ describe("RecentScans and remembered scan folder", () => {
     await act(async () => void (await reopened.onAccept!({ name: "Sol Ring", set: "cmd", number: "200", scryfall_id: "p-sol", oracle_id: "o", finishes: ["nonfoil"], confidence: 1, method: "art" }, 1, false)));
     await until(() => got.ops.length === 1, "add op in remembered box");
     expect(got.ops[0]).toEqual([expect.objectContaining({ kind: "add", scryfall_id: "p-sol", container_id: "box-new" })]);
+  });
+
+  it("reuses the same op_id values when retrying a failed move and generates new IDs for the next move", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const prevRecent = got.recent;
+    got.recent = prevRecent.slice(0, 1);
+    got.sentOpIds.length = 0;
+    got.failNextOp = true;
+
+    try {
+      act(() =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <RecentScans containers={got.containers} defaultTo="box-1" />
+          </QueryClientProvider>,
+        ),
+      );
+      const selectAllBtn = await until(() => document.querySelector<HTMLButtonElement>(".recent-session button"), "Select all button");
+      act(() => selectAllBtn.click());
+      const moveBtn = await until(
+        () => [...document.querySelectorAll<HTMLButtonElement>(".recent-move-bar button")].find((b) => b.textContent === "Move 1 card"),
+        "Move 1 card button",
+      );
+      await act(async () => moveBtn.click());
+      await until(() => document.querySelector(".error")?.textContent?.includes("network timeout"), "move error shown");
+      expect(got.sentOpIds).toHaveLength(1);
+
+      // Retry: same op_id must be sent so server deduplicates via applied_ops.
+      await act(async () => moveBtn.click());
+      await until(() => document.querySelector(".scan-note")?.textContent?.includes("Moved 1 card"), "retry succeeded");
+      expect(got.sentOpIds).toHaveLength(2);
+      expect(got.sentOpIds[1]).toEqual(got.sentOpIds[0]);
+      expect(got.ops).toHaveLength(1);
+
+      // Subsequent new move must allocate a fresh op_id.
+      const selectAllAgain = document.querySelector<HTMLButtonElement>(".recent-session button")!;
+      act(() => selectAllAgain.click());
+      const selectEl = document.querySelector<HTMLSelectElement>(".recent-move-bar select")!;
+      await setValue(selectEl, "box-old");
+      const moveAgain = [...document.querySelectorAll<HTMLButtonElement>(".recent-move-bar button")].find((b) => b.textContent?.startsWith("Move "))!;
+      await act(async () => moveAgain.click());
+      await until(() => got.sentOpIds.length === 3, "third move sent");
+      expect(got.sentOpIds[2]).not.toEqual(got.sentOpIds[0]);
+    } finally {
+      got.failNextOp = false;
+      got.recent = prevRecent;
+    }
+  });
+
+  it("disables MoveAllBar Move while creating a new box", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onMove = vi.fn();
+    let release = () => undefined as void;
+    got.holdNewBox = new Promise<void>((r) => (release = r));
+    act(() =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <MoveAllBar
+            containers={got.containers}
+            chosen=""
+            moving={null}
+            notice={null}
+            count={2}
+            onMove={onMove}
+            onClear={() => undefined}
+          />
+        </QueryClientProvider>,
+      ),
+    );
+    const select = await until(() => document.querySelector<HTMLSelectElement>(".scan-move-all select"), "MoveAllBar select");
+    const moveBtn = [...document.querySelectorAll<HTMLButtonElement>(".scan-move-all button")].find((b) => b.textContent === "Move 2 cards")!;
+    expect(moveBtn.disabled).toBe(false);
+
+    await setValue(select, "__new");
+    const nameInput = await until(() => document.querySelector<HTMLInputElement>('input[placeholder="Trade binder"]'), "new box name");
+    expect(moveBtn.disabled).toBe(true);
+    await act(async () => moveBtn.click());
+    expect(onMove).not.toHaveBeenCalled();
+
+    await setValue(nameInput, "Session Box");
+    await act(async () => nameInput.form!.requestSubmit());
+    await until(() => got.made.length === 1, "box request");
+    expect(moveBtn.disabled).toBe(true);
+
+    await act(async () => release());
+    got.holdNewBox = null;
+    await until(() => !moveBtn.disabled, "Move re-enabled after box creation");
+    act(() => moveBtn.click());
+    expect(onMove).toHaveBeenCalledWith("box-new");
+  });
+
+  it("files loosely when opening the scanner from Loose cards even if another folder is remembered", async () => {
+    localStorage.setItem(SCAN_CONTAINER_KEY, JSON.stringify({ account: "u1", id: "box-old" }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const router = createMemoryRouter([{ path: "/collection", element: <QueryClientProvider client={client}><CollectionPage /></QueryClientProvider> }], {
+      initialEntries: ["/collection?box=none"],
+    });
+    act(() => root.render(<RouterProvider router={router} />));
+
+    const scanBtn = await until(
+      () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Scan cards"),
+      "Loose cards Scan cards button",
+    );
+    act(() => scanBtn.click());
+
+    const props = await until(() => got.props, "scanner opened from Loose cards");
+    await act(async () => void (await props.onAccept!({ name: "Sol Ring", set: "cmd", number: "200", scryfall_id: "p-sol", oracle_id: "o", finishes: ["nonfoil"], confidence: 1, method: "art" }, 1, false)));
+    await until(() => got.ops.length === 1, "add op");
+    expect(got.ops[0]).toEqual([expect.objectContaining({ kind: "add", scryfall_id: "p-sol", container_id: null })]);
+    // Remembering box-old for unscoped /scan stays intact.
+    expect(localStorage.getItem(SCAN_CONTAINER_KEY)).toContain("box-old");
   });
 });

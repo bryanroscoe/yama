@@ -657,6 +657,12 @@ async fn printing_for_prefers_ordinary_black_bordered_paper_printings() {
             .await
             .unwrap();
     }
+    // Newer 30a or core rows with missing (NULL) set_type or border_color must rank behind confirmed ordinary black-bordered printings (leb).
+    sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, released_at, set_type, border_color, updated_at) VALUES ('null-both', ?1, 'Volcanic Island', '30a', '30th', '586', 'en', '2024-01-01', NULL, NULL, '2026-10-28'), ('null-border', ?1, 'Volcanic Island', 'fdn', 'Foundations', '287', 'en', '2025-01-01', 'core', NULL, '2026-10-28')")
+        .bind(oracle_volc)
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(printing_for(&pool, Some(oracle_volc), "Volcanic Island").await.unwrap(), Some(("leb-v".into(), "leb".into(), "287".into())));
 
     // Sol Ring: newer promo (pw26) and Mystery Booster 2 / The List lose to newest ordinary Commander set (fdc).
