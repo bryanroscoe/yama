@@ -204,6 +204,9 @@ export function escapeTopLayer(): boolean {
 /** The enclosing Dialog's onClose, for a DialogHead drawn by the dialog's content. */
 const DialogClose = createContext<(() => void) | null>(null);
 
+/** Quarter-turn orientation (0, 90, 180 or 270) of the enclosing Dialog, for portaled layers like PickerSheet. */
+export const DialogRotation = createContext<0 | 90 | 180 | 270>(0);
+
 /**
  * A dialog's first line: its heading, and Close at the end of the row. Dialog draws one itself
  * when given a `title`; content that changes its own heading (an editor with steps inside one
@@ -284,7 +287,7 @@ export function Dialog({
   const panel = useRef<HTMLDivElement>(null);
   const layer = useModalLayer(root, onClose, title != null ? heading : panel);
   const titled = title != null && !label;
-  const turn = Number.isFinite(rotate) ? (((Math.round(rotate / 90) * 90) % 360) + 360) % 360 : 0;
+  const turn = (Number.isFinite(rotate) ? (((Math.round(rotate / 90) * 90) % 360) + 360) % 360 : 0) as 0 | 90 | 180 | 270;
   const oriented = turn !== 0;
   const sideways = turn === 90 || turn === 270;
   return (
@@ -301,14 +304,16 @@ export function Dialog({
         aria-describedby={describedBy}
         tabIndex={-1}
       >
-        <DialogClose.Provider value={onClose}>
-          {title != null && (
-            <DialogHead id={`${id}-title`} headingRef={heading}>
-              {title}
-            </DialogHead>
-          )}
-          {children}
-        </DialogClose.Provider>
+        <DialogRotation.Provider value={turn}>
+          <DialogClose.Provider value={onClose}>
+            {title != null && (
+              <DialogHead id={`${id}-title`} headingRef={heading}>
+                {title}
+              </DialogHead>
+            )}
+            {children}
+          </DialogClose.Provider>
+        </DialogRotation.Provider>
       </div>
     </div>
   );

@@ -6,6 +6,8 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TableScreen } from "./TablePlay";
 import { setLayout } from "./layouts";
+import { Dialog } from "../components/Dialog";
+import { PickerSheet } from "../components/GamePicker";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -159,12 +161,36 @@ describe("table player popup orientation", () => {
     expect(dialog()?.hasAttribute("data-rotate")).toBe(false);
     act(() => document.querySelector<HTMLElement>(".scrim")!.click());
 
-    // Table menu stays upright even in whole-table rotated layouts.
-    localStorage.setItem("yama.table.view", "table");
-    renderTable();
+    // Switch back to the rotated whole-table view and confirm the Table menu stays upright.
+    const wholeTableBtn = [...document.querySelectorAll<HTMLButtonElement>(".table-view-switch button")].find((b) => b.textContent === "Whole table")!;
+    act(() => wholeTableBtn.click());
+    expect(document.querySelector(".table-personal")).toBeNull();
+    expect(whoButton("Cara")).toBeDefined();
+
     const menuBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Table menu"]')!;
     act(() => menuBtn.click());
     expect(dialog()?.getAttribute("aria-label")).toBe("Table menu");
     expect(dialog()?.hasAttribute("data-rotate")).toBe(false);
+  });
+
+  it("propagates the enclosing rotated dialog's orientation to portaled touch pickers", () => {
+    act(() => {
+      root.render(
+        <Dialog label="Player" rotate={270} onClose={() => {}}>
+          <PickerSheet
+            label="Pick a deck"
+            query=""
+            onQuery={() => {}}
+            options={[{ key: "1", value: "1", label: "Atraxa" }]}
+            onPick={() => {}}
+            onClose={() => {}}
+          />
+        </Dialog>,
+      );
+    });
+    const picker = document.querySelector<HTMLElement>(".picker")!;
+    expect(picker.getAttribute("data-rotate")).toBe("270");
+    expect(picker.classList.contains("picker-oriented")).toBe(true);
+    expect(picker.classList.contains("picker-sideways")).toBe(true);
   });
 });

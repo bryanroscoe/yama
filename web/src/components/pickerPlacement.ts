@@ -1,6 +1,37 @@
 export interface PickerAnchor { left: number; top: number; bottom: number; width: number }
 export interface PickerBounds { top: number; bottom: number }
 
+/**
+ * Element's layout rectangle inside `container`'s visible padding box, accounting for scroll
+ * offsets and unaffected by ancestor CSS rotation transforms.
+ */
+export function localBoundsIn(el: HTMLElement, container: HTMLElement): PickerAnchor | null {
+  if (!container.contains(el)) return null;
+  let left = 0;
+  let top = 0;
+  let node: HTMLElement | null = el;
+  while (node && node !== container) {
+    left += node.offsetLeft;
+    top += node.offsetTop;
+    const parent = node.offsetParent as HTMLElement | null;
+    for (let s: HTMLElement | null = node.parentElement; s && s !== parent && s !== container; s = s.parentElement) {
+      left -= s.scrollLeft;
+      top -= s.scrollTop;
+    }
+    if (!parent) return null;
+    if (parent !== container && !container.contains(parent)) return null;
+    left -= parent.scrollLeft;
+    top -= parent.scrollTop;
+    if (parent !== container) {
+      left += parent.clientLeft;
+      top += parent.clientTop;
+    }
+    node = parent;
+  }
+  if (node !== container) return null;
+  return { left, top, bottom: top + el.offsetHeight, width: el.offsetWidth };
+}
+
 /** Fit a scrollable list beside its field, above it when the space below is too short. */
 export function pickerPlacement(anchor: PickerAnchor, viewport: { width: number; height: number }, clip?: PickerBounds) {
   const margin = 16, gap = 4;

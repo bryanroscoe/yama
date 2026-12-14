@@ -1,10 +1,10 @@
 // Shared searchable fields and the full-screen touch picker, originally built for Table.
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Pips } from "./ui";
-import { pickerPlacement } from "./pickerPlacement";
+import { localBoundsIn, pickerPlacement } from "./pickerPlacement";
 import "./gamePicker.css";
-import { useModalLayer } from "./Dialog";
+import { DialogRotation, useModalLayer } from "./Dialog";
 import { Button } from "./Button";
 import { CardThumb } from "./CardThumb";
 
@@ -93,9 +93,22 @@ export function Combobox<T>({
     if (!showList) return;
     const place = () => {
       if (!input.current) return;
-      // Inside a rotated table sheet, screen-space bounds are rotated; keep the list in local CSS flow.
-      if (input.current.closest(".sheet-oriented")) {
-        setListStyle((prev) => (prev === undefined ? prev : undefined));
+      const sheet = input.current.closest<HTMLElement>(".sheet-oriented");
+      if (sheet) {
+        // Inside a rotated table sheet, measure in the sheet's own unrotated layout space so
+        // the dropdown opens above when space below is tight instead of clipping off the edge.
+        const r = localBoundsIn(input.current, sheet);
+        if (!r || sheet.clientWidth <= 0 || sheet.clientHeight <= 0) {
+          setListStyle((prev) => (prev === undefined ? prev : undefined));
+          return;
+        }
+        if (r.bottom <= 0 || r.top >= sheet.clientHeight) { setOpen(false); return; }
+        const p = pickerPlacement(r, { width: sheet.clientWidth, height: sheet.clientHeight }, { top: 0, bottom: sheet.clientHeight });
+        const next: CSSProperties = {
+          width: p.width, left: p.left, right: "auto", maxHeight: p.maxHeight,
+          top: p.opensAbove ? "auto" : "calc(100% + 4px)", bottom: p.opensAbove ? "calc(100% + 4px)" : "auto",
+        };
+        setListStyle((prev) => prev && prev.width === next.width && prev.left === next.left && prev.top === next.top && prev.bottom === next.bottom && prev.maxHeight === next.maxHeight ? prev : next);
         return;
       }
       const r = input.current.getBoundingClientRect();
@@ -286,6 +299,9 @@ export function PickerSheet<T>({ label, query, onQuery, options, onPick, onClose
   const list = useRef<HTMLUListElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const root = useRef<HTMLDivElement>(null);
+  const rot = useContext(DialogRotation);
+  const oriented = rot !== 0;
+  const sideways = rot === 90 || rot === 270;
   // A modal layer (components/Dialog.tsx): focus goes to the heading, so no keyboard comes up,
   // and back to whatever opened it; the seat editor under it is inert; Escape closes this
   // picker only.
@@ -296,7 +312,7 @@ export function PickerSheet<T>({ label, query, onQuery, options, onPick, onClose
     if (list.current) list.current.scrollTop = 0;
   }, [query]);
   return createPortal(
-    <div ref={root} className="picker" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} tabIndex={-1} {...layer}>
+    <div ref={root} className={["picker", oriented && "picker-oriented", sideways && "picker-sideways"].filter(Boolean).join(" ")} data-rotate={oriented ? String(rot) : undefined} role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} tabIndex={-1} {...layer}>
       <div className="picker-head">
         <h2 id={`${id}-title`} ref={heading} tabIndex={-1}>{label}</h2>
         <Button variant="quiet" onClick={onClose}>Close</Button>
