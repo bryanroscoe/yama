@@ -167,7 +167,7 @@ describe("reading the calibration sheet", () => {
   it("adds each sheet read to the profile's log, with or without using its numbers", async () => {
     const s = settings({ backRotate: 0.2, backOffsetX: 0.4 });
     const onApply = vi.fn();
-    const onRecord = vi.fn<(r: CalibrationRecord) => void>();
+    const onRecord = vi.fn<(r: CalibrationRecord) => Promise<unknown>>(async () => ({}));
     const readAll = async () => {
       for (let card = 1; card <= 3; card++) {
         await type(card, "top", "L 0.5");
@@ -205,17 +205,34 @@ describe("reading the calibration sheet", () => {
     });
     const records = [rec("a", 0.36, -0.25, -0.33), rec("b", 0.34, 0.23, -1.36), rec("c", 0.22, 0.16, -1.44), rec("d", 0.4, -0.15, -0.65)];
     const onApply = vi.fn();
-    const onSetLog = vi.fn<(log: CalibrationRecord[]) => void>();
-    await show(<CalibrationReader onToggle={() => {}} settings={settings()} onApply={onApply} log={{ profile: "Epson", records }} onSetLog={onSetLog} />);
+    const onSkip = vi.fn<(id: string, skip: boolean) => void>();
+    const onRemove = vi.fn<(id: string) => void>();
+    await show(<CalibrationReader onToggle={() => {}} settings={settings()} onApply={onApply} log={{ profile: "Epson", records }} onSkip={onSkip} onRemove={onRemove} />);
     expect(host.textContent).toContain("Calibration log (4)");
     expect(host.textContent).toContain("They don't agree");
     expect(host.textContent).toContain("4 sheets average +0.35°, right 0.00, down −0.90");
     await press("Use the average");
     expect(onApply).toHaveBeenLastCalledWith({ backRotate: 0.35, backOffsetX: 0, backOffsetY: -0.9 });
     await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Use sheet 1 in the average"]')!.click());
-    expect(onSetLog.mock.lastCall![0][0]!.skip).toBe(true);
+    expect(onSkip).toHaveBeenLastCalledWith("a", true);
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Remove sheet 2 from the log"]')!.click());
-    expect(onSetLog.mock.lastCall![0].map((r) => r.id)).toEqual(["a", "c", "d"]);
+    expect(onRemove).toHaveBeenLastCalledWith("b");
+  });
+
+  it("keeps the readings and the settings when the sheet can't be saved", async () => {
+    const onApply = vi.fn();
+    const onRecord = vi.fn(async () => {
+      throw new Error("offline");
+    });
+    await show(<CalibrationReader onToggle={() => {}} settings={settings()} onApply={onApply} log={{ profile: "Epson", records: [] }} onRecord={onRecord} />);
+    for (let card = 1; card <= 2; card++) {
+      await type(card, "top", "R 0.5");
+      await type(card, "left side", "D 0.3");
+    }
+    await press("Use these numbers");
+    expect(onRecord).toHaveBeenCalledTimes(1);
+    expect(onApply).not.toHaveBeenCalled();
+    expect(box(1, "top")!.value).toBe("R 0.5");
   });
 
   it("says where a log would go when the project uses no profile", async () => {

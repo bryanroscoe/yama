@@ -87,9 +87,11 @@ export const putProfile = (id: string, p: { name: string; printer: string; paper
 /** Adds a calibration sheet to a profile's log (once per record id). */
 export const addCalibration = (id: string, record: CalibrationRecord) =>
   api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}/calibration`, { method: "POST", json: { record } });
-/** Replaces a profile's calibration log. */
-export const setCalibrationLog = (id: string, log: CalibrationRecord[]) =>
-  api<Profile>(`/api/print/profiles/${encodeURIComponent(id)}/calibration`, { method: "PUT", json: { log } });
+const sheetAt = (id: string, record: string) => `/api/print/profiles/${encodeURIComponent(id)}/calibration/${encodeURIComponent(record)}`;
+/** Leaves one sheet out of the average, or puts it back. */
+export const skipCalibration = (id: string, record: string, skip: boolean) => api<Profile>(sheetAt(id, record), { method: "PUT", json: { skip } });
+/** Takes one sheet out of the log. */
+export const removeCalibration = (id: string, record: string) => api<Profile>(sheetAt(id, record), { method: "DELETE" });
 export const deleteProfile = (id: string) => api<{ deleted: string }>(`/api/print/profiles/${encodeURIComponent(id)}`, { method: "DELETE" });
 
 // ── the print log ───────────────────────────────────────────────────────────

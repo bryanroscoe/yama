@@ -43,7 +43,7 @@ import { HelpPopover } from "../components/HelpPopover";
 import { BackGauges } from "./BackGauges";
 import { CalibrationReader } from "./CalibrationReader";
 import { ActionBar, Button, CheckRow, Details, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
-import { addCalibration, defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, setCalibrationLog, type Profile } from "./api";
+import { addCalibration, defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, removeCalibration, skipCalibration, type Profile } from "./api";
 import { matchingProfile } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
 import { newLineId } from "./fill";
@@ -437,25 +437,30 @@ function CutSettings({ settings: s, set }: { settings: PrintSettings; set: Updat
  * else the default): calibration belongs to the printer, so the log is the profile's, written
  * straight to it, never kept in the project.
  */
-function ProfileCalibration({ settings: s, ...rest }: Omit<Parameters<typeof CalibrationReader>[0], "log" | "onRecord" | "onSetLog">) {
+function ProfileCalibration({ settings: s, ...rest }: Omit<Parameters<typeof CalibrationReader>[0], "log" | "logPending" | "onRecord" | "onSkip" | "onRemove">) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
   const profiles = q.data?.profiles ?? [];
   const profile = profiles.find((p) => p.id === s.profileId) ?? profiles.find((p) => p.default) ?? null;
   const saved = (p: Profile) => qc.setQueryData<{ profiles: Profile[]; max: number }>(profilesKey, (old) => old && { ...old, profiles: old.profiles.map((x) => (x.id === p.id ? p : x)) });
+  // Each change is to one sheet, by id, so none overwrites a sheet added meanwhile.
   const add = useMutation({ mutationFn: (r: CalibrationRecord) => addCalibration(profile!.id, r), onSuccess: saved });
-  const replace = useMutation({ mutationFn: (log: CalibrationRecord[]) => setCalibrationLog(profile!.id, log), onSuccess: saved });
+  const skip = useMutation({ mutationFn: ({ id, on }: { id: string; on: boolean }) => skipCalibration(profile!.id, id, on), onSuccess: saved });
+  const remove = useMutation({ mutationFn: (id: string) => removeCalibration(profile!.id, id), onSuccess: saved });
+  const error = q.error ?? add.error ?? skip.error ?? remove.error;
   return (
     <>
       <CalibrationReader
         settings={s}
         {...rest}
-        log={q.isPending ? undefined : profile ? { profile: profile.name, records: cleanCalibrationLog(profile.calibration_log) } : null}
-        onRecord={(r) => add.mutate(r)}
-        onSetLog={(log) => replace.mutate(log)}
+        log={q.data ? (profile ? { profile: profile.name, records: cleanCalibrationLog(profile.calibration_log) } : null) : undefined}
+        logPending={q.isPending}
+        onRecord={(r) => add.mutateAsync(r)}
+        onSkip={(id, on) => skip.mutate({ id, on })}
+        onRemove={(id) => remove.mutate(id)}
         newId={newProfileId}
       />
-      {!!(add.error || replace.error) && <ErrorText error={add.error ?? replace.error} small />}
+      {!!error && <ErrorText error={error} small />}
     </>
   );
 }

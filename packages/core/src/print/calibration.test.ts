@@ -450,6 +450,7 @@ describe("calibration log", () => {
     const close = calibrationSummary([rec(0.3, 0.2, -1.4), rec(0.28, 0.25, -1.35)])!;
     expect(close.agree).toBe(true);
     expect(close.average).toEqual({ backRotate: 0.3, backOffsetX: 0.2, backOffsetY: -1.4 });
+    expect(calibrationSummary([rec(0, 0.4, 0), rec(0, 0.1, 0)])!.agree).toBe(true);
     // Card Maker's four Christmas-card sheets (13 and 14 Dec 2026): they don't agree, and their average is what printed right.
     const four = [rec(0.35976888104623544, -0.25, -0.325), rec(0.3429539901067711, 0.23253689282152962, -1.3625368928215296), rec(0.222106696048238, 0.16450894332069094, -1.4375), rec(0.40117886843235184, -0.15247226614262044, -0.6503531808775173)];
     const all = calibrationSummary(four)!;

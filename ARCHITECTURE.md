@@ -894,8 +894,10 @@ reliability". The ordinary 8-card Letter sheet, which leaves 0.66 mm before the 
   about these ratings"; after Card Maker's log, which keeps it per card). Calibration belongs to the
   printer, so each profile has its own `calibration_log` column (migration 0122), not a setting:
   a project's settings never hold it, so saving them into a profile, "My defaults" or a new project
-  can't clear or copy it, and a shared project can't show it. The page adds and edits sheets with
-  `POST`/`PUT /api/print/profiles/{id}/calibration`; the MCP reads it with `get_print_profiles`
+  can't clear or copy it, and a shared project can't show it. The page adds a sheet with `POST
+  /api/print/profiles/{id}/calibration` and skips or removes one by its id (`PUT`/`DELETE
+  .../calibration/{record}`), one sheet at a time so a sheet added meanwhile is never overwritten;
+  the MCP reads it with `get_print_profiles`
   and adds a sheet with `record_print_calibration` (direct save, `op_id` for a retry), optionally
   setting the profile's back alignment to the log's average. The average is what to use: the
   ET-8550's rear slot lands each sheet about ±0.5 mm differently, so one sheet over-corrects.

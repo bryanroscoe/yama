@@ -443,26 +443,33 @@ async fn keeps_a_calibration_log_on_the_profile_through_saves_and_out_of_shared_
     assert_eq!(s, StatusCode::OK, "{saved}");
     let (_, read) = testutil::send(&app, Method::GET, &format!("/api/print/projects/{PID}"), Some(&token), None).await;
     assert!(read["doc"]["settings"].get("calibrationLog").is_none(), "a project holds no log");
-    // One sheet left out of the average, one taken away.
-    let mut skipped = sheet("sheet-1");
-    skipped["skip"] = json!(true);
-    let (s, p) = testutil::send(&app, Method::PUT, "/api/print/profiles/profile-epson-1/calibration", Some(&token), Some(json!({"log": [skipped]}))).await;
+    // One sheet left out of the average, then put back; one taken away; an unknown one not found.
+    let sheet_url = |r: &str| format!("/api/print/profiles/profile-epson-1/calibration/{r}");
+    let (s, p) = testutil::send(&app, Method::PUT, &sheet_url("sheet-1"), Some(&token), Some(json!({"skip": true}))).await;
     assert_eq!(s, StatusCode::OK, "{p}");
-    assert_eq!(p["calibration_log"].as_array().unwrap().len(), 1);
-    assert_eq!(p["calibration_log"][0]["skip"], true);
+    assert_eq!((p["calibration_log"][0]["skip"].as_bool(), p["calibration_log"][1].get("skip")), (Some(true), None));
+    let (_, p) = testutil::send(&app, Method::PUT, &sheet_url("sheet-1"), Some(&token), Some(json!({"skip": false}))).await;
+    assert!(p["calibration_log"][0].get("skip").is_none(), "{p}");
+    let (_, p) = testutil::send(&app, Method::DELETE, &sheet_url("sheet-2"), Some(&token), None).await;
+    assert_eq!(p["calibration_log"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect::<Vec<_>>(), ["sheet-1"]);
+    let (s, _) = testutil::send(&app, Method::DELETE, &sheet_url("sheet-9"), Some(&token), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
     // Malformed sheets are refused; someone else's profile is not found.
     for bad in [
         json!({"record": {"date": "14 Dec", "printedWith": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "says": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "spread": 0}}),
         json!({"record": {"date": "2026-12-14", "printedWith": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "says": {"backRotate": 0, "backOffsetX": 0}, "spread": 0}}),
         json!({"record": {"date": "2026-12-14", "printedWith": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "says": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "spread": 0, "readings": {"0-top-cm": 0.2}}}),
         json!({"record": sheet("sheet-4"), "back": {"backRotate": 5, "backOffsetX": 0, "backOffsetY": 0}}),
+        json!({"record": {"date": "2026-12-14", "printedWith": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "says": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "spread": -0.1}}),
     ] {
         let (s, said) = add(bad).await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{said}");
     }
     let (s, _) = testutil::send(&app, Method::POST, "/api/print/profiles/profile-epson-1/calibration", Some(&other), Some(json!({"record": sheet("sheet-5")}))).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
-    let (s, _) = testutil::send(&app, Method::PUT, "/api/print/profiles/profile-epson-1/calibration", Some(&other), Some(json!({"log": []}))).await;
+    let (s, _) = testutil::send(&app, Method::DELETE, "/api/print/profiles/profile-epson-1/calibration/sheet-1", Some(&other), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = testutil::send(&app, Method::PUT, "/api/print/profiles/profile-epson-1/calibration/sheet-1", Some(&other), Some(json!({"skip": true}))).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
 

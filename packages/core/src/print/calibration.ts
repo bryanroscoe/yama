@@ -604,6 +604,8 @@ export function calibrationRecord(
 /** How far apart sheets may say the settings are and still agree: about what one sheet can read. */
 export const AGREE_MM = 0.3;
 export const AGREE_DEG = 0.1;
+/** Floating-point slack, so sheets 0.3 mm apart (0.4 − 0.1 = 0.30000000000000004) agree. */
+const AGREE_SLACK = 1e-9;
 
 export interface CalibrationSummary {
   /** Sheets that went in (not skipped). */
@@ -628,7 +630,7 @@ export function calibrationSummary(log: CalibrationRecord[]): CalibrationSummary
     sheets: used.length,
     average: { backRotate: clamp(round(mean.backRotate, 0.05), -3, 3), backOffsetX: clamp(round(mean.backOffsetX, 0.1), -50, 50), backOffsetY: clamp(round(mean.backOffsetY, 0.1), -50, 50) },
     range,
-    agree: range.backRotate <= AGREE_DEG && range.backOffsetX <= AGREE_MM && range.backOffsetY <= AGREE_MM,
+    agree: range.backRotate <= AGREE_DEG + AGREE_SLACK && range.backOffsetX <= AGREE_MM + AGREE_SLACK && range.backOffsetY <= AGREE_MM + AGREE_SLACK,
   };
 }
 

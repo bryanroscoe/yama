@@ -25,7 +25,8 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/print/profiles", get(list_route))
         .route("/api/print/profiles/{id}", axum::routing::put(put_route).delete(delete_route))
-        .route("/api/print/profiles/{id}/calibration", axum::routing::post(add_calibration_route).put(set_calibration_route))
+        .route("/api/print/profiles/{id}/calibration", axum::routing::post(add_calibration_route))
+        .route("/api/print/profiles/{id}/calibration/{record}", axum::routing::put(skip_calibration_route).delete(remove_calibration_route))
 }
 
 #[derive(sqlx::FromRow)]
@@ -185,7 +186,8 @@ pub async fn set_defaults(pool: &SqlitePool, owner: &str, settings: Option<Value
 /// Sheets one profile's log keeps: the newest (packages/core types.ts `MAX_CALIBRATION_LOG`).
 pub const MAX_CALIBRATION_LOG: usize = 100;
 const CALIBRATION_NOTE_MAX: usize = 500;
-const READINGS_MAX: usize = 64;
+/// Four scales a card, for the most cards a sheet lays out (a project's empty slots stop at 400).
+const READINGS_MAX: usize = 1600;
 
 /// A number in range, or a refusal naming the field.
 fn number(v: Option<&Value>, what: &str, limit: f64) -> AppResult<f64> {
@@ -238,6 +240,9 @@ pub fn clean_calibration_record(v: &Value) -> AppResult<Value> {
         Some(_) => return Err(bad(format!("readings: an object of at most {READINGS_MAX} scale readings"))),
     }
     let spread = number(o.get("spread"), "spread", 100.0)?;
+    if spread < 0.0 {
+        return Err(bad("spread: a number from 0 to 100"));
+    }
     let mut out = json!({"date": date, "printedWith": printed, "readings": readings, "says": back_fit(o.get("says"), "says")?, "spread": spread});
     match o.get("id") {
         None | Some(Value::Null) => {}
@@ -306,21 +311,34 @@ pub async fn add_calibration(pool: &SqlitePool, owner: &str, id: &str, record: &
     Ok((row.to_json(), added))
 }
 
-/// Replaces a profile's log: a sheet left out of the average or taken away, on the page.
-pub async fn set_calibration(pool: &SqlitePool, owner: &str, id: &str, log: &[Value]) -> AppResult<Value> {
-    let mut log: Vec<Value> = log.iter().map(clean_calibration_record).collect::<AppResult<_>>()?;
-    keep_newest(&mut log);
-    let done = sqlx::query("UPDATE print_profiles SET calibration_log = ?, updated_at = ? WHERE id = ? AND owner_id = ?")
+/// Leaves one sheet out of the average (or puts it back), or takes it away, by its id: one sheet at
+/// a time, so a sheet added meanwhile (by an assistant, or the page's own add in flight) is kept.
+pub async fn change_calibration(pool: &SqlitePool, owner: &str, id: &str, record: &str, skip: Option<bool>) -> AppResult<Value> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let found: Option<(String,)> = sqlx::query_as("SELECT calibration_log FROM print_profiles WHERE id = ? AND owner_id = ?").bind(id).bind(owner).fetch_optional(&mut *tx).await?;
+    let (log,) = found.ok_or(AppError::NotFound("print profile"))?;
+    let mut log: Vec<Value> = serde_json::from_str(&log).unwrap_or_default();
+    let at = log.iter().position(|r| r["id"].as_str() == Some(record)).ok_or(AppError::NotFound("calibration sheet"))?;
+    match skip {
+        Some(true) => log[at]["skip"] = json!(true),
+        Some(false) => {
+            if let Some(o) = log[at].as_object_mut() {
+                o.remove("skip");
+            }
+        }
+        None => {
+            log.remove(at);
+        }
+    }
+    sqlx::query("UPDATE print_profiles SET calibration_log = ?, updated_at = ? WHERE id = ? AND owner_id = ?")
         .bind(Value::Array(log).to_string())
         .bind(now())
         .bind(id)
         .bind(owner)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
-    if done.rows_affected() == 0 {
-        return Err(AppError::NotFound("print profile"));
-    }
-    let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(pool).await?;
+    let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
     Ok(row.to_json())
 }
 
@@ -334,13 +352,15 @@ async fn add_calibration_route(State(st): State<AppState>, CurrentUser(user): Cu
     Ok(Json(add_calibration(&st.pool, &user.id, &id, &record, back.as_ref()).await?.0))
 }
 
-async fn set_calibration_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(body): Json<Value>) -> AppResult<Json<Value>> {
+async fn skip_calibration_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path((id, record)): Path<(String, String)>, Json(body): Json<Value>) -> AppResult<Json<Value>> {
     st.limits.print_saves.check_user(&user)?;
-    let log = body.get("log").and_then(Value::as_array).ok_or_else(|| bad("log: the list of sheets"))?;
-    if log.len() > MAX_CALIBRATION_LOG {
-        return Err(bad(format!("A calibration log keeps at most {MAX_CALIBRATION_LOG} sheets.")));
-    }
-    Ok(Json(set_calibration(&st.pool, &user.id, &id, log).await?))
+    let skip = body.get("skip").and_then(Value::as_bool).ok_or_else(|| bad("skip: true or false"))?;
+    Ok(Json(change_calibration(&st.pool, &user.id, &id, &record, Some(skip)).await?))
+}
+
+async fn remove_calibration_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path((id, record)): Path<(String, String)>) -> AppResult<Json<Value>> {
+    st.limits.print_saves.check_user(&user)?;
+    Ok(Json(change_calibration(&st.pool, &user.id, &id, &record, None).await?))
 }
 
 async fn list_route(State(st): State<AppState>, CurrentUser(user): CurrentUser) -> AppResult<Json<Value>> {

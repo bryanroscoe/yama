@@ -47,8 +47,10 @@ export function CalibrationReader({
   onToggle,
   onApply,
   log,
+  logPending = false,
   onRecord,
-  onSetLog,
+  onSkip,
+  onRemove,
   newId = () => crypto.randomUUID().replace(/-/g, ""),
 }: {
   settings: PrintSettings;
@@ -56,10 +58,14 @@ export function CalibrationReader({
   onApply: (next: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">) => void;
   /** The calibration log of the profile this project uses; null when it uses none, so there's nowhere to keep one. */
   log?: { profile: string; records: CalibrationRecord[] } | null;
-  /** Adds a sheet to that log. */
-  onRecord?: (record: CalibrationRecord) => void;
-  /** Replaces the log: a sheet left out of the average, or taken away. */
-  onSetLog?: (records: CalibrationRecord[]) => void;
+  /** The profile's log is still loading: a sheet waits for it rather than going unlogged. */
+  logPending?: boolean;
+  /** Adds a sheet to that log; the readings stay until it is saved. */
+  onRecord?: (record: CalibrationRecord) => Promise<unknown>;
+  /** Leaves a sheet out of the average, or puts it back, by its id. */
+  onSkip?: (id: string, skip: boolean) => void;
+  /** Takes a sheet out of the log, by its id. */
+  onRemove?: (id: string) => void;
   newId?: () => string;
 }) {
   // The sheet as printed: with the back corrections, or raw.
@@ -84,9 +90,23 @@ export function CalibrationReader({
   const works = fix && typeof fix !== "string" && corrected && fix.checked && fix.spread <= WORKS.spread && Math.abs(fix.turn) < WORKS.turn && Math.hypot(fix.x, fix.y) < WORKS.shift;
   const records = log?.records ?? [];
   const summary = calibrationSummary(records);
-  /** Keeps this sheet in the profile's log, and clears the boxes for the next one. */
-  const keep = () => {
-    if (fix && typeof fix !== "string" && log && onRecord) onRecord(calibrationRecord(s, readings, fix, today(), newId(), scales));
+  const [saving, setSaving] = useState(false);
+  /**
+   * Keeps this sheet in the profile's log, then uses its numbers if asked and clears the boxes for
+   * the next one. If saving fails, nothing changes, so the readings stay to try again.
+   */
+  const keep = async (next?: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">) => {
+    if (fix && typeof fix !== "string" && log && onRecord) {
+      setSaving(true);
+      try {
+        await onRecord(calibrationRecord(s, readings, fix, today(), newId(), scales));
+      } catch {
+        return; // the caller shows the error
+      } finally {
+        setSaving(false);
+      }
+    }
+    if (next) onApply(next);
     setTyped({ layout, values: {} });
   };
   const sheetWords = corrected
@@ -200,20 +220,22 @@ export function CalibrationReader({
               <ActionBar>
                 <Button
                   size="small"
-                  onClick={() => {
-                    onApply(fix.next);
-                    keep();
-                  }}
+                  disabled={logPending || saving}
+                  onClick={() => void keep(fix.next)}
                 >
                   Use these numbers
                 </Button>
                 {log && (
-                  <Button size="small" variant="outline" onClick={keep}>
+                  <Button size="small" variant="outline" disabled={saving} onClick={() => void keep()}>
                     Only add this sheet to the log
                   </Button>
                 )}
               </ActionBar>
-              <p className="small dim">{log ? `Either way the sheet goes in the calibration log of "${log.profile}".` : "Save these settings as a profile to keep a calibration log."}</p>
+              {log ? (
+                <p className="small dim">Either way the sheet goes in the calibration log of "{log.profile}".</p>
+              ) : (
+                log === null && <p className="small dim">Save these settings as a profile to keep a calibration log.</p>
+              )}
             </div>
           )}
         </Details>
@@ -240,8 +262,9 @@ export function CalibrationReader({
                       <input
                         type="checkbox"
                         checked={!r.skip}
+                        disabled={!r.id}
                         aria-label={`Use sheet ${i + 1} in the average`}
-                        onChange={(e) => onSetLog?.(records.map((q, j) => (j === i ? { ...q, skip: e.target.checked ? undefined : true } : q)))}
+                        onChange={(e) => r.id && onSkip?.(r.id, !e.target.checked)}
                       />
                     </td>
                     <td title={r.note}>{r.date}</td>
@@ -249,7 +272,7 @@ export function CalibrationReader({
                     <td>{fitText(r.says)}</td>
                     <td className="r">{mm(r.spread)}</td>
                     <td>
-                      <Button size="small" variant="quiet" danger aria-label={`Remove sheet ${i + 1} from the log`} onClick={() => onSetLog?.(records.filter((_, j) => j !== i))}>
+                      <Button size="small" variant="quiet" danger disabled={!r.id} aria-label={`Remove sheet ${i + 1} from the log`} onClick={() => r.id && onRemove?.(r.id)}>
                         Remove
                       </Button>
                     </td>

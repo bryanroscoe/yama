@@ -520,7 +520,7 @@ pub(super) const TOOLS: &[Tool] = &[
         handler: run!(super::print::record_calibration),
         stages: None,
         output: None,
-        untrusted: None,
+        untrusted: Some("profile, printer and paper names and calibration notes they typed"),
         renamed: &[],
         needs: Needs::Nothing,
     },

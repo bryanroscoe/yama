@@ -645,7 +645,8 @@ const BACK_KEYS: [&str; 3] = ["backRotate", "backOffsetX", "backOffsetY"];
 
 /// Rounded as the settings are (packages/core calibration.ts `calibrationSummary`): 0.05° and 0.1 mm.
 fn round_to(v: f64, step: f64) -> f64 {
-    let r = ((v / step).round() * step * 1000.0).round() / 1000.0;
+    // Halves round up, as JavaScript's Math.round does, so the page and this agree.
+    let r = (((v / step) + 0.5).floor() * step * 1000.0).round() / 1000.0;
     if r == 0.0 { 0.0 } else { r }
 }
 
@@ -664,6 +665,7 @@ fn calibration_summary(log: &[Value]) -> Option<(usize, [f64; 3], [f64; 3], bool
         range[i] = vals.iter().cloned().fold(f64::MIN, f64::max) - vals.iter().cloned().fold(f64::MAX, f64::min);
     }
     let average = [round_to(mean[0], 0.05).clamp(-3.0, 3.0), round_to(mean[1], 0.1).clamp(-50.0, 50.0), round_to(mean[2], 0.1).clamp(-50.0, 50.0)];
+    // The same slack as core's AGREE_SLACK, so 0.4 − 0.1 counts as 0.3.
     let agree = range[0] <= 0.1 + 1e-9 && range[1] <= 0.3 + 1e-9 && range[2] <= 0.3 + 1e-9;
     Some((used.len(), average, range, agree))
 }
@@ -999,6 +1001,14 @@ mod tests {
     fn names_magics_own_card_back() {
         assert_eq!(super::picture(&json!({"src": "scryfall", "id": super::MAGIC_BACK_ID, "face": "front"})), "the official Magic card back from Scryfall, 300 dpi (low)");
         assert!(super::picture(&json!({"src": "scryfall", "id": "6ad8011d-3471-4369-9d68-b264cc027487", "set": "isd", "number": "51"})).starts_with("Scryfall ISD 51"));
+    }
+
+    #[test]
+    fn rounds_and_agrees_as_the_page_does() {
+        // Math.round takes a half up, toward +infinity: -0.25 to the 0.1 mm is -0.2 on both.
+        assert_eq!((super::round_to(-0.25, 0.1), super::round_to(0.25, 0.1), super::round_to(0.3315, 0.05)), (-0.2, 0.3, 0.35));
+        let sheet = |x: f64| json!({"says": {"backRotate": 0.0, "backOffsetX": x, "backOffsetY": 0.0}});
+        assert!(super::calibration_summary(&[sheet(0.4), sheet(0.1)]).unwrap().3, "0.4 and 0.1 are 0.3 apart: they agree");
     }
 
     #[test]
