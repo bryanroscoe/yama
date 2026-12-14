@@ -197,6 +197,7 @@ describe("RecentScans and remembered scan folder", () => {
     expect(sessions[0]!.textContent).toContain("Sol Ring");
     expect(sessions[0]!.textContent).toContain("Command Tower");
     expect(sessions[1]!.textContent).toContain("Rhystic Study");
+    expect(document.querySelector(".recent-scans")!.textContent).toContain("Prices: TCGplayer market via Scryfall, Dec 14.");
 
     // Select all cards in the newest session.
     const selectAllBtn = sessions[0]!.querySelector("button")!;
@@ -482,6 +483,100 @@ describe("RecentScans and remembered scan folder", () => {
       got.failRecentFetch = false;
       await act(async () => tryAgainBtn.click());
       await until(() => !moveSecondBtn.disabled, "Move unlocked after post-move refresh");
+    } finally {
+      got.holdRecentFetch = null;
+      got.holdNextOp = null;
+      got.failNextOp = false;
+      got.failRecentFetch = false;
+      got.recent = prevRecent;
+    }
+  });
+
+  it("keeps reconciliation lock across close and reopen when post-move refresh fails or a failed move is abandoned", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const prevRecent = got.recent;
+    got.recent = prevRecent.slice(0, 1);
+
+    try {
+      // Case 1: POST succeeds while follow-up refresh fails, then dialog closes and reopens on the same QueryClient.
+      act(() =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <RecentScans containers={got.containers} defaultTo="box-old" />
+          </QueryClientProvider>,
+        ),
+      );
+      const selectAll1 = await until(() => document.querySelector<HTMLButtonElement>(".recent-session button"), "first mount Select all");
+      act(() => selectAll1.click());
+      got.failRecentFetch = true;
+      const move1 = [...document.querySelectorAll<HTMLButtonElement>(".recent-move-bar button")].find((b) => b.textContent === "Move 1 card")!;
+      await act(async () => move1.click());
+      await until(
+        () => [...document.querySelectorAll<HTMLButtonElement>(".error button")].find((b) => b.textContent === "Try again"),
+        "refresh error Try again before unmount",
+      );
+
+      // Unmount and remount RecentScans while refresh still fails: cached stale item stays visible,
+      // auto-reconcile runs again and fails, and Move must stay disabled across remount.
+      act(() => root.unmount());
+      root = createRoot(host);
+      const fetchesBeforeRemount = got.recentFetches;
+      got.recent = [scan({ op_id: "op-3", add_op_id: "op-3", item_id: "item-moved", name: "Sol Ring", applied_at: "2026-12-14T21:00:00Z", container_id: "box-old", container_name: "Trade Binder" })];
+      act(() =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <RecentScans containers={got.containers} defaultTo="" />
+          </QueryClientProvider>,
+        ),
+      );
+      const selectAll2 = await until(() => document.querySelector<HTMLButtonElement>(".recent-session button"), "remounted Select all");
+      await until(() => got.recentFetches > fetchesBeforeRemount, "remount triggered reconcile fetch");
+      const retryRemount = await until(
+        () => [...document.querySelectorAll<HTMLButtonElement>(".error button")].find((b) => b.textContent === "Try again"),
+        "Try again shown after remount",
+      );
+      act(() => selectAll2.click());
+      const moveRemount = [...document.querySelectorAll<HTMLButtonElement>(".recent-move-bar button")].find((b) => b.textContent === "Move 1 card")!;
+      expect(moveRemount.disabled).toBe(true);
+      await act(async () => moveRemount.click());
+      expect(got.sentOpIds).toHaveLength(1);
+
+      // Succeeding reconciliation unlocks Move with fresh inventory.
+      got.failRecentFetch = false;
+      await act(async () => retryRemount.click());
+      await until(() => document.querySelector(".recent-place")?.textContent === "Trade Binder", "fresh inventory shown after Try again");
+      await until(() => !moveRemount.disabled, "Move unlocked after successful Try again");
+
+      // Case 2: Failed POST left pending, user closes RecentScans -> unmount triggers reconcile;
+      // reopening while refresh fails must remain locked until refresh succeeds.
+      got.failNextOp = true;
+      await act(async () => moveRemount.click());
+      await until(() => document.querySelector(".error")?.textContent?.includes("network timeout"), "move error on second move");
+
+      got.failRecentFetch = true;
+      act(() => root.unmount());
+      root = createRoot(host);
+      got.recent = [scan({ op_id: "op-3", add_op_id: "op-3", item_id: "item-moved", name: "Sol Ring", applied_at: "2026-12-14T21:00:00Z", container_id: null, container_name: null })];
+      act(() =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <RecentScans containers={got.containers} defaultTo="box-old" />
+          </QueryClientProvider>,
+        ),
+      );
+      const selectAll3 = await until(() => document.querySelector<HTMLButtonElement>(".recent-session button"), "second remount Select all");
+      const retryRemount2 = await until(
+        () => [...document.querySelectorAll<HTMLButtonElement>(".error button")].find((b) => b.textContent === "Try again"),
+        "Try again shown after abandoned failed POST",
+      );
+      act(() => selectAll3.click());
+      const moveRemount2 = [...document.querySelectorAll<HTMLButtonElement>(".recent-move-bar button")].find((b) => b.textContent === "Move 1 card")!;
+      expect(moveRemount2.disabled).toBe(true);
+
+      got.failRecentFetch = false;
+      await act(async () => retryRemount2.click());
+      await until(() => document.querySelector(".recent-place")?.textContent === "Not filed anywhere", "post-write destination loaded");
+      await until(() => !moveRemount2.disabled, "Move unlocked after final Try again");
     } finally {
       got.holdRecentFetch = null;
       got.holdNextOp = null;

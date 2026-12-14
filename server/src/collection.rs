@@ -349,6 +349,7 @@ pub async fn apply_op(tx: &mut Transaction<'_, Sqlite>, owner: &str, op: &Op) ->
                 return Ok(true);
             }
             let actual_qty = if *delta < 0 { qty.min(-*delta) } else { *delta };
+            let next = (qty + delta).max(0);
             if actual_qty > 0 {
                 let eff = OpEffect {
                     scryfall_id: item.scryfall_id.clone(),
@@ -358,10 +359,10 @@ pub async fn apply_op(tx: &mut Transaction<'_, Sqlite>, owner: &str, op: &Op) ->
                     to_copy: None,
                     to_container: None,
                     qty: actual_qty,
+                    emptied_source: *delta < 0 && next == 0,
                 };
                 record_op_effect(tx, owner, &op.op_id, &op.op, &eff).await?;
             }
-            let next = (qty + delta).max(0);
             if next == 0 {
                 sqlx::query("DELETE FROM collection_items WHERE id = ?").bind(item_id).execute(&mut **tx).await?;
             } else {
@@ -437,6 +438,7 @@ pub async fn apply_op(tx: &mut Transaction<'_, Sqlite>, owner: &str, op: &Op) ->
                     to_copy: Some(copy.clone()),
                     to_container: Some(container.clone()),
                     qty: moved_qty,
+                    emptied_source: moved_qty >= item.qty,
                 };
                 record_op_effect(tx, owner, &op.op_id, &op.op, &eff).await?;
             } else {
@@ -556,6 +558,7 @@ pub async fn apply_op(tx: &mut Transaction<'_, Sqlite>, owner: &str, op: &Op) ->
                     to_copy: None,
                     to_container: None,
                     qty: item.qty,
+                    emptied_source: true,
                 };
                 record_op_effect(tx, owner, &op.op_id, &op.op, &eff).await?;
             } else {
@@ -806,6 +809,8 @@ struct OpEffect {
     to_container: Option<Option<String>>,
     #[serde(default)]
     qty: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    emptied_source: bool,
 }
 
 async fn record_op_effect(
@@ -1076,17 +1081,6 @@ fn row_key_from(card: &CardCopyKey, container_id: Option<&str>) -> RowKey {
     )
 }
 
-fn resolve_alias<'a>(aliases: &'a std::collections::HashMap<String, String>, id: &'a str) -> &'a str {
-    let mut cur = id;
-    for _ in 0..32 {
-        match aliases.get(cur) {
-            Some(next) if next.as_str() != cur => cur = next.as_str(),
-            _ => break,
-        }
-    }
-    cur
-}
-
 async fn recent_adds(
     State(st): State<AppState>,
     CurrentUser(user): CurrentUser,
@@ -1107,14 +1101,14 @@ pub(crate) async fn recent_adds_for(pool: &SqlitePool, owner: &str, limit: usize
 }
 
 async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, page_size: i64) -> AppResult<Vec<RecentAdd>> {
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashMap;
     let limit = limit.clamp(1, 500);
     let page_size = page_size.clamp(1, 5000);
     let add_window = (limit * 2).clamp(100, 1000) as i64;
 
-    // Fetch the window bound from the newest non-bulk adds, then keyset-page every collection op
-    // (including deck-box moves, Mythic attribute updates, and imports) from that point on so
-    // non-scan mutations update live inventory attribution without surfacing bulk adds themselves.
+    // Read the window bound, live inventory, and keyset-paged op history inside one SQLite
+    // transaction so concurrent writes cannot split the snapshot across queries.
+    let mut tx = pool.begin().await?;
     let window_rows: Vec<(String, i64)> = sqlx::query_as(
         "SELECT applied_at, rowid
          FROM applied_ops
@@ -1129,18 +1123,12 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
     )
     .bind(owner)
     .bind(add_window)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
     let Some((min_at, min_rowid)) = window_rows.last().cloned() else {
+        tx.commit().await?;
         return Ok(Vec::new());
     };
-
-    let alias_rows: Vec<(String, String)> =
-        sqlx::query_as("SELECT old_id, new_id FROM item_aliases WHERE owner_id = ?")
-            .bind(owner)
-            .fetch_all(pool)
-            .await?;
-    let aliases: HashMap<String, String> = alias_rows.into_iter().collect();
 
     let live_rows: Vec<LiveRecentRow> = sqlx::query_as(
         "SELECT i.id, i.scryfall_id, i.qty, i.condition, i.finish, i.lang, i.altered, i.signed,
@@ -1156,7 +1144,7 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
          WHERE i.owner_id = ?",
     )
     .bind(owner)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
 
     let mut by_id: HashMap<String, LiveRecentRow> = HashMap::with_capacity(live_rows.len());
@@ -1198,7 +1186,7 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
                 .bind(&min_at)
                 .bind(min_rowid)
                 .bind(page_size)
-                .fetch_all(pool)
+                .fetch_all(&mut *tx)
                 .await?
             }
             Some((cur_at, cur_rowid)) => {
@@ -1220,7 +1208,7 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
                 .bind(cur_at)
                 .bind(*cur_rowid)
                 .bind(page_size)
-                .fetch_all(pool)
+                .fetch_all(&mut *tx)
                 .await?
             }
         };
@@ -1242,107 +1230,221 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
             break;
         }
     }
+    tx.commit().await?;
 
-    // Forward pass over chronological order: compute which scan `op_id`s could have reached
-    // each Update's source row, so multi-hop untargeted moves claim matching future targeted fates
-    // before claiming older twins.
-    let mut can_carry: Vec<HashSet<String>> = vec![HashSet::new(); parsed_ops.len()];
-    let mut reachable: HashMap<RowKey, HashSet<String>> = HashMap::new();
+    // Halt conservatively before any legacy inventory/location/attribute mutation lacking `_effect`,
+    // including legacy `split` moves whose historical source container cannot be reconstructed.
+    let stop_at = parsed_ops
+        .iter()
+        .position(|(_, _, _, effect, op_kind)| {
+            if effect.is_some() {
+                return false;
+            }
+            match op_kind {
+                OpKind::Adjust { delta, .. } => *delta != 0,
+                OpKind::Remove { .. } => true,
+                OpKind::Update {
+                    condition,
+                    finish,
+                    lang,
+                    container_id,
+                    proxy,
+                    altered,
+                    signed,
+                    scryfall_id,
+                    ..
+                } => {
+                    condition.is_some()
+                        || finish.is_some()
+                        || lang.is_some()
+                        || container_id.is_some()
+                        || proxy.is_some()
+                        || altered.is_some()
+                        || signed.is_some()
+                        || scryfall_id.is_some()
+                }
+                OpKind::Add { .. } => false,
+            }
+        })
+        .unwrap_or(parsed_ops.len());
+    parsed_ops.truncate(stop_at);
+
+    fn pop_top(stack: &mut Vec<(Option<String>, i64)>, mut want: i64) -> Vec<(Option<String>, i64)> {
+        let mut out = Vec::new();
+        while want > 0 {
+            let Some((op, q)) = stack.last_mut() else {
+                break;
+            };
+            let take = want.min(*q);
+            want -= take;
+            *q -= take;
+            if take > 0 {
+                out.push((op.clone(), take));
+            }
+            if *q == 0 {
+                stack.pop();
+            }
+        }
+        out
+    }
+
+    fn pop_for_op(stack: &mut Vec<(Option<String>, i64)>, target_op: &str, mut want: i64) {
+        let mut idx = stack.len();
+        while want > 0 && idx > 0 {
+            idx -= 1;
+            if stack[idx].0.as_deref() != Some(target_op) {
+                continue;
+            }
+            let take = want.min(stack[idx].1);
+            want -= take;
+            stack[idx].1 -= take;
+            if stack[idx].1 == 0 {
+                stack.remove(idx);
+            }
+        }
+    }
+
+    // Forward chronological pass tracking active per-row LIFO copy stacks so source rows deplete
+    // when moved/removed and each untargeted Update records exact per-op carry budgets.
+    let mut can_carry: Vec<HashMap<String, i64>> = vec![HashMap::new(); parsed_ops.len()];
+    let mut row_ops: HashMap<RowKey, Vec<(Option<String>, i64)>> = HashMap::new();
     for (idx, (op_id, device_id, _, effect, op_kind)) in parsed_ops.iter().enumerate().rev() {
         match op_kind {
             OpKind::Add { scryfall_id, qty, copy, container_id, .. } if *qty > 0 => {
-                if !is_bulk_source(op_id, device_id.as_deref()) {
-                    let card = card_copy_key(
-                        scryfall_id,
-                        &copy.condition,
-                        &copy.finish,
-                        &copy.lang,
-                        copy.altered,
-                        copy.signed,
-                        copy.misprint,
-                        copy.proxy,
-                    );
-                    reachable.entry(row_key_from(&card, container_id.as_deref())).or_default().insert(op_id.clone());
+                let card = card_copy_key(
+                    scryfall_id,
+                    &copy.condition,
+                    &copy.finish,
+                    &copy.lang,
+                    copy.altered,
+                    copy.signed,
+                    copy.misprint,
+                    copy.proxy,
+                );
+                let tag = if is_bulk_source(op_id, device_id.as_deref()) { None } else { Some(op_id.clone()) };
+                row_ops.entry(row_key_from(&card, container_id.as_deref())).or_default().push((tag, *qty));
+            }
+            OpKind::Adjust { delta, .. } if *delta != 0 => {
+                let Some(eff) = effect else { continue };
+                if eff.qty <= 0 {
+                    continue;
+                }
+                let card = card_copy_key(
+                    &eff.scryfall_id,
+                    &eff.copy.condition,
+                    &eff.copy.finish,
+                    &eff.copy.lang,
+                    eff.copy.altered,
+                    eff.copy.signed,
+                    eff.copy.misprint,
+                    eff.copy.proxy,
+                );
+                let key = row_key_from(&card, eff.from_container.as_deref());
+                if *delta > 0 {
+                    row_ops.entry(key).or_default().push((None, eff.qty));
+                } else if eff.emptied_source {
+                    row_ops.remove(&key);
+                } else if let Some(stack) = row_ops.get_mut(&key) {
+                    pop_top(stack, eff.qty);
+                    if stack.is_empty() {
+                        row_ops.remove(&key);
+                    }
                 }
             }
-            OpKind::Update { item_id, container_id, split, for_ops, .. } => {
-                if let Some(eff) = effect {
-                    if eff.qty <= 0 {
+            OpKind::Remove { .. } => {
+                let Some(eff) = effect else { continue };
+                if eff.qty <= 0 {
+                    continue;
+                }
+                let card = card_copy_key(
+                    &eff.scryfall_id,
+                    &eff.copy.condition,
+                    &eff.copy.finish,
+                    &eff.copy.lang,
+                    eff.copy.altered,
+                    eff.copy.signed,
+                    eff.copy.misprint,
+                    eff.copy.proxy,
+                );
+                row_ops.remove(&row_key_from(&card, eff.from_container.as_deref()));
+            }
+            OpKind::Update { split, for_ops, .. } => {
+                let Some(eff) = effect else { continue };
+                if eff.qty <= 0 {
+                    continue;
+                }
+                let from_card = card_copy_key(
+                    &eff.scryfall_id,
+                    &eff.copy.condition,
+                    &eff.copy.finish,
+                    &eff.copy.lang,
+                    eff.copy.altered,
+                    eff.copy.signed,
+                    eff.copy.misprint,
+                    eff.copy.proxy,
+                );
+                let to_card = if let (Some(to_sid), Some(to_copy)) = (&eff.to_scryfall_id, &eff.to_copy) {
+                    card_copy_key(
+                        to_sid,
+                        &to_copy.condition,
+                        &to_copy.finish,
+                        &to_copy.lang,
+                        to_copy.altered,
+                        to_copy.signed,
+                        to_copy.misprint,
+                        to_copy.proxy,
+                    )
+                } else {
+                    from_card.clone()
+                };
+                let from_key = row_key_from(&from_card, eff.from_container.as_deref());
+                let to_container = eff.to_container.as_ref().unwrap_or(&eff.from_container);
+                let to_key = row_key_from(&to_card, to_container.as_deref());
+                if from_key == to_key {
+                    continue;
+                }
+                let mut left = eff.qty;
+                let mut targeted_to_dest: Vec<(Option<String>, i64)> = Vec::new();
+                for t in for_ops {
+                    let take = t.qty.min(left);
+                    if take <= 0 {
                         continue;
                     }
-                    let from_card = card_copy_key(
-                        &eff.scryfall_id,
-                        &eff.copy.condition,
-                        &eff.copy.finish,
-                        &eff.copy.lang,
-                        eff.copy.altered,
-                        eff.copy.signed,
-                        eff.copy.misprint,
-                        eff.copy.proxy,
-                    );
-                    let to_card = if let (Some(to_sid), Some(to_copy)) = (&eff.to_scryfall_id, &eff.to_copy) {
-                        card_copy_key(
-                            to_sid,
-                            &to_copy.condition,
-                            &to_copy.finish,
-                            &to_copy.lang,
-                            to_copy.altered,
-                            to_copy.signed,
-                            to_copy.misprint,
-                            to_copy.proxy,
-                        )
-                    } else {
-                        from_card.clone()
-                    };
-                    let from_key = row_key_from(&from_card, eff.from_container.as_deref());
-                    let to_container = eff.to_container.as_ref().unwrap_or(&eff.from_container);
-                    let to_key = row_key_from(&to_card, to_container.as_deref());
-                    if from_key == to_key {
-                        continue;
+                    left -= take;
+                    if let Some(stack) = row_ops.get_mut(&from_key) {
+                        pop_for_op(stack, &t.op_id, take);
                     }
-                    let carried = reachable.get(&from_key).cloned().unwrap_or_default();
-                    can_carry[idx] = carried.clone();
-                    let dest_set = reachable.entry(to_key).or_default();
-                    for t in for_ops {
-                        if t.qty > 0 {
-                            dest_set.insert(t.op_id.clone());
-                        }
+                    targeted_to_dest.push((Some(t.op_id.clone()), take));
+                }
+                let full_drain = eff.emptied_source || split.is_none();
+                let popped = if left > 0 {
+                    let mut out = row_ops
+                        .get_mut(&from_key)
+                        .map(|stack| pop_top(stack, left))
+                        .unwrap_or_default();
+                    if full_drain && let Some(rem) = row_ops.remove(&from_key) {
+                        out.extend(rem.into_iter().rev());
                     }
-                    let target_sum: i64 = for_ops.iter().map(|t| t.qty.max(0)).sum();
-                    if target_sum < eff.qty {
-                        dest_set.extend(carried);
+                    out
+                } else {
+                    if full_drain {
+                        row_ops.remove(&from_key);
                     }
-                } else if let Some(dest) = container_id
-                    && let Some(moved_qty) = split
-                    && *moved_qty > 0
-                    && let Some(row) = by_id.get(resolve_alias(&aliases, item_id))
-                    && row.container_id != *dest
-                {
-                    let card = card_copy_key(
-                        &row.scryfall_id,
-                        &row.condition,
-                        &row.finish,
-                        &row.lang,
-                        row.altered,
-                        row.signed,
-                        row.misprint,
-                        row.proxy,
-                    );
-                    let from_key = row_key_from(&card, row.container_id.as_deref());
-                    let to_key = row_key_from(&card, dest.as_deref());
-                    let carried = reachable.get(&from_key).cloned().unwrap_or_default();
-                    can_carry[idx] = carried.clone();
-                    let dest_set = reachable.entry(to_key).or_default();
-                    for t in for_ops {
-                        if t.qty > 0 {
-                            dest_set.insert(t.op_id.clone());
-                        }
-                    }
-                    let target_sum: i64 = for_ops.iter().map(|t| t.qty.max(0)).sum();
-                    if target_sum < *moved_qty {
-                        dest_set.extend(carried);
+                    Vec::new()
+                };
+                if row_ops.get(&from_key).is_some_and(Vec::is_empty) {
+                    row_ops.remove(&from_key);
+                }
+                for (op, q) in &popped {
+                    if let Some(op) = op
+                        && *q > 0
+                    {
+                        *can_carry[idx].entry(op.clone()).or_insert(0) += *q;
                     }
                 }
+                let dest_stack = row_ops.entry(to_key).or_default();
+                dest_stack.extend(popped.into_iter().rev());
+                dest_stack.extend(targeted_to_dest);
             }
             _ => {}
         }
@@ -1364,31 +1466,33 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
         stack: &mut Vec<TaggedFate>,
         want: &mut i64,
         out: &mut Vec<TaggedFate>,
-        pred: impl Fn(&TaggedFate) -> bool,
+        mut take_for: impl FnMut(&TaggedFate, i64) -> i64,
     ) {
         let mut idx = stack.len();
         while *want > 0 && idx > 0 {
             idx -= 1;
-            if !pred(&stack[idx]) {
+            let avail = match &stack[idx].fate {
+                Fate::Gone(q) => *q,
+                Fate::Live { qty, .. } => *qty,
+            };
+            let max_take = (*want).min(avail);
+            let take = take_for(&stack[idx], max_take).min(max_take);
+            if take <= 0 {
                 continue;
             }
             let for_op = stack[idx].for_op.clone();
-            let (taken_qty, taken_fate, remove) = match &mut stack[idx].fate {
+            let (taken_fate, remove) = match &mut stack[idx].fate {
                 Fate::Gone(q) => {
-                    let take = (*want).min(*q);
                     *q -= take;
-                    (take, Fate::Gone(take), *q == 0)
+                    (Fate::Gone(take), *q == 0)
                 }
                 Fate::Live { item_id, qty } => {
-                    let take = (*want).min(*qty);
                     *qty -= take;
-                    (take, Fate::Live { item_id: item_id.clone(), qty: take }, *qty == 0)
+                    (Fate::Live { item_id: item_id.clone(), qty: take }, *qty == 0)
                 }
             };
-            if taken_qty > 0 {
-                *want -= taken_qty;
-                out.push(TaggedFate { for_op, fate: taken_fate });
-            }
+            *want -= take;
+            out.push(TaggedFate { for_op, fate: taken_fate });
             if remove {
                 stack.remove(idx);
             }
@@ -1407,9 +1511,13 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
         if left > 0
             && let Some(stack) = fates.get_mut(key)
         {
-            draw_matching(stack, &mut left, &mut drawn, |tf| tf.for_op.as_deref() == Some(target_op));
+            draw_matching(stack, &mut left, &mut drawn, |tf, avail| {
+                if tf.for_op.as_deref() == Some(target_op) { avail } else { 0 }
+            });
             if left > 0 {
-                draw_matching(stack, &mut left, &mut drawn, |tf| tf.for_op.is_none());
+                draw_matching(stack, &mut left, &mut drawn, |tf, avail| {
+                    if tf.for_op.is_none() { avail } else { 0 }
+                });
             }
         }
         if left > 0
@@ -1436,7 +1544,7 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
     fn draw_untargeted_move(
         to_key: &RowKey,
         want: i64,
-        carry: &HashSet<String>,
+        carry: &HashMap<String, i64>,
         fates: &mut HashMap<RowKey, Vec<TaggedFate>>,
         remaining_by_key: &mut HashMap<RowKey, (String, i64)>,
     ) -> Vec<TaggedFate> {
@@ -1445,11 +1553,20 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
         if left > 0
             && let Some(stack) = fates.get_mut(to_key)
         {
-            draw_matching(stack, &mut left, &mut drawn, |tf| {
-                tf.for_op.as_deref().is_some_and(|t| carry.contains(t))
-            });
+            if !carry.is_empty() {
+                let mut budget = carry.clone();
+                draw_matching(stack, &mut left, &mut drawn, |tf, avail| {
+                    let Some(op) = tf.for_op.as_deref() else { return 0 };
+                    let Some(rem) = budget.get_mut(op) else { return 0 };
+                    let take = avail.min(*rem);
+                    *rem -= take;
+                    take
+                });
+            }
             if left > 0 {
-                draw_matching(stack, &mut left, &mut drawn, |tf| tf.for_op.is_none());
+                draw_matching(stack, &mut left, &mut drawn, |tf, avail| {
+                    if tf.for_op.is_none() { avail } else { 0 }
+                });
             }
         }
         if left > 0
@@ -1481,7 +1598,9 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
         if left > 0
             && let Some(stack) = fates.get_mut(key)
         {
-            draw_matching(stack, &mut left, &mut discarded, |tf| tf.for_op.is_none());
+            draw_matching(stack, &mut left, &mut discarded, |tf, avail| {
+                if tf.for_op.is_none() { avail } else { 0 }
+            });
         }
         if left > 0
             && let Some((_, live_rem)) = remaining_by_key.get_mut(key)
@@ -1506,77 +1625,56 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
             break;
         }
         match op_kind {
-            OpKind::Adjust { item_id, delta } => {
+            OpKind::Adjust { delta, .. } => {
                 if delta == 0 {
                     continue;
                 }
-                let target = if let Some(eff) = effect {
-                    if eff.qty <= 0 {
-                        continue;
-                    }
-                    let card = card_copy_key(
-                        &eff.scryfall_id,
-                        &eff.copy.condition,
-                        &eff.copy.finish,
-                        &eff.copy.lang,
-                        eff.copy.altered,
-                        eff.copy.signed,
-                        eff.copy.misprint,
-                        eff.copy.proxy,
-                    );
-                    (row_key_from(&card, eff.from_container.as_deref()), eff.qty)
-                } else {
-                    let resolved = resolve_alias(&aliases, &item_id);
-                    let Some(row) = by_id.get(resolved) else {
-                        break;
-                    };
-                    let card = card_copy_key(
-                        &row.scryfall_id,
-                        &row.condition,
-                        &row.finish,
-                        &row.lang,
-                        row.altered,
-                        row.signed,
-                        row.misprint,
-                        row.proxy,
-                    );
-                    (row_key_from(&card, row.container_id.as_deref()), delta.abs())
-                };
-                if delta < 0 {
-                    fates.entry(target.0).or_default().push(TaggedFate {
-                        for_op: None,
-                        fate: Fate::Gone(target.1),
-                    });
-                } else {
-                    draw_untargeted_add(&target.0, target.1, &mut fates, &mut remaining_by_key);
+                let Some(eff) = effect else { break };
+                if eff.qty <= 0 {
+                    continue;
                 }
-            }
-            OpKind::Remove { .. } => {
-                if let Some(eff) = effect {
-                    if eff.qty <= 0 {
-                        continue;
-                    }
-                    let card = card_copy_key(
-                        &eff.scryfall_id,
-                        &eff.copy.condition,
-                        &eff.copy.finish,
-                        &eff.copy.lang,
-                        eff.copy.altered,
-                        eff.copy.signed,
-                        eff.copy.misprint,
-                        eff.copy.proxy,
-                    );
-                    let key = row_key_from(&card, eff.from_container.as_deref());
+                let card = card_copy_key(
+                    &eff.scryfall_id,
+                    &eff.copy.condition,
+                    &eff.copy.finish,
+                    &eff.copy.lang,
+                    eff.copy.altered,
+                    eff.copy.signed,
+                    eff.copy.misprint,
+                    eff.copy.proxy,
+                );
+                let key = row_key_from(&card, eff.from_container.as_deref());
+                if delta < 0 {
                     fates.entry(key).or_default().push(TaggedFate {
                         for_op: None,
                         fate: Fate::Gone(eff.qty),
                     });
                 } else {
-                    break;
+                    draw_untargeted_add(&key, eff.qty, &mut fates, &mut remaining_by_key);
                 }
             }
+            OpKind::Remove { .. } => {
+                let Some(eff) = effect else { break };
+                if eff.qty <= 0 {
+                    continue;
+                }
+                let card = card_copy_key(
+                    &eff.scryfall_id,
+                    &eff.copy.condition,
+                    &eff.copy.finish,
+                    &eff.copy.lang,
+                    eff.copy.altered,
+                    eff.copy.signed,
+                    eff.copy.misprint,
+                    eff.copy.proxy,
+                );
+                let key = row_key_from(&card, eff.from_container.as_deref());
+                fates.entry(key).or_default().push(TaggedFate {
+                    for_op: None,
+                    fate: Fate::Gone(eff.qty),
+                });
+            }
             OpKind::Update {
-                item_id,
                 condition,
                 finish,
                 lang,
@@ -1585,109 +1683,69 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
                 altered,
                 signed,
                 scryfall_id,
-                split,
                 for_ops,
                 ..
             } => {
-                if let Some(eff) = effect {
-                    if eff.qty <= 0 {
-                        continue;
-                    }
-                    let from_card = card_copy_key(
-                        &eff.scryfall_id,
-                        &eff.copy.condition,
-                        &eff.copy.finish,
-                        &eff.copy.lang,
-                        eff.copy.altered,
-                        eff.copy.signed,
-                        eff.copy.misprint,
-                        eff.copy.proxy,
-                    );
-                    let to_card = if let (Some(to_sid), Some(to_copy)) = (&eff.to_scryfall_id, &eff.to_copy) {
-                        card_copy_key(
-                            to_sid,
-                            &to_copy.condition,
-                            &to_copy.finish,
-                            &to_copy.lang,
-                            to_copy.altered,
-                            to_copy.signed,
-                            to_copy.misprint,
-                            to_copy.proxy,
-                        )
-                    } else {
-                        from_card.clone()
-                    };
-                    let from_key = row_key_from(&from_card, eff.from_container.as_deref());
-                    let to_container = eff.to_container.as_ref().unwrap_or(&eff.from_container);
-                    let to_key = row_key_from(&to_card, to_container.as_deref());
-                    if from_key == to_key {
-                        continue;
-                    }
-                    let mut left = eff.qty;
-                    for target in for_ops {
-                        let take = target.qty.min(left);
-                        if take <= 0 {
-                            continue;
-                        }
-                        left -= take;
-                        let drawn = draw_for_op(&target.op_id, &to_key, take, &mut fates, &mut remaining_by_key);
-                        push_fates_rev(fates.entry(from_key.clone()).or_default(), drawn);
-                    }
-                    if left > 0 {
-                        let drawn = draw_untargeted_move(&to_key, left, &can_carry[idx], &mut fates, &mut remaining_by_key);
-                        push_fates_rev(fates.entry(from_key).or_default(), drawn);
-                    }
-                } else {
-                    let attr_changed = condition.is_some()
+                let Some(eff) = effect else {
+                    let mutating = condition.is_some()
                         || finish.is_some()
                         || lang.is_some()
+                        || container_id.is_some()
                         || proxy.is_some()
                         || altered.is_some()
                         || signed.is_some()
                         || scryfall_id.is_some();
-                    if attr_changed {
+                    if mutating {
                         break;
                     }
-                    if let Some(dest) = container_id {
-                        let resolved = resolve_alias(&aliases, &item_id);
-                        let Some(row) = by_id.get(resolved) else {
-                            break;
-                        };
-                        let card = card_copy_key(
-                            &row.scryfall_id,
-                            &row.condition,
-                            &row.finish,
-                            &row.lang,
-                            row.altered,
-                            row.signed,
-                            row.misprint,
-                            row.proxy,
-                        );
-                        if split.is_some() && row.container_id != dest {
-                            let from_key = row_key_from(&card, row.container_id.as_deref());
-                            let to_key = row_key_from(&card, dest.as_deref());
-                            let mut left = split.unwrap_or(0).max(0);
-                            if left == 0 {
-                                continue;
-                            }
-                            for target in for_ops {
-                                let take = target.qty.min(left);
-                                if take <= 0 {
-                                    continue;
-                                }
-                                left -= take;
-                                let drawn = draw_for_op(&target.op_id, &to_key, take, &mut fates, &mut remaining_by_key);
-                                push_fates_rev(fates.entry(from_key.clone()).or_default(), drawn);
-                            }
-                            if left > 0 {
-                                let drawn = draw_untargeted_move(&to_key, left, &can_carry[idx], &mut fates, &mut remaining_by_key);
-                                push_fates_rev(fates.entry(from_key).or_default(), drawn);
-                            }
-                        } else if split.is_none() {
-                            // Whole-row move without `_effect` lacks reliable source-container provenance.
-                            break;
-                        }
+                    continue;
+                };
+                if eff.qty <= 0 {
+                    continue;
+                }
+                let from_card = card_copy_key(
+                    &eff.scryfall_id,
+                    &eff.copy.condition,
+                    &eff.copy.finish,
+                    &eff.copy.lang,
+                    eff.copy.altered,
+                    eff.copy.signed,
+                    eff.copy.misprint,
+                    eff.copy.proxy,
+                );
+                let to_card = if let (Some(to_sid), Some(to_copy)) = (&eff.to_scryfall_id, &eff.to_copy) {
+                    card_copy_key(
+                        to_sid,
+                        &to_copy.condition,
+                        &to_copy.finish,
+                        &to_copy.lang,
+                        to_copy.altered,
+                        to_copy.signed,
+                        to_copy.misprint,
+                        to_copy.proxy,
+                    )
+                } else {
+                    from_card.clone()
+                };
+                let from_key = row_key_from(&from_card, eff.from_container.as_deref());
+                let to_container = eff.to_container.as_ref().unwrap_or(&eff.from_container);
+                let to_key = row_key_from(&to_card, to_container.as_deref());
+                if from_key == to_key {
+                    continue;
+                }
+                let mut left = eff.qty;
+                for target in for_ops {
+                    let take = target.qty.min(left);
+                    if take <= 0 {
+                        continue;
                     }
+                    left -= take;
+                    let drawn = draw_for_op(&target.op_id, &to_key, take, &mut fates, &mut remaining_by_key);
+                    push_fates_rev(fates.entry(from_key.clone()).or_default(), drawn);
+                }
+                if left > 0 {
+                    let drawn = draw_untargeted_move(&to_key, left, &can_carry[idx], &mut fates, &mut remaining_by_key);
+                    push_fates_rev(fates.entry(from_key).or_default(), drawn);
                 }
             }
             OpKind::Add { scryfall_id, qty, copy, container_id, .. } if qty > 0 => {
@@ -1709,9 +1767,13 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
                 let mut left = qty;
                 let mut drawn: Vec<TaggedFate> = Vec::new();
                 if let Some(stack) = fates.get_mut(&key) {
-                    draw_matching(stack, &mut left, &mut drawn, |tf| tf.for_op.as_deref() == Some(&op_id));
+                    draw_matching(stack, &mut left, &mut drawn, |tf, avail| {
+                        if tf.for_op.as_deref() == Some(&op_id) { avail } else { 0 }
+                    });
                     if left > 0 {
-                        draw_matching(stack, &mut left, &mut drawn, |tf| tf.for_op.is_none());
+                        draw_matching(stack, &mut left, &mut drawn, |tf, avail| {
+                            if tf.for_op.is_none() { avail } else { 0 }
+                        });
                     }
                 }
                 if left > 0
@@ -3709,5 +3771,162 @@ mod tests {
         let paged = recent_adds_for_paged(&pool, "u1", 50, 15).await.unwrap();
         assert_eq!(paged.len(), 1);
         assert_eq!((paged[0].add_op_id.as_str(), paged[0].container_id.as_deref()), ("scan-under-imports", Some("b1")));
+    }
+
+    #[tokio::test]
+    async fn recent_adds_deplete_reused_sources_and_budget_carries() {
+        let pool = crate::db::test_pool().await;
+        user(&pool).await;
+        sqlx::query(
+            "INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, finishes, updated_at)
+             VALUES ('p1','o1','Arcane Signet','eoc','Edge','101','en','[\"nonfoil\"]','now'),
+                    ('p2','o2','Sol Ring','eoc','Edge','200','en','[\"nonfoil\"]','now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO containers (id, owner_id, kind, name, created_at)
+             VALUES ('b1','u1','box','Box A','now'),('b2','u1','box','Box B','now'),('b3','u1','box','Box C','now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let apply = |op_id: &str, at: &str, v: serde_json::Value| {
+            let op_id = op_id.to_string();
+            let at = at.to_string();
+            let pool = pool.clone();
+            async move {
+                let mut tx = pool.begin().await.unwrap();
+                let op = Op { op_id: op_id.clone(), device_id: None, op: serde_json::from_value(v).unwrap() };
+                apply_op(&mut tx, "u1", &op).await.unwrap();
+                tx.commit().await.unwrap();
+                sqlx::query("UPDATE applied_ops SET applied_at = ? WHERE owner_id = 'u1' AND op_id = ?")
+                    .bind(&at)
+                    .bind(&op_id)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        };
+
+        // Case 1: Finding B exact repro (whole-row reuse of Box A before targeted B -> C).
+        apply("scan-x", "2026-12-14T10:00:00Z", serde_json::json!({"kind":"add","scryfall_id":"p1","qty":1,"container_id":"b1"})).await;
+        let id_a1: String = sqlx::query_scalar("SELECT id FROM collection_items WHERE scryfall_id='p1' AND container_id='b1'").fetch_one(&pool).await.unwrap();
+        apply("mv-x-ab", "2026-12-14T10:01:00Z", serde_json::json!({"kind":"update","item_id":id_a1,"container_id":"b2"})).await;
+        apply("scan-y", "2026-12-14T10:02:00Z", serde_json::json!({"kind":"add","scryfall_id":"p1","qty":1,"container_id":"b1"})).await;
+        let id_a2: String = sqlx::query_scalar("SELECT id FROM collection_items WHERE scryfall_id='p1' AND container_id='b1'").fetch_one(&pool).await.unwrap();
+        apply("mv-y-ab", "2026-12-14T10:03:00Z", serde_json::json!({"kind":"update","item_id":id_a2,"container_id":"b2"})).await;
+        let id_b: String = sqlx::query_scalar("SELECT id FROM collection_items WHERE scryfall_id='p1' AND container_id='b2'").fetch_one(&pool).await.unwrap();
+        apply(
+            "mv-x-bc",
+            "2026-12-14T10:04:00Z",
+            serde_json::json!({"kind":"update","item_id":id_b,"container_id":"b3","split":1,"for_ops":[{"op_id":"scan-x","qty":1}]}),
+        )
+        .await;
+
+        let recent = recent_adds_for(&pool, "u1", 50).await.unwrap();
+        assert_eq!(recent.len(), 2);
+        assert_eq!((recent[0].add_op_id.as_str(), recent[0].container_id.as_deref()), ("scan-y", Some("b2")));
+        assert_eq!((recent[1].add_op_id.as_str(), recent[1].container_id.as_deref()), ("scan-x", Some("b3")));
+
+        // Case 2: Multi-copy carry budget prevents second A->B move from claiming both copies of X and dropping Y.
+        apply("scan-x2", "2026-12-14T11:00:00Z", serde_json::json!({"kind":"add","scryfall_id":"p2","qty":2,"container_id":"b1"})).await;
+        let p2_a: String = sqlx::query_scalar("SELECT id FROM collection_items WHERE scryfall_id='p2' AND container_id='b1'").fetch_one(&pool).await.unwrap();
+        apply("mv-x2-1", "2026-12-14T11:01:00Z", serde_json::json!({"kind":"update","item_id":p2_a,"container_id":"b2","split":1})).await;
+        apply("scan-y2", "2026-12-14T11:02:00Z", serde_json::json!({"kind":"add","scryfall_id":"p2","qty":1,"container_id":"b1"})).await;
+        apply("mv-rest-ab", "2026-12-14T11:03:00Z", serde_json::json!({"kind":"update","item_id":p2_a,"container_id":"b2"})).await;
+        let p2_b: String = sqlx::query_scalar("SELECT id FROM collection_items WHERE scryfall_id='p2' AND container_id='b2'").fetch_one(&pool).await.unwrap();
+        apply(
+            "mv-x2-bc",
+            "2026-12-14T11:04:00Z",
+            serde_json::json!({"kind":"update","item_id":p2_b,"container_id":"b3","split":2,"for_ops":[{"op_id":"scan-x2","qty":2}]}),
+        )
+        .await;
+
+        let recent2 = recent_adds_for(&pool, "u1", 50).await.unwrap();
+        let x2 = recent2.iter().find(|r| r.add_op_id == "scan-x2").expect("scan-x2 present");
+        let y2 = recent2.iter().find(|r| r.add_op_id == "scan-y2").expect("scan-y2 present");
+        assert_eq!((x2.qty, x2.container_id.as_deref()), (2, Some("b3")));
+        assert_eq!((y2.qty, y2.container_id.as_deref()), (1, Some("b2")));
+
+        // Case 3: Older twin stays in A while partial splits move X and Y A -> B, then target X B -> C.
+        sqlx::query("DELETE FROM applied_ops WHERE owner_id = 'u1'").execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM collection_items WHERE owner_id = 'u1'").execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO collection_items (id, owner_id, scryfall_id, qty, condition, finish, lang, altered, signed, misprint, proxy, container_id, created_at, updated_at)
+             VALUES ('old-a','u1','p1',1,'NM','nonfoil','en',0,0,0,0,'b1','2026-11-01T00:00:00Z','2026-11-01T00:00:00Z')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        apply("scan-x3", "2026-12-14T12:00:00Z", serde_json::json!({"kind":"add","scryfall_id":"p1","qty":1,"container_id":"b1"})).await;
+        apply("mv-x3-ab", "2026-12-14T12:01:00Z", serde_json::json!({"kind":"update","item_id":"old-a","container_id":"b2","split":1})).await;
+        apply("scan-y3", "2026-12-14T12:02:00Z", serde_json::json!({"kind":"add","scryfall_id":"p1","qty":1,"container_id":"b1"})).await;
+        apply("mv-y3-ab", "2026-12-14T12:03:00Z", serde_json::json!({"kind":"update","item_id":"old-a","container_id":"b2","split":1})).await;
+        let b_id3: String = sqlx::query_scalar("SELECT id FROM collection_items WHERE scryfall_id='p1' AND container_id='b2'").fetch_one(&pool).await.unwrap();
+        apply(
+            "mv-x3-bc",
+            "2026-12-14T12:04:00Z",
+            serde_json::json!({"kind":"update","item_id":b_id3,"container_id":"b3","split":1,"for_ops":[{"op_id":"scan-x3","qty":1}]}),
+        )
+        .await;
+
+        let recent3 = recent_adds_for(&pool, "u1", 50).await.unwrap();
+        assert_eq!(recent3.len(), 2);
+        assert_eq!((recent3[0].add_op_id.as_str(), recent3[0].container_id.as_deref()), ("scan-y3", Some("b2")));
+        assert_eq!((recent3[1].add_op_id.as_str(), recent3[1].container_id.as_deref()), ("scan-x3", Some("b3")));
+    }
+
+    #[tokio::test]
+    async fn recent_adds_cut_off_before_legacy_split_moves_without_effect() {
+        let pool = crate::db::test_pool().await;
+        user(&pool).await;
+        sqlx::query(
+            "INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, finishes, updated_at)
+             VALUES ('p1','o1','Arcane Signet','eoc','Edge','101','en','[\"nonfoil\"]','now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO containers (id, owner_id, kind, name, created_at)
+             VALUES ('b1','u1','box','Box A','now'),('b2','u1','box','Box B','now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (id, box_id) in [("live-a", "b1"), ("live-b", "b2")] {
+            sqlx::query("INSERT INTO collection_items (id, owner_id, scryfall_id, qty, condition, finish, lang, altered, signed, misprint, proxy, container_id, created_at, updated_at) VALUES (?,'u1','p1',1,'NM','nonfoil','en',0,0,0,0,?,'now','now')")
+                .bind(id)
+                .bind(box_id)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        // Legacy split:1 whole-row move without `_effect` whose live item sits in `b2` (`boxCheck.ts` shape),
+        // sandwiched between an older scan and a newer modern scan in `b1`.
+        for (idx, (op_id, kind, payload)) in [
+            ("scan-before", "add", r#"{"kind":"add","scryfall_id":"p1","qty":1,"condition":"NM","finish":"nonfoil","lang":"en","altered":false,"signed":false,"misprint":false,"proxy":false,"container_id":"b1","purchase_price":null,"purchase_currency":null}"#),
+            ("mv-legacy-split1", "update", r#"{"kind":"update","item_id":"live-b","condition":null,"finish":null,"lang":null,"container_id":"b2","purchase_price":null,"note":null,"proxy":null,"altered":null,"signed":null,"scryfall_id":null,"split":1}"#),
+            ("scan-after", "add", r#"{"kind":"add","scryfall_id":"p1","qty":1,"condition":"NM","finish":"nonfoil","lang":"en","altered":false,"signed":false,"misprint":false,"proxy":false,"container_id":"b1","purchase_price":null,"purchase_currency":null}"#),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            sqlx::query("INSERT INTO applied_ops (op_id, owner_id, kind, payload, applied_at) VALUES (?, 'u1', ?, ?, ?)")
+                .bind(op_id)
+                .bind(kind)
+                .bind(payload)
+                .bind(format!("2026-12-14T10:0{idx}:00Z"))
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+
+        let recent = recent_adds_for(&pool, "u1", 50).await.unwrap();
+        assert_eq!(recent.len(), 1);
+        assert_eq!((recent[0].add_op_id.as_str(), recent[0].container_id.as_deref()), ("scan-after", Some("b1")));
     }
 }

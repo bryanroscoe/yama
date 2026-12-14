@@ -2,14 +2,97 @@
 // grouped by scan session so anything scanned into the wrong folder can be selected and moved at
 // once — including into a brand new folder (Bryan, 14 Dec 2026).
 
-import { fmtWhen, plural, treatmentLabel, usd } from "@yama/core";
+import { fmtWhen, plural, priceSource, shortDate, treatmentLabel, usd } from "@yama/core";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, type Container, type RecentScan } from "../api";
 import { Button, CardThumb, CheckRow, DialogHead, EmptyState, ErrorText, Field, Loading } from "../components/ui";
 import { groupRecentScans, planRecentMove } from "../scanner/recentScans";
 import { NewContainer, NEW_PLACE } from "./Collection";
 import { optionLabel, placeLabel, treeOrder } from "./containerTree";
+
+const RECENT_QUERY_KEY = ["collection-recent"] as const;
+const fetchRecentScans = ({ signal }: { signal?: AbortSignal }) =>
+  api<RecentScan[]>("/api/collection/recent?limit=200", { signal });
+
+interface ReconcileSnapshot {
+  needs: boolean;
+  reconciling: boolean;
+  moving: boolean;
+  owner: number | null;
+  error: unknown;
+  gen: number;
+}
+
+interface ReconcileStore extends ReconcileSnapshot {
+  seq: number;
+  listeners: Set<() => void>;
+}
+
+let nextInstanceId = 1;
+const reconcileStores = new WeakMap<QueryClient, ReconcileStore>();
+
+function storeFor(qc: QueryClient): ReconcileStore {
+  let store = reconcileStores.get(qc);
+  if (!store) {
+    store = { needs: false, reconciling: false, moving: false, owner: null, error: null, gen: 0, seq: 0, listeners: new Set() };
+    reconcileStores.set(qc, store);
+  }
+  return store;
+}
+
+const snapshotOf = (store: ReconcileStore): ReconcileSnapshot => ({
+  needs: store.needs,
+  reconciling: store.reconciling,
+  moving: store.moving,
+  owner: store.owner,
+  error: store.error,
+  gen: store.gen,
+});
+
+function notify(store: ReconcileStore): void {
+  for (const listener of store.listeners) listener();
+}
+
+const invalidateOtherCollection = (qc: QueryClient) =>
+  qc.invalidateQueries({
+    predicate: (q) => {
+      const key = String(q.queryKey[0]);
+      return (key.startsWith("collection") && key !== "collection-recent") || key === "containers";
+    },
+  });
+
+async function reconcileStore(qc: QueryClient): Promise<boolean> {
+  const store = storeFor(qc);
+  const runId = ++store.seq;
+  store.needs = true;
+  store.reconciling = true;
+  store.error = null;
+  store.owner = null;
+  notify(store);
+  try {
+    await qc.cancelQueries({ queryKey: RECENT_QUERY_KEY, exact: true });
+    await Promise.all([
+      invalidateOtherCollection(qc),
+      qc.fetchQuery({ queryKey: RECENT_QUERY_KEY, queryFn: fetchRecentScans, staleTime: 0 }),
+    ]);
+    if (store.seq !== runId) return false;
+    store.needs = false;
+    store.owner = null;
+    store.error = null;
+    store.reconciling = false;
+    store.gen += 1;
+    notify(store);
+    return true;
+  } catch (e) {
+    if (store.seq === runId) {
+      store.error = e;
+      store.reconciling = false;
+      notify(store);
+    }
+    return false;
+  }
+}
 
 function folderSummary(items: readonly RecentScan[], containers: Container[]): string {
   const places = new Set(items.map((item) => placeLabel(item.container_id ?? "", containers) ?? item.container_name ?? "Not filed anywhere"));
@@ -34,13 +117,51 @@ export function RecentScans({
   onClose?: () => void;
 }) {
   const qc = useQueryClient();
+  const store = storeFor(qc);
+  const instanceId = useRef<number | null>(null);
+  if (instanceId.current === null) instanceId.current = nextInstanceId++;
+  const mountedRef = useRef(true);
+  const [syncState, setSyncState] = useState<ReconcileSnapshot>(() => snapshotOf(store));
+
+  useEffect(() => {
+    const onChange = () => setSyncState(snapshotOf(store));
+    store.listeners.add(onChange);
+    onChange();
+    return () => {
+      store.listeners.delete(onChange);
+    };
+  }, [store]);
+
   const recent = useQuery({
-    queryKey: ["collection-recent"],
-    queryFn: ({ signal }) => api<RecentScan[]>("/api/collection/recent?limit=200", { signal }),
+    queryKey: RECENT_QUERY_KEY,
+    queryFn: fetchRecentScans,
+    refetchOnMount: store.needs ? false : true,
   });
+
+  useEffect(() => {
+    if (store.needs && store.owner === null && !store.reconciling) {
+      void reconcileStore(qc);
+    }
+  }, [qc, store]);
 
   const items = useMemo(() => recent.data ?? [], [recent.data]);
   const sessions = useMemo(() => groupRecentScans(items), [items]);
+  const priceAttribution = useMemo(() => {
+    const priced = items.filter((item) => !item.proxy && usd(item.unit_price_usd) !== null);
+    if (priced.length === 0) return { newest: null as string | null, label: null as string | null };
+    const dates = priced
+      .map((item) => item.price_date)
+      .filter((d): d is string => Boolean(d && shortDate(d)))
+      .sort();
+    const oldest = dates[0] ?? null;
+    const newest = dates[dates.length - 1] ?? null;
+    const label =
+      oldest && newest && oldest !== newest
+        ? `TCGplayer market via Scryfall, ${shortDate(oldest)} to ${shortDate(newest)}`
+        : priceSource(newest);
+    return { newest, label };
+  }, [items]);
+
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [to, setTo] = useState(defaultTo);
   const [making, setMaking] = useState(false);
@@ -48,51 +169,26 @@ export function RecentScans({
   makingRef.current = making;
   const [alsoUse, setAlsoUse] = useState(true);
   const [moving, setMoving] = useState(false);
-  const [reconciling, setReconciling] = useState(false);
-  const [needsReconcile, setNeedsReconcile] = useState(false);
   const [moveError, setMoveError] = useState<unknown>(null);
   const [notice, setNotice] = useState<string | null>(null);
   /** Retains planned ops and their client-generated `op_id`s across retries so `applied_ops` deduplicates split moves. */
   const pendingMove = useRef<{
     key: string;
+    gen: number;
     dest: string | null;
     batch: ReturnType<typeof planRecentMove>;
     sentChunks: number;
     attempted: boolean;
   } | null>(null);
-  const reconcileSeq = useRef(0);
 
-  const invalidateOtherCollection = () =>
-    qc.invalidateQueries({
-      predicate: (q) => {
-        const key = String(q.queryKey[0]);
-        return (key.startsWith("collection") && key !== "collection-recent") || key === "containers";
-      },
-    });
-
-  const reconcile = async (): Promise<boolean> => {
-    const seq = ++reconcileSeq.current;
-    setReconciling(true);
+  const reconcile = () => {
     setMoveError(null);
-    try {
-      const [, res] = await Promise.all([
-        invalidateOtherCollection(),
-        recent.refetch({ cancelRefetch: true }),
-      ]);
-      if (reconcileSeq.current !== seq) return false;
-      if (res.status !== "success" || res.isError || res.error) {
-        setMoveError(res.error ?? new Error("Couldn't refresh recent scans"));
-        return false;
-      }
-      setNeedsReconcile(false);
-      return true;
-    } catch (e) {
-      if (reconcileSeq.current === seq) setMoveError(e);
-      return false;
-    } finally {
-      if (reconcileSeq.current === seq) setReconciling(false);
-    }
+    return reconcileStore(qc);
   };
+
+  useEffect(() => {
+    setMoveError(null);
+  }, [syncState.gen]);
 
   const discardPendingMove = (nextDest?: string) => {
     const prev = pendingMove.current;
@@ -100,7 +196,9 @@ export function RecentScans({
     if (nextDest === undefined || (nextDest || null) !== prev.dest) {
       pendingMove.current = null;
       if (prev.attempted || prev.sentChunks > 0) {
-        setNeedsReconcile(true);
+        store.needs = true;
+        if (store.owner === instanceId.current) store.owner = null;
+        notify(store);
         void reconcile();
       }
     }
@@ -112,22 +210,43 @@ export function RecentScans({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [defaultTo]);
 
-  useEffect(
-    () => () => {
-      if (pendingMove.current?.attempted || (pendingMove.current?.sentChunks ?? 0) > 0) {
-        void invalidateOtherCollection();
-        void qc.invalidateQueries({ queryKey: ["collection-recent"] });
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      const prev = pendingMove.current;
+      if (prev && (prev.attempted || prev.sentChunks > 0)) {
+        pendingMove.current = null;
+        store.needs = true;
+        if (store.owner === instanceId.current) store.owner = null;
+        notify(store);
+        if (!store.moving) void reconcileStore(qc);
       }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
+    };
+  }, [qc, store]);
 
   // Drop selections that no longer appear in the latest list.
   const validIds = useMemo(() => new Set(items.map((x) => x.op_id)), [items]);
   const chosenItems = useMemo(() => items.filter((x) => selected.has(x.op_id)), [items, selected]);
   const chosenCopies = useMemo(() => chosenItems.reduce((n, x) => n + x.qty, 0), [chosenItems]);
-  const locked = moving || reconciling;
+  const dest = to || null;
+  const intentKey = useMemo(
+    () =>
+      `${dest ?? ""}::${chosenItems
+        .map((x) => `${x.op_id}:${x.item_id}:${x.qty}:${x.container_id ?? ""}`)
+        .sort()
+        .join("|")}`,
+    [chosenItems, dest],
+  );
+  const canRetryPending = Boolean(
+    syncState.needs &&
+      syncState.owner === instanceId.current &&
+      pendingMove.current &&
+      pendingMove.current.key === intentKey &&
+      pendingMove.current.gen === syncState.gen,
+  );
+  const blockedByReconcile = syncState.needs && !canRetryPending;
+  const locked = moving || syncState.moving || syncState.reconciling;
 
   const toggleItem = (opId: string) => {
     if (locked) return;
@@ -155,44 +274,67 @@ export function RecentScans({
   };
 
   const move = async () => {
-    if (chosenItems.length === 0 || locked || making || needsReconcile) return;
+    if (chosenItems.length === 0 || locked || making || blockedByReconcile) return;
     setMoving(true);
+    store.moving = true;
+    notify(store);
     setMoveError(null);
     setNotice(null);
-    const dest = to || null;
     const where = placeLabel(to, containers);
-    const intentKey = `${dest ?? ""}::${chosenItems
-      .map((x) => `${x.op_id}:${x.item_id}:${x.qty}:${x.container_id ?? ""}`)
-      .sort()
-      .join("|")}`;
     const state =
-      pendingMove.current?.key === intentKey
+      pendingMove.current?.key === intentKey && pendingMove.current.gen === store.gen
         ? pendingMove.current
-        : { key: intentKey, dest, batch: planRecentMove(chosenItems, dest, () => crypto.randomUUID()), sentChunks: 0, attempted: false };
+        : {
+            key: intentKey,
+            gen: store.gen,
+            dest,
+            batch: planRecentMove(chosenItems, dest, () => crypto.randomUUID()),
+            sentChunks: 0,
+            attempted: false,
+          };
     pendingMove.current = state;
     try {
       if (state.batch.copies === 0) {
         pendingMove.current = null;
-        setSelected(new Set());
-        if (alsoUse && onChooseFolder) onChooseFolder(to);
-        setNotice(`Selected cards are already ${where ? `in ${where}` : "not filed anywhere"}.`);
+        if (mountedRef.current) {
+          setSelected(new Set());
+          if (alsoUse && onChooseFolder) onChooseFolder(to);
+          setNotice(`Selected cards are already ${where ? `in ${where}` : "not filed anywhere"}.`);
+        }
         return;
       }
       for (let i = state.sentChunks; i < state.batch.chunks.length; i += 1) {
         state.attempted = true;
+        store.needs = true;
+        store.owner = instanceId.current;
+        store.error = null;
+        notify(store);
         await api("/api/collection/ops", { method: "POST", json: state.batch.chunks[i] });
         state.sentChunks = i + 1;
       }
       pendingMove.current = null;
-      setSelected(new Set());
-      if (alsoUse && onChooseFolder) onChooseFolder(to);
-      setNotice(`Moved ${plural(state.batch.copies, "card")} ${dest ? (where ? `into ${where}` : "into the chosen folder") : "out of their box"}.`);
-      setNeedsReconcile(true);
+      store.needs = true;
+      store.owner = null;
+      notify(store);
+      if (mountedRef.current) {
+        setSelected(new Set());
+        if (alsoUse && onChooseFolder) onChooseFolder(to);
+        setNotice(`Moved ${plural(state.batch.copies, "card")} ${dest ? (where ? `into ${where}` : "into the chosen folder") : "out of their box"}.`);
+      }
       await reconcile();
     } catch (e) {
-      setMoveError(e);
+      if (mountedRef.current) {
+        setMoveError(e);
+      } else if (state.attempted || state.sentChunks > 0) {
+        store.needs = true;
+        if (store.owner === instanceId.current) store.owner = null;
+        notify(store);
+        void reconcileStore(qc);
+      }
     } finally {
-      setMoving(false);
+      store.moving = false;
+      notify(store);
+      if (mountedRef.current) setMoving(false);
     }
   };
 
@@ -200,8 +342,16 @@ export function RecentScans({
     <div className="recent-scans stack">
       {onClose ? <DialogHead onClose={onClose}>Recent scans</DialogHead> : <h2>Recent scans</h2>}
       <ErrorText
-        error={recent.error ?? moveError}
-        retry={needsReconcile ? () => void reconcile() : recent.error ? () => void recent.refetch() : undefined}
+        error={syncState.reconciling ? null : (syncState.error ?? recent.error ?? moveError)}
+        retry={
+          syncState.reconciling
+            ? undefined
+            : blockedByReconcile
+              ? () => void reconcile()
+              : recent.error
+                ? () => void recent.refetch()
+                : undefined
+        }
       />
       {recent.isPending && items.length === 0 ? (
         <Loading>Loading recent scans…</Loading>
@@ -231,8 +381,8 @@ export function RecentScans({
                   <option value={NEW_PLACE}>New box, binder or deck box…</option>
                 </select>
               </Field>
-              <Button variant="primary" disabled={locked || making || needsReconcile || chosenCopies === 0} onClick={() => void move()}>
-                {moving ? "Moving…" : reconciling ? "Refreshing…" : chosenCopies > 0 ? `Move ${plural(chosenCopies, "card")}` : "Move selected"}
+              <Button variant="primary" disabled={locked || making || blockedByReconcile || chosenCopies === 0} onClick={() => void move()}>
+                {moving ? "Moving…" : syncState.reconciling ? "Refreshing…" : chosenCopies > 0 ? `Move ${plural(chosenCopies, "card")}` : "Move selected"}
               </Button>
             </div>
             {making && (
@@ -258,6 +408,8 @@ export function RecentScans({
               </p>
             )}
           </div>
+
+          {priceAttribution.label && <p className="dim small">Prices: {priceAttribution.label}.</p>}
 
           <div className="recent-sessions stack">
             {sessions.map((session) => {
@@ -292,7 +444,20 @@ export function RecentScans({
                               <span className="dim small">
                                 {item.set_code ? `${item.set_code.toUpperCase()} #${item.collector_number ?? ""}` : item.scryfall_id}
                                 {`, ${finishSummary(item)}`}
-                                {price ? `, ${price}` : ""}
+                                {price ? (
+                                  <span title={priceSource(item.price_date)}>
+                                    {`, ${price}`}
+                                    {!item.price_date || !shortDate(item.price_date)
+                                      ? priceAttribution.newest
+                                        ? " (date unknown)"
+                                        : ""
+                                      : priceAttribution.newest && item.price_date < priceAttribution.newest
+                                        ? ` (${shortDate(item.price_date)})`
+                                        : ""}
+                                  </span>
+                                ) : (
+                                  ""
+                                )}
                               </span>
                               <span className="recent-place small">{place}</span>
                             </span>
