@@ -2214,7 +2214,7 @@
 .personal-others li { flex: 1; min-width: 0; }
 .personal-others .guest-tile { height: 92px; padding: 8px; }
 .personal-others .guest-tile-name { font-size: var(--t-sm); }
-.personal-others .guest-tile > b.num { font-size: var(--t-28); }
+.personal-others .guest-tile b.num { font-size: var(--t-28); }
 .personal-others .guest-tile-note { font-size: var(--t-12); }
 .personal-credit { margin: 0; font-size: var(--t-xs); color: var(--dim); }
 .table-my-panel { display: grid; position: relative; min-height: 0; flex: 1; }

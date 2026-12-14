@@ -413,8 +413,8 @@ export function TableScreen({ game, state, following, onSaved }: {
                 id,
                 startedAt: new Date().toISOString(),
                 ...(match ? { match } : {}),
-                players: seatOrder(state).flatMap((s, i) => state.players.filter((p) => p.seat === s).map((p) => ({ ...p, seat: i }))).map(({ seat, name, memberId, userId, deckVersionId, deckLabel, deckPower, commanderName, partnerName, colorIdentity, art, artist, partnerArt, partnerArtist }) =>
-                  ({ seat, name, ...(outsider ? {} : { memberId }), userId, deckVersionId, deckLabel, deckPower, commanderName, partnerName, colorIdentity, art, artist, partnerArt, partnerArtist })),
+                players: seatOrder(state).flatMap((s, i) => state.players.filter((p) => p.seat === s).map((p) => ({ ...p, seat: i }))).map(({ seat, name, memberId, userId, deckVersionId, preconId, deckLabel, deckPower, commanderName, partnerName, colorIdentity, art, artist, partnerArt, partnerArtist }) =>
+                  ({ seat, name, ...(outsider ? {} : { memberId }), userId, deckVersionId, preconId, deckLabel, deckPower, commanderName, partnerName, colorIdentity, art, artist, partnerArt, partnerArtist })),
               });
               // This device's seat follows its player into the renumbered seats.
               if (ownSeat !== null) {
@@ -1360,6 +1360,7 @@ function ChangeCommander({ p, onDone }: { p: PlayerState; onDone: () => void }) 
       ...pick,
       deckLabel: sameDeck ? p.deckLabel : undefined,
       deckVersionId: sameDeck ? p.deckVersionId : undefined,
+      preconId: sameDeck ? p.preconId : undefined,
       deckPower: sameDeck ? parseDeckPower(p.deckPower) : undefined,
       was: { commanderName: p.commanderName, partnerName: p.partnerName },
     });

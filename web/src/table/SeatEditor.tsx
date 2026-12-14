@@ -118,7 +118,7 @@ export function SeatEditor({ index, seat, onChange, group, decks, deckName, wher
     if (!patch) return;
     // Your deck stays only on your own seat.
     const keepDeck = !!patch.userId && patch.userId === seat.userId;
-    onChange(keepDeck ? { ...patch, deckId: seat.deckId, deckVersionId: seat.deckVersionId, deckLabel: seat.deckLabel, deckTyped: seat.deckTyped, deckPower: seat.deckPower, commanderChoices: seat.commanderChoices } : patch);
+    onChange(keepDeck ? { ...patch, deckId: seat.deckId, deckVersionId: seat.deckVersionId, preconId: seat.preconId, deckLabel: seat.deckLabel, deckTyped: seat.deckTyped, deckPower: seat.deckPower, commanderChoices: seat.commanderChoices } : patch);
   };
   const typeName = (t: string) => {
     // Typing over a playgroup member, or someone found by handle, makes the seat a guest of that name.
@@ -129,7 +129,7 @@ export function SeatEditor({ index, seat, onChange, group, decks, deckName, wher
     setDeckText(null);
     if (p.kind === "named") {
       // A deck Yama doesn't know: its name now, its commander in the fields below.
-      onChange({ deckId: undefined, deckVersionId: undefined, deckLabel: p.name, deckTyped: true, deckPower: undefined, commanderChoices: undefined });
+      onChange({ deckId: undefined, deckVersionId: undefined, preconId: undefined, deckLabel: p.name, deckTyped: true, deckPower: undefined, commanderChoices: undefined });
       return;
     }
     const listed = p.kind === "precon" ? p.precon.commanders : p.deck.commanders;
@@ -146,6 +146,7 @@ export function SeatEditor({ index, seat, onChange, group, decks, deckName, wher
       // Your deck by id (its version on the day is looked up on save); anyone else's by its list now.
       deckId: p.kind === "mine" ? p.deck.id : undefined,
       deckVersionId: p.kind === "mine" ? (p.deck.current_version_id ?? undefined) : p.kind === "theirs" ? (p.deck.version_id ?? undefined) : undefined,
+      preconId: p.kind === "precon" ? p.precon.id : undefined,
       // A deck you lend keeps its name on the seat: the server keeps its list only on a guest's seat
       // (a seat with an account holds that account's own decks), and the name says what was played.
       // A deck played before keeps its name, or is just its commanders when that's all it was.
@@ -193,7 +194,7 @@ export function SeatEditor({ index, seat, onChange, group, decks, deckName, wher
     setDeckText(t);
     // Typing over a deck puts the seat back on its commander alone.
     if (deckShown) {
-      onChange({ deckId: undefined, deckVersionId: undefined, deckLabel: undefined, deckTyped: undefined, deckPower: undefined, commanderChoices: undefined });
+      onChange({ deckId: undefined, deckVersionId: undefined, preconId: undefined, deckLabel: undefined, deckTyped: undefined, deckPower: undefined, commanderChoices: undefined });
     }
   };
   // The deck picked, then which of its lists: the main one or a configuration (stock, after prints).
@@ -328,6 +329,7 @@ function draftFromPlayer(p: TableState["players"][number], decks: DeckSummary[] 
     handle: group?.members.find((m) => m.id === p.memberId)?.handle ?? undefined,
     deckId: deck?.id,
     deckVersionId: p.deckVersionId,
+    preconId: deck || p.deckVersionId ? undefined : p.preconId,
     // A deck you lent keeps its name on the seat, as setup gave it.
     deckLabel: label,
     // Any other named deck can have its commander changed under the same name.
@@ -395,6 +397,7 @@ export function EditSeat({ state, seat, onDone }: { state: TableState; seat: num
         partnerArtist: d.partnerName ? d.partnerArtist : undefined,
         deckLabel: seatDeckLabel(d),
         deckVersionId: d.deckVersionId,
+        preconId: d.deckVersionId ? undefined : d.preconId,
         deckPower: power,
       };
       const was = { commanderName: p.commanderName, partnerName: p.partnerName };
@@ -404,6 +407,7 @@ export function EditSeat({ state, seat, onDone }: { state: TableState; seat: num
         pick.art === p.art &&
         pick.partnerArt === p.partnerArt &&
         pick.deckVersionId === p.deckVersionId &&
+        pick.preconId === p.preconId &&
         sameDeckPower(pick.deckPower, parseDeckPower(p.deckPower)) &&
         pick.colorIdentity === p.colorIdentity &&
         pick.deckLabel === (p.deckLabel ?? seatDeckLabel({ commanderName: p.commanderName ?? "", partnerName: p.partnerName }));

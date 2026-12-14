@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { replay, type DeckPower, type TableSetup } from "@yama/core";
 import type { DeckSummary } from "../api";
 import { Panel, PlayerSheet } from "./TablePlay";
-import { seatDeckPower, seatDeckTitle, toDeckPower } from "./deckPower";
+import { reconcileRestoredSeat, seatDeckPower, seatDeckTitle, toDeckPower } from "./deckPower";
+import { emptySeat } from "./seats";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -81,6 +82,65 @@ describe("deck power helpers", () => {
       }),
     ).toBeUndefined();
     expect(seatDeckTitle({ deckLabel: undefined, commanderName: "Atraxa, Praetors' Voice" })).toBeUndefined();
+  });
+
+  it("reconciles commanders, colors, version and power together when a restored deck changed since last game", async () => {
+    const oldSeat = {
+      ...emptySeat(),
+      name: "Bryan",
+      userId: "u-me",
+      deckId: "d-rohan",
+      deckVersionId: "v-rohan-1",
+      commanderName: "Éowyn, Shieldmaiden",
+      colorIdentity: "WUR",
+      art: "old.jpg",
+      deckPower: samplePower,
+    };
+    const updatedDeck = sampleDeck({
+      current_version_id: "v-rohan-2",
+      commanders: ["Aragorn, King of Gondor"],
+      color_identity: "WUR",
+      commander_image: "aragorn.jpg",
+      commander_artist: "Artist",
+    });
+
+    // Commander changed in v2: reconciles commander, art, version and power together.
+    const reconciled = await reconcileRestoredSeat(oldSeat, [updatedDeck], "u-me", async () => ({
+      commanderName: "Aragorn, King of Gondor",
+      colorIdentity: "WUR",
+      art: "aragorn.jpg",
+      artist: "Artist",
+      partnerName: undefined,
+    }));
+    expect(reconciled).toMatchObject({
+      deckVersionId: "v-rohan-2",
+      commanderName: "Aragorn, King of Gondor",
+      art: "aragorn.jpg",
+      preconId: undefined,
+    });
+    expect(reconciled.deckPower?.power).toBe(7.4);
+
+    // Same commander in v2 (e.g. swapped non-commander cards): advances version & power without refetching commander.
+    let called = false;
+    const sameCmdr = await reconcileRestoredSeat(oldSeat, [sampleDeck()], "u-me", async () => {
+      called = true;
+      return null;
+    });
+    expect(called).toBe(false);
+    expect(sameCmdr.deckVersionId).toBe("v-rohan-2");
+    expect(sameCmdr.commanderName).toBe("Éowyn, Shieldmaiden");
+    expect(sameCmdr.deckPower?.power).toBe(7.4);
+
+    // Deleted/archived deck drops deckId, deckVersionId and deckPower cleanly.
+    const deleted = await reconcileRestoredSeat(oldSeat, [], "u-me", async () => null);
+    expect(deleted.deckId).toBeUndefined();
+    expect(deleted.deckVersionId).toBeUndefined();
+    expect(deleted.deckPower).toBeUndefined();
+
+    // Offline (/api/decks not loaded): keeps stored seat and power.
+    const offline = await reconcileRestoredSeat(oldSeat, undefined, "u-me", async () => null);
+    expect(offline.deckVersionId).toBe("v-rohan-1");
+    expect(offline.deckPower?.power).toBe(6.3);
   });
 });
 

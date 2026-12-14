@@ -44,6 +44,70 @@ export function seatDeckPower(
 }
 
 /**
+ * Reconcile a restored setup seat backed by one of your saved decks (`seat.deckId`) against the
+ * live `/api/decks` list before starting a game:
+ * - If `/api/decks` loaded and the deck is gone/archived, drops `deckId`, `deckVersionId`, and `deckPower`.
+ * - If the deck was edited to a new `current_version_id`, advances `deckVersionId` and `deckPower`
+ *   AND reconciles commanders/colors/art whenever the saved commanders no longer match the current
+ *   list's commanders (so the new deck version is never paired with the old version's commander).
+ */
+export async function reconcileRestoredSeat(
+  seat: SeatDraft,
+  decks: DeckSummary[] | undefined,
+  meId: string | undefined,
+  resolveCommanders: (d: DeckSummary) => Promise<Partial<SeatDraft> | null>,
+): Promise<SeatDraft> {
+  if (!seat.deckId) {
+    return { ...seat, deckPower: toDeckPower(seat.deckPower) };
+  }
+  if (!decks) {
+    return { ...seat, deckPower: toDeckPower(seat.deckPower) };
+  }
+  const chosen = decks.find((d) => d.id === seat.deckId);
+  if (!chosen) {
+    return { ...seat, deckId: undefined, deckVersionId: undefined, deckPower: undefined };
+  }
+  const versionChanged = chosen.current_version_id !== seat.deckVersionId;
+  const savedCmdrs = [seat.commanderName, seat.partnerName].map((n) => n?.trim() ?? "").filter(Boolean);
+  const commandersChanged =
+    versionChanged &&
+    (savedCmdrs.length === 0 ||
+      !savedCmdrs.every((n) => chosen.commanders.includes(n)) ||
+      (chosen.commanders.length === 2 && savedCmdrs.length === 1 && !seat.commanderChoices?.length));
+
+  let cmdrPatch: Partial<SeatDraft> = {};
+  if (commandersChanged) {
+    const resolved = chosen.commanders.length ? await resolveCommanders(chosen) : null;
+    cmdrPatch = resolved ?? {
+      commanderName: chosen.commanders[0] ?? "",
+      partnerName: undefined,
+      partnerArt: undefined,
+      partnerArtist: undefined,
+      partnerIdentity: undefined,
+      ownIdentity: undefined,
+      pairs: undefined,
+      pairsWith: undefined,
+      pairScope: undefined,
+      colorIdentity: chosen.color_identity,
+      art: chosen.commander_image ?? undefined,
+      artist: chosen.commander_artist ?? undefined,
+      commanderChoices: chosen.commanders.length > 1 ? chosen.commanders : undefined,
+    };
+  } else if (versionChanged) {
+    cmdrPatch = { colorIdentity: chosen.color_identity };
+  }
+
+  return {
+    ...seat,
+    ...cmdrPatch,
+    deckVersionId: chosen.current_version_id ?? undefined,
+    preconId: undefined,
+    deckLabel: meId && seat.userId === meId ? undefined : chosen.name,
+    deckPower: toDeckPower(chosen.power),
+  };
+}
+
+/**
  * The deck's name for PlayerSheet when it adds information beyond the commander line (e.g. a
  * precon name, a lent deck, or a friend's configuration like "Riders of Rohan (stock)").
  */

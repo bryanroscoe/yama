@@ -1006,6 +1006,7 @@ export interface GameSeat {
   /** Set for a computer seat in an online game ("phase-ai easy"). */
   ai_kind?: string | null;
   deck_version_id?: string | null;
+  precon_id?: string | null;
   deck_label: string | null;
   commander_name: string | null;
   final_life: number | null;

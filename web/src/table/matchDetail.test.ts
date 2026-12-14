@@ -109,5 +109,17 @@ describe("a game's match on its page", () => {
       deckVersionId: "v1",
       deckPower: { power: 6.4, margin: 0.7, powerBracket: 3, playsLike: [3, 3], label: "Upgraded" },
     });
+
+    // A stock precon seat preserves preconId and restores its stock power on cross-device resume.
+    const preconGame = {
+      ...plain,
+      seats: [
+        seat(0, "Sam", { precon_id: "rohan-precon", deck_label: "Riders of Rohan", commander_name: "Éowyn, Shieldmaiden", deck_power: deckPower }),
+      ],
+    } as GameDetail;
+    const rebuiltPrecon = setupFromServer(preconGame);
+    expect(rebuiltPrecon.setup.players[0]!.preconId).toBe("rohan-precon");
+    expect(rebuiltPrecon.setup.players[0]!.deckVersionId).toBeUndefined();
+    expect(rebuiltPrecon.setup.players[0]!.deckPower?.power).toBe(6.4);
   });
 });

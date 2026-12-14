@@ -359,7 +359,7 @@ async fn a_yama_edit_during_apply_is_not_overwritten() {
         starting_life: 40,
         started_at: Some("2026-10-04T01:00:00+00:00".into()),
         seats: vec![Seat {
-            seat: 0, member_id: None, user_id: Some(bryan.clone()), guest_name: None, ai_kind: None, deck_version_id: None,
+            seat: 0, member_id: None, user_id: Some(bryan.clone()), guest_name: None, ai_kind: None, deck_version_id: None, precon_id: None,
             deck_label: None, commander_name: None, final_life: None, eliminated_turn: None, eliminated_by_seat: None, fun: None, display_name: None, colors: None, deck_power: None,
         }],
         events: vec![],

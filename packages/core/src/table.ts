@@ -91,6 +91,8 @@ export interface PlayerSetup {
   memberId?: string;
   userId?: string;
   deckVersionId?: string;
+  /** Stock precon catalog id when playing an unmodified precon (never set alongside `deckVersionId`). */
+  preconId?: string;
   deckLabel?: string;
   /** Computed 1–10 power reading for the exact deck list this seat is playing, if known. */
   deckPower?: DeckPower;
@@ -108,7 +110,7 @@ export interface PlayerSetup {
 }
 
 /** The commander fields a seat can change mid-game (someone grabbed another deck, or a typo). */
-export type CommanderPick = Pick<PlayerSetup, "commanderName" | "partnerName" | "colorIdentity" | "art" | "artist" | "partnerArt" | "partnerArtist" | "deckLabel" | "deckVersionId" | "deckPower">;
+export type CommanderPick = Pick<PlayerSetup, "commanderName" | "partnerName" | "colorIdentity" | "art" | "artist" | "partnerArt" | "partnerArtist" | "deckLabel" | "deckVersionId" | "preconId" | "deckPower">;
 
 /** Who sits at a seat: renamed mid-game, or tied to a playgroup member or account after all. */
 export type PlayerPick = Pick<PlayerSetup, "name" | "memberId" | "userId">;
@@ -395,6 +397,7 @@ export function initialState(setup: TableSetup): TableState {
     setup,
     players: setup.players.map((p) => ({
       ...p,
+      preconId: p.deckVersionId ? undefined : p.preconId,
       deckPower: parseDeckPower(p.deckPower),
       life: setup.startingLife,
       poison: 0,
@@ -515,6 +518,7 @@ export function apply(state: TableState, e: TableEvent): TableState {
         partnerCasts: pick.partnerName === p.partnerName ? p.partnerCasts : 0,
         // Another commander is another deck: the seat keeps its deck only if the event says so.
         deckVersionId: pick.deckVersionId,
+        preconId: pick.deckVersionId ? undefined : pick.preconId,
         deckPower: parseDeckPower(pick.deckPower),
       }));
     }

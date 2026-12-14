@@ -352,6 +352,7 @@ fn build(g: &MGame, ctx: &Ctx) -> Result<Built, String> {
             user_id: me.then(|| ctx.owner.to_string()),
             ai_kind: None,
             deck_version_id: None,
+            precon_id: None,
             deck_label: deck.clone(),
             commander_name: commander.clone(),
             final_life: None,

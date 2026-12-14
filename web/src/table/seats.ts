@@ -16,6 +16,8 @@ export interface SeatDraft {
   /** One of your decks. */
   deckId?: string;
   deckVersionId?: string;
+  /** Stock precon catalog id when playing an unmodified precon (never set alongside deckVersionId). */
+  preconId?: string;
   /** A deck picked that isn't one of yours: a precon, one of the player's public decks, or one played before. */
   deckLabel?: string;
   /** The deck's name was typed (a deck Yama doesn't know): its commander is named separately. */
@@ -50,7 +52,7 @@ export interface Me {
 }
 
 /** What a seat drops when it stops being someone's: their account, profile and deck. */
-export const NOT_AN_ACCOUNT = { userId: undefined, handle: undefined, deckId: undefined, deckVersionId: undefined, deckLabel: undefined, deckTyped: undefined, deckPower: undefined, commanderChoices: undefined } as const;
+export const NOT_AN_ACCOUNT = { userId: undefined, handle: undefined, deckId: undefined, deckVersionId: undefined, preconId: undefined, deckLabel: undefined, deckTyped: undefined, deckPower: undefined, commanderChoices: undefined } as const;
 
 /**
  * The seat's label on the server: the deck picked (a precon, or the player's public deck), else
@@ -125,8 +127,8 @@ export function stillHolds(now: SeatDraft, then: Pick<SeatDraft, "deckId" | "dec
 export function commandersPatch(seat: SeatDraft, d: Partial<SeatDraft>): Partial<SeatDraft> {
   const changed = (d.commanderName ?? "") !== seat.commanderName || (d.partnerName ?? "") !== (seat.partnerName ?? "");
   const drop = seat.deckTyped
-    ? { deckId: undefined, deckVersionId: undefined, deckPower: undefined, commanderChoices: undefined }
-    : { deckId: undefined, deckVersionId: undefined, deckLabel: undefined, deckTyped: undefined, deckPower: undefined, commanderChoices: undefined };
+    ? { deckId: undefined, deckVersionId: undefined, preconId: undefined, deckPower: undefined, commanderChoices: undefined }
+    : { deckId: undefined, deckVersionId: undefined, preconId: undefined, deckLabel: undefined, deckTyped: undefined, deckPower: undefined, commanderChoices: undefined };
   return {
     ...d,
     commanderName: d.commanderName ?? "",

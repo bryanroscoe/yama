@@ -107,6 +107,7 @@ export function formFromGame(g: GameDetail, decks: DeckSummary[] = []): LogForm 
         handle: s.user_id ? undefined : handleOf(s.guest_name),
         deckId: mine?.id,
         deckVersionId: s.deck_version_id ?? undefined,
+        preconId: s.deck_version_id ? undefined : (s.precon_id ?? undefined),
         // Your deck lent to someone keeps its name too.
         deckLabel: label,
         // A named deck that isn't yours keeps its name while its commander is edited.

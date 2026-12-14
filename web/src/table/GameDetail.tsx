@@ -77,13 +77,15 @@ export function setupFromServer(g: GameDetail): { setup: TableSetup; log: Logged
     }
   });
   // Refresh the final mid-game "seat" event with the server's current reading for that exact version
-  // (covers older events saved without deckPower and refreshes any stale/offline estimate).
+  // or stock precon (covers older events saved without deckPower and refreshes any stale/offline estimate).
   for (const s of g.seats) {
     const idx = finalSeatEvent.get(s.seat);
     const power = toDeckPower(s.deck_power);
-    if (idx !== undefined && power && s.deck_version_id) {
+    if (idx !== undefined && power) {
       const row = log[idx]!;
-      if (row.event.type === "seat" && row.event.deckVersionId === s.deck_version_id) {
+      const matchesVersion = !!s.deck_version_id && row.event.type === "seat" && row.event.deckVersionId === s.deck_version_id;
+      const matchesPrecon = !s.deck_version_id && !!s.precon_id && row.event.type === "seat" && row.event.preconId === s.precon_id;
+      if (row.event.type === "seat" && (matchesVersion || matchesPrecon)) {
         log[idx] = { ...row, event: { ...row.event, deckPower: power } };
       }
     }
@@ -111,6 +113,7 @@ export function setupFromServer(g: GameDetail): { setup: TableSetup; log: Logged
         memberId: firstName === undefined ? (s.member_id ?? undefined) : undefined,
         userId: firstName === undefined ? (s.user_id ?? undefined) : undefined,
         deckVersionId: before ? undefined : (s.deck_version_id ?? undefined),
+        preconId: before || s.deck_version_id ? undefined : (s.precon_id ?? undefined),
         deckLabel: before ? commander : (s.deck_label ?? commander),
         deckPower: before ? undefined : toDeckPower(s.deck_power),
         commanderName: commander,

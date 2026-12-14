@@ -20,7 +20,7 @@ import { localGameRow } from "./recent";
 import { ShowMore } from "../components/Pager";
 import { resolveDraft, type CommanderDraft, type Person } from "./pickers";
 import { availablePeople, deckCommanders, SeatEditor, usePeople } from "./SeatEditor";
-import { seatDeckPower, toDeckPower } from "./deckPower";
+import { reconcileRestoredSeat, seatDeckPower, toDeckPower } from "./deckPower";
 import { gameSummary } from "./history";
 import { formFromGame, seatResults, settleRebuilt } from "./logEdit";
 import { useFormChanges } from "./formChanges";
@@ -348,6 +348,7 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
         userId: me.data?.id,
         deckId: d.id,
         deckVersionId: d.current_version_id ?? undefined,
+        preconId: undefined,
         deckLabel: undefined,
         deckTyped: undefined,
         deckPower: toDeckPower(d.power),
@@ -400,32 +401,26 @@ function NewGame({ onStart }: { onStart: (share: boolean) => void }) {
   const [starting, setStarting] = useState(false);
   const start = async () => {
     setStarting(true);
-    // Commanders typed but never picked from the list still get their cards' art and colors.
-    // A deck's seat too, when its commander was picked from the deck's list and hasn't answered
-    // yet (resolveDraft looks up only a name with no art or colors).
-    const ready = format === "commander" ? await Promise.all(seats.map((s) => resolveDraft(s as SeatDraft & CommanderDraft))) : seats;
-    const seatsNow = ready as SeatDraft[];
     // Only a Commander game names commanders and Commander decks; a 20-life game left with a
     // seat's last commander would count toward that commander's and deck's results.
     const cmdr = format === "commander";
-    const resolvedSeats = seatsNow.map((s) => {
-      if (!cmdr) return s;
-      const chosen = s.deckId ? decks.data?.find((d) => d.id === s.deckId) : undefined;
-      if (s.deckId && decks.data && !chosen) {
-        return { ...s, deckId: undefined, deckVersionId: undefined, deckPower: undefined };
-      }
-      return {
-        ...s,
-        deckVersionId: chosen ? (chosen.current_version_id ?? undefined) : s.deckVersionId,
-        deckPower: seatDeckPower(s, decks.data),
-      };
-    });
+    // Reconcile restored saved-deck seats against live /api/decks before resolving commander art,
+    // so an updated deck advances its version, commanders, colors and power together.
+    const reconciled = cmdr
+      ? await Promise.all(seats.map((s) => reconcileRestoredSeat(s, decks.data, me.data?.id, deckCommanders)))
+      : seats;
+    // Commanders typed but never picked from the list still get their cards' art and colors.
+    // A deck's seat too, when its commander was picked from the deck's list and hasn't answered
+    // yet (resolveDraft looks up only a name with no art or colors).
+    const ready = cmdr ? await Promise.all(reconciled.map((s) => resolveDraft(s as SeatDraft & CommanderDraft))) : reconciled;
+    const resolvedSeats = ready as SeatDraft[];
     const players: PlayerSetup[] = resolvedSeats.map((s, i) => ({
       seat: i,
       name: s.name.trim() || `Player ${i + 1}`,
       memberId: s.memberId,
       userId: s.userId,
       deckVersionId: cmdr ? s.deckVersionId : undefined,
+      preconId: cmdr && !s.deckVersionId ? s.preconId : undefined,
       deckLabel: (cmdr && seatDeckLabel(s)) || undefined,
       deckPower: cmdr ? s.deckPower : undefined,
       commanderName: (cmdr && s.commanderName) || undefined,
@@ -935,6 +930,7 @@ export function LogGame({ onClose, editing, copyFrom }: { onClose: () => void; e
             guest_name: s.memberId ? null : s.name.trim(),
             // Anyone else's public deck carries its list as it is now; the server keeps it only on its owner's seat.
             deck_version_id: !cmdr || s.deckId ? null : (s.deckVersionId ?? null),
+            precon_id: !cmdr || s.deckId || s.deckVersionId ? null : (s.preconId ?? null),
             commander_name: (cmdr && s.commanderName) || null,
             deck_label: (cmdr && seatDeckLabel(s)) || null,
           })),

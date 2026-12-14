@@ -583,5 +583,27 @@ mod tests {
         sqlx::query("UPDATE users SET handle = NULL WHERE id = ?").bind(&alice).execute(&pool).await.unwrap();
         let (_, bob_no_handle) = send(&app, Method::GET, &format!("/api/games/{game_id}"), Some(&bob_token), None).await;
         assert!(bob_no_handle["seats"][2].get("deck_power").is_none(), "handle-less user's public deck is link-only and must not expose deck_power");
+
+        // 5. Stock precon persistence on games: seat with precon_id restores exact stock precon power on /api/games/{id},
+        // and a seat with a saved deck_version_id never falls back to precon_id.
+        let precon_game = "22222222-2222-4222-8222-222222222222";
+        let (s, p_created) = send(&app, Method::POST, "/api/games", Some(&alice_token), Some(json!({
+            "id": precon_game,
+            "playgroup_id": "pg1",
+            "seats": [
+                { "seat": 0, "member_id": "m-alice", "deck_version_id": main_v2, "precon_id": "test-precon", "commander_name": "Test Legend" },
+                { "seat": 1, "member_id": "m-bob", "precon_id": "test-precon", "deck_label": "Test Precon", "commander_name": "Test Legend" },
+                { "seat": 2, "guest_name": "Unknown Precon", "precon_id": "no-such-precon", "commander_name": "Test Legend" }
+            ]
+        }))).await;
+        assert_eq!(s, StatusCode::OK, "{p_created}");
+        let (s, p_view) = send(&app, Method::GET, &format!("/api/games/{precon_game}"), Some(&bob_token), None).await;
+        assert_eq!(s, StatusCode::OK, "{p_view}");
+        let p_seats = p_view["seats"].as_array().unwrap();
+        assert!(p_seats[0].get("precon_id").is_none(), "saved deck_version_id drops precon_id");
+        assert_eq!(p_seats[1]["precon_id"], "test-precon");
+        assert_eq!(p_seats[1]["deck_power"]["power"], precon_row["power"]["power"], "stock precon restores its exact power on resume");
+        assert!(p_seats[2].get("precon_id").is_none(), "unknown precon_id is dropped");
+        assert!(p_seats[2].get("deck_power").is_none());
     }
 }
