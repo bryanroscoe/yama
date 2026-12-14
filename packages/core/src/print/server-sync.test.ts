@@ -1,7 +1,7 @@
 // Lists the server keeps in step with packages/core: read from its Rust source.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SETTINGS, ODD_TAGS, ODD_WORDS } from "./index";
+import { CUSTOM_COLORS, CUSTOM_FONT_STYLES, CUSTOM_FRAMES, CUSTOM_RARITIES, DEFAULT_SETTINGS, ODD_TAGS, ODD_WORDS } from "./index";
 
 const rust = (file: string) => readFileSync(new URL(`../../../../server/src/${file}`, import.meta.url), "utf8");
 const list = (source: string, name: string) => {
@@ -18,5 +18,13 @@ describe("the server's copies", () => {
   it("ranks the same tags after the rest", () => {
     expect(list(rust("mpc.rs"), "ODD_TAGS")).toEqual([...ODD_TAGS]);
     expect(list(rust("mpc.rs"), "ODD_WORDS")).toEqual([...ODD_WORDS]);
+  });
+
+  it("keeps custom card frame, color, rarity and font lists in step", () => {
+    const src = rust("print/custom.rs");
+    expect(list(src, "CUSTOM_FRAMES")).toEqual([...CUSTOM_FRAMES]);
+    expect(list(src, "CUSTOM_COLORS")).toEqual([...CUSTOM_COLORS]);
+    expect(list(src, "CUSTOM_RARITIES")).toEqual([...CUSTOM_RARITIES]);
+    expect(list(src, "CUSTOM_FONT_STYLES")).toEqual([...CUSTOM_FONT_STYLES]);
   });
 });

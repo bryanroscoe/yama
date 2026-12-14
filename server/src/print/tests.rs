@@ -482,3 +482,170 @@ fn the_default_card_back_is_magics_own_or_a_drive_id_and_nothing_else() {
     // Other settings keep their limit.
     assert!(clean_settings(Some(&json!({"page": BACK}))).is_err());
 }
+
+#[tokio::test]
+async fn custom_cards_crud_isolation_batch_seed_and_shared_redaction() {
+    const BUSTER_ID: &str = "5e060d58-4d6e-425c-b7d4-727669fcce5b";
+    let (app, pool) = testutil::app().await;
+    let (_, token) = testutil::user(&pool, "custom-owner@example.com").await;
+    let (_, other) = testutil::user(&pool, "custom-other@example.com").await;
+
+    // Seed a real card for card-seed lookup.
+    sqlx::query(
+        "INSERT INTO cards (oracle_id, name, mana_cost, cmc, type_line, oracle_text, colors, color_identity, rarity, default_printing, artist, updated_at)
+         VALUES (?1, 'Buster Sword', '{3}', 3.0, 'Artifact — Equipment', 'Equipped creature gets +3/+2.\nEquip {2}', '', '', 'mythic', ?2, 'Artist', '2026-12-14')",
+    )
+    .bind(BUSTER_ID)
+    .bind(BUSTER_ID)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO card_names (name, oracle_id) VALUES ('Buster Sword', ?1)").bind(BUSTER_ID).execute(&pool).await.unwrap();
+
+    // Seed lookup works by oracle_id and by name.
+    let (s, seed) = testutil::send(&app, Method::GET, &format!("/api/print/card-seed/{BUSTER_ID}"), Some(&token), None).await;
+    assert_eq!(s, StatusCode::OK, "{seed}");
+    assert_eq!(seed["name"], "Buster Sword");
+    let (s, by_name) = testutil::send(&app, Method::GET, "/api/print/card-seed-by-name?name=Buster%20Sword", Some(&token), None).await;
+    assert_eq!(s, StatusCode::OK, "{by_name}");
+    assert_eq!(by_name["oracle_id"], BUSTER_ID);
+
+    // Create a custom card; retried identical creation is idempotent, conflicting payload returns 409.
+    let spec = json!({
+        "name": "Dragonslayer",
+        "realName": "Buster Sword",
+        "oracleId": BUSTER_ID,
+        "manaCost": "{3}",
+        "typeLine": "Artifact — Equipment",
+        "rulesText": "Equipped creature gets +3/+2.\nEquip {2}",
+        "flavorText": "A heap of raw iron.",
+        "frame": "borderless",
+        "color": "artifact",
+        "rarity": "mythic",
+        "group": "Berserk"
+    });
+    let (s, created) = testutil::send(&app, Method::PUT, "/api/print/custom-cards/berserk-sword-01", Some(&token), Some(json!({"spec": spec, "version": 0}))).await;
+    assert_eq!(s, StatusCode::OK, "{created}");
+    assert_eq!(created["version"], 1);
+    assert_eq!(created["real_name"], "Buster Sword");
+    let (s, retry) = testutil::send(&app, Method::PUT, "/api/print/custom-cards/berserk-sword-01", Some(&token), Some(json!({"spec": spec, "version": 0}))).await;
+    assert_eq!(s, StatusCode::OK, "{retry}");
+    assert_eq!(retry["version"], 1);
+
+    // Update increments version; stale version returns 409.
+    let mut updated_spec = spec.clone();
+    updated_spec["frame"] = json!("showcase");
+    let (s, updated) = testutil::send(&app, Method::PUT, "/api/print/custom-cards/berserk-sword-01", Some(&token), Some(json!({"spec": updated_spec, "version": 1}))).await;
+    assert_eq!(s, StatusCode::OK, "{updated}");
+    assert_eq!(updated["version"], 2);
+    let (s, _) = testutil::send(&app, Method::PUT, "/api/print/custom-cards/berserk-sword-01", Some(&token), Some(json!({"spec": updated_spec, "version": 1}))).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    // Owner isolation: other account cannot read, update, or delete owner's custom card.
+    let (s, _) = testutil::send(&app, Method::GET, "/api/print/custom-cards/berserk-sword-01", Some(&other), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = testutil::send(&app, Method::PUT, "/api/print/custom-cards/berserk-sword-01", Some(&other), Some(json!({"spec": spec, "version": 1}))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = testutil::send(&app, Method::DELETE, "/api/print/custom-cards/berserk-sword-01", Some(&other), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (_, other_list) = testutil::send(&app, Method::GET, "/api/print/custom-cards", Some(&other), None).await;
+    assert_eq!(other_list["cards"], json!([]));
+
+    // Batch import preserves newer local edits (kept: 1) while importing new cards (imported: 1),
+    // and updates when a pack explicitly carries a newer source version.
+    let (s, batch) = testutil::send(
+        &app,
+        Method::POST,
+        "/api/print/custom-cards/batch",
+        Some(&token),
+        Some(json!({"cards": [
+            {"id": "berserk-sword-01", "spec": spec, "version": 1},
+            {"id": "berserk-eclipse-1", "spec": {"name": "The Eclipse", "realName": "Damn", "typeLine": "Sorcery", "group": "Berserk"}}
+        ]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{batch}");
+    assert_eq!(batch["cards"].as_array().unwrap().len(), 2);
+    assert_eq!((batch["imported"].as_u64(), batch["kept"].as_u64()), (Some(1), Some(1)));
+    assert_eq!(batch["cards"][0]["spec"]["frame"], "showcase", "re-importing older pack must not revert local edit");
+
+    // Another account can import the exact same shared starter pack IDs (even exported at version 7)
+    // into its own library without colliding with the first owner; subsequent local edits stay above
+    // version 7 so re-importing the same pack keeps them untouched.
+    let (s, other_batch) = testutil::send(
+        &app,
+        Method::POST,
+        "/api/print/custom-cards/batch",
+        Some(&other),
+        Some(json!({"cards": [
+            {"id": "berserk-sword-01", "spec": spec, "version": 7},
+            {"id": "berserk-eclipse-1", "spec": {"name": "The Eclipse", "realName": "Damn", "typeLine": "Sorcery", "group": "Berserk"}}
+        ]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{other_batch}");
+    assert_eq!((other_batch["imported"].as_u64(), other_batch["kept"].as_u64()), (Some(2), Some(0)));
+    assert_eq!(other_batch["cards"][0]["version"], 7);
+    let mut other_edited = spec.clone();
+    other_edited["frame"] = json!("modern");
+    let (s, other_v8) = testutil::send(&app, Method::PUT, "/api/print/custom-cards/berserk-sword-01", Some(&other), Some(json!({"spec": other_edited, "version": 7}))).await;
+    assert_eq!(s, StatusCode::OK, "{other_v8}");
+    assert_eq!(other_v8["version"], 8);
+    let (s, reimport) = testutil::send(
+        &app,
+        Method::POST,
+        "/api/print/custom-cards/batch",
+        Some(&other),
+        Some(json!({"cards": [{"id": "berserk-sword-01", "spec": spec, "version": 7}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{reimport}");
+    assert_eq!((reimport["imported"].as_u64(), reimport["kept"].as_u64()), (Some(0), Some(1)));
+    assert_eq!(reimport["cards"][0]["spec"]["frame"], "modern", "re-importing a v7 starter pack must not overwrite local v8 edits");
+    let (_, owner_still) = testutil::send(&app, Method::GET, "/api/print/custom-cards/berserk-sword-01", Some(&token), None).await;
+    assert_eq!(owner_still["spec"]["frame"], "showcase");
+
+    // Print project accepts {src:"custom"}; shared projection strips custom images AND redacts
+    // private title/type on standalone custom cards (no oracleId), while preserving official names
+    // on reskins that have an oracleId.
+    let pdoc = json!({"cards": [
+        {"id": "c1", "name": "Buster Sword", "oracleId": BUSTER_ID, "type": "Artifact — Equipment", "count": 1, "front": {"src": "custom", "id": "berserk-sword-01", "rev": 3, "name": "Dragonslayer"}},
+        {"id": "c2", "name": "Secret OC Card", "type": "Legendary Secret Creature", "count": 1, "front": {"src": "custom", "id": "berserk-eclipse-1", "rev": 1, "name": "Secret OC Card"}}
+    ]});
+    let (s, proj) = testutil::send(&app, Method::PUT, &format!("/api/print/projects/{PID}"), Some(&token), Some(json!({"name": "Berserk", "doc": pdoc, "version": 0}))).await;
+    assert_eq!(s, StatusCode::OK, "{proj}");
+    assert_eq!(proj["doc"]["cards"][0]["front"]["src"], "custom");
+    let (s, shared_res) = testutil::send(&app, Method::POST, &format!("/api/print/projects/{PID}/share"), Some(&token), Some(json!({"visibility": "link", "version": 1}))).await;
+    assert_eq!(s, StatusCode::OK, "{shared_res}");
+    let share_token = shared_res["share_token"].as_str().unwrap();
+    let (s, pub_view) = testutil::send(&app, Method::GET, &format!("/api/public/print/{share_token}"), None, None).await;
+    assert_eq!(s, StatusCode::OK, "{pub_view}");
+    assert!(pub_view["doc"]["cards"][0]["front"].is_null());
+    assert_eq!(pub_view["doc"]["cards"][0]["ownPicture"], json!(["front"]));
+    assert_eq!(pub_view["doc"]["cards"][0]["name"], "Buster Sword");
+    assert_eq!(pub_view["doc"]["cards"][1]["name"], "Custom card");
+    assert!(pub_view["doc"]["cards"][1].get("type").is_none());
+    assert_eq!(pub_view["doc"]["cards"][1]["ownPicture"], json!(["front"]));
+
+    // Atomic batch rollback: duplicate ids in a batch reject cleanly with zero writes committed.
+    let (s, _) = testutil::send(
+        &app,
+        Method::POST,
+        "/api/print/custom-cards/batch",
+        Some(&token),
+        Some(json!({"cards": [
+            {"id": "dup-custom-id-01", "spec": {"name": "First"}},
+            {"id": "dup-custom-id-01", "spec": {"name": "Second"}}
+        ]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = testutil::send(&app, Method::GET, "/api/print/custom-cards/dup-custom-id-01", Some(&token), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // Delete removes the owner's custom card.
+    let (s, _) = testutil::send(&app, Method::DELETE, "/api/print/custom-cards/berserk-eclipse-1", Some(&token), None).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, listed) = testutil::send(&app, Method::GET, "/api/print/custom-cards?group=berserk", Some(&token), None).await;
+    assert_eq!(listed["cards"].as_array().unwrap().len(), 1);
+}

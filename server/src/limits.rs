@@ -251,6 +251,8 @@ pub struct Limits {
     pub mpc_images: RateLimiter,
     /// Print project saves and shares (print.rs), per account: the builder saves a second or two after each change.
     pub print_saves: RateLimiter,
+    /// Custom proxy card pack imports (print/custom.rs), per account: allows importing a full 1,000-card pack without blocking print autosaves.
+    pub custom_card_imports: RateLimiter,
     /// The print builder's card and printing lookups (print.rs), per account.
     pub print_lookups: RateLimiter,
     /// Tool calls on `/mcp`, per account: an assistant at work makes a few dozen in a burst, a
@@ -322,6 +324,7 @@ impl Default for Limits {
             oauth_approve: RateLimiter::new("app sign-ins", 30, 10 * MINUTE),
             mpc_images: RateLimiter::new("print image searches", 30, 10 * MINUTE),
             print_saves: RateLimiter::new("print project saves", 600, 10 * MINUTE),
+            custom_card_imports: RateLimiter::new("custom card pack imports", 1200, 10 * MINUTE),
             print_lookups: RateLimiter::new("print card lookups", 300, 10 * MINUTE),
             mcp_calls: RateLimiter::new("tool calls", MCP_CALLS_PER_MINUTE, MINUTE),
             mcp_calls_daily: RateLimiter::new("tool calls today", MCP_CALLS_PER_DAY, DAY),

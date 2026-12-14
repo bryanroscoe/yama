@@ -2,12 +2,14 @@
 // printings (every frame Wizards printed, at about 300 dpi), or your own upload. Also the card
 // back, from MPC Autofill's card backs or an upload.
 import type { MpcImage } from "@yama/core/plan";
-import { imageKey, isMagicBack, isOdd, isScannedMagicBack, MAGIC_BACK, qualityOf, SCANNED_MAGIC_BACK, rankImages, type ImageOrder, type ImageRef, type PrintCard, type PrintSettings } from "@yama/core/print";
+import { imageKey, isMagicBack, isOdd, isScannedMagicBack, MAGIC_BACK, qualityOf, SCANNED_MAGIC_BACK, rankImages, type CustomCard, type ImageOrder, type ImageRef, type PrintCard, type PrintSettings } from "@yama/core/print";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
 import { HelpPopover } from "../components/HelpPopover";
-import { Button, CheckRow, Dialog, EmptyState, ErrorText, Field, Loading, Segmented, StatusPill } from "../components/ui";
+import { ActionBar, Button, CheckRow, Dialog, EmptyState, ErrorText, Field, Loading, Segmented, StatusPill } from "../components/ui";
 import { getPrintings, MPC_PER_CARD, printingsKey, searchMpc, searchMpcWide, type MpcAnswer, type Printing } from "./api";
+import { customCardsKey, listCustomCards } from "./customApi";
+import { CustomCardDialog } from "./CustomCardStudio";
 import { fromMpc } from "./fill";
 import { putUpload, sourceLine, uploadDpi } from "./images";
 import { PrintImage } from "./PrintImage";
@@ -15,7 +17,7 @@ import { QualityPill } from "./Quality";
 import { knownStamp, useStamp } from "./stamps";
 import { ZoomButton, ZoomDialog } from "./Zoom";
 
-type Source = "mpc" | "scryfall" | "upload";
+type Source = "mpc" | "scryfall" | "custom" | "upload";
 
 /** What the picker is choosing for. */
 export type Target = { kind: "face"; card: PrintCard; face: "front" | "back" } | { kind: "back"; current: ImageRef | null };
@@ -335,6 +337,104 @@ function ScryfallChoices({ oracleId, face, current, onPick, digital, onLook }: {
   );
 }
 
+function CustomChoices({
+  card,
+  face,
+  name,
+  current,
+  onPick,
+  onLook,
+}: {
+  card: PrintCard | null;
+  face: "front" | "back";
+  name: string;
+  current: ImageRef | null;
+  onPick: (r: ImageRef) => void;
+  onLook: (l: Look) => void;
+}) {
+  const q = useQuery({ queryKey: customCardsKey, queryFn: ({ signal }) => listCustomCards({ signal }), staleTime: 60_000 });
+  const [filter, setFilter] = useState("");
+  const [editing, setEditing] = useState<{ mode: "new" } | { mode: "edit"; card: CustomCard } | null>(null);
+  const all = q.data?.cards ?? [];
+  const currentCustom = current?.src === "custom" ? all.find((c) => c.id === current.id) ?? null : null;
+  const lower = name.toLowerCase();
+  const isMatch = (c: CustomCard) =>
+    (!!card?.oracleId && c.oracle_id === card.oracleId) ||
+    (!!c.real_name && c.real_name.toLowerCase() === lower) ||
+    c.name.toLowerCase() === lower;
+  const needle = filter.trim().toLowerCase();
+  const list = [...all]
+    .filter((c) => !needle || [c.name, c.real_name ?? "", c.group_name, c.spec.typeLine].join(" ").toLowerCase().includes(needle))
+    .sort((a, b) => Number(isMatch(b)) - Number(isMatch(a)) || b.updated_at.localeCompare(a.updated_at));
+
+  return (
+    <div className="pp-custom-tab">
+      <ActionBar>
+        <Button variant="primary" size="small" onClick={() => setEditing({ mode: "new" })}>
+          Design custom card for {name}
+        </Button>
+        {currentCustom && (
+          <Button size="small" variant="outline" onClick={() => setEditing({ mode: "edit", card: currentCustom })}>
+            Edit {currentCustom.name}
+          </Button>
+        )}
+      </ActionBar>
+      {q.isPending ? (
+        <Loading small>Loading your custom cards…</Loading>
+      ) : q.error ? (
+        <ErrorText error={q.error} retry={() => void q.refetch()} small />
+      ) : !all.length ? (
+        <EmptyState variant="compact">You have no saved custom cards yet. Design one above with your own art and frame.</EmptyState>
+      ) : (
+        <>
+          <Field label={`Find among ${all.length} custom cards`}>
+            <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Name, official card, group…" />
+          </Field>
+          {!list.length ? (
+            <EmptyState variant="compact">No custom cards match that search.</EmptyState>
+          ) : (
+            <ul className="pp-choices">
+              {list.map((c) => {
+                const ref: ImageRef = { src: "custom", id: c.id, rev: c.version, name: c.name };
+                const matched = isMatch(c);
+                const facts = [c.real_name ? `Reskin of ${c.real_name}` : null, c.group_name || null, "1200 dpi, best"].filter(Boolean).join(", ");
+                return (
+                  <Choice
+                    key={c.id}
+                    image={ref}
+                    name={c.name}
+                    chosen={current?.src === "custom" && current.id === c.id}
+                    onPick={() => onPick(ref)}
+                    onLook={onLook}
+                    facts={facts}
+                    pills={
+                      <>
+                        {matched && <StatusPill tone="good">Matches card</StatusPill>}
+                        {c.group_name && <StatusPill>{c.group_name}</StatusPill>}
+                      </>
+                    }
+                  />
+                );
+              })}
+            </ul>
+          )}
+        </>
+      )}
+      {editing && (
+        <CustomCardDialog
+          title={editing.mode === "edit" ? `Edit ${editing.card.name}` : `Custom card for ${name}`}
+          existing={editing.mode === "edit" ? editing.card : null}
+          seedOracleId={editing.mode === "new" ? card?.oracleId : null}
+          seedCardName={editing.mode === "new" ? name : null}
+          seedFace={face}
+          onSaveAndUse={(saved) => onPick({ src: "custom", id: saved.id, rev: saved.version, name: saved.name })}
+          onClose={() => setEditing(null)}
+        />
+      )}
+    </div>
+  );
+}
+
 function UploadChoice({ onPick, card }: { onPick: (r: ImageRef) => void; card: { w: number; h: number } }) {
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<unknown>(null);
@@ -408,8 +508,12 @@ export function ArtPicker({
   // A card back, or a plain card's own back, has no Scryfall picture.
   const ownBack = isBack || (face === "back" && !card?.backName);
   // A back's list holds MPC Autofill's backs and Magic's own (a Scryfall picture), so it has no Scryfall tab.
-  const sources: [Source, string][] = ownBack ? [["mpc", "Card backs"], ["upload", "Upload"]] : [["mpc", "MPC Autofill"], ["scryfall", "Scryfall"], ["upload", "Upload"]];
-  const [source, setSource] = useState<Source>(current?.src === "upload" ? "upload" : current?.src === "scryfall" && !ownBack ? "scryfall" : "mpc");
+  const sources: [Source, string][] = ownBack
+    ? [["mpc", "Card backs"], ["upload", "Upload"]]
+    : [["mpc", "MPC Autofill"], ["scryfall", "Scryfall"], ["custom", "Custom card"], ["upload", "Upload"]];
+  const [source, setSource] = useState<Source>(
+    current?.src === "upload" ? "upload" : current?.src === "custom" && !ownBack ? "custom" : current?.src === "scryfall" && !ownBack ? "scryfall" : "mpc",
+  );
   const picker = (
     <Dialog title={isBack ? "Card back" : face === "back" && !card?.backName ? `Own back for ${name}` : `Picture for ${name}`} onClose={onClose} className="pp-picker">
       <div className="pp-picker-head">
@@ -449,6 +553,7 @@ export function ArtPicker({
           ) : (
             <EmptyState variant="compact">No Scryfall printings: Yama doesn't recognise this name.</EmptyState>
           ))}
+        {source === "custom" && <CustomChoices card={card} face={face} name={name} current={current} onPick={pick} onLook={setLook} />}
         {source === "upload" && <UploadChoice onPick={pick} card={{ w: settings.cardW, h: settings.cardH }} />}
       </div>
     </Dialog>

@@ -119,7 +119,7 @@ const sameRef = (a: ImageRef | null | undefined, b: ImageRef | null | undefined)
  * pass may no longer swap it. What's known of its stamp is kept.
  */
 function mergedRef<T extends ImageRef | null | undefined>(was: T, add: T): T {
-  if (!was || !add || add.src === "upload" || !add.picked || (was.src !== "upload" && was.picked)) return was;
+  if (!was || !add || add.src === "upload" || add.src === "custom" || !add.picked || (was.src !== "upload" && was.src !== "custom" && was.picked)) return was;
   if (was.src === "mpc" && add.src === "mpc") {
     const { auto: _auto, ...rest } = was;
     return { ...rest, ...add, stamp: add.stamp ?? was.stamp, picked: true } as T;

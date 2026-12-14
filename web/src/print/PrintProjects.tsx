@@ -110,6 +110,7 @@ export function PrintProjects() {
                 your browser.
               </p>
             </HelpPopover>
+            <Link to="/print/custom">Custom cards</Link>
             <Link to="/print/log">Print log</Link>
             <Button variant="primary" disabled={make.isPending} onClick={() => make.mutate()}>
               New project

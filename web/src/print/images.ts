@@ -137,6 +137,7 @@ export function sourceLine(ref: ImageRef, { quality = true }: { quality?: boolea
   if (isScannedMagicBack(ref)) return ["Official Magic card back, scanned for Yama", q].filter(Boolean).join(", ");
   if (ref.src === "mpc") return ["MPC Autofill", ref.source, q].filter(Boolean).join(", ");
   if (ref.src === "scryfall") return ["Scryfall", ref.set && ref.number ? `${ref.set.toUpperCase()} ${ref.number}` : null, q].filter(Boolean).join(", ");
+  if (ref.src === "custom") return [ref.name ? `Custom card, ${ref.name}` : "Custom card", q].filter(Boolean).join(", ");
   return [ref.name ? `Your upload, ${ref.name}` : "Your upload", ref.dpi ? q : null].filter(Boolean).join(", ");
 }
 

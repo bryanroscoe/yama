@@ -719,6 +719,9 @@ async fn deleting_an_account_leaves_nothing_of_it() {
         fill(&pool,"research_reviews",&[("owner_id",t(owner)),("report_id",t(&report)),("version",V::I(1))]).await;
         fill(&pool,"research_review_ops",&[("owner_id",t(owner)),("receipt",t("{}"))]).await;
     }
+    // Custom proxy cards belong privately to their owner.
+    let v_custom = fill(&pool, "custom_cards", &[("owner_id", t(&v)), ("name", t("Dragonslayer")), ("spec", t("{}"))]).await;
+    let b_custom = fill(&pool, "custom_cards", &[("owner_id", t(&b)), ("name", t("Bystander Blade")), ("spec", t("{}"))]).await;
     // Bug reports each sent: the victim's go, the bystander's stay.
     for owner in [&v, &b] {
         fill(&pool, "bug_reports", &[("owner_id", t(owner)), ("page", t("/decks")), ("message", t("broken"))]).await;
@@ -815,6 +818,8 @@ async fn deleting_an_account_leaves_nothing_of_it() {
     assert_eq!(count(&pool, "print_projects", "id", &b_print).await, 1);
     assert_eq!(count(&pool, "print_profiles", "id", &v_profile).await, 0);
     assert_eq!(count(&pool, "print_profiles", "id", &b_profile).await, 1);
+    assert_eq!(count(&pool, "custom_cards", "id", &v_custom).await, 0);
+    assert_eq!(count(&pool, "custom_cards", "id", &b_custom).await, 1);
     assert_eq!(count(&pool, "print_log", "id", &v_log).await, 0);
     assert_eq!(count(&pool, "print_image_uses", "project_id", &v_print).await, 0);
     let _ = v_use;

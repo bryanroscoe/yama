@@ -50,8 +50,8 @@ const MAGIC_BACK_ID: &str = "0aeebaf5-8c7d-4636-9e82-8c27447861f7";
 fn quality(img: &Value) -> (Option<u64>, &'static str) {
     let dpi = match img["src"].as_str() {
         Some("scryfall") => Some(300),
-        // Yama's own scan of the card back (types.ts YAMA_PICTURES).
-        Some("yama") => Some(1200),
+        // Yama's own scan of the card back (types.ts YAMA_PICTURES), or a custom card rendered natively at print DPI.
+        Some("yama" | "custom") => Some(1200),
         Some(_) => img["dpi"].as_u64(),
         None => None,
     };
@@ -78,6 +78,10 @@ fn picture(img: &Value) -> String {
         Some("scryfall") if img["id"] == MAGIC_BACK_ID => format!("the official Magic card back from Scryfall{at}"),
         Some("scryfall") => format!("Scryfall {} {}{at}", img["set"].as_str().unwrap_or("").to_uppercase(), img["number"].as_str().unwrap_or("")),
         Some("yama") => format!("the official Magic card back, scanned for Yama{at}"),
+        Some("custom") => match img["name"].as_str().filter(|s| !s.is_empty()) {
+            Some(n) => format!("their custom card \"{n}\"{at}"),
+            None => format!("their custom card{at}"),
+        },
         Some("upload") => format!("their own upload{at}"),
         _ => "no picture yet".into(),
     }
@@ -613,6 +617,161 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     Ok(format!("Print project {id}: {}. Page: {}; print log: /print/log.", said.join(" and "), page(&id)))
 }
 
+/// `list_custom_cards`: list the owner's saved custom proxy cards, optionally filtered by group or
+/// search text, paged with `limit` and `cursor`.
+pub(super) async fn list_custom(c: Ctx<'_>, args: &Value) -> AppResult<String> {
+    let Ctx { st, user, .. } = c;
+    let group = arg::opt_text(args, "group", 80)?;
+    let query = arg::opt_text(args, "query", 150)?.map(str::to_lowercase);
+    let scope = format!("custom_cards.{}.{}", group.unwrap_or(""), query.as_deref().unwrap_or(""));
+    let page = super::page::page(args, &scope, 50, 100)?;
+    let mut rows = print::custom::list(&st.pool, &user.id, group, None).await?;
+    if let Some(q) = &query {
+        rows.retain(|r| {
+            let hay = [r["name"].as_str(), r["real_name"].as_str(), r["group_name"].as_str()].into_iter().flatten().collect::<Vec<_>>().join(" ").to_lowercase();
+            hay.contains(q.as_str())
+        });
+    }
+    if rows.is_empty() {
+        return Ok("They have no custom cards matching that. save_custom_card creates one (and they can upload custom art and print at /print/custom).".into());
+    }
+    let mut out = format!("{} custom cards (newest change first):\n", rows.len());
+    for r in rows.iter().skip(page.offset).take(page.limit) {
+        let id = r["id"].as_str().unwrap_or("");
+        let name = r["name"].as_str().unwrap_or("");
+        let real = r["real_name"].as_str();
+        let grp = r["group_name"].as_str().unwrap_or("");
+        let frame = r["spec"]["frame"].as_str().unwrap_or("borderless");
+        let art_src = r["spec"]["art"]["src"].as_str().unwrap_or("none");
+        let _ = write!(out, "- \"{name}\" (id {id})");
+        if let Some(rn) = real {
+            let _ = write!(out, " [reskin of {rn}]");
+        }
+        if !grp.is_empty() {
+            let _ = write!(out, ", group \"{grp}\"");
+        }
+        let _ = writeln!(out, ", {frame} frame, art: {art_src}. Page: /print/custom/{id}");
+    }
+    if let Some(next) = page.next(&scope, rows.len()) {
+        let _ = writeln!(out, "next_cursor: {next}");
+    }
+    Ok(out)
+}
+
+/// `save_custom_card`: create or update a private custom card recipe (optionally starting from a
+/// real Magic card), preserving optimistic concurrency and `op_id` receipts.
+pub(super) async fn save_custom(c: Ctx<'_>, args: &Value) -> AppResult<String> {
+    let Ctx { st, user, .. } = c;
+    let pool = &st.pool;
+    let op = arg::opt_text(args, "op_id", 64)?;
+    if let Some(op) = op
+        && (op.len() < 8 || !op.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
+    {
+        return Err(AppError::bad("op_id: 8 to 64 letters, digits, - or _"));
+    }
+    let explicit_id = arg::opt_text(args, "id", 64)?;
+    let id = match (explicit_id, op) {
+        (Some(id), _) => {
+            if !print::is_project_id(id) {
+                return Err(AppError::bad("id: 8 to 64 letters, digits, - or _"));
+            }
+            id.to_string()
+        }
+        (None, Some(op)) => format!("mcp-{}", &crate::util::sha256_hex(&format!("{}\n{op}", user.id))[..32]),
+        (None, None) => uuid::Uuid::new_v4().simple().to_string(),
+    };
+    let request_hash = crate::util::sha256_hex(&json!({"id": id, "args": args}).to_string());
+    if let Some(op) = op
+        && let Some(receipt) = print::custom::check_op_receipt(pool, &user.id, op, &request_hash).await?
+    {
+        let real = receipt["real_name"].as_str().map(|r| format!(" (reskin of {r})")).unwrap_or_default();
+        return Ok(format!(
+            "Already saved custom card \"{}\"{real} for this op_id (id {}, version {}). Upload custom art, tweak framing and print at /print/custom/{}.",
+            receipt["name"].as_str().unwrap_or(""),
+            receipt["id"].as_str().unwrap_or(&id),
+            receipt["version"],
+            receipt["id"].as_str().unwrap_or(&id),
+        ));
+    }
+    // Start from existing card (preserving its version for optimistic concurrency) or fresh object.
+    // An explicit `id` must belong to an existing card owned by this account; omit `id` to create.
+    // Propagate real database errors instead of treating them as absent rows.
+    let (mut spec, base) = match print::custom::read_optional(pool, &user.id, &id).await? {
+        Some(existing) => {
+            let ver = existing["version"].as_i64().unwrap_or(1);
+            (existing["spec"].clone(), print::custom::SaveBase::Version(ver))
+        }
+        None if explicit_id.is_some() => return Err(AppError::NotFound("custom card")),
+        None => (json!({}), print::custom::SaveBase::New),
+    };
+    if let Some(base_name) = arg::opt_text(args, "base_card", 150)? {
+        let seed = print::custom::card_seed_by_name(pool, base_name).await?;
+        if let Some(o) = spec.as_object_mut() {
+            o.entry("name").or_insert_with(|| seed["name"].clone());
+            o.insert("oracleId".into(), seed["oracle_id"].clone());
+            o.entry("manaCost").or_insert_with(|| seed["mana_cost"].clone());
+            o.entry("typeLine").or_insert_with(|| seed["type_line"].clone());
+            o.entry("rulesText").or_insert_with(|| seed["oracle_text"].clone());
+            if !seed["power"].is_null() {
+                o.entry("power").or_insert_with(|| seed["power"].clone());
+            }
+            if !seed["toughness"].is_null() {
+                o.entry("toughness").or_insert_with(|| seed["toughness"].clone());
+            }
+            if !seed["loyalty"].is_null() {
+                o.entry("loyalty").or_insert_with(|| seed["loyalty"].clone());
+            }
+            if !seed["rarity"].is_null() {
+                o.entry("rarity").or_insert_with(|| seed["rarity"].clone());
+            }
+            if let Some(new_name) = arg::opt_text(args, "name", 150)?
+                && !new_name.eq_ignore_ascii_case(seed["name"].as_str().unwrap_or(""))
+            {
+                o.entry("realName").or_insert_with(|| seed["name"].clone());
+            }
+        }
+    }
+    if let Some(o) = spec.as_object_mut() {
+        for (arg_k, spec_k) in [
+            ("name", "name"),
+            ("real_name", "realName"),
+            ("mana_cost", "manaCost"),
+            ("type_line", "typeLine"),
+            ("rules_text", "rulesText"),
+            ("flavor_text", "flavorText"),
+            ("power", "power"),
+            ("toughness", "toughness"),
+            ("loyalty", "loyalty"),
+            ("frame", "frame"),
+            ("color", "color"),
+            ("rarity", "rarity"),
+            ("font_style", "fontStyle"),
+            ("group", "group"),
+            ("set_code", "setCode"),
+            ("collector_number", "collectorNumber"),
+            ("artist", "artist"),
+            ("footer_note", "footerNote"),
+        ] {
+            if let Some(v) = args.get(arg_k).filter(|v| !v.is_null()) {
+                o.insert(spec_k.into(), v.clone());
+            }
+        }
+        if let Some(leg) = args.get("legendary").and_then(Value::as_bool) {
+            o.insert("legendary".into(), json!(leg));
+        }
+    }
+    st.limits.print_saves.check_user(user)?;
+    let clean = print::custom::clean_spec(&spec)?;
+    let (saved, replayed) = print::custom::save_with_op(pool, &user.id, &id, &clean, base, op, &request_hash).await?;
+    let real = saved["real_name"].as_str().map(|r| format!(" (reskin of {r})")).unwrap_or_default();
+    let prefix = if replayed { "Already saved" } else { "Saved" };
+    Ok(format!(
+        "{prefix} custom card \"{}\"{real} (id {id}, version {}). Upload custom art, tweak framing and print at /print/custom/{id}.",
+        saved["name"].as_str().unwrap_or(""),
+        saved["version"]
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::tests::call;
@@ -745,5 +904,77 @@ mod tests {
         assert!(err);
         let (stored,): (String,) = sqlx::query_as("SELECT cuts FROM print_log WHERE id = 'print-new-0001'").fetch_one(&pool).await.unwrap();
         assert_eq!(serde_json::from_str::<Vec<Value>>(&stored).unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn saves_and_lists_custom_cards_isolated_by_owner() {
+        let (app, pool) = app().await;
+        let (_, a_session) = power_user(&pool, "custom-a@example.com").await;
+        let (_, b_session) = power_user(&pool, "custom-b@example.com").await;
+        let a_key = super::super::tests::key(&app, &a_session, Some("mcp")).await;
+        let b_key = super::super::tests::key(&app, &b_session, Some("mcp")).await;
+        let (err, saved) = call(
+            &app,
+            &a_key,
+            "save_custom_card",
+            json!({
+                "op_id": "berserk-sword-01",
+                "name": "Dragonslayer",
+                "real_name": "Buster Sword",
+                "mana_cost": "{3}",
+                "type_line": "Artifact — Equipment",
+                "rules_text": "Equipped creature gets +3/+2.\nEquip {2}",
+                "flavor_text": "A heap of raw iron.",
+                "frame": "borderless",
+                "group": "Berserk"
+            }),
+        )
+        .await;
+        assert!(!err && saved.contains("Dragonslayer") && saved.contains("reskin of Buster Sword"), "{saved}");
+        let (err, listed) = call(&app, &a_key, "list_custom_cards", json!({"group": "Berserk"})).await;
+        assert!(!err && listed.contains("Dragonslayer") && listed.contains("reskin of Buster Sword"), "{listed}");
+        let (err, other) = call(&app, &b_key, "list_custom_cards", json!({})).await;
+        assert!(!err && !other.contains("Dragonslayer"), "{other}");
+
+        // Retrying an op_id after a subsequent edit must NOT overwrite the newer edit.
+        let (card_id,): (String,) = sqlx::query_as("SELECT id FROM custom_cards LIMIT 1").fetch_one(&pool).await.unwrap();
+        let (err, edited) = call(&app, &a_key, "save_custom_card", json!({"id": card_id, "flavor_text": "Edited later in studio."})).await;
+        assert!(!err && edited.contains("version 2"), "{edited}");
+        let (err, retry) = call(
+            &app,
+            &a_key,
+            "save_custom_card",
+            json!({
+                "op_id": "berserk-sword-01",
+                "name": "Dragonslayer",
+                "real_name": "Buster Sword",
+                "mana_cost": "{3}",
+                "type_line": "Artifact — Equipment",
+                "rules_text": "Equipped creature gets +3/+2.\nEquip {2}",
+                "flavor_text": "A heap of raw iron.",
+                "frame": "borderless",
+                "group": "Berserk"
+            }),
+        )
+        .await;
+        assert!(!err && retry.contains("Already saved"), "{retry}");
+        let (stored_spec, stored_ver): (String, i64) =
+            sqlx::query_as("SELECT spec, version FROM custom_cards WHERE id = ?").bind(&card_id).fetch_one(&pool).await.unwrap();
+        assert_eq!(stored_ver, 2);
+        assert!(stored_spec.contains("Edited later in studio."), "{stored_spec}");
+        // Reusing an op_id for different arguments is refused.
+        let (err, reused) = call(&app, &a_key, "save_custom_card", json!({"op_id": "berserk-sword-01", "name": "Different Card"})).await;
+        assert!(err && reused.contains("op_id"), "{reused}");
+
+        // Cursor pagination walks through all saved custom cards.
+        for i in 0..3 {
+            let (err, msg) = call(&app, &a_key, "save_custom_card", json!({"name": format!("Card {i}"), "group": "Berserk"})).await;
+            assert!(!err, "{msg}");
+        }
+        let (err, page1) = call(&app, &a_key, "list_custom_cards", json!({"group": "Berserk", "limit": 2})).await;
+        assert!(!err && page1.contains("4 custom cards") && page1.contains("next_cursor: "), "{page1}");
+        let cursor = page1.lines().find_map(|l| l.strip_prefix("next_cursor: ")).unwrap().trim().to_string();
+        let (err, page2) = call(&app, &a_key, "list_custom_cards", json!({"group": "Berserk", "limit": 2, "cursor": cursor})).await;
+        assert!(!err && !page2.contains("next_cursor:"), "{page2}");
     }
 }
