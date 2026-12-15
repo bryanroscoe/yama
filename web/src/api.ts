@@ -428,6 +428,9 @@ export interface Printing {
   image_small: string | null;
   back_image_normal: string | null;
   artist: string | null;
+  /** Present on `/api/scan/printings` and `/api/scan/set` responses. */
+  illustration_id?: string | null;
+  back_illustration_id?: string | null;
   /** What makes it special (Scryfall's; absent when none or not imported yet): `treatmentLabel` names it. */
   promo_types?: string[];
   frame_effects?: string[];
@@ -488,6 +491,38 @@ export interface CollectionItem {
   /** The card's EDHREC rank and rating, for the mark beside it; missing from older servers. */
   edhrec_rank?: number | null;
   rating?: RatingMark | null;
+}
+
+/** One recently scanned / added collection entry (GET /api/collection/recent), resolved to its live row and folder. */
+export interface RecentScan {
+  op_id: string;
+  add_op_id?: string;
+  applied_at: string;
+  item_id: string;
+  scryfall_id: string;
+  oracle_id: string | null;
+  name: string | null;
+  printed_name?: string | null;
+  set_code: string | null;
+  set_name: string | null;
+  collector_number: string | null;
+  image_small: string | null;
+  qty: number;
+  condition: string;
+  finish: string;
+  lang: string;
+  altered: boolean;
+  signed: boolean;
+  misprint: boolean;
+  proxy: boolean;
+  container_id: string | null;
+  container_name: string | null;
+  unit_price_usd: number | null;
+  price_date: string | null;
+  promo_types?: string[];
+  frame_effects?: string[];
+  border_color?: string | null;
+  full_art?: boolean;
 }
 
 export interface Container {

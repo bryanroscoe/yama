@@ -224,6 +224,28 @@ describe("the recognizer with MPC images", () => {
     expect(r.matches.some((m) => m.mpc)).toBe(false);
     expect(r.mpcBack).toBeUndefined();
   });
+
+  it("embeds an extended-art MPC face in stage 1 even when a modern gallery match would settle stage 1", async () => {
+    // Stage 1 alone returns Forest? No — `first` gives Island [1] at 0.85 (>= FIRST_FLOOR 0.70, lead 0.35 >= 0.08),
+    // which would normally stop the cascade before cut 2 ("extended") ran. With an extended-art MPC face loaded,
+    // cut 2 runs in stage 1 so the MPC face still competes and wins.
+    const fake = fakeOrt(
+      [
+        [1, 0.85],
+        [0, 0.5],
+      ],
+      [
+        [1, 0.85],
+        [0, 0.5],
+      ],
+    );
+    const recognizer = await createRecognizer(fake.ort, graphs, constants, arts, null, { mpcModel: "test/embed" });
+    recognizer.setMpc({ cards: parseMpc(supplement([{ vec: [0, 0, 1, 0], frame: "extended", name: "Sol Ring" }]), frameNames, "card") });
+    const r = await recognizer.identify(frame());
+    expect(r.matches[0]).toMatchObject({ name: "Sol Ring", index: MPC_INDEX, score: 1, mpc: { driveId: "drive0", kind: "card" } });
+    // First real identify run (index 1 after warmup's cut [0, 1]) embedded cut 2 alongside stage 1 in a single pass.
+    expect(fake.cutsFed.slice(1)).toHaveLength(1);
+  });
 });
 
 describe("an MPC answer for another gallery (review of #285)", () => {

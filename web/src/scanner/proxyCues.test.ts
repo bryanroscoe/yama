@@ -13,15 +13,23 @@ const SETS: Record<string, ClaimPrinting[]> = {
     { name: "Arcane Signet", collector_number: "236", illustration_id: "ill-signet" },
   ],
   m10: [{ name: "Lightning Bolt", collector_number: "146", illustration_id: "ill-bolt" }],
+  trk: [
+    { name: "Warp Speed", collector_number: "521", illustration_id: "ill-warp-521" },
+    { name: "Hologram Stalker", collector_number: "202", illustration_id: "ill-stalker-202" },
+  ],
 };
 const printingsOf = async (set: string) => SETS[set] ?? null;
 
 describe("proxy stamps", () => {
-  it("finds NOT FOR SALE, PROXY and PLAYTEST, as a reader misreads them", () => {
+  it("finds NOT FOR SALE, NOT FOR RESALE, PROXY, PROXIES, PLAYTEST and MPC stamps, as a reader misreads them", () => {
     expect(proxyStamp(["263/350 C", "C21 • EN  N0T FOR SA1E"])).toBe("NOT FOR SALE");
+    expect(proxyStamp(["NOT F0R RESA1E"])).toBe("NOT FOR RESALE");
     expect(proxyStamp(["PR0XY - not for sale"])).toBe("NOT FOR SALE");
     expect(proxyStamp(["263 C21 EN PROXY"])).toBe("PROXY");
+    expect(proxyStamp(["PROXIES FOR CASUAL PLAY"])).toBe("PROXY");
     expect(proxyStamp(["Playtest card"])).toBe("PLAYTEST");
+    expect(proxyStamp(["mpcfill.com"])).toBe("MPC");
+    expect(proxyStamp(["MakePIayingCards.com"])).toBe("MPC");
   });
 
   it("doesn't take a word with PROXY inside it, or an ordinary line, for one", () => {
@@ -91,5 +99,25 @@ describe("the cues kept apart (review of #285)", () => {
   it("is a stamp alone, or nothing, for the card's own printing", async () => {
     expect(await proxyCues(["263 C\nC21 EN NOT FOR SALE"], found, printingsOf, same)).toEqual({ stamp: { kind: "stamp", text: "NOT FOR SALE" }, line: null });
     expect(await proxyCues(["263 C\nC21 EN"], found, printingsOf, same)).toEqual({ stamp: null, line: null });
+  });
+
+  it("checks an agreed claim once and passes its collector number", async () => {
+    const calls: [string, string | undefined][] = [];
+    const tracking = async (set: string, number?: string) => {
+      calls.push([set, number]);
+      return SETS[set] ?? null;
+    };
+    expect(await proxyCues(["263 C\nC21 EN", "263 C\nC21 EN"], found, tracking, same)).toEqual({ stamp: null, line: null });
+    expect(calls).toEqual([["c21", "263"]]);
+  });
+
+  it("ignores truncated copyright years and legal lines, parses glued rarity numbers, and lets an own-card crop override a stray crop", async () => {
+    const warp = { name: "Warp Speed", illustrationId: "ill-warp-521" };
+    // Exact production read on Warp Speed trk #521 that previously triggered a false Hologram Stalker trk #202 cue.
+    expect(await proxyCues(["UR UIRRENENILI NAMIEU LANUD TUU UU\nTRKEN MAXIM PUABTSEV TM C 202", "U0521\nTRK N MAXIM RUABTSEV"], warp, printingsOf, same)).toEqual({ stamp: null, line: null });
+    expect(await proxyCues(["C 2026 CBS\nTRK EN MAXIM 202"], warp, printingsOf, same)).toEqual({ stamp: null, line: null });
+    expect(lineClaims(["U0521\nTRK EN ARTIST"], 1)).toEqual([{ set: "trk", number: "521" }]);
+    // Single noisy crop reading M10 146 alongside another crop in the same frame cleanly reading C21 263 (own card): no false cue.
+    expect(await proxyCues(["146 C\nM10 EN", "263 C\nC21 EN"], found, printingsOf, same)).toEqual({ stamp: null, line: null });
   });
 });

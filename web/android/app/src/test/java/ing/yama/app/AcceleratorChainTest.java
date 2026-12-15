@@ -285,4 +285,40 @@ public class AcceleratorChainTest {
             assertEquals(AcceleratorStatus.GPU, agrees.active());
         }
     }
+
+    @Test
+    public void aTierSlowerThanTheCpuIsRefusedInFavorOfAFasterTierOrCpu() throws Exception {
+        final long[] stamps = {
+            0L, 10_000_000L, // CPU: 10 ms
+            20_000_000L, 45_000_000L, // NPU: 25 ms (slower -> rejected)
+            50_000_000L, 54_000_000L, // GPU: 4 ms (faster -> kept)
+        };
+        final int[] si = { 0 };
+        AcceleratorChain.Clock exact = () -> stamps[si[0]++];
+        Fake npu = new Fake("npu", "litert-npu", null, WANT, 0);
+        Fake gpu = new Fake("gpu", "litert-gpu", null, WANT, 0);
+        AcceleratorStatus pickedGpu = new AcceleratorStatus("qualcomm");
+        try (AcceleratorChain c = AcceleratorChain.choose(pickedGpu, Arrays.asList(npu, gpu), cpu(), WARM, AcceleratorChain.PARITY_FLOAT, false, exact)) {
+            assertEquals(AcceleratorStatus.GPU, pickedGpu.active());
+            assertTrue(npu.closed);
+            assertFalse(pickedGpu.tried().get(0).ok);
+            assertTrue(pickedGpu.tried().get(0).reason.contains("slower than the CPU (25.0 ms vs 10.0 ms)"));
+            assertTrue(pickedGpu.tried().get(1).ok);
+        }
+
+        // If GPU is also slower than CPU, CPU wins.
+        final long[] slowBoth = {
+            0L, 10_000_000L, // CPU: 10 ms
+            20_000_000L, 45_000_000L, // GPU: 25 ms (slower -> rejected)
+        };
+        final int[] bi = { 0 };
+        Fake slowGpu = new Fake("gpu", "litert-gpu", null, WANT, 0);
+        AcceleratorStatus fellCpu = new AcceleratorStatus(null);
+        try (AcceleratorChain c = AcceleratorChain.choose(fellCpu, Arrays.asList(slowGpu), cpu(), WARM, AcceleratorChain.PARITY_FLOAT, false, () -> slowBoth[bi[0]++])) {
+            assertEquals(AcceleratorStatus.CPU, fellCpu.active());
+            assertTrue(slowGpu.closed);
+            assertFalse(fellCpu.tried().get(0).ok);
+            assertTrue(fellCpu.tried().get(0).reason.contains("slower than the CPU (25.0 ms vs 10.0 ms)"));
+        }
+    }
 }

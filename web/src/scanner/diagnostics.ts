@@ -198,6 +198,8 @@ export class ScanRecord {
   private strip: RgbaImage | null = null;
   private symbol: RgbaImage | null = null;
   private stripLast: RgbaImage | null = null;
+  private shot: Shot | null = null;
+  private lastShot: Shot | null = null;
   private sent = false;
   private cancelled = false;
   /**
@@ -240,6 +242,8 @@ export class ScanRecord {
     this.strip = null;
     this.symbol = null;
     this.stripLast = null;
+    this.shot = null;
+    this.lastShot = null;
     this.frames.length = 0;
   }
 
@@ -277,22 +281,39 @@ export class ScanRecord {
     r.strip = this.strip;
     r.symbol = this.symbol;
     r.stripLast = this.stripLast;
+    r.shot = this.shot;
+    r.lastShot = this.lastShot;
     r.frames.push(...this.frames);
     return r;
   }
 
-  /** The card as first found: its photo, full-resolution strip and set symbol. */
+  /**
+   * Note the first view of the card found: warping into full-resolution crops is deferred until
+   * `send` actually sends a struggle record, keeping ordinary scans free of main-thread warps.
+   */
   setShot(shot: Shot | null | undefined) {
-    if (!shot || this.card || this.cancelled) return;
-    this.card = cardOf(shot);
-    this.strip = stripOf(shot);
-    this.symbol = symbolOf(shot);
+    if (!shot || this.card || this.shot || this.cancelled) return;
+    this.shot = shot;
   }
 
-  /** The latest frame read while the card was held: its strip, kept as "strip-last". */
+  /** Note the latest frame read while held: stripped and encoded only if the record is sent. */
   latestShot(shot: Shot) {
     if (this.cancelled) return;
-    this.stripLast = stripOf(shot);
+    this.lastShot = shot;
+    this.stripLast = null;
+  }
+
+  private materialize() {
+    if (this.shot && !this.card) {
+      this.card = cardOf(this.shot);
+      this.strip = stripOf(this.shot);
+      this.symbol = symbolOf(this.shot);
+      this.shot = null;
+    }
+    if (this.lastShot && !this.stripLast) {
+      this.stripLast = stripOf(this.lastShot);
+      this.lastShot = null;
+    }
   }
 
   frame(f: Omit<FrameNote, "t">) {
@@ -326,6 +347,7 @@ export class ScanRecord {
   async send(outcome: Outcome, asked = false): Promise<boolean> {
     if (this.sent || this.reasons.size === 0 || !this.allowed(asked)) return false;
     this.sent = true;
+    this.materialize();
     try {
       const images: { name: string; image: string; width: number; height: number }[] = [];
       const add = async (name: string, img: RgbaImage | null, side: number) => {

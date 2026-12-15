@@ -34,7 +34,7 @@ const bundle = (): BundleInfo => ({
 });
 
 /** What lies in view: the card found first, another card, or nothing. */
-const cam = vi.hoisted(() => ({ card: "signet" as "signet" | "weak" | "lookalike" | "titled" | "other" | "none", printings: 3, ill: 0, title: "" }));
+const cam = vi.hoisted(() => ({ card: "signet" as "signet" | "weak" | "lookalike" | "titled" | "other" | "otherHeld" | "none", printings: 3, ill: 0, title: "" }));
 
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
@@ -68,7 +68,7 @@ vi.mock("./artClient", async (original) => ({
         const quad = cam.card === "none" ? null : QUAD;
         onSeen?.(quad);
         // "weak": the card still there, its art washed out (a foil in glare): too weak to hold it.
-        const matches = cam.card === "signet" ? [{ ...signet(), score: 0.93 }] : cam.card === "weak" ? [{ ...signet(), score: 0.3 }] : cam.card === "lookalike" ? [{ ...other, score: 0.5 }, { ...signet(), score: 0.45 }] : cam.card === "titled" ? [{ ...other, score: 0.7 }, { ...signet(), score: 0.66 }] : cam.card === "other" ? [{ ...other, score: 0.9 }, { ...signet(), score: 0.4 }] : [];
+        const matches = cam.card === "signet" ? [{ ...signet(), score: 0.93 }] : cam.card === "weak" ? [{ ...signet(), score: 0.3 }] : cam.card === "lookalike" ? [{ ...other, score: 0.5 }, { ...signet(), score: 0.45 }] : cam.card === "titled" ? [{ ...other, score: 0.7 }, { ...signet(), score: 0.66 }] : cam.card === "other" ? [{ ...other, score: 0.9 }, { ...signet(), score: 0.4 }] : cam.card === "otherHeld" ? [{ ...other, score: 0.9 }, { ...signet(), score: 0.55 }] : [];
         return { quad, upright: 1, matches, timings: { detectMs: 1, embedMs: 1, totalMs: 2 } };
       },
       locate: async () => {
@@ -226,6 +226,22 @@ describe("a card just filed isn't scanned again while it lies there", { timeout:
     cam.card = "other";
     await until(() => (accepted.length === 2 ? true : null), "the other card filed");
     // (This fake's printings are all Arcane Signet's: the second add is the card in view, Stridehangar.)
+    await wait(400);
+    expect(accepted).toHaveLength(2);
+  });
+
+  it("releases Still in view when a different card clearly leads even while the filed card still matches above ART_UNKNOWN", async () => {
+    cam.printings = 1;
+    const accepted: ScanCandidate[] = [];
+    act(() => root.render(<Host accepted={accepted} closeups={false} />));
+    await until(() => (accepted.length === 1 ? true : null), "the first card added");
+    expect(accepted[0]!.name).toBe("Arcane Signet");
+    await until(() => (chip().startsWith("Still in view") ? true : null), "still in view");
+    // Slide in a different card (0.90) while the held card still appears weakly (0.55 >= ART_UNKNOWN).
+    cam.card = "otherHeld";
+    await until(() => (accepted.length === 2 ? true : null), "the second card filed despite weak held match");
+    expect(accepted[0]!.confidence).toBe(0.93);
+    expect(accepted[1]!.confidence).toBe(0.9);
     await wait(400);
     expect(accepted).toHaveLength(2);
   });

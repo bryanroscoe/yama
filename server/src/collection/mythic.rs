@@ -673,6 +673,7 @@ fn refinish(
                     signed: None,
                     scryfall_id: None,
                     split: (take < c.qty).then_some(take),
+                    for_ops: vec![],
                 },
             ));
             report.refinished += take;

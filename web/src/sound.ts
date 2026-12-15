@@ -51,10 +51,10 @@ export interface Tone {
   notes: [number, number, number][];
 }
 
-/** Play a tone now, if audio is running (silently nothing before the first tap). */
-export function playTone(t: Tone): void {
-  const a = audio();
-  if (!a || a.state !== "running") return;
+/** Drop any delayed tone if resuming took longer than this (waiting for a tap on strict browsers). */
+const PLAY_WAIT_MS = 250;
+
+function scheduleTone(a: AudioContext, t: Tone): void {
   const now = a.currentTime;
   for (const [freq, start, length] of t.notes) {
     const osc = a.createOscillator();
@@ -71,16 +71,42 @@ export function playTone(t: Tone): void {
   }
 }
 
+/**
+ * Play a tone now, or immediately after resuming if a scanner or check page holds audio and the
+ * context resumes promptly without waiting for a tap; stale tones on strict browsers are dropped.
+ */
+export function playTone(t: Tone): void {
+  const a = audio();
+  if (!a) return;
+  if (a.state === "running") {
+    scheduleTone(a, t);
+    return;
+  }
+  if ((a.state !== "suspended" && a.state !== "interrupted") || users <= 0) return;
+  let fresh = true;
+  const timer = setTimeout(() => {
+    fresh = false;
+  }, PLAY_WAIT_MS);
+  void a
+    .resume()
+    .then(() => {
+      clearTimeout(timer);
+      if (fresh && users > 0 && a.state === "running") scheduleTone(a, t);
+    })
+    .catch(() => clearTimeout(timer));
+}
+
 /** Pages using sound now (the scanner, the deck check): audio is paused when the last one goes. */
 let users = 0;
 
 /**
- * Hold audio while a page that plays sounds is open; returns the release. When nothing holds it,
- * the context is suspended, so it isn't left running through the rest of the app (it resumes on
- * the next page's tap through `unlockSound`).
+ * Hold audio while a page that plays sounds is open; returns the release. Resumes a paused context
+ * when acquired, and suspends it again once nothing holds it (it resumes on the next page's tap
+ * through `unlockSound`).
  */
 export function holdSound(): () => void {
   users += 1;
+  if (ctx && (ctx.state === "suspended" || ctx.state === "interrupted")) void ctx.resume().catch(() => undefined);
   let released = false;
   return () => {
     if (released) return;

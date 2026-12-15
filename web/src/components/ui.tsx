@@ -61,6 +61,17 @@ function CardZoom({ src, name, onClose }: { src: string; name: string; onClose: 
   );
 }
 
+/** Full-screen scanner layer: registers with the modal stack so Escape and Android's Back close it, after any sheet open inside it. */
+export function ScanOverlay({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  const layer = useModalLayer(root, onClose);
+  return (
+    <div ref={root} className="scan-overlay" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} {...layer}>
+      {children}
+    </div>
+  );
+}
+
 export { Dialog, DialogHead } from "./Dialog";
 export { CopyButton } from "./CopyButton";
 export { ActionBar } from "./ActionBar";

@@ -452,7 +452,7 @@ async fn set_finish(pool: &SqlitePool, sid: &str, finish: &str) {
         let op = Op {
             op_id: format!("hand-{sid}-{finish}-{n}"),
             device_id: None,
-            op: OpKind::Update { item_id: id, condition: None, finish: Some(finish.into()), lang: None, container_id: None, purchase_price: None, note: None, proxy: None, altered: None, signed: None, scryfall_id: None, split: None },
+            op: OpKind::Update { item_id: id, condition: None, finish: Some(finish.into()), lang: None, container_id: None, purchase_price: None, note: None, proxy: None, altered: None, signed: None, scryfall_id: None, split: None, for_ops: vec![] },
         };
         apply_op(&mut tx, "u1", &op).await.unwrap();
     }

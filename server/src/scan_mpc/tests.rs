@@ -16,9 +16,9 @@ const PRINT_SOL: &str = "11111111-1111-4111-8111-111111111111";
 const PID_A: &str = "6f1c1a2e-0000-4000-8000-0000000000aa";
 const PID_B: &str = "6f1c1a2e-0000-4000-8000-0000000000bb";
 
-/// An MPC-shaped picture (69 × 94 mm at 10 px/mm, 3 mm bleed) as MPC Autofill's thumbnails come, a
-/// JPEG: blue outside the modern art box, red inside.
-fn mpc_jpeg() -> Vec<u8> {
+/// An MPC-shaped picture (69 × 94 mm at 10 px/mm, 3 mm bleed) in `format`: blue outside the
+/// modern art box, red inside.
+fn mpc_image(format: image::ImageFormat) -> Vec<u8> {
     let (w, h) = (690u32, 940u32);
     let b = bleed_px(w as f64, h as f64);
     let (cw, ch) = (w as f64 - 2.0 * b, h as f64 - 2.0 * b);
@@ -27,8 +27,12 @@ fn mpc_jpeg() -> Vec<u8> {
         if u >= MODERN_ART[0] && u < MODERN_ART[2] && v >= MODERN_ART[1] && v < MODERN_ART[3] { image::Rgb([220, 10, 10]) } else { image::Rgb([10, 10, 220]) }
     });
     let mut out = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut out, image::ImageFormat::Jpeg).unwrap();
+    img.write_to(&mut out, format).unwrap();
     out.into_inner()
+}
+
+fn mpc_jpeg() -> Vec<u8> {
+    mpc_image(image::ImageFormat::Jpeg)
 }
 
 /// A stand-in embedder: the mean colour, spread over 128 numbers and normalised.
@@ -87,14 +91,17 @@ fn the_bleed_comes_off_and_the_art_box_is_what_is_embedded() {
     // 3 mm a side at 10 px/mm, as MPC Autofill's scans carry; a picture of the card exactly has none.
     assert!((bleed_px(690.0, 940.0) - 30.0).abs() < 0.5);
     assert_eq!(bleed_px(630.0, 880.0), 0.0);
-    let rgb = art_input(&mpc_jpeg(), "modern").unwrap();
-    assert_eq!(rgb.len(), INPUT * INPUT * 3);
-    // Nothing of the blue around the art box got in (its edges a pixel's blend at most).
-    let blue = rgb.chunks_exact(3).filter(|p| p[2] > 128).count();
-    assert!(blue < INPUT * 2, "{blue} blue pixels");
-    // An extended-art image is cut full width: the blue at the sides gets in.
-    let wide = art_input(&mpc_jpeg(), "extended").unwrap();
-    assert!(wide.chunks_exact(3).filter(|p| p[2] > 128).count() > INPUT * 8);
+    for fmt in [image::ImageFormat::Jpeg, image::ImageFormat::Png] {
+        let img = mpc_image(fmt);
+        let rgb = art_input(&img, "modern").unwrap();
+        assert_eq!(rgb.len(), INPUT * INPUT * 3);
+        // Nothing of the blue around the art box got in (its edges a pixel's blend at most).
+        let blue = rgb.chunks_exact(3).filter(|p| p[2] > 128).count();
+        assert!(blue < INPUT * 2, "{fmt:?}: {blue} blue pixels");
+        // An extended-art image is cut full width: the blue at the sides gets in.
+        let wide = art_input(&img, "extended").unwrap();
+        assert!(wide.chunks_exact(3).filter(|p| p[2] > 128).count() > INPUT * 8);
+    }
     assert!(art_input(b"not an image", "modern").is_err());
 }
 
@@ -618,4 +625,63 @@ async fn replacing_or_deleting_a_project_prunes_embedded_unreferenced_rows() {
     let mut want_after = vec![(BACK.into(), "modern".into(), 1), (SOL.into(), "extended".into(), 0)];
     want_after.sort();
     assert_eq!(rows, want_after);
+}
+
+#[tokio::test]
+async fn printing_for_prefers_ordinary_black_bordered_paper_printings() {
+    let pool = crate::db::test_pool().await;
+    let oracle_volc = "00000000-0000-4000-8000-00000000a001";
+    let oracle_sol = "00000000-0000-4000-8000-00000000a002";
+    sqlx::query("INSERT INTO cards (oracle_id, name, layout, color_identity, colors, cmc, updated_at) VALUES (?1, 'Volcanic Island', 'normal', '', '', 0, '2026-10-28'), (?2, 'Sol Ring', 'normal', '', '', 1, '2026-10-28')")
+        .bind(oracle_volc)
+        .bind(oracle_sol)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Volcanic Island: newer memorabilia (olgc, 30a) and white-border (3ed) lose to black-border Beta (leb).
+    for (id, set, num, released, stype, border) in [
+        ("olgc-v", "olgc", "2023A", "2023-11-24", "memorabilia", "black"),
+        ("30a-v", "30a", "285", "2022-11-28", "memorabilia", "black"),
+        ("3ed-v", "3ed", "291", "1994-04-01", "core", "white"),
+        ("leb-v", "leb", "287", "1993-10-04", "core", "black"),
+    ] {
+        sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, released_at, set_type, border_color, updated_at) VALUES (?1, ?2, 'Volcanic Island', ?3, 'Set', ?4, 'en', ?5, ?6, ?7, '2026-10-28')")
+            .bind(id)
+            .bind(oracle_volc)
+            .bind(set)
+            .bind(num)
+            .bind(released)
+            .bind(stype)
+            .bind(border)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    // Newer 30a or core rows with missing (NULL) set_type or border_color must rank behind confirmed ordinary black-bordered printings (leb).
+    sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, released_at, set_type, border_color, updated_at) VALUES ('null-both', ?1, 'Volcanic Island', '30a', '30th', '586', 'en', '2024-01-01', NULL, NULL, '2026-10-28'), ('null-border', ?1, 'Volcanic Island', 'fdn', 'Foundations', '287', 'en', '2025-01-01', 'core', NULL, '2026-10-28')")
+        .bind(oracle_volc)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(printing_for(&pool, Some(oracle_volc), "Volcanic Island").await.unwrap(), Some(("leb-v".into(), "leb".into(), "287".into())));
+
+    // Sol Ring: newer promo (pw26) and Mystery Booster 2 / The List lose to newest ordinary Commander set (fdc).
+    for (id, set, num, released, stype, promo_types) in [
+        ("pw26-s", "pw26", "25", "2026-12-11", "promo", "[\"promopack\"]"),
+        ("mb2-s", "mb2", "90", "2024-08-02", "masters", "[]"),
+        ("fdc-s", "fdc", "286", "2026-10-02", "commander", "[]"),
+    ] {
+        sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, released_at, set_type, border_color, promo_types, updated_at) VALUES (?1, ?2, 'Sol Ring', ?3, 'Set', ?4, 'en', ?5, ?6, 'black', ?7, '2026-10-28')")
+            .bind(id)
+            .bind(oracle_sol)
+            .bind(set)
+            .bind(num)
+            .bind(released)
+            .bind(stype)
+            .bind(promo_types)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    assert_eq!(printing_for(&pool, Some(oracle_sol), "Sol Ring").await.unwrap(), Some(("fdc-s".into(), "fdc".into(), "286".into())));
 }

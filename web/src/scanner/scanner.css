@@ -733,13 +733,21 @@ button.scan-count {
   font-size: var(--t-sm);
   text-align: right;
 }
-/* The set lock, at the top of the camera: "Any set", or the sets it's locked to. */
-.scan .scan-lock {
+/* Active scanner modes (set lock, Proxies), centred at the top of the camera. */
+.scan .scan-modes {
   position: absolute;
   top: max(14px, env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
-  max-width: calc(100% - 200px);
+  max-width: calc(100% - 140px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.scan .scan-lock,
+.scan .scan-proxy-pill {
+  min-width: 0;
   min-height: 44px;
   padding: 0 16px;
   border: 0;
@@ -752,7 +760,8 @@ button.scan-count {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.scan .scan-lock.is-on {
+.scan .scan-lock.is-on,
+.scan .scan-proxy-pill.is-on {
   background: #fff;
   color: #000;
 }
@@ -763,6 +772,9 @@ button.scan-count {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.scan-lock-picker p {
+  margin: 0;
 }
 .scan-lock-chosen li {
   display: flex;
@@ -1889,4 +1901,60 @@ html.native-camera .scan-camera {
   object-fit: cover;
   border-radius: 3px;
   flex: none;
+}
+
+/* Recent scans across sessions (RecentScans.tsx), on the Scan tab and from inside the scanner. */
+.recent-move-bar {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-tile);
+  background: var(--raised);
+}
+.recent-move-bar > .row {
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.recent-session {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.recent-session-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.recent-row-pick {
+  display: grid;
+  grid-template-columns: auto 44px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  cursor: pointer;
+}
+.recent-row-pick input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+}
+.recent-row-pick .scan-added-thumb {
+  width: 44px;
+}
+.recent-row-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.recent-place {
+  color: var(--text);
 }

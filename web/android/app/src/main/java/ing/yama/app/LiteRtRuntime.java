@@ -206,15 +206,29 @@ final class LiteRtRuntime {
     }
 
     /**
-     * How many values input `name` takes, by its buffer's size (float32), or -1 when the model has no
-     * such input: how the art reader tells a model's kind and batch.
+     * How many values each input in `names` takes, by its buffer's size (float32), or -1 where the
+     * model has no such input: compiles once on the CPU so checking several names pays one open.
      */
-    static int inputFloats(File file, String nativeLibDir, String name) {
+    static int[] inputFloats(File file, String nativeLibDir, String... names) {
+        int[] out = new int[names.length];
+        java.util.Arrays.fill(out, -1);
         try (Environment env = environment(nativeLibDir); CompiledModel m = CompiledModel.Companion.create(file.getAbsolutePath(), CompiledModel.Options.Companion.getCPU(), env)) {
-            return m.getInputBufferRequirements(name, SIGNATURE).getBufferSize() / 4;
-        } catch (Exception | Error e) {
-            return -1;
+            for (int i = 0; i < names.length; i++) {
+                try {
+                    out[i] = m.getInputBufferRequirements(names[i], SIGNATURE).getBufferSize() / 4;
+                } catch (Exception | Error ignored) {
+                    // Absent input stays -1.
+                }
+            }
+        } catch (Exception | Error ignored) {
+            // Unopenable model leaves all -1.
         }
+        return out;
+    }
+
+    /** Single-input convenience overload of {@link #inputFloats(File, String, String...)}. */
+    static int inputFloats(File file, String nativeLibDir, String name) {
+        return inputFloats(file, nativeLibDir, new String[] { name })[0];
     }
 
     /** True when `key` names a LiteRT model rather than an ONNX one. */

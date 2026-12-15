@@ -165,6 +165,9 @@ describe("the embed cascade", () => {
   it("times each graph run by graph, for the speed test: passes, the stages' embeddings and searches", async () => {
     const fake = fakeOrt([[0, 0.7], [1, 0.65]], [[2, 0.95], [0, 0.7]]);
     const recognizer = await createRecognizer(fake.ort, graphs, constants, arts);
+    // Warm-up ran only the first-stage cuts ([0, 1]) and one search.
+    expect(fake.cutsFed).toEqual([[0, 1]]);
+    expect(fake.searched).toHaveLength(1);
     // A new card: a pass over the middle, then one around the card; both stages and their searches.
     const fresh = await recognizer.identify(frame());
     expect(fresh.timings.runs?.detector).toHaveLength(2);

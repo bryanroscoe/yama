@@ -42,7 +42,7 @@ import type { ArtMatch, Handed, Recognition, RemoteEmbed } from "./recognizer";
 import { deleteSamples, photosLine, sameCardView, sampleSummary, savingPhotos, ScanPhoto, setSavingPhotos, type ArtScore, type SampleLabel, type SampleSummary, type Shot } from "./samples";
 import { SetLockPicker } from "./SetLockPicker";
 import { treatmentOf } from "./session";
-import { artInSets, inLockedSets, KNOWN_ART, knownArtShare, leadCounts, POOL_MARGIN, judgeLocked, lockedNames, lockedSet, poolKeys, readTitleFirst, savedLock, saveLock, suggestLock, type LockedSet } from "./setlock";
+import { artInSets, inLockedSets, KNOWN_ART, knownArtShare, leadCounts, POOL_MARGIN, judgeLocked, lockedNames, lockedSet, poolKeys, readTitleFirst, savedLock, saveLock, scanSets, setPrintingsForCue, suggestLock, type LockedSet } from "./setlock";
 import { CameraControls, cameraInfo, useCameraControls, type CameraInfo } from "./camera";
 import { zoomRegion } from "./fit";
 import { keepScreenAwake } from "./screenAwake";
@@ -79,7 +79,7 @@ import type { OcrEngine, Point, Quad, RgbaImage, ScanCandidate, ScanCatalog, Sca
 import "./scanner.css";
 import { PrintImage } from "../print/PrintImage";
 import { mpcBackWins, regularTop, type MpcMeta } from "./mpc";
-import { cueWords, proxyCues, proxyStamp, type ProxyCue } from "./proxyCues";
+import { bareNumber, cueWords, proxyCues, proxyStamp, type ClaimPrinting, type ProxyCue } from "./proxyCues";
 import { applyLineRead, LineGate, NO_CUE } from "./lineGate";
 import { copyWords, shortDate, treatmentLabel, usd } from "@yama/core";
 import { Button, CardThumb, Dialog, ErrorText, Field } from "../components/ui";
@@ -126,8 +126,10 @@ export interface ScannerViewProps {
   onClose?: () => void;
   /** Copies added since the scanner opened, for the "Added 3 so far" chip. */
   addedCount?: number;
-  /** Makes the "Added 3 so far" chip a button, to review and fix what was added. */
+  /** Open the Added list to review and fix cards scanned in this session. */
   onShowAdded?: () => void;
+  /** Open server-backed recent scans across sessions, to look back and move them. */
+  onShowRecent?: () => void;
   /** Cards added whose save failed (kept for review, to try again). */
   unsavedCount?: number;
   /**
@@ -693,7 +695,7 @@ interface FirstRead {
  * number and set code (evidence.ts, `frameDone`).
  */
 /** What a read of the collector line stops early for: a frame's reads that hold all it can add (evidence.ts `frameDone`). */
-type Judge = Pick<Evidence, "frameDone">;
+type Judge = Pick<Evidence, "frameDone"> & { skipRight?: boolean | ((leftReads: number) => boolean); maxLeft?: number };
 
 /** How long Keep adding waits on a read of the collector line for its finish mark alone. */
 export const MARK_WAIT_MS = 1500;
@@ -742,6 +744,8 @@ function startFirstRead(read: Shot, ocr: () => Promise<OcrEngine>, live: () => b
         gate: (q) => ((out.quality = q), (out.skipped = !read.still && !worthReading(q)), !out.skipped),
         timed: (t) => out.times.push(t),
         done: (reads) => !!ev?.frameDone(reads),
+        skipRight: (leftReads) => (typeof ev?.skipRight === "function" ? ev.skipRight(leftReads) : !!ev?.skipRight),
+        maxLeft: () => ev?.maxLeft ?? Infinity,
       });
       for await (const text of lines) {
         if (stopped || !live()) break;
@@ -912,6 +916,7 @@ function ScannerScreen({
   onClose,
   addedCount = 0,
   onShowAdded,
+  onShowRecent,
   unsavedCount = 0,
   autoAdd = false,
   closeups = true,
@@ -1329,6 +1334,8 @@ function ScannerScreen({
   const bundleInfoRef = useRef<BundleInfo | null>(null);
   /** Scan settings are open over the scanner: it stops reading, as for anything else shown over it. */
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** The set-lock picker dialog is open over the scanner. */
+  const [lockOpen, setLockOpen] = useState(false);
   /** This device's choice to run the web scanner's models on the GPU (accel.ts); takes effect next time the scanner starts. */
   const [gpuOn, setGpuOn] = useState(savedGpu);
   /** Where the web scanner's models run (accel.ts), asked of the recognizer when it's ready and when Scan settings open. */
@@ -1336,7 +1343,7 @@ function ScannerScreen({
   const webAccelRef = useRef<WebAccel | null>(null);
   /** The first scan's question, exact or fast, is showing: nothing is read until it's answered. */
   const [askingPrinting, setAskingPrinting] = useState(() => askPrinting && !identityOnly && !fastPrintingChosen());
-  const paused = pausedProp || settingsOpen || askingPrinting;
+  const paused = pausedProp || settingsOpen || askingPrinting || lockOpen;
   // The scanner's models (models.ts): what each slot can run, from the server's bundle info, and
   // this device's choices, which take effect at once (Bryan, 20 Nov 2026: switch models on the
   // fly when things break).
@@ -1372,7 +1379,11 @@ function ScannerScreen({
     return { detector, art, look: artRef.current?.look ?? "off", text: now.text.option?.id ?? "auto", lock: now.lock.option?.id ?? "lead" };
   };
   // Audio is paused once no scanner (or deck check) is open, rather than left running (sound.ts).
-  useEffect(() => holdSound(), []);
+  useEffect(() => {
+    const release = holdSound();
+    if (soundsProp && soundRef.current) unlockSound();
+    return release;
+  }, [soundsProp]);
   const camRef = useRef(cam);
   camRef.current = cam;
   // Scanner diagnostics (diagnostics.ts): the switch, and what the scanning loop knew when it found a card.
@@ -2016,7 +2027,6 @@ function ScannerScreen({
   const [lock, setLockSets] = useState<LockedSet[]>([]);
   const [lockLoading, setLockLoading] = useState(false);
   const [lockError, setLockError] = useState<string | null>(null);
-  const [lockOpen, setLockOpen] = useState(false);
   /** Sets of the printings filed this scan, newest first, for suggesting a lock. */
   const [filedSets, setFiledSets] = useState<string[]>([]);
   const [suggestDismissed, setSuggestDismissed] = useState<string | null>(null);
@@ -2175,7 +2185,11 @@ function ScannerScreen({
       setDetectorNow(art?.detector ?? null);
       setArtGen((g) => g + 1);
       setLoadState(null);
-      if (art) setMode("art");
+      if (art) {
+        setMode("art");
+        // Populate known set codes once so bogus OCR set codes skip `/api/scan/set` 404s.
+        void scanSets().catch(() => undefined);
+      }
       else {
         // A reader switched while it started (Scan settings) starts again as the one now chosen.
         for (let tries = 0; ; tries += 1) {
@@ -2299,16 +2313,17 @@ function ScannerScreen({
   }, [mode, artGen, detectorWant?.id, detectorWant?.file]);
 
   // The card finder in the app's own code: the same file the art worker's finder runs (which stays
-  // loaded there, for photos and to fall back on), loaded once the app's camera is open. The app
-  // keeps its own copy of the file, so it's handed over from the page's cache only the first time.
-  // Anything that stops it loading gives the web view's finder the rest of this session.
+  // loaded there, for photos and to fall back on), loaded as soon as bundle constants and camera are
+  // ready so native startup overlaps the art worker's startup instead of waiting for it. Anything that
+  // stops it loading gives the web view's finder the rest of this session.
+  const textOnlyMode = mode === "text";
   useEffect(() => {
     const native = nativeCam.current;
     const constants = bundleInfoRef.current?.constants;
     const option = detectorWant;
     // Use the option's `.tflite` twin for LiteRT in the app when listed; web fallback keeps `.onnx`.
     const model = nativeFile(option);
-    if (!nativeFinderWanted || speedTesting || mode !== "art" || !live || !native || !constants || !option || !model) return;
+    if (!nativeFinderWanted || speedTesting || textOnlyMode || !bundleInfoRef.current?.ready || !live || !native || !constants || !option || !model) return;
     let on = true;
     void loadNativeFinder({ key: finderKey(model.file), bytes: () => cachedFile(new URL(model.file, API_BASE || location.origin).href, model.bytes, () => undefined) }, constants).then(
       () => {
@@ -2324,7 +2339,7 @@ function ScannerScreen({
       on = false;
       setNativeFinderReady(null);
     };
-  }, [nativeFinderWanted, speedTesting, mode, live, detectorWant?.id, detectorWant?.file, detectorWant?.tflite]);
+  }, [nativeFinderWanted, speedTesting, textOnlyMode, modelsInfo, live, detectorWant?.id, detectorWant?.file, detectorWant?.tflite]);
 
   // While the scanner reads frames (the outline's own rule, below), the app's finder runs on the
   // camera's frames and draws the outline; otherwise it rests, and so does the phone.
@@ -2394,13 +2409,13 @@ function ScannerScreen({
   // frame's card crop. Wherever the plugin is, whichever camera is open (Codex review of #198).
   useEffect(() => {
     if (!nativeCameraAvailable() || speedTesting) return;
-    if (!nativeArtWanted) {
+    if (!nativeArtWanted || textOnlyMode) {
       nativeArtKey.current = null;
       void unloadNativeArt();
     }
     // The finder's model too, when it can't run (unloading lets both go).
-    if (!nativeFinderWanted) void unloadNativeFinder();
-  }, [nativeFinderWanted, nativeArtWanted, speedTesting]);
+    if (!nativeFinderWanted || textOnlyMode) void unloadNativeFinder();
+  }, [nativeFinderWanted, nativeArtWanted, speedTesting, textOnlyMode]);
   /**
    * The art read in the app for a frame the app's finder handed in (`seq`), when it runs and the
    * worker runs the same art model: corners from the recognizer's pixels to the frame's (`toVideo`).
@@ -2949,11 +2964,39 @@ function ScannerScreen({
   // Checked before any collector-line settlement (the sheet's first read, the held card's reads, a
   // close-up, Card first's row): `blocks` when the line names another card's or artwork's printing.
   // A stamp only asks; it never stops the line settling (it's tracked apart: proxyCues.ts).
-  const cueOf = async (f: Found, reads: readonly string[], path: "proxy" | "fast" | "exact" = printingPath()): Promise<{ cue: ProxyCue | null; blocks: boolean }> => {
+  const cueOf = async (
+    f: Found,
+    reads: readonly string[],
+    path: "proxy" | "fast" | "exact" = printingPath(),
+    known?: readonly Printing[],
+  ): Promise<{ cue: ProxyCue | null; blocks: boolean }> => {
     const none = { cue: null, blocks: false };
     if (identityOnly || f.mpc || f.asProxy || path !== "exact" || reads.length === 0) return none;
+    const local = known ?? [...(f.options ?? []), ...(f.lockedOut ?? [])];
+    const printingsOf = async (set: string, number?: string): Promise<readonly ClaimPrinting[] | null> => {
+      if (number != null) {
+        const wantNum = bareNumber(number);
+        const hits = local.filter(
+          (p) =>
+            p.set_code.toLowerCase() === set &&
+            bareNumber(p.collector_number) === wantNum &&
+            (p.lang ?? "en") === "en" &&
+            (p.illustration_id !== undefined || p.back_illustration_id !== undefined),
+        );
+        if (hits.length > 0) {
+          return hits.map((p) => ({
+            name: p.name,
+            collector_number: p.collector_number,
+            lang: p.lang,
+            illustration_id: p.illustration_id ?? null,
+            back_illustration_id: p.back_illustration_id ?? null,
+          }));
+        }
+      }
+      return setPrintingsForCue(set);
+    };
     try {
-      const { stamp, line } = await proxyCues(reads, { name: f.name, illustrationId: f.art?.illustrationId ?? null }, async (set) => (await lockedSet(set)).printings, sameCardName);
+      const { stamp, line } = await proxyCues(reads, { name: f.name, illustrationId: f.art?.illustrationId ?? null }, printingsOf, sameCardName);
       return { cue: line ?? stamp, blocks: !!line };
     } catch {
       return none;
@@ -3031,9 +3074,9 @@ function ScannerScreen({
       const readNow = () => (read && sameCamera() && !quickNow() ? startFirstRead(read, ocrEngine, () => current() && sameCamera() && !quickNow()) : null);
       // The collector line is read now, from the view the card was named in, while the printings
       // load (startFirstRead); it's weighed below once they're known, or stopped if not needed.
-      // Not for art the bundle knows in one printing: almost always all there is, so it waits to
-      // see whether the server knows more (a reprint newer than the bundle) before reading.
-      let first = f.art && f.art.printings <= 1 ? null : readNow();
+      // Single-printing cards skip eager OCR unless Foil by its sheen will check the finish mark.
+      const wantMarkEager = !quickNow() && !f.finishSet && sheenRef.current && finishRef.current === "nonfoil";
+      let first = f.art && f.art.printings <= 1 && !wantMarkEager ? null : readNow();
       try {
         const asked = performance.now();
         let opts = await printingOptions(query);
@@ -3107,7 +3150,7 @@ function ScannerScreen({
         // card's or artwork's printing is kept on the card even when the read has no set and number
         // to settle by, so a clean crop read after can't settle it past that (lineGate.ts).
         if (known?.text?.trim() && !proxyNow()) {
-          const knownCue = await cueOf(f, [known.text]);
+          const knownCue = await cueOf(f, [known.text], printingPath(), [...opts.printings, ...lockedOut]);
           if (!current()) return;
           if (knownCue.blocks) f.lineContradicts = true;
           if (knownCue.cue) {
@@ -3169,7 +3212,7 @@ function ScannerScreen({
           // Done once a crop reads the mark either way, or reads the line cleanly without one as often
           // as can count (evidence.ts `lineFinish`): its number isn't needed, the printing is settled.
           const bare = weakOnly(f.foil) ? BARE_AGAINST_WEAK : 1;
-          marker.judge({ frameDone: (reads) => markDone(finishMarks(reads, sets), bare) });
+          marker.judge({ frameDone: (reads) => markDone(finishMarks(reads, sets), bare), skipRight: true, maxLeft: weakOnly(f.foil) ? 3 : 2 });
           const began = performance.now();
           const got = await readForMark(marker);
           if (!current()) return;
@@ -3177,7 +3220,7 @@ function ScannerScreen({
           if (got && sameCamera()) {
             ev.add(got.reads);
             if (!proxyNow()) {
-              const markCue = await cueOf(f, got.reads);
+              const markCue = await cueOf(f, got.reads, printingPath(), [...opts.printings, ...lockedOut]);
               if (!current()) return;
               if (markCue.blocks) {
                 f.lineContradicts = true;
@@ -3230,7 +3273,7 @@ function ScannerScreen({
         const raw = reads.join("\n");
         // A line that says proxy (proxyCues.ts): the sheet asks, and a line naming another card's or
         // artwork's printing settles nothing.
-        const { cue, blocks } = await cueOf(f, reads);
+        const { cue, blocks } = await cueOf(f, reads, printingPath(), [...opts.printings, ...lockedOut]);
         if (!current()) return;
         if (blocks) f.lineContradicts = true;
         if (cue) {
@@ -3641,7 +3684,18 @@ function ScannerScreen({
           // top match can flip between an in-set and an outside one while the card sits there).
           const artHold = blocked.current;
           const heldIndex = artHold?.index;
-          const stillHeld = r.quad && heldIndex != null ? [...r.matches, ...(r.pool ?? [])].find((m) => m.index === heldIndex && m.score >= ART_UNKNOWN) : undefined;
+          const heldMatch = r.quad && heldIndex != null ? [...r.matches, ...(r.pool ?? [])].find((m) => m.index === heldIndex && m.score >= ART_UNKNOWN) : undefined;
+          // Another card clearly ahead of the held one (by LEAD_MARGIN, at LOCK_TWICE or better) ends
+          // the hold even if the held card still appears weakly (>= ART_UNKNOWN) in matches or pool.
+          const stillHeld =
+            heldMatch &&
+            top &&
+            top.index !== heldIndex &&
+            !sameCardName(top.name, artHold!.name) &&
+            top.score >= LOCK_TWICE &&
+            top.score - heldMatch.score >= LEAD_MARGIN
+              ? undefined
+              : heldMatch;
           // Glare can make the held card look like a guarded match, or make its replacement
           // look like the guarded card just filed. Wait for text before either hold decision.
           const checkHeldTitle = !!r.quad && !!artHold && (topNeedsTitle || (!!stillHeld && requiresArtTitle(stillHeld)));
@@ -3658,6 +3712,33 @@ function ScannerScreen({
           // A provisional row's card (card first) is read only while it's the card held.
           if (heldLater.current && blocked.current?.index !== heldLater.current.index) heldLater.current.end();
           if (gateRead && top) gateRead.key = top.name;
+          // A card back known surely by its art (mpc.ts `mpcBackWins`: MPC_BACK_FLOOR, and ahead of
+          // every card's art) is a back before anything else, even when no card's art matched. No
+          // card's art, title or collector line is taken from this frame, however close a card's art
+          // comes second. It wins over the standard back's colour test (cardBack.ts) when both fire.
+          if (r.quad && mpcBackWins(r)) {
+            noCard.current = 0;
+            const seenNow = toVideo(r.quad);
+            if (!seenQuad || !agrees(seenNow, seenQuad, FOLLOW_MOVE)) {
+              seenSince = Date.now();
+              sheenWatch.current.reset();
+            }
+            seenQuad = seenNow;
+            if (!blocked.current && !blockedName.current && !filedName.current) setDupe(null);
+            // (The offer stays until the next card is found: the person may turn it over first.)
+            if (!mpcBackRef.current) {
+              mpcBackRef.current = true;
+              setMpcBackSeen(true);
+            }
+            notSeeking();
+            leadRun.reset();
+            viewRun = null;
+            unknownFrames = 0;
+            if (gateRead) Object.assign(gateRead, { key: BACK_KEY, held: true });
+            appeared.current = null;
+            if (!blockedName.current) setStatus(MPC_BACK);
+            return next(60);
+          }
           if (!r.quad || !top) {
             zoomVerdict(!seekingRef.current);
             if (++noCard.current >= AWAY_FRAMES) {
@@ -3692,26 +3773,6 @@ function ScannerScreen({
           seenQuad = seenNow;
           // ("Still in view" stays while the card filed last holds: a lookalike's frame doesn't end it.)
           if (!blocked.current && !blockedName.current && !filedName.current) setDupe(null);
-          // A card back known surely by its art (mpc.ts `mpcBackWins`: MPC_BACK_FLOOR, and ahead of
-          // every card's art) is a back before anything else, the held card's reads included: no
-          // card's art, title or collector line is taken from this frame, however close a card's art
-          // comes second. It wins over the standard back's colour test (cardBack.ts) when both fire:
-          // its art is the surer reading. That's said, and Proxy offered for the pile.
-          if (mpcBackWins(r)) {
-            // (The offer stays until the next card is found: the person may turn it over first.)
-            if (!mpcBackRef.current) {
-              mpcBackRef.current = true;
-              setMpcBackSeen(true);
-            }
-            notSeeking();
-            leadRun.reset();
-            viewRun = null;
-            unknownFrames = 0;
-            if (gateRead) Object.assign(gateRead, { key: BACK_KEY, held: true });
-            appeared.current = null;
-            if (!blockedName.current) setStatus(MPC_BACK);
-            return next(60);
-          }
           if (blocked.current && !checkHeldTitle) {
             notSeeking();
             // With the gate: the card just added, seen again, is latched; a read that didn't show
@@ -4316,8 +4377,35 @@ function ScannerScreen({
   // art, read from its text or typed by name (Bryan, 15 Nov 2026), and only then, with close-ups
   // on, ask for the close-up box. Without close-ups, the picker asks.
   const unsettled = live && phase === "found" && !identityOnly && !quick && !found?.lineless && !!found?.options && found.options.length > 1 && !found.chosen && !found.reading && !found.outside;
-  // Not while "Wrong card" is open: the person is saying it isn't this card.
-  const readWhileHeld = unsettled && !closeup && !paused && !wrongOpen;
+  const lookOptionOf = (id: string | undefined) => (id ? modelsInfo?.look.options.find((o) => o.id === id) : undefined);
+  const lookSettlingNow =
+    !identityOnly &&
+    !quick &&
+    !!look?.complete &&
+    look !== staleLook.current &&
+    look.seq === foundSeq.current &&
+    lookWeighed.current !== look.seq &&
+    !!found &&
+    phase === "found" &&
+    !found.chosen &&
+    !found.reading &&
+    !found.misread &&
+    !found.correcting &&
+    !found.outside &&
+    !!found.options &&
+    found.options.length > 1 &&
+    !wrongOpen &&
+    !paused &&
+    lookTouched !== look.seq &&
+    !unreadOnly(look.seq) &&
+    (() => {
+      const now = lookOptionOf(lookNow);
+      const ran = lookOptionOf(look.option);
+      return !!now?.settles && !!ran?.file && ran.file === now.file && lookSettles(found.options, look.scores, (id) => readsOther(look.seq, id)).settled;
+    })();
+  // Not while "Wrong card" is open: the person is saying it isn't this card, nor when the look
+  // effect is settling the printing on this exact render (avoids a speculative identify race).
+  const readWhileHeld = unsettled && !closeup && !paused && !wrongOpen && !lookSettlingNow;
   /** The card being read. A new card, any change to it, or a retry (holdRun) starts a fresh attempt. */
   const heldFound = readWhileHeld ? found : null;
   // Turning close-ups off ends one in progress.
@@ -4998,7 +5086,8 @@ function ScannerScreen({
     // the sheet (startFirstRead; Codex review of #200); not for art the bundle knows in one printing.
     const startedAt = Date.now();
     const readNow = () => (kept.read && camGen.current === gen ? startFirstRead(kept.read, ocrEngine, () => row.finding && alive.current && camGen.current === gen) : null);
-    let eager = f.art && f.art.printings <= 1 ? null : readNow();
+    const wantMarkEager = !f.finishSet && bySheen && wanted === "nonfoil";
+    let eager = f.art && f.art.printings <= 1 && !wantMarkEager ? null : readNow();
     try {
       let opts = await printingOptions(f.art ? { art: f.art.illustrationId, id: f.art.id } : { name: f.name });
       if (!row.finding || !alive.current) return;
@@ -5044,7 +5133,7 @@ function ScannerScreen({
       // The pick lists them all, the scanner's best guesses first and anything its border ruled out last.
       row.offer([...choice.options, ...ruledOut]);
       if (allowProxyCheck && f.known?.text?.trim() && (choice.how === "only" || lineless)) {
-        const knownCue = await cueOf(f, [f.known.text], pathAt);
+        const knownCue = await cueOf(f, [f.known.text], pathAt, [...opts.printings, ...lockedOut]);
         noteProxyCue(knownCue.cue);
       }
       if (choice.how === "only" && choice.chosen) {
@@ -5058,10 +5147,15 @@ function ScannerScreen({
           if (ev) marks.ev = ev;
           const sets = marker ? [expectedOf(only).set] : [];
           const bare = weakOnly(f.foil) ? BARE_AGAINST_WEAK : 1;
-          onlyCheck.judge({ frameDone: (reads) => (marker ? markDone(finishMarks(reads, sets), bare) : proxyStamp(reads) !== null) });
+          const checkProxy = allowProxyCheck && pathAt === "exact" && !proxyCueSeen;
+          onlyCheck.judge({
+            frameDone: (reads) => (marker ? markDone(finishMarks(reads, sets), bare) : proxyStamp(reads) !== null),
+            skipRight: marker ? (checkProxy ? (leftReads) => leftReads > 0 : true) : false,
+            maxLeft: marker ? (weakOnly(f.foil) ? 3 : 2) : Infinity,
+          });
           const got = await readForMark(onlyCheck);
           if (got && camGen.current === gen) {
-            if (allowProxyCheck) noteProxyCue((await cueOf(f, got.reads, pathAt)).cue);
+            if (allowProxyCheck) noteProxyCue((await cueOf(f, got.reads, pathAt, [...opts.printings, ...lockedOut])).cue);
             ev?.add(got.reads);
           }
           if (marker && ev && f.timing) f.timing.detail.mark = lineFinish(ev.markVotes, f.foil) ?? (got ? "unread" : "late");
@@ -5077,7 +5171,7 @@ function ScannerScreen({
       // every read's, whether it names one of its printings or not, one read at a time in order; a
       // line naming another card's or artwork's printing, read once, settles nothing after.
       const gate = new LineGate(
-        (reads) => cueOf(f, reads, pathAt),
+        (reads) => cueOf(f, reads, pathAt, [...opts.printings, ...lockedOut]),
         (c) => noteProxyCue(c.cue),
       );
       // Each crop's reads go into the evidence only in its turn, after its own cues and every
@@ -5424,7 +5518,7 @@ function ScannerScreen({
   // Keep adding won't file by itself, or the set picker opened.
   const { setHidden: showSheet } = sheet;
   const filesItself = !!found && autoAdd && !!onAccept && !found.misread && !found.correcting && autoFiles(found);
-  const needsSheet = (phase === "found" && !!found && !filesItself) || lockOpen;
+  const needsSheet = phase === "found" && !!found && !filesItself;
   useEffect(() => {
     if (needsSheet) showSheet(false);
   }, [needsSheet, showSheet]);
@@ -5534,7 +5628,7 @@ function ScannerScreen({
           hide={identityOnly ? ["look"] : []}
           onChoose={(slot, id) => saveModel(slot, id)}
           gpu={
-            mode === "art" || !gpuOn
+            mode === "art" || gpuOn
               ? {
                   on: gpuOn,
                   lines: { detector: accelLine(webAccel?.detector), art: accelLine(webAccel?.embed), look: accelLine(webAccel?.look) },
@@ -5737,7 +5831,26 @@ function ScannerScreen({
 
   return (
     // Any tap in the scanner lets sound play from then on (browsers and the app's web view start audio silent).
-    <div className={`scan${needsSheet ? " is-deciding" : ""}`} onPointerDown={soundsProp && soundsSwitch ? () => void unlockSound() : undefined}>
+    <div
+      className={`scan${needsSheet ? " is-deciding" : ""}`}
+      onPointerDownCapture={soundsProp && soundsSwitch ? () => void unlockSound() : undefined}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        if (reportHere) {
+          e.preventDefault();
+          e.stopPropagation();
+          setReport(null);
+        } else if (wrongOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          setWrongOpen(false);
+        } else if (closeup) {
+          e.preventDefault();
+          e.stopPropagation();
+          setCloseup(null);
+        }
+      }}
+    >
       <div
         ref={cameraRef}
         className="scan-camera"
@@ -5784,11 +5897,20 @@ function ScannerScreen({
           ) : (
             <span className="scan-count">{addedWord} {addedCount} so far</span>
           ))}
-        {/* Scanning only some sets is a mode worth seeing while it's on; choosing it is under More. */}
-        {lockOffered && (lockCodes.length > 0 || lockOpen) && (
-          <Button className={`scan-lock${lockOn ? " is-on" : ""}`} onClick={() => setLockOpen((o) => !o)} aria-expanded={lockOpen}>
-            {lockCodes.length === 0 ? "Any set" : lockOn ? `Only ${lockLabel}` : lockError ? "Set lock failed" : "Getting the set…"}
-          </Button>
+        {/* Active scanner modes (set lock, Proxy finish) stay visible at the top of the camera; choosing them is under More or Scan settings. */}
+        {((lockOffered && (lockCodes.length > 0 || lockOpen)) || (!identityOnly && finish === "proxy")) && (
+          <div className="scan-modes">
+            {lockOffered && (lockCodes.length > 0 || lockOpen) && (
+              <Button className={`scan-lock${lockOn ? " is-on" : ""}`} onClick={() => setLockOpen((o) => !o)} aria-expanded={lockOpen} aria-haspopup="dialog">
+                {lockCodes.length === 0 ? "Any set" : lockOn ? `Only ${lockLabel}` : lockError ? "Set lock failed" : "Getting the set…"}
+              </Button>
+            )}
+            {!identityOnly && finish === "proxy" && (
+              <Button className="scan-proxy-pill is-on" onClick={() => setSettingsOpen(true)} aria-label="Scanning proxies. Change in Scan settings">
+                Proxies
+              </Button>
+            )}
+          </div>
         )}
         <CameraControls c={cam} live={live} />
         {typeof overlay === "function" ? overlay(isFound && found ? candidateOf(found, chosen) : null, { another: phase === "scanning" && (status === READING || closeup === "title") }) : overlay}
@@ -5860,6 +5982,20 @@ function ScannerScreen({
                 Wrong printing
               </Button>
             )}
+          </div>
+        ) : mpcBackSeen && phase === "scanning" && !isFound && !tapNeeded && !lockOpen && !identityOnly && finish !== "proxy" && onProxyFinish ? (
+          <div className="scan-chip has-action">
+            <span role="status">{MPC_BACK}</span>
+            <Button
+              className="scan-chip-action"
+              onClick={() => {
+                onProxyFinish();
+                mpcBackRef.current = false;
+                setMpcBackSeen(false);
+              }}
+            >
+              File as proxies
+            </Button>
           </div>
         ) : stuck && phase === "scanning" && !isFound && !tapNeeded && !lockOpen ? (
           <div className="scan-chip has-action">
@@ -5934,15 +6070,7 @@ function ScannerScreen({
             {controls}
           </div>
         )}
-        {lockOpen && (
-          <SetLockPicker
-            codes={lockCodes}
-            loading={lockLoading}
-            onChange={(codes) => setLockCodes(codes)}
-            onClose={() => setLockOpen(false)}
-          />
-        )}
-        {!isFound && closeup !== "title" && !lockOpen && (
+        {!isFound && closeup !== "title" && (
           <>
             {dupe && onAccept && !dupeHere && (
               <div className="scan-step scan-dupe">
@@ -6005,12 +6133,14 @@ function ScannerScreen({
                 <Button onClick={() => photoInput.current?.click()}>Use a photo</Button>
                 {live && phase === "scanning" && <Button onClick={() => setCloseup("title")}>Read the name up close</Button>}
                 {lockOffered && lockCodes.length === 0 && <Button onClick={() => setLockOpen(true)}>Scan only some sets</Button>}
+                {!identityOnly && onProxyFinish && finish !== "proxy" && <Button onClick={onProxyFinish}>Scan proxies</Button>}
+                {onShowRecent && <Button onClick={onShowRecent}>Recent scans</Button>}
               </MoreMenu>
             </div>
             {!recentCards && recent.length > 0 && <p className="scan-note">Recent: {recent.slice(0, 3).join(", ")}.</p>}
           </>
         )}
-        {isFound && found && !lockOpen && (
+        {isFound && found && (
           <>
             {/* What was found, in one compact block: the card, then its price (Bryan, 16 Nov 2026:
                 what happened first, the options out of the way). */}
@@ -6309,6 +6439,16 @@ function ScannerScreen({
         )}
       </div>
       {settingsBox}
+      {lockOpen && (
+        <Dialog title="Scan only these sets" onClose={() => setLockOpen(false)} className="scan-lock-sheet">
+          <SetLockPicker
+            codes={lockCodes}
+            loading={lockLoading}
+            onChange={(codes) => setLockCodes(codes)}
+            onClose={() => setLockOpen(false)}
+          />
+        </Dialog>
+      )}
       {/* The first scan here asks (Bryan, 29 Nov 2026): exact printings, or fast and close. Closing it is Exact. */}
       {askingPrinting && (
         <Dialog centered title="Exact or fast printings?" onClose={() => choosePrintingMode(false)}>

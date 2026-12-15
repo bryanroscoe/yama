@@ -1512,15 +1512,16 @@ struct ArtPrintings {
     /// True when these are exactly the printings with that art. False when they are all the
     /// card's printings (asked by name, or Yama's card data has no illustration IDs for it yet).
     same_art: bool,
-    printings: Vec<Printing>,
+    printings: Vec<SetPrinting>,
 }
 
 const ORDER: &str = "ORDER BY p.lang = 'en' DESC, p.released_at DESC, p.set_code, p.collector_number";
 
 async fn printings_by_art(State(st): State<AppState>, _user: CurrentUser, Query(p): Query<ArtParams>) -> AppResult<Json<ArtPrintings>> {
+    let select = PRINTING_SELECT.replacen("p.artist,", "p.artist, p.illustration_id, p.back_illustration_id,", 1);
     if let Some(art) = p.art.as_deref().filter(|a| !a.is_empty()) {
-        let printings = sqlx::query_as::<_, Printing>(AssertSqlSafe(format!(
-            "{PRINTING_SELECT} WHERE p.illustration_id = ?1 OR p.back_illustration_id = ?1 {ORDER}"
+        let printings = sqlx::query_as::<_, SetPrinting>(AssertSqlSafe(format!(
+            "{select} WHERE p.illustration_id = ?1 OR p.back_illustration_id = ?1 {ORDER}"
         )))
         .bind(art)
         .fetch_all(&st.pool)
@@ -1541,7 +1542,7 @@ async fn printings_by_art(State(st): State<AppState>, _user: CurrentUser, Query(
         ),
         _ => return Err(AppError::BadRequest("give art and id, or name".into())),
     };
-    let printings = sqlx::query_as::<_, Printing>(AssertSqlSafe(format!("{PRINTING_SELECT} WHERE p.oracle_id IN ({oracle_sql}) {ORDER}")))
+    let printings = sqlx::query_as::<_, SetPrinting>(AssertSqlSafe(format!("{select} WHERE p.oracle_id IN ({oracle_sql}) {ORDER}")))
         .bind(key)
         .fetch_all(&st.pool)
         .await?;
@@ -2392,11 +2393,14 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body["same_art"], true);
         assert_eq!(ids(&body), ["p1", "p2"]);
+        assert_eq!(body["printings"][0]["illustration_id"], "i1");
+        assert!(body["printings"][0].get("back_illustration_id").is_some());
 
         // An art Yama has no illustration IDs for yet: every printing of the card, newest first.
         let (_, body) = testutil::send(&app, Method::GET, "/api/scan/printings?art=unknown&id=p1-1", Some(&token), None).await;
         assert_eq!(body["same_art"], false);
         assert_eq!(ids(&body), ["p1", "p4", "p2", "p3"]);
+        assert_eq!(body["printings"][0]["illustration_id"], "i1");
 
         let (_, body) = testutil::send(&app, Method::GET, "/api/scan/printings?name=Sol%20Ring", Some(&token), None).await;
         assert_eq!(ids(&body).len(), 4);

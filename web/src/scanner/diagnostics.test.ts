@@ -237,6 +237,36 @@ describe("scanner diagnostics", () => {
     expect(crop.width).toBe(189);
     for (let i = 0; i < crop.data.length; i += 4) expect(crop.data[i]).toBe(250);
   });
+
+  it("defers shot and latestShot pixel warping until a struggle record is sent", async () => {
+    let reads = 0;
+    const width = 400;
+    const height = 500;
+    const raw = new Uint8ClampedArray(width * height * 4).fill(180);
+    const tracked = new Proxy(raw, {
+      get(target, prop, receiver) {
+        if (typeof prop === "string" && /^\d+$/.test(prop)) reads += 1;
+        const v = Reflect.get(target, prop, receiver);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    });
+    const shot = { image: { width, height, data: tracked as Uint8ClampedArray }, quad: rectQuad(50, 50, 300, 400) };
+
+    const rec = new ScanRecord();
+    rec.setShot(shot);
+    rec.latestShot(shot);
+    expect(reads).toBe(0);
+    // Normal card without reasons never warps pixels.
+    expect(await rec.send("filed")).toBe(false);
+    expect(reads).toBe(0);
+
+    // Copying before send and triggering send materializes lazily on the copy.
+    const copied = rec.copy();
+    expect(reads).toBe(0);
+    copied.reasons.add("picked");
+    expect(await copied.send("picked")).toBe(true);
+    expect(reads).toBeGreaterThan(0);
+  });
 });
 
 describe("scanner timing records", () => {

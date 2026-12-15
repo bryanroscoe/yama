@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Printing } from "../api";
 import { digitalRegion, readCaps, zoomLevels, zoomSteps } from "./camera";
 import { halfToFloat, readGallery } from "./gallery";
@@ -217,5 +217,40 @@ describe("zoomSteps", () => {
     const digital = { torch: false, exposure: null, zoom: null };
     expect(zoomSteps(digital, 2.8)).toEqual({ above: 3, below: 2 });
     expect(zoomSteps(digital, 3).above).toBeUndefined();
+  });
+});
+
+describe("setPrintingsForCue", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  it("negative-caches 404 sets, leaves transient errors uncached, and skips unknown codes after scanSets", async () => {
+    const apiMod = await import("../api");
+    const calls: string[] = [];
+    vi.spyOn(apiMod, "api").mockImplementation(async (path: string) => {
+      calls.push(path);
+      if (path === "/api/scan/sets") return [{ code: "c21", name: "C21", released_at: null, cards: 1 }];
+      if (path === "/api/scan/set?code=zzz") throw new apiMod.ApiError(404, "not found");
+      if (path === "/api/scan/set?code=tmp") throw new apiMod.ApiError(503, "unavailable");
+      return { code: "c21", name: "C21", printings: [] };
+    });
+
+    const mod = await import("./setlock");
+    expect(await mod.setPrintingsForCue("zzz")).toBeNull();
+    expect(await mod.setPrintingsForCue("zzz")).toBeNull();
+    expect(calls.filter((c) => c.includes("code=zzz"))).toHaveLength(1);
+
+    expect(await mod.setPrintingsForCue("tmp")).toBeNull();
+    expect(await mod.setPrintingsForCue("tmp")).toBeNull();
+    expect(calls.filter((c) => c.includes("code=tmp"))).toHaveLength(2);
+
+    await mod.scanSets();
+    expect(await mod.setPrintingsForCue("bad")).toBeNull();
+    expect(calls.filter((c) => c.includes("code=bad"))).toHaveLength(0);
+
+    expect(await mod.setPrintingsForCue("C21")).toEqual([]);
+    expect(calls.filter((c) => c.includes("code=c21"))).toHaveLength(1);
   });
 });

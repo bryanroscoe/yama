@@ -535,6 +535,9 @@ export async function createRecognizer(
   const size = constants.det_input;
   const frameNames = constants.frame_names ?? [];
   const allCuts = frameNames.map((_, i) => i);
+  // The cascade (FIRST_STAGE): which cuts each stage embeds, for an embed graph that takes `cuts`.
+  const firstCuts = allCuts.filter((i) => FIRST_STAGE.includes(frameNames[i]!));
+  const otherCuts = allCuts.filter((i) => !FIRST_STAGE.includes(frameNames[i]!));
   /** A made-up input for each model, to warm its GPU session and check it against the CPU's. */
   const warmFor = (role: AccelRole, session: Session): Record<string, unknown> => {
     if (role === "detector") return { window: new ort.Tensor("uint8", textured(size * size * 4), [size, size, 4]) };
@@ -549,7 +552,7 @@ export async function createRecognizer(
       quad: new ort.Tensor("float32", Float32Array.from([5, 5, 255, 5, 255, 355, 5, 355]), [4, 2]),
     };
     if (session.inputNames.includes("cuts")) {
-      const c = allCuts.length ? allCuts : [0];
+      const c = firstCuts.length ? firstCuts : allCuts.length ? [allCuts[0]!] : [0];
       feeds.cuts = new ort.Tensor("int64", BigInt64Array.from(c, (i) => BigInt(i)), [c.length]);
     }
     return feeds;
@@ -658,9 +661,6 @@ export async function createRecognizer(
     failed?: string;
   }
 
-  // The cascade (FIRST_STAGE): which cuts each stage embeds, for an embed graph that takes `cuts`.
-  const firstCuts = allCuts.filter((i) => FIRST_STAGE.includes(frameNames[i]!));
-  const otherCuts = allCuts.filter((i) => !FIRST_STAGE.includes(frameNames[i]!));
   const stagesFor = (session: Session) =>
     extras.cascade !== false && session.inputNames.includes("cuts") && firstCuts.length === FIRST_STAGE.length && otherCuts.length ? { first: firstCuts, rest: otherCuts } : null;
   /**
@@ -744,7 +744,18 @@ export async function createRecognizer(
     // With the set lock every cut is embedded at once: the pool's best can be in any frame.
     const session = embed;
     const lockPool = pool;
-    const cascade = lockPool ? null : stagesFor(session);
+    const baseCascade = lockPool ? null : stagesFor(session);
+    // Include any cut frames needed by loaded MPC faces/backs in stage 1 so an extended-art MPC proxy
+    // is still scored even when a modern/old gallery match would settle stage 1 on its own.
+    const mpcCuts = [mpcCards, ...mpcBacks].flatMap((s) => s?.frameIndices ?? []);
+    const cascade =
+      baseCascade && mpcCuts.length > 0
+        ? (() => {
+            const firstSet = new Set([...baseCascade.first, ...mpcCuts]);
+            const rest = baseCascade.rest.filter((i) => !firstSet.has(i));
+            return rest.length > 0 ? { first: [...firstSet], rest } : null;
+          })()
+        : baseCascade;
     let embedding: unknown = await embedRun(session, frame, quad, cascade?.first, into, remote);
     let out = await rank(embedding);
     let cuts = cascade ? cascade.first.length : frameNames.length || undefined;
@@ -963,12 +974,14 @@ export async function createRecognizer(
     return { quad: inView ? fine.quad : null, upright: fine.vote, ...found, ...(back ? { back } : {}), ...backOf(got), ...(inView ? { ...glareOf(frame, fine.quad), ...(viewed ? { views: viewed } : {}), sheen: cardSheen(frame, fine.quad), ...(cardShaped(fine.quad) ? {} : { shaped: false as const }) } : {}), timings: { detectMs: t1 - t0, embedMs: t2 - t1, totalMs: t2 - t0, cuts, runs, ...(got?.escalated ? { escalated: true } : {}) } };
   };
 
-  // Each graph's first run sets up its kernels; pay that before the first real frame.
+  // Each graph's first run sets up its kernels; pay that before the first real frame without
+  // scanning every cut of the cascade on a blank frame.
   const blank: RgbaImage = { width: constants.scene, height: constants.scene, data: new Uint8ClampedArray(constants.scene ** 2 * 4).fill(255) };
-  await identify(blank);
   const h = constants.scene / 2;
   const blankQuad: Quad = [[h - 125, h - 175], [h + 125, h - 175], [h + 125, h + 175], [h - 125, h + 175]];
-  await match(blank, blankQuad);
+  await detect(blank, { cx: h, cy: h, side: constants.scene });
+  const warmEmb = await embedRun(embed, blank, blankQuad, stagesFor(embed)?.first);
+  if (!space) await search.run(everyArt ? { embeddings: warmEmb, mask: everyArt } : { embeddings: warmEmb });
   tracked = null;
   views.clear();
 
@@ -997,7 +1010,7 @@ export async function createRecognizer(
         // A v2 graph searches its own gallery, and a graph for the bundle's gallery none (their vectors differ).
         if (next.inputNames.includes("card") !== !!sp) throw new Error(sp ? "This art model isn't a whole-card v2 model" : "A whole-card v2 art model needs its gallery");
         nextSpace = await spaceOf(sp);
-        await embedRun(next, blank, blankQuad);
+        await embedRun(next, blank, blankQuad, stagesFor(next)?.first);
       } catch (e) {
         await next.release?.().catch(() => undefined);
         await nextSpace?.escalate?.session.release?.().catch(() => undefined);

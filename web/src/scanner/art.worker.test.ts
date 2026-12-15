@@ -51,6 +51,13 @@ let gpuCompiles = true;
 let switchFails = false;
 /** Optional barrier held while validating the switched model, to test concurrent `accel` queries. */
 let validateGate: Promise<void> | null = null;
+/** Barrier and invocation counters for serialized recognizer calls in worker tests. */
+let identifyGate: Promise<void> | null = null;
+let matchAtGate: Promise<void> | null = null;
+let activeCalls = 0;
+let maxActive = 0;
+const events: string[] = [];
+const blankRecognition = { quad: null, upright: 1, matches: [], timings: { detectMs: 0, embedMs: 0, totalMs: 0 } };
 let hook: Accelerate | null = null;
 vi.mock("./recognizer", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./recognizer")>()),
@@ -68,9 +75,39 @@ vi.mock("./recognizer", async (importOriginal) => ({
       async setDetector(graph: Uint8Array) {
         await hook!("detector", cpuSession(), graph, warm);
       },
+      async identify() {
+        activeCalls += 1;
+        maxActive = Math.max(maxActive, activeCalls);
+        events.push("identify:start");
+        try {
+          if (identifyGate) await identifyGate;
+          return blankRecognition;
+        } finally {
+          events.push("identify:end");
+          activeCalls -= 1;
+        }
+      },
+      async matchAt(_frame: unknown, _handed: unknown, opts?: { remote?: (quad: [[number, number], [number, number], [number, number], [number, number]], cuts?: number[]) => Promise<unknown> }) {
+        activeCalls += 1;
+        maxActive = Math.max(maxActive, activeCalls);
+        events.push("match-at:start");
+        try {
+          if (opts?.remote) await opts.remote([[0, 0], [1, 0], [1, 1], [0, 1]], [0, 1]);
+          if (matchAtGate) await matchAtGate;
+          return blankRecognition;
+        } finally {
+          events.push("match-at:end");
+          activeCalls -= 1;
+        }
+      },
       // (The MPC images the worker hands it: mpc.ts.)
       setMpc() {},
-      reset() {},
+      reset() {
+        activeCalls += 1;
+        maxActive = Math.max(maxActive, activeCalls);
+        events.push("reset");
+        activeCalls -= 1;
+      },
     };
   },
 }));
@@ -106,6 +143,11 @@ beforeEach(async () => {
   gpuCompiles = true;
   switchFails = false;
   validateGate = null;
+  identifyGate = null;
+  matchAtGate = null;
+  activeCalls = 0;
+  maxActive = 0;
+  events.length = 0;
   failUrls.clear();
   seenSha.clear();
   vi.stubGlobal("caches", { open: async () => ({ keys: async () => [], delete: async () => true }) });
@@ -186,5 +228,35 @@ describe("a model switched in Scan settings", () => {
       calibration: [2, -1],
       escalate: { url: "/b/v2-acc.onnx", bytes: 3, calibration: [1, 0] },
     });
+  });
+
+  it("serializes overlapping identify, reset, and match-at calls in FIFO order", async () => {
+    let releaseIdentify!: () => void;
+    identifyGate = new Promise<void>((resolve) => {
+      releaseIdentify = resolve;
+    });
+    const p1 = send({ type: "identify", id: 20, width: 2, height: 2, buffer: new ArrayBuffer(16) });
+    const p2 = send({ type: "reset" });
+    const p3 = send({ type: "match-at", id: 21, width: 2, height: 2, buffer: new ArrayBuffer(16), handed: { quad: [[0, 0], [2, 0], [2, 2], [0, 2]], upright: 1 } });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(events).toEqual(["identify:start"]);
+    releaseIdentify();
+    await Promise.all([p1, p2, p3]);
+    expect(maxActive).toBe(1);
+    expect(events).toEqual(["identify:start", "identify:end", "reset", "match-at:start", "match-at:end"]);
+  });
+
+  it("keeps embed-reply out-of-band so remote match-at does not deadlock behind queued work", async () => {
+    posted.length = 0;
+    const p1 = send({ type: "match-at", id: 30, width: 2, height: 2, buffer: new ArrayBuffer(16), handed: { quad: [[0, 0], [2, 0], [2, 2], [0, 2]], upright: 1 }, remote: true });
+    const p2 = send({ type: "identify", id: 31, width: 2, height: 2, buffer: new ArrayBuffer(16) });
+    await new Promise((r) => setTimeout(r, 5));
+    const req = posted.find((m): m is Extract<ArtWorkerReply, { type: "embed-request" }> => m.type === "embed-request");
+    expect(req).toBeDefined();
+    expect(events).toEqual(["match-at:start"]);
+    await send({ type: "embed-reply", req: req!.req, data: new Float32Array([1, 2]), rows: 1, dim: 2, ms: 1 });
+    await Promise.all([p1, p2]);
+    expect(maxActive).toBe(1);
+    expect(events).toEqual(["match-at:start", "match-at:end", "identify:start", "identify:end"]);
   });
 });

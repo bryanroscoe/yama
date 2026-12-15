@@ -187,6 +187,8 @@ export async function* readCollectorLines(
     gate?: (q: StripQuality) => boolean;
     timed?: (t: CropTime) => void;
     done?: (reads: readonly string[]) => boolean;
+    skipRight?: (leftReads: number) => boolean;
+    maxLeft?: () => number;
   } = {},
 ): AsyncGenerator<string> {
   const gray = toGray(frame);
@@ -206,12 +208,15 @@ export async function* readCollectorLines(
   if (leftOk) {
     const left: [Quad, CardRegion, number][] = [[q, WIDE_COLLECTOR_REGION, 16], [q, COLLECTOR_REGION, 12], ...(refined ? [[quad, COLLECTOR_REGION, 12] as [Quad, CardRegion, number]] : [])];
     for (const [at, region, pad] of left) {
+      if (reads.length >= (opts.maxLeft?.() ?? Infinity)) break;
       const text = await read(at, region, pad);
       reads.push(text);
       yield text;
       if (opts.done?.(reads)) return;
+      if (reads.length >= (opts.maxLeft?.() ?? Infinity)) break;
     }
   }
+  if (opts.skipRight?.(reads.length)) return;
   if (!leftOk && !opts.gate!(stripQuality(gray, q, RIGHT_STRIP))) return;
   yield await read(q, RIGHT_COLLECTOR_REGION, 16);
 }

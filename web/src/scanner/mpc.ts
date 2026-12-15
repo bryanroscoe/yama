@@ -26,6 +26,8 @@ export interface MpcSet {
   model: string;
   arts: (Art & { mpc: MpcMeta })[];
   gallery: Gallery;
+  /** Distinct bundle frame indices used by rows in this set, so cascade stage 1 embeds them too. */
+  frameIndices?: readonly number[];
 }
 
 /** A card back matched by its art: MPC Autofill's, or one the person's projects use. */
@@ -109,7 +111,7 @@ export function parseMpc(json: unknown, frameNames: readonly string[], kind: "ca
   if (arts.length === 0) return null;
   const vectors = new Uint16Array(keep.length * dim);
   keep.forEach((i, k) => vectors.set(all.subarray(i * dim, (i + 1) * dim), k * dim));
-  return { model: s.model, arts, gallery: galleryOf(vectors, Int32Array.from(frame), new Float32Array(keep.length), dim) };
+  return { model: s.model, arts, gallery: galleryOf(vectors, Int32Array.from(frame), new Float32Array(keep.length), dim), frameIndices: [...new Set(frame)] };
 }
 
 /** Every index from 0 to n − 1. */

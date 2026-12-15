@@ -19,7 +19,7 @@ import { Link, useSearchParams } from "react-router";
 import { exportLink } from "../download";
 import { api, API_BASE, ApiError, placeName, type CollectionItem, type CollectionSummary, type Container, type DeckSummary, type Printing } from "../api";
 import { ArtPanel, artCredits } from "../components/ArtPanel";
-import { ActionBar, BackLink, Button, ButtonLink, CardImage, CardThumb, Details, Dialog, EmptyState, ErrorText, Field, Loading, PageHeader, Segmented, Tag } from "../components/ui";
+import { ActionBar, BackLink, Button, ButtonLink, CardImage, CardThumb, Details, Dialog, EmptyState, ErrorText, Field, Loading, PageHeader, ScanOverlay, Segmented, Tag } from "../components/ui";
 import "./collection.css";
 import "../decks/collect.css";
 import { changeText, keptText, missingLabel, missingText, previewLines, resultLines, type MythicReport } from "./mythicImport";
@@ -38,8 +38,11 @@ export function tileMeta(copies: number, proxies: number | undefined, value: num
   return `${cards}${value ? `, ${money(value)}` : ""}${unpriced ? `, ${unpriced} with no price` : ""}`;
 }
 import type { Added, Finish, Fix, Provisional, RecentCard, ScanCandidate } from "../scanner";
+import { savedScanContainer, saveScanContainer } from "../scanner/recentScans";
 import { useOpenedEntry } from "../scanner/opened";
+import { unlockSound } from "../sound";
 import { useDebounced } from "../useDebounced";
+import { RecentScans, trackRecentScansWrite } from "./RecentScans";
 // The scan choices and their notes, shown here outside the scanner too.
 import "../scanner/scanner.css";
 import { priceSource, shortDate, count, plural, usdWhole, treatmentLabel, finishName, finishesOf, pickFinish } from "@yama/core";
@@ -60,7 +63,7 @@ const FOIL_BY_SHEEN = "yama.scan.foilBySheen";
 /** How long the scanner's writes go quiet before the collection's pages are fetched again. */
 const REFRESH_QUIET_MS = 1500;
 /** "Put in"'s choice that makes a new place to file into. */
-const NEW_PLACE = "__new";
+export const NEW_PLACE = "__new";
 
 /** A collection row with its printing's art crop and artist, for the art thumbnails. */
 type Item = CollectionItem & { image_art_crop?: string | null; artist?: string | null };
@@ -318,7 +321,7 @@ export function CollectionPage() {
             <div className="coll-actions">
               <Button variant="outline" className="coll-import" onClick={() => setImporting("cards")}>Import</Button>
               <ButtonLink variant="outline" className="coll-export" {...exportLink("/api/collection/export.csv", "yama-collection.csv")}>Export CSV</ButtonLink>
-              <Button variant="primary" className="coll-scan" onClick={() => setScanning(true)}>Scan cards</Button>
+              <Button variant="primary" className="coll-scan" onClick={() => { unlockSound(); setScanning(true); }}>Scan cards</Button>
             </div>
           )}
         </div>
@@ -352,7 +355,7 @@ export function CollectionPage() {
       )}
       {container === "none" && !searching && (
         <ActionBar>
-          <Button variant="primary" size="small" onClick={() => setScanning(true)}>Scan cards</Button>
+          <Button variant="primary" size="small" onClick={() => { unlockSound(); setScanning(true); }}>Scan cards</Button>
           <Button size="small" onClick={() => setImporting("cards")}>Import</Button>
         </ActionBar>
       )}
@@ -446,7 +449,7 @@ export function CollectionPage() {
           <EmptyState
             action={
               <>
-                <Button variant="primary" onClick={() => setScanning(true)}>Scan cards</Button>
+                <Button variant="primary" onClick={() => { unlockSound(); setScanning(true); }}>Scan cards</Button>
                 <Button variant="outline" onClick={() => setImporting("cards")}>Import a list</Button>
                 <ButtonLink variant="outline" to="/cards">Add from card search</ButtonLink>
               </>
@@ -640,7 +643,7 @@ export function CollectionPage() {
       }} />}
       {importing === "cards" && <ImportCollectionSheet containers={containers.data ?? []} place={chosen?.id} onClose={() => setImporting(null)} onMythic={() => setImporting("mythic")} />}
       {importing === "mythic" && <MythicImportSheet onClose={() => setImporting(null)} />}
-      {scanning && <ScanToCollection containers={containers.data ?? []} onClose={() => setScanning(false)} />}
+      {scanning && <ScanToCollection containers={containers.data ?? []} initialContainer={container === "none" ? "" : chosen?.id} containersLoaded={containers.isSuccess} onClose={() => setScanning(false)} />}
     </main>
   );
 }
@@ -799,7 +802,7 @@ export function DeleteContainer({ container, parent, onClose, onDeleted }: { con
 }
 
 /** A new binder, box, deck box or list. `onCreated` hears its id (the scanner files into it next). */
-function NewContainer({ onClose, onCreated, kind: startKind = "binder" }: { onClose: () => void; onCreated?: (id: string) => void; kind?: string }) {
+export function NewContainer({ onClose, onCreated, kind: startKind = "binder" }: { onClose: () => void; onCreated?: (id: string) => void; kind?: string }) {
   const qc = useQueryClient();
   const [kind, setKind] = useState(startKind);
   const [name, setName] = useState("");
@@ -843,34 +846,92 @@ function NewContainer({ onClose, onCreated, kind: startKind = "binder" }: { onCl
  * page, to scan again or find the other scans (a deck's, a box's).
  */
 export function ScanPage() {
+  const meId = useMe().data?.id ?? null;
   const containers = useQuery({ queryKey: ["containers"], queryFn: ({ signal }) => api<Container[]>("/api/containers", { signal }) });
   const [scanning, setScanning] = useState(true);
+  const [savedFolder, setSavedFolder] = useState(() => savedScanContainer(meId));
+  useEffect(() => {
+    if (!scanning) setSavedFolder(savedScanContainer(meId));
+  }, [scanning, meId]);
+  const folderLabel = containers.isSuccess ? (placeLabel(savedFolder, containers.data ?? []) ?? "Not filed anywhere") : null;
   return (
     <main className="page stack scan-home">
       <PageHeader title="Scan cards" />
       <p>Hold a card up to the camera and Yama adds it to your collection, in the box you pick in Scan settings.</p>
       <ActionBar>
-        <Button variant="primary" onClick={() => setScanning(true)}>
+        <Button variant="primary" onClick={() => { unlockSound(); setScanning(true); }}>
           Scan cards into your collection
         </Button>
       </ActionBar>
+      {folderLabel && (
+        <p className="scan-note">
+          Filing into <strong>{folderLabel}</strong>.
+        </p>
+      )}
       <p className="dim">
         To scan a deck or check one card by card, open it in <Link to="/decks">Decks</Link>: Scan this deck and Check this deck are on its page. To check what's in a box, open the box in{" "}
         <Link to="/collection">Collection</Link>. Every scanner has Test scan in its settings, to try it without saving anything.
       </p>
       <ErrorText error={containers.error} />
-      {scanning && <ScanToCollection containers={containers.data ?? []} onClose={() => setScanning(false)} />}
+      {!scanning && (
+        <RecentScans
+          containers={containers.data ?? []}
+          defaultTo={savedFolder}
+          onChooseFolder={(to) => {
+            saveScanContainer(meId, to);
+            setSavedFolder(to);
+          }}
+        />
+      )}
+      {scanning && <ScanToCollection containers={containers.data ?? []} containersLoaded={containers.isSuccess} onClose={() => setScanning(false)} />}
     </main>
   );
 }
 
-export function ScanToCollection({ containers, onClose }: { containers: Container[]; onClose: () => void }) {
+export function ScanToCollection({
+  containers,
+  initialContainer,
+  containersLoaded = false,
+  onClose,
+}: {
+  containers: Container[];
+  initialContainer?: string;
+  containersLoaded?: boolean;
+  onClose: () => void;
+}) {
+  const meId = useMe().data?.id ?? null;
   const qc = useQueryClient();
   /** The finish chosen last. Each card is filed in the finish its printing comes in (`pickFinish`). */
   const [finish, setFinish] = useState<Finish>("nonfoil");
   /** The printing the found card is settled on, whose finishes the Finish choice offers. */
   const [printing, setPrinting] = useState<Printing | null>(null);
-  const [container, setContainer] = useState("");
+  const [container, setContainer] = useState(() => initialContainer ?? savedScanContainer(meId));
+  const containerDirty = useRef(initialContainer !== undefined);
+  const createdHere = useRef(new Set<string>());
+  const chooseContainer = (next: string, created = false) => {
+    containerDirty.current = true;
+    if (created && next) createdHere.current.add(next);
+    setContainer(next);
+    if (initialContainer === undefined) saveScanContainer(meId, next);
+  };
+  // If /api/me finishes after mount before any manual folder choice, restore the account's folder.
+  useEffect(() => {
+    if (containerDirty.current || initialContainer !== undefined || !meId) return;
+    const stored = savedScanContainer(meId);
+    if (stored) setContainer(stored);
+  }, [meId, initialContainer]);
+  // Clear stale container ids once containers load, without dropping a newly created folder mid-refresh.
+  useEffect(() => {
+    if (!containersLoaded || !container) return;
+    if (containers.some((c) => c.id === container)) {
+      createdHere.current.delete(container);
+      return;
+    }
+    if (!createdHere.current.has(container)) {
+      setContainer("");
+      if (initialContainer === undefined) saveScanContainer(meId, "");
+    }
+  }, [containersLoaded, containers, container, initialContainer, meId]);
   /** Making a new box from Scan settings (Bryan, 23 Nov 2026: "I need the ability to add a new box"). */
   const [making, setMaking] = useState(false);
   /** Still making it: a box made after another place was chosen meanwhile isn't switched to (Codex review of #205). */
@@ -900,6 +961,12 @@ export function ScanToCollection({ containers, onClose }: { containers: Containe
    * out elsewhere meanwhile.
    */
   const unsure = useRef(new Set<string>());
+  /** Retire tracked row counts for rows no longer held by any active or pending session entry. */
+  const pruneRowTracking = (list: readonly Added[]) => {
+    const live = activeSessionRowKeys(list);
+    for (const k of rowSeen.current.keys()) if (!live.has(k)) rowSeen.current.delete(k);
+    for (const k of unsure.current) if (!live.has(k)) unsure.current.delete(k);
+  };
   const rowsOf = (name: string, container: string | null) =>
     api<CollectionItem[]>(`/api/collection?container=${encodeURIComponent(container ?? "none")}&q=${encodeURIComponent(name)}`);
   /**
@@ -938,6 +1005,7 @@ export function ScanToCollection({ containers, onClose }: { containers: Containe
     unsure.current.add(k);
   };
   const [reviewing, setReviewing] = useState(false);
+  const [recentOpen, setRecentOpen] = useState(false);
   const [error, setError] = useState<unknown>(null);
   /**
    * The collection's pages fetched again after the session's writes: once they go quiet, not after
@@ -950,7 +1018,12 @@ export function ScanToCollection({ containers, onClose }: { containers: Containe
   const refreshNow = () => {
     if (refreshTimer.current) clearTimeout(refreshTimer.current);
     refreshTimer.current = null;
-    void qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("collection") || q.queryKey[0] === "containers" });
+    void qc.invalidateQueries({
+      predicate: (q) => {
+        const key = String(q.queryKey[0]);
+        return (key.startsWith("collection") && key !== "collection-recent") || key === "containers";
+      },
+    });
   };
   const refresh = () => {
     if (refreshTimer.current) clearTimeout(refreshTimer.current);
@@ -970,26 +1043,31 @@ export function ScanToCollection({ containers, onClose }: { containers: Containe
     if (!a?.pending) return true;
     const { noteWrite, settled, touched } = await scanner();
     patch(key, (x) => (x.pending ? { ...x, pending: { ...x.pending, error: undefined } } : x));
-    try {
-      const res = a.pending.ops.length > 0 ? await api<{ applied: number; skipped_duplicates: number }>("/api/collection/ops", { method: "POST", json: a.pending.ops }) : null;
-      // A retry the server had already applied: the rows may have changed elsewhere since, so their
-      // counts can't be trusted now, and fixes to them are refused.
-      if (res && res.skipped_duplicates > 0)
-        for (const k of touched(a)) {
-          rowSeen.current.delete(k);
-          unsure.current.add(k);
-        }
-      else await Promise.all(noteWrite(rowSeen.current, a).map(learn));
-      patch(key, (x) => {
-        const done = settled(x);
-        return done.copies > 0 ? done : null;
-      });
-      refresh();
-      return true;
-    } catch (e) {
-      patch(key, (x) => (x.pending ? { ...x, pending: { ...x.pending, error: e instanceof Error ? e.message : String(e) } } : x));
-      return false;
-    }
+    const run = async (): Promise<boolean> => {
+      try {
+        const res = a.pending!.ops.length > 0 ? await api<{ applied: number; skipped_duplicates: number }>("/api/collection/ops", { method: "POST", json: a.pending!.ops }) : null;
+        // A retry the server had already applied: the rows may have changed elsewhere since, so their
+        // counts can't be trusted now, and fixes to them are refused.
+        if (res && res.skipped_duplicates > 0)
+          for (const k of touched(a)) {
+            rowSeen.current.delete(k);
+            unsure.current.add(k);
+          }
+        else await Promise.all(noteWrite(rowSeen.current, a).map(learn));
+        patch(key, (x) => {
+          const done = settled(x);
+          return done.copies > 0 ? done : null;
+        });
+        pruneRowTracking(listRef.current);
+        refresh();
+        return true;
+      } catch (e) {
+        patch(key, (x) => (x.pending ? { ...x, pending: { ...x.pending, error: e instanceof Error ? e.message : String(e) } } : x));
+        if (a.pending!.ops.length > 0) refresh();
+        return false;
+      }
+    };
+    return a.pending.ops.length > 0 ? trackRecentScansWrite(qc, run) : run();
   };
   /** Queue an entry's pending write (once: a second call while it waits does nothing). */
   const send = (key: string): Promise<boolean> => {
@@ -1248,6 +1326,7 @@ export function ScanToCollection({ containers, onClose }: { containers: Containe
     const kept = afterClear(listRef.current);
     const cleared = listRef.current.length - kept.length;
     put(kept);
+    pruneRowTracking(kept);
     setNotice(kept.length ? `Cleared ${plural(cleared, "card")}. ${plural(kept.length, "card")} not saved yet stay${kept.length === 1 ? "s" : ""} in the list.` : null);
   };
   /** Cards this session put somewhere other than the box chosen now, for "Move them here". */
@@ -1286,6 +1365,9 @@ export function ScanToCollection({ containers, onClose }: { containers: Containe
     for (const a of listRef.current) if (a.pending?.error) void send(a.key);
   };
 
+  /** Collection row keys held by the open scanner session (`session.ts` identity format). */
+  const activeRowKeys = useMemo(() => activeSessionRowKeys(added), [added]);
+
   // The finishes the found card's printing comes in (all three while none is found), and Proxy.
   const shownFinish: Finish = finish === "proxy" ? "proxy" : (pickFinish(printing, finish) as Finish);
   const finishOptions = [...finishesOf(printing), "proxy"];
@@ -1309,7 +1391,7 @@ export function ScanToCollection({ containers, onClose }: { containers: Containe
           onChange={(e) => {
             if (e.target.value === NEW_PLACE) return setMaking(true);
             setMaking(false);
-            setContainer(e.target.value);
+            chooseContainer(e.target.value);
           }}
         >
           <option value="">Not filed anywhere</option>
@@ -1318,7 +1400,7 @@ export function ScanToCollection({ containers, onClose }: { containers: Containe
         </select>
       </Field>
       {/* Made here, it's where the next cards go. */}
-      {making && <NewContainer kind="box" onClose={() => setMaking(false)} onCreated={(id) => makingRef.current && setContainer(id)} />}
+      {making && <NewContainer kind="box" onClose={() => setMaking(false)} onCreated={(id) => makingRef.current && chooseContainer(id, true)} />}
       {/* A box chosen after scanning into another: the cards so far can follow it. */}
       {elsewhere > 0 && (
         <div className="scan-clear">
@@ -1379,7 +1461,7 @@ export function ScanToCollection({ containers, onClose }: { containers: Containe
   // The card opened large from the scanner's strip (or the Added list); gone once removed.
   const { entry: openedEntry, open: setOpened, close: closeOpened } = useOpenedEntry(added);
   return (
-    <div className="scan-overlay">
+    <ScanOverlay label="Scan cards into your collection" onClose={close}>
       <Suspense fallback={<Loading padded>Starting the scanner…</Loading>}>
         <ScannerView
           onAccept={accept}
@@ -1388,11 +1470,12 @@ export function ScanToCollection({ containers, onClose }: { containers: Containe
           onClose={close}
           addedCount={added.reduce((n, a) => n + a.copies, 0)}
           onShowAdded={() => setReviewing(true)}
+          onShowRecent={() => setRecentOpen(true)}
           unsavedCount={added.filter((a) => a.pending?.error && a.pending.fix === null).length}
           autoAdd={keepAdding}
           closeups={closeups}
           askPrinting
-          paused={reviewing || closing || openedEntry != null}
+          paused={reviewing || recentOpen || closing || openedEntry != null}
           recentCards={added.map((a) => ({ key: a.key, name: a.name, set: a.set || undefined, number: a.number || undefined, finish: a.finish, copies: a.copies, prices: a.prices, image: a.image, oracleId: a.oracle_id, state: entryState(a), byPrice: a.byPrice }))}
           entryOf={(c) => filedAs.current.get(c)}
           onOpenCard={setOpened}
@@ -1417,7 +1500,34 @@ export function ScanToCollection({ containers, onClose }: { containers: Containe
               onRetry={retry}
               onClose={() => setReviewing(false)}
               onOpen={(a) => setOpened(a.key)}
-              actions={<MoveAllBar containers={containers} chosen={container} moving={moveProgress} notice={notice} count={added.reduce((n, a) => n + a.copies, 0)} onMove={(to) => void moveAll(to)} onClear={() => void clearList()} />}
+              actions={
+                <MoveAllBar
+                  containers={containers}
+                  chosen={container}
+                  moving={moveProgress}
+                  notice={notice}
+                  count={added.reduce((n, a) => n + a.copies, 0)}
+                  onMove={(to) => void moveAll(to)}
+                  onClear={() => void clearList()}
+                  onShowRecent={() => {
+                    setReviewing(false);
+                    setRecentOpen(true);
+                  }}
+                />
+              }
+            />
+          </Dialog>
+        )}
+        {recentOpen && (
+          <Dialog onClose={() => setRecentOpen(false)} label="Recent scans">
+            <RecentScans
+              containers={containers}
+              defaultTo={container}
+              onChooseFolder={(to) => chooseContainer(to, true)}
+              activeRowKeys={activeRowKeys}
+              getActiveRowKeys={() => activeSessionRowKeys(listRef.current)}
+              serializeWrite={enqueue}
+              onClose={() => setRecentOpen(false)}
             />
           </Dialog>
         )}
@@ -1440,7 +1550,7 @@ export function ScanToCollection({ containers, onClose }: { containers: Containe
           </Dialog>
         )}
       </Suspense>
-    </div>
+    </ScanOverlay>
   );
 }
 
@@ -1451,26 +1561,85 @@ export function ScanToCollection({ containers, onClose }: { containers: Containe
 /** "Moving 12 of 80…": a long move says how far it has got, so it doesn't look stuck. */
 const movingLabel = (p: { done: number; of: number }) => (p.of > 1 ? `Moving ${p.done + 1} of ${p.of}…` : "Moving…");
 
-function MoveAllBar({ containers, chosen, moving: progress, notice, count, onMove, onClear }: { containers: Container[]; chosen: string; moving: { done: number; of: number } | null; notice: string | null; count: number; onMove: (to: string | null) => void; onClear: () => void }) {
+export function MoveAllBar({
+  containers,
+  chosen,
+  moving: progress,
+  notice,
+  count,
+  onMove,
+  onClear,
+  onShowRecent,
+}: {
+  containers: Container[];
+  chosen: string;
+  moving: { done: number; of: number } | null;
+  notice: string | null;
+  count: number;
+  onMove: (to: string | null) => void;
+  onClear: () => void;
+  onShowRecent?: () => void;
+}) {
   const [to, setTo] = useState(chosen);
+  const [making, setMaking] = useState(false);
+  const makingRef = useRef(making);
+  makingRef.current = making;
   const moving = !!progress;
-  if (count === 0) return notice ? <p className="scan-note" role="status">{notice}</p> : null;
+  if (count === 0) {
+    return (
+      <>
+        {notice && <p className="scan-note" role="status">{notice}</p>}
+        {onShowRecent && (
+          <div className="scan-move-all">
+            <div className="row">
+              <Button size="small" variant="outline" onClick={onShowRecent}>
+                Earlier scans
+              </Button>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
   return (
     <div className="scan-move-all">
       <div className="row">
         <Field label="Move all to">
-          <select value={to} onChange={(e) => setTo(e.target.value)} disabled={moving}>
+          <select
+            value={making ? NEW_PLACE : to}
+            onChange={(e) => {
+              if (e.target.value === NEW_PLACE) return setMaking(true);
+              setMaking(false);
+              setTo(e.target.value);
+            }}
+            disabled={moving}
+          >
             <option value="">Not filed anywhere</option>
             {treeOrder(containers).map((c) => <option key={c.id} value={c.id}>{optionLabel(c, containers)}</option>)}
+            <option value={NEW_PLACE}>New box, binder or deck box…</option>
           </select>
         </Field>
-        <Button variant="primary" disabled={moving} onClick={() => onMove(to || null)}>
+        <Button variant="primary" disabled={moving || making} onClick={() => { if (!making) onMove(to || null); }}>
           {progress ? movingLabel(progress) : `Move ${plural(count, "card")}`}
         </Button>
         <Button variant="quiet" disabled={moving} onClick={onClear}>
           Clear the list
         </Button>
+        {onShowRecent && (
+          <Button variant="quiet" disabled={moving} onClick={onShowRecent}>
+            Earlier scans
+          </Button>
+        )}
       </div>
+      {making && (
+        <NewContainer
+          kind="box"
+          onClose={() => setMaking(false)}
+          onCreated={(id) => {
+            if (makingRef.current) setTo(id);
+          }}
+        />
+      )}
       <p className="dim small">Moves only the copies added here. Clearing starts the list again; the cards stay in your collection.</p>
       {notice && <p className="scan-note" role="status">{notice}</p>}
     </div>
@@ -1484,4 +1653,14 @@ function entryState(a: Added): RecentCard["state"] {
   if (!a.pending) return undefined;
   if (!a.pending.error) return "saving";
   return a.pending.fix ? "change-failed" : "failed";
+}
+
+function activeSessionRowKeys(list: readonly Added[]): Set<string> {
+  const keys = new Set<string>();
+  for (const a of list) {
+    if (a.copies > 0 && a.scryfall_id) keys.add(`${a.scryfall_id}|${a.finish}|${a.container ?? ""}`);
+    const fix = a.pending?.fix;
+    if (fix && fix.copies > 0) keys.add(`${fix.scryfall_id}|${fix.finish}|${(fix.container === undefined ? a.container : fix.container) ?? ""}`);
+  }
+  return keys;
 }

@@ -53,7 +53,7 @@ fancy-regex = "0.20.0"
 # image needs no ONNX runtime or Node. Pinned exactly: a model runtime's numerics are part of
 # the embeddings' meaning.
 tract-onnx = "=0.23.9"
-image = { version = "0.25.10", default-features = false, features = ["jpeg", "webp"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 half = "2.7"
 # The printing look's vectors (scan_look.rs) decode Scryfall's older JPEG pictures with
 # libjpeg-turbo's own code (MozJPEG's decoder, built from its vendored C sources by the cc crate;

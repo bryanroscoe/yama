@@ -216,7 +216,7 @@ async function until<T>(get: () => T | null | undefined, what: string, tries = 1
   console.log("chips seen", [...seen], document.querySelector(".scan-panel")?.textContent);
   throw new Error(`never saw ${what} (the chip said "${chip()}")`);
 }
-const chip = () => document.querySelector(".scan-chip")?.textContent ?? "";
+const chip = () => (document.querySelector('.scan-chip [role="status"]') ?? document.querySelector(".scan-chip"))?.textContent ?? "";
 const click = (el: Element) => act(async () => void (el as HTMLElement).click());
 
 describe("an MPC proxy's card back on the camera", { timeout: 20_000 }, () => {
@@ -240,6 +240,7 @@ describe("an MPC proxy's card back on the camera", { timeout: 20_000 }, () => {
     expect(chip()).toBe(MPC_BACK);
     expect(accepted).toEqual([]);
     expect(document.querySelector(".scan-info h3")).toBeNull();
+    expect(document.querySelector(".scan-chip .scan-chip-action")?.textContent).toBe("File as proxies");
     expect(document.body.textContent).toContain("File as proxies");
     // Turned over: the card is named as ever.
     cam.back = false;

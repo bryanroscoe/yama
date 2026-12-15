@@ -36,7 +36,8 @@ final class LiteRtEmbedder implements ArtReader {
     }
 
     static LiteRtEmbedder load(File file, String nativeLibDir) throws Exception {
-        int batch = batchOf(LiteRtRuntime.inputFloats(file, nativeLibDir, CROPS), LiteRtRuntime.inputFloats(file, nativeLibDir, CARD));
+        int[] sizes = LiteRtRuntime.inputFloats(file, nativeLibDir, CROPS, CARD);
+        int batch = batchOf(sizes[0], sizes[1]);
         int w = 260, h = 360;
         byte[] scene = CardWarp.pattern(w, h);
         float[] quad = { 5, 5, 255, 5, 255, 355, 5, 355 };

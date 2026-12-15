@@ -563,7 +563,7 @@ describe("the look timer's model", () => {
     const option = { id: "look-v1", label: "Look", note: "", file: "/scan-bundle/v/look.onnx", bytes: 9 } as ModelOption;
     expect(lookTimerModel(option, 3, "https://yama.ing", true)).toEqual({ type: "model", id: 3, url: "https://yama.ing/scan-bundle/v/look.onnx", bytes: 9, cache: false, gpu: true });
     expect(lookTimerModel(option, 4, "https://yama.ing", false).gpu).toBe(false);
-    // Nothing chosen (or no storage): the GPU is tried, the default.
-    expect(lookTimerModel(option, 5, "https://yama.ing").gpu).toBe(true);
+    // Nothing chosen (or no storage): WebGPU is opt-in, so CPU is the default.
+    expect(lookTimerModel(option, 5, "https://yama.ing").gpu).toBe(false);
   });
 });

@@ -720,8 +720,10 @@ pub async fn owner_uses(pool: &SqlitePool, owner: &str) -> anyhow::Result<Vec<Us
     Ok(out)
 }
 
-/// The printing a proxy of this card is filed as when its art alone names it: the newest English
-/// paper printing of the card (by its Oracle id, else its name). (scryfall id, set, number)
+/// The printing a proxy of this card is filed as when its art alone names it: an ordinary,
+/// black-bordered English paper printing of the card ahead of memorabilia (`30a`, `olgc`), promos
+/// (`pw26`), and reprint-list sets (`plst`, `mb2`), newest first (by its Oracle id, else its name).
+/// (scryfall id, set, number)
 async fn printing_for(pool: &SqlitePool, oracle: Option<&str>, name: &str) -> anyhow::Result<Option<(String, String, String)>> {
     let oracle = match oracle {
         Some(o) => Some(o.to_string()),
@@ -738,7 +740,27 @@ async fn printing_for(pool: &SqlitePool, oracle: Option<&str>, name: &str) -> an
     Ok(sqlx::query_as(
         "SELECT scryfall_id, set_code, collector_number FROM printings
           WHERE oracle_id = ? AND lang = 'en' AND IFNULL(digital, 0) = 0
-          ORDER BY IFNULL(released_at, '') DESC, set_code, collector_number LIMIT 1",
+          ORDER BY
+            CASE
+              WHEN set_type IN ('expansion', 'core', 'commander', 'draft_innovation', 'masters', 'starter', 'box', 'duel_deck', 'from_the_vault', 'spellbook', 'arsenal')
+                   AND set_code NOT IN ('plst', 'plist', 'mb1', 'mb2')
+                   AND (promo_types IS NULL OR promo_types = '' OR promo_types = '[]') THEN 0
+              WHEN (set_type IS NULL OR set_type = '')
+                   AND set_code NOT IN ('plst', 'plist', 'mb1', 'mb2')
+                   AND (promo_types IS NULL OR promo_types = '' OR promo_types = '[]') THEN 1
+              WHEN IFNULL(set_type, '') NOT IN ('memorabilia', 'promo', 'token', 'minigame', 'funny') THEN 2
+              WHEN set_type = 'promo' THEN 3
+              ELSE 4
+            END,
+            CASE
+              WHEN border_color = 'black' THEN 0
+              WHEN border_color IS NULL OR border_color = '' THEN 1
+              ELSE 2
+            END,
+            IFNULL(released_at, '') DESC,
+            set_code,
+            collector_number
+          LIMIT 1",
     )
     .bind(oracle)
     .fetch_optional(pool)
