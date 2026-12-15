@@ -1018,7 +1018,12 @@ export function ScanToCollection({
   const refreshNow = () => {
     if (refreshTimer.current) clearTimeout(refreshTimer.current);
     refreshTimer.current = null;
-    void qc.invalidateQueries({ predicate: (q) => String(q.queryKey[0]).startsWith("collection") || q.queryKey[0] === "containers" });
+    void qc.invalidateQueries({
+      predicate: (q) => {
+        const key = String(q.queryKey[0]);
+        return (key.startsWith("collection") && key !== "collection-recent") || key === "containers";
+      },
+    });
   };
   const refresh = () => {
     if (refreshTimer.current) clearTimeout(refreshTimer.current);

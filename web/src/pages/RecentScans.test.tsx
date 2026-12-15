@@ -19,6 +19,7 @@ const got = vi.hoisted(() => ({
   holdRecentFetch: null as Promise<void> | null,
   failRecentFetch: false,
   recentFetches: 0,
+  containerFetches: 0,
   made: [] as unknown[],
   recent: [] as RecentScan[],
   containers: [] as Container[],
@@ -65,7 +66,10 @@ vi.mock("../api", async (original) => ({
       got.containers = [...got.containers, made];
       return { id: "box-new" };
     }
-    if (path === "/api/containers") return got.containers;
+    if (path === "/api/containers") {
+      got.containerFetches += 1;
+      return got.containers;
+    }
     if (path === "/api/collection/ops" && init?.method === "POST") {
       const chunk = init.json as { op_id: string }[];
       got.sentOpIds.push(chunk.map((op) => op.op_id));
@@ -134,6 +138,7 @@ beforeEach(() => {
     holdRecentFetch: null,
     failRecentFetch: false,
     recentFetches: 0,
+    containerFetches: 0,
     made: [],
     collectionRows: [],
     containers: [{ id: "box-old", kind: "box", name: "Trade Binder", copies: 4 }],
@@ -1206,10 +1211,11 @@ describe("RecentScans and remembered scan folder", () => {
       expect(got.recentFetches).toBe(0);
       expect(client.getQueryState(["containers"])?.isInvalidated).toBe(false);
 
-      // Opening Recent scans inside the scanner reconciles once.
+      // Opening Recent scans inside the scanner reconciles once, and stays at one fetch past the 1.5 s scanner debounce.
       got.recent = [scan({ op_id: "op-sol-kept", add_op_id: "op-sol-kept", item_id: "row-sol-scanpage", scryfall_id: "p-sol", name: "Sol Ring", container_id: null })];
       act(() => props.onShowRecent!());
       await until(() => document.querySelector(".recent-row")?.textContent?.includes("Sol Ring"), "in-scanner Recent scans loaded");
+      await wait(1650);
       expect(got.recentFetches).toBe(1);
 
       act(() => document.querySelector<HTMLButtonElement>(".recent-scans button.dialog-close")!.click());
@@ -1222,15 +1228,17 @@ describe("RecentScans and remembered scan folder", () => {
       await act(async () => void (await props.onAccept!(cand3, 1, false)));
       expect(got.recentFetches).toBe(1);
 
-      // Closing the camera mounts page-level RecentScans, which reconciles once with the latest history.
+      // Closing the camera mounts page-level RecentScans and flushes the debounce with one container GET and one recent GET.
       got.recent = [
         scan({ op_id: "op-arc", add_op_id: "op-arc", item_id: "row-arc-scanpage", scryfall_id: "p-arc", name: "Arcane Signet", applied_at: "2026-12-14T21:05:00Z", container_id: null }),
         scan({ op_id: "op-sol-kept", add_op_id: "op-sol-kept", item_id: "row-sol-scanpage", scryfall_id: "p-sol", name: "Sol Ring", applied_at: "2026-12-14T21:00:00Z", container_id: null }),
       ];
+      const containersBeforeClose = got.containerFetches;
       act(() => props.onClose!());
       await until(() => document.querySelector(".recent-scans")?.textContent?.includes("Arcane Signet"), "page RecentScans loaded after camera close");
-      await wait(30);
+      await wait(50);
       expect(got.recentFetches).toBe(2);
+      expect(got.containerFetches).toBe(containersBeforeClose + 1);
     } finally {
       got.collectionRows = prevRows;
       got.recent = prevRecent;

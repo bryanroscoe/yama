@@ -27,6 +27,7 @@ interface ReconcileSnapshot {
 interface ReconcileStore extends ReconcileSnapshot {
   seq: number;
   activeMoves: number;
+  needsOtherInvalidation: boolean;
   controller: AbortController | null;
   listeners: Set<() => void>;
 }
@@ -46,6 +47,7 @@ function storeFor(qc: QueryClient): ReconcileStore {
       gen: 0,
       seq: 0,
       activeMoves: 0,
+      needsOtherInvalidation: false,
       controller: null,
       listeners: new Set(),
     };
@@ -96,7 +98,10 @@ async function reconcileStore(qc: QueryClient): Promise<boolean> {
   notify(store);
   try {
     await qc.cancelQueries({ queryKey: RECENT_QUERY_KEY, exact: true });
-    void invalidateOtherCollection(qc);
+    if (store.needsOtherInvalidation) {
+      store.needsOtherInvalidation = false;
+      void invalidateOtherCollection(qc);
+    }
     if (store.seq !== runId || store.activeMoves > 0 || controller.signal.aborted) return false;
     // Fetch directly on the store's own signal so unmounting the last observer (or Strict Mode)
     // cannot abort the request and let fetchQuery resolve with restored stale cache data.
@@ -421,6 +426,7 @@ export function RecentScans({
           await api("/api/collection/ops", { method: "POST", json: state.batch.chunks[i] });
           state.sentChunks = i + 1;
         }
+        store.needsOtherInvalidation = false;
         void invalidateOtherCollection(qc);
       });
       if (state.batch.copies === 0) {
@@ -446,6 +452,7 @@ export function RecentScans({
     } catch (e) {
       releaseMove();
       if (state.attempted || state.sentChunks > 0) {
+        store.needsOtherInvalidation = true;
         if (mountedRef.current && !state.discarded) {
           store.needs = true;
           store.owner = instanceId.current;
