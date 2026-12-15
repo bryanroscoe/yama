@@ -1244,4 +1244,51 @@ describe("RecentScans and remembered scan folder", () => {
       got.recent = prevRecent;
     }
   });
+
+  it("refreshes collection and container caches when closing after an ambiguous scanner POST failure", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const prevRecent = got.recent;
+    const cand = { name: "Sol Ring", set: "cmd", number: "200", scryfall_id: "p-sol", oracle_id: "o-sol", finishes: ["nonfoil"], confidence: 1, method: "art" as const };
+    client.setQueryData(["collection", "all"], []);
+
+    try {
+      const router = createMemoryRouter([
+        {
+          path: "/",
+          element: (
+            <QueryClientProvider client={client}>
+              <ScanPage />
+            </QueryClientProvider>
+          ),
+        },
+        { path: "/decks", element: <div /> },
+        { path: "/collection", element: <div /> },
+      ]);
+      act(() => root.render(<RouterProvider router={router} />));
+      const props = await until(() => got.props, "ScanPage scanner mounted");
+      await until(() => client.getQueryState(["containers"])?.status === "success", "containers loaded on /scan");
+      const containersBefore = got.containerFetches;
+
+      got.failNextOp = true;
+      await act(async () => void (await props.onAccept!(cand, 1, false)));
+      expect(got.recentFetches).toBe(0);
+      expect(client.getQueryState(["containers"])?.isInvalidated).toBe(false);
+
+      act(() => props.onClose!());
+      const closeWithoutSaving = await until(
+        () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Close without saving"),
+        "Close without saving button",
+      );
+      await act(async () => closeWithoutSaving.click());
+
+      await until(() => document.querySelector(".recent-scans")?.textContent?.includes("Sol Ring"), "page RecentScans rendered after closing");
+      await wait(50);
+      expect(client.getQueryState(["collection", "all"])?.isInvalidated).toBe(true);
+      expect(got.containerFetches).toBe(containersBefore + 1);
+      expect(got.recentFetches).toBe(1);
+    } finally {
+      got.failNextOp = false;
+      got.recent = prevRecent;
+    }
+  });
 });

@@ -1063,6 +1063,7 @@ export function ScanToCollection({
         return true;
       } catch (e) {
         patch(key, (x) => (x.pending ? { ...x, pending: { ...x.pending, error: e instanceof Error ? e.message : String(e) } } : x));
+        if (a.pending!.ops.length > 0) refresh();
         return false;
       }
     };
