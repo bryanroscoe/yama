@@ -42,7 +42,7 @@ import { savedScanContainer, saveScanContainer } from "../scanner/recentScans";
 import { useOpenedEntry } from "../scanner/opened";
 import { unlockSound } from "../sound";
 import { useDebounced } from "../useDebounced";
-import { RecentScans } from "./RecentScans";
+import { RecentScans, trackRecentScansWrite } from "./RecentScans";
 // The scan choices and their notes, shown here outside the scanner too.
 import "../scanner/scanner.css";
 import { priceSource, shortDate, count, plural, usdWhole, treatmentLabel, finishName, finishesOf, pickFinish } from "@yama/core";
@@ -959,6 +959,12 @@ export function ScanToCollection({
    * out elsewhere meanwhile.
    */
   const unsure = useRef(new Set<string>());
+  /** Retire tracked row counts for rows no longer held by any active or pending session entry. */
+  const pruneRowTracking = (list: readonly Added[]) => {
+    const live = activeSessionRowKeys(list);
+    for (const k of rowSeen.current.keys()) if (!live.has(k)) rowSeen.current.delete(k);
+    for (const k of unsure.current) if (!live.has(k)) unsure.current.delete(k);
+  };
   const rowsOf = (name: string, container: string | null) =>
     api<CollectionItem[]>(`/api/collection?container=${encodeURIComponent(container ?? "none")}&q=${encodeURIComponent(name)}`);
   /**
@@ -1030,26 +1036,30 @@ export function ScanToCollection({
     if (!a?.pending) return true;
     const { noteWrite, settled, touched } = await scanner();
     patch(key, (x) => (x.pending ? { ...x, pending: { ...x.pending, error: undefined } } : x));
-    try {
-      const res = a.pending.ops.length > 0 ? await api<{ applied: number; skipped_duplicates: number }>("/api/collection/ops", { method: "POST", json: a.pending.ops }) : null;
-      // A retry the server had already applied: the rows may have changed elsewhere since, so their
-      // counts can't be trusted now, and fixes to them are refused.
-      if (res && res.skipped_duplicates > 0)
-        for (const k of touched(a)) {
-          rowSeen.current.delete(k);
-          unsure.current.add(k);
-        }
-      else await Promise.all(noteWrite(rowSeen.current, a).map(learn));
-      patch(key, (x) => {
-        const done = settled(x);
-        return done.copies > 0 ? done : null;
-      });
-      refresh();
-      return true;
-    } catch (e) {
-      patch(key, (x) => (x.pending ? { ...x, pending: { ...x.pending, error: e instanceof Error ? e.message : String(e) } } : x));
-      return false;
-    }
+    const run = async (): Promise<boolean> => {
+      try {
+        const res = a.pending!.ops.length > 0 ? await api<{ applied: number; skipped_duplicates: number }>("/api/collection/ops", { method: "POST", json: a.pending!.ops }) : null;
+        // A retry the server had already applied: the rows may have changed elsewhere since, so their
+        // counts can't be trusted now, and fixes to them are refused.
+        if (res && res.skipped_duplicates > 0)
+          for (const k of touched(a)) {
+            rowSeen.current.delete(k);
+            unsure.current.add(k);
+          }
+        else await Promise.all(noteWrite(rowSeen.current, a).map(learn));
+        patch(key, (x) => {
+          const done = settled(x);
+          return done.copies > 0 ? done : null;
+        });
+        pruneRowTracking(listRef.current);
+        refresh();
+        return true;
+      } catch (e) {
+        patch(key, (x) => (x.pending ? { ...x, pending: { ...x.pending, error: e instanceof Error ? e.message : String(e) } } : x));
+        return false;
+      }
+    };
+    return a.pending.ops.length > 0 ? trackRecentScansWrite(qc, run) : run();
   };
   /** Queue an entry's pending write (once: a second call while it waits does nothing). */
   const send = (key: string): Promise<boolean> => {
@@ -1308,6 +1318,7 @@ export function ScanToCollection({
     const kept = afterClear(listRef.current);
     const cleared = listRef.current.length - kept.length;
     put(kept);
+    pruneRowTracking(kept);
     setNotice(kept.length ? `Cleared ${plural(cleared, "card")}. ${plural(kept.length, "card")} not saved yet stay${kept.length === 1 ? "s" : ""} in the list.` : null);
   };
   /** Cards this session put somewhere other than the box chosen now, for "Move them here". */

@@ -122,6 +122,38 @@ async function reconcileStore(qc: QueryClient): Promise<boolean> {
   }
 }
 
+/**
+ * Wraps a collection write outside `RecentScans` (such as `ScanToCollection.write`) so recent
+ * history is marked stale before the write starts, any refresh waits for the write to settle,
+ * and no move can act on pre-write cached rows during the scanner's debounced invalidation.
+ */
+export async function trackRecentScansWrite<T>(qc: QueryClient, job: () => Promise<T>): Promise<T> {
+  const store = storeFor(qc);
+  store.activeMoves += 1;
+  store.moving = true;
+  store.seq += 1;
+  store.controller?.abort();
+  store.controller = null;
+  store.needs = true;
+  store.owner = null;
+  store.reconciling = false;
+  store.error = null;
+  notify(store);
+  try {
+    return await job();
+  } finally {
+    store.activeMoves = Math.max(0, store.activeMoves - 1);
+    store.moving = store.activeMoves > 0;
+    store.needs = true;
+    store.owner = null;
+    if (store.activeMoves === 0 && store.listeners.size > 0) {
+      void reconcileStore(qc);
+    } else {
+      notify(store);
+    }
+  }
+}
+
 function pricedUsd(item: RecentScan): string | null {
   if (item.proxy || item.unit_price_usd == null || !Number.isFinite(item.unit_price_usd)) return null;
   return usd(item.unit_price_usd);
@@ -134,8 +166,8 @@ function folderSummary(items: readonly RecentScan[], containers: Container[]): s
 }
 
 function finishSummary(item: RecentScan): string {
-  if (item.proxy) return "proxy";
-  return [treatmentLabel(item, item.finish), item.finish === "nonfoil" ? "regular" : item.finish].filter(Boolean).join(", ");
+  const finish = item.finish === "nonfoil" ? "regular" : item.finish;
+  return [treatmentLabel(item, item.finish), finish, item.proxy ? "proxy" : null].filter(Boolean).join(", ");
 }
 
 /** Row key matching `scanner/session.ts` (`findRow` + `identity`) so open-session rows stay exclusive to `Review all`. */
@@ -182,11 +214,13 @@ export function RecentScans({
   const recent = useQuery({
     queryKey: RECENT_QUERY_KEY,
     queryFn: fetchRecentScans,
-    refetchOnMount: store.needs ? false : true,
+    enabled: !syncState.needs,
+    staleTime: Infinity,
+    refetchOnMount: "always",
   });
 
   useEffect(() => {
-    if (store.needs && store.owner === null && !store.reconciling) {
+    if (store.needs && store.owner === null && !store.reconciling && store.activeMoves === 0) {
       void reconcileStore(qc);
     }
   }, [qc, store]);
@@ -450,10 +484,10 @@ export function RecentScans({
                 : undefined
         }
       />
-      {recent.isPending && items.length === 0 ? (
+      {(recent.isLoading || syncState.reconciling) && items.length === 0 ? (
         <Loading>Loading recent scans…</Loading>
       ) : items.length === 0 ? (
-        <EmptyState variant="compact">No recent scans found yet.</EmptyState>
+        syncState.error || recent.error ? null : <EmptyState variant="compact">No recent scans found yet.</EmptyState>
       ) : (
         <>
           <div className="recent-move-bar stack">
