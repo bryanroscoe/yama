@@ -96,13 +96,13 @@ async function reconcileStore(qc: QueryClient): Promise<boolean> {
   notify(store);
   try {
     await qc.cancelQueries({ queryKey: RECENT_QUERY_KEY, exact: true });
+    void invalidateOtherCollection(qc);
     if (store.seq !== runId || store.activeMoves > 0 || controller.signal.aborted) return false;
     // Fetch directly on the store's own signal so unmounting the last observer (or Strict Mode)
     // cannot abort the request and let fetchQuery resolve with restored stale cache data.
     const fresh = await fetchRecentScans({ signal: controller.signal });
     if (store.seq !== runId || store.activeMoves > 0 || controller.signal.aborted) return false;
     qc.setQueryData(RECENT_QUERY_KEY, fresh);
-    void invalidateOtherCollection(qc);
     store.controller = null;
     store.needs = false;
     store.owner = null;
@@ -138,19 +138,29 @@ function finishSummary(item: RecentScan): string {
   return [treatmentLabel(item, item.finish), item.finish === "nonfoil" ? "regular" : item.finish].filter(Boolean).join(", ");
 }
 
+/** Row key matching `scanner/session.ts` (`findRow` + `identity`) so open-session rows stay exclusive to `Review all`. */
+export function scannerRowKey(item: RecentScan): string | null {
+  if (item.condition !== "NM" || item.lang !== "en" || item.altered || item.signed || item.misprint) return null;
+  if (item.proxy) return item.finish === "nonfoil" ? `${item.scryfall_id}|proxy|${item.container_id ?? ""}` : null;
+  if (item.finish !== "nonfoil" && item.finish !== "foil" && item.finish !== "etched") return null;
+  return `${item.scryfall_id}|${item.finish}|${item.container_id ?? ""}`;
+}
+
 export function RecentScans({
   containers,
   defaultTo = "",
   onChooseFolder,
-  onMoved,
-  onMoveUncertain,
+  activeRowKeys,
+  getActiveRowKeys,
+  serializeWrite,
   onClose,
 }: {
   containers: Container[];
   defaultTo?: string;
   onChooseFolder?: (id: string) => void;
-  onMoved?: (moved: readonly RecentScan[], dest: string | null, uncertain: boolean) => void;
-  onMoveUncertain?: (attempted: readonly RecentScan[], dest: string | null) => void;
+  activeRowKeys?: ReadonlySet<string>;
+  getActiveRowKeys?: () => ReadonlySet<string>;
+  serializeWrite?: <T>(job: () => Promise<T>) => Promise<T>;
   onClose?: () => void;
 }) {
   const qc = useQueryClient();
@@ -213,12 +223,11 @@ export function RecentScans({
     key: string;
     gen: number;
     dest: string | null;
+    items: RecentScan[];
     batch: ReturnType<typeof planRecentMove>;
-    movedItems: RecentScan[];
     sentChunks: number;
     attempted: boolean;
     discarded: boolean;
-    hadDuplicate: boolean;
   } | null>(null);
 
   const reconcile = () => {
@@ -268,9 +277,15 @@ export function RecentScans({
     };
   }, [qc, store]);
 
-  // Drop selections that no longer appear in the latest list.
-  const validIds = useMemo(() => new Set(items.map((x) => x.op_id)), [items]);
-  const chosenItems = useMemo(() => items.filter((x) => selected.has(x.op_id)), [items, selected]);
+  const isInActiveSession = (item: RecentScan, keys: ReadonlySet<string> | undefined = activeRowKeys): boolean => {
+    if (!keys || keys.size === 0) return false;
+    const key = scannerRowKey(item);
+    return key !== null && keys.has(key);
+  };
+
+  // Drop selections that no longer appear in the latest list or belong to the open scanner session.
+  const validIds = useMemo(() => new Set(items.filter((x) => !isInActiveSession(x)).map((x) => x.op_id)), [items, activeRowKeys]);
+  const chosenItems = useMemo(() => items.filter((x) => selected.has(x.op_id) && !isInActiveSession(x)), [items, selected, activeRowKeys]);
   const chosenCopies = useMemo(() => chosenItems.reduce((n, x) => n + x.qty, 0), [chosenItems]);
   const dest = to || null;
   const intentKey = useMemo(
@@ -291,24 +306,26 @@ export function RecentScans({
   const blockedByReconcile = syncState.needs && !canRetryPending;
   const locked = moving || syncState.moving || syncState.reconciling;
 
-  const toggleItem = (opId: string) => {
-    if (locked) return;
+  const toggleItem = (item: RecentScan) => {
+    if (locked || isInActiveSession(item)) return;
     discardPendingMove();
     setSelected((prev) => {
       const next = new Set(prev);
-      if (next.has(opId)) next.delete(opId);
-      else next.add(opId);
+      if (next.has(item.op_id)) next.delete(item.op_id);
+      else next.add(item.op_id);
       return next;
     });
   };
 
   const toggleSession = (sessionItems: readonly RecentScan[]) => {
     if (locked) return;
+    const movable = sessionItems.filter((x) => !isInActiveSession(x));
+    if (movable.length === 0) return;
     discardPendingMove();
-    const allChosen = sessionItems.every((x) => selected.has(x.op_id) && validIds.has(x.op_id));
+    const allChosen = movable.every((x) => selected.has(x.op_id) && validIds.has(x.op_id));
     setSelected((prev) => {
       const next = new Set(prev);
-      for (const x of sessionItems) {
+      for (const x of movable) {
         if (allChosen) next.delete(x.op_id);
         else next.add(x.op_id);
       }
@@ -343,15 +360,35 @@ export function RecentScans({
             key: intentKey,
             gen: store.gen,
             dest,
+            items: chosenItems,
             batch: planRecentMove(chosenItems, dest, () => crypto.randomUUID()),
-            movedItems: chosenItems.filter((x) => (x.container_id ?? null) !== dest),
             sentChunks: 0,
             attempted: false,
             discarded: false,
-            hadDuplicate: false,
           };
     pendingMove.current = state;
+    const runWrite = serializeWrite ?? (<T,>(job: () => Promise<T>) => job());
     try {
+      await runWrite(async () => {
+        if (state.sentChunks === 0) {
+          const liveKeys = getActiveRowKeys?.() ?? activeRowKeys;
+          if (state.items.some((x) => isInActiveSession(x, liveKeys))) {
+            pendingMove.current = null;
+            throw new Error("One of those cards is in your open scan session. Move it in Review all.");
+          }
+        }
+        if (state.batch.copies === 0) return;
+        for (let i = state.sentChunks; i < state.batch.chunks.length; i += 1) {
+          state.attempted = true;
+          store.needs = true;
+          store.owner = instanceId.current;
+          store.error = null;
+          notify(store);
+          await api("/api/collection/ops", { method: "POST", json: state.batch.chunks[i] });
+          state.sentChunks = i + 1;
+        }
+        void invalidateOtherCollection(qc);
+      });
       if (state.batch.copies === 0) {
         pendingMove.current = null;
         if (mountedRef.current) {
@@ -361,19 +398,8 @@ export function RecentScans({
         }
         return;
       }
-      for (let i = state.sentChunks; i < state.batch.chunks.length; i += 1) {
-        state.attempted = true;
-        store.needs = true;
-        store.owner = instanceId.current;
-        store.error = null;
-        notify(store);
-        const res = await api<{ applied?: number; skipped_duplicates?: number }>("/api/collection/ops", { method: "POST", json: state.batch.chunks[i] });
-        if ((res?.skipped_duplicates ?? 0) > 0) state.hadDuplicate = true;
-        state.sentChunks = i + 1;
-      }
       pendingMove.current = null;
       releaseMove();
-      onMoved?.(state.movedItems, dest, state.hadDuplicate);
       store.needs = true;
       store.owner = null;
       notify(store);
@@ -386,7 +412,6 @@ export function RecentScans({
     } catch (e) {
       releaseMove();
       if (state.attempted || state.sentChunks > 0) {
-        onMoveUncertain?.(state.movedItems, dest);
         if (mountedRef.current && !state.discarded) {
           store.needs = true;
           store.owner = instanceId.current;
@@ -485,7 +510,8 @@ export function RecentScans({
 
           <div className="recent-sessions stack">
             {sessions.map((session) => {
-              const allChosen = session.items.every((x) => selected.has(x.op_id));
+              const movable = session.items.filter((x) => !isInActiveSession(x));
+              const allChosen = movable.length > 0 && movable.every((x) => selected.has(x.op_id));
               return (
                 <section key={session.id} className="recent-session stack" aria-label={`Scan session ${fmtWhen(session.endedAt)}`}>
                   <div className="recent-session-head">
@@ -495,23 +521,26 @@ export function RecentScans({
                         {plural(session.copies, "card")}, {folderSummary(session.items, containers)}
                       </span>
                     </div>
-                    <Button size="small" variant="quiet" disabled={locked} onClick={() => toggleSession(session.items)}>
+                    <Button size="small" variant="quiet" disabled={locked || movable.length === 0} onClick={() => toggleSession(session.items)}>
                       {allChosen ? "Deselect" : "Select all"}
                     </Button>
                   </div>
                   <ul className="recent-list">
                     {session.items.map((item) => {
+                      const inSession = isInActiveSession(item);
+                      const displayName = item.printed_name?.trim() || item.name || item.scryfall_id;
                       const place = placeLabel(item.container_id ?? "", containers) ?? item.container_name ?? "Not filed anywhere";
                       const price = pricedUsd(item);
                       return (
                         <li key={item.op_id} className="recent-row">
                           <label className="recent-row-pick">
-                            <input type="checkbox" checked={selected.has(item.op_id)} disabled={locked} onChange={() => toggleItem(item.op_id)} />
+                            <input type="checkbox" checked={!inSession && selected.has(item.op_id)} disabled={locked || inSession} onChange={() => toggleItem(item)} />
                             <CardThumb className="scan-added-thumb" src={item.image_small} fallback={<span className="scan-added-thumb card-fallback" aria-hidden="true" />} />
                             <span className="recent-row-info">
                               <strong>
-                                {item.name ?? item.scryfall_id}
+                                {displayName}
                                 {item.qty > 1 ? ` ×${item.qty}` : ""}
+                                {item.name && displayName !== item.name ? <span className="dim small"> ({item.name})</span> : null}
                               </strong>
                               <span className="dim small">
                                 {item.set_code ? `${item.set_code.toUpperCase()} #${item.collector_number ?? ""}` : item.scryfall_id}
@@ -531,7 +560,7 @@ export function RecentScans({
                                   ""
                                 )}
                               </span>
-                              <span className="recent-place small">{place}</span>
+                              <span className="recent-place small">{place}{inSession ? " — in this scan session, move in Review all" : ""}</span>
                             </span>
                           </label>
                         </li>

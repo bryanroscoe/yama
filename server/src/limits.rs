@@ -49,6 +49,11 @@ pub const MCP_CALLS_PER_DAY: usize = 200;
 /// Adds and removes on one account's wish list in ten minutes: room to add a whole deck's
 /// missing cards one press at a time, twice over.
 pub const WISH_WRITES: usize = 240;
+/// Recent collection scan lookups (`GET /api/collection/recent`), per account per minute,
+/// and how many may run at the same time per account and across the whole server.
+pub const COLLECTION_RECENT_PER_MINUTE: usize = 60;
+pub const COLLECTION_RECENT_PER_USER: usize = 2;
+pub const COLLECTION_RECENT_GLOBAL: usize = 4;
 const SWEEP_AT: usize = 10_000;
 
 /// A sliding-window counter: at most `max` hits per key in any `window`. A refused hit isn't
@@ -145,6 +150,60 @@ impl RateLimiter {
     }
 }
 
+/// Bounds how many expensive reads run at the same time — per key and across the whole server —
+/// using a short sync lock and an RAII permit that releases on drop (including early cancellation
+/// or panic).
+pub struct InFlightGate {
+    what: &'static str,
+    per_key: usize,
+    global: usize,
+    state: Mutex<InFlightState>,
+}
+
+#[derive(Default)]
+struct InFlightState {
+    total: usize,
+    by_key: HashMap<String, usize>,
+}
+
+pub struct InFlightPermit<'a> {
+    gate: &'a InFlightGate,
+    key: String,
+}
+
+impl Drop for InFlightPermit<'_> {
+    fn drop(&mut self) {
+        let mut s = self.gate.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.total = s.total.saturating_sub(1);
+        if let Some(n) = s.by_key.get_mut(&self.key) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                s.by_key.remove(&self.key);
+            }
+        }
+    }
+}
+
+impl InFlightGate {
+    pub fn new(what: &'static str, per_key: usize, global: usize) -> Self {
+        Self { what, per_key, global, state: Mutex::new(InFlightState::default()) }
+    }
+
+    pub fn try_enter(&self, key: &str) -> AppResult<InFlightPermit<'_>> {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mine = s.by_key.get(key).copied().unwrap_or(0);
+        if mine >= self.per_key || s.total >= self.global {
+            return Err(AppError::TooManyRequests {
+                message: format!("Too many {} at once. Try again in a moment.", self.what),
+                retry_after: 1,
+            });
+        }
+        s.total += 1;
+        *s.by_key.entry(key.to_string()).or_insert(0) += 1;
+        Ok(InFlightPermit { gate: self, key: key.to_string() })
+    }
+}
+
 pub(crate) fn wait_text(wait: Duration) -> String {
     match wait.as_secs() {
         0..=59 => "under a minute".into(),
@@ -204,6 +263,10 @@ pub struct Limits {
     /// Collection changes (batches of ops, and making, renaming and deleting containers), per
     /// account. A scanning session sends a batch per card, so this allows one a second.
     pub collection_writes: RateLimiter,
+    /// Recent scan history reads (`GET /api/collection/recent`), per account.
+    pub collection_recent: RateLimiter,
+    /// Concurrent recent scan history replays, per account and server-wide.
+    pub collection_recent_in_flight: InFlightGate,
     /// Checklist ticks (checklists.rs), per account: batches from a device's outbox, one a second.
     pub checklist_marks: RateLimiter,
     /// Scan photos kept for improving the scanner (scan_samples.rs), per account: one per card the
@@ -305,6 +368,8 @@ impl Default for Limits {
             imports: RateLimiter::new("imports", 60, 60 * MINUTE),
             collection_previews: RateLimiter::new("import previews", 200, 60 * MINUTE),
             collection_writes: RateLimiter::new("collection changes", 600, 10 * MINUTE),
+            collection_recent: RateLimiter::new("recent scan lookups", COLLECTION_RECENT_PER_MINUTE, MINUTE),
+            collection_recent_in_flight: InFlightGate::new("recent scan lookups", COLLECTION_RECENT_PER_USER, COLLECTION_RECENT_GLOBAL),
             checklist_marks: RateLimiter::new("checklist ticks", 600, 10 * MINUTE),
             scan_samples: RateLimiter::new("scan photos", 600, 10 * MINUTE),
             scan_diagnostics: RateLimiter::new("scanner diagnostics", 200, 60 * MINUTE),
@@ -593,5 +658,46 @@ mod tests {
         let old = RateLimiter::new("tries", 3, Duration::ZERO);
         old.record("a");
         assert_eq!(old.used("a"), 0);
+    }
+
+    #[test]
+    fn in_flight_gate_bounds_per_key_and_global_and_releases_on_drop() {
+        let gate = InFlightGate::new("recent scan lookups", 2, 4);
+        let a1 = gate.try_enter("a").expect("a #1");
+        let a2 = gate.try_enter("a").expect("a #2");
+        assert!(matches!(gate.try_enter("a"), Err(AppError::TooManyRequests { retry_after: 1, .. })));
+
+        let b1 = gate.try_enter("b").expect("b #1");
+        let b2 = gate.try_enter("b").expect("b #2");
+        assert!(matches!(gate.try_enter("c"), Err(AppError::TooManyRequests { retry_after: 1, .. })));
+
+        drop(a1);
+        let c1 = gate.try_enter("c").expect("c #1 after a drops one");
+        assert!(matches!(gate.try_enter("c"), Err(AppError::TooManyRequests { retry_after: 1, .. })));
+
+        drop((a2, b1, b2, c1));
+        let s = gate.state.lock().unwrap();
+        assert_eq!(s.total, 0);
+        assert!(s.by_key.is_empty());
+    }
+
+    #[tokio::test]
+    async fn recent_collection_reads_are_rate_limited_per_account() {
+        use crate::testutil::{app, send, user};
+        use axum::http::{Method, StatusCode};
+
+        let (app, pool) = app().await;
+        let (_, token) = user(&pool, "pat@example.com").await;
+        let (_, other) = user(&pool, "sam@example.com").await;
+
+        for _ in 0..COLLECTION_RECENT_PER_MINUTE {
+            let (status, body) = send(&app, Method::GET, "/api/collection/recent", Some(&token), None).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+        let (status, _) = send(&app, Method::GET, "/api/collection/recent", Some(&token), None).await;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+
+        let (status, body) = send(&app, Method::GET, "/api/collection/recent", Some(&other), None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
     }
 }

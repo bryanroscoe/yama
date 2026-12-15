@@ -502,6 +502,7 @@ export interface RecentScan {
   scryfall_id: string;
   oracle_id: string | null;
   name: string | null;
+  printed_name?: string | null;
   set_code: string | null;
   set_name: string | null;
   collector_number: string | null;

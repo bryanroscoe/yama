@@ -17,7 +17,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { exportLink } from "../download";
-import { api, API_BASE, ApiError, placeName, type CollectionItem, type CollectionSummary, type Container, type DeckSummary, type Printing, type RecentScan } from "../api";
+import { api, API_BASE, ApiError, placeName, type CollectionItem, type CollectionSummary, type Container, type DeckSummary, type Printing } from "../api";
 import { ArtPanel, artCredits } from "../components/ArtPanel";
 import { ActionBar, BackLink, Button, ButtonLink, CardImage, CardThumb, Details, Dialog, EmptyState, ErrorText, Field, Loading, PageHeader, ScanOverlay, Segmented, Tag } from "../components/ui";
 import "./collection.css";
@@ -1070,10 +1070,8 @@ export function ScanToCollection({
     // comes that way, else regular (Etched too).
     const want: Finish = finish === "proxy" ? "proxy" : (c.finish ?? finish);
     const filed: Finish = want === "proxy" ? "proxy" : (pickFinish({ finishes: c.finishes }, want) as Finish);
-    const opId = crypto.randomUUID();
     const entry: Added = {
       key: crypto.randomUUID(),
-      addOpId: opId,
       name: c.name,
       scryfall_id: c.scryfall_id,
       oracle_id: c.oracle_id,
@@ -1088,7 +1086,7 @@ export function ScanToCollection({
       auto,
       prices: c.prices ?? null,
       byPrice: c.byPrice,
-      pending: { ops: [addOp(c.scryfall_id, copies, filed, box, opId)], fix: null },
+      pending: { ops: [addOp(c.scryfall_id, copies, filed, box, crypto.randomUUID())], fix: null },
     };
     put([entry, ...listRef.current]);
     filedAs.current.set(c, entry.key);
@@ -1146,10 +1144,8 @@ export function ScanToCollection({
     // (Or the finish its sheen says, scanner/foil.ts, when the one chosen was regular.)
     const wanted = a.wanted === "proxy" ? "proxy" : (c.finish ?? a.wanted ?? "nonfoil");
     const filed: Finish = wanted === "proxy" ? "proxy" : (pickFinish({ finishes: c.finishes }, wanted) as Finish);
-    const opId = crypto.randomUUID();
     patch(key, (x) => ({
       ...x,
-      addOpId: opId,
       later: undefined,
       name: c.name,
       scryfall_id: c.scryfall_id!,
@@ -1162,7 +1158,7 @@ export function ScanToCollection({
       treatment: c.treatment,
       prices: c.prices ?? null,
       byPrice: c.byPrice,
-      pending: { ops: [addOp(c.scryfall_id!, x.copies, filed, x.container, opId)], fix: null },
+      pending: { ops: [addOp(c.scryfall_id!, x.copies, filed, x.container, crypto.randomUUID())], fix: null },
     }));
     filedAs.current.set(c, key);
     const ok = await send(key);
@@ -1350,68 +1346,8 @@ export function ScanToCollection({
     for (const a of listRef.current) if (a.pending?.error) void send(a.key);
   };
 
-  const scanFinishOf = (m: RecentScan): Finish | null => {
-    if (m.condition !== "NM" || m.lang !== "en" || m.altered || m.signed || m.misprint) return null;
-    if (m.proxy) return "proxy";
-    return m.finish === "nonfoil" || m.finish === "foil" || m.finish === "etched" ? m.finish : null;
-  };
-
-  /** Keeps active session entries and `rowSeen` aligned when RecentScans moves cards behind an open scanner. */
-  const markRecentUncertain = (attempted: readonly RecentScan[], dest: string | null) =>
-    enqueue(async () => {
-      const { identity } = await scanner();
-      for (const m of attempted) {
-        const fin = scanFinishOf(m);
-        if (!fin) continue;
-        const from = m.container_id ?? null;
-        if (from === dest) continue;
-        for (const box of [from, dest]) {
-          const k = identity({ scryfall_id: m.scryfall_id, finish: fin, container: box });
-          rowSeen.current.delete(k);
-          unsure.current.add(k);
-        }
-      }
-    });
-
-  const reconcileRecentMove = (moved: readonly RecentScan[], dest: string | null, uncertain: boolean) =>
-    enqueue(async () => {
-      const { identity } = await scanner();
-      const toLearn = new Map<string, Pick<Added, "name" | "scryfall_id" | "finish" | "container">>();
-      for (const m of moved) {
-        const fin = scanFinishOf(m);
-        if (!fin) continue;
-        const from = m.container_id ?? null;
-        if (from === dest) continue;
-        const srcKey = identity({ scryfall_id: m.scryfall_id, finish: fin, container: from });
-        const dstKey = identity({ scryfall_id: m.scryfall_id, finish: fin, container: dest });
-        if (uncertain) {
-          rowSeen.current.delete(srcKey);
-          rowSeen.current.delete(dstKey);
-          unsure.current.add(srcKey);
-          unsure.current.add(dstKey);
-          continue;
-        }
-        const prevSrc = rowSeen.current.get(srcKey);
-        if (prevSrc !== undefined) rowSeen.current.set(srcKey, Math.max(0, prevSrc - m.qty));
-        const prevDst = rowSeen.current.get(dstKey);
-        if (prevDst !== undefined) rowSeen.current.set(dstKey, prevDst + m.qty);
-        const addId = m.add_op_id ?? m.op_id;
-        const active = listRef.current.find((a) => a.addOpId === addId);
-        if (!active) continue;
-        if (!active.pending && !active.checking && active.container === from && active.copies === m.qty && active.scryfall_id === m.scryfall_id && active.finish === fin) {
-          patch(active.key, (x) => ({ ...x, container: dest }));
-          if (!rowSeen.current.has(dstKey) && !unsure.current.has(dstKey)) {
-            toLearn.set(dstKey, { name: active.name, scryfall_id: active.scryfall_id, finish: active.finish, container: dest });
-          }
-        } else {
-          rowSeen.current.delete(srcKey);
-          rowSeen.current.delete(dstKey);
-          unsure.current.add(srcKey);
-          unsure.current.add(dstKey);
-        }
-      }
-      if (toLearn.size > 0) await Promise.all([...toLearn.values()].map(learn));
-    });
+  /** Collection row keys held by the open scanner session (`session.ts` identity format). */
+  const activeRowKeys = useMemo(() => activeSessionRowKeys(added), [added]);
 
   // The finishes the found card's printing comes in (all three while none is found), and Proxy.
   const shownFinish: Finish = finish === "proxy" ? "proxy" : (pickFinish(printing, finish) as Finish);
@@ -1569,8 +1505,9 @@ export function ScanToCollection({
               containers={containers}
               defaultTo={container}
               onChooseFolder={(to) => chooseContainer(to, true)}
-              onMoved={(moved, to, uncertain) => void reconcileRecentMove(moved, to, uncertain)}
-              onMoveUncertain={(attempted, to) => void markRecentUncertain(attempted, to)}
+              activeRowKeys={activeRowKeys}
+              getActiveRowKeys={() => activeSessionRowKeys(listRef.current)}
+              serializeWrite={enqueue}
               onClose={() => setRecentOpen(false)}
             />
           </Dialog>
@@ -1697,4 +1634,14 @@ function entryState(a: Added): RecentCard["state"] {
   if (!a.pending) return undefined;
   if (!a.pending.error) return "saving";
   return a.pending.fix ? "change-failed" : "failed";
+}
+
+function activeSessionRowKeys(list: readonly Added[]): Set<string> {
+  const keys = new Set<string>();
+  for (const a of list) {
+    if (a.copies > 0 && a.scryfall_id) keys.add(`${a.scryfall_id}|${a.finish}|${a.container ?? ""}`);
+    const fix = a.pending?.fix;
+    if (fix && fix.copies > 0) keys.add(`${fix.scryfall_id}|${fix.finish}|${(fix.container === undefined ? a.container : fix.container) ?? ""}`);
+  }
+  return keys;
 }

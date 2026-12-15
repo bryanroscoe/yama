@@ -128,8 +128,8 @@ pub fn importer_version(kind: &str) -> i64 {
         "oracle_cards" => 4,
         // 2: digital, set_type (migration 0008); 3: illustration IDs (0036); 4: Cardmarket's etched
         // price and the price history (0060), so the current file is read again once; 5: promo
-        // types, frame effects, border color and full art (0093).
-        "default_cards" => 5,
+        // types, frame effects, border color and full art (0093); 6: printed_name (0125).
+        "default_cards" => 6,
         _ => 1,
     }
 }
@@ -538,6 +538,10 @@ impl ImageUris {
 #[derive(Deserialize, Clone, serde::Serialize)]
 struct Face {
     name: String,
+    #[serde(default, skip_serializing)]
+    flavor_name: Option<String>,
+    #[serde(default, skip_serializing)]
+    printed_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     artist: Option<String>,
     #[serde(default)]
@@ -567,6 +571,10 @@ struct ScryCard {
     id: String,
     oracle_id: Option<String>,
     name: String,
+    #[serde(default)]
+    flavor_name: Option<String>,
+    #[serde(default)]
+    printed_name: Option<String>,
     #[serde(default)]
     layout: Option<String>,
     mana_cost: Option<String>,
@@ -698,6 +706,38 @@ impl ScryCard {
             .as_ref()
             .map(|fs| fs.iter().filter_map(|f| f.oracle_text.clone()).collect::<Vec<_>>().join("\n//\n"))
             .unwrap_or_default()
+    }
+
+    /// Name printed on the physical card when it differs from the Oracle `name` (Scryfall's
+    /// `flavor_name` on alternate-name printings, or `printed_name` on non-English printings).
+    fn printed_name(&self) -> Option<String> {
+        fn non_empty_trimmed(s: Option<&str>) -> Option<String> {
+            let t = s.map(str::trim).unwrap_or("");
+            (!t.is_empty()).then(|| t.to_string())
+        }
+        let top = non_empty_trimmed(self.flavor_name.as_deref())
+            .or_else(|| non_empty_trimmed(self.printed_name.as_deref()));
+        if let Some(name) = top {
+            return (name != self.name).then_some(name);
+        }
+        let faces = self.card_faces.as_ref()?;
+        let has_face_name = faces.iter().any(|f| {
+            non_empty_trimmed(f.flavor_name.as_deref()).is_some()
+                || non_empty_trimmed(f.printed_name.as_deref()).is_some()
+        });
+        if !has_face_name {
+            return None;
+        }
+        let joined = faces
+            .iter()
+            .map(|f| {
+                non_empty_trimmed(f.flavor_name.as_deref())
+                    .or_else(|| non_empty_trimmed(f.printed_name.as_deref()))
+                    .unwrap_or_else(|| f.name.clone())
+            })
+            .collect::<Vec<_>>()
+            .join(" // ");
+        (joined != self.name).then_some(joined)
     }
 
     fn colors(&self) -> String {
@@ -962,8 +1002,8 @@ async fn import_default_inner(pool: &SqlitePool, path: &Path, file: &HistoryFile
                 "INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang,
                     rarity, finishes, released_at, image_normal, image_small, image_art_crop, back_image_normal,
                     artist, digital, set_type, illustration_id, back_illustration_id, promo_types, frame_effects,
-                    border_color, full_art, updated_at)
-                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    border_color, full_art, printed_name, updated_at)
+                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                  ON CONFLICT(scryfall_id) DO UPDATE SET oracle_id=excluded.oracle_id, name=excluded.name,
                     set_code=excluded.set_code, set_name=excluded.set_name,
                     collector_number=excluded.collector_number, lang=excluded.lang, rarity=excluded.rarity,
@@ -974,19 +1014,21 @@ async fn import_default_inner(pool: &SqlitePool, path: &Path, file: &HistoryFile
                     illustration_id=excluded.illustration_id, back_illustration_id=excluded.back_illustration_id,
                     promo_types=excluded.promo_types, frame_effects=excluded.frame_effects,
                     border_color=excluded.border_color, full_art=excluded.full_art,
-                    updated_at=excluded.updated_at
+                    printed_name=excluded.printed_name, updated_at=excluded.updated_at
                  -- Only a printing that changed (136 of 117,181 between two days' files): updated_at
                  -- now means its last change, and an import rewrites a few rows, not every one.
                  WHERE (printings.oracle_id, printings.name, printings.set_code, printings.set_name, printings.collector_number,
                         printings.lang, printings.rarity, printings.finishes, printings.released_at, printings.image_normal,
                         printings.image_small, printings.image_art_crop, printings.back_image_normal, printings.artist,
                         printings.digital, printings.set_type, printings.illustration_id, printings.back_illustration_id,
-                        printings.promo_types, printings.frame_effects, printings.border_color, printings.full_art)
+                        printings.promo_types, printings.frame_effects, printings.border_color, printings.full_art,
+                        printings.printed_name)
                     IS NOT (excluded.oracle_id, excluded.name, excluded.set_code, excluded.set_name, excluded.collector_number,
                         excluded.lang, excluded.rarity, excluded.finishes, excluded.released_at, excluded.image_normal,
                         excluded.image_small, excluded.image_art_crop, excluded.back_image_normal, excluded.artist,
                         excluded.digital, excluded.set_type, excluded.illustration_id, excluded.back_illustration_id,
-                        excluded.promo_types, excluded.frame_effects, excluded.border_color, excluded.full_art)",
+                        excluded.promo_types, excluded.frame_effects, excluded.border_color, excluded.full_art,
+                        excluded.printed_name)",
             )
             .bind(&c.id)
             .bind(&oracle_id)
@@ -1011,6 +1053,7 @@ async fn import_default_inner(pool: &SqlitePool, path: &Path, file: &HistoryFile
             .bind(serde_json::to_string(&c.frame_effects)?)
             .bind(&c.border_color)
             .bind(c.full_art)
+            .bind(c.printed_name())
             .bind(&stamp)
             .execute(&mut *tx)
             .await?;
@@ -1689,5 +1732,39 @@ mod tests {
         assert_eq!(game_changers_date(&pool).await.unwrap().as_deref(), Some("2026-10-18"));
         // ...but not the Reserve List flags, which version 4 first read.
         assert_eq!(reserved_list_date(&pool).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn import_default_stores_distinct_printed_names() {
+        let pool = crate::db::test_pool().await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("default.json");
+        std::fs::write(
+            &path,
+            r#"[
+              {"id":"ub-1","oracle_id":"o-driv","name":"Drivnod, Carnage Dominus","flavor_name":"Intendant Kira Nerys","layout":"normal","set":"sld","set_name":"Secret Lair","collector_number":"1900","lang":"en","finishes":["nonfoil"]},
+              {"id":"dfc-1","oracle_id":"o-dfc","name":"Front // Back","layout":"transform","card_faces":[{"name":"Front","flavor_name":"Alt Front"},{"name":"Back"}],"set":"sld","set_name":"Secret Lair","collector_number":"2","lang":"en","finishes":["nonfoil"]},
+              {"id":"jp-1","oracle_id":"o-jp","name":"Counterspell","printed_name":"対抗呪文","layout":"normal","set":"sta","set_name":"Mystical Archive","collector_number":"15","lang":"ja","finishes":["nonfoil"]},
+              {"id":"plain-1","oracle_id":"o-plain","name":"Sol Ring","flavor_name":"Sol Ring","layout":"normal","set":"cmm","set_name":"Commander Masters","collector_number":"410","lang":"en","finishes":["nonfoil"]}
+            ]"#,
+        )
+        .unwrap();
+        assert_eq!(import_default(&pool, &path, None).await.unwrap(), 4);
+
+        let rows: Vec<(String, Option<String>)> = sqlx::query_as(
+            "SELECT scryfall_id, printed_name FROM printings ORDER BY scryfall_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                ("dfc-1".into(), Some("Alt Front // Back".into())),
+                ("jp-1".into(), Some("対抗呪文".into())),
+                ("plain-1".into(), None),
+                ("ub-1".into(), Some("Intendant Kira Nerys".into())),
+            ]
+        );
     }
 }

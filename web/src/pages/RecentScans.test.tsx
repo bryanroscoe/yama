@@ -139,7 +139,7 @@ beforeEach(() => {
     containers: [{ id: "box-old", kind: "box", name: "Trade Binder", copies: 4 }],
     recent: [
       scan({ op_id: "op-3", add_op_id: "op-3", item_id: "item-3", name: "Sol Ring", applied_at: "2026-12-14T21:00:00Z", container_id: null }),
-      scan({ op_id: "op-2", add_op_id: "op-2", item_id: "item-2", name: "Command Tower", applied_at: "2026-12-14T20:55:00Z", container_id: null }),
+      scan({ op_id: "op-2", add_op_id: "op-2", item_id: "item-2", name: "Drivnod, Carnage Dominus", printed_name: "Intendant Kira Nerys", applied_at: "2026-12-14T20:55:00Z", container_id: null }),
       scan({ op_id: "op-1", add_op_id: "op-1", item_id: "item-1", name: "Rhystic Study", applied_at: "2026-12-14T18:00:00Z", container_id: "box-old", container_name: "Trade Binder" }),
     ],
   });
@@ -202,7 +202,7 @@ describe("RecentScans and remembered scan folder", () => {
       return s.length === 2 ? s : null;
     }, "two scan sessions");
     expect(sessions[0]!.textContent).toContain("Sol Ring");
-    expect(sessions[0]!.textContent).toContain("Command Tower");
+    expect(sessions[0]!.textContent).toContain("Intendant Kira Nerys (Drivnod, Carnage Dominus)");
     expect(sessions[1]!.textContent).toContain("Rhystic Study");
     expect(sessions[0]!.querySelector(".recent-session-head")!.textContent).not.toContain("·");
     expect(document.querySelector(".recent-scans")!.textContent).toContain("Prices: TCGplayer market via Scryfall, Dec 14.");
@@ -750,7 +750,7 @@ describe("RecentScans and remembered scan folder", () => {
     }
   });
 
-  it("reconciles active ScanToCollection entries so Undo works after moving a scan via RecentScans", async () => {
+  it("locks active-session rows, keeps foil proxies distinct, and serializes RecentScans moves with scanner writes", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const prevRecent = got.recent;
     const prevRows = got.collectionRows;
@@ -769,63 +769,145 @@ describe("RecentScans and remembered scan folder", () => {
       act(() => root.render(<RouterProvider router={router} />));
       const props = await until(() => got.props, "scanner mounted");
 
-      const candidate = { name: "Sol Ring", set: "cmd", number: "200", scryfall_id: "p-sol", oracle_id: "o-sol", finishes: ["nonfoil"], confidence: 1, method: "art" as const };
-      got.collectionRows = [
-        {
-          id: "row-sol-loose",
-          scryfall_id: "p-sol",
-          oracle_id: "o-sol",
-          name: "Sol Ring",
-          set_code: "cmd",
-          set_name: "Commander",
-          collector_number: "200",
-          rarity: "uncommon",
-          image_small: null,
-          image_normal: null,
-          type_line: "Artifact",
-          color_identity: "",
-          qty: 1,
-          condition: "NM",
-          finish: "nonfoil",
-          lang: "en",
-          altered: false,
-          signed: false,
-          misprint: false,
-          proxy: false,
-          container_id: null,
-          container_name: null,
-          container_kind: null,
-          purchase_price: null,
-          unit_price_usd: 1.5,
-          price_date: "2026-12-14",
-        },
-      ];
-      await act(async () => void (await props.onAccept!(candidate, 1, false)));
-      await until(() => got.ops.length === 1, "scanned card saved");
-      const addOp = got.ops[0]![0] as { op_id: string };
-      got.recent = [scan({ op_id: addOp.op_id, add_op_id: addOp.op_id, item_id: "row-sol-loose", scryfall_id: "p-sol", name: "Sol Ring", container_id: null })];
+      const solBase: CollectionItem = {
+        id: "row-sol-loose",
+        scryfall_id: "p-sol",
+        oracle_id: "o-sol",
+        name: "Sol Ring",
+        set_code: "cmd",
+        set_name: "Commander",
+        collector_number: "200",
+        rarity: "uncommon",
+        image_small: null,
+        image_normal: null,
+        type_line: "Artifact",
+        color_identity: "",
+        qty: 2,
+        condition: "NM",
+        finish: "nonfoil",
+        lang: "en",
+        altered: false,
+        signed: false,
+        misprint: false,
+        proxy: false,
+        container_id: null,
+        container_name: null,
+        container_kind: null,
+        purchase_price: null,
+        unit_price_usd: 1.5,
+        price_date: "2026-12-14",
+      };
+      const candidate1 = { name: "Sol Ring", set: "cmd", number: "200", scryfall_id: "p-sol", oracle_id: "o-sol", finishes: ["nonfoil"], confidence: 1, method: "art" as const };
+      const candidate2 = { ...candidate1 };
+      const proxyCand = { name: "Mox Diamond", set: "sth", number: "138", scryfall_id: "p-px", oracle_id: "o-px", finishes: ["nonfoil", "foil"], finish: "proxy" as const, confidence: 1, method: "art" as const };
 
-      // Open Recent scans without closing the scanner, move the scanned card into box-old, and close it.
+      // 1 older Sol Ring already in Loose; scan two Sol Rings, Undo one, and scan one nonfoil proxy.
+      got.collectionRows = [{ ...solBase, qty: 2 }];
+      await act(async () => void (await props.onAccept!(candidate1, 1, false)));
+      got.collectionRows = [{ ...solBase, qty: 3 }];
+      await act(async () => void (await props.onAccept!(candidate2, 1, false)));
+      await act(async () => await props.onUndo!(candidate1));
+      got.collectionRows = [
+        { ...solBase, qty: 2 },
+        { ...solBase, id: "row-px-nf", scryfall_id: "p-px", oracle_id: "o-px", name: "Mox Diamond", set_code: "sth", collector_number: "138", qty: 1, finish: "nonfoil", proxy: true },
+      ];
+      await act(async () => void (await props.onAccept!(proxyCand, 1, false)));
+      const opsBeforeRecent = got.ops.length;
+
+      // Recent scans includes: the surviving active Sol Ring (disallowed even if op_id differs after Undo),
+      // an unrelated FOIL proxy of Mox Diamond (allowed — must not collide with active nonfoil proxy),
+      // and an earlier Rhystic Study in box-old (allowed).
+      got.recent = [
+        scan({ op_id: "scan-sol-replayed", add_op_id: "scan-sol-replayed", item_id: "row-sol-loose", scryfall_id: "p-sol", name: "Sol Ring", finish: "nonfoil", proxy: false, applied_at: "2026-12-14T21:00:00Z", container_id: null }),
+        scan({ op_id: "op-px-foil", add_op_id: "op-px-foil", item_id: "row-px-foil", scryfall_id: "p-px", name: "Mox Diamond", finish: "foil", proxy: true, applied_at: "2026-12-14T20:59:00Z", container_id: null }),
+        scan({ op_id: "op-earlier", add_op_id: "op-earlier", item_id: "row-earlier", scryfall_id: "p-rhystic", name: "Rhystic Study", applied_at: "2026-12-14T18:00:00Z", container_id: "box-old", container_name: "Trade Binder" }),
+      ];
+
       act(() => props.onShowRecent!());
-      const selectAll = await until(() => document.querySelector<HTMLButtonElement>(".recent-session button"), "RecentScans Select all");
-      act(() => selectAll.click());
+      const rows = await until(() => {
+        const els = document.querySelectorAll(".recent-row");
+        return els.length === 3 ? els : null;
+      }, "three recent rows rendered");
+
+      // Active-session Sol Ring is locked out with clear guidance and no middle-dot.
+      const solRow = rows[0]!;
+      expect(solRow.querySelector<HTMLInputElement>('input[type="checkbox"]')!.disabled).toBe(true);
+      expect(solRow.textContent).toContain("in this scan session, move in Review all");
+      expect(solRow.textContent).not.toContain("·");
+
+      // Foil proxy does NOT collide with the active nonfoil proxy.
+      const foilProxyCheckbox = rows[1]!.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+      expect(foilProxyCheckbox.disabled).toBe(false);
+
+      // Select all on the first session selects only the foil proxy, leaving active Sol Ring unchecked.
+      const firstSelectAll = document.querySelectorAll<HTMLButtonElement>(".recent-session button")[0]!;
+      act(() => firstSelectAll.click());
+      expect(foilProxyCheckbox.checked).toBe(true);
+      expect(solRow.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
+      act(() => firstSelectAll.click()); // uncheck foil proxy
+
+      // Move the earlier Rhystic Study (box-old -> Loose) while holding the POST, close Recent scans mid-POST,
+      // and invoke Undo on candidate2: Undo must wait for the in-flight RecentScans POST in `enqueue`.
+      const secondSelectAll = document.querySelectorAll<HTMLButtonElement>(".recent-session button")[1]!;
+      act(() => secondSelectAll.click());
       const destSelect = document.querySelector<HTMLSelectElement>(".recent-move-bar select")!;
-      await setValue(destSelect, "box-old");
+      await setValue(destSelect, "");
+      let releaseMoveOp = () => undefined as void;
+      got.holdNextOp = new Promise<void>((r) => (releaseMoveOp = r));
       const moveBtn = [...document.querySelectorAll<HTMLButtonElement>(".recent-move-bar button")].find((b) => b.textContent === "Move 1 card")!;
-      got.collectionRows = [{ ...got.collectionRows[0]!, id: "row-sol-box", container_id: "box-old", container_name: "Trade Binder" }];
-      got.recent = [scan({ op_id: addOp.op_id, add_op_id: addOp.op_id, item_id: "row-sol-box", scryfall_id: "p-sol", name: "Sol Ring", container_id: "box-old", container_name: "Trade Binder" })];
-      await act(async () => moveBtn.click());
-      await until(() => got.ops.length === 2, "RecentScans move saved");
-      await until(() => !document.querySelector(".recent-move-bar button")?.textContent?.includes("Refreshing"), "reconcile settled");
+      act(() => void moveBtn.click());
+      await until(() => got.sentOpIds.length === opsBeforeRecent + 1, "RecentScans POST started");
+
       const closeBtn = document.querySelector<HTMLButtonElement>(".recent-scans button.dialog-close")!;
       act(() => closeBtn.click());
 
-      // Returning to the scanner, Undo targets the moved row in box-old cleanly.
-      await act(async () => await props.onUndo!(candidate));
-      await until(() => got.ops.length === 3, "Undo adjust op saved");
-      expect(got.ops[2]).toEqual([expect.objectContaining({ kind: "adjust", item_id: "row-sol-box", delta: -1 })]);
+      let undoResolved = false;
+      const undoPromise = props.onUndo!(candidate2).then(() => {
+        undoResolved = true;
+      });
+      await wait(20);
+      expect(undoResolved).toBe(false);
+      expect(got.sentOpIds).toHaveLength(opsBeforeRecent + 1);
+
+      got.holdNextOp = null;
+      await act(async () => releaseMoveOp());
+      await act(async () => undoPromise);
+      expect(got.ops.at(-1)).toEqual([expect.objectContaining({ kind: "adjust", item_id: "row-sol-loose", delta: -1 })]);
     } finally {
+      got.holdNextOp = null;
       got.collectionRows = prevRows;
+      got.recent = prevRecent;
+    }
+  });
+
+  it("invalidates collection and container queries immediately after a move even if recent refresh fails", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const prevRecent = got.recent;
+    got.recent = prevRecent.slice(0, 1);
+    client.setQueryData(["containers"], got.containers);
+    client.setQueryData(["collection", "all"], []);
+
+    try {
+      act(() =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <RecentScans containers={got.containers} defaultTo="box-old" />
+          </QueryClientProvider>,
+        ),
+      );
+      const selectAll = await until(() => document.querySelector<HTMLButtonElement>(".recent-session button"), "Select all");
+      act(() => selectAll.click());
+      got.failRecentFetch = true;
+      const moveBtn = [...document.querySelectorAll<HTMLButtonElement>(".recent-move-bar button")].find((b) => b.textContent === "Move 1 card")!;
+      await act(async () => moveBtn.click());
+      await until(
+        () => [...document.querySelectorAll<HTMLButtonElement>(".error button")].find((b) => b.textContent === "Try again"),
+        "refresh error shown",
+      );
+      expect(client.getQueryState(["containers"])?.isInvalidated).toBe(true);
+      expect(client.getQueryState(["collection", "all"])?.isInvalidated).toBe(true);
+    } finally {
+      got.failRecentFetch = false;
       got.recent = prevRecent;
     }
   });

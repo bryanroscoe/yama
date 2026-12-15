@@ -29,8 +29,6 @@ export interface Added {
   finishes?: string[];
   /** What makes its printing special (surge foil, showcase), to name it. */
   treatment?: Treated;
-  /** Client-generated `op_id` of the `add` op holding this entry on the server (updated if a fix replaces the row). */
-  addOpId?: string;
   /** The box it went in; null for "not filed anywhere". */
   container: string | null;
   copies: number;
@@ -121,12 +119,11 @@ export const boxOf = (a: Pick<Added, "container">, fix: Pick<Fix, "container">):
 /** The entry once its pending write is confirmed. */
 export function settled(a: Added): Added {
   const fix = a.pending?.fix;
-  const addedOp = a.pending?.ops.find((op) => op.kind === "add")?.op_id;
   const { pending: _, ...rest } = a;
-  if (!fix) return { ...rest, addOpId: addedOp ?? rest.addOpId };
+  if (!fix) return rest;
   // Another printing than the one a tie by price chose: it's no longer "by price".
   const byPrice = fix.scryfall_id === a.scryfall_id ? a.byPrice : undefined;
-  return { ...rest, ...fix, container: boxOf(rest, fix), byPrice, addOpId: addedOp ?? rest.addOpId };
+  return { ...rest, ...fix, container: boxOf(rest, fix), byPrice };
 }
 
 /** The new state of an entry after a fix. 0 copies takes it back out. */

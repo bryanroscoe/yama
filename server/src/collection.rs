@@ -996,6 +996,8 @@ pub struct RecentAdd {
     pub scryfall_id: String,
     pub oracle_id: Option<String>,
     pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub printed_name: Option<String>,
     pub set_code: Option<String>,
     pub set_name: Option<String>,
     pub collector_number: Option<String>,
@@ -1032,6 +1034,7 @@ struct LiveRecentRow {
     container_name: Option<String>,
     oracle_id: Option<String>,
     name: Option<String>,
+    printed_name: Option<String>,
     set_code: Option<String>,
     set_name: Option<String>,
     collector_number: Option<String>,
@@ -1081,11 +1084,18 @@ fn row_key_from(card: &CardCopyKey, container_id: Option<&str>) -> RowKey {
     )
 }
 
+/// Cumulative caps for `GET /api/collection/recent` history replay: enough to scan past a full
+/// 20,000-line import (`import.rs`) while keeping worst-case per-request CPU and RAM strictly bounded.
+const RECENT_MAX_SCAN_OPS: usize = 30_000;
+const RECENT_MAX_SCAN_BYTES: usize = 12 * 1024 * 1024;
+
 async fn recent_adds(
     State(st): State<AppState>,
     CurrentUser(user): CurrentUser,
     Query(p): Query<RecentParams>,
 ) -> AppResult<Json<Vec<RecentAdd>>> {
+    st.limits.collection_recent.check_user(&user)?;
+    let _permit = st.limits.collection_recent_in_flight.try_enter(&user.id)?;
     Ok(Json(recent_adds_for(&st.pool, &user.id, p.limit.unwrap_or(150)).await?))
 }
 
@@ -1097,43 +1107,131 @@ fn is_bulk_source(op_id: &str, device_id: Option<&str>) -> bool {
 }
 
 pub(crate) async fn recent_adds_for(pool: &SqlitePool, owner: &str, limit: usize) -> AppResult<Vec<RecentAdd>> {
-    recent_adds_for_paged(pool, owner, limit, 2000).await
+    recent_adds_for_bounded(pool, owner, limit, RECENT_MAX_SCAN_OPS, RECENT_MAX_SCAN_BYTES).await
 }
 
-async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, page_size: i64) -> AppResult<Vec<RecentAdd>> {
+async fn recent_adds_for_bounded(
+    pool: &SqlitePool,
+    owner: &str,
+    limit: usize,
+    max_scan_ops: usize,
+    max_scan_bytes: usize,
+) -> AppResult<Vec<RecentAdd>> {
+    use futures_util::TryStreamExt;
     use std::collections::HashMap;
-    let limit = limit.clamp(1, 500);
-    let page_size = page_size.clamp(1, 5000);
-    let add_window = (limit * 2).clamp(100, 1000) as i64;
 
-    // Read the window bound, live inventory, and keyset-paged op history inside one SQLite
-    // transaction so concurrent writes cannot split the snapshot across queries.
+    if max_scan_ops == 0 || max_scan_bytes == 0 {
+        return Ok(Vec::new());
+    }
+    let limit = limit.clamp(1, 500);
+    let add_window = (limit * 2).clamp(100, 1000);
+
+    // Read the bounded recent op stream and live inventory inside one SQLite transaction so
+    // concurrent writes cannot split the snapshot across queries.
     let mut tx = pool.begin().await?;
-    let window_rows: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT applied_at, rowid
-         FROM applied_ops
-         WHERE owner_id = ?
-           AND kind = 'add'
-           AND op_id NOT LIKE 'import:%'
-           AND op_id NOT LIKE 'mythic:%'
-           AND op_id NOT LIKE 'deckbox:%'
-           AND COALESCE(device_id, '') NOT IN ('mythic-import', 'import', 'deck-box')
-         ORDER BY applied_at DESC, rowid DESC
-         LIMIT ?",
-    )
-    .bind(owner)
-    .bind(add_window)
-    .fetch_all(&mut *tx)
-    .await?;
-    let Some((min_at, min_rowid)) = window_rows.last().cloned() else {
+    let mut parsed_ops: Vec<(String, Option<String>, String, Option<OpEffect>, OpKind)> = Vec::new();
+    let mut non_bulk_adds: usize = 0;
+
+    {
+        let mut scanned_ops: usize = 0;
+        let mut scanned_bytes: usize = 0;
+        let mut rows = sqlx::query_as::<_, (String, Option<String>, String, String)>(
+            "SELECT op_id, device_id, payload, applied_at
+             FROM applied_ops
+             WHERE owner_id = ?
+               AND kind IN ('add', 'adjust', 'update', 'remove')
+             ORDER BY applied_at DESC, rowid DESC
+             LIMIT ?",
+        )
+        .bind(owner)
+        .bind(max_scan_ops as i64)
+        .fetch(&mut *tx);
+
+        while let Some((op_id, device_id, payload, applied_at)) = rows.try_next().await? {
+            scanned_ops += 1;
+            scanned_bytes = scanned_bytes.saturating_add(payload.len());
+            if scanned_ops > max_scan_ops || scanned_bytes > max_scan_bytes {
+                break;
+            }
+            let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&payload) else {
+                continue;
+            };
+            let effect = val
+                .as_object_mut()
+                .and_then(|m| m.remove("_effect"))
+                .and_then(|v| serde_json::from_value::<OpEffect>(v).ok());
+            let Ok(mut op_kind) = serde_json::from_value::<OpKind>(val) else {
+                continue;
+            };
+
+            // Halt conservatively before any legacy inventory/location/attribute mutation lacking `_effect`.
+            // Legacy `OpKind::Update` serialized absent `container_id` as JSON `null`, which `double_option`
+            // decodes identically to an explicit move to Loose (`Some(None)`), so note/price-only legacy
+            // updates are indistinguishable from container moves and also trigger the cutoff; modern updates
+            // always write `_effect` (with `qty: 0` when metadata-only) and continue past this check.
+            let legacy_cutoff = effect.is_none()
+                && match &op_kind {
+                    OpKind::Adjust { delta, .. } => *delta != 0,
+                    OpKind::Remove { .. } => true,
+                    OpKind::Update {
+                        condition,
+                        finish,
+                        lang,
+                        container_id,
+                        proxy,
+                        altered,
+                        signed,
+                        scryfall_id,
+                        ..
+                    } => {
+                        condition.is_some()
+                            || finish.is_some()
+                            || lang.is_some()
+                            || container_id.is_some()
+                            || proxy.is_some()
+                            || altered.is_some()
+                            || signed.is_some()
+                            || scryfall_id.is_some()
+                    }
+                    OpKind::Add { .. } => false,
+                };
+            if legacy_cutoff {
+                break;
+            }
+
+            let is_noop = match &op_kind {
+                OpKind::Adjust { delta, .. } => *delta == 0 || effect.as_ref().is_some_and(|e| e.qty <= 0),
+                OpKind::Remove { .. } => effect.as_ref().is_some_and(|e| e.qty <= 0),
+                OpKind::Update { .. } => effect.is_none() || effect.as_ref().is_some_and(|e| e.qty <= 0),
+                OpKind::Add { qty, .. } => *qty <= 0,
+            };
+            if is_noop {
+                continue;
+            }
+
+            if let OpKind::Update { note, .. } = &mut op_kind {
+                *note = None;
+            }
+            let is_recent_add = matches!(op_kind, OpKind::Add { .. }) && !is_bulk_source(&op_id, device_id.as_deref());
+            parsed_ops.push((op_id, device_id, applied_at, effect, op_kind));
+            if is_recent_add {
+                non_bulk_adds += 1;
+                if non_bulk_adds >= add_window {
+                    break;
+                }
+            }
+        }
+    }
+
+    if non_bulk_adds == 0 {
         tx.commit().await?;
         return Ok(Vec::new());
-    };
+    }
 
     let live_rows: Vec<LiveRecentRow> = sqlx::query_as(
         "SELECT i.id, i.scryfall_id, i.qty, i.condition, i.finish, i.lang, i.altered, i.signed,
                 i.misprint, i.proxy, i.container_id, ct.name AS container_name,
-                p.oracle_id, p.name, p.set_code, p.set_name, p.collector_number, p.image_small,
+                p.oracle_id, p.name, p.printed_name, p.set_code, p.set_name, p.collector_number, p.image_small,
                 p.promo_types, p.frame_effects, p.border_color, p.full_art,
                 CASE i.finish WHEN 'foil' THEN ps.usd_foil WHEN 'etched' THEN ps.usd_etched ELSE ps.usd END AS unit_price_usd,
                 ps.date AS price_date
@@ -1146,6 +1244,7 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
     .bind(owner)
     .fetch_all(&mut *tx)
     .await?;
+    tx.commit().await?;
 
     let mut by_id: HashMap<String, LiveRecentRow> = HashMap::with_capacity(live_rows.len());
     let mut remaining_by_key: HashMap<RowKey, (String, i64)> = HashMap::with_capacity(live_rows.len());
@@ -1166,111 +1265,6 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
         }
         by_id.insert(row.id.clone(), row);
     }
-
-    let mut parsed_ops: Vec<(String, Option<String>, String, Option<OpEffect>, OpKind)> = Vec::new();
-    let mut cursor: Option<(String, i64)> = None;
-    loop {
-        let batch: Vec<(i64, String, Option<String>, String, String)> = match cursor.as_ref() {
-            None => {
-                sqlx::query_as(
-                    "SELECT rowid, op_id, device_id, payload, applied_at
-                     FROM applied_ops
-                     WHERE owner_id = ?
-                       AND kind IN ('add', 'adjust', 'update', 'remove')
-                       AND (applied_at > ? OR (applied_at = ? AND rowid >= ?))
-                     ORDER BY applied_at DESC, rowid DESC
-                     LIMIT ?",
-                )
-                .bind(owner)
-                .bind(&min_at)
-                .bind(&min_at)
-                .bind(min_rowid)
-                .bind(page_size)
-                .fetch_all(&mut *tx)
-                .await?
-            }
-            Some((cur_at, cur_rowid)) => {
-                sqlx::query_as(
-                    "SELECT rowid, op_id, device_id, payload, applied_at
-                     FROM applied_ops
-                     WHERE owner_id = ?
-                       AND kind IN ('add', 'adjust', 'update', 'remove')
-                       AND (applied_at > ? OR (applied_at = ? AND rowid >= ?))
-                       AND (applied_at < ? OR (applied_at = ? AND rowid < ?))
-                     ORDER BY applied_at DESC, rowid DESC
-                     LIMIT ?",
-                )
-                .bind(owner)
-                .bind(&min_at)
-                .bind(&min_at)
-                .bind(min_rowid)
-                .bind(cur_at)
-                .bind(cur_at)
-                .bind(*cur_rowid)
-                .bind(page_size)
-                .fetch_all(&mut *tx)
-                .await?
-            }
-        };
-        let done = batch.len() < page_size as usize;
-        if let Some((last_rowid, _, _, _, last_at)) = batch.last() {
-            cursor = Some((last_at.clone(), *last_rowid));
-        }
-        for (_, op_id, device_id, payload, applied_at) in batch {
-            let Ok(val) = serde_json::from_str::<serde_json::Value>(&payload) else {
-                continue;
-            };
-            let effect = val.get("_effect").and_then(|v| serde_json::from_value::<OpEffect>(v.clone()).ok());
-            let Ok(op_kind) = serde_json::from_value::<OpKind>(val) else {
-                continue;
-            };
-            parsed_ops.push((op_id, device_id, applied_at, effect, op_kind));
-        }
-        if done {
-            break;
-        }
-    }
-    tx.commit().await?;
-
-    // Halt conservatively before any legacy inventory/location/attribute mutation lacking `_effect`.
-    // Legacy `OpKind::Update` serialized absent `container_id` as JSON `null`, which `double_option`
-    // decodes identically to an explicit move to Loose (`Some(None)`), so note/price-only legacy
-    // updates are indistinguishable from container moves and also trigger the cutoff; modern updates
-    // always write `_effect` (with `qty: 0` when metadata-only) and continue past this check.
-    let stop_at = parsed_ops
-        .iter()
-        .position(|(_, _, _, effect, op_kind)| {
-            if effect.is_some() {
-                return false;
-            }
-            match op_kind {
-                OpKind::Adjust { delta, .. } => *delta != 0,
-                OpKind::Remove { .. } => true,
-                OpKind::Update {
-                    condition,
-                    finish,
-                    lang,
-                    container_id,
-                    proxy,
-                    altered,
-                    signed,
-                    scryfall_id,
-                    ..
-                } => {
-                    condition.is_some()
-                        || finish.is_some()
-                        || lang.is_some()
-                        || container_id.is_some()
-                        || proxy.is_some()
-                        || altered.is_some()
-                        || signed.is_some()
-                        || scryfall_id.is_some()
-                }
-                OpKind::Add { .. } => false,
-            }
-        })
-        .unwrap_or(parsed_ops.len());
-    parsed_ops.truncate(stop_at);
 
     fn pop_top(stack: &mut Vec<(Option<String>, i64)>, mut want: i64) -> Vec<(Option<String>, i64)> {
         let mut out = Vec::new();
@@ -1828,6 +1822,7 @@ async fn recent_adds_for_paged(pool: &SqlitePool, owner: &str, limit: usize, pag
                         scryfall_id: live.scryfall_id.clone(),
                         oracle_id: live.oracle_id.clone(),
                         name: live.name.clone(),
+                        printed_name: live.printed_name.clone(),
                         set_code: live.set_code.clone(),
                         set_name: live.set_name.clone(),
                         collector_number: live.collector_number.clone(),
@@ -3778,7 +3773,7 @@ mod tests {
             .await
             .unwrap();
 
-        let paged = recent_adds_for_paged(&pool, "u1", 50, 15).await.unwrap();
+        let paged = recent_adds_for(&pool, "u1", 50).await.unwrap();
         assert_eq!(paged.len(), 1);
         assert_eq!((paged[0].add_op_id.as_str(), paged[0].container_id.as_deref()), ("scan-under-imports", Some("b1")));
     }
@@ -4042,5 +4037,121 @@ mod tests {
         let recent3 = recent_adds_for(&pool, "u1", 50).await.unwrap();
         assert_eq!(recent3.len(), 1);
         assert_eq!(recent3[0].add_op_id, "scan-after-legacy");
+
+        // Alternate printed/flavor name (`printed_name`) is returned alongside Oracle `name`.
+        sqlx::query(
+            "INSERT INTO printings (scryfall_id, oracle_id, name, printed_name, set_code, set_name, collector_number, lang, finishes, updated_at)
+             VALUES ('p-kira','o-driv','Drivnod, Carnage Dominus','Intendant Kira Nerys','sld','Secret Lair','1900','en','[\"nonfoil\"]','now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        apply("scan-kira", "2026-12-14T12:02:00Z", serde_json::json!({"kind":"add","scryfall_id":"p-kira","qty":1,"container_id":"b1"})).await;
+        let recent4 = recent_adds_for(&pool, "u1", 50).await.unwrap();
+        let kira = recent4.iter().find(|r| r.add_op_id == "scan-kira").expect("kira scan returned");
+        assert_eq!(kira.name.as_deref(), Some("Drivnod, Carnage Dominus"));
+        assert_eq!(kira.printed_name.as_deref(), Some("Intendant Kira Nerys"));
+    }
+
+    #[tokio::test]
+    async fn recent_adds_enforce_scan_row_and_byte_budgets_and_use_partial_index() {
+        let pool = crate::db::test_pool().await;
+        user(&pool).await;
+        sqlx::query(
+            "INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, finishes, updated_at)
+             VALUES ('p1','o1','Arcane Signet','eoc','Edge','101','en','[\"nonfoil\"]','now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO containers (id, owner_id, kind, name, created_at)
+             VALUES ('b1','u1','box','Box A','now'),('b2','u1','box','Box B','now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let plan_rows: Vec<(i64, i64, i64, String)> = sqlx::query_as(
+            "EXPLAIN QUERY PLAN
+             SELECT op_id, device_id, payload, applied_at
+             FROM applied_ops
+             WHERE owner_id = 'u1'
+               AND kind IN ('add', 'adjust', 'update', 'remove')
+             ORDER BY applied_at DESC, rowid DESC
+             LIMIT 100",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        let plan_text = plan_rows.iter().map(|(_, _, _, detail)| detail.as_str()).collect::<Vec<_>>().join(" | ");
+        assert!(plan_text.contains("applied_ops_owner_at"), "expected partial index scan, got: {plan_text}");
+        assert!(!plan_text.contains("TEMP B-TREE"), "unexpected temp B-tree sort: {plan_text}");
+
+        let apply = |op_id: &str, at: &str, v: serde_json::Value| {
+            let op_id = op_id.to_string();
+            let at = at.to_string();
+            let pool = pool.clone();
+            async move {
+                let mut tx = pool.begin().await.unwrap();
+                let op = Op { op_id: op_id.clone(), device_id: None, op: serde_json::from_value(v).unwrap() };
+                apply_op(&mut tx, "u1", &op).await.unwrap();
+                tx.commit().await.unwrap();
+                sqlx::query("UPDATE applied_ops SET applied_at = ? WHERE owner_id = 'u1' AND op_id = ?")
+                    .bind(&at)
+                    .bind(&op_id)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        };
+
+        // Row budget: scan-old, 20 zero-effect no-op updates, then scan-new moved b1 -> b2.
+        apply("scan-old", "2026-12-14T10:00:00Z", serde_json::json!({"kind":"add","scryfall_id":"p1","qty":1,"container_id":"b1"})).await;
+        let id_old: String = sqlx::query_scalar("SELECT id FROM collection_items WHERE scryfall_id='p1' AND container_id='b1'").fetch_one(&pool).await.unwrap();
+        for i in 0..20 {
+            let at = format!("2026-12-14T10:01:{i:02}Z");
+            let payload = if i % 2 == 0 {
+                serde_json::json!({"kind":"update","item_id":"missing-row","note":"noop"})
+            } else {
+                serde_json::json!({"kind":"update","item_id":id_old,"note":format!("n{i}")})
+            };
+            apply(&format!("noop-row-{i}"), &at, payload).await;
+        }
+        apply("scan-new", "2026-12-14T10:02:00Z", serde_json::json!({"kind":"add","scryfall_id":"p1","qty":1,"container_id":"b1"})).await;
+        apply("mv-new", "2026-12-14T10:03:00Z", serde_json::json!({"kind":"update","item_id":id_old,"container_id":"b2","split":1,"for_ops":[{"op_id":"scan-new","qty":1}]})).await;
+
+        let capped_rows = recent_adds_for_bounded(&pool, "u1", 50, 10, RECENT_MAX_SCAN_BYTES).await.unwrap();
+        assert_eq!(capped_rows.len(), 1);
+        assert_eq!((capped_rows[0].add_op_id.as_str(), capped_rows[0].container_id.as_deref()), ("scan-new", Some("b2")));
+
+        let within_rows = recent_adds_for_bounded(&pool, "u1", 50, 50, RECENT_MAX_SCAN_BYTES).await.unwrap();
+        assert_eq!(within_rows.len(), 2);
+        assert_eq!((within_rows[0].add_op_id.as_str(), within_rows[0].container_id.as_deref()), ("scan-new", Some("b2")));
+        assert_eq!((within_rows[1].add_op_id.as_str(), within_rows[1].container_id.as_deref()), ("scan-old", Some("b1")));
+
+        // Byte budget: reset ops, seed scan-before-big, 5 900-char no-op note updates, then scan-after-big.
+        sqlx::query("DELETE FROM applied_ops WHERE owner_id = 'u1'").execute(&pool).await.unwrap();
+        sqlx::query("DELETE FROM collection_items WHERE owner_id = 'u1'").execute(&pool).await.unwrap();
+        apply("scan-before-big", "2026-12-14T11:00:00Z", serde_json::json!({"kind":"add","scryfall_id":"p1","qty":1,"container_id":"b1"})).await;
+        let big_note = "x".repeat(900);
+        for i in 0..5 {
+            apply(
+                &format!("big-noop-{i}"),
+                &format!("2026-12-14T11:01:{i:02}Z"),
+                serde_json::json!({"kind":"update","item_id":"missing-row","note":big_note}),
+            )
+            .await;
+        }
+        apply("scan-after-big", "2026-12-14T11:02:00Z", serde_json::json!({"kind":"add","scryfall_id":"p1","qty":1,"container_id":"b1"})).await;
+
+        let capped_bytes = recent_adds_for_bounded(&pool, "u1", 50, RECENT_MAX_SCAN_OPS, 2_000).await.unwrap();
+        assert_eq!(capped_bytes.len(), 1);
+        assert_eq!(capped_bytes[0].add_op_id, "scan-after-big");
+
+        let within_bytes = recent_adds_for_bounded(&pool, "u1", 50, RECENT_MAX_SCAN_OPS, 20_000).await.unwrap();
+        assert_eq!(within_bytes.len(), 2);
+        assert_eq!(within_bytes[0].add_op_id, "scan-after-big");
+        assert_eq!(within_bytes[1].add_op_id, "scan-before-big");
     }
 }
