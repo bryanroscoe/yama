@@ -88,7 +88,7 @@ vi.mock("../api", async (original) => ({
 }));
 
 const { RecentScans } = await import("./RecentScans");
-const { CollectionPage, MoveAllBar, ScanToCollection } = await import("./Collection");
+const { CollectionPage, MoveAllBar, ScanPage, ScanToCollection } = await import("./Collection");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -995,8 +995,15 @@ describe("RecentScans and remembered scan folder", () => {
         () => [...document.querySelectorAll<HTMLButtonElement>(".error button")].find((b) => b.textContent === "Try again"),
         "post-undo Retry button",
       );
-      const moveAfterFailure = [...document.querySelectorAll<HTMLButtonElement>(".recent-move-bar button")].find((b) => b.disabled)!;
+      act(() => document.querySelector<HTMLButtonElement>(".recent-session button")!.click());
+      await setValue(document.querySelector<HTMLSelectElement>(".recent-move-bar select")!, "box-old");
+      const moveAfterFailure = await until(
+        () => [...document.querySelectorAll<HTMLButtonElement>(".recent-move-bar button")].find((b) => b.textContent === "Move 1 card"),
+        "Move 1 card button still locked after failed post-undo refresh",
+      );
       expect(moveAfterFailure.disabled).toBe(true);
+      await act(async () => moveAfterFailure.click());
+      expect(got.ops).toHaveLength(opsAfterUndo);
 
       await act(async () => retryBtn.click());
       await until(() => document.querySelector(".recent-scans")?.textContent?.includes("No recent scans found yet."), "fresh post-undo empty history rendered");
@@ -1129,6 +1136,103 @@ describe("RecentScans and remembered scan folder", () => {
       expect(document.querySelector(".recent-scans")!.textContent).not.toContain("Prices:");
       expect(document.querySelector(".recent-scans")!.textContent).not.toContain("·");
     } finally {
+      got.recent = prevRecent;
+    }
+  });
+
+  it("keeps /scan Recent scans unmounted behind the open camera so scanner writes do not refetch history until opened", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const prevRecent = got.recent;
+    const prevRows = got.collectionRows;
+    const solRow: CollectionItem = {
+      id: "row-sol-scanpage",
+      scryfall_id: "p-sol",
+      oracle_id: "o-sol",
+      name: "Sol Ring",
+      set_code: "cmd",
+      set_name: "Commander",
+      collector_number: "200",
+      rarity: "uncommon",
+      image_small: null,
+      image_normal: null,
+      type_line: "Artifact",
+      color_identity: "",
+      qty: 1,
+      condition: "NM",
+      finish: "nonfoil",
+      lang: "en",
+      altered: false,
+      signed: false,
+      misprint: false,
+      proxy: false,
+      container_id: null,
+      container_name: null,
+      container_kind: null,
+      purchase_price: null,
+      unit_price_usd: 1.5,
+      price_date: "2026-12-14",
+    };
+    const cand1 = { name: "Sol Ring", set: "cmd", number: "200", scryfall_id: "p-sol", oracle_id: "o-sol", finishes: ["nonfoil"], confidence: 1, method: "art" as const };
+    const cand2 = { ...cand1 };
+    const cand3 = { name: "Arcane Signet", set: "eoc", number: "101", scryfall_id: "p-arc", oracle_id: "o-arc", finishes: ["nonfoil"], confidence: 1, method: "art" as const };
+
+    try {
+      const router = createMemoryRouter([
+        {
+          path: "/",
+          element: (
+            <QueryClientProvider client={client}>
+              <ScanPage />
+            </QueryClientProvider>
+          ),
+        },
+        { path: "/decks", element: <div /> },
+        { path: "/collection", element: <div /> },
+      ]);
+      act(() => root.render(<RouterProvider router={router} />));
+      const props = await until(() => got.props, "ScanPage scanner mounted");
+      await until(() => client.getQueryState(["containers"])?.status === "success", "containers loaded on /scan");
+
+      // Page-level RecentScans stays unmounted while camera is open: zero history fetches on load.
+      expect(got.recentFetches).toBe(0);
+      expect(document.querySelector(".recent-scans")).toBeNull();
+
+      // Scanner adds and Undo do not fetch recent history or bypass the debounced container invalidation.
+      got.collectionRows = [{ ...solRow, qty: 1 }];
+      await act(async () => void (await props.onAccept!(cand1, 1, false)));
+      got.collectionRows = [{ ...solRow, qty: 2 }];
+      await act(async () => void (await props.onAccept!(cand2, 1, false)));
+      await act(async () => await props.onUndo!(cand2));
+      expect(got.recentFetches).toBe(0);
+      expect(client.getQueryState(["containers"])?.isInvalidated).toBe(false);
+
+      // Opening Recent scans inside the scanner reconciles once.
+      got.recent = [scan({ op_id: "op-sol-kept", add_op_id: "op-sol-kept", item_id: "row-sol-scanpage", scryfall_id: "p-sol", name: "Sol Ring", container_id: null })];
+      act(() => props.onShowRecent!());
+      await until(() => document.querySelector(".recent-row")?.textContent?.includes("Sol Ring"), "in-scanner Recent scans loaded");
+      expect(got.recentFetches).toBe(1);
+
+      act(() => document.querySelector<HTMLButtonElement>(".recent-scans button.dialog-close")!.click());
+
+      // Another scan after closing the dialog does not fetch history while the camera stays open.
+      got.collectionRows = [
+        { ...solRow, qty: 1 },
+        { ...solRow, id: "row-arc-scanpage", scryfall_id: "p-arc", oracle_id: "o-arc", name: "Arcane Signet", collector_number: "101", qty: 1 },
+      ];
+      await act(async () => void (await props.onAccept!(cand3, 1, false)));
+      expect(got.recentFetches).toBe(1);
+
+      // Closing the camera mounts page-level RecentScans, which reconciles once with the latest history.
+      got.recent = [
+        scan({ op_id: "op-arc", add_op_id: "op-arc", item_id: "row-arc-scanpage", scryfall_id: "p-arc", name: "Arcane Signet", applied_at: "2026-12-14T21:05:00Z", container_id: null }),
+        scan({ op_id: "op-sol-kept", add_op_id: "op-sol-kept", item_id: "row-sol-scanpage", scryfall_id: "p-sol", name: "Sol Ring", applied_at: "2026-12-14T21:00:00Z", container_id: null }),
+      ];
+      act(() => props.onClose!());
+      await until(() => document.querySelector(".recent-scans")?.textContent?.includes("Arcane Signet"), "page RecentScans loaded after camera close");
+      await wait(30);
+      expect(got.recentFetches).toBe(2);
+    } finally {
+      got.collectionRows = prevRows;
       got.recent = prevRecent;
     }
   });

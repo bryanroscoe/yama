@@ -873,14 +873,16 @@ export function ScanPage() {
         <Link to="/collection">Collection</Link>. Every scanner has Test scan in its settings, to try it without saving anything.
       </p>
       <ErrorText error={containers.error} />
-      <RecentScans
-        containers={containers.data ?? []}
-        defaultTo={savedFolder}
-        onChooseFolder={(to) => {
-          saveScanContainer(meId, to);
-          setSavedFolder(to);
-        }}
-      />
+      {!scanning && (
+        <RecentScans
+          containers={containers.data ?? []}
+          defaultTo={savedFolder}
+          onChooseFolder={(to) => {
+            saveScanContainer(meId, to);
+            setSavedFolder(to);
+          }}
+        />
+      )}
       {scanning && <ScanToCollection containers={containers.data ?? []} containersLoaded={containers.isSuccess} onClose={() => setScanning(false)} />}
     </main>
   );
