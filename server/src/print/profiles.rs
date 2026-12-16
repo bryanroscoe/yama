@@ -186,6 +186,7 @@ pub async fn set_defaults(pool: &SqlitePool, owner: &str, settings: Option<Value
 /// Sheets one profile's log keeps: the newest (packages/core types.ts `MAX_CALIBRATION_LOG`).
 pub const MAX_CALIBRATION_LOG: usize = 100;
 const CALIBRATION_NOTE_MAX: usize = 500;
+const CALIBRATION_PAPER_MAX: usize = 120;
 /// Four scales a card, for the most cards a sheet lays out (a project's empty slots stop at 400).
 const READINGS_MAX: usize = 1600;
 
@@ -253,6 +254,13 @@ pub fn clean_calibration_record(v: &Value) -> AppResult<Value> {
         None | Some(Value::Null) | Some(Value::Bool(false)) => {}
         Some(Value::Bool(true)) => out["skip"] = json!(true),
         Some(_) => return Err(bad("skip: true or false")),
+    }
+    if let Some(paper) = o.get("paper").filter(|p| !p.is_null()) {
+        let paper = paper.as_str().ok_or_else(|| bad("paper: text"))?;
+        let paper: String = paper.chars().filter(|c| !c.is_control()).take(CALIBRATION_PAPER_MAX).collect();
+        if !paper.trim().is_empty() {
+            out["paper"] = json!(paper.trim());
+        }
     }
     if let Some(note) = o.get("note").filter(|n| !n.is_null()) {
         let note = note.as_str().ok_or_else(|| bad("note: text"))?;

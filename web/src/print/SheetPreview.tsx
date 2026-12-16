@@ -7,6 +7,7 @@ import {
   backsTurned,
   cellOf,
   cornerClearing,
+  cutRadius as coreCutRadius,
   FILL_PAST,
   gaugeInk,
   grid,
@@ -15,9 +16,9 @@ import {
   pictureAt,
   printedArea,
   registrationMarks,
-  SCM_RADIUS,
   sheetChrome,
   trimOf,
+  turnedBox,
   turnedToPortrait,
   type PdfOp,
   type Placed,
@@ -46,14 +47,12 @@ function todayIso(): string {
 }
 
 /**
- * The corner radius a cutting machine cuts, mm, as the cutting templates draw it (layout.ts
- * `cutTemplate`): Silhouette Card Maker's own (3 mm, 1 for Japanese cards) whatever the setting,
+ * The corner radius a cutting machine cuts, mm, as the cutting templates draw it (silhouette.ts
+ * `cutRadius`): Silhouette Card Maker's own (3 mm, 1 for Japanese cards) whatever the setting,
  * else about a real card's when Round corners is on. Null with no cutting machine.
  */
 export function cutRadius(s: PrintSettings): number | null {
-  if (s.registration === "none") return null;
-  if (s.registration === "scm") return s.card === "japanese" ? 1 : SCM_RADIUS;
-  return s.roundCorners ? Math.min(3.2, s.cardW / 10) : 0;
+  return s.registration === "none" ? null : coreCutRadius(s);
 }
 
 /** A rounded rectangle as an SVG path. */
@@ -103,6 +102,7 @@ export function SheetPreview({
   total = 1,
   mode,
   backPage,
+  frontPage,
   onPick,
   label,
   size = "small",
@@ -114,9 +114,10 @@ export function SheetPreview({
   /** 0-based sheet index and total sheets, for the printed sheet label and PAGE n feed note. */
   sheet?: number;
   total?: number;
-  /** Override export mode / back page number when previewing a specific export subset. */
+  /** Override export mode / page numbers when previewing a specific export subset. */
   mode?: PrintMode;
   backPage?: number;
+  frontPage?: number;
   /** A slot pressed: which of the card's pictures it shows ("cardBack": the project's card back). */
   onPick?: (card: PrintCard, face: "front" | "back" | "cardBack") => void;
   label: string;
@@ -136,9 +137,13 @@ export function SheetPreview({
     total,
     mode: mode ?? (hasBacks ? "duplex" : "fronts"),
     backPage: backPage ?? 2 * sheet + 2,
+    frontPage: frontPage ?? 2 * sheet + 1,
     made: made ?? todayIso(),
   });
-  const lines = guideLines(g, s, placed.map((p) => p.slot), side, chrome.noteBox);
+  const backNoteClip = side === "back" && chrome.noteBox && s.backRotate ? turnedBox(chrome.noteBox, { x: W / 2, y: H / 2 }, -s.backRotate) : chrome.noteBox;
+  const lines = guideLines(g, s, placed.map((p) => p.slot), side, backNoteClip);
+  const rotatedChrome = [...chrome.label, ...chrome.note].filter((op) => !op.unrotated);
+  const fixedChrome = [...chrome.label, ...chrome.note].filter((op) => op.unrotated);
   const marks = side === "front" ? registrationMarks(g, s).marks : [];
   // The fronts' corners left white around Silhouette Card Maker's marks, as the PDF does.
   const clearing = side === "front" ? cornerClearing(g, s) : null;
@@ -236,10 +241,14 @@ export function SheetPreview({
                 </g>
               );
             })}
-            <ChromeOps ops={chrome.label} pageH={H} prefix="lbl" />
-            <ChromeOps ops={chrome.note} pageH={H} prefix="note" />
+            <ChromeOps ops={rotatedChrome} pageH={H} prefix="rot" />
           </svg>
         </div>
+        {fixedChrome.length > 0 && (
+          <svg className="pp-guides" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+            <ChromeOps ops={fixedChrome} pageH={H} prefix="fix" />
+          </svg>
+        )}
       </div>
     </figure>
   );

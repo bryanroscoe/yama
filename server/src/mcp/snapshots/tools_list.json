@@ -900,7 +900,7 @@
                 "type": "integer"
               },
               "force": {
-                "maximum": 33,
+                "maximum": 50,
                 "minimum": 1,
                 "type": "integer"
               },
@@ -1073,6 +1073,10 @@
               },
               "note": {
                 "maxLength": 500,
+                "type": "string"
+              },
+              "paper": {
+                "maxLength": 120,
                 "type": "string"
               },
               "printed_with": {

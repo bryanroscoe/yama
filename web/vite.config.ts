@@ -1,8 +1,9 @@
 import react from "@vitejs/plugin-react";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
@@ -129,8 +130,113 @@ function publicPages(): Plugin {
   };
 }
 
+/**
+ * Development-only macOS Preview launcher: lets `npm run local` / Vite dev open a browser-built
+ * PDF directly in macOS Preview.app without going through Downloads (matching Card Maker's "Open
+ * in Preview"). Never included in production builds (`apply: "serve"`).
+ */
+function localMacPreview(): Plugin {
+  const MAX_BYTES = 250 * 1024 * 1024;
+  return {
+    name: "yama-local-mac-preview",
+    apply: "serve",
+    configureServer(server) {
+      if (process.platform !== "darwin") return;
+      server.middlewares.use((req, res, next) => {
+        if (!req.url?.startsWith("/__local/open-preview")) return next();
+        const hostHeader = req.headers.host ?? "";
+        const host = hostHeader.split(":")[0];
+        const origin = req.headers.origin;
+        const sameOrigin = !origin || origin === `http://${hostHeader}` || origin === `https://${hostHeader}`;
+        if ((host !== "localhost" && host !== "127.0.0.1") || !sameOrigin) {
+          res.statusCode = 403;
+          res.end(JSON.stringify({ ok: false, error: "Localhost only" }));
+          return;
+        }
+        if (req.method === "GET") {
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ ok: true, app: "Preview" }));
+          return;
+        }
+        if (req.method !== "POST") {
+          res.statusCode = 405;
+          res.end();
+          return;
+        }
+        const url = new URL(req.url, "http://127.0.0.1");
+        const rawName = basename(url.searchParams.get("filename") ?? "yama.pdf");
+        const safe = (rawName.replace(/[^A-Za-z0-9._ -]/g, "").trim() || "yama.pdf").replace(/(?:\.pdf)?$/i, ".pdf");
+        const chunks: Buffer[] = [];
+        let total = 0;
+        let failed = false;
+        req.on("data", (chunk: Buffer) => {
+          if (failed) return;
+          total += chunk.length;
+          if (total > MAX_BYTES) {
+            failed = true;
+            res.statusCode = 413;
+            res.end(JSON.stringify({ ok: false, error: "PDF too large" }));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        req.on("end", () => {
+          if (failed) return;
+          const body = Buffer.concat(chunks);
+          if (body.length < 5 || body.subarray(0, 5).toString("latin1") !== "%PDF-") {
+            res.statusCode = 400;
+            res.end(JSON.stringify({ ok: false, error: "Not a PDF" }));
+            return;
+          }
+          try {
+            const dir = join(tmpdir(), "yama-preview");
+            mkdirSync(dir, { recursive: true, mode: 0o700 });
+            const now = Date.now();
+            const stale = readdirSync(dir)
+              .filter((name) => name.endsWith(".pdf") && name !== safe)
+              .map((name) => {
+                const p = join(dir, name);
+                try {
+                  return { path: p, mtimeMs: statSync(p).mtimeMs };
+                } catch {
+                  return null;
+                }
+              })
+              .filter((e): e is { path: string; mtimeMs: number } => e !== null)
+              .sort((a, b) => b.mtimeMs - a.mtimeMs);
+            stale.forEach((entry, idx) => {
+              if (idx >= 4 || now - entry.mtimeMs > 3_600_000) {
+                try {
+                  unlinkSync(entry.path);
+                } catch {
+                  // Ignore if already removed or locked.
+                }
+              }
+            });
+            const outPath = join(dir, safe);
+            writeFileSync(outPath, body, { mode: 0o600 });
+            execFile("open", ["-a", "Preview", outPath], (err) => {
+              res.setHeader("Content-Type", "application/json");
+              if (err) {
+                res.statusCode = 500;
+                res.end(JSON.stringify({ ok: false, error: err.message }));
+              } else {
+                res.end(JSON.stringify({ ok: true, path: outPath }));
+              }
+            });
+          } catch (err) {
+            res.statusCode = 500;
+            res.setHeader("Content-Type", "application/json");
+            res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : "Could not open Preview" }));
+          }
+        });
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), precacheList(), precompress(), publicPages()],
+  plugins: [react(), precacheList(), precompress(), publicPages(), localMacPreview()],
   resolve: {
     alias: [
       // onnxruntime-web's WebGPU build that loads its runtime from where it's told (src/print/

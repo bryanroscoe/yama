@@ -462,7 +462,7 @@ section 4 is the first sketch; the current system is [above](#the-system-at-a-gl
 - **Game night:** [Deck power on the score screen (14 December 2026)](#deck-power-on-the-score-screen-14-december-2026), [Handing the shared table to another phone (27 November 2026)](#handing-the-shared-table-to-another-phone-27-november-2026), [Table and playgroup stats (2026-10-19)](#table-and-playgroup-stats-2026-10-19).
 - **The scanner:** [Scanner v2: whole-card models, an int8 gallery and `.tflite` files (10 December 2026)](#scanner-v2-whole-card-models-an-int8-gallery-and-tflite-files-10-december-2026), [Surge foil art model, turn guard and surge sheen subtype (2 December 2026)](#surge-foil-art-model-turn-guard-and-surge-sheen-subtype-2-december-2026), [A training corpus from every card the scanner names (22 November 2026)](#a-training-corpus-from-every-card-the-scanner-names-22-november-2026), [Scan photos shared with the developer (15 November 2026)](#scan-photos-shared-with-the-developer-15-november-2026), [The scanner's own art supplement (15 November 2026)](#the-scanners-own-art-supplement-15-november-2026), [Yama's own query embedder for the scanner (18 November 2026)](#yamas-own-query-embedder-for-the-scanner-18-november-2026), [Scanner models you can switch (20 November 2026)](#scanner-models-you-can-switch-20-november-2026), [The scanner's printing look (20 November 2026)](#the-scanners-printing-look-20-november-2026), [The printing look's vectors from the server (21 November 2026)](#the-printing-looks-vectors-from-the-server-21-november-2026), [Scanner diagnostics (15 November 2026)](#scanner-diagnostics-15-november-2026), [Scanner timings and full-resolution crops (20 November 2026)](#scanner-timings-and-full-resolution-crops-20-november-2026), [The scanner speed test (21 November 2026)](#the-scanner-speed-test-21-november-2026), [A scanner's row before its printing, and a tie by price (22 November 2026)](#a-scanners-row-before-its-printing-and-a-tie-by-price-22-november-2026), [The scanner's faster models as the defaults, and the live finder's speed (22 November 2026)](#the-scanners-faster-models-as-the-defaults-and-the-live-finders-speed-22-november-2026).
 - **Cards, collection and prices:** [Mana symbols (2026-11-12)](#mana-symbols-2026-11-12), [Release calendar and What's new (2026-10-19)](#release-calendar-and-whats-new-2026-10-19), [A deck's cards in the collection, and Mythic re-imports (2026-10-23)](#a-decks-cards-in-the-collection-and-mythic-re-imports-2026-10-23), [Deck market values (2026-10-27)](#deck-market-values-2026-10-27), [A deck's price two ways (8 December 2026)](#a-decks-price-two-ways-8-december-2026), [Scan this deck (2026-10-29)](#scan-this-deck-2026-10-29), [Mythic Tools bridge (2026-10-31, proposal)](#mythic-tools-bridge-2026-10-31-proposal), [Store trips (2026-11-01)](#store-trips-2026-11-01), [Deleting collection containers (2026-11-02)](#deleting-collection-containers-2026-11-02), [Sell lists for store buylists (2026-11-02)](#sell-lists-for-store-buylists-2026-11-02), [Local buylist offers (2026-11-02)](#local-buylist-offers-2026-11-02), [Price history (2026-11-02)](#price-history-2026-11-02), [New cards' EDHREC rank history (2026-12-06)](#new-cards-edhrec-rank-history-2026-12-06), [A rating for every card (8 December 2026)](#a-rating-for-every-card-8-december-2026), [Recording printed copies in a deck box (2026-11-02)](#recording-printed-copies-in-a-deck-box-2026-11-02), [Sections in boxes, and scanning a box (16 November 2026)](#sections-in-boxes-and-scanning-a-box-16-november-2026).
-- **Decks, plans and sharing:** [Custom proxy cards (14 December 2026)](#custom-proxy-cards-14-december-2026), [Archidekt links (11 December 2026)](#archidekt-links-11-december-2026), [Print builder workbench and WYSIWYG feed directions (10 December 2026)](#print-builder-workbench-and-wysiwyg-feed-directions-10-december-2026), [The scanned card back (10 December 2026)](#the-scanned-card-back-10-december-2026), [Printing and cutting at home, the second day (8 December 2026)](#printing-and-cutting-at-home-the-second-day-8-december-2026), [What the first cut on a Cameo 5 Alpha taught (7 December 2026)](#what-the-first-cut-on-a-cameo-5-alpha-taught-7-december-2026), [Silhouette Card Maker layouts (7 December 2026)](#silhouette-card-maker-layouts-7-december-2026), [Print proxies: quality, upscaling, holo stamps, profiles and the print log (7 December 2026)](#print-proxies-quality-upscaling-holo-stamps-profiles-and-the-print-log-7-december-2026), [Printing proxies at home (6 December 2026)](#printing-proxies-at-home-6-december-2026), [Swap and sort checklists (4 December 2026)](#swap-and-sort-checklists-4-december-2026), [Where a plan came from (21 November 2026)](#where-a-plan-came-from-21-november-2026), [Plans don't wait for approval (20 November 2026)](#plans-dont-wait-for-approval-20-november-2026), [Swappable spares in the deck box (15 November 2026)](#swappable-spares-in-the-deck-box-15-november-2026), [Brackets, deck stats and exports (2026-10-19)](#brackets-deck-stats-and-exports-2026-10-19), [Deck import (2026-10-22)](#deck-import-2026-10-22), [Sharing and deck configurations (2026-10-28)](#sharing-and-deck-configurations-2026-10-28), [Review, installed decks and the Lab tab (2026-10-28)](#review-installed-decks-and-the-lab-tab-2026-10-28), [Check this deck (2026-11-01)](#check-this-deck-2026-11-01), [Deck configurations and quieter editing (2026-11-03)](#deck-configurations-and-quieter-editing-2026-11-03), [One plan page (2026-11-04)](#one-plan-page-2026-11-04), [Printing with MakePlayingCards (2026-11-05)](#printing-with-makeplayingcards-2026-11-05), [Plans: one plan per deck (2026-11-06)](#plans-one-plan-per-deck-2026-11-06), [Site design pass (2026-11-08)](#site-design-pass-2026-11-08), [Public by default and the navigation (2026-11-12)](#public-by-default-and-the-navigation-2026-11-12), [Check a deck without an account (2026-11-12)](#check-a-deck-without-an-account-2026-11-12).
+- **Decks, plans and sharing:** [Silhouette Electrostatic Mat, direct .studio3 export and Card Maker alignment (15 December 2026)](#silhouette-electrostatic-mat-direct-studio3-export-and-card-maker-alignment-15-december-2026), [Custom proxy cards (14 December 2026)](#custom-proxy-cards-14-december-2026), [Archidekt links (11 December 2026)](#archidekt-links-11-december-2026), [Print builder workbench and WYSIWYG feed directions (10 December 2026)](#print-builder-workbench-and-wysiwyg-feed-directions-10-december-2026), [The scanned card back (10 December 2026)](#the-scanned-card-back-10-december-2026), [Printing and cutting at home, the second day (8 December 2026)](#printing-and-cutting-at-home-the-second-day-8-december-2026), [What the first cut on a Cameo 5 Alpha taught (7 December 2026)](#what-the-first-cut-on-a-cameo-5-alpha-taught-7-december-2026), [Silhouette Card Maker layouts (7 December 2026)](#silhouette-card-maker-layouts-7-december-2026), [Print proxies: quality, upscaling, holo stamps, profiles and the print log (7 December 2026)](#print-proxies-quality-upscaling-holo-stamps-profiles-and-the-print-log-7-december-2026), [Printing proxies at home (6 December 2026)](#printing-proxies-at-home-6-december-2026), [Swap and sort checklists (4 December 2026)](#swap-and-sort-checklists-4-december-2026), [Where a plan came from (21 November 2026)](#where-a-plan-came-from-21-november-2026), [Plans don't wait for approval (20 November 2026)](#plans-dont-wait-for-approval-20-november-2026), [Swappable spares in the deck box (15 November 2026)](#swappable-spares-in-the-deck-box-15-november-2026), [Brackets, deck stats and exports (2026-10-19)](#brackets-deck-stats-and-exports-2026-10-19), [Deck import (2026-10-22)](#deck-import-2026-10-22), [Sharing and deck configurations (2026-10-28)](#sharing-and-deck-configurations-2026-10-28), [Review, installed decks and the Lab tab (2026-10-28)](#review-installed-decks-and-the-lab-tab-2026-10-28), [Check this deck (2026-11-01)](#check-this-deck-2026-11-01), [Deck configurations and quieter editing (2026-11-03)](#deck-configurations-and-quieter-editing-2026-11-03), [One plan page (2026-11-04)](#one-plan-page-2026-11-04), [Printing with MakePlayingCards (2026-11-05)](#printing-with-makeplayingcards-2026-11-05), [Plans: one plan per deck (2026-11-06)](#plans-one-plan-per-deck-2026-11-06), [Site design pass (2026-11-08)](#site-design-pass-2026-11-08), [Public by default and the navigation (2026-11-12)](#public-by-default-and-the-navigation-2026-11-12), [Check a deck without an account (2026-11-12)](#check-a-deck-without-an-account-2026-11-12).
 - **Assistants:** [Ask Claude, the advisor (2026-10-22)](#ask-claude-the-advisor-2026-10-22), [Yama's tools for Claude (MCP, 2026-10-22)](#yamas-tools-for-claude-mcp-2026-10-22).
 - **Navigation:** [The slim rail and workspace pages (7 December 2026)](#the-slim-rail-and-workspace-pages-7-december-2026), [Navigation frame (2026-11-12)](#navigation-frame-2026-11-12).
 
@@ -476,6 +476,74 @@ A free Magic app, on Android phones and in the browser (iOS shelved: no Apple ac
 Status: proposal written 2026-10-17; building started 2026-10-18. See [docs/features.md](docs/features.md) for what works today. Repo and app-store facts below were checked on 2026-10-17.
 
 **Changed 2026-10-18:** the database is SQLite (WAL mode), not Postgres. At friend-group scale one file next to one server process is simpler to run and back up (e.g. Litestream to object storage), and this machine has no Docker. The schema avoids Postgres-only features, so moving later is a migration, not a rewrite.
+
+## Silhouette Electrostatic Mat, direct .studio3 export and Card Maker alignment (15 December 2026)
+
+Bryan, after finishing physical cardstock and Cameo 5 + Electrostatic Mat calibration in his Card
+Maker app: "Did we learn everything we could from the card project? It was doing some stuff. We are
+now to align everything as well as make the silhouette cutter work with the electrostatic thing."
+
+**What was missing before.** Yama already had Card Maker's back skew gauges, low-ink 2-page
+calibration sheet with whole-page rigid least-squares solver, and per-profile calibration log, but
+had not yet picked up Card Maker's later physical printing/cutting lessons: Yama could not export a
+ready-to-open `.studio3` document (or configure Silhouette's Cameo 5 Electrostatic 12 × 12 in Mat),
+offered no R12 `.dxf` fallback for Silhouette Studio Free Edition on non-Letter sheets, embedded
+registration marks inside its SVG cut template (which Studio treats as lines to cut), lacked a Cut
+Test Sheet and `cutShiftX`/`cutShiftY` cut-offset calibration, capped Cameo force at 33 instead of
+50, left corner clearing and custom mark arm lengths off in custom Silhouette mode, omitted
+turn-over feed arrows and active back alignment settings from back sheets, and still told people to
+calibrate card stock on plain paper (which feeds in the opposite vertical direction from heavy
+250g card stock on the Epson ET-8550 rear feed).
+
+**What was decided.**
+
+- **Direct `.studio3` export with Standard sticky and Electrostatic 12 × 12 in Mat support
+  (`packages/core/src/print/studio3.ts`, `studio3Template.ts`, `cutMat` setting).** Fills in an
+  MIT-licensed Studio 5 base template (`letter-jumbo-v2.studio3`, from Silhouette Card Maker,
+  credited in `COPYRIGHT`) for US Letter (portrait or landscape), CAMEO 5, 3 marks at 10 mm inset,
+  rounded or square corners (`0.2 mm` minimum Bézier corner so square cuts stay valid in GPGL),
+  honouring skipped slots and Cut offset. Switching `cutMat` to `"electrostatic"` patches all three
+  PageSetup copies in Section 0 (six `electrostatic_12x12` mat string occurrences, `324.8 × 335.4`
+  mat size, `[10.0, 19.2]` margins, active `304.8 × 297.0 mm` grid, `3.9 mm` vertical page offset
+  adjustment, and all enclosing record lengths), writes `TG12` instead of `TG1` in Section 6's
+  cached GPGL `sendJob`, and sets `ints[96] = 0` instead of `2` in Section 4 (`jobInfo`), verified
+  against real Studio 5 exports for the Cameo 5 Electrostatic Mat.
+- **R12 DXF export and clean SVG cut templates (`packages/core/src/print/dxf.ts`, `layout.ts`).**
+  `cutTemplateDxf` writes an `AC1009` millimetre DXF (`CUT` layer, no registration marks) that
+  opens in Silhouette Studio Free Edition on any paper size, paired with `cutPlacement` guidance
+  (`Open: As-is`, `Center to Page` or `Move To`). Fixed `cutTemplateSvg` to emit card cut outlines
+  only (no embedded registration marks) and apply `cutShiftX`/`cutShiftY`.
+- **Cut Test Sheet, cut offset (`cutShiftX`, `cutShiftY`) and cut-border checks.** `cutTestPages`
+  (`sheet.ts`) generates a plain-paper PDF with registration marks, card trim lines, and ±2.5 mm
+  0.5 mm scales staggered at 35% / 65% along both vertical and horizontal card edges (so adjacent
+  cards in 4×2 or 3×3 proxy grids never overlap) plus wrapped instructions. Entering `Landed right`
+  / `Landed down` (±3 mm) shifts `.studio3`, `.dxf` and `.svg` cut lines back by `(-cutShiftX,
+  -cutShiftY)`. `slotsOutsideCutBorder` and `cutBorderProblem` flag cards or shifted cuts crossing
+  Studio's cut border (10 mm inset).
+- **Custom Silhouette mode parity and Cameo 5 force 1–50.** Added `registrationLength` (5–20 mm,
+  default 8.89 mm), aligned custom Silhouette marks to centred corner-line geometry matching Studio
+  and `sheetSizes`, extended `cornerClearing` (adaptive bleed preservation down to 0.5 mm) and
+  `ScmSteps` to custom Silhouette mode, and raised `cutForce` / print-log / MCP `force` max to 50.
+- **Dual-sided turn-over notes, Epson edge safety and cardstock calibration stock tracking.**
+  `feedNote` and `sheetChrome` now print turn-over notes and hand-flip arrows on backs too
+  (`PAGE <frontPage>:` / `FRONTS:` / `PAGE 1:` on calibration backs), keep `labelOps` and
+  `scmLabelOps` clear of bordered printers' 3.5 mm edge (`PRINTER_EDGE`), lead regular back labels
+  with `backSettingsWords` whenever back corrections are non-zero, keep back skew gauges and
+  calibration paper gauges clear of the back feed note, and record optional `paper` stock on
+  `CalibrationRecord` (API, MCP `record_print_calibration` / `get_print_profiles`, and
+  `CalibrationReader`, with a `Mixed paper` warning so plain-paper runs are never averaged with
+  heavy card stock). Cutting and printing steps now include macOS ICC preset Scale-to-Fit checks,
+  the Epson ET-8550 single-sheet Rear Paper Feed Slot 20 mm margin trap, keeping colour sliders at
+  0 with ICC profiles, outside-edge mark measurements, Electrostatic Mat bed setup, and checking a
+  card corner before unloading the mat.
+
+- **Open PDF / Open in Preview (`web/src/download.ts`, `web/vite.config.ts`).** Print proxies'
+  dialog, Calibration sheet, and Cut test sheet offer `Open PDF` (or `Open in Preview` in local
+  Vite dev on macOS) alongside download. On `yama.ing`, `openPendingPdfTab` opens a placeholder tab
+  synchronously on click so popup blockers allow navigating it to the built PDF blob URL once ready
+  (falling back to download if blocked). Under local macOS dev (`npm run local`), a dev-only
+  same-origin localhost Vite middleware (`/__local/open-preview`, validated `%PDF-` header, never
+  bundled in production) hands the PDF straight to macOS `Preview.app`.
 
 ## Custom proxy cards (14 December 2026)
 

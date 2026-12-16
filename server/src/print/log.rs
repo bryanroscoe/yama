@@ -107,7 +107,7 @@ pub fn clean_cut(v: &Value, at: &str) -> AppResult<Value> {
     let material: String = o.get("material").and_then(Value::as_str).unwrap_or("").chars().filter(|c| !c.is_control()).take(32).collect();
     let note: String = o.get("note").and_then(Value::as_str).unwrap_or("").chars().filter(|c| !c.is_control()).take(CUT_NOTE_MAX).collect();
     Ok(json!({
-        "id": id, "at": at, "material": material.trim(), "depth": setting("depth", 10.0)?, "force": setting("force", 33.0)?,
+        "id": id, "at": at, "material": material.trim(), "depth": setting("depth", 10.0)?, "force": setting("force", 50.0)?,
         "speed": setting("speed", 30.0)?, "passes": setting("passes", 10.0)?, "result": result, "note": note.trim(),
     }))
 }

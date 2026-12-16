@@ -261,7 +261,7 @@ fn clean_card(v: &Value, at: usize) -> AppResult<Value> {
 pub const SETTINGS: &[&str] = &[
     "page", "pageW", "pageH", "landscape", "card", "cardW", "cardH", "columns", "rows", "gapX", "gapY", "offsetX", "offsetY", "backOffsetX", "backOffsetY",
     "bleed", "bleedFill", "guides", "marginMarks", "guideStyle", "guideColor", "guideWidth", "guideLength", "guidesOnBacks", "registration", "scmMarks", "scmBorderless", "scmClearCorners",
-    "registrationInset", "flip", "backRotate", "backGauges", "calibrationCorrected", "backOuterBleed", "cutMaterial", "cutDepth", "cutForce", "cutSpeed", "cutPasses", "dfcBacks", "dpi", "upscale",
+    "registrationInset", "registrationLength", "cutMat", "cutShiftX", "cutShiftY", "flip", "backRotate", "backGauges", "calibrationCorrected", "backOuterBleed", "cutMaterial", "cutDepth", "cutForce", "cutSpeed", "cutPasses", "dfcBacks", "dpi", "upscale",
     "prefer", "imageOrder", "avoidStamp", "coverStamp", "brightness", "contrast", "saturation", "gamma", "pictureQuality", "profileId", "sort", "skip",
     "roundCorners", "pageLabels", "feedNotes", "cardBack",
 ];
@@ -272,7 +272,7 @@ pub const SETTINGS: &[&str] = &[
 pub fn clean_settings(v: Option<&Value>) -> AppResult<Value> {
     let Some(v) = v.filter(|v| !v.is_null()) else { return Ok(json!({})) };
     let o = v.as_object().ok_or_else(|| bad("settings is not an object"))?;
-    if o.len() > 64 {
+    if o.len() > 128 {
         return Err(bad("settings has too many fields"));
     }
     let mut out = Map::new();

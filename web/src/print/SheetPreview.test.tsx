@@ -83,12 +83,25 @@ describe("SheetPreview WYSIWYG parity with PDF", () => {
     // Turning off the feed note restores the bottom margin ticks that cleared its box.
     expect(host.querySelectorAll(".pp-guides line").length).toBeGreaterThan(linesWithNote);
 
-    // Backs show the back label and never the front feed note or arrows.
+    // On tight Letter 3×3 backs (outer bleed leaves < 4.6 mm bottom margin), back has no hand-flip note.
     await render(<SheetPreview project={withNote} placed={placed} side="back" sheet={0} total={1} label="Sheet 1 backs" made="2026-12-10" />);
     const backTexts = [...host.querySelectorAll(".pp-guides text")].map((t) => t.textContent);
     expect(backTexts).toContain("Test deck, 2026-12-10, sheet 1 of 1, backs, 3 × 3");
     expect(backTexts.some((t) => t?.includes("TURN THE SHEET"))).toBe(false);
     expect(host.querySelectorAll(".pp-guides polygon")).toHaveLength(0);
+
+    // On roomy SCM Letter backs with backRotate, label & arrows render in an unrotated overlay outside .pp-page-turn.
+    const scm = makeProject(scmLetter({ backRotate: 0.5, backOffsetX: -0.8, backOffsetY: 0.3 }));
+    const scmPlaced = paginate(scm.cards, scm.settings, grid(scm.settings))[0]!;
+    await render(<SheetPreview project={scm} placed={scmPlaced} side="back" sheet={0} total={1} label="SCM back" made="2026-12-15" />);
+    const turn = host.querySelector<HTMLElement>(".pp-page-turn")!;
+    expect(turn.style.transform).toBe("rotate(0.5deg)");
+    expect(turn.querySelectorAll(".pp-guides text")).toHaveLength(0);
+    expect(turn.querySelectorAll(".pp-guides polygon")).toHaveLength(0);
+    const scmBackTexts = [...host.querySelectorAll(".pp-page-inner > .pp-guides text")].map((t) => t.textContent);
+    expect(scmBackTexts).toContain(`PAGE 1: ${HAND_NOTE}`);
+    expect(scmBackTexts.some((t) => t?.includes("Turn the backs 0.50°, Backs right -0.80 mm, Backs down 0.30 mm"))).toBe(true);
+    expect(host.querySelectorAll(".pp-page-inner > .pp-guides polygon")).toHaveLength(2);
   });
 
   it("omits the feed note when the project has no backs", async () => {

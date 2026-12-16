@@ -303,7 +303,7 @@ describe("the print builder", () => {
     const layoutBacks = [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent?.trim() === "Backs")!;
     await act(async () => layoutBacks.click());
     expect(host.querySelector(".pp-feed-guide")).not.toBeNull();
-    expect(host.textContent).toContain("Print turn-over directions on fronts");
+    expect(host.textContent).toContain("Print turn-over directions on both sides");
     // Switching the sheet preview to Backs shows the one-line orientation cue.
     const sheetBacks = [...host.querySelectorAll<HTMLButtonElement>(".pp-sheet-bar button")].find((b) => b.textContent?.trim() === "Backs")!;
     await act(async () => sheetBacks.click());

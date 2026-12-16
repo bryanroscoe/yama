@@ -74,7 +74,7 @@ describe("calibration sheet", () => {
         for (const o of page.ops) if (o.op === "poly") expect(o.points.length).toBeLessThanOrEqual(4);
       }
       expect(front!.ops.filter((o) => o.op === "poly").length).toBeLessThanOrEqual(2);
-      expect(back!.ops.some((o) => o.op === "poly")).toBe(false);
+      expect(back!.ops.filter((o) => o.op === "poly").length).toBeLessThanOrEqual(2);
       expect(front!.rotate).toBeUndefined();
       expect(back!.rotate).toBe(s.backRotate || undefined);
     }
@@ -476,8 +476,9 @@ describe("calibration log", () => {
     expect(Object.keys(r.readings)).toHaveLength(scales.length);
     expect(r.readings[`${scales[0]!.card}-${scales[0]!.edge}`]).toBe(readings[0]);
     // A raw sheet was printed with nothing: what it says is the whole fix.
-    const raw = calibrationRecord({ ...s, calibrationCorrected: false }, readings, fix, "2026-12-14", "sheet-2", scales);
+    const raw = calibrationRecord({ ...s, calibrationCorrected: false }, readings, fix, "2026-12-14", "sheet-2", scales, "Koala DS Matte 250g");
     expect(raw.printedWith).toEqual({ backRotate: 0, backOffsetX: 0, backOffsetY: 0, corrected: false });
+    expect(raw.paper).toBe("Koala DS Matte 250g");
     expect(cleanCalibrationLog([r, raw])).toEqual([r, raw]);
   });
 });

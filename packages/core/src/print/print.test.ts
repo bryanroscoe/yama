@@ -168,15 +168,23 @@ describe("cut guides", () => {
     expect(guideLines(grid(settings({ guidesOnBacks: true })), settings({ guidesOnBacks: true }), [0, 1], "back").length).toBeGreaterThan(0);
   });
 
-  it("draws Silhouette marks and warns when a card covers one", () => {
+  it("draws Silhouette marks, warns when a card covers one or leaves the cut border, and keeps marks out of cut SVG", () => {
     const s = settings({ registration: "silhouette" });
     expect(layoutWarnings(grid(s), s)[0]).toMatch(/registration mark/);
+    expect(layoutWarnings(grid(s), s).some((w) => /cut border/.test(w))).toBe(true);
     const roomy = settings({ registration: "silhouette", landscape: true, columns: 3, rows: 2, registrationInset: 5 });
     expect(layoutWarnings(grid(roomy), roomy)).toEqual([]);
     const svg = cutTemplateSvg(grid(roomy), roomy, [0, 1]);
-    expect(svg.match(/<rect /g)?.length).toBe(2 + 5);
+    // Cut outlines only — no registration marks (Studio would cut out marks embedded in a cut file).
+    expect(svg.match(/<rect /g)?.length).toBe(2);
     expect(svg).toContain('width="279.4mm"');
     expect(svg).toContain('rx="3.2"');
+    // Cut offset shifts the SVG cut lines by (-cutShiftX, -cutShiftY).
+    const shifted = cutTemplateSvg(grid(roomy), { ...roomy, cutShiftX: 1, cutShiftY: -0.5 }, [0]);
+    const [, x0, y0] = /<rect x="([^"]+)" y="([^"]+)"/.exec(svg)!;
+    const [, x1, y1] = /<rect x="([^"]+)" y="([^"]+)"/.exec(shifted)!;
+    expect(Number(x1) - Number(x0)).toBeCloseTo(-1, 3);
+    expect(Number(y1) - Number(y0)).toBeCloseTo(0.5, 3);
   });
 });
 

@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { CARD_SIZES, cleanSettings, DEFAULT_SETTINGS, PAGE_SIZES, scmSettings, type PrintSettings } from "@yama/core/print";
+import { CARD_SIZES, cleanSettings, DEFAULT_SETTINGS, PAGE_SIZES, scmSettings, type PrintProject, type PrintSettings } from "@yama/core/print";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), api: mock.api }));
+import { ExportDialog } from "./ExportDialog";
 import { LayoutPanel } from "./LayoutPanel";
 import { cutWords, ScmSteps } from "./ScmSteps";
 
@@ -25,6 +26,7 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   mock.api.mockReset();
   mock.api.mockImplementation(async (path: string) => {
+    if (path === "/api/me") return null;
     if (path === "/api/print/profiles") return { profiles: [], max: 50 };
     throw new Error(`unexpected ${path}`);
   });
@@ -116,7 +118,7 @@ describe("cutting with Silhouette Card Maker", () => {
     expect(s.flip).toBe("hand");
     await show(<LayoutPanel settings={s} set={set} />);
     expect(host.textContent).toContain("Square (■) end goes in first");
-    const feedBox = [...host.querySelectorAll("label")].find((l) => l.textContent?.includes("Print turn-over directions on fronts"))!.querySelector("input")!;
+    const feedBox = [...host.querySelectorAll("label")].find((l) => l.textContent?.includes("Print turn-over directions on both sides"))!.querySelector("input")!;
     expect(feedBox.checked).toBe(true);
     await act(async () => feedBox.click());
     expect(s.feedNotes).toBe(false);
@@ -211,5 +213,117 @@ describe("cutting with Silhouette Card Maker", () => {
     expect(s.cutForce).toBe(20);
     await type("");
     expect(s.cutForce).toBeNull();
+  });
+
+  it("supports Electrostatic 12x12 Mat, Cut offset, force up to 50, and custom Silhouette mode steps", async () => {
+    let s = letter();
+    const set = vi.fn((f: (x: PrintSettings) => PrintSettings) => {
+      s = cleanSettings(f(s));
+    });
+    await show(<LayoutPanel settings={s} set={set} initialTab="cutter" />);
+    const esBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Electrostatic 12 × 12 in"))!;
+    await act(async () => esBtn.click());
+    expect(s.cutMat).toBe("electrostatic");
+    await show(<LayoutPanel settings={s} set={set} initialTab="cutter" />);
+    expect(host.textContent).toContain("Studio file (.studio3)");
+    expect(host.textContent).toContain("Cut test sheet (PDF)");
+    expect(host.textContent).toContain("DXF (Studio Free)");
+    expect(host.textContent).toContain("Force (1 to 50)");
+
+    // Electrostatic steps include bed power, 3.9 mm mat warning, and don't-unload-mat recovery.
+    await show(<ScmSteps s={s} />);
+    expect(host.textContent).toContain("Electrostatic Mat (12 × 12 in)");
+    expect(host.textContent).toContain("3.9 mm");
+    expect(host.textContent).toContain("bed power ON");
+    expect(host.textContent).toContain("don't unload the mat yet");
+    expect(host.textContent).toContain("260.4 × 196.9 mm outside edge to outside edge");
+
+    // Custom Silhouette layout renders steps with DXF As-is guidance on non-Letter paper.
+    const customA4 = cleanSettings({ ...DEFAULT_SETTINGS, page: "a4", pageW: PAGE_SIZES.a4.w, pageH: PAGE_SIZES.a4.h, registration: "silhouette", columns: 3, rows: 2, landscape: true });
+    await show(<ScmSteps s={customA4} />);
+    expect(host.textContent).toContain("Open: As-is");
+    expect(host.textContent).toContain("Center to Page");
+
+    // Partial slot selection (1 card on 3×2 A4 landscape) gives single-card Move To placement instead of Center to Page.
+    await show(<ScmSteps s={customA4} slots={[0]} />);
+    expect(host.textContent).toContain("63 × 88 mm");
+    expect(host.textContent).toContain("Transform → Move To");
+    expect(host.textContent).not.toContain("Center to Page");
+
+    // Saved Cut offset reminds user to add remaining readings on follow-up tests, and uses project's occupied slots for border check.
+    const oneCardProject: PrintProject = {
+      v: 1,
+      name: "One card",
+      cards: [{ id: "c1", name: "Sol Ring", count: 1, front: null }],
+      back: null,
+      settings: letter({ cutShiftX: -2 }),
+    };
+    await show(<LayoutPanel settings={oneCardProject.settings} set={set} project={oneCardProject} initialTab="cutter" />);
+    expect(host.textContent).toContain("Add any remaining shift to these numbers");
+    // Full 8-card grid with cutShiftX = -2 would exceed right cut border, but single occupied slot [0] fits.
+    const studioBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Studio file (.studio3)")!;
+    expect(studioBtn.disabled).toBe(false);
+
+    // ExportDialog uses the selected sheet range for cut border validation, DXF placement, and mixed-sheet warning.
+    const twoSheetProject: PrintProject = {
+      v: 1,
+      name: "Nine cards",
+      cards: [{ id: "c1", name: "Sol Ring", count: 9, front: { src: "mpc", id: "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE", dpi: 1200 } }],
+      back: null,
+      settings: letter({ cutShiftX: -2 }),
+    };
+    await show(<ExportDialog project={twoSheetProject} onClose={() => {}} />);
+    const dlg = () => document.querySelector("[role=dialog]")!;
+    expect(dlg().textContent).toContain("Selected sheets have different numbers of cards");
+    const exportStudioBtn = () => [...dlg().querySelectorAll("button")].find((b) => b.textContent?.startsWith("Studio file (.studio3"))!;
+    // All sheets (1-2) includes full sheet 1 whose right column crosses the cut border when cutShiftX = -2.
+    expect(exportStudioBtn().disabled).toBe(true);
+    // Selecting only sheet 2 (1 card in slot 0) clears the cut-border block and the mixed-sheet warning.
+    const rangeInput = [...dlg().querySelectorAll("label")].find((l) => l.textContent?.includes("Sheets (1 to 2"))!.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(rangeInput, "2");
+      rangeInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(dlg().textContent).not.toContain("Selected sheets have different numbers of cards");
+    expect(exportStudioBtn().disabled).toBe(false);
+
+    // SCM fallback without .studio3 (e.g. 4-mark Letter with partial sheet 2 and cutShiftX = 1) shows DXF placement and Registration Marks setup instead of only the unmodified upstream template.
+    const shiftedFourMark: PrintProject = {
+      v: 1,
+      name: "Four mark shifted",
+      cards: [{ id: "c1", name: "Sol Ring", count: 9, front: { src: "mpc", id: "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE", dpi: 1200 } }],
+      back: null,
+      settings: letter({ scmMarks: 4, cutShiftX: 1 }),
+    };
+    await show(<ExportDialog project={shiftedFourMark} onClose={() => {}} />);
+    const rangeInput4 = [...dlg().querySelectorAll("label")].find((l) => l.textContent?.includes("Sheets (1 to 2"))!.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(rangeInput4, "2");
+      rangeInput4.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(dlg().textContent).toContain("Open: As-is");
+    expect(dlg().textContent).toContain("63 × 88 mm");
+    expect(dlg().textContent).toContain("Transform → Move To");
+    expect(dlg().textContent).toContain("Turn on Type 1 Registration Marks");
+
+    // Borderless SCM with a partial sheet uses the +13 mm virtual Studio media size, 10 mm Studio mark inset, and +6.5 mm shifted Move To coordinates (matching the 6.5 mm mat offset).
+    await show(<ScmSteps s={letter({ scmBorderless: true })} slots={[0]} />);
+    expect(host.textContent).toContain("228.9 × 292.4 mm");
+    expect(host.textContent).toContain("inset 10 mm");
+    expect(host.textContent).not.toContain("inset 3.5 mm");
+    expect(host.textContent).toContain("at top-left (18.7, 12.9) mm");
+    expect(host.textContent).toContain("6.5 mm in from the grid's top and left edges");
+
+    // 4-mark A4 puts cards inside Cameo 5 Alpha scan bands: Cut test sheet (PDF) is disabled alongside regular PDF export.
+    const a4FourMark: PrintProject = {
+      v: 1,
+      name: "A4 four mark",
+      cards: [{ id: "c1", name: "Sol Ring", count: 8, front: { src: "mpc", id: "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE", dpi: 1200 } }],
+      back: null,
+      settings: scmSettings({ ...DEFAULT_SETTINGS, page: "a4", pageW: PAGE_SIZES.a4.w, pageH: PAGE_SIZES.a4.h, scmMarks: 4 }),
+    };
+    await show(<ExportDialog project={a4FourMark} onClose={() => {}} />);
+    const cutTestBtn = [...dlg().querySelectorAll("button")].find((b) => b.textContent === "Cut test sheet (PDF)")!;
+    expect(cutTestBtn.disabled).toBe(true);
   });
 });
