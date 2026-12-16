@@ -48,10 +48,12 @@ export const isMagicBack = (ref: ImageRef | null | undefined) => ref?.src === "s
 
 /**
  * Pictures Yama serves from its own build, each the card exactly (no bleed) at `dpi`.
- * - `magic-back`: Bryan's 2400 dpi scan of a real Magic back (10 Dec 2026), shipped at 1200 dpi.
+ * - `magic-back`: Bryan's 2400 dpi scan of a real Magic back (10 Dec 2026), FFT-descreened and
+ *   color-graded to Scryfall's real-card palette with a pure black outer border (16 Dec 2026),
+ *   shipped at 1200 dpi.
  * - `proxy-back`: "Proxy: The Gathering" / "PROXYMASTER" back built directly from that 1200 dpi
- *   scan (16 Dec 2026), keeping the original card's texture, halftone dots, oval, pips and
- *   "The Gathering" while replacing "MAGIC" with "PROXY" and "DECKMASTER" with "PROXYMASTER".
+ *   scan (16 Dec 2026), keeping the real card's colors, border, oval, pips and "The Gathering"
+ *   while replacing "MAGIC" with fractured 1993-style "PROXY" and "DECKMASTER" with "PROXYMASTER".
  */
 export const YAMA_PICTURES = { "magic-back": { dpi: 1200 }, "proxy-back": { dpi: 1200 } } as const;
 export type YamaPictureId = keyof typeof YAMA_PICTURES;
@@ -297,9 +299,11 @@ export interface PrintSettings {
   /** How to turn the sheet over for its backs, printed in the front's margin whenever backs follow. */
   feedNotes: boolean;
   /**
-   * The card back new projects start with (kept in the default profile): "magic" for Magic's own
-   * (MAGIC_BACK), an MPC Autofill back by its Drive id, or null for MPC Autofill's first. Bryan, 8
-   * Dec 2026: "Need to be able to set the default back easily".
+   * The card back new projects start with (kept in the default profile): "magic" for Scryfall's
+   * official back (MAGIC_BACK), "magic-scan" for Yama's 1200 dpi scanned back (SCANNED_MAGIC_BACK),
+   * "proxy-back" for Yama's 1200 dpi Proxy: The Gathering back (PROXY_MAGIC_BACK), an MPC Autofill
+   * back by its Drive id, or null for MPC Autofill's first. Bryan, 8 Dec 2026: "Need to be able to
+   * set the default back easily".
    */
   cardBack: string | null;
 }

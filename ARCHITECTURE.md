@@ -679,19 +679,22 @@ printing, 1200 already resolves the dots (about 7 px apart), and a 2400 dpi card
 past mobile Safari's canvas limit.
 
 - **What ships.** `web/src/print/backs/magic-back-1200.jpg`: the scan placed on a 63 × 88 mm card
-  (straightened and fitted against Yama's 1200 dpi scan of eight backs), the strip of outer black
-  border the scanner didn't reach (0.5 to 2.9 mm) filled with the border's measured black,
-  downsampled to 2976 × 4157 (1200 dpi), JPEG quality 95, 9.5 MB; and a 488 × 680 copy to show.
-  Vite bundles both under `/assets/` with a content hash, so they cache for good, and the service
-  worker doesn't fetch them ahead (only code is precached): the full file loads when a sheet is
-  printed with it. Colours are as Epson Scan 2 gave them, about a quarter brighter than the same
-  scanner's plain eSCL scan; nobody has compared a print with a real card yet.
+  (straightened and fitted against Yama's 1200 dpi scan of eight backs), downsampled to
+  2976 × 4157 (1200 dpi), JPEG quality 95, plus a 488 × 680 copy to show. Vite bundles both under
+  `/assets/` with a content hash, so they cache for good, and the service worker doesn't fetch them
+  ahead (only code is precached): the full file loads when a sheet is printed with it. On 16 Dec
+  2026 Bryan flagged that Epson Scan 2's raw capture was washed out with coarse halftone dots and a
+  grey-lifted outer border, so both `magic-back-1200.jpg` (~6.1 MB) and `proxy-back-1200.jpg`
+  (~6.8 MB) were 2D FFT-descreened (removing the periodic 7 px halftone pattern while keeping paper
+  and leather detail), color-graded to match Scryfall's official real-card palette, and given a pure
+  `#000000` outer border.
 - **How a project names it.** A picture of its own kind, `{ src: "yama", id: "magic-back" }`
   (`YAMA_PICTURES` in `packages/core/src/print/types.ts`), not a made-up Scryfall id: it is the
-  card exactly (no bleed), 1200 dpi, and the server keeps only that id (`server/src/print.rs`,
-  `clean_image`). The default-back setting `cardBack` takes `"magic-scan"` for it beside
-  `"magic"` (Scryfall's), for the page and make_print_project alike. The picker lists it after
-  Scryfall's back; MakePlayingCards orders still refuse both, since MPC takes only Drive ids.
+  card exactly (no bleed), 1200 dpi, and the server keeps only ids listed in `YAMA_PICTURES`
+  (`server/src/print.rs`, `clean_image`). The default-back setting `cardBack` takes `"magic-scan"`
+  for it beside `"magic"` (Scryfall's) and `"proxy-back"`, for the page and `make_print_project`
+  alike. The picker lists both Yama backs after Scryfall's back; MakePlayingCards orders still
+  refuse all three, since MPC takes only Drive ids.
 - **What it changes.** Yama had shipped no card images and, under Wizards' Fan Content Policy, no
   Wizards logos. The back carries the Magic: The Gathering logo, so this is the one place Yama
   publishes a Wizards logo from its own site and its public repository. Bryan decided it with
@@ -700,11 +703,13 @@ past mobile Safari's canvas limit.
   looking as close to the real Magic card back as possible, with `PROXY` in place of `MAGIC` and
   `PROXYMASTER` at the bottom ("I like the Proxy Master or nothing at the bottom. I want it to
   look more like the actual one. I just want to say proxy the Gathering as close to the original
-  card as possible. Just proxy instead of Magic"). Built directly from `magic-back-1200.jpg`
+  card as possible. Just proxy instead of Magic"), and chose the Scryfall/real-card palette after
+  reviewing MPC-graded vs Scryfall-graded revisions. Built directly from `magic-back-1200.jpg`
   (`web/src/print/backs/proxy-back-1200.jpg`, 2976 × 4157, 1200 dpi, plus `proxy-back-normal.jpg`,
-  488 × 680) so the border, rivets, oval, pips, halftone dots, and `The Gathering` stay authentic
-  while replacing `MAGIC` with matching distressed stone `PROXY` (with `™` removed) and
-  `DECKMASTER` with `PROXYMASTER` inside the original plaque. Stored as `{ src: "yama", id: "proxy-back" }`
+  488 × 680) with FFT descreening, Scryfall/real-card color grading, and a pure `#000000` outer
+  border so the frame, rivets, oval, pips, and `The Gathering` stay authentic while replacing
+  `MAGIC` with fractured 1993-style stone `PROXY` (with `™` removed) and `DECKMASTER` with
+  `PROXYMASTER` inside the original plaque. Stored as `{ src: "yama", id: "proxy-back" }`
   with `cardBack` setting `"proxy-back"` (`YAMA_PICTURES` in `packages/core/src/print/types.ts` and
   `server/src/print.rs`, kept in step by `server-sync.test.ts`), listed in the card-back picker
   right after the scanned official back; the picker filter also ignores punctuation such as `:` so
