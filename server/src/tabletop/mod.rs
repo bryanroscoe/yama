@@ -19,9 +19,10 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
-use std::time::Instant;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::broadcast;
+use tokio::time::Instant;
 
 use cards::{DeckSource, ResolvedCard, ScanCandidate, clean_short_text};
 use state::{
@@ -47,7 +48,7 @@ impl Default for TabletopHub {
     fn default() -> Self {
         Self {
             rooms: Mutex::new(HashMap::new()),
-            ended: broadcast::channel(64).0,
+            ended: broadcast::channel(256).0,
         }
     }
 }
@@ -72,9 +73,37 @@ impl TabletopHub {
         }
     }
 
+    pub fn room_remaining(&self, room_id: &str) -> Option<Duration> {
+        self.rooms
+            .lock()
+            .unwrap()
+            .get(room_id)
+            .map(|r| r.remaining_lifetime(Instant::now()))
+    }
+
+    pub fn has_peer(&self, room_id: &str, peer_id: &str) -> bool {
+        self.rooms
+            .lock()
+            .unwrap()
+            .get(room_id)
+            .is_some_and(|r| r.peers.iter().any(|p| p.peer_id == peer_id))
+    }
+
+    pub fn spawn_sweeper(hub: Arc<Self>) {
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                hub.sweep_expired();
+            }
+        });
+    }
+
     pub fn end_for(&self, user_id: &str) {
         let _ = self.ended.send(user_id.to_string());
         let mut closed_rooms = Vec::new();
+        let mut kicked_peers = Vec::new();
         {
             let mut rooms = self.rooms.lock().unwrap();
             rooms.retain(|id, room| {
@@ -82,31 +111,49 @@ impl TabletopHub {
                     closed_rooms.push(id.clone());
                     false
                 } else {
-                    let mut changed = false;
-                    for seat in &mut room.seats {
+                    let mut released_seats: HashSet<usize> = HashSet::new();
+                    for seat in &room.seats {
                         if seat.user_id.as_deref() == Some(user_id) {
-                            seat.user_id = None;
-                            seat.name = "Former player".into();
-                            seat.private_oracles.clear();
-                            seat.commander_ids.clear();
-                            seat.deck_id = None;
-                            seat.deck_version_id = None;
-                            seat.deck_name = None;
-                            changed = true;
+                            released_seats.insert(seat.seat);
                         }
                     }
-                    for peer in &mut room.peers {
-                        if peer.user_id.as_deref() == Some(user_id) {
-                            peer.user_id = None;
-                            peer.display_name = "Former player".into();
+                    for peer in &room.peers {
+                        if peer.user_id.as_deref() == Some(user_id)
+                            && let PeerRole::Player { seat: Some(s) } = peer.role
+                        {
+                            released_seats.insert(s);
                         }
                     }
-                    if changed {
+                    for &s in &released_seats {
+                        if let Some(seat) = room.seats.get_mut(s) {
+                            seat.release(room.starting_life);
+                        }
+                    }
+                    let before_peers = room.peers.len();
+                    room.peers.retain(|p| {
+                        let drop = p.user_id.as_deref() == Some(user_id)
+                            || match p.role {
+                                PeerRole::Player { seat: Some(s) } | PeerRole::Camera { seat: s } => {
+                                    released_seats.contains(&s)
+                                }
+                                PeerRole::Player { seat: None } => false,
+                            };
+                        if drop {
+                            kicked_peers.push(peer_end(id, &p.peer_id));
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    if !released_seats.is_empty() || room.peers.len() != before_peers {
                         room.broadcast_state();
                     }
                     true
                 }
             });
+        }
+        for peer_tag in kicked_peers {
+            let _ = self.ended.send(peer_tag);
         }
         for id in closed_rooms {
             let _ = self.ended.send(room_end(&id));
@@ -116,6 +163,10 @@ impl TabletopHub {
 
 pub(crate) fn room_end(room_id: &str) -> String {
     format!("room:{room_id}")
+}
+
+pub(crate) fn peer_end(room_id: &str, peer_id: &str) -> String {
+    format!("peer:{room_id}:{peer_id}")
 }
 
 /// Optional signed-in user extractor (`CurrentUser` does not implement `OptionalFromRequestParts`
@@ -389,6 +440,10 @@ struct ScanBundleQuery {
     key: String,
     #[serde(default)]
     can: Option<String>,
+    #[serde(default)]
+    seat: Option<usize>,
+    #[serde(default)]
+    cam: String,
 }
 
 async fn scan_bundle(
@@ -398,7 +453,6 @@ async fn scan_bundle(
     Path(id): Path<String>,
     Query(q): Query<ScanBundleQuery>,
 ) -> AppResult<Json<crate::scan::BundleInfo>> {
-    require_guest_or_user(&st, user.as_ref())?;
     if !user.as_ref().is_some_and(|u| u.is_admin) {
         st.limits.guest_search.check(&rate_key(user.as_ref(), &addr))?;
     }
@@ -406,8 +460,16 @@ async fn scan_bundle(
     {
         let rooms = st.tabletop.rooms.lock().unwrap();
         let room = rooms.get(&id).ok_or(AppError::NotFound("tabletop room"))?;
-        if !room.has_access(user.as_ref().map(|u| u.id.as_str()), &q.key) {
-            return Err(AppError::Forbidden("That room link isn't right or has expired.".into()));
+        let cam_ok = q.seat.is_some_and(|s| {
+            room.seats
+                .get(s)
+                .is_some_and(|st| st.claimed && !q.cam.is_empty() && st.cam_token == q.cam)
+        });
+        if !cam_ok {
+            require_guest_or_user(&st, user.as_ref())?;
+            if !room.has_access(user.as_ref().map(|u| u.id.as_str()), &q.key) {
+                return Err(AppError::Forbidden("That room link isn't right or has expired.".into()));
+            }
         }
     }
     Ok(Json(crate::scan::bundle_info_for(&st, q.can.as_deref(), user.is_some()).await?))
@@ -519,10 +581,11 @@ async fn connect_ws(
 
     let hub = st.tabletop.clone();
     let pool = st.pool.clone();
+    let ice_servers = st.cfg.ice_servers.clone();
     let user_id = user.as_ref().map(|u| u.id.clone());
     let display_name = user.as_ref().map(|u| clean_short_text(&u.display_name, 48)).unwrap_or_default();
 
     Ok(ws.max_message_size(MAX_WS_BYTES).on_upgrade(move |socket| {
-        ws::run_socket(hub, pool, id, role, user_id, display_name, ended, socket)
+        ws::run_socket(hub, pool, id, role, user_id, display_name, ice_servers, ended, socket)
     }))
 }

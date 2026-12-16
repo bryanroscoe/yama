@@ -30,8 +30,10 @@ class FakePeerConnection {
   });
   addTransceiver = vi.fn((_kind: string, init?: RTCRtpTransceiverInit) => new FakeTransceiver(init?.direction ?? "recvonly"));
   close = vi.fn();
+  cfg: RTCConfiguration;
 
-  constructor(_cfg: RTCConfiguration) {
+  constructor(cfg: RTCConfiguration) {
+    this.cfg = cfg;
     FakePeerConnection.instances.push(this);
   }
 }
@@ -91,11 +93,15 @@ describe("tabletop WebRTC mesh", () => {
     expect(pc.close).toHaveBeenCalledTimes(1);
     expect(ended).toEqual(["p1"]);
 
-    // Changing local peer id on reconnect closes stale peers.
+    // Changing local peer id on reconnect closes stale peers and applies welcome ICE servers.
     rtc.syncPeers(["p3"]);
     const pc2 = FakePeerConnection.instances[1]!;
-    rtc.configure("p9", [{ urls: "stun:stun.l.google.com:19302" }]);
+    rtc.configure("p9", [{ urls: "turns:turn.example.com:5349" }]);
     expect(pc2.close).toHaveBeenCalledTimes(1);
     expect(ended).toEqual(["p1", "p3"]);
+
+    rtc.syncPeers(["p4"]);
+    const pc3 = FakePeerConnection.instances[2]!;
+    expect(pc3.cfg.iceServers).toEqual([{ urls: "turns:turn.example.com:5349" }]);
   });
 });

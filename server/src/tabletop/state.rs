@@ -5,8 +5,9 @@ use crate::cards::Ruling;
 use crate::util::{random_token, sha256_hex};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 
 pub const MAX_ROOMS: usize = 64;
 pub const MAX_ROOMS_PER_CREATOR: usize = 4;
@@ -530,6 +531,7 @@ pub struct Room {
     pub creator_key: String,
     pub created_at: Instant,
     pub last_active: Instant,
+    pub idle_ttl: Duration,
     pub format: String,
     pub starting_life: i64,
     pub active_seat: usize,
@@ -567,6 +569,7 @@ impl Room {
             creator_key,
             created_at: now,
             last_active: now,
+            idle_ttl: ROOM_IDLE_TTL,
             format,
             starting_life,
             active_seat: 0,
@@ -586,10 +589,14 @@ impl Room {
     }
 
     pub fn is_expired(&self, now: Instant) -> bool {
-        if self.peers.is_empty() && now.saturating_duration_since(self.last_active) >= ROOM_IDLE_TTL {
-            return true;
-        }
-        now.saturating_duration_since(self.created_at) >= ROOM_MAX_AGE
+        now.saturating_duration_since(self.last_active) >= self.idle_ttl
+            || now.saturating_duration_since(self.created_at) >= ROOM_MAX_AGE
+    }
+
+    pub fn remaining_lifetime(&self, now: Instant) -> Duration {
+        let idle_rem = self.idle_ttl.saturating_sub(now.saturating_duration_since(self.last_active));
+        let age_rem = ROOM_MAX_AGE.saturating_sub(now.saturating_duration_since(self.created_at));
+        idle_rem.min(age_rem)
     }
 
     pub fn has_access(&self, user_id: Option<&str>, key: &str) -> bool {

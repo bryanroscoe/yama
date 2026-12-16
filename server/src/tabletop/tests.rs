@@ -1,7 +1,7 @@
 use super::cards::{CardSnap, DeckSource, ScanCandidate, load_deck_for_seat, resolve_scan};
 use super::state::{PeerConn, PeerRole, Room, SeatMode, Zone};
 use super::ws::handle_text;
-use super::{TabletopHub, room_end};
+use super::{TabletopHub, peer_end, room_end};
 use crate::testutil::{app, config, deck, send, state_with, user};
 use axum::http::{Method, StatusCode};
 use serde_json::json;
@@ -397,20 +397,51 @@ async fn phone_camera_qr_websocket_enforces_cam_token_and_account_deletion_close
         .unwrap();
     assert_eq!(good_ws.status(), reqwest::StatusCode::SWITCHING_PROTOCOLS);
 
-    // Account deletion removes host's room and anonymizes seats held in another room.
+    // Account deletion removes host's room and fully releases claimed seats (and their cameras/cards) in other rooms.
     let mut other_room = Room::new("other".into(), Some("someone-else".into()), "someone-else".into(), "commander".into(), 40, 2, None);
     other_room.seats[1].claimed = true;
     other_room.seats[1].user_id = Some(guest.clone());
     other_room.seats[1].name = "GuestUser".into();
+    let old_seat_token = other_room.seats[1].seat_token.clone();
+    let old_cam_token = other_room.seats[1].cam_token.clone();
+    other_room.seats[1].private_oracles.insert("o-secret".into());
+    other_room.seats[1].deck_name = Some("Secret Deck".into());
+    other_room.seats[1].hand.push(super::state::CardInstance {
+        id: 99,
+        card: super::cards::CardSnap::custom_token("Secret Card".into(), None),
+        is_token: false,
+    });
+    let (tx_g, _rx_g) = mpsc::channel(16);
+    let (tx_c, _rx_c) = mpsc::channel(16);
+    other_room.peers.push(PeerConn {
+        peer_id: "p-guest".into(),
+        user_id: Some(guest.clone()),
+        display_name: "GuestUser".into(),
+        role: PeerRole::Player { seat: Some(1) },
+        has_video: false,
+        has_audio: false,
+        tx: tx_g,
+    });
+    other_room.peers.push(PeerConn {
+        peer_id: "cam-guest".into(),
+        user_id: None,
+        display_name: "PhoneCam".into(),
+        role: PeerRole::Camera { seat: 1 },
+        has_video: true,
+        has_audio: false,
+        tx: tx_c,
+    });
     hub.rooms.lock().unwrap().insert("other".into(), other_room);
 
     let mut ended_rx = hub.ended.subscribe();
     hub.end_for(&host);
     assert!(!hub.rooms.lock().unwrap().contains_key(&id));
-    let e1 = ended_rx.try_recv().unwrap();
-    let e2 = ended_rx.try_recv().unwrap();
-    assert!([e1.as_str(), e2.as_str()].contains(&host.as_str()));
-    assert!([e1.as_str(), e2.as_str()].contains(&room_end(&id).as_str()));
+    let mut end_tags = Vec::new();
+    while let Ok(t) = ended_rx.try_recv() {
+        end_tags.push(t);
+    }
+    assert!(end_tags.contains(&host));
+    assert!(end_tags.contains(&room_end(&id)));
 
     drop(bad_ws);
     drop(good_ws);
@@ -418,18 +449,83 @@ async fn phone_camera_qr_websocket_enforces_cam_token_and_account_deletion_close
     {
         let rooms = hub.rooms.lock().unwrap();
         let other = rooms.get("other").unwrap();
-        assert_eq!(other.seats[1].name, "Former player");
+        assert!(!other.seats[1].claimed);
+        assert_eq!(other.seats[1].name, "Seat 2");
         assert!(other.seats[1].user_id.is_none());
+        assert!(other.seats[1].hand.is_empty());
+        assert!(other.seats[1].library.is_empty());
+        assert!(other.seats[1].command_zone.is_empty());
+        assert!(other.seats[1].private_oracles.is_empty());
+        assert!(other.seats[1].deck_name.is_none());
+        assert_ne!(other.seats[1].seat_token, old_seat_token);
+        assert_ne!(other.seats[1].cam_token, old_cam_token);
+        assert!(other.peers.is_empty());
     }
+    let mut guest_tags = Vec::new();
+    while let Ok(t) = ended_rx.try_recv() {
+        guest_tags.push(t);
+    }
+    assert!(guest_tags.contains(&guest));
+    assert!(guest_tags.contains(&peer_end("other", "p-guest")));
+    assert!(guest_tags.contains(&peer_end("other", "cam-guest")));
 
     server.abort();
     let _ = server.await;
+}
+
+async fn connect_ws_and_read_welcome(addr: std::net::SocketAddr, path: &str) -> (tokio::net::TcpStream, serde_json::Value) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let req = format!(
+        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+    );
+    stream.write_all(req.as_bytes()).await.unwrap();
+    let mut buf = Vec::new();
+    let hdr_end = loop {
+        let mut tmp = [0u8; 1024];
+        let n = stream.read(&mut tmp).await.unwrap();
+        assert!(n > 0, "unexpected EOF before HTTP headers");
+        buf.extend_from_slice(&tmp[..n]);
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+    };
+    let hdr_text = std::str::from_utf8(&buf[..hdr_end]).unwrap();
+    assert!(hdr_text.starts_with("HTTP/1.1 101"), "{hdr_text}");
+    buf.drain(..hdr_end);
+    while buf.len() < 2 {
+        let mut tmp = [0u8; 1024];
+        let n = stream.read(&mut tmp).await.unwrap();
+        assert!(n > 0, "unexpected EOF reading welcome frame header");
+        buf.extend_from_slice(&tmp[..n]);
+    }
+    let len_code = (buf[1] & 0x7f) as usize;
+    let (hdr_len, payload_len) = if len_code == 126 {
+        while buf.len() < 4 {
+            let mut tmp = [0u8; 1024];
+            let n = stream.read(&mut tmp).await.unwrap();
+            assert!(n > 0);
+            buf.extend_from_slice(&tmp[..n]);
+        }
+        (4usize, u16::from_be_bytes([buf[2], buf[3]]) as usize)
+    } else {
+        (2usize, len_code)
+    };
+    while buf.len() < hdr_len + payload_len {
+        let mut tmp = [0u8; 1024];
+        let n = stream.read(&mut tmp).await.unwrap();
+        assert!(n > 0, "unexpected EOF reading welcome frame payload");
+        buf.extend_from_slice(&tmp[..n]);
+    }
+    let val: serde_json::Value = serde_json::from_slice(&buf[hdr_len..hdr_len + payload_len]).unwrap();
+    (stream, val)
 }
 
 #[tokio::test]
 async fn guest_mode_off_forbids_unauthenticated_rooms_but_allows_phone_camera() {
     let mut cfg = config();
     cfg.guest_mode = false;
+    cfg.ice_servers = json!([{ "urls": "turns:turn.example.com:5349" }]);
     let st = state_with(cfg, crate::db::test_pool().await).await;
     let (_, host_tok) = user(&st.pool, "host@example.com").await;
     let app = crate::routes::app(st.clone());
@@ -446,20 +542,24 @@ async fn guest_mode_off_forbids_unauthenticated_rooms_but_allows_phone_camera() 
     let (status, _) = send(&app, Method::GET, &format!("/api/tabletop/{id}?key={key}"), None, None).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
+    // Phone camera with valid cam_token can fetch scan-bundle even when guest_mode is off.
+    let (status, _) = send(&app, Method::GET, &format!("/api/tabletop/{id}/scan-bundle?seat=0&cam=wrong"), None, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = send(&app, Method::GET, &format!("/api/tabletop/{id}/scan-bundle?seat=0&cam={cam_token}"), None, None).await;
+    assert_eq!(status, StatusCode::OK);
+
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let cam_ws = reqwest::Client::new()
-        .get(format!("http://{addr}/api/tabletop/{id}/ws?role=camera&seat=0&cam={cam_token}"))
-        .header("Connection", "upgrade")
-        .header("Upgrade", "websocket")
-        .header("Sec-WebSocket-Version", "13")
-        .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(cam_ws.status(), reqwest::StatusCode::SWITCHING_PROTOCOLS);
-    drop(cam_ws);
+    let (cam_stream, welcome) = connect_ws_and_read_welcome(
+        addr,
+        &format!("/api/tabletop/{id}/ws?role=camera&seat=0&cam={cam_token}"),
+    )
+    .await;
+    assert_eq!(welcome["type"], "welcome");
+    assert_eq!(welcome["role"], "camera");
+    assert_eq!(welcome["ice_servers"], st.cfg.ice_servers);
+    drop(cam_stream);
 
     server.abort();
     let _ = server.await;
@@ -563,15 +663,71 @@ async fn video_mode_resolve_scan_constructed_seating_and_reset_keep_commander() 
         assert_eq!(r.peers[0].role, PeerRole::Player { seat: Some(1) });
     }
 
-    // sweep_expired notifies ended sockets when purging an expired room.
+    // sweep_expired notifies ended sockets when purging an expired room even with connected peers.
     let mut expired_rx = hub.ended.subscribe();
     {
         let mut rooms = hub.rooms.lock().unwrap();
         let r = rooms.get_mut("r-reset").unwrap();
-        r.peers.clear();
-        r.last_active = std::time::Instant::now() - std::time::Duration::from_secs(4 * 3600);
+        assert!(!r.peers.is_empty());
+        r.last_active = tokio::time::Instant::now() - std::time::Duration::from_secs(4 * 3600);
     }
     hub.sweep_expired();
     assert!(!hub.rooms.lock().unwrap().contains_key("r-reset"));
     assert_eq!(expired_rx.try_recv().unwrap(), room_end("r-reset"));
+}
+
+#[tokio::test]
+async fn connected_socket_expires_room_without_http_requests() {
+    use tokio::io::AsyncReadExt;
+
+    let st = crate::testutil::state().await;
+    let (_, host_tok) = user(&st.pool, "timer-host@example.com").await;
+    let hub = st.tabletop.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = crate::routes::app(st.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let created: serde_json::Value = reqwest::Client::new()
+        .post(format!("http://{addr}/api/tabletop"))
+        .bearer_auth(&host_tok)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = created["id"].as_str().unwrap().to_string();
+    let cam_token = created["cam_token"].as_str().unwrap().to_string();
+    {
+        let mut rooms = hub.rooms.lock().unwrap();
+        rooms.get_mut(&id).unwrap().idle_ttl = std::time::Duration::from_millis(60);
+    }
+
+    let (mut cam_stream, welcome) = connect_ws_and_read_welcome(
+        addr,
+        &format!("/api/tabletop/{id}/ws?role=camera&seat=0&cam={cam_token}"),
+    )
+    .await;
+    assert_eq!(welcome["type"], "welcome");
+    assert!(hub.rooms.lock().unwrap().contains_key(&id));
+
+    let mut eof_buf = [0u8; 64];
+    let closed = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            match cam_stream.read(&mut eof_buf).await {
+                Ok(0) | Err(_) => break true,
+                Ok(_) if (eof_buf[0] & 0x0f) == 0x8 => break true,
+                Ok(_) => continue,
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+    assert!(closed, "socket should close when idle TTL elapses");
+    assert!(!hub.rooms.lock().unwrap().contains_key(&id));
+
+    server.abort();
+    let _ = server.await;
 }

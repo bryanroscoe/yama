@@ -200,6 +200,7 @@ export type ServerWsMsg =
       seat: number | null;
       seat_token: string | null;
       cam_token: string | null;
+      ice_servers?: RTCIceServer[];
     }
   | {
       type: "credentials";

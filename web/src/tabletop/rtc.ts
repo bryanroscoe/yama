@@ -43,12 +43,12 @@ export class TabletopRtc {
     if (opts?.receiveOnlyAudio) this.sendAudio = false;
   }
 
-  configure(localPeerId: string, iceServers: RTCIceServer[]) {
+  configure(localPeerId: string, iceServers?: RTCIceServer[]) {
     if (this.localPeerId && this.localPeerId !== localPeerId) {
       this.resetPeers();
     }
     this.localPeerId = localPeerId;
-    if (iceServers.length > 0) this.iceServers = iceServers;
+    if (iceServers !== undefined) this.iceServers = iceServers;
   }
 
   /** Close all active peer connections while keeping the manager reusable across WS reconnects. */

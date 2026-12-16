@@ -94,4 +94,40 @@ describe("tabletop video scan", () => {
     expect(fetchInfo).toHaveBeenCalledTimes(1);
     expect(loadImpl).toHaveBeenCalledTimes(1);
   });
+
+  it("aborts and disposes late-resolving recognizer loads after dispose()", async () => {
+    let resolveLoad!: (rec: { dispose: () => void }) => void;
+    const lateRec = { dispose: vi.fn() };
+    const nextRec = { dispose: vi.fn() };
+    let capturedSignal: AbortSignal | undefined;
+    let call = 0;
+
+    const loadImpl = vi.fn((_onState, opts?: { signal?: AbortSignal }) => {
+      call += 1;
+      if (call === 1) {
+        capturedSignal = opts?.signal;
+        return new Promise<{ dispose: () => void }>((res) => {
+          resolveLoad = res;
+        });
+      }
+      return Promise.resolve(nextRec);
+    });
+
+    const loader = createRoomRecognizerLoader(async () => ({ bundle: "v1" }) as never, loadImpl as never);
+    const pending = loader.ensureLoaded();
+    await Promise.resolve();
+    expect(capturedSignal?.aborted).toBe(false);
+
+    loader.dispose();
+    expect(capturedSignal?.aborted).toBe(true);
+
+    resolveLoad(lateRec);
+    await expect(pending).rejects.toThrow("Stopped");
+    expect(lateRec.dispose).toHaveBeenCalledTimes(1);
+    expect(loader.current()).toBeNull();
+
+    const loaded = await loader.ensureLoaded();
+    expect(loaded).toBe(nextRec);
+    expect(loader.current()).toBe(nextRec);
+  });
 });

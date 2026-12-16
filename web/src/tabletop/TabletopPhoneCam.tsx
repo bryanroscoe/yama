@@ -5,7 +5,7 @@ import { ActionBar, Button, ButtonLink, ErrorText, StatusPill } from "../compone
 import { useScreenAwake } from "../table/wakeLock";
 import { TabletopRtc } from "./rtc";
 import { parseHashParams, tabletopWsUrl } from "./session";
-import type { RoomInfoRes, RoomView, ServerWsMsg } from "./types";
+import type { RoomView, ServerWsMsg } from "./types";
 import { createRoomRecognizerLoader, identifyVideoClick } from "./videoScan";
 import "./tabletop.css";
 
@@ -36,6 +36,8 @@ export function TabletopPhoneCam() {
   const rtcRef = useRef<TabletopRtc | null>(null);
   const rotatedRef = useRef(false);
   const iceRef = useRef<RTCIceServer[]>(DEFAULT_ICE);
+  const camGenRef = useRef(0);
+  const mountedRef = useRef(true);
 
   const [room, setRoom] = useState<RoomView | null>(null);
   const [camActive, setCamActive] = useState(false);
@@ -47,15 +49,28 @@ export function TabletopPhoneCam() {
   const loader = useMemo(
     () =>
       createRoomRecognizerLoader(() =>
-        api(`/api/tabletop/${encodeURIComponent(id)}/scan-bundle?key=${encodeURIComponent(creds.key)}`),
+        api(
+          `/api/tabletop/${encodeURIComponent(id)}/scan-bundle?key=${encodeURIComponent(creds.key)}&seat=${creds.seat ?? ""}&cam=${encodeURIComponent(creds.cam)}`,
+        ),
       ),
-    [id, creds.key],
+    [id, creds.key, creds.seat, creds.cam],
   );
 
   const seatInfo = room && creds.seat !== null ? room.seats[creds.seat] : undefined;
   rotatedRef.current = !!seatInfo?.camera_rotated;
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      camGenRef.current += 1;
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    };
+  }, []);
+
   const stopCamera = useCallback(() => {
+    camGenRef.current += 1;
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
@@ -66,40 +81,44 @@ export function TabletopPhoneCam() {
     }
   }, []);
 
-  const startCamera = useCallback(
-    async (useEnv: boolean) => {
-      setError("");
-      try {
-        if (!navigator.mediaDevices?.getUserMedia) {
-          throw new Error("Camera access requires HTTPS or localhost in this browser.");
-        }
-        streamRef.current?.getTracks().forEach((t) => t.stop());
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: useEnv ? "environment" : "user" },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
-          audio: false,
-        });
-        streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          void videoRef.current.play().catch(() => {});
-        }
-        const videoTrack = stream.getVideoTracks()[0] ?? null;
-        setCamActive(!!videoTrack);
-        await rtcRef.current?.setLocalTracks({ video: videoTrack, audio: null });
-        if (wsRef.current?.readyState === WebSocket.OPEN) {
-          wsRef.current.send(JSON.stringify({ type: "media_state", has_video: !!videoTrack, has_audio: false }));
-        }
-      } catch (e) {
-        setCamActive(false);
-        setError(errorMessage(e));
+  const startCamera = useCallback(async (useEnv: boolean) => {
+    setError("");
+    const gen = ++camGenRef.current;
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error("Camera access requires HTTPS or localhost in this browser.");
       }
-    },
-    [],
-  );
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: useEnv ? "environment" : "user" },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      });
+      if (!mountedRef.current || camGenRef.current !== gen) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        void videoRef.current.play().catch(() => {});
+      }
+      const videoTrack = stream.getVideoTracks()[0] ?? null;
+      setCamActive(!!videoTrack);
+      await rtcRef.current?.setLocalTracks({ video: videoTrack, audio: null });
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: "media_state", has_video: !!videoTrack, has_audio: false }));
+      }
+    } catch (e) {
+      if (!mountedRef.current || camGenRef.current !== gen) return;
+      setCamActive(false);
+      setError(errorMessage(e));
+    }
+  }, []);
 
   useEffect(() => {
     if (!id || creds.seat === null || !creds.cam) {
@@ -111,7 +130,6 @@ export function TabletopPhoneCam() {
     let alive = true;
     let retryMs = 1000;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    let rtc: TabletopRtc | null = null;
 
     const sendWs = (payload: unknown) => {
       if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -119,8 +137,18 @@ export function TabletopPhoneCam() {
       }
     };
 
+    const rtc = new TabletopRtc(
+      sendWs,
+      {
+        onRemoteStream: () => {},
+        onRemoteEnded: () => {},
+      },
+      { iceServers: iceRef.current, receiveOnlyAudio: true },
+    );
+    rtcRef.current = rtc;
+
     const connect = () => {
-      if (!alive || !rtc) return;
+      if (!alive) return;
       const wsUrl = tabletopWsUrl(id, {
         role: "camera",
         seat: creds.seat,
@@ -143,7 +171,7 @@ export function TabletopPhoneCam() {
 
       ws.onclose = () => {
         if (!alive) return;
-        rtc?.resetPeers();
+        rtc.resetPeers();
         setWsState("error");
         retryTimer = setTimeout(connect, retryMs);
         retryMs = Math.min(8000, Math.round(retryMs * 1.6));
@@ -157,19 +185,22 @@ export function TabletopPhoneCam() {
           return;
         }
         if (msg.type === "welcome") {
-          rtc?.configure(msg.peer_id, iceRef.current);
+          if (Array.isArray(msg.ice_servers)) {
+            iceRef.current = msg.ice_servers;
+          }
+          rtc.configure(msg.peer_id, iceRef.current);
           const vt = streamRef.current?.getVideoTracks()[0] ?? null;
-          void rtc?.setLocalTracks({ video: vt, audio: null });
+          void rtc.setLocalTracks({ video: vt, audio: null });
         } else if (msg.type === "state") {
           setRoom(msg.room);
           const viewerPeers = msg.room.peers
             .filter((p) => p.kind === "player")
             .map((p) => p.peer_id);
-          rtc?.syncPeers(viewerPeers);
+          rtc.syncPeers(viewerPeers);
         } else if (msg.type === "rtc_sdp") {
-          void rtc?.handleSdp(msg.from, msg.description);
+          void rtc.handleSdp(msg.from, msg.description);
         } else if (msg.type === "rtc_ice") {
-          void rtc?.handleIce(msg.from, msg.candidate);
+          void rtc.handleIce(msg.from, msg.candidate);
         } else if (msg.type === "assist_scan" && videoRef.current && videoRef.current.videoWidth > 0) {
           void loader
             .ensureLoaded()
@@ -184,10 +215,12 @@ export function TabletopPhoneCam() {
               ),
             )
             .then((res) => {
+              if (!alive) return;
               setLastAssist(res.candidates[0]?.name ? `Identified ${res.candidates[0].name}` : "Scan requested");
               sendWs({ type: "assist_scan_result", to: msg.from, req_id: msg.req_id, result: res });
             })
             .catch((e) => {
+              if (!alive) return;
               sendWs({
                 type: "assist_scan_result",
                 to: msg.from,
@@ -202,28 +235,17 @@ export function TabletopPhoneCam() {
     };
 
     void startCamera(true);
-    void (async () => {
-      if (creds.key) {
-        const info = await api<RoomInfoRes>(`/api/tabletop/${encodeURIComponent(id)}?key=${encodeURIComponent(creds.key)}`).catch(() => null);
-        if (!alive) return;
-        if (info && Array.isArray(info.ice_servers)) {
-          iceRef.current = info.ice_servers;
-        }
-      }
-      rtc = new TabletopRtc(sendWs, {
-        onRemoteStream: () => {},
-        onRemoteEnded: () => {},
-      }, { iceServers: iceRef.current, receiveOnlyAudio: true });
-      rtcRef.current = rtc;
-      connect();
-    })();
+    connect();
 
     return () => {
       alive = false;
+      camGenRef.current += 1;
       clearTimeout(retryTimer);
       wsRef.current?.close();
-      rtc?.close();
+      rtc.close();
+      if (rtcRef.current === rtc) rtcRef.current = null;
       streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
       loader.dispose();
     };
   }, [id, creds.seat, creds.cam, creds.key, loader, startCamera]);

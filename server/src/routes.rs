@@ -297,6 +297,7 @@ pub async fn serve(cfg: Config, pool: SqlitePool) -> anyhow::Result<()> {
     };
     // Guests past their week go, with everything they made (guests.rs).
     crate::guests::spawn_sweeper(state.clone());
+    crate::tabletop::TabletopHub::spawn_sweeper(state.tabletop.clone());
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     tracing::info!("listening on http://{bind}");
     // The peer address feeds per-address limits (`limits::ClientAddress`).

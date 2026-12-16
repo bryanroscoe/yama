@@ -120,25 +120,42 @@ export function createRoomRecognizerLoader(
 ) {
   let cached: ArtRecognizer | null = null;
   let inflight: Promise<ArtRecognizer> | null = null;
+  let controller: AbortController | null = null;
+  let epoch = 0;
 
   const ensureLoaded = async (onState?: (s: LoadState) => void): Promise<ArtRecognizer> => {
     if (cached) return cached;
     if (inflight) return inflight;
-    inflight = (async () => {
+    const myEpoch = ++epoch;
+    const ac = new AbortController();
+    controller = ac;
+    const p = (async () => {
       const info = await fetchBundleInfo();
-      const rec = await loadImpl(onState, { info });
+      if (ac.signal.aborted || myEpoch !== epoch) {
+        throw new Error("Stopped");
+      }
+      const rec = await loadImpl(onState, { info, signal: ac.signal });
       if (!rec) {
         throw new Error("Card recognition bundle is not loaded on this server yet.");
+      }
+      if (ac.signal.aborted || myEpoch !== epoch) {
+        rec.dispose();
+        throw new Error("Stopped");
       }
       cached = rec;
       return rec;
     })().finally(() => {
-      inflight = null;
+      if (inflight === p) inflight = null;
+      if (controller === ac) controller = null;
     });
-    return inflight;
+    inflight = p;
+    return p;
   };
 
   const dispose = () => {
+    epoch += 1;
+    controller?.abort();
+    controller = null;
     inflight = null;
     cached?.dispose();
     cached = null;

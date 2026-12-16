@@ -196,10 +196,23 @@ enum ClientMsg {
     },
 }
 
-fn ended_for(gone: Result<String, broadcast::error::RecvError>, ids: &[&str]) -> bool {
+enum EndAction {
+    Ignore,
+    Break,
+    CheckPeer,
+}
+
+fn ended_action(gone: Result<String, broadcast::error::RecvError>, ids: &[&str]) -> EndAction {
     match gone {
-        Ok(id) => ids.contains(&id.as_str()),
-        Err(broadcast::error::RecvError::Lagged(_) | broadcast::error::RecvError::Closed) => true,
+        Ok(id) => {
+            if ids.contains(&id.as_str()) {
+                EndAction::Break
+            } else {
+                EndAction::Ignore
+            }
+        }
+        Err(broadcast::error::RecvError::Lagged(_)) => EndAction::CheckPeer,
+        Err(broadcast::error::RecvError::Closed) => EndAction::Break,
     }
 }
 
@@ -215,13 +228,14 @@ pub async fn run_socket(
     role: PeerRole,
     user_id: Option<String>,
     display_name: String,
+    ice_servers: serde_json::Value,
     mut ended: broadcast::Receiver<String>,
     socket: WebSocket,
 ) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::channel::<String>(PEER_QUEUE);
 
-    let init = {
+    let (peer_id, replaced_cams) = {
         let mut rooms = hub.rooms.lock().unwrap();
         let Some(room) = rooms.get_mut(&room_id) else {
             return;
@@ -231,9 +245,17 @@ pub async fn run_socket(
         }
         room.touch();
 
+        let mut replaced_cams = Vec::new();
         // Replacing an older phone camera on the same seat keeps the seat clean.
         if let PeerRole::Camera { seat } = role {
-            room.peers.retain(|p| !matches!(p.role, PeerRole::Camera { seat: s } if s == seat));
+            room.peers.retain(|p| {
+                if matches!(p.role, PeerRole::Camera { seat: s } if s == seat) {
+                    replaced_cams.push(p.peer_id.clone());
+                    false
+                } else {
+                    true
+                }
+            });
         }
 
         let peer_id = format!("p{}", room.next_peer_num);
@@ -266,16 +288,20 @@ pub async fn run_socket(
             "seat": credentials.as_ref().and_then(|c| c.0),
             "seat_token": credentials.as_ref().and_then(|c| c.1.as_ref()),
             "cam_token": credentials.as_ref().and_then(|c| c.2.as_ref()),
+            "ice_servers": ice_servers,
         })
         .to_string();
 
         let _ = tx.try_send(welcome);
         room.broadcast_state();
-        peer_id
+        (peer_id, replaced_cams)
     };
+    for old_id in replaced_cams {
+        let _ = hub.ended.send(super::peer_end(&room_id, &old_id));
+    }
 
-    let peer_id = init;
     let room_end_tag = super::room_end(&room_id);
+    let peer_end_tag = super::peer_end(&room_id, &peer_id);
     let forward = tokio::spawn(async move {
         while let Some(msg) = rx.recv().await {
             if sink.send(Message::Text(msg.into())).await.is_err() {
@@ -287,17 +313,37 @@ pub async fn run_socket(
     let mut throttle = WsThrottle::new();
 
     loop {
+        let Some(wait) = hub.room_remaining(&room_id) else {
+            break;
+        };
+        if wait.is_zero() {
+            hub.sweep_expired();
+            break;
+        }
         let msg = tokio::select! {
             msg = stream.next() => msg,
-            gone = ended.recv() => {
-                let match_uid = user_id.as_deref().unwrap_or("");
-                let one = [room_end_tag.as_str()];
-                let two = [match_uid, room_end_tag.as_str()];
-                let tags: &[&str] = if match_uid.is_empty() { &one } else { &two };
-                if ended_for(gone, tags) {
+            _ = tokio::time::sleep(wait) => {
+                hub.sweep_expired();
+                if !hub.has_peer(&room_id, &peer_id) {
                     break;
                 }
                 continue;
+            }
+            gone = ended.recv() => {
+                let match_uid = user_id.as_deref().unwrap_or("");
+                let two = [room_end_tag.as_str(), peer_end_tag.as_str()];
+                let three = [match_uid, room_end_tag.as_str(), peer_end_tag.as_str()];
+                let tags: &[&str] = if match_uid.is_empty() { &two } else { &three };
+                match ended_action(gone, tags) {
+                    EndAction::Break => break,
+                    EndAction::CheckPeer => {
+                        if !hub.has_peer(&room_id, &peer_id) {
+                            break;
+                        }
+                        continue;
+                    }
+                    EndAction::Ignore => continue,
+                }
             }
         };
         let Some(Ok(msg)) = msg else { break };
@@ -318,7 +364,9 @@ pub async fn run_socket(
 
     forward.abort();
     let mut rooms = hub.rooms.lock().unwrap();
-    if let Some(room) = rooms.get_mut(&room_id) {
+    if let Some(room) = rooms.get_mut(&room_id)
+        && room.peers.iter().any(|p| p.peer_id == peer_id)
+    {
         remove_peer(room, &peer_id);
         room.touch();
         room.broadcast_state();
@@ -439,13 +487,15 @@ async fn handle_command(
         _ => {}
     }
 
-    let mut rooms = hub.rooms.lock().unwrap();
-    let Some(room) = rooms.get_mut(room_id) else {
-        return;
-    };
-    room.touch();
+    let mut kicked_cams: Vec<String> = Vec::new();
+    {
+        let mut rooms = hub.rooms.lock().unwrap();
+        let Some(room) = rooms.get_mut(room_id) else {
+            return;
+        };
+        room.touch();
 
-    match cmd {
+        match cmd {
         ClientMsg::ClaimSeat { seat, name } => {
             let Some(peer_idx) = room.peers.iter().position(|p| p.peer_id == peer_id) else {
                 return;
@@ -477,7 +527,14 @@ async fn handle_command(
                 if let Some(old_seat) = room.seats.get_mut(prev) {
                     old_seat.release(starting);
                 }
-                room.peers.retain(|p| !matches!(p.role, PeerRole::Camera { seat: cs } if cs == prev));
+                room.peers.retain(|p| {
+                    if matches!(p.role, PeerRole::Camera { seat: cs } if cs == prev) {
+                        kicked_cams.push(p.peer_id.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
             }
             if let Some(peer) = room.peers.iter_mut().find(|p| p.peer_id == peer_id) {
                 peer.role = PeerRole::Player { seat: Some(idx) };
@@ -516,7 +573,14 @@ async fn handle_command(
                 seat.release(starting);
             }
             room.peers[peer_idx].role = PeerRole::Player { seat: None };
-            room.peers.retain(|p| !matches!(p.role, PeerRole::Camera { seat } if seat == s));
+            room.peers.retain(|p| {
+                if matches!(p.role, PeerRole::Camera { seat } if seat == s) {
+                    kicked_cams.push(p.peer_id.clone());
+                    false
+                } else {
+                    true
+                }
+            });
             let _ = tx.try_send(serde_json::json!({ "type": "credentials", "seat": null }).to_string());
             room.push_log(format!("Seat {} left the table", s + 1));
             room.broadcast_state();
@@ -554,7 +618,14 @@ async fn handle_command(
             } else {
                 return;
             };
-            room.peers.retain(|p| !matches!(p.role, PeerRole::Camera { seat } if seat == s));
+            room.peers.retain(|p| {
+                if matches!(p.role, PeerRole::Camera { seat } if seat == s) {
+                    kicked_cams.push(p.peer_id.clone());
+                    false
+                } else {
+                    true
+                }
+            });
             let _ = tx.try_send(
                 serde_json::json!({
                     "type": "credentials",
@@ -961,6 +1032,10 @@ async fn handle_command(
             }
         }
         ClientMsg::Spotlight { .. } | ClientMsg::CreateToken { .. } => {}
+        }
+    }
+    for old_id in kicked_cams {
+        let _ = hub.ended.send(super::peer_end(room_id, &old_id));
     }
 }
 

@@ -56,6 +56,13 @@ function formatLoadState(s: LoadState): string {
   return "Downloading scanner…";
 }
 
+interface PendingAssist {
+  seat: number;
+  videoPeerId: string;
+  selSeq: number;
+  timer: ReturnType<typeof setTimeout>;
+}
+
 export function TabletopRoom() {
   const { id = "" } = useParams();
   const { hash } = useLocation();
@@ -104,10 +111,13 @@ export function TabletopRoom() {
   const rtcRef = useRef<TabletopRtc | null>(null);
   const videoTrackRef = useRef<MediaStreamTrack | null>(null);
   const audioTrackRef = useRef<MediaStreamTrack | null>(null);
-  const mediaGenRef = useRef(0);
+  const videoGenRef = useRef(0);
+  const audioGenRef = useRef(0);
+  const mountedRef = useRef(true);
   const roomRef = useRef<RoomView | null>(null);
   const mySeatRef = useRef<number | null>(mySeat);
-  const pendingAssistRef = useRef<Map<string, number>>(new Map());
+  const selectionSeqRef = useRef(0);
+  const pendingAssistRef = useRef<Map<string, PendingAssist>>(new Map());
   const localVideoElRef = useRef<HTMLVideoElement | null>(null);
 
   roomRef.current = room;
@@ -126,6 +136,56 @@ export function TabletopRoom() {
       wsRef.current.send(JSON.stringify(payload));
     }
   }, []);
+
+  const clearPendingAssists = useCallback(() => {
+    for (const entry of pendingAssistRef.current.values()) {
+      clearTimeout(entry.timer);
+    }
+    pendingAssistRef.current.clear();
+  }, []);
+
+  const isAssistStillValid = useCallback((entry: PendingAssist, fromPeerId?: string): boolean => {
+    if (!mountedRef.current || selectionSeqRef.current !== entry.selSeq) return false;
+    const seat = roomRef.current?.seats[entry.seat];
+    if (!seat || !seat.claimed || seat.mode !== "video" || seat.video_peer_id !== entry.videoPeerId) {
+      return false;
+    }
+    return fromPeerId === undefined || fromPeerId === entry.videoPeerId;
+  }, []);
+
+  const inspectManualCard = useCallback(
+    (next: ActiveInspection) => {
+      selectionSeqRef.current += 1;
+      clearPendingAssists();
+      setScanning(false);
+      setReaderOpen(true);
+      setInspection(next);
+    },
+    [clearPendingAssists],
+  );
+
+  const syncLocalMedia = useCallback(async () => {
+    const vt = videoTrackRef.current;
+    const at = audioTrackRef.current;
+    setLocalVideoStream(vt ? new MediaStream([vt]) : null);
+    await rtcRef.current?.setLocalTracks({ video: vt, audio: at });
+    sendWs({ type: "media_state", has_video: !!vt, has_audio: !!at });
+  }, [sendWs]);
+
+  const stopAllLocalMedia = useCallback(() => {
+    videoGenRef.current += 1;
+    audioGenRef.current += 1;
+    videoTrackRef.current?.stop();
+    videoTrackRef.current = null;
+    audioTrackRef.current?.stop();
+    audioTrackRef.current = null;
+    localVideoElRef.current = null;
+    setLocalCamOn(false);
+    setLocalMicOn(false);
+    setLocalVideoStream(null);
+    void rtcRef.current?.setLocalTracks({ video: null, audio: null });
+    sendWs({ type: "media_state", has_video: false, has_audio: false });
+  }, [sendWs]);
 
   // Resolve initial room info (and verify key access).
   useEffect(() => {
@@ -156,7 +216,15 @@ export function TabletopRoom() {
       candidates: { scryfall_id?: string | null; name?: string | null; score: number }[],
       quad?: [number, number][] | null,
       fallbackMsg?: string,
+      opts?: { selSeq?: number; checkValid?: () => boolean },
     ) => {
+      const stillValid = () => {
+        if (!mountedRef.current) return false;
+        if (opts?.selSeq !== undefined && selectionSeqRef.current !== opts.selSeq) return false;
+        if (opts?.checkValid && !opts.checkValid()) return false;
+        return true;
+      };
+      if (!stillValid()) return;
       const res = await api<ResolveScanRes>(`/api/tabletop/${encodeURIComponent(id)}/resolve-scan`, {
         method: "POST",
         json: {
@@ -165,6 +233,7 @@ export function TabletopRoom() {
           candidates,
         },
       });
+      if (!stillValid()) return;
       setInspection({
         card: res.best?.card ?? null,
         rulings: res.best?.rulings,
@@ -239,6 +308,8 @@ export function TabletopRoom() {
       ws.onclose = () => {
         if (!alive) return;
         rtc.resetPeers();
+        clearPendingAssists();
+        setScanning(false);
         setRemoteStreams({});
         setWsStatus("reconnecting");
         retryTimer = setTimeout(connect, retryMs);
@@ -255,7 +326,7 @@ export function TabletopRoom() {
 
         if (msg.type === "welcome") {
           setMyPeerId(msg.peer_id);
-          rtc.configure(msg.peer_id, roomInfo.ice_servers);
+          rtc.configure(msg.peer_id, Array.isArray(msg.ice_servers) ? msg.ice_servers : roomInfo.ice_servers);
           void rtc.setLocalTracks({ video: videoTrackRef.current, audio: audioTrackRef.current });
           if (msg.seat !== null) {
             setMySeat(msg.seat);
@@ -287,7 +358,23 @@ export function TabletopRoom() {
             camToken: nextCamToken || undefined,
           });
         } else if (msg.type === "state") {
+          roomRef.current = msg.room;
           setRoom(msg.room);
+          for (const [reqId, pending] of [...pendingAssistRef.current.entries()]) {
+            const seat = msg.room.seats[pending.seat];
+            const ok =
+              !!seat &&
+              seat.claimed &&
+              seat.mode === "video" &&
+              seat.video_peer_id === pending.videoPeerId;
+            if (!ok) {
+              clearTimeout(pending.timer);
+              pendingAssistRef.current.delete(reqId);
+              if (selectionSeqRef.current === pending.selSeq) {
+                setScanning(false);
+              }
+            }
+          }
           const peersToConnect = msg.room.peers
             .filter((p) => p.has_video || p.has_audio || p.kind === "camera" || !!videoTrackRef.current || !!audioTrackRef.current)
             .map((p) => p.peer_id);
@@ -308,14 +395,21 @@ export function TabletopRoom() {
             });
           }, 1800);
         } else if (msg.type === "assist_scan_result") {
-          if (!pendingAssistRef.current.has(msg.req_id)) {
+          const pending = pendingAssistRef.current.get(msg.req_id);
+          if (!pending) {
             return;
           }
-          const seatIdx = pendingAssistRef.current.get(msg.req_id) ?? null;
+          clearTimeout(pending.timer);
           pendingAssistRef.current.delete(msg.req_id);
+          if (!isAssistStillValid(pending, msg.from)) {
+            return;
+          }
           setScanning(false);
           if (msg.result.candidates.length > 0) {
-            void resolveCandidates(seatIdx, msg.result.candidates, msg.result.quad ?? null);
+            void resolveCandidates(pending.seat, msg.result.candidates, msg.result.quad ?? null, undefined, {
+              selSeq: pending.selSeq,
+              checkValid: () => isAssistStillValid(pending, msg.from),
+            });
           } else if (msg.result.error) {
             setNotice(msg.result.error);
           }
@@ -345,60 +439,44 @@ export function TabletopRoom() {
     return () => {
       alive = false;
       clearTimeout(retryTimer);
+      clearPendingAssists();
       wsRef.current?.close();
       rtc.close();
       loader.dispose();
     };
-  }, [id, roomInfo, loadError, shareKey, loader, resolveCandidates, sendWs]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, roomInfo, loadError, shareKey, loader, resolveCandidates, sendWs, clearPendingAssists, isAssistStillValid, stopAllLocalMedia]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Stop local webcam / mic tracks cleanly and invalidate pending capture prompts on unmount.
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      mediaGenRef.current += 1;
+      mountedRef.current = false;
+      videoGenRef.current += 1;
+      audioGenRef.current += 1;
+      selectionSeqRef.current += 1;
+      clearPendingAssists();
       videoTrackRef.current?.stop();
       audioTrackRef.current?.stop();
     };
-  }, []);
-
-  const syncLocalMedia = useCallback(async () => {
-    const vt = videoTrackRef.current;
-    const at = audioTrackRef.current;
-    setLocalVideoStream(vt ? new MediaStream([vt]) : null);
-    await rtcRef.current?.setLocalTracks({ video: vt, audio: at });
-    sendWs({ type: "media_state", has_video: !!vt, has_audio: !!at });
-  }, [sendWs]);
-
-  const stopAllLocalMedia = useCallback(() => {
-    mediaGenRef.current += 1;
-    videoTrackRef.current?.stop();
-    videoTrackRef.current = null;
-    audioTrackRef.current?.stop();
-    audioTrackRef.current = null;
-    localVideoElRef.current = null;
-    setLocalCamOn(false);
-    setLocalMicOn(false);
-    setLocalVideoStream(null);
-    void rtcRef.current?.setLocalTracks({ video: null, audio: null });
-    sendWs({ type: "media_state", has_video: false, has_audio: false });
-  }, [sendWs]);
+  }, [clearPendingAssists]);
 
   const toggleWebcam = useCallback(async () => {
     setNotice("");
     if (videoTrackRef.current) {
-      mediaGenRef.current += 1;
+      videoGenRef.current += 1;
       videoTrackRef.current.stop();
       videoTrackRef.current = null;
       setLocalCamOn(false);
       await syncLocalMedia();
       return;
     }
-    const gen = ++mediaGenRef.current;
+    const gen = ++videoGenRef.current;
     try {
       const s = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false,
       });
-      if (mediaGenRef.current !== gen || mySeatRef.current === null) {
+      if (!mountedRef.current || videoGenRef.current !== gen || mySeatRef.current === null) {
         s.getTracks().forEach((t) => t.stop());
         return;
       }
@@ -406,7 +484,7 @@ export function TabletopRoom() {
       setLocalCamOn(!!videoTrackRef.current);
       await syncLocalMedia();
     } catch (e) {
-      if (mediaGenRef.current === gen && mySeatRef.current !== null) {
+      if (mountedRef.current && videoGenRef.current === gen && mySeatRef.current !== null) {
         setNotice(errorMessage(e));
       }
     }
@@ -415,17 +493,17 @@ export function TabletopRoom() {
   const toggleMic = useCallback(async () => {
     setNotice("");
     if (audioTrackRef.current) {
-      mediaGenRef.current += 1;
+      audioGenRef.current += 1;
       audioTrackRef.current.stop();
       audioTrackRef.current = null;
       setLocalMicOn(false);
       await syncLocalMedia();
       return;
     }
-    const gen = ++mediaGenRef.current;
+    const gen = ++audioGenRef.current;
     try {
       const s = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      if (mediaGenRef.current !== gen || mySeatRef.current === null) {
+      if (!mountedRef.current || audioGenRef.current !== gen || mySeatRef.current === null) {
         s.getTracks().forEach((t) => t.stop());
         return;
       }
@@ -433,7 +511,7 @@ export function TabletopRoom() {
       setLocalMicOn(!!audioTrackRef.current);
       await syncLocalMedia();
     } catch (e) {
-      if (mediaGenRef.current === gen && mySeatRef.current !== null) {
+      if (mountedRef.current && audioGenRef.current === gen && mySeatRef.current !== null) {
         setNotice(errorMessage(e));
       }
     }
@@ -441,6 +519,8 @@ export function TabletopRoom() {
 
   const handleVideoClick = useCallback(
     async (seatIdx: number, videoEl: HTMLVideoElement, pt: NormalizedVideoPoint) => {
+      const selSeq = ++selectionSeqRef.current;
+      clearPendingAssists();
       setReaderOpen(true);
       sendWs({ type: "ping_mat", target_seat: seatIdx, x: pt.dispX, y: pt.dispY });
 
@@ -449,6 +529,7 @@ export function TabletopRoom() {
       }
 
       if (!videoEl.videoWidth || !videoEl.videoHeight) {
+        setScanning(false);
         setInspection({ card: null, fromSeat: seatIdx, previewText: "Video is still warming up — try clicking again." });
         return;
       }
@@ -456,7 +537,12 @@ export function TabletopRoom() {
       setScanning(true);
       setInspection({ card: null, fromSeat: seatIdx, previewText: "Looking at clicked card…" });
       try {
-        const rec = await loader.ensureLoaded((ls) => setScanStatus(formatLoadState(ls)));
+        const rec = await loader.ensureLoaded((ls) => {
+          if (mountedRef.current && selectionSeqRef.current === selSeq) {
+            setScanStatus(formatLoadState(ls));
+          }
+        });
+        if (!mountedRef.current || selectionSeqRef.current !== selSeq) return;
         setScanStatus("Scanner ready");
         const rotated = !!roomRef.current?.seats[seatIdx]?.camera_rotated;
         const out = await identifyVideoClick(
@@ -467,23 +553,29 @@ export function TabletopRoom() {
           pt.dispY,
           { rotated },
         );
+        if (!mountedRef.current || selectionSeqRef.current !== selSeq) return;
 
         if (out.candidates.length > 0) {
-          await resolveCandidates(seatIdx, out.candidates, out.quad ?? null);
+          await resolveCandidates(seatIdx, out.candidates, out.quad ?? null, undefined, { selSeq });
           return;
         }
 
-        const remoteVid = roomRef.current?.seats[seatIdx]?.video_peer_id;
-        if (remoteVid && remoteVid !== myPeerId) {
+        const seatView = roomRef.current?.seats[seatIdx];
+        const remoteVid = seatView?.video_peer_id;
+        if (seatView?.claimed && seatView.mode === "video" && remoteVid && remoteVid !== myPeerId) {
           const reqId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
           if (pendingAssistRef.current.size >= 16) {
             const oldestKey = pendingAssistRef.current.keys().next().value;
-            if (oldestKey) pendingAssistRef.current.delete(oldestKey);
+            if (oldestKey) {
+              const old = pendingAssistRef.current.get(oldestKey);
+              if (old) clearTimeout(old.timer);
+              pendingAssistRef.current.delete(oldestKey);
+            }
           }
-          pendingAssistRef.current.set(reqId, seatIdx);
-          setTimeout(() => {
+          const timer = setTimeout(() => {
             pendingAssistRef.current.delete(reqId);
           }, 8000);
+          pendingAssistRef.current.set(reqId, { seat: seatIdx, videoPeerId: remoteVid, selSeq, timer });
           sendWs({ type: "assist_scan", target_seat: seatIdx, req_id: reqId, norm_x: pt.dispX, norm_y: pt.dispY });
         }
         setInspection({
@@ -492,37 +584,49 @@ export function TabletopRoom() {
           previewText: "No clear card border found there — click directly over the artwork or type a card name above.",
         });
       } catch (e) {
+        if (!mountedRef.current || selectionSeqRef.current !== selSeq) return;
         setScanStatus("");
         setInspection({ card: null, fromSeat: seatIdx, previewText: errorMessage(e) });
       } finally {
-        setScanning(false);
+        if (mountedRef.current && selectionSeqRef.current === selSeq) {
+          setScanning(false);
+        }
       }
     },
-    [loader, myPeerId, resolveCandidates, sendWs],
+    [clearPendingAssists, loader, myPeerId, resolveCandidates, sendWs],
   );
 
   async function runTextSearch() {
     const q = searchQuery.trim();
     if (!q) return;
+    const selSeq = ++selectionSeqRef.current;
+    clearPendingAssists();
+    setScanning(false);
+    const targetSeat = inspection?.fromSeat ?? mySeat;
     setSearching(true);
     try {
       const res = await api<ResolveScanRes>(`/api/tabletop/${encodeURIComponent(id)}/resolve-scan`, {
         method: "POST",
-        json: { key: shareKey, seat: inspection?.fromSeat ?? mySeat, query: q },
+        json: { key: shareKey, seat: targetSeat, query: q },
       });
+      if (!mountedRef.current || selectionSeqRef.current !== selSeq) return;
       setSearchResults(res.matches);
       if (res.best) {
         setInspection({
           card: res.best.card,
           rulings: res.best.rulings,
           candidates: res.matches,
-          fromSeat: inspection?.fromSeat ?? mySeat,
+          fromSeat: targetSeat,
         });
       }
     } catch (e) {
-      setNotice(errorMessage(e));
+      if (mountedRef.current && selectionSeqRef.current === selSeq) {
+        setNotice(errorMessage(e));
+      }
     } finally {
-      setSearching(false);
+      if (mountedRef.current && selectionSeqRef.current === selSeq) {
+        setSearching(false);
+      }
     }
   }
 
@@ -662,10 +766,7 @@ export function TabletopRoom() {
                   onVideoElement={isMine ? (el) => { localVideoElRef.current = el; } : undefined}
                   onOpenDeckPicker={() => setDeckOpen(true)}
                   onRemoveMarker={(mid) => sendWs({ type: "marker_remove", id: mid })}
-                  onSelectCard={(card) => {
-                    setReaderOpen(true);
-                    setInspection({ card, fromSeat: seat.seat });
-                  }}
+                  onSelectCard={(card) => inspectManualCard({ card, fromSeat: seat.seat })}
                   onTapCard={(instanceId, tapped) => sendWs({ type: "tap_card", instance_id: instanceId, tapped })}
                   onCardCounter={(instanceId, delta) => sendWs({ type: "card_counter", instance_id: instanceId, delta })}
                   onMoveCard={(instanceId, from, to) =>
@@ -716,10 +817,7 @@ export function TabletopRoom() {
                   <div key={inst.id} className="tt-hand-card">
                     <Button
                       className="tt-bf-card-btn"
-                      onClick={() => {
-                        setReaderOpen(true);
-                        setInspection({ card: inst.card, fromSeat: mySeatView.seat });
-                      }}
+                      onClick={() => inspectManualCard({ card: inst.card, fromSeat: mySeatView.seat })}
                     >
                       <CardImage
                         src={inst.card.image_small ?? inst.card.image_normal}
@@ -761,15 +859,15 @@ export function TabletopRoom() {
             mySeat={mySeat}
             onSearchQueryChange={setSearchQuery}
             onSearchSubmit={() => void runTextSearch()}
-            onPickCard={(resolved) => {
-              setInspection({
+            onPickCard={(resolved) =>
+              inspectManualCard({
                 card: resolved.card,
                 rulings: resolved.rulings,
                 candidates: inspection?.candidates,
                 fromSeat: inspection?.fromSeat ?? mySeat,
                 quad: inspection?.quad ?? null,
-              });
-            }}
+              })
+            }
             onSpotlight={(card, targetSeat, quad) => {
               sendWs({ type: "spotlight", oracle_id: card.oracle_id, target_seat: targetSeat, quad: quad ?? null });
             }}
@@ -829,10 +927,7 @@ export function TabletopRoom() {
             sendWs({ type: "peek_top", count: n });
           }}
           onShuffle={() => sendWs({ type: "shuffle" })}
-          onSelectCard={(card: CardSnap) => {
-            setReaderOpen(true);
-            setInspection({ card, fromSeat: activeSeatObj.seat });
-          }}
+          onSelectCard={(card: CardSnap) => inspectManualCard({ card, fromSeat: activeSeatObj.seat })}
           onMoveCard={(instanceId: number, from: ZoneName, to: ZoneName, toBottom = false) =>
             sendWs({ type: "move_card", instance_id: instanceId, from, to, to_bottom: toBottom })
           }
