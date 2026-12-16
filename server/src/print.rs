@@ -82,6 +82,10 @@ fn bad(msg: impl Into<String>) -> AppError {
 
 /// Yama's own scan of the Magic card back, as a picture's id (types.ts `YAMA_PICTURES`).
 pub const SCANNED_MAGIC_BACK: &str = "magic-back";
+/// Yama's "Proxy: The Gathering" / "PROXYMASTER" card back, derived from the 1200 dpi scan (types.ts `YAMA_PICTURES`).
+pub const PROXY_MAGIC_BACK: &str = "proxy-back";
+/// Every picture id Yama serves itself (types.ts `YAMA_PICTURES`; server-sync.test.ts keeps them in step).
+pub const YAMA_PICTURES: &[&str] = &["magic-back", "proxy-back"];
 
 pub(crate) fn is_drive_id(s: &str) -> bool {
     (20..=80).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -177,8 +181,8 @@ pub fn clean_image(v: &Value) -> Option<Value> {
                 out.insert("picked".into(), json!(true));
             }
         }
-        // A picture Yama serves itself (types.ts YAMA_PICTURES): only its scan of the Magic card back.
-        "yama" if id == SCANNED_MAGIC_BACK => {
+        // A picture Yama serves itself (types.ts YAMA_PICTURES).
+        "yama" if YAMA_PICTURES.contains(&id) => {
             out.insert("src".into(), json!("yama"));
             out.insert("id".into(), json!(id));
             if o.get("picked").and_then(Value::as_bool) == Some(true) {
@@ -283,8 +287,8 @@ pub fn clean_settings(v: Option<&Value>) -> AppResult<Value> {
         let ok = match val {
             Value::Null | Value::Bool(_) => true,
             Value::Number(n) => n.as_f64().is_some_and(f64::is_finite),
-            // The default card back is a Drive id (up to 80 characters), "magic" (Scryfall's) or "magic-scan" (Yama's).
-            Value::String(s) if k == "cardBack" => s == "magic" || s == "magic-scan" || ((20..=80).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')),
+            // The default card back is a Drive id (up to 80 characters), "magic" (Scryfall's), "magic-scan" (Yama's scan) or "proxy-back" (Yama's Proxy: The Gathering back).
+            Value::String(s) if k == "cardBack" => s == "magic" || s == "magic-scan" || s == "proxy-back" || ((20..=80).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')),
             Value::String(s) => s.chars().count() <= 32,
             Value::Array(a) => a.len() <= 400 && a.iter().all(|x| x.as_u64().is_some_and(|n| n < 400)),
             Value::Object(_) => false,

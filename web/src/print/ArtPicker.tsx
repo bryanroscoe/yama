@@ -2,7 +2,7 @@
 // printings (every frame Wizards printed, at about 300 dpi), or your own upload. Also the card
 // back, from MPC Autofill's card backs or an upload.
 import type { MpcImage } from "@yama/core/plan";
-import { imageKey, isMagicBack, isOdd, isScannedMagicBack, MAGIC_BACK, qualityOf, SCANNED_MAGIC_BACK, rankImages, type CustomCard, type ImageOrder, type ImageRef, type PrintCard, type PrintSettings } from "@yama/core/print";
+import { imageKey, isMagicBack, isOdd, isProxyMagicBack, isScannedMagicBack, MAGIC_BACK, PROXY_MAGIC_BACK, qualityOf, SCANNED_MAGIC_BACK, rankImages, type CustomCard, type ImageOrder, type ImageRef, type PrintCard, type PrintSettings } from "@yama/core/print";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
 import { HelpPopover } from "../components/HelpPopover";
@@ -55,11 +55,13 @@ function Choice({ image, name, chosen, onPick, facts, pills, onLook }: { image: 
 /** An MPC Autofill file's name without its extension: makers often put the set, artist or treatment in it. */
 const fileName = (name: string) => name.replace(/\.(png|jpe?g|webp)$/i, "").trim();
 
+/** Strip common search punctuation (like colons in "Proxy: The Gathering") so queries still match plain file names. */
+const cleanSearch = (s: string) => s.toLowerCase().replace(/[:;,!?"()[\]]+/g, " ");
+
 /** Whether every word typed is in the image's file name, maker or tags. */
 export function narrows(img: Pick<MpcImage, "name" | "source" | "tags">, typed: string): boolean {
-  const hay = [img.name, img.source, ...(img.tags ?? [])].join(" ").toLowerCase();
-  return typed
-    .toLowerCase()
+  const hay = cleanSearch([img.name, img.source, ...(img.tags ?? [])].join(" "));
+  return cleanSearch(typed)
     .split(/\s+/)
     .filter(Boolean)
     .every((w) => hay.includes(w));
@@ -67,6 +69,8 @@ export function narrows(img: Pick<MpcImage, "name" | "source" | "tags">, typed: 
 
 /** Words that find Magic's own back in the backs' filter. */
 const MAGIC_BACK_WORDS = "magic the gathering official real wizards card back";
+/** Words that find Yama's Proxy: The Gathering back in the backs' filter. */
+const PROXY_BACK_WORDS = "proxy the gathering proxymaster playtest classic scanned card back";
 
 /** One of MPC Autofill's images: its resolution, tags, holo stamp (looked at as it shows) and how many on Yama picked it. */
 function MpcChoice({
@@ -172,10 +176,11 @@ function MpcChoices({
   const list = rankImages(all, order, { avoidStamp: settings.avoidStamp && !backs, stamp: (id) => knownStamp(id) ?? undefined }).filter(
     (img) => (backs || !noStamp || knownStamp(img.id) !== true) && (!sharpest || (img.dpi ?? 0) >= 1150) && narrows(img, narrow),
   );
-  // Card backs: Magic's own first (Scryfall's, then Yama's scan: MPC Autofill has none), while the filter fits them.
+  // Card backs: Scryfall's official back, Yama's scanned official back, and Yama's Proxy: The Gathering back first, while the filter fits them.
   const scryfallBack = backs && !sharpest && narrows({ name: MAGIC_BACK_WORDS, source: "Scryfall", tags: [] }, narrow);
   const scannedBack = backs && narrows({ name: `${MAGIC_BACK_WORDS} scanned`, source: "Yama", tags: [] }, narrow);
-  const magic = scryfallBack || scannedBack;
+  const proxyBack = backs && narrows({ name: PROXY_BACK_WORDS, source: "Yama", tags: [] }, narrow);
+  const magic = scryfallBack || scannedBack || proxyBack;
   const isDefault = (id: string) => settings.cardBack === id;
   // Yama's and Scryfall's, so offered whatever MPC Autofill answers (or doesn't).
   const magicChoice = (
@@ -208,6 +213,23 @@ function MpcChoices({
             <>
               <StatusPill tone="good">Official</StatusPill>
               {isDefault("magic-scan") && <StatusPill>Your default</StatusPill>}
+            </>
+          }
+        />
+      )}
+      {proxyBack && (
+        <Choice
+          image={PROXY_MAGIC_BACK}
+          name="Proxy: The Gathering card back"
+          chosen={isProxyMagicBack(current)}
+          onPick={() => onPick(PROXY_MAGIC_BACK)}
+          onLook={onLook}
+          facts="Proxy: The Gathering card back, made for Yama, 1200 dpi"
+          pills={
+            <>
+              <QualityPill image={PROXY_MAGIC_BACK} />
+              <StatusPill tone="good">Yama</StatusPill>
+              {isDefault("proxy-back") && <StatusPill>Your default</StatusPill>}
             </>
           }
         />

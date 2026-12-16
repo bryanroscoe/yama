@@ -1,11 +1,13 @@
-// Where a print project's pictures come from. Yama stores none of them but its own scan of the
-// Magic card back (YAMA_PICTURES), which ships in the build: an MPC Autofill scan loads from MPC
+// Where a print project's pictures come from. Yama stores none of them except its own built-in
+// card backs (YAMA_PICTURES), which ship in the build: an MPC Autofill scan loads from MPC
 // Autofill's own image service, a Scryfall printing from Scryfall, and an upload from this
 // browser's storage, where it stays (keyed by the SHA-256 of its bytes).
-import { detectBleedPx, dpiFromPixels, isMagicBack, isScannedMagicBack, MAGIC_BACK_ID, qualityOf, type ImageRef, type YamaPictureId } from "@yama/core/print";
+import { detectBleedPx, dpiFromPixels, isMagicBack, MAGIC_BACK_ID, qualityOf, type ImageRef, type YamaPictureId } from "@yama/core/print";
 import { useEffect, useState } from "react";
 import magicBackPrint from "./backs/magic-back-1200.jpg";
 import magicBackShown from "./backs/magic-back-normal.jpg";
+import proxyBackPrint from "./backs/proxy-back-1200.jpg";
+import proxyBackShown from "./backs/proxy-back-normal.jpg";
 
 /** MPC Autofill's small thumbnail of a scan (its image bucket). */
 export const mpcThumb = (id: string) => `https://img.mpcautofill.com/${encodeURIComponent(id)}-small-google_drive`;
@@ -28,6 +30,8 @@ export function yamaImage(id: YamaPictureId, kind: "normal" | "print"): string {
   switch (id) {
     case "magic-back":
       return kind === "print" ? magicBackPrint : magicBackShown;
+    case "proxy-back":
+      return kind === "print" ? proxyBackPrint : proxyBackShown;
   }
 }
 
@@ -134,7 +138,10 @@ export function shownUrl(ref: ImageRef, size: "small" | "large" = "small"): stri
 export function sourceLine(ref: ImageRef, { quality = true }: { quality?: boolean } = {}): string {
   const q = quality ? qualityOf(ref).words : null;
   if (isMagicBack(ref)) return ["Official Magic card back, from Scryfall", q].filter(Boolean).join(", ");
-  if (isScannedMagicBack(ref)) return ["Official Magic card back, scanned for Yama", q].filter(Boolean).join(", ");
+  if (ref.src === "yama") {
+    const label = ref.id === "proxy-back" ? "Proxy: The Gathering card back, made for Yama" : "Official Magic card back, scanned for Yama";
+    return [label, q].filter(Boolean).join(", ");
+  }
   if (ref.src === "mpc") return ["MPC Autofill", ref.source, q].filter(Boolean).join(", ");
   if (ref.src === "scryfall") return ["Scryfall", ref.set && ref.number ? `${ref.set.toUpperCase()} ${ref.number}` : null, q].filter(Boolean).join(", ");
   if (ref.src === "custom") return [ref.name ? `Custom card, ${ref.name}` : "Custom card", q].filter(Boolean).join(", ");

@@ -149,9 +149,10 @@ Three things run on the device so that game night needs no connection:
   the vectors, so the phone embeds only what the server hasn't.
 
 Card images load from Scryfall's CDN straight to the device, where the service worker may keep
-a bounded cache of them. Yama's server never stores, proxies or alters them. The one card image
-Yama ships is its own scan of the Magic card back, a static file in the web build that the print
-builder offers ([The scanned card back](#the-scanned-card-back-10-december-2026)).
+a bounded cache of them. Yama's server never stores, proxies or alters them. The only card images
+Yama ships are static files in the web build for the print builder's built-in 1200 dpi card backs:
+its own scan of the Magic card back and its "Proxy: The Gathering" / "PROXYMASTER" variant built
+from that scan ([The scanned card back](#the-scanned-card-back-10-december-2026)).
 
 An online game can also be played on Phase's own board client, built to WASM from the same
 pinned engine and served under `/board/`.
@@ -656,6 +657,19 @@ past mobile Safari's canvas limit.
   Wizards logos. The back carries the Magic: The Gathering logo, so this is the one place Yama
   publishes a Wizards logo from its own site and its public repository. Bryan decided it with
   that named; the "unofficial, not endorsed by Wizards" notice stays.
+- **Built-in "Proxy: The Gathering" back (16 December 2026).** Bryan asked for a proxy card back
+  looking as close to the real Magic card back as possible, with `PROXY` in place of `MAGIC` and
+  `PROXYMASTER` at the bottom ("I like the Proxy Master or nothing at the bottom. I want it to
+  look more like the actual one. I just want to say proxy the Gathering as close to the original
+  card as possible. Just proxy instead of Magic"). Built directly from `magic-back-1200.jpg`
+  (`web/src/print/backs/proxy-back-1200.jpg`, 2976 × 4157, 1200 dpi, plus `proxy-back-normal.jpg`,
+  488 × 680) so the border, rivets, oval, pips, halftone dots, and `The Gathering` stay authentic
+  while replacing `MAGIC` with matching distressed stone `PROXY` (with `™` removed) and
+  `DECKMASTER` with `PROXYMASTER` inside the original plaque. Stored as `{ src: "yama", id: "proxy-back" }`
+  with `cardBack` setting `"proxy-back"` (`YAMA_PICTURES` in `packages/core/src/print/types.ts` and
+  `server/src/print.rs`, kept in step by `server-sync.test.ts`), listed in the card-back picker
+  right after the scanned official back; the picker filter also ignores punctuation such as `:` so
+  searching `Proxy: The Gathering` finds both Yama's back and MPC Autofill's.
 
 ## Printing proxies at home (6 December 2026)
 

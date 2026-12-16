@@ -30,7 +30,7 @@ export type ImageRef =
   | { src: "scryfall"; id: string; face?: "front" | "back"; set?: string; number?: string; picked?: boolean }
   /** An image the person uploaded, kept in their browser only, by the SHA-256 of its bytes. `dpi`: its resolution on the card, measured when it was added. */
   | { src: "upload"; key: string; name?: string; dpi?: number | null }
-  /** A picture Yama serves itself (YAMA_PICTURES): only the scanned Magic card back. */
+  /** A picture Yama serves itself (YAMA_PICTURES): the scanned Magic back and Yama's Proxy: The Gathering back. */
   | { src: "yama"; id: YamaPictureId; picked?: boolean }
   /** A custom card designed in Yama's card maker: rendered at print DPI from the owner's saved spec. */
   | { src: "custom"; id: string; rev?: number; name?: string };
@@ -47,32 +47,37 @@ export const MAGIC_BACK: ImageRef = { src: "scryfall", id: MAGIC_BACK_ID, face: 
 export const isMagicBack = (ref: ImageRef | null | undefined) => ref?.src === "scryfall" && ref.id === MAGIC_BACK_ID;
 
 /**
- * Pictures Yama serves from its own build, each the card exactly (no bleed) at `dpi`. The one
- * exception to Yama storing no card images (Bryan, 10 Dec 2026, of his own 2400 dpi scan of a
- * real Magic back: "make it one of the ones that anybody can choose"): shipped at 1200 dpi, the
- * PDF's highest.
+ * Pictures Yama serves from its own build, each the card exactly (no bleed) at `dpi`.
+ * - `magic-back`: Bryan's 2400 dpi scan of a real Magic back (10 Dec 2026), shipped at 1200 dpi.
+ * - `proxy-back`: "Proxy: The Gathering" / "PROXYMASTER" back built directly from that 1200 dpi
+ *   scan (16 Dec 2026), keeping the original card's texture, halftone dots, oval, pips and
+ *   "The Gathering" while replacing "MAGIC" with "PROXY" and "DECKMASTER" with "PROXYMASTER".
  */
-export const YAMA_PICTURES = { "magic-back": { dpi: 1200 } } as const;
+export const YAMA_PICTURES = { "magic-back": { dpi: 1200 }, "proxy-back": { dpi: 1200 } } as const;
 export type YamaPictureId = keyof typeof YAMA_PICTURES;
 export const isYamaPictureId = (id: unknown): id is YamaPictureId => typeof id === "string" && Object.hasOwn(YAMA_PICTURES, id);
 export const SCANNED_MAGIC_BACK: ImageRef = { src: "yama", id: "magic-back", picked: true };
 export const isScannedMagicBack = (ref: ImageRef | null | undefined) => ref?.src === "yama" && ref.id === "magic-back";
+export const PROXY_MAGIC_BACK: ImageRef = { src: "yama", id: "proxy-back", picked: true };
+export const isProxyMagicBack = (ref: ImageRef | null | undefined) => ref?.src === "yama" && ref.id === "proxy-back";
 
 /**
- * The picture a `cardBack` setting names: Magic's own (Scryfall's, or Yama's scan), or an MPC
- * Autofill back (its details from `known`, MPC Autofill's list of backs, when it's there). Null for none.
+ * The picture a `cardBack` setting names: Magic's own (Scryfall's, or Yama's scan), Yama's
+ * Proxy: The Gathering back, or an MPC Autofill back (its details from `known`, MPC Autofill's
+ * list of backs, when it's there). Null for none.
  */
 export function backFromSetting(v: string | null | undefined, known: { id: string; name?: string; source?: string; dpi?: number | null }[] = []): ImageRef | null {
   if (v === "magic") return MAGIC_BACK;
   if (v === "magic-scan") return SCANNED_MAGIC_BACK;
+  if (v === "proxy-back") return PROXY_MAGIC_BACK;
   if (!v || !/^[A-Za-z0-9_-]{20,80}$/.test(v)) return null;
   const k = known.find((b) => b.id === v);
   return { src: "mpc", id: v, ...(k ? { name: k.name, source: k.source, dpi: k.dpi ?? null } : {}) };
 }
 
-/** A card back as a `cardBack` setting: Magic's own or an MPC Autofill back; null for others (an upload stays in one browser). */
+/** A card back as a `cardBack` setting: Yama's/Scryfall's built-in backs or an MPC Autofill back; null for others (an upload stays in one browser). */
 export const settingForBack = (ref: ImageRef | null | undefined): string | null =>
-  isMagicBack(ref) ? "magic" : isScannedMagicBack(ref) ? "magic-scan" : ref?.src === "mpc" ? ref.id : null;
+  isMagicBack(ref) ? "magic" : isScannedMagicBack(ref) ? "magic-scan" : isProxyMagicBack(ref) ? "proxy-back" : ref?.src === "mpc" ? ref.id : null;
 
 export type MpcRef = Extract<ImageRef, { src: "mpc" }>;
 export type ScryfallRef = Extract<ImageRef, { src: "scryfall" }>;
@@ -600,7 +605,7 @@ export function cleanSettings(v: unknown): PrintSettings {
     roundCorners: typeof o.roundCorners === "boolean" ? o.roundCorners : d.roundCorners,
     pageLabels: typeof o.pageLabels === "boolean" ? o.pageLabels : d.pageLabels,
     feedNotes: typeof o.feedNotes === "boolean" ? o.feedNotes : d.feedNotes,
-    cardBack: o.cardBack === "magic" || o.cardBack === "magic-scan" || isDriveId(o.cardBack) ? o.cardBack : null,
+    cardBack: o.cardBack === "magic" || o.cardBack === "magic-scan" || o.cardBack === "proxy-back" || isDriveId(o.cardBack) ? o.cardBack : null,
   };
 }
 

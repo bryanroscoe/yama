@@ -38,6 +38,7 @@ describe("narrowing MPC Autofill's images", () => {
     expect(narrows(img, "borderless teferi")).toBe(true);
     expect(narrows(img, "extended")).toBe(true);
     expect(narrows(img, "c21 showcase")).toBe(false);
+    expect(narrows({ name: "Proxy the Gathering - Color Corrected", source: "DrDolathan Cardbacks", tags: [] }, "Proxy: The Gathering")).toBe(true);
   });
 });
 
@@ -51,9 +52,9 @@ describe("Magic's own card back", () => {
   });
 });
 
-describe("Yama's scan of the Magic card back", () => {
-  it("ships in the build, prints at 1200 dpi with no bleed of its own, and round-trips as a setting and a stored picture", async () => {
-    const { backFromSetting, cleanImage, cleanSettings, imageKey, pictureDpi, SCANNED_MAGIC_BACK, settingForBack } = await import("@yama/core/print");
+describe("Yama's built-in card backs", () => {
+  it("ship in the build, print at 1200 dpi with no bleed of their own, and round-trip as settings and stored pictures", async () => {
+    const { backFromSetting, cleanImage, cleanSettings, imageKey, pictureDpi, PROXY_MAGIC_BACK, SCANNED_MAGIC_BACK, settingForBack } = await import("@yama/core/print");
     expect(yamaImage("magic-back", "print")).toMatch(/magic-back-1200.*\.jpg$/);
     expect(yamaImage("magic-back", "normal")).toMatch(/magic-back-normal.*\.jpg$/);
     expect(shownUrl(SCANNED_MAGIC_BACK)).toBe(yamaImage("magic-back", "normal"));
@@ -66,6 +67,20 @@ describe("Yama's scan of the Magic card back", () => {
     expect(settingForBack(SCANNED_MAGIC_BACK)).toBe("magic-scan");
     expect(cleanSettings({ cardBack: "magic-scan" }).cardBack).toBe("magic-scan");
     expect(cleanImage(SCANNED_MAGIC_BACK)).toEqual(SCANNED_MAGIC_BACK);
+
+    expect(yamaImage("proxy-back", "print")).toMatch(/proxy-back-1200.*\.jpg$/);
+    expect(yamaImage("proxy-back", "normal")).toMatch(/proxy-back-normal.*\.jpg$/);
+    expect(shownUrl(PROXY_MAGIC_BACK)).toBe(yamaImage("proxy-back", "normal"));
+    expect(zoomUrl(PROXY_MAGIC_BACK, 1)).toBe(yamaImage("proxy-back", "normal"));
+    expect(zoomUrl(PROXY_MAGIC_BACK, 2)).toBe(yamaImage("proxy-back", "print"));
+    expect(sourceLine(PROXY_MAGIC_BACK)).toMatch(/^Proxy: The Gathering card back, made for Yama, /);
+    expect(pictureDpi(PROXY_MAGIC_BACK)).toBe(1200);
+    expect(imageKey(PROXY_MAGIC_BACK)).toBe("yama:proxy-back");
+    expect(backFromSetting("proxy-back")).toEqual(PROXY_MAGIC_BACK);
+    expect(settingForBack(PROXY_MAGIC_BACK)).toBe("proxy-back");
+    expect(cleanSettings({ cardBack: "proxy-back" }).cardBack).toBe("proxy-back");
+    expect(cleanImage(PROXY_MAGIC_BACK)).toEqual(PROXY_MAGIC_BACK);
+
     expect(cleanImage({ src: "yama", id: "../../etc/passwd" })).toBeNull();
   });
 });

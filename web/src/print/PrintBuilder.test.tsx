@@ -261,7 +261,26 @@ describe("the print builder", () => {
     }
   });
 
-  it("finds each official back by its own words in the backs' filter", async () => {
+  it("picks Yama's Proxy: The Gathering back", async () => {
+    client.setQueryData(["print-mpc-backs"], []);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await show("/print/p1");
+      await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+      await act(async () => (host.querySelector(".pp-back .pp-line-pic") as HTMLButtonElement).click());
+      await settled(() => expect(document.body.textContent).toContain("Proxy: The Gathering card back"));
+      // Third in the list, after Scryfall's and Yama's scanned official back.
+      await act(async () => (document.querySelectorAll("[role=dialog] .pp-choice")[2] as HTMLButtonElement).click());
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")).toBe(true));
+      const saved = mock.api.mock.calls.find(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")!;
+      expect(saved[1].json.doc.back).toEqual({ src: "yama", id: "proxy-back", picked: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("finds each built-in back by its own words in the backs' filter", async () => {
     client.setQueryData(["print-mpc-backs"], []);
     await show("/print/p1");
     await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
@@ -275,12 +294,20 @@ describe("the print builder", () => {
         filter.dispatchEvent(new Event("input", { bubbles: true }));
       });
     await type("yama");
-    expect(shown()).toEqual(["Official Magic card back, scanned for Yama, 1200 dpi"]);
+    expect(shown()).toEqual([
+      "Official Magic card back, scanned for Yama, 1200 dpi",
+      "Proxy: The Gathering card back, made for Yama, 1200 dpi",
+    ]);
+    await type("Proxy: The Gathering");
+    expect(shown()).toEqual(["Proxy: The Gathering card back, made for Yama, 1200 dpi"]);
     await type("scryfall");
     expect(shown()).toEqual(["Official Magic card back, from Scryfall, 300 dpi"]);
     await type("");
     await act(async () => (document.querySelector("[role=dialog] .pp-picker-filters input[type=checkbox]") as HTMLInputElement).click());
-    expect(shown()).toEqual(["Official Magic card back, scanned for Yama, 1200 dpi"]);
+    expect(shown()).toEqual([
+      "Official Magic card back, scanned for Yama, 1200 dpi",
+      "Proxy: The Gathering card back, made for Yama, 1200 dpi",
+    ]);
   });
 
   it("offers the official back when MPC Autofill doesn't answer", async () => {
