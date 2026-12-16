@@ -225,7 +225,14 @@ export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
         {isScm && s.scmBorderless
           ? `${SCM_BORDERLESS_MAT} mm in from the grid's top and left edges, not against them: the borderless template's page is 13 mm larger each way.`
           : "against the grid's top left corner."}
-        {esMat && !bigMat && " Turn the Electrostatic Mat bed power ON and smooth the protective sheet flat with no trapped air bubbles before loading."}
+        {esMat && !bigMat && (
+          <>
+            {" "}
+            Turn the Electrostatic Mat bed power ON and smooth the protective sheet flat with no trapped air bubbles before loading.
+            {landscape &&
+              " Studio locks the Electrostatic Mat to portrait, so Yama's .studio3 uses an 11 × 11 in custom page with a 73.5 mm bottom mark inset — align your landscape sheet to the top-left of the page outline."}
+          </>
+        )}
         {s.scmClearCorners ? " The fronts are left white around the marks, so the machine doesn't take a card's black border for one." : ""}
       </li>
       <li>

@@ -18,10 +18,20 @@ import type { CutMat, PrintSettings } from "./types";
  * - The file is a 1024-byte header listing 14 section sizes (u64 LE), then the sections in order.
  * - Section 0 is the document, containing THREE PageSetup copies (copy 0 in head, copies 1 & 2 in
  *   tail). Each copy holds the mat descriptor struct (with the mat id string TWICE — 6 total
- *   occurrences!), page dimensions, mat position, mark length (twice per copy), cut border, and
- *   (copy 0) portrait orientation flag. Switching from `12x12` (72 B) to `electrostatic_12x12`
- *   (100 B) grows each PageSetup by 28 bytes and shifts the page vertical offset by 3.9 mm
- *   (active mat height 297.0 mm vs 304.8 mm).
+ *   occurrences!), page dimensions, mat position, paper spec string (`constant:letter` or `custom`
+ *   in copies 0 & 1; `auto:auto` in copy 2), `Scene_regmarks` (`defn_absolute`, `defn_media` insets,
+ *   `defn_xywh`), mark length (twice per copy), cut border, and portrait orientation flag. Switching
+ *   from `12x12` (72 B) to `electrostatic_12x12` (100 B) grows each PageSetup by 28 bytes and shifts
+ *   the active mat height from 304.8 mm to 297.0 mm.
+ * - Studio 5 hardcodes `force_portrait = true` on `electrostatic_12x12` (`metrics.compute_values`
+ *   enforces `width <= height`, snapping any `279.4 × 215.9` page back to Portrait and ignoring the
+ *   Landscape button). For landscape Letter on the Electrostatic Mat, we therefore write a square
+ *   `custom` `279.4 × 279.4 mm` (`11 × 11 in`) virtual page (`width <= height`, fitting inside
+ *   `304.8 × 297.0 mm` at `matPos = (12.70, 8.80)`) with `bottom inset = 73.5076 mm` (`2.894 in`) in
+ *   both legacy `PageSetup` (`ps + 0x16`) and `Scene_regmarks.defn_media` (`media + 0x44`), plus
+ *   `virtualH = 279.4` in each Polygon's inch coordinates and transform. That places all 3 marks,
+ *   the red cut border (`259.4 × 195.9 mm`), all 8 cards, and the GPGL `TB123` job at the exact
+ *   coordinates of a landscape Letter sheet aligned to the top-left of the virtual page.
  * - Each cut shape is a fixed-size "Polygon" record (0x4d1 bytes) holding 12 rounded-rectangle
  *   Bézier nodes twice: in inches (with an inch->mm transform) and in mm from the page top-left.
  * - A group record after the shapes holds the bounding box around all cut shapes.
@@ -75,7 +85,10 @@ const ELECTROSTATIC_MAT = hex(
 );
 
 const MEDIA_TAG = hex("050000006d65646961"); // u32(5) + "media"
+const LETTER_PAPER = hex("0f000000636f6e7374616e743a6c6574746572"); // u32(15) + "constant:letter"
+const CUSTOM_PAPER = hex("06000000637573746f6d"); // u32(6) + "custom"
 const ES_MAT_DELTA = ELECTROSTATIC_MAT.length - STICKY_MAT.length; // +28 bytes per PageSetup copy
+const CUSTOM_PAPER_DELTA = CUSTOM_PAPER.length - LETTER_PAPER.length; // -9 bytes when replacing constant:letter with custom
 
 /**
  * Corner radius used for square cards in .studio3. Every shape is written from Studio's own
@@ -390,6 +403,11 @@ interface PageSetupPatch {
   cutBorder: [number, number];
   markLen: number;
   insets23?: [number, number];
+  paperSpec?: Uint8Array;
+  regMarks?: {
+    insets: [number, number, number, number]; // Scene_regmarks defn_media [left, top, right, bottom] at media + 0x38
+    rect: [number, number, number, number]; // [x0, y0, x1, y1] -> defn_absolute (media + 0x0e) and defn_xywh (media + 0x4d)
+  };
   portraitFlag?: 0 | 1;
   outerDeltaAt?: number; // signed offset relative to ps start (e.g. -4 for Copy #1, -8 for Copy #2)
 }
@@ -397,14 +415,14 @@ interface PageSetupPatch {
 /**
  * Patches every PageSetup copy inside `part` (Copy #0 in `head`, Copies #1 and #2 in `tail`),
  * optionally replacing the 72-byte `12x12` mat descriptor with the 100-byte `electrostatic_12x12`
- * descriptor and updating all enclosing length fields.
+ * descriptor and/or replacing `constant:letter` with `custom`, updating all enclosing length fields.
  */
 function patchPageSetups(part: Uint8Array, mat: CutMat, specs: PageSetupPatch[]): Uint8Array {
   const positions = findAllBytes(part, STICKY_MAT);
   if (positions.length !== specs.length) {
     throw new Error(`Studio template: expected ${specs.length} PageSetup mat descriptors, found ${positions.length}`);
   }
-  const delta = mat === "electrostatic" ? ES_MAT_DELTA : 0;
+  const matDelta = mat === "electrostatic" ? ES_MAT_DELTA : 0;
   const matBytes = mat === "electrostatic" ? ELECTROSTATIC_MAT : STICKY_MAT;
   const pieces: Uint8Array[] = [];
   let cursor = 0;
@@ -422,12 +440,23 @@ function patchPageSetups(part: Uint8Array, mat: CutMat, specs: PageSetupPatch[])
     const media = findBytes(work, MEDIA_TAG, matPos + STICKY_MAT.length);
     if (media < 0) throw new Error(`Studio template: missing media tag at copy ${i}`);
 
-    // Update enclosing container lengths if mat struct grew.
-    if (delta) {
-      view.setUint32(ps + 1, view.getUint32(ps + 1, true) + delta, true);
+    let paperPos = -1;
+    let paperDelta = 0;
+    if (spec.paperSpec) {
+      paperPos = findBytes(work, LETTER_PAPER, matPos + STICKY_MAT.length);
+      if (paperPos < 0 || paperPos >= media) {
+        throw new Error(`Studio template: missing constant:letter paper spec at copy ${i}`);
+      }
+      paperDelta = spec.paperSpec.length - LETTER_PAPER.length;
+    }
+
+    // Update enclosing container lengths for any mat or paper-spec length change.
+    const copyDelta = matDelta + paperDelta;
+    if (copyDelta) {
+      view.setUint32(ps + 1, view.getUint32(ps + 1, true) + copyDelta, true);
       if (spec.outerDeltaAt !== undefined) {
         const at = ps + spec.outerDeltaAt;
-        view.setUint32(at, view.getUint32(at, true) + delta, true);
+        view.setUint32(at, view.getUint32(at, true) + copyDelta, true);
       }
     }
 
@@ -437,14 +466,26 @@ function patchPageSetups(part: Uint8Array, mat: CutMat, specs: PageSetupPatch[])
     work.set(floats(spec.page), ps + 0x2e);
     work.set(floats(spec.matPos), ps + 0x4a);
 
-    // Fields after mat struct (relative to media tag).
+    // Fields after mat struct (relative to media tag, on un-spliced `work`).
     work.set(floats([spec.markLen]), media - 0x20);
     work.set(floats(spec.cutBorder), media - 0x08);
+    if (spec.regMarks) {
+      const [x0, y0, x1, y1] = spec.regMarks.rect;
+      work.set(floats([x0, y0, x1, y1]), media + 0x0e);
+      work.set(floats(spec.regMarks.insets), media + 0x38);
+      work.set(floats([x0, y0, x1 - x0, y1 - y0]), media + 0x4d);
+    }
     if (spec.portraitFlag !== undefined) work[media + 0xe2] = spec.portraitFlag;
 
     pieces.push(work.subarray(cursor, matPos));
     pieces.push(matBytes);
     cursor = matPos + STICKY_MAT.length;
+
+    if (spec.paperSpec) {
+      pieces.push(work.subarray(cursor, paperPos));
+      pieces.push(spec.paperSpec);
+      cursor = paperPos + LETTER_PAPER.length;
+    }
   }
   pieces.push(work.subarray(cursor));
   return concat(pieces);
@@ -483,8 +524,14 @@ export function cutTemplateStudio3(
   mat: CutMat = "sticky",
 ): Uint8Array {
   if (!trims.length) throw new Error("Nothing to cut");
-  const portrait = pageH > pageW;
+  const portrait = pageH >= pageW;
   const es = mat === "electrostatic";
+  // Studio 5 hardcodes `force_portrait = true` on `electrostatic_12x12` (enforcing width <= height),
+  // so landscape Letter uses a square `custom` 279.4 × 279.4 mm virtual page with a larger bottom
+  // mark inset (73.51 mm) that puts all 3 marks and all cut paths at exact landscape Letter coords.
+  const esLandscape = es && !portrait;
+  const virtualH = esLandscape ? pageW : pageH;
+  const bottomInset = esLandscape ? virtualH - pageH + STUDIO_INSET : STUDIO_INSET;
   const sections = templateSections();
   const doc = sections[0]!;
 
@@ -496,16 +543,16 @@ export function cutTemplateStudio3(
   const lengthMm = Math.round((registrationLength / 25.4) * 1000) * 0.0254; // as Studio stores a typed inch value
   const activeW = 304.8;
   const activeH = es ? 297.0 : 304.8;
-  const matPos: [number, number] = [(activeW - pageW) / 2, (activeH - pageH) / 2];
+  const matPos: [number, number] = [(activeW - pageW) / 2, (activeH - virtualH) / 2];
   const cutBorder: [number, number] = [pageW - 10, pageH - 10];
 
-  // Shapes.
+  // Shapes (inch coordinates and transform use virtualH so mm coordinates stay anchored at page top-left).
   const outlines = trims.map((t) => roundedRectNodes(t, Math.min(radius, t.w / 2, t.h / 2)));
   const records = outlines.map((nodes, i) =>
-    shapeRecord(polyTemplate, nodes, trims[i]!, pageH, 0x076000 + 0x13 * i, recordId(`${i}:${JSON.stringify(trims[i])}:${radius}`)),
+    shapeRecord(polyTemplate, nodes, trims[i]!, virtualH, 0x076000 + 0x13 * i, recordId(`${i}:${JSON.stringify(trims[i])}:${radius}`)),
   );
 
-  // Patch group bounding box and tree/doc lengths at original offsets BEFORE splicing mat structs.
+  // Patch group bounding box and tree/doc lengths at original offsets BEFORE splicing mat/paper structs.
   const x0 = Math.min(...trims.map((t) => t.x));
   const y0 = Math.min(...trims.map((t) => t.y));
   const x1 = Math.max(...trims.map((t) => t.x + t.w));
@@ -515,21 +562,46 @@ export function cutTemplateStudio3(
   new DataView(rawTail.buffer).setUint32(GROUP_SERIAL, 0x076000 + 0x13 * trims.length, true);
 
   const grow = (trims.length - TEMPLATE_POLYS) * POLY_SIZE;
-  const matDelta = es ? ES_MAT_DELTA : 0;
+  const copy0Delta = (es ? ES_MAT_DELTA : 0) + (esLandscape ? CUSTOM_PAPER_DELTA : 0);
   const hv = new DataView(rawHead.buffer);
   hv.setUint32(TREE_LEN, hv.getUint32(TREE_LEN, true) + grow, true);
   hv.setUint32(TREE_COUNT, trims.length + 1, true);
   // DOC_LEN encloses Copy #0 and the shape tree (not Copy #1 or Copy #2).
-  hv.setUint32(DOC_LEN, hv.getUint32(DOC_LEN, true) + grow + matDelta, true);
+  hv.setUint32(DOC_LEN, hv.getUint32(DOC_LEN, true) + grow + copy0Delta, true);
 
   // Patch all 3 PageSetup copies (Copy #0 in head; Copy #1 & Copy #2 in tail).
+  const esLandRegMarks = esLandscape
+    ? {
+        insets: [STUDIO_INSET, STUDIO_INSET, STUDIO_INSET, bottomInset] as [number, number, number, number],
+        rect: [STUDIO_INSET, STUDIO_INSET, pageW - STUDIO_INSET, pageH - STUDIO_INSET] as [number, number, number, number],
+      }
+    : undefined;
   const head = patchPageSetups(rawHead, mat, [
-    { page: [pageW, pageH], matPos, cutBorder, markLen: lengthMm, portraitFlag: portrait ? 1 : 0 },
+    {
+      page: [pageW, virtualH],
+      matPos,
+      cutBorder,
+      markLen: lengthMm,
+      insets23: esLandscape ? [STUDIO_INSET, bottomInset] : undefined,
+      paperSpec: esLandscape ? CUSTOM_PAPER : undefined,
+      regMarks: esLandRegMarks,
+      portraitFlag: portrait || esLandscape ? 1 : 0,
+    },
   ]);
   const copy2Page: [number, number] = es ? [297.0, 304.8] : [304.8, 304.8];
   const copy2MatPos: [number, number] = es ? [-300.9, -3.9] : [0, 0];
   const tail = patchPageSetups(rawTail, mat, [
-    { page: [pageW, pageH], matPos, cutBorder, markLen: lengthMm, outerDeltaAt: -4 },
+    {
+      page: [pageW, virtualH],
+      matPos,
+      cutBorder,
+      markLen: lengthMm,
+      insets23: esLandscape ? [STUDIO_INSET, bottomInset] : undefined,
+      paperSpec: esLandscape ? CUSTOM_PAPER : undefined,
+      regMarks: esLandRegMarks,
+      portraitFlag: esLandscape ? 1 : undefined,
+      outerDeltaAt: -4,
+    },
     {
       page: copy2Page,
       matPos: copy2MatPos,
