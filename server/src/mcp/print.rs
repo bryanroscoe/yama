@@ -77,6 +77,7 @@ fn picture(img: &Value) -> String {
         // Magic's own card back (types.ts MAGIC_BACK_ID), from Scryfall's backs host.
         Some("scryfall") if img["id"] == MAGIC_BACK_ID => format!("the official Magic card back from Scryfall{at}"),
         Some("scryfall") => format!("Scryfall {} {}{at}", img["set"].as_str().unwrap_or("").to_uppercase(), img["number"].as_str().unwrap_or("")),
+        Some("yama") if img["id"] == print::PROXY_MAGIC_BACK => format!("the Proxy: The Gathering card back, made for Yama{at}"),
         Some("yama") => format!("the official Magic card back, scanned for Yama{at}"),
         Some("custom") => match img["name"].as_str().filter(|s| !s.is_empty()) {
             Some(n) => format!("their custom card \"{n}\"{at}"),
@@ -478,6 +479,7 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let back = match settings["cardBack"].as_str() {
         Some("magic") => json!({"src": "scryfall", "id": MAGIC_BACK_ID, "face": "front", "picked": true}),
         Some("magic-scan") => json!({"src": "yama", "id": print::SCANNED_MAGIC_BACK, "picked": true}),
+        Some("proxy-back") => json!({"src": "yama", "id": print::PROXY_MAGIC_BACK, "picked": true}),
         Some(id) => backs.iter().find(|b| b.id == id).map(image_json).unwrap_or_else(|| json!({"src": "mpc", "id": id})),
         None => backs.first().map(image_json).unwrap_or(Value::Null),
     };
@@ -1047,8 +1049,9 @@ mod tests {
     }
 
     #[test]
-    fn names_yamas_scan_of_the_card_back() {
+    fn names_yamas_built_in_card_backs() {
         assert_eq!(super::picture(&json!({"src": "yama", "id": "magic-back"})), "the official Magic card back, scanned for Yama, 1200 dpi (best)");
+        assert_eq!(super::picture(&json!({"src": "yama", "id": "proxy-back"})), "the Proxy: The Gathering card back, made for Yama, 1200 dpi (best)");
     }
 
     #[tokio::test]
