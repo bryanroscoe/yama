@@ -7,6 +7,7 @@ import {
   calibrationPages,
   changesColour,
   cutRadius,
+  cutSlotsFor,
   cutTemplateDxf,
   cutTemplateStudio3,
   cutTemplateSvg,
@@ -520,22 +521,15 @@ export async function buildZip(p: PrintProject, opts: { signal?: AbortSignal; on
   }
 }
 
-function firstSheetSlots(p?: PrintProject, s?: PrintSettings): number[] {
-  const settings = p?.settings ?? s!;
-  const g = grid(settings);
-  const first = p ? (paginate(p.cards, settings, g)[0] ?? []) : [];
-  return first.length ? first.map((pl) => pl.slot) : Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !settings.skip.includes(i));
-}
-
 /** One page's cutting-machine SVG template (cut outlines only, shifted by cut offset). */
-export function cutTemplate(p: PrintProject): Blob {
+export function cutTemplate(p: PrintProject, slots?: number[]): Blob {
   const g = grid(p.settings);
-  return new Blob([cutTemplateSvg(g, p.settings, firstSheetSlots(p))], { type: "image/svg+xml" });
+  return new Blob([cutTemplateSvg(g, p.settings, slots ?? cutSlotsFor(p.settings, p))], { type: "image/svg+xml" });
 }
 
 /** One page's cutting-machine DXF R12 template (opens in Silhouette Studio Free Edition on any paper size). */
-export function cutTemplateDxfFile(s: PrintSettings, p?: PrintProject): Blob {
-  const { pageW, pageH, trims } = sheetTrims(s, firstSheetSlots(p, s));
+export function cutTemplateDxfFile(s: PrintSettings, p?: PrintProject, slots?: number[]): Blob {
+  const { pageW, pageH, trims } = sheetTrims(s, slots ?? cutSlotsFor(s, p));
   return new Blob([cutTemplateDxf(pageW, pageH, cutTrims(trims, s), cutRadius(s))], { type: "application/dxf" });
 }
 
@@ -543,17 +537,17 @@ export function cutTemplateDxfFile(s: PrintSettings, p?: PrintProject): Blob {
  * Ready-to-open Silhouette Studio 5 (.studio3) cut file: US Letter, CAMEO 5, 3 marks (10 mm inset),
  * configured for the chosen mat (Standard 12 × 12 in or Electrostatic 12 × 12 in) and cut offset.
  */
-export function cutTemplateStudio3File(s: PrintSettings, p?: PrintProject): Blob {
-  const { pageW, pageH, trims } = sheetTrims(s, firstSheetSlots(p, s));
+export function cutTemplateStudio3File(s: PrintSettings, p?: PrintProject, slots?: number[]): Blob {
+  const { pageW, pageH, trims } = sheetTrims(s, slots ?? cutSlotsFor(s, p));
   const bytes = cutTemplateStudio3(pageW, pageH, cutTrims(trims, s), studio3CornerRadius(s), studio3MarkLength(s), s.cutMat);
   return new Blob([bytes as BlobPart], { type: "application/octet-stream" });
 }
 
 /** Plain-paper Cut Test Sheet PDF with registration marks and ±2.5 mm edge scales to measure Cut offset. */
-export function cutTestPdf(s: PrintSettings, p?: PrintProject): Blob {
+export function cutTestPdf(s: PrintSettings, p?: PrintProject, slots?: number[]): Blob {
   const now = new Date();
   const made = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  const pages = cutTestPages(s, firstSheetSlots(p, s), made);
+  const pages = cutTestPages(s, slots ?? cutSlotsFor(s, p), made);
   return new Blob(writePdf(pages, new Map(), { title: "Cut test sheet" }) as BlobPart[], { type: "application/pdf" });
 }
 

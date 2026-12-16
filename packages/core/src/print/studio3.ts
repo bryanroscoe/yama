@@ -53,7 +53,8 @@ const REC_XFORM = 0x325;
 const REC_BOX = 0x349;
 const REC_MM_NODES = 0x378;
 const REC_SERIAL = 0x471;
-const REC_ID = 0x49a;
+// 0x495..0x499 is the u32 string length (32); the 32-char ASCII hex id starts at 0x499.
+const REC_ID = 0x499;
 
 const hex = (s: string) => Uint8Array.from(s.match(/../g)!.map((v) => parseInt(v, 16)));
 

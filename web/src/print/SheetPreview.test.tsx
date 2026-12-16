@@ -90,14 +90,18 @@ describe("SheetPreview WYSIWYG parity with PDF", () => {
     expect(backTexts.some((t) => t?.includes("TURN THE SHEET"))).toBe(false);
     expect(host.querySelectorAll(".pp-guides polygon")).toHaveLength(0);
 
-    // On roomy SCM Letter backs, back carries PAGE 1 turn-over note & arrows too (so either side can print first).
-    const scm = makeProject(scmLetter({ backRotate: 0.25, backOffsetX: -0.8, backOffsetY: 0.3 }));
+    // On roomy SCM Letter backs with backRotate, label & arrows render in an unrotated overlay outside .pp-page-turn.
+    const scm = makeProject(scmLetter({ backRotate: 0.5, backOffsetX: -0.8, backOffsetY: 0.3 }));
     const scmPlaced = paginate(scm.cards, scm.settings, grid(scm.settings))[0]!;
     await render(<SheetPreview project={scm} placed={scmPlaced} side="back" sheet={0} total={1} label="SCM back" made="2026-12-15" />);
-    const scmBackTexts = [...host.querySelectorAll(".pp-guides text")].map((t) => t.textContent);
+    const turn = host.querySelector<HTMLElement>(".pp-page-turn")!;
+    expect(turn.style.transform).toBe("rotate(0.5deg)");
+    expect(turn.querySelectorAll(".pp-guides text")).toHaveLength(0);
+    expect(turn.querySelectorAll(".pp-guides polygon")).toHaveLength(0);
+    const scmBackTexts = [...host.querySelectorAll(".pp-page-inner > .pp-guides text")].map((t) => t.textContent);
     expect(scmBackTexts).toContain(`PAGE 1: ${HAND_NOTE}`);
-    expect(scmBackTexts.some((t) => t?.includes("Turn the backs 0.25°, Backs right -0.80 mm, Backs down 0.30 mm"))).toBe(true);
-    expect(host.querySelectorAll(".pp-guides polygon")).toHaveLength(2);
+    expect(scmBackTexts.some((t) => t?.includes("Turn the backs 0.50°, Backs right -0.80 mm, Backs down 0.30 mm"))).toBe(true);
+    expect(host.querySelectorAll(".pp-page-inner > .pp-guides polygon")).toHaveLength(2);
   });
 
   it("omits the feed note when the project has no backs", async () => {

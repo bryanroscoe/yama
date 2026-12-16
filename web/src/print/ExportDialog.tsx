@@ -9,6 +9,7 @@ import {
   pictureAt,
   cleanSettings,
   cutBorderProblem,
+  cutSlotsFor,
   cutTrims,
   feedNoteProblem,
   feedWords,
@@ -169,7 +170,7 @@ function ScmNote({ s }: { s: PrintSettings }) {
 }
 
 /** How to print and cut the sheets with Silhouette Studio (SCM or custom Silhouette layout). */
-function SilhouetteCut({ s }: { s: PrintSettings }) {
+function SilhouetteCut({ s, slots }: { s: PrintSettings; slots: number[] }) {
   if (s.registration === "none") return null;
   if (s.registration === "scm") {
     const found = scmFor(s);
@@ -192,7 +193,7 @@ function SilhouetteCut({ s }: { s: PrintSettings }) {
         </p>
       }
     >
-      <ScmSteps s={s} />
+      <ScmSteps s={s} slots={slots} />
     </Details>
   );
 }
@@ -267,9 +268,11 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   // Silhouette Card Maker's marks with no template for this paper and card: nothing would cut it (ScmNote says why).
   const noScmTemplate = s.registration === "scm" && "problem" in scmFor(s);
   const studio3Issue = s.registration !== "none" ? studio3Problem(s) : null;
-  const firstSlots = (all[0] ?? []).map((pl) => pl.slot);
-  const { pageW: cutPageW, pageH: cutPageH, trims: rawCutTrims } = sheetTrims(s, firstSlots.length ? firstSlots : undefined);
+  const cutSlots = cutSlotsFor(s, project, pages ?? undefined);
+  const { pageW: cutPageW, pageH: cutPageH, trims: rawCutTrims } = sheetTrims(s, cutSlots);
   const cutBorderIssue = s.registration !== "none" && !g.problem ? cutBorderProblem(cutPageW, cutPageH, cutTrims(rawCutTrims, s), s) : null;
+  const chosenSheetLayouts = new Set((pages ?? all.map((_, i) => i)).map((i) => (all[i] ?? []).map((pl) => pl.slot).join(",")));
+  const mixedCutSheets = chosenSheetLayouts.size > 1;
   // A registration mark printing on a card: the cards on the chosen sheets, on the fronts.
   const occupied = [...new Set((pages ?? []).flatMap((i) => all[i]?.map((pl) => pl.slot) ?? []))];
   const underMarks = mode !== "backs" ? slotsUnderMarks(g, s, occupied) : [];
@@ -526,29 +529,35 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
             {!studio3Issue && (
               <Button
                 size="small"
-                disabled={!!busy || !!cutBorderIssue || !rawCutTrims.length}
-                onClick={() => void run("Writing the Studio file", () => cutTemplateStudio3File(s, project), studio3FileName(project.name, s))}
+                disabled={!!busy || !pages || !!cutBorderIssue || !rawCutTrims.length}
+                onClick={() => void run("Writing the Studio file", () => cutTemplateStudio3File(s, project, cutSlots), studio3FileName(project.name, s))}
               >
                 {s.cutMat === "electrostatic" ? "Studio file (.studio3, Electrostatic)" : "Studio file (.studio3)"}
               </Button>
             )}
-            <Button size="small" variant="outline" disabled={!!busy || !rawCutTrims.length} onClick={() => void run("Drawing the cut test", () => cutTestPdf(s, project), "Cut test sheet.pdf")}>
+            <Button size="small" variant="outline" disabled={!!busy || !pages || !rawCutTrims.length} onClick={() => void run("Drawing the cut test", () => cutTestPdf(s, project, cutSlots), "Cut test sheet.pdf")}>
               Cut test sheet (PDF)
             </Button>
             {studio3Issue && (
               <Button
                 size="small"
                 variant="outline"
-                disabled={!!busy || !rawCutTrims.length}
-                onClick={() => void run("Writing the DXF", () => cutTemplateDxfFile(s, project), fileName({ name: `${project.name} cut` }, "dxf"))}
+                disabled={!!busy || !pages || !rawCutTrims.length}
+                onClick={() => void run("Writing the DXF", () => cutTemplateDxfFile(s, project, cutSlots), fileName({ name: `${project.name} cut` }, "dxf"))}
               >
                 Cutting template (DXF)
               </Button>
             )}
           </ActionBar>
+          {mixedCutSheets && (
+            <p className="small dim">
+              Selected sheets have different numbers of cards: the cut file covers all {cutSlots.length} occupied slots across them (select a partial sheet alone to cut only its
+              slots).
+            </p>
+          )}
         </>
       )}
-      <SilhouetteCut s={s} />
+      <SilhouetteCut s={s} slots={cutSlots} />
 
       <Details label="Printing tips">
         <ul className="small pp-tips">
@@ -608,10 +617,10 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           >
             Card pictures (ZIP)
           </Button>
-          <Button disabled={!!busy || !!g.problem} onClick={() => void run("Writing the DXF", () => cutTemplateDxfFile(s, project), fileName({ name: `${project.name} cut` }, "dxf"))}>
+          <Button disabled={!!busy || !pages || !!g.problem || !rawCutTrims.length} onClick={() => void run("Writing the DXF", () => cutTemplateDxfFile(s, project, cutSlots), fileName({ name: `${project.name} cut` }, "dxf"))}>
             Cutting template (DXF)
           </Button>
-          <Button disabled={!!busy || !!g.problem} onClick={() => void run("Drawing the template", () => cutTemplate(project), fileName({ name: `${project.name} cut template` }, "svg"))}>
+          <Button disabled={!!busy || !pages || !!g.problem || !rawCutTrims.length} onClick={() => void run("Drawing the template", () => cutTemplate(project, cutSlots), fileName({ name: `${project.name} cut template` }, "svg"))}>
             Cutting template (SVG)
           </Button>
           <Button disabled={!!busy || !!grid(calibrationSheetSettings(s)).backProblem} onClick={() => void run("Drawing the sheet", () => calibrationPdf(s), "Calibration sheet.pdf", "alignment")}>

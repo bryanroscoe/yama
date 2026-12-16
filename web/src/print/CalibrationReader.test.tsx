@@ -304,6 +304,20 @@ describe("reading the calibration sheet", () => {
     expect(host.textContent).toContain("Mixed paper");
     expect(host.textContent).toContain("Plain paper");
     expect(host.textContent).toContain("Koala DS Matte 250g");
+    const avgBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Use the average")!;
+    expect(avgBtn.disabled).toBe(true);
+    // Skipping the plain-paper sheet resolves the stock mismatch and re-enables "Use the average".
+    await show(
+      <CalibrationReader
+        onToggle={() => {}}
+        settings={settings()}
+        onApply={() => {}}
+        log={{ profile: "Epson", paper: "Koala DS Matte 250g", records: [{ ...records[0]!, skip: true }, records[1]!] }}
+        onRecord={onRecord}
+      />,
+    );
+    expect(host.textContent).not.toContain("Mixed paper");
+    expect([...host.querySelectorAll("button")].find((b) => b.textContent === "Use the average")!.disabled).toBe(false);
     for (let card = 1; card <= 2; card++) {
       await type(card, "top", "R 0.5");
       await type(card, "left side", "D 0.3");

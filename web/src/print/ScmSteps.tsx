@@ -36,7 +36,7 @@ export function cutWords(s: Pick<PrintSettings, "cutMaterial" | "cutDepth" | "cu
   return parts.length ? parts.join(", ") : null;
 }
 
-export function ScmSteps({ s }: { s: PrintSettings }) {
+export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
   if (s.registration === "none") return null;
   const isScm = s.registration === "scm";
   const found = isScm ? scmFor(s) : null;
@@ -52,7 +52,7 @@ export function ScmSteps({ s }: { s: PrintSettings }) {
   const canStudio3 = !studio3Problem(s);
   const landscape = found && "layout" in found ? found.layout.landscape : g.pageW > g.pageH;
   const bigMat = Math.max(g.pageW, g.pageH) > 304.8 + 0.01;
-  const { pageW, pageH, trims } = sheetTrims(s);
+  const { pageW, pageH, trims } = sheetTrims(s, slots);
   const placement = cutPlacement(pageW, pageH, cutTrims(trims, s));
   const markLen = activeRegistrationLength(s);
   const inset = isScm ? (s.scmBorderless ? SCM_BORDERLESS_INSET : 10) : s.registrationInset;
@@ -196,7 +196,8 @@ export function ScmSteps({ s }: { s: PrintSettings }) {
         {cut ? <>Cut settings noted for this paper: {cut}. </> : null}
         Test Cut doesn't read the marks, so try it on a dry scrap of the same paper: raise the force or add a pass until the shape drops out cleanly
         {cut ? "" : ", and note the settings under Cutting machine"}. If registered cuts land consistently shifted from the printed edges, print the <b>Cut test sheet (PDF)</b> on
-        plain paper, cut it, and enter where the cut crossed the scales under Cutter → Cut offset, then download the cut file again.
+        plain paper, cut it, and enter where the cut crossed the scales under Cutter → Cut offset (if an offset is already saved, add any remaining shift to it), then download the
+        cut file again.
       </li>
       <li>
         If a cut doesn't go through, change one thing at a time, in this order: lower the speed to 3; then 2 passes, or 3 if that's still short; then raise the force (and blade

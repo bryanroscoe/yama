@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { CARD_SIZES, cleanSettings, DEFAULT_SETTINGS, PAGE_SIZES, scmSettings, type PrintSettings } from "@yama/core/print";
+import { CARD_SIZES, cleanSettings, DEFAULT_SETTINGS, PAGE_SIZES, scmSettings, type PrintProject, type PrintSettings } from "@yama/core/print";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mock = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), api: mock.api }));
+import { ExportDialog } from "./ExportDialog";
 import { LayoutPanel } from "./LayoutPanel";
 import { cutWords, ScmSteps } from "./ScmSteps";
 
@@ -25,6 +26,7 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   mock.api.mockReset();
   mock.api.mockImplementation(async (path: string) => {
+    if (path === "/api/me") return null;
     if (path === "/api/print/profiles") return { profiles: [], max: 50 };
     throw new Error(`unexpected ${path}`);
   });
@@ -241,5 +243,48 @@ describe("cutting with Silhouette Card Maker", () => {
     await show(<ScmSteps s={customA4} />);
     expect(host.textContent).toContain("Open: As-is");
     expect(host.textContent).toContain("Center to Page");
+
+    // Partial slot selection (1 card on 3×2 A4 landscape) gives single-card Move To placement instead of Center to Page.
+    await show(<ScmSteps s={customA4} slots={[0]} />);
+    expect(host.textContent).toContain("63 × 88 mm");
+    expect(host.textContent).toContain("Transform → Move To");
+    expect(host.textContent).not.toContain("Center to Page");
+
+    // Saved Cut offset reminds user to add remaining readings on follow-up tests, and uses project's occupied slots for border check.
+    const oneCardProject: PrintProject = {
+      v: 1,
+      name: "One card",
+      cards: [{ id: "c1", name: "Sol Ring", count: 1, front: null }],
+      back: null,
+      settings: letter({ cutShiftX: -2 }),
+    };
+    await show(<LayoutPanel settings={oneCardProject.settings} set={set} project={oneCardProject} initialTab="cutter" />);
+    expect(host.textContent).toContain("Add any remaining shift to these numbers");
+    // Full 8-card grid with cutShiftX = -2 would exceed right cut border, but single occupied slot [0] fits.
+    const studioBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Studio file (.studio3)")!;
+    expect(studioBtn.disabled).toBe(false);
+
+    // ExportDialog uses the selected sheet range for cut border validation, DXF placement, and mixed-sheet warning.
+    const twoSheetProject: PrintProject = {
+      v: 1,
+      name: "Nine cards",
+      cards: [{ id: "c1", name: "Sol Ring", count: 9, front: { src: "mpc", id: "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE", dpi: 1200 } }],
+      back: null,
+      settings: letter({ cutShiftX: -2 }),
+    };
+    await show(<ExportDialog project={twoSheetProject} onClose={() => {}} />);
+    const dlg = () => document.querySelector("[role=dialog]")!;
+    expect(dlg().textContent).toContain("Selected sheets have different numbers of cards");
+    const exportStudioBtn = () => [...dlg().querySelectorAll("button")].find((b) => b.textContent?.startsWith("Studio file (.studio3"))!;
+    // All sheets (1-2) includes full sheet 1 whose right column crosses the cut border when cutShiftX = -2.
+    expect(exportStudioBtn().disabled).toBe(true);
+    // Selecting only sheet 2 (1 card in slot 0) clears the cut-border block and the mixed-sheet warning.
+    const rangeInput = [...dlg().querySelectorAll("label")].find((l) => l.textContent?.includes("Sheets (1 to 2"))!.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(rangeInput, "2");
+      rangeInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(dlg().textContent).not.toContain("Selected sheets have different numbers of cards");
+    expect(exportStudioBtn().disabled).toBe(false);
   });
 });

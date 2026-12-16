@@ -481,12 +481,13 @@ export function calibrationPages(project: PrintSettings, made?: string): PdfPage
   // On a small card, the words that matter most (how to read it before where to type it); on a tiny one, none.
   const shorter = [words, [0, 1, 2, 3, 6], [0, 2, 3, 6], [0, 2, 6], [0, 2]].map((pick) => (Array.isArray(pick) && typeof pick[0] === "number" ? (pick as number[]).flatMap((i) => (words[i] ? [words[i]!] : [])) : (pick as Flow[])));
   back.push(...(shorter.reduce<PdfOp[] | null>((done, w) => done ?? flowOps(g, w, wordsBox, keepOutOn(wordsSlot, "back")), null) ?? []));
-  // The back's gauges are where they land on the paper, so what they keep clear of is turned with the page.
+  // The back's paper gauges sit in unrotated paper coordinates: card trims turn with backRotate,
+  // while backLabel and backNote are already drawn unrotated in paper coordinates.
   const backAvoid = [
-    ...slots.map((slot) => grow(trimOf(backCell(g, s, slot), s), 1)),
+    ...slots.map((slot) => turnedBox(grow(trimOf(backCell(g, s, slot), s), 1), c, s.backRotate)),
     ...backLabel.map((o) => grow(textBox(g, o as Extract<PdfOp, { op: "text" }>), 1)),
     ...(backNoteBox ? [grow(backNoteBox, 1)] : []),
-  ].map((r) => turnedBox(r, c, s.backRotate));
+  ];
   back.push(...paperGaugeOps(g, paperGauges(g, "back", backAvoid), s.backRotate));
   back.push(...backLabel, ...backNote);
 

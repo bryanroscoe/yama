@@ -6,6 +6,7 @@ import {
   backsTurned,
   CARD_SIZES,
   cornerClearing,
+  cutSlotsFor,
   cutTemplateSvg,
   cutTestPages,
   cleanSettings,
@@ -768,5 +769,135 @@ describe("a sheet turned over by hand", () => {
     const hMm = (tlbl.size * 25.4) / 72;
     const fromEdge = tlbl.up ? Math.min(xMm - hMm, g.pageW - xMm) : Math.min((tlbl.y * 25.4) / 72, g.pageH - (tlbl.y * 25.4) / 72);
     expect(fromEdge).toBeGreaterThanOrEqual(3.4);
+  });
+
+  it("keeps Cut Test Sheet scales out of Cameo 5 Alpha 4-mark scan bands and explains additive re-testing", () => {
+    const s = on("letter", "standard", { scmMarks: 4, cutShiftX: 1, cutShiftY: 0.25 });
+    const g = grid(s);
+    const found = scmFor(s);
+    expect("layout" in found).toBe(true);
+    const bands = scmAlphaBands(g.pageW, g.pageH, s, "layout" in found ? found.layout.length : 0);
+    const [page] = cutTestPages(s, undefined, "2026-12-15");
+    expect(page).toBeDefined();
+    // No line segment or text anchor on the Cut Test Sheet may enter the Alpha scan bands.
+    const toMmY = (pdfY: number) => g.pageH - (pdfY * 25.4) / 72;
+    const toMmX = (pdfX: number) => (pdfX * 25.4) / 72;
+    for (const op of page!.ops) {
+      if (op.op === "line") {
+        const minX = Math.min(toMmX(op.x1), toMmX(op.x2));
+        const maxX = Math.max(toMmX(op.x1), toMmX(op.x2));
+        const minY = Math.min(toMmY(op.y1), toMmY(op.y2));
+        const maxY = Math.max(toMmY(op.y1), toMmY(op.y2));
+        for (const b of bands) {
+          const hits = minX < b.x + b.w - 1e-6 && maxX > b.x + 1e-6 && minY < b.y + b.h - 1e-6 && maxY > b.y + 1e-6;
+          expect(hits).toBe(false);
+        }
+      } else if (op.op === "text") {
+        const x = toMmX(op.x);
+        const y = toMmY(op.y);
+        for (const b of bands) {
+          const hits = x > b.x + 1e-6 && x < b.x + b.w - 1e-6 && y > b.y + 1e-6 && y < b.y + b.h - 1e-6;
+          expect(hits).toBe(false);
+        }
+      }
+    }
+    // Interior horizontal scales (row seam) and vertical scales still print, plus additive instructions & label.
+    const texts = page!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((o) => o.text);
+    expect(texts).toContain("L");
+    expect(texts).toContain("U");
+    expect(texts.join(" ")).toContain("ADD this remaining reading to it");
+    expect(texts.some((t) => t.includes("saved offset +1R +0.25D mm (add remaining shift)"))).toBe(true);
+  });
+
+  it("clears large custom Silhouette mark reaches and prevents overlapping keep shapes under even-odd fill", () => {
+    // Repro 1: 30 mm inset + 20 mm arm reaches 50 mm (beyond 35 mm); cornerClearing extends to cover marks cleanly.
+    const bigMarks: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      registration: "silhouette",
+      landscape: false,
+      columns: 2,
+      rows: 2,
+      bleed: 3,
+      gapX: 0,
+      gapY: 0,
+      offsetY: 16.5,
+      registrationInset: 30,
+      registrationLength: 20,
+      scmClearCorners: true,
+    };
+    const g1 = grid(bigMarks);
+    const clr1 = cornerClearing(g1, bigMarks)!;
+    expect(clr1.zones[0]!.w).toBeGreaterThanOrEqual(52);
+    // Bottom-left mark is cleared of bleed (clearance > 0.5 mm), while clear-pad warning still alerts about closeness.
+    const clearances = markClearance(bigMarks, 0.2);
+    expect(Math.min(...clearances)).toBeGreaterThan(0.5);
+    expect(slotsUnderMarks(g1, bigMarks, [0, 1, 2, 3])).toEqual([]);
+    expect(layoutWarnings(g1, bigMarks).some((w) => w.includes("slot 3"))).toBe(true);
+    // Moving cards further so the kept area itself overlaps the mark MUST block export via slotsUnderMarks.
+    const hitMark = { ...bigMarks, offsetY: 19 };
+    expect(slotsUnderMarks(grid(hitMark), hitMark, [0, 1, 2, 3])).toContain(2);
+
+    // Repro 2: tightly packed zero-bleed/zero-gap custom grid must NEVER produce overlapping keep shapes.
+    const tight: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      page: "custom",
+      pageW: 100,
+      pageH: 100,
+      card: "custom",
+      cardW: 20,
+      cardH: 20,
+      columns: 3,
+      rows: 3,
+      bleed: 0,
+      gapX: 0,
+      gapY: 0,
+      offsetX: -7,
+      registration: "silhouette",
+      scmClearCorners: true,
+    };
+    const clr2 = cornerClearing(grid(tight), tight)!;
+    expect(clr2.keep.length).toBeGreaterThan(1);
+    for (let i = 0; i < clr2.keep.length; i++) {
+      for (let j = i + 1; j < clr2.keep.length; j++) {
+        const a = clr2.keep[i]!;
+        const b = clr2.keep[j]!;
+        const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+        const oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+        expect(ox > 1e-6 && oy > 1e-6).toBe(false);
+      }
+    }
+  });
+
+  it("keeps rotated back labels and feed arrows unrotated and inside printer edges even at 3° rotation", () => {
+    for (const s of [on("letter", "standard", { backRotate: 3 }), { ...DEFAULT_SETTINGS, columns: 2, rows: 3, flip: "hand" as const, backRotate: 3 }]) {
+      const g = grid(s);
+      const project = { v: 1 as const, name: "Rotate test", cards: [{ id: "a", name: "A", count: g.perPage, front: null }], back: { src: "mpc" as const, id: "x".repeat(33), dpi: 1200 }, settings: s };
+      const [, back] = sheetPages(project, "duplex", () => null, undefined, "2026-12-15");
+      const texts = back!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text");
+      const polys = back!.ops.filter((o): o is Extract<PdfOp, { op: "poly" }> => o.op === "poly");
+      expect(texts.length).toBeGreaterThan(0);
+      expect(texts.every((t) => t.unrotated === true)).toBe(true);
+      expect(polys.every((p) => p.unrotated === true)).toBe(true);
+      for (const p of polys) {
+        for (const [px, py] of p.points) {
+          const xMm = (px * 25.4) / 72;
+          const yMm = g.pageH - (py * 25.4) / 72;
+          expect(Math.min(xMm, g.pageW - xMm, yMm, g.pageH - yMm)).toBeGreaterThanOrEqual(MARGIN - 0.01);
+        }
+      }
+      // Verify writePdf emits unrotated back chrome AFTER closing the page rotate transform block.
+      const pdf = new TextDecoder("latin1").decode(Uint8Array.from(writePdf([back!], new Map()).flatMap((p) => [...(p as Uint8Array)])));
+      const rotClose = pdf.indexOf("\nQ\nq ");
+      expect(rotClose).toBeGreaterThan(-1);
+      expect(pdf.indexOf("Turn the backs 3.00", rotClose)).toBeGreaterThan(rotClose);
+    }
+  });
+
+  it("shares occupied slot selection across full and partial pages via cutSlotsFor", () => {
+    const s = on("letter", "standard");
+    const project = { cards: [{ id: "a", name: "A", count: 9, front: null }] };
+    expect(cutSlotsFor(s, project)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    expect(cutSlotsFor(s, project, [1])).toEqual([0]);
+    expect(cutSlotsFor(s, { cards: [] })).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
   });
 });

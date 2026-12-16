@@ -13,7 +13,7 @@ import {
   scmMarks,
   scmRadius,
 } from "./silhouette";
-import { sorted, type PrintCard, type PrintSettings } from "./types";
+import { sorted, type PrintCard, type PrintProject, type PrintSettings } from "./types";
 
 export interface Rect {
   x: number;
@@ -137,6 +137,47 @@ export function sheetTrims(s: PrintSettings, slots?: number[]): { pageW: number;
   const skip = new Set(s.skip);
   const active = slots ?? Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !skip.has(i));
   return { pageW: g.pageW, pageH: g.pageH, trims: active.map((slot) => trimOf(frontCell(g, s, slot), s)) };
+}
+
+/**
+ * The sorted unique slot indices a cutting file (.studio3, .dxf, .svg) or Cut Test Sheet covers
+ * for `project` (across the selected `pages`, or all sheets when omitted). Falls back to every
+ * unskipped slot when the project has no cards yet. Shared by cut-file generation, border checks
+ * and DXF placement instructions so all three always describe the exact same shapes.
+ */
+export function cutSlotsFor(s: PrintSettings, project?: Pick<PrintProject, "cards">, pages?: number[]): number[] {
+  const g = grid(s);
+  if (g.problem || !g.perPage) return [];
+  const skip = new Set(s.skip);
+  const allSlots = Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !skip.has(i));
+  if (!project) return allSlots;
+  const sheets = paginate(project.cards, s, g);
+  const chosen = pages ? pages.filter((i) => i >= 0 && i < sheets.length).map((i) => sheets[i]!) : sheets;
+  const occupied = [...new Set(chosen.flatMap((sheet) => sheet.map((pl) => pl.slot)))].sort((a, b) => a - b);
+  return occupied.length ? occupied : allSlots;
+}
+
+/** Axis-aligned bounding box of `r` after rotating `deg` clockwise (y down) about `c`. */
+export function turnedBox(r: Rect, c: { x: number; y: number }, deg: number): Rect {
+  if (!deg) return r;
+  const t = (deg * Math.PI) / 180;
+  const [cos, sin] = [Math.cos(t), Math.sin(t)];
+  const ps = [
+    [r.x, r.y],
+    [r.x + r.w, r.y],
+    [r.x, r.y + r.h],
+    [r.x + r.w, r.y + r.h],
+  ].map(([x, y]) => [c.x + (x! - c.x) * cos - (y! - c.y) * sin, c.y + (x! - c.x) * sin + (y! - c.y) * cos]);
+  const xs = ps.map((p) => p[0]!);
+  const ys = ps.map((p) => p[1]!);
+  return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+}
+
+/** Printed areas of all cells on `side` in physical (unrotated) page coordinates, accounting for `backRotate`. */
+export function printedAreasOnPaper(g: Grid, s: PrintSettings, side: "front" | "back"): Rect[] {
+  const c = { x: g.pageW / 2, y: g.pageH / 2 };
+  const turn = side === "back" ? s.backRotate : 0;
+  return Array.from({ length: g.perPage }, (_, i) => turnedBox(printedArea(g, s, i, side, s.bleed), c, turn));
 }
 
 /**
@@ -368,7 +409,7 @@ function tryFeedEdge(g: Grid, s: PrintSettings, edge: FeedEdge, printed: Rect[],
  */
 export function feedNote(g: Grid, s: PrintSettings, text = `PAGE 2: ${feedWords(s)}`, side: "front" | "back" = "front"): FeedNoteBox | null {
   if (!s.feedNotes || g.problem || !g.perPage) return null;
-  const printed = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, side, s.bleed));
+  const printed = printedAreasOnPaper(g, s, side);
   const edges: FeedEdge[] = s.flip === "hand" ? [turnedToPortrait(g, s) ? "left" : "bottom"] : ["bottom", "left", "top"];
   for (const edge of edges) {
     const fit = tryFeedEdge(g, s, edge, printed, text, side);
@@ -634,29 +675,37 @@ export interface RoundRect extends Rect {
 export function cornerClearing(g: Grid, s: PrintSettings): { zones: Rect[]; keep: RoundRect[] } | null {
   if (s.registration === "none" || !s.scmClearCorners) return null;
   if (s.registration === "scm" && !("layout" in scmFor(s))) return null;
-  const z = Math.min(SCM_CLEAR_ZONE, g.pageW / 2, g.pageH / 2);
+  // For custom Silhouette layouts, extend corner clearing zones to cover the full mark reach
+  // (up to inset 30 + arm 20 + pad 2 = 52 mm) so marks never sit outside the cleared corners.
+  const wantedZ = s.registration === "silhouette" ? Math.max(SCM_CLEAR_ZONE, s.registrationInset + clampedRegLength(s.registrationLength) + 2) : SCM_CLEAR_ZONE;
+  const z = Math.min(wantedZ, g.pageW / 2, g.pageH / 2);
   const zones = [
     { x: 0, y: 0, w: z, h: z },
     { x: g.pageW - z, y: 0, w: z, h: z },
     { x: 0, y: g.pageH - z, w: z, h: z },
     { x: g.pageW - z, y: g.pageH - z, w: z, h: z },
   ];
+  // Keep shapes must stay strictly non-overlapping (fillAround uses even-odd fill, where overlapping keep shapes invert to white).
+  const maxGapX = g.cols > 1 ? s.bleed + s.gapX / 2 : Infinity;
+  const maxGapY = g.rows > 1 ? s.bleed + s.gapY / 2 : Infinity;
+  const maxNoOverlap = Math.min(maxGapX, maxGapY);
+  const safeMax = Number.isFinite(maxNoOverlap) ? Math.max(0, maxNoOverlap - 0.01) : Infinity;
+  const minK = Math.min(SCM_CLEAR_KEEP, safeMax);
   if (s.registration === "scm") {
-    const k = SCM_CLEAR_KEEP;
+    const k = minK;
     const r = scmRadius(s.card) + k;
     const keep = Array.from({ length: g.perPage }, (_, i) => trimOf(frontCell(g, s, i), s))
       .map((t) => ({ x: t.x - k, y: t.y - k, w: t.w + 2 * k, h: t.h + 2 * k, r }))
       .filter((c) => zones.some((zn) => overlaps(c, zn)));
     return { zones, keep };
   }
-  // Custom Silhouette layout: keep full bleed where it clears the marks, stepping down only as needed.
   const { clear } = registrationMarks(g, s);
   const baseRadius = cutRadius(s);
   const keep = Array.from({ length: g.perPage }, (_, i) => trimOf(frontCell(g, s, i), s))
     .map((t) => {
       const grow = (k: number): RoundRect => ({ x: t.x - k, y: t.y - k, w: t.w + 2 * k, h: t.h + 2 * k, r: baseRadius + k });
-      let k = Math.max(SCM_CLEAR_KEEP, s.bleed);
-      while (k > SCM_CLEAR_KEEP && clear.some((c) => overlaps(grow(k), c))) k = Math.max(SCM_CLEAR_KEEP, k - 0.25);
+      let k = Math.min(Math.max(minK, s.bleed), safeMax);
+      while (k > minK && clear.some((c) => overlaps(grow(k), c))) k = Math.max(minK, k - 0.25);
       return grow(k);
     })
     .filter((c) => zones.some((zn) => overlaps(c, zn)));
@@ -665,13 +714,59 @@ export function cornerClearing(g: Grid, s: PrintSettings): { zones: Rect[]; keep
 
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
-/** Slots among `slots` whose card (with its bleed, or trim alone when corner clearing is on) a registration mark would print on. */
+const intersectRect = (a: Rect, b: Rect): Rect | null => {
+  const x0 = Math.max(a.x, b.x);
+  const y0 = Math.max(a.y, b.y);
+  const x1 = Math.min(a.x + a.w, b.x + b.w);
+  const y1 = Math.min(a.y + a.h, b.y + b.h);
+  return x1 > x0 + 1e-6 && y1 > y0 + 1e-6 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+};
+
+/** Whether `r` has any area that lies outside all rectangles in `cover`. */
+function hasAreaOutside(r: Rect, cover: Rect[]): boolean {
+  let pieces: Rect[] = [r];
+  for (const c of cover) {
+    const next: Rect[] = [];
+    for (const p of pieces) {
+      const hit = intersectRect(p, c);
+      if (!hit) {
+        next.push(p);
+        continue;
+      }
+      if (hit.y > p.y + 1e-6) next.push({ x: p.x, y: p.y, w: p.w, h: hit.y - p.y });
+      if (hit.y + hit.h < p.y + p.h - 1e-6) next.push({ x: p.x, y: hit.y + hit.h, w: p.w, h: p.y + p.h - (hit.y + hit.h) });
+      if (hit.x > p.x + 1e-6) next.push({ x: p.x, y: hit.y, w: hit.x - p.x, h: hit.h });
+      if (hit.x + hit.w < p.x + p.w - 1e-6) next.push({ x: hit.x + hit.w, y: hit.y, w: p.x + p.w - (hit.x + hit.w), h: hit.h });
+    }
+    pieces = next;
+    if (!pieces.length) return false;
+  }
+  return pieces.length > 0;
+}
+
+/** Whether slot `i`'s actual remaining front ink (accounting for custom corner clearing) overlaps any rect in `targets`. */
+function customFrontInkHits(g: Grid, s: PrintSettings, slot: number, targets: Rect[], clearing: { zones: Rect[]; keep: RoundRect[] } | null): boolean {
+  const cell = frontCell(g, s, slot);
+  if (!clearing) return targets.some((t) => overlaps(cell, t));
+  const trim = trimOf(cell, s);
+  // Find this slot's kept shape inside the corner zones, if any.
+  const kept = clearing.keep.find((k) => overlaps(k, trim) && Math.abs(k.x + k.w / 2 - (trim.x + trim.w / 2)) < 0.01 && Math.abs(k.y + k.h / 2 - (trim.y + trim.h / 2)) < 0.01);
+  const keptInk = kept ? intersectRect(kept, cell) : null;
+  for (const target of targets) {
+    const hit = intersectRect(cell, target);
+    if (!hit) continue;
+    // Any remaining ink inside the clearing zones (from kept) or un-cleared bleed outside the zones counts as a hit.
+    if (keptInk && overlaps(keptInk, target)) return true;
+    if (hasAreaOutside(hit, clearing.zones)) return true;
+  }
+  return false;
+}
+
+/** Slots among `slots` whose remaining front ink a registration mark would print on. */
 export function slotsUnderMarks(g: Grid, s: PrintSettings, slots: number[]): number[] {
   const { marks } = registrationMarks(g, s);
-  return slots.filter((i) => {
-    const area = s.registration === "silhouette" && s.scmClearCorners ? trimOf(frontCell(g, s, i), s) : frontCell(g, s, i);
-    return marks.some((m) => overlaps(area, m));
-  });
+  const clearing = s.registration === "silhouette" ? cornerClearing(g, s) : null;
+  return slots.filter((i) => (s.registration === "silhouette" ? customFrontInkHits(g, s, i, marks, clearing) : marks.some((m) => overlaps(frontCell(g, s, i), m))));
 }
 
 /**
@@ -716,10 +811,10 @@ export function layoutWarnings(g: Grid, s: PrintSettings): string[] {
   const used = Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !skip.has(i));
   const banded = slotsInAlphaBands(g, s, used);
   if (banded.length) out.push(alphaBandWords(banded));
+  const clearing = s.registration === "silhouette" ? cornerClearing(g, s) : null;
   const hit = used.filter((i) => {
     if (banded.includes(i)) return false;
-    const area = s.registration === "silhouette" && s.scmClearCorners ? trimOf(frontCell(g, s, i), s) : frontCell(g, s, i);
-    return clear.some((c) => overlaps(area, c));
+    return s.registration === "silhouette" ? customFrontInkHits(g, s, i, clear, clearing) : clear.some((c) => overlaps(frontCell(g, s, i), c));
   });
   if (hit.length)
     out.push(

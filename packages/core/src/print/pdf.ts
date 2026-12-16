@@ -63,16 +63,16 @@ export interface PdfImage<T> extends JpegInfo {
 /** Drawing on a page, in points from the bottom left corner (PDF's own way round). */
 export type PdfOp =
   /** `turn`: drawn half way round (a duplex back whose rows mirror). */
-  | { op: "image"; image: string; x: number; y: number; w: number; h: number; clip?: { x: number; y: number; w: number; h: number }; turn?: boolean }
-  | { op: "line"; x1: number; y1: number; x2: number; y2: number; width: number; color: [number, number, number]; dash?: number[] }
-  | { op: "rect"; x: number; y: number; w: number; h: number; color: [number, number, number] }
+  | { op: "image"; image: string; x: number; y: number; w: number; h: number; clip?: { x: number; y: number; w: number; h: number }; turn?: boolean; unrotated?: boolean }
+  | { op: "line"; x1: number; y1: number; x2: number; y2: number; width: number; color: [number, number, number]; dash?: number[]; unrotated?: boolean }
+  | { op: "rect"; x: number; y: number; w: number; h: number; color: [number, number, number]; unrotated?: boolean }
   /** A filled shape through these points. */
-  | { op: "poly"; points: [number, number][]; color: [number, number, number] }
+  | { op: "poly"; points: [number, number][]; color: [number, number, number]; unrotated?: boolean }
   /**
    * `area` filled except inside each of `keep`, rectangles with corners rounded to `r` (they
    * mustn't overlap one another): the fronts' corners cleared around cutting marks.
    */
-  | { op: "fillAround"; area: { x: number; y: number; w: number; h: number }; keep: { x: number; y: number; w: number; h: number; r: number }[]; color: [number, number, number] }
+  | { op: "fillAround"; area: { x: number; y: number; w: number; h: number }; keep: { x: number; y: number; w: number; h: number; r: number }[]; color: [number, number, number]; unrotated?: boolean }
   /** A line of small text in Helvetica (a PDF reader's own font, nothing embedded), from its baseline's left end. */
   | {
       op: "text";
@@ -85,6 +85,8 @@ export type PdfOp =
       up?: boolean;
       /** Reading downward, a quarter turn the other way. */
       down?: boolean;
+      /** Drawn in unrotated paper coordinates even when `page.rotate` turns the page's cards. */
+      unrotated?: boolean;
     };
 
 export interface PdfPage {
@@ -153,9 +155,9 @@ export function pdfString(text: string): string {
   return `${out})`;
 }
 
-function contentOf(page: PdfPage, names: Map<string, string>): string {
+function encodeOps(ops: PdfOp[], names: Map<string, string>): string[] {
   const out: string[] = [];
-  for (const o of page.ops) {
+  for (const o of ops) {
     if (o.op === "image") {
       const name = names.get(o.image);
       if (!name) continue;
@@ -190,16 +192,23 @@ function contentOf(page: PdfPage, names: Map<string, string>): string {
       out.push(`q ${num(r)} ${num(g)} ${num(b)} rg ${num(o.x)} ${num(o.y)} ${num(o.w)} ${num(o.h)} re f Q`);
     }
   }
+  return out;
+}
+
+function contentOf(page: PdfPage, names: Map<string, string>): string {
   // Turned to portrait: a quarter anticlockwise, the drawing's bottom left going to the page's bottom right.
   const wrap = (body: string) => (page.portrait ? `q 0 1 -1 0 ${num(page.height)} 0 cm\n${body}\nQ` : body);
   const turn = page.rotate ? (-page.rotate * Math.PI) / 180 : 0;
-  if (!turn) return wrap(out.join("\n"));
+  if (!turn) return wrap(encodeOps(page.ops, names).join("\n"));
+  const rotated = encodeOps(page.ops.filter((o) => !o.unrotated), names);
+  const fixed = encodeOps(page.ops.filter((o) => o.unrotated), names);
   // About the page's centre: move it to the origin, turn, move back.
   const [cx, cy] = [page.width / 2, page.height / 2];
   const [c, s] = [Math.cos(turn), Math.sin(turn)];
   // Six places: three would turn a degree by 2.6 percent too little.
   const fine = (v: number) => String(Math.round(v * 1e6) / 1e6);
-  return wrap(`q ${fine(c)} ${fine(s)} ${fine(-s)} ${fine(c)} ${num(cx - c * cx + s * cy)} ${num(cy - s * cx - c * cy)} cm\n${out.join("\n")}\nQ`);
+  const turnedBlock = `q ${fine(c)} ${fine(s)} ${fine(-s)} ${fine(c)} ${num(cx - c * cx + s * cy)} ${num(cy - s * cx - c * cy)} cm\n${rotated.join("\n")}\nQ`;
+  return wrap(fixed.length ? `${turnedBlock}\n${fixed.join("\n")}` : turnedBlock);
 }
 
 /**

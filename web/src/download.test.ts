@@ -51,4 +51,32 @@ describe("openPdf", () => {
       HTMLAnchorElement.prototype.click = origClick;
     }
   });
+
+  it("revokes the blob URL, closes the pending tab and falls back to download if tab navigation throws", async () => {
+    globalThis.fetch = vi.fn(async () => new Response(null, { status: 404 }));
+    const close = vi.fn();
+    const badLoc = {
+      replace: vi.fn(() => {
+        throw new Error("blocked");
+      }),
+      set href(_: string) {
+        throw new Error("blocked");
+      },
+    };
+    const fakeTab = { closed: false, location: badLoc, close } as unknown as Window;
+    const clicks: string[] = [];
+    const origClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      clicks.push(this.download);
+    };
+    try {
+      const result = await openPdf(new Blob(["%PDF-1.4"], { type: "application/pdf" }), "Fallback.pdf", fakeTab);
+      expect(result).toBe("download");
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:test-pdf");
+      expect(clicks).toEqual(["Fallback.pdf"]);
+    } finally {
+      HTMLAnchorElement.prototype.click = origClick;
+    }
+  });
 });

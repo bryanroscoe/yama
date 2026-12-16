@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -191,6 +191,28 @@ function localMacPreview(): Plugin {
           try {
             const dir = join(tmpdir(), "yama-preview");
             mkdirSync(dir, { recursive: true, mode: 0o700 });
+            const now = Date.now();
+            const stale = readdirSync(dir)
+              .filter((name) => name.endsWith(".pdf") && name !== safe)
+              .map((name) => {
+                const p = join(dir, name);
+                try {
+                  return { path: p, mtimeMs: statSync(p).mtimeMs };
+                } catch {
+                  return null;
+                }
+              })
+              .filter((e): e is { path: string; mtimeMs: number } => e !== null)
+              .sort((a, b) => b.mtimeMs - a.mtimeMs);
+            stale.forEach((entry, idx) => {
+              if (idx >= 4 || now - entry.mtimeMs > 3_600_000) {
+                try {
+                  unlinkSync(entry.path);
+                } catch {
+                  // Ignore if already removed or locked.
+                }
+              }
+            });
             const outPath = join(dir, safe);
             writeFileSync(outPath, body, { mode: 0o600 });
             execFile("open", ["-a", "Preview", outPath], (err) => {

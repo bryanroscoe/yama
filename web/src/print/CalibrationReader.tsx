@@ -94,7 +94,15 @@ export function CalibrationReader({
   const works = fix && typeof fix !== "string" && corrected && fix.checked && fix.spread <= WORKS.spread && Math.abs(fix.turn) < WORKS.turn && Math.hypot(fix.x, fix.y) < WORKS.shift;
   const records = log?.records ?? [];
   const summary = calibrationSummary(records);
-  const usedPapers = [...new Set(records.filter((r) => !r.skip && r.paper?.trim()).map((r) => r.paper!.trim().toLowerCase()))];
+  const usedPaperMap = new Map<string, string>();
+  for (const r of records) {
+    if (r.skip) continue;
+    const trimmed = r.paper?.trim();
+    if (!trimmed) continue;
+    const k = trimmed.toLowerCase();
+    if (!usedPaperMap.has(k)) usedPaperMap.set(k, trimmed);
+  }
+  const usedPapers = [...usedPaperMap.values()];
   const mixedPaper = usedPapers.length > 1;
   const [paper, setPaper] = useState(log?.paper ?? "");
   const [paperTouched, setPaperTouched] = useState(false);
@@ -350,8 +358,8 @@ export function CalibrationReader({
               )}
               {mixedPaper && (
                 <p className="small pp-layout-warn">
-                  <StatusPill tone="warn">Mixed paper</StatusPill> Used sheets list different stocks ({usedPapers.length}). Plain paper and heavy card stock feed differently: untick
-                  plain-paper sheets before averaging card stock.
+                  <StatusPill tone="warn">Mixed paper</StatusPill> Used sheets list different stocks ({usedPapers.join(", ")}). Plain paper and heavy card stock feed differently:
+                  untick mismatched sheets before applying the average.
                 </p>
               )}
               <p className="small">
@@ -363,6 +371,7 @@ export function CalibrationReader({
                   size="small"
                   disabled={
                     logBusy ||
+                    mixedPaper ||
                     (summary.average.backRotate === s.backRotate && summary.average.backOffsetX === s.backOffsetX && summary.average.backOffsetY === s.backOffsetY)
                   }
                   onClick={() => onApply({ ...summary.average })}

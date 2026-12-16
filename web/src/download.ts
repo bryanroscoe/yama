@@ -87,11 +87,16 @@ export async function openPdf(blob: Blob, name: string, pendingTab?: Window | nu
   const url = URL.createObjectURL(blob);
   const tab = pendingTab && !pendingTab.closed ? pendingTab : window.open(url, "_blank");
   if (tab) {
+    let opened = true;
     if (tab === pendingTab) {
       try {
         tab.location.replace(url);
       } catch {
-        tab.location.href = url;
+        try {
+          tab.location.href = url;
+        } catch {
+          opened = false;
+        }
       }
     } else {
       try {
@@ -100,9 +105,16 @@ export async function openPdf(blob: Blob, name: string, pendingTab?: Window | nu
         // Ignore if browser disallows clearing opener on a PDF viewer window.
       }
     }
-    // Keep the blob URL alive long enough for viewing, printing, or "Open in Preview" from Safari.
-    setTimeout(() => URL.revokeObjectURL(url), 600_000);
-    return "tab";
+    if (opened) {
+      // Keep the blob URL alive long enough for viewing, printing, or "Open in Preview" from Safari.
+      setTimeout(() => URL.revokeObjectURL(url), 600_000);
+      return "tab";
+    }
+    try {
+      pendingTab?.close();
+    } catch {
+      // Ignore if window cannot be closed.
+    }
   }
   URL.revokeObjectURL(url);
   await saveFile(blob, name);

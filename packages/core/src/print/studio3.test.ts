@@ -208,6 +208,37 @@ describe("Silhouette Studio .studio3 export", () => {
     expect(y1! - y0!).toBe(5);
   });
 
+  it("writes 32-char lowercase hex polygon IDs at exact offset 0x499 without overwriting trailing bytes", () => {
+    for (const mat of ["sticky", "electrostatic"] as const) {
+      const s = scmLetter({ cutMat: mat });
+      const { pageW, pageH, trims } = sheetTrims(s);
+      const doc = readSections(cutTemplateStudio3(pageW, pageH, trims, 3, studio3MarkLength(s), mat))[0]!;
+      const dv = new DataView(doc.buffer, doc.byteOffset, doc.byteLength);
+      const shift = mat === "electrostatic" ? 28 : 0;
+      const treeCount = dv.getUint32(0x3ca + shift, true);
+      expect(treeCount).toBe(1 + trims.length);
+      // Shape records start at POLY_AT (0x66c) + shift.
+      const firstRec = 0x66c + shift;
+      const seen = new Set<string>();
+      for (let i = 0; i < trims.length; i++) {
+        const rec = firstRec + i * 0x4d1;
+        // Length prefix at 0x495 is 32, 32-char hex ID at 0x499..0x4b9, followed by intact zero byte at 0x4b9.
+        expect(dv.getUint32(rec + 0x495, true)).toBe(32);
+        const id = new TextDecoder("latin1").decode(doc.subarray(rec + 0x499, rec + 0x4b9));
+        expect(id).toMatch(/^[0-9a-f]{32}$/);
+        expect(doc[rec + 0x4b9]).toBe(0);
+        // Trailing bytes after the ID must stay identical across every record (template fields untouched).
+        if (i > 0) {
+          expect(Array.from(doc.subarray(rec + 0x4b9, rec + 0x4d1))).toEqual(Array.from(doc.subarray(firstRec + 0x4b9, firstRec + 0x4d1)));
+        }
+        seen.add(id);
+      }
+      expect(seen.size).toBe(trims.length);
+      // IDs must not all inherit the template's leading '9' at 0x499.
+      expect([...seen].some((id) => !id.startsWith("9"))).toBe(true);
+    }
+  });
+
   it("renders a valid 512x512 1-bit PNG thumbnail", () => {
     const png = thumbnailPng(215.9, 279.4, [roundedRectNodes({ x: 20, y: 20, w: 63, h: 88 }, 3)]);
     const dv = new DataView(png.buffer, png.byteOffset, png.byteLength);

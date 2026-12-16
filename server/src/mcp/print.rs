@@ -650,6 +650,21 @@ fn round_to(v: f64, step: f64) -> f64 {
     if r == 0.0 { 0.0 } else { r }
 }
 
+/// Distinct named paper stocks among the non-skipped sheets in `log`, when more than one is present.
+fn mixed_calibration_papers(log: &[Value]) -> Option<Vec<String>> {
+    let mut seen: Vec<(String, String)> = Vec::new();
+    for r in log.iter().filter(|r| r["skip"] != true) {
+        let Some(trimmed) = r["paper"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let key = trimmed.to_ascii_lowercase();
+        if !seen.iter().any(|(k, _)| k == &key) {
+            seen.push((key, trimmed.to_string()));
+        }
+    }
+    if seen.len() > 1 { Some(seen.into_iter().map(|(_, name)| name).collect()) } else { None }
+}
+
 /// What a log's sheets say together (core `calibrationSummary`): sheets used, their average,
 /// their range and whether they agree (within 0.1° and 0.3 mm).
 fn calibration_summary(log: &[Value]) -> Option<(usize, [f64; 3], [f64; 3], bool)> {
@@ -720,9 +735,10 @@ fn profile_words(p: &Value, full: bool) -> String {
     let _ = write!(out, " Calibration log: {} {}", log.len(), if log.len() == 1 { "sheet" } else { "sheets" });
     match calibration_summary(&log) {
         Some((n, avg, range, agree)) => {
+            let mixed = mixed_calibration_papers(&log);
             let _ = write!(
                 out,
-                "; the {n} used average turn {}°, right {} mm, down {} mm (rounded as the settings are), differing by up to {:.2}°, {:.2} mm right and {:.2} mm down: {}.\n",
+                "; the {n} used average turn {}°, right {} mm, down {} mm (rounded as the settings are), differing by up to {:.2}°, {:.2} mm right and {:.2} mm down: {}{}.\n",
                 signed(avg[0], 2),
                 signed(avg[1], 1),
                 signed(avg[2], 1),
@@ -730,6 +746,10 @@ fn profile_words(p: &Value, full: bool) -> String {
                 range[1],
                 range[2],
                 if n < 2 { "one sheet can't show whether the printer lands the same way twice" } else if agree { "they agree" } else { "they don't agree, so the average beats any one sheet" },
+                match mixed {
+                    Some(papers) => format!(" (warning: mixes paper stocks {}; skip mismatched sheets before averaging)", papers.join(", ")),
+                    None => String::new(),
+                },
             );
         }
         None => out.push_str("; every sheet is left out of the average.\n"),
@@ -815,6 +835,12 @@ pub(super) async fn record_calibration(c: Ctx<'_>, args: &Value) -> AppResult<St
     let (saved, added, before) = print::profiles::add_calibration(pool, &user.id, &id, &record, |log| {
         if !use_average {
             return Ok(set_back.clone());
+        }
+        if let Some(papers) = mixed_calibration_papers(log) {
+            return Err(AppError::bad(format!(
+                "Calibration log mixes different paper stocks ({}): skip mismatched sheets before setting the average.",
+                papers.join(", ")
+            )));
         }
         let (_, avg, _, _) = calibration_summary(log).ok_or_else(|| AppError::bad("Every sheet in the log is left out of the average: nothing to set."))?;
         Ok(Some(json!({"backRotate": avg[0], "backOffsetX": avg[1], "backOffsetY": avg[2]})))
@@ -1062,6 +1088,14 @@ mod tests {
         assert!(!err && said.contains("from turn 0.2°, right 0 mm, down 0 mm to turn +0.35°, right 0.00 mm, down -0.90 mm"), "{said}");
         let (_, full_prof) = call(&app, &a_key, "get_print_profiles", json!({"profile": "secret epson"})).await;
         assert!(full_prof.contains("paper \"Koala DS Matte 250g\""), "{full_prof}");
+        // Mixing different named paper stocks in unskipped sheets is refused by use_average, while skipping it succeeds.
+        let mut plain_paper = sheet("2026-12-15", 0.25, 0.0, -1.2);
+        plain_paper["paper"] = json!("Plain paper");
+        let (err, mixed_msg) = call(&app, &a_key, "record_print_calibration", json!({"sheet": plain_paper, "use_average": true, "op_id": "cm-sheet-mixed"})).await;
+        assert!(err && mixed_msg.contains("mixes different paper stocks"), "{mixed_msg}");
+        plain_paper["skip"] = json!(true);
+        let (err, skipped_ok) = call(&app, &a_key, "record_print_calibration", json!({"sheet": plain_paper, "use_average": true, "op_id": "cm-sheet-skip"})).await;
+        assert!(!err && skipped_ok.contains("added the sheet"), "{skipped_ok}");
         let (err, _) = call(&app, &a_key, "record_print_calibration", json!({"sheet": sheets[0], "use_average": true, "set_back": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}})).await;
         assert!(err);
         let (err, _) = call(&app, &a_key, "record_print_calibration", json!({"sheet": sheets[0], "set_back": {"backRotate": 9, "backOffsetX": 0, "backOffsetY": 0}})).await;

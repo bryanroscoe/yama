@@ -5,7 +5,7 @@
 // in, the readings give the turn and shift to undo with Turn the backs, Backs right and Backs down.
 // After Bryan's Card Maker app's (13 Dec 2026), for sheets turned over by hand whose backs land a
 // little turned and shifted, by a different amount each time.
-import { backCell, feedNote, feedWords, grid, helveticaWidth, printedArea, registrationMarks, trimOf, type FeedEdge, type Grid, type Rect } from "./layout";
+import { backCell, feedNote, feedWords, grid, helveticaWidth, printedAreasOnPaper, registrationMarks, trimOf, turnedBox, type FeedEdge, type Grid, type Rect } from "./layout";
 import { pt, type PdfOp } from "./pdf";
 import { scmReach } from "./silhouette";
 import type { PrintSettings } from "./types";
@@ -128,10 +128,10 @@ export function gaugeInk(gauge: Pick<BackGauge, "letter" | "at" | "out" | "reach
 
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
-/** Where the back pages' label prints (sheet.ts, labelOps): the strip along the first margin 7 mm deep, bottom, left, top, then right, clear of the 3.5 mm printer edge and any feed note edge. */
+/** Where the back pages' label prints (sheet.ts, labelOps): unrotated strip along the first margin 7 mm deep, bottom, left, top, then right, clear of the 3.5 mm printer edge and any feed note edge. */
 function backLabelStrip(g: Grid, s: PrintSettings, avoid?: FeedEdge): Rect[] {
   if (!s.pageLabels || !g.perPage) return [];
-  const cells = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, "back", s.bleed));
+  const cells = printedAreasOnPaper(g, s, "back");
   const bottom = g.pageH - Math.max(...cells.map((c) => c.y + c.h));
   const left = Math.min(...cells.map((c) => c.x));
   const top = Math.min(...cells.map((c) => c.y));
@@ -170,18 +170,16 @@ export function backGauges(s: PrintSettings, g: Grid = grid(s)): BackGauge[] {
     place.set(r * g.cols + c, slot);
   }
   const open = (r: number, c: number) => r < 0 || c < 0 || r >= g.rows || c >= g.cols || !place.has(r * g.cols + c);
-  // Registration marks are on the fronts; keep their surroundings clear behind them too, plus any back feed note and label.
+  // Registration marks are on the fronts; keep their surroundings clear behind them too.
   const mirror = (r: Rect): Rect => (g.mirrorColumns ? { ...r, x: g.pageW - r.x - r.w } : { ...r, y: g.pageH - r.y - r.h });
   const backNote = feedNote(g, s, `PAGE 1: ${feedWords(s)}`, "back");
-  const avoid = [
-    ...used.map((slot) => trimOf(backCell(g, s, slot), s)),
-    ...backLabelStrip(g, s, backNote?.edge),
-    ...(backNote ? [backNote.box] : []),
-    ...registrationMarks(g, s).clear.map(mirror),
-  ];
+  // Avoid in the back's rotated coordinate frame (cards, marks) vs physical unrotated paper frame (label, feed note).
+  const avoidRotated = [...used.map((slot) => trimOf(backCell(g, s, slot), s)), ...registrationMarks(g, s).clear.map(mirror)];
+  const avoidPaper = [...backLabelStrip(g, s, backNote?.edge), ...(backNote ? [backNote.box] : [])];
   // On the paper once the backs are turned about the page's middle.
   const t = (s.backRotate * Math.PI) / 180;
   const [ox, oy] = [g.pageW / 2, g.pageH / 2];
+  const center = { x: ox, y: oy };
   const onPaper = (r: Rect) =>
     [
       [r.x, r.y],
@@ -207,7 +205,14 @@ export function backGauges(s: PrintSettings, g: Grid = grid(s)): BackGauge[] {
         for (let reach = GAUGE_REACH; reach >= MIN_REACH - 1e-9; reach -= GAUGE_STEP) {
           const gauge: BackGauge = { letter: letterOf(out.length), slot, edge, at, out: OUT[edge], centre, reach };
           const { patch } = gaugeInk(gauge);
-          if (!onPaper(patch) || avoid.some((a) => overlaps(patch, a)) || taken.some((a) => overlaps(patch, a))) continue;
+          const patchOnPaper = turnedBox(patch, center, s.backRotate);
+          if (
+            !onPaper(patch) ||
+            avoidRotated.some((a) => overlaps(patch, a)) ||
+            avoidPaper.some((a) => overlaps(patchOnPaper, a)) ||
+            taken.some((a) => overlaps(patch, a))
+          )
+            continue;
           out.push(gauge);
           taken.push(patch);
           break;

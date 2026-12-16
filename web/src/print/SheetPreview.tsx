@@ -18,6 +18,7 @@ import {
   registrationMarks,
   sheetChrome,
   trimOf,
+  turnedBox,
   turnedToPortrait,
   type PdfOp,
   type Placed,
@@ -139,7 +140,10 @@ export function SheetPreview({
     frontPage: frontPage ?? 2 * sheet + 1,
     made: made ?? todayIso(),
   });
-  const lines = guideLines(g, s, placed.map((p) => p.slot), side, chrome.noteBox);
+  const backNoteClip = side === "back" && chrome.noteBox && s.backRotate ? turnedBox(chrome.noteBox, { x: W / 2, y: H / 2 }, -s.backRotate) : chrome.noteBox;
+  const lines = guideLines(g, s, placed.map((p) => p.slot), side, backNoteClip);
+  const rotatedChrome = [...chrome.label, ...chrome.note].filter((op) => !op.unrotated);
+  const fixedChrome = [...chrome.label, ...chrome.note].filter((op) => op.unrotated);
   const marks = side === "front" ? registrationMarks(g, s).marks : [];
   // The fronts' corners left white around Silhouette Card Maker's marks, as the PDF does.
   const clearing = side === "front" ? cornerClearing(g, s) : null;
@@ -237,10 +241,14 @@ export function SheetPreview({
                 </g>
               );
             })}
-            <ChromeOps ops={chrome.label} pageH={H} prefix="lbl" />
-            <ChromeOps ops={chrome.note} pageH={H} prefix="note" />
+            <ChromeOps ops={rotatedChrome} pageH={H} prefix="rot" />
           </svg>
         </div>
+        {fixedChrome.length > 0 && (
+          <svg className="pp-guides" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+            <ChromeOps ops={fixedChrome} pageH={H} prefix="fix" />
+          </svg>
+        )}
       </div>
     </figure>
   );

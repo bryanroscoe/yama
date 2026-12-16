@@ -7,6 +7,7 @@ import {
   cleanCalibrationLog,
   cleanSettings,
   cutBorderProblem,
+  cutSlotsFor,
   cutTrims,
   DEFAULT_SETTINGS,
   DPIS,
@@ -329,7 +330,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
  * Silhouette Card Maker: its layout for the project's paper and card, the template that cuts it
  * and the collapsed step-by-step method (silhouette.ts).
  */
-function ScmPanel({ settings: s, set }: { settings: PrintSettings; set: Update }) {
+function ScmPanel({ settings: s, set, slots }: { settings: PrintSettings; set: Update; slots: number[] }) {
   const found = scmFor(s);
   const problem = scmProblem(s);
   const borderless = scmHasBorderless(s);
@@ -363,7 +364,7 @@ function ScmPanel({ settings: s, set }: { settings: PrintSettings; set: Update }
             </p>
           )}
           <Details label="Printing and cutting steps">
-            <ScmSteps s={s} />
+            <ScmSteps s={s} slots={slots} />
           </Details>
           <p className="small dim">
             Layouts and templates:{" "}
@@ -440,13 +441,14 @@ function CutSettings({ settings: s, set }: { settings: PrintSettings; set: Updat
 }
 
 /** Mat selector (Standard 12×12 vs Electrostatic 12×12), direct cut file downloads, and Cut Test Sheet offset. */
-function CutMatAndFiles({ settings: s, set, project }: { settings: PrintSettings; set: Update; project?: PrintProject }) {
+function CutMatAndFiles({ settings: s, set, project, slots }: { settings: PrintSettings; set: Update; project?: PrintProject; slots: number[] }) {
   const g = grid(s);
-  const { pageW, pageH, trims } = sheetTrims(s);
+  const { pageW, pageH, trims } = sheetTrims(s, slots);
   const shifted = cutTrims(trims, s);
   const studio3Issue = studio3Problem(s);
   const borderIssue = g.problem ? null : cutBorderProblem(pageW, pageH, shifted, s);
   const name = project?.name ?? "Proxies";
+  const hasOffset = s.cutShiftX !== 0 || s.cutShiftY !== 0;
   const field = <K extends keyof PrintSettings>(key: K) => (v: PrintSettings[K]) => set((x) => ({ ...x, [key]: v }), key);
   return (
     <div className="pp-scm">
@@ -465,21 +467,21 @@ function CutMatAndFiles({ settings: s, set, project }: { settings: PrintSettings
           size="small"
           variant="primary"
           disabled={!!g.problem || !!studio3Issue || !!borderIssue || !trims.length}
-          onClick={() => void saveFile(cutTemplateStudio3File(s, project), studio3FileName(name, s))}
+          onClick={() => void saveFile(cutTemplateStudio3File(s, project, slots), studio3FileName(name, s))}
         >
           Studio file (.studio3)
         </Button>
-        <Button size="small" disabled={!!g.problem || !trims.length} onClick={() => void saveFile(cutTestPdf(s, project), "Cut test sheet.pdf")}>
+        <Button size="small" disabled={!!g.problem || !trims.length} onClick={() => void saveFile(cutTestPdf(s, project, slots), "Cut test sheet.pdf")}>
           Cut test sheet (PDF)
         </Button>
-        <Button size="small" variant="quiet" disabled={!!g.problem || !trims.length} onClick={() => void openPdf(cutTestPdf(s, project), "Cut test sheet.pdf")}>
+        <Button size="small" variant="quiet" disabled={!!g.problem || !trims.length} onClick={() => void openPdf(cutTestPdf(s, project, slots), "Cut test sheet.pdf")}>
           {canLocalMacPreview() ? "Open in Preview" : "Open"}
         </Button>
         <Button
           size="small"
           variant="outline"
           disabled={!!g.problem || !trims.length}
-          onClick={() => void saveFile(cutTemplateDxfFile(s, project), fileName({ name: `${name} cut` }, "dxf"))}
+          onClick={() => void saveFile(cutTemplateDxfFile(s, project, slots), fileName({ name: `${name} cut` }, "dxf"))}
         >
           DXF (Studio Free)
         </Button>
@@ -498,8 +500,12 @@ function CutMatAndFiles({ settings: s, set, project }: { settings: PrintSettings
           <Num label="Landed right" value={s.cutShiftX} onChange={field("cutShiftX")} min={-3} max={3} step={0.25} />
           <Num label="Landed down" value={s.cutShiftY} onChange={field("cutShiftY")} min={-3} max={3} step={0.25} />
         </div>
-        <p className="small dim">Enter where the Cut Test Sheet cut crossed the red edge (positive = right or down). Cut files shift back to cancel it.</p>
-        {(s.cutShiftX !== 0 || s.cutShiftY !== 0) && (
+        <p className="small dim">
+          {hasOffset
+            ? "Re-testing with an updated cut file? Add any remaining shift to these numbers (don't replace them), then download the cut file again."
+            : "Enter where the Cut Test Sheet cut crossed the red edge (positive = right or down). Cut files shift back to cancel it."}
+        </p>
+        {hasOffset && (
           <ActionBar>
             <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...x, cutShiftX: 0, cutShiftY: 0 }), "cutShift")}>
               Reset cut offset
@@ -703,6 +709,7 @@ export function LayoutPanel({
   const tab = tabProp ?? ownTab;
   const setTab = onTabChange ?? setOwnTab;
   const g = grid(s);
+  const cutSlots = cutSlotsFor(s, project);
   const sheets = project ? Math.max(1, paginate(project.cards, s, g).length) : 1;
   const widestNote = `PAGE ${2 * sheets}: ${feedWords(s)}`;
   const warnings = layoutWarnings(g, s);
@@ -965,7 +972,7 @@ export function LayoutPanel({
               ]}
               onChange={(v) => set((x) => (v === "scm" ? scmSettings(x) : { ...x, registration: v }), "registration")}
             />
-            {s.registration === "scm" && <ScmPanel settings={s} set={set} />}
+            {s.registration === "scm" && <ScmPanel settings={s} set={set} slots={cutSlots} />}
             {s.registration === "silhouette" && (
               <div className="pp-scm">
                 <div className="pp-pair">
@@ -976,11 +983,11 @@ export function LayoutPanel({
                   Leave the fronts white around the marks
                 </CheckRow>
                 <Details label="Printing and cutting steps">
-                  <ScmSteps s={s} />
+                  <ScmSteps s={s} slots={cutSlots} />
                 </Details>
               </div>
             )}
-            {s.registration !== "none" && <CutMatAndFiles settings={s} set={set} project={project} />}
+            {s.registration !== "none" && <CutMatAndFiles settings={s} set={set} project={project} slots={cutSlots} />}
             {s.registration !== "none" && <CutSettings settings={s} set={set} />}
           </>
         )}

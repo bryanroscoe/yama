@@ -13,9 +13,11 @@ import {
   helveticaWidth,
   paginate,
   printedArea,
+  printedAreasOnPaper,
   registrationMarks,
   sheetTrims,
   trimOf,
+  turnedBox,
   turnedToPortrait,
   type FeedEdge,
   type Grid,
@@ -24,7 +26,7 @@ import {
 } from "./layout";
 import { backGauges, gaugeOps } from "./gauge";
 import { pt, rgb, type PdfOp, type PdfPage } from "./pdf";
-import { cutRadius, SCM_CLEAR_ZONE, scmAlphaBands, scmFor, scmReach } from "./silhouette";
+import { activeRegistrationLength, cutRadius, SCM_CLEAR_ZONE, scmAlphaBands, scmFor, scmReach } from "./silhouette";
 import { backOf, type ImageRef, type PrintProject, type PrintSettings } from "./types";
 
 /** How far a picture reaches past its card's cut on each side, mm. */
@@ -193,8 +195,8 @@ function fitLabel(text: string, size: number, room: number): string | null {
 export function labelOps(g: Grid, s: PrintSettings, text: string, side: "front" | "back", avoid?: FeedEdge, noteBox?: Rect): PdfOp[] {
   if (!s.pageLabels || !g.perPage) return [];
   if (side === "front" && s.registration === "scm") return scmLabelOps(g, s, text, noteBox);
-  // As far as the cards print: on the backs, the outer cards' extra bleed too.
-  const cells = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, side, s.bleed));
+  // Margin bounds in physical paper coordinates: on backs, account for backOuterBleed AND backRotate.
+  const cells = printedAreasOnPaper(g, s, side);
   const bottom = g.pageH - Math.max(...cells.map((c) => c.y + c.h));
   const left = Math.min(...cells.map((c) => c.x));
   const top = Math.min(...cells.map((c) => c.y));
@@ -202,20 +204,22 @@ export function labelOps(g: Grid, s: PrintSettings, text: string, side: "front" 
   const color: [number, number, number] = [0.45, 0.45, 0.45];
   const size = 7;
   // Clear of the registration marks' corners.
-  const from = s.registration === "none" ? 8 : s.registration === "scm" ? scmReach(s) + 3 : s.registrationInset + 12;
+  const from = s.registration === "none" ? 8 : s.registration === "scm" ? scmReach(s) + 3 : s.registrationInset + activeRegistrationLength(s) + 3;
   const h = (size * 25.4) / 72;
   // Halfway across the margin, pushed inward past PRINTER_EDGE so bordered printers never clip the label.
   const at = (depth: number) => Math.max(depth / 2, PRINTER_EDGE + h / 2);
+  // Keep back margin labels square to the physical paper even when `backRotate` turns the card backs.
+  const fixed = side === "back" && s.backRotate !== 0 ? { unrotated: true as const } : {};
   const trySide = (depth: number, span: number, make: (fitted: string) => PdfOp): PdfOp[] | null => {
     if (depth < LABEL_ROOM || at(depth) + h / 2 > depth - 0.5 || span <= 20) return null;
     const fitted = fitLabel(text, size, span);
     return fitted ? [make(fitted)] : null;
   };
   return (
-    (avoid !== "bottom" ? trySide(bottom, g.pageW - 2 * from, (t) => ({ op: "text", x: pt(from), y: pt(at(bottom)) - size / 3, size, text: t, color })) : null) ??
-    (avoid !== "left" ? trySide(left, g.pageH - 2 * from, (t) => ({ op: "text", x: pt(at(left)) + size / 3, y: pt(from), size, text: t, color, up: true })) : null) ??
-    (avoid !== "top" ? trySide(top, g.pageW - 2 * from, (t) => ({ op: "text", x: pt(from), y: pt(g.pageH - at(top)) - size / 3, size, text: t, color })) : null) ??
-    trySide(right, g.pageH - 2 * from, (t) => ({ op: "text", x: pt(g.pageW - at(right)) + size / 3, y: pt(from), size, text: t, color, up: true })) ??
+    (avoid !== "bottom" ? trySide(bottom, g.pageW - 2 * from, (t) => ({ op: "text", x: pt(from), y: pt(at(bottom)) - size / 3, size, text: t, color, ...fixed })) : null) ??
+    (avoid !== "left" ? trySide(left, g.pageH - 2 * from, (t) => ({ op: "text", x: pt(at(left)) + size / 3, y: pt(from), size, text: t, color, up: true, ...fixed })) : null) ??
+    (avoid !== "top" ? trySide(top, g.pageW - 2 * from, (t) => ({ op: "text", x: pt(from), y: pt(g.pageH - at(top)) - size / 3, size, text: t, color, ...fixed })) : null) ??
+    trySide(right, g.pageH - 2 * from, (t) => ({ op: "text", x: pt(g.pageW - at(right)) + size / 3, y: pt(from), size, text: t, color, up: true, ...fixed })) ??
     []
   );
 }
@@ -287,24 +291,26 @@ export function noteOps(g: Grid, s: PrintSettings, text: string, side: "front" |
   const base = n.centre - shift;
   const t = n.arrow;
   const gap = 4 + t;
+  // Back feed notes stay square to the physical paper even when `backRotate` turns the card backs.
+  const fixed = side === "back" && s.backRotate !== 0 ? { unrotated: true as const } : {};
   if (n.edge === "left") {
     const mid = g.pageH / 2;
     if (turnedToPortrait(g, s)) {
       // Reading down the left edge, so the page turned upright reads it left to right along its bottom.
-      const arrow = (y: number): PdfOp => ({ op: "poly", points: [[pt(n.centre + t), pt(g.pageH - (y - t))], [pt(n.centre + t), pt(g.pageH - (y + t))], [pt(n.centre - t), pt(g.pageH - y)]], color: black });
-      const said: PdfOp = { op: "text", x: pt(base), y: pt(g.pageH - (mid - w / 2)), size, text, color: black, down: true };
+      const arrow = (y: number): PdfOp => ({ op: "poly", points: [[pt(n.centre + t), pt(g.pageH - (y - t))], [pt(n.centre + t), pt(g.pageH - (y + t))], [pt(n.centre - t), pt(g.pageH - y)]], color: black, ...fixed });
+      const said: PdfOp = { op: "text", x: pt(base), y: pt(g.pageH - (mid - w / 2)), size, text, color: black, down: true, ...fixed };
       return t ? [said, arrow(mid - w / 2 - gap), arrow(mid + w / 2 + gap)] : [said];
     }
     // Duplex fallback along the left margin when the bottom is too tight or inside an Alpha scan band.
-    return [{ op: "text", x: pt(n.centre + shift), y: pt(mid - w / 2), size, text, color: black, up: true }];
+    return [{ op: "text", x: pt(n.centre + shift), y: pt(mid - w / 2), size, text, color: black, up: true, ...fixed }];
   }
   if (n.edge === "top") {
     const mid = g.pageW / 2;
-    return [{ op: "text", x: pt(mid - w / 2), y: pt(g.pageH - n.centre - shift), size, text, color: black }];
+    return [{ op: "text", x: pt(mid - w / 2), y: pt(g.pageH - n.centre - shift), size, text, color: black, ...fixed }];
   }
   const mid = g.pageW / 2;
-  const arrow = (x: number): PdfOp => ({ op: "poly", points: [[pt(x - t), pt(n.centre + t)], [pt(x + t), pt(n.centre + t)], [pt(x), pt(n.centre - t)]], color: black });
-  const said: PdfOp = { op: "text", x: pt(mid - w / 2), y: pt(base), size, text, color: black };
+  const arrow = (x: number): PdfOp => ({ op: "poly", points: [[pt(x - t), pt(n.centre + t)], [pt(x + t), pt(n.centre + t)], [pt(x), pt(n.centre - t)]], color: black, ...fixed });
+  const said: PdfOp = { op: "text", x: pt(mid - w / 2), y: pt(base), size, text, color: black, ...fixed };
   return t ? [said, arrow(mid - w / 2 - gap), arrow(mid + w / 2 + gap)] : [said];
 }
 
@@ -386,11 +392,12 @@ export function sheetPages(p: PrintProject, mode: PrintMode, prepared: (ref: Ima
     }
     if (mode !== "fronts") {
       const chrome = sheetChrome(p, placed, "back", { sheet, total: all.length, mode, frontPage: out.length, made });
+      const backNoteClip = chrome.noteBox && s.backRotate ? turnedBox(chrome.noteBox, { x: g.pageW / 2, y: g.pageH / 2 }, -s.backRotate) : chrome.noteBox;
       out.push({
         ...size,
         ops: [
           ...cardOps(g, s, placed, "back", (pl) => pictureAt(p, pl, "back"), prepared),
-          ...guideOps(g, s, slots, "back", chrome.noteBox),
+          ...guideOps(g, s, slots, "back", backNoteClip),
           ...(s.backGauges ? gaugeOps(g, backGauges(s, g).filter((gauge) => slots.includes(gauge.slot))) : []),
           ...chrome.label,
           ...chrome.note,
@@ -443,6 +450,9 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string):
   });
 
   const { clear: markClear } = registrationMarks(g, s);
+  const foundScm = s.registration === "scm" ? scmFor(s) : null;
+  const alphaBands = s.registration === "scm" && s.scmMarks === 4 && foundScm && "layout" in foundScm ? scmAlphaBands(g.pageW, g.pageH, s, foundScm.layout.length) : [];
+  const scaleKeepOut = [...markClear, ...alphaBands];
   const half = 4;
   const steps = Math.round(CUT_TEST_REACH / CUT_TEST_STEP);
   const seen = new Set<string>();
@@ -454,7 +464,7 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string):
     const box: Rect = vertical
       ? { x: at - far - 1.5, y: mid - half - 2.5, w: 2 * (far + 1.5), h: 2 * half + 4 }
       : { x: mid - half - 2.5, y: at - far - 1.5, w: 2 * half + 4, h: 2 * (far + 1.5) };
-    if (markClear.some((c) => overlapsRect(box, c))) return;
+    if (scaleKeepOut.some((c) => overlapsRect(box, c))) return;
     for (let i = -steps; i <= steps; i++) {
       const d = i * CUT_TEST_STEP;
       const whole = Math.abs(d - Math.round(d)) < 1e-9;
@@ -497,7 +507,10 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string):
       { text: "CUT TEST SHEET", color: red },
       { text: "Print at 100% (Scale to Fit off) on plain paper, then cut with this project's cut file (.studio3 or .dxf).", color: black },
       { text: "Red lines are the printed card edges. Scale lines are 0.5 mm apart, numbered every 1 mm.", color: black },
-      { text: "Read where the cut crosses each scale (L/R on sides, U/D on top and bottom) and enter it in Yama under Cutter -> Cut offset, then download the cut file again.", color: black },
+      {
+        text: "Read where the cut crosses each scale (L/R on sides, U/D on top/bottom). If Cut offset is 0, enter the reading under Cutter -> Cut offset; if an offset is already saved, ADD this remaining reading to it, then download the cut file again.",
+        color: black,
+      },
       { text: "Opposite edges disagreeing by over 0.5 mm means the print was scaled.", color: black },
     ];
     for (let size = 6; size >= 4 - 1e-9; size -= 0.25) {
@@ -538,7 +551,7 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string):
   ops.push(...markOps(g, s));
   const labelText = [
     "Cut test sheet",
-    s.cutShiftX || s.cutShiftY ? `cut shift ${s.cutShiftX >= 0 ? "+" : ""}${s.cutShiftX}R ${s.cutShiftY >= 0 ? "+" : ""}${s.cutShiftY}D mm` : null,
+    s.cutShiftX || s.cutShiftY ? `saved offset ${s.cutShiftX >= 0 ? "+" : ""}${s.cutShiftX}R ${s.cutShiftY >= 0 ? "+" : ""}${s.cutShiftY}D mm (add remaining shift)` : null,
     made,
   ]
     .filter(Boolean)
