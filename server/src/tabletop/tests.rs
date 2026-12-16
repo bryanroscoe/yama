@@ -51,7 +51,9 @@ async fn seed_printing(pool: &SqlitePool, sid: &str, oid: &str, name: &str, arti
 
 #[tokio::test]
 async fn room_creation_requires_valid_key_to_read_and_load_decks() {
-    let (app, pool) = app().await;
+    let st = state_with(config(), crate::db::test_pool().await).await;
+    let pool = st.pool.clone();
+    let app = crate::routes::app(st.clone());
     seed_card(&pool, "o-cmd", "Atraxa, Praetors' Voice", "Legendary Creature", "normal").await;
     seed_card(&pool, "o-sol", "Sol Ring", "Artifact", "normal").await;
     let (alice, alice_tok) = user(&pool, "alice@example.com").await;
@@ -72,7 +74,7 @@ async fn room_creation_requires_valid_key_to_read_and_load_decks() {
     .unwrap();
 
     // Guest can create a room with a raw list without signing in.
-    let (st, created) = send(
+    let (status, created) = send(
         &app,
         Method::POST,
         "/api/tabletop",
@@ -80,7 +82,7 @@ async fn room_creation_requires_valid_key_to_read_and_load_decks() {
         Some(json!({ "raw_list": "1 Atraxa, Praetors' Voice\n10 Sol Ring\n", "player_name": "GuestOne" })),
     )
     .await;
-    assert_eq!(st, StatusCode::OK, "{created}");
+    assert_eq!(status, StatusCode::OK, "{created}");
     let room_id = created["id"].as_str().unwrap();
     let key = created["share_key"].as_str().unwrap();
     let seat_token = created["seat_token"].as_str().unwrap();
@@ -92,7 +94,7 @@ async fn room_creation_requires_valid_key_to_read_and_load_decks() {
     assert_eq!(send(&app, Method::GET, &format!("/api/tabletop/{room_id}?key={key}"), None, None).await.0, StatusCode::OK);
 
     // Bob cannot load Alice's private deck into his seat, nor can anyone without seat_token.
-    let (st, _) = send(
+    let (status, _) = send(
         &app,
         Method::POST,
         &format!("/api/tabletop/{room_id}/deck"),
@@ -100,10 +102,10 @@ async fn room_creation_requires_valid_key_to_read_and_load_decks() {
         Some(json!({ "key": key, "seat": 0, "seat_token": seat_token, "deck_id": private_deck_id })),
     )
     .await;
-    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(status, StatusCode::NOT_FOUND);
 
-    // Alice can load her own private deck with seat_token.
-    let (st, res) = send(
+    // Alice can load her own private deck with seat_token into a guest-created seat.
+    let (status, res) = send(
         &app,
         Method::POST,
         &format!("/api/tabletop/{room_id}/deck"),
@@ -111,8 +113,22 @@ async fn room_creation_requires_valid_key_to_read_and_load_decks() {
         Some(json!({ "key": key, "seat": 0, "seat_token": seat_token, "deck_id": private_deck_id, "mode": "digital" })),
     )
     .await;
-    assert_eq!(st, StatusCode::OK, "{res}");
+    assert_eq!(status, StatusCode::OK, "{res}");
     assert_eq!(res["deck_name"], "Alice Private");
+
+    // Deleting Alice's account releases the seat and drops her private cards even with no active WS.
+    st.tabletop.end_for(&alice);
+    let rooms = st.tabletop.rooms.lock().unwrap();
+    let seat0 = &rooms.get(room_id).unwrap().seats[0];
+    assert!(!seat0.claimed);
+    assert!(seat0.user_id.is_none());
+    assert!(seat0.deck_owner_id.is_none());
+    assert!(seat0.deck_id.is_none());
+    assert!(seat0.hand.is_empty());
+    assert!(seat0.library.is_empty());
+    assert!(seat0.command_zone.is_empty());
+    assert!(seat0.private_oracles.is_empty());
+    assert_ne!(seat0.seat_token, seat_token);
 }
 
 #[tokio::test]
@@ -473,7 +489,58 @@ async fn phone_camera_qr_websocket_enforces_cam_token_and_account_deletion_close
     let _ = server.await;
 }
 
-async fn connect_ws_and_read_welcome(addr: std::net::SocketAddr, path: &str) -> (tokio::net::TcpStream, serde_json::Value) {
+async fn read_ws_frame(stream: &mut tokio::net::TcpStream, buf: &mut Vec<u8>) -> Option<(u8, Vec<u8>)> {
+    use tokio::io::AsyncReadExt;
+    while buf.len() < 2 {
+        let mut tmp = [0u8; 1024];
+        let n = stream.read(&mut tmp).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+    }
+    let opcode = buf[0] & 0x0f;
+    let len_code = (buf[1] & 0x7f) as usize;
+    let (hdr_len, payload_len) = if len_code == 126 {
+        while buf.len() < 4 {
+            let mut tmp = [0u8; 1024];
+            let n = stream.read(&mut tmp).await.ok()?;
+            if n == 0 {
+                return None;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+        }
+        (4usize, u16::from_be_bytes([buf[2], buf[3]]) as usize)
+    } else if len_code == 127 {
+        while buf.len() < 10 {
+            let mut tmp = [0u8; 1024];
+            let n = stream.read(&mut tmp).await.ok()?;
+            if n == 0 {
+                return None;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+        }
+        (10usize, u64::from_be_bytes(buf[2..10].try_into().unwrap()) as usize)
+    } else {
+        (2usize, len_code)
+    };
+    while buf.len() < hdr_len + payload_len {
+        let mut tmp = [0u8; 1024];
+        let n = stream.read(&mut tmp).await.ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+    }
+    let payload = buf[hdr_len..hdr_len + payload_len].to_vec();
+    buf.drain(..hdr_len + payload_len);
+    Some((opcode, payload))
+}
+
+async fn connect_ws_with_buf(
+    addr: std::net::SocketAddr,
+    path: &str,
+) -> (tokio::net::TcpStream, Vec<u8>, serde_json::Value) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
     let req = format!(
@@ -493,31 +560,13 @@ async fn connect_ws_and_read_welcome(addr: std::net::SocketAddr, path: &str) -> 
     let hdr_text = std::str::from_utf8(&buf[..hdr_end]).unwrap();
     assert!(hdr_text.starts_with("HTTP/1.1 101"), "{hdr_text}");
     buf.drain(..hdr_end);
-    while buf.len() < 2 {
-        let mut tmp = [0u8; 1024];
-        let n = stream.read(&mut tmp).await.unwrap();
-        assert!(n > 0, "unexpected EOF reading welcome frame header");
-        buf.extend_from_slice(&tmp[..n]);
-    }
-    let len_code = (buf[1] & 0x7f) as usize;
-    let (hdr_len, payload_len) = if len_code == 126 {
-        while buf.len() < 4 {
-            let mut tmp = [0u8; 1024];
-            let n = stream.read(&mut tmp).await.unwrap();
-            assert!(n > 0);
-            buf.extend_from_slice(&tmp[..n]);
-        }
-        (4usize, u16::from_be_bytes([buf[2], buf[3]]) as usize)
-    } else {
-        (2usize, len_code)
-    };
-    while buf.len() < hdr_len + payload_len {
-        let mut tmp = [0u8; 1024];
-        let n = stream.read(&mut tmp).await.unwrap();
-        assert!(n > 0, "unexpected EOF reading welcome frame payload");
-        buf.extend_from_slice(&tmp[..n]);
-    }
-    let val: serde_json::Value = serde_json::from_slice(&buf[hdr_len..hdr_len + payload_len]).unwrap();
+    let (_opcode, payload) = read_ws_frame(&mut stream, &mut buf).await.expect("welcome frame");
+    let val: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+    (stream, buf, val)
+}
+
+async fn connect_ws_and_read_welcome(addr: std::net::SocketAddr, path: &str) -> (tokio::net::TcpStream, serde_json::Value) {
+    let (stream, _buf, val) = connect_ws_with_buf(addr, path).await;
     (stream, val)
 }
 
@@ -727,6 +776,69 @@ async fn connected_socket_expires_room_without_http_requests() {
     .unwrap_or(false);
     assert!(closed, "socket should close when idle TTL elapses");
     assert!(!hub.rooms.lock().unwrap().contains_key(&id));
+
+    server.abort();
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn replaced_phone_camera_receives_camera_stopped_and_close_code_4000() {
+    let st = crate::testutil::state().await;
+    let (_, host_tok) = user(&st.pool, "cam-host@example.com").await;
+    let hub = st.tabletop.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = crate::routes::app(st.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let created: serde_json::Value = reqwest::Client::new()
+        .post(format!("http://{addr}/api/tabletop"))
+        .bearer_auth(&host_tok)
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let id = created["id"].as_str().unwrap().to_string();
+    let cam_token = created["cam_token"].as_str().unwrap().to_string();
+    let cam_path = format!("/api/tabletop/{id}/ws?role=camera&seat=0&cam={cam_token}");
+
+    let (mut cam_a, mut buf_a, welcome_a) = connect_ws_with_buf(addr, &cam_path).await;
+    let peer_a = welcome_a["peer_id"].as_str().unwrap().to_string();
+
+    let (_cam_b, welcome_b) = connect_ws_and_read_welcome(addr, &cam_path).await;
+    let peer_b = welcome_b["peer_id"].as_str().unwrap().to_string();
+    assert_ne!(peer_a, peer_b);
+
+    let mut saw_stopped = false;
+    let mut saw_close_4000 = false;
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while let Some((opcode, payload)) = read_ws_frame(&mut cam_a, &mut buf_a).await {
+            if opcode == 0x1
+                && let Ok(v) = serde_json::from_slice::<serde_json::Value>(&payload)
+                && v["type"] == "camera_stopped"
+            {
+                saw_stopped = true;
+            } else if opcode == 0x8 {
+                if payload.len() >= 2 && u16::from_be_bytes([payload[0], payload[1]]) == 4000 {
+                    saw_close_4000 = true;
+                }
+                break;
+            }
+        }
+    })
+    .await;
+
+    assert!(saw_stopped, "replaced camera should receive camera_stopped");
+    assert!(saw_close_4000, "replaced camera should close with code 4000");
+    {
+        let rooms = hub.rooms.lock().unwrap();
+        let peers = &rooms.get(&id).unwrap().peers;
+        assert!(peers.iter().any(|p| p.peer_id == peer_b));
+        assert!(!peers.iter().any(|p| p.peer_id == peer_a));
+    }
 
     server.abort();
     let _ = server.await;

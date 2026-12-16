@@ -117,6 +117,7 @@ export function TabletopRoom() {
   const roomRef = useRef<RoomView | null>(null);
   const mySeatRef = useRef<number | null>(mySeat);
   const selectionSeqRef = useRef(0);
+  const searchSeqRef = useRef(0);
   const pendingAssistRef = useRef<Map<string, PendingAssist>>(new Map());
   const localVideoElRef = useRef<HTMLVideoElement | null>(null);
 
@@ -156,8 +157,10 @@ export function TabletopRoom() {
   const inspectManualCard = useCallback(
     (next: ActiveInspection) => {
       selectionSeqRef.current += 1;
+      searchSeqRef.current += 1;
       clearPendingAssists();
       setScanning(false);
+      setSearching(false);
       setReaderOpen(true);
       setInspection(next);
     },
@@ -454,6 +457,7 @@ export function TabletopRoom() {
       videoGenRef.current += 1;
       audioGenRef.current += 1;
       selectionSeqRef.current += 1;
+      searchSeqRef.current += 1;
       clearPendingAssists();
       videoTrackRef.current?.stop();
       audioTrackRef.current?.stop();
@@ -520,7 +524,23 @@ export function TabletopRoom() {
   const handleVideoClick = useCallback(
     async (seatIdx: number, videoEl: HTMLVideoElement, pt: NormalizedVideoPoint) => {
       const selSeq = ++selectionSeqRef.current;
+      searchSeqRef.current += 1;
+      setSearching(false);
       clearPendingAssists();
+
+      const clickedSeat = roomRef.current?.seats[seatIdx];
+      const clickedVideoPeer = clickedSeat?.video_peer_id;
+      const rotated = !!clickedSeat?.camera_rotated;
+      if (!clickedSeat || !clickedSeat.claimed || clickedSeat.mode !== "video" || !clickedVideoPeer) {
+        return;
+      }
+
+      const isClickSourceStillValid = () => {
+        if (!mountedRef.current || selectionSeqRef.current !== selSeq) return false;
+        const cur = roomRef.current?.seats[seatIdx];
+        return !!cur && cur.claimed && cur.mode === "video" && cur.video_peer_id === clickedVideoPeer;
+      };
+
       setReaderOpen(true);
       sendWs({ type: "ping_mat", target_seat: seatIdx, x: pt.dispX, y: pt.dispY });
 
@@ -542,9 +562,8 @@ export function TabletopRoom() {
             setScanStatus(formatLoadState(ls));
           }
         });
-        if (!mountedRef.current || selectionSeqRef.current !== selSeq) return;
+        if (!isClickSourceStillValid()) return;
         setScanStatus("Scanner ready");
-        const rotated = !!roomRef.current?.seats[seatIdx]?.camera_rotated;
         const out = await identifyVideoClick(
           rec,
           videoEl,
@@ -553,16 +572,17 @@ export function TabletopRoom() {
           pt.dispY,
           { rotated },
         );
-        if (!mountedRef.current || selectionSeqRef.current !== selSeq) return;
+        if (!isClickSourceStillValid()) return;
 
         if (out.candidates.length > 0) {
-          await resolveCandidates(seatIdx, out.candidates, out.quad ?? null, undefined, { selSeq });
+          await resolveCandidates(seatIdx, out.candidates, out.quad ?? null, undefined, {
+            selSeq,
+            checkValid: isClickSourceStillValid,
+          });
           return;
         }
 
-        const seatView = roomRef.current?.seats[seatIdx];
-        const remoteVid = seatView?.video_peer_id;
-        if (seatView?.claimed && seatView.mode === "video" && remoteVid && remoteVid !== myPeerId) {
+        if (clickedVideoPeer !== myPeerId) {
           const reqId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
           if (pendingAssistRef.current.size >= 16) {
             const oldestKey = pendingAssistRef.current.keys().next().value;
@@ -575,7 +595,7 @@ export function TabletopRoom() {
           const timer = setTimeout(() => {
             pendingAssistRef.current.delete(reqId);
           }, 8000);
-          pendingAssistRef.current.set(reqId, { seat: seatIdx, videoPeerId: remoteVid, selSeq, timer });
+          pendingAssistRef.current.set(reqId, { seat: seatIdx, videoPeerId: clickedVideoPeer, selSeq, timer });
           sendWs({ type: "assist_scan", target_seat: seatIdx, req_id: reqId, norm_x: pt.dispX, norm_y: pt.dispY });
         }
         setInspection({
@@ -584,7 +604,7 @@ export function TabletopRoom() {
           previewText: "No clear card border found there — click directly over the artwork or type a card name above.",
         });
       } catch (e) {
-        if (!mountedRef.current || selectionSeqRef.current !== selSeq) return;
+        if (!isClickSourceStillValid()) return;
         setScanStatus("");
         setInspection({ card: null, fromSeat: seatIdx, previewText: errorMessage(e) });
       } finally {
@@ -599,6 +619,7 @@ export function TabletopRoom() {
   async function runTextSearch() {
     const q = searchQuery.trim();
     if (!q) return;
+    const searchSeq = ++searchSeqRef.current;
     const selSeq = ++selectionSeqRef.current;
     clearPendingAssists();
     setScanning(false);
@@ -609,7 +630,7 @@ export function TabletopRoom() {
         method: "POST",
         json: { key: shareKey, seat: targetSeat, query: q },
       });
-      if (!mountedRef.current || selectionSeqRef.current !== selSeq) return;
+      if (!mountedRef.current || searchSeqRef.current !== searchSeq || selectionSeqRef.current !== selSeq) return;
       setSearchResults(res.matches);
       if (res.best) {
         setInspection({
@@ -620,11 +641,11 @@ export function TabletopRoom() {
         });
       }
     } catch (e) {
-      if (mountedRef.current && selectionSeqRef.current === selSeq) {
+      if (mountedRef.current && searchSeqRef.current === searchSeq && selectionSeqRef.current === selSeq) {
         setNotice(errorMessage(e));
       }
     } finally {
-      if (mountedRef.current && selectionSeqRef.current === selSeq) {
+      if (mountedRef.current && searchSeqRef.current === searchSeq) {
         setSearching(false);
       }
     }

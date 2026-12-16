@@ -7,7 +7,7 @@ use super::state::{
     PeerConn, PeerRole, Room, SeatState, SpotlightEntry, Zone, now_ms, short_token,
 };
 use crate::cards::rulings_for;
-use axum::extract::ws::{Message, WebSocket};
+use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use sqlx::SqlitePool;
@@ -220,6 +220,23 @@ fn remove_peer(room: &mut Room, peer_id: &str) {
     room.peers.retain(|p| p.peer_id != peer_id);
 }
 
+fn eject_seat_cameras(room: &mut Room, target_seat: usize, reason: &str, ejected: &mut Vec<String>) {
+    let notice = serde_json::json!({
+        "type": "camera_stopped",
+        "reason": reason,
+    })
+    .to_string();
+    room.peers.retain(|p| {
+        if matches!(p.role, PeerRole::Camera { seat } if seat == target_seat) {
+            let _ = p.tx.try_send(notice.clone());
+            ejected.push(p.peer_id.clone());
+            false
+        } else {
+            true
+        }
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn run_socket(
     hub: Arc<TabletopHub>,
@@ -248,14 +265,12 @@ pub async fn run_socket(
         let mut replaced_cams = Vec::new();
         // Replacing an older phone camera on the same seat keeps the seat clean.
         if let PeerRole::Camera { seat } = role {
-            room.peers.retain(|p| {
-                if matches!(p.role, PeerRole::Camera { seat: s } if s == seat) {
-                    replaced_cams.push(p.peer_id.clone());
-                    false
-                } else {
-                    true
-                }
-            });
+            eject_seat_cameras(
+                room,
+                seat,
+                "Another phone camera connected to this seat.",
+                &mut replaced_cams,
+            );
         }
 
         let peer_id = format!("p{}", room.next_peer_num);
@@ -302,22 +317,34 @@ pub async fn run_socket(
 
     let room_end_tag = super::room_end(&room_id);
     let peer_end_tag = super::peer_end(&room_id, &peer_id);
-    let forward = tokio::spawn(async move {
+    let (close_tx, mut close_rx) = tokio::sync::oneshot::channel::<&'static str>();
+    let mut forward = tokio::spawn(async move {
         while let Some(msg) = rx.recv().await {
             if sink.send(Message::Text(msg.into())).await.is_err() {
-                break;
+                return;
             }
+        }
+        if let Ok(reason) = close_rx.try_recv() {
+            let _ = sink
+                .send(Message::Close(Some(CloseFrame {
+                    code: 4000,
+                    reason: reason.into(),
+                })))
+                .await;
         }
     });
 
     let mut throttle = WsThrottle::new();
+    let mut terminal_close: Option<&'static str> = None;
 
     loop {
         let Some(wait) = hub.room_remaining(&room_id) else {
+            terminal_close = Some("session ended");
             break;
         };
         if wait.is_zero() {
             hub.sweep_expired();
+            terminal_close = Some("room expired");
             break;
         }
         let msg = tokio::select! {
@@ -325,6 +352,7 @@ pub async fn run_socket(
             _ = tokio::time::sleep(wait) => {
                 hub.sweep_expired();
                 if !hub.has_peer(&room_id, &peer_id) {
+                    terminal_close = Some("room expired");
                     break;
                 }
                 continue;
@@ -335,9 +363,13 @@ pub async fn run_socket(
                 let three = [match_uid, room_end_tag.as_str(), peer_end_tag.as_str()];
                 let tags: &[&str] = if match_uid.is_empty() { &two } else { &three };
                 match ended_action(gone, tags) {
-                    EndAction::Break => break,
+                    EndAction::Break => {
+                        terminal_close = Some("session ended");
+                        break;
+                    }
                     EndAction::CheckPeer => {
                         if !hub.has_peer(&room_id, &peer_id) {
+                            terminal_close = Some("session ended");
                             break;
                         }
                         continue;
@@ -362,15 +394,22 @@ pub async fn run_socket(
         }
     }
 
-    forward.abort();
-    let mut rooms = hub.rooms.lock().unwrap();
-    if let Some(room) = rooms.get_mut(&room_id)
-        && room.peers.iter().any(|p| p.peer_id == peer_id)
     {
-        remove_peer(room, &peer_id);
-        room.touch();
-        room.broadcast_state();
+        let mut rooms = hub.rooms.lock().unwrap();
+        if let Some(room) = rooms.get_mut(&room_id)
+            && room.peers.iter().any(|p| p.peer_id == peer_id)
+        {
+            remove_peer(room, &peer_id);
+            room.touch();
+            room.broadcast_state();
+        }
     }
+    if let Some(reason) = terminal_close {
+        let _ = close_tx.send(reason);
+        drop(tx);
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(250), &mut forward).await;
+    }
+    forward.abort();
 }
 
 pub(super) async fn handle_text(
@@ -527,14 +566,12 @@ async fn handle_command(
                 if let Some(old_seat) = room.seats.get_mut(prev) {
                     old_seat.release(starting);
                 }
-                room.peers.retain(|p| {
-                    if matches!(p.role, PeerRole::Camera { seat: cs } if cs == prev) {
-                        kicked_cams.push(p.peer_id.clone());
-                        false
-                    } else {
-                        true
-                    }
-                });
+                eject_seat_cameras(
+                    room,
+                    prev,
+                    "This phone camera session ended. Scan the seat's QR code again to reconnect.",
+                    &mut kicked_cams,
+                );
             }
             if let Some(peer) = room.peers.iter_mut().find(|p| p.peer_id == peer_id) {
                 peer.role = PeerRole::Player { seat: Some(idx) };
@@ -573,14 +610,12 @@ async fn handle_command(
                 seat.release(starting);
             }
             room.peers[peer_idx].role = PeerRole::Player { seat: None };
-            room.peers.retain(|p| {
-                if matches!(p.role, PeerRole::Camera { seat } if seat == s) {
-                    kicked_cams.push(p.peer_id.clone());
-                    false
-                } else {
-                    true
-                }
-            });
+            eject_seat_cameras(
+                room,
+                s,
+                "This phone camera session ended. Scan the seat's QR code again to reconnect.",
+                &mut kicked_cams,
+            );
             let _ = tx.try_send(serde_json::json!({ "type": "credentials", "seat": null }).to_string());
             room.push_log(format!("Seat {} left the table", s + 1));
             room.broadcast_state();
@@ -618,14 +653,12 @@ async fn handle_command(
             } else {
                 return;
             };
-            room.peers.retain(|p| {
-                if matches!(p.role, PeerRole::Camera { seat } if seat == s) {
-                    kicked_cams.push(p.peer_id.clone());
-                    false
-                } else {
-                    true
-                }
-            });
+            eject_seat_cameras(
+                room,
+                s,
+                "This phone camera session ended. Scan the seat's QR code again to reconnect.",
+                &mut kicked_cams,
+            );
             let _ = tx.try_send(
                 serde_json::json!({
                     "type": "credentials",

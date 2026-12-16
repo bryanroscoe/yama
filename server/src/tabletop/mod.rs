@@ -108,12 +108,25 @@ impl TabletopHub {
             let mut rooms = self.rooms.lock().unwrap();
             rooms.retain(|id, room| {
                 if room.host_user_id.as_deref() == Some(user_id) {
+                    for p in &room.peers {
+                        if matches!(p.role, PeerRole::Camera { .. }) {
+                            let _ = p.tx.try_send(
+                                serde_json::json!({
+                                    "type": "camera_stopped",
+                                    "reason": "This Tabletop room closed."
+                                })
+                                .to_string(),
+                            );
+                        }
+                    }
                     closed_rooms.push(id.clone());
                     false
                 } else {
                     let mut released_seats: HashSet<usize> = HashSet::new();
                     for seat in &room.seats {
-                        if seat.user_id.as_deref() == Some(user_id) {
+                        if seat.user_id.as_deref() == Some(user_id)
+                            || (seat.user_id.is_none() && seat.deck_owner_id.as_deref() == Some(user_id))
+                        {
                             released_seats.insert(seat.seat);
                         }
                     }
@@ -129,6 +142,15 @@ impl TabletopHub {
                             seat.release(room.starting_life);
                         }
                     }
+                    let mut cleared_decks = false;
+                    for seat in &mut room.seats {
+                        if !released_seats.contains(&seat.seat)
+                            && seat.deck_owner_id.as_deref() == Some(user_id)
+                        {
+                            seat.clear_deck();
+                            cleared_decks = true;
+                        }
+                    }
                     let before_peers = room.peers.len();
                     room.peers.retain(|p| {
                         let drop = p.user_id.as_deref() == Some(user_id)
@@ -139,13 +161,22 @@ impl TabletopHub {
                                 PeerRole::Player { seat: None } => false,
                             };
                         if drop {
+                            if matches!(p.role, PeerRole::Camera { .. }) {
+                                let _ = p.tx.try_send(
+                                    serde_json::json!({
+                                        "type": "camera_stopped",
+                                        "reason": "This phone camera session ended."
+                                    })
+                                    .to_string(),
+                                );
+                            }
                             kicked_peers.push(peer_end(id, &p.peer_id));
                             false
                         } else {
                             true
                         }
                     });
-                    if !released_seats.is_empty() || room.peers.len() != before_peers {
+                    if !released_seats.is_empty() || cleared_decks || room.peers.len() != before_peers {
                         room.broadcast_state();
                     }
                     true
@@ -424,6 +455,9 @@ async fn load_deck(
     if !seat.claimed || seat.seat_token != req.seat_token {
         return Err(AppError::Forbidden("That seat is no longer held by this device.".into()));
     }
+    if seat.user_id.is_none() {
+        seat.user_id = user.as_ref().map(|u| u.id.clone());
+    }
     let mode = req.mode.unwrap_or(seat.mode);
     seat.load_deck(deck, mode, next_id);
     let who = seat.name.clone();
@@ -555,8 +589,8 @@ async fn connect_ws(
 
     st.tabletop.sweep_expired();
     let role = {
-        let rooms = st.tabletop.rooms.lock().unwrap();
-        let room = rooms.get(&id).ok_or(AppError::NotFound("tabletop room"))?;
+        let mut rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get_mut(&id).ok_or(AppError::NotFound("tabletop room"))?;
         if q.role == "camera" {
             let s = q.seat.ok_or_else(|| AppError::bad("missing seat for camera"))?;
             let seat = room.seats.get(s).ok_or(AppError::NotFound("seat"))?;
@@ -570,10 +604,18 @@ async fn connect_ws(
                 return Err(AppError::Forbidden("That room link isn't right or has expired.".into()));
             }
             let seat = q.seat.and_then(|s| {
-                room.seats
-                    .get(s)
-                    .filter(|st| st.claimed && !q.seat_token.is_empty() && st.seat_token == q.seat_token)
-                    .map(|_| s)
+                room.seats.get_mut(s).and_then(|st| {
+                    if st.claimed && !q.seat_token.is_empty() && st.seat_token == q.seat_token {
+                        if st.user_id.is_none()
+                            && let Some(u) = &user
+                        {
+                            st.user_id = Some(u.id.clone());
+                        }
+                        Some(s)
+                    } else {
+                        None
+                    }
+                })
             });
             PeerRole::Player { seat }
         }

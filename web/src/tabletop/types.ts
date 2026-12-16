@@ -216,4 +216,5 @@ export type ServerWsMsg =
   | { type: "assist_scan_result"; from: string; req_id: string; result: AssistScanPayload }
   | { type: "peek_result"; cards: CardInstance[] }
   | { type: "library_search_result"; query: string; cards: CardInstance[]; total: number }
+  | { type: "camera_stopped"; reason: string }
   | { type: "notice"; error: string };

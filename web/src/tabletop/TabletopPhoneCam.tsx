@@ -38,13 +38,17 @@ export function TabletopPhoneCam() {
   const iceRef = useRef<RTCIceServer[]>(DEFAULT_ICE);
   const camGenRef = useRef(0);
   const mountedRef = useRef(true);
+  const stoppedRef = useRef(false);
+  const errorRef = useRef("");
 
   const [room, setRoom] = useState<RoomView | null>(null);
   const [camActive, setCamActive] = useState(false);
   const [facingEnv, setFacingEnv] = useState(true);
-  const [wsState, setWsState] = useState<"connecting" | "live" | "error">("connecting");
+  const [wsState, setWsState] = useState<"connecting" | "live" | "error" | "stopped">("connecting");
   const [error, setError] = useState("");
   const [lastAssist, setLastAssist] = useState("");
+  const [reconnectNonce, setReconnectNonce] = useState(0);
+  errorRef.current = error;
 
   const loader = useMemo(
     () =>
@@ -130,6 +134,7 @@ export function TabletopPhoneCam() {
     let alive = true;
     let retryMs = 1000;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    stoppedRef.current = false;
 
     const sendWs = (payload: unknown) => {
       if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -169,9 +174,16 @@ export function TabletopPhoneCam() {
         if (alive) setWsState("error");
       };
 
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         if (!alive) return;
         rtc.resetPeers();
+        if (stoppedRef.current || (ev.code >= 4000 && ev.code < 4100)) {
+          stoppedRef.current = true;
+          stopCamera();
+          setWsState("stopped");
+          if (!errorRef.current) setError("This phone camera session ended.");
+          return;
+        }
         setWsState("error");
         retryTimer = setTimeout(connect, retryMs);
         retryMs = Math.min(8000, Math.round(retryMs * 1.6));
@@ -228,6 +240,11 @@ export function TabletopPhoneCam() {
                 result: { candidates: [], error: errorMessage(e) },
               });
             });
+        } else if (msg.type === "camera_stopped") {
+          stoppedRef.current = true;
+          stopCamera();
+          setWsState("stopped");
+          setError(msg.reason || "This phone camera session ended.");
         } else if (msg.type === "notice") {
           setError(msg.error);
         }
@@ -248,7 +265,7 @@ export function TabletopPhoneCam() {
       streamRef.current = null;
       loader.dispose();
     };
-  }, [id, creds.seat, creds.cam, creds.key, loader, startCamera]);
+  }, [id, creds.seat, creds.cam, creds.key, loader, reconnectNonce, startCamera, stopCamera]);
 
   const sendWs = (payload: unknown) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -261,8 +278,22 @@ export function TabletopPhoneCam() {
       <header className="tt-between">
         <div className="tt-row">
           <strong>{seatInfo ? `${seatInfo.name} camera` : "Phone camera"}</strong>
-          <StatusPill tone={wsState === "live" && camActive ? "good" : wsState === "error" ? "bad" : "warn"}>
-            {wsState === "live" && camActive ? "Streaming" : wsState === "error" ? "Disconnected" : "Starting…"}
+          <StatusPill
+            tone={
+              wsState === "live" && camActive
+                ? "good"
+                : wsState === "error" || wsState === "stopped"
+                  ? "bad"
+                  : "warn"
+            }
+          >
+            {wsState === "live" && camActive
+              ? "Streaming"
+              : wsState === "stopped"
+                ? "Stopped"
+                : wsState === "error"
+                  ? "Disconnected"
+                  : "Starting…"}
           </StatusPill>
         </div>
         {lastAssist && <span className="small dim">{lastAssist}</span>}
@@ -282,7 +313,19 @@ export function TabletopPhoneCam() {
 
       <ActionBar align="between">
         <div className="tt-row">
-          {!camActive ? (
+          {wsState === "stopped" ? (
+            <Button
+              variant="primary"
+              onClick={() => {
+                stoppedRef.current = false;
+                setError("");
+                setWsState("connecting");
+                setReconnectNonce((n) => n + 1);
+              }}
+            >
+              Reconnect camera
+            </Button>
+          ) : !camActive ? (
             <Button variant="primary" onClick={() => void startCamera(facingEnv)}>
               Start overhead camera
             </Button>

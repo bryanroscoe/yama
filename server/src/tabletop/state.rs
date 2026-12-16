@@ -182,6 +182,7 @@ pub struct SeatState {
     pub eliminated: bool,
     pub camera_rotated: bool,
     pub markers: Vec<MatMarker>,
+    pub deck_owner_id: Option<String>,
     pub deck_id: Option<String>,
     pub deck_version_id: Option<String>,
     pub deck_name: Option<String>,
@@ -219,6 +220,7 @@ impl SeatState {
             eliminated: false,
             camera_rotated: false,
             markers: Vec::new(),
+            deck_owner_id: None,
             deck_id: None,
             deck_version_id: None,
             deck_name: None,
@@ -239,23 +241,18 @@ impl SeatState {
         }
     }
 
-    /// Fully reset a vacated seat so the next player never inherits cards, life, or decklist priors.
-    pub fn release(&mut self, starting_life: i64) {
-        *self = Self::new(self.seat, starting_life, false);
-    }
-
-    pub fn load_deck(&mut self, deck: LoadedSeatDeck, mode: SeatMode, next_id: &mut u64) {
-        self.deck_id = deck.deck_id;
-        self.deck_version_id = deck.deck_version_id;
-        self.deck_name = Some(deck.deck_name);
-        self.commander_names = deck.commander_names;
-        self.commander_art = deck.commander_art;
-        self.commander_artist = deck.commander_artist;
-        self.color_identity = deck.color_identity;
-        self.private_oracles = deck.private_oracles;
+    /// Clear all deck cards, metadata, and private priors while preserving seat identity/claims.
+    pub fn clear_deck(&mut self) {
+        self.deck_owner_id = None;
+        self.deck_id = None;
+        self.deck_version_id = None;
+        self.deck_name = None;
+        self.commander_names.clear();
+        self.commander_art = None;
+        self.commander_artist = None;
+        self.color_identity.clear();
+        self.private_oracles.clear();
         self.commander_ids.clear();
-        self.mode = mode;
-
         self.library.clear();
         self.hand.clear();
         self.command_zone.clear();
@@ -265,6 +262,25 @@ impl SeatState {
         self.mulligans = 0;
         self.top_revealed = false;
         self.commander_tax = 0;
+    }
+
+    /// Fully reset a vacated seat so the next player never inherits cards, life, or decklist priors.
+    pub fn release(&mut self, starting_life: i64) {
+        *self = Self::new(self.seat, starting_life, false);
+    }
+
+    pub fn load_deck(&mut self, deck: LoadedSeatDeck, mode: SeatMode, next_id: &mut u64) {
+        self.clear_deck();
+        self.deck_owner_id = deck.deck_owner_id;
+        self.deck_id = deck.deck_id;
+        self.deck_version_id = deck.deck_version_id;
+        self.deck_name = Some(deck.deck_name);
+        self.commander_names = deck.commander_names;
+        self.commander_art = deck.commander_art;
+        self.commander_artist = deck.commander_artist;
+        self.color_identity = deck.color_identity;
+        self.private_oracles = deck.private_oracles;
+        self.mode = mode;
 
         for card in deck.commanders {
             let id = *next_id;
