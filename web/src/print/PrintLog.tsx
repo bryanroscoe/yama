@@ -31,7 +31,7 @@ export function cutTryWords(c: Pick<CutTry, "material" | "depth" | "force" | "sp
 
 const SETTINGS = [
   ["depth", "Blade", 10],
-  ["force", "Force", 33],
+  ["force", "Force", 50],
   ["speed", "Speed", 30],
   ["passes", "Passes", 10],
 ] as const;
@@ -87,7 +87,7 @@ function CutForm({ last, onSave, onCancel, busy }: { last: CutTry | undefined; o
               id: crypto.randomUUID().replace(/-/g, ""),
               material: material.trim(),
               depth: value("depth", 10),
-              force: value("force", 33),
+              force: value("force", 50),
               speed: value("speed", 30),
               passes: value("passes", 10),
               result,

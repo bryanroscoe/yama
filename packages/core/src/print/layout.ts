@@ -1,6 +1,18 @@
 // Where every card goes on a sheet, and the cut guides and registration marks around them. All
 // lengths are millimetres, measured from the page's top left corner.
-import { SCM_BORDERLESS_INSET, SCM_CLEAR_KEEP, SCM_CLEAR_ZONE, SCM_INSET, scmAlphaBands, scmFor, scmMarks, scmRadius } from "./silhouette";
+import {
+  clampedRegLength,
+  cutRadius,
+  cutTrims,
+  SCM_BORDERLESS_INSET,
+  SCM_CLEAR_KEEP,
+  SCM_CLEAR_ZONE,
+  SCM_INSET,
+  scmAlphaBands,
+  scmFor,
+  scmMarks,
+  scmRadius,
+} from "./silhouette";
 import { sorted, type PrintCard, type PrintSettings } from "./types";
 
 export interface Rect {
@@ -31,7 +43,7 @@ export interface Grid {
   backProblem: string | null;
 }
 
-export function pageSize(s: PrintSettings): { w: number; h: number } {
+export function pageSize(s: Pick<PrintSettings, "pageW" | "pageH" | "landscape">): { w: number; h: number } {
   const [a, b] = [Math.min(s.pageW, s.pageH), Math.max(s.pageW, s.pageH)];
   return s.landscape ? { w: b, h: a } : { w: a, h: b };
 }
@@ -119,6 +131,14 @@ export const cellOf = (g: Grid, s: PrintSettings, slot: number, side: "front" | 
 /** A cell's card, without its bleed. */
 export const trimOf = (cell: Rect, s: PrintSettings): Rect => ({ x: cell.x + s.bleed, y: cell.y + s.bleed, w: s.cardW, h: s.cardH });
 
+/** Nominal card trim boxes (mm from page top left) for one sheet's active slots. */
+export function sheetTrims(s: PrintSettings, slots?: number[]): { pageW: number; pageH: number; trims: Rect[] } {
+  const g = grid(s);
+  const skip = new Set(s.skip);
+  const active = slots ?? Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !skip.has(i));
+  return { pageW: g.pageW, pageH: g.pageH, trims: active.map((slot) => trimOf(frontCell(g, s, slot), s)) };
+}
+
 /**
  * What of a slot's picture prints: its card and `bleed` around it, and on the backs, on each side
  * with no card beside it (the sheet's outside, or a slot left empty: `filled` lists the sheet's
@@ -147,15 +167,20 @@ export function printedArea(g: Grid, s: PrintSettings, slot: number, side: "fron
 
 /**
  * A full sheet's sizes to measure once printed, mm: a sheet of fronts with every slot filled,
- * its printed cards from outside edge to outside edge (the sheet's bleed included) and, for
- * Silhouette Card Maker's marks, the distance between the middles of the marks' corner lines. A sheet printed scaled ("Fit to page", a borderless "expansion")
- * measures a few millimetres off, and its cuts drift further the further they are from the
- * marks.
+ * its printed cards from outside edge to outside edge (the sheet's bleed included) and, when
+ * Silhouette marks are on, the distance between the middles of the marks' corner lines. A sheet
+ * printed scaled ("Fit to page", a borderless "expansion") measures a few millimetres off, and its
+ * cuts drift further the further they are from the marks.
  */
 export function sheetSizes(g: Grid, s: PrintSettings): { cards: { w: number; h: number }; marks: { w: number; h: number } | null } {
   const cards = { w: g.cols * g.cellW + Math.max(0, g.cols - 1) * s.gapX, h: g.rows * g.cellH + Math.max(0, g.rows - 1) * s.gapY };
-  if (s.registration !== "scm" || !("layout" in scmFor(s))) return { cards, marks: null };
-  const i = s.scmBorderless ? SCM_BORDERLESS_INSET : SCM_INSET;
+  if (s.registration === "none") return { cards, marks: null };
+  if (s.registration === "scm") {
+    if (!("layout" in scmFor(s))) return { cards, marks: null };
+    const i = s.scmBorderless ? SCM_BORDERLESS_INSET : SCM_INSET;
+    return { cards, marks: { w: g.pageW - 2 * i, h: g.pageH - 2 * i } };
+  }
+  const i = s.registrationInset;
   return { cards, marks: { w: g.pageW - 2 * i, h: g.pageH - 2 * i } };
 }
 
@@ -258,6 +283,12 @@ export const HAND_NOTE = "TURN THE SHEET OVER, PUT THIS END INTO THE PRINTER FIR
 /** How a front whose backs follow says to turn it, after which page its backs are. */
 export const feedWords = (s: Pick<PrintSettings, "flip">) => (s.flip === "hand" ? HAND_NOTE : `TURN THE SHEET OVER ITS ${s.flip.toUpperCase()} EDGE`);
 
+const signedBack = (v: number, places: number) => (v < 0 ? "-" : "") + Math.abs(v).toFixed(places);
+
+/** The back alignment settings a sheet was printed with, as the Backs tab names them (ASCII `-` for PDF Helvetica). */
+export const backSettingsWords = (s: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">) =>
+  `Turn the backs ${signedBack(s.backRotate, 2)}°, Backs right ${signedBack(s.backOffsetX, 2)} mm, Backs down ${signedBack(s.backOffsetY, 2)} mm`;
+
 /** Standard PDF Type 1 Helvetica AFM glyph widths (1/1000 em) for printable ASCII (32..126). */
 const HELVETICA_ASCII = [
   278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, // 32..47
@@ -307,7 +338,7 @@ export interface FeedNoteBox {
 }
 
 /** Try placing the turn-over note along one edge of the layout; null when it doesn't fit or hits a Cameo 5 Alpha scan band. */
-function tryFeedEdge(g: Grid, s: PrintSettings, edge: FeedEdge, printed: Rect[], text: string): FeedNoteBox | null {
+function tryFeedEdge(g: Grid, s: PrintSettings, edge: FeedEdge, printed: Rect[], text: string, side: "front" | "back"): FeedNoteBox | null {
   const margin = edge === "left" ? Math.min(...printed.map((c) => c.x)) : edge === "top" ? Math.min(...printed.map((c) => c.y)) : g.pageH - Math.max(...printed.map((c) => c.y + c.h));
   if (margin < MARGIN + 1.6) return null;
   const centre = Math.min(6, (MARGIN + margin) / 2);
@@ -322,24 +353,25 @@ function tryFeedEdge(g: Grid, s: PrintSettings, edge: FeedEdge, printed: Rect[],
   const depth = centre + Math.max(arrow, Math.min(half, 1.5)) + 0.5;
   const from = (along - span) / 2;
   const box = edge === "left" ? { x: 0, y: from, w: depth, h: span } : edge === "top" ? { x: from, y: 0, w: span, h: depth } : { x: from, y: g.pageH - depth, w: span, h: depth };
-  if (inAlphaBands(g, s, box)) return null;
+  if (side === "front" && inAlphaBands(g, s, box)) return null;
   return { edge, centre, half, arrow, room, box };
 }
 
 /**
- * Where a front whose backs follow says how to turn it (feedWords): across the page's bottom as it
- * prints (a turned page's left edge), centred. Turned by hand, that's the end that goes into the
- * printer last, with an arrow pointing at it on either side (Bryan's v6 sheet, 8 Dec 2026). For a
- * duplex turn (no arrows), falls back to the left or top margin when the bottom is too tight, too
- * narrow for `text` at 5 pt, or inside a Cameo 5 Alpha's 4-mark scan band. Null when turned off,
- * when no candidate margin can hold `text` at 5 pt, or when every candidate hits an Alpha band.
+ * Where a page's turn-over note sits (feedWords): on fronts it says how to feed the backs, and on
+ * backs how to feed the fronts, so whichever side prints first carries the arrow end (Card Maker,
+ * 13 Dec 2026). Turned by hand, that's the end that goes into the printer last, with an arrow
+ * pointing at it on either side. For a duplex turn (no arrows), falls back to the left or top
+ * margin when the bottom is too tight, too narrow for `text` at 5 pt, or inside a Cameo 5 Alpha's
+ * 4-mark scan band. Null when turned off, when no candidate margin can hold `text` at 5 pt, or
+ * when every candidate hits an Alpha band.
  */
-export function feedNote(g: Grid, s: PrintSettings, text = `PAGE 2: ${feedWords(s)}`): FeedNoteBox | null {
+export function feedNote(g: Grid, s: PrintSettings, text = `PAGE 2: ${feedWords(s)}`, side: "front" | "back" = "front"): FeedNoteBox | null {
   if (!s.feedNotes || g.problem || !g.perPage) return null;
-  const printed = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, "front", s.bleed));
+  const printed = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, side, s.bleed));
   const edges: FeedEdge[] = s.flip === "hand" ? [turnedToPortrait(g, s) ? "left" : "bottom"] : ["bottom", "left", "top"];
   for (const edge of edges) {
-    const fit = tryFeedEdge(g, s, edge, printed, text);
+    const fit = tryFeedEdge(g, s, edge, printed, text, side);
     if (fit) return fit;
   }
   return null;
@@ -569,22 +601,21 @@ export function registrationMarks(g: Grid, s: PrintSettings): { marks: Rect[]; c
     return { marks, clear: marks.map((m) => ({ x: m.x - pad, y: m.y - pad, w: m.w + 2 * pad, h: m.h + 2 * pad })) };
   }
   const i = s.registrationInset;
-  const { square, length, thickness: t } = SILHOUETTE;
+  const length = clampedRegLength(s.registrationLength);
+  const { square, thickness: t } = SILHOUETTE;
+  const h = t / 2;
   const W = g.pageW;
   const H = g.pageH;
+  // Centred on the `i` mm corner lines, matching Silhouette Studio and SCM's mark geometry.
   const marks: Rect[] = [
-    { x: i, y: i, w: square, h: square },
-    { x: W - i - length, y: i, w: length, h: t },
-    { x: W - i - t, y: i, w: t, h: length },
-    { x: i, y: H - i - t, w: length, h: t },
-    { x: i, y: H - i - length, w: t, h: length },
+    { x: i - h, y: i - h, w: square + t, h: square + t },
+    { x: W - i - length, y: i - h, w: length + h, h: t },
+    { x: W - i - h, y: i - h, w: t, h: length + h },
+    { x: i - h, y: H - i - h, w: length + h, h: t },
+    { x: i - h, y: H - i - length, w: t, h: length + h },
   ];
-  const pad = 2;
-  const clear: Rect[] = [
-    { x: i - pad, y: i - pad, w: square + 2 * pad, h: square + 2 * pad },
-    { x: W - i - length - pad, y: i - pad, w: length + 2 * pad, h: length + 2 * pad },
-    { x: i - pad, y: H - i - length - pad, w: length + 2 * pad, h: length + 2 * pad },
-  ];
+  const pad = 1.5;
+  const clear: Rect[] = marks.map((m) => ({ x: m.x - pad, y: m.y - pad, w: m.w + 2 * pad, h: m.h + 2 * pad }));
   return { marks, clear };
 }
 
@@ -594,12 +625,15 @@ export interface RoundRect extends Rect {
 }
 
 /**
- * Where a front is left white around Silhouette Card Maker's marks (SCM_CLEAR_ZONE): in each
- * square `zone` at the page's corners, all but the `keep` shapes, each slot's rounded cut grown
- * by SCM_CLEAR_KEEP. Null with other marks, with no template, or with the clearing turned off.
+ * Where a front is left white around Silhouette registration marks (SCM_CLEAR_ZONE): in each
+ * square `zone` at the page's corners, all but the `keep` shapes. For SCM layouts each card keeps
+ * `SCM_CLEAR_KEEP` (0.5 mm) past its rounded cut (so corner clearance stays > 2.5 mm); for custom
+ * Silhouette layouts each card keeps as much of its bleed as stays outside the marks' clear boxes
+ * (stepping down by 0.25 mm to a minimum of `SCM_CLEAR_KEEP`).
  */
 export function cornerClearing(g: Grid, s: PrintSettings): { zones: Rect[]; keep: RoundRect[] } | null {
-  if (s.registration !== "scm" || !s.scmClearCorners || !("layout" in scmFor(s))) return null;
+  if (s.registration === "none" || !s.scmClearCorners) return null;
+  if (s.registration === "scm" && !("layout" in scmFor(s))) return null;
   const z = Math.min(SCM_CLEAR_ZONE, g.pageW / 2, g.pageH / 2);
   const zones = [
     { x: 0, y: 0, w: z, h: z },
@@ -607,20 +641,52 @@ export function cornerClearing(g: Grid, s: PrintSettings): { zones: Rect[]; keep
     { x: 0, y: g.pageH - z, w: z, h: z },
     { x: g.pageW - z, y: g.pageH - z, w: z, h: z },
   ];
-  const k = SCM_CLEAR_KEEP;
-  const r = scmRadius(s.card) + k;
+  if (s.registration === "scm") {
+    const k = SCM_CLEAR_KEEP;
+    const r = scmRadius(s.card) + k;
+    const keep = Array.from({ length: g.perPage }, (_, i) => trimOf(frontCell(g, s, i), s))
+      .map((t) => ({ x: t.x - k, y: t.y - k, w: t.w + 2 * k, h: t.h + 2 * k, r }))
+      .filter((c) => zones.some((zn) => overlaps(c, zn)));
+    return { zones, keep };
+  }
+  // Custom Silhouette layout: keep full bleed where it clears the marks, stepping down only as needed.
+  const { clear } = registrationMarks(g, s);
+  const baseRadius = cutRadius(s);
   const keep = Array.from({ length: g.perPage }, (_, i) => trimOf(frontCell(g, s, i), s))
-    .map((t) => ({ x: t.x - k, y: t.y - k, w: t.w + 2 * k, h: t.h + 2 * k, r }))
+    .map((t) => {
+      const grow = (k: number): RoundRect => ({ x: t.x - k, y: t.y - k, w: t.w + 2 * k, h: t.h + 2 * k, r: baseRadius + k });
+      let k = Math.max(SCM_CLEAR_KEEP, s.bleed);
+      while (k > SCM_CLEAR_KEEP && clear.some((c) => overlaps(grow(k), c))) k = Math.max(SCM_CLEAR_KEEP, k - 0.25);
+      return grow(k);
+    })
     .filter((c) => zones.some((zn) => overlaps(c, zn)));
   return { zones, keep };
 }
 
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
-/** Slots among `slots` whose card (with its bleed) a registration mark would print on. */
+/** Slots among `slots` whose card (with its bleed, or trim alone when corner clearing is on) a registration mark would print on. */
 export function slotsUnderMarks(g: Grid, s: PrintSettings, slots: number[]): number[] {
   const { marks } = registrationMarks(g, s);
-  return slots.filter((i) => marks.some((m) => overlaps(frontCell(g, s, i), m)));
+  return slots.filter((i) => {
+    const area = s.registration === "silhouette" && s.scmClearCorners ? trimOf(frontCell(g, s, i), s) : frontCell(g, s, i);
+    return marks.some((m) => overlaps(area, m));
+  });
+}
+
+/**
+ * Slots whose card trim runs outside Silhouette Studio's cut border (the marks' inset in from
+ * every page edge; borderless SCM templates use an enlarged page). Studio leaves edges outside
+ * the cut border uncut.
+ */
+export function slotsOutsideCutBorder(g: Grid, s: PrintSettings, slots: number[]): number[] {
+  if (s.registration === "none" || (s.registration === "scm" && s.scmBorderless)) return [];
+  const i = s.registration === "scm" ? SCM_INSET : s.registrationInset;
+  const e = 0.001;
+  return slots.filter((slot) => {
+    const t = trimOf(frontCell(g, s, slot), s);
+    return t.x < i - e || t.y < i - e || t.x + t.w > g.pageW - i + e || t.y + t.h > g.pageH - i + e;
+  });
 }
 
 /**
@@ -641,44 +707,56 @@ const slotList = (slots: number[]) => (slots.length === 1 ? `slot ${slots[0]! + 
 export const alphaBandWords = (slots: number[]) =>
   `The cards in ${slotList(slots)} sit where a Cameo 5 Alpha scans for 4 marks, so the cut may land off. Use 3 marks (CAMEO 5 in Studio).`;
 
-/** Problems a layout has beyond fitting: cards over or too near the registration marks, or in a Cameo 5 Alpha's scan bands. */
+/** Problems a layout has beyond fitting: cards over or too near the registration marks, outside Studio's cut border, or in a Cameo 5 Alpha's scan bands. */
 export function layoutWarnings(g: Grid, s: PrintSettings): string[] {
   const out: string[] = [];
+  if (g.problem) return out;
   const { clear } = registrationMarks(g, s);
   const skip = new Set(s.skip);
   const used = Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !skip.has(i));
   const banded = slotsInAlphaBands(g, s, used);
   if (banded.length) out.push(alphaBandWords(banded));
-  const hit = used.filter((i) => !banded.includes(i) && clear.some((c) => overlaps(frontCell(g, s, i), c)));
+  const hit = used.filter((i) => {
+    if (banded.includes(i)) return false;
+    const area = s.registration === "silhouette" && s.scmClearCorners ? trimOf(frontCell(g, s, i), s) : frontCell(g, s, i);
+    return clear.some((c) => overlaps(area, c));
+  });
   if (hit.length)
     out.push(
       s.registration === "scm"
         ? `The cards in ${slotList(hit)} come too near a registration mark: lay the sheet out for Silhouette Card Maker again (Cutting machine).`
-        : `The cards in ${slotList(hit)} cover a registration mark: leave those slots empty, use fewer columns or rows, or lower the marks' inset.`,
+        : `The cards in ${slotList(hit)} cover a registration mark: leave those slots empty, use fewer columns or rows, shorter mark arms, or a smaller inset.`,
     );
+  const outside = slotsOutsideCutBorder(g, s, used);
+  if (outside.length) {
+    const inset = s.registration === "scm" ? SCM_INSET : s.registrationInset;
+    out.push(
+      `The cards in ${slotList(outside)} run past Silhouette Studio's cut border (${inset} mm in from the page edges once marks are on), so that edge won't be cut. Use less bleed, a smaller gap, or fewer columns or rows.`,
+    );
+  }
   return out;
 }
 
 const n = (v: number) => (Math.round(v * 1000) / 1000).toString();
 
 /**
- * A cutting machine's template for one page: an outline around every card's cut (rounded like a
- * real card's corners if asked) and the registration marks, at the page's size in mm.
+ * A cutting machine's SVG template for one page: red cut outlines around every card's cut (rounded
+ * like a real card's corners if asked, shifted by −cutShiftX/−cutShiftY), at the page's size in mm.
+ * Holds NO registration marks: Silhouette Studio treats every shape in an imported SVG as a line
+ * to cut, so marks inside the file would be cut out instead of read (Card Maker, 11 Dec 2026).
  */
 export function cutTemplateSvg(g: Grid, s: PrintSettings, slots: number[]): string {
-  // Silhouette Card Maker's corners whatever the switch says (its .studio3 templates cut them
-  // rounded; Japanese cards' are smaller), else about a real card's when asked.
-  const radius = s.registration === "scm" ? scmRadius(s.card) : !s.roundCorners ? 0 : Math.min(3.2, s.cardW / 10);
-  const rects = slots
-    .map((i) => trimOf(frontCell(g, s, i), s))
+  const radius = cutRadius(s);
+  const trims = cutTrims(
+    slots.map((i) => trimOf(frontCell(g, s, i), s)),
+    s,
+  );
+  const rects = trims
     .map((t) => `  <rect x="${n(t.x)}" y="${n(t.y)}" width="${n(t.w)}" height="${n(t.h)}"${radius ? ` rx="${n(radius)}" ry="${n(radius)}"` : ""} fill="none" stroke="#ff0000" stroke-width="0.2"/>`)
-    .join("\n");
-  const marks = registrationMarks(g, s)
-    .marks.map((m) => `  <rect x="${n(m.x)}" y="${n(m.y)}" width="${n(m.w)}" height="${n(m.h)}" fill="#000000"/>`)
     .join("\n");
   return (
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
     `<svg xmlns="http://www.w3.org/2000/svg" width="${n(g.pageW)}mm" height="${n(g.pageH)}mm" viewBox="0 0 ${n(g.pageW)} ${n(g.pageH)}">\n` +
-    `${rects}${marks ? `\n${marks}` : ""}\n</svg>\n`
+    `${rects}\n</svg>\n`
   );
 }

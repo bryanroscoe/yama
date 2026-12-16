@@ -5,7 +5,7 @@
 // in, the readings give the turn and shift to undo with Turn the backs, Backs right and Backs down.
 // After Bryan's Card Maker app's (13 Dec 2026), for sheets turned over by hand whose backs land a
 // little turned and shifted, by a different amount each time.
-import { backCell, grid, helveticaWidth, printedArea, registrationMarks, trimOf, type Grid, type Rect } from "./layout";
+import { backCell, feedNote, feedWords, grid, helveticaWidth, printedArea, registrationMarks, trimOf, type FeedEdge, type Grid, type Rect } from "./layout";
 import { pt, type PdfOp } from "./pdf";
 import { scmReach } from "./silhouette";
 import type { PrintSettings } from "./types";
@@ -128,8 +128,8 @@ export function gaugeInk(gauge: Pick<BackGauge, "letter" | "at" | "out" | "reach
 
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
-/** Where the back pages' label prints (sheet.ts, labelOps): the strip along the first margin 7 mm deep, bottom, left, top, then right. */
-function backLabelStrip(g: Grid, s: PrintSettings): Rect[] {
+/** Where the back pages' label prints (sheet.ts, labelOps): the strip along the first margin 7 mm deep, bottom, left, top, then right, clear of the 3.5 mm printer edge and any feed note edge. */
+function backLabelStrip(g: Grid, s: PrintSettings, avoid?: FeedEdge): Rect[] {
   if (!s.pageLabels || !g.perPage) return [];
   const cells = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, "back", s.bleed));
   const bottom = g.pageH - Math.max(...cells.map((c) => c.y + c.h));
@@ -137,13 +137,16 @@ function backLabelStrip(g: Grid, s: PrintSettings): Rect[] {
   const top = Math.min(...cells.map((c) => c.y));
   const right = g.pageW - Math.max(...cells.map((c) => c.x + c.w));
   const from = s.registration === "none" ? 8 : s.registration === "scm" ? scmReach(s) + 3 : s.registrationInset + 12;
-  // The 7 pt label: its capitals reach 1 mm one side of the margin's middle, its descenders 1.35 the other.
+  // Matches sheet.ts's LABEL_ROOM (7 mm) and PRINTER_EDGE (3.5 mm) for 7 pt Helvetica.
   const room = 7;
+  const h = (7 * 25.4) / 72;
+  const at = (depth: number) => Math.max(depth / 2, 3.5 + h / 2);
+  const fits = (depth: number) => depth >= room && at(depth) + h / 2 <= depth - 0.5;
   const [near, deep] = [1, 2.35];
-  if (bottom >= room) return [{ x: from, y: g.pageH - bottom / 2 - near, w: g.pageW - 2 * from, h: deep }];
-  if (left >= room) return [{ x: left / 2 - near, y: from, w: deep, h: g.pageH - 2 * from }];
-  if (top >= room) return [{ x: from, y: top / 2 - near, w: g.pageW - 2 * from, h: deep }];
-  if (right >= room) return [{ x: g.pageW - right / 2 - near, y: from, w: deep, h: g.pageH - 2 * from }];
+  if (avoid !== "bottom" && fits(bottom)) return [{ x: from, y: g.pageH - at(bottom) - near, w: g.pageW - 2 * from, h: deep }];
+  if (avoid !== "left" && fits(left)) return [{ x: at(left) - near, y: from, w: deep, h: g.pageH - 2 * from }];
+  if (avoid !== "top" && fits(top)) return [{ x: from, y: at(top) - near, w: g.pageW - 2 * from, h: deep }];
+  if (fits(right)) return [{ x: g.pageW - at(right) - near, y: from, w: deep, h: g.pageH - 2 * from }];
   return [];
 }
 
@@ -167,9 +170,15 @@ export function backGauges(s: PrintSettings, g: Grid = grid(s)): BackGauge[] {
     place.set(r * g.cols + c, slot);
   }
   const open = (r: number, c: number) => r < 0 || c < 0 || r >= g.rows || c >= g.cols || !place.has(r * g.cols + c);
-  // Registration marks are on the fronts; keep their surroundings clear behind them too.
+  // Registration marks are on the fronts; keep their surroundings clear behind them too, plus any back feed note and label.
   const mirror = (r: Rect): Rect => (g.mirrorColumns ? { ...r, x: g.pageW - r.x - r.w } : { ...r, y: g.pageH - r.y - r.h });
-  const avoid = [...used.map((slot) => trimOf(backCell(g, s, slot), s)), ...backLabelStrip(g, s), ...registrationMarks(g, s).clear.map(mirror)];
+  const backNote = feedNote(g, s, `PAGE 1: ${feedWords(s)}`, "back");
+  const avoid = [
+    ...used.map((slot) => trimOf(backCell(g, s, slot), s)),
+    ...backLabelStrip(g, s, backNote?.edge),
+    ...(backNote ? [backNote.box] : []),
+    ...registrationMarks(g, s).clear.map(mirror),
+  ];
   // On the paper once the backs are turned about the page's middle.
   const t = (s.backRotate * Math.PI) / 180;
   const [ox, oy] = [g.pageW / 2, g.pageH / 2];

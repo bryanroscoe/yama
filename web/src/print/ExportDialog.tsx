@@ -8,6 +8,8 @@ import {
   cardCount,
   pictureAt,
   cleanSettings,
+  cutBorderProblem,
+  cutTrims,
   feedNoteProblem,
   feedWords,
   grid,
@@ -22,8 +24,10 @@ import {
   scmFor,
   scmProblem,
   sheetSizes,
+  sheetTrims,
   slotsInAlphaBands,
   slotsUnderMarks,
+  studio3Problem,
   alphaBandWords,
   backsTurned,
   upscaleFor,
@@ -39,14 +43,14 @@ import { useEffect, useRef, useState } from "react";
 import { useMe } from "../auth";
 import { HelpPopover } from "../components/HelpPopover";
 import { ActionBar, Button, CheckRow, CopyButton, Details, Dialog, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
-import { saveFile } from "../download";
+import { canLocalMacPreview, openPdf, openPendingPdfTab, saveFile } from "../download";
 import { useHelper } from "../plan/mpcHelper";
 import { listProfiles, logKey, profilesKey, projectsKey, putLog, type LogEntry, type Profile } from "./api";
 import { customCardsKey, listCustomCards } from "./customApi";
 import { newLineId } from "./fill";
 import { FeedGuide } from "./FeedGuide";
 import { getUpload } from "./images";
-import { buildPdf, calibrationPdf, buildZip, cutTemplate, fileName, type Progress, type Report } from "./render";
+import { buildPdf, calibrationPdf, buildZip, cutTemplate, cutTemplateDxfFile, cutTemplateStudio3File, cutTestPdf, fileName, studio3FileName, type Progress, type Report } from "./render";
 import { cutWords, ScmSteps } from "./ScmSteps";
 
 /**
@@ -164,13 +168,16 @@ function ScmNote({ s }: { s: PrintSettings }) {
   );
 }
 
-/** How to print and cut the sheets with Silhouette Card Maker's template, once they line up with it. */
-function ScmCut({ s }: { s: PrintSettings }) {
-  const found = scmFor(s);
-  if ("problem" in found || scmProblem(s)) return null;
+/** How to print and cut the sheets with Silhouette Studio (SCM or custom Silhouette layout). */
+function SilhouetteCut({ s }: { s: PrintSettings }) {
+  if (s.registration === "none") return null;
+  if (s.registration === "scm") {
+    const found = scmFor(s);
+    if ("problem" in found || scmProblem(s)) return null;
+  }
   return (
     <Details
-      label="Cutting it with Silhouette Card Maker"
+      label={s.registration === "scm" ? "Cutting it with Silhouette Card Maker" : "Cutting it with Silhouette"}
       open
       help={
         <p>
@@ -259,6 +266,10 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   const problem = printProblem(g, mode);
   // Silhouette Card Maker's marks with no template for this paper and card: nothing would cut it (ScmNote says why).
   const noScmTemplate = s.registration === "scm" && "problem" in scmFor(s);
+  const studio3Issue = s.registration !== "none" ? studio3Problem(s) : null;
+  const firstSlots = (all[0] ?? []).map((pl) => pl.slot);
+  const { pageW: cutPageW, pageH: cutPageH, trims: rawCutTrims } = sheetTrims(s, firstSlots.length ? firstSlots : undefined);
+  const cutBorderIssue = s.registration !== "none" && !g.problem ? cutBorderProblem(cutPageW, cutPageH, cutTrims(rawCutTrims, s), s) : null;
   // A registration mark printing on a card: the cards on the chosen sheets, on the fronts.
   const occupied = [...new Set((pages ?? []).flatMap((i) => all[i]?.map((pl) => pl.slot) ?? []))];
   const underMarks = mode !== "backs" ? slotsUnderMarks(g, s, occupied) : [];
@@ -306,9 +317,16 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   }, [customIds, customList.data]);
   const gpu = typeof navigator !== "undefined" && "gpu" in navigator;
 
-  const run = async (what: string, make: (signal: AbortSignal, onProgress: (p: Progress) => void) => Promise<Blob | { blob: Blob; report: Report }> | Blob, name: string, log?: LogEntry["mode"]) => {
+  const run = async (
+    what: string,
+    make: (signal: AbortSignal, onProgress: (p: Progress) => void) => Promise<Blob | { blob: Blob; report: Report }> | Blob,
+    name: string,
+    log?: LogEntry["mode"],
+    deliver: "download" | "open" = "download",
+  ) => {
     const ctl = new AbortController();
     stop.current = ctl;
+    const pendingTab = deliver === "open" ? openPendingPdfTab(`Building ${name}…`) : null;
     setError(null);
     setDone(null);
     setLogged(null);
@@ -316,17 +334,21 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
     try {
       const made = await make(ctl.signal, (p) => !ctl.signal.aborted && setBusy(p));
       // Stop pressed while the last picture was being made: nothing to save.
-      if (ctl.signal.aborted) return;
+      if (ctl.signal.aborted) {
+        pendingTab?.close();
+        return;
+      }
       const blob = made instanceof Blob ? made : made.blob;
       const report = made instanceof Blob ? null : made.report;
-      await saveFile(blob, name);
+      const opened = deliver === "open" ? await openPdf(blob, name, pendingTab) : (await saveFile(blob, name), "download" as const);
       const did = report
         ? [
             ...Object.entries(report.upscaled).map(([how, n]) => `${n} upscaled (${UPSCALE_WORDS[how as Upscale]}${how === "ai" && report.engine ? `, on the ${report.engine === "webgpu" ? "GPU" : "CPU"}` : ""})`),
             report.covered ? `${report.covered} holo ${report.covered === 1 ? "stamp" : "stamps"} painted out` : null,
           ].filter(Boolean)
         : [];
-      setDone(`${name} is ready (${(blob.size / 1048576).toFixed(1)} MB)${did.length ? `: ${did.join(", ")}` : ""}. Print it at actual size (100%), not "Fit".`);
+      const verb = opened === "preview-app" ? "opened in Preview" : opened === "tab" ? "opened in a new tab" : "is ready";
+      setDone(`${name} ${verb} (${(blob.size / 1048576).toFixed(1)} MB)${did.length ? `: ${did.join(", ")}` : ""}. Print it at actual size (100%), not "Fit".`);
       if (log && mine) {
         const placed = (pages ?? []).flatMap((i) => all[i] ?? []);
         const profile = matchingProfile(s, profiles.data?.profiles ?? []);
@@ -350,6 +372,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         }
       }
     } catch (e) {
+      pendingTab?.close();
       if (!ctl.signal.aborted) setError(e);
     } finally {
       setBusy(null);
@@ -480,19 +503,60 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           >
             Make the PDF
           </Button>
+          <Button
+            variant="outline"
+            disabled={!sheets || !pages?.length || missing.length > 0 || !!problem || underMarks.length > 0 || banded.length > 0 || lostUploads.length > 0 || lostCustomArt.length > 0 || noScmTemplate}
+            onClick={() => void run("Getting the pictures", (signal, onProgress) => buildPdf(project, mode, { pages: pages ?? undefined, signal, onProgress }), fileName({ name: project.name + suffix }, "pdf"), mode, "open")}
+          >
+            {canLocalMacPreview() ? "Open in Preview" : "Open PDF"}
+          </Button>
         </ActionBar>
       )}
       {done && <p className="small" role="status">{done}</p>}
       {logged && <HowItPrinted entry={logged} />}
       {!!error && <ErrorText error={error} small />}
-      {s.registration === "scm" && <ScmCut s={s} />}
+      {s.registration !== "none" && !g.problem && (
+        <>
+          {cutBorderIssue && (
+            <p className="small">
+              <StatusPill tone="warn">Check</StatusPill> {cutBorderIssue}
+            </p>
+          )}
+          <ActionBar>
+            {!studio3Issue && (
+              <Button
+                size="small"
+                disabled={!!busy || !!cutBorderIssue || !rawCutTrims.length}
+                onClick={() => void run("Writing the Studio file", () => cutTemplateStudio3File(s, project), studio3FileName(project.name, s))}
+              >
+                {s.cutMat === "electrostatic" ? "Studio file (.studio3, Electrostatic)" : "Studio file (.studio3)"}
+              </Button>
+            )}
+            <Button size="small" variant="outline" disabled={!!busy || !rawCutTrims.length} onClick={() => void run("Drawing the cut test", () => cutTestPdf(s, project), "Cut test sheet.pdf")}>
+              Cut test sheet (PDF)
+            </Button>
+            {studio3Issue && (
+              <Button
+                size="small"
+                variant="outline"
+                disabled={!!busy || !rawCutTrims.length}
+                onClick={() => void run("Writing the DXF", () => cutTemplateDxfFile(s, project), fileName({ name: `${project.name} cut` }, "dxf"))}
+              >
+                Cutting template (DXF)
+              </Button>
+            )}
+          </ActionBar>
+        </>
+      )}
+      <SilhouetteCut s={s} />
 
       <Details label="Printing tips">
         <ul className="small pp-tips">
           <li>
-            Print at <b>actual size (100%)</b>. "Fit to page" shrinks the cards a few percent and a borderless paper size enlarges them; either way cuts drift. On a sheet of
-            fronts with every slot filled, the printed cards measure {Math.round(sizes.cards.w * 10) / 10} × {Math.round(sizes.cards.h * 10) / 10} mm from outside edge to
-            outside edge. The calibration sheet's 50 mm ruler shows it too.
+            Print at <b>actual size (100%)</b>. "Fit to page" shrinks the cards a few percent and a borderless paper size enlarges them; either way cuts drift. On macOS, always
+            re-check Scale 100% after choosing a saved ICC preset (macOS presets often re-enable Scale to Fit). On a sheet of fronts with every slot filled, the printed cards
+            measure {Math.round(sizes.cards.w * 10) / 10} × {Math.round(sizes.cards.h * 10) / 10} mm from outside edge to outside edge. The calibration sheet's 50 mm ruler shows
+            it too.
           </li>
           {s.registration === "scm" && s.scmBorderless ? (
             <li>
@@ -502,7 +566,10 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           ) : (
             <li>Set the paper type in the printer's own settings to your card stock or photo paper, at its best quality, and turn borderless printing off.</li>
           )}
-          <li>Print one sheet first. With backs, print the calibration sheet on plain paper, hold it to a light, and type its readings in Layout, Backs.</li>
+          <li>
+            Print one sheet first. With backs, test feed direction on plain paper, then print the calibration sheet on the <b>same card stock</b> you print cards on (plain paper
+            and heavy stock feed differently), hold it to a bright light or phone flashlight, and type its readings in Layout, Backs.
+          </li>
           {s.flip === "hand" ? (
             <li>
               Turning the sheet by hand: print the fronts, turn the sheet over and put the other end into the printer first, then print the backs. Try it first with the
@@ -517,7 +584,10 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           )}
           <li>Let the ink dry before cutting, longer before it goes on a cutting mat; a corner rounder at about 3 mm gives a card's corners.</li>
           {s.registration !== "none" && cutWords(s) && <li>Cut settings noted for this paper: {cutWords(s)}.</li>}
-          <li>If prints come out darker or duller than the screen, raise brightness or gamma (Layout, Pictures) and save it in a profile for that printer.</li>
+          <li>
+            If prints come out darker or duller than the screen, raise brightness or gamma (Layout, Pictures) and save it in a profile — or if you print with an ICC ColorSync
+            profile, leave Yama's colour sliders at 0 and gamma at 1.
+          </li>
         </ul>
       </Details>
 
@@ -526,8 +596,8 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         help={
           <ul className="pp-tips">
             <li>Pictures (ZIP): each card with bleed, numbered in print order.</li>
-            <li>Cutting template: cut lines and marks for a cutting machine.</li>
-            <li>Calibration sheet: two plain-paper pages; held to a light, its scales say how to turn and move the backs (read them in Layout, Backs), and the 50 mm ruler checks actual size.</li>
+            <li>Cutting templates (DXF / SVG): cut outlines only (no marks), shifted by Cut offset. DXF opens in Silhouette Studio Free Edition; SVG needs Designer Edition.</li>
+            <li>Calibration sheet: two low-ink pages; held to a light, its scales say how to turn and move the backs (read them in Layout, Backs), and the 50 mm ruler checks actual size.</li>
           </ul>
         }
       >
@@ -537,6 +607,9 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
             onClick={() => void run("Making the pictures", (signal, onProgress) => buildZip(project, { signal, onProgress, backs: zipBacks }), fileName(project, "zip"))}
           >
             Card pictures (ZIP)
+          </Button>
+          <Button disabled={!!busy || !!g.problem} onClick={() => void run("Writing the DXF", () => cutTemplateDxfFile(s, project), fileName({ name: `${project.name} cut` }, "dxf"))}>
+            Cutting template (DXF)
           </Button>
           <Button disabled={!!busy || !!g.problem} onClick={() => void run("Drawing the template", () => cutTemplate(project), fileName({ name: `${project.name} cut template` }, "svg"))}>
             Cutting template (SVG)

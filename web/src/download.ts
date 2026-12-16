@@ -21,6 +21,94 @@ export async function saveFile(blob: Blob, name: string): Promise<void> {
   setTimeout(() => URL.revokeObjectURL(url), 120_000);
 }
 
+/** True when running on macOS under local Vite dev where `/__local/open-preview` can launch Preview.app. */
+export function canLocalMacPreview(): boolean {
+  return (
+    import.meta.env.DEV &&
+    !isNative() &&
+    typeof navigator !== "undefined" &&
+    /Mac/i.test(navigator.platform || navigator.userAgent)
+  );
+}
+
+/**
+ * Open a placeholder tab synchronously during a user click so popup blockers allow navigating it
+ * to a generated PDF blob once an async build finishes. Returns null when running in native/local
+ * macOS Preview mode or if the browser blocked the popup.
+ */
+export function openPendingPdfTab(title = "Building PDF…"): Window | null {
+  if (isNative() || canLocalMacPreview() || typeof window === "undefined") return null;
+  const tab = window.open("", "_blank");
+  if (!tab) return null;
+  try {
+    tab.opener = null;
+    tab.document.title = title;
+    const p = tab.document.createElement("p");
+    p.textContent = `${title} Keep this tab open — the PDF will appear here as soon as it is ready.`;
+    p.style.cssText = "font: 15px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; color: #333; margin: 2rem;";
+    tab.document.body.append(p);
+  } catch {
+    // Cross-origin or restricted blank window: still usable for location.replace below.
+  }
+  return tab;
+}
+
+/**
+ * Open a PDF for immediate viewing/printing:
+ * - Android app: hands off to the native share sheet.
+ * - Local Vite dev on macOS (`npm run local`): launches macOS Preview.app directly.
+ * - Web (`yama.ing`): opens the PDF blob in a new browser tab (using `pendingTab` if pre-opened
+ *   synchronously on click so popup blockers don't interfere), falling back to a normal download
+ *   if popups are blocked.
+ */
+export async function openPdf(blob: Blob, name: string, pendingTab?: Window | null): Promise<"preview-app" | "tab" | "download" | "share"> {
+  if (isNative()) {
+    await shareFile(blob, name);
+    return "share";
+  }
+  if (canLocalMacPreview()) {
+    try {
+      const res = await fetch(`/__local/open-preview?filename=${encodeURIComponent(name)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/pdf" },
+        body: blob,
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { ok?: boolean };
+        if (json.ok) {
+          pendingTab?.close();
+          return "preview-app";
+        }
+      }
+    } catch {
+      // Dev server middleware unavailable: fall through to browser tab preview.
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  const tab = pendingTab && !pendingTab.closed ? pendingTab : window.open(url, "_blank");
+  if (tab) {
+    if (tab === pendingTab) {
+      try {
+        tab.location.replace(url);
+      } catch {
+        tab.location.href = url;
+      }
+    } else {
+      try {
+        tab.opener = null;
+      } catch {
+        // Ignore if browser disallows clearing opener on a PDF viewer window.
+      }
+    }
+    // Keep the blob URL alive long enough for viewing, printing, or "Open in Preview" from Safari.
+    setTimeout(() => URL.revokeObjectURL(url), 600_000);
+    return "tab";
+  }
+  URL.revokeObjectURL(url);
+  await saveFile(blob, name);
+  return "download";
+}
+
 /** An export from the API, with the app's sign-in, saved as `name`. */
 export async function saveExport(path: string, name: string): Promise<void> {
   return saveFile(await apiBlob(path), name);

@@ -25,7 +25,7 @@ import {
 } from "@yama/core/print";
 import { useState } from "react";
 import { ActionBar, Button, CheckRow, Details, Field, StatusPill } from "../components/ui";
-import { saveFile } from "../download";
+import { canLocalMacPreview, openPdf, saveFile } from "../download";
 import { calibrationPdf } from "./render";
 
 const EDGE_WORDS: Record<CalibrationEdge, string> = { top: "Top", bottom: "Bottom", left: "Left side", right: "Right side" };
@@ -59,7 +59,7 @@ export function CalibrationReader({
   onToggle: (corrected: boolean) => void;
   onApply: (next: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">) => void;
   /** The calibration log of the profile this project uses; null when it uses none, so there's nowhere to keep one. */
-  log?: { profile: string; records: CalibrationRecord[] } | null;
+  log?: { profile: string; paper?: string; records: CalibrationRecord[] } | null;
   /** The profile's log hasn't loaded (still loading, or failed): a sheet waits for it rather than going unlogged. */
   logPending?: boolean;
   /** A change to the log is being saved: the average waits for it, so it is never taken from the old log. */
@@ -94,6 +94,11 @@ export function CalibrationReader({
   const works = fix && typeof fix !== "string" && corrected && fix.checked && fix.spread <= WORKS.spread && Math.abs(fix.turn) < WORKS.turn && Math.hypot(fix.x, fix.y) < WORKS.shift;
   const records = log?.records ?? [];
   const summary = calibrationSummary(records);
+  const usedPapers = [...new Set(records.filter((r) => !r.skip && r.paper?.trim()).map((r) => r.paper!.trim().toLowerCase()))];
+  const mixedPaper = usedPapers.length > 1;
+  const [paper, setPaper] = useState(log?.paper ?? "");
+  const [paperTouched, setPaperTouched] = useState(false);
+  const activePaper = paperTouched ? paper : (log?.paper ?? paper);
   const [saving, setSaving] = useState(false);
   // One id per set of readings, kept across a failed save: a save the server took whose answer
   // was lost then comes back as the same sheet, which the log keeps once.
@@ -104,7 +109,7 @@ export function CalibrationReader({
    * the next one. If saving fails, nothing changes, so the readings stay to try again.
    */
   const keep = async (next?: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">) => {
-    const record = fix && typeof fix !== "string" ? calibrationRecord(s, readings, fix, today(), sheetId, scales) : null;
+    const record = fix && typeof fix !== "string" ? calibrationRecord(s, readings, fix, today(), sheetId, scales, activePaper) : null;
     // A sheet read this far off was misread: its numbers still apply (held at the limits), but it stays out of the log.
     setUnlogged(!!record && !!log && !calibrationRecordFits(record));
     if (record && log && onRecord && calibrationRecordFits(record)) {
@@ -131,6 +136,9 @@ export function CalibrationReader({
         <Button size="small" disabled={!!g.backProblem || !scales.length} onClick={() => void saveFile(calibrationPdf(s), "Calibration sheet.pdf")}>
           Calibration sheet (PDF)
         </Button>
+        <Button size="small" variant="outline" disabled={!!g.backProblem || !scales.length} onClick={() => void openPdf(calibrationPdf(s), "Calibration sheet.pdf")}>
+          {canLocalMacPreview() ? "Open in Preview" : "Open"}
+        </Button>
       </ActionBar>
       <CheckRow
         checked={corrected}
@@ -144,8 +152,9 @@ export function CalibrationReader({
         Print the calibration sheet with these corrections
       </CheckRow>
       <p className="small dim">
-        Two pages on plain paper, almost all thin lines. Print page 1, then page 2 on its other side, fed just as you feed a sheet of cards. Hold it against a light from the back with
-        its writing upright: where the dark line from the front crosses each card's scales is how far to move the back there.
+        Two low-ink pages. Test feed direction on plain paper first, then calibrate on the <b>same card stock</b> you print cards on (plain paper and heavy stock can feed in
+        opposite vertical directions on rear-fed printers). Print page 1, then page 2 on its other side, and hold it against a window, bright lamp or phone flashlight with the
+        back's writing upright. With a Silhouette cutter, dial in Cut offset first (Cutter tab), then fine-tune Backs right/down on a real full-bleed cut sheet if needed.
       </p>
       {scales.length > 0 && (
         <Details label="Type the calibration readings">
@@ -154,6 +163,21 @@ export function CalibrationReader({
             U 0.3 (0 on the blue line, or a signed number: plus is R or D). Leave a box empty if you can't read it. Read {sheetWords}. Yama works out one
             turn and one move for the whole back page: the printer prints it as one piece.
           </p>
+          {log && (
+            <Field label="Paper or card stock used (optional)">
+              <input
+                type="text"
+                maxLength={120}
+                placeholder="e.g. Koala DS Matte 250g"
+                value={activePaper}
+                disabled={saving}
+                onChange={(e) => {
+                  setPaperTouched(true);
+                  setPaper(e.target.value);
+                }}
+              />
+            </Field>
+          )}
           {cards.map((card) => (
             <fieldset key={card} className="pp-gauge-card">
               <legend>Card {card}</legend>
@@ -290,7 +314,10 @@ export function CalibrationReader({
                         onChange={(e) => r.id && onSkip?.(r.id, !e.target.checked)}
                       />
                     </td>
-                    <td title={r.note}>{r.date}</td>
+                    <td title={[r.paper, r.note].filter(Boolean).join(" — ") || undefined}>
+                      {r.date}
+                      {r.paper && <div className="small dim">{r.paper}</div>}
+                    </td>
                     <td>{r.printedWith.corrected ? fitText(r.printedWith) : "Raw"}</td>
                     <td>{fitText(r.says)}</td>
                     <td className="r">{mm(r.spread)}</td>
@@ -319,6 +346,12 @@ export function CalibrationReader({
               ) : (
                 <p className="small pp-layout-warn">
                   <StatusPill tone="warn">Varies</StatusPill> They don't agree: each sheet lands a little differently. Use the average rather than the last sheet, and feed the same way every time.
+                </p>
+              )}
+              {mixedPaper && (
+                <p className="small pp-layout-warn">
+                  <StatusPill tone="warn">Mixed paper</StatusPill> Used sheets list different stocks ({usedPapers.length}). Plain paper and heavy card stock feed differently: untick
+                  plain-paper sheets before averaging card stock.
                 </p>
               )}
               <p className="small">

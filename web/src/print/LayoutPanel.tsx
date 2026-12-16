@@ -6,6 +6,8 @@ import {
   CARD_SIZES,
   cleanCalibrationLog,
   cleanSettings,
+  cutBorderProblem,
+  cutTrims,
   DEFAULT_SETTINGS,
   DPIS,
   feedNoteProblem,
@@ -25,11 +27,14 @@ import {
   scmHasBorderless,
   scmProblem,
   scmSettings,
+  sheetTrims,
   slotsInAlphaBands,
+  studio3Problem,
   UPSCALE_WORDS,
   upscaleFor,
   type CalibrationRecord,
   type CardSize,
+  type CutMat,
   type ImageOrder,
   type PageSize,
   type PrintProject,
@@ -40,6 +45,7 @@ import {
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { HelpPopover } from "../components/HelpPopover";
+import { canLocalMacPreview, openPdf, saveFile } from "../download";
 import { BackGauges } from "./BackGauges";
 import { CalibrationReader } from "./CalibrationReader";
 import { ActionBar, Button, CheckRow, Details, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
@@ -47,6 +53,7 @@ import { addCalibration, defaultsKey, deleteProfile, listProfiles, profilesKey, 
 import { matchingProfile } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
 import { newLineId } from "./fill";
+import { cutTemplateDxfFile, cutTemplateStudio3File, cutTestPdf, fileName, studio3FileName } from "./render";
 import { ScmSteps } from "./ScmSteps";
 
 /** Shared mutation key so ProfileBar and Profiles never send overlapping profile writes. */
@@ -422,13 +429,90 @@ function CutSettings({ settings: s, set }: { settings: PrintSettings; set: Updat
       </Field>
       <div className="pp-pair">
         {opt("cutDepth", "Blade", 10)}
-        {opt("cutForce", "Force", 33)}
+        {opt("cutForce", "Force", 50)}
       </div>
       <div className="pp-pair">
         {opt("cutSpeed", "Speed", 30)}
         {opt("cutPasses", "Passes", 10)}
       </div>
     </fieldset>
+  );
+}
+
+/** Mat selector (Standard 12×12 vs Electrostatic 12×12), direct cut file downloads, and Cut Test Sheet offset. */
+function CutMatAndFiles({ settings: s, set, project }: { settings: PrintSettings; set: Update; project?: PrintProject }) {
+  const g = grid(s);
+  const { pageW, pageH, trims } = sheetTrims(s);
+  const shifted = cutTrims(trims, s);
+  const studio3Issue = studio3Problem(s);
+  const borderIssue = g.problem ? null : cutBorderProblem(pageW, pageH, shifted, s);
+  const name = project?.name ?? "Proxies";
+  const field = <K extends keyof PrintSettings>(key: K) => (v: PrintSettings[K]) => set((x) => ({ ...x, [key]: v }), key);
+  return (
+    <div className="pp-scm">
+      <Segmented
+        label="Cutting mat (.studio3)"
+        className="is-list"
+        value={s.cutMat}
+        options={[
+          ["sticky", "Standard 12 × 12 in"] as [CutMat, string],
+          ["electrostatic", "Electrostatic 12 × 12 in (Cameo 5)"] as [CutMat, string],
+        ]}
+        onChange={field("cutMat")}
+      />
+      <ActionBar>
+        <Button
+          size="small"
+          variant="primary"
+          disabled={!!g.problem || !!studio3Issue || !!borderIssue || !trims.length}
+          onClick={() => void saveFile(cutTemplateStudio3File(s, project), studio3FileName(name, s))}
+        >
+          Studio file (.studio3)
+        </Button>
+        <Button size="small" disabled={!!g.problem || !trims.length} onClick={() => void saveFile(cutTestPdf(s, project), "Cut test sheet.pdf")}>
+          Cut test sheet (PDF)
+        </Button>
+        <Button size="small" variant="quiet" disabled={!!g.problem || !trims.length} onClick={() => void openPdf(cutTestPdf(s, project), "Cut test sheet.pdf")}>
+          {canLocalMacPreview() ? "Open in Preview" : "Open"}
+        </Button>
+        <Button
+          size="small"
+          variant="outline"
+          disabled={!!g.problem || !trims.length}
+          onClick={() => void saveFile(cutTemplateDxfFile(s, project), fileName({ name: `${name} cut` }, "dxf"))}
+        >
+          DXF (Studio Free)
+        </Button>
+      </ActionBar>
+      {studio3Issue ? (
+        <p className="small dim">{studio3Issue}</p>
+      ) : (
+        <p className="small dim">
+          Ready for CAMEO 5 with 3 marks and the {s.cutMat === "electrostatic" ? "Electrostatic 12 × 12 in Mat" : "Standard 12 × 12 in mat"} — opens in Silhouette Studio Free
+          Edition.
+        </p>
+      )}
+      <fieldset className="pp-cut">
+        <legend>Cut offset (from Cut Test Sheet)</legend>
+        <div className="pp-pair">
+          <Num label="Landed right" value={s.cutShiftX} onChange={field("cutShiftX")} min={-3} max={3} step={0.25} />
+          <Num label="Landed down" value={s.cutShiftY} onChange={field("cutShiftY")} min={-3} max={3} step={0.25} />
+        </div>
+        <p className="small dim">Enter where the Cut Test Sheet cut crossed the red edge (positive = right or down). Cut files shift back to cancel it.</p>
+        {(s.cutShiftX !== 0 || s.cutShiftY !== 0) && (
+          <ActionBar>
+            <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...x, cutShiftX: 0, cutShiftY: 0 }), "cutShift")}>
+              Reset cut offset
+            </Button>
+          </ActionBar>
+        )}
+        {borderIssue && (
+          <p className="small pp-layout-warn">
+            <StatusPill tone="warn">Check</StatusPill> {borderIssue}
+          </p>
+        )}
+      </fieldset>
+    </div>
   );
 }
 
@@ -453,7 +537,7 @@ function ProfileCalibration({ settings: s, ...rest }: Omit<Parameters<typeof Cal
       <CalibrationReader
         settings={s}
         {...rest}
-        log={q.data ? (profile ? { profile: profile.name, records: cleanCalibrationLog(profile.calibration_log) } : null) : undefined}
+        log={q.data ? (profile ? { profile: profile.name, paper: profile.paper, records: cleanCalibrationLog(profile.calibration_log) } : null) : undefined}
         // Loading, or failed to load (its error shows below): a sheet waits rather than going unlogged.
         logPending={!q.data}
         logBusy={add.isPending || skip.isPending || remove.isPending}
@@ -578,14 +662,23 @@ function CuttingHelp({ settings: s }: { settings: PrintSettings }) {
             <a href={SCM_DISCORD} rel="noreferrer" target="_blank">
               Discord
             </a>{" "}
-            helps with cutting problems. Save these settings as a print profile to use them again.
+            helps with cutting problems.
           </p>
         </>
       )}
-      {s.registration === "silhouette" && <p>My own layout needs Silhouette Studio's paid edition: Silhouette Card Maker's layout is easier.</p>}
+      {s.registration === "silhouette" && (
+        <p>
+          Custom layout: US Letter sheets with 10 mm mark inset export directly as ready-to-open .studio3 files (Standard 12 × 12 in or Electrostatic 12 × 12 in Mat) for
+          Silhouette Studio Free Edition. Other paper sizes export as R12 DXF (also supported by Studio Free Edition; open As-is in Studio Preferences).
+        </p>
+      )}
       <p>
-        Cut settings: start from Studio's setting for your paper, run Test Cut on a scrap, and raise the force or add a pass until it cuts cleanly. Saved with your print
-        profile; log each try in the print log.
+        Electrostatic 12 × 12 in Mat: shifts the page height by 3.9 mm and sets the Electrostatic Mat feed command in .studio3 — choose the mat you physically load so cuts stay
+        aligned.
+      </p>
+      <p>
+        Cut offset &amp; settings: use the plain-paper Cut Test Sheet to dial in Landed right / Landed down first. Start from Studio's setting for your paper, run Test Cut on a
+        scrap, and raise Force (up to 50 on Cameo 5) or add a pass until it cuts cleanly. Saved with your print profile; log each try in the print log.
       </p>
     </>
   );
@@ -827,7 +920,7 @@ export function LayoutPanel({
             />
             <FeedGuide settings={s} noteText={widestNote} />
             <CheckRow checked={s.feedNotes} onChange={(e) => field("feedNotes")(e.target.checked)}>
-              Print turn-over directions on fronts
+              Print turn-over directions on both sides
             </CheckRow>
             {feedIssue && (
               <p className="small pp-layout-warn">
@@ -873,15 +966,22 @@ export function LayoutPanel({
               onChange={(v) => set((x) => (v === "scm" ? scmSettings(x) : { ...x, registration: v }), "registration")}
             />
             {s.registration === "scm" && <ScmPanel settings={s} set={set} />}
-            {s.registration !== "none" && <CutSettings settings={s} set={set} />}
             {s.registration === "silhouette" && (
-              <>
-                <Num label="Marks' distance from the edge" value={s.registrationInset} onChange={field("registrationInset")} min={10} max={30} />
-                <p className="small dim">
-                  In Silhouette Studio choose Type 1 marks, {s.registrationInset} mm in, length 0.35 in, thickness 0.039 in, then open the cutting template (Print, More files).
-                </p>
-              </>
+              <div className="pp-scm">
+                <div className="pp-pair">
+                  <Num label="Marks' inset" value={s.registrationInset} onChange={field("registrationInset")} min={10} max={30} />
+                  <Num label="Mark arm length" value={s.registrationLength} onChange={field("registrationLength")} min={5} max={20} />
+                </div>
+                <CheckRow checked={s.scmClearCorners} onChange={(e) => field("scmClearCorners")(e.target.checked)}>
+                  Leave the fronts white around the marks
+                </CheckRow>
+                <Details label="Printing and cutting steps">
+                  <ScmSteps s={s} />
+                </Details>
+              </div>
             )}
+            {s.registration !== "none" && <CutMatAndFiles settings={s} set={set} project={project} />}
+            {s.registration !== "none" && <CutSettings settings={s} set={set} />}
           </>
         )}
 
@@ -961,6 +1061,7 @@ export function LayoutPanel({
                 Reset colour
               </Button>
             </ActionBar>
+            <p className="small dim">Using an ICC ColorSync profile in your printer dialog? Leave brightness, contrast and saturation at 0 and gamma at 1.</p>
           </>
         )}
 

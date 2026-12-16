@@ -293,4 +293,24 @@ describe("reading the calibration sheet", () => {
     expect(host.textContent).toContain("Save these settings as a profile to keep a calibration log.");
     expect([...host.querySelectorAll("button")].some((b) => b.textContent === "Only add this sheet to the log")).toBe(false);
   });
+
+  it("warns when unskipped log sheets mix different paper stocks and records paper on save", async () => {
+    const onRecord = vi.fn<(r: CalibrationRecord) => Promise<unknown>>(async () => ({}));
+    const records: CalibrationRecord[] = [
+      { id: "s1", date: "2026-12-14", paper: "Plain paper", printedWith: { backRotate: 0, backOffsetX: 0, backOffsetY: 0, corrected: false }, readings: {}, says: { backRotate: 0.25, backOffsetX: 0, backOffsetY: -1.1 }, spread: 0.08 },
+      { id: "s2", date: "2026-12-15", paper: "Koala DS Matte 250g", printedWith: { backRotate: 0, backOffsetX: 0, backOffsetY: 0, corrected: false }, readings: {}, says: { backRotate: 0.25, backOffsetX: -0.8, backOffsetY: 0.3 }, spread: 0.05 },
+    ];
+    await show(<CalibrationReader onToggle={() => {}} settings={settings()} onApply={() => {}} log={{ profile: "Epson", paper: "Koala DS Matte 250g", records }} onRecord={onRecord} />);
+    expect(host.textContent).toContain("Mixed paper");
+    expect(host.textContent).toContain("Plain paper");
+    expect(host.textContent).toContain("Koala DS Matte 250g");
+    for (let card = 1; card <= 2; card++) {
+      await type(card, "top", "R 0.5");
+      await type(card, "left side", "D 0.3");
+    }
+    const saveBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Only add this sheet to the log")!;
+    await act(async () => saveBtn.click());
+    expect(onRecord).toHaveBeenCalledTimes(1);
+    expect(onRecord.mock.calls[0]![0]!.paper).toBe("Koala DS Matte 250g");
+  });
 });

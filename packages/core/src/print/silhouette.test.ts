@@ -7,6 +7,7 @@ import {
   CARD_SIZES,
   cornerClearing,
   cutTemplateSvg,
+  cutTestPages,
   cleanSettings,
   DEFAULT_SETTINGS,
   FILL_PAST,
@@ -33,6 +34,7 @@ import {
   sheetPages,
   sheetSizes,
   slotsInAlphaBands,
+  slotsOutsideCutBorder,
   slotsUnderMarks,
   printedArea,
   trimOf,
@@ -283,13 +285,15 @@ describe("the backs' outer bleed", () => {
   });
 
   it("keeps the noted cut settings, in Silhouette Studio's ranges", () => {
-    const s = cleanSettings({ cutMaterial: "Koala 66 lb matte card stock, the heavy one", cutDepth: 6.4, cutForce: 50, cutSpeed: 0, cutPasses: "two", backOuterBleed: 9, pictureQuality: "huge" });
-    expect([s.cutMaterial, s.cutDepth, s.cutForce, s.cutSpeed, s.cutPasses]).toEqual(["Koala 66 lb matte card stock, th", 6, 33, 1, null]);
+    const s = cleanSettings({ cutMaterial: "Koala 66 lb matte card stock, the heavy one", cutDepth: 6.4, cutForce: 80, cutSpeed: 0, cutPasses: "two", backOuterBleed: 9, pictureQuality: "huge", cutMat: "electrostatic", cutShiftX: 5, cutShiftY: -5, registrationLength: 30 });
+    expect([s.cutMaterial, s.cutDepth, s.cutForce, s.cutSpeed, s.cutPasses]).toEqual(["Koala 66 lb matte card stock, th", 6, 50, 1, null]);
+    expect([s.cutMat, s.cutShiftX, s.cutShiftY, s.registrationLength]).toEqual(["electrostatic", 3, -3, 20]);
     // A space typed at the end of a word survives (the field trims when it loses focus).
     expect(cleanSettings({ cutMaterial: "Cardstock " }).cutMaterial).toBe("Cardstock ");
     expect(s.backOuterBleed).toBe(5);
     expect(s.pictureQuality).toBe("best");
     expect(cleanSettings({}).cutDepth).toBeNull();
+    expect(cleanSettings({ cutMat: "unknown" }).cutMat).toBe("sticky");
   });
 });
 
@@ -456,13 +460,16 @@ describe("a sheet turned over by hand", () => {
     const pages = sheetPages(project, "duplex", () => null);
     expect(pages.map((p) => p.portrait)).toEqual([true, true, true, true]);
     const notes = pages.map((p) => p.ops.filter((o) => o.op === "text" && o.text.endsWith(HAND_NOTE)).map((o) => (o as { text: string }).text));
-    expect(notes).toEqual([[`PAGE 2: ${HAND_NOTE}`], [], [`PAGE 4: ${HAND_NOTE}`], []]);
-    // Down the layout's left edge, the printed page's bottom, with an arrow either side; no marks on the backs.
+    expect(notes).toEqual([[`PAGE 2: ${HAND_NOTE}`], [`PAGE 1: ${HAND_NOTE}`], [`PAGE 4: ${HAND_NOTE}`], [`PAGE 3: ${HAND_NOTE}`]]);
+    // Down the layout's left edge, the printed page's bottom, with an arrow either side on BOTH sides; no marks on the backs.
     const text = pages[0]!.ops.find((o) => o.op === "text" && o.text.endsWith(HAND_NOTE)) as Extract<PdfOp, { op: "text" }>;
     expect(text.down).toBe(true);
     expect((text.x * 25.4) / 72).toBeLessThan(8);
     expect(pages[0]!.ops.filter((o) => o.op === "poly")).toHaveLength(2);
+    expect(pages[1]!.ops.filter((o) => o.op === "poly")).toHaveLength(2);
     expect(pages[1]!.ops.some((o) => o.op === "rect")).toBe(false);
+    // Backs-only prints FRONTS: ... turn-over note.
+    expect(sheetPages(project, "backs", () => null)[0]!.ops.some((o) => o.op === "text" && o.text === `FRONTS: ${HAND_NOTE}`)).toBe(true);
     // Fronts alone say the backs follow; with no backs, nothing.
     expect(sheetPages(project, "fronts", () => null)[0]!.ops.some((o) => o.op === "text" && o.text === `BACKS: ${HAND_NOTE}`)).toBe(true);
     expect(sheetPages({ ...project, back: null }, "fronts", () => null)[0]!.ops.some((o) => o.op === "text" && o.text.endsWith(HAND_NOTE))).toBe(false);
@@ -495,11 +502,17 @@ describe("a sheet turned over by hand", () => {
     const s: PrintSettings = { ...DEFAULT_SETTINGS, flip: "short" };
     const project = { v: 1 as const, name: "Test", cards: [{ id: "a", name: "A", count: 9, front: null }], back: { src: "mpc" as const, id: "x".repeat(33), dpi: 1200 }, settings: s };
     const said = (pages: PdfPage[]) => pages.map((p) => p.ops.filter((o) => o.op === "text" && o.text.includes("TURN THE SHEET")).map((o) => (o as { text: string }).text));
-    expect(said(sheetPages(project, "duplex", () => null))).toEqual([["PAGE 2: TURN THE SHEET OVER ITS SHORT EDGE"], []]);
+    expect(said(sheetPages(project, "duplex", () => null))).toEqual([
+      ["PAGE 2: TURN THE SHEET OVER ITS SHORT EDGE"],
+      ["PAGE 1: TURN THE SHEET OVER ITS SHORT EDGE"],
+    ]);
     // Fronts printed now for backs printed later.
     expect(said(sheetPages(project, "fronts", () => null))).toEqual([["BACKS: TURN THE SHEET OVER ITS SHORT EDGE"]]);
     expect(said(sheetPages({ ...project, back: null }, "fronts", () => null))).toEqual([[]]);
-    expect(said(calibrationPages(s))).toEqual([["PAGE 2: TURN THE SHEET OVER ITS SHORT EDGE"], []]);
+    expect(said(calibrationPages(s))).toEqual([
+      ["PAGE 2: TURN THE SHEET OVER ITS SHORT EDGE"],
+      ["PAGE 1: TURN THE SHEET OVER ITS SHORT EDGE"],
+    ]);
   });
 
   it("fits the note into Letter's thin bottom margin, inside the printer's unprintable edge", () => {
@@ -695,5 +708,65 @@ describe("a sheet turned over by hand", () => {
       dotCorner: null,
       dotFirst: null,
     });
+  });
+
+  it("prints a Cut Test Sheet with marks, staggered edge scales, and wrapped instructions", () => {
+    const s = on("letter", "standard");
+    const [page] = cutTestPages(s, undefined, "2026-12-15");
+    expect(page).toBeDefined();
+    expect(page!.portrait).toBe(true);
+    // Registration marks (3 marks = 5 rects) + red 0-lines + L/R/U/D labels + instructions + sheet label.
+    expect(page!.ops.filter((o) => o.op === "rect")).toHaveLength(5);
+    const texts = page!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((o) => o.text);
+    expect(texts).toContain("CUT TEST SHEET");
+    expect(texts.filter((t) => t === "L").length).toBeGreaterThanOrEqual(8);
+    expect(texts.filter((t) => t === "U").length).toBeGreaterThanOrEqual(8);
+    expect(texts.some((t) => t.startsWith("Cut test sheet"))).toBe(true);
+    // Red 0-lines exist on every card edge.
+    const reds = page!.ops.filter((o) => o.op === "line" && o.color[0] > 0.8 && o.color[1] < 0.2);
+    expect(reds.length).toBeGreaterThanOrEqual(32);
+  });
+
+  it("extends cornerClearing, registrationLength, sheetSizes marks, and cut border checks to custom Silhouette mode", () => {
+    const custom: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      registration: "silhouette",
+      landscape: true,
+      columns: 3,
+      rows: 2,
+      registrationInset: 10,
+      registrationLength: 12,
+      bleed: 2,
+      scmClearCorners: true,
+    };
+    const g = grid(custom);
+    const { marks } = registrationMarks(g, custom);
+    // Top-right horizontal arm length is 12 + 0.5 = 12.5 mm.
+    expect(marks[1]!.w).toBeCloseTo(12.5, 4);
+    expect(sheetSizes(g, custom).marks).toEqual({ w: g.pageW - 20, h: g.pageH - 20 });
+    const clearing = cornerClearing(g, custom);
+    expect(clearing).not.toBeNull();
+    expect(clearing!.zones).toHaveLength(4);
+    expect(slotsOutsideCutBorder(g, custom, [0, 1, 2, 3, 4, 5])).toEqual([]);
+    // Tight portrait 3x3 runs outside 10 mm cut border on top/bottom rows.
+    const tight: PrintSettings = { ...DEFAULT_SETTINGS, registration: "silhouette" };
+    expect(slotsOutsideCutBorder(grid(tight), tight, [0, 1, 2, 3, 4, 5, 6, 7, 8])).toEqual([0, 1, 2, 6, 7, 8]);
+  });
+
+  it("leads regular back sheet labels with back alignment settings when non-zero and stays clear of Epson's 3.5 mm edge", () => {
+    const s = on("letter", "standard", { backRotate: 0.25, backOffsetX: -0.8, backOffsetY: 0.3 });
+    const project = { v: 1 as const, name: "A Very Long Commander Deck Name For Testing Truncation", cards: [{ id: "a", name: "A", count: 8, front: null }], back: { src: "mpc" as const, id: "x".repeat(33), dpi: 1200 }, settings: s };
+    const [, back] = sheetPages(project, "duplex", () => null, undefined, "2026-12-15");
+    const lbl = back!.ops.find((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text" && o.size === 7)!;
+    expect(lbl.text).toContain("Turn the backs 0.25°, Backs right -0.80 mm, Backs down 0.30 mm");
+    // On tight Letter 3x3 back (8.45 mm side margin), label stays clear of 3.5 mm printer edge.
+    const tightBack: PrintSettings = { ...DEFAULT_SETTINGS, backOffsetX: 0.2 };
+    const g = grid(tightBack);
+    const tightChrome = sheetChrome({ ...project, settings: tightBack }, [], "back", { sheet: 0, total: 1, mode: "duplex", frontPage: 1, made: "2026-12-15" });
+    const tlbl = tightChrome.label[0] as Extract<PdfOp, { op: "text" }>;
+    const xMm = (tlbl.x * 25.4) / 72;
+    const hMm = (tlbl.size * 25.4) / 72;
+    const fromEdge = tlbl.up ? Math.min(xMm - hMm, g.pageW - xMm) : Math.min((tlbl.y * 25.4) / 72, g.pageH - (tlbl.y * 25.4) / 72);
+    expect(fromEdge).toBeGreaterThanOrEqual(3.4);
   });
 });

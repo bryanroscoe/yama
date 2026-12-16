@@ -38,8 +38,101 @@ export const scmRadius = (card: string) => (card === "japanese" ? 1 : SCM_RADIUS
 export const SCM_CLEAR_ZONE = 35;
 export const SCM_CLEAR_KEEP = 0.5;
 
-/** The marks' arms as SCM draws them: the layout's length, held between 5 and 20 mm. */
-const armOf = (layoutLength: number) => Math.max(SCM_MIN_LENGTH, Math.min(layoutLength, SCM_MAX_LENGTH));
+/** The marks' arms as Silhouette draws them: clamped between 5 and 20 mm (SCM `MIN_REG_LENGTH_MM`, `MAX_REG_LENGTH_MM`). */
+export const clampedRegLength = (lengthMm: number) => Math.max(SCM_MIN_LENGTH, Math.min(lengthMm, SCM_MAX_LENGTH));
+const armOf = clampedRegLength;
+
+/** A 2D point in mm from the page's top left. */
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+/**
+ * The corner radius a cutting machine cuts, mm: Silhouette Card Maker's own (3 mm, 1 for Japanese
+ * cards) whatever `roundCorners` says, else about a real card's when `roundCorners` is on, or 0
+ * for square corners.
+ */
+export function cutRadius(s: Pick<PrintSettings, "registration" | "card" | "cardW" | "cardH" | "roundCorners">): number {
+  if (s.registration === "scm") return scmRadius(s.card);
+  return s.roundCorners ? Math.min(3.2, s.cardW / 10, s.cardH / 2) : 0;
+}
+
+/** Registration mark arm length in mm for the active Silhouette mode (clamped 5 to 20 mm). */
+export function activeRegistrationLength(s: Pick<PrintSettings, "registration" | "page" | "card" | "scmBorderless" | "registrationLength">): number {
+  if (s.registration === "scm") {
+    const found = scmFor(s);
+    return "layout" in found ? armOf(found.layout.length) : armOf(SCM_MIN_LENGTH);
+  }
+  return armOf(s.registrationLength);
+}
+
+/** Closed clockwise contour points (mm from page top left) for one card's trim cut (square or rounded). */
+export function cardContourPoints(trim: Rect, radius: number): Point2D[] {
+  const { x, y, w, h } = trim;
+  const r = Math.min(radius, w / 2, h / 2);
+  if (r <= 0.05) {
+    return [
+      { x, y },
+      { x: x + w, y },
+      { x: x + w, y: y + h },
+      { x, y: y + h },
+    ];
+  }
+  const pts: Point2D[] = [];
+  const steps = 10;
+  const arc = (cx: number, cy: number, startAngle: number, endAngle: number) => {
+    for (let i = 0; i <= steps; i++) {
+      const a = startAngle + ((endAngle - startAngle) * i) / steps;
+      pts.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) });
+    }
+  };
+  arc(x + w - r, y + r, -Math.PI / 2, 0);
+  arc(x + w - r, y + h - r, 0, Math.PI / 2);
+  arc(x + r, y + h - r, Math.PI / 2, Math.PI);
+  arc(x + r, y + r, Math.PI, (3 * Math.PI) / 2);
+  return pts;
+}
+
+/** Shifts nominal card trim rectangles by (−cutShiftX, −cutShiftY) to cancel measured cutter offset. */
+export function cutTrims(trims: Rect[], s: Pick<PrintSettings, "cutShiftX" | "cutShiftY">): Rect[] {
+  if (!s.cutShiftX && !s.cutShiftY) return trims;
+  return trims.map((t) => ({ ...t, x: t.x - s.cutShiftX, y: t.y - s.cutShiftY }));
+}
+
+/**
+ * Silhouette Studio only cuts inside its cut border (the marks' inset from each page edge;
+ * borderless SCM templates use an enlarged page). Returns a warning if any cut line crosses it.
+ */
+export function cutBorderProblem(
+  pageW: number,
+  pageH: number,
+  trims: Rect[],
+  s: Pick<PrintSettings, "registration" | "registrationInset" | "scmBorderless">,
+): string | null {
+  if (s.registration === "none" || (s.registration === "scm" && s.scmBorderless)) return null;
+  const inset = s.registration === "scm" ? SCM_INSET : s.registrationInset;
+  const i = inset + 0.01;
+  const out = trims.some((t) => t.x < i || t.y < i || t.x + t.w > pageW - i || t.y + t.h > pageH - i);
+  return out
+    ? `A cut line crosses Silhouette Studio's cut border (${inset} mm in from the page edges), and Studio won't cut past it. Use a smaller cut offset or more margin.`
+    : null;
+}
+
+/** The bounding box around every cut line (mm from page top left) and whether it sits centred on the page. */
+export function cutPlacement(
+  pageW: number,
+  pageH: number,
+  trims: Rect[],
+): { x: number; y: number; w: number; h: number; centered: boolean } | null {
+  if (!trims.length) return null;
+  const x0 = Math.min(...trims.map((t) => t.x));
+  const x1 = Math.max(...trims.map((t) => t.x + t.w));
+  const y0 = Math.min(...trims.map((t) => t.y));
+  const y1 = Math.max(...trims.map((t) => t.y + t.h));
+  const centered = Math.abs(x0 + x1 - pageW) < 0.05 && Math.abs(y0 + y1 - pageH) < 0.05;
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, centered };
+}
 
 /** SCM's names for Yama's papers and cards. */
 export const SCM_PAPERS = { letter: "letter", legal: "legal", tabloid: "tabloid", a4: "a4", a3: "a3", archb: "arch_b" } as const;

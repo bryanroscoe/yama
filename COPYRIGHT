@@ -102,12 +102,14 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-Silhouette Card Maker layouts
------------------------------
+Silhouette Card Maker layouts and template
+------------------------------------------
 Print proxies' Silhouette Card Maker layouts (packages/core/src/print/silhouette.ts: the page
 turn, grid, spacing and registration marks for each paper and card size, from its
-assets/layouts.json and SPECIFICATION.md) come from Silhouette Card Maker
-(https://github.com/Alan-Cha/silhouette-card-maker), under its MIT license:
+assets/layouts.json and SPECIFICATION.md) and base Studio 5 template
+(packages/core/src/print/studio3Template.ts, from cutting_templates/letter-jumbo-v2.studio3) come
+from Silhouette Card Maker (https://github.com/Alan-Cha/silhouette-card-maker), under its MIT
+license:
 
 Copyright (c) 2025, Alan Cha
 

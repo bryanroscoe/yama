@@ -443,7 +443,7 @@ pub(super) const TOOLS: &[Tool] = &[
                     "result":{"type":"string","enum":["through","partly","not_through"],"description":"Whether it cut through: every card, only in places, or not at all."},
                     "material":{"type":"string","maxLength":32,"description":"Optional: Studio's material setting."},
                     "blade":{"type":"integer","minimum":1,"maximum":10,"description":"Optional: blade depth."},
-                    "force":{"type":"integer","minimum":1,"maximum":33},
+                    "force":{"type":"integer","minimum":1,"maximum":50},
                     "speed":{"type":"integer","minimum":1,"maximum":30},
                     "passes":{"type":"integer","minimum":1,"maximum":10},
                     "note":{"type":"string","maxLength":300,"description":"Optional: what they saw (where it missed, whether the print was dry)."}
@@ -506,6 +506,7 @@ pub(super) const TOOLS: &[Tool] = &[
                     "says":fit("The back settings this sheet says are right, unrounded."),
                     "spread":{"type":"number","minimum":0,"description":"How far its readings miss one whole-page move (RMS, mm)."},
                     "readings":{"type":"object","description":"Optional: Yama scale readings only, mm (plus is R or D), by <card>-<edge> as Yama's sheet numbers them.","additionalProperties":{"type":"number"}},
+                    "paper":{"type":"string","maxLength":120},
                     "note":{"type":"string","maxLength":500},
                     "skip":{"type":"boolean","description":"Optional: leave it out of the average (misfed or misread)."}
                 },"required":["date","printed_with","says","spread"],"additionalProperties":false},

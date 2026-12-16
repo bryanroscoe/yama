@@ -116,7 +116,7 @@ describe("cutting with Silhouette Card Maker", () => {
     expect(s.flip).toBe("hand");
     await show(<LayoutPanel settings={s} set={set} />);
     expect(host.textContent).toContain("Square (■) end goes in first");
-    const feedBox = [...host.querySelectorAll("label")].find((l) => l.textContent?.includes("Print turn-over directions on fronts"))!.querySelector("input")!;
+    const feedBox = [...host.querySelectorAll("label")].find((l) => l.textContent?.includes("Print turn-over directions on both sides"))!.querySelector("input")!;
     expect(feedBox.checked).toBe(true);
     await act(async () => feedBox.click());
     expect(s.feedNotes).toBe(false);
@@ -211,5 +211,35 @@ describe("cutting with Silhouette Card Maker", () => {
     expect(s.cutForce).toBe(20);
     await type("");
     expect(s.cutForce).toBeNull();
+  });
+
+  it("supports Electrostatic 12x12 Mat, Cut offset, force up to 50, and custom Silhouette mode steps", async () => {
+    let s = letter();
+    const set = vi.fn((f: (x: PrintSettings) => PrintSettings) => {
+      s = cleanSettings(f(s));
+    });
+    await show(<LayoutPanel settings={s} set={set} initialTab="cutter" />);
+    const esBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Electrostatic 12 × 12 in"))!;
+    await act(async () => esBtn.click());
+    expect(s.cutMat).toBe("electrostatic");
+    await show(<LayoutPanel settings={s} set={set} initialTab="cutter" />);
+    expect(host.textContent).toContain("Studio file (.studio3)");
+    expect(host.textContent).toContain("Cut test sheet (PDF)");
+    expect(host.textContent).toContain("DXF (Studio Free)");
+    expect(host.textContent).toContain("Force (1 to 50)");
+
+    // Electrostatic steps include bed power, 3.9 mm mat warning, and don't-unload-mat recovery.
+    await show(<ScmSteps s={s} />);
+    expect(host.textContent).toContain("Electrostatic Mat (12 × 12 in)");
+    expect(host.textContent).toContain("3.9 mm");
+    expect(host.textContent).toContain("bed power ON");
+    expect(host.textContent).toContain("don't unload the mat yet");
+    expect(host.textContent).toContain("260.4 × 196.9 mm outside edge to outside edge");
+
+    // Custom Silhouette layout renders steps with DXF As-is guidance on non-Letter paper.
+    const customA4 = cleanSettings({ ...DEFAULT_SETTINGS, page: "a4", pageW: PAGE_SIZES.a4.w, pageH: PAGE_SIZES.a4.h, registration: "silhouette", columns: 3, rows: 2, landscape: true });
+    await show(<ScmSteps s={customA4} />);
+    expect(host.textContent).toContain("Open: As-is");
+    expect(host.textContent).toContain("Center to Page");
   });
 });

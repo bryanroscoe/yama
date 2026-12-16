@@ -512,14 +512,16 @@ async fn logs_prints_once_each_with_notes_afterwards() {
     assert_eq!(cuts.iter().map(|c| c["result"].as_str().unwrap()).collect::<Vec<_>>(), ["partly", "through"]);
     assert_eq!((cuts[0]["force"].as_i64(), cuts[0]["passes"].as_i64(), cuts[0]["note"].as_str()), (Some(25), None, Some("Not dry")));
     assert_eq!(tried["note"], "Backs 1 mm low", "a cut leaves the note alone");
-    let (s, _) = testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0001", Some(&token), Some(json!({"cut": {"id": "cut-try-0003", "result": "through", "force": 40}}))).await;
+    let (s, _) = testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0001", Some(&token), Some(json!({"cut": {"id": "cut-try-0003", "result": "through", "force": 50}}))).await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _) = testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0001", Some(&token), Some(json!({"cut": {"id": "cut-try-0003", "result": "through", "force": 55}}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     let (s, _) = testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0001", Some(&token), Some(json!({"cut": {"id": "cut-try-0003", "result": "maybe"}}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     let (s, _) = testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0001", Some(&other), Some(json!({"cut": {"id": "cut-try-0004", "result": "through"}}))).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
     let (_, left) = testutil::send(&app, Method::PUT, "/api/print/log/log-entry-0001", Some(&token), Some(json!({"remove_cut": "cut-try-0001"}))).await;
-    assert_eq!(left["cuts"].as_array().unwrap().len(), 1);
+    assert_eq!(left["cuts"].as_array().unwrap().len(), 2);
     // The entry outlives its project, with the name it had.
     testutil::send(&app, Method::DELETE, &format!("/api/print/projects/{PID}"), Some(&token), None).await;
     let (_, log) = testutil::send(&app, Method::GET, "/api/print/log", Some(&token), None).await;
@@ -534,6 +536,8 @@ fn yamas_scan_of_the_card_back_is_kept_and_no_other_yama_picture() {
     assert_eq!(clean_image(&json!({"src": "yama", "id": "../etc/passwd"})), None);
     assert_eq!(clean_image(&json!({"src": "yama"})), None);
     assert_eq!(clean_settings(Some(&json!({"cardBack": "magic-scan"}))).unwrap()["cardBack"], "magic-scan");
+    let cutter = clean_settings(Some(&json!({"cutMat": "electrostatic", "cutShiftX": 0.5, "cutShiftY": -0.25, "registrationLength": 12}))).unwrap();
+    assert_eq!((cutter["cutMat"].as_str(), cutter["cutShiftX"].as_f64(), cutter["cutShiftY"].as_f64(), cutter["registrationLength"].as_f64()), (Some("electrostatic"), Some(0.5), Some(-0.25), Some(12.0)));
 }
 
 #[test]

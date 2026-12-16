@@ -14,10 +14,12 @@
 // (Bryan: "We'll have to somehow adjust the entire piece of paper. I think adjusting it per card
 // is probably wrong."). readCalibration fits one move and one turn of the whole back page to
 // every reading; on Card Maker's sheet that explained all 8 real readings to about 0.13 mm.
-import { backCell, frontCell, grid, helveticaWidth, trimOf, turnedToPortrait, type Grid, type Rect } from "./layout";
+import { backCell, backSettingsWords, feedNote, feedWords, frontCell, grid, helveticaWidth, trimOf, turnedToPortrait, type Grid, type Rect } from "./layout";
 import { pt, type PdfOp, type PdfPage } from "./pdf";
-import { labelOps, sheetChrome } from "./sheet";
+import { labelOps, noteOps, sheetChrome } from "./sheet";
 import type { BackFit, CalibrationRecord, PrintSettings } from "./types";
+
+export { backSettingsWords };
 
 /** How far each scale reaches either way from its 0 line, and its step, mm. */
 export const CALIBRATION_REACH = 4;
@@ -363,11 +365,7 @@ function flowOps(g: Grid, items: Flow[], box: Rect, keepOut: Rect[]): PdfOp[] | 
   return null;
 }
 
-const signed = (v: number, places: number) => (v < 0 ? "-" : "") + Math.abs(v).toFixed(places);
-
-/** The back settings a sheet was printed with, as the Backs tab names them. */
-export const backSettingsWords = (s: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">) =>
-  `Turn the backs ${signed(s.backRotate, 2)}°, Backs right ${signed(s.backOffsetX, 2)} mm, Backs down ${signed(s.backOffsetY, 2)} mm`;
+// backSettingsWords is defined in layout.ts and re-exported above.
 
 /**
  * The calibration sheet's two pages: page 1 for the first pass (the front), page 2 for the other
@@ -409,13 +407,13 @@ export function calibrationPages(project: PrintSettings, made?: string): PdfPage
   const frontSlot = Math.min(...slots);
   const frontWords: Flow[] = [
     { text: "CALIBRATION SHEET, PAGE 1 (FRONT)", color: BLUE },
-    { text: "Plain paper, at actual size (100%, not Fit), with the printer settings you use for cards." },
+    { text: "Print at actual size (100%, not Fit) with your card printer settings. Test feed on plain paper, then calibrate on the card stock you print cards on." },
     {
       text: chrome.note.length
         ? "Then print page 2 on its other side, fed exactly as you feed the cards: the note at the sheet's edge says how."
         : `Then print page 2 on its other side, fed exactly as you feed the cards: ${s.flip === "hand" ? "turn the sheet over and put the other end into the printer first" : `turn the sheet over its ${s.flip} edge`}.`,
     },
-    { text: "Read it from the back side, held against a window or lamp: the instructions are there." },
+    { text: "Read it from the back side against a window, lamp or flashlight: the instructions are there." },
     { ruler: 50 },
   ];
   const frontCard = trimOf(frontCell(g, s, frontSlot), s);
@@ -448,10 +446,10 @@ export function calibrationPages(project: PrintSettings, made?: string): PdfPage
   const backSlot = slots.find((slot) => slot !== frontSlot);
   const backWords: Flow[] = [
     { text: "CALIBRATION SHEET, PAGE 2 (BACK)", color: BLUE },
-    { text: "Hold this side against a window or lamp, its writing upright. The dark line showing through at each scale is where the back's blue 0 line should be." },
-    { text: "Lines are 0.5 mm apart, longer each mm, numbered every 2 mm. Read where the dark line crosses each scale: R or L on a card's top and bottom scales, D or U on its sides, like R 0.5 or U 0.3." },
-    { text: "Type them into Yama, Layout, Backs, Calibration sheet, by card number. It works out one turn and one move of the whole back page." },
-    { text: `Edge gauges (letters here, numbers on the front): the gap from the paper's edge to the blue line, ${PAPER_GAP} mm when the sheet fed straight.` },
+    { text: "Hold this side against a window, bright lamp or phone flashlight, writing upright. The dark line showing through is where the blue 0 line should be." },
+    { text: "Lines are 0.5 mm apart, longer each mm, numbered every 2 mm. Read where the dark line crosses each scale: R or L on top/bottom, D or U on sides, like R 0.5 or U 0.3." },
+    { text: "Type them in Yama, Layout -> Backs -> Calibration sheet, by card number. It works out one turn and one move of the whole back page." },
+    { text: `Edge gauges (letters here, numbers on front): gap from paper edge to blue line (${PAPER_GAP} mm if straight; opposite edges sum to ${2 * PAPER_GAP} mm — more means scaled).` },
   ];
   const wordsSlot = backSlot ?? frontSlot;
   // Each card's number at its middle, to type its readings against; the card with the words has it first among them.
@@ -469,9 +467,14 @@ export function calibrationPages(project: PrintSettings, made?: string): PdfPage
   const wordsCard = trimOf(backCell(g, s, wordsSlot), s);
   // One card alone: its words go on the half of it away from the front's.
   const wordsBox = backSlot === undefined ? backHalfAwayFrom(g, inner(wordsCard)) : inner(wordsCard);
+  // Turn-over note and arrows on the back too, so either side can be printed first.
+  const backNoteText = `PAGE 1: ${feedWords(s)}`;
+  const backFn = feedNote(g, labelled, backNoteText, "back");
+  const backNote = backFn ? noteOps(g, labelled, backNoteText, "back") : [];
+  const backNoteBox = backNote.length ? backFn!.box : undefined;
   // The settings lead, so a label cut short on a narrow page loses the date and name first.
   const printedWith = s.calibrationCorrected ? `Back printed with corrections on: ${backSettingsWords(s)}` : `Back printed raw, corrections off (${backSettingsWords(s)})`;
-  const backLabel = labelOps(g, labelled, `${printedWith}, calibration sheet${made ? `, ${made}` : ""}`, "back");
+  const backLabel = labelOps(g, labelled, `${printedWith}, calibration sheet${made ? `, ${made}` : ""}`, "back", backNote.length ? backFn!.edge : undefined, backNoteBox);
   // With no margin for the label, or one too short for all the settings, they go with the words: the sheet must say what it was printed with.
   const labelHasAll = backLabel.some((o) => o.op === "text" && o.text.includes(backSettingsWords(s)));
   const words: Flow[] = [{ text: `Card ${slots.indexOf(wordsSlot) + 1}` }, ...backWords, ...(labelHasAll ? [] : [{ text: `${printedWith}.` }])];
@@ -479,9 +482,13 @@ export function calibrationPages(project: PrintSettings, made?: string): PdfPage
   const shorter = [words, [0, 1, 2, 3, 6], [0, 2, 3, 6], [0, 2, 6], [0, 2]].map((pick) => (Array.isArray(pick) && typeof pick[0] === "number" ? (pick as number[]).flatMap((i) => (words[i] ? [words[i]!] : [])) : (pick as Flow[])));
   back.push(...(shorter.reduce<PdfOp[] | null>((done, w) => done ?? flowOps(g, w, wordsBox, keepOutOn(wordsSlot, "back")), null) ?? []));
   // The back's gauges are where they land on the paper, so what they keep clear of is turned with the page.
-  const backAvoid = [...slots.map((slot) => grow(trimOf(backCell(g, s, slot), s), 1)), ...backLabel.map((o) => grow(textBox(g, o as Extract<PdfOp, { op: "text" }>), 1))].map((r) => turnedBox(r, c, s.backRotate));
+  const backAvoid = [
+    ...slots.map((slot) => grow(trimOf(backCell(g, s, slot), s), 1)),
+    ...backLabel.map((o) => grow(textBox(g, o as Extract<PdfOp, { op: "text" }>), 1)),
+    ...(backNoteBox ? [grow(backNoteBox, 1)] : []),
+  ].map((r) => turnedBox(r, c, s.backRotate));
   back.push(...paperGaugeOps(g, paperGauges(g, "back", backAvoid), s.backRotate));
-  back.push(...backLabel);
+  back.push(...backLabel, ...backNote);
 
   return [
     { ...size, ops: front },
@@ -589,8 +596,10 @@ export function calibrationRecord(
   date: string,
   id: string,
   scales: CalibrationScale[] = calibrationScales(project),
+  paper?: string,
 ): CalibrationRecord {
   const base = calibrationBase(project);
+  const stock = paper?.trim();
   return {
     id,
     date,
@@ -598,6 +607,7 @@ export function calibrationRecord(
     readings: Object.fromEntries(scales.flatMap((k, i) => (typeof readings[i] === "number" ? [[`${k.card}-${k.edge}`, readings[i]!] as const] : []))),
     says: fix.says,
     spread: fix.spread,
+    ...(stock ? { paper: stock } : {}),
   };
 }
 

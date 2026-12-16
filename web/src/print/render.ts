@@ -6,7 +6,12 @@ import {
   bleedMm,
   calibrationPages,
   changesColour,
+  cutRadius,
+  cutTemplateDxf,
+  cutTemplateStudio3,
   cutTemplateSvg,
+  cutTestPages,
+  cutTrims,
   detectBleedPx,
   grid,
   imageKey,
@@ -14,7 +19,10 @@ import {
   jpegInfo,
   paginate,
   sheetPages,
+  sheetTrims,
   sorted,
+  studio3CornerRadius,
+  studio3MarkLength,
   upscaleFor,
   writePdf,
   zipStore,
@@ -512,13 +520,46 @@ export async function buildZip(p: PrintProject, opts: { signal?: AbortSignal; on
   }
 }
 
-/** One page's cutting-machine template (the slots its first sheet fills). */
+function firstSheetSlots(p?: PrintProject, s?: PrintSettings): number[] {
+  const settings = p?.settings ?? s!;
+  const g = grid(settings);
+  const first = p ? (paginate(p.cards, settings, g)[0] ?? []) : [];
+  return first.length ? first.map((pl) => pl.slot) : Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !settings.skip.includes(i));
+}
+
+/** One page's cutting-machine SVG template (cut outlines only, shifted by cut offset). */
 export function cutTemplate(p: PrintProject): Blob {
   const g = grid(p.settings);
-  const first = paginate(p.cards, p.settings, g)[0] ?? [];
-  const slots = first.length ? first.map((pl) => pl.slot) : Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !p.settings.skip.includes(i));
-  return new Blob([cutTemplateSvg(g, p.settings, slots)], { type: "image/svg+xml" });
+  return new Blob([cutTemplateSvg(g, p.settings, firstSheetSlots(p))], { type: "image/svg+xml" });
+}
+
+/** One page's cutting-machine DXF R12 template (opens in Silhouette Studio Free Edition on any paper size). */
+export function cutTemplateDxfFile(s: PrintSettings, p?: PrintProject): Blob {
+  const { pageW, pageH, trims } = sheetTrims(s, firstSheetSlots(p, s));
+  return new Blob([cutTemplateDxf(pageW, pageH, cutTrims(trims, s), cutRadius(s))], { type: "application/dxf" });
+}
+
+/**
+ * Ready-to-open Silhouette Studio 5 (.studio3) cut file: US Letter, CAMEO 5, 3 marks (10 mm inset),
+ * configured for the chosen mat (Standard 12 × 12 in or Electrostatic 12 × 12 in) and cut offset.
+ */
+export function cutTemplateStudio3File(s: PrintSettings, p?: PrintProject): Blob {
+  const { pageW, pageH, trims } = sheetTrims(s, firstSheetSlots(p, s));
+  const bytes = cutTemplateStudio3(pageW, pageH, cutTrims(trims, s), studio3CornerRadius(s), studio3MarkLength(s), s.cutMat);
+  return new Blob([bytes as BlobPart], { type: "application/octet-stream" });
+}
+
+/** Plain-paper Cut Test Sheet PDF with registration marks and ±2.5 mm edge scales to measure Cut offset. */
+export function cutTestPdf(s: PrintSettings, p?: PrintProject): Blob {
+  const now = new Date();
+  const made = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const pages = cutTestPages(s, firstSheetSlots(p, s), made);
+  return new Blob(writePdf(pages, new Map(), { title: "Cut test sheet" }) as BlobPart[], { type: "application/pdf" });
 }
 
 /** A file name from the project's name. */
 export const fileName = (p: { name: string }, ext: string) => `${fileSafe(p.name)}.${ext}`;
+
+/** File name for a .studio3 cut file, labelling Electrostatic Mat files so they aren't mixed up with sticky mat files. */
+export const studio3FileName = (name: string, s: Pick<PrintSettings, "cutMat">) =>
+  `${fileSafe(name)} cut${s.cutMat === "electrostatic" ? " (electrostatic)" : ""}.studio3`;

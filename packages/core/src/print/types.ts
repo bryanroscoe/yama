@@ -148,6 +148,10 @@ export type BleedFill = (typeof BLEED_FILLS)[number];
 export const SORTS = ["added", "name", "type", "color", "mv"] as const;
 export type Sort = (typeof SORTS)[number];
 
+/** The cutting mat Silhouette Studio is set to: standard sticky 12 × 12 in or the Cameo 5 Electrostatic Mat (12 × 12 in). */
+export const CUT_MATS = ["sticky", "electrostatic"] as const;
+export type CutMat = (typeof CUT_MATS)[number];
+
 export interface PrintSettings {
   page: PageSize;
   /** The page's size in mm, portrait; used as is for "custom". */
@@ -203,6 +207,16 @@ export interface PrintSettings {
   scmClearCorners: boolean;
   /** The marks' distance from the page edge, mm. */
   registrationInset: number;
+  /** The marks' arm length for a layout of your own, mm (5 to 20; Silhouette Studio defaults to 8.89 mm / 0.35 in). */
+  registrationLength: number;
+  /** Which 12 × 12 in mat the .studio3 cutting file is set up for: standard sticky or the Cameo 5 Electrostatic Mat. */
+  cutMat: CutMat;
+  /**
+   * How far the cutter landed off the print on a Cut Test Sheet, mm (plus is right or down, ±3 mm).
+   * Cut files (.studio3, .dxf, .svg) shift the cut lines back by (−cutShiftX, −cutShiftY).
+   */
+  cutShiftX: number;
+  cutShiftY: number;
   /**
    * How the sheet is turned over for the backs: by a duplex printer on its long or short edge, or
    * by hand ("hand": fronts printed, the sheet turned over and fed other end first, as Bryan does
@@ -312,12 +326,15 @@ export interface CalibrationRecord {
   spread: number;
   /** Left out of the average (a misfed or misread sheet). */
   skip?: boolean;
+  /** Paper or card stock this sheet was printed on (plain paper and heavy card stock feed differently). */
+  paper?: string;
   note?: string;
 }
 
 /** Sheets one profile's log keeps: the newest. */
 export const MAX_CALIBRATION_LOG = 100;
 export const MAX_CALIBRATION_NOTE = 500;
+export const MAX_CALIBRATION_PAPER = 120;
 
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const fitOf = (v: unknown): BackFit | null => {
@@ -356,6 +373,7 @@ export function cleanCalibrationLog(v: unknown): CalibrationRecord[] {
         says,
         spread: o.spread,
         ...(o.skip === true ? { skip: true } : {}),
+        ...(typeof o.paper === "string" && o.paper.trim() ? { paper: o.paper.trim().slice(0, MAX_CALIBRATION_PAPER) } : {}),
         ...(typeof o.note === "string" && o.note.trim() ? { note: o.note.trim().slice(0, MAX_CALIBRATION_NOTE) } : {}),
       },
     ];
@@ -406,6 +424,10 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   scmBorderless: false,
   scmClearCorners: true,
   registrationInset: 10,
+  registrationLength: 8.89,
+  cutMat: "sticky",
+  cutShiftX: 0,
+  cutShiftY: 0,
   flip: "long",
   backRotate: 0,
   backGauges: false,
@@ -541,17 +563,21 @@ export function cleanSettings(v: unknown): PrintSettings {
     scmClearCorners: typeof o.scmClearCorners === "boolean" ? o.scmClearCorners : d.scmClearCorners,
     // Silhouette Studio reads marks no nearer the edge than 10 mm (MPC Autofill's Silhouette layout says the same).
     registrationInset: num(o.registrationInset, 10, 30, d.registrationInset),
+    registrationLength: num(o.registrationLength, 5, 20, d.registrationLength),
+    cutMat: oneOf(o.cutMat, CUT_MATS, d.cutMat),
+    cutShiftX: num(o.cutShiftX, -3, 3, d.cutShiftX),
+    cutShiftY: num(o.cutShiftY, -3, 3, d.cutShiftY),
     flip: oneOf(o.flip, ["long", "short", "hand"] as const, d.flip),
     backRotate: num(o.backRotate, -3, 3, d.backRotate),
     backGauges: o.backGauges === true,
     calibrationCorrected: typeof o.calibrationCorrected === "boolean" ? o.calibrationCorrected : d.calibrationCorrected,
     backOuterBleed: num(o.backOuterBleed, 0, 5, d.backOuterBleed),
-    // Silhouette Studio's ranges: blade 1 to 10, force 1 to 33, speed 1 to 30, up to 10 passes.
+    // Silhouette Studio's ranges: blade 1 to 10, force 1 to 50 (Cameo 5), speed 1 to 30, up to 10 passes.
     // Not trimmed here: this runs on every keystroke, and would eat the space typed between two
     // words. The field trims it when it loses focus.
     cutMaterial: typeof o.cutMaterial === "string" ? o.cutMaterial.slice(0, 32) : d.cutMaterial,
     cutDepth: optNum(o.cutDepth, 1, 10),
-    cutForce: optNum(o.cutForce, 1, 33),
+    cutForce: optNum(o.cutForce, 1, 50),
     cutSpeed: optNum(o.cutSpeed, 1, 30),
     cutPasses: optNum(o.cutPasses, 1, 10),
     // A project saved before back faces could go beside (7 Dec 2026) printed them behind: kept so,

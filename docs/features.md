@@ -488,15 +488,33 @@ said instead of a switch that changed nothing.
   note and arrows on the fronts' end that goes in first for the backs; and the steps add opening
   only the template in Studio, the printer's settings, banding and its alignment, drying
   overnight, and what to change, in order, when a cut doesn't go through; each SCM front's
-  label (project, date, sheet, template) runs between the marks.
+  label (project, date, sheet, template) runs between the marks. Since 15 Dec 2026 (aligned with
+  Card Maker and verified on Cameo 5 + Electrostatic Mat): Yama exports ready-to-open `.studio3`
+  cut files directly for US Letter (portrait or landscape, CAMEO 5, 3 marks at 10 mm inset) with a
+  **Cutting mat** switch for **Standard 12 × 12 in** (`12x12`, `TG1`) or **Electrostatic 12 × 12 in**
+  (`electrostatic_12x12`, `TG12`, patching all three Studio PageSetup copies and the 3.9 mm height
+  offset), plus R12 `.dxf` export (opens in Silhouette Studio Free Edition on any paper size) and
+  cleaned `.svg` cut templates (cut outlines only, no registration marks). A plain-paper **Cut test
+  sheet (PDF)** with staggered ±2.5 mm edge scales dials in **Cut offset** (`Landed right` /
+  `Landed down`, ±3 mm) and flags any card or shifted cut crossing Studio's 10 mm cut border.
+  Custom Silhouette layouts also gain configurable mark arm length (5–20 mm), adaptive corner
+  clearing, and the full step-by-step guide; Cameo 5 cut force goes up to 50 across Layout, the
+  print log and MCP. Cutting steps cover Electrostatic Mat bed power/protective sheet setup,
+  checking a corner before unloading the mat, outside-edge mark dimensions, macOS ICC preset
+  Scale-to-Fit traps, Epson's single-sheet Rear Paper Feed Slot 20 mm margin trap, and leaving
+  colour sliders at 0 with an ICC ColorSync profile. Print proxies, Calibration sheets and Cut test
+  sheets also include an **Open PDF** button (opens the PDF directly in a new tab on `yama.ing`, or
+  launches macOS **Preview** directly under local `npm run local` dev on macOS).
 - **Backs.** The outer cards' backs reach 2 mm further past the sheet's outside edges (Layout,
   Sheet), so a back that shifts on the second pass through the printer shows no white there. Turned
   over by hand (other end first), a landscape sheet prints turned to portrait so backs land behind
-  their fronts upright. Every front whose backs follow (Fronts and backs, Fronts with backs still to
-  print, the calibration sheet) prints turn-over directions in the margin (falling back to the left or
-  top margin on tight duplex sheets or Cameo 5 Alpha 4-mark sheets), with a switch in Layout → Backs
-  (`Print turn-over directions on fronts`), a warning when a tight margin or 4-mark scan band leaves
-  no room, and a visual rear-feed flip diagram showing
+  their fronts upright. Both fronts and backs (Fronts and backs, Backs only, and both pages of the
+  calibration sheet, since 15 Dec 2026) print turn-over directions and hand-flip arrows in the
+  margin (falling back to the left or top margin on tight duplex sheets or Cameo 5 Alpha 4-mark
+  sheets) so either side can print first, with a switch in Layout → Backs (`Print turn-over
+  directions on both sides`), labels kept clear of bordered printers' 3.5 mm edge, regular back
+  labels leading with active back alignment settings when non-zero, a warning when a tight margin
+  or 4-mark scan band leaves no room, and a visual rear-feed flip diagram showing
   whether the corner square (■) end goes in first or last (also shown in the print dialog and as a
   one-line cue when previewing Backs). The Silhouette cutting steps in Cutter (folded behind one
   disclosure) also cover blade depth 5–6 for thick card stock, peeling a sticky mat face-down away
@@ -546,7 +564,10 @@ said instead of a switch that changed nothing.
   its fit; a sheet can be left out of the average or removed. Under it, the average (to 0.05° and
   0.1 mm), how far the sheets differ, whether they agree (within 0.1° and 0.3 mm) and "Use the
   average". Hand feeding lands each sheet a little differently (about ±0.5 mm a sheet on the
-  ET-8550's rear slot), so the average of several sheets beats the last. The log is the profile's
+  ET-8550's rear slot), so the average of several sheets beats the last. Since 15 Dec 2026, each
+  logged calibration sheet can record the paper/card stock used (API, MCP and `CalibrationReader`,
+  with a `Mixed paper` warning when used sheets mix stocks, because plain paper and heavy card
+  stock feed in opposite vertical directions on rear-fed printers). The log is the profile's
   own: saving settings into the profile keeps it, and no project or shared project holds a copy.
 - **Print profiles.** Save the settings as a named profile with the printer, paper and the
   printer's own settings in your words; use one on a project, update it, or make it the default
