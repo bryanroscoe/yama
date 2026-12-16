@@ -843,3 +843,162 @@ async fn replaced_phone_camera_receives_camera_stopped_and_close_code_4000() {
     server.abort();
     let _ = server.await;
 }
+
+#[tokio::test]
+async fn account_deletion_fences_inflight_loads_and_restores_video_mode_on_retained_seats() {
+    let st = state_with(config(), crate::db::test_pool().await).await;
+    let pool = st.pool.clone();
+    let app = crate::routes::app(st.clone());
+    seed_card(&pool, "o-cmd", "Atraxa, Praetors' Voice", "Legendary Creature", "normal").await;
+    seed_card(&pool, "o-sol", "Sol Ring", "Artifact", "normal").await;
+
+    let (alice, alice_tok) = user(&pool, "alice-race@example.com").await;
+    let alice_deck = crate::decks::create_deck_with_cards(
+        &pool,
+        &alice,
+        "Alice Secret",
+        Some("private"),
+        vec![
+            crate::decks::DeckCard { oracle_id: "o-cmd".into(), name: "Atraxa, Praetors' Voice".into(), qty: 1, board: crate::decks::Board::Commander },
+            crate::decks::DeckCard { oracle_id: "o-sol".into(), name: "Sol Ring".into(), qty: 10, board: crate::decks::Board::Main },
+        ],
+    )
+    .await
+    .unwrap();
+
+    // 1. In-flight load_deck onto an unbound guest seat is fenced when the caller's account is deleted mid-flight.
+    let (status, created) = send(&app, Method::POST, "/api/tabletop", None, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let room_id = created["id"].as_str().unwrap().to_string();
+    let key = created["share_key"].as_str().unwrap().to_string();
+    let seat_token = created["seat_token"].as_str().unwrap().to_string();
+
+    let hook = Arc::new(super::DeckLoadHook {
+        reached: tokio::sync::Notify::new(),
+        proceed: tokio::sync::Notify::new(),
+    });
+    *st.tabletop.deck_load_hook.lock().unwrap() = Some(hook.clone());
+
+    let app_load = app.clone();
+    let load_path = format!("/api/tabletop/{room_id}/deck");
+    let alice_tok_c = alice_tok.clone();
+    let load_task = tokio::spawn(async move {
+        send(
+            &app_load,
+            Method::POST,
+            &load_path,
+            Some(&alice_tok_c),
+            Some(json!({ "key": key, "seat": 0, "seat_token": seat_token, "deck_id": alice_deck, "mode": "digital" })),
+        )
+        .await
+    });
+
+    hook.reached.notified().await;
+    crate::admin::delete::delete_account(&st, &alice).await.unwrap();
+    *st.tabletop.deck_load_hook.lock().unwrap() = None;
+    hook.proceed.notify_waiters();
+
+    let (load_status, _) = load_task.await.unwrap();
+    assert_eq!(load_status, StatusCode::UNAUTHORIZED);
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let seat0 = &rooms.get(&room_id).unwrap().seats[0];
+        assert!(seat0.deck_id.is_none());
+        assert!(seat0.deck_owner_id.is_none());
+        assert!(seat0.user_id.is_none());
+        assert!(seat0.hand.is_empty());
+        assert!(seat0.private_oracles.is_empty());
+    }
+
+    // 2. In-flight create_room with a deck is also fenced if the host account is deleted mid-flight.
+    let (carol, carol_tok) = user(&pool, "carol-race@example.com").await;
+    let carol_deck = crate::decks::create_deck_with_cards(
+        &pool,
+        &carol,
+        "Carol Secret",
+        Some("private"),
+        vec![
+            crate::decks::DeckCard { oracle_id: "o-cmd".into(), name: "Atraxa, Praetors' Voice".into(), qty: 1, board: crate::decks::Board::Commander },
+            crate::decks::DeckCard { oracle_id: "o-sol".into(), name: "Sol Ring".into(), qty: 10, board: crate::decks::Board::Main },
+        ],
+    )
+    .await
+    .unwrap();
+
+    let hook2 = Arc::new(super::DeckLoadHook {
+        reached: tokio::sync::Notify::new(),
+        proceed: tokio::sync::Notify::new(),
+    });
+    *st.tabletop.deck_load_hook.lock().unwrap() = Some(hook2.clone());
+
+    let app_create = app.clone();
+    let create_task = tokio::spawn(async move {
+        send(
+            &app_create,
+            Method::POST,
+            "/api/tabletop",
+            Some(&carol_tok),
+            Some(json!({ "deck_id": carol_deck })),
+        )
+        .await
+    });
+
+    hook2.reached.notified().await;
+    crate::admin::delete::delete_account(&st, &carol).await.unwrap();
+    *st.tabletop.deck_load_hook.lock().unwrap() = None;
+    hook2.proceed.notify_waiters();
+
+    let (create_status, _) = create_task.await.unwrap();
+    assert_eq!(create_status, StatusCode::UNAUTHORIZED);
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        assert!(!rooms.values().any(|r| r.host_user_id.as_deref() == Some(carol.as_str())));
+    }
+
+    // 3. Deleting another deck owner's account clears the deck from a retained digital seat and restores video mode.
+    let (dana, _) = user(&pool, "dana-pub@example.com").await;
+    let (eli, _) = user(&pool, "eli-seat@example.com").await;
+    let dana_pub_deck = crate::decks::create_deck_with_cards(
+        &pool,
+        &dana,
+        "Dana Public",
+        None,
+        vec![
+            crate::decks::DeckCard { oracle_id: "o-cmd".into(), name: "Atraxa, Praetors' Voice".into(), qty: 1, board: crate::decks::Board::Commander },
+            crate::decks::DeckCard { oracle_id: "o-sol".into(), name: "Sol Ring".into(), qty: 10, board: crate::decks::Board::Main },
+        ],
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE decks SET visibility = 'public' WHERE id = ?")
+        .bind(&dana_pub_deck)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let loaded_dana = load_deck_for_seat(
+        &pool,
+        Some(&eli),
+        &DeckSource { deck_id: Some(dana_pub_deck), ..Default::default() },
+        true,
+    )
+    .await
+    .unwrap();
+    let mut shared_room = Room::new("r-retained".into(), Some(eli.clone()), eli.clone(), "commander".into(), 40, 2, Some("Eli".into()));
+    shared_room.seats[1].claimed = true;
+    shared_room.seats[1].user_id = Some(eli.clone());
+    shared_room.seats[1].load_deck(loaded_dana, SeatMode::Digital, &mut shared_room.next_instance_id);
+    st.tabletop.rooms.lock().unwrap().insert("r-retained".into(), shared_room);
+
+    st.tabletop.end_for(&dana);
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let seat1 = &rooms.get("r-retained").unwrap().seats[1];
+        assert!(seat1.claimed);
+        assert_eq!(seat1.user_id.as_deref(), Some(eli.as_str()));
+        assert!(seat1.deck_id.is_none());
+        assert!(seat1.deck_owner_id.is_none());
+        assert!(seat1.hand.is_empty());
+        assert!(seat1.private_oracles.is_empty());
+        assert_eq!(seat1.mode, SeatMode::Video);
+    }
+}

@@ -59,6 +59,8 @@ function formatLoadState(s: LoadState): string {
 interface PendingAssist {
   seat: number;
   videoPeerId: string;
+  rotated: boolean;
+  sourceEpoch: number;
   selSeq: number;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -116,8 +118,12 @@ export function TabletopRoom() {
   const mountedRef = useRef(true);
   const roomRef = useRef<RoomView | null>(null);
   const mySeatRef = useRef<number | null>(mySeat);
+  const remoteStreamsRef = useRef<Record<string, MediaStream>>({});
   const selectionSeqRef = useRef(0);
   const searchSeqRef = useRef(0);
+  const prevSeatSigRef = useRef<Record<number, string>>({});
+  const seatSourceEpochRef = useRef<Record<number, number>>({});
+  const activeScanRef = useRef<{ selSeq: number; seat: number; sourceEpoch: number } | null>(null);
   const pendingAssistRef = useRef<Map<string, PendingAssist>>(new Map());
   const localVideoElRef = useRef<HTMLVideoElement | null>(null);
 
@@ -145,10 +151,32 @@ export function TabletopRoom() {
     pendingAssistRef.current.clear();
   }, []);
 
+  const bumpSeatSourceEpoch = useCallback((seatIdx: number) => {
+    seatSourceEpochRef.current[seatIdx] = (seatSourceEpochRef.current[seatIdx] ?? 0) + 1;
+    for (const [reqId, pending] of [...pendingAssistRef.current.entries()]) {
+      if (pending.seat === seatIdx) {
+        clearTimeout(pending.timer);
+        pendingAssistRef.current.delete(reqId);
+      }
+    }
+    if (activeScanRef.current?.seat === seatIdx && selectionSeqRef.current === activeScanRef.current.selSeq) {
+      selectionSeqRef.current += 1;
+      activeScanRef.current = null;
+      setScanning(false);
+    }
+  }, []);
+
   const isAssistStillValid = useCallback((entry: PendingAssist, fromPeerId?: string): boolean => {
     if (!mountedRef.current || selectionSeqRef.current !== entry.selSeq) return false;
+    if ((seatSourceEpochRef.current[entry.seat] ?? 0) !== entry.sourceEpoch) return false;
     const seat = roomRef.current?.seats[entry.seat];
-    if (!seat || !seat.claimed || seat.mode !== "video" || seat.video_peer_id !== entry.videoPeerId) {
+    if (
+      !seat ||
+      !seat.claimed ||
+      seat.mode !== "video" ||
+      seat.video_peer_id !== entry.videoPeerId ||
+      !!seat.camera_rotated !== entry.rotated
+    ) {
       return false;
     }
     return fromPeerId === undefined || fromPeerId === entry.videoPeerId;
@@ -178,6 +206,9 @@ export function TabletopRoom() {
   const stopAllLocalMedia = useCallback(() => {
     videoGenRef.current += 1;
     audioGenRef.current += 1;
+    if (mySeatRef.current !== null) {
+      bumpSeatSourceEpoch(mySeatRef.current);
+    }
     videoTrackRef.current?.stop();
     videoTrackRef.current = null;
     audioTrackRef.current?.stop();
@@ -188,7 +219,7 @@ export function TabletopRoom() {
     setLocalVideoStream(null);
     void rtcRef.current?.setLocalTracks({ video: null, audio: null });
     sendWs({ type: "media_state", has_video: false, has_audio: false });
-  }, [sendWs]);
+  }, [bumpSeatSourceEpoch, sendWs]);
 
   // Resolve initial room info (and verify key access).
   useEffect(() => {
@@ -269,16 +300,24 @@ export function TabletopRoom() {
       {
         onRemoteStream: (peerId, stream) => {
           if (!alive) return;
-          setRemoteStreams((prev) => ({ ...prev, [peerId]: stream }));
+          if (remoteStreamsRef.current[peerId] && remoteStreamsRef.current[peerId] !== stream) {
+            for (const s of roomRef.current?.seats ?? []) {
+              if (s.video_peer_id === peerId) bumpSeatSourceEpoch(s.seat);
+            }
+          }
+          remoteStreamsRef.current = { ...remoteStreamsRef.current, [peerId]: stream };
+          setRemoteStreams(remoteStreamsRef.current);
         },
         onRemoteEnded: (peerId) => {
           if (!alive) return;
-          setRemoteStreams((prev) => {
-            if (!(peerId in prev)) return prev;
-            const copy = { ...prev };
-            delete copy[peerId];
-            return copy;
-          });
+          for (const s of roomRef.current?.seats ?? []) {
+            if (s.video_peer_id === peerId) bumpSeatSourceEpoch(s.seat);
+          }
+          if (!(peerId in remoteStreamsRef.current)) return;
+          const copy = { ...remoteStreamsRef.current };
+          delete copy[peerId];
+          remoteStreamsRef.current = copy;
+          setRemoteStreams(copy);
         },
       },
       { iceServers: roomInfo.ice_servers },
@@ -312,7 +351,12 @@ export function TabletopRoom() {
         if (!alive) return;
         rtc.resetPeers();
         clearPendingAssists();
+        for (const k of Object.keys(prevSeatSigRef.current)) {
+          bumpSeatSourceEpoch(Number(k));
+        }
+        prevSeatSigRef.current = {};
         setScanning(false);
+        remoteStreamsRef.current = {};
         setRemoteStreams({});
         setWsStatus("reconnecting");
         retryTimer = setTimeout(connect, retryMs);
@@ -363,14 +407,23 @@ export function TabletopRoom() {
         } else if (msg.type === "state") {
           roomRef.current = msg.room;
           setRoom(msg.room);
+          for (const seat of msg.room.seats) {
+            const sig =
+              seat.claimed && seat.mode === "video" && seat.video_peer_id
+                ? `${seat.video_peer_id}:${seat.camera_rotated ? 1 : 0}`
+                : "";
+            const prevSig = prevSeatSigRef.current[seat.seat];
+            if (prevSig !== sig) {
+              prevSeatSigRef.current[seat.seat] = sig;
+              if (prevSig !== undefined) {
+                bumpSeatSourceEpoch(seat.seat);
+              } else {
+                seatSourceEpochRef.current[seat.seat] = (seatSourceEpochRef.current[seat.seat] ?? 0) + 1;
+              }
+            }
+          }
           for (const [reqId, pending] of [...pendingAssistRef.current.entries()]) {
-            const seat = msg.room.seats[pending.seat];
-            const ok =
-              !!seat &&
-              seat.claimed &&
-              seat.mode === "video" &&
-              seat.video_peer_id === pending.videoPeerId;
-            if (!ok) {
+            if (!isAssistStillValid(pending)) {
               clearTimeout(pending.timer);
               pendingAssistRef.current.delete(reqId);
               if (selectionSeqRef.current === pending.selSeq) {
@@ -447,7 +500,7 @@ export function TabletopRoom() {
       rtc.close();
       loader.dispose();
     };
-  }, [id, roomInfo, loadError, shareKey, loader, resolveCandidates, sendWs, clearPendingAssists, isAssistStillValid, stopAllLocalMedia]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, roomInfo, loadError, shareKey, loader, resolveCandidates, sendWs, clearPendingAssists, bumpSeatSourceEpoch, isAssistStillValid, stopAllLocalMedia]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Stop local webcam / mic tracks cleanly and invalidate pending capture prompts on unmount.
   useEffect(() => {
@@ -468,6 +521,7 @@ export function TabletopRoom() {
     setNotice("");
     if (videoTrackRef.current) {
       videoGenRef.current += 1;
+      if (mySeatRef.current !== null) bumpSeatSourceEpoch(mySeatRef.current);
       videoTrackRef.current.stop();
       videoTrackRef.current = null;
       setLocalCamOn(false);
@@ -484,6 +538,7 @@ export function TabletopRoom() {
         s.getTracks().forEach((t) => t.stop());
         return;
       }
+      bumpSeatSourceEpoch(mySeatRef.current);
       videoTrackRef.current = s.getVideoTracks()[0] ?? null;
       setLocalCamOn(!!videoTrackRef.current);
       await syncLocalMedia();
@@ -492,7 +547,7 @@ export function TabletopRoom() {
         setNotice(errorMessage(e));
       }
     }
-  }, [syncLocalMedia]);
+  }, [bumpSeatSourceEpoch, syncLocalMedia]);
 
   const toggleMic = useCallback(async () => {
     setNotice("");
@@ -531,14 +586,23 @@ export function TabletopRoom() {
       const clickedSeat = roomRef.current?.seats[seatIdx];
       const clickedVideoPeer = clickedSeat?.video_peer_id;
       const rotated = !!clickedSeat?.camera_rotated;
+      const clickedEpoch = seatSourceEpochRef.current[seatIdx] ?? 0;
       if (!clickedSeat || !clickedSeat.claimed || clickedSeat.mode !== "video" || !clickedVideoPeer) {
         return;
       }
+      activeScanRef.current = { selSeq, seat: seatIdx, sourceEpoch: clickedEpoch };
 
       const isClickSourceStillValid = () => {
         if (!mountedRef.current || selectionSeqRef.current !== selSeq) return false;
+        if ((seatSourceEpochRef.current[seatIdx] ?? 0) !== clickedEpoch) return false;
         const cur = roomRef.current?.seats[seatIdx];
-        return !!cur && cur.claimed && cur.mode === "video" && cur.video_peer_id === clickedVideoPeer;
+        return (
+          !!cur &&
+          cur.claimed &&
+          cur.mode === "video" &&
+          cur.video_peer_id === clickedVideoPeer &&
+          !!cur.camera_rotated === rotated
+        );
       };
 
       setReaderOpen(true);
@@ -595,7 +659,14 @@ export function TabletopRoom() {
           const timer = setTimeout(() => {
             pendingAssistRef.current.delete(reqId);
           }, 8000);
-          pendingAssistRef.current.set(reqId, { seat: seatIdx, videoPeerId: clickedVideoPeer, selSeq, timer });
+          pendingAssistRef.current.set(reqId, {
+            seat: seatIdx,
+            videoPeerId: clickedVideoPeer,
+            rotated,
+            sourceEpoch: clickedEpoch,
+            selSeq,
+            timer,
+          });
           sendWs({ type: "assist_scan", target_seat: seatIdx, req_id: reqId, norm_x: pt.dispX, norm_y: pt.dispY });
         }
         setInspection({
@@ -608,6 +679,9 @@ export function TabletopRoom() {
         setScanStatus("");
         setInspection({ card: null, fromSeat: seatIdx, previewText: errorMessage(e) });
       } finally {
+        if (activeScanRef.current?.selSeq === selSeq) {
+          activeScanRef.current = null;
+        }
         if (mountedRef.current && selectionSeqRef.current === selSeq) {
           setScanning(false);
         }

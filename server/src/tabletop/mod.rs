@@ -39,9 +39,17 @@ pub fn router() -> Router<AppState> {
         .route("/api/tabletop/{id}/ws", get(connect_ws))
 }
 
+#[cfg(test)]
+pub(crate) struct DeckLoadHook {
+    pub reached: tokio::sync::Notify,
+    pub proceed: tokio::sync::Notify,
+}
+
 pub struct TabletopHub {
     pub rooms: Mutex<HashMap<String, Room>>,
     pub ended: broadcast::Sender<String>,
+    #[cfg(test)]
+    pub(crate) deck_load_hook: Mutex<Option<Arc<DeckLoadHook>>>,
 }
 
 impl Default for TabletopHub {
@@ -49,11 +57,23 @@ impl Default for TabletopHub {
         Self {
             rooms: Mutex::new(HashMap::new()),
             ended: broadcast::channel(256).0,
+            #[cfg(test)]
+            deck_load_hook: Mutex::new(None),
         }
     }
 }
 
 impl TabletopHub {
+    #[cfg(test)]
+    async fn pause_after_deck_load(&self) {
+        let hook = self.deck_load_hook.lock().unwrap().clone();
+        if let Some(h) = hook {
+            let notified = h.proceed.notified();
+            h.reached.notify_waiters();
+            notified.await;
+        }
+    }
+
     pub fn sweep_expired(&self) {
         let now = Instant::now();
         let mut expired_ids = Vec::new();
@@ -260,6 +280,41 @@ fn require_guest_or_user(st: &AppState, user: Option<&crate::auth::User>) -> App
     Ok(())
 }
 
+async fn ensure_account_live(pool: &sqlx::SqlitePool, user_id: &str) -> AppResult<bool> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NULL)",
+    )
+    .bind(user_id)
+    .fetch_one(pool)
+    .await?;
+    Ok(exists)
+}
+
+fn check_not_ended(
+    ended: &mut broadcast::Receiver<String>,
+    caller_uid: Option<&str>,
+    deck_owner_id: Option<&str>,
+) -> AppResult<()> {
+    loop {
+        match ended.try_recv() {
+            Ok(gone) => {
+                if caller_uid == Some(gone.as_str()) {
+                    return Err(AppError::Unauthorized);
+                }
+                if deck_owner_id == Some(gone.as_str()) {
+                    return Err(AppError::NotFound("deck"));
+                }
+            }
+            Err(broadcast::error::TryRecvError::Empty | broadcast::error::TryRecvError::Closed) => {
+                return Ok(());
+            }
+            Err(broadcast::error::TryRecvError::Lagged(_)) => {
+                return Err(AppError::Conflict("Please try again.".into()));
+            }
+        }
+    }
+}
+
 async fn create_room(
     State(st): State<AppState>,
     MaybeUser(user): MaybeUser,
@@ -289,6 +344,7 @@ async fn create_room(
         .filter(|s| !s.is_empty())
         .or_else(|| user.as_ref().map(|u| clean_short_text(&u.display_name, 48)).filter(|s| !s.is_empty()));
 
+    let mut ended = st.tabletop.ended.subscribe();
     let is_commander = format == "commander";
     let mut unknown = Vec::new();
     let loaded_deck = if req.source.has_any() {
@@ -298,6 +354,23 @@ async fn create_room(
     } else {
         None
     };
+    #[cfg(test)]
+    if loaded_deck.is_some() {
+        st.tabletop.pause_after_deck_load().await;
+    }
+
+    let deck_owner_id = loaded_deck.as_ref().and_then(|d| d.deck_owner_id.clone());
+    if let Some(ref u) = uid
+        && !ensure_account_live(&st.pool, u).await?
+    {
+        return Err(AppError::Unauthorized);
+    }
+    if let Some(ref owner) = deck_owner_id
+        && Some(owner.as_str()) != uid.as_deref()
+        && !ensure_account_live(&st.pool, owner).await?
+    {
+        return Err(AppError::NotFound("deck"));
+    }
 
     st.tabletop.sweep_expired();
     let creator_key = uid.clone().unwrap_or_else(|| format!("ip:{}", address_key(addr.0)));
@@ -330,6 +403,7 @@ async fn create_room(
     let cam_token = room.seats[0].cam_token.clone();
 
     let mut rooms = st.tabletop.rooms.lock().unwrap();
+    check_not_ended(&mut ended, uid.as_deref(), deck_owner_id.as_deref())?;
     if rooms.len() >= MAX_ROOMS {
         return Err(AppError::Conflict("Too many active tabletop rooms right now. Try again shortly.".into()));
     }
@@ -438,6 +512,7 @@ async fn load_deck(
         room.format.clone()
     };
 
+    let mut ended = st.tabletop.ended.subscribe();
     let deck = cards::load_deck_for_seat(
         &st.pool,
         user.as_ref().map(|u| u.id.as_str()),
@@ -445,10 +520,30 @@ async fn load_deck(
         room_format == "commander",
     )
     .await?;
+    #[cfg(test)]
+    st.tabletop.pause_after_deck_load().await;
+
+    if let Some(ref u) = user
+        && !ensure_account_live(&st.pool, &u.id).await?
+    {
+        return Err(AppError::Unauthorized);
+    }
+    if let Some(ref owner) = deck.deck_owner_id
+        && Some(owner.as_str()) != user.as_ref().map(|u| u.id.as_str())
+        && !ensure_account_live(&st.pool, owner).await?
+    {
+        return Err(AppError::NotFound("deck"));
+    }
+
     let deck_name = deck.deck_name.clone();
     let unknown = deck.unknown.clone();
 
     let mut rooms = st.tabletop.rooms.lock().unwrap();
+    check_not_ended(
+        &mut ended,
+        user.as_ref().map(|u| u.id.as_str()),
+        deck.deck_owner_id.as_deref(),
+    )?;
     let room = rooms.get_mut(&id).ok_or(AppError::NotFound("tabletop room"))?;
     let next_id = &mut room.next_instance_id;
     let seat = room.seats.get_mut(req.seat).ok_or(AppError::NotFound("seat"))?;
@@ -576,20 +671,17 @@ async fn connect_ws(
     Query(q): Query<WsQuery>,
     ws: WebSocketUpgrade,
 ) -> AppResult<Response> {
-    let ended = st.tabletop.ended.subscribe();
-    if let Some(u) = &user {
-        let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NULL)")
-            .bind(&u.id)
-            .fetch_one(&st.pool)
-            .await?;
-        if !exists {
-            return Err(AppError::Unauthorized);
-        }
+    let mut ended = st.tabletop.ended.subscribe();
+    if let Some(u) = &user
+        && !ensure_account_live(&st.pool, &u.id).await?
+    {
+        return Err(AppError::Unauthorized);
     }
 
     st.tabletop.sweep_expired();
     let role = {
         let mut rooms = st.tabletop.rooms.lock().unwrap();
+        check_not_ended(&mut ended, user.as_ref().map(|u| u.id.as_str()), None)?;
         let room = rooms.get_mut(&id).ok_or(AppError::NotFound("tabletop room"))?;
         if q.role == "camera" {
             let s = q.seat.ok_or_else(|| AppError::bad("missing seat for camera"))?;

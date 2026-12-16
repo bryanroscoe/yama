@@ -243,6 +243,7 @@ impl SeatState {
 
     /// Clear all deck cards, metadata, and private priors while preserving seat identity/claims.
     pub fn clear_deck(&mut self) {
+        self.mode = SeatMode::Video;
         self.deck_owner_id = None;
         self.deck_id = None;
         self.deck_version_id = None;
