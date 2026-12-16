@@ -40,6 +40,12 @@ describe("narrowing MPC Autofill's images", () => {
     expect(narrows(img, "c21 showcase")).toBe(false);
     expect(narrows({ name: "Proxy the Gathering - Color Corrected", source: "DrDolathan Cardbacks", tags: [] }, "Proxy: The Gathering")).toBe(true);
     expect(narrows({ name: "Proxy the Gathering - Color Corrected", source: "DrDolathan Cardbacks", tags: [] }, "“Proxy: The Gathering.”")).toBe(true);
+    expect(narrows({ name: "Proxy the Gathering - Color Corrected", source: "DrDolathan Cardbacks", tags: [] }, "‘Proxy: The Gathering.’")).toBe(true);
+    expect(narrows({ name: "Urza’s Saga", source: "M", tags: [] }, "Urza's Saga")).toBe(true);
+    expect(narrows({ name: "Urza's Saga", source: "M", tags: [] }, "Urza’s Saga")).toBe(true);
+    expect(narrows({ name: "Card v1.2", source: "M", tags: [] }, "v1.2")).toBe(true);
+    expect(narrows({ name: "Card v12", source: "M", tags: [] }, "v1.2")).toBe(false);
+    expect(narrows({ name: "Card 2", source: "M", tags: [] }, "Card 2.")).toBe(true);
   });
 });
 
