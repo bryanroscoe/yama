@@ -50,7 +50,7 @@ describe("tabletop video scan", () => {
     };
 
     const fractions: number[] = [];
-    const fakeExtract = vi.fn((_src, dims, dx, dy, opts) => {
+    const fakeExtract = vi.fn((_src, dims, _dx, _dy, opts) => {
       fractions.push(opts?.boxFraction ?? 0);
       return {
         image: { data: new Uint8ClampedArray(16), width: 2, height: 2 },
@@ -64,7 +64,6 @@ describe("tabletop video scan", () => {
           videoWidth: dims.videoWidth,
           videoHeight: dims.videoHeight,
         },
-        previewDataUrl: opts?.includePreview ? "data:image/jpeg;base64,abc" : null,
       };
     });
 
@@ -76,7 +75,7 @@ describe("tabletop video scan", () => {
     expect(fractions).toEqual([0.45, 0.78]);
     expect(out.candidates).toHaveLength(1);
     expect(out.candidates[0]!.name).toBe("Lightning Bolt");
-    expect(out.preview).toBe("data:image/jpeg;base64,abc");
+    expect("preview" in out).toBe(false);
     expect(out.quad).toHaveLength(4);
   });
 });

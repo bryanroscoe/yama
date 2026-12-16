@@ -90,5 +90,12 @@ describe("tabletop WebRTC mesh", () => {
     rtc.syncPeers([]);
     expect(pc.close).toHaveBeenCalledTimes(1);
     expect(ended).toEqual(["p1"]);
+
+    // Changing local peer id on reconnect closes stale peers.
+    rtc.syncPeers(["p3"]);
+    const pc2 = FakePeerConnection.instances[1]!;
+    rtc.configure("p9", [{ urls: "stun:stun.l.google.com:19302" }]);
+    expect(pc2.close).toHaveBeenCalledTimes(1);
+    expect(ended).toEqual(["p1", "p3"]);
   });
 });

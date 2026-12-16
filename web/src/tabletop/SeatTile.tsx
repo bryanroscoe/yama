@@ -53,6 +53,7 @@ export function SeatTile({
   onUntapAll,
   onOpenZone,
   onOpenTokenDialog,
+  onVideoElement,
 }: {
   seat: SeatView;
   isMine: boolean;
@@ -84,22 +85,33 @@ export function SeatTile({
   onUntapAll: () => void;
   onOpenZone: (zone: "graveyard" | "exile" | "library") => void;
   onOpenTokenDialog: () => void;
+  onVideoElement?: (el: HTMLVideoElement | null) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const [boxSize, setBoxSize] = useState({ width: 0, height: 0, videoWidth: 0, videoHeight: 0 });
   const [containFit, setContainFit] = useState(false);
 
-  useEffect(() => {
-    const el = videoRef.current;
-    if (!el) return;
-    el.srcObject = videoStream ?? null;
-    if (videoStream) {
-      void el.play().catch(() => {});
-    }
-  }, [videoStream]);
+  const showVideo = !!videoStream;
+  const videoMounted = showVideo && seat.mode !== "digital";
+  const showDigital = seat.mode === "digital" || (!showVideo && seat.has_deck);
+  const fit = containFit ? "contain" : "cover";
 
   useEffect(() => {
+    const el = videoRef.current;
+    onVideoElement?.(videoMounted ? el : null);
+    if (!el) return;
+    el.srcObject = videoMounted ? (videoStream ?? null) : null;
+    if (videoMounted && videoStream) {
+      void el.play().catch(() => {});
+    }
+    return () => {
+      onVideoElement?.(null);
+    };
+  }, [videoStream, videoMounted, onVideoElement]);
+
+  useEffect(() => {
+    if (!videoMounted) return;
     const surface = surfaceRef.current;
     const vid = videoRef.current;
     if (!surface || typeof ResizeObserver === "undefined") return;
@@ -116,11 +128,7 @@ export function SeatTile({
     const ro = new ResizeObserver(update);
     ro.observe(surface);
     return () => ro.disconnect();
-  }, [videoStream]);
-
-  const showVideo = !!videoStream;
-  const showDigital = seat.mode === "digital" || (!showVideo && seat.has_deck);
-  const fit = containFit ? "contain" : "cover";
+  }, [videoStream, videoMounted]);
 
   const quadPoints =
     spotlightQuad && spotlightQuad.length === 4

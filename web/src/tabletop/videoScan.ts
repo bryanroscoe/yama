@@ -9,7 +9,6 @@ import type { AssistScanPayload, ScanCandidate } from "./types";
 export interface ExtractedCrop {
   image: RgbaImage;
   crop: CropWindow;
-  previewDataUrl: string | null;
 }
 
 export type ScanRecognizer = Pick<ArtRecognizer, "reset" | "locate" | "matchAt">;
@@ -20,7 +19,7 @@ export function extractClickCrop(
   dims: { videoWidth: number; videoHeight: number },
   dispX: number,
   dispY: number,
-  opts?: { rotated?: boolean; boxFraction?: number; outSize?: number; includePreview?: boolean },
+  opts?: { rotated?: boolean; boxFraction?: number; outSize?: number },
 ): ExtractedCrop {
   const crop = planClickCrop(dims.videoWidth, dims.videoHeight, dispX, dispY, opts);
   const canvas = document.createElement("canvas");
@@ -45,15 +44,7 @@ export function extractClickCrop(
     width: crop.outSize,
     height: crop.outSize,
   };
-  let previewDataUrl: string | null = null;
-  if (opts?.includePreview !== false) {
-    try {
-      previewDataUrl = canvas.toDataURL("image/jpeg", 0.72);
-    } catch {
-      previewDataUrl = null;
-    }
-  }
-  return { image, crop, previewDataUrl };
+  return { image, crop };
 }
 
 /** Map a recognizer's top matches onto server `resolve_scan` candidates. */
@@ -87,15 +78,12 @@ export async function identifyVideoClick(
   const extract = opts?.extract ?? extractClickCrop;
   const attempts = [0.45, 0.78];
 
-  let lastPreview: string | null = null;
   for (const boxFraction of attempts) {
     const first = extract(source, dims, dispX, dispY, {
       rotated: opts?.rotated,
       boxFraction,
       outSize: 480,
-      includePreview: boxFraction === attempts[0],
     });
-    if (first.previewDataUrl) lastPreview = first.previewDataUrl;
 
     recognizer.reset({ frames: false });
     const located = await recognizer.locate(first.image);
@@ -113,7 +101,6 @@ export async function identifyVideoClick(
       candidates: recognitionCandidates(rec.matches),
       quad,
       back: Boolean(rec.back),
-      preview: lastPreview,
     };
   }
 
@@ -121,7 +108,6 @@ export async function identifyVideoClick(
     candidates: [],
     quad: null,
     back: false,
-    preview: lastPreview,
   };
 }
 

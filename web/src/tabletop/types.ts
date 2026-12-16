@@ -1,6 +1,6 @@
 // Shared wire types for Tabletop rooms (`/play/tabletop` and `/api/tabletop`).
 
-export type SeatMode = "physical" | "digital";
+export type SeatMode = "video" | "digital";
 
 export type ZoneName = "hand" | "battlefield" | "graveyard" | "exile" | "command" | "library";
 
@@ -156,6 +156,17 @@ export interface LoadDeckRes {
   unknown?: string[];
 }
 
+export interface PublicPreconItem {
+  id: string;
+  name: string;
+  commanders: string[];
+  color_identity: string;
+}
+
+export interface PublicPreconList {
+  precons: PublicPreconItem[];
+}
+
 export interface ScanCandidate {
   scryfall_id?: string | null;
   name?: string | null;
@@ -180,7 +191,6 @@ export interface AssistScanPayload {
   candidates: ScanCandidate[];
   quad?: [number, number][] | null;
   back?: boolean;
-  preview?: string | null;
   error?: string | null;
 }
 

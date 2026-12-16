@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
-import { parseInviteInput, phoneCameraUrl, roomInviteUrl } from "./session";
+import { parseInviteInput, phoneCameraUrl, roomInviteUrl, tabletopWsUrl } from "./session";
 import { TabletopHome } from "./TabletopHome";
 import { SeatTile } from "./SeatTile";
 import { CardReader } from "./CardReader";
@@ -26,6 +26,9 @@ describe("Tabletop UI and session links", () => {
 
     const camUrl = phoneCameraUrl("https://yama.ing", "room-42", 1, "cam-xyz", "k-abc");
     expect(camUrl).toBe("https://yama.ing/play/tabletop/room-42/cam#seat=1&cam=cam-xyz&key=k-abc");
+
+    const wsNative = tabletopWsUrl("room-42", { role: "player", key: "k-abc", seat: 0 }, "https://yama.ing");
+    expect(wsNative).toBe("wss://yama.ing/api/tabletop/room-42/ws?role=player&key=k-abc&seat=0");
   });
 
   it("renders TabletopHome start and join flows", () => {

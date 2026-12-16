@@ -156,7 +156,7 @@ export function TabletopRoom() {
       quad?: [number, number][] | null,
       fallbackMsg?: string,
     ) => {
-      const res = await api<ResolveScanRes>(`/api/tabletop/${encodeURIComponent(id)}/scan`, {
+      const res = await api<ResolveScanRes>(`/api/tabletop/${encodeURIComponent(id)}/resolve-scan`, {
         method: "POST",
         json: {
           key: shareKey,
@@ -237,6 +237,8 @@ export function TabletopRoom() {
 
       ws.onclose = () => {
         if (!alive) return;
+        rtc.resetPeers();
+        setRemoteStreams({});
         setWsStatus("reconnecting");
         retryTimer = setTimeout(connect, retryMs);
         retryMs = Math.min(8000, Math.round(retryMs * 1.6));
@@ -264,6 +266,9 @@ export function TabletopRoom() {
               seatToken: msg.seat_token ?? latestSess?.seatToken,
               camToken: msg.cam_token ?? latestSess?.camToken,
             });
+          } else {
+            setMySeat(null);
+            stopAllLocalMedia();
           }
         } else if (msg.type === "credentials") {
           setMySeat(msg.seat);
@@ -271,6 +276,9 @@ export function TabletopRoom() {
           const nextCamToken = msg.cam_token ?? "";
           setSeatToken(nextSeatToken);
           setCamToken(nextCamToken);
+          if (msg.seat === null) {
+            stopAllLocalMedia();
+          }
           saveRoomSession(id, {
             key: shareKey,
             seat: msg.seat ?? undefined,
@@ -355,6 +363,19 @@ export function TabletopRoom() {
     sendWs({ type: "media_state", has_video: !!vt, has_audio: !!at });
   }, [sendWs]);
 
+  const stopAllLocalMedia = useCallback(() => {
+    videoTrackRef.current?.stop();
+    videoTrackRef.current = null;
+    audioTrackRef.current?.stop();
+    audioTrackRef.current = null;
+    localVideoElRef.current = null;
+    setLocalCamOn(false);
+    setLocalMicOn(false);
+    setLocalVideoStream(null);
+    void rtcRef.current?.setLocalTracks({ video: null, audio: null });
+    sendWs({ type: "media_state", has_video: false, has_audio: false });
+  }, [sendWs]);
+
   const toggleWebcam = useCallback(async () => {
     setNotice("");
     if (videoTrackRef.current) {
@@ -432,8 +453,15 @@ export function TabletopRoom() {
 
         const remoteVid = roomRef.current?.seats[seatIdx]?.video_peer_id;
         if (remoteVid && remoteVid !== myPeerId) {
-          const reqId = `req-${Date.now()}`;
+          const reqId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+          if (pendingAssistRef.current.size >= 16) {
+            const oldestKey = pendingAssistRef.current.keys().next().value;
+            if (oldestKey) pendingAssistRef.current.delete(oldestKey);
+          }
           pendingAssistRef.current.set(reqId, seatIdx);
+          setTimeout(() => {
+            pendingAssistRef.current.delete(reqId);
+          }, 8000);
           sendWs({ type: "assist_scan", target_seat: seatIdx, req_id: reqId, norm_x: pt.dispX, norm_y: pt.dispY });
         }
         setInspection({
@@ -456,7 +484,7 @@ export function TabletopRoom() {
     if (!q) return;
     setSearching(true);
     try {
-      const res = await api<ResolveScanRes>(`/api/tabletop/${encodeURIComponent(id)}/scan`, {
+      const res = await api<ResolveScanRes>(`/api/tabletop/${encodeURIComponent(id)}/resolve-scan`, {
         method: "POST",
         json: { key: shareKey, seat: inspection?.fromSeat ?? mySeat, query: q },
       });
@@ -534,7 +562,7 @@ export function TabletopRoom() {
           <ButtonLink size="small" to="/play/tabletop">Lobby</ButtonLink>
           <strong>Tabletop</strong>
           <StatusPill tone={wsStatus === "live" ? "good" : "warn"}>
-            Turn {room.turn} · {room.format}
+            Turn {room.turn}, {room.format}
           </StatusPill>
           {mySeatView && (
             <Button size="small" onClick={() => sendWs({ type: "pass_turn" })}>Pass turn</Button>
@@ -605,8 +633,9 @@ export function TabletopRoom() {
                   webcamOn={localCamOn}
                   onToggleRotate={() => sendWs({ type: "set_camera_rotated", rotated: !seat.camera_rotated })}
                   onToggleMode={() =>
-                    sendWs({ type: "set_mode", mode: seat.mode === "digital" ? "physical" : "digital" })
+                    sendWs({ type: "set_mode", mode: seat.mode === "digital" ? "video" : "digital" })
                   }
+                  onVideoElement={isMine ? (el) => { localVideoElRef.current = el; } : undefined}
                   onOpenDeckPicker={() => setDeckOpen(true)}
                   onRemoveMarker={(mid) => sendWs({ type: "marker_remove", id: mid })}
                   onSelectCard={(card) => {
@@ -762,7 +791,7 @@ export function TabletopRoom() {
       {zoneDialog && activeSeatObj && (
         <ZoneDialog
           open
-          title={`${activeSeatObj.name} · ${zoneDialog.zone}`}
+          title={`${activeSeatObj.name}: ${zoneDialog.zone}`}
           zone={zoneDialog.zone}
           isMine={zoneDialog.seat === mySeat}
           cards={zoneDialogCards}
@@ -791,10 +820,11 @@ export function TabletopRoom() {
         open={settingsOpen}
         room={room}
         mySeat={mySeatView}
-        onAddSeat={() => sendWs({ type: "claim_seat", seat: null })}
+        onAddSeat={() => sendWs({ type: "add_seat" })}
         onRenameSeat={(name) => sendWs({ type: "set_name", name })}
         onResetGame={(life) => sendWs({ type: "reset_game", starting_life: life })}
         onLeaveSeat={() => {
+          stopAllLocalMedia();
           sendWs({ type: "leave_seat" });
           setSettingsOpen(false);
         }}

@@ -83,15 +83,16 @@ export function clientToVideoPoint(
   const box = renderedVideoBox(rect.width, rect.height, videoWidth, videoHeight, fit);
   if (!box) return null;
 
+  const EPS = 1e-6;
   const localX = clientX - rect.left;
   const localY = clientY - rect.top;
-  if (localX < 0 || localY < 0 || localX > rect.width || localY > rect.height) {
+  if (localX < -EPS || localY < -EPS || localX > rect.width + EPS || localY > rect.height + EPS) {
     return null;
   }
 
   const u = (localX - box.drawLeft) / box.drawW;
   const v = (localY - box.drawTop) / box.drawH;
-  if (u < 0 || v < 0 || u > 1 || v > 1) {
+  if (u < -EPS || v < -EPS || u > 1 + EPS || v > 1 + EPS) {
     return null;
   }
 

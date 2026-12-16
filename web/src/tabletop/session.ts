@@ -1,4 +1,5 @@
 // URL hash, invite parsing, and per-tab credential persistence for Tabletop rooms.
+import { API_BASE } from "../api";
 
 export interface RoomSession {
   key: string;
@@ -104,14 +105,30 @@ export function parseInviteInput(input: string): { roomId: string; key: string }
   return null;
 }
 
-/** Build WebSocket URL from current browser origin + API path. */
-export function tabletopWsUrl(roomId: string, params: Record<string, string | number | undefined | null>): string {
+/** Build WebSocket URL from configured API base (`API_BASE` on native) or current origin. */
+export function tabletopWsUrl(
+  roomId: string,
+  params: Record<string, string | number | undefined | null>,
+  baseOverride?: string,
+): string {
+  const effectiveBase = baseOverride ?? API_BASE;
+  const base = new URL(effectiveBase || window.location.origin);
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== null && String(v) !== "") {
       qs.set(k, String(v));
     }
   }
-  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${window.location.host}/api/tabletop/${encodeURIComponent(roomId)}/ws?${qs.toString()}`;
+  if (effectiveBase && params.role !== "camera") {
+    try {
+      const tok = localStorage.getItem("yama.token");
+      if (tok && !qs.has("token")) {
+        qs.set("token", tok);
+      }
+    } catch {
+      // Ignore storage access errors.
+    }
+  }
+  const proto = base.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${base.host}/api/tabletop/${encodeURIComponent(roomId)}/ws?${qs.toString()}`;
 }

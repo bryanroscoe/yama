@@ -137,6 +137,7 @@ async fn hidden_information_is_redacted_per_seat_and_face_down() {
         &pool,
         Some(&alice),
         &DeckSource { deck_id: Some(deck_id), ..Default::default() },
+        true,
     )
     .await
     .unwrap();
@@ -239,6 +240,7 @@ async fn websocket_commands_handle_seating_webrtc_relay_tokens_and_sandbox() {
         &pool,
         None,
         &DeckSource { raw_list: Some("10 Forest\n2 Grizzly Bears\n".into()), ..Default::default() },
+        true,
     )
     .await
     .unwrap();
@@ -456,7 +458,100 @@ async fn guest_mode_off_forbids_unauthenticated_rooms_but_allows_phone_camera() 
         .await
         .unwrap();
     assert_eq!(cam_ws.status(), reqwest::StatusCode::SWITCHING_PROTOCOLS);
+    drop(cam_ws);
 
     server.abort();
     let _ = server.await;
+}
+
+#[tokio::test]
+async fn video_mode_resolve_scan_constructed_seating_and_reset_keep_commander() {
+    let (app, pool) = app().await;
+    seed_card(&pool, "o-cmd", "Kraum, Ludevic's Opus", "Legendary Creature", "normal").await;
+    seed_card(&pool, "o-sol", "Sol Ring", "Artifact", "normal").await;
+    seed_printing(&pool, "sid-sol", "o-sol", "Sol Ring", "Mark Tedin").await;
+
+    // 1. Default video mode & resolve-scan HTTP contract work cleanly together.
+    let (st, created) = send(
+        &app,
+        Method::POST,
+        "/api/tabletop",
+        None,
+        Some(json!({ "mode": "video", "raw_list": "1 Sol Ring\n10 Kraum, Ludevic's Opus\n", "format": "constructed" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{created}");
+    let id = created["id"].as_str().unwrap();
+    let key = created["share_key"].as_str().unwrap();
+
+    let (st, scan_res) = send(
+        &app,
+        Method::POST,
+        &format!("/api/tabletop/{id}/resolve-scan"),
+        None,
+        Some(json!({ "key": key, "seat": 0, "candidates": [{ "scryfall_id": "sid-sol", "name": "Sol Ring", "score": 0.9 }] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "{scan_res}");
+    assert_eq!(scan_res["best"]["card"]["oracle_id"], "o-sol");
+
+    // 2. Constructed format raw_list keeps singleton first line in library, not command zone.
+    let loaded_constructed = load_deck_for_seat(
+        &pool,
+        None,
+        &DeckSource { raw_list: Some("1 Sol Ring\n4 Kraum, Ludevic's Opus\n".into()), ..Default::default() },
+        false,
+    )
+    .await
+    .unwrap();
+    assert!(loaded_constructed.commanders.is_empty());
+    assert_eq!(loaded_constructed.main.len(), 5);
+
+    // 3. AddSeat opens seat without moving player; ClaimSeat releases old seat; ResetGame preserves commanders.
+    let hub = Arc::new(TabletopHub::default());
+    let (tx0, _rx0) = mpsc::channel(64);
+    let mut room = Room::new("r-reset".into(), None, "guest".into(), "commander".into(), 40, 1, Some("Pat".into()));
+    let cmd_deck = load_deck_for_seat(
+        &pool,
+        None,
+        &DeckSource { raw_list: Some("1 Kraum, Ludevic's Opus\n10 Sol Ring\n".into()), ..Default::default() },
+        true,
+    )
+    .await
+    .unwrap();
+    room.seats[0].load_deck(cmd_deck, SeatMode::Digital, &mut room.next_instance_id);
+    let cmd_id = room.seats[0].command_zone[0].id;
+    room.seats[0].move_card(cmd_id, Zone::Command, Zone::Battlefield, false, Some(0.5), Some(0.5), None).unwrap();
+    room.peers.push(PeerConn {
+        peer_id: "p1".into(),
+        user_id: None,
+        display_name: "Pat".into(),
+        role: PeerRole::Player { seat: Some(0) },
+        has_video: false,
+        has_audio: false,
+        tx: tx0.clone(),
+    });
+    hub.rooms.lock().unwrap().insert("r-reset".into(), room);
+
+    handle_text(&hub, &pool, "r-reset", "p1", &tx0, r#"{"type":"reset_game","starting_life":30}"#).await;
+    handle_text(&hub, &pool, "r-reset", "p1", &tx0, r#"{"type":"add_seat"}"#).await;
+    {
+        let rooms = hub.rooms.lock().unwrap();
+        let r = rooms.get("r-reset").unwrap();
+        assert_eq!(r.seats.len(), 2);
+        assert!(!r.seats[1].claimed);
+        assert_eq!(r.seats[0].command_zone.len(), 1);
+        assert_eq!(r.seats[0].command_zone[0].id, cmd_id);
+        assert!(r.seats[0].battlefield.is_empty());
+        assert_eq!(r.seats[0].life, 30);
+    }
+
+    handle_text(&hub, &pool, "r-reset", "p1", &tx0, r#"{"type":"claim_seat","seat":1}"#).await;
+    {
+        let rooms = hub.rooms.lock().unwrap();
+        let r = rooms.get("r-reset").unwrap();
+        assert!(!r.seats[0].claimed);
+        assert!(r.seats[1].claimed);
+        assert_eq!(r.peers[0].role, PeerRole::Player { seat: Some(1) });
+    }
 }

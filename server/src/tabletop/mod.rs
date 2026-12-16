@@ -189,9 +189,10 @@ async fn create_room(
         .filter(|s| !s.is_empty())
         .or_else(|| user.as_ref().map(|u| clean_short_text(&u.display_name, 48)).filter(|s| !s.is_empty()));
 
+    let is_commander = format == "commander";
     let mut unknown = Vec::new();
     let loaded_deck = if req.source.has_any() {
-        let d = cards::load_deck_for_seat(&st.pool, uid.as_deref(), &req.source).await?;
+        let d = cards::load_deck_for_seat(&st.pool, uid.as_deref(), &req.source, is_commander).await?;
         unknown = d.unknown.clone();
         Some(d)
     } else {
@@ -323,7 +324,8 @@ async fn load_deck(
         return Err(AppError::bad("Choose a deck, precon, or paste a list."));
     }
 
-    {
+    st.tabletop.sweep_expired();
+    let room_format = {
         let rooms = st.tabletop.rooms.lock().unwrap();
         let room = rooms.get(&id).ok_or(AppError::NotFound("tabletop room"))?;
         if !room.has_access(user.as_ref().map(|u| u.id.as_str()), &req.key) {
@@ -333,9 +335,16 @@ async fn load_deck(
         if !seat.claimed || req.seat_token.is_empty() || seat.seat_token != req.seat_token {
             return Err(AppError::Forbidden("Take that seat first before loading a deck into it.".into()));
         }
-    }
+        room.format.clone()
+    };
 
-    let deck = cards::load_deck_for_seat(&st.pool, user.as_ref().map(|u| u.id.as_str()), &req.source).await?;
+    let deck = cards::load_deck_for_seat(
+        &st.pool,
+        user.as_ref().map(|u| u.id.as_str()),
+        &req.source,
+        room_format == "commander",
+    )
+    .await?;
     let deck_name = deck.deck_name.clone();
     let unknown = deck.unknown.clone();
 
@@ -375,6 +384,7 @@ async fn scan_bundle(
     if !user.as_ref().is_some_and(|u| u.is_admin) {
         st.limits.guest_search.check(&rate_key(user.as_ref(), &addr))?;
     }
+    st.tabletop.sweep_expired();
     {
         let rooms = st.tabletop.rooms.lock().unwrap();
         let room = rooms.get(&id).ok_or(AppError::NotFound("tabletop room"))?;
@@ -414,6 +424,7 @@ async fn resolve_scan(
     if !user.as_ref().is_some_and(|u| u.is_admin) {
         st.limits.tabletop_scans.check(&rate_key(user.as_ref(), &addr))?;
     }
+    st.tabletop.sweep_expired();
     let seat_oracles: Option<HashSet<String>> = {
         let rooms = st.tabletop.rooms.lock().unwrap();
         let room = rooms.get(&id).ok_or(AppError::NotFound("tabletop room"))?;
@@ -462,6 +473,7 @@ async fn connect_ws(
         }
     }
 
+    st.tabletop.sweep_expired();
     let role = {
         let rooms = st.tabletop.rooms.lock().unwrap();
         let room = rooms.get(&id).ok_or(AppError::NotFound("tabletop room"))?;

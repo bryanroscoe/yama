@@ -72,4 +72,14 @@ describe("tabletop video coordinates", () => {
     expect(pctX).toBeCloseTo(0, 5);
     expect(pctY).toBeCloseTo(50, 5);
   });
+
+  it("accepts exact-top cover edge clicks with floating-point tolerance", () => {
+    const rect = { left: 10, top: 20, width: 300, height: 185 };
+    const topEdge = clientToVideoPoint(160, 20, rect, 1280, 720, false, "cover");
+    expect(topEdge).not.toBeNull();
+    expect(topEdge!.dispY).toBe(0);
+    const botEdge = clientToVideoPoint(160, 205, rect, 1280, 720, false, "cover");
+    expect(botEdge).not.toBeNull();
+    expect(botEdge!.dispY).toBe(1);
+  });
 });

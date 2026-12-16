@@ -3,8 +3,8 @@
 use super::TabletopHub;
 use super::cards::{CardSnap, clean_short_text, lookup_card_snap};
 use super::state::{
-    MAX_BATTLEFIELD_PER_SEAT, MAX_MARKERS_PER_SEAT, MAX_PEERS_PER_ROOM, MAX_WS_BYTES, MatMarker, PEER_QUEUE,
-    PeerConn, PeerRole, Room, SpotlightEntry, Zone, now_ms, short_token,
+    MAX_BATTLEFIELD_PER_SEAT, MAX_MARKERS_PER_SEAT, MAX_PEERS_PER_ROOM, MAX_SEATS, MAX_WS_BYTES, MatMarker, PEER_QUEUE,
+    PeerConn, PeerRole, Room, SeatState, SpotlightEntry, Zone, now_ms, short_token,
 };
 use crate::cards::rulings_for;
 use axum::extract::ws::{Message, WebSocket};
@@ -48,6 +48,7 @@ enum ClientMsg {
         seat: Option<usize>,
         name: Option<String>,
     },
+    AddSeat,
     LeaveSeat,
     SetName {
         name: String,
@@ -449,7 +450,19 @@ async fn handle_command(
             let Some(peer_idx) = room.peers.iter().position(|p| p.peer_id == peer_id) else {
                 return;
             };
-            if !matches!(room.peers[peer_idx].role, PeerRole::Player { .. }) {
+            let prev_seat = match room.peers[peer_idx].role {
+                PeerRole::Player { seat: s } => s,
+                PeerRole::Camera { .. } => return,
+            };
+            if let Some(prev) = prev_seat
+                && seat == Some(prev)
+            {
+                return;
+            }
+            if let Some(want) = seat
+                && room.seats.get(want).is_some_and(|s| s.claimed)
+            {
+                let _ = tx.try_send(serde_json::json!({ "type": "notice", "error": "Seat could not be claimed." }).to_string());
                 return;
             }
             let uid = room.peers[peer_idx].user_id.clone();
@@ -459,7 +472,19 @@ async fn handle_command(
                 let _ = tx.try_send(serde_json::json!({ "type": "notice", "error": "Seat could not be claimed." }).to_string());
                 return;
             };
-            room.peers[peer_idx].role = PeerRole::Player { seat: Some(idx) };
+            if let Some(prev) = prev_seat {
+                if let Some(old_seat) = room.seats.get_mut(prev) {
+                    old_seat.claimed = false;
+                    old_seat.user_id = None;
+                    old_seat.seat_token = short_token();
+                    old_seat.cam_token = short_token();
+                    old_seat.name = format!("Seat {}", prev + 1);
+                }
+                room.peers.retain(|p| !matches!(p.role, PeerRole::Camera { seat: cs } if cs == prev));
+            }
+            if let Some(peer) = room.peers.iter_mut().find(|p| p.peer_id == peer_id) {
+                peer.role = PeerRole::Player { seat: Some(idx) };
+            }
             let _ = tx.try_send(
                 serde_json::json!({
                     "type": "credentials",
@@ -471,6 +496,15 @@ async fn handle_command(
             );
             let who = room.seats[idx].name.clone();
             room.push_log(format!("{who} joined Seat {}", idx + 1));
+            room.broadcast_state();
+        }
+        ClientMsg::AddSeat => {
+            if player_seat(room, peer_id).is_none() || room.seats.len() >= MAX_SEATS {
+                return;
+            }
+            let idx = room.seats.len();
+            room.seats.push(SeatState::new(idx, room.starting_life, false));
+            room.push_log(format!("Opened Seat {}", idx + 1));
             room.broadcast_state();
         }
         ClientMsg::LeaveSeat => {
@@ -743,12 +777,25 @@ async fn handle_command(
                 seat.markers.clear();
                 // Return digital cards back to command zone / library and draw 7.
                 let mut pool_cards = Vec::new();
-                pool_cards.append(&mut seat.hand);
-                pool_cards.append(&mut seat.graveyard);
-                pool_cards.append(&mut seat.exile);
+                for inst in seat.hand.drain(..).chain(seat.graveyard.drain(..)).chain(seat.exile.drain(..)) {
+                    if seat.commander_ids.contains(&inst.id) {
+                        if !seat.command_zone.iter().any(|c| c.id == inst.id) {
+                            seat.command_zone.push(inst);
+                        }
+                    } else {
+                        pool_cards.push(inst);
+                    }
+                }
                 for bf in seat.battlefield.drain(..) {
                     if !bf.is_token {
-                        pool_cards.push(super::state::CardInstance { id: bf.id, card: bf.card, is_token: false });
+                        let inst = super::state::CardInstance { id: bf.id, card: bf.card, is_token: false };
+                        if seat.commander_ids.contains(&inst.id) {
+                            if !seat.command_zone.iter().any(|c| c.id == inst.id) {
+                                seat.command_zone.push(inst);
+                            }
+                        } else {
+                            pool_cards.push(inst);
+                        }
                     }
                 }
                 if !pool_cards.is_empty() || !seat.library.is_empty() {

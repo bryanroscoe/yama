@@ -14,9 +14,8 @@ import {
   Pips,
   Segmented,
 } from "../components/ui";
-import type { PreconList } from "../lab/api";
 import { parseInviteInput, saveRoomSession } from "./session";
-import type { CreateRoomRes, SeatMode } from "./types";
+import type { CreateRoomRes, PublicPreconList, SeatMode } from "./types";
 import "./tabletop.css";
 
 type FormatChoice = "commander" | "constructed" | "limited";
@@ -35,7 +34,7 @@ export function TabletopHome() {
 
   const [playerName, setPlayerName] = useState("");
   const [format, setFormat] = useState<FormatChoice>("commander");
-  const [mode, setMode] = useState<SeatMode>(navState?.startDeckId ? "digital" : "physical");
+  const [mode, setMode] = useState<SeatMode>(navState?.startDeckId ? "digital" : "video");
   const [sourceKind, setSourceKind] = useState<DeckSourceKind>(navState?.startDeckId ? "mine" : signedIn ? "mine" : "none");
   const [selectedDeckId, setSelectedDeckId] = useState<string>(navState?.startDeckId ?? "");
   const [selectedPreconId, setSelectedPreconId] = useState<string>("");
@@ -68,8 +67,8 @@ export function TabletopHome() {
   });
 
   const precons = useQuery({
-    queryKey: ["lab", "precons"],
-    queryFn: ({ signal }) => api<PreconList>("/api/precons", { signal }),
+    queryKey: ["public-precons"],
+    queryFn: ({ signal }) => api<PublicPreconList>("/api/public/precons", { signal }),
     enabled: sourceKind === "precon",
     staleTime: 5 * 60_000,
   });
@@ -158,7 +157,7 @@ export function TabletopHome() {
               options={[
                 ["commander", "Commander (40)"],
                 ["constructed", "Constructed (20)"],
-                ["limited", "Limited (40)"],
+                ["limited", "Limited (20)"],
               ]}
             />
           </div>
@@ -180,7 +179,7 @@ export function TabletopHome() {
                 value={mode}
                 onChange={(m) => setMode(m)}
                 options={[
-                  ["physical", "Camera mat"],
+                  ["video", "Camera mat"],
                   ["digital", "Digital board"],
                 ]}
               />

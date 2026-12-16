@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 
-pub const MAX_ROOMS: usize = 128;
-pub const MAX_ROOMS_PER_CREATOR: usize = 8;
+pub const MAX_ROOMS: usize = 64;
+pub const MAX_ROOMS_PER_CREATOR: usize = 4;
 pub const MAX_SEATS: usize = 6;
 pub const MAX_PEERS_PER_ROOM: usize = 24;
 pub const MAX_MARKERS_PER_SEAT: usize = 40;
@@ -18,7 +18,7 @@ pub const MAX_SPOTLIGHT: usize = 40;
 pub const MAX_LOG_ENTRIES: usize = 120;
 pub const MAX_WS_BYTES: usize = 64 * 1024;
 pub const PEER_QUEUE: usize = 64;
-pub const ROOM_IDLE_TTL: Duration = Duration::from_secs(2 * 3600);
+pub const ROOM_IDLE_TTL: Duration = Duration::from_secs(3 * 3600);
 pub const ROOM_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 
 pub fn short_token() -> String {
@@ -50,6 +50,7 @@ fn shuffle_vec<T>(items: &mut [T]) {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SeatMode {
+    #[serde(alias = "physical")]
     Video,
     Digital,
 }
@@ -189,6 +190,7 @@ pub struct SeatState {
     pub color_identity: String,
     /// Server-only: never serialized to any peer so private deck lists stay private.
     pub private_oracles: HashSet<String>,
+    pub commander_ids: HashSet<u64>,
     pub library: Vec<CardInstance>,
     pub hand: Vec<CardInstance>,
     pub command_zone: Vec<CardInstance>,
@@ -224,6 +226,7 @@ impl SeatState {
             commander_artist: None,
             color_identity: String::new(),
             private_oracles: HashSet::new(),
+            commander_ids: HashSet::new(),
             library: Vec::new(),
             hand: Vec::new(),
             command_zone: Vec::new(),
@@ -244,6 +247,7 @@ impl SeatState {
         self.commander_artist = deck.commander_artist;
         self.color_identity = deck.color_identity;
         self.private_oracles = deck.private_oracles;
+        self.commander_ids.clear();
         self.mode = mode;
 
         self.library.clear();
@@ -259,6 +263,7 @@ impl SeatState {
         for card in deck.commanders {
             let id = *next_id;
             *next_id += 1;
+            self.commander_ids.insert(id);
             self.command_zone.push(CardInstance { id, card, is_token: false });
         }
         for card in deck.main {

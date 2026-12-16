@@ -12,9 +12,8 @@ import {
   Pips,
   Segmented,
 } from "../components/ui";
-import type { PreconList } from "../lab/api";
 import { QrCode } from "./QrCode";
-import type { CardInstance, CardSnap, RoomView, SeatMode, SeatView, ZoneName } from "./types";
+import type { CardInstance, CardSnap, PublicPreconList, RoomView, SeatMode, SeatView, ZoneName } from "./types";
 
 export function InviteDialog({
   open,
@@ -65,7 +64,7 @@ export function PhoneCamDialog({
 }) {
   if (!open) return null;
   return (
-    <Dialog title={`Phone camera · ${seatName}`} onClose={onClose}>
+    <Dialog title={`Phone camera: ${seatName}`} onClose={onClose}>
       <div className="tt-qr-panel">
         <p className="small dim">
           {connected
@@ -110,8 +109,8 @@ export function LoadDeckDialog({
   });
 
   const precons = useQuery({
-    queryKey: ["lab", "precons"],
-    queryFn: ({ signal }) => api<PreconList>("/api/precons", { signal }),
+    queryKey: ["public-precons"],
+    queryFn: ({ signal }) => api<PublicPreconList>("/api/public/precons", { signal }),
     enabled: open && tab === "precon",
     staleTime: 5 * 60_000,
   });
@@ -164,7 +163,7 @@ export function LoadDeckDialog({
             onChange={(m) => setMode(m)}
             options={[
               ["digital", "Digital board"],
-              ["physical", "Camera + prior"],
+              ["video", "Camera + prior"],
             ]}
           />
         </div>

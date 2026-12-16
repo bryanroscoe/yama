@@ -44,8 +44,18 @@ export class TabletopRtc {
   }
 
   configure(localPeerId: string, iceServers: RTCIceServer[]) {
+    if (this.localPeerId && this.localPeerId !== localPeerId) {
+      this.resetPeers();
+    }
     this.localPeerId = localPeerId;
     if (iceServers.length > 0) this.iceServers = iceServers;
+  }
+
+  /** Close all active peer connections while keeping the manager reusable across WS reconnects. */
+  resetPeers() {
+    for (const peerId of [...this.peers.keys()]) {
+      this.dropPeer(peerId);
+    }
   }
 
   async setLocalTracks(tracks: { video: MediaStreamTrack | null; audio: MediaStreamTrack | null }) {

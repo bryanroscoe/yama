@@ -109,6 +109,8 @@ export function TabletopPhoneCam() {
     }
 
     let alive = true;
+    let retryMs = 1000;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
     if (creds.key) {
       void api<RoomInfoRes>(`/api/tabletop/${encodeURIComponent(id)}?key=${encodeURIComponent(creds.key)}`)
         .then((info) => {
@@ -129,85 +131,95 @@ export function TabletopPhoneCam() {
     }, { iceServers: iceRef.current, receiveOnlyAudio: true });
     rtcRef.current = rtc;
 
-    const wsUrl = tabletopWsUrl(id, {
-      role: "camera",
-      seat: creds.seat,
-      cam: creds.cam,
-    });
-    const ws = new WebSocket(wsUrl);
-    wsRef.current = ws;
-
-    ws.onopen = () => {
+    const connect = () => {
       if (!alive) return;
-      setWsState("live");
-      const hasVid = !!streamRef.current?.getVideoTracks().length;
-      sendWs({ type: "media_state", has_video: hasVid, has_audio: false });
-    };
+      const wsUrl = tabletopWsUrl(id, {
+        role: "camera",
+        seat: creds.seat,
+        cam: creds.cam,
+      });
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
 
-    ws.onerror = () => {
-      if (alive) setWsState("error");
-    };
+      ws.onopen = () => {
+        if (!alive) return;
+        retryMs = 1000;
+        setWsState("live");
+        const hasVid = !!streamRef.current?.getVideoTracks().length;
+        sendWs({ type: "media_state", has_video: hasVid, has_audio: false });
+      };
 
-    ws.onclose = () => {
-      if (alive) setWsState("error");
-    };
+      ws.onerror = () => {
+        if (alive) setWsState("error");
+      };
 
-    ws.onmessage = (ev) => {
-      let msg: ServerWsMsg;
-      try {
-        msg = JSON.parse(String(ev.data)) as ServerWsMsg;
-      } catch {
-        return;
-      }
-      if (msg.type === "welcome") {
-        rtc.configure(msg.peer_id, iceRef.current);
-        const vt = streamRef.current?.getVideoTracks()[0] ?? null;
-        void rtc.setLocalTracks({ video: vt, audio: null });
-      } else if (msg.type === "state") {
-        setRoom(msg.room);
-        const viewerPeers = msg.room.peers
-          .filter((p) => p.kind === "player")
-          .map((p) => p.peer_id);
-        rtc.syncPeers(viewerPeers);
-      } else if (msg.type === "rtc_sdp") {
-        void rtc.handleSdp(msg.from, msg.description);
-      } else if (msg.type === "rtc_ice") {
-        void rtc.handleIce(msg.from, msg.candidate);
-      } else if (msg.type === "assist_scan" && videoRef.current && videoRef.current.videoWidth > 0) {
-        void loader
-          .ensureLoaded()
-          .then((rec) =>
-            identifyVideoClick(
-              rec,
-              videoRef.current!,
-              { videoWidth: videoRef.current!.videoWidth, videoHeight: videoRef.current!.videoHeight },
-              msg.norm_x,
-              msg.norm_y,
-              { rotated: rotatedRef.current },
-            ),
-          )
-          .then((res) => {
-            setLastAssist(res.candidates[0]?.name ? `Identified ${res.candidates[0].name}` : "Scan requested");
-            sendWs({ type: "assist_scan_result", to: msg.from, req_id: msg.req_id, result: res });
-          })
-          .catch((e) => {
-            sendWs({
-              type: "assist_scan_result",
-              to: msg.from,
-              req_id: msg.req_id,
-              result: { candidates: [], error: errorMessage(e) },
+      ws.onclose = () => {
+        if (!alive) return;
+        rtc.resetPeers();
+        setWsState("error");
+        retryTimer = setTimeout(connect, retryMs);
+        retryMs = Math.min(8000, Math.round(retryMs * 1.6));
+      };
+
+      ws.onmessage = (ev) => {
+        let msg: ServerWsMsg;
+        try {
+          msg = JSON.parse(String(ev.data)) as ServerWsMsg;
+        } catch {
+          return;
+        }
+        if (msg.type === "welcome") {
+          rtc.configure(msg.peer_id, iceRef.current);
+          const vt = streamRef.current?.getVideoTracks()[0] ?? null;
+          void rtc.setLocalTracks({ video: vt, audio: null });
+        } else if (msg.type === "state") {
+          setRoom(msg.room);
+          const viewerPeers = msg.room.peers
+            .filter((p) => p.kind === "player")
+            .map((p) => p.peer_id);
+          rtc.syncPeers(viewerPeers);
+        } else if (msg.type === "rtc_sdp") {
+          void rtc.handleSdp(msg.from, msg.description);
+        } else if (msg.type === "rtc_ice") {
+          void rtc.handleIce(msg.from, msg.candidate);
+        } else if (msg.type === "assist_scan" && videoRef.current && videoRef.current.videoWidth > 0) {
+          void loader
+            .ensureLoaded()
+            .then((rec) =>
+              identifyVideoClick(
+                rec,
+                videoRef.current!,
+                { videoWidth: videoRef.current!.videoWidth, videoHeight: videoRef.current!.videoHeight },
+                msg.norm_x,
+                msg.norm_y,
+                { rotated: rotatedRef.current },
+              ),
+            )
+            .then((res) => {
+              setLastAssist(res.candidates[0]?.name ? `Identified ${res.candidates[0].name}` : "Scan requested");
+              sendWs({ type: "assist_scan_result", to: msg.from, req_id: msg.req_id, result: res });
+            })
+            .catch((e) => {
+              sendWs({
+                type: "assist_scan_result",
+                to: msg.from,
+                req_id: msg.req_id,
+                result: { candidates: [], error: errorMessage(e) },
+              });
             });
-          });
-      } else if (msg.type === "notice") {
-        setError(msg.error);
-      }
+        } else if (msg.type === "notice") {
+          setError(msg.error);
+        }
+      };
     };
 
+    connect();
     void startCamera(true);
 
     return () => {
       alive = false;
-      ws.close();
+      clearTimeout(retryTimer);
+      wsRef.current?.close();
       rtc.close();
       streamRef.current?.getTracks().forEach((t) => t.stop());
       loader.dispose();
@@ -224,7 +236,7 @@ export function TabletopPhoneCam() {
     <main className="tt-phone-cam">
       <header className="tt-between">
         <div className="tt-row">
-          <strong>{seatInfo ? `${seatInfo.name} · Camera` : "Phone camera"}</strong>
+          <strong>{seatInfo ? `${seatInfo.name} camera` : "Phone camera"}</strong>
           <StatusPill tone={wsState === "live" && camActive ? "good" : wsState === "error" ? "bad" : "warn"}>
             {wsState === "live" && camActive ? "Streaming" : wsState === "error" ? "Disconnected" : "Starting…"}
           </StatusPill>

@@ -170,7 +170,12 @@ pub async fn lookup_card_snap(pool: &SqlitePool, oracle_id: &str) -> AppResult<C
         .ok_or(AppError::NotFound("card"))
 }
 
-pub async fn load_deck_for_seat(pool: &SqlitePool, caller_user_id: Option<&str>, src: &DeckSource) -> AppResult<LoadedSeatDeck> {
+pub async fn load_deck_for_seat(
+    pool: &SqlitePool,
+    caller_user_id: Option<&str>,
+    src: &DeckSource,
+    is_commander_format: bool,
+) -> AppResult<LoadedSeatDeck> {
     let (deck_id, deck_version_id, mut deck_name, deck_cards, precon_identity, unknown) =
         if let Some(did) = src.deck_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             #[derive(sqlx::FromRow)]
@@ -244,7 +249,7 @@ pub async fn load_deck_for_seat(pool: &SqlitePool, caller_user_id: Option<&str>,
             if raw.len() > MAX_RAW_LIST_BYTES {
                 return Err(AppError::bad("That deck list is too large."));
             }
-            let lines = crate::decks::capped_lines(crate::decks::parse_list(raw, true))?;
+            let lines = crate::decks::capped_lines(crate::decks::parse_list(raw, is_commander_format))?;
             let parsed = crate::decks::resolve(pool, lines).await?;
             let label = src
                 .deck_name
