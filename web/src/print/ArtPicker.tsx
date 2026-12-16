@@ -55,8 +55,13 @@ function Choice({ image, name, chosen, onPick, facts, pills, onLook }: { image: 
 /** An MPC Autofill file's name without its extension: makers often put the set, artist or treatment in it. */
 const fileName = (name: string) => name.replace(/\.(png|jpe?g|webp)$/i, "").trim();
 
-/** Strip common search punctuation (like colons in "Proxy: The Gathering") so queries still match plain file names. */
-const cleanSearch = (s: string) => s.toLowerCase().replace(/[:;,!?"()[\]]+/g, " ");
+/** Strip common search punctuation (like colons, trailing periods and quotes in "Proxy: The Gathering") while keeping decimal numbers and normalizing apostrophes. */
+const cleanSearch = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[‘’]/g, "'")
+    .replace(/(?<=\d)\.(?!\d)|(?<!\d)\.|[:;,!?"“”()[\]]+/g, " ")
+    .replace(/(?<![a-z0-9])'+|'+(?![a-z0-9])/g, " ");
 
 /** Whether every word typed is in the image's file name, maker or tags. */
 export function narrows(img: Pick<MpcImage, "name" | "source" | "tags">, typed: string): boolean {
