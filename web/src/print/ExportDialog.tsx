@@ -33,6 +33,7 @@ import {
   backsTurned,
   upscaleFor,
   UPSCALE_WORDS,
+  type BackFit,
   type ImageRef,
   type PrintMode,
   type PrintProject,
@@ -50,6 +51,7 @@ import { listProfiles, logKey, profilesKey, projectsKey, putLog, type LogEntry, 
 import { customCardsKey, listCustomCards } from "./customApi";
 import { newLineId } from "./fill";
 import { FeedGuide } from "./FeedGuide";
+import { FrontScanPanel } from "./FrontScanPanel";
 import { getUpload } from "./images";
 import { buildPdf, calibrationPdf, buildZip, cutTemplate, cutTemplateDxfFile, cutTemplateStudio3File, cutTestPdf, fileName, studio3FileName, type Progress, type Report } from "./render";
 import { cutWords, ScmSteps } from "./ScmSteps";
@@ -243,6 +245,16 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   const all = paginate(project.cards, s, g);
   const sheets = all.length;
   const [mode, setMode] = useState<PrintMode>("fronts");
+  const [backOverride, setBackOverride] = useState<BackFit | null>(null);
+  const activeOverride =
+    mode === "backs" &&
+    backOverride &&
+    (backOverride.backRotate !== s.backRotate || backOverride.backOffsetX !== s.backOffsetX || backOverride.backOffsetY !== s.backOffsetY)
+      ? backOverride
+      : null;
+  const effectiveSettings = activeOverride ? { ...s, ...activeOverride } : s;
+  const effectiveProject = activeOverride ? { ...project, settings: effectiveSettings } : project;
+  const effectiveGrid = activeOverride ? grid(effectiveSettings) : g;
   const [range, setRange] = useState("");
   const [busy, setBusy] = useState<Progress | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -264,7 +276,8 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   const qc = useQueryClient();
   const mine = !!projectId && !!me.data;
   const profiles = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), enabled: mine, staleTime: 60_000 });
-  const problem = printProblem(g, mode);
+  const matchedProfile = matchingProfile(s, profiles.data?.profiles ?? []);
+  const problem = printProblem(effectiveGrid, mode);
   // Silhouette Card Maker's marks with no template for this paper and card: nothing would cut it (ScmNote says why).
   const noScmTemplate = s.registration === "scm" && "problem" in scmFor(s);
   const studio3Issue = s.registration !== "none" ? studio3Problem(s) : null;
@@ -447,6 +460,16 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           <input value={range} onChange={(e) => setRange(e.target.value)} placeholder={`1-${sheets}`} disabled={!!busy} />
         </Field>
       )}
+      {mode === "backs" && (
+        <FrontScanPanel
+          settings={s}
+          profileId={matchedProfile?.id ?? s.profileId}
+          override={backOverride}
+          onChange={setBackOverride}
+          selectedSheets={pages?.length ?? sheets}
+          disabled={!!busy}
+        />
+      )}
       {problem && (
         <p className="small">
           <StatusPill tone="warn">Check</StatusPill> {problem}
@@ -490,6 +513,12 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           {missing.length > 8 ? ` and ${missing.length - 8} more` : ""}. Choose one for each first.
         </p>
       )}
+      {activeOverride && (
+        <p className="small">
+          <StatusPill tone="good">One-time</StatusPill> Printing backs with Turn {activeOverride.backRotate}°, Right {activeOverride.backOffsetX} mm, Down{" "}
+          {activeOverride.backOffsetY} mm (saved profile unchanged).
+        </p>
+      )}
       {busy ? (
         <div className="pp-progress" role="status">
           <progress max={busy.total || 1} value={busy.done} aria-label={busy.label} />
@@ -503,14 +532,14 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           <Button
             variant="primary"
             disabled={!sheets || !pages?.length || missing.length > 0 || !!problem || underMarks.length > 0 || banded.length > 0 || lostUploads.length > 0 || lostCustomArt.length > 0 || noScmTemplate}
-            onClick={() => void run("Getting the pictures", (signal, onProgress) => buildPdf(project, mode, { pages: pages ?? undefined, signal, onProgress }), fileName({ name: project.name + suffix }, "pdf"), mode)}
+            onClick={() => void run("Getting the pictures", (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, signal, onProgress }), fileName({ name: project.name + suffix }, "pdf"), mode)}
           >
             Make the PDF
           </Button>
           <Button
             variant="outline"
             disabled={!sheets || !pages?.length || missing.length > 0 || !!problem || underMarks.length > 0 || banded.length > 0 || lostUploads.length > 0 || lostCustomArt.length > 0 || noScmTemplate}
-            onClick={() => void run("Getting the pictures", (signal, onProgress) => buildPdf(project, mode, { pages: pages ?? undefined, signal, onProgress }), fileName({ name: project.name + suffix }, "pdf"), mode, "open")}
+            onClick={() => void run("Getting the pictures", (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, signal, onProgress }), fileName({ name: project.name + suffix }, "pdf"), mode, "open")}
           >
             {canLocalMacPreview() ? "Open in Preview" : "Open PDF"}
           </Button>

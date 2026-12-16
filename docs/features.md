@@ -573,7 +573,13 @@ said instead of a switch that changed nothing.
   printer's own settings in your words; use one on a project, update it, or make it the default
   new projects start with.
 - **Print.** The PDF is made in the browser: fronts only, each sheet's fronts then its mirrored
-  backs (duplex), or the backs alone, all sheets or a range. MPC Autofill's images go in as they
+  backs (duplex), or the backs alone, all sheets or a range. Under `Backs only` (since 16 Dec 2026),
+  **One-time back adjustment (crooked front)** lets you drop a flatbed scan (PNG or JPEG, 200 dpi
+  recommended) of a front sheet that fed crooked — Yama reads the file's DPI, locks onto the
+  Silhouette registration marks in any orientation, shows an upright crosshair preview, optionally
+  subtracts a saved straight-front baseline to cancel scanner glass margin and normal front drift,
+  and fills temporary Turn / Right / Down values for that print alone (or you can type one-off
+  values by hand) without changing the project's saved settings, profile or calibration log. MPC Autofill's images go in as they
   are when nothing needs doing, clipped to the bleed; other pictures are redrawn: upscaled, colour
   changed, stamp painted out, bleed made. The dialog says beforehand how many pictures will be
   upscaled and how, and the PDF's rough size, and stops a print that would put a registration mark

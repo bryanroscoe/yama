@@ -1419,3 +1419,68 @@ button.pp-picker-current {
     width: min(1040px, 100%);
   }
 }
+
+/* One-time back alignment from a flatbed front scan inside ExportDialog. */
+.pp-front-scan {
+  display: grid;
+  gap: var(--s-2);
+}
+
+.pp-scan-drop {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: var(--s-3) var(--s-2);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-tile);
+  background: var(--raised);
+  cursor: pointer;
+  font-size: var(--t-label);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.pp-scan-drop:hover,
+.pp-scan-drop.is-over {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--raised));
+}
+
+.pp-scan-drop.is-disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.pp-scan-base-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1);
+}
+
+.pp-scan-dpi-row {
+  display: grid;
+  gap: var(--s-1);
+}
+
+.pp-scan-preview-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  align-items: flex-start;
+}
+
+.pp-scan-preview {
+  width: min(180px, 100%);
+  height: auto;
+  border-radius: var(--r-tile);
+  border: 1px solid var(--line);
+  background: #fff;
+  flex: 0 0 auto;
+}
+
+.pp-scan-summary {
+  display: grid;
+  gap: var(--s-1);
+  flex: 1 1 200px;
+  min-width: 0;
+}
