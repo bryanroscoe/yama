@@ -96,13 +96,16 @@ describe("Silhouette Studio .studio3 export", () => {
     expect(findAllBytes(doc, ES_MAT_HDR)).toHaveLength(0);
 
     // Copy #0 & #1: landscape Letter (279.4 × 215.9), sticky mat offset (12.70, 44.45), mark len 8.0518 mm (0.317 in).
-    for (const m of matPos.slice(0, 2)) {
+    const mediaPosS = findAllBytes(doc, hex("050000006d65646961"));
+    expect(mediaPosS).toHaveLength(3);
+    for (const [idx, m] of matPos.slice(0, 2).entries()) {
       const ps = m - 0x56;
       expect(dv.getFloat32(ps + 0x2e, true)).toBeCloseTo(279.4, 3);
       expect(dv.getFloat32(ps + 0x32, true)).toBeCloseTo(215.9, 3);
       expect(dv.getFloat32(ps + 0x4a, true)).toBeCloseTo(12.7, 3);
       expect(dv.getFloat32(ps + 0x4e, true)).toBeCloseTo(44.45, 3);
       expect(dv.getFloat32(ps + 0x22, true)).toBeCloseTo(8.0518, 3);
+      if (idx === 0) expect(doc[mediaPosS[0]! + 0xe2]).toBe(0); // Copy #0 portraitFlag = 0 (landscape)
     }
 
     // Tree count = layer + 8 shapes.
@@ -175,7 +178,9 @@ describe("Silhouette Studio .studio3 export", () => {
     const jvP = new DataView(secsP[4]!.buffer, secsP[4]!.byteOffset, secsP[4]!.byteLength);
     expect(jvP.getUint32(96 * 4, true)).toBe(0);
 
-    // Landscape Letter (8-card SCM sheet on Electrostatic 12x12 mat).
+    // Landscape Letter (8-card SCM sheet on Electrostatic 12x12 mat):
+    // Studio 5 forces width <= height on electrostatic_12x12, so landscape Letter writes a square
+    // `custom` 279.4 x 279.4 mm page with bottom inset 73.5076 mm in both PageSetup and Scene_regmarks.
     const s = scmLetter({ cutMat: "electrostatic" });
     const { pageW, pageH, trims } = sheetTrims(s);
     const esLand = cutTemplateStudio3(pageW, pageH, trims, studio3CornerRadius(s), studio3MarkLength(s), "electrostatic");
@@ -184,15 +189,70 @@ describe("Silhouette Studio .studio3 export", () => {
     const dvL = new DataView(docL.buffer, docL.byteOffset, docL.byteLength);
     const matPosL = findAllBytes(docL, ES_MAT_HDR);
     expect(matPosL).toHaveLength(3);
-    const ps0L = matPosL[0]! - 0x56;
-    expect(dvL.getFloat32(ps0L + 0x2e, true)).toBeCloseTo(279.4, 3);
-    expect(dvL.getFloat32(ps0L + 0x32, true)).toBeCloseTo(215.9, 3);
-    expect(dvL.getFloat32(ps0L + 0x4a, true)).toBeCloseTo(12.7, 3);
-    expect(dvL.getFloat32(ps0L + 0x4e, true)).toBeCloseTo(40.55, 3);
-    expect(xorDecode(secsL[6]!).startsWith("TG12\x03FN0\x03")).toBe(true);
+    expect(findAllAscii(docL, "constant:letter")).toHaveLength(0);
+    expect(findAllAscii(docL, "custom")).toHaveLength(2);
+    const mediaTag = hex("050000006d65646961");
+    const mediaPosL = findAllBytes(docL, mediaTag);
+    expect(mediaPosL).toHaveLength(3);
+    for (const [idx, m] of matPosL.slice(0, 2).entries()) {
+      const ps = m - 0x56;
+      const media = mediaPosL[idx]!;
+      expect(dvL.getUint32(ps + 1, true)).toBe(542); // 523 + 28 (ES mat) - 9 (custom vs constant:letter)
+      if (idx === 1) expect(dvL.getUint32(ps - 4, true)).toBe(893); // 874 + 28 - 9
+      expect(dvL.getFloat32(ps + 0x12, true)).toBeCloseTo(10.0076, 3);
+      expect(dvL.getFloat32(ps + 0x16, true)).toBeCloseTo(73.5076, 3);
+      expect(dvL.getFloat32(ps + 0x2e, true)).toBeCloseTo(279.4, 3);
+      expect(dvL.getFloat32(ps + 0x32, true)).toBeCloseTo(279.4, 3);
+      expect(dvL.getFloat32(ps + 0x4a, true)).toBeCloseTo(12.7, 3);
+      expect(dvL.getFloat32(ps + 0x4e, true)).toBeCloseTo(8.8, 3);
+      // Scene_regmarks defn_absolute (media + 0x0e), defn_media (media + 0x38), defn_xywh (media + 0x4d), and cutBorder (media - 0x08).
+      expect(dvL.getFloat32(media - 0x08, true)).toBeCloseTo(269.4, 3);
+      expect(dvL.getFloat32(media - 0x04, true)).toBeCloseTo(205.9, 3);
+      expect(dvL.getFloat32(media + 0x0e, true)).toBeCloseTo(10.0076, 3);
+      expect(dvL.getFloat32(media + 0x12, true)).toBeCloseTo(10.0076, 3);
+      expect(dvL.getFloat32(media + 0x16, true)).toBeCloseTo(269.3924, 3);
+      expect(dvL.getFloat32(media + 0x1a, true)).toBeCloseTo(205.8924, 3);
+      expect(dvL.getFloat32(media + 0x38, true)).toBeCloseTo(10.0076, 3);
+      expect(dvL.getFloat32(media + 0x3c, true)).toBeCloseTo(10.0076, 3);
+      expect(dvL.getFloat32(media + 0x40, true)).toBeCloseTo(10.0076, 3);
+      expect(dvL.getFloat32(media + 0x44, true)).toBeCloseTo(73.5076, 3);
+      expect(dvL.getFloat32(media + 0x4d, true)).toBeCloseTo(10.0076, 3);
+      expect(dvL.getFloat32(media + 0x51, true)).toBeCloseTo(10.0076, 3);
+      expect(dvL.getFloat32(media + 0x55, true)).toBeCloseTo(259.3848, 3);
+      expect(dvL.getFloat32(media + 0x59, true)).toBeCloseTo(195.8848, 3);
+      expect(docL[media + 0xe2]).toBe(1);
+    }
+    // Copy #2 (auto:auto) stays 545 / outer2 721 with ES landscape insets [27.6076, 98.9076].
+    const ps2L = matPosL[2]! - 0x56;
+    expect(dvL.getUint32(ps2L + 1, true)).toBe(545);
+    expect(dvL.getUint32(ps2L - 8, true)).toBe(721);
+    expect(dvL.getFloat32(ps2L + 0x12, true)).toBeCloseTo(27.6076, 3);
+    expect(dvL.getFloat32(ps2L + 0x16, true)).toBeCloseTo(98.9076, 3);
+    // DOC_LEN and TREE_LEN reflect +19 head shift (+28 ES mat - 9 custom paper) and +6 shapes.
+    expect(dvL.getUint32(0x0e, true)).toBe(9862 + 6 * 0x4d1 + 28 - 9);
+    expect(dvL.getUint32(0x3c6 + 19, true)).toBe(3814 + 6 * 0x4d1);
+    // Polygon inch->mm transform uses virtualH (279.4) and inchNodes round-trip cleanly to mmNodes / trims[0].y.
+    const firstPolyL = 0x66c + 19;
+    expect(dvL.getFloat32(firstPolyL + 0x325 + 5 * 4, true)).toBeCloseTo(279.4, 3);
+    const firstNodeInY = dvL.getFloat32(firstPolyL + 0x1cd + 9, true);
+    const firstNodeMmY = dvL.getFloat32(firstPolyL + 0x37c, true);
+    expect(firstNodeInY * 25.4 + 279.4).toBeCloseTo(firstNodeMmY, 3);
+    expect(firstNodeMmY).toBeCloseTo(trims[0]!.y, 3);
+    const sendL = xorDecode(secsL[6]!);
+    expect(sendL.startsWith("TG12\x03FN0\x03")).toBe(true);
+    expect(sendL).toContain("TB123,3918,5188,118,118\x03");
     expect(new DataView(secsL[4]!.buffer, secsL[4]!.byteOffset, secsL[4]!.byteLength).getUint32(96 * 4, true)).toBe(0);
-    // Total doc size grows by 3*28 (mats) + 6*0x4d1 (6 extra cards beyond template's 2).
-    expect(docL.length).toBe(12373 + 3 * 28 + 6 * 0x4d1);
+    // Total doc size grows by 3*28 (mats) - 2*9 (custom paper in Copy #0/#1) + 6*0x4d1 (6 extra cards).
+    expect(docL.length).toBe(12373 + 3 * 28 - 2 * 9 + 6 * 0x4d1);
+
+    // Square page on Electrostatic mat is treated as portrait (width <= height): stays constant:letter with 10.0076 mm insets.
+    const esSquare = cutTemplateStudio3(250, 250, [{ x: 20, y: 20, w: 63, h: 88 }], 3, 5, "electrostatic");
+    const docSq = readSections(esSquare)[0]!;
+    const dvSq = new DataView(docSq.buffer, docSq.byteOffset, docSq.byteLength);
+    expect(findAllAscii(docSq, "constant:letter")).toHaveLength(2);
+    const ps0Sq = findAllBytes(docSq, ES_MAT_HDR)[0]! - 0x56;
+    expect(dvSq.getFloat32(ps0Sq + 0x16, true)).toBeCloseTo(10.0076, 3);
+    expect(docSq[findAllBytes(docSq, mediaTag)[0]! + 0xe2]).toBe(1);
   });
 
   it("shifts GPGL paths when cutShiftX / cutShiftY are applied", () => {
@@ -214,7 +274,7 @@ describe("Silhouette Studio .studio3 export", () => {
       const { pageW, pageH, trims } = sheetTrims(s);
       const doc = readSections(cutTemplateStudio3(pageW, pageH, trims, 3, studio3MarkLength(s), mat))[0]!;
       const dv = new DataView(doc.buffer, doc.byteOffset, doc.byteLength);
-      const shift = mat === "electrostatic" ? 28 : 0;
+      const shift = mat === "electrostatic" ? 28 - 9 : 0; // ES landscape swaps constant:letter -> custom (-9)
       const treeCount = dv.getUint32(0x3ca + shift, true);
       expect(treeCount).toBe(1 + trims.length);
       // Shape records start at POLY_AT (0x66c) + shift.

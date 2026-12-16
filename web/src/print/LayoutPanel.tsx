@@ -494,6 +494,9 @@ function CutMatAndFiles({ settings: s, set, project, slots }: { settings: PrintS
         <p className="small dim">
           Ready for CAMEO 5 with 3 marks and the {s.cutMat === "electrostatic" ? "Electrostatic 12 × 12 in Mat" : "Standard 12 × 12 in mat"} — opens in Silhouette Studio Free
           Edition.
+          {s.cutMat === "electrostatic" && pageW > pageH
+            ? " Uses an 11 × 11 in custom page with a 73.5 mm bottom mark inset (Studio 5 locks the Electrostatic Mat to portrait); align your landscape sheet to the top-left of the page outline."
+            : ""}
         </p>
       )}
       <fieldset className="pp-cut">
