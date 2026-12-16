@@ -104,6 +104,7 @@ export function TabletopRoom() {
   const rtcRef = useRef<TabletopRtc | null>(null);
   const videoTrackRef = useRef<MediaStreamTrack | null>(null);
   const audioTrackRef = useRef<MediaStreamTrack | null>(null);
+  const mediaGenRef = useRef(0);
   const roomRef = useRef<RoomView | null>(null);
   const mySeatRef = useRef<number | null>(mySeat);
   const pendingAssistRef = useRef<Map<string, number>>(new Map());
@@ -307,6 +308,9 @@ export function TabletopRoom() {
             });
           }, 1800);
         } else if (msg.type === "assist_scan_result") {
+          if (!pendingAssistRef.current.has(msg.req_id)) {
+            return;
+          }
           const seatIdx = pendingAssistRef.current.get(msg.req_id) ?? null;
           pendingAssistRef.current.delete(msg.req_id);
           setScanning(false);
@@ -347,9 +351,10 @@ export function TabletopRoom() {
     };
   }, [id, roomInfo, loadError, shareKey, loader, resolveCandidates, sendWs]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Stop local webcam / mic tracks cleanly when unmounting.
+  // Stop local webcam / mic tracks cleanly and invalidate pending capture prompts on unmount.
   useEffect(() => {
     return () => {
+      mediaGenRef.current += 1;
       videoTrackRef.current?.stop();
       audioTrackRef.current?.stop();
     };
@@ -364,6 +369,7 @@ export function TabletopRoom() {
   }, [sendWs]);
 
   const stopAllLocalMedia = useCallback(() => {
+    mediaGenRef.current += 1;
     videoTrackRef.current?.stop();
     videoTrackRef.current = null;
     audioTrackRef.current?.stop();
@@ -379,41 +385,57 @@ export function TabletopRoom() {
   const toggleWebcam = useCallback(async () => {
     setNotice("");
     if (videoTrackRef.current) {
+      mediaGenRef.current += 1;
       videoTrackRef.current.stop();
       videoTrackRef.current = null;
       setLocalCamOn(false);
       await syncLocalMedia();
       return;
     }
+    const gen = ++mediaGenRef.current;
     try {
       const s = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false,
       });
+      if (mediaGenRef.current !== gen || mySeatRef.current === null) {
+        s.getTracks().forEach((t) => t.stop());
+        return;
+      }
       videoTrackRef.current = s.getVideoTracks()[0] ?? null;
       setLocalCamOn(!!videoTrackRef.current);
       await syncLocalMedia();
     } catch (e) {
-      setNotice(errorMessage(e));
+      if (mediaGenRef.current === gen && mySeatRef.current !== null) {
+        setNotice(errorMessage(e));
+      }
     }
   }, [syncLocalMedia]);
 
   const toggleMic = useCallback(async () => {
     setNotice("");
     if (audioTrackRef.current) {
+      mediaGenRef.current += 1;
       audioTrackRef.current.stop();
       audioTrackRef.current = null;
       setLocalMicOn(false);
       await syncLocalMedia();
       return;
     }
+    const gen = ++mediaGenRef.current;
     try {
       const s = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      if (mediaGenRef.current !== gen || mySeatRef.current === null) {
+        s.getTracks().forEach((t) => t.stop());
+        return;
+      }
       audioTrackRef.current = s.getAudioTracks()[0] ?? null;
       setLocalMicOn(!!audioTrackRef.current);
       await syncLocalMedia();
     } catch (e) {
-      setNotice(errorMessage(e));
+      if (mediaGenRef.current === gen && mySeatRef.current !== null) {
+        setNotice(errorMessage(e));
+      }
     }
   }, [syncLocalMedia]);
 
@@ -615,6 +637,7 @@ export function TabletopRoom() {
                 <SeatTile
                   key={seat.seat}
                   seat={seat}
+                  isCommander={room.format === "commander"}
                   isMine={isMine}
                   isActive={room.active_seat === seat.seat}
                   canClaim={mySeat === null}
@@ -627,6 +650,7 @@ export function TabletopRoom() {
                   onToggleMute={() => setMutedSeats((prev) => ({ ...prev, [seat.seat]: !prev[seat.seat] }))}
                   onClaim={() => sendWs({ type: "claim_seat", seat: seat.seat })}
                   onLifeDelta={(delta) => sendWs({ type: "life_delta", target_seat: seat.seat, delta })}
+                  onCounterDelta={(kind, delta) => sendWs({ type: "counter_delta", target_seat: seat.seat, kind, delta })}
                   onVideoClick={(s, vid, pt) => void handleVideoClick(s, vid, pt)}
                   onOpenPhoneQr={() => setPhoneQrOpen(true)}
                   onToggleWebcam={() => void toggleWebcam()}

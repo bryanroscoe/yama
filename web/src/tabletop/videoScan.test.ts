@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { identifyVideoClick, recognitionCandidates, type ScanRecognizer } from "./videoScan";
+import { createRoomRecognizerLoader, identifyVideoClick, recognitionCandidates, type ScanRecognizer } from "./videoScan";
 
 describe("tabletop video scan", () => {
   it("converts top art matches into scan candidates", () => {
@@ -77,5 +77,21 @@ describe("tabletop video scan", () => {
     expect(out.candidates[0]!.name).toBe("Lightning Bolt");
     expect("preview" in out).toBe(false);
     expect(out.quad).toHaveLength(4);
+  });
+
+  it("deduplicates concurrent recognizer loads without acquiring an outer Web Lock", async () => {
+    const fetchInfo = vi.fn(async () => ({ bundle: "v1" }) as never);
+    const fakeRecognizer = { dispose: vi.fn() } as never;
+    const loadImpl = vi.fn(async () => {
+      await Promise.resolve();
+      return fakeRecognizer;
+    });
+    const loader = createRoomRecognizerLoader(fetchInfo, loadImpl as never);
+
+    const [a, b] = await Promise.all([loader.ensureLoaded(), loader.ensureLoaded()]);
+    expect(a).toBe(fakeRecognizer);
+    expect(b).toBe(fakeRecognizer);
+    expect(fetchInfo).toHaveBeenCalledTimes(1);
+    expect(loadImpl).toHaveBeenCalledTimes(1);
   });
 });

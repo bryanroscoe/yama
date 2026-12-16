@@ -238,6 +238,11 @@ impl SeatState {
         }
     }
 
+    /// Fully reset a vacated seat so the next player never inherits cards, life, or decklist priors.
+    pub fn release(&mut self, starting_life: i64) {
+        *self = Self::new(self.seat, starting_life, false);
+    }
+
     pub fn load_deck(&mut self, deck: LoadedSeatDeck, mode: SeatMode, next_id: &mut u64) {
         self.deck_id = deck.deck_id;
         self.deck_version_id = deck.deck_version_id;

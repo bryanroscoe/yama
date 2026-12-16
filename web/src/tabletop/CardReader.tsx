@@ -205,8 +205,6 @@ export function CardReader({
                       card: entry.card,
                       rulings: entry.rulings,
                       score: 1,
-                      in_seat_deck: false,
-                      matched_seat_deck: false,
                     })
                   }
                 >

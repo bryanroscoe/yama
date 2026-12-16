@@ -24,6 +24,7 @@ function MediaAudioPlayer({ stream, muted }: { stream: MediaStream | undefined; 
 
 export function SeatTile({
   seat,
+  isCommander = false,
   isMine,
   isActive,
   canClaim,
@@ -36,6 +37,7 @@ export function SeatTile({
   onToggleMute,
   onClaim,
   onLifeDelta,
+  onCounterDelta,
   onVideoClick,
   onOpenPhoneQr,
   onToggleWebcam,
@@ -56,6 +58,7 @@ export function SeatTile({
   onVideoElement,
 }: {
   seat: SeatView;
+  isCommander?: boolean;
   isMine: boolean;
   isActive: boolean;
   canClaim: boolean;
@@ -68,6 +71,7 @@ export function SeatTile({
   onToggleMute: () => void;
   onClaim: () => void;
   onLifeDelta: (delta: number) => void;
+  onCounterDelta: (kind: "poison" | "tax", delta: number) => void;
   onVideoClick: (seatIndex: number, video: HTMLVideoElement, pt: NormalizedVideoPoint) => void;
   onOpenPhoneQr: () => void;
   onToggleWebcam: () => void;
@@ -189,6 +193,26 @@ export function SeatTile({
         </div>
 
         <div className="tt-row">
+          {seat.claimed && (
+            <div className="tt-row" role="group" aria-label={`${seat.name} counters`}>
+              <Button size="small" aria-label={`Subtract 1 poison from ${seat.name}`} onClick={() => onCounterDelta("poison", -1)}>
+                P-
+              </Button>
+              <Button size="small" aria-label={`Add 1 poison to ${seat.name}`} onClick={() => onCounterDelta("poison", 1)}>
+                P+
+              </Button>
+              {(isCommander || seat.commander_tax > 0) && (
+                <>
+                  <Button size="small" aria-label={`Subtract 2 commander tax from ${seat.name}`} onClick={() => onCounterDelta("tax", -2)}>
+                    Tax-
+                  </Button>
+                  <Button size="small" aria-label={`Add 2 commander tax to ${seat.name}`} onClick={() => onCounterDelta("tax", 2)}>
+                    Tax+
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
           <div className="tt-life-box" role="group" aria-label={`${seat.name} life total`}>
             {seat.claimed && (
               <>

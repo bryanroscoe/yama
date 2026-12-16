@@ -199,8 +199,9 @@ async fn resolve_scan_prefers_seat_deck_without_leaking_decklist() {
     .unwrap();
     let best = best.unwrap();
     assert_eq!(best.card.oracle_id, "o-mine");
-    assert!(best.in_seat_deck);
-    assert!(best.matched_seat_deck);
+    let serialized = serde_json::to_string(&best).unwrap();
+    assert!(!serialized.contains("in_seat_deck"));
+    assert!(!serialized.contains("matched_seat_deck"));
     assert_eq!(best.card.artist.as_deref(), Some("Christopher Moeller"));
     assert_eq!(matches.len(), 2);
 
@@ -521,7 +522,8 @@ async fn video_mode_resolve_scan_constructed_seating_and_reset_keep_commander() 
     .unwrap();
     room.seats[0].load_deck(cmd_deck, SeatMode::Digital, &mut room.next_instance_id);
     let cmd_id = room.seats[0].command_zone[0].id;
-    room.seats[0].move_card(cmd_id, Zone::Command, Zone::Battlefield, false, Some(0.5), Some(0.5), None).unwrap();
+    // Tucking the commander into the library must still return it to command zone on reset.
+    room.seats[0].move_card(cmd_id, Zone::Command, Zone::Library, true, None, None, None).unwrap();
     room.peers.push(PeerConn {
         peer_id: "p1".into(),
         user_id: None,
@@ -542,16 +544,34 @@ async fn video_mode_resolve_scan_constructed_seating_and_reset_keep_commander() 
         assert!(!r.seats[1].claimed);
         assert_eq!(r.seats[0].command_zone.len(), 1);
         assert_eq!(r.seats[0].command_zone[0].id, cmd_id);
+        assert!(!r.seats[0].library.iter().any(|c| c.id == cmd_id));
         assert!(r.seats[0].battlefield.is_empty());
         assert_eq!(r.seats[0].life, 30);
     }
 
+    // Moving seats wipes the old seat's hand, library, and decklist prior completely.
     handle_text(&hub, &pool, "r-reset", "p1", &tx0, r#"{"type":"claim_seat","seat":1}"#).await;
     {
         let rooms = hub.rooms.lock().unwrap();
         let r = rooms.get("r-reset").unwrap();
         assert!(!r.seats[0].claimed);
+        assert!(r.seats[0].hand.is_empty());
+        assert!(r.seats[0].library.is_empty());
+        assert!(r.seats[0].command_zone.is_empty());
+        assert!(r.seats[0].private_oracles.is_empty());
         assert!(r.seats[1].claimed);
         assert_eq!(r.peers[0].role, PeerRole::Player { seat: Some(1) });
     }
+
+    // sweep_expired notifies ended sockets when purging an expired room.
+    let mut expired_rx = hub.ended.subscribe();
+    {
+        let mut rooms = hub.rooms.lock().unwrap();
+        let r = rooms.get_mut("r-reset").unwrap();
+        r.peers.clear();
+        r.last_active = std::time::Instant::now() - std::time::Duration::from_secs(4 * 3600);
+    }
+    hub.sweep_expired();
+    assert!(!hub.rooms.lock().unwrap().contains_key("r-reset"));
+    assert_eq!(expired_rx.try_recv().unwrap(), room_end("r-reset"));
 }

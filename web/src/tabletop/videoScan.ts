@@ -1,7 +1,7 @@
 // Client-side card detection and art embedding on a clicked point in a live video feed.
 // Uses Yama's existing scanner (`ArtRecognizer`) without sending video frames over the server.
 
-import { loadArtRecognizer, oneLoadAtATime, type ArtRecognizer, type BundleInfo, type LoadState } from "../scanner/artClient";
+import { loadArtRecognizer, type ArtRecognizer, type BundleInfo, type LoadState } from "../scanner/artClient";
 import type { RgbaImage } from "../scanner/types";
 import { cropQuadToDispNorm, planClickCrop, type CropWindow } from "./coords";
 import type { AssistScanPayload, ScanCandidate } from "./types";
@@ -111,25 +111,35 @@ export async function identifyVideoClick(
   };
 }
 
-/** Shared singleton loader for Tabletop's client-side recognizer using room bundle info. */
-export function createRoomRecognizerLoader(fetchBundleInfo: () => Promise<BundleInfo>) {
+/** Shared singleton loader for Tabletop's client-side recognizer using room bundle info.
+ *  Note: `loadArtRecognizer` acquires the internal `"yama-art-recognizer"` Web Lock itself,
+ *  so this loader only deduplicates concurrent callers in-memory via a shared promise. */
+export function createRoomRecognizerLoader(
+  fetchBundleInfo: () => Promise<BundleInfo>,
+  loadImpl: typeof loadArtRecognizer = loadArtRecognizer,
+) {
   let cached: ArtRecognizer | null = null;
+  let inflight: Promise<ArtRecognizer> | null = null;
 
   const ensureLoaded = async (onState?: (s: LoadState) => void): Promise<ArtRecognizer> => {
     if (cached) return cached;
-    return oneLoadAtATime(async () => {
-      if (cached) return cached;
+    if (inflight) return inflight;
+    inflight = (async () => {
       const info = await fetchBundleInfo();
-      const rec = await loadArtRecognizer(onState, { info });
+      const rec = await loadImpl(onState, { info });
       if (!rec) {
         throw new Error("Card recognition bundle is not loaded on this server yet.");
       }
       cached = rec;
       return rec;
+    })().finally(() => {
+      inflight = null;
     });
+    return inflight;
   };
 
   const dispose = () => {
+    inflight = null;
     cached?.dispose();
     cached = null;
   };

@@ -341,8 +341,6 @@ pub struct ResolvedCard {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scryfall_id: Option<String>,
     pub score: f32,
-    pub in_seat_deck: bool,
-    pub matched_seat_deck: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rulings: Option<Vec<Ruling>>,
 }
@@ -397,16 +395,11 @@ pub async fn resolve_scan(
         let mut matches: Vec<ResolvedCard> = rows
             .into_iter()
             .enumerate()
-            .map(|(i, card)| {
-                let in_seat_deck = seat_oracles.is_some_and(|set| set.contains(&card.oracle_id));
-                ResolvedCard {
-                    card,
-                    scryfall_id: None,
-                    score: if i == 0 { 1.0 } else { 0.9 },
-                    in_seat_deck,
-                    matched_seat_deck: false,
-                    rulings: None,
-                }
+            .map(|(i, card)| ResolvedCard {
+                card,
+                scryfall_id: None,
+                score: if i == 0 { 1.0 } else { 0.9 },
+                rulings: None,
             })
             .collect();
         if let Some(first) = matches.first_mut() && rulings_loaded {
@@ -458,7 +451,7 @@ pub async fn resolve_scan(
     let oracle_ids: Vec<&str> = entries.iter().map(|(oid, ..)| oid.as_str()).collect();
     let snaps = load_snaps_by_oracle(pool, &oracle_ids).await?;
 
-    let mut resolved: Vec<ResolvedCard> = Vec::new();
+    let mut scored: Vec<(ResolvedCard, bool)> = Vec::new();
     let mut seen = HashSet::new();
     for (oid, sid, pa, score) in entries {
         if !seen.insert(oid.clone()) {
@@ -482,37 +475,37 @@ pub async fn resolve_scan(
             }
         }
         let in_seat_deck = seat_oracles.is_some_and(|set| set.contains(&card.oracle_id));
-        resolved.push(ResolvedCard {
-            card,
-            scryfall_id: sid,
-            score,
+        scored.push((
+            ResolvedCard {
+                card,
+                scryfall_id: sid,
+                score,
+                rulings: None,
+            },
             in_seat_deck,
-            matched_seat_deck: false,
-            rulings: None,
-        });
+        ));
     }
 
-    resolved.sort_by(|a, b| b.score.total_cmp(&a.score));
+    scored.sort_by(|a, b| b.0.score.total_cmp(&a.0.score));
 
-    // Private deck-prior tie-breaker: when scanning a seat that chose a Yama deck, promote a
-    // close-scoring match that is actually in that seat's deck without ever revealing the list.
-    if let Some(top_score) = resolved.first().map(|r| r.score) {
-        if let Some(prior_idx) = resolved
+    // Private deck-prior tie-breaker kept server-side: promote a close-scoring match in that
+    // seat's deck without ever exposing deck membership fields in responses.
+    if let Some(top_score) = scored.first().map(|(r, _)| r.score) {
+        if let Some(prior_idx) = scored
             .iter()
             .enumerate()
-            .filter(|(_, r)| r.in_seat_deck && r.score >= DECK_PRIOR_MIN_SCORE && (top_score - r.score) <= DECK_PRIOR_MAX_GAP)
-            .max_by(|(_, a), (_, b)| a.score.total_cmp(&b.score))
+            .filter(|(_, (r, in_deck))| *in_deck && r.score >= DECK_PRIOR_MIN_SCORE && (top_score - r.score) <= DECK_PRIOR_MAX_GAP)
+            .max_by(|(_, (a, _)), (_, (b, _))| a.score.total_cmp(&b.score))
             .map(|(idx, _)| idx)
         {
             if prior_idx != 0 {
-                let promoted = resolved.remove(prior_idx);
-                resolved.insert(0, promoted);
-            }
-            if let Some(first) = resolved.first_mut() {
-                first.matched_seat_deck = true;
+                let promoted = scored.remove(prior_idx);
+                scored.insert(0, promoted);
             }
         }
     }
+
+    let mut resolved: Vec<ResolvedCard> = scored.into_iter().map(|(r, _)| r).collect();
 
     if let Some(first) = resolved.first_mut() && rulings_loaded {
         first.rulings = Some(crate::cards::rulings_for(pool, &first.card.oracle_id).await?);

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { api, type DeckSummary } from "../api";
+import { api, errorMessage, type DeckSummary } from "../api";
 import { useMe } from "../auth";
 import {
   ActionBar,
@@ -8,6 +8,7 @@ import {
   CardThumb,
   CopyButton,
   Dialog,
+  ErrorText,
   Field,
   Pips,
   Segmented,
@@ -100,6 +101,7 @@ export function LoadDeckDialog({
   const [preconSearch, setPreconSearch] = useState("");
   const [rawList, setRawList] = useState("");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
   const myDecks = useQuery({
     queryKey: ["decks"],
@@ -125,10 +127,13 @@ export function LoadDeckDialog({
   if (!open) return null;
 
   async function pick(payload: { deck_id?: string; precon_id?: string; raw_list?: string }) {
+    setError("");
     setBusy(true);
     try {
       await onLoad({ ...payload, mode });
       onClose();
+    } catch (e) {
+      setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -137,6 +142,7 @@ export function LoadDeckDialog({
   return (
     <Dialog title="Load a deck into your seat" onClose={onClose}>
       <div className="tt-stack">
+        {error && <ErrorText error={error} />}
         <div className="tt-between">
           <Segmented
             label="Deck source"

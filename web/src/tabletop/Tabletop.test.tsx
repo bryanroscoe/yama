@@ -81,6 +81,7 @@ describe("Tabletop UI and session links", () => {
         onToggleMute={() => {}}
         onClaim={() => {}}
         onLifeDelta={() => {}}
+        onCounterDelta={() => {}}
         onVideoClick={() => {}}
         onOpenPhoneQr={() => {}}
         onToggleWebcam={() => {}}

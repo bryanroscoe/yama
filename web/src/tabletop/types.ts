@@ -178,8 +178,6 @@ export interface ResolvedCard {
   scryfall_id?: string;
   rulings?: CardRuling[];
   score: number;
-  in_seat_deck: boolean;
-  matched_seat_deck: boolean;
 }
 
 export interface ResolveScanRes {

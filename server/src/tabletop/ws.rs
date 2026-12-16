@@ -473,12 +473,9 @@ async fn handle_command(
                 return;
             };
             if let Some(prev) = prev_seat {
+                let starting = room.starting_life;
                 if let Some(old_seat) = room.seats.get_mut(prev) {
-                    old_seat.claimed = false;
-                    old_seat.user_id = None;
-                    old_seat.seat_token = short_token();
-                    old_seat.cam_token = short_token();
-                    old_seat.name = format!("Seat {}", prev + 1);
+                    old_seat.release(starting);
                 }
                 room.peers.retain(|p| !matches!(p.role, PeerRole::Camera { seat: cs } if cs == prev));
             }
@@ -514,12 +511,9 @@ async fn handle_command(
             let PeerRole::Player { seat: Some(s) } = room.peers[peer_idx].role else {
                 return;
             };
+            let starting = room.starting_life;
             if let Some(seat) = room.seats.get_mut(s) {
-                seat.claimed = false;
-                seat.user_id = None;
-                seat.seat_token = short_token();
-                seat.cam_token = short_token();
-                seat.name = format!("Seat {}", s + 1);
+                seat.release(starting);
             }
             room.peers[peer_idx].role = PeerRole::Player { seat: None };
             room.peers.retain(|p| !matches!(p.role, PeerRole::Camera { seat } if seat == s));
@@ -777,7 +771,13 @@ async fn handle_command(
                 seat.markers.clear();
                 // Return digital cards back to command zone / library and draw 7.
                 let mut pool_cards = Vec::new();
-                for inst in seat.hand.drain(..).chain(seat.graveyard.drain(..)).chain(seat.exile.drain(..)) {
+                for inst in seat
+                    .library
+                    .drain(..)
+                    .chain(seat.hand.drain(..))
+                    .chain(seat.graveyard.drain(..))
+                    .chain(seat.exile.drain(..))
+                {
                     if seat.commander_ids.contains(&inst.id) {
                         if !seat.command_zone.iter().any(|c| c.id == inst.id) {
                             seat.command_zone.push(inst);
@@ -798,7 +798,7 @@ async fn handle_command(
                         }
                     }
                 }
-                if !pool_cards.is_empty() || !seat.library.is_empty() {
+                if !pool_cards.is_empty() {
                     seat.library.extend(pool_cards);
                     seat.shuffle_library();
                     seat.mulligans = 0;

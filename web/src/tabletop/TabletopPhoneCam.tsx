@@ -111,13 +111,7 @@ export function TabletopPhoneCam() {
     let alive = true;
     let retryMs = 1000;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    if (creds.key) {
-      void api<RoomInfoRes>(`/api/tabletop/${encodeURIComponent(id)}?key=${encodeURIComponent(creds.key)}`)
-        .then((info) => {
-          if (alive && Array.isArray(info.ice_servers)) iceRef.current = info.ice_servers;
-        })
-        .catch(() => {});
-    }
+    let rtc: TabletopRtc | null = null;
 
     const sendWs = (payload: unknown) => {
       if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -125,14 +119,8 @@ export function TabletopPhoneCam() {
       }
     };
 
-    const rtc = new TabletopRtc(sendWs, {
-      onRemoteStream: () => {},
-      onRemoteEnded: () => {},
-    }, { iceServers: iceRef.current, receiveOnlyAudio: true });
-    rtcRef.current = rtc;
-
     const connect = () => {
-      if (!alive) return;
+      if (!alive || !rtc) return;
       const wsUrl = tabletopWsUrl(id, {
         role: "camera",
         seat: creds.seat,
@@ -155,7 +143,7 @@ export function TabletopPhoneCam() {
 
       ws.onclose = () => {
         if (!alive) return;
-        rtc.resetPeers();
+        rtc?.resetPeers();
         setWsState("error");
         retryTimer = setTimeout(connect, retryMs);
         retryMs = Math.min(8000, Math.round(retryMs * 1.6));
@@ -169,19 +157,19 @@ export function TabletopPhoneCam() {
           return;
         }
         if (msg.type === "welcome") {
-          rtc.configure(msg.peer_id, iceRef.current);
+          rtc?.configure(msg.peer_id, iceRef.current);
           const vt = streamRef.current?.getVideoTracks()[0] ?? null;
-          void rtc.setLocalTracks({ video: vt, audio: null });
+          void rtc?.setLocalTracks({ video: vt, audio: null });
         } else if (msg.type === "state") {
           setRoom(msg.room);
           const viewerPeers = msg.room.peers
             .filter((p) => p.kind === "player")
             .map((p) => p.peer_id);
-          rtc.syncPeers(viewerPeers);
+          rtc?.syncPeers(viewerPeers);
         } else if (msg.type === "rtc_sdp") {
-          void rtc.handleSdp(msg.from, msg.description);
+          void rtc?.handleSdp(msg.from, msg.description);
         } else if (msg.type === "rtc_ice") {
-          void rtc.handleIce(msg.from, msg.candidate);
+          void rtc?.handleIce(msg.from, msg.candidate);
         } else if (msg.type === "assist_scan" && videoRef.current && videoRef.current.videoWidth > 0) {
           void loader
             .ensureLoaded()
@@ -213,14 +201,28 @@ export function TabletopPhoneCam() {
       };
     };
 
-    connect();
     void startCamera(true);
+    void (async () => {
+      if (creds.key) {
+        const info = await api<RoomInfoRes>(`/api/tabletop/${encodeURIComponent(id)}?key=${encodeURIComponent(creds.key)}`).catch(() => null);
+        if (!alive) return;
+        if (info && Array.isArray(info.ice_servers)) {
+          iceRef.current = info.ice_servers;
+        }
+      }
+      rtc = new TabletopRtc(sendWs, {
+        onRemoteStream: () => {},
+        onRemoteEnded: () => {},
+      }, { iceServers: iceRef.current, receiveOnlyAudio: true });
+      rtcRef.current = rtc;
+      connect();
+    })();
 
     return () => {
       alive = false;
       clearTimeout(retryTimer);
       wsRef.current?.close();
-      rtc.close();
+      rtc?.close();
       streamRef.current?.getTracks().forEach((t) => t.stop());
       loader.dispose();
     };

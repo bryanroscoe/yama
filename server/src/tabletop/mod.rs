@@ -55,8 +55,21 @@ impl Default for TabletopHub {
 impl TabletopHub {
     pub fn sweep_expired(&self) {
         let now = Instant::now();
-        let mut rooms = self.rooms.lock().unwrap();
-        rooms.retain(|_, r| !r.is_expired(now));
+        let mut expired_ids = Vec::new();
+        {
+            let mut rooms = self.rooms.lock().unwrap();
+            rooms.retain(|id, r| {
+                if r.is_expired(now) {
+                    expired_ids.push(id.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+        }
+        for id in expired_ids {
+            let _ = self.ended.send(room_end(&id));
+        }
     }
 
     pub fn end_for(&self, user_id: &str) {
@@ -74,6 +87,11 @@ impl TabletopHub {
                         if seat.user_id.as_deref() == Some(user_id) {
                             seat.user_id = None;
                             seat.name = "Former player".into();
+                            seat.private_oracles.clear();
+                            seat.commander_ids.clear();
+                            seat.deck_id = None;
+                            seat.deck_version_id = None;
+                            seat.deck_name = None;
                             changed = true;
                         }
                     }
