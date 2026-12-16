@@ -11,6 +11,7 @@ import {
   ZoomableCard,
 } from "../components/ui";
 import type { CardRuling, CardSnap, ResolvedCard, SpotlightEntry } from "./types";
+import type { SpotlightVideoSource } from "./videoScan";
 
 export interface ActiveInspection {
   card: CardSnap | null;
@@ -18,6 +19,7 @@ export interface ActiveInspection {
   candidates?: ResolvedCard[];
   fromSeat: number | null;
   quad?: [number, number][] | null;
+  source?: SpotlightVideoSource | null;
   previewText?: string;
 }
 
@@ -34,6 +36,7 @@ export function CardReader({
   onSearchQueryChange,
   onSearchSubmit,
   onPickCard,
+  onPickCandidate,
   onSpotlight,
   onPlaceMarker,
 }: {
@@ -49,14 +52,30 @@ export function CardReader({
   onSearchQueryChange: (q: string) => void;
   onSearchSubmit: () => void;
   onPickCard: (resolved: ResolvedCard) => void;
-  onSpotlight: (card: CardSnap, targetSeat: number | null, quad?: [number, number][] | null) => void;
+  onPickCandidate?: (resolved: ResolvedCard) => void;
+  onSpotlight: (
+    card: CardSnap,
+    targetSeat: number | null,
+    quad?: [number, number][] | null,
+    source?: SpotlightVideoSource | null,
+  ) => void;
   onPlaceMarker: (card: CardSnap) => void;
 }) {
   const [markerMode, setMarkerMode] = useState(false);
-  const shownCard = inspection?.card ?? spotlightHistory[0]?.card ?? null;
-  const shownRulings = inspection?.card ? inspection.rulings : spotlightHistory[0]?.rulings;
-  const shownSeat = inspection?.card ? inspection.fromSeat : (spotlightHistory[0]?.target_seat ?? spotlightHistory[0]?.seat ?? null);
-  const shownQuad = inspection?.card ? inspection.quad : spotlightHistory[0]?.quad;
+  const histSpot = spotlightHistory[0];
+  const shownCard = inspection?.card ?? histSpot?.card ?? null;
+  const shownRulings = inspection?.card ? inspection.rulings : histSpot?.rulings;
+  const shownSeat = inspection?.card ? inspection.fromSeat : (histSpot?.target_seat ?? histSpot?.seat ?? null);
+  const shownQuad = inspection?.card ? inspection.quad : histSpot?.quad;
+  const shownSource: SpotlightVideoSource | null = inspection?.card
+    ? (inspection.source ?? null)
+    : histSpot?.source_peer_id && histSpot?.source_video_seq && histSpot?.source_rotated != null
+      ? {
+          peerId: histSpot.source_peer_id,
+          videoSeq: histSpot.source_video_seq,
+          rotated: histSpot.source_rotated,
+        }
+      : null;
 
   return (
     <aside className="tt-side" aria-label="Card reader and log">
@@ -98,7 +117,7 @@ export function CardReader({
                   key={`${cand.card.oracle_id}-${idx}`}
                   size="small"
                   variant={shownCard?.oracle_id === cand.card.oracle_id ? "primary" : "secondary"}
-                  onClick={() => onPickCard(cand)}
+                  onClick={() => (onPickCandidate ?? onPickCard)(cand)}
                 >
                   {cand.card.name}
                 </Button>
@@ -157,7 +176,7 @@ export function CardReader({
             )}
 
             <ActionBar>
-              <Button size="small" variant="primary" onClick={() => onSpotlight(shownCard, shownSeat, shownQuad)}>
+              <Button size="small" variant="primary" onClick={() => onSpotlight(shownCard, shownSeat, shownQuad, shownSource)}>
                 Show to table
               </Button>
               {mySeat !== null && (

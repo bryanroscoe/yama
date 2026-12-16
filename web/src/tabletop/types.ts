@@ -64,6 +64,9 @@ export interface SpotlightEntry {
   seat: number | null;
   target_seat?: number | null;
   quad?: [number, number][] | null;
+  source_peer_id?: string | null;
+  source_video_seq?: number | null;
+  source_rotated?: boolean | null;
   actor_name: string;
   card: CardSnap;
   rulings?: CardRuling[];

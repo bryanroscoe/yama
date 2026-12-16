@@ -1130,3 +1130,127 @@ async fn websocket_upgrade_fences_concurrent_account_deletion_and_bumps_video_se
     server.abort();
     let _ = server.await;
 }
+
+#[tokio::test]
+async fn spotlight_validates_video_source_under_lock_and_preserves_history() {
+    let st = state_with(config(), crate::db::test_pool().await).await;
+    let pool = st.pool.clone();
+    seed_card(&pool, "o-sol", "Sol Ring", "Artifact", "normal").await;
+    seed_card(&pool, "o-bolt", "Lightning Bolt", "Instant", "normal").await;
+
+    let room_id = "r-spot-src".to_string();
+    let mut room = Room::new(room_id.clone(), None, "Host".into(), "commander".into(), 40, 2, Some("Player 1".into()));
+    let (tx_player, mut _rx_player) = mpsc::channel(16);
+    room.peers.push(PeerConn {
+        peer_id: "p-host".into(),
+        user_id: None,
+        display_name: "Player 1".into(),
+        role: PeerRole::Player { seat: Some(0) },
+        has_video: false,
+        has_audio: false,
+        video_seq: 0,
+        tx: tx_player.clone(),
+    });
+    let (tx_cam, mut _rx_cam) = mpsc::channel(16);
+    let seq1 = room.next_video_seq;
+    room.next_video_seq += 1;
+    room.peers.push(PeerConn {
+        peer_id: "p-cam".into(),
+        user_id: None,
+        display_name: "Cam".into(),
+        role: PeerRole::Camera { seat: 0 },
+        has_video: true,
+        has_audio: false,
+        video_seq: seq1,
+        tx: tx_cam.clone(),
+    });
+    st.tabletop.rooms.lock().unwrap().insert(room_id.clone(), room);
+
+    // 1. Matching source publishes quad + source identity.
+    let valid_spot = json!({
+        "type": "spotlight",
+        "oracle_id": "o-sol",
+        "target_seat": 0,
+        "quad": [[0.1, 0.2], [0.4, 0.2], [0.4, 0.6], [0.1, 0.6]],
+        "source_peer_id": "p-cam",
+        "source_video_seq": seq1,
+        "source_rotated": false
+    })
+    .to_string();
+    handle_text(&st.tabletop, &pool, &room_id, "p-host", &tx_player, &valid_spot).await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let view = rooms.get(&room_id).unwrap().view_for(Some(0));
+        assert_eq!(view.spotlight.len(), 1);
+        assert!(view.spotlight[0].quad.is_some());
+        assert_eq!(view.spotlight[0].source_peer_id.as_deref(), Some("p-cam"));
+        assert_eq!(view.spotlight[0].source_video_seq, Some(seq1));
+        assert_eq!(view.spotlight[0].source_rotated, Some(false));
+    }
+
+    // 2. Switching camera (media_state with has_video=true) bumps video_seq; old spotlight stays in history,
+    //    while a stale scan carrying seq1 is rejected.
+    handle_text(&st.tabletop, &pool, &room_id, "p-cam", &tx_cam, r#"{"type":"media_state","has_video":true,"has_audio":false}"#).await;
+    let seq2 = {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let s = rooms.get(&room_id).unwrap().view_for(Some(0)).seats[0].video_seq;
+        assert!(s > seq1);
+        s
+    };
+    let stale_spot = json!({
+        "type": "spotlight",
+        "oracle_id": "o-bolt",
+        "target_seat": 0,
+        "quad": [[0.2, 0.2], [0.5, 0.2], [0.5, 0.6], [0.2, 0.6]],
+        "source_peer_id": "p-cam",
+        "source_video_seq": seq1,
+        "source_rotated": false
+    })
+    .to_string();
+    handle_text(&st.tabletop, &pool, &room_id, "p-host", &tx_player, &stale_spot).await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let view = rooms.get(&room_id).unwrap().view_for(Some(0));
+        assert_eq!(view.spotlight.len(), 1, "stale spotlight must not be published after camera switch");
+        assert_eq!(view.spotlight[0].card.oracle_id, "o-sol");
+    }
+
+    // 3. Rotation toggle round-trip advances video_seq so pre-rotation seq2 is also rejected even back at rotated=false.
+    handle_text(&st.tabletop, &pool, &room_id, "p-host", &tx_player, r#"{"type":"set_camera_rotated","rotated":true}"#).await;
+    handle_text(&st.tabletop, &pool, &room_id, "p-host", &tx_player, r#"{"type":"set_camera_rotated","rotated":false}"#).await;
+    let stale_rotated = json!({
+        "type": "spotlight",
+        "oracle_id": "o-bolt",
+        "target_seat": 0,
+        "quad": [[0.2, 0.2], [0.5, 0.2], [0.5, 0.6], [0.2, 0.6]],
+        "source_peer_id": "p-cam",
+        "source_video_seq": seq2,
+        "source_rotated": false
+    })
+    .to_string();
+    handle_text(&st.tabletop, &pool, &room_id, "p-host", &tx_player, &stale_rotated).await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let view = rooms.get(&room_id).unwrap().view_for(Some(0));
+        assert!(view.seats[0].video_seq > seq2);
+        assert_eq!(view.spotlight.len(), 1);
+    }
+
+    // 4. Manual card-only spotlight without source metadata drops any quad but still records the card in history.
+    let manual_spot = json!({
+        "type": "spotlight",
+        "oracle_id": "o-bolt",
+        "target_seat": 0,
+        "quad": [[0.1, 0.1], [0.2, 0.2], [0.3, 0.3], [0.4, 0.4]]
+    })
+    .to_string();
+    handle_text(&st.tabletop, &pool, &room_id, "p-host", &tx_player, &manual_spot).await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let view = rooms.get(&room_id).unwrap().view_for(Some(0));
+        assert_eq!(view.spotlight.len(), 2);
+        assert_eq!(view.spotlight[0].card.oracle_id, "o-bolt");
+        assert!(view.spotlight[0].quad.is_none());
+        assert!(view.spotlight[0].source_video_seq.is_none());
+    }
+}

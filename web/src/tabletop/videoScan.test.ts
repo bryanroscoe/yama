@@ -4,6 +4,7 @@ import {
   createSeatSourceTracker,
   identifyVideoClick,
   recognitionCandidates,
+  spotlightMatchesSeat,
   type ScanRecognizer,
   type VideoSourceSeat,
 } from "./videoScan";
@@ -181,5 +182,36 @@ describe("tabletop video scan", () => {
     expect(tracker.observeSeats([{ ...unrotatedSeat, mode: "digital" }])).toEqual([0]);
     expect(tracker.observeSeats([unrotatedSeat])).toEqual([0]);
     expect(tracker.isValid(snap4, unrotatedSeat)).toBe(false);
+  });
+
+  it("gates spotlight quad overlays on matching seat video source identity and sequence", () => {
+    const activeSeat: VideoSourceSeat = {
+      seat: 0,
+      claimed: true,
+      mode: "video",
+      video_peer_id: "p2",
+      video_seq: 4,
+      camera_rotated: false,
+    };
+    const matchingSpotlight = {
+      target_seat: 0,
+      quad: [
+        [0.1, 0.2],
+        [0.3, 0.2],
+        [0.3, 0.6],
+        [0.1, 0.6],
+      ] as [number, number][],
+      source_peer_id: "p2",
+      source_video_seq: 4,
+      source_rotated: false,
+    };
+
+    expect(spotlightMatchesSeat(matchingSpotlight, activeSeat)).toBe(true);
+    expect(spotlightMatchesSeat(matchingSpotlight, { ...activeSeat, video_seq: 5 })).toBe(false);
+    expect(spotlightMatchesSeat(matchingSpotlight, { ...activeSeat, video_peer_id: "p3" })).toBe(false);
+    expect(spotlightMatchesSeat(matchingSpotlight, { ...activeSeat, camera_rotated: true })).toBe(false);
+    expect(spotlightMatchesSeat(matchingSpotlight, { ...activeSeat, mode: "digital" })).toBe(false);
+    expect(spotlightMatchesSeat(matchingSpotlight, { ...activeSeat, claimed: false })).toBe(false);
+    expect(spotlightMatchesSeat({ ...matchingSpotlight, source_video_seq: null }, activeSeat)).toBe(false);
   });
 });

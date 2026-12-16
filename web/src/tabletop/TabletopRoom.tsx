@@ -44,7 +44,13 @@ import type {
   ServerWsMsg,
   ZoneName,
 } from "./types";
-import { createRoomRecognizerLoader, createSeatSourceTracker, identifyVideoClick } from "./videoScan";
+import {
+  createRoomRecognizerLoader,
+  createSeatSourceTracker,
+  identifyVideoClick,
+  spotlightMatchesSeat,
+  type SpotlightVideoSource,
+} from "./videoScan";
 import "./tabletop.css";
 
 function formatLoadState(s: LoadState): string {
@@ -59,6 +65,7 @@ function formatLoadState(s: LoadState): string {
 interface PendingAssist {
   seat: number;
   videoPeerId: string;
+  videoSeq: number;
   rotated: boolean;
   epoch: number;
   sig: string;
@@ -249,7 +256,7 @@ export function TabletopRoom() {
       candidates: { scryfall_id?: string | null; name?: string | null; score: number }[],
       quad?: [number, number][] | null,
       fallbackMsg?: string,
-      opts?: { selSeq?: number; checkValid?: () => boolean },
+      opts?: { selSeq?: number; source?: SpotlightVideoSource | null; checkValid?: () => boolean },
     ) => {
       const stillValid = () => {
         if (!mountedRef.current) return false;
@@ -267,12 +274,14 @@ export function TabletopRoom() {
         },
       });
       if (!stillValid()) return;
+      const source = opts?.source ?? null;
       setInspection({
         card: res.best?.card ?? null,
         rulings: res.best?.rulings,
         candidates: res.matches,
         fromSeat: seatIdx,
         quad: quad ?? null,
+        source,
         previewText: res.best ? undefined : fallbackMsg ?? "No card matched there — type its name above.",
       });
       if (res.best) {
@@ -281,6 +290,13 @@ export function TabletopRoom() {
           oracle_id: res.best.card.oracle_id,
           target_seat: seatIdx,
           quad: quad ?? null,
+          ...(source
+            ? {
+                source_peer_id: source.peerId,
+                source_video_seq: source.videoSeq,
+                source_rotated: source.rotated,
+              }
+            : {}),
         });
       }
     },
@@ -450,6 +466,7 @@ export function TabletopRoom() {
           if (msg.result.candidates.length > 0) {
             void resolveCandidates(pending.seat, msg.result.candidates, msg.result.quad ?? null, undefined, {
               selSeq: pending.selSeq,
+              source: { peerId: pending.videoPeerId, videoSeq: pending.videoSeq, rotated: pending.rotated },
               checkValid: () => isAssistStillValid(pending, msg.from),
             });
           } else if (msg.result.error) {
@@ -618,6 +635,7 @@ export function TabletopRoom() {
         if (out.candidates.length > 0) {
           await resolveCandidates(seatIdx, out.candidates, out.quad ?? null, undefined, {
             selSeq,
+            source: { peerId: clickedSnap.videoPeerId, videoSeq: clickedSnap.videoSeq, rotated },
             checkValid: isClickSourceStillValid,
           });
           return;
@@ -639,6 +657,7 @@ export function TabletopRoom() {
           pendingAssistRef.current.set(reqId, {
             seat: seatIdx,
             videoPeerId: clickedVideoPeer,
+            videoSeq: clickedSnap.videoSeq,
             rotated,
             epoch: clickedSnap.epoch,
             sig: clickedSnap.sig,
@@ -807,8 +826,9 @@ export function TabletopRoom() {
                     : undefined;
               const seatAudStream = audioPeer ? remoteStreams[audioPeer] : undefined;
               const hasAudio = room.peers.some((p) => p.peer_id === audioPeer && p.has_audio);
+              const latestSeatQuad = room.spotlight.find((sp) => sp.target_seat === seat.seat && sp.quad);
               const latestQuad =
-                room.spotlight.find((sp) => sp.target_seat === seat.seat && sp.quad)?.quad ?? null;
+                latestSeatQuad && spotlightMatchesSeat(latestSeatQuad, seat) ? (latestSeatQuad.quad ?? null) : null;
 
               return (
                 <SeatTile
@@ -936,13 +956,50 @@ export function TabletopRoom() {
               inspectManualCard({
                 card: resolved.card,
                 rulings: resolved.rulings,
+                fromSeat: inspection?.fromSeat ?? mySeat,
+                quad: null,
+                source: null,
+              })
+            }
+            onPickCandidate={(resolved) =>
+              inspectManualCard({
+                card: resolved.card,
+                rulings: resolved.rulings,
                 candidates: inspection?.candidates,
                 fromSeat: inspection?.fromSeat ?? mySeat,
                 quad: inspection?.quad ?? null,
+                source: inspection?.source ?? null,
               })
             }
-            onSpotlight={(card, targetSeat, quad) => {
-              sendWs({ type: "spotlight", oracle_id: card.oracle_id, target_seat: targetSeat, quad: quad ?? null });
+            onSpotlight={(card, targetSeat, quad, source) => {
+              const seatObj = targetSeat !== null ? room.seats[targetSeat] : null;
+              const keepQuad =
+                !!quad &&
+                !!source &&
+                !!seatObj &&
+                spotlightMatchesSeat(
+                  {
+                    target_seat: targetSeat,
+                    quad,
+                    source_peer_id: source.peerId,
+                    source_video_seq: source.videoSeq,
+                    source_rotated: source.rotated,
+                  },
+                  seatObj,
+                );
+              sendWs({
+                type: "spotlight",
+                oracle_id: card.oracle_id,
+                target_seat: targetSeat,
+                quad: keepQuad ? quad : null,
+                ...(keepQuad && source
+                  ? {
+                      source_peer_id: source.peerId,
+                      source_video_seq: source.videoSeq,
+                      source_rotated: source.rotated,
+                    }
+                  : {}),
+              });
             }}
             onPlaceMarker={(card) => {
               sendWs({ type: "marker_put", x: 0.5, y: 0.5, label: card.name, oracle_id: card.oracle_id });

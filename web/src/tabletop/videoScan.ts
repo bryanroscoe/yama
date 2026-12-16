@@ -15,9 +15,16 @@ export interface VideoSourceSeat {
   camera_rotated: boolean;
 }
 
+export interface SpotlightVideoSource {
+  peerId: string;
+  videoSeq: number;
+  rotated: boolean;
+}
+
 export interface VideoSourceSnapshot {
   seat: number;
   videoPeerId: string;
+  videoSeq: number;
   rotated: boolean;
   epoch: number;
   sig: string;
@@ -28,6 +35,35 @@ export function seatVideoSignature(seat: VideoSourceSeat | undefined | null): st
     return "";
   }
   return `${seat.video_peer_id}:${seat.video_seq ?? 0}:${seat.camera_rotated ? 1 : 0}`;
+}
+
+export function spotlightMatchesSeat(
+  sp: {
+    target_seat?: number | null;
+    quad?: [number, number][] | null;
+    source_peer_id?: string | null;
+    source_video_seq?: number | null;
+    source_rotated?: boolean | null;
+  },
+  seat: VideoSourceSeat | undefined | null,
+): boolean {
+  if (
+    !seat ||
+    sp.target_seat !== seat.seat ||
+    !sp.quad ||
+    !sp.source_peer_id ||
+    !sp.source_video_seq ||
+    sp.source_rotated == null
+  ) {
+    return false;
+  }
+  return (
+    seat.claimed &&
+    seat.mode === "video" &&
+    seat.video_peer_id === sp.source_peer_id &&
+    (seat.video_seq ?? 0) === sp.source_video_seq &&
+    !!seat.camera_rotated === sp.source_rotated
+  );
 }
 
 /** Tracks per-seat video-source identity/sequence/rotation epochs so delayed scans invalidate cleanly. */
@@ -63,6 +99,7 @@ export function createSeatSourceTracker() {
     return {
       seat: seat.seat,
       videoPeerId: seat.video_peer_id,
+      videoSeq: seat.video_seq ?? 0,
       rotated: !!seat.camera_rotated,
       epoch: epochs[seat.seat] ?? 0,
       sig,

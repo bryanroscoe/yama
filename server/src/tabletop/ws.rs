@@ -79,6 +79,12 @@ enum ClientMsg {
         target_seat: Option<usize>,
         #[serde(default)]
         quad: Option<[[f32; 2]; 4]>,
+        #[serde(default)]
+        source_peer_id: Option<String>,
+        #[serde(default)]
+        source_video_seq: Option<u64>,
+        #[serde(default)]
+        source_rotated: Option<bool>,
     },
     PingMat {
         target_seat: usize,
@@ -218,6 +224,20 @@ fn ended_action(gone: Result<String, broadcast::error::RecvError>, ids: &[&str])
 
 fn remove_peer(room: &mut Room, peer_id: &str) {
     room.peers.retain(|p| p.peer_id != peer_id);
+}
+
+fn bump_seat_video_seq(room: &mut Room, seat_idx: usize) {
+    for p in &mut room.peers {
+        let on_seat = match p.role {
+            PeerRole::Camera { seat } => seat == seat_idx,
+            PeerRole::Player { seat } => seat == Some(seat_idx),
+        };
+        if on_seat && p.has_video {
+            let seq = room.next_video_seq;
+            room.next_video_seq += 1;
+            p.video_seq = seq;
+        }
+    }
 }
 
 fn eject_seat_cameras(room: &mut Room, target_seat: usize, reason: &str, ejected: &mut Vec<String>) {
@@ -523,7 +543,15 @@ async fn handle_command(
 ) {
     // Handle commands that perform async database lookups without holding the room mutex.
     match cmd {
-        ClientMsg::Spotlight { oracle_id, note, target_seat, quad } => {
+        ClientMsg::Spotlight {
+            oracle_id,
+            note,
+            target_seat,
+            quad,
+            source_peer_id,
+            source_video_seq,
+            source_rotated,
+        } => {
             let oid = oracle_id.trim().to_string();
             if oid.is_empty() || oid.len() > 64 {
                 return;
@@ -535,6 +563,15 @@ async fn handle_command(
                     None
                 }
             });
+            let src_peer = source_peer_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && s.len() <= 32)
+                .map(ToString::to_string);
+            let has_source = source_peer_id.is_some() || source_video_seq.is_some() || source_rotated.is_some();
+            if has_source && (src_peer.is_none() || source_video_seq.is_none() || source_rotated.is_none() || target_seat.is_none()) {
+                return;
+            }
             let Ok(card) = lookup_card_snap(pool, &oid).await else {
                 return;
             };
@@ -550,12 +587,29 @@ async fn handle_command(
                 return;
             };
             let valid_target_seat = target_seat.filter(|&s| s < room.seats.len());
+            let (entry_quad, entry_src_peer, entry_src_seq, entry_src_rot) = if has_source {
+                let (Some(s_idx), Some(peer_str), Some(seq), Some(rot)) =
+                    (valid_target_seat, src_peer.as_deref(), source_video_seq, source_rotated)
+                else {
+                    return;
+                };
+                if !room.seats[s_idx].matches_video_source(&room.peers, peer_str, seq, rot) {
+                    return;
+                }
+                (clean_quad, src_peer, Some(seq), Some(rot))
+            } else {
+                // Only video-validated spotlights carry highlight quads onto the table feed.
+                (None, None, None, None)
+            };
             let clean_note = note.as_deref().map(|n| clean_short_text(n, 160)).filter(|n| !n.is_empty());
             room.push_spotlight(SpotlightEntry {
                 id: short_token(),
                 seat: seat_opt,
                 target_seat: valid_target_seat,
-                quad: clean_quad,
+                quad: entry_quad,
+                source_peer_id: entry_src_peer,
+                source_video_seq: entry_src_seq,
+                source_rotated: entry_src_rot,
                 actor_name: actor_name.clone(),
                 card: card.clone(),
                 rulings,
@@ -720,15 +774,25 @@ async fn handle_command(
         }
         ClientMsg::SetMode { mode } => {
             let Some(s) = player_seat(room, peer_id) else { return };
+            let mut changed = false;
             if let Some(seat) = room.seats.get_mut(s) {
+                changed = seat.mode != mode;
                 seat.mode = mode;
+            }
+            if changed {
+                bump_seat_video_seq(room, s);
             }
             room.broadcast_state();
         }
         ClientMsg::SetCameraRotated { rotated } => {
             let Some(s) = actor_seat(room, peer_id) else { return };
+            let mut changed = false;
             if let Some(seat) = room.seats.get_mut(s) {
+                changed = seat.camera_rotated != rotated;
                 seat.camera_rotated = rotated;
+            }
+            if changed {
+                bump_seat_video_seq(room, s);
             }
             room.broadcast_state();
         }

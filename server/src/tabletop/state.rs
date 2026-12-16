@@ -126,6 +126,12 @@ pub struct SpotlightEntry {
     pub target_seat: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quad: Option<[[f32; 2]; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_peer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_video_seq: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_rotated: Option<bool>,
     pub actor_name: String,
     pub card: CardSnap,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -419,10 +425,31 @@ impl SeatState {
         Ok(snap)
     }
 
-    pub fn view_for(&self, viewer_seat: Option<usize>, peers: &[PeerConn]) -> SeatView {
-        let is_owner = viewer_seat == Some(self.seat);
+    pub fn active_video_peer<'a>(&self, peers: &'a [PeerConn]) -> Option<&'a PeerConn> {
         let phone_cam = peers.iter().find(|p| matches!(p.role, PeerRole::Camera { seat } if seat == self.seat && p.has_video));
         let player_cam = peers.iter().find(|p| matches!(p.role, PeerRole::Player { seat: Some(s) } if s == self.seat && p.has_video));
+        phone_cam.or(player_cam)
+    }
+
+    pub fn matches_video_source(
+        &self,
+        peers: &[PeerConn],
+        peer_id: &str,
+        video_seq: u64,
+        rotated: bool,
+    ) -> bool {
+        self.claimed
+            && self.mode == SeatMode::Video
+            && self.camera_rotated == rotated
+            && !peer_id.is_empty()
+            && video_seq > 0
+            && self
+                .active_video_peer(peers)
+                .is_some_and(|p| p.peer_id == peer_id && p.video_seq == video_seq)
+    }
+
+    pub fn view_for(&self, viewer_seat: Option<usize>, peers: &[PeerConn]) -> SeatView {
+        let is_owner = viewer_seat == Some(self.seat);
         let audio_peer = peers.iter().find(|p| matches!(p.role, PeerRole::Player { seat: Some(s) } if s == self.seat && p.has_audio));
         let phone_camera_connected = peers.iter().any(|p| matches!(p.role, PeerRole::Camera { seat } if seat == self.seat));
 
@@ -447,7 +474,7 @@ impl SeatState {
             })
             .collect();
 
-        let active_cam = phone_cam.or(player_cam);
+        let active_cam = self.active_video_peer(peers);
         SeatView {
             seat: self.seat,
             claimed: self.claimed,
