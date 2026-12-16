@@ -547,7 +547,17 @@ calibrate card stock on plain paper (which feeds in the opposite vertical direct
   mat size, `[10.0, 19.2]` margins, active `304.8 × 297.0 mm` grid, `3.9 mm` vertical page offset
   adjustment, and all enclosing record lengths), writes `TG12` instead of `TG1` in Section 6's
   cached GPGL `sendJob`, and sets `ints[96] = 0` instead of `2` in Section 4 (`jobInfo`), verified
-  against real Studio 5 exports for the Cameo 5 Electrostatic Mat.
+  against real Studio 5 exports for the Cameo 5 Electrostatic Mat. On 16 December 2026,
+  disassembling Silhouette Studio 5 (`CuttingMat_for_silhouette_studio.!e12x12` and
+  `Scene_page_module.metrics.compute_values`) showed that Studio hardcodes `force_portrait = true`
+  on `electrostatic_12x12` and enforces `width <= height`, silently snapping any `279.4 × 215.9`
+  landscape Letter page back to Portrait and ignoring the Landscape toggle. For landscape Letter on
+  the Electrostatic Mat, `cutTemplateStudio3` therefore writes a square `custom` `279.4 × 279.4 mm`
+  (`11 × 11 in`) virtual page (`matPos = (12.70, 8.80) mm`, `portraitFlag = 1`, polygon transforms
+  using `virtualH = 279.4`) with `bottom inset = 73.5076 mm` (`2.894 in`) in both legacy `PageSetup`
+  (`ps + 0x16`) and `Scene_regmarks.defn_media` (`media + 0x44`), placing all three marks, the red
+  cut border (`259.4 × 195.9 mm`), all cut lines, and the `TG12` / `TB123,3918,5188` GPGL job at
+  the exact coordinates of a landscape Letter sheet aligned to the top-left of the virtual page.
 - **R12 DXF export and clean SVG cut templates (`packages/core/src/print/dxf.ts`, `layout.ts`).**
   `cutTemplateDxf` writes an `AC1009` millimetre DXF (`CUT` layer, no registration marks) that
   opens in Silhouette Studio Free Edition on any paper size, paired with `cutPlacement` guidance

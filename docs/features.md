@@ -497,7 +497,10 @@ said instead of a switch that changed nothing.
   cut files directly for US Letter (portrait or landscape, CAMEO 5, 3 marks at 10 mm inset) with a
   **Cutting mat** switch for **Standard 12 × 12 in** (`12x12`, `TG1`) or **Electrostatic 12 × 12 in**
   (`electrostatic_12x12`, `TG12`, patching all three Studio PageSetup copies and the 3.9 mm height
-  offset), plus R12 `.dxf` export (opens in Silhouette Studio Free Edition on any paper size) and
+  offset; for landscape Letter sheets, where Studio 5 forces `width <= height` on the Electrostatic
+  Mat, Yama writes a square `11 × 11 in` Custom page with a `73.5 mm` bottom registration-mark inset
+  so all three marks and cut paths match a landscape Letter sheet aligned to the top-left of the
+  virtual page), plus R12 `.dxf` export (opens in Silhouette Studio Free Edition on any paper size) and
   cleaned `.svg` cut templates (cut outlines only, no registration marks). A plain-paper **Cut test
   sheet (PDF)** with staggered ±2.5 mm edge scales dials in **Cut offset** (`Landed right` /
   `Landed down`, ±3 mm) and flags any card or shifted cut crossing Studio's 10 mm cut border.
