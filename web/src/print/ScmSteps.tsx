@@ -53,9 +53,17 @@ export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
   const landscape = found && "layout" in found ? found.layout.landscape : g.pageW > g.pageH;
   const bigMat = Math.max(g.pageW, g.pageH) > 304.8 + 0.01;
   const { pageW, pageH, trims } = sheetTrims(s, slots);
-  const placement = cutPlacement(pageW, pageH, cutTrims(trims, s));
+  // Borderless SCM uses a Studio page 13 mm larger each way (+6.5 mm per edge) with 10 mm Studio marks so the marks sit 3.5 mm from the physical sheet.
+  const borderlessPad = isScm && s.scmBorderless ? SCM_BORDERLESS_MAT : 0;
+  const studioW = pageW + 2 * borderlessPad;
+  const studioH = pageH + 2 * borderlessPad;
+  const placement = cutPlacement(
+    studioW,
+    studioH,
+    cutTrims(trims, s).map((t) => ({ ...t, x: t.x + borderlessPad, y: t.y + borderlessPad })),
+  );
   const markLen = activeRegistrationLength(s);
-  const inset = isScm ? (s.scmBorderless ? SCM_BORDERLESS_INSET : 10) : s.registrationInset;
+  const studioInset = isScm ? 10 : s.registrationInset;
   // Upstream SCM templates only match an unmodified full sheet with zero cut offset; otherwise Yama's generated DXF carries the exact slots & shift.
   const matchesUpstreamTemplate =
     !!(found && "layout" in found) &&
@@ -145,8 +153,19 @@ export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
         {!canStudio3 && !matchesUpstreamTemplate && (
           <>
             {" "}
-            Turn on Type 1 Registration Marks: inset <b>{mm(inset)} mm</b> ({inch(inset)} in), length <b>{mm(markLen)} mm</b> ({inch(markLen)} in), thickness <b>1 mm</b> (0.039
-            in).
+            {borderlessPad > 0 ? (
+              <>
+                Set Studio's custom media size to{" "}
+                <b>
+                  {mm(studioW)} × {mm(studioH)} mm
+                </b>{" "}
+                (13 mm larger each way so Studio's 10 mm marks land {SCM_BORDERLESS_INSET} mm from your sheet), and turn
+              </>
+            ) : (
+              "Turn"
+            )}{" "}
+            on Type 1 Registration Marks: inset <b>{mm(studioInset)} mm</b> ({inch(studioInset)} in), length <b>{mm(markLen)} mm</b> ({inch(markLen)} in), thickness <b>1 mm</b>{" "}
+            (0.039 in).
           </>
         )}{" "}
         Studio should show {three ? "a square top left and an L top right and bottom left" : "an L in every corner"}, as this sheet prints them. If it shows the other pattern, the

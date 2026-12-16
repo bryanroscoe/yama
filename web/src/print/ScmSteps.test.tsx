@@ -306,6 +306,14 @@ describe("cutting with Silhouette Card Maker", () => {
     expect(dlg().textContent).toContain("Transform → Move To");
     expect(dlg().textContent).toContain("Turn on Type 1 Registration Marks");
 
+    // Borderless SCM with a partial sheet uses the +13 mm virtual Studio media size, 10 mm Studio mark inset, and +6.5 mm shifted Move To coordinates (matching the 6.5 mm mat offset).
+    await show(<ScmSteps s={letter({ scmBorderless: true })} slots={[0]} />);
+    expect(host.textContent).toContain("228.9 × 292.4 mm");
+    expect(host.textContent).toContain("inset 10 mm");
+    expect(host.textContent).not.toContain("inset 3.5 mm");
+    expect(host.textContent).toContain("at top-left (18.7, 12.9) mm");
+    expect(host.textContent).toContain("6.5 mm in from the grid's top and left edges");
+
     // 4-mark A4 puts cards inside Cameo 5 Alpha scan bands: Cut test sheet (PDF) is disabled alongside regular PDF export.
     const a4FourMark: PrintProject = {
       v: 1,
