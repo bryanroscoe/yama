@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { createRoomRecognizerLoader, identifyVideoClick, recognitionCandidates, type ScanRecognizer } from "./videoScan";
+import {
+  createRoomRecognizerLoader,
+  createSeatSourceTracker,
+  identifyVideoClick,
+  recognitionCandidates,
+  type ScanRecognizer,
+  type VideoSourceSeat,
+} from "./videoScan";
 
 describe("tabletop video scan", () => {
   it("converts top art matches into scan candidates", () => {
@@ -129,5 +136,50 @@ describe("tabletop video scan", () => {
     const loaded = await loader.ensureLoaded();
     expect(loaded).toBe(nextRec);
     expect(loader.current()).toBe(nextRec);
+  });
+
+  it("invalidates delayed scan snapshots across phone camera switches, pause/resume, and rotation", async () => {
+    const tracker = createSeatSourceTracker();
+    const baseSeat: VideoSourceSeat = {
+      seat: 0,
+      claimed: true,
+      mode: "video",
+      video_peer_id: "p2",
+      video_seq: 1,
+      camera_rotated: false,
+    };
+    tracker.observeSeats([baseSeat]);
+
+    // Unrelated seat updates (life change) do not invalidate the snapshot.
+    const snap1 = tracker.capture(baseSeat)!;
+    expect(snap1).not.toBeNull();
+    expect(tracker.observeSeats([{ ...baseSeat }])).toEqual([]);
+    expect(tracker.isValid(snap1, baseSeat)).toBe(true);
+
+    // Same-peer camera switch (front <-> rear) bumps video_seq and invalidates delayed scan even without a pause frame.
+    const switchedSeat: VideoSourceSeat = { ...baseSeat, video_seq: 2 };
+    expect(tracker.observeSeats([switchedSeat])).toEqual([0]);
+    expect(tracker.isValid(snap1, switchedSeat)).toBe(false);
+
+    // Pause -> resume on same peer also invalidates a snapshot captured before pause.
+    const snap2 = tracker.capture(switchedSeat)!;
+    const pausedSeat: VideoSourceSeat = { ...switchedSeat, video_peer_id: undefined, video_seq: 0 };
+    const resumedSeat: VideoSourceSeat = { ...switchedSeat, video_peer_id: "p2", video_seq: 3 };
+    expect(tracker.observeSeats([pausedSeat])).toEqual([0]);
+    expect(tracker.observeSeats([resumedSeat])).toEqual([0]);
+    expect(tracker.isValid(snap2, resumedSeat)).toBe(false);
+
+    // 180-degree rotation toggle and digital round-trip also invalidate prior snapshots.
+    const snap3 = tracker.capture(resumedSeat)!;
+    const rotatedSeat: VideoSourceSeat = { ...resumedSeat, camera_rotated: true };
+    const unrotatedSeat: VideoSourceSeat = { ...resumedSeat, camera_rotated: false };
+    expect(tracker.observeSeats([rotatedSeat])).toEqual([0]);
+    expect(tracker.observeSeats([unrotatedSeat])).toEqual([0]);
+    expect(tracker.isValid(snap3, unrotatedSeat)).toBe(false);
+
+    const snap4 = tracker.capture(unrotatedSeat)!;
+    expect(tracker.observeSeats([{ ...unrotatedSeat, mode: "digital" }])).toEqual([0]);
+    expect(tracker.observeSeats([unrotatedSeat])).toEqual([0]);
+    expect(tracker.isValid(snap4, unrotatedSeat)).toBe(false);
   });
 });

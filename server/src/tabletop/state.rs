@@ -155,6 +155,7 @@ pub struct PeerConn {
     pub role: PeerRole,
     pub has_video: bool,
     pub has_audio: bool,
+    pub video_seq: u64,
     pub tx: mpsc::Sender<String>,
 }
 
@@ -446,6 +447,7 @@ impl SeatState {
             })
             .collect();
 
+        let active_cam = phone_cam.or(player_cam);
         SeatView {
             seat: self.seat,
             claimed: self.claimed,
@@ -476,7 +478,8 @@ impl SeatState {
             graveyard: self.graveyard.clone(),
             exile: self.exile.clone(),
             mulligans: self.mulligans,
-            video_peer_id: phone_cam.or(player_cam).map(|p| p.peer_id.clone()),
+            video_peer_id: active_cam.map(|p| p.peer_id.clone()),
+            video_seq: active_cam.map_or(0, |p| p.video_seq),
             audio_peer_id: audio_peer.map(|p| p.peer_id.clone()),
             phone_camera_connected,
         }
@@ -523,6 +526,7 @@ pub struct SeatView {
     pub mulligans: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video_peer_id: Option<String>,
+    pub video_seq: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_peer_id: Option<String>,
     pub phone_camera_connected: bool,
@@ -555,6 +559,7 @@ pub struct Room {
     pub turn: u32,
     pub next_instance_id: u64,
     pub next_peer_num: u64,
+    pub next_video_seq: u64,
     pub next_log_seq: u64,
     pub seats: Vec<SeatState>,
     pub spotlight: Vec<SpotlightEntry>,
@@ -593,6 +598,7 @@ impl Room {
             turn: 1,
             next_instance_id: 1,
             next_peer_num: 1,
+            next_video_seq: 1,
             next_log_seq: 1,
             seats,
             spotlight: Vec::new(),

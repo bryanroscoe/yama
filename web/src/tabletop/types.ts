@@ -116,6 +116,7 @@ export interface SeatView {
   exile: CardInstance[];
   mulligans: number;
   video_peer_id?: string;
+  video_seq?: number;
   audio_peer_id?: string;
   phone_camera_connected: boolean;
 }

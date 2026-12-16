@@ -92,8 +92,17 @@ export function TabletopPhoneCam() {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error("Camera access requires HTTPS or localhost in this browser.");
       }
+      const hadPrev = !!streamRef.current;
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
+      if (videoRef.current) videoRef.current.srcObject = null;
+      if (hadPrev) {
+        setCamActive(false);
+        void rtcRef.current?.setLocalTracks({ video: null, audio: null });
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ type: "media_state", has_video: false, has_audio: false }));
+        }
+      }
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: useEnv ? "environment" : "user" },
@@ -213,7 +222,13 @@ export function TabletopPhoneCam() {
           void rtc.handleSdp(msg.from, msg.description);
         } else if (msg.type === "rtc_ice") {
           void rtc.handleIce(msg.from, msg.candidate);
-        } else if (msg.type === "assist_scan" && videoRef.current && videoRef.current.videoWidth > 0) {
+        } else if (
+          msg.type === "assist_scan" &&
+          streamRef.current &&
+          videoRef.current &&
+          videoRef.current.srcObject &&
+          videoRef.current.videoWidth > 0
+        ) {
           void loader
             .ensureLoaded()
             .then((rec) =>

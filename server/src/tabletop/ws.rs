@@ -1,6 +1,6 @@
 //! WebSocket room connection, WebRTC signaling, rate limiting, and state mutations for Tabletop.
 
-use super::TabletopHub;
+use super::{TabletopHub, WsAuth};
 use super::cards::{CardSnap, clean_short_text, lookup_card_snap};
 use super::state::{
     MAX_BATTLEFIELD_PER_SEAT, MAX_MARKERS_PER_SEAT, MAX_PEERS_PER_ROOM, MAX_SEATS, MAX_WS_BYTES, MatMarker, PEER_QUEUE,
@@ -237,12 +237,41 @@ fn eject_seat_cameras(room: &mut Room, target_seat: usize, reason: &str, ejected
     });
 }
 
+fn ended_before_register(
+    ended: &mut broadcast::Receiver<String>,
+    user_id: Option<&str>,
+    room_end_tag: &str,
+) -> bool {
+    loop {
+        match ended.try_recv() {
+            Ok(gone) => {
+                if user_id == Some(gone.as_str()) || gone == room_end_tag {
+                    return true;
+                }
+            }
+            Err(broadcast::error::TryRecvError::Empty) => return false,
+            Err(broadcast::error::TryRecvError::Lagged(_) | broadcast::error::TryRecvError::Closed) => {
+                return true;
+            }
+        }
+    }
+}
+
+async fn reject_ws_upgrade(mut sink: futures_util::stream::SplitSink<WebSocket, Message>, reason: &'static str) {
+    let _ = sink
+        .send(Message::Close(Some(CloseFrame {
+            code: 4000,
+            reason: reason.into(),
+        })))
+        .await;
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn run_socket(
     hub: Arc<TabletopHub>,
     pool: SqlitePool,
     room_id: String,
-    role: PeerRole,
+    auth: WsAuth,
     user_id: Option<String>,
     display_name: String,
     ice_servers: serde_json::Value,
@@ -251,71 +280,129 @@ pub async fn run_socket(
 ) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::channel::<String>(PEER_QUEUE);
+    let room_end_tag = super::room_end(&room_id);
 
-    let (peer_id, replaced_cams) = {
+    #[cfg(test)]
+    hub.pause_before_ws_register().await;
+
+    let reg = {
         let mut rooms = hub.rooms.lock().unwrap();
-        let Some(room) = rooms.get_mut(&room_id) else {
-            return;
-        };
-        if room.peers.len() >= MAX_PEERS_PER_ROOM {
+        if ended_before_register(&mut ended, user_id.as_deref(), &room_end_tag) {
+            Err("session ended")
+        } else {
+            match rooms.get_mut(&room_id) {
+                None => Err("session ended"),
+                Some(room) if room.peers.len() >= MAX_PEERS_PER_ROOM => Err("session ended"),
+                Some(room) => {
+                    let role_res = match &auth {
+                        WsAuth::Camera { seat, cam_token } => {
+                            let valid = room
+                                .seats
+                                .get(*seat)
+                                .is_some_and(|st| st.claimed && !cam_token.is_empty() && st.cam_token == *cam_token);
+                            if valid {
+                                Ok(PeerRole::Camera { seat: *seat })
+                            } else {
+                                Err("camera expired")
+                            }
+                        }
+                        WsAuth::Player { key, seat, seat_token } => {
+                            if !room.has_access(user_id.as_deref(), key) {
+                                Err("session ended")
+                            } else {
+                                let resolved_seat = seat.and_then(|s| {
+                                    room.seats.get_mut(s).and_then(|st| {
+                                        if st.claimed && !seat_token.is_empty() && st.seat_token == *seat_token {
+                                            if st.user_id.is_none()
+                                                && let Some(ref uid) = user_id
+                                            {
+                                                st.user_id = Some(uid.clone());
+                                            }
+                                            Some(s)
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                });
+                                Ok(PeerRole::Player { seat: resolved_seat })
+                            }
+                        }
+                    };
+                    match role_res {
+                        Err(reason) => Err(reason),
+                        Ok(role) => {
+                            room.touch();
+                            let mut replaced_cams = Vec::new();
+                            if let PeerRole::Camera { seat } = role {
+                                eject_seat_cameras(
+                                    room,
+                                    seat,
+                                    "Another phone camera connected to this seat.",
+                                    &mut replaced_cams,
+                                );
+                            }
+
+                            let peer_id = format!("p{}", room.next_peer_num);
+                            room.next_peer_num += 1;
+
+                            let initial_has_video = matches!(role, PeerRole::Camera { .. });
+                            let video_seq = if initial_has_video {
+                                let seq = room.next_video_seq;
+                                room.next_video_seq += 1;
+                                seq
+                            } else {
+                                0
+                            };
+                            room.peers.push(PeerConn {
+                                peer_id: peer_id.clone(),
+                                user_id: user_id.clone(),
+                                display_name: display_name.clone(),
+                                role: role.clone(),
+                                has_video: initial_has_video,
+                                has_audio: false,
+                                video_seq,
+                                tx: tx.clone(),
+                            });
+
+                            let credentials = match role {
+                                PeerRole::Player { seat: Some(s) } => room
+                                    .seats
+                                    .get(s)
+                                    .map(|st| (Some(s), Some(st.seat_token.clone()), Some(st.cam_token.clone()))),
+                                PeerRole::Player { seat: None } => Some((None, None, None)),
+                                PeerRole::Camera { seat } => Some((Some(seat), None, None)),
+                            };
+
+                            let welcome = serde_json::json!({
+                                "type": "welcome",
+                                "peer_id": peer_id,
+                                "role": match role { PeerRole::Player { .. } => "player", PeerRole::Camera { .. } => "camera" },
+                                "seat": credentials.as_ref().and_then(|c| c.0),
+                                "seat_token": credentials.as_ref().and_then(|c| c.1.as_ref()),
+                                "cam_token": credentials.as_ref().and_then(|c| c.2.as_ref()),
+                                "ice_servers": ice_servers,
+                            })
+                            .to_string();
+
+                            let _ = tx.try_send(welcome);
+                            room.broadcast_state();
+                            Ok((peer_id, replaced_cams))
+                        }
+                    }
+                }
+            }
+        }
+    };
+    let (peer_id, replaced_cams) = match reg {
+        Ok(pair) => pair,
+        Err(reason) => {
+            reject_ws_upgrade(sink, reason).await;
             return;
         }
-        room.touch();
-
-        let mut replaced_cams = Vec::new();
-        // Replacing an older phone camera on the same seat keeps the seat clean.
-        if let PeerRole::Camera { seat } = role {
-            eject_seat_cameras(
-                room,
-                seat,
-                "Another phone camera connected to this seat.",
-                &mut replaced_cams,
-            );
-        }
-
-        let peer_id = format!("p{}", room.next_peer_num);
-        room.next_peer_num += 1;
-
-        let initial_has_video = matches!(role, PeerRole::Camera { .. });
-        room.peers.push(PeerConn {
-            peer_id: peer_id.clone(),
-            user_id: user_id.clone(),
-            display_name: display_name.clone(),
-            role: role.clone(),
-            has_video: initial_has_video,
-            has_audio: false,
-            tx: tx.clone(),
-        });
-
-        let credentials = match role {
-            PeerRole::Player { seat: Some(s) } => room
-                .seats
-                .get(s)
-                .map(|st| (Some(s), Some(st.seat_token.clone()), Some(st.cam_token.clone()))),
-            PeerRole::Player { seat: None } => Some((None, None, None)),
-            PeerRole::Camera { seat } => Some((Some(seat), None, None)),
-        };
-
-        let welcome = serde_json::json!({
-            "type": "welcome",
-            "peer_id": peer_id,
-            "role": match role { PeerRole::Player { .. } => "player", PeerRole::Camera { .. } => "camera" },
-            "seat": credentials.as_ref().and_then(|c| c.0),
-            "seat_token": credentials.as_ref().and_then(|c| c.1.as_ref()),
-            "cam_token": credentials.as_ref().and_then(|c| c.2.as_ref()),
-            "ice_servers": ice_servers,
-        })
-        .to_string();
-
-        let _ = tx.try_send(welcome);
-        room.broadcast_state();
-        (peer_id, replaced_cams)
     };
     for old_id in replaced_cams {
         let _ = hub.ended.send(super::peer_end(&room_id, &old_id));
     }
-
-    let room_end_tag = super::room_end(&room_id);
     let peer_end_tag = super::peer_end(&room_id, &peer_id);
     let (close_tx, mut close_rx) = tokio::sync::oneshot::channel::<&'static str>();
     let mut forward = tokio::spawn(async move {
@@ -671,15 +758,24 @@ async fn handle_command(
             room.broadcast_state();
         }
         ClientMsg::MediaState { has_video, has_audio } => {
+            let next_seq = if has_video {
+                let s = room.next_video_seq;
+                room.next_video_seq += 1;
+                s
+            } else {
+                0
+            };
             let Some(peer) = room.peers.iter_mut().find(|p| p.peer_id == peer_id) else {
                 return;
             };
             if matches!(peer.role, PeerRole::Camera { .. }) {
                 peer.has_video = has_video;
                 peer.has_audio = false;
+                peer.video_seq = next_seq;
             } else {
                 peer.has_video = has_video;
                 peer.has_audio = has_audio;
+                peer.video_seq = next_seq;
             }
             room.broadcast_state();
         }

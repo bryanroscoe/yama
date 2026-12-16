@@ -45,11 +45,25 @@ pub(crate) struct DeckLoadHook {
     pub proceed: tokio::sync::Notify,
 }
 
+pub enum WsAuth {
+    Player {
+        key: String,
+        seat: Option<usize>,
+        seat_token: String,
+    },
+    Camera {
+        seat: usize,
+        cam_token: String,
+    },
+}
+
 pub struct TabletopHub {
     pub rooms: Mutex<HashMap<String, Room>>,
     pub ended: broadcast::Sender<String>,
     #[cfg(test)]
     pub(crate) deck_load_hook: Mutex<Option<Arc<DeckLoadHook>>>,
+    #[cfg(test)]
+    pub(crate) ws_upgrade_hook: Mutex<Option<Arc<DeckLoadHook>>>,
 }
 
 impl Default for TabletopHub {
@@ -59,19 +73,31 @@ impl Default for TabletopHub {
             ended: broadcast::channel(256).0,
             #[cfg(test)]
             deck_load_hook: Mutex::new(None),
+            #[cfg(test)]
+            ws_upgrade_hook: Mutex::new(None),
         }
     }
 }
 
 impl TabletopHub {
     #[cfg(test)]
-    async fn pause_after_deck_load(&self) {
-        let hook = self.deck_load_hook.lock().unwrap().clone();
+    async fn pause_on_hook(slot: &Mutex<Option<Arc<DeckLoadHook>>>) {
+        let hook = slot.lock().unwrap().clone();
         if let Some(h) = hook {
             let notified = h.proceed.notified();
-            h.reached.notify_waiters();
+            h.reached.notify_one();
             notified.await;
         }
+    }
+
+    #[cfg(test)]
+    async fn pause_after_deck_load(&self) {
+        Self::pause_on_hook(&self.deck_load_hook).await;
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn pause_before_ws_register(&self) {
+        Self::pause_on_hook(&self.ws_upgrade_hook).await;
     }
 
     pub fn sweep_expired(&self) {
@@ -679,37 +705,27 @@ async fn connect_ws(
     }
 
     st.tabletop.sweep_expired();
-    let role = {
-        let mut rooms = st.tabletop.rooms.lock().unwrap();
+    let auth = {
+        let rooms = st.tabletop.rooms.lock().unwrap();
         check_not_ended(&mut ended, user.as_ref().map(|u| u.id.as_str()), None)?;
-        let room = rooms.get_mut(&id).ok_or(AppError::NotFound("tabletop room"))?;
+        let room = rooms.get(&id).ok_or(AppError::NotFound("tabletop room"))?;
         if q.role == "camera" {
             let s = q.seat.ok_or_else(|| AppError::bad("missing seat for camera"))?;
             let seat = room.seats.get(s).ok_or(AppError::NotFound("seat"))?;
             if !seat.claimed || q.cam.is_empty() || seat.cam_token != q.cam {
                 return Err(AppError::Forbidden("That phone camera code has expired. Open Phone camera again on your seat.".into()));
             }
-            PeerRole::Camera { seat: s }
+            WsAuth::Camera { seat: s, cam_token: q.cam }
         } else {
             require_guest_or_user(&st, user.as_ref())?;
             if !room.has_access(user.as_ref().map(|u| u.id.as_str()), &q.key) {
                 return Err(AppError::Forbidden("That room link isn't right or has expired.".into()));
             }
-            let seat = q.seat.and_then(|s| {
-                room.seats.get_mut(s).and_then(|st| {
-                    if st.claimed && !q.seat_token.is_empty() && st.seat_token == q.seat_token {
-                        if st.user_id.is_none()
-                            && let Some(u) = &user
-                        {
-                            st.user_id = Some(u.id.clone());
-                        }
-                        Some(s)
-                    } else {
-                        None
-                    }
-                })
-            });
-            PeerRole::Player { seat }
+            WsAuth::Player {
+                key: q.key,
+                seat: q.seat,
+                seat_token: q.seat_token,
+            }
         }
     };
 
@@ -720,6 +736,6 @@ async fn connect_ws(
     let display_name = user.as_ref().map(|u| clean_short_text(&u.display_name, 48)).unwrap_or_default();
 
     Ok(ws.max_message_size(MAX_WS_BYTES).on_upgrade(move |socket| {
-        ws::run_socket(hub, pool, id, role, user_id, display_name, ice_servers, ended, socket)
+        ws::run_socket(hub, pool, id, auth, user_id, display_name, ice_servers, ended, socket)
     }))
 }

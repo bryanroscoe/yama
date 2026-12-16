@@ -269,6 +269,7 @@ async fn websocket_commands_handle_seating_webrtc_relay_tokens_and_sandbox() {
         role: PeerRole::Player { seat: Some(0) },
         has_video: false,
         has_audio: false,
+        video_seq: 0,
         tx: tx0.clone(),
     });
     room.peers.push(PeerConn {
@@ -278,6 +279,7 @@ async fn websocket_commands_handle_seating_webrtc_relay_tokens_and_sandbox() {
         role: PeerRole::Player { seat: None },
         has_video: false,
         has_audio: false,
+        video_seq: 0,
         tx: tx1.clone(),
     });
     room.peers.push(PeerConn {
@@ -287,6 +289,7 @@ async fn websocket_commands_handle_seating_webrtc_relay_tokens_and_sandbox() {
         role: PeerRole::Player { seat: None },
         has_video: false,
         has_audio: false,
+        video_seq: 0,
         tx: tx2.clone(),
     });
     hub.rooms.lock().unwrap().insert("r-ws".into(), room);
@@ -350,6 +353,7 @@ async fn websocket_commands_handle_seating_webrtc_relay_tokens_and_sandbox() {
             role: PeerRole::Camera { seat: 0 },
             has_video: true,
             has_audio: false,
+            video_seq: 1,
             tx: mpsc::channel(4).0,
         });
     }
@@ -436,6 +440,7 @@ async fn phone_camera_qr_websocket_enforces_cam_token_and_account_deletion_close
         role: PeerRole::Player { seat: Some(1) },
         has_video: false,
         has_audio: false,
+        video_seq: 0,
         tx: tx_g,
     });
     other_room.peers.push(PeerConn {
@@ -445,6 +450,7 @@ async fn phone_camera_qr_websocket_enforces_cam_token_and_account_deletion_close
         role: PeerRole::Camera { seat: 1 },
         has_video: true,
         has_audio: false,
+        video_seq: 1,
         tx: tx_c,
     });
     hub.rooms.lock().unwrap().insert("other".into(), other_room);
@@ -680,6 +686,7 @@ async fn video_mode_resolve_scan_constructed_seating_and_reset_keep_commander() 
         role: PeerRole::Player { seat: Some(0) },
         has_video: false,
         has_audio: false,
+        video_seq: 0,
         tx: tx0.clone(),
     });
     hub.rooms.lock().unwrap().insert("r-reset".into(), room);
@@ -896,7 +903,7 @@ async fn account_deletion_fences_inflight_loads_and_restores_video_mode_on_retai
     hook.reached.notified().await;
     crate::admin::delete::delete_account(&st, &alice).await.unwrap();
     *st.tabletop.deck_load_hook.lock().unwrap() = None;
-    hook.proceed.notify_waiters();
+    hook.proceed.notify_one();
 
     let (load_status, _) = load_task.await.unwrap();
     assert_eq!(load_status, StatusCode::UNAUTHORIZED);
@@ -1001,4 +1008,125 @@ async fn account_deletion_fences_inflight_loads_and_restores_video_mode_on_retai
         assert!(seat1.private_oracles.is_empty());
         assert_eq!(seat1.mode, SeatMode::Video);
     }
+}
+
+#[tokio::test]
+async fn websocket_upgrade_fences_concurrent_account_deletion_and_bumps_video_seq() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let st = state_with(config(), crate::db::test_pool().await).await;
+    let pool = st.pool.clone();
+    let (frank, frank_tok) = user(&pool, "frank-ws@example.com").await;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = crate::routes::app(st.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    // Guest creates an unbound room (seat 0 has user_id = None).
+    let created: serde_json::Value = reqwest::Client::new()
+        .post(format!("http://{addr}/api/tabletop"))
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let room_id = created["id"].as_str().unwrap().to_string();
+    let key = created["share_key"].as_str().unwrap().to_string();
+    let seat_token = created["seat_token"].as_str().unwrap().to_string();
+
+    // Pause ws::run_socket after HTTP 101 upgrade, right before acquiring hub.rooms lock.
+    let hook = Arc::new(super::DeckLoadHook {
+        reached: tokio::sync::Notify::new(),
+        proceed: tokio::sync::Notify::new(),
+    });
+    *st.tabletop.ws_upgrade_hook.lock().unwrap() = Some(hook.clone());
+
+    let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let path = format!("/api/tabletop/{room_id}/ws?role=player&key={key}&seat=0&seat_token={seat_token}");
+    let req = format!(
+        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {frank_tok}\r\nConnection: upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+    );
+    stream.write_all(req.as_bytes()).await.unwrap();
+
+    let mut buf = Vec::new();
+    let hdr_end = loop {
+        let mut tmp = [0u8; 1024];
+        let n = stream.read(&mut tmp).await.unwrap();
+        assert!(n > 0);
+        buf.extend_from_slice(&tmp[..n]);
+        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+    };
+    let hdr_text = std::str::from_utf8(&buf[..hdr_end]).unwrap();
+    assert!(hdr_text.starts_with("HTTP/1.1 101"), "{hdr_text}");
+    buf.drain(..hdr_end);
+
+    hook.reached.notified().await;
+    crate::admin::delete::delete_account(&st, &frank).await.unwrap();
+    *st.tabletop.ws_upgrade_hook.lock().unwrap() = None;
+    hook.proceed.notify_one();
+
+    let mut saw_text = false;
+    let mut saw_close_4000 = false;
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while let Some((opcode, payload)) = read_ws_frame(&mut stream, &mut buf).await {
+            if opcode == 0x1 {
+                saw_text = true;
+            } else if opcode == 0x8 {
+                if payload.len() >= 2 && u16::from_be_bytes([payload[0], payload[1]]) == 4000 {
+                    saw_close_4000 = true;
+                }
+                break;
+            }
+        }
+    })
+    .await;
+
+    assert!(!saw_text, "deleted user socket must not receive welcome/state after upgrade fence");
+    assert!(saw_close_4000, "fenced socket should close with code 4000");
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&room_id).unwrap();
+        assert!(room.peers.is_empty());
+        assert!(room.seats[0].user_id.is_none());
+    }
+
+    // Verify media_state advances video_seq monotonically even for back-to-back video=true updates.
+    let (tx_cam, mut _rx_cam) = mpsc::channel(16);
+    {
+        let mut rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get_mut(&room_id).unwrap();
+        let seq = room.next_video_seq;
+        room.next_video_seq += 1;
+        room.peers.push(PeerConn {
+            peer_id: "p-cam".into(),
+            user_id: None,
+            display_name: "Cam".into(),
+            role: PeerRole::Camera { seat: 0 },
+            has_video: true,
+            has_audio: false,
+            video_seq: seq,
+            tx: tx_cam.clone(),
+        });
+    }
+    handle_text(&st.tabletop, &pool, &room_id, "p-cam", &tx_cam, r#"{"type":"media_state","has_video":true,"has_audio":false}"#).await;
+    let seq_after_one = {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let seq = rooms.get(&room_id).unwrap().view_for(Some(0)).seats[0].video_seq;
+        assert!(seq > 1, "expected video_seq > 1, got {seq}");
+        seq
+    };
+    handle_text(&st.tabletop, &pool, &room_id, "p-cam", &tx_cam, r#"{"type":"media_state","has_video":true,"has_audio":false}"#).await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let seq_after_two = rooms.get(&room_id).unwrap().view_for(Some(0)).seats[0].video_seq;
+        assert!(seq_after_two > seq_after_one);
+    }
+
+    server.abort();
+    let _ = server.await;
 }

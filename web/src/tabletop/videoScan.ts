@@ -6,6 +6,94 @@ import type { RgbaImage } from "../scanner/types";
 import { cropQuadToDispNorm, planClickCrop, type CropWindow } from "./coords";
 import type { AssistScanPayload, ScanCandidate } from "./types";
 
+export interface VideoSourceSeat {
+  seat: number;
+  claimed: boolean;
+  mode: "video" | "digital";
+  video_peer_id?: string;
+  video_seq?: number;
+  camera_rotated: boolean;
+}
+
+export interface VideoSourceSnapshot {
+  seat: number;
+  videoPeerId: string;
+  rotated: boolean;
+  epoch: number;
+  sig: string;
+}
+
+export function seatVideoSignature(seat: VideoSourceSeat | undefined | null): string {
+  if (!seat || !seat.claimed || seat.mode !== "video" || !seat.video_peer_id) {
+    return "";
+  }
+  return `${seat.video_peer_id}:${seat.video_seq ?? 0}:${seat.camera_rotated ? 1 : 0}`;
+}
+
+/** Tracks per-seat video-source identity/sequence/rotation epochs so delayed scans invalidate cleanly. */
+export function createSeatSourceTracker() {
+  let prevSigs: Record<number, string> = {};
+  const epochs: Record<number, number> = {};
+
+  const bump = (seatIdx: number): number => {
+    const next = (epochs[seatIdx] ?? 0) + 1;
+    epochs[seatIdx] = next;
+    return next;
+  };
+
+  const observeSeats = (seats: readonly VideoSourceSeat[]): number[] => {
+    const changed: number[] = [];
+    for (const seat of seats) {
+      const sig = seatVideoSignature(seat);
+      const prev = prevSigs[seat.seat];
+      if (prev !== sig) {
+        prevSigs[seat.seat] = sig;
+        bump(seat.seat);
+        if (prev !== undefined) {
+          changed.push(seat.seat);
+        }
+      }
+    }
+    return changed;
+  };
+
+  const capture = (seat: VideoSourceSeat | undefined | null): VideoSourceSnapshot | null => {
+    const sig = seatVideoSignature(seat);
+    if (!seat || !sig || !seat.video_peer_id) return null;
+    return {
+      seat: seat.seat,
+      videoPeerId: seat.video_peer_id,
+      rotated: !!seat.camera_rotated,
+      epoch: epochs[seat.seat] ?? 0,
+      sig,
+    };
+  };
+
+  const isValid = (
+    snap: Pick<VideoSourceSnapshot, "seat" | "epoch" | "sig">,
+    currentSeat: VideoSourceSeat | undefined | null,
+  ): boolean => {
+    if ((epochs[snap.seat] ?? 0) !== snap.epoch) return false;
+    return seatVideoSignature(currentSeat) === snap.sig;
+  };
+
+  const resetAll = (): number[] => {
+    const keys = Object.keys(prevSigs).map(Number);
+    prevSigs = {};
+    for (const k of keys) bump(k);
+    return keys;
+  };
+
+  return {
+    bump,
+    observeSeats,
+    capture,
+    isValid,
+    resetAll,
+    epochOf: (seatIdx: number) => epochs[seatIdx] ?? 0,
+  };
+}
+
 export interface ExtractedCrop {
   image: RgbaImage;
   crop: CropWindow;
