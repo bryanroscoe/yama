@@ -25,6 +25,7 @@ import "./homePage.css";
 export const HOME_LINKS: { to: string; title: string; text: string; action: string; page?: boolean }[] = [
   { to: "/check", title: "Check a deck", text: "Paste a list to see if it's legal, what bracket it plays like, its power level and its market value. The list stays in your browser.", action: "Check a deck" },
   { to: "/play/table", title: "Start a game", text: "A life counter for up to six players. Games stay on this device.", action: "Count life" },
+  { to: "/play/tabletop", title: "Play Tabletop on camera", text: "Show your physical mat by webcam or phone camera and click cards to read them, or play your decks on screen.", action: "Open Tabletop" },
   { to: "/play", title: "Play the computer", text: "A game of Commander online, with precons to choose from. In alpha: expect bugs and slow turns.", action: "Play online" },
   { to: "/decks/browse", title: "See what people are building", text: "Commander decks players have made public, by commander, colors and bracket.", action: "Browse decks" },
   { to: "/precons", title: "Find your next precon", text: "Every Commander precon: stock lists, rankings and upgrades.", action: "Browse precons", page: true },
@@ -146,6 +147,7 @@ function SignedInHome({ userId }: { userId: string }) {
         <div className="home-start">
           {/* One primary: going back to a game in progress, else starting one. */}
           <ButtonLink variant={going ? "secondary" : "primary"} to="/play/table">Count life at the table</ButtonLink>
+          <ButtonLink variant="outline" to="/play/tabletop">Tabletop on camera</ButtonLink>
           <ButtonLink variant="outline" to="/play">Play online</ButtonLink>
           <ButtonLink variant="outline" to="/play/table" state={{ log: true }}>Log a game you played</ButtonLink>
         </div>

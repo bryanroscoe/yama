@@ -1,0 +1,498 @@
+//! Tabletop rooms: zero-ceremony hybrid webcam + phone-camera QR + digital Yama-deck pods.
+
+pub mod cards;
+pub mod state;
+#[cfg(test)]
+mod tests;
+pub mod ws;
+
+use crate::auth::{CurrentUser, User};
+use crate::error::{AppError, AppResult};
+use crate::limits::{ClientAddress, address_key};
+use crate::routes::AppState;
+use crate::util::new_id;
+use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
+use axum::response::Response;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::time::Instant;
+use tokio::sync::broadcast;
+
+use cards::{DeckSource, ResolvedCard, ScanCandidate, clean_short_text};
+use state::{
+    MAX_ROOMS, MAX_ROOMS_PER_CREATOR, MAX_SEATS, MAX_WS_BYTES, PeerRole, Room, SeatMode,
+};
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/tabletop", post(create_room))
+        .route("/api/tabletop/{id}", get(get_room))
+        .route("/api/tabletop/{id}/deck", post(load_deck))
+        .route("/api/tabletop/{id}/scan-bundle", get(scan_bundle))
+        .route("/api/tabletop/{id}/resolve-scan", post(resolve_scan))
+        .route("/api/tabletop/{id}/ws", get(connect_ws))
+}
+
+pub struct TabletopHub {
+    pub rooms: Mutex<HashMap<String, Room>>,
+    pub ended: broadcast::Sender<String>,
+}
+
+impl Default for TabletopHub {
+    fn default() -> Self {
+        Self {
+            rooms: Mutex::new(HashMap::new()),
+            ended: broadcast::channel(64).0,
+        }
+    }
+}
+
+impl TabletopHub {
+    pub fn sweep_expired(&self) {
+        let now = Instant::now();
+        let mut rooms = self.rooms.lock().unwrap();
+        rooms.retain(|_, r| !r.is_expired(now));
+    }
+
+    pub fn end_for(&self, user_id: &str) {
+        let _ = self.ended.send(user_id.to_string());
+        let mut closed_rooms = Vec::new();
+        {
+            let mut rooms = self.rooms.lock().unwrap();
+            rooms.retain(|id, room| {
+                if room.host_user_id.as_deref() == Some(user_id) {
+                    closed_rooms.push(id.clone());
+                    false
+                } else {
+                    let mut changed = false;
+                    for seat in &mut room.seats {
+                        if seat.user_id.as_deref() == Some(user_id) {
+                            seat.user_id = None;
+                            seat.name = "Former player".into();
+                            changed = true;
+                        }
+                    }
+                    for peer in &mut room.peers {
+                        if peer.user_id.as_deref() == Some(user_id) {
+                            peer.user_id = None;
+                            peer.display_name = "Former player".into();
+                        }
+                    }
+                    if changed {
+                        room.broadcast_state();
+                    }
+                    true
+                }
+            });
+        }
+        for id in closed_rooms {
+            let _ = self.ended.send(room_end(&id));
+        }
+    }
+}
+
+pub(crate) fn room_end(room_id: &str) -> String {
+    format!("room:{room_id}")
+}
+
+/// Optional signed-in user extractor (`CurrentUser` does not implement `OptionalFromRequestParts`
+/// in Axum 0.8).
+pub(crate) struct MaybeUser(pub Option<User>);
+
+impl FromRequestParts<AppState> for MaybeUser {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        match CurrentUser::from_request_parts(parts, state).await {
+            Ok(CurrentUser(user)) => Ok(MaybeUser(Some(user))),
+            Err(AppError::Unauthorized) => Ok(MaybeUser(None)),
+            Err(other) => Err(other),
+        }
+    }
+}
+
+fn rate_key(user: Option<&User>, addr: &ClientAddress) -> String {
+    match user {
+        Some(u) => format!("u:{}", u.id),
+        None => format!("ip:{}", address_key(addr.0)),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct CreateRoomReq {
+    #[serde(default)]
+    format: Option<String>,
+    #[serde(default)]
+    starting_life: Option<i64>,
+    #[serde(default)]
+    seat_count: Option<usize>,
+    #[serde(default)]
+    player_name: Option<String>,
+    #[serde(default)]
+    mode: Option<SeatMode>,
+    #[serde(flatten)]
+    source: DeckSource,
+}
+
+#[derive(Serialize)]
+struct CreateRoomRes {
+    id: String,
+    share_key: String,
+    seat: usize,
+    seat_token: String,
+    cam_token: String,
+    ice_servers: serde_json::Value,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unknown: Vec<String>,
+}
+
+fn require_guest_or_user(st: &AppState, user: Option<&crate::auth::User>) -> AppResult<()> {
+    if user.is_none() && !st.cfg.guest_mode {
+        return Err(AppError::Forbidden(
+            "Playing without an account is off right now. Sign in to use Tabletop.".into(),
+        ));
+    }
+    Ok(())
+}
+
+async fn create_room(
+    State(st): State<AppState>,
+    MaybeUser(user): MaybeUser,
+    addr: ClientAddress,
+    Json(req): Json<CreateRoomReq>,
+) -> AppResult<Json<CreateRoomRes>> {
+    require_guest_or_user(&st, user.as_ref())?;
+    if !user.as_ref().is_some_and(|u| u.is_admin) {
+        st.limits.tabletop_rooms.check(&rate_key(user.as_ref(), &addr))?;
+    }
+
+    let format = match req.format.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some("constructed" | "standard" | "modern" | "60") => "constructed".to_string(),
+        Some("limited" | "draft" | "sealed") => "limited".to_string(),
+        Some("other") => "other".to_string(),
+        _ => "commander".to_string(),
+    };
+    let default_life = if format == "commander" { 40 } else { 20 };
+    let starting_life = req.starting_life.unwrap_or(default_life).clamp(1, 999);
+    let seat_count = req.seat_count.unwrap_or(1).clamp(1, MAX_SEATS);
+
+    let uid = user.as_ref().map(|u| u.id.clone());
+    let host_name = req
+        .player_name
+        .as_deref()
+        .map(|s| clean_short_text(s, 48))
+        .filter(|s| !s.is_empty())
+        .or_else(|| user.as_ref().map(|u| clean_short_text(&u.display_name, 48)).filter(|s| !s.is_empty()));
+
+    let mut unknown = Vec::new();
+    let loaded_deck = if req.source.has_any() {
+        let d = cards::load_deck_for_seat(&st.pool, uid.as_deref(), &req.source).await?;
+        unknown = d.unknown.clone();
+        Some(d)
+    } else {
+        None
+    };
+
+    st.tabletop.sweep_expired();
+    let creator_key = uid.clone().unwrap_or_else(|| format!("ip:{}", address_key(addr.0)));
+
+    let id = new_id();
+    let mut room = Room::new(
+        id.clone(),
+        uid.clone(),
+        creator_key.clone(),
+        format,
+        starting_life,
+        seat_count,
+        host_name,
+    );
+    if let Some(deck) = loaded_deck {
+        let mode = req.mode.unwrap_or(SeatMode::Digital);
+        let next_id = &mut room.next_instance_id;
+        let seat0 = &mut room.seats[0];
+        let deck_name = deck.deck_name.clone();
+        seat0.load_deck(deck, mode, next_id);
+        let who = seat0.name.clone();
+        room.push_log(format!("{who} opened table with {deck_name}"));
+    } else {
+        let who = room.seats[0].name.clone();
+        room.push_log(format!("{who} opened the table"));
+    }
+
+    let share_key = room.share_key.clone();
+    let seat_token = room.seats[0].seat_token.clone();
+    let cam_token = room.seats[0].cam_token.clone();
+
+    let mut rooms = st.tabletop.rooms.lock().unwrap();
+    if rooms.len() >= MAX_ROOMS {
+        return Err(AppError::Conflict("Too many active tabletop rooms right now. Try again shortly.".into()));
+    }
+    let creator_rooms = rooms.values().filter(|r| r.creator_key == creator_key).count();
+    if !user.as_ref().is_some_and(|u| u.is_admin) && creator_rooms >= MAX_ROOMS_PER_CREATOR {
+        return Err(AppError::Conflict(format!("You already have {creator_rooms} open tabletop rooms.")));
+    }
+    rooms.insert(id.clone(), room);
+
+    Ok(Json(CreateRoomRes {
+        id,
+        share_key,
+        seat: 0,
+        seat_token,
+        cam_token,
+        ice_servers: st.cfg.ice_servers.clone(),
+        unknown,
+    }))
+}
+
+#[derive(Deserialize, Default)]
+struct RoomKeyQuery {
+    #[serde(default)]
+    key: String,
+}
+
+#[derive(Serialize)]
+struct RoomInfoRes {
+    id: String,
+    format: String,
+    starting_life: i64,
+    seat_count: usize,
+    ice_servers: serde_json::Value,
+}
+
+async fn get_room(
+    State(st): State<AppState>,
+    MaybeUser(user): MaybeUser,
+    Path(id): Path<String>,
+    Query(q): Query<RoomKeyQuery>,
+) -> AppResult<Json<RoomInfoRes>> {
+    require_guest_or_user(&st, user.as_ref())?;
+    st.tabletop.sweep_expired();
+    let rooms = st.tabletop.rooms.lock().unwrap();
+    let room = rooms.get(&id).ok_or(AppError::NotFound("tabletop room"))?;
+    if !room.has_access(user.as_ref().map(|u| u.id.as_str()), &q.key) {
+        return Err(AppError::Forbidden("That room link isn't right or has expired.".into()));
+    }
+    Ok(Json(RoomInfoRes {
+        id: room.id.clone(),
+        format: room.format.clone(),
+        starting_life: room.starting_life,
+        seat_count: room.seats.len(),
+        ice_servers: st.cfg.ice_servers.clone(),
+    }))
+}
+
+#[derive(Deserialize)]
+struct LoadDeckReq {
+    #[serde(default)]
+    key: String,
+    seat: usize,
+    seat_token: String,
+    #[serde(default)]
+    mode: Option<SeatMode>,
+    #[serde(flatten)]
+    source: DeckSource,
+}
+
+#[derive(Serialize)]
+struct LoadDeckRes {
+    ok: bool,
+    deck_name: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unknown: Vec<String>,
+}
+
+async fn load_deck(
+    State(st): State<AppState>,
+    MaybeUser(user): MaybeUser,
+    addr: ClientAddress,
+    Path(id): Path<String>,
+    Json(req): Json<LoadDeckReq>,
+) -> AppResult<Json<LoadDeckRes>> {
+    require_guest_or_user(&st, user.as_ref())?;
+    if let Some(u) = &user {
+        st.limits.deck_writes.check_user(u)?;
+    } else {
+        st.limits.public_deck_checks.check(&address_key(addr.0))?;
+    }
+    if !req.source.has_any() {
+        return Err(AppError::bad("Choose a deck, precon, or paste a list."));
+    }
+
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&id).ok_or(AppError::NotFound("tabletop room"))?;
+        if !room.has_access(user.as_ref().map(|u| u.id.as_str()), &req.key) {
+            return Err(AppError::Forbidden("That room link isn't right or has expired.".into()));
+        }
+        let seat = room.seats.get(req.seat).ok_or(AppError::NotFound("seat"))?;
+        if !seat.claimed || req.seat_token.is_empty() || seat.seat_token != req.seat_token {
+            return Err(AppError::Forbidden("Take that seat first before loading a deck into it.".into()));
+        }
+    }
+
+    let deck = cards::load_deck_for_seat(&st.pool, user.as_ref().map(|u| u.id.as_str()), &req.source).await?;
+    let deck_name = deck.deck_name.clone();
+    let unknown = deck.unknown.clone();
+
+    let mut rooms = st.tabletop.rooms.lock().unwrap();
+    let room = rooms.get_mut(&id).ok_or(AppError::NotFound("tabletop room"))?;
+    let next_id = &mut room.next_instance_id;
+    let seat = room.seats.get_mut(req.seat).ok_or(AppError::NotFound("seat"))?;
+    if !seat.claimed || seat.seat_token != req.seat_token {
+        return Err(AppError::Forbidden("That seat is no longer held by this device.".into()));
+    }
+    let mode = req.mode.unwrap_or(seat.mode);
+    seat.load_deck(deck, mode, next_id);
+    let who = seat.name.clone();
+    room.push_log(format!("{who} loaded {deck_name}"));
+    room.touch();
+    room.broadcast_state();
+
+    Ok(Json(LoadDeckRes { ok: true, deck_name, unknown }))
+}
+
+#[derive(Deserialize, Default)]
+struct ScanBundleQuery {
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    can: Option<String>,
+}
+
+async fn scan_bundle(
+    State(st): State<AppState>,
+    MaybeUser(user): MaybeUser,
+    addr: ClientAddress,
+    Path(id): Path<String>,
+    Query(q): Query<ScanBundleQuery>,
+) -> AppResult<Json<crate::scan::BundleInfo>> {
+    require_guest_or_user(&st, user.as_ref())?;
+    if !user.as_ref().is_some_and(|u| u.is_admin) {
+        st.limits.guest_search.check(&rate_key(user.as_ref(), &addr))?;
+    }
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&id).ok_or(AppError::NotFound("tabletop room"))?;
+        if !room.has_access(user.as_ref().map(|u| u.id.as_str()), &q.key) {
+            return Err(AppError::Forbidden("That room link isn't right or has expired.".into()));
+        }
+    }
+    Ok(Json(crate::scan::bundle_info_for(&st, q.can.as_deref(), user.is_some()).await?))
+}
+
+#[derive(Deserialize)]
+struct ResolveScanReq {
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    seat: Option<usize>,
+    #[serde(default)]
+    candidates: Vec<ScanCandidate>,
+    #[serde(default)]
+    query: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ResolveScanRes {
+    best: Option<ResolvedCard>,
+    matches: Vec<ResolvedCard>,
+}
+
+async fn resolve_scan(
+    State(st): State<AppState>,
+    MaybeUser(user): MaybeUser,
+    addr: ClientAddress,
+    Path(id): Path<String>,
+    Json(req): Json<ResolveScanReq>,
+) -> AppResult<Json<ResolveScanRes>> {
+    require_guest_or_user(&st, user.as_ref())?;
+    if !user.as_ref().is_some_and(|u| u.is_admin) {
+        st.limits.tabletop_scans.check(&rate_key(user.as_ref(), &addr))?;
+    }
+    let seat_oracles: Option<HashSet<String>> = {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&id).ok_or(AppError::NotFound("tabletop room"))?;
+        if !room.has_access(user.as_ref().map(|u| u.id.as_str()), &req.key) {
+            return Err(AppError::Forbidden("That room link isn't right or has expired.".into()));
+        }
+        req.seat
+            .and_then(|s| room.seats.get(s))
+            .filter(|s| !s.private_oracles.is_empty())
+            .map(|s| s.private_oracles.clone())
+    };
+
+    let (best, matches) = cards::resolve_scan(&st.pool, seat_oracles.as_ref(), &req.candidates, req.query.as_deref()).await?;
+    Ok(Json(ResolveScanRes { best, matches }))
+}
+
+#[derive(Deserialize, Default)]
+struct WsQuery {
+    #[serde(default)]
+    role: String,
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    seat: Option<usize>,
+    #[serde(default)]
+    seat_token: String,
+    #[serde(default)]
+    cam: String,
+}
+
+async fn connect_ws(
+    State(st): State<AppState>,
+    MaybeUser(user): MaybeUser,
+    Path(id): Path<String>,
+    Query(q): Query<WsQuery>,
+    ws: WebSocketUpgrade,
+) -> AppResult<Response> {
+    let ended = st.tabletop.ended.subscribe();
+    if let Some(u) = &user {
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND disabled_at IS NULL)")
+            .bind(&u.id)
+            .fetch_one(&st.pool)
+            .await?;
+        if !exists {
+            return Err(AppError::Unauthorized);
+        }
+    }
+
+    let role = {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&id).ok_or(AppError::NotFound("tabletop room"))?;
+        if q.role == "camera" {
+            let s = q.seat.ok_or_else(|| AppError::bad("missing seat for camera"))?;
+            let seat = room.seats.get(s).ok_or(AppError::NotFound("seat"))?;
+            if !seat.claimed || q.cam.is_empty() || seat.cam_token != q.cam {
+                return Err(AppError::Forbidden("That phone camera code has expired. Open Phone camera again on your seat.".into()));
+            }
+            PeerRole::Camera { seat: s }
+        } else {
+            require_guest_or_user(&st, user.as_ref())?;
+            if !room.has_access(user.as_ref().map(|u| u.id.as_str()), &q.key) {
+                return Err(AppError::Forbidden("That room link isn't right or has expired.".into()));
+            }
+            let seat = q.seat.and_then(|s| {
+                room.seats
+                    .get(s)
+                    .filter(|st| st.claimed && !q.seat_token.is_empty() && st.seat_token == q.seat_token)
+                    .map(|_| s)
+            });
+            PeerRole::Player { seat }
+        }
+    };
+
+    let hub = st.tabletop.clone();
+    let pool = st.pool.clone();
+    let user_id = user.as_ref().map(|u| u.id.clone());
+    let display_name = user.as_ref().map(|u| clean_short_text(&u.display_name, 48)).unwrap_or_default();
+
+    Ok(ws.max_message_size(MAX_WS_BYTES).on_upgrade(move |socket| {
+        ws::run_socket(hub, pool, id, role, user_id, display_name, ended, socket)
+    }))
+}

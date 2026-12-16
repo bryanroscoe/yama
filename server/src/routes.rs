@@ -38,6 +38,7 @@ pub struct AppState {
     /// Cloudflare Access signing keys, when Access fronts this server.
     pub cf_keys: Option<Arc<crate::auth::JwkCache>>,
     pub rooms: Arc<crate::table_rooms::Rooms>,
+    pub tabletop: Arc<crate::tabletop::TabletopHub>,
     pub play: Arc<crate::play::PlayHub>,
     /// Watched all-AI games, in memory (`watch.rs`).
     pub watch: Arc<crate::watch::WatchHub>,
@@ -73,6 +74,7 @@ pub fn app(state: AppState) -> Router {
         .merge(crate::games::router())
         .merge(crate::game_export::router())
         .merge(crate::table_rooms::router())
+        .merge(crate::tabletop::router())
         .merge(crate::play::router())
         .merge(crate::watch::router())
         .merge(crate::plan::router())
@@ -286,6 +288,7 @@ pub async fn serve(cfg: Config, pool: SqlitePool) -> anyhow::Result<()> {
         google_keys: Arc::default(),
         cf_keys,
         rooms: Arc::default(),
+        tabletop: Arc::default(),
         play,
         lab,
         watch: Arc::default(),

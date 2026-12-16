@@ -382,6 +382,7 @@ export function DeckPage() {
   </>;
   const moreActions = <>
     <Button onClick={() => navigate("/play/table", { state: { deckId: d.id } })}>Play</Button>
+    <Button onClick={() => navigate("/play/tabletop", { state: { startDeckId: d.id } })}>Tabletop</Button>
     <Button onClick={() => setGoldfish(true)}>Sample hand</Button>
     <MenuSeparator />
     <Button onClick={() => setExporting(true)}>Copy or export</Button>

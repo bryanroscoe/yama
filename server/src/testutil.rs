@@ -58,6 +58,7 @@ pub fn config() -> Config {
         offline: false,
         // No Archidekt calls from tests unless one points this at its stand-in (archidekt.rs).
         archidekt_api: None,
+        ice_servers: crate::config::default_ice_servers(),
     }
 }
 
@@ -81,6 +82,7 @@ pub async fn state_with(cfg: Config, pool: SqlitePool) -> AppState {
         google_keys: Arc::default(),
         cf_keys: None,
         rooms: Arc::default(),
+        tabletop: Arc::default(),
         play,
         lab,
         watch: Arc::default(),

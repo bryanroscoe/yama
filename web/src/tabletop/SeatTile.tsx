@@ -1,0 +1,438 @@
+import { useEffect, useRef, useState } from "react";
+import { ActionBar, Button, CardImage, StatusPill } from "../components/ui";
+import { clientToVideoPoint, videoNormToTilePercent, type NormalizedVideoPoint } from "./coords";
+import type { BattlefieldCardView, CardSnap, SeatView, SpotlightEntry, ZoneName } from "./types";
+
+export interface MatPingDot {
+  id: string;
+  x: number;
+  y: number;
+  name: string;
+}
+
+function MediaAudioPlayer({ stream, muted }: { stream: MediaStream | undefined; muted: boolean }) {
+  const ref = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    if (ref.current) {
+      ref.current.srcObject = stream ?? null;
+      ref.current.muted = muted;
+      if (stream && !muted) void ref.current.play().catch(() => {});
+    }
+  }, [stream, muted]);
+  return <audio ref={ref} autoPlay playsInline />;
+}
+
+export function SeatTile({
+  seat,
+  isMine,
+  isActive,
+  canClaim,
+  hasAudio,
+  audioStream,
+  videoStream,
+  isMuted,
+  spotlightQuad,
+  ping,
+  onToggleMute,
+  onClaim,
+  onLifeDelta,
+  onVideoClick,
+  onOpenPhoneQr,
+  onToggleWebcam,
+  webcamOn,
+  onToggleRotate,
+  onToggleMode,
+  onOpenDeckPicker,
+  onRemoveMarker,
+  onSelectCard,
+  onTapCard,
+  onCardCounter,
+  onMoveCard,
+  onFlipCard,
+  onDraw,
+  onUntapAll,
+  onOpenZone,
+  onOpenTokenDialog,
+}: {
+  seat: SeatView;
+  isMine: boolean;
+  isActive: boolean;
+  canClaim: boolean;
+  hasAudio: boolean;
+  audioStream: MediaStream | undefined;
+  videoStream: MediaStream | undefined;
+  isMuted: boolean;
+  spotlightQuad: SpotlightEntry["quad"];
+  ping: MatPingDot | undefined;
+  onToggleMute: () => void;
+  onClaim: () => void;
+  onLifeDelta: (delta: number) => void;
+  onVideoClick: (seatIndex: number, video: HTMLVideoElement, pt: NormalizedVideoPoint) => void;
+  onOpenPhoneQr: () => void;
+  onToggleWebcam: () => void;
+  webcamOn: boolean;
+  onToggleRotate: () => void;
+  onToggleMode: () => void;
+  onOpenDeckPicker: () => void;
+  onRemoveMarker: (markerId: string) => void;
+  onSelectCard: (card: CardSnap) => void;
+  onTapCard: (cardId: number, tapped: boolean) => void;
+  onCardCounter: (cardId: number, delta: number) => void;
+  onMoveCard: (cardId: number, from: ZoneName, to: ZoneName) => void;
+  onFlipCard: (card: BattlefieldCardView, field: "face_down" | "transformed") => void;
+  onDraw: (n: number) => void;
+  onUntapAll: () => void;
+  onOpenZone: (zone: "graveyard" | "exile" | "library") => void;
+  onOpenTokenDialog: () => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const [boxSize, setBoxSize] = useState({ width: 0, height: 0, videoWidth: 0, videoHeight: 0 });
+  const [containFit, setContainFit] = useState(false);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    el.srcObject = videoStream ?? null;
+    if (videoStream) {
+      void el.play().catch(() => {});
+    }
+  }, [videoStream]);
+
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    const vid = videoRef.current;
+    if (!surface || typeof ResizeObserver === "undefined") return;
+    const update = () => {
+      const r = surface.getBoundingClientRect();
+      setBoxSize({
+        width: r.width,
+        height: r.height,
+        videoWidth: vid?.videoWidth ?? 0,
+        videoHeight: vid?.videoHeight ?? 0,
+      });
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(surface);
+    return () => ro.disconnect();
+  }, [videoStream]);
+
+  const showVideo = !!videoStream;
+  const showDigital = seat.mode === "digital" || (!showVideo && seat.has_deck);
+  const fit = containFit ? "contain" : "cover";
+
+  const quadPoints =
+    spotlightQuad && spotlightQuad.length === 4
+      ? spotlightQuad
+          .map(([nx, ny]) =>
+            videoNormToTilePercent(
+              nx,
+              ny,
+              boxSize.width || 100,
+              boxSize.height || 100,
+              boxSize.videoWidth || 100,
+              boxSize.videoHeight || 100,
+              fit,
+            )
+              .map((n) => n.toFixed(2))
+              .join(","),
+          )
+          .join(" ")
+      : "";
+
+  const pingPercent = ping
+    ? videoNormToTilePercent(
+        ping.x,
+        ping.y,
+        boxSize.width || 100,
+        boxSize.height || 100,
+        boxSize.videoWidth || 100,
+        boxSize.videoHeight || 100,
+        fit,
+      )
+    : null;
+
+  return (
+    <section
+      className={`tt-seat ${isActive ? "is-active" : ""} ${seat.eliminated ? "is-eliminated" : ""}`}
+      data-seat={seat.seat}
+      aria-label={`Seat ${seat.seat + 1}: ${seat.name}`}
+    >
+      {hasAudio && !isMine && <MediaAudioPlayer stream={audioStream} muted={isMuted} />}
+
+      <header className="tt-seat-head">
+        <div className="tt-seat-id">
+          <span className="tt-seat-dot" aria-hidden="true" />
+          <div className="tt-deck-meta">
+            <div className="tt-seat-name">
+              {seat.name}
+              {isMine ? " (You)" : ""}
+            </div>
+            {(seat.deck_name || seat.commander_names.length > 0) && (
+              <div className="tt-deck-sub">
+                {seat.commander_names.length > 0 ? seat.commander_names.join(" / ") : seat.deck_name}
+              </div>
+            )}
+          </div>
+          {isActive && <StatusPill tone="good">Turn</StatusPill>}
+          {seat.poison > 0 && <StatusPill tone="warn">{seat.poison} poison</StatusPill>}
+          {seat.commander_tax > 0 && <StatusPill tone="neutral">+{seat.commander_tax} tax</StatusPill>}
+        </div>
+
+        <div className="tt-row">
+          <div className="tt-life-box" role="group" aria-label={`${seat.name} life total`}>
+            {seat.claimed && (
+              <>
+                <Button size="small" aria-label={`Subtract 5 life from ${seat.name}`} onClick={() => onLifeDelta(-5)}>
+                  -5
+                </Button>
+                <Button size="small" aria-label={`Subtract 1 life from ${seat.name}`} onClick={() => onLifeDelta(-1)}>
+                  -1
+                </Button>
+              </>
+            )}
+            <span className="tt-life-num">{seat.life}</span>
+            {seat.claimed && (
+              <>
+                <Button size="small" aria-label={`Add 1 life to ${seat.name}`} onClick={() => onLifeDelta(1)}>
+                  +1
+                </Button>
+                <Button size="small" aria-label={`Add 5 life to ${seat.name}`} onClick={() => onLifeDelta(5)}>
+                  +5
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <div className="tt-mat-wrap">
+        {isMine && (
+          <div className="tt-zones-bar">
+            <Button size="small" variant={webcamOn ? "primary" : "secondary"} onClick={onToggleWebcam}>
+              {webcamOn ? "Webcam on" : "Webcam"}
+            </Button>
+            <Button size="small" variant={seat.phone_camera_connected ? "primary" : "secondary"} onClick={onOpenPhoneQr}>
+              {seat.phone_camera_connected ? "Phone cam live" : "Phone QR"}
+            </Button>
+            {showVideo && (
+              <>
+                <Button size="small" onClick={onToggleRotate}>Flip 180°</Button>
+                <Button size="small" onClick={() => setContainFit((v) => !v)}>{containFit ? "Fill" : "Fit all"}</Button>
+              </>
+            )}
+            <Button size="small" onClick={onOpenDeckPicker}>{seat.has_deck ? "Deck" : "Load deck"}</Button>
+            {seat.has_deck && (
+              <Button size="small" onClick={onToggleMode}>
+                {seat.mode === "digital" ? "Show cam" : "Digital mat"}
+              </Button>
+            )}
+          </div>
+        )}
+
+        {!isMine && hasAudio && (
+          <div className="tt-zones-bar">
+            <Button size="small" onClick={onToggleMute}>{isMuted ? "Unmute" : "Mute audio"}</Button>
+            {showVideo && (
+              <Button size="small" onClick={() => setContainFit((v) => !v)}>{containFit ? "Fill" : "Fit all"}</Button>
+            )}
+          </div>
+        )}
+
+        {showVideo && seat.mode !== "digital" ? (
+          <div ref={surfaceRef} className="tt-video-surface">
+            <video
+              ref={videoRef}
+              className={`tt-video ${seat.camera_rotated ? "is-rotated" : ""} ${containFit ? "is-contain" : ""}`}
+              autoPlay
+              muted
+              playsInline
+              onLoadedMetadata={() => {
+                const s = surfaceRef.current;
+                const v = videoRef.current;
+                if (s && v) {
+                  const r = s.getBoundingClientRect();
+                  setBoxSize({ width: r.width, height: r.height, videoWidth: v.videoWidth, videoHeight: v.videoHeight });
+                }
+              }}
+            />
+
+            <div
+              className="tt-video-hit"
+              role="button"
+              tabIndex={0}
+              aria-label={`Click a card on ${seat.name}'s video to identify it`}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  const v = videoRef.current;
+                  const s = surfaceRef.current;
+                  if (!v || !s) return;
+                  const r = s.getBoundingClientRect();
+                  const pt = clientToVideoPoint(r.left + r.width / 2, r.top + r.height / 2, r, v.videoWidth || 1280, v.videoHeight || 720, seat.camera_rotated, fit);
+                  if (pt) onVideoClick(seat.seat, v, pt);
+                }
+              }}
+              onClick={(e) => {
+                const v = videoRef.current;
+                const s = surfaceRef.current;
+                if (!v || !s) return;
+                const rect = s.getBoundingClientRect();
+                const pt = clientToVideoPoint(
+                  e.clientX,
+                  e.clientY,
+                  rect,
+                  v.videoWidth || 1280,
+                  v.videoHeight || 720,
+                  seat.camera_rotated,
+                  fit,
+                );
+                if (pt) onVideoClick(seat.seat, v, pt);
+              }}
+            />
+
+            <div className="tt-overlay-layer">
+              {quadPoints && (
+                <svg className="tt-quad-svg" viewBox="0 0 100 100" preserveAspectRatio="none">
+                  <polygon className="tt-quad-poly" points={quadPoints} />
+                </svg>
+              )}
+              {pingPercent && (
+                <div
+                  className="tt-ping-dot"
+                  style={{ left: `${pingPercent[0]}%`, top: `${pingPercent[1]}%` }}
+                  title={ping?.name}
+                />
+              )}
+              {seat.markers.map((m) => {
+                const [mx, my] = videoNormToTilePercent(
+                  m.x,
+                  m.y,
+                  boxSize.width || 100,
+                  boxSize.height || 100,
+                  boxSize.videoWidth || 100,
+                  boxSize.videoHeight || 100,
+                  fit,
+                );
+                return (
+                  <span key={m.id} className="tt-marker-chip" style={{ left: `${mx}%`, top: `${my}%` }}>
+                    <span>{m.label}</span>
+                    {isMine && (
+                      <Button size="small" aria-label={`Remove marker ${m.label}`} onClick={(e) => { e.stopPropagation(); onRemoveMarker(m.id); }}>
+                        ×
+                      </Button>
+                    )}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        ) : showDigital ? (
+          <div className="tt-digital-mat">
+            <div className="tt-zones-bar">
+              {isMine ? (
+                <>
+                  <Button size="small" variant="primary" onClick={() => onDraw(1)}>
+                    Draw ({seat.library_count})
+                  </Button>
+                  <Button size="small" onClick={onUntapAll}>Untap all</Button>
+                  <Button size="small" onClick={() => onOpenZone("library")}>Deck</Button>
+                  <Button size="small" onClick={() => onOpenZone("graveyard")}>GY ({seat.graveyard.length})</Button>
+                  <Button size="small" onClick={() => onOpenZone("exile")}>Exile ({seat.exile.length})</Button>
+                  <Button size="small" onClick={onOpenTokenDialog}>+ Token</Button>
+                </>
+              ) : (
+                <>
+                  <span className="small dim">Hand: {seat.hand_count}</span>
+                  <span className="small dim">Library: {seat.library_count}</span>
+                  <Button size="small" onClick={() => onOpenZone("graveyard")}>GY ({seat.graveyard.length})</Button>
+                  <Button size="small" onClick={() => onOpenZone("exile")}>Exile ({seat.exile.length})</Button>
+                </>
+              )}
+            </div>
+
+            <div className="tt-bf-area">
+              <div className="tt-bf-grid">
+                {seat.command_zone.map((inst) => (
+                  <div key={`cmd-${inst.id}`} className="tt-bf-card">
+                    <Button className="tt-bf-card-btn" onClick={() => onSelectCard(inst.card)}>
+                      <CardImage src={inst.card.image_small ?? inst.card.image_normal} name={inst.card.name} className="tt-bf-img" />
+                    </Button>
+                    <div className="tt-bf-badges">
+                      <span className="small dim">Cmd</span>
+                      {isMine && (
+                        <Button size="small" onClick={() => onMoveCard(inst.id, "command", "battlefield")}>
+                          Cast
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+
+                {seat.battlefield.map((bf) => {
+                  const img = bf.face_down
+                    ? null
+                    : bf.transformed && bf.card.back_image_normal
+                      ? bf.card.back_image_normal
+                      : bf.card.image_small ?? bf.card.image_normal;
+                  return (
+                    <div key={bf.id} className={`tt-bf-card ${bf.tapped ? "is-tapped" : ""}`}>
+                      <Button
+                        className="tt-bf-card-btn"
+                        onClick={() => {
+                          if (!bf.hidden) onSelectCard(bf.card);
+                          if (isMine) onTapCard(bf.id, !bf.tapped);
+                        }}
+                      >
+                        <CardImage src={img} name={bf.hidden ? "Face-down card" : bf.card.name} className="tt-bf-img" />
+                      </Button>
+                      <div className="tt-bf-badges">
+                        {bf.counters !== 0 && <span className="tt-counter-badge">{bf.counters > 0 ? `+${bf.counters}` : bf.counters}</span>}
+                        {!isMine && !bf.hidden && (
+                          <Button size="small" onClick={() => onSelectCard(bf.card)}>Read</Button>
+                        )}
+                        {isMine && (
+                          <>
+                            <Button size="small" aria-label={`Add counter to ${bf.card.name}`} onClick={() => onCardCounter(bf.id, 1)}>+</Button>
+                            {bf.card.back_image_normal && (
+                              <Button size="small" aria-label={`Transform ${bf.card.name}`} onClick={() => onFlipCard(bf, "transformed")}>Flip</Button>
+                            )}
+                            <Button size="small" aria-label={`Move ${bf.card.name} to graveyard`} onClick={() => onMoveCard(bf.id, "battlefield", "graveyard")}>GY</Button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="tt-seat-placeholder">
+            {!seat.claimed ? (
+              <>
+                <p className="dim">Open seat</p>
+                {canClaim && (
+                  <ActionBar align="center">
+                    <Button variant="primary" onClick={onClaim}>Take seat {seat.seat + 1}</Button>
+                  </ActionBar>
+                )}
+              </>
+            ) : isMine ? (
+              <>
+                <p className="dim">Add your playmat camera or load a Yama deck.</p>
+                <ActionBar align="center">
+                  <Button variant="primary" onClick={onOpenPhoneQr}>Phone camera QR</Button>
+                  <Button onClick={onToggleWebcam}>Turn on webcam</Button>
+                  <Button onClick={onOpenDeckPicker}>Load deck</Button>
+                </ActionBar>
+              </>
+            ) : (
+              <p className="dim">{seat.name} has not turned on a camera yet.</p>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

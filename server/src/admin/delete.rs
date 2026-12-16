@@ -276,6 +276,7 @@ pub async fn delete_account(st: &AppState, id: &str) -> AppResult<DeleteReport> 
     // After the commit, so a table socket that subscribes too late to hear this finds the account
     // gone instead (`table_rooms::connect`).
     st.rooms.end_for(id);
+    st.tabletop.end_for(id);
     // Scanner diagnostics keep their images as files (scan_diagnostics.rs), and scan photos their
     // full-resolution crops (scan_samples.rs): they go too.
     crate::scan_diagnostics::remove_owner_files(&st.cfg.data_dir, id);

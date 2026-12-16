@@ -1,0 +1,146 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router";
+import { describe, expect, it } from "vitest";
+import { parseInviteInput, phoneCameraUrl, roomInviteUrl } from "./session";
+import { TabletopHome } from "./TabletopHome";
+import { SeatTile } from "./SeatTile";
+import { CardReader } from "./CardReader";
+import type { SeatView } from "./types";
+
+function renderWithRouter(el: React.ReactNode, entry = "/play/tabletop") {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return renderToStaticMarkup(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[entry]}>{el}</MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe("Tabletop UI and session links", () => {
+  it("parses invite links and formats phone-camera QR URLs safely in hashes", () => {
+    const invite = roomInviteUrl("https://yama.ing", "room-42", "k-abc");
+    expect(invite).toBe("https://yama.ing/play/tabletop/room-42#key=k-abc");
+    expect(parseInviteInput(invite)).toEqual({ roomId: "room-42", key: "k-abc" });
+    expect(parseInviteInput("room-42:k-abc")).toEqual({ roomId: "room-42", key: "k-abc" });
+
+    const camUrl = phoneCameraUrl("https://yama.ing", "room-42", 1, "cam-xyz", "k-abc");
+    expect(camUrl).toBe("https://yama.ing/play/tabletop/room-42/cam#seat=1&cam=cam-xyz&key=k-abc");
+  });
+
+  it("renders TabletopHome start and join flows", () => {
+    const html = renderWithRouter(<TabletopHome />);
+    expect(html).toContain("Tabletop");
+    expect(html).toContain("Open tabletop room");
+    expect(html).toContain("Join a friend’s table");
+  });
+
+  it("renders claimed physical and digital seats plus CardReader oracle text", () => {
+    const seat: SeatView = {
+      seat: 0,
+      claimed: true,
+      name: "Alice",
+      mode: "digital",
+      life: 40,
+      poison: 0,
+      commander_tax: 2,
+      commander_damage: {},
+      eliminated: false,
+      camera_rotated: false,
+      markers: [],
+      deck_name: "Atraxa",
+      commander_names: ["Atraxa, Praetors' Voice"],
+      color_identity: "WUBG",
+      has_deck: true,
+      library_count: 92,
+      hand_count: 7,
+      top_revealed: false,
+      command_zone: [],
+      battlefield: [],
+      graveyard: [],
+      exile: [],
+      mulligans: 0,
+      phone_camera_connected: false,
+    };
+
+    const seatHtml = renderWithRouter(
+      <SeatTile
+        seat={seat}
+        isMine
+        isActive
+        canClaim={false}
+        hasAudio={false}
+        audioStream={undefined}
+        videoStream={undefined}
+        isMuted={false}
+        spotlightQuad={null}
+        ping={undefined}
+        onToggleMute={() => {}}
+        onClaim={() => {}}
+        onLifeDelta={() => {}}
+        onVideoClick={() => {}}
+        onOpenPhoneQr={() => {}}
+        onToggleWebcam={() => {}}
+        webcamOn={false}
+        onToggleRotate={() => {}}
+        onToggleMode={() => {}}
+        onOpenDeckPicker={() => {}}
+        onRemoveMarker={() => {}}
+        onSelectCard={() => {}}
+        onTapCard={() => {}}
+        onCardCounter={() => {}}
+        onMoveCard={() => {}}
+        onFlipCard={() => {}}
+        onDraw={() => {}}
+        onUntapAll={() => {}}
+        onOpenZone={() => {}}
+        onOpenTokenDialog={() => {}}
+      />,
+    );
+    expect(seatHtml).toContain("Alice (You)");
+    expect(seatHtml).toContain("Draw (92)");
+    expect(seatHtml).toContain("+2 tax");
+
+    const readerHtml = renderWithRouter(
+      <CardReader
+        inspection={{
+          card: {
+            oracle_id: "o-sol",
+            name: "Sol Ring",
+            mana_cost: "{1}",
+            cmc: 1,
+            type_line: "Artifact",
+            oracle_text: "{T}: Add {C}{C}.",
+            colors: "",
+            color_identity: "",
+            power: null,
+            toughness: null,
+            loyalty: null,
+            layout: "normal",
+            image_normal: null,
+            image_small: null,
+            image_art_crop: null,
+            back_image_normal: null,
+            artist: "Mark Tedin",
+          },
+          fromSeat: 0,
+        }}
+        spotlightHistory={[]}
+        log={[]}
+        scanning={false}
+        scanStatus="Scanner ready"
+        searchQuery=""
+        searchResults={[]}
+        searching={false}
+        mySeat={0}
+        onSearchQueryChange={() => {}}
+        onSearchSubmit={() => {}}
+        onPickCard={() => {}}
+        onSpotlight={() => {}}
+        onPlaceMarker={() => {}}
+      />,
+    );
+    expect(readerHtml).toContain("Sol Ring");
+    expect(readerHtml).toContain("Mark Tedin");
+  });
+});

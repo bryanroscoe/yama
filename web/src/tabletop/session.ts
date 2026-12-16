@@ -1,0 +1,117 @@
+// URL hash, invite parsing, and per-tab credential persistence for Tabletop rooms.
+
+export interface RoomSession {
+  key: string;
+  seat?: number;
+  seatToken?: string;
+  camToken?: string;
+}
+
+const STORAGE_PREFIX = "yama.tabletop.room.";
+
+export function storageKeyFor(roomId: string): string {
+  return `${STORAGE_PREFIX}${roomId}`;
+}
+
+export function loadRoomSession(roomId: string): RoomSession | null {
+  try {
+    const raw = sessionStorage.getItem(storageKeyFor(roomId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<RoomSession>;
+    if (!parsed || typeof parsed.key !== "string") return null;
+    return {
+      key: parsed.key,
+      seat: typeof parsed.seat === "number" ? parsed.seat : undefined,
+      seatToken: typeof parsed.seatToken === "string" ? parsed.seatToken : undefined,
+      camToken: typeof parsed.camToken === "string" ? parsed.camToken : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveRoomSession(roomId: string, session: RoomSession) {
+  try {
+    sessionStorage.setItem(storageKeyFor(roomId), JSON.stringify(session));
+  } catch {
+    // Private browsing or quota errors are non-fatal.
+  }
+}
+
+/** Parse `#key=...&seat=...&cam=...&token=...` parameters safely. */
+export function parseHashParams(hash: string): URLSearchParams {
+  const clean = hash.startsWith("#") ? hash.slice(1) : hash;
+  return new URLSearchParams(clean);
+}
+
+/** Build a shareable invite link (`/play/tabletop/:id#key=...`). */
+export function roomInviteUrl(origin: string, roomId: string, shareKey: string): string {
+  const hash = shareKey ? `#key=${encodeURIComponent(shareKey)}` : "";
+  return `${origin.replace(/\/$/, "")}/play/tabletop/${encodeURIComponent(roomId)}${hash}`;
+}
+
+/** Build the QR link a phone scans to join a specific seat as its rear camera. */
+export function phoneCameraUrl(
+  origin: string,
+  roomId: string,
+  seat: number,
+  camToken: string,
+  shareKey: string,
+): string {
+  const params = new URLSearchParams();
+  params.set("seat", String(seat));
+  params.set("cam", camToken);
+  if (shareKey) params.set("key", shareKey);
+  return `${origin.replace(/\/$/, "")}/play/tabletop/${encodeURIComponent(roomId)}/cam#${params.toString()}`;
+}
+
+/** Accept either a full Tabletop URL, `/play/tabletop/id#key=k`, or `id:key` / `id key`. */
+export function parseInviteInput(input: string): { roomId: string; key: string } | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+
+  try {
+    const asUrl = trimmed.startsWith("http")
+      ? new URL(trimmed)
+      : trimmed.startsWith("/")
+        ? new URL(`https://yama.invalid${trimmed}`)
+        : null;
+    if (asUrl) {
+      const m = /\/play\/tabletop\/([^/]+)/.exec(asUrl.pathname);
+      if (m?.[1]) {
+        const hashKey = parseHashParams(asUrl.hash).get("key") ?? "";
+        const queryKey = asUrl.searchParams.get("key") ?? "";
+        return { roomId: decodeURIComponent(m[1]), key: hashKey || queryKey };
+      }
+    }
+  } catch {
+    // Fall through to plain code parsing.
+  }
+
+  const hashSplit = /^([A-Za-z0-9_-]+)#(?:key=)?([A-Za-z0-9_-]*)$/.exec(trimmed);
+  if (hashSplit?.[1]) {
+    return { roomId: hashSplit[1], key: hashSplit[2] ?? "" };
+  }
+
+  const sepSplit = /^([A-Za-z0-9_-]+)[:\s]+([A-Za-z0-9_-]+)$/.exec(trimmed);
+  if (sepSplit?.[1]) {
+    return { roomId: sepSplit[1], key: sepSplit[2] ?? "" };
+  }
+
+  if (/^[A-Za-z0-9_-]{6,48}$/.test(trimmed)) {
+    return { roomId: trimmed, key: "" };
+  }
+  return null;
+}
+
+/** Build WebSocket URL from current browser origin + API path. */
+export function tabletopWsUrl(roomId: string, params: Record<string, string | number | undefined | null>): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && String(v) !== "") {
+      qs.set(k, String(v));
+    }
+  }
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${proto}//${window.location.host}/api/tabletop/${encodeURIComponent(roomId)}/ws?${qs.toString()}`;
+}

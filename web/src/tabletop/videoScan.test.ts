@@ -1,0 +1,82 @@
+import { describe, expect, it, vi } from "vitest";
+import { identifyVideoClick, recognitionCandidates, type ScanRecognizer } from "./videoScan";
+
+describe("tabletop video scan", () => {
+  it("converts top art matches into scan candidates", () => {
+    expect(
+      recognitionCandidates([
+        { id: "scry-1", name: "Sol Ring", score: 0.91 },
+        { id: "scry-2", name: "Mana Crypt", score: 0.52 },
+      ]),
+    ).toEqual([
+      { scryfall_id: "scry-1", name: "Sol Ring", score: 0.91 },
+      { scryfall_id: "scry-2", name: "Mana Crypt", score: 0.52 },
+    ]);
+  });
+
+  it("resets temporal memory and falls back to wider crop if focused crop sees no card", async () => {
+    const locateCalls: number[] = [];
+    const fakeRec: ScanRecognizer = {
+      reset: vi.fn(),
+      locate: vi.fn(async (image) => {
+        locateCalls.push(locateCalls.length + 1);
+        if (locateCalls.length === 1) {
+          return { quad: null, upright: 0, sharp: 0, frame: { sharp: 0 }, image } as never;
+        }
+        return {
+          quad: [
+            [120, 80],
+            [360, 80],
+            [360, 400],
+            [120, 400],
+          ],
+          upright: 0.9,
+          sharp: 100,
+          frame: { sharp: 100 },
+          image,
+        } as never;
+      }),
+      matchAt: vi.fn(async () => ({
+        quad: [
+          [120, 80],
+          [360, 80],
+          [360, 400],
+          [120, 400],
+        ],
+        upright: 0.9,
+        matches: [{ id: "scry-bolt", name: "Lightning Bolt", set: "lea", number: "161", illustrationId: null, layout: "normal", printings: 1, index: 0, score: 0.88 }],
+        back: false,
+      })) as never,
+    };
+
+    const fractions: number[] = [];
+    const fakeExtract = vi.fn((_src, dims, dx, dy, opts) => {
+      fractions.push(opts?.boxFraction ?? 0);
+      return {
+        image: { data: new Uint8ClampedArray(16), width: 2, height: 2 },
+        crop: {
+          sx: 100,
+          sy: 100,
+          sw: Math.round(400 * (opts?.boxFraction ?? 0.45)),
+          sh: Math.round(400 * (opts?.boxFraction ?? 0.45)),
+          outSize: 480,
+          rotated: false,
+          videoWidth: dims.videoWidth,
+          videoHeight: dims.videoHeight,
+        },
+        previewDataUrl: opts?.includePreview ? "data:image/jpeg;base64,abc" : null,
+      };
+    });
+
+    const out = await identifyVideoClick(fakeRec, {} as CanvasImageSource, { videoWidth: 1000, videoHeight: 1000 }, 0.5, 0.5, {
+      extract: fakeExtract as never,
+    });
+
+    expect(fakeRec.reset).toHaveBeenCalledTimes(2);
+    expect(fractions).toEqual([0.45, 0.78]);
+    expect(out.candidates).toHaveLength(1);
+    expect(out.candidates[0]!.name).toBe("Lightning Bolt");
+    expect(out.preview).toBe("data:image/jpeg;base64,abc");
+    expect(out.quad).toHaveLength(4);
+  });
+});

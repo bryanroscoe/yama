@@ -435,7 +435,7 @@ struct CardDetail {
 }
 
 /// One ruling from Scryfall's rulings file. `source` is "wotc" (Wizards) or "scryfall".
-#[derive(Debug, Serialize, sqlx::FromRow, PartialEq)]
+#[derive(Debug, Clone, Serialize, sqlx::FromRow, PartialEq)]
 pub struct Ruling {
     pub source: String,
     pub published_at: String,

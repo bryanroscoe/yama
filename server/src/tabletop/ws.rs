@@ -1,0 +1,955 @@
+//! WebSocket room connection, WebRTC signaling, rate limiting, and state mutations for Tabletop.
+
+use super::TabletopHub;
+use super::cards::{CardSnap, clean_short_text, lookup_card_snap};
+use super::state::{
+    MAX_BATTLEFIELD_PER_SEAT, MAX_MARKERS_PER_SEAT, MAX_PEERS_PER_ROOM, MAX_WS_BYTES, MatMarker, PEER_QUEUE,
+    PeerConn, PeerRole, Room, SpotlightEntry, Zone, now_ms, short_token,
+};
+use crate::cards::rulings_for;
+use axum::extract::ws::{Message, WebSocket};
+use futures_util::{SinkExt, StreamExt};
+use serde::Deserialize;
+use sqlx::SqlitePool;
+use std::sync::Arc;
+use std::time::Instant;
+use tokio::sync::{broadcast, mpsc};
+
+const WS_BURST: f64 = 80.0;
+const WS_PER_SEC: f64 = 25.0;
+
+struct WsThrottle {
+    tokens: f64,
+    at: Instant,
+}
+
+impl WsThrottle {
+    fn new() -> Self {
+        Self { tokens: WS_BURST, at: Instant::now() }
+    }
+
+    fn allow(&mut self) -> bool {
+        let now = Instant::now();
+        let elapsed = now.saturating_duration_since(self.at).as_secs_f64();
+        self.at = now;
+        self.tokens = (self.tokens + elapsed * WS_PER_SEC).min(WS_BURST);
+        if self.tokens < 1.0 {
+            return false;
+        }
+        self.tokens -= 1.0;
+        true
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ClientMsg {
+    ClaimSeat {
+        seat: Option<usize>,
+        name: Option<String>,
+    },
+    LeaveSeat,
+    SetName {
+        name: String,
+    },
+    SetMode {
+        mode: super::state::SeatMode,
+    },
+    SetCameraRotated {
+        rotated: bool,
+    },
+    RotateCamToken,
+    MediaState {
+        has_video: bool,
+        has_audio: bool,
+    },
+    RtcSdp {
+        to: String,
+        description: serde_json::Value,
+    },
+    RtcIce {
+        to: String,
+        candidate: serde_json::Value,
+    },
+    Spotlight {
+        oracle_id: String,
+        note: Option<String>,
+        #[serde(default)]
+        target_seat: Option<usize>,
+        #[serde(default)]
+        quad: Option<[[f32; 2]; 4]>,
+    },
+    PingMat {
+        target_seat: usize,
+        x: f32,
+        y: f32,
+    },
+    AssistScan {
+        target_seat: usize,
+        req_id: String,
+        norm_x: f32,
+        norm_y: f32,
+    },
+    AssistScanResult {
+        to: String,
+        req_id: String,
+        result: serde_json::Value,
+    },
+    MarkerPut {
+        #[serde(default)]
+        id: Option<String>,
+        x: f32,
+        y: f32,
+        label: String,
+        #[serde(default)]
+        count: Option<i64>,
+        #[serde(default)]
+        oracle_id: Option<String>,
+    },
+    MarkerRemove {
+        id: String,
+    },
+    MarkersClear,
+    LifeDelta {
+        target_seat: usize,
+        delta: i64,
+    },
+    SetLife {
+        target_seat: usize,
+        life: i64,
+    },
+    CounterDelta {
+        target_seat: usize,
+        kind: String,
+        delta: i64,
+    },
+    CommanderDamage {
+        target_seat: usize,
+        from_seat: usize,
+        delta: i64,
+    },
+    PassTurn,
+    ResetGame {
+        #[serde(default)]
+        starting_life: Option<i64>,
+    },
+    RollDie {
+        sides: u32,
+    },
+    Draw {
+        count: usize,
+    },
+    Mulligan,
+    UntapAll,
+    Shuffle,
+    SetTopRevealed {
+        revealed: bool,
+    },
+    PeekTop {
+        count: usize,
+    },
+    SearchLibrary {
+        query: String,
+    },
+    Mill {
+        count: usize,
+    },
+    MoveCard {
+        instance_id: u64,
+        from: Zone,
+        to: Zone,
+        #[serde(default)]
+        to_bottom: bool,
+        x: Option<f32>,
+        y: Option<f32>,
+        face_down: Option<bool>,
+    },
+    MoveOnMat {
+        instance_id: u64,
+        x: f32,
+        y: f32,
+    },
+    TapCard {
+        instance_id: u64,
+        tapped: bool,
+    },
+    CardCounter {
+        instance_id: u64,
+        delta: i64,
+    },
+    CardNote {
+        instance_id: u64,
+        note: Option<String>,
+    },
+    FlipCard {
+        instance_id: u64,
+        face_down: Option<bool>,
+        transformed: Option<bool>,
+    },
+    CreateToken {
+        oracle_id: Option<String>,
+        name: Option<String>,
+        pt: Option<String>,
+        x: f32,
+        y: f32,
+    },
+}
+
+fn ended_for(gone: Result<String, broadcast::error::RecvError>, ids: &[&str]) -> bool {
+    match gone {
+        Ok(id) => ids.contains(&id.as_str()),
+        Err(broadcast::error::RecvError::Lagged(_) | broadcast::error::RecvError::Closed) => true,
+    }
+}
+
+fn remove_peer(room: &mut Room, peer_id: &str) {
+    room.peers.retain(|p| p.peer_id != peer_id);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn run_socket(
+    hub: Arc<TabletopHub>,
+    pool: SqlitePool,
+    room_id: String,
+    role: PeerRole,
+    user_id: Option<String>,
+    display_name: String,
+    mut ended: broadcast::Receiver<String>,
+    socket: WebSocket,
+) {
+    let (mut sink, mut stream) = socket.split();
+    let (tx, mut rx) = mpsc::channel::<String>(PEER_QUEUE);
+
+    let init = {
+        let mut rooms = hub.rooms.lock().unwrap();
+        let Some(room) = rooms.get_mut(&room_id) else {
+            return;
+        };
+        if room.peers.len() >= MAX_PEERS_PER_ROOM {
+            return;
+        }
+        room.touch();
+
+        // Replacing an older phone camera on the same seat keeps the seat clean.
+        if let PeerRole::Camera { seat } = role {
+            room.peers.retain(|p| !matches!(p.role, PeerRole::Camera { seat: s } if s == seat));
+        }
+
+        let peer_id = format!("p{}", room.next_peer_num);
+        room.next_peer_num += 1;
+
+        let initial_has_video = matches!(role, PeerRole::Camera { .. });
+        room.peers.push(PeerConn {
+            peer_id: peer_id.clone(),
+            user_id: user_id.clone(),
+            display_name: display_name.clone(),
+            role: role.clone(),
+            has_video: initial_has_video,
+            has_audio: false,
+            tx: tx.clone(),
+        });
+
+        let credentials = match role {
+            PeerRole::Player { seat: Some(s) } => room
+                .seats
+                .get(s)
+                .map(|st| (Some(s), Some(st.seat_token.clone()), Some(st.cam_token.clone()))),
+            PeerRole::Player { seat: None } => Some((None, None, None)),
+            PeerRole::Camera { seat } => Some((Some(seat), None, None)),
+        };
+
+        let welcome = serde_json::json!({
+            "type": "welcome",
+            "peer_id": peer_id,
+            "role": match role { PeerRole::Player { .. } => "player", PeerRole::Camera { .. } => "camera" },
+            "seat": credentials.as_ref().and_then(|c| c.0),
+            "seat_token": credentials.as_ref().and_then(|c| c.1.as_ref()),
+            "cam_token": credentials.as_ref().and_then(|c| c.2.as_ref()),
+        })
+        .to_string();
+
+        let _ = tx.try_send(welcome);
+        room.broadcast_state();
+        peer_id
+    };
+
+    let peer_id = init;
+    let room_end_tag = super::room_end(&room_id);
+    let forward = tokio::spawn(async move {
+        while let Some(msg) = rx.recv().await {
+            if sink.send(Message::Text(msg.into())).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let mut throttle = WsThrottle::new();
+
+    loop {
+        let msg = tokio::select! {
+            msg = stream.next() => msg,
+            gone = ended.recv() => {
+                let match_uid = user_id.as_deref().unwrap_or("");
+                let one = [room_end_tag.as_str()];
+                let two = [match_uid, room_end_tag.as_str()];
+                let tags: &[&str] = if match_uid.is_empty() { &one } else { &two };
+                if ended_for(gone, tags) {
+                    break;
+                }
+                continue;
+            }
+        };
+        let Some(Ok(msg)) = msg else { break };
+        match msg {
+            Message::Text(raw) => {
+                if raw.len() > MAX_WS_BYTES {
+                    break;
+                }
+                if !throttle.allow() {
+                    continue;
+                }
+                handle_text(&hub, &pool, &room_id, &peer_id, &tx, &raw).await;
+            }
+            Message::Close(_) => break,
+            _ => {}
+        }
+    }
+
+    forward.abort();
+    let mut rooms = hub.rooms.lock().unwrap();
+    if let Some(room) = rooms.get_mut(&room_id) {
+        remove_peer(room, &peer_id);
+        room.touch();
+        room.broadcast_state();
+    }
+}
+
+pub(super) async fn handle_text(
+    hub: &Arc<TabletopHub>,
+    pool: &SqlitePool,
+    room_id: &str,
+    peer_id: &str,
+    tx: &mpsc::Sender<String>,
+    raw: &str,
+) {
+    let Ok(cmd) = serde_json::from_str::<ClientMsg>(raw) else {
+        return;
+    };
+    handle_command(hub, pool, room_id, peer_id, tx, cmd).await;
+}
+
+async fn handle_command(
+    hub: &Arc<TabletopHub>,
+    pool: &SqlitePool,
+    room_id: &str,
+    peer_id: &str,
+    tx: &mpsc::Sender<String>,
+    cmd: ClientMsg,
+) {
+    // Handle commands that perform async database lookups without holding the room mutex.
+    match cmd {
+        ClientMsg::Spotlight { oracle_id, note, target_seat, quad } => {
+            let oid = oracle_id.trim().to_string();
+            if oid.is_empty() || oid.len() > 64 {
+                return;
+            }
+            let clean_quad = quad.and_then(|q| {
+                if q.iter().flatten().all(|v| v.is_finite()) {
+                    Some(q.map(|p| [p[0].clamp(0.0, 1.0), p[1].clamp(0.0, 1.0)]))
+                } else {
+                    None
+                }
+            });
+            let Ok(card) = lookup_card_snap(pool, &oid).await else {
+                return;
+            };
+            let rulings = match crate::cards::import::current_import_date(pool, "rulings").await {
+                Ok(Some(_)) => rulings_for(pool, &oid).await.ok(),
+                _ => None,
+            };
+            let mut rooms = hub.rooms.lock().unwrap();
+            let Some(room) = rooms.get_mut(room_id) else {
+                return;
+            };
+            let Some((seat_opt, actor_name)) = peer_actor(room, peer_id) else {
+                return;
+            };
+            let valid_target_seat = target_seat.filter(|&s| s < room.seats.len());
+            let clean_note = note.as_deref().map(|n| clean_short_text(n, 160)).filter(|n| !n.is_empty());
+            room.push_spotlight(SpotlightEntry {
+                id: short_token(),
+                seat: seat_opt,
+                target_seat: valid_target_seat,
+                quad: clean_quad,
+                actor_name: actor_name.clone(),
+                card: card.clone(),
+                rulings,
+                note: clean_note,
+                created_at_ms: now_ms(),
+            });
+            room.push_log(format!("{actor_name} showed {}", card.name));
+            room.touch();
+            room.broadcast_state();
+            return;
+        }
+        ClientMsg::CreateToken { oracle_id, name, pt, x, y } => {
+            let clean_name = name.as_deref().map(|s| clean_short_text(s, 60)).filter(|s| !s.is_empty());
+            let snap = if let Some(oid) = oracle_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                match lookup_card_snap(pool, oid).await {
+                    Ok(c) => c,
+                    Err(_) => CardSnap::custom_token(clean_name.unwrap_or_else(|| "Token".into()), pt.as_deref()),
+                }
+            } else {
+                CardSnap::custom_token(clean_name.unwrap_or_else(|| "Token".into()), pt.as_deref())
+            };
+            let mut rooms = hub.rooms.lock().unwrap();
+            let Some(room) = rooms.get_mut(room_id) else {
+                return;
+            };
+            let Some(seat_idx) = player_seat(room, peer_id) else {
+                return;
+            };
+            let next_id = room.next_instance_id;
+            room.next_instance_id += 1;
+            let Some(seat) = room.seats.get_mut(seat_idx) else {
+                return;
+            };
+            if seat.battlefield.len() >= MAX_BATTLEFIELD_PER_SEAT {
+                return;
+            }
+            seat.battlefield.push(super::state::BattlefieldCard {
+                id: next_id,
+                card: snap.clone(),
+                is_token: true,
+                x: x.clamp(0.05, 0.95),
+                y: y.clamp(0.06, 0.94),
+                tapped: false,
+                face_down: false,
+                transformed: false,
+                counters: 0,
+                note: None,
+            });
+            let seat_name = seat.name.clone();
+            room.push_log(format!("{seat_name} created {} token", snap.name));
+            room.touch();
+            room.broadcast_state();
+            return;
+        }
+        _ => {}
+    }
+
+    let mut rooms = hub.rooms.lock().unwrap();
+    let Some(room) = rooms.get_mut(room_id) else {
+        return;
+    };
+    room.touch();
+
+    match cmd {
+        ClientMsg::ClaimSeat { seat, name } => {
+            let Some(peer_idx) = room.peers.iter().position(|p| p.peer_id == peer_id) else {
+                return;
+            };
+            if !matches!(room.peers[peer_idx].role, PeerRole::Player { .. }) {
+                return;
+            }
+            let uid = room.peers[peer_idx].user_id.clone();
+            let fallback_name = room.peers[peer_idx].display_name.clone();
+            let desired_name = name.or_else(|| (!fallback_name.is_empty()).then_some(fallback_name));
+            let Ok((idx, seat_token, cam_token)) = room.claim_seat(seat, desired_name.as_deref(), uid) else {
+                let _ = tx.try_send(serde_json::json!({ "type": "notice", "error": "Seat could not be claimed." }).to_string());
+                return;
+            };
+            room.peers[peer_idx].role = PeerRole::Player { seat: Some(idx) };
+            let _ = tx.try_send(
+                serde_json::json!({
+                    "type": "credentials",
+                    "seat": idx,
+                    "seat_token": seat_token,
+                    "cam_token": cam_token,
+                })
+                .to_string(),
+            );
+            let who = room.seats[idx].name.clone();
+            room.push_log(format!("{who} joined Seat {}", idx + 1));
+            room.broadcast_state();
+        }
+        ClientMsg::LeaveSeat => {
+            let Some(peer_idx) = room.peers.iter().position(|p| p.peer_id == peer_id) else {
+                return;
+            };
+            let PeerRole::Player { seat: Some(s) } = room.peers[peer_idx].role else {
+                return;
+            };
+            if let Some(seat) = room.seats.get_mut(s) {
+                seat.claimed = false;
+                seat.user_id = None;
+                seat.seat_token = short_token();
+                seat.cam_token = short_token();
+                seat.name = format!("Seat {}", s + 1);
+            }
+            room.peers[peer_idx].role = PeerRole::Player { seat: None };
+            room.peers.retain(|p| !matches!(p.role, PeerRole::Camera { seat } if seat == s));
+            let _ = tx.try_send(serde_json::json!({ "type": "credentials", "seat": null }).to_string());
+            room.push_log(format!("Seat {} left the table", s + 1));
+            room.broadcast_state();
+        }
+        ClientMsg::SetName { name } => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            let clean = clean_short_text(&name, 48);
+            if clean.is_empty() {
+                return;
+            }
+            if let Some(seat) = room.seats.get_mut(s) {
+                seat.name = clean;
+            }
+            room.broadcast_state();
+        }
+        ClientMsg::SetMode { mode } => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            if let Some(seat) = room.seats.get_mut(s) {
+                seat.mode = mode;
+            }
+            room.broadcast_state();
+        }
+        ClientMsg::SetCameraRotated { rotated } => {
+            let Some(s) = actor_seat(room, peer_id) else { return };
+            if let Some(seat) = room.seats.get_mut(s) {
+                seat.camera_rotated = rotated;
+            }
+            room.broadcast_state();
+        }
+        ClientMsg::RotateCamToken => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            let (seat_token, cam_token) = if let Some(seat) = room.seats.get_mut(s) {
+                seat.cam_token = short_token();
+                (seat.seat_token.clone(), seat.cam_token.clone())
+            } else {
+                return;
+            };
+            room.peers.retain(|p| !matches!(p.role, PeerRole::Camera { seat } if seat == s));
+            let _ = tx.try_send(
+                serde_json::json!({
+                    "type": "credentials",
+                    "seat": s,
+                    "seat_token": seat_token,
+                    "cam_token": cam_token,
+                })
+                .to_string(),
+            );
+            room.broadcast_state();
+        }
+        ClientMsg::MediaState { has_video, has_audio } => {
+            let Some(peer) = room.peers.iter_mut().find(|p| p.peer_id == peer_id) else {
+                return;
+            };
+            if matches!(peer.role, PeerRole::Camera { .. }) {
+                peer.has_video = has_video;
+                peer.has_audio = false;
+            } else {
+                peer.has_video = has_video;
+                peer.has_audio = has_audio;
+            }
+            room.broadcast_state();
+        }
+        ClientMsg::RtcSdp { to, description } => {
+            if let Some(target) = room.peers.iter().find(|p| p.peer_id == to) {
+                let msg = serde_json::json!({
+                    "type": "rtc_sdp",
+                    "from": peer_id,
+                    "description": description,
+                })
+                .to_string();
+                let _ = target.tx.try_send(msg);
+            }
+        }
+        ClientMsg::RtcIce { to, candidate } => {
+            if let Some(target) = room.peers.iter().find(|p| p.peer_id == to) {
+                let msg = serde_json::json!({
+                    "type": "rtc_ice",
+                    "from": peer_id,
+                    "candidate": candidate,
+                })
+                .to_string();
+                let _ = target.tx.try_send(msg);
+            }
+        }
+        ClientMsg::PingMat { target_seat, x, y } => {
+            let Some((_, actor_name)) = peer_actor(room, peer_id) else { return };
+            if target_seat >= room.seats.len() {
+                return;
+            }
+            let msg = serde_json::json!({
+                "type": "mat_ping",
+                "seat": target_seat,
+                "x": x.clamp(0.0, 1.0),
+                "y": y.clamp(0.0, 1.0),
+                "from": peer_id,
+                "name": actor_name,
+            })
+            .to_string();
+            for p in &room.peers {
+                let _ = p.tx.try_send(msg.clone());
+            }
+        }
+        ClientMsg::AssistScan { target_seat, req_id, norm_x, norm_y } => {
+            let cam = room.peers.iter().find(|p| matches!(p.role, PeerRole::Camera { seat } if seat == target_seat && p.has_video));
+            let player = room.peers.iter().find(|p| matches!(p.role, PeerRole::Player { seat: Some(s) } if s == target_seat && p.has_video));
+            if let Some(target) = cam.or(player) {
+                let msg = serde_json::json!({
+                    "type": "assist_scan",
+                    "from": peer_id,
+                    "target_seat": target_seat,
+                    "req_id": clean_short_text(&req_id, 48),
+                    "norm_x": norm_x.clamp(0.0, 1.0),
+                    "norm_y": norm_y.clamp(0.0, 1.0),
+                })
+                .to_string();
+                let _ = target.tx.try_send(msg);
+            }
+        }
+        ClientMsg::AssistScanResult { to, req_id, result } => {
+            if let Some(target) = room.peers.iter().find(|p| p.peer_id == to) {
+                let msg = serde_json::json!({
+                    "type": "assist_scan_result",
+                    "from": peer_id,
+                    "req_id": clean_short_text(&req_id, 48),
+                    "result": result,
+                })
+                .to_string();
+                let _ = target.tx.try_send(msg);
+            }
+        }
+        ClientMsg::MarkerPut { id, x, y, label, count, oracle_id } => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            let Some(seat) = room.seats.get_mut(s) else { return };
+            let clean_label = clean_short_text(&label, 48);
+            if clean_label.is_empty() {
+                return;
+            }
+            let x = x.clamp(0.03, 0.97);
+            let y = y.clamp(0.03, 0.97);
+            if let Some(mid) = id.as_deref().filter(|s| !s.is_empty())
+                && let Some(existing) = seat.markers.iter_mut().find(|m| m.id == mid)
+            {
+                existing.x = x;
+                existing.y = y;
+                existing.label = clean_label;
+                existing.count = count;
+                existing.oracle_id = oracle_id;
+            } else {
+                if seat.markers.len() >= MAX_MARKERS_PER_SEAT {
+                    return;
+                }
+                seat.markers.push(MatMarker {
+                    id: id.filter(|s| !s.is_empty()).unwrap_or_else(short_token),
+                    x,
+                    y,
+                    label: clean_label,
+                    count,
+                    oracle_id,
+                });
+            }
+            room.broadcast_state();
+        }
+        ClientMsg::MarkerRemove { id } => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            if let Some(seat) = room.seats.get_mut(s) {
+                seat.markers.retain(|m| m.id != id);
+            }
+            room.broadcast_state();
+        }
+        ClientMsg::MarkersClear => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            if let Some(seat) = room.seats.get_mut(s) {
+                seat.markers.clear();
+            }
+            room.broadcast_state();
+        }
+        ClientMsg::LifeDelta { target_seat, delta } => {
+            if player_seat(room, peer_id).is_none() {
+                return;
+            }
+            let delta = delta.clamp(-1000, 1000);
+            let Some(seat) = room.seats.get_mut(target_seat) else { return };
+            seat.life = (seat.life + delta).clamp(-9999, 9999);
+            room.broadcast_state();
+        }
+        ClientMsg::SetLife { target_seat, life } => {
+            if player_seat(room, peer_id).is_none() {
+                return;
+            }
+            let Some(seat) = room.seats.get_mut(target_seat) else { return };
+            seat.life = life.clamp(-9999, 9999);
+            room.broadcast_state();
+        }
+        ClientMsg::CounterDelta { target_seat, kind, delta } => {
+            if player_seat(room, peer_id).is_none() {
+                return;
+            }
+            let delta = delta.clamp(-100, 100);
+            let Some(seat) = room.seats.get_mut(target_seat) else { return };
+            match kind.as_str() {
+                "poison" => seat.poison = (seat.poison + delta).clamp(0, 999),
+                "tax" => seat.commander_tax = (seat.commander_tax + delta).clamp(0, 99),
+                _ => return,
+            }
+            room.broadcast_state();
+        }
+        ClientMsg::CommanderDamage { target_seat, from_seat, delta } => {
+            if player_seat(room, peer_id).is_none() || from_seat >= room.seats.len() {
+                return;
+            }
+            let delta = delta.clamp(-100, 100);
+            let Some(seat) = room.seats.get_mut(target_seat) else { return };
+            let entry = seat.commander_damage.entry(from_seat).or_insert(0);
+            let next = (*entry + delta).clamp(0, 999);
+            let applied = next - *entry;
+            *entry = next;
+            seat.life = (seat.life - applied).clamp(-9999, 9999);
+            room.broadcast_state();
+        }
+        ClientMsg::PassTurn => {
+            if player_seat(room, peer_id).is_none() || room.seats.is_empty() {
+                return;
+            }
+            let n = room.seats.len();
+            let prev = room.active_seat;
+            let next = (prev + 1) % n;
+            if next <= prev {
+                room.turn = room.turn.saturating_add(1);
+            }
+            room.active_seat = next;
+            if let Some(active) = room.seats.get_mut(next) {
+                active.untap_all();
+            }
+            let active_name = room.seats.get(next).map(|s| s.name.clone()).unwrap_or_default();
+            room.push_log(format!("Turn {} — {active_name}", room.turn));
+            room.broadcast_state();
+        }
+        ClientMsg::ResetGame { starting_life } => {
+            if player_seat(room, peer_id).is_none() {
+                return;
+            }
+            if let Some(life) = starting_life {
+                room.starting_life = life.clamp(1, 999);
+            }
+            let starting = room.starting_life;
+            for seat in &mut room.seats {
+                seat.life = starting;
+                seat.poison = 0;
+                seat.commander_tax = 0;
+                seat.commander_damage.clear();
+                seat.eliminated = false;
+                seat.markers.clear();
+                // Return digital cards back to command zone / library and draw 7.
+                let mut pool_cards = Vec::new();
+                pool_cards.append(&mut seat.hand);
+                pool_cards.append(&mut seat.graveyard);
+                pool_cards.append(&mut seat.exile);
+                for bf in seat.battlefield.drain(..) {
+                    if !bf.is_token {
+                        pool_cards.push(super::state::CardInstance { id: bf.id, card: bf.card, is_token: false });
+                    }
+                }
+                if !pool_cards.is_empty() || !seat.library.is_empty() {
+                    seat.library.extend(pool_cards);
+                    seat.shuffle_library();
+                    seat.mulligans = 0;
+                    seat.top_revealed = false;
+                    seat.draw_n(7);
+                }
+            }
+            room.active_seat = 0;
+            room.turn = 1;
+            room.push_log("Reset table");
+            room.broadcast_state();
+        }
+        ClientMsg::RollDie { sides } => {
+            let Some((_, actor_name)) = peer_actor(room, peer_id) else { return };
+            let sides = sides.clamp(2, 100);
+            let bytes = uuid::Uuid::new_v4().into_bytes();
+            let v = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+            let roll = (v % sides) + 1;
+            room.push_log(format!("{actor_name} rolled d{sides}: {roll}"));
+            room.broadcast_state();
+        }
+        ClientMsg::Draw { count } => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            let count = count.clamp(1, 20);
+            let Some(seat) = room.seats.get_mut(s) else { return };
+            let drawn = seat.draw_n(count);
+            if drawn > 0 {
+                let who = seat.name.clone();
+                room.push_log(format!("{who} drew {drawn}"));
+            }
+            room.broadcast_state();
+        }
+        ClientMsg::Mulligan => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            let Some(seat) = room.seats.get_mut(s) else { return };
+            seat.mulligan();
+            let who = seat.name.clone();
+            let m = seat.mulligans;
+            room.push_log(format!("{who} took a mulligan ({m})"));
+            room.broadcast_state();
+        }
+        ClientMsg::UntapAll => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            if let Some(seat) = room.seats.get_mut(s) {
+                seat.untap_all();
+            }
+            room.broadcast_state();
+        }
+        ClientMsg::Shuffle => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            let Some(seat) = room.seats.get_mut(s) else { return };
+            seat.shuffle_library();
+            let who = seat.name.clone();
+            room.push_log(format!("{who} shuffled their library"));
+            room.broadcast_state();
+        }
+        ClientMsg::SetTopRevealed { revealed } => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            if let Some(seat) = room.seats.get_mut(s) {
+                seat.top_revealed = revealed;
+            }
+            room.broadcast_state();
+        }
+        ClientMsg::PeekTop { count } => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            let Some(seat) = room.seats.get(s) else { return };
+            let n = count.clamp(1, 20).min(seat.library.len());
+            let cards = &seat.library[..n];
+            let _ = tx.try_send(serde_json::json!({ "type": "peek_result", "cards": cards }).to_string());
+        }
+        ClientMsg::SearchLibrary { query } => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            let Some(seat) = room.seats.get(s) else { return };
+            let q = clean_short_text(&query, 80).to_ascii_lowercase();
+            let mut matched: Vec<_> = seat
+                .library
+                .iter()
+                .filter(|c| q.is_empty() || c.card.name.to_ascii_lowercase().contains(&q) || c.card.type_line.to_ascii_lowercase().contains(&q))
+                .cloned()
+                .collect();
+            matched.sort_by(|a, b| a.card.name.cmp(&b.card.name));
+            let total = matched.len();
+            matched.truncate(120);
+            let _ = tx.try_send(
+                serde_json::json!({ "type": "library_search_result", "query": q, "cards": matched, "total": total }).to_string(),
+            );
+        }
+        ClientMsg::Mill { count } => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            let Some(seat) = room.seats.get_mut(s) else { return };
+            let milled = seat.mill_n(count.clamp(1, 20));
+            if !milled.is_empty() {
+                let who = seat.name.clone();
+                let n = milled.len();
+                room.push_log(format!("{who} milled {n}"));
+            }
+            room.broadcast_state();
+        }
+        ClientMsg::MoveCard { instance_id, from, to, to_bottom, x, y, face_down } => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            let Some(seat) = room.seats.get_mut(s) else { return };
+            let Ok(snap) = seat.move_card(instance_id, from, to, to_bottom, x, y, face_down) else {
+                return;
+            };
+            let who = seat.name.clone();
+            let hidden = face_down.unwrap_or(false) || (from == Zone::Library && to == Zone::Hand) || to == Zone::Library || to == Zone::Hand;
+            if to == Zone::Battlefield && !hidden {
+                room.push_log(format!("{who} played {}", snap.name));
+            } else if to == Zone::Battlefield && hidden {
+                room.push_log(format!("{who} put a card face down"));
+            } else if to == Zone::Graveyard && from == Zone::Battlefield {
+                room.push_log(format!("{who} put {} into graveyard", snap.name));
+            }
+            room.broadcast_state();
+        }
+        ClientMsg::MoveOnMat { instance_id, x, y } => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            let Some(seat) = room.seats.get_mut(s) else { return };
+            if let Some(bf) = seat.battlefield.iter_mut().find(|c| c.id == instance_id) {
+                bf.x = x.clamp(0.05, 0.95);
+                bf.y = y.clamp(0.06, 0.94);
+                room.broadcast_state();
+            }
+        }
+        ClientMsg::TapCard { instance_id, tapped } => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            let Some(seat) = room.seats.get_mut(s) else { return };
+            if let Some(bf) = seat.battlefield.iter_mut().find(|c| c.id == instance_id) {
+                bf.tapped = tapped;
+                room.broadcast_state();
+            }
+        }
+        ClientMsg::CardCounter { instance_id, delta } => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            let Some(seat) = room.seats.get_mut(s) else { return };
+            if let Some(bf) = seat.battlefield.iter_mut().find(|c| c.id == instance_id) {
+                bf.counters = (bf.counters + delta.clamp(-100, 100)).clamp(-999, 999);
+                room.broadcast_state();
+            }
+        }
+        ClientMsg::CardNote { instance_id, note } => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            let Some(seat) = room.seats.get_mut(s) else { return };
+            if let Some(bf) = seat.battlefield.iter_mut().find(|c| c.id == instance_id) {
+                bf.note = note.as_deref().map(|t| clean_short_text(t, 48)).filter(|t| !t.is_empty());
+                room.broadcast_state();
+            }
+        }
+        ClientMsg::FlipCard { instance_id, face_down, transformed } => {
+            let Some(s) = player_seat(room, peer_id) else { return };
+            let Some(seat) = room.seats.get_mut(s) else { return };
+            if let Some(bf) = seat.battlefield.iter_mut().find(|c| c.id == instance_id) {
+                if let Some(fd) = face_down {
+                    bf.face_down = fd;
+                }
+                if let Some(tr) = transformed {
+                    bf.transformed = tr;
+                }
+                room.broadcast_state();
+            }
+        }
+        ClientMsg::Spotlight { .. } | ClientMsg::CreateToken { .. } => {}
+    }
+}
+
+fn player_seat(room: &Room, peer_id: &str) -> Option<usize> {
+    room.peers.iter().find(|p| p.peer_id == peer_id).and_then(|p| match p.role {
+        PeerRole::Player { seat } => seat,
+        PeerRole::Camera { .. } => None,
+    })
+}
+
+fn actor_seat(room: &Room, peer_id: &str) -> Option<usize> {
+    room.peers.iter().find(|p| p.peer_id == peer_id).and_then(|p| match p.role {
+        PeerRole::Player { seat } => seat,
+        PeerRole::Camera { seat } => Some(seat),
+    })
+}
+
+fn peer_actor(room: &Room, peer_id: &str) -> Option<(Option<usize>, String)> {
+    let p = room.peers.iter().find(|p| p.peer_id == peer_id)?;
+    match p.role {
+        PeerRole::Player { seat } => {
+            let name = seat
+                .and_then(|s| room.seats.get(s))
+                .map(|s| s.name.clone())
+                .unwrap_or_else(|| {
+                    if p.display_name.is_empty() {
+                        "Spectator".into()
+                    } else {
+                        p.display_name.clone()
+                    }
+                });
+            Some((seat, name))
+        }
+        PeerRole::Camera { seat } => {
+            let name = room.seats.get(seat).map(|s| s.name.clone()).unwrap_or_else(|| format!("Seat {}", seat + 1));
+            Some((Some(seat), name))
+        }
+    }
+}

@@ -344,6 +344,10 @@ pub struct Limits {
     pub archidekt: RateLimiter,
     /// The same from the whole server, which is one address to Archidekt.
     pub archidekt_all: RateLimiter,
+    /// New Tabletop video/digital sandbox rooms (`tabletop/`), per client address.
+    pub tabletop_rooms: RateLimiter,
+    /// Card recognition & lookup calls inside Tabletop rooms (`tabletop/`), per client address.
+    pub tabletop_scans: RateLimiter,
 }
 
 impl Default for Limits {
@@ -401,6 +405,8 @@ impl Default for Limits {
             wish_writes: RateLimiter::new("wish list changes", WISH_WRITES, 10 * MINUTE),
             archidekt: RateLimiter::new("Archidekt requests", 10, 10 * MINUTE),
             archidekt_all: RateLimiter::new("Archidekt requests on Yama just now", 10, MINUTE),
+            tabletop_rooms: RateLimiter::new("new tabletop rooms", 30, 60 * MINUTE),
+            tabletop_scans: RateLimiter::new("card lookups", 240, MINUTE),
         }
     }
 }

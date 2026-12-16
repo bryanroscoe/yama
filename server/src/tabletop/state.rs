@@ -1,0 +1,703 @@
+//! In-memory room state, caps, hidden-information projection, and sandbox mechanics for Tabletop.
+
+use super::cards::{CardSnap, LoadedSeatDeck, clean_short_text};
+use crate::cards::Ruling;
+use crate::util::{random_token, sha256_hex};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::sync::mpsc;
+
+pub const MAX_ROOMS: usize = 128;
+pub const MAX_ROOMS_PER_CREATOR: usize = 8;
+pub const MAX_SEATS: usize = 6;
+pub const MAX_PEERS_PER_ROOM: usize = 24;
+pub const MAX_MARKERS_PER_SEAT: usize = 40;
+pub const MAX_BATTLEFIELD_PER_SEAT: usize = 250;
+pub const MAX_SPOTLIGHT: usize = 40;
+pub const MAX_LOG_ENTRIES: usize = 120;
+pub const MAX_WS_BYTES: usize = 64 * 1024;
+pub const PEER_QUEUE: usize = 64;
+pub const ROOM_IDLE_TTL: Duration = Duration::from_secs(2 * 3600);
+pub const ROOM_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
+
+pub fn short_token() -> String {
+    sha256_hex(&random_token())[..32].to_string()
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn shuffle_vec<T>(items: &mut [T]) {
+    let n = items.len();
+    for i in (1..n).rev() {
+        let range = (i + 1) as u64;
+        let limit = u64::MAX - (u64::MAX % range);
+        let r = loop {
+            let bytes = uuid::Uuid::new_v4().into_bytes();
+            let v = u64::from_le_bytes(bytes[..8].try_into().unwrap());
+            if v < limit {
+                break (v % range) as usize;
+            }
+        };
+        items.swap(i, r);
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SeatMode {
+    Video,
+    Digital,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Zone {
+    Library,
+    Hand,
+    Battlefield,
+    Graveyard,
+    Exile,
+    Command,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CardInstance {
+    pub id: u64,
+    pub card: CardSnap,
+    #[serde(default)]
+    pub is_token: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BattlefieldCard {
+    pub id: u64,
+    pub card: CardSnap,
+    pub is_token: bool,
+    pub x: f32,
+    pub y: f32,
+    pub tapped: bool,
+    pub face_down: bool,
+    pub transformed: bool,
+    pub counters: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BattlefieldCardView {
+    pub id: u64,
+    pub card: CardSnap,
+    pub is_token: bool,
+    pub x: f32,
+    pub y: f32,
+    pub tapped: bool,
+    pub face_down: bool,
+    pub hidden: bool,
+    pub transformed: bool,
+    pub counters: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MatMarker {
+    pub id: String,
+    pub x: f32,
+    pub y: f32,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oracle_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SpotlightEntry {
+    pub id: String,
+    pub seat: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_seat: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quad: Option<[[f32; 2]; 4]>,
+    pub actor_name: String,
+    pub card: CardSnap,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rulings: Option<Vec<Ruling>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub created_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LogEntry {
+    pub seq: u64,
+    pub text: String,
+    pub at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PeerRole {
+    Player { seat: Option<usize> },
+    Camera { seat: usize },
+}
+
+pub struct PeerConn {
+    pub peer_id: String,
+    pub user_id: Option<String>,
+    pub display_name: String,
+    pub role: PeerRole,
+    pub has_video: bool,
+    pub has_audio: bool,
+    pub tx: mpsc::Sender<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PeerSummary {
+    pub peer_id: String,
+    pub seat: Option<usize>,
+    pub kind: &'static str,
+    pub has_video: bool,
+    pub has_audio: bool,
+}
+
+pub struct SeatState {
+    pub seat: usize,
+    pub claimed: bool,
+    pub seat_token: String,
+    pub cam_token: String,
+    pub user_id: Option<String>,
+    pub name: String,
+    pub mode: SeatMode,
+    pub life: i64,
+    pub poison: i64,
+    pub commander_tax: i64,
+    pub commander_damage: BTreeMap<usize, i64>,
+    pub eliminated: bool,
+    pub camera_rotated: bool,
+    pub markers: Vec<MatMarker>,
+    pub deck_id: Option<String>,
+    pub deck_version_id: Option<String>,
+    pub deck_name: Option<String>,
+    pub commander_names: Vec<String>,
+    pub commander_art: Option<String>,
+    pub commander_artist: Option<String>,
+    pub color_identity: String,
+    /// Server-only: never serialized to any peer so private deck lists stay private.
+    pub private_oracles: HashSet<String>,
+    pub library: Vec<CardInstance>,
+    pub hand: Vec<CardInstance>,
+    pub command_zone: Vec<CardInstance>,
+    pub battlefield: Vec<BattlefieldCard>,
+    pub graveyard: Vec<CardInstance>,
+    pub exile: Vec<CardInstance>,
+    pub mulligans: u32,
+    pub top_revealed: bool,
+}
+
+impl SeatState {
+    pub fn new(seat: usize, starting_life: i64, claimed: bool) -> Self {
+        Self {
+            seat,
+            claimed,
+            seat_token: short_token(),
+            cam_token: short_token(),
+            user_id: None,
+            name: format!("Seat {}", seat + 1),
+            mode: SeatMode::Video,
+            life: starting_life,
+            poison: 0,
+            commander_tax: 0,
+            commander_damage: BTreeMap::new(),
+            eliminated: false,
+            camera_rotated: false,
+            markers: Vec::new(),
+            deck_id: None,
+            deck_version_id: None,
+            deck_name: None,
+            commander_names: Vec::new(),
+            commander_art: None,
+            commander_artist: None,
+            color_identity: String::new(),
+            private_oracles: HashSet::new(),
+            library: Vec::new(),
+            hand: Vec::new(),
+            command_zone: Vec::new(),
+            battlefield: Vec::new(),
+            graveyard: Vec::new(),
+            exile: Vec::new(),
+            mulligans: 0,
+            top_revealed: false,
+        }
+    }
+
+    pub fn load_deck(&mut self, deck: LoadedSeatDeck, mode: SeatMode, next_id: &mut u64) {
+        self.deck_id = deck.deck_id;
+        self.deck_version_id = deck.deck_version_id;
+        self.deck_name = Some(deck.deck_name);
+        self.commander_names = deck.commander_names;
+        self.commander_art = deck.commander_art;
+        self.commander_artist = deck.commander_artist;
+        self.color_identity = deck.color_identity;
+        self.private_oracles = deck.private_oracles;
+        self.mode = mode;
+
+        self.library.clear();
+        self.hand.clear();
+        self.command_zone.clear();
+        self.battlefield.clear();
+        self.graveyard.clear();
+        self.exile.clear();
+        self.mulligans = 0;
+        self.top_revealed = false;
+        self.commander_tax = 0;
+
+        for card in deck.commanders {
+            let id = *next_id;
+            *next_id += 1;
+            self.command_zone.push(CardInstance { id, card, is_token: false });
+        }
+        for card in deck.main {
+            let id = *next_id;
+            *next_id += 1;
+            self.library.push(CardInstance { id, card, is_token: false });
+        }
+        shuffle_vec(&mut self.library);
+        self.draw_n(7);
+    }
+
+    pub fn draw_n(&mut self, count: usize) -> usize {
+        let n = count.min(self.library.len());
+        let drawn: Vec<CardInstance> = self.library.drain(..n).collect();
+        let actual = drawn.len();
+        self.hand.extend(drawn);
+        actual
+    }
+
+    pub fn mulligan(&mut self) {
+        let back: Vec<CardInstance> = self.hand.drain(..).collect();
+        self.library.extend(back);
+        shuffle_vec(&mut self.library);
+        self.draw_n(7);
+        self.mulligans = self.mulligans.saturating_add(1);
+    }
+
+    pub fn shuffle_library(&mut self) {
+        shuffle_vec(&mut self.library);
+    }
+
+    pub fn untap_all(&mut self) {
+        for card in &mut self.battlefield {
+            card.tapped = false;
+        }
+    }
+
+    pub fn mill_n(&mut self, count: usize) -> Vec<CardInstance> {
+        let n = count.min(self.library.len());
+        let milled: Vec<CardInstance> = self.library.drain(..n).collect();
+        for c in milled.iter().cloned() {
+            self.graveyard.insert(0, c);
+        }
+        milled
+    }
+
+    pub fn move_card(
+        &mut self,
+        instance_id: u64,
+        from: Zone,
+        to: Zone,
+        to_bottom: bool,
+        x: Option<f32>,
+        y: Option<f32>,
+        face_down: Option<bool>,
+    ) -> Result<CardSnap, &'static str> {
+        let (inst, was_tapped, was_face_down, was_transformed) = match from {
+            Zone::Library => {
+                let pos = self.library.iter().position(|c| c.id == instance_id).ok_or("card not in library")?;
+                (self.library.remove(pos), false, false, false)
+            }
+            Zone::Hand => {
+                let pos = self.hand.iter().position(|c| c.id == instance_id).ok_or("card not in hand")?;
+                (self.hand.remove(pos), false, false, false)
+            }
+            Zone::Graveyard => {
+                let pos = self.graveyard.iter().position(|c| c.id == instance_id).ok_or("card not in graveyard")?;
+                (self.graveyard.remove(pos), false, false, false)
+            }
+            Zone::Exile => {
+                let pos = self.exile.iter().position(|c| c.id == instance_id).ok_or("card not in exile")?;
+                (self.exile.remove(pos), false, false, false)
+            }
+            Zone::Command => {
+                let pos = self.command_zone.iter().position(|c| c.id == instance_id).ok_or("card not in command zone")?;
+                (self.command_zone.remove(pos), false, false, false)
+            }
+            Zone::Battlefield => {
+                let pos = self.battlefield.iter().position(|c| c.id == instance_id).ok_or("card not on battlefield")?;
+                let bf = self.battlefield.remove(pos);
+                let inst = CardInstance { id: bf.id, card: bf.card, is_token: bf.is_token };
+                (inst, bf.tapped, bf.face_down, bf.transformed)
+            }
+        };
+
+        let snap = inst.card.clone();
+
+        // Tokens cease to exist outside the battlefield.
+        if inst.is_token && to != Zone::Battlefield {
+            return Ok(snap);
+        }
+
+        match to {
+            Zone::Library => {
+                if to_bottom {
+                    self.library.push(inst);
+                } else {
+                    self.library.insert(0, inst);
+                }
+            }
+            Zone::Hand => self.hand.push(inst),
+            Zone::Graveyard => self.graveyard.insert(0, inst),
+            Zone::Exile => self.exile.insert(0, inst),
+            Zone::Command => self.command_zone.push(inst),
+            Zone::Battlefield => {
+                if self.battlefield.len() >= MAX_BATTLEFIELD_PER_SEAT {
+                    // Put back so we never drop the card.
+                    self.hand.push(inst);
+                    return Err("battlefield limit reached");
+                }
+                let idx = self.battlefield.len();
+                let default_x = 0.14 + ((idx % 6) as f32) * 0.14;
+                let is_land = inst.card.type_line.to_ascii_lowercase().contains("land");
+                let default_y = if is_land { 0.72 } else { 0.30 + (((idx / 6) % 2) as f32) * 0.18 };
+                self.battlefield.push(BattlefieldCard {
+                    id: inst.id,
+                    card: inst.card,
+                    is_token: inst.is_token,
+                    x: x.unwrap_or(default_x).clamp(0.05, 0.95),
+                    y: y.unwrap_or(default_y).clamp(0.06, 0.94),
+                    tapped: if from == Zone::Battlefield { was_tapped } else { false },
+                    face_down: face_down.unwrap_or(if from == Zone::Battlefield { was_face_down } else { false }),
+                    transformed: if from == Zone::Battlefield { was_transformed } else { false },
+                    counters: 0,
+                    note: None,
+                });
+            }
+        }
+        Ok(snap)
+    }
+
+    pub fn view_for(&self, viewer_seat: Option<usize>, peers: &[PeerConn]) -> SeatView {
+        let is_owner = viewer_seat == Some(self.seat);
+        let phone_cam = peers.iter().find(|p| matches!(p.role, PeerRole::Camera { seat } if seat == self.seat && p.has_video));
+        let player_cam = peers.iter().find(|p| matches!(p.role, PeerRole::Player { seat: Some(s) } if s == self.seat && p.has_video));
+        let audio_peer = peers.iter().find(|p| matches!(p.role, PeerRole::Player { seat: Some(s) } if s == self.seat && p.has_audio));
+        let phone_camera_connected = peers.iter().any(|p| matches!(p.role, PeerRole::Camera { seat } if seat == self.seat));
+
+        let battlefield = self
+            .battlefield
+            .iter()
+            .map(|bf| {
+                let hidden = bf.face_down && !is_owner;
+                BattlefieldCardView {
+                    id: bf.id,
+                    card: if hidden { CardSnap::face_down_redacted() } else { bf.card.clone() },
+                    is_token: bf.is_token,
+                    x: bf.x,
+                    y: bf.y,
+                    tapped: bf.tapped,
+                    face_down: bf.face_down,
+                    hidden,
+                    transformed: bf.transformed,
+                    counters: bf.counters,
+                    note: if hidden { None } else { bf.note.clone() },
+                }
+            })
+            .collect();
+
+        SeatView {
+            seat: self.seat,
+            claimed: self.claimed,
+            name: self.name.clone(),
+            mode: self.mode,
+            life: self.life,
+            poison: self.poison,
+            commander_tax: self.commander_tax,
+            commander_damage: self.commander_damage.clone(),
+            eliminated: self.eliminated,
+            camera_rotated: self.camera_rotated,
+            markers: self.markers.clone(),
+            deck_id: self.deck_id.clone(),
+            deck_version_id: self.deck_version_id.clone(),
+            deck_name: self.deck_name.clone(),
+            commander_names: self.commander_names.clone(),
+            commander_art: self.commander_art.clone(),
+            commander_artist: self.commander_artist.clone(),
+            color_identity: self.color_identity.clone(),
+            has_deck: !self.private_oracles.is_empty(),
+            library_count: self.library.len(),
+            hand_count: self.hand.len(),
+            hand: if is_owner { Some(self.hand.clone()) } else { None },
+            top_revealed: self.top_revealed,
+            top_card: if self.top_revealed { self.library.first().map(|c| c.card.clone()) } else { None },
+            command_zone: self.command_zone.clone(),
+            battlefield,
+            graveyard: self.graveyard.clone(),
+            exile: self.exile.clone(),
+            mulligans: self.mulligans,
+            video_peer_id: phone_cam.or(player_cam).map(|p| p.peer_id.clone()),
+            audio_peer_id: audio_peer.map(|p| p.peer_id.clone()),
+            phone_camera_connected,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SeatView {
+    pub seat: usize,
+    pub claimed: bool,
+    pub name: String,
+    pub mode: SeatMode,
+    pub life: i64,
+    pub poison: i64,
+    pub commander_tax: i64,
+    pub commander_damage: BTreeMap<usize, i64>,
+    pub eliminated: bool,
+    pub camera_rotated: bool,
+    pub markers: Vec<MatMarker>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deck_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deck_version_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deck_name: Option<String>,
+    pub commander_names: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commander_art: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commander_artist: Option<String>,
+    pub color_identity: String,
+    pub has_deck: bool,
+    pub library_count: usize,
+    pub hand_count: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hand: Option<Vec<CardInstance>>,
+    pub top_revealed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top_card: Option<CardSnap>,
+    pub command_zone: Vec<CardInstance>,
+    pub battlefield: Vec<BattlefieldCardView>,
+    pub graveyard: Vec<CardInstance>,
+    pub exile: Vec<CardInstance>,
+    pub mulligans: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video_peer_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audio_peer_id: Option<String>,
+    pub phone_camera_connected: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RoomView {
+    pub id: String,
+    pub format: String,
+    pub starting_life: i64,
+    pub active_seat: usize,
+    pub turn: u32,
+    pub seats: Vec<SeatView>,
+    pub spotlight: Vec<SpotlightEntry>,
+    pub log: Vec<LogEntry>,
+    pub peers: Vec<PeerSummary>,
+}
+
+pub struct Room {
+    pub id: String,
+    pub share_key: String,
+    pub host_user_id: Option<String>,
+    pub creator_key: String,
+    pub created_at: Instant,
+    pub last_active: Instant,
+    pub format: String,
+    pub starting_life: i64,
+    pub active_seat: usize,
+    pub turn: u32,
+    pub next_instance_id: u64,
+    pub next_peer_num: u64,
+    pub next_log_seq: u64,
+    pub seats: Vec<SeatState>,
+    pub spotlight: Vec<SpotlightEntry>,
+    pub log: Vec<LogEntry>,
+    pub peers: Vec<PeerConn>,
+}
+
+impl Room {
+    pub fn new(
+        id: String,
+        host_user_id: Option<String>,
+        creator_key: String,
+        format: String,
+        starting_life: i64,
+        seat_count: usize,
+        host_name: Option<String>,
+    ) -> Self {
+        let now = Instant::now();
+        let count = seat_count.clamp(1, MAX_SEATS);
+        let mut seats: Vec<SeatState> = (0..count).map(|i| SeatState::new(i, starting_life, i == 0)).collect();
+        seats[0].user_id = host_user_id.clone();
+        if let Some(name) = host_name.as_deref().map(|s| clean_short_text(s, 48)).filter(|s| !s.is_empty()) {
+            seats[0].name = name;
+        }
+        Self {
+            id,
+            share_key: short_token(),
+            host_user_id,
+            creator_key,
+            created_at: now,
+            last_active: now,
+            format,
+            starting_life,
+            active_seat: 0,
+            turn: 1,
+            next_instance_id: 1,
+            next_peer_num: 1,
+            next_log_seq: 1,
+            seats,
+            spotlight: Vec::new(),
+            log: Vec::new(),
+            peers: Vec::new(),
+        }
+    }
+
+    pub fn touch(&mut self) {
+        self.last_active = Instant::now();
+    }
+
+    pub fn is_expired(&self, now: Instant) -> bool {
+        if self.peers.is_empty() && now.saturating_duration_since(self.last_active) >= ROOM_IDLE_TTL {
+            return true;
+        }
+        now.saturating_duration_since(self.created_at) >= ROOM_MAX_AGE
+    }
+
+    pub fn has_access(&self, user_id: Option<&str>, key: &str) -> bool {
+        (!key.is_empty() && key == self.share_key)
+            || (user_id.is_some() && self.host_user_id.as_deref() == user_id)
+    }
+
+    pub fn push_log(&mut self, text: impl Into<String>) {
+        let seq = self.next_log_seq;
+        self.next_log_seq += 1;
+        self.log.push(LogEntry { seq, text: text.into(), at_ms: now_ms() });
+        if self.log.len() > MAX_LOG_ENTRIES {
+            let extra = self.log.len() - MAX_LOG_ENTRIES;
+            self.log.drain(..extra);
+        }
+    }
+
+    pub fn push_spotlight(&mut self, entry: SpotlightEntry) {
+        self.spotlight.insert(0, entry);
+        if self.spotlight.len() > MAX_SPOTLIGHT {
+            self.spotlight.truncate(MAX_SPOTLIGHT);
+        }
+    }
+
+    pub fn claim_seat(
+        &mut self,
+        wanted: Option<usize>,
+        name: Option<&str>,
+        user_id: Option<String>,
+    ) -> Result<(usize, String, String), &'static str> {
+        let idx = match wanted {
+            Some(i) if i < self.seats.len() => {
+                if self.seats[i].claimed {
+                    return Err("That seat is already taken.");
+                }
+                i
+            }
+            Some(i) if i == self.seats.len() && self.seats.len() < MAX_SEATS => {
+                self.seats.push(SeatState::new(i, self.starting_life, false));
+                i
+            }
+            Some(_) => return Err("That seat isn't open."),
+            None => {
+                if let Some(open) = self.seats.iter().position(|s| !s.claimed) {
+                    open
+                } else if self.seats.len() < MAX_SEATS {
+                    let i = self.seats.len();
+                    self.seats.push(SeatState::new(i, self.starting_life, false));
+                    i
+                } else {
+                    return Err("All 6 seats are taken.");
+                }
+            }
+        };
+
+        let seat = &mut self.seats[idx];
+        seat.claimed = true;
+        seat.seat_token = short_token();
+        seat.cam_token = short_token();
+        seat.user_id = user_id;
+        if let Some(n) = name.map(|s| clean_short_text(s, 48)).filter(|s| !s.is_empty()) {
+            seat.name = n;
+        }
+        Ok((idx, seat.seat_token.clone(), seat.cam_token.clone()))
+    }
+
+    pub fn view_for(&self, viewer_seat: Option<usize>) -> RoomView {
+        let peers = self
+            .peers
+            .iter()
+            .map(|p| PeerSummary {
+                peer_id: p.peer_id.clone(),
+                seat: match p.role {
+                    PeerRole::Player { seat } => seat,
+                    PeerRole::Camera { seat } => Some(seat),
+                },
+                kind: match p.role {
+                    PeerRole::Player { .. } => "player",
+                    PeerRole::Camera { .. } => "camera",
+                },
+                has_video: p.has_video,
+                has_audio: p.has_audio,
+            })
+            .collect();
+        RoomView {
+            id: self.id.clone(),
+            format: self.format.clone(),
+            starting_life: self.starting_life,
+            active_seat: self.active_seat,
+            turn: self.turn,
+            seats: self.seats.iter().map(|s| s.view_for(viewer_seat, &self.peers)).collect(),
+            spotlight: self.spotlight.clone(),
+            log: self.log.clone(),
+            peers,
+        }
+    }
+
+    /// Broadcast a personalized room snapshot to every connected peer (hiding hands and face-down
+    /// cards per seat).
+    pub fn broadcast_state(&self) {
+        let mut by_viewer: HashMap<Option<usize>, String> = HashMap::new();
+        for peer in &self.peers {
+            let viewer_seat = match peer.role {
+                PeerRole::Player { seat } => seat,
+                // Phone cameras only stream video; they never receive anyone's private hand.
+                PeerRole::Camera { .. } => None,
+            };
+            let msg = by_viewer
+                .entry(viewer_seat)
+                .or_insert_with(|| {
+                    serde_json::json!({
+                        "type": "state",
+                        "room": self.view_for(viewer_seat),
+                    })
+                    .to_string()
+                })
+                .clone();
+            let _ = peer.tx.try_send(msg);
+        }
+    }
+}

@@ -134,6 +134,13 @@ pub struct Config {
     /// `https://archidekt.com/api`; a test points it at a stand-in). `None` turns the feature off
     /// (YAMA_ARCHIDEKT=0). It also needs YAMA_ADVISOR_KEY_SECRET, which encrypts the sign-ins.
     pub archidekt_api: Option<String>,
+    /// WebRTC ICE server list for Tabletop rooms (`YAMA_ICE_SERVERS_JSON`, JSON array of
+    /// RTCIceServer objects; defaults to Cloudflare and Google public STUN servers).
+    pub ice_servers: serde_json::Value,
+}
+
+pub fn default_ice_servers() -> serde_json::Value {
+    serde_json::json!([{ "urls": ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }])
 }
 
 /// The https hosts OAuth apps may redirect to when YAMA_OAUTH_REDIRECT_HOSTS isn't set:
@@ -355,6 +362,14 @@ impl Config {
             url: std::env::var("YAMA_FORGE_URL").ok().map(|s| s.trim().trim_end_matches('/').to_string()).filter(|s| s.starts_with("http://") || s.starts_with("https://")),
             secret: secret("YAMA_FORGE_SECRET")?,
         };
+        let ice_servers = match std::env::var("YAMA_ICE_SERVERS_JSON") {
+            Ok(v) if !v.trim().is_empty() => {
+                let parsed: serde_json::Value = serde_json::from_str(v.trim()).context("YAMA_ICE_SERVERS_JSON must be valid JSON")?;
+                anyhow::ensure!(parsed.is_array(), "YAMA_ICE_SERVERS_JSON must be a JSON array");
+                parsed
+            }
+            _ => default_ice_servers(),
+        };
         Ok(Self {
             database_url: std::env::var("DATABASE_URL")
                 .unwrap_or_else(|_| format!("sqlite://{}/yama.db", data_dir.display())),
@@ -416,6 +431,7 @@ impl Config {
             } else {
                 Some(std::env::var("YAMA_ARCHIDEKT_API").ok().map(|s| s.trim().trim_end_matches('/').to_string()).filter(|s| s.starts_with("https://") || s.starts_with("http://")).unwrap_or_else(|| "https://archidekt.com/api".into()))
             },
+            ice_servers,
         })
     }
 }

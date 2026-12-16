@@ -64,6 +64,7 @@ export const TABS: NavTab[] = [
     owns: ["/table", "/play"],
     sections: [
       { to: "/play/table", label: "Life counter" },
+      { to: "/play/tabletop", label: "Tabletop", end: true },
       { to: "/play", label: "Play online", end: true, alpha: true },
       { to: "/play/watch", label: "Watch", end: true, when: signedIn },
       { to: "/table/games", label: "Game history", when: signedIn },
