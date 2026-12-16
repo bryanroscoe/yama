@@ -477,6 +477,45 @@ Status: proposal written 2026-10-17; building started 2026-10-18. See [docs/feat
 
 **Changed 2026-10-18:** the database is SQLite (WAL mode), not Postgres. At friend-group scale one file next to one server process is simpler to run and back up (e.g. Litestream to object storage), and this machine has no Docker. The schema avoids Postgres-only features, so moving later is a migration, not a rewrite.
 
+## One-time back alignment from a flatbed front scan (16 December 2026)
+
+Bryan, after a front sheet fed crooked through his Epson ET-8550: "should we set up some sort of
+thing where I can scan with the Epson printer? Something I think was printed kind of crooked and it
+set one-time values for the print easily because I have one that printed kind of crooked... Yeah we
+can use the Silhouette corner marks and some sort of math based off the resolution of the thing to
+figure things out... We'll probably have to do a file-drop-only and a suggestion for what scan
+resolution would be fastest and easiest."
+
+**What was decided.**
+
+- **Pure browser-side mark detection and rigid alignment (`packages/core/src/print/frontScan.ts`,
+  `web/src/print/frontScanBrowser.ts`).** Runs 100% client-side on a dropped PNG/JPEG/WebP flatbed
+  scan (recommended at 200 dpi — fast ~3 s scan on the ET-8550, small file, sub-0.05 mm mark
+  accuracy; 300 dpi works too, and oversized high-DPI scans downscale cleanly to ≤ 3400 px). Reads
+  physical DPI directly from PNG `pHYs` or JPEG EXIF/JFIF headers (preferring EXIF over JFIF because
+  Epson Scan 2 and macOS Image Capture often leave JFIF at 72 dpi while writing real DPI in EXIF),
+  falling back to paper-size aspect matching, standard flatbed width snapping (e.g. Letter scanned
+  on an A4 glass), or an inline manual DPI override.
+- **Orientation-agnostic Silhouette mark locking.** Coarse matched-filter templates with white-halo
+  rejection locate the 6×6 mm solid square and 1 mm L-brackets even beside dark card corners and
+  auto-orient 3-mark scans across all four quarter-turns (`0°/90°/180°/270°`), followed by full-res
+  connected-component centroiding (square) and perpendicular stroke-tracking + robust line
+  intersection (L-marks). A 2D Kabsch rigid fit recovers the front's rotation and centre shift,
+  checks rigid spread (> 0.35 mm warning) and print scale (> 0.8% warning to catch accidental Fit to
+  Page), anchors oversized full-bed scans to the flush edge, mirrors the front delta through the
+  sheet (`mirrorColumns` and reversed rotation handedness), and composes it with the profile's
+  existing back alignment.
+- **Optional per-scanner straight-front baseline in `localStorage`.** Saving one straight front scan
+  (scoped to profile + page/mark layout) subtracts both the flatbed's fixed glass-edge margin and
+  the printer's normal front-pass drift automatically, with no dark backing sheet and no server
+  schema change.
+- **One-time back override in Print (`web/src/print/FrontScanPanel.tsx`, `ExportDialog.tsx`).**
+  Under `Backs only`, `One-time back adjustment (crooked front)` displays an upright verification
+  overlay with green crosshairs on the detected marks, populates temporary `Backs right`, `Backs
+  down` and `Turn the backs` values (also editable manually), warns when more than one sheet is
+  selected, and applies them only to that PDF build (including its back margin label) without
+  mutating the project, print profile or calibration log.
+
 ## Silhouette Electrostatic Mat, direct .studio3 export and Card Maker alignment (15 December 2026)
 
 Bryan, after finishing physical cardstock and Cameo 5 + Electrostatic Mat calibration in his Card

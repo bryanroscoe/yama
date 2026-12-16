@@ -1,0 +1,290 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { DEFAULT_SETTINGS, scmSettings, type PrintProject } from "@yama/core/print";
+import { act, StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  buildPdf: vi.fn(),
+  saveFile: vi.fn(),
+  loadFrontScanFile: vi.fn(),
+  drawScanOverlay: vi.fn(),
+}));
+
+vi.mock("./render", async (orig) => ({
+  ...(await orig<typeof import("./render")>()),
+  buildPdf: mocks.buildPdf,
+}));
+
+vi.mock("../download", async (orig) => ({
+  ...(await orig<typeof import("../download")>()),
+  saveFile: mocks.saveFile,
+}));
+
+vi.mock("./frontScanBrowser", async (orig) => {
+  const actual = await orig<typeof import("./frontScanBrowser")>();
+  return {
+    ...actual,
+    loadFrontScanFile: mocks.loadFrontScanFile,
+    drawScanOverlay: mocks.drawScanOverlay,
+  };
+});
+
+import { ExportDialog } from "./ExportDialog";
+
+const SOL = "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE";
+const BACK = "1LrVX0pUcye9n_0RtaDNVl2xPrQgn7CYf";
+
+function makeProject(copies = 12): PrintProject {
+  return {
+    v: 1,
+    name: "Test deck",
+    cards: [{ id: "c1", name: "Sol Ring", count: copies, front: { src: "mpc", id: SOL, dpi: 1200 } }],
+    back: { src: "mpc", id: BACK, dpi: 1200 },
+    settings: scmSettings({
+      ...DEFAULT_SETTINGS,
+      page: "letter",
+      card: "standard",
+      flip: "hand",
+      backRotate: 0.35,
+      backOffsetX: 0.2,
+      backOffsetY: -0.8,
+    }),
+  };
+}
+
+let host: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+let client: QueryClient;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  localStorage.clear();
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  mocks.buildPdf.mockReset();
+  mocks.buildPdf.mockResolvedValue({ blob: new Blob(["%PDF-1.7"], { type: "application/pdf" }), report: { upscaled: {}, covered: 0, engine: null } });
+  mocks.saveFile.mockReset();
+  mocks.saveFile.mockResolvedValue(undefined);
+  mocks.loadFrontScanFile.mockReset();
+  mocks.drawScanOverlay.mockReset();
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  client.clear();
+});
+
+async function show(project: PrintProject) {
+  await act(async () =>
+    root.render(
+      <StrictMode>
+        <QueryClientProvider client={client}>
+          <ExportDialog project={project} onClose={() => {}} />
+        </QueryClientProvider>
+      </StrictMode>,
+    ),
+  );
+}
+
+const findButton = (text: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === text);
+const findSummary = (substr: string) => [...document.querySelectorAll("summary")].find((el) => el.textContent?.includes(substr));
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  setter.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+describe("ExportDialog one-time back adjustment", () => {
+  it("shows one-time adjustment only in Backs only mode and builds PDF with temporary override without mutating project", async () => {
+    const project = makeProject(12); // 2 sheets of 8
+    const origSettings = { ...project.settings };
+    await show(project);
+
+    // Hidden in Fronts mode.
+    expect(findSummary("One-time back adjustment")).toBeUndefined();
+
+    // Switch to Backs only.
+    await act(async () => findButton("Backs only")!.click());
+    const summary = findSummary("One-time back adjustment");
+    expect(summary).toBeDefined();
+
+    // Open the disclosure and enter manual one-time values.
+    await act(async () => summary!.click());
+    const turnInput = [...document.querySelectorAll<HTMLInputElement>("label")].find((l) => l.textContent?.includes("Turn the backs"))?.querySelector("input")!;
+    const rightInput = [...document.querySelectorAll<HTMLInputElement>("label")].find((l) => l.textContent?.includes("Backs right"))?.querySelector("input")!;
+    await act(async () => {
+      setInputValue(turnInput, "-0.45");
+      setInputValue(rightInput, "-1.5");
+    });
+
+    // Multi-sheet warning appears while 2 sheets are selected.
+    expect(document.body.textContent).toContain("Applies to all 2 selected sheets");
+    expect(document.body.textContent).toContain("saved profile unchanged");
+
+    // Narrow to sheet 2 only -> multi-sheet warning clears.
+    const rangeInput = document.querySelector<HTMLInputElement>('input[placeholder="1-2"]')!;
+    await act(async () => setInputValue(rangeInput, "2"));
+    expect(document.body.textContent).not.toContain("Applies to all 2 selected sheets");
+
+    // Build PDF -> receives overridden back settings, while project.settings stays untouched.
+    await act(async () => findButton("Make the PDF")!.click());
+    expect(mocks.buildPdf).toHaveBeenCalledTimes(1);
+    const [passedProject, passedMode, passedOpts] = mocks.buildPdf.mock.calls[0]!;
+    expect(passedMode).toBe("backs");
+    expect(passedOpts.pages).toEqual([1]);
+    expect(passedProject.settings.backRotate).toBe(-0.45);
+    expect(passedProject.settings.backOffsetX).toBe(-1.5);
+    expect(passedProject.settings.backOffsetY).toBe(-0.8);
+    expect(project.settings).toEqual(origSettings);
+
+    // Clear one-time adjustment -> resets cleanly to project's saved values.
+    await act(async () => findButton("Clear one-time adjustment")!.click());
+    expect(document.body.textContent).not.toContain("saved profile unchanged");
+  });
+
+  it("populates one-time back settings from a scanned crooked front and supports saving a baseline", async () => {
+    const project = makeProject(8); // 1 sheet
+    const g = { pageW: 279.4, pageH: 215.9 };
+    const dpi = 200;
+    const pxPerMm = dpi / 25.4;
+    const width = Math.round(g.pageW * pxPerMm);
+    const height = Math.round(g.pageH * pxPerMm);
+    const gray = new Uint8Array(width * height).fill(244);
+
+    // Paint the 3 SCM registration marks shifted by (+1.5 mm right, -1.0 mm down) in layout coords.
+    const shiftX = 1.5;
+    const shiftY = -1.0;
+    const paint = (rx: number, ry: number, rw: number, rh: number) => {
+      const x0 = Math.max(0, Math.floor((rx + shiftX) * pxPerMm) - 1);
+      const x1 = Math.min(width - 1, Math.ceil((rx + rw + shiftX) * pxPerMm) + 1);
+      const y0 = Math.max(0, Math.floor((ry + shiftY) * pxPerMm) - 1);
+      const y1 = Math.min(height - 1, Math.ceil((ry + rh + shiftY) * pxPerMm) + 1);
+      for (let y = y0; y <= y1; y++) {
+        const my = (y + 0.5) / pxPerMm - shiftY;
+        if (my < ry || my > ry + rh) continue;
+        for (let x = x0; x <= x1; x++) {
+          const mx = (x + 0.5) / pxPerMm - shiftX;
+          if (mx >= rx && mx <= rx + rw) gray[y * width + x] = 15;
+        }
+      }
+    };
+    paint(9.5, 9.5, 6, 6); // square
+    paint(279.4 - 10 - 8.04, 9.5, 8.54, 1); // TR h
+    paint(279.4 - 10.5, 9.5, 1, 8.54); // TR v
+    paint(9.5, 215.9 - 10.5, 8.54, 1); // BL h
+    paint(9.5, 215.9 - 10 - 8.04, 1, 8.54); // BL v
+
+    mocks.loadFrontScanFile.mockResolvedValue({
+      fileName: "crooked-front.png",
+      origWidth: width,
+      origHeight: height,
+      downscale: 1,
+      rawFileDpi: { dpiX: 200, dpiY: 200, source: "png-phys" },
+      scan: { width, height, gray },
+      previewCanvas: document.createElement("canvas"),
+    });
+
+    await show(project);
+    await act(async () => findButton("Backs only")!.click());
+    await act(async () => findSummary("One-time back adjustment")!.click());
+
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const file = new File(["fake"], "crooked-front.png", { type: "image/png" });
+    await act(async () => {
+      Object.defineProperty(fileInput, "files", { value: [file], configurable: true });
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Locked onto 3 marks at 200 dpi"));
+    // Front shifted +1.5 R, -1.0 D -> mirrored X (-1.5) + saved 0.2 = -1.3; Y (-1.0) + saved -0.8 = -1.8.
+    expect(document.body.textContent).toMatch(/1\.5\d mm right/);
+    expect(document.body.textContent).toMatch(/1\.0\d mm up/);
+
+    await act(async () => findButton("Make the PDF")!.click());
+    const [passedProject] = mocks.buildPdf.mock.calls[0]!;
+    expect(passedProject.settings.backOffsetX).toBeCloseTo(-1.3, 1);
+    expect(passedProject.settings.backOffsetY).toBeCloseTo(-1.8, 1);
+
+    // Save this scan as the straight-front baseline -> clears one-time override and stores in localStorage.
+    await act(async () => findButton("Save as straight-front baseline")!.click());
+    expect(document.body.textContent).toContain("Using saved straight-front baseline");
+    expect(document.body.textContent).not.toContain("saved profile unchanged");
+
+    // Re-set a manual override, then switch to Fronts -> override does not leak into Fronts PDF.
+    const rightInput = [...document.querySelectorAll<HTMLInputElement>("label")].find((l) => l.textContent?.includes("Backs right"))?.querySelector("input")!;
+    await act(async () => setInputValue(rightInput, "-2.0"));
+    expect(document.body.textContent).toContain("saved profile unchanged");
+    await act(async () => findButton("Fronts")!.click());
+    expect(document.body.textContent).not.toContain("saved profile unchanged");
+    await act(async () => findButton("Make the PDF")!.click());
+    expect(mocks.buildPdf.mock.calls[1]![0].settings).toEqual(project.settings);
+  });
+
+  it("clears the previous scan override when a replacement scan fails mark detection or decoding", async () => {
+    const project = makeProject(8);
+    const g = { pageW: 279.4, pageH: 215.9 };
+    const dpi = 200;
+    const pxPerMm = dpi / 25.4;
+    const width = Math.round(g.pageW * pxPerMm);
+    const height = Math.round(g.pageH * pxPerMm);
+    const validGray = new Uint8Array(width * height).fill(244);
+    const paint = (rx: number, ry: number, rw: number, rh: number) => {
+      for (let y = Math.floor((ry + 1.2) * pxPerMm); y <= Math.ceil((ry + rh + 1.2) * pxPerMm); y++) {
+        for (let x = Math.floor((rx + 1.5) * pxPerMm); x <= Math.ceil((rx + rw + 1.5) * pxPerMm); x++) {
+          if (x >= 0 && x < width && y >= 0 && y < height) validGray[y * width + x] = 15;
+        }
+      }
+    };
+    paint(9.5, 9.5, 6, 6);
+    paint(279.4 - 10 - 8.04, 9.5, 8.54, 1);
+    paint(279.4 - 10.5, 9.5, 1, 8.54);
+    paint(9.5, 215.9 - 10.5, 8.54, 1);
+    paint(9.5, 215.9 - 10 - 8.04, 1, 8.54);
+
+    // First scan succeeds and sets an active one-time override.
+    mocks.loadFrontScanFile.mockResolvedValueOnce({
+      fileName: "good.png",
+      origWidth: width,
+      origHeight: height,
+      downscale: 1,
+      rawFileDpi: { dpiX: 200, dpiY: 200, source: "png-phys" },
+      scan: { width, height, gray: validGray },
+      previewCanvas: document.createElement("canvas"),
+    });
+    await show(project);
+    await act(async () => findButton("Backs only")!.click());
+    await act(async () => findSummary("One-time back adjustment")!.click());
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    await act(async () => {
+      Object.defineProperty(fileInput, "files", { value: [new File(["ok"], "good.png", { type: "image/png" })], configurable: true });
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("saved profile unchanged"));
+
+    // Replacement scan is blank (fails mark detection) -> stale override must be cleared!
+    mocks.loadFrontScanFile.mockResolvedValueOnce({
+      fileName: "blank.png",
+      origWidth: width,
+      origHeight: height,
+      downscale: 1,
+      rawFileDpi: { dpiX: 200, dpiY: 200, source: "png-phys" },
+      scan: { width, height, gray: new Uint8Array(width * height).fill(244) },
+      previewCanvas: document.createElement("canvas"),
+    });
+    await act(async () => {
+      Object.defineProperty(fileInput, "files", { value: [new File(["blank"], "blank.png", { type: "image/png" })], configurable: true });
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Couldn't find all 3 Silhouette registration marks"));
+    expect(document.body.textContent).not.toContain("saved profile unchanged");
+    await act(async () => findButton("Make the PDF")!.click());
+    expect(mocks.buildPdf.mock.calls[0]![0].settings).toEqual(project.settings);
+  });
+});

@@ -15,4 +15,5 @@ export * from "./dxf";
 export * from "./studio3";
 export * from "./gauge";
 export * from "./calibration";
+export * from "./frontScan";
 export * from "./custom";
