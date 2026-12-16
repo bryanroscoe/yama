@@ -286,5 +286,36 @@ describe("cutting with Silhouette Card Maker", () => {
     });
     expect(dlg().textContent).not.toContain("Selected sheets have different numbers of cards");
     expect(exportStudioBtn().disabled).toBe(false);
+
+    // SCM fallback without .studio3 (e.g. 4-mark Letter with partial sheet 2 and cutShiftX = 1) shows DXF placement and Registration Marks setup instead of only the unmodified upstream template.
+    const shiftedFourMark: PrintProject = {
+      v: 1,
+      name: "Four mark shifted",
+      cards: [{ id: "c1", name: "Sol Ring", count: 9, front: { src: "mpc", id: "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE", dpi: 1200 } }],
+      back: null,
+      settings: letter({ scmMarks: 4, cutShiftX: 1 }),
+    };
+    await show(<ExportDialog project={shiftedFourMark} onClose={() => {}} />);
+    const rangeInput4 = [...dlg().querySelectorAll("label")].find((l) => l.textContent?.includes("Sheets (1 to 2"))!.querySelector("input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(rangeInput4, "2");
+      rangeInput4.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(dlg().textContent).toContain("Open: As-is");
+    expect(dlg().textContent).toContain("63 × 88 mm");
+    expect(dlg().textContent).toContain("Transform → Move To");
+    expect(dlg().textContent).toContain("Turn on Type 1 Registration Marks");
+
+    // 4-mark A4 puts cards inside Cameo 5 Alpha scan bands: Cut test sheet (PDF) is disabled alongside regular PDF export.
+    const a4FourMark: PrintProject = {
+      v: 1,
+      name: "A4 four mark",
+      cards: [{ id: "c1", name: "Sol Ring", count: 8, front: { src: "mpc", id: "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE", dpi: 1200 } }],
+      back: null,
+      settings: scmSettings({ ...DEFAULT_SETTINGS, page: "a4", pageW: PAGE_SIZES.a4.w, pageH: PAGE_SIZES.a4.h, scmMarks: 4 }),
+    };
+    await show(<ExportDialog project={a4FourMark} onClose={() => {}} />);
+    const cutTestBtn = [...dlg().querySelectorAll("button")].find((b) => b.textContent === "Cut test sheet (PDF)")!;
+    expect(cutTestBtn.disabled).toBe(true);
   });
 });

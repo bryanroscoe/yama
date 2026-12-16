@@ -5,6 +5,7 @@ import {
   backFaceBeside,
   backSettingsWords,
   cellOf,
+  clipLines,
   cornerClearing,
   feedNote,
   feedWords,
@@ -482,14 +483,19 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string):
   };
 
   const radius = cutRadius(s);
-  for (const t of trims) {
+  const trimLines = trims.flatMap((t) => {
     const r = Math.min(radius, t.w / 2, t.h / 2);
-    ops.push(
-      line(t.x + r, t.y, t.x + t.w - r, t.y, 0.08, grey),
-      line(t.x + r, t.y + t.h, t.x + t.w - r, t.y + t.h, 0.08, grey),
-      line(t.x, t.y + r, t.x, t.y + t.h - r, 0.08, grey),
-      line(t.x + t.w, t.y + r, t.x + t.w, t.y + t.h - r, 0.08, grey),
-    );
+    return [
+      { x1: t.x + r, y1: t.y, x2: t.x + t.w - r, y2: t.y },
+      { x1: t.x + r, y1: t.y + t.h, x2: t.x + t.w - r, y2: t.y + t.h },
+      { x1: t.x, y1: t.y + r, x2: t.x, y2: t.y + t.h - r },
+      { x1: t.x + t.w, y1: t.y + r, x2: t.x + t.w, y2: t.y + t.h - r },
+    ];
+  });
+  for (const seg of clipLines(trimLines, scaleKeepOut, 0.1)) {
+    ops.push(line(seg.x1, seg.y1, seg.x2, seg.y2, 0.08, grey));
+  }
+  for (const t of trims) {
     // Stagger both vertical and horizontal scales (35% / 65%) so adjacent cards never overlap.
     scale(true, t.x, t.y + t.h * 0.35);
     scale(true, t.x + t.w, t.y + t.h * 0.65);
@@ -497,12 +503,14 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string):
     scale(false, t.y + t.h, t.x + t.w * 0.65);
   }
 
-  // Word-wrapped instructions inside the first card, clear of all four edge scales.
+  // Word-wrapped instructions inside the first card, clear of all four edge scales and Alpha scan bands.
   const box = trims[0];
-  if (box && box.w >= 30 && box.h >= 35) {
+  const topFloor = Math.max(box ? box.y + 6.5 : 0, ...alphaBands.filter((b) => b.y < g.pageH / 2).map((b) => b.y + b.h + 1));
+  const botCeil = Math.min(box ? box.y + box.h - 6.5 : 0, ...alphaBands.filter((b) => b.y >= g.pageH / 2).map((b) => b.y - 1));
+  if (box && box.w >= 30 && botCeil - topFloor >= 22) {
     const pad = 6.5;
     const innerW = box.w - 2 * pad;
-    const innerH = box.h - 2 * pad;
+    const innerH = botCeil - topFloor;
     const paras: { text: string; color: [number, number, number] }[] = [
       { text: "CUT TEST SHEET", color: red },
       { text: "Print at 100% (Scale to Fit off) on plain paper, then cut with this project's cut file (.studio3 or .dxf).", color: black },
@@ -538,7 +546,7 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string):
       }
       const totalH = lines.reduce((sum, l, i) => sum + lead + (i < lines.length - 1 ? l.gap : 0), 0);
       if (ok && totalH <= innerH) {
-        let y = box.y + pad + (innerH - totalH) / 2 + capH(size) / 2;
+        let y = topFloor + (innerH - totalH) / 2 + capH(size) / 2;
         for (const l of lines) {
           ops.push(centred(l.text, box.x + box.w / 2, y, size, l.color));
           y += lead + l.gap;

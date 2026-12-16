@@ -771,42 +771,44 @@ describe("a sheet turned over by hand", () => {
     expect(fromEdge).toBeGreaterThanOrEqual(3.4);
   });
 
-  it("keeps Cut Test Sheet scales out of Cameo 5 Alpha 4-mark scan bands and explains additive re-testing", () => {
-    const s = on("letter", "standard", { scmMarks: 4, cutShiftX: 1, cutShiftY: 0.25 });
-    const g = grid(s);
-    const found = scmFor(s);
-    expect("layout" in found).toBe(true);
-    const bands = scmAlphaBands(g.pageW, g.pageH, s, "layout" in found ? found.layout.length : 0);
-    const [page] = cutTestPages(s, undefined, "2026-12-15");
-    expect(page).toBeDefined();
-    // No line segment or text anchor on the Cut Test Sheet may enter the Alpha scan bands.
-    const toMmY = (pdfY: number) => g.pageH - (pdfY * 25.4) / 72;
-    const toMmX = (pdfX: number) => (pdfX * 25.4) / 72;
-    for (const op of page!.ops) {
-      if (op.op === "line") {
-        const minX = Math.min(toMmX(op.x1), toMmX(op.x2));
-        const maxX = Math.max(toMmX(op.x1), toMmX(op.x2));
-        const minY = Math.min(toMmY(op.y1), toMmY(op.y2));
-        const maxY = Math.max(toMmY(op.y1), toMmY(op.y2));
-        for (const b of bands) {
-          const hits = minX < b.x + b.w - 1e-6 && maxX > b.x + 1e-6 && minY < b.y + b.h - 1e-6 && maxY > b.y + 1e-6;
-          expect(hits).toBe(false);
-        }
-      } else if (op.op === "text") {
-        const x = toMmX(op.x);
-        const y = toMmY(op.y);
-        for (const b of bands) {
-          const hits = x > b.x + 1e-6 && x < b.x + b.w - 1e-6 && y > b.y + 1e-6 && y < b.y + b.h - 1e-6;
-          expect(hits).toBe(false);
+  it("keeps Cut Test Sheet scales and trim lines out of Cameo 5 Alpha 4-mark scan bands and explains additive re-testing", () => {
+    for (const paper of ["letter", "a4"] as const) {
+      const s = on(paper, "standard", { scmMarks: 4, cutShiftX: 1, cutShiftY: 0.25 });
+      const g = grid(s);
+      const found = scmFor(s);
+      expect("layout" in found).toBe(true);
+      const bands = scmAlphaBands(g.pageW, g.pageH, s, "layout" in found ? found.layout.length : 0);
+      const [page] = cutTestPages(s, undefined, "2026-12-15");
+      expect(page).toBeDefined();
+      // No line segment (trim OR scale) and no text anchor on the Cut Test Sheet may enter the Alpha scan bands.
+      const toMmY = (pdfY: number) => g.pageH - (pdfY * 25.4) / 72;
+      const toMmX = (pdfX: number) => (pdfX * 25.4) / 72;
+      for (const op of page!.ops) {
+        if (op.op === "line") {
+          const minX = Math.min(toMmX(op.x1), toMmX(op.x2));
+          const maxX = Math.max(toMmX(op.x1), toMmX(op.x2));
+          const minY = Math.min(toMmY(op.y1), toMmY(op.y2));
+          const maxY = Math.max(toMmY(op.y1), toMmY(op.y2));
+          for (const b of bands) {
+            const hits = minX < b.x + b.w - 1e-6 && maxX > b.x + 1e-6 && minY < b.y + b.h - 1e-6 && maxY > b.y + 1e-6;
+            expect(hits, `${paper} line inside alpha band`).toBe(false);
+          }
+        } else if (op.op === "text") {
+          const x = toMmX(op.x);
+          const y = toMmY(op.y);
+          for (const b of bands) {
+            const hits = x > b.x + 1e-6 && x < b.x + b.w - 1e-6 && y > b.y + 1e-6 && y < b.y + b.h - 1e-6;
+            expect(hits, `${paper} text "${op.text}" inside alpha band`).toBe(false);
+          }
         }
       }
+      // Interior horizontal scales (row seam) and vertical scales still print, plus additive instructions & label.
+      const texts = page!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((o) => o.text);
+      expect(texts).toContain("L");
+      expect(texts).toContain("U");
+      expect(texts.join(" ")).toContain("ADD this remaining reading to it");
+      expect(texts.some((t) => t.includes("saved offset +1R +0.25D mm (add remaining shift)"))).toBe(true);
     }
-    // Interior horizontal scales (row seam) and vertical scales still print, plus additive instructions & label.
-    const texts = page!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((o) => o.text);
-    expect(texts).toContain("L");
-    expect(texts).toContain("U");
-    expect(texts.join(" ")).toContain("ADD this remaining reading to it");
-    expect(texts.some((t) => t.includes("saved offset +1R +0.25D mm (add remaining shift)"))).toBe(true);
   });
 
   it("clears large custom Silhouette mark reaches and prevents overlapping keep shapes under even-odd fill", () => {
@@ -836,6 +838,24 @@ describe("a sheet turned over by hand", () => {
     // Moving cards further so the kept area itself overlaps the mark MUST block export via slotsUnderMarks.
     const hitMark = { ...bigMarks, offsetY: 19 };
     expect(slotsUnderMarks(grid(hitMark), hitMark, [0, 1, 2, 3])).toContain(2);
+
+    // Repro 1b: rounded keep corner that clears the registration square by > 1 mm must NOT falsely block PDF export.
+    const roundedClears: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      registration: "silhouette",
+      landscape: false,
+      columns: 2,
+      rows: 2,
+      bleed: 1,
+      gapX: 0,
+      gapY: 0,
+      offsetX: -28,
+      offsetY: -35,
+      scmClearCorners: true,
+      roundCorners: true,
+    };
+    expect(Math.min(...markClearance(roundedClears, 0.2))).toBeGreaterThan(1.0);
+    expect(slotsUnderMarks(grid(roundedClears), roundedClears, [0, 1, 2, 3])).toEqual([]);
 
     // Repro 2: tightly packed zero-bleed/zero-gap custom grid must NEVER produce overlapping keep shapes.
     const tight: PrintSettings = {

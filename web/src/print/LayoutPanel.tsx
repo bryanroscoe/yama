@@ -30,6 +30,7 @@ import {
   scmSettings,
   sheetTrims,
   slotsInAlphaBands,
+  slotsUnderMarks,
   studio3Problem,
   UPSCALE_WORDS,
   upscaleFor,
@@ -447,6 +448,7 @@ function CutMatAndFiles({ settings: s, set, project, slots }: { settings: PrintS
   const shifted = cutTrims(trims, s);
   const studio3Issue = studio3Problem(s);
   const borderIssue = g.problem ? null : cutBorderProblem(pageW, pageH, shifted, s);
+  const cutScanBlocked = !g.problem && (slotsUnderMarks(g, s, slots).length > 0 || slotsInAlphaBands(g, s, slots).length > 0);
   const name = project?.name ?? "Proxies";
   const hasOffset = s.cutShiftX !== 0 || s.cutShiftY !== 0;
   const field = <K extends keyof PrintSettings>(key: K) => (v: PrintSettings[K]) => set((x) => ({ ...x, [key]: v }), key);
@@ -471,10 +473,10 @@ function CutMatAndFiles({ settings: s, set, project, slots }: { settings: PrintS
         >
           Studio file (.studio3)
         </Button>
-        <Button size="small" disabled={!!g.problem || !trims.length} onClick={() => void saveFile(cutTestPdf(s, project, slots), "Cut test sheet.pdf")}>
+        <Button size="small" disabled={!!g.problem || !trims.length || cutScanBlocked} onClick={() => void saveFile(cutTestPdf(s, project, slots), "Cut test sheet.pdf")}>
           Cut test sheet (PDF)
         </Button>
-        <Button size="small" variant="quiet" disabled={!!g.problem || !trims.length} onClick={() => void openPdf(cutTestPdf(s, project, slots), "Cut test sheet.pdf")}>
+        <Button size="small" variant="quiet" disabled={!!g.problem || !trims.length || cutScanBlocked} onClick={() => void openPdf(cutTestPdf(s, project, slots), "Cut test sheet.pdf")}>
           {canLocalMacPreview() ? "Open in Preview" : "Open"}
         </Button>
         <Button

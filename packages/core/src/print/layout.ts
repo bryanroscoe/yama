@@ -274,7 +274,7 @@ const PT = 25.4 / 72;
  * margin, never over another card.
  */
 /** `lines` with every stretch that would ink inside one of `keepOut` taken out (each line is across or down; `half` is half its width). */
-function clipLines(lines: Line[], keepOut: Rect[], half: number): Line[] {
+export function clipLines(lines: Line[], keepOut: Rect[], half: number): Line[] {
   const out: Line[] = [];
   const e = 0.001;
   for (const l of lines) {
@@ -705,7 +705,7 @@ export function cornerClearing(g: Grid, s: PrintSettings): { zones: Rect[]; keep
     .map((t) => {
       const grow = (k: number): RoundRect => ({ x: t.x - k, y: t.y - k, w: t.w + 2 * k, h: t.h + 2 * k, r: baseRadius + k });
       let k = Math.min(Math.max(minK, s.bleed), safeMax);
-      while (k > minK && clear.some((c) => overlaps(grow(k), c))) k = Math.max(minK, k - 0.25);
+      while (k > minK && clear.some((c) => overlapsRoundRect(grow(k), c))) k = Math.max(minK, k - 0.25);
       return grow(k);
     })
     .filter((c) => zones.some((zn) => overlaps(c, zn)));
@@ -713,6 +713,21 @@ export function cornerClearing(g: Grid, s: PrintSettings): { zones: Rect[]; keep
 }
 
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** Exact intersection test between a rounded rectangle `rr` and an axis-aligned rectangle `r`. */
+function overlapsRoundRect(rr: RoundRect, r: Rect): boolean {
+  if (!overlaps(rr, r)) return false;
+  const rad = Math.max(0, Math.min(rr.r, rr.w / 2, rr.h / 2));
+  if (rad <= 0) return true;
+  // A rounded rectangle is the Minkowski sum of its inset core rectangle with a disk of radius `rad`.
+  const cx0 = rr.x + rad;
+  const cy0 = rr.y + rad;
+  const cx1 = rr.x + rr.w - rad;
+  const cy1 = rr.y + rr.h - rad;
+  const dx = Math.max(cx0 - (r.x + r.w), 0, r.x - cx1);
+  const dy = Math.max(cy0 - (r.y + r.h), 0, r.y - cy1);
+  return dx * dx + dy * dy < rad * rad - 1e-9;
+}
 
 const intersectRect = (a: Rect, b: Rect): Rect | null => {
   const x0 = Math.max(a.x, b.x);
@@ -751,12 +766,11 @@ function customFrontInkHits(g: Grid, s: PrintSettings, slot: number, targets: Re
   const trim = trimOf(cell, s);
   // Find this slot's kept shape inside the corner zones, if any.
   const kept = clearing.keep.find((k) => overlaps(k, trim) && Math.abs(k.x + k.w / 2 - (trim.x + trim.w / 2)) < 0.01 && Math.abs(k.y + k.h / 2 - (trim.y + trim.h / 2)) < 0.01);
-  const keptInk = kept ? intersectRect(kept, cell) : null;
   for (const target of targets) {
     const hit = intersectRect(cell, target);
     if (!hit) continue;
-    // Any remaining ink inside the clearing zones (from kept) or un-cleared bleed outside the zones counts as a hit.
-    if (keptInk && overlaps(keptInk, target)) return true;
+    // Any remaining ink inside the clearing zones (from rounded `kept` intersecting `hit`) or un-cleared bleed outside the zones counts as a hit.
+    if (kept && overlapsRoundRect(kept, hit)) return true;
     if (hasAreaOutside(hit, clearing.zones)) return true;
   }
   return false;

@@ -278,6 +278,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   const underMarks = mode !== "backs" ? slotsUnderMarks(g, s, occupied) : [];
   // Cards in a Cameo 5 Alpha's scan bands (4 marks): the scan can pass and the cut still land off.
   const banded = mode !== "backs" ? slotsInAlphaBands(g, s, occupied) : [];
+  const cutScanBlocked = slotsUnderMarks(g, s, cutSlots).length > 0 || slotsInAlphaBands(g, s, cutSlots).length > 0;
   const sizes = sheetSizes(g, s);
   const exportSheets = Math.max(1, (pages ?? all).length);
   const noteText = mode === "duplex" ? `PAGE ${2 * exportSheets}: ${feedWords(s)}` : `BACKS: ${feedWords(s)}`;
@@ -535,7 +536,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
                 {s.cutMat === "electrostatic" ? "Studio file (.studio3, Electrostatic)" : "Studio file (.studio3)"}
               </Button>
             )}
-            <Button size="small" variant="outline" disabled={!!busy || !pages || !rawCutTrims.length} onClick={() => void run("Drawing the cut test", () => cutTestPdf(s, project, cutSlots), "Cut test sheet.pdf")}>
+            <Button size="small" variant="outline" disabled={!!busy || !pages || !rawCutTrims.length || cutScanBlocked} onClick={() => void run("Drawing the cut test", () => cutTestPdf(s, project, cutSlots), "Cut test sheet.pdf")}>
               Cut test sheet (PDF)
             </Button>
             {studio3Issue && (

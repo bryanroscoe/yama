@@ -56,6 +56,13 @@ export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
   const placement = cutPlacement(pageW, pageH, cutTrims(trims, s));
   const markLen = activeRegistrationLength(s);
   const inset = isScm ? (s.scmBorderless ? SCM_BORDERLESS_INSET : 10) : s.registrationInset;
+  // Upstream SCM templates only match an unmodified full sheet with zero cut offset; otherwise Yama's generated DXF carries the exact slots & shift.
+  const matchesUpstreamTemplate =
+    !!(found && "layout" in found) &&
+    s.cutShiftX === 0 &&
+    s.cutShiftY === 0 &&
+    s.skip.length === 0 &&
+    (!slots || (slots.length === g.perPage && slots.every((v, i) => v === i)));
 
   return (
     <ol className="small pp-tips">
@@ -64,7 +71,7 @@ export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
           <>
             Download Yama's ready-to-open <b>.studio3</b> cut file ({esMat ? "Electrostatic 12 × 12 in Mat" : "Standard 12 × 12 in mat"}, CAMEO 5, 3 marks, your skipped slots and
             cut offset already baked in)
-            {found && "layout" in found && (
+            {matchesUpstreamTemplate && found && "layout" in found && (
               <>
                 {" "}
                 — or Silhouette Card Maker's template,{" "}
@@ -76,7 +83,7 @@ export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
             — and open only that in Silhouette Studio (any edition, the free one too). Don't place or import the PDF in Studio: the cut file already has the cut lines, and the PDF
             goes to the printer.
           </>
-        ) : found && "layout" in found ? (
+        ) : matchesUpstreamTemplate && found && "layout" in found ? (
           <>
             Download the template,{" "}
             <a href={found.url} rel="noreferrer" target="_blank">
@@ -87,8 +94,8 @@ export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
           </>
         ) : (
           <>
-            Download the <b>.dxf</b> cut file (opens in Silhouette Studio Free Edition; .svg needs Designer Edition) and open only that in Studio. Don't place or import the PDF in
-            Studio. In Studio's Preferences → Import → DXF choose <b>Open: As-is</b> so Studio doesn't auto-scale it
+            Download Yama's generated <b>.dxf</b> cut file (opens in Silhouette Studio Free Edition; .svg needs Designer Edition) and open only that in Studio. Don't place or import
+            the PDF in Studio. In Studio's Preferences → Import → DXF choose <b>Open: As-is</b> so Studio doesn't auto-scale it
             {placement && (
               <>
                 : the selected cut lines should measure{" "}
@@ -108,6 +115,16 @@ export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
               </>
             )}
             .
+            {found && "layout" in found && (
+              <>
+                {" "}
+                (Silhouette Card Maker's fixed{" "}
+                <a href={found.url} rel="noreferrer" target="_blank">
+                  {found.template}
+                </a>{" "}
+                template cuts every slot with zero cut offset.)
+              </>
+            )}
           </>
         )}
       </li>
@@ -125,7 +142,7 @@ export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
         Check Mat is{" "}
         <b>{bigMat ? "12 × 24 in" : esMat ? "Electrostatic Mat (12 × 12 in)" : "Cameo 12 × 12 in (standard)"}</b>
         {!bigMat && " (picking the wrong mat shifts cuts vertically by 3.9 mm)"}.
-        {!canStudio3 && !isScm && (
+        {!canStudio3 && !matchesUpstreamTemplate && (
           <>
             {" "}
             Turn on Type 1 Registration Marks: inset <b>{mm(inset)} mm</b> ({inch(inset)} in), length <b>{mm(markLen)} mm</b> ({inch(markLen)} in), thickness <b>1 mm</b> (0.039
