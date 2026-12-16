@@ -269,6 +269,11 @@ describe("image DPI header parsing", () => {
     // Manual override always wins.
     const manual = resolveScanDpi(1700, 2339, s, { dpiX: 300, dpiY: 300, source: "png-phys" }, 240);
     expect(manual).toEqual({ dpi: 240, source: "manual" });
+
+    // Bogus stale 72 dpi JFIF tag (after EXIF stripping) on a 200 dpi Letter scan is ignored in favor of exact paper-size.
+    const bogusJfif = resolveScanDpi(1700, 2200, s, { dpiX: 72, dpiY: 72, source: "jpeg-jfif" }, null);
+    expect(bogusJfif?.source).toBe("paper-size");
+    expect(bogusJfif?.dpi).toBeCloseTo(200, 1);
   });
 });
 
@@ -449,6 +454,50 @@ describe("synthetic flatbed scan mark detection", () => {
     expect(res.frontPose.turn).toBeCloseTo(-0.6, 1);
     expect(res.frontPose.x).toBeCloseTo(-1.1, 1);
     expect(res.frontPose.y).toBeCloseTo(0.7, 1);
+  });
+
+  it("infers 300 dpi flatbed-width DPI against original dimensions when a high-DPI full-bed scan was downscaled", () => {
+    // Simulate a 300 dpi Letter-on-A4 scan (2550 × 3508 px) downscaled to ~291 dpi (2471 × 3400 px) with no DPI metadata.
+    const origW = 2550;
+    const origH = 3508;
+    const scale = 3400 / origH;
+    const effDpi = 300 * scale;
+    const scan = renderSyntheticFrontScan(scmLetter, {
+      dpi: effDpi,
+      turnDeg: 0.5,
+      dxMm: 1.0,
+      dyMm: -0.7,
+      rot90: 90,
+      extraH: 17.6,
+      flushFar: false,
+    });
+    const res = analyzeFrontScan(scan, scmLetter, { origWidth: origW, origHeight: origH });
+    if (typeof res === "string") throw new Error(res);
+
+    expect(res.dpi).toBe(300);
+    expect(res.dpiSource).toBe("flatbed-width");
+    expect(res.frontPose.turn).toBeCloseTo(0.5, 1);
+    expect(res.frontPose.x).toBeCloseTo(1.0, 1);
+    expect(res.frontPose.y).toBeCloseTo(-0.7, 1);
+  });
+
+  it("detects borderless SCM marks (3.5 mm inset) even when shifted toward the paper edge", () => {
+    const borderless = scmSettings({ ...DEFAULT_SETTINGS, page: "letter", card: "standard", scmBorderless: true, flip: "hand" });
+    const scan = renderSyntheticFrontScan(borderless, {
+      dpi: 200,
+      turnDeg: 0.5,
+      dxMm: -0.9,
+      dyMm: -0.8,
+      rot90: 0,
+      noise: true,
+    });
+    const res = analyzeFrontScan(scan, borderless, { manualDpi: 200 });
+    if (typeof res === "string") throw new Error(res);
+
+    expect(res.marks).toHaveLength(3);
+    expect(res.frontPose.turn).toBeCloseTo(0.5, 1);
+    expect(res.frontPose.x).toBeCloseTo(-0.9, 1);
+    expect(res.frontPose.y).toBeCloseTo(-0.8, 1);
   });
 
   it("supports custom Silhouette 3-mark layouts and 4-mark Cameo 5 Alpha layouts", () => {

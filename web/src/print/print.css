@@ -1445,6 +1445,15 @@ button.pp-picker-current {
   background: color-mix(in srgb, var(--accent) 8%, var(--raised));
 }
 
+.pp-scan-drop:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.pp-scan-drop > span {
+  pointer-events: none;
+}
+
 .pp-scan-drop.is-disabled {
   opacity: 0.6;
   cursor: default;

@@ -226,4 +226,65 @@ describe("ExportDialog one-time back adjustment", () => {
     await act(async () => findButton("Make the PDF")!.click());
     expect(mocks.buildPdf.mock.calls[1]![0].settings).toEqual(project.settings);
   });
+
+  it("clears the previous scan override when a replacement scan fails mark detection or decoding", async () => {
+    const project = makeProject(8);
+    const g = { pageW: 279.4, pageH: 215.9 };
+    const dpi = 200;
+    const pxPerMm = dpi / 25.4;
+    const width = Math.round(g.pageW * pxPerMm);
+    const height = Math.round(g.pageH * pxPerMm);
+    const validGray = new Uint8Array(width * height).fill(244);
+    const paint = (rx: number, ry: number, rw: number, rh: number) => {
+      for (let y = Math.floor((ry + 1.2) * pxPerMm); y <= Math.ceil((ry + rh + 1.2) * pxPerMm); y++) {
+        for (let x = Math.floor((rx + 1.5) * pxPerMm); x <= Math.ceil((rx + rw + 1.5) * pxPerMm); x++) {
+          if (x >= 0 && x < width && y >= 0 && y < height) validGray[y * width + x] = 15;
+        }
+      }
+    };
+    paint(9.5, 9.5, 6, 6);
+    paint(279.4 - 10 - 8.04, 9.5, 8.54, 1);
+    paint(279.4 - 10.5, 9.5, 1, 8.54);
+    paint(9.5, 215.9 - 10.5, 8.54, 1);
+    paint(9.5, 215.9 - 10 - 8.04, 1, 8.54);
+
+    // First scan succeeds and sets an active one-time override.
+    mocks.loadFrontScanFile.mockResolvedValueOnce({
+      fileName: "good.png",
+      origWidth: width,
+      origHeight: height,
+      downscale: 1,
+      rawFileDpi: { dpiX: 200, dpiY: 200, source: "png-phys" },
+      scan: { width, height, gray: validGray },
+      previewCanvas: document.createElement("canvas"),
+    });
+    await show(project);
+    await act(async () => findButton("Backs only")!.click());
+    await act(async () => findSummary("One-time back adjustment")!.click());
+    const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    await act(async () => {
+      Object.defineProperty(fileInput, "files", { value: [new File(["ok"], "good.png", { type: "image/png" })], configurable: true });
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("saved profile unchanged"));
+
+    // Replacement scan is blank (fails mark detection) -> stale override must be cleared!
+    mocks.loadFrontScanFile.mockResolvedValueOnce({
+      fileName: "blank.png",
+      origWidth: width,
+      origHeight: height,
+      downscale: 1,
+      rawFileDpi: { dpiX: 200, dpiY: 200, source: "png-phys" },
+      scan: { width, height, gray: new Uint8Array(width * height).fill(244) },
+      previewCanvas: document.createElement("canvas"),
+    });
+    await act(async () => {
+      Object.defineProperty(fileInput, "files", { value: [new File(["blank"], "blank.png", { type: "image/png" })], configurable: true });
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Couldn't find all 3 Silhouette registration marks"));
+    expect(document.body.textContent).not.toContain("saved profile unchanged");
+    await act(async () => findButton("Make the PDF")!.click());
+    expect(mocks.buildPdf.mock.calls[0]![0].settings).toEqual(project.settings);
+  });
 });

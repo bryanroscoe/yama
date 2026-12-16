@@ -54,6 +54,8 @@ export interface FrontScanBaseline extends FrontPose {
   date: string;
   /** Scan DPI used when recording the baseline (informational). */
   dpi: number;
+  /** Quarter-turn orientation of the baseline scan, to warn if a later scan is placed rotated differently on the glass. */
+  rot90?: 0 | 90 | 180 | 270;
 }
 
 export type CornerId = "tl" | "tr" | "bl" | "br";
@@ -247,29 +249,42 @@ function parseExifDpi(bytes: Uint8Array, tiff: number, len: number): ImageDpi | 
 const STANDARD_DPIS = [100, 150, 200, 240, 300, 400, 600, 1200] as const;
 
 /**
- * Determines the scan's DPI from (in order): a manual override, file metadata, exact paper-size
- * match, or a standard flatbed DPI matching the paper's short edge (e.g. Letter scanned on an A4 bed).
+ * Determines the scan's DPI from (in order): a manual override, plausible file metadata, exact
+ * paper-size match, or a standard flatbed DPI matching the paper's short edge (e.g. Letter scanned
+ * on an A4 bed). Bogus metadata tags (such as a stale 72 dpi JFIF tag after EXIF was stripped) are
+ * ignored when paper-size or flatbed-width matching gives a plausible fit.
  */
 export function resolveScanDpi(imgW: number, imgH: number, s: PrintSettings, fileDpi?: ImageDpi | null, manualDpi?: number | null): ResolvedDpi | null {
   if (typeof manualDpi === "number" && Number.isFinite(manualDpi) && manualDpi >= 50 && manualDpi <= 4800) {
     return { dpi: manualDpi, source: "manual" };
   }
-  if (fileDpi && validDpiPair(fileDpi.dpiX, fileDpi.dpiY)) {
-    return { dpi: (fileDpi.dpiX + fileDpi.dpiY) / 2, source: fileDpi.source };
-  }
   const g = grid(s);
-  if (g.problem) return null;
-  const [shortMm, longMm] = [Math.min(g.pageW, g.pageH), Math.max(g.pageW, g.pageH)];
+  const [shortMm, longMm] = g.problem ? [0, 0] : [Math.min(g.pageW, g.pageH), Math.max(g.pageW, g.pageH)];
   const [shortPx, longPx] = [Math.min(imgW, imgH), Math.max(imgW, imgH)];
+  const plausibleForPaper = (dpi: number) => {
+    if (g.problem) return true;
+    const sMm = (shortPx * 25.4) / dpi;
+    const lMm = (longPx * 25.4) / dpi;
+    return sMm >= shortMm - 8 && lMm >= longMm - 8 && sMm <= shortMm + 120 && lMm <= longMm + 120;
+  };
+  if (fileDpi && validDpiPair(fileDpi.dpiX, fileDpi.dpiY)) {
+    const dpi = (fileDpi.dpiX + fileDpi.dpiY) / 2;
+    if (plausibleForPaper(dpi)) return { dpi, source: fileDpi.source };
+  }
+  if (g.problem) return null;
   const dpiS = (shortPx * 25.4) / shortMm;
   const dpiL = (longPx * 25.4) / longMm;
   if (validDpiPair(dpiS, dpiL)) {
     return { dpi: (dpiS + dpiL) / 2, source: "paper-size" };
   }
   // Full-bed scan (e.g. Letter on an A4 glass: short edge matches paper, long edge is longer).
-  if (dpiS >= 72 && dpiS <= 2400 && longPx / dpiS * 25.4 > longMm && longPx / dpiS * 25.4 <= longMm + 50) {
+  if (dpiS >= 72 && dpiS <= 2400 && (longPx / dpiS) * 25.4 > longMm && (longPx / dpiS) * 25.4 <= longMm + 50) {
     const snapped = STANDARD_DPIS.find((d) => Math.abs(dpiS - d) / d <= 0.015);
     if (snapped) return { dpi: snapped, source: "flatbed-width" };
+  }
+  // If file metadata was present but implausible and no fallback matched, return it so the caller can report a clear size/DPI mismatch.
+  if (fileDpi && validDpiPair(fileDpi.dpiX, fileDpi.dpiY)) {
+    return { dpi: (fileDpi.dpiX + fileDpi.dpiY) / 2, source: fileDpi.source };
   }
   return null;
 }
@@ -530,8 +545,8 @@ interface CoarseHit {
 
 /**
  * Coarse matched-filter search for an isolated 6×6 mm solid black square in a corner patch.
- * Scores high only when the interior is uniformly dark AND all four surrounding sides are bright,
- * rejecting solid black card corners and thin L-marks.
+ * Scores high only when the interior is uniformly dark AND surrounding in-bounds sides are bright,
+ * rejecting solid black card corners and thin L-marks while still reaching borderless 3.5 mm marks.
  */
 function findCoarseSquare(patch: CoarsePatch, stepMm: number): CoarseHit {
   // Interior 5×5 samples within ±2.0 mm of square centre (the square itself is ±3.0 mm).
@@ -544,7 +559,8 @@ function findCoarseSquare(patch: CoarsePatch, stepMm: number): CoarseHit {
   // White halo at 4.0 mm from centre (1.0 mm outside the 6×6 mm square edge), grouped by side.
   const haloDist = 4.0 / stepMm;
   const along = [-2.0, 0, 2.0].map((v) => v / stepMm);
-  const pad = Math.ceil(haloDist) + 1;
+  // Keep the 6×6 mm interior inside the patch; allow an outer halo side to clip on shifted borderless sheets.
+  const pad = Math.ceil(2.5 / stepMm) + 1;
   let bestScore = -1;
   let bestC = 0;
   let bestR = 0;
@@ -563,19 +579,21 @@ function findCoarseSquare(patch: CoarsePatch, stepMm: number): CoarseHit {
       const inMean = inSum / innerOffsets.length;
       if (inMean > 150) continue;
 
-      let top = 0;
-      let bot = 0;
-      let left = 0;
-      let right = 0;
-      for (const a of along) {
-        top += sampleCoarse(patch, c + a, r - haloDist);
-        bot += sampleCoarse(patch, c + a, r + haloDist);
-        left += sampleCoarse(patch, c - haloDist, r + a);
-        right += sampleCoarse(patch, c + haloDist, r + a);
-      }
+      const sides: number[] = [];
+      const addSide = (inBounds: boolean, sample: (a: number) => number) => {
+        if (!inBounds) return;
+        let sum = 0;
+        for (const a of along) sum += sample(a);
+        sides.push(sum / along.length);
+      };
+      addSide(r - haloDist >= 0, (a) => sampleCoarse(patch, c + a, r - haloDist));
+      addSide(r + haloDist <= patch.rows - 1, (a) => sampleCoarse(patch, c + a, r + haloDist));
+      addSide(c - haloDist >= 0, (a) => sampleCoarse(patch, c - haloDist, r + a));
+      addSide(c + haloDist <= patch.cols - 1, (a) => sampleCoarse(patch, c + haloDist, r + a));
+      if (sides.length < 3) continue;
+      sides.sort((a, b) => a - b);
       // 2nd-darkest side rejects solid black card corners (which have 2 dark interior sides) while
       // still finding the square if a card sits close to one side without corner clearing.
-      const sides = [top, bot, left, right].map((v) => v / along.length).sort((a, b) => a - b);
       const haloWhite = sides[1]!;
       // Blend mean and worst interior sample so a hollow/L shape can't masquerade as a filled square.
       const effDark = 0.65 * inMean + 0.35 * inMax;
@@ -596,7 +614,8 @@ function findCoarseSquare(patch: CoarsePatch, stepMm: number): CoarseHit {
 /**
  * Coarse matched-filter search for an inward-facing 1 mm L-bracket in a corner patch.
  * Takes a ±0.5 mm perpendicular minimum along each arm so sheets skewed up to ±7° still score high,
- * while requiring bright white paper on both flanks of each arm and inside the elbow.
+ * while requiring bright white paper on both flanks of each arm and inside the elbow. Outer halo
+ * samples near the scan edge are skipped when out of bounds so borderless 3.5 mm marks still match.
  */
 function findCoarseL(patch: CoarsePatch, stepMm: number, inX: 1 | -1, inY: 1 | -1, armLengthMm: number): CoarseHit {
   const L = Math.max(4.5, Math.min(armLengthMm, 10));
@@ -608,11 +627,12 @@ function findCoarseL(patch: CoarsePatch, stepMm: number, inX: 1 | -1, inY: 1 | -
   const flank = 2.1 / stepMm;
   const elbow = 2.6 / stepMm;
   const outer = 2.1 / stepMm;
+  const edgePad = Math.max(1, Math.floor(1.0 / stepMm));
 
-  const minC = inX > 0 ? Math.ceil(outer) + 1 : Math.ceil(L / stepMm) + 1;
-  const maxC = inX > 0 ? patch.cols - Math.ceil(L / stepMm) - 1 : patch.cols - Math.ceil(outer) - 1;
-  const minR = inY > 0 ? Math.ceil(outer) + 1 : Math.ceil(L / stepMm) + 1;
-  const maxR = inY > 0 ? patch.rows - Math.ceil(L / stepMm) - 1 : patch.rows - Math.ceil(outer) - 1;
+  const minC = inX > 0 ? edgePad : Math.ceil(L / stepMm) + 1;
+  const maxC = inX > 0 ? patch.cols - Math.ceil(L / stepMm) - 1 : patch.cols - edgePad;
+  const minR = inY > 0 ? edgePad : Math.ceil(L / stepMm) + 1;
+  const maxR = inY > 0 ? patch.rows - Math.ceil(L / stepMm) - 1 : patch.rows - edgePad;
 
   let bestScore = -1;
   let bestC = 0;
@@ -640,20 +660,31 @@ function findCoarseL(patch: CoarsePatch, stepMm: number, inX: 1 | -1, inY: 1 | -
       const armDark = Math.max(hMean, vMean); // Both arms must be dark (rejects single straight borders).
       if (armDark > 155) continue;
 
-      let hOut = 0;
+      const haloTerms: number[] = [];
+      const hOutR = r - inY * flank;
+      const vOutC = c - inX * flank;
       let hIn = 0;
-      let vOut = 0;
       let vIn = 0;
+      let hOut = 0;
+      let vOut = 0;
+      const hasHOut = hOutR >= 0 && hOutR <= patch.rows - 1;
+      const hasVOut = vOutC >= 0 && vOutC <= patch.cols - 1;
       for (const d of haloSteps) {
-        hOut += sampleCoarse(patch, c + inX * d, r - inY * flank);
         hIn += sampleCoarse(patch, c + inX * d, r + inY * flank);
-        vOut += sampleCoarse(patch, c - inX * flank, r + inY * d);
         vIn += sampleCoarse(patch, c + inX * flank, r + inY * d);
+        if (hasHOut) hOut += sampleCoarse(patch, c + inX * d, hOutR);
+        if (hasVOut) vOut += sampleCoarse(patch, vOutC, r + inY * d);
       }
       const nH = haloSteps.length;
-      const elbowVal = sampleCoarse(patch, c + inX * elbow, r + inY * elbow);
-      const outerCorner = sampleCoarse(patch, c - inX * outer, r - inY * outer);
-      const minHalo = Math.min(hOut / nH, hIn / nH, vOut / nH, vIn / nH, elbowVal, outerCorner);
+      haloTerms.push(hIn / nH, vIn / nH, sampleCoarse(patch, c + inX * elbow, r + inY * elbow));
+      if (hasHOut) haloTerms.push(hOut / nH);
+      if (hasVOut) haloTerms.push(vOut / nH);
+      const outC = c - inX * outer;
+      const outR = r - inY * outer;
+      if (outC >= 0 && outC <= patch.cols - 1 && outR >= 0 && outR <= patch.rows - 1) {
+        haloTerms.push(sampleCoarse(patch, outC, outR));
+      }
+      const minHalo = Math.min(...haloTerms);
       const score = (minHalo - armDark) / 255;
       if (score > bestScore) {
         bestScore = score;
@@ -931,26 +962,42 @@ function refineLMark(scan: GrayScan, approx: Pt, pxPerMm: number, inX: 1 | -1, i
 export function analyzeFrontScan(
   scan: GrayScan,
   s: PrintSettings,
-  opts: { fileDpi?: ImageDpi | null; manualDpi?: number | null; baseline?: Pick<FrontPose, "turn" | "x" | "y"> | null; flip180?: boolean } = {},
+  opts: {
+    fileDpi?: ImageDpi | null;
+    manualDpi?: number | null;
+    /** Original image dimensions before any caller downscaling, so DPI inference and errors use original pixels. */
+    origWidth?: number;
+    origHeight?: number;
+    baseline?: Pick<FrontPose, "turn" | "x" | "y"> | null;
+    flip180?: boolean;
+  } = {},
 ): FrontScanResult | string {
   const g = grid(s);
   if (g.problem) return g.problem;
   const expected = expectedFrontMarks(s, g);
   if (!expected) return "Front scan alignment needs Silhouette registration marks turned on (Cutter tab).";
 
-  const resolved = resolveScanDpi(scan.width, scan.height, s, opts.fileDpi, opts.manualDpi);
+  const origW = opts.origWidth && opts.origWidth > 0 ? opts.origWidth : scan.width;
+  const origH = opts.origHeight && opts.origHeight > 0 ? opts.origHeight : scan.height;
+  const resolved = resolveScanDpi(origW, origH, s, opts.fileDpi, opts.manualDpi);
   if (!resolved) {
     return "Couldn't tell the scan's resolution (DPI) from the file. Enter the scan DPI you used (200 dpi is recommended) or scan at your paper's exact size.";
   }
   const { dpi, source: dpiSource } = resolved;
-  const pxPerMm = dpi / 25.4;
-  const mmPerPx = 25.4 / dpi;
+  // Scale DPI proportionally to `scan` pixels when the caller downscaled a high-DPI image.
+  const downscale = scan.width / origW;
+  const effDpi = dpi * downscale;
+  const pxPerMm = effDpi / 25.4;
+  const mmPerPx = 25.4 / effDpi;
   const scanW = scan.width * mmPerPx;
   const scanH = scan.height * mmPerPx;
   const [shortMm, longMm] = [Math.min(g.pageW, g.pageH), Math.max(g.pageW, g.pageH)];
   const [shortScan, longScan] = [Math.min(scanW, scanH), Math.max(scanW, scanH)];
   if (shortScan < shortMm - 8 || longScan < longMm - 8) {
     return `The scan looks smaller than the paper (${Math.round(scanW)} × ${Math.round(scanH)} mm at ${Math.round(dpi)} dpi vs ${Math.round(g.pageW)} × ${Math.round(g.pageH)} mm): check the scan DPI or scan the full sheet.`;
+  }
+  if (shortScan > shortMm + 120 || longScan > longMm + 120) {
+    return `The scan looks much larger than the paper (${Math.round(scanW)} × ${Math.round(scanH)} mm at ${Math.round(dpi)} dpi vs ${Math.round(g.pageW)} × ${Math.round(g.pageH)} mm): enter the actual scan DPI you used (e.g. 200 or 300 dpi).`;
   }
 
   // Extra margin along each scan axis if scanned on a larger flatbed (e.g. Letter on an A4 bed).
@@ -968,13 +1015,18 @@ export function analyzeFrontScan(
   // Coarse grid at ~0.5 mm/cell (~50 dpi): fast and noise-resistant.
   const stepPx = Math.max(1, Math.round(0.5 * pxPerMm));
   const stepMm = stepPx * mmPerPx;
+  const patchCols = Math.max(4, Math.floor(searchXPx / stepPx));
+  const patchRows = Math.max(4, Math.floor(searchYPx / stepPx));
+  const patchWPx = patchCols * stepPx;
+  const patchHPx = patchRows * stepPx;
 
   const coarseSq = {} as Record<CornerId, CoarseHit>;
   const coarseL = {} as Record<CornerId, CoarseHit>;
   for (const c of CORNERS) {
-    const x0 = c.inX > 0 ? 0 : Math.max(0, scan.width - searchXPx);
-    const y0 = c.inY > 0 ? 0 : Math.max(0, scan.height - searchYPx);
-    const patch = buildCoarsePatch(scan, x0, y0, searchXPx, searchYPx, stepPx);
+    // Align far-edge patches flush to the scan border so borderless 3.5 mm marks never get truncated.
+    const x0 = c.inX > 0 ? 0 : Math.max(0, scan.width - patchWPx);
+    const y0 = c.inY > 0 ? 0 : Math.max(0, scan.height - patchHPx);
+    const patch = buildCoarsePatch(scan, x0, y0, patchWPx, patchHPx, stepPx);
     coarseSq[c.id] = findCoarseSquare(patch, stepMm);
     coarseL[c.id] = findCoarseL(patch, stepMm, c.inX, c.inY, expected.length);
   }

@@ -78,7 +78,9 @@ export async function loadFrontScanFile(file: File): Promise<LoadedFrontScan> {
     canvas.height = height;
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     if (!ctx) throw new Error("Couldn't read image pixels in this browser.");
-    ctx.drawImage = ctx.drawImage.bind(ctx);
+    // Fill white first so PNGs with transparent margins don't turn black.
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
     decoded.draw(ctx, width, height);
     const rgba = ctx.getImageData(0, 0, width, height).data;
     const gray = new Uint8Array(width * height);
@@ -99,26 +101,20 @@ export async function loadFrontScanFile(file: File): Promise<LoadedFrontScan> {
   }
 }
 
-/** Runs `analyzeFrontScan` on a loaded scan, accounting for any canvas downscaling of high-DPI scans. */
+/** Runs `analyzeFrontScan` on a loaded scan, resolving DPI on original dimensions before scaling to canvas pixels. */
 export function runFrontScanAnalysis(
   loaded: LoadedFrontScan,
   settings: PrintSettings,
   opts: { manualDpi?: number | null; baseline?: FrontScanBaseline | null; flip180?: boolean } = {},
 ): FrontScanResult | string {
-  const scale = loaded.downscale;
-  const scaledFileDpi = loaded.rawFileDpi
-    ? { ...loaded.rawFileDpi, dpiX: loaded.rawFileDpi.dpiX * scale, dpiY: loaded.rawFileDpi.dpiY * scale }
-    : null;
-  const scaledManualDpi = typeof opts.manualDpi === "number" && Number.isFinite(opts.manualDpi) ? opts.manualDpi * scale : null;
-  const res = analyzeFrontScan(loaded.scan, settings, {
-    fileDpi: scaledFileDpi,
-    manualDpi: scaledManualDpi,
+  return analyzeFrontScan(loaded.scan, settings, {
+    fileDpi: loaded.rawFileDpi,
+    manualDpi: opts.manualDpi,
+    origWidth: loaded.origWidth,
+    origHeight: loaded.origHeight,
     baseline: opts.baseline,
     flip180: opts.flip180,
   });
-  if (typeof res === "string") return res;
-  // Report the original scan's DPI to the user even when we downscaled internally.
-  return { ...res, dpi: res.dpi / scale };
 }
 
 /** Draws the scanned sheet rotated upright (`result.rot90`) with green crosshairs on the detected marks. */
@@ -206,7 +202,15 @@ export function loadFrontBaseline(s: PrintSettings, profileId: string | null): F
     const o = JSON.parse(raw) as Partial<FrontScanBaseline> | null;
     if (!o || typeof o.turn !== "number" || typeof o.x !== "number" || typeof o.y !== "number" || typeof o.date !== "string") return null;
     if (!Number.isFinite(o.turn) || !Number.isFinite(o.x) || !Number.isFinite(o.y)) return null;
-    return { turn: o.turn, x: o.x, y: o.y, date: o.date, dpi: typeof o.dpi === "number" && Number.isFinite(o.dpi) ? o.dpi : 200 };
+    const rot90 = o.rot90 === 0 || o.rot90 === 90 || o.rot90 === 180 || o.rot90 === 270 ? o.rot90 : undefined;
+    return {
+      turn: o.turn,
+      x: o.x,
+      y: o.y,
+      date: o.date,
+      dpi: typeof o.dpi === "number" && Number.isFinite(o.dpi) ? o.dpi : 200,
+      ...(rot90 !== undefined ? { rot90 } : {}),
+    };
   } catch {
     return null;
   }

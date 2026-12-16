@@ -61,6 +61,10 @@ function OneTimeNum({
   disabled?: boolean;
 }) {
   const [text, setText] = useState<string | null>(null);
+  // Sync displayed text if `value` changes externally (e.g. a scan dropped or Clear pressed while focused).
+  useEffect(() => {
+    setText((cur) => (cur !== null && Number(cur) !== value ? null : cur));
+  }, [value]);
   return (
     <Field label={`${label} (${unit})`} className="pp-num">
       <input
@@ -114,16 +118,21 @@ export function FrontScanPanel({
   const loadedRef = useRef<LoadedFrontScan | null>(null);
   const loadToken = useRef(0);
 
-  // Release any decoded scan canvas on unmount.
+  const releaseScan = (scan: LoadedFrontScan | null) => {
+    if (!scan) return;
+    scan.previewCanvas.width = 0;
+    scan.previewCanvas.height = 0;
+  };
+
+  // Invalidate any in-flight scan decode and release canvas memory on unmount.
   useEffect(() => {
     loadedRef.current = loaded;
   }, [loaded]);
   useEffect(() => {
     return () => {
-      if (loadedRef.current) {
-        loadedRef.current.previewCanvas.width = 0;
-        loadedRef.current.previewCanvas.height = 0;
-      }
+      loadToken.current++;
+      releaseScan(loadedRef.current);
+      loadedRef.current = null;
     };
   }, []);
 
@@ -153,6 +162,7 @@ export function FrontScanPanel({
     if (typeof res === "string") {
       setResult(null);
       setScanError(res);
+      if (opts.applyResult) onChange(null);
       if (/DPI/i.test(res)) setShowDpiInput(true);
       return;
     }
@@ -164,24 +174,30 @@ export function FrontScanPanel({
   const handleFile = async (file: File | null | undefined) => {
     if (!file || disabled) return;
     const token = ++loadToken.current;
+    // Clear any previous scan's one-time override immediately so a failed replacement never prints stale values.
+    onChange(null);
+    setResult(null);
     setScanning(true);
     setScanError(null);
     setBaselineSavedNote(null);
     setFlip180(false);
     try {
       const next = await loadFrontScanFile(file);
-      if (loadToken.current !== token) return;
-      // Release any previous decoded scan canvas.
-      if (loaded) {
-        loaded.previewCanvas.width = 0;
-        loaded.previewCanvas.height = 0;
+      if (loadToken.current !== token) {
+        releaseScan(next);
+        return;
       }
+      releaseScan(loadedRef.current);
+      loadedRef.current = next;
       setLoaded(next);
       analyze(next, { dpiText: manualDpiText, base: baseline, flip: false, applyResult: true });
     } catch (e) {
       if (loadToken.current !== token) return;
+      releaseScan(loadedRef.current);
+      loadedRef.current = null;
       setLoaded(null);
       setResult(null);
+      onChange(null);
       setScanError(e instanceof Error ? e.message : "Couldn't read that scan.");
     } finally {
       if (loadToken.current === token) setScanning(false);
@@ -202,11 +218,9 @@ export function FrontScanPanel({
     setResult(null);
     setScanError(null);
     setBaselineSavedNote(null);
-    if (loaded) {
-      loaded.previewCanvas.width = 0;
-      loaded.previewCanvas.height = 0;
-      setLoaded(null);
-    }
+    releaseScan(loadedRef.current);
+    loadedRef.current = null;
+    setLoaded(null);
   };
 
   const saveBaselineFromResult = () => {
@@ -217,23 +231,25 @@ export function FrontScanPanel({
       y: result.frontPose.y,
       date: today(),
       dpi: Math.round(result.dpi),
+      rot90: result.rot90,
     };
     saveFrontBaseline(s, profileId, nextBase);
     setBaseline(nextBase);
     // This sheet IS the normal baseline, so reset one-time override and re-evaluate cleanly.
     onChange(null);
     setBaselineSavedNote("Saved as your straight-front baseline. Drop a crooked front scan next to measure the difference.");
-    if (loaded) analyze(loaded, { dpiText: manualDpiText, base: nextBase, flip: flip180, applyResult: false });
+    if (loadedRef.current) analyze(loadedRef.current, { dpiText: manualDpiText, base: nextBase, flip: flip180, applyResult: false });
   };
 
   const removeBaseline = () => {
     clearFrontBaseline(s, profileId);
     setBaseline(null);
     setBaselineSavedNote(null);
-    if (loaded) analyze(loaded, { dpiText: manualDpiText, base: null, flip: flip180, applyResult: true });
+    if (loadedRef.current) analyze(loadedRef.current, { dpiText: manualDpiText, base: null, flip: flip180, applyResult: true });
   };
 
   const scaleOff = result ? Math.abs(result.scale - 1) > FRONT_SCAN_SCALE_WARN : false;
+  const baselineRotated = !!(result && result.usedBaseline && baseline?.rot90 !== undefined && baseline.rot90 !== result.rot90);
 
   return (
     <Details
@@ -258,7 +274,9 @@ export function FrontScanPanel({
                 e.preventDefault();
                 if (!disabled) setDragging(true);
               }}
-              onDragLeave={() => setDragging(false)}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+              }}
               onDrop={(e) => {
                 e.preventDefault();
                 setDragging(false);
@@ -398,6 +416,12 @@ export function FrontScanPanel({
                   <p className="small pp-layout-warn">
                     <StatusPill tone="warn">Check</StatusPill> Marks measure {(result.scale * 100).toFixed(1)}% of expected size — check that the front printed at 100% (not Fit
                     to Page) and the scan DPI is right.
+                  </p>
+                )}
+                {baselineRotated && (
+                  <p className="small pp-layout-warn">
+                    <StatusPill tone="warn">Check</StatusPill> This scan is rotated differently on the scanner glass from your saved baseline — place it facing the same
+                    corner/direction as the baseline so the scanner's glass margin cancels out.
                   </p>
                 )}
                 {result.clamped && (
