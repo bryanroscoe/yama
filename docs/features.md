@@ -426,11 +426,12 @@ left out Proxy the Gathering) with a filter, and Magic's own back from Scryfall 
 300 dpi, upscaled when printed: MPC Autofill indexes none); "New projects start with the back I
 pick" keeps it in the default print profile (`cardBack`), for the page and the MCP's
 make_print_project alike. Since 10 Dec 2026 the picker also offers Yama's own scan of the Magic
-card back, made from Bryan's 2400 dpi scan of a real back, at 1200 dpi with the printed halftone
-dots, after Scryfall's ("Official Magic card back, scanned"), and since 16 Dec 2026 Yama's own
-1200 dpi "Proxy: The Gathering" / "PROXYMASTER" back derived from that scan (`proxy-back`),
-matching the real card's halftone texture, border, pips and "The Gathering" with `PROXY` in place
-of `MAGIC` and punctuation-tolerant search (so typing `Proxy: The Gathering` finds it and MPC
+card back, made from Bryan's 2400 dpi scan of a real back, at 1200 dpi (descreened and color-graded
+to match Scryfall's real-card palette with a pure black outer border), after Scryfall's ("Official
+Magic card back, scanned"), and since 16 Dec 2026 Yama's own 1200 dpi "Proxy: The Gathering" /
+"PROXYMASTER" back derived from that scan (`proxy-back`), matching the real card's colors, border,
+pips and "The Gathering" with fractured `PROXY` lettering in place of `MAGIC` and
+punctuation-tolerant search (so typing `Proxy: The Gathering` finds it and MPC
 Autofill's variants). A card's MPC Autofill images can be narrowed by file name, maker or tag,
 which finds a printing when its maker named the file with a set code, artist or frame, and "Search
 all of its images" asks for every one MPC Autofill has (up to 400, not the usual first 40). The top of the layout says which print profile the settings follow, or
