@@ -63,6 +63,8 @@ enum ClientMsg {
     MediaState {
         has_video: bool,
         has_audio: bool,
+        #[serde(default)]
+        video_changed: Option<bool>,
     },
     RtcSdp {
         to: String,
@@ -224,20 +226,6 @@ fn ended_action(gone: Result<String, broadcast::error::RecvError>, ids: &[&str])
 
 fn remove_peer(room: &mut Room, peer_id: &str) {
     room.peers.retain(|p| p.peer_id != peer_id);
-}
-
-fn bump_seat_video_seq(room: &mut Room, seat_idx: usize) {
-    for p in &mut room.peers {
-        let on_seat = match p.role {
-            PeerRole::Camera { seat } => seat == seat_idx,
-            PeerRole::Player { seat } => seat == Some(seat_idx),
-        };
-        if on_seat && p.has_video {
-            let seq = room.next_video_seq;
-            room.next_video_seq += 1;
-            p.video_seq = seq;
-        }
-    }
 }
 
 fn eject_seat_cameras(room: &mut Room, target_seat: usize, reason: &str, ejected: &mut Vec<String>) {
@@ -583,6 +571,7 @@ async fn handle_command(
             let Some(room) = rooms.get_mut(room_id) else {
                 return;
             };
+            room.refresh_video_sequences();
             let Some((seat_opt, actor_name)) = peer_actor(room, peer_id) else {
                 return;
             };
@@ -635,6 +624,7 @@ async fn handle_command(
             let Some(room) = rooms.get_mut(room_id) else {
                 return;
             };
+            room.refresh_video_sequences();
             let Some(seat_idx) = player_seat(room, peer_id) else {
                 return;
             };
@@ -774,25 +764,15 @@ async fn handle_command(
         }
         ClientMsg::SetMode { mode } => {
             let Some(s) = player_seat(room, peer_id) else { return };
-            let mut changed = false;
             if let Some(seat) = room.seats.get_mut(s) {
-                changed = seat.mode != mode;
                 seat.mode = mode;
-            }
-            if changed {
-                bump_seat_video_seq(room, s);
             }
             room.broadcast_state();
         }
         ClientMsg::SetCameraRotated { rotated } => {
             let Some(s) = actor_seat(room, peer_id) else { return };
-            let mut changed = false;
             if let Some(seat) = room.seats.get_mut(s) {
-                changed = seat.camera_rotated != rotated;
                 seat.camera_rotated = rotated;
-            }
-            if changed {
-                bump_seat_video_seq(room, s);
             }
             room.broadcast_state();
         }
@@ -821,17 +801,37 @@ async fn handle_command(
             );
             room.broadcast_state();
         }
-        ClientMsg::MediaState { has_video, has_audio } => {
-            let next_seq = if has_video {
-                let s = room.next_video_seq;
-                room.next_video_seq += 1;
-                s
-            } else {
-                0
-            };
-            let Some(peer) = room.peers.iter_mut().find(|p| p.peer_id == peer_id) else {
+        ClientMsg::MediaState {
+            has_video,
+            has_audio,
+            video_changed,
+        } => {
+            let Some(peer_idx) = room.peers.iter().position(|p| p.peer_id == peer_id) else {
                 return;
             };
+            let next_seq = if !has_video {
+                0
+            } else {
+                let prev = &room.peers[peer_idx];
+                let effective_has_audio = if matches!(prev.role, PeerRole::Camera { .. }) {
+                    false
+                } else {
+                    has_audio
+                };
+                let should_bump = match video_changed {
+                    Some(true) => true,
+                    Some(false) => !prev.has_video || prev.video_seq == 0,
+                    None => !prev.has_video || prev.video_seq == 0 || prev.has_audio == effective_has_audio,
+                };
+                if should_bump {
+                    let s = room.next_video_seq;
+                    room.next_video_seq += 1;
+                    s
+                } else {
+                    prev.video_seq
+                }
+            };
+            let peer = &mut room.peers[peer_idx];
             if matches!(peer.role, PeerRole::Camera { .. }) {
                 peer.has_video = has_video;
                 peer.has_audio = false;

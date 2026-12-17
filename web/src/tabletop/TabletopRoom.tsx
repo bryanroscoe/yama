@@ -201,13 +201,24 @@ export function TabletopRoom() {
     [clearPendingAssists],
   );
 
-  const syncLocalMedia = useCallback(async () => {
-    const vt = videoTrackRef.current;
-    const at = audioTrackRef.current;
-    setLocalVideoStream(vt ? new MediaStream([vt]) : null);
-    await rtcRef.current?.setLocalTracks({ video: vt, audio: at });
-    sendWs({ type: "media_state", has_video: !!vt, has_audio: !!at });
-  }, [sendWs]);
+  const syncLocalMedia = useCallback(
+    async (opts?: { videoChanged?: boolean }) => {
+      const videoChanged = opts?.videoChanged ?? true;
+      const vt = videoTrackRef.current;
+      const at = audioTrackRef.current;
+      if (videoChanged) {
+        setLocalVideoStream(vt ? new MediaStream([vt]) : null);
+      }
+      await rtcRef.current?.setLocalTracks({ video: vt, audio: at });
+      sendWs({
+        type: "media_state",
+        has_video: !!vt,
+        has_audio: !!at,
+        video_changed: videoChanged,
+      });
+    },
+    [sendWs],
+  );
 
   const stopAllLocalMedia = useCallback(() => {
     videoGenRef.current += 1;
@@ -528,7 +539,7 @@ export function TabletopRoom() {
       videoTrackRef.current.stop();
       videoTrackRef.current = null;
       setLocalCamOn(false);
-      await syncLocalMedia();
+      await syncLocalMedia({ videoChanged: true });
       return;
     }
     const gen = ++videoGenRef.current;
@@ -544,7 +555,7 @@ export function TabletopRoom() {
       bumpSeatSourceEpoch(mySeatRef.current);
       videoTrackRef.current = s.getVideoTracks()[0] ?? null;
       setLocalCamOn(!!videoTrackRef.current);
-      await syncLocalMedia();
+      await syncLocalMedia({ videoChanged: true });
     } catch (e) {
       if (mountedRef.current && videoGenRef.current === gen && mySeatRef.current !== null) {
         setNotice(errorMessage(e));
@@ -559,7 +570,7 @@ export function TabletopRoom() {
       audioTrackRef.current.stop();
       audioTrackRef.current = null;
       setLocalMicOn(false);
-      await syncLocalMedia();
+      await syncLocalMedia({ videoChanged: false });
       return;
     }
     const gen = ++audioGenRef.current;
@@ -571,7 +582,7 @@ export function TabletopRoom() {
       }
       audioTrackRef.current = s.getAudioTracks()[0] ?? null;
       setLocalMicOn(!!audioTrackRef.current);
-      await syncLocalMedia();
+      await syncLocalMedia({ videoChanged: false });
     } catch (e) {
       if (mountedRef.current && audioGenRef.current === gen && mySeatRef.current !== null) {
         setNotice(errorMessage(e));

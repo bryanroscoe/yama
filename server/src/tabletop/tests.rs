@@ -1152,7 +1152,7 @@ async fn spotlight_validates_video_source_under_lock_and_preserves_history() {
         tx: tx_player.clone(),
     });
     let (tx_cam, mut _rx_cam) = mpsc::channel(16);
-    let seq1 = room.next_video_seq;
+    let peer_seq = room.next_video_seq;
     room.next_video_seq += 1;
     room.peers.push(PeerConn {
         peer_id: "p-cam".into(),
@@ -1161,9 +1161,11 @@ async fn spotlight_validates_video_source_under_lock_and_preserves_history() {
         role: PeerRole::Camera { seat: 0 },
         has_video: true,
         has_audio: false,
-        video_seq: seq1,
+        video_seq: peer_seq,
         tx: tx_cam.clone(),
     });
+    room.refresh_video_sequences();
+    let seq1 = room.seats[0].seat_video_seq;
     st.tabletop.rooms.lock().unwrap().insert(room_id.clone(), room);
 
     // 1. Matching source publishes quad + source identity.
@@ -1252,5 +1254,163 @@ async fn spotlight_validates_video_source_under_lock_and_preserves_history() {
         assert_eq!(view.spotlight[0].card.oracle_id, "o-bolt");
         assert!(view.spotlight[0].quad.is_none());
         assert!(view.spotlight[0].source_video_seq.is_none());
+    }
+}
+
+#[tokio::test]
+async fn seat_video_seq_advances_across_webcam_phone_and_load_deck_round_trips_but_not_mic_toggle() {
+    let st = state_with(config(), crate::db::test_pool().await).await;
+    let pool = st.pool.clone();
+    let app = crate::routes::app(st.clone());
+    seed_card(&pool, "o-cmd", "Atraxa, Praetors' Voice", "Legendary Creature", "normal").await;
+    seed_card(&pool, "o-sol", "Sol Ring", "Artifact", "normal").await;
+
+    let (status, created) = send(&app, Method::POST, "/api/tabletop", None, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let room_id = created["id"].as_str().unwrap().to_string();
+    let key = created["share_key"].as_str().unwrap().to_string();
+    let seat_token = created["seat_token"].as_str().unwrap().to_string();
+
+    let (tx_host, mut _rx_host) = mpsc::channel(16);
+    {
+        let mut rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get_mut(&room_id).unwrap();
+        room.peers.push(PeerConn {
+            peer_id: "p-host".into(),
+            user_id: None,
+            display_name: "Host".into(),
+            role: PeerRole::Player { seat: Some(0) },
+            has_video: false,
+            has_audio: false,
+            video_seq: 0,
+            tx: tx_host.clone(),
+        });
+    }
+
+    // 1. Turn webcam on -> capture seat video_seq -> toggling mic preserves seat video_seq and highlight match.
+    handle_text(
+        &st.tabletop,
+        &pool,
+        &room_id,
+        "p-host",
+        &tx_host,
+        r#"{"type":"media_state","has_video":true,"has_audio":false,"video_changed":true}"#,
+    )
+    .await;
+    let webcam_seq1 = {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&room_id).unwrap();
+        let seq = room.view_for(Some(0)).seats[0].video_seq;
+        assert!(seq > 0);
+        assert!(room.seats[0].matches_video_source(&room.peers, "p-host", seq, false));
+        seq
+    };
+
+    // Audio-only toggle (explicit video_changed=false and omitted video_changed when flipping has_audio) keeps webcam_seq1.
+    handle_text(
+        &st.tabletop,
+        &pool,
+        &room_id,
+        "p-host",
+        &tx_host,
+        r#"{"type":"media_state","has_video":true,"has_audio":true,"video_changed":false}"#,
+    )
+    .await;
+    handle_text(
+        &st.tabletop,
+        &pool,
+        &room_id,
+        "p-host",
+        &tx_host,
+        r#"{"type":"media_state","has_video":true,"has_audio":false}"#,
+    )
+    .await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&room_id).unwrap();
+        assert_eq!(room.view_for(Some(0)).seats[0].video_seq, webcam_seq1);
+        assert!(room.seats[0].matches_video_source(&room.peers, "p-host", webcam_seq1, false));
+    }
+
+    // 2. Webcam -> phone -> webcam round-trip: phone prioritizes over webcam, then pausing/leaving phone
+    //    advances seat video_seq strictly past webcam_seq1 so old webcam highlights stay suppressed.
+    let (tx_phone, mut _rx_phone) = mpsc::channel(16);
+    {
+        let mut rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get_mut(&room_id).unwrap();
+        let p_seq = room.next_video_seq;
+        room.next_video_seq += 1;
+        room.peers.push(PeerConn {
+            peer_id: "p-phone".into(),
+            user_id: None,
+            display_name: "Phone".into(),
+            role: PeerRole::Camera { seat: 0 },
+            has_video: true,
+            has_audio: false,
+            video_seq: p_seq,
+            tx: tx_phone.clone(),
+        });
+        room.broadcast_state();
+    }
+    let phone_seq = {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let seat = &rooms.get(&room_id).unwrap().view_for(Some(0)).seats[0];
+        assert_eq!(seat.video_peer_id.as_deref(), Some("p-phone"));
+        assert!(seat.video_seq > webcam_seq1);
+        seat.video_seq
+    };
+    handle_text(
+        &st.tabletop,
+        &pool,
+        &room_id,
+        "p-phone",
+        &tx_phone,
+        r#"{"type":"media_state","has_video":false,"has_audio":false,"video_changed":true}"#,
+    )
+    .await;
+    let webcam_seq2 = {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&room_id).unwrap();
+        let seat = &room.view_for(Some(0)).seats[0];
+        assert_eq!(seat.video_peer_id.as_deref(), Some("p-host"));
+        assert!(seat.video_seq > phone_seq);
+        assert!(!room.seats[0].matches_video_source(&room.peers, "p-host", webcam_seq1, false));
+        seat.video_seq
+    };
+
+    // 3. load_deck with digital -> video round-trip advances seat video_seq strictly past webcam_seq2.
+    let raw_deck = "1 Atraxa, Praetors' Voice\n10 Sol Ring\n";
+    let (load_dig_status, _) = send(
+        &app,
+        Method::POST,
+        &format!("/api/tabletop/{room_id}/deck"),
+        None,
+        Some(json!({ "key": key, "seat": 0, "seat_token": seat_token, "raw_list": raw_deck, "mode": "digital" })),
+    )
+    .await;
+    assert_eq!(load_dig_status, StatusCode::OK);
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let seat = &rooms.get(&room_id).unwrap().view_for(Some(0)).seats[0];
+        assert_eq!(seat.mode, SeatMode::Digital);
+        assert_eq!(seat.video_seq, 0);
+    }
+
+    let (load_vid_status, _) = send(
+        &app,
+        Method::POST,
+        &format!("/api/tabletop/{room_id}/deck"),
+        None,
+        Some(json!({ "key": key, "seat": 0, "seat_token": seat_token, "raw_list": raw_deck, "mode": "video" })),
+    )
+    .await;
+    assert_eq!(load_vid_status, StatusCode::OK);
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&room_id).unwrap();
+        let seat = &room.view_for(Some(0)).seats[0];
+        assert_eq!(seat.mode, SeatMode::Video);
+        assert!(seat.video_seq > webcam_seq2);
+        assert!(!room.seats[0].matches_video_source(&room.peers, "p-host", webcam_seq2, false));
     }
 }

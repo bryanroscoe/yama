@@ -188,6 +188,8 @@ pub struct SeatState {
     pub commander_damage: BTreeMap<usize, i64>,
     pub eliminated: bool,
     pub camera_rotated: bool,
+    pub seat_video_seq: u64,
+    pub last_effective_video_key: Option<(String, u64, bool)>,
     pub markers: Vec<MatMarker>,
     pub deck_owner_id: Option<String>,
     pub deck_id: Option<String>,
@@ -226,6 +228,8 @@ impl SeatState {
             commander_damage: BTreeMap::new(),
             eliminated: false,
             camera_rotated: false,
+            seat_video_seq: 0,
+            last_effective_video_key: None,
             markers: Vec::new(),
             deck_owner_id: None,
             deck_id: None,
@@ -443,9 +447,10 @@ impl SeatState {
             && self.camera_rotated == rotated
             && !peer_id.is_empty()
             && video_seq > 0
+            && self.seat_video_seq == video_seq
             && self
                 .active_video_peer(peers)
-                .is_some_and(|p| p.peer_id == peer_id && p.video_seq == video_seq)
+                .is_some_and(|p| p.peer_id == peer_id)
     }
 
     pub fn view_for(&self, viewer_seat: Option<usize>, peers: &[PeerConn]) -> SeatView {
@@ -506,7 +511,7 @@ impl SeatState {
             exile: self.exile.clone(),
             mulligans: self.mulligans,
             video_peer_id: active_cam.map(|p| p.peer_id.clone()),
-            video_seq: active_cam.map_or(0, |p| p.video_seq),
+            video_seq: self.seat_video_seq,
             audio_peer_id: audio_peer.map(|p| p.peer_id.clone()),
             phone_camera_connected,
         }
@@ -744,9 +749,37 @@ impl Room {
         }
     }
 
+    /// Recompute each seat's effective video source `(active_peer_id, peer_video_seq, camera_rotated)`
+    /// when claimed and in `SeatMode::Video`, advancing `seat_video_seq` monotonically on every
+    /// effective source, rotation, or mode transition.
+    pub fn refresh_video_sequences(&mut self) {
+        for idx in 0..self.seats.len() {
+            let effective_key = {
+                let seat = &self.seats[idx];
+                if seat.claimed && seat.mode == SeatMode::Video {
+                    seat.active_video_peer(&self.peers)
+                        .map(|p| (p.peer_id.clone(), p.video_seq, seat.camera_rotated))
+                } else {
+                    None
+                }
+            };
+            if self.seats[idx].last_effective_video_key != effective_key {
+                self.seats[idx].last_effective_video_key = effective_key;
+                if self.seats[idx].last_effective_video_key.is_some() {
+                    let seq = self.next_video_seq;
+                    self.next_video_seq += 1;
+                    self.seats[idx].seat_video_seq = seq;
+                } else {
+                    self.seats[idx].seat_video_seq = 0;
+                }
+            }
+        }
+    }
+
     /// Broadcast a personalized room snapshot to every connected peer (hiding hands and face-down
     /// cards per seat).
-    pub fn broadcast_state(&self) {
+    pub fn broadcast_state(&mut self) {
+        self.refresh_video_sequences();
         let mut by_viewer: HashMap<Option<usize>, String> = HashMap::new();
         for peer in &self.peers {
             let viewer_seat = match peer.role {
