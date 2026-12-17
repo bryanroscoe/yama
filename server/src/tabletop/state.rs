@@ -5,8 +5,10 @@ use crate::cards::Ruling;
 use crate::util::{random_token, sha256_hex};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
 pub const MAX_ROOMS: usize = 64;
@@ -18,7 +20,8 @@ pub const MAX_BATTLEFIELD_PER_SEAT: usize = 250;
 pub const MAX_SPOTLIGHT: usize = 40;
 pub const MAX_LOG_ENTRIES: usize = 120;
 pub const MAX_WS_BYTES: usize = 64 * 1024;
-pub const PEER_QUEUE: usize = 64;
+pub const PEER_QUEUE: usize = 16;
+pub const MAX_PEER_QUEUED_BYTES: usize = 256 * 1024;
 pub const ROOM_IDLE_TTL: Duration = Duration::from_secs(3 * 3600);
 pub const ROOM_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 
@@ -163,6 +166,26 @@ pub struct PeerConn {
     pub has_audio: bool,
     pub video_seq: u64,
     pub tx: mpsc::Sender<String>,
+    pub state_tx: Option<watch::Sender<Option<Arc<String>>>>,
+    pub queued_bytes: Arc<AtomicUsize>,
+}
+
+impl PeerConn {
+    /// Enqueue a direct message only when the peer's unread direct queue stays within
+    /// `MAX_PEER_QUEUED_BYTES`, bounding memory held for stalled sockets.
+    pub fn try_send_direct(&self, msg: String) -> bool {
+        let len = msg.len();
+        let prev = self.queued_bytes.fetch_add(len, Ordering::AcqRel);
+        if prev.saturating_add(len) > MAX_PEER_QUEUED_BYTES {
+            self.queued_bytes.fetch_sub(len, Ordering::AcqRel);
+            return false;
+        }
+        if self.tx.try_send(msg).is_err() {
+            self.queued_bytes.fetch_sub(len, Ordering::AcqRel);
+            return false;
+        }
+        true
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -841,10 +864,10 @@ impl Room {
     }
 
     /// Broadcast a personalized room snapshot to every connected peer (hiding hands and face-down
-    /// cards per seat).
+    /// cards per seat), coalescing unread snapshots per peer through `state_tx`.
     pub fn broadcast_state(&mut self) {
         self.refresh_video_sequences();
-        let mut by_viewer: HashMap<Option<usize>, String> = HashMap::new();
+        let mut by_viewer: HashMap<Option<usize>, Arc<String>> = HashMap::new();
         for peer in &self.peers {
             let viewer_seat = match peer.role {
                 PeerRole::Player { seat } => seat,
@@ -854,14 +877,20 @@ impl Room {
             let msg = by_viewer
                 .entry(viewer_seat)
                 .or_insert_with(|| {
-                    serde_json::json!({
-                        "type": "state",
-                        "room": self.view_for(viewer_seat),
-                    })
-                    .to_string()
+                    Arc::new(
+                        serde_json::json!({
+                            "type": "state",
+                            "room": self.view_for(viewer_seat),
+                        })
+                        .to_string(),
+                    )
                 })
                 .clone();
-            let _ = peer.tx.try_send(msg);
+            if let Some(ref stx) = peer.state_tx {
+                let _ = stx.send(Some(msg));
+            } else {
+                let _ = peer.try_send_direct((*msg).clone());
+            }
         }
     }
 }

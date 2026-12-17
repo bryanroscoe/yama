@@ -208,7 +208,7 @@ impl TabletopHub {
                             };
                         if drop {
                             if matches!(p.role, PeerRole::Camera { .. }) {
-                                let _ = p.tx.try_send(
+                                let _ = p.try_send_direct(
                                     serde_json::json!({
                                         "type": "camera_stopped",
                                         "reason": "This phone camera session ended."

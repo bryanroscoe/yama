@@ -1,5 +1,5 @@
 use super::cards::{CardSnap, DeckSource, ScanCandidate, load_deck_for_seat, resolve_scan};
-use super::state::{PeerConn, PeerRole, Room, SeatMode, Zone};
+use super::state::{MAX_PEER_QUEUED_BYTES, PeerConn, PeerRole, Room, SeatMode, Zone};
 use super::ws::handle_text;
 use super::{TabletopHub, peer_end, room_end};
 use crate::testutil::{app, config, deck, send, state_with, user};
@@ -8,7 +8,8 @@ use serde_json::json;
 use sqlx::SqlitePool;
 use std::collections::HashSet;
 use std::sync::Arc;
-use tokio::sync::mpsc;
+use std::sync::atomic::Ordering;
+use tokio::sync::{mpsc, watch};
 
 async fn seed_card(pool: &SqlitePool, oid: &str, name: &str, type_line: &str, layout: &str) {
     sqlx::query(
@@ -271,6 +272,8 @@ async fn websocket_commands_handle_seating_webrtc_relay_tokens_and_sandbox() {
         has_audio: false,
         video_seq: 0,
         tx: tx0.clone(),
+        state_tx: None,
+        queued_bytes: Default::default(),
     });
     room.peers.push(PeerConn {
         peer_id: "p2".into(),
@@ -281,6 +284,8 @@ async fn websocket_commands_handle_seating_webrtc_relay_tokens_and_sandbox() {
         has_audio: false,
         video_seq: 0,
         tx: tx1.clone(),
+        state_tx: None,
+        queued_bytes: Default::default(),
     });
     room.peers.push(PeerConn {
         peer_id: "p3".into(),
@@ -291,6 +296,8 @@ async fn websocket_commands_handle_seating_webrtc_relay_tokens_and_sandbox() {
         has_audio: false,
         video_seq: 0,
         tx: tx2.clone(),
+        state_tx: None,
+        queued_bytes: Default::default(),
     });
     hub.rooms.lock().unwrap().insert("r-ws".into(), room);
 
@@ -355,6 +362,8 @@ async fn websocket_commands_handle_seating_webrtc_relay_tokens_and_sandbox() {
             has_audio: false,
             video_seq: 1,
             tx: mpsc::channel(4).0,
+            state_tx: None,
+            queued_bytes: Default::default(),
         });
     }
     handle_text(&hub, &pool, "r-ws", "p1", &tx0, r#"{"type":"rotate_cam_token"}"#).await;
@@ -442,6 +451,8 @@ async fn phone_camera_qr_websocket_enforces_cam_token_and_account_deletion_close
         has_audio: false,
         video_seq: 0,
         tx: tx_g,
+        state_tx: None,
+        queued_bytes: Default::default(),
     });
     other_room.peers.push(PeerConn {
         peer_id: "cam-guest".into(),
@@ -452,6 +463,8 @@ async fn phone_camera_qr_websocket_enforces_cam_token_and_account_deletion_close
         has_audio: false,
         video_seq: 1,
         tx: tx_c,
+        state_tx: None,
+        queued_bytes: Default::default(),
     });
     hub.rooms.lock().unwrap().insert("other".into(), other_room);
 
@@ -688,6 +701,8 @@ async fn video_mode_resolve_scan_constructed_seating_and_reset_keep_commander() 
         has_audio: false,
         video_seq: 0,
         tx: tx0.clone(),
+        state_tx: None,
+        queued_bytes: Default::default(),
     });
     hub.rooms.lock().unwrap().insert("r-reset".into(), room);
 
@@ -1112,6 +1127,8 @@ async fn websocket_upgrade_fences_concurrent_account_deletion_and_bumps_video_se
             has_audio: false,
             video_seq: seq,
             tx: tx_cam.clone(),
+            state_tx: None,
+            queued_bytes: Default::default(),
         });
     }
     handle_text(&st.tabletop, &pool, &room_id, "p-cam", &tx_cam, r#"{"type":"media_state","has_video":true,"has_audio":false}"#).await;
@@ -1151,6 +1168,8 @@ async fn spotlight_validates_video_source_under_lock_and_preserves_history() {
         has_audio: false,
         video_seq: 0,
         tx: tx_player.clone(),
+        state_tx: None,
+        queued_bytes: Default::default(),
     });
     let (tx_cam, mut _rx_cam) = mpsc::channel(16);
     let peer_seq = room.next_video_seq;
@@ -1164,6 +1183,8 @@ async fn spotlight_validates_video_source_under_lock_and_preserves_history() {
         has_audio: false,
         video_seq: peer_seq,
         tx: tx_cam.clone(),
+        state_tx: None,
+        queued_bytes: Default::default(),
     });
     room.refresh_video_sequences();
     let seq1 = room.seats[0].seat_video_seq;
@@ -1285,6 +1306,8 @@ async fn seat_video_seq_advances_across_webcam_phone_and_load_deck_round_trips_b
             has_audio: false,
             video_seq: 0,
             tx: tx_host.clone(),
+            state_tx: None,
+            queued_bytes: Default::default(),
         });
     }
 
@@ -1350,6 +1373,8 @@ async fn seat_video_seq_advances_across_webcam_phone_and_load_deck_round_trips_b
             has_audio: false,
             video_seq: p_seq,
             tx: tx_phone.clone(),
+            state_tx: None,
+            queued_bytes: Default::default(),
         });
         room.broadcast_state();
     }
@@ -1441,6 +1466,8 @@ async fn multi_tab_seat_release_revokes_all_tabs_and_pass_turn_skips_unclaimed_s
         has_audio: true,
         video_seq: 1,
         tx: tx1.clone(),
+        state_tx: None,
+        queued_bytes: Default::default(),
     });
     room.peers.push(PeerConn {
         peer_id: "p-tab2".into(),
@@ -1451,6 +1478,8 @@ async fn multi_tab_seat_release_revokes_all_tabs_and_pass_turn_skips_unclaimed_s
         has_audio: false,
         video_seq: 0,
         tx: tx2.clone(),
+        state_tx: None,
+        queued_bytes: Default::default(),
     });
     room.peers.push(PeerConn {
         peer_id: "p-seat2".into(),
@@ -1461,6 +1490,8 @@ async fn multi_tab_seat_release_revokes_all_tabs_and_pass_turn_skips_unclaimed_s
         has_audio: false,
         video_seq: 0,
         tx: tx3.clone(),
+        state_tx: None,
+        queued_bytes: Default::default(),
     });
     room.peers.push(PeerConn {
         peer_id: "p-bob".into(),
@@ -1471,6 +1502,8 @@ async fn multi_tab_seat_release_revokes_all_tabs_and_pass_turn_skips_unclaimed_s
         has_audio: false,
         video_seq: 0,
         tx: tx_spec.clone(),
+        state_tx: None,
+        queued_bytes: Default::default(),
     });
     st.tabletop.rooms.lock().unwrap().insert(room_id.clone(), room);
 
@@ -1548,6 +1581,8 @@ async fn multi_tab_seat_release_revokes_all_tabs_and_pass_turn_skips_unclaimed_s
             has_audio: false,
             video_seq: 0,
             tx: tx_bob2,
+            state_tx: None,
+            queued_bytes: Default::default(),
         });
         room.broadcast_state();
     }
@@ -1623,4 +1658,98 @@ async fn multi_tab_seat_release_revokes_all_tabs_and_pass_turn_skips_unclaimed_s
         let room = rooms.get(&room_id).unwrap();
         assert_eq!(room.active_seat, 2, "rejoining an empty table on Seat 3 must make Seat 3 active");
     }
+}
+
+#[tokio::test]
+async fn marker_fields_and_slow_peer_outbox_bytes_are_strictly_bounded() {
+    let st = state_with(config(), crate::db::test_pool().await).await;
+    let pool = st.pool.clone();
+
+    let room_id = "r-bounds".to_string();
+    let mut room = Room::new(room_id.clone(), None, "Host".into(), "commander".into(), 40, 2, Some("Player 1".into()));
+
+    let (tx_fast, mut _rx_fast) = mpsc::channel(16);
+    room.peers.push(PeerConn {
+        peer_id: "p-fast".into(),
+        user_id: None,
+        display_name: "Fast".into(),
+        role: PeerRole::Player { seat: Some(0) },
+        has_video: false,
+        has_audio: false,
+        video_seq: 0,
+        tx: tx_fast.clone(),
+        state_tx: None,
+        queued_bytes: Default::default(),
+    });
+
+    // Stalled peer with watch-based state coalescing and an unread direct queue.
+    let (tx_slow, mut rx_slow) = mpsc::channel(64);
+    let (state_tx_slow, mut state_rx_slow) = watch::channel(None);
+    room.peers.push(PeerConn {
+        peer_id: "p-slow".into(),
+        user_id: None,
+        display_name: "Slow".into(),
+        role: PeerRole::Player { seat: Some(1) },
+        has_video: false,
+        has_audio: false,
+        video_seq: 0,
+        tx: tx_slow,
+        state_tx: Some(state_tx_slow),
+        queued_bytes: Default::default(),
+    });
+    st.tabletop.rooms.lock().unwrap().insert(room_id.clone(), room);
+
+    // 1. Oversized marker fields are clamped before storing/broadcasting.
+    let giant_id = "x".repeat(40_000);
+    let giant_oracle = "y".repeat(40_000);
+    let giant_label = "z".repeat(1_000);
+    let put_msg = json!({
+        "type": "marker_put",
+        "id": giant_id,
+        "x": 0.5,
+        "y": 0.5,
+        "label": giant_label,
+        "count": 9_999_999_i64,
+        "oracle_id": giant_oracle,
+    })
+    .to_string();
+    handle_text(&st.tabletop, &pool, &room_id, "p-fast", &tx_fast, &put_msg).await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let m = &rooms.get(&room_id).unwrap().seats[0].markers[0];
+        assert!(m.id.chars().count() <= 48, "marker id must be bounded");
+        assert!(m.label.chars().count() <= 48, "marker label must be bounded");
+        assert!(m.oracle_id.as_deref().unwrap().chars().count() <= 64, "marker oracle_id must be bounded");
+        assert_eq!(m.count, Some(9999));
+    }
+
+    // 2. Repeated state updates coalesce in watch without growing p-slow's unread direct queue.
+    for _ in 0..50 {
+        handle_text(&st.tabletop, &pool, &room_id, "p-fast", &tx_fast, r#"{"type":"life_delta","target_seat":0,"delta":-1}"#).await;
+    }
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let slow = rooms.get(&room_id).unwrap().peers.iter().find(|p| p.peer_id == "p-slow").unwrap();
+        assert_eq!(slow.queued_bytes.load(Ordering::Acquire), 0);
+        let latest = state_rx_slow.borrow_and_update().clone().unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&latest).unwrap();
+        assert_eq!(parsed["room"]["seats"][0]["life"], -10);
+    }
+
+    // 3. Direct message floods against a stalled peer are bounded by MAX_PEER_QUEUED_BYTES.
+    let big_sdp = json!({
+        "type": "rtc_sdp",
+        "to": "p-slow",
+        "description": { "sdp": "a".repeat(32_000) }
+    })
+    .to_string();
+    for _ in 0..16 {
+        handle_text(&st.tabletop, &pool, &room_id, "p-fast", &tx_fast, &big_sdp).await;
+    }
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let slow = rooms.get(&room_id).unwrap().peers.iter().find(|p| p.peer_id == "p-slow").unwrap();
+        assert!(slow.queued_bytes.load(Ordering::Acquire) <= MAX_PEER_QUEUED_BYTES);
+    }
+    while rx_slow.try_recv().is_ok() {}
 }

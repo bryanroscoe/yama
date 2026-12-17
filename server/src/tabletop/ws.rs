@@ -12,8 +12,9 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use sqlx::SqlitePool;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, watch};
 
 const WS_BURST: f64 = 80.0;
 const WS_PER_SEC: f64 = 25.0;
@@ -228,6 +229,12 @@ fn remove_peer(room: &mut Room, peer_id: &str) {
     room.peers.retain(|p| p.peer_id != peer_id);
 }
 
+fn send_to_peer(room: &Room, target_id: &str, msg: String) {
+    if let Some(target) = room.peers.iter().find(|p| p.peer_id == target_id) {
+        let _ = target.try_send_direct(msg);
+    }
+}
+
 fn demote_seat_players(room: &mut Room, target_seat: usize, skip_peer_id: Option<&str>) {
     let cleared = serde_json::json!({ "type": "credentials", "seat": null }).to_string();
     for p in &mut room.peers {
@@ -239,7 +246,7 @@ fn demote_seat_players(room: &mut Room, target_seat: usize, skip_peer_id: Option
             p.has_video = false;
             p.has_audio = false;
             p.video_seq = 0;
-            let _ = p.tx.try_send(cleared.clone());
+            let _ = p.try_send_direct(cleared.clone());
         }
     }
 }
@@ -252,7 +259,7 @@ fn eject_seat_cameras(room: &mut Room, target_seat: usize, reason: &str, ejected
     .to_string();
     room.peers.retain(|p| {
         if matches!(p.role, PeerRole::Camera { seat } if seat == target_seat) {
-            let _ = p.tx.try_send(notice.clone());
+            let _ = p.try_send_direct(notice.clone());
             ejected.push(p.peer_id.clone());
             false
         } else {
@@ -304,6 +311,8 @@ pub async fn run_socket(
 ) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::channel::<String>(PEER_QUEUE);
+    let (state_tx, mut state_rx) = watch::channel::<Option<Arc<String>>>(None);
+    let queued_bytes = Arc::new(AtomicUsize::new(0));
     let room_end_tag = super::room_end(&room_id);
 
     #[cfg(test)]
@@ -378,6 +387,8 @@ pub async fn run_socket(
                                 has_audio: false,
                                 video_seq: 0,
                                 tx: tx.clone(),
+                                state_tx: Some(state_tx),
+                                queued_bytes: queued_bytes.clone(),
                             });
 
                             let credentials = match role {
@@ -400,7 +411,7 @@ pub async fn run_socket(
                             })
                             .to_string();
 
-                            let _ = tx.try_send(welcome);
+                            send_to_peer(room, &peer_id, welcome);
                             room.broadcast_state();
                             Ok((peer_id, replaced_cams))
                         }
@@ -421,10 +432,35 @@ pub async fn run_socket(
     }
     let peer_end_tag = super::peer_end(&room_id, &peer_id);
     let (close_tx, mut close_rx) = tokio::sync::oneshot::channel::<&'static str>();
+    let forward_bytes = queued_bytes.clone();
     let mut forward = tokio::spawn(async move {
-        while let Some(msg) = rx.recv().await {
-            if sink.send(Message::Text(msg.into())).await.is_err() {
-                return;
+        let mut state_closed = false;
+        loop {
+            tokio::select! {
+                biased;
+                direct = rx.recv() => {
+                    match direct {
+                        Some(msg) => {
+                            forward_bytes.fetch_sub(msg.len(), Ordering::AcqRel);
+                            if sink.send(Message::Text(msg.into())).await.is_err() {
+                                return;
+                            }
+                        }
+                        None => break,
+                    }
+                }
+                changed = state_rx.changed(), if !state_closed => {
+                    if changed.is_err() {
+                        state_closed = true;
+                        continue;
+                    }
+                    let latest = state_rx.borrow_and_update().clone();
+                    if let Some(arc_msg) = latest
+                        && sink.send(Message::Text((*arc_msg).clone().into())).await.is_err()
+                    {
+                        return;
+                    }
+                }
             }
         }
         if let Ok(reason) = close_rx.try_recv() {
@@ -534,7 +570,7 @@ async fn handle_command(
     pool: &SqlitePool,
     room_id: &str,
     peer_id: &str,
-    tx: &mpsc::Sender<String>,
+    _tx: &mpsc::Sender<String>,
     cmd: ClientMsg,
 ) {
     // Handle commands that perform async database lookups without holding the room mutex.
@@ -620,7 +656,7 @@ async fn handle_command(
         }
         ClientMsg::CreateToken { oracle_id, name, pt, x, y } => {
             let clean_name = name.as_deref().map(|s| clean_short_text(s, 60)).filter(|s| !s.is_empty());
-            let snap = if let Some(oid) = oracle_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            let snap = if let Some(oid) = oracle_id.as_deref().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 64) {
                 match lookup_card_snap(pool, oid).await {
                     Ok(c) => c,
                     Err(_) => CardSnap::custom_token(clean_name.unwrap_or_else(|| "Token".into()), pt.as_deref()),
@@ -688,7 +724,7 @@ async fn handle_command(
                 return;
             }
             if !room.can_claim_seat(seat) {
-                let _ = tx.try_send(serde_json::json!({ "type": "notice", "error": "Seat could not be claimed." }).to_string());
+                send_to_peer(room, peer_id, serde_json::json!({ "type": "notice", "error": "Seat could not be claimed." }).to_string());
                 return;
             }
             if let Some(prev) = prev_seat {
@@ -711,14 +747,16 @@ async fn handle_command(
             let fallback_name = room.peers.iter().find(|p| p.peer_id == peer_id).map(|p| p.display_name.clone()).unwrap_or_default();
             let desired_name = name.or_else(|| (!fallback_name.is_empty()).then_some(fallback_name));
             let Ok((idx, seat_token, cam_token)) = room.claim_seat(seat, desired_name.as_deref(), uid) else {
-                let _ = tx.try_send(serde_json::json!({ "type": "notice", "error": "Seat could not be claimed." }).to_string());
+                send_to_peer(room, peer_id, serde_json::json!({ "type": "notice", "error": "Seat could not be claimed." }).to_string());
                 return;
             };
             room.ensure_active_seat_claimed();
             if let Some(peer) = room.peers.iter_mut().find(|p| p.peer_id == peer_id) {
                 peer.role = PeerRole::Player { seat: Some(idx) };
             }
-            let _ = tx.try_send(
+            send_to_peer(
+                room,
+                peer_id,
                 serde_json::json!({
                     "type": "credentials",
                     "seat": idx,
@@ -801,7 +839,9 @@ async fn handle_command(
                 "This phone camera session ended. Scan the seat's QR code again to reconnect.",
                 &mut kicked_cams,
             );
-            let _ = tx.try_send(
+            send_to_peer(
+                room,
+                peer_id,
                 serde_json::json!({
                     "type": "credentials",
                     "seat": s,
@@ -855,26 +895,28 @@ async fn handle_command(
             room.broadcast_state();
         }
         ClientMsg::RtcSdp { to, description } => {
-            if let Some(target) = room.peers.iter().find(|p| p.peer_id == to) {
-                let msg = serde_json::json!({
+            send_to_peer(
+                room,
+                &to,
+                serde_json::json!({
                     "type": "rtc_sdp",
                     "from": peer_id,
                     "description": description,
                 })
-                .to_string();
-                let _ = target.tx.try_send(msg);
-            }
+                .to_string(),
+            );
         }
         ClientMsg::RtcIce { to, candidate } => {
-            if let Some(target) = room.peers.iter().find(|p| p.peer_id == to) {
-                let msg = serde_json::json!({
+            send_to_peer(
+                room,
+                &to,
+                serde_json::json!({
                     "type": "rtc_ice",
                     "from": peer_id,
                     "candidate": candidate,
                 })
-                .to_string();
-                let _ = target.tx.try_send(msg);
-            }
+                .to_string(),
+            );
         }
         ClientMsg::PingMat { target_seat, x, y } => {
             let Some((_, actor_name)) = peer_actor(room, peer_id) else { return };
@@ -891,7 +933,7 @@ async fn handle_command(
             })
             .to_string();
             for p in &room.peers {
-                let _ = p.tx.try_send(msg.clone());
+                let _ = p.try_send_direct(msg.clone());
             }
         }
         ClientMsg::AssistScan { target_seat, req_id, norm_x, norm_y } => {
@@ -907,20 +949,21 @@ async fn handle_command(
                     "norm_y": norm_y.clamp(0.0, 1.0),
                 })
                 .to_string();
-                let _ = target.tx.try_send(msg);
+                let _ = target.try_send_direct(msg);
             }
         }
         ClientMsg::AssistScanResult { to, req_id, result } => {
-            if let Some(target) = room.peers.iter().find(|p| p.peer_id == to) {
-                let msg = serde_json::json!({
+            send_to_peer(
+                room,
+                &to,
+                serde_json::json!({
                     "type": "assist_scan_result",
                     "from": peer_id,
                     "req_id": clean_short_text(&req_id, 48),
                     "result": result,
                 })
-                .to_string();
-                let _ = target.tx.try_send(msg);
-            }
+                .to_string(),
+            );
         }
         ClientMsg::MarkerPut { id, x, y, label, count, oracle_id } => {
             let Some(s) = player_seat(room, peer_id) else { return };
@@ -929,35 +972,45 @@ async fn handle_command(
             if clean_label.is_empty() {
                 return;
             }
+            let clean_id = id.as_deref().map(|s| clean_short_text(s, 48)).filter(|s| !s.is_empty());
+            let clean_oracle = oracle_id
+                .as_deref()
+                .map(|s| clean_short_text(s, 64))
+                .filter(|s| !s.is_empty());
+            let clean_count = count.map(|c| c.clamp(-9999, 9999));
             let x = x.clamp(0.03, 0.97);
             let y = y.clamp(0.03, 0.97);
-            if let Some(mid) = id.as_deref().filter(|s| !s.is_empty())
-                && let Some(existing) = seat.markers.iter_mut().find(|m| m.id == mid)
+            if let Some(ref mid) = clean_id
+                && let Some(existing) = seat.markers.iter_mut().find(|m| m.id == *mid)
             {
                 existing.x = x;
                 existing.y = y;
                 existing.label = clean_label;
-                existing.count = count;
-                existing.oracle_id = oracle_id;
+                existing.count = clean_count;
+                existing.oracle_id = clean_oracle;
             } else {
                 if seat.markers.len() >= MAX_MARKERS_PER_SEAT {
                     return;
                 }
                 seat.markers.push(MatMarker {
-                    id: id.filter(|s| !s.is_empty()).unwrap_or_else(short_token),
+                    id: clean_id.unwrap_or_else(short_token),
                     x,
                     y,
                     label: clean_label,
-                    count,
-                    oracle_id,
+                    count: clean_count,
+                    oracle_id: clean_oracle,
                 });
             }
             room.broadcast_state();
         }
         ClientMsg::MarkerRemove { id } => {
             let Some(s) = player_seat(room, peer_id) else { return };
+            let clean_id = clean_short_text(&id, 48);
+            if clean_id.is_empty() {
+                return;
+            }
             if let Some(seat) = room.seats.get_mut(s) {
-                seat.markers.retain(|m| m.id != id);
+                seat.markers.retain(|m| m.id != clean_id);
             }
             room.broadcast_state();
         }
@@ -1132,7 +1185,7 @@ async fn handle_command(
             let Some(seat) = room.seats.get(s) else { return };
             let n = count.clamp(1, 20).min(seat.library.len());
             let cards = &seat.library[..n];
-            let _ = tx.try_send(serde_json::json!({ "type": "peek_result", "cards": cards }).to_string());
+            send_to_peer(room, peer_id, serde_json::json!({ "type": "peek_result", "cards": cards }).to_string());
         }
         ClientMsg::SearchLibrary { query } => {
             let Some(s) = player_seat(room, peer_id) else { return };
@@ -1147,7 +1200,9 @@ async fn handle_command(
             matched.sort_by(|a, b| a.card.name.cmp(&b.card.name));
             let total = matched.len();
             matched.truncate(120);
-            let _ = tx.try_send(
+            send_to_peer(
+                room,
+                peer_id,
                 serde_json::json!({ "type": "library_search_result", "query": q, "cards": matched, "total": total }).to_string(),
             );
         }
