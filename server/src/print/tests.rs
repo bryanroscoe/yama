@@ -730,12 +730,12 @@ async fn custom_cards_crud_isolation_batch_seed_and_shared_redaction() {
 #[test]
 fn a_sheets_slots_are_worked_out_as_the_page_does() {
     // The same cases as packages/core print.test.ts "sheet slots".
-    assert_eq!(sheet(&json!({})), Sheet { cols: 3, rows: 3, slots: 9, dfc_beside: true });
+    assert_eq!(sheet(&json!({})), Sheet { cols: 3, rows: 3, slots: 9, dfc_beside: false });
     assert_eq!(sheet(&json!({"page": "a4", "bleed": 1.5, "skip": [4, 4, 40]})), Sheet { cols: 3, rows: 3, slots: 8, dfc_beside: false });
     assert_eq!(sheet(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "beside"})), Sheet { cols: 4, rows: 2, slots: 8, dfc_beside: true });
     assert_eq!(sheet(&json!({"columns": 2, "rows": 5, "dfcBacks": "behind"})), Sheet { cols: 2, rows: 5, slots: 10, dfc_beside: false });
     assert_eq!(sheet(&json!({"columns": 4.0, "rows": 2.0, "dfcBacks": "behind"})), Sheet { cols: 4, rows: 2, slots: 8, dfc_beside: false }, "4.0 is a whole number, as in JavaScript");
-    assert_eq!(sheet(&json!({"page": "custom", "pageW": 100, "pageH": 100, "dfcBacks": "nonsense"})), Sheet { cols: 1, rows: 1, slots: 1, dfc_beside: true });
+    assert_eq!(sheet(&json!({"page": "custom", "pageW": 100, "pageH": 100, "dfcBacks": "nonsense"})), Sheet { cols: 1, rows: 1, slots: 1, dfc_beside: false });
 }
 
 const PRINT_DELVER: &str = "44444444-4444-4444-8444-444444444444";

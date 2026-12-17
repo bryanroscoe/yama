@@ -258,8 +258,8 @@ export interface PrintSettings {
   cutSpeed: number | null;
   cutPasses: number | null;
   /**
-   * A double-faced card's back face: printed beside its front as a card of its own (for sleeving
-   * the two together, and for printers without duplex), or behind it on a duplex sheet.
+   * A double-faced card's back face: printed behind its front as a two-sided card (default), or
+   * beside its front as a separate card (for single-sided printers / sleeving both faces).
    */
   dfcBacks: "beside" | "behind";
   dpi: Dpi;
@@ -440,7 +440,7 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   cutForce: null,
   cutSpeed: null,
   cutPasses: null,
-  dfcBacks: "beside",
+  dfcBacks: "behind",
   dpi: 1200,
   upscale: "ai",
   prefer: "mpc",
@@ -581,9 +581,9 @@ export function cleanSettings(v: unknown): PrintSettings {
     cutForce: optNum(o.cutForce, 1, 50),
     cutSpeed: optNum(o.cutSpeed, 1, 30),
     cutPasses: optNum(o.cutPasses, 1, 10),
-    // A project saved before back faces could go beside (7 Dec 2026) printed them behind: kept so,
-    // so backs printed from it still land behind the fronts printed before.
-    dfcBacks: oneOf(o.dfcBacks, ["beside", "behind"] as const, Object.keys(o).length && !("dfcBacks" in o) ? "behind" : d.dfcBacks),
+    // Double-faced cards print behind their front (two-sided) by default; a project or profile
+    // that explicitly saved "beside" keeps it so already-printed front sheets stay aligned.
+    dfcBacks: oneOf(o.dfcBacks, ["beside", "behind"] as const, d.dfcBacks),
     dpi: oneOf<Dpi>(o.dpi, DPIS, d.dpi),
     upscale: oneOf(o.upscale, UPSCALERS, d.upscale),
     prefer: oneOf(o.prefer, ["mpc", "scryfall"] as const, d.prefer),

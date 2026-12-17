@@ -914,7 +914,10 @@ export function LayoutPanel({
                     For a single front sheet that fed crooked, open Print → Backs only → One-time back adjustment (crooked front) and drop a 200 dpi flatbed scan of that printed
                     front to match just that sheet without changing your saved settings.
                   </p>
-                  <p>Double-faced cards: Beside prints the back face as a card of its own (to sleeve with its front); Behind prints it on the card's back.</p>
+                  <p>
+                    Double-faced cards: Behind front prints each double-faced card as one two-sided card (back face behind its front); Beside front splits its faces into two separate
+                    cards for single-sided printing.
+                  </p>
                 </>
               }
             />
@@ -950,14 +953,20 @@ export function LayoutPanel({
             <ProfileCalibration settings={s} onToggle={field("calibrationCorrected")} onApply={(next) => set((x) => ({ ...x, ...next }))} />
             <hr className="pp-rule" />
             <Segmented
-              label="Double-faced card's back face"
+              label="Double-faced cards"
+              className="is-list"
               value={s.dfcBacks}
               options={[
-                ["beside", "Beside its front"],
-                ["behind", "Behind it"],
+                ["behind", "Behind front (two-sided)"],
+                ["beside", "Beside front (2 cards)"],
               ]}
               onChange={field("dfcBacks")}
             />
+            <p className="small dim">
+              {s.dfcBacks === "behind"
+                ? "Each double-faced card prints as one two-sided card (back face behind its front)."
+                : "Each double-faced card splits into two separate front cards (with the regular card back)."}
+            </p>
           </>
         )}
 

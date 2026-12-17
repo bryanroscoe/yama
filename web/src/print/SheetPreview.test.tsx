@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { CARD_SIZES, DEFAULT_SETTINGS, HAND_NOTE, PAGE_SIZES, grid, paginate, scmSettings, type PrintProject, type PrintSettings } from "@yama/core/print";
+import { CARD_SIZES, DEFAULT_SETTINGS, HAND_NOTE, PAGE_SIZES, grid, paginate, placedKey, scmSettings, type PrintProject, type PrintSettings } from "@yama/core/print";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -140,5 +140,47 @@ describe("SheetPreview WYSIWYG parity with PDF", () => {
     await render(<FeedGuide settings={tightMulti} noteText={`PAGE 10: ${HAND_NOTE}`} />);
     expect(host.querySelectorAll(".pp-feed-diagram polygon")).toHaveLength(0);
     expect(host.textContent).toContain("Bottom edge goes in first");
+  });
+
+  it("previews one-time opposite-face backs on split double-faced slots", async () => {
+    const CLEARWATER = "1ZwreKwoYqGBbg6n62SjI3f7lnQIvGysK";
+    const MURKWATER = "1mdv3M47st4RZbCW5PpRFtI_P046EVlKm";
+    const p: PrintProject = {
+      v: 1,
+      name: "Split sheet",
+      cards: [
+        {
+          id: "pw1",
+          name: "Clearwater Pathway // Murkwater Pathway",
+          count: 1,
+          backName: "Murkwater Pathway",
+          front: { src: "mpc", id: CLEARWATER, dpi: 1200 },
+          back: { src: "mpc", id: MURKWATER, dpi: 1200 },
+        },
+      ],
+      back: { src: "yama", id: "magic-back", picked: true },
+      settings: scmLetter({ dfcBacks: "beside" }),
+    };
+    const placed = paginate(p.cards, p.settings, grid(p.settings))[0]!;
+    expect(placed).toHaveLength(2);
+    await render(
+      <SheetPreview
+        project={p}
+        placed={placed}
+        side="back"
+        sheet={0}
+        total={1}
+        mode="backs"
+        pairSplitBacks={new Set([placedKey(placed[0]!)])}
+        label="Paired back preview"
+        made="2026-12-16"
+      />,
+    );
+    const imgs = [...host.querySelectorAll<HTMLImageElement>(".pp-slot img")];
+    expect(imgs).toHaveLength(2);
+    // Slot 0 (Clearwater front) shows Murkwater on its back; Slot 1 (unchecked) keeps the common card back.
+    expect(imgs[0]!.src).toContain(MURKWATER);
+    expect(imgs[0]!.alt).toBe("Murkwater Pathway");
+    expect(imgs[1]!.src).not.toContain(CLEARWATER);
   });
 });

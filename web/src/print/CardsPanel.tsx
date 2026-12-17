@@ -318,7 +318,11 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
       </span>
       <span className="pp-line-text">
         <b>{card.name}</b>
-        {card.backName && <span className="small dim">Back face: {card.backName}</span>}
+        {card.backName && (
+          <span className="small dim">
+            Back face: {card.backName} ({project.settings.dfcBacks === "beside" ? "prints as 2nd card" : "prints on back"})
+          </span>
+        )}
         <span className="small dim pp-line-facts">
           {card.front ? (
             <>
@@ -405,7 +409,10 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
 
 export function CardsPanel({ project, change, onPick }: { project: PrintProject; change: Change; onPick: (card: PrintCard, face: "front" | "back") => void }) {
   const [filter, setFilter] = useState("");
-  const shown = project.cards.map((c, i) => ({ c, i })).filter(({ c }) => !filter.trim() || c.name.toLowerCase().includes(filter.trim().toLowerCase()));
+  const needle = filter.trim().toLowerCase();
+  const shown = project.cards
+    .map((c, i) => ({ c, i }))
+    .filter(({ c }) => !needle || c.name.toLowerCase().includes(needle) || (c.backName?.toLowerCase().includes(needle) ?? false));
   return (
     <div className="pp-cards">
       <Details

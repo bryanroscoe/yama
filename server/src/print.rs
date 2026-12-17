@@ -378,11 +378,9 @@ pub fn sheet(settings: &Value) -> Sheet {
     let mut skipped: Vec<i64> = s.get("skip").and_then(Value::as_array).into_iter().flatten().filter_map(whole).filter(|i| (0..per).contains(i)).collect();
     skipped.sort_unstable();
     skipped.dedup();
-    // A project saved before back faces could go beside (7 Dec 2026) keeps them behind.
-    let dfc_beside = match s.get("dfcBacks") {
-        Some(v) => v.as_str() != Some("behind"),
-        None => s.is_empty(),
-    };
+    // Double-faced cards print behind their front (two-sided) by default; only an explicit
+    // "beside" splits a card's faces into separate front slots.
+    let dfc_beside = s.get("dfcBacks").and_then(Value::as_str) == Some("beside");
     Sheet { cols, rows, slots: (per - skipped.len() as i64).max(0), dfc_beside }
 }
 
