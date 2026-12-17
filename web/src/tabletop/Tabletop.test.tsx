@@ -1736,7 +1736,6 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     startSession(client, null);
     client.setQueryData(["me"], null);
-    saveRoomSession("r-edge", { key: "k-edge", accountId: null, seat: 0, seatToken: "tok-initial" });
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
@@ -1983,7 +1982,6 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     startSession(client, null);
     client.setQueryData(["me"], null);
-    saveRoomSession("r-edge", { key: "k-edge", accountId: null, seat: 0, seatToken: "tok-initial" });
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
@@ -2077,6 +2075,238 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     });
     expect(onClose).not.toHaveBeenCalled();
     expect(host.textContent).toContain("Typo Bolt");
+
+    await act(async () => root.unmount());
+    client.clear();
+  });
+
+  it("retains recovery credentials when leave_seat is dropped and exposes per-source commander damage controls", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    sessionStorage.clear();
+
+    const sockets: MockWsInstance[] = [];
+    class FakeWebSocket {
+      static OPEN = 1;
+      static CLOSED = 3;
+      url: string;
+      readyState = 1;
+      sent: string[] = [];
+      onopen: (() => void) | null = null;
+      onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(url: string) {
+        this.url = url;
+        sockets.push(this);
+      }
+      send(data: string) {
+        this.sent.push(data);
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+    vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
+    vi.stubGlobal("RTCPeerConnection", class { close() {} } as unknown as typeof RTCPeerConnection);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/tabletop/r-cmd?")) {
+          return new Response(
+            JSON.stringify({ id: "r-cmd", format: "commander", starting_life: 40, seat_count: 2, ice_servers: [] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+      }),
+    );
+
+    const makeCmdRoom = (isOwner: boolean, cmdDmg: Record<string, number> = {}, bobName = "Bob"): RoomView => ({
+      id: "r-cmd",
+      format: "commander",
+      starting_life: 40,
+      active_seat: 0,
+      turn: 1,
+      spotlight: [],
+      log: [],
+      peers: [],
+      seats: [
+        {
+          seat: 0,
+          claimed: true,
+          name: "Alice",
+          mode: "digital",
+          life: 40,
+          poison: 0,
+          commander_tax: 0,
+          commander_damage: cmdDmg,
+          eliminated: false,
+          camera_rotated: false,
+          markers: [],
+          commander_names: ["Atraxa"],
+          color_identity: "",
+          has_deck: true,
+          library_count: 90,
+          hand_count: 0,
+          ...(isOwner ? { hand: [], library_epoch: 1, library_rev: 1 } : {}),
+          top_revealed: false,
+          command_zone: [],
+          battlefield: [],
+          graveyard: [],
+          exile: [],
+          mulligans: 0,
+          video_seq: 0,
+          phone_camera_connected: false,
+        },
+        {
+          seat: 1,
+          claimed: true,
+          name: bobName,
+          mode: "video",
+          life: 40,
+          poison: 0,
+          commander_tax: 0,
+          commander_damage: {},
+          eliminated: false,
+          camera_rotated: false,
+          markers: [],
+          commander_names: ["Kenrith"],
+          color_identity: "",
+          has_deck: false,
+          library_count: 0,
+          hand_count: 0,
+          top_revealed: false,
+          command_zone: [],
+          battlefield: [],
+          graveyard: [],
+          exile: [],
+          mulligans: 0,
+          video_seq: 0,
+          phone_camera_connected: false,
+        },
+      ],
+    });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    startSession(client, null);
+    client.setQueryData(["me"], null);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/play/tabletop/r-cmd#key=k-cmd"]}>
+            <Routes>
+              <Route path="/play/tabletop/:id" element={<TabletopRoom />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    await act(async () => {
+      sockets[0]!.onmessage?.({
+        data: JSON.stringify({
+          type: "welcome",
+          peer_id: "p1",
+          seat: 0,
+          seat_token: "tok-cmd-alice",
+          cam_token: "cam-cmd-alice",
+          min_state_seq: 1,
+          ice_servers: [],
+        }),
+      });
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", state_seq: 1, room: makeCmdRoom(true) }) });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    // Commander damage controls: open drawer on Alice's seat, add +5 from Bob, then confirm lethal >= 21 pill & -1.
+    const cmdDmgBtn = host.querySelector('button[aria-label="Commander damage for Alice"]') as HTMLButtonElement | null;
+    expect(cmdDmgBtn).not.toBeNull();
+    await act(async () => {
+      cmdDmgBtn!.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    const addFiveFromBob = host.querySelector('button[aria-label="Add 5 commander damage to Alice from Bob"]') as HTMLButtonElement | null;
+    expect(addFiveFromBob).not.toBeNull();
+    await act(async () => {
+      addFiveFromBob!.click();
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    const sentCmdDmg = sockets[0]!.sent.map((raw) => JSON.parse(raw) as Record<string, unknown>);
+    expect(sentCmdDmg).toContainEqual({ type: "commander_damage", target_seat: 0, from_seat: 1, delta: 5 });
+
+    await act(async () => {
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", state_seq: 2, room: makeCmdRoom(true, { "1": 21 }) }) });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(host.textContent).toContain("21 cmd: Bob");
+    expect(host.querySelector(".tag.bad")?.textContent).toContain("21 cmd: Bob");
+    const subOneFromBob = host.querySelector('button[aria-label="Subtract 1 commander damage to Alice from Bob"]') as HTMLButtonElement | null;
+    expect(subOneFromBob?.disabled).toBe(false);
+    await act(async () => {
+      subOneFromBob!.click();
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    expect(sockets[0]!.sent.map((raw) => JSON.parse(raw))).toContainEqual({
+      type: "commander_damage",
+      target_seat: 0,
+      from_seat: 1,
+      delta: -1,
+    });
+
+    // Leave seat via Setup dialog when server drops leave_seat -> credentials remain intact across disconnect!
+    const setupBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Setup");
+    await act(async () => {
+      setupBtn!.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    const leaveBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Leave seat");
+    expect(leaveBtn).toBeDefined();
+    await act(async () => {
+      leaveBtn!.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(sockets[0]!.sent.map((raw) => JSON.parse(raw))).toContainEqual({ type: "leave_seat" });
+    // Before server confirms release, seat and seatToken stay saved for recovery if dropped.
+    expect(loadRoomSession("r-cmd", null)?.seatToken).toBe("tok-cmd-alice");
+
+    await act(async () => {
+      sockets[0]!.onclose?.({ code: 1006, reason: "" });
+      await new Promise((r) => setTimeout(r, 1200));
+    });
+    expect(sockets.length).toBeGreaterThanOrEqual(2);
+    expect(sockets[1]!.url).toContain("seat=0");
+    expect(sockets[1]!.url).toContain("seat_token=tok-cmd-alice");
+
+    // Once the server confirms release (`credentials(seat: null)`), tokens are cleared and spectator sees read-only pill.
+    await act(async () => {
+      sockets[1]!.onmessage?.({
+        data: JSON.stringify({
+          type: "welcome",
+          peer_id: "p2",
+          seat: 0,
+          seat_token: "tok-cmd-alice",
+          cam_token: "cam-cmd-alice",
+          min_state_seq: 3,
+          ice_servers: [],
+        }),
+      });
+      sockets[1]!.onmessage?.({
+        data: JSON.stringify({ type: "credentials", seat: null, min_state_seq: 4 }),
+      });
+      sockets[1]!.onmessage?.({
+        data: JSON.stringify({ type: "state", state_seq: 4, room: makeCmdRoom(false, { "1": 21 }) }),
+      });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(loadRoomSession("r-cmd", null)?.seatToken).toBeUndefined();
+    expect(host.textContent).toContain("21 cmd: Bob");
+    expect(host.querySelector('button[aria-label="Commander damage for Alice"]')).toBeNull();
 
     await act(async () => root.unmount());
     client.clear();

@@ -265,6 +265,26 @@
   font-variant-numeric: tabular-nums;
 }
 
+.tt-cmd-dmg-row {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--line, #2a2e33);
+}
+
+.tt-cmd-dmg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.15rem 0.35rem;
+  border-radius: 6px;
+  background: var(--surface, #15171a);
+  border: 1px solid var(--line, #2a2e33);
+}
+
 .tt-mat-wrap {
   position: relative;
   min-height: 0;

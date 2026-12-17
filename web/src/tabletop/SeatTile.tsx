@@ -24,10 +24,12 @@ function MediaAudioPlayer({ stream, muted }: { stream: MediaStream | undefined; 
 
 export function SeatTile({
   seat,
+  allSeats,
   isCommander = false,
   isMine,
   isActive,
   canClaim,
+  canEdit = true,
   hasAudio,
   audioStream,
   videoStream,
@@ -38,6 +40,7 @@ export function SeatTile({
   onClaim,
   onLifeDelta,
   onCounterDelta,
+  onCommanderDamage,
   onVideoClick,
   onOpenPhoneQr,
   onToggleWebcam,
@@ -58,10 +61,12 @@ export function SeatTile({
   onVideoElement,
 }: {
   seat: SeatView;
+  allSeats?: readonly Pick<SeatView, "seat" | "name" | "claimed" | "commander_names">[];
   isCommander?: boolean;
   isMine: boolean;
   isActive: boolean;
   canClaim: boolean;
+  canEdit?: boolean;
   hasAudio: boolean;
   audioStream: MediaStream | undefined;
   videoStream: MediaStream | undefined;
@@ -72,6 +77,7 @@ export function SeatTile({
   onClaim: () => void;
   onLifeDelta: (delta: number) => void;
   onCounterDelta: (kind: "poison" | "tax", delta: number) => void;
+  onCommanderDamage?: (fromSeat: number, delta: number) => void;
   onVideoClick: (seatIndex: number, video: HTMLVideoElement, pt: NormalizedVideoPoint) => void;
   onOpenPhoneQr: () => void;
   onToggleWebcam: () => void;
@@ -95,6 +101,22 @@ export function SeatTile({
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const [boxSize, setBoxSize] = useState({ width: 0, height: 0, videoWidth: 0, videoHeight: 0 });
   const [containFit, setContainFit] = useState(false);
+  const [cmdDmgOpen, setCmdDmgOpen] = useState(false);
+
+  const commanderDamageEntries = Object.entries(seat.commander_damage ?? {})
+    .map(([k, dmg]) => ({ fromSeat: Number(k), damage: dmg }))
+    .filter((e) => Number.isFinite(e.fromSeat) && e.damage > 0)
+    .sort((a, b) => a.fromSeat - b.fromSeat);
+  const showCommanderDamage = isCommander || commanderDamageEntries.length > 0;
+  const commanderSources = (allSeats && allSeats.length > 0 ? allSeats : [seat]).filter(
+    (s) => s.claimed || (seat.commander_damage?.[String(s.seat)] ?? 0) > 0,
+  );
+  const sourceSeatInfo = (fromIdx: number) => allSeats?.find((s) => s.seat === fromIdx) ?? (fromIdx === seat.seat ? seat : undefined);
+  const sourceSeatName = (fromIdx: number) => sourceSeatInfo(fromIdx)?.name ?? `Seat ${fromIdx + 1}`;
+  const sourceCommanderTitle = (fromIdx: number) => {
+    const src = sourceSeatInfo(fromIdx);
+    return src && src.commander_names.length > 0 ? `${src.name} (${src.commander_names.join(" / ")})` : sourceSeatName(fromIdx);
+  };
 
   const showVideo = !!videoStream;
   const videoMounted = showVideo && seat.mode !== "digital";
@@ -190,6 +212,15 @@ export function SeatTile({
           {isActive && <StatusPill tone="good">Turn</StatusPill>}
           {seat.poison > 0 && <StatusPill tone="warn">{seat.poison} poison</StatusPill>}
           {seat.commander_tax > 0 && <StatusPill tone="neutral">+{seat.commander_tax} tax</StatusPill>}
+          {commanderDamageEntries.map(({ fromSeat, damage }) => (
+            <StatusPill
+              key={`cdmg-${fromSeat}`}
+              tone={damage >= 21 ? "bad" : "warn"}
+              title={`Commander damage from ${sourceCommanderTitle(fromSeat)}`}
+            >
+              {damage} cmd: {sourceSeatName(fromSeat)}
+            </StatusPill>
+          ))}
           {seat.top_revealed && seat.top_card && (
             <Button
               size="small"
@@ -220,6 +251,17 @@ export function SeatTile({
                   </Button>
                 </>
               )}
+              {canEdit && onCommanderDamage && showCommanderDamage && (
+                <Button
+                  size="small"
+                  variant={cmdDmgOpen ? "primary" : "secondary"}
+                  aria-expanded={cmdDmgOpen}
+                  aria-label={`Commander damage for ${seat.name}`}
+                  onClick={() => setCmdDmgOpen((v) => !v)}
+                >
+                  Cmd dmg
+                </Button>
+              )}
             </div>
           )}
           <div className="tt-life-box" role="group" aria-label={`${seat.name} life total`}>
@@ -246,6 +288,44 @@ export function SeatTile({
             )}
           </div>
         </div>
+        {seat.claimed && canEdit && cmdDmgOpen && onCommanderDamage && showCommanderDamage && (
+          <div className="tt-cmd-dmg-row" role="group" aria-label={`Commander damage dealt to ${seat.name}`}>
+            {commanderSources.map((src) => {
+              const dmg = seat.commander_damage?.[String(src.seat)] ?? 0;
+              return (
+                <div key={`cmd-src-${src.seat}`} className="tt-cmd-dmg-item">
+                  <span>
+                    {src.name}
+                    {src.commander_names.length > 0 ? ` (${src.commander_names.join(" / ")})` : ""}: {dmg}
+                  </span>
+                  <Button
+                    size="small"
+                    disabled={dmg <= 0}
+                    aria-label={`Subtract 1 commander damage to ${seat.name} from ${src.name}`}
+                    onClick={() => onCommanderDamage(src.seat, -1)}
+                  >
+                    -1
+                  </Button>
+                  <Button
+                    size="small"
+                    aria-label={`Add 1 commander damage to ${seat.name} from ${src.name}`}
+                    onClick={() => onCommanderDamage(src.seat, 1)}
+                  >
+                    +1
+                  </Button>
+                  <Button
+                    size="small"
+                    aria-label={`Add 5 commander damage to ${seat.name} from ${src.name}`}
+                    onClick={() => onCommanderDamage(src.seat, 5)}
+                  >
+                    +5
+                  </Button>
+                </div>
+              );
+            })}
+            <span className="small dim">Adjusts life automatically</span>
+          </div>
+        )}
       </header>
 
       <div className="tt-mat-wrap">

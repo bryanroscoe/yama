@@ -1112,10 +1112,12 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                 <SeatTile
                   key={seat.seat}
                   seat={seat}
+                  allSeats={room.seats}
                   isCommander={room.format === "commander"}
                   isMine={isMine}
                   isActive={room.active_seat === seat.seat}
                   canClaim={mySeat === null}
+                  canEdit={mySeat !== null}
                   hasAudio={hasAudio}
                   audioStream={seatAudStream}
                   videoStream={seatVidStream}
@@ -1126,6 +1128,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                   onClaim={() => sendWs({ type: "claim_seat", seat: seat.seat })}
                   onLifeDelta={(delta) => sendWs({ type: "life_delta", target_seat: seat.seat, delta })}
                   onCounterDelta={(kind, delta) => sendWs({ type: "counter_delta", target_seat: seat.seat, kind, delta })}
+                  onCommanderDamage={(fromSeat, delta) =>
+                    sendWs({ type: "commander_damage", target_seat: seat.seat, from_seat: fromSeat, delta })
+                  }
                   onVideoClick={(s, vid, pt) => void handleVideoClick(s, vid, pt)}
                   onOpenPhoneQr={() => setPhoneQrOpen(true)}
                   onToggleWebcam={() => void toggleWebcam()}
@@ -1487,19 +1492,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           }
         }}
         onLeaveSeat={() => {
-          stopAllLocalMedia();
-          clearPrivateSeatState();
           if (sendWs({ type: "leave_seat" })) {
-            mySeatRef.current = null;
-            seatTokenRef.current = "";
-            camTokenRef.current = "";
-            setMySeat(null);
-            setSeatToken("");
-            setCamToken("");
-            saveRoomSession(id, {
-              key: shareKey,
-              accountId: accountIdRef.current,
-            });
+            stopAllLocalMedia();
+            clearPrivateSeatState();
           }
         }}
         onSaveFinishedGame={null}
