@@ -16,8 +16,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 use tokio::sync::{broadcast, mpsc, watch};
 
-const WS_BURST: f64 = 80.0;
-const WS_PER_SEC: f64 = 25.0;
+const WS_BURST: f64 = 40.0;
+const WS_PER_SEC: f64 = 15.0;
 
 struct WsThrottle {
     tokens: f64,
@@ -246,6 +246,9 @@ fn demote_seat_players(room: &mut Room, target_seat: usize, skip_peer_id: Option
             p.has_video = false;
             p.has_audio = false;
             p.video_seq = 0;
+            if let Some(ref stx) = p.state_tx {
+                let _ = stx.send(None);
+            }
             let _ = p.try_send_direct(cleared.clone());
         }
     }
@@ -364,7 +367,9 @@ pub async fn run_socket(
                     match role_res {
                         Err(reason) => Err(reason),
                         Ok(role) => {
+                            room.attach_hub(&hub);
                             room.touch();
+                            let room_budget = room.ws_budget.clone();
                             let mut replaced_cams = Vec::new();
                             if let PeerRole::Camera { seat } = role {
                                 eject_seat_cameras(
@@ -413,15 +418,15 @@ pub async fn run_socket(
 
                             send_to_peer(room, &peer_id, welcome);
                             room.broadcast_state();
-                            Ok((peer_id, replaced_cams))
+                            Ok((peer_id, replaced_cams, room_budget))
                         }
                     }
                 }
             }
         }
     };
-    let (peer_id, replaced_cams) = match reg {
-        Ok(pair) => pair,
+    let (peer_id, replaced_cams, room_budget) = match reg {
+        Ok(triple) => triple,
         Err(reason) => {
             reject_ws_upgrade(sink, reason).await;
             return;
@@ -526,7 +531,17 @@ pub async fn run_socket(
                 if !throttle.allow() {
                     continue;
                 }
-                handle_text(&hub, &pool, &room_id, &peer_id, &tx, &raw).await;
+                let Ok(cmd) = serde_json::from_str::<ClientMsg>(&raw) else {
+                    continue;
+                };
+                let allowed = match &cmd {
+                    ClientMsg::RtcSdp { .. } | ClientMsg::RtcIce { .. } => room_budget.allow_signaling(),
+                    _ => room_budget.allow_command(),
+                };
+                if !allowed {
+                    continue;
+                }
+                handle_command(&hub, &pool, &room_id, &peer_id, &tx, cmd).await;
             }
             Message::Close(_) => break,
             _ => {}
@@ -538,6 +553,7 @@ pub async fn run_socket(
         if let Some(room) = rooms.get_mut(&room_id)
             && room.peers.iter().any(|p| p.peer_id == peer_id)
         {
+            room.attach_hub(&hub);
             remove_peer(room, &peer_id);
             room.touch();
             room.broadcast_state();
@@ -615,6 +631,7 @@ async fn handle_command(
             let Some(room) = rooms.get_mut(room_id) else {
                 return;
             };
+            room.attach_hub(hub);
             room.refresh_video_sequences();
             let Some((seat_opt, actor_name)) = peer_actor(room, peer_id) else {
                 return;
@@ -668,6 +685,7 @@ async fn handle_command(
             let Some(room) = rooms.get_mut(room_id) else {
                 return;
             };
+            room.attach_hub(hub);
             room.refresh_video_sequences();
             let Some(seat_idx) = player_seat(room, peer_id) else {
                 return;
@@ -707,6 +725,7 @@ async fn handle_command(
         let Some(room) = rooms.get_mut(room_id) else {
             return;
         };
+        room.attach_hub(hub);
         room.touch();
 
         match cmd {

@@ -1376,7 +1376,7 @@ async fn seat_video_seq_advances_across_webcam_phone_and_load_deck_round_trips_b
             state_tx: None,
             queued_bytes: Default::default(),
         });
-        room.broadcast_state();
+        room.broadcast_state_now();
     }
     let phone_seq = {
         let rooms = st.tabletop.rooms.lock().unwrap();
@@ -1584,7 +1584,7 @@ async fn multi_tab_seat_release_revokes_all_tabs_and_pass_turn_skips_unclaimed_s
             state_tx: None,
             queued_bytes: Default::default(),
         });
-        room.broadcast_state();
+        room.broadcast_state_now();
     }
     let mut tab2_saw_hand = false;
     while let Ok(msg) = rx2.try_recv() {
@@ -1723,20 +1723,74 @@ async fn marker_fields_and_slow_peer_outbox_bytes_are_strictly_bounded() {
         assert_eq!(m.count, Some(9999));
     }
 
-    // 2. Repeated state updates coalesce in watch without growing p-slow's unread direct queue.
+    // 2. Repeated state updates coalesce within the 50 ms room cadence and flush via timer,
+    //    without growing p-slow's unread direct queue.
     for _ in 0..50 {
         handle_text(&st.tabletop, &pool, &room_id, "p-fast", &tx_fast, r#"{"type":"life_delta","target_seat":0,"delta":-1}"#).await;
     }
     {
         let rooms = st.tabletop.rooms.lock().unwrap();
-        let slow = rooms.get(&room_id).unwrap().peers.iter().find(|p| p.peer_id == "p-slow").unwrap();
+        let room = rooms.get(&room_id).unwrap();
+        assert_eq!(room.broadcast_serializations, 1, "50 rapid mutations must coalesce behind the initial MarkerPut broadcast");
+        assert!(room.broadcast_dirty);
+        let slow = room.peers.iter().find(|p| p.peer_id == "p-slow").unwrap();
         assert_eq!(slow.queued_bytes.load(Ordering::Acquire), 0);
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&room_id).unwrap();
+        assert_eq!(room.broadcast_serializations, 2, "deferred trailing flush should serialize once");
+        assert!(!room.broadcast_dirty);
         let latest = state_rx_slow.borrow_and_update().clone().unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&latest).unwrap();
         assert_eq!(parsed["room"]["seats"][0]["life"], -10);
     }
 
-    // 3. Direct message floods against a stalled peer are bounded by MAX_PEER_QUEUED_BYTES.
+    // 3. Per-room WS command budget caps 24-socket bursts to ROOM_CMD_BURST while leaving WebRTC signaling available.
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&room_id).unwrap();
+        let mut admitted_cmds = 0usize;
+        for _ in 0..24 {
+            for _ in 0..25 {
+                if room.ws_budget.allow_command() {
+                    admitted_cmds += 1;
+                }
+            }
+        }
+        assert!(
+            admitted_cmds <= super::state::ROOM_CMD_BURST as usize + 1,
+            "600 multi-socket command burst must be capped by shared room budget (got {admitted_cmds})"
+        );
+        assert!(room.ws_budget.allow_signaling(), "WebRTC signaling budget stays independent of command flood");
+    }
+
+    // 4. Serialized byte-budget deficit defers broadcasts even past the 50 ms cadence until byte tokens refill.
+    let ser_before_deficit = {
+        let mut rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get_mut(&room_id).unwrap();
+        room.broadcast_byte_tokens = -400_000.0;
+        room.broadcast_budget_at = tokio::time::Instant::now();
+        room.broadcast_serializations
+    };
+    handle_text(&st.tabletop, &pool, &room_id, "p-fast", &tx_fast, r#"{"type":"life_delta","target_seat":0,"delta":1}"#).await;
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&room_id).unwrap();
+        assert_eq!(room.broadcast_serializations, ser_before_deficit, "negative byte budget must delay flush past 50 ms cadence");
+        assert!(room.broadcast_dirty);
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&room_id).unwrap();
+        assert_eq!(room.broadcast_serializations, ser_before_deficit + 1, "deferred flush should emit once byte budget refills");
+        assert!(!room.broadcast_dirty);
+    }
+
+    // 5. Direct message floods against a stalled peer are bounded by MAX_PEER_QUEUED_BYTES.
     let big_sdp = json!({
         "type": "rtc_sdp",
         "to": "p-slow",

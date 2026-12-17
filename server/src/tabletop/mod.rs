@@ -226,7 +226,7 @@ impl TabletopHub {
                         room.on_active_seat_released();
                     }
                     if !released_seats.is_empty() || cleared_decks || room.peers.len() != before_peers {
-                        room.broadcast_state();
+                        room.broadcast_state_now();
                     }
                     true
                 }
@@ -237,6 +237,30 @@ impl TabletopHub {
         }
         for id in closed_rooms {
             let _ = self.ended.send(room_end(&id));
+        }
+    }
+
+    pub fn flush_deferred_broadcast(self: &Arc<Self>, room_id: &str) {
+        let next_delay = {
+            let mut rooms = self.rooms.lock().unwrap();
+            let Some(room) = rooms.get_mut(room_id) else {
+                return;
+            };
+            room.broadcast_flush_scheduled = false;
+            if !room.broadcast_dirty {
+                return;
+            }
+            room.try_broadcast_or_defer(Instant::now())
+        };
+        if let Some(delay) = next_delay {
+            let hub = Arc::downgrade(self);
+            let rid = room_id.to_string();
+            tokio::spawn(async move {
+                tokio::time::sleep(delay).await;
+                if let Some(hub) = hub.upgrade() {
+                    hub.flush_deferred_broadcast(&rid);
+                }
+            });
         }
     }
 }
@@ -414,6 +438,7 @@ async fn create_room(
         seat_count,
         host_name,
     );
+    room.attach_hub(&st.tabletop);
     if let Some(deck) = loaded_deck {
         let mode = req.mode.unwrap_or(SeatMode::Digital);
         let next_id = &mut room.next_instance_id;
@@ -574,6 +599,7 @@ async fn load_deck(
         deck.deck_owner_id.as_deref(),
     )?;
     let room = rooms.get_mut(&id).ok_or(AppError::NotFound("tabletop room"))?;
+    room.attach_hub(&st.tabletop);
     let next_id = &mut room.next_instance_id;
     let seat = room.seats.get_mut(req.seat).ok_or(AppError::NotFound("seat"))?;
     if !seat.claimed || seat.seat_token != req.seat_token {

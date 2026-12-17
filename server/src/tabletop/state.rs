@@ -22,8 +22,65 @@ pub const MAX_LOG_ENTRIES: usize = 120;
 pub const MAX_WS_BYTES: usize = 64 * 1024;
 pub const PEER_QUEUE: usize = 16;
 pub const MAX_PEER_QUEUED_BYTES: usize = 256 * 1024;
+pub const MIN_BROADCAST_INTERVAL: Duration = Duration::from_millis(50);
+pub const ROOM_BROADCAST_BYTE_BURST: f64 = 2.0 * 1024.0 * 1024.0;
+pub const MAX_ROOM_BROADCAST_BYTES_PER_SEC: f64 = 2.0 * 1024.0 * 1024.0;
+pub const ROOM_CMD_BURST: f64 = 40.0;
+pub const ROOM_CMD_PER_SEC: f64 = 20.0;
+pub const ROOM_RTC_BURST: f64 = 120.0;
+pub const ROOM_RTC_PER_SEC: f64 = 50.0;
 pub const ROOM_IDLE_TTL: Duration = Duration::from_secs(3 * 3600);
 pub const ROOM_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
+
+struct TokenBucket {
+    tokens: f64,
+    burst: f64,
+    per_sec: f64,
+    at: Instant,
+}
+
+impl TokenBucket {
+    fn new(burst: f64, per_sec: f64) -> Self {
+        Self { tokens: burst, burst, per_sec, at: Instant::now() }
+    }
+
+    fn allow(&mut self) -> bool {
+        let now = Instant::now();
+        let elapsed = now.saturating_duration_since(self.at).as_secs_f64();
+        self.at = now;
+        self.tokens = (self.tokens + elapsed * self.per_sec).min(self.burst);
+        if self.tokens < 1.0 {
+            return false;
+        }
+        self.tokens -= 1.0;
+        true
+    }
+}
+
+/// Shared per-room WebSocket command and WebRTC signaling rate limiter across all room sockets.
+pub struct RoomWsBudget {
+    commands: std::sync::Mutex<TokenBucket>,
+    signaling: std::sync::Mutex<TokenBucket>,
+}
+
+impl Default for RoomWsBudget {
+    fn default() -> Self {
+        Self {
+            commands: std::sync::Mutex::new(TokenBucket::new(ROOM_CMD_BURST, ROOM_CMD_PER_SEC)),
+            signaling: std::sync::Mutex::new(TokenBucket::new(ROOM_RTC_BURST, ROOM_RTC_PER_SEC)),
+        }
+    }
+}
+
+impl RoomWsBudget {
+    pub fn allow_command(&self) -> bool {
+        self.commands.lock().unwrap().allow()
+    }
+
+    pub fn allow_signaling(&self) -> bool {
+        self.signaling.lock().unwrap().allow()
+    }
+}
 
 pub fn short_token() -> String {
     sha256_hex(&random_token())[..32].to_string()
@@ -620,6 +677,15 @@ pub struct Room {
     pub spotlight: Vec<SpotlightEntry>,
     pub log: Vec<LogEntry>,
     pub peers: Vec<PeerConn>,
+    pub ws_budget: Arc<RoomWsBudget>,
+    pub hub_weak: Option<std::sync::Weak<super::TabletopHub>>,
+    pub min_broadcast_interval: Duration,
+    pub last_broadcast_at: Option<Instant>,
+    pub broadcast_budget_at: Instant,
+    pub broadcast_byte_tokens: f64,
+    pub broadcast_dirty: bool,
+    pub broadcast_flush_scheduled: bool,
+    pub broadcast_serializations: u64,
 }
 
 impl Room {
@@ -659,6 +725,21 @@ impl Room {
             spotlight: Vec::new(),
             log: Vec::new(),
             peers: Vec::new(),
+            ws_budget: Arc::new(RoomWsBudget::default()),
+            hub_weak: None,
+            min_broadcast_interval: MIN_BROADCAST_INTERVAL,
+            last_broadcast_at: None,
+            broadcast_budget_at: now,
+            broadcast_byte_tokens: ROOM_BROADCAST_BYTE_BURST,
+            broadcast_dirty: false,
+            broadcast_flush_scheduled: false,
+            broadcast_serializations: 0,
+        }
+    }
+
+    pub fn attach_hub(&mut self, hub: &Arc<super::TabletopHub>) {
+        if self.hub_weak.is_none() {
+            self.hub_weak = Some(Arc::downgrade(hub));
         }
     }
 
@@ -863,11 +944,18 @@ impl Room {
         }
     }
 
-    /// Broadcast a personalized room snapshot to every connected peer (hiding hands and face-down
-    /// cards per seat), coalescing unread snapshots per peer through `state_tx`.
-    pub fn broadcast_state(&mut self) {
-        self.refresh_video_sequences();
+    fn refill_broadcast_budget(&mut self, now: Instant) {
+        let elapsed = now.saturating_duration_since(self.broadcast_budget_at).as_secs_f64();
+        self.broadcast_budget_at = now;
+        self.broadcast_byte_tokens =
+            (self.broadcast_byte_tokens + elapsed * MAX_ROOM_BROADCAST_BYTES_PER_SEC).min(ROOM_BROADCAST_BYTE_BURST);
+    }
+
+    fn serialize_and_send_state(&mut self) -> usize {
+        self.broadcast_serializations += 1;
         let mut by_viewer: HashMap<Option<usize>, Arc<String>> = HashMap::new();
+        let mut unique_bytes = 0usize;
+        let mut fanout_bytes = 0usize;
         for peer in &self.peers {
             let viewer_seat = match peer.role {
                 PeerRole::Player { seat } => seat,
@@ -877,20 +965,90 @@ impl Room {
             let msg = by_viewer
                 .entry(viewer_seat)
                 .or_insert_with(|| {
-                    Arc::new(
-                        serde_json::json!({
-                            "type": "state",
-                            "room": self.view_for(viewer_seat),
-                        })
-                        .to_string(),
-                    )
+                    let s = serde_json::json!({
+                        "type": "state",
+                        "room": self.view_for(viewer_seat),
+                    })
+                    .to_string();
+                    unique_bytes = unique_bytes.saturating_add(s.len());
+                    Arc::new(s)
                 })
                 .clone();
+            fanout_bytes = fanout_bytes.saturating_add(msg.len());
             if let Some(ref stx) = peer.state_tx {
                 let _ = stx.send(Some(msg));
             } else {
                 let _ = peer.try_send_direct((*msg).clone());
             }
+        }
+        unique_bytes.saturating_add(fanout_bytes / 4)
+    }
+
+    /// Broadcast a personalized room snapshot immediately (used on security-sensitive transitions
+    /// such as account deletion and synchronous tests), updating cadence & byte budget state.
+    pub fn broadcast_state_now(&mut self) {
+        self.refresh_video_sequences();
+        let now = Instant::now();
+        self.refill_broadcast_budget(now);
+        self.broadcast_dirty = false;
+        if self.peers.is_empty() {
+            return;
+        }
+        let work_bytes = self.serialize_and_send_state();
+        self.broadcast_byte_tokens = (self.broadcast_byte_tokens - work_bytes as f64)
+            .max(-8.0 * ROOM_BROADCAST_BYTE_BURST);
+        self.last_broadcast_at = Some(now);
+    }
+
+    /// Try to serialize and emit a personalized room snapshot right away, or coalesce behind a
+    /// bounded delay when within `min_broadcast_interval` or over the per-room serialized byte budget.
+    pub fn try_broadcast_or_defer(&mut self, now: Instant) -> Option<Duration> {
+        self.refresh_video_sequences();
+        self.refill_broadcast_budget(now);
+        if self.peers.is_empty() {
+            self.broadcast_dirty = false;
+            return None;
+        }
+        let cadence_wait = self.last_broadcast_at.map_or(Duration::ZERO, |last| {
+            let elapsed = now.saturating_duration_since(last);
+            self.min_broadcast_interval.saturating_sub(elapsed)
+        });
+        let budget_wait = if self.broadcast_byte_tokens > 0.0 {
+            Duration::ZERO
+        } else {
+            let deficit = (1.0 - self.broadcast_byte_tokens).max(1.0);
+            Duration::from_secs_f64((deficit / MAX_ROOM_BROADCAST_BYTES_PER_SEC).clamp(0.05, 10.0))
+        };
+        let wait = cadence_wait.max(budget_wait);
+        if wait.is_zero() || self.hub_weak.is_none() {
+            let work_bytes = self.serialize_and_send_state();
+            self.broadcast_byte_tokens = (self.broadcast_byte_tokens - work_bytes as f64)
+                .max(-8.0 * ROOM_BROADCAST_BYTE_BURST);
+            self.last_broadcast_at = Some(now);
+            self.broadcast_dirty = false;
+            return None;
+        }
+        self.broadcast_dirty = true;
+        if self.broadcast_flush_scheduled {
+            return None;
+        }
+        self.broadcast_flush_scheduled = true;
+        Some(wait)
+    }
+
+    /// Broadcast a personalized room snapshot to every connected peer (hiding hands and face-down
+    /// cards per seat), coalescing rapid bursts and large snapshots behind a bounded room timer.
+    pub fn broadcast_state(&mut self) {
+        if let Some(delay) = self.try_broadcast_or_defer(Instant::now())
+            && let Some(hub) = self.hub_weak.clone()
+        {
+            let room_id = self.id.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(delay).await;
+                if let Some(hub) = hub.upgrade() {
+                    hub.flush_deferred_broadcast(&room_id);
+                }
+            });
         }
     }
 }
