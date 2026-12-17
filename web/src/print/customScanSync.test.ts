@@ -226,6 +226,29 @@ describe("syncCustomCardsToScanner", () => {
     expect(w.terminated).toBe(true);
   });
 
+  it("reports server stored and skipped counts accurately for zero-stored and mixed stale batches", async () => {
+    const { w: w1 } = makeFakeWorker();
+    const resZero = await syncCustomCardsToScanner([makeCard("c1", "Sol Ring")], {
+      fetchBundle: async () => readyInfo,
+      createWorker: () => w1 as unknown as Worker,
+      renderCard: async () => ({ rgba: new ArrayBuffer(16), width: 2, height: 2 }),
+      upload: async () => ({ stored: 0, skipped: 1, total: 0 }),
+    });
+    expect(resZero).toEqual({ synced: 0, skipped: 1, failed: 0 });
+
+    const { w: w2 } = makeFakeWorker();
+    const resMixed = await syncCustomCardsToScanner(
+      [makeCard("c1", "Sol Ring"), makeCard("c2", "Arcane Signet"), makeCard("c3", "Command Tower")],
+      {
+        fetchBundle: async () => readyInfo,
+        createWorker: () => w2 as unknown as Worker,
+        renderCard: async () => ({ rgba: new ArrayBuffer(16), width: 2, height: 2 }),
+        upload: async () => ({ stored: 2, skipped: 1, total: 2 }),
+      },
+    );
+    expect(resMixed).toEqual({ synced: 2, skipped: 1, failed: 0 });
+  });
+
   it("skips sync cleanly when scan bundle is not ready yet", async () => {
     const createWorker = vi.fn();
     const res = await syncCustomCardsToScanner([makeCard("c1", "Sol Ring")], {

@@ -1066,3 +1066,61 @@ fn read_verified_gallery_enforces_structural_and_numeric_bounds() {
     // Out-of-bounds card_idx.
     check_case(valid_head, make_valid_body(1.0 / 127.0, 0.0, 127, 1.0, 1, 99), false);
 }
+
+#[tokio::test]
+async fn batch_import_invalidates_embeddings_for_updated_cards_and_preserves_unchanged() {
+    let (app, pool) = testutil::app().await;
+    sol_ring(&pool).await;
+    let (_, alice) = testutil::user(&pool, "batch@example.com").await;
+
+    for cid in ["batchcard1", "batchcard2"] {
+        let (st_c, _) = testutil::send(
+            &app,
+            Method::PUT,
+            &format!("/api/print/custom-cards/{cid}"),
+            Some(&alice),
+            Some(json!({ "version": 0, "spec": { "name": format!("Proxy {cid}"), "realName": "Sol Ring", "oracleId": ORACLE_SOL } })),
+        )
+        .await;
+        assert_eq!(st_c, StatusCode::OK);
+    }
+
+    let vec_b64 = unit_vec_b64();
+    let (st_put, _) = testutil::send(
+        &app,
+        Method::PUT,
+        "/api/scan/custom-embeddings",
+        Some(&alice),
+        Some(json!({
+            "model": model_version(),
+            "items": [
+                { "card_key": "custom:batchcard1", "frame": "modern", "card_name": "Sol Ring", "card_version": 1, "vector": vec_b64 },
+                { "card_key": "custom:batchcard2", "frame": "modern", "card_name": "Sol Ring", "card_version": 1, "vector": vec_b64 }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(st_put, StatusCode::OK);
+
+    // Import batch updating batchcard1 (version 2 > 1) while keeping batchcard2 unchanged (version 1 <= 1).
+    let (st_imp, imp_body) = testutil::send(
+        &app,
+        Method::POST,
+        "/api/print/custom-cards/batch",
+        Some(&alice),
+        Some(json!({
+            "overwrite": false,
+            "cards": [
+                { "id": "batchcard1", "version": 2, "spec": { "name": "Updated Proxy", "realName": "Sol Ring", "oracleId": ORACLE_SOL } },
+                { "id": "batchcard2", "version": 1, "spec": { "name": "Should Keep", "realName": "Sol Ring", "oracleId": ORACLE_SOL } }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(st_imp, StatusCode::OK, "{imp_body}");
+    assert_eq!(imp_body["imported"], 1);
+    assert_eq!(imp_body["kept"], 1);
+
+    let (_, supp) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(&alice), None).await;
+    assert_eq!(supp["rows"], json!([["custom:batchcard2", "Sol Ring", "Custom proxy", ["Custom"], "card", PRINT_SOL, "c21", "263"]]));
+}

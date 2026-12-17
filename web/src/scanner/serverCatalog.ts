@@ -139,17 +139,22 @@ export async function createServerCatalog(opts: ServerCatalogOptions = {}): Prom
       full.set(face, name);
     }
   }
-  const canonicalLower = new Set<string>();
-  for (const name of oracle.keys()) canonicalLower.add(name.toLowerCase());
+  const oracleLower = new Set<string>();
+  for (const name of oracle.keys()) oracleLower.add(name.toLowerCase());
+  const protectedLower = new Set(oracleLower);
+  for (const name of opts.extraNames ?? []) {
+    const t = name.trim().toLowerCase();
+    if (t) protectedLower.add(t);
+  }
   for (const [alias, canonical] of aliases) {
     if (!alias || !canonical) continue;
-    // Standalone Oracle card names must never be overwritten by an alias, regardless of case.
-    if (canonicalLower.has(alias.toLowerCase())) continue;
+    // Standalone Oracle and explicit deck/plan card names must never be overwritten by an alias, regardless of case.
+    if (protectedLower.has(alias.toLowerCase())) continue;
     names.push(alias);
     if (!full.has(alias)) full.set(alias, canonical);
   }
   for (const [key] of [...full]) {
-    if (canonicalLower.has(key.toLowerCase())) full.delete(key);
+    if (protectedLower.has(key.toLowerCase())) full.delete(key);
   }
   const sets = opts.setCodes ? new Set([...opts.setCodes].map((s) => s.toLowerCase())) : null;
   const cache = new Map<string, Promise<CatalogPrinting | null>>();

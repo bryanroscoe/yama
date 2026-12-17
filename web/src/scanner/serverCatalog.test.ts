@@ -112,6 +112,16 @@ describe("identity-only scan catalog", () => {
     expect(after401.fullName?.("Guts's Greatsword")).toBe("Guts's Greatsword");
     expect(store.size).toBe(0);
 
+    // Extra deck/plan names not present in offlineCardNames are also protected case-insensitively from aliases.
+    accountState.id = "alice";
+    apiMock.mockResolvedValueOnce({
+      owner_id: "alice",
+      aliases: [["sol ring", "Arcane Signet"], ["Sol Ring", "Arcane Signet"]],
+    });
+    const extraProtected = await createServerCatalog({ identityOnly: true, extraNames: ["Sol Ring"] });
+    expect(extraProtected.fullName?.("Sol Ring")).toBe("Sol Ring");
+    expect(extraProtected.fullName?.("sol ring")).toBe("sol ring");
+
     clearScanAliasCache();
     vi.unstubAllGlobals();
   });

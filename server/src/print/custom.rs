@@ -502,6 +502,13 @@ pub async fn save_batch(pool: &SqlitePool, owner: &str, items: &[(String, CleanS
                 .bind(ver)
                 .execute(&mut *tx)
                 .await?;
+                // Drop superseded vectors when a batch import replaces an existing card so delayed or
+                // failed re-embedding cannot leave the previous artwork active, while keeping unchanged cards.
+                sqlx::query("DELETE FROM custom_scan_embeddings WHERE owner_id = ? AND card_key = ?")
+                    .bind(owner)
+                    .bind(format!("custom:{id}"))
+                    .execute(&mut *tx)
+                    .await?;
                 imported += 1;
             } else {
                 kept += 1;

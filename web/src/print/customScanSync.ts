@@ -229,8 +229,25 @@ export async function syncCustomCardsToScanner(
     if (signal.aborted) throw abortError();
     const chunk = batch.splice(0, batch.length);
     try {
-      await upload(model, chunk, signal);
-      synced += chunk.length;
+      const res = await upload(model, chunk, signal);
+      if (
+        res &&
+        typeof res === "object" &&
+        "stored" in res &&
+        typeof (res as { stored?: unknown }).stored === "number" &&
+        Number.isFinite((res as { stored: number }).stored)
+      ) {
+        const storedNow = Math.max(0, Math.min(chunk.length, Math.trunc((res as { stored: number }).stored)));
+        const rawSkipped =
+          "skipped" in res && typeof (res as { skipped?: unknown }).skipped === "number" && Number.isFinite((res as { skipped: number }).skipped)
+            ? Math.trunc((res as { skipped: number }).skipped)
+            : chunk.length - storedNow;
+        const skippedNow = Math.max(0, Math.min(chunk.length - storedNow, rawSkipped));
+        synced += storedNow;
+        skipped += skippedNow;
+      } else {
+        synced += chunk.length;
+      }
     } catch (e) {
       if (signal.aborted || isAbortError(e)) throw abortError();
       failed += chunk.length;
