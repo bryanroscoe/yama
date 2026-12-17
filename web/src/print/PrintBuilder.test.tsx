@@ -454,6 +454,54 @@ describe("the print builder", () => {
     expect(host.textContent).toContain("backs stay blank unless you choose a card back");
     expect(host.textContent).not.toContain("(with the regular card back)");
   });
+
+  it("moves double-faced cards to their own sheet in one click and supports Sleeve + two-sided mode", async () => {
+    const dfcDoc = {
+      cards: [
+        { id: "a", name: "Sol Ring", count: 2, front: { src: "mpc", id: SOL, source: "Chilli", dpi: 1200 } },
+        {
+          id: "b",
+          name: "Clearwater Pathway",
+          count: 1,
+          backName: "Murkwater Pathway",
+          front: { src: "mpc", id: SOL, source: "Chilli", dpi: 1200 },
+          back: { src: "mpc", id: BACK, source: "Chilli", dpi: 1200 },
+        },
+      ],
+      back: { src: "mpc", id: BACK },
+      settings: { page: "letter", dfcBacks: "behind", dfcOwnSheet: false },
+    };
+    const base = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { version?: number } }) =>
+      path === "/api/print/projects/p1" && !init?.method ? { ...project, doc: dfcDoc } : base(path, init),
+    );
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+
+    // Mixed Sheet 1 shows the two-sided count and one-click Move to own sheet button.
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(3);
+    expect(host.textContent).toContain("1 of 3 cards print a back face on the back");
+    await act(async () => button("Move to own sheet").click());
+
+    // Sheet 1 now holds only the 2 regular-backed Sol Rings and offers a direct jump to Sheet 2.
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(2);
+    expect(host.textContent).toContain("Regular backs only on this sheet");
+    await act(async () => button("Two-sided sheet (2)").click());
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(1);
+    expect(host.textContent).toContain("Two-sided sheet");
+    expect(host.textContent).toContain("1 card prints its back face on the back");
+
+    // Switch Layout → Backs to Sleeve + two-sided (2 cards): CardsPanel updates and Sheet 1 gets the sleeve copy too.
+    const layoutBacks = [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent === "Backs")!;
+    await act(async () => layoutBacks.click());
+    await act(async () => button("Sleeve + two-sided (2 cards)").click());
+    expect(host.textContent).toContain("Back face: Murkwater Pathway (1 sleeve copy + 1 two-sided)");
+    // Sheet 2 still has the 1 true two-sided copy; Sheet 1 now has 3 slots (2 Sol Ring + 1 sleeve copy).
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(1);
+    await act(async () => button("Previous").click());
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(3);
+    expect(host.textContent).toContain("includes 1 sleeve copy");
+  });
 });
 
 describe("the other print pages", () => {

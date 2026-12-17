@@ -11,8 +11,10 @@ import {
   grid,
   guideLines,
   isPairedSplitBack,
+  isTwoSidedDfc,
   nameAt,
   pictureAt,
+  placedKey,
   printedArea,
   registrationMarks,
   sheetChrome,
@@ -223,9 +225,19 @@ export function SheetPreview({
                   ? pl.face === "back"
                     ? "front"
                     : "back"
-                  : pl.face === "front" && !backFaceBeside(pl.card, s) && (pl.card.backName || pl.card.back)
+                  : isTwoSidedDfc(pl, s) || (!pl.card.backName && !pl.sleeveCopy && !!pl.card.back)
                     ? "back"
                     : "cardBack";
+            const slotTitle =
+              side === "front"
+                ? pl.sleeveCopy
+                  ? `${name} (sleeve copy — regular back): change its picture`
+                  : isTwoSidedDfc(pl, s)
+                    ? `${name} (two-sided — back: ${pl.card.backName}): change its picture`
+                    : `${name}: change its picture`
+                : pl.sleeveCopy
+                  ? `Card back behind ${pl.card.name} (sleeve copy): change its picture`
+                  : `${name}: change its picture`;
             const style = { left: pct(clip.x / W), top: pct(clip.y / H), width: pct(clip.w / W), height: pct(clip.h / H) };
             const patId = `${tileId}-${pl.slot}`;
             const picture =
@@ -249,9 +261,9 @@ export function SheetPreview({
               ) : (
                 <PrintImage image={face} size={size} name={side === "back" && !face ? "Card back" : name} className={`pp-slot-img${turned ? " is-turned" : ""}`} style={img} />
               );
-            const key = `${pl.card.id}-${pl.copy}-${pl.face}`;
+            const key = placedKey(pl);
             return onPick ? (
-              <Button key={key} className="pp-slot" style={style} onClick={() => onPick(pl.card, which)} title={`${name}: change its picture`}>
+              <Button key={key} className="pp-slot" style={style} onClick={() => onPick(pl.card, which)} title={slotTitle} aria-label={slotTitle}>
                 {picture}
               </Button>
             ) : (

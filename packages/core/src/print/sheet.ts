@@ -12,6 +12,7 @@ import {
   grid,
   guideLines,
   helveticaWidth,
+  isTwoSidedDfc,
   paginate,
   printedArea,
   printedAreasOnPaper,
@@ -75,8 +76,9 @@ export function imageKey(ref: ImageRef): string {
   return `upload:${ref.key}`;
 }
 
-/** Stable key for one placed copy on a sheet (unique across copies and faces). */
-export const placedKey = (pl: Pick<Placed, "card" | "copy" | "face">): string => `${pl.card.id}:${pl.copy}:${pl.face}`;
+/** Stable key for one placed copy on a sheet (unique across copies, faces and sleeve copies). */
+export const placedKey = (pl: Pick<Placed, "card" | "copy" | "face" | "sleeveCopy">): string =>
+  `${pl.card.id}:${pl.copy}:${pl.face}${pl.sleeveCopy ? ":sleeve" : ""}`;
 
 /** A card's front face name: the front half of "A // B" on a double-faced card, else its full name. */
 export const frontFaceName = (card: Pick<PrintCard, "name" | "backName">): string =>
@@ -114,7 +116,8 @@ export function pictureAt(p: PrintProject, pl: Placed, side: "front" | "back", o
   if (isPairedSplitBack(p, pl, opts?.pairSplitBacks)) {
     return pl.face === "back" ? pl.card.front : (pl.card.back ?? null);
   }
-  return pl.face === "back" || backFaceBeside(pl.card, p.settings) ? p.back : backOf(p, pl.card);
+  if (pl.face === "back" || pl.sleeveCopy || backFaceBeside(pl.card, p.settings)) return p.back;
+  return backOf(p, pl.card);
 }
 
 /** The name of what a placed copy shows on one side: a double-faced card's back face by its own name. */
@@ -124,7 +127,7 @@ export function nameAt(p: PrintProject, pl: Placed, side: "front" | "back", opts
   if (isPairedSplitBack(p, pl, opts?.pairSplitBacks)) {
     return pl.face === "back" ? frontFaceName(c) : (c.backName ?? c.name);
   }
-  return pl.face === "front" && c.backName && !backFaceBeside(c, p.settings) ? c.backName : c.name;
+  return isTwoSidedDfc(pl, p.settings) && c.backName ? c.backName : c.name;
 }
 
 const chosenPages = (p: PrintProject, pages?: number[]) => {
@@ -155,8 +158,8 @@ export function missingFaces(p: PrintProject, mode: PrintMode, pages?: number[],
     if (mode !== "fronts") {
       if (isPairedSplitBack(p, pl, opts?.pairSplitBacks)) {
         if (!pictureAt(p, pl, "back", opts)) out.add(nameAt(p, pl, "back", opts));
-      } else if (pl.face === "front" && c.backName && !backFaceBeside(c, p.settings) && !c.back) {
-        out.add(c.backName);
+      } else if (isTwoSidedDfc(pl, p.settings) && !c.back) {
+        out.add(c.backName!);
       }
     }
   }
@@ -475,13 +478,15 @@ export function sheetChrome(
   const found = s.registration === "scm" ? scmFor(s) : null;
   const layout = found && "layout" in found ? `template ${found.template.replace(/\.studio3$/, "")}, ${s.scmMarks} marks` : `${g.cols} × ${g.rows}`;
   const sheetWords = `sheet ${opts.sheet + 1} of ${Math.max(1, opts.total)}`;
+  const twoSidedTag = s.dfcOwnSheet && placed.length > 0 && placed.every((pl) => isTwoSidedDfc(pl, s));
+  const sideLabel = side === "front" ? (twoSidedTag ? "fronts (two-sided)" : "fronts") : twoSidedTag ? "backs (two-sided)" : "backs";
   const hasBackAdjust = side === "back" && (s.backRotate !== 0 || s.backOffsetX !== 0 || s.backOffsetY !== 0);
   // When back alignment settings are active, lead the back label with them so a long project title
   // truncates before the settings and any cut sheet can be matched to what printed it.
   const labelText = (
     hasBackAdjust
-      ? [backSettingsWords(s), sheetWords, "backs", opts.made, p.name]
-      : [p.name, opts.made, sheetWords, side === "front" ? "fronts" : "backs", layout]
+      ? [backSettingsWords(s), sheetWords, sideLabel, opts.made, p.name]
+      : [p.name, opts.made, sheetWords, sideLabel, layout]
   )
     .filter(Boolean)
     .join(", ");

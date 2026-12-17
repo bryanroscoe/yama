@@ -276,7 +276,7 @@ fn clean_card(v: &Value, at: usize) -> AppResult<Value> {
 pub const SETTINGS: &[&str] = &[
     "page", "pageW", "pageH", "landscape", "card", "cardW", "cardH", "columns", "rows", "gapX", "gapY", "offsetX", "offsetY", "backOffsetX", "backOffsetY",
     "bleed", "bleedFill", "guides", "marginMarks", "guideStyle", "guideColor", "guideWidth", "guideLength", "guidesOnBacks", "registration", "scmMarks", "scmBorderless", "scmClearCorners",
-    "registrationInset", "registrationLength", "cutMat", "cutShiftX", "cutShiftY", "flip", "backRotate", "calibrationCorrected", "backOuterBleed", "cutMaterial", "cutDepth", "cutForce", "cutSpeed", "cutPasses", "dfcBacks", "dpi", "upscale",
+    "registrationInset", "registrationLength", "cutMat", "cutShiftX", "cutShiftY", "flip", "backRotate", "calibrationCorrected", "backOuterBleed", "cutMaterial", "cutDepth", "cutForce", "cutSpeed", "cutPasses", "dfcBacks", "dfcOwnSheet", "dpi", "upscale",
     "prefer", "imageOrder", "avoidStamp", "coverStamp", "brightness", "contrast", "saturation", "gamma", "pictureQuality", "profileId", "sort", "skip",
     "roundCorners", "pageLabels", "feedNotes", "cardBack",
 ];
@@ -353,16 +353,25 @@ pub fn clean_doc(v: &Value) -> AppResult<(Value, i64)> {
     Ok((doc, copies))
 }
 
+/// How double-faced cards are laid out on sheets (`types.ts` `PrintSettings.dfcBacks`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DfcBacks {
+    Behind,
+    Both,
+    Beside,
+}
+
 /// A sheet as a project's settings lay it out: the grid, the slots it fills (past those left
-/// empty), and whether a double-faced card's back takes a slot of its own beside its front. Worked
-/// out as packages/core layout.ts `grid` and types.ts `cleanSettings` do (a test there and one here
+/// empty), how double-faced cards print, and whether they start on their own sheets. Worked out
+/// as packages/core layout.ts `grid` and types.ts `cleanSettings` do (a test there and one here
 /// check the same cases).
 #[derive(Debug, PartialEq)]
 pub struct Sheet {
     pub cols: i64,
     pub rows: i64,
     pub slots: i64,
-    pub dfc_beside: bool,
+    pub dfc_backs: DfcBacks,
+    pub dfc_own_sheet: bool,
 }
 
 /// The page's margin each side, in mm (layout.ts `MARGIN`).
@@ -393,10 +402,15 @@ pub fn sheet(settings: &Value) -> Sheet {
     let mut skipped: Vec<i64> = s.get("skip").and_then(Value::as_array).into_iter().flatten().filter_map(whole).filter(|i| (0..per).contains(i)).collect();
     skipped.sort_unstable();
     skipped.dedup();
-    // Double-faced cards print behind their front (two-sided) by default; only an explicit
-    // "beside" splits a card's faces into separate front slots.
-    let dfc_beside = s.get("dfcBacks").and_then(Value::as_str) == Some("beside");
-    Sheet { cols, rows, slots: (per - skipped.len() as i64).max(0), dfc_beside }
+    // Double-faced cards print behind their front (two-sided) by default; "both" prints a normal-backed
+    // sleeve copy plus a two-sided copy (2 slots), and "beside" splits both faces into separate front slots.
+    let dfc_backs = match s.get("dfcBacks").and_then(Value::as_str) {
+        Some("beside") => DfcBacks::Beside,
+        Some("both") => DfcBacks::Both,
+        _ => DfcBacks::Behind,
+    };
+    let dfc_own_sheet = s.get("dfcOwnSheet") == Some(&Value::Bool(true));
+    Sheet { cols, rows, slots: (per - skipped.len() as i64).max(0), dfc_backs, dfc_own_sheet }
 }
 
 fn clean_title(v: Option<&Value>) -> String {
