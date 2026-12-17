@@ -726,3 +726,109 @@ async fn custom_cards_crud_isolation_batch_seed_and_shared_redaction() {
     let (_, listed) = testutil::send(&app, Method::GET, "/api/print/custom-cards?group=berserk", Some(&token), None).await;
     assert_eq!(listed["cards"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn a_sheets_slots_are_worked_out_as_the_page_does() {
+    // The same cases as packages/core print.test.ts "sheet slots".
+    assert_eq!(sheet(&json!({})), Sheet { cols: 3, rows: 3, slots: 9, dfc_beside: true });
+    assert_eq!(sheet(&json!({"page": "a4", "bleed": 1.5, "skip": [4, 4, 40]})), Sheet { cols: 3, rows: 3, slots: 8, dfc_beside: false });
+    assert_eq!(sheet(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "beside"})), Sheet { cols: 4, rows: 2, slots: 8, dfc_beside: true });
+    assert_eq!(sheet(&json!({"columns": 2, "rows": 5, "dfcBacks": "behind"})), Sheet { cols: 2, rows: 5, slots: 10, dfc_beside: false });
+    assert_eq!(sheet(&json!({"page": "custom", "pageW": 100, "pageH": 100, "dfcBacks": "nonsense"})), Sheet { cols: 1, rows: 1, slots: 1, dfc_beside: true });
+}
+
+const PRINT_DELVER: &str = "44444444-4444-4444-8444-444444444444";
+
+fn batch_doc() -> Value {
+    json!({
+        "cards": [
+            {"id": "a", "name": "Sol Ring", "count": 2, "oracleId": ORACLE_SOL, "front": {"src": "mpc", "id": SOL, "dpi": 1200}},
+            {"id": "b", "name": "Sol Ring", "count": 1, "oracleId": ORACLE_SOL, "front": {"src": "scryfall", "id": PRINT_SOL_C19, "face": "front", "set": "c19", "number": "221"}},
+            {"id": "c", "name": "Delver of Secrets", "count": 1, "oracleId": ORACLE_DELVER, "backName": "Insectile Aberration", "front": {"src": "mpc", "id": SOL}, "back": {"src": "mpc", "id": BACK}},
+            {"id": "d", "name": "My Own Card", "count": 3, "front": {"src": "upload", "key": "a".repeat(64)}}
+        ],
+        "settings": {}
+    })
+}
+
+#[tokio::test]
+async fn records_a_finished_batch_as_proxies_once_and_only_when_asked() {
+    let (app, pool) = testutil::app().await;
+    seed_cards(&pool).await;
+    sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, released_at, updated_at) VALUES (?, ?, 'Delver of Secrets', 'isd', 'Innistrad', '51', 'en', '2011-09-30', 'now')")
+        .bind(PRINT_DELVER)
+        .bind(ORACLE_DELVER)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (a, token) = testutil::user(&pool, "batch@example.com").await;
+    let (b, other) = testutil::user(&pool, "batch-other@example.com").await;
+    for (id, owner) in [("proxy-box", &a), ("their-box", &b)] {
+        sqlx::query("INSERT INTO containers (id, owner_id, kind, name, created_at) VALUES (?, ?, 'box', 'Proxies', 'now')").bind(id).bind(owner).execute(&pool).await.unwrap();
+    }
+    let (s, saved) = put(&app, &token, PID, json!({"name": "Blue", "doc": batch_doc(), "version": 0})).await;
+    assert_eq!(s, StatusCode::OK, "{saved}");
+    let at = format!("/api/print/projects/{PID}/batches");
+    let proxies = || async {
+        sqlx::query_as::<_, (String, Option<String>, i64, bool)>("SELECT scryfall_id, container_id, qty, proxy FROM collection_items WHERE owner_id = ? ORDER BY scryfall_id")
+            .bind(&a)
+            .fetch_all(&pool)
+            .await
+            .unwrap()
+    };
+
+    // The preview: one set; the pictured printing kept apart from the reference one, a double-faced card once, the upload left out.
+    let (s, v) = testutil::send(&app, Method::GET, &at, Some(&token), None).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!((v["preview"]["copies"].as_i64(), v["preview"]["status"].as_str(), v["batches"].as_array().map(Vec::len)), (Some(4), Some("in_progress"), Some(0)));
+    let line = |id: &str| v["preview"]["lines"].as_array().unwrap().iter().find(|l| l["scryfall_id"] == id).cloned().unwrap();
+    assert_eq!((line(PRINT_SOL)["qty"].as_i64(), line(PRINT_SOL)["exact"].as_bool()), (Some(2), Some(false)));
+    assert_eq!((line(PRINT_SOL_C19)["qty"].as_i64(), line(PRINT_SOL_C19)["exact"].as_bool()), (Some(1), Some(true)));
+    assert_eq!(line(PRINT_DELVER)["qty"].as_i64(), Some(1));
+    assert_eq!(v["preview"]["skipped"], json!([{"name": "My Own Card", "qty": 3}]));
+
+    // Not done yet: nothing recorded.
+    let body = |sets: i64, container: Option<&str>, version: i64| json!({"batch_id": "batch-0001", "sets": sets, "container_id": container, "version": version});
+    let (s, _) = testutil::send(&app, Method::POST, &at, Some(&token), Some(body(2, Some("proxy-box"), 1))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    testutil::send(&app, Method::POST, &format!("/api/print/projects/{PID}/status"), Some(&token), Some(json!({"status": "done"}))).await;
+    assert!(proxies().await.is_empty(), "marking done records nothing");
+    // A stale copy, bad sets, someone else's box: refused.
+    for (req, want) in [(body(2, Some("proxy-box"), 7), StatusCode::CONFLICT), (body(0, None, 1), StatusCode::BAD_REQUEST), (body(101, None, 1), StatusCode::BAD_REQUEST), (body(1, Some("their-box"), 1), StatusCode::NOT_FOUND)] {
+        let (s, v) = testutil::send(&app, Method::POST, &at, Some(&token), Some(req)).await;
+        assert_eq!(s, want, "{v}");
+    }
+    let (s, v) = testutil::send(&app, Method::POST, &at, Some(&token), Some(json!({"batch_id": "batch-0001", "sets": 1.5, "version": 1}))).await;
+    assert!(s.is_client_error(), "{v}");
+    assert!(proxies().await.is_empty());
+
+    let (s, v) = testutil::send(&app, Method::POST, &at, Some(&token), Some(body(2, Some("proxy-box"), 1))).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!((v["replayed"].as_bool(), v["batch"]["copies"].as_i64(), v["batch"]["sets"].as_i64(), v["batch"]["container_name"].as_str()), (Some(false), Some(8), Some(2), Some("Proxies")));
+    let box_ = Some("proxy-box".to_string());
+    let mut want = vec![(PRINT_SOL_C19.to_string(), box_.clone(), 2, true), (PRINT_SOL.to_string(), box_.clone(), 4, true), (PRINT_DELVER.to_string(), box_.clone(), 2, true)];
+    want.sort();
+    assert_eq!(proxies().await, want);
+
+    // Sent again (a retry, a double click, a refreshed page with the same id): nothing more.
+    let (s, v) = testutil::send(&app, Method::POST, &at, Some(&token), Some(body(2, Some("proxy-box"), 1))).await;
+    assert_eq!((s, v["replayed"].as_bool()), (StatusCode::OK, Some(true)));
+    let (s, _) = testutil::send(&app, Method::POST, &at, Some(&token), Some(body(3, Some("proxy-box"), 1))).await;
+    assert_eq!(s, StatusCode::CONFLICT, "the same id for a different batch");
+    // Done to in progress and back records nothing either.
+    for status in ["in_progress", "done"] {
+        testutil::send(&app, Method::POST, &format!("/api/print/projects/{PID}/status"), Some(&token), Some(json!({"status": status}))).await;
+    }
+    assert_eq!(proxies().await, want);
+    let (_, v) = testutil::send(&app, Method::GET, &at, Some(&token), None).await;
+    assert_eq!(v["batches"].as_array().map(Vec::len), Some(1));
+    assert_eq!(v["batches"][0]["skipped"], json!([{"name": "My Own Card", "qty": 6}]));
+
+    // Another account sees and records nothing of it; its own id can't meet this one's.
+    let (s, _) = testutil::send(&app, Method::GET, &at, Some(&other), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = testutil::send(&app, Method::POST, &at, Some(&other), Some(body(2, None, 1))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM print_batches WHERE owner_id = ?").bind(&a).fetch_one(&pool).await.unwrap();
+    assert_eq!(n, 1);
+}

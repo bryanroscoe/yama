@@ -21,6 +21,7 @@
 //!   refused (409) instead of overwriting newer work. A project's id is made by the client, so a
 //!   retried first save makes it once.
 
+pub mod batch;
 pub mod custom;
 pub mod log;
 pub mod profiles;
@@ -64,6 +65,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/print/projects/{id}", get(get_route).put(put_route).delete(delete_route))
         .route("/api/print/projects/{id}/share", post(share_route))
         .route("/api/print/projects/{id}/status", post(status_route))
+        .route("/api/print/projects/{id}/batches", get(batches_route).post(record_batch_route))
         .route("/api/print/defaults", get(get_defaults).put(put_defaults))
         .route("/api/print/resolve", post(resolve_route))
         .route("/api/print/printings/{oracle_id}", get(printings_route))
@@ -334,6 +336,52 @@ pub fn clean_doc(v: &Value) -> AppResult<(Value, i64)> {
         return Err(bad("The project is too large."));
     }
     Ok((doc, copies))
+}
+
+/// A sheet as a project's settings lay it out: the grid, the slots it fills (past those left
+/// empty), and whether a double-faced card's back takes a slot of its own beside its front. Worked
+/// out as packages/core layout.ts `grid` and types.ts `cleanSettings` do (a test there and one here
+/// check the same cases).
+#[derive(Debug, PartialEq)]
+pub struct Sheet {
+    pub cols: i64,
+    pub rows: i64,
+    pub slots: i64,
+    pub dfc_beside: bool,
+}
+
+/// The page's margin each side, in mm (layout.ts `MARGIN`).
+const SHEET_MARGIN: f64 = 3.0;
+
+pub fn sheet(settings: &Value) -> Sheet {
+    let s = settings.as_object().cloned().unwrap_or_default();
+    let num = |k: &str, lo: f64, hi: f64, d: f64| s.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).map_or(d, |v| v.clamp(lo, hi));
+    let preset = |table: &[(&str, f64, f64)], k: &str, d: &str| -> Option<(f64, f64)> {
+        let name = s.get(k).and_then(Value::as_str).unwrap_or(d);
+        if name == "custom" { None } else { Some(table.iter().find(|(n, ..)| *n == name).or_else(|| table.iter().find(|(n, ..)| *n == d)).map(|(_, w, h)| (*w, *h)).unwrap_or((0.0, 0.0))) }
+    };
+    const PAGES: &[(&str, f64, f64)] = &[("letter", 215.9, 279.4), ("legal", 215.9, 355.6), ("tabloid", 279.4, 431.8), ("superb", 330.2, 482.6), ("a4", 210.0, 297.0), ("a3", 297.0, 420.0), ("archb", 304.8, 457.2)];
+    const CARDS: &[(&str, f64, f64)] = &[("standard", 63.0, 88.0), ("poker", 63.5, 88.9), ("japanese", 59.0, 86.0)];
+    let (pw, ph) = preset(PAGES, "page", "letter").unwrap_or_else(|| (num("pageW", 50.0, 1500.0, 215.9), num("pageH", 50.0, 1500.0, 279.4)));
+    let (cw, ch) = preset(CARDS, "card", "standard").unwrap_or_else(|| (num("cardW", 20.0, 300.0, 63.0), num("cardH", 20.0, 300.0, 88.0)));
+    let (short, long) = (pw.min(ph), pw.max(ph));
+    let (page_w, page_h) = if s.get("landscape") == Some(&Value::Bool(true)) { (long, short) } else { (short, long) };
+    let bleed = num("bleed", 0.0, 5.0, 1.0);
+    let (gap_x, gap_y) = (num("gapX", 0.0, 50.0, 0.0), num("gapY", 0.0, 50.0, 0.0));
+    let fit = |room: f64, cell: f64, gap: f64| ((room - 2.0 * SHEET_MARGIN + gap) / (cell + gap)).floor().max(0.0) as i64;
+    let given = |k: &str| s.get(k).and_then(Value::as_i64).filter(|n| (1..=20).contains(n));
+    let cols = given("columns").unwrap_or_else(|| fit(page_w, cw + 2.0 * bleed, gap_x));
+    let rows = given("rows").unwrap_or_else(|| fit(page_h, ch + 2.0 * bleed, gap_y));
+    let per = cols * rows;
+    let mut skipped: Vec<i64> = s.get("skip").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_i64).filter(|i| (0..per).contains(i)).collect();
+    skipped.sort_unstable();
+    skipped.dedup();
+    // A project saved before back faces could go beside (7 Dec 2026) keeps them behind.
+    let dfc_beside = match s.get("dfcBacks") {
+        Some(v) => v.as_str() != Some("behind"),
+        None => s.is_empty(),
+    };
+    Sheet { cols, rows, slots: (per - skipped.len() as i64).max(0), dfc_beside }
 }
 
 fn clean_title(v: Option<&Value>) -> String {
@@ -677,6 +725,34 @@ struct StatusBody {
 async fn status_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(body): Json<StatusBody>) -> AppResult<Json<Value>> {
     st.limits.print_saves.check_user(&user)?;
     Ok(Json(set_status(&st.pool, &user.id, &id, &body.status).await?))
+}
+
+#[derive(Deserialize)]
+struct BatchesQuery {
+    #[serde(default)]
+    sets: Option<i64>,
+}
+
+/// The batches recorded from a project, and what `sets` more (default one) would add.
+async fn batches_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, axum::extract::Query(q): axum::extract::Query<BatchesQuery>) -> AppResult<Json<Value>> {
+    let preview = batch::preview(&st.pool, &user.id, &id, q.sets.unwrap_or(1), &[], None).await?;
+    Ok(Json(json!({"batches": batch::list(&st.pool, &user.id, &id).await?, "preview": preview})))
+}
+
+#[derive(Deserialize)]
+struct BatchBody {
+    batch_id: String,
+    sets: i64,
+    #[serde(default)]
+    container_id: Option<String>,
+    /// The saved version the person checked: a project changed since is refused (409).
+    version: i64,
+}
+
+async fn record_batch_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(body): Json<BatchBody>) -> AppResult<Json<Value>> {
+    st.limits.collection_writes.check_user(&user)?;
+    let (receipt, replayed) = batch::record(&st.pool, &user.id, &id, &body.batch_id, body.sets, body.container_id.as_deref(), Some(body.version), &[]).await?;
+    Ok(Json(json!({"batch": receipt, "replayed": replayed})))
 }
 
 /// A shared project as anyone may read it: names through the public text filter (links out of

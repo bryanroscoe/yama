@@ -322,6 +322,7 @@ export function toolActivity(name: string): string {
     case "remove_from_collection":
     case "edit_copies":
     case "change_printing":
+    case "record_print_batch":
       return "Staging a change for your review…";
     default:
       return "Looking something up…";

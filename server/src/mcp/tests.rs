@@ -357,7 +357,7 @@ async fn current_cards(pool: &sqlx::SqlitePool, deck: &str) -> (Vec<String>, Opt
     (names, note)
 }
 
-fn change_id(text: &str) -> String {
+pub(super) fn change_id(text: &str) -> String {
     text.lines().find_map(|l| l.strip_prefix("Change id: ")).expect("a change id").trim().to_string()
 }
 
@@ -1157,7 +1157,7 @@ async fn a_staging_call_repeated_with_its_op_id_stages_once() {
     // and none for stores.
     let (_, r) = send(&app, Method::POST, "/mcp", Some(&mcp), Some(rpc("tools/list", json!({})))).await;
     let with_lab = [
-        "import_mythic_game", "add_wish", "assign_games_to_playgroup", "split_playgroup", "edit_deck", "delete_deck", "new_configuration", "propose_swap", "answer_review", "mark_bought", "swap_in_prints",
+        "import_mythic_game", "record_print_batch", "add_wish", "assign_games_to_playgroup", "split_playgroup", "edit_deck", "delete_deck", "new_configuration", "propose_swap", "answer_review", "mark_bought", "swap_in_prints",
         "mark_installed", "start_lab_run", "add_lab_games", "rerun_lab_run", "cancel_lab_run", "add_to_collection", "move_cards", "set_condition",
         "update_deck", "remove_wish", "create_container", "update_container", "delete_container", "remove_from_collection", "edit_copies", "change_printing", "save_deck",
     ];

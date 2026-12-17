@@ -775,8 +775,10 @@ fn descriptions_are_short_and_written_for_anyone() {
     // 140, to about 32,930; list_custom_cards and save_custom_card (14 Dec 2026, custom proxy card
     // recipes for /print/custom) about 390, to about 33,320; get_print_profiles and
     // record_print_calibration (14 Dec 2026, Bryan: "Let's make sure Yama knows about these
-    // ratings") about 380, to about 33,700.
-    assert!(total <= 33_800, "the descriptions are {total} characters in all");
+    // ratings") about 380, to about 33,700; add_to_print_project and record_print_batch (16 Dec
+    // 2026, Bryan: finished proxy projects into the collection, unfinished ones filled out) about
+    // 900, to about 34,600.
+    assert!(total <= 34_700, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {
