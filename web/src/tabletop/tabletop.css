@@ -268,10 +268,18 @@
   text-overflow: ellipsis;
 }
 
+.tt-seat-head .tt-row {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .tt-life-box {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .tt-life-num {
@@ -481,6 +489,8 @@
 .tt-bf-card.is-tapped .tt-bf-card-btn {
   height: 76px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   place-items: center;
   overflow: hidden;
   border-radius: 5px;

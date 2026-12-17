@@ -1132,22 +1132,29 @@ async fn handle_command(
                 return;
             }
             let slots = super::state::seat_commander_slots(&room.seats[from_seat].commander_names);
-            let raw = commander.as_deref().map(str::trim).unwrap_or("");
-            let cmd_id = if raw.is_empty() {
-                if slots.is_empty() {
-                    String::new()
-                } else if slots.len() == 1 {
-                    slots[0].clone()
-                } else {
-                    let legacy_key = super::state::commander_damage_key(from_seat, "");
-                    if room.seats[target_seat].commander_damage.contains_key(&legacy_key) {
+            let legacy_key = super::state::commander_damage_key(from_seat, "");
+            let has_legacy = room.seats[target_seat].commander_damage.contains_key(&legacy_key);
+            let cmd_id = match commander.as_deref().map(str::trim) {
+                Some(explicit) => explicit.to_string(),
+                None => {
+                    if slots.is_empty() {
+                        String::new()
+                    } else if slots.len() == 1 {
+                        let single_key = super::state::commander_damage_key(from_seat, &slots[0]);
+                        if delta < 0
+                            && has_legacy
+                            && !room.seats[target_seat].commander_damage.contains_key(&single_key)
+                        {
+                            String::new()
+                        } else {
+                            slots[0].clone()
+                        }
+                    } else if has_legacy {
                         String::new()
                     } else {
                         return;
                     }
                 }
-            } else {
-                raw.to_string()
             };
             let key = super::state::commander_damage_key(from_seat, &cmd_id);
             let exists = room.seats[target_seat].commander_damage.contains_key(&key);

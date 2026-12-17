@@ -78,7 +78,7 @@ export function SeatTile({
   onClaim: () => void;
   onLifeDelta: (delta: number) => void;
   onCounterDelta: (kind: "poison" | "tax", delta: number) => void;
-  onCommanderDamage?: (fromSeat: number, delta: number, commander?: string) => void;
+  onCommanderDamage?: (fromSeat: number, delta: number, commander: string) => void;
   onVideoClick: (seatIndex: number, video: HTMLVideoElement, pt: NormalizedVideoPoint) => void;
   onOpenPhoneQr: () => void;
   onToggleWebcam: () => void;
@@ -222,16 +222,28 @@ export function SeatTile({
           {commanderDamageEntries.map(({ key, fromSeat, commander, damage }) => {
             const src = sourceSeatInfo(fromSeat);
             const srcName = sourceSeatName(fromSeat);
-            const singleOwnCmd = !!src && src.commander_names.length === 1 && src.commander_names[0] === commander;
+            const sourceEntryCount = commanderDamageEntries.filter((e) => e.fromSeat === fromSeat).length;
+            const srcHasNamedDeck = !!src && src.commander_names.length > 0;
+            const singleOwnCmd =
+              srcHasNamedDeck &&
+              src.commander_names.length === 1 &&
+              src.commander_names[0] === commander &&
+              sourceEntryCount === 1;
             const pillLabel =
-              commander === "" || singleOwnCmd
-                ? `${damage} cmd: ${srcName}`
+              commander === ""
+                ? srcHasNamedDeck || sourceEntryCount > 1
+                  ? `${damage} cmd: ${srcName} (#1)`
+                  : `${damage} cmd: ${srcName}`
                 : commander === "#2"
                   ? `${damage} cmd: ${srcName} (#2)`
-                  : `${damage} cmd: ${srcName} (${commander})`;
+                  : singleOwnCmd
+                    ? `${damage} cmd: ${srcName}`
+                    : `${damage} cmd: ${srcName} (${commander})`;
             const pillTitle =
               commander === ""
-                ? `Commander damage from ${sourceCommanderTitle(fromSeat)}`
+                ? srcHasNamedDeck || sourceEntryCount > 1
+                  ? `Commander damage from ${srcName} (Commander 1)`
+                  : `Commander damage from ${srcName}`
                 : commander === "#2"
                   ? `Commander damage from ${srcName} (Partner 2)`
                   : `Commander damage from ${srcName} (${commander})`;
@@ -330,7 +342,14 @@ export function SeatTile({
               return slots.map((cmdSlot, slotIdx) => {
                 const entryKey = commanderDamageKey(src.seat, cmdSlot);
                 const dmg = seat.commander_damage?.[entryKey] ?? 0;
-                const slotLabel = cmdSlot === "" ? "" : cmdSlot === "#2" ? "Partner 2" : cmdSlot;
+                const slotLabel =
+                  cmdSlot === ""
+                    ? slots.length > 1 || src.commander_names.length > 0
+                      ? "Commander 1"
+                      : ""
+                    : cmdSlot === "#2"
+                      ? "Partner 2"
+                      : cmdSlot;
                 const useSourceOnlyAria =
                   slots.length === 1 && (cmdSlot === "" || cmdSlot === src.commander_names[0]);
                 const fromLabel = useSourceOnlyAria
@@ -344,21 +363,21 @@ export function SeatTile({
                       size="small"
                       disabled={dmg <= 0}
                       aria-label={`Subtract 1 commander damage to ${seat.name} from ${fromLabel}`}
-                      onClick={() => onCommanderDamage(src.seat, -1, cmdSlot || undefined)}
+                      onClick={() => onCommanderDamage(src.seat, -1, cmdSlot)}
                     >
                       -1
                     </Button>
                     <Button
                       size="small"
                       aria-label={`Add 1 commander damage to ${seat.name} from ${fromLabel}`}
-                      onClick={() => onCommanderDamage(src.seat, 1, cmdSlot || undefined)}
+                      onClick={() => onCommanderDamage(src.seat, 1, cmdSlot)}
                     >
                       +1
                     </Button>
                     <Button
                       size="small"
                       aria-label={`Add 5 commander damage to ${seat.name} from ${fromLabel}`}
-                      onClick={() => onCommanderDamage(src.seat, 5, cmdSlot || undefined)}
+                      onClick={() => onCommanderDamage(src.seat, 5, cmdSlot)}
                     >
                       +5
                     </Button>

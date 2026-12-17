@@ -1153,7 +1153,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                       type: "commander_damage",
                       target_seat: seat.seat,
                       from_seat: fromSeat,
-                      ...(commander ? { commander } : {}),
+                      commander,
                       delta,
                     })
                   }

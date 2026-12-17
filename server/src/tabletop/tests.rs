@@ -2379,4 +2379,62 @@ async fn commander_damage_tracks_partners_independently_and_rejects_unknown_keys
         assert!(!alice.commander_damage.contains_key("1:Tymna the Weaver"));
         assert_eq!(alice.life, 40 - 11 - 3 - 4 - 5);
     }
+
+    // After deckless Seat 2 ("Dave") loads a single commander ("Kenrith"), explicit commander=""
+    // still decrements & clears historical numeric key "2" independently without touching "2:Kenrith".
+    {
+        let mut rooms = st.tabletop.rooms.lock().unwrap();
+        rooms.get_mut(&room_id).unwrap().seats[2].commander_names = vec!["Kenrith".into()];
+    }
+    handle_text(
+        &st.tabletop,
+        &pool,
+        &room_id,
+        "p-alice",
+        &tx,
+        r#"{"type":"commander_damage","target_seat":0,"from_seat":2,"commander":"","delta":-2}"#,
+    )
+    .await;
+    handle_text(
+        &st.tabletop,
+        &pool,
+        &room_id,
+        "p-alice",
+        &tx,
+        r#"{"type":"commander_damage","target_seat":0,"from_seat":2,"commander":"Kenrith","delta":6}"#,
+    )
+    .await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let alice = &rooms.get(&room_id).unwrap().seats[0];
+        assert_eq!(alice.commander_damage.get("2"), Some(&1));
+        assert_eq!(alice.commander_damage.get("2:Kenrith"), Some(&6));
+        assert_eq!(alice.life, 40 - 11 - 1 - 4 - 5 - 6);
+    }
+    handle_text(
+        &st.tabletop,
+        &pool,
+        &room_id,
+        "p-alice",
+        &tx,
+        r#"{"type":"commander_damage","target_seat":0,"from_seat":2,"commander":"","delta":-1}"#,
+    )
+    .await;
+    // Once "2" is cleared to 0, creating a new legacy "" entry while "Kenrith" is loaded is rejected.
+    handle_text(
+        &st.tabletop,
+        &pool,
+        &room_id,
+        "p-alice",
+        &tx,
+        r#"{"type":"commander_damage","target_seat":0,"from_seat":2,"commander":"","delta":2}"#,
+    )
+    .await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let alice = &rooms.get(&room_id).unwrap().seats[0];
+        assert!(!alice.commander_damage.contains_key("2"));
+        assert_eq!(alice.commander_damage.get("2:Kenrith"), Some(&6));
+        assert_eq!(alice.life, 40 - 11 - 4 - 5 - 6);
+    }
 }

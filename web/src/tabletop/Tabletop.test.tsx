@@ -2336,8 +2336,38 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     expect(host.textContent).toContain("11 cmd: Carol (Kraum, Ludevic's Opus)");
     expect(host.querySelector(".tag.bad")).toBeNull();
 
+    // Historical deckless damage ("1": 5) alongside a loaded deck ("1:Kenrith": 7) renders distinct pills
+    // ("5 cmd: Bob (#1)" and "7 cmd: Bob (Kenrith)") and targets explicit commander="" when decremented.
     await act(async () => {
-      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", state_seq: 3, room: makeCmdRoom(true, { "1:Kenrith": 21 }) }) });
+      sockets[0]!.onmessage?.({
+        data: JSON.stringify({
+          type: "state",
+          state_seq: 3,
+          room: makeCmdRoom(true, { "1": 5, "1:Kenrith": 7 }),
+        }),
+      });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(host.textContent).toContain("5 cmd: Bob (#1)");
+    expect(host.textContent).toContain("7 cmd: Bob (Kenrith)");
+    expect(host.textContent).toContain("Bob (Commander 1): 5");
+    expect(host.textContent).toContain("Bob (Kenrith): 7");
+    const subOneFromBobHist = host.querySelector('button[aria-label="Subtract 1 commander damage to Alice from Bob (Commander 1)"]') as HTMLButtonElement | null;
+    expect(subOneFromBobHist?.disabled).toBe(false);
+    await act(async () => {
+      subOneFromBobHist!.click();
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    expect(sockets[0]!.sent.map((raw) => JSON.parse(raw))).toContainEqual({
+      type: "commander_damage",
+      target_seat: 0,
+      from_seat: 1,
+      commander: "",
+      delta: -1,
+    });
+
+    await act(async () => {
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", state_seq: 4, room: makeCmdRoom(true, { "1:Kenrith": 21 }) }) });
       await new Promise((r) => setTimeout(r, 10));
     });
     expect(host.textContent).toContain("21 cmd: Bob");
