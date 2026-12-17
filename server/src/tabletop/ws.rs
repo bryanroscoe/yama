@@ -228,6 +228,22 @@ fn remove_peer(room: &mut Room, peer_id: &str) {
     room.peers.retain(|p| p.peer_id != peer_id);
 }
 
+fn demote_seat_players(room: &mut Room, target_seat: usize, skip_peer_id: Option<&str>) {
+    let cleared = serde_json::json!({ "type": "credentials", "seat": null }).to_string();
+    for p in &mut room.peers {
+        if skip_peer_id == Some(p.peer_id.as_str()) {
+            continue;
+        }
+        if matches!(p.role, PeerRole::Player { seat: Some(s) } if s == target_seat) {
+            p.role = PeerRole::Player { seat: None };
+            p.has_video = false;
+            p.has_audio = false;
+            p.video_seq = 0;
+            let _ = p.tx.try_send(cleared.clone());
+        }
+    }
+}
+
 fn eject_seat_cameras(room: &mut Room, target_seat: usize, reason: &str, ejected: &mut Vec<String>) {
     let notice = serde_json::json!({
         "type": "camera_stopped",
@@ -689,6 +705,8 @@ async fn handle_command(
                 if let Some(old_seat) = room.seats.get_mut(prev) {
                     old_seat.release(starting);
                 }
+                demote_seat_players(room, prev, Some(peer_id));
+                room.ensure_active_seat_claimed();
                 eject_seat_cameras(
                     room,
                     prev,
@@ -732,14 +750,14 @@ async fn handle_command(
             if let Some(seat) = room.seats.get_mut(s) {
                 seat.release(starting);
             }
-            room.peers[peer_idx].role = PeerRole::Player { seat: None };
+            demote_seat_players(room, s, None);
+            room.ensure_active_seat_claimed();
             eject_seat_cameras(
                 room,
                 s,
                 "This phone camera session ended. Scan the seat's QR code again to reconnect.",
                 &mut kicked_cams,
             );
-            let _ = tx.try_send(serde_json::json!({ "type": "credentials", "seat": null }).to_string());
             room.push_log(format!("Seat {} left the table", s + 1));
             room.broadcast_state();
         }
@@ -996,10 +1014,10 @@ async fn handle_command(
             if player_seat(room, peer_id).is_none() || room.seats.is_empty() {
                 return;
             }
-            let n = room.seats.len();
-            let prev = room.active_seat;
-            let next = (prev + 1) % n;
-            if next <= prev {
+            let Some((next, wrapped)) = room.next_claimed_seat(room.active_seat) else {
+                return;
+            };
+            if wrapped {
                 room.turn = room.turn.saturating_add(1);
             }
             room.active_seat = next;
@@ -1062,7 +1080,7 @@ async fn handle_command(
                     seat.draw_n(7);
                 }
             }
-            room.active_seat = 0;
+            room.active_seat = room.first_claimed_seat();
             room.turn = 1;
             room.push_log("Reset table");
             room.broadcast_state();

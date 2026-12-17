@@ -1415,3 +1415,174 @@ async fn seat_video_seq_advances_across_webcam_phone_and_load_deck_round_trips_b
         assert!(!room.seats[0].matches_video_source(&room.peers, "p-host", webcam_seq2, false));
     }
 }
+
+#[tokio::test]
+async fn multi_tab_seat_release_revokes_all_tabs_and_pass_turn_skips_unclaimed_seats() {
+    let st = state_with(config(), crate::db::test_pool().await).await;
+    let pool = st.pool.clone();
+    seed_card(&pool, "o-sol", "Sol Ring", "Artifact", "normal").await;
+
+    let room_id = "r-multi-tab".to_string();
+    let mut room = Room::new(room_id.clone(), None, "Host".into(), "commander".into(), 40, 4, Some("Player 1".into()));
+    room.seats[2].claimed = true;
+    room.seats[2].name = "Player 3".into();
+
+    let (tx1, mut rx1) = mpsc::channel(32);
+    let (tx2, mut rx2) = mpsc::channel(32);
+    let (tx3, mut _rx3) = mpsc::channel(32);
+    let (tx_spec, mut _rx_spec) = mpsc::channel(32);
+
+    room.peers.push(PeerConn {
+        peer_id: "p-tab1".into(),
+        user_id: None,
+        display_name: "Tab1".into(),
+        role: PeerRole::Player { seat: Some(0) },
+        has_video: true,
+        has_audio: true,
+        video_seq: 1,
+        tx: tx1.clone(),
+    });
+    room.peers.push(PeerConn {
+        peer_id: "p-tab2".into(),
+        user_id: None,
+        display_name: "Tab2".into(),
+        role: PeerRole::Player { seat: Some(0) },
+        has_video: false,
+        has_audio: false,
+        video_seq: 0,
+        tx: tx2.clone(),
+    });
+    room.peers.push(PeerConn {
+        peer_id: "p-seat2".into(),
+        user_id: None,
+        display_name: "Seat3".into(),
+        role: PeerRole::Player { seat: Some(2) },
+        has_video: false,
+        has_audio: false,
+        video_seq: 0,
+        tx: tx3.clone(),
+    });
+    room.peers.push(PeerConn {
+        peer_id: "p-bob".into(),
+        user_id: None,
+        display_name: "Bob".into(),
+        role: PeerRole::Player { seat: None },
+        has_video: false,
+        has_audio: false,
+        video_seq: 0,
+        tx: tx_spec.clone(),
+    });
+    st.tabletop.rooms.lock().unwrap().insert(room_id.clone(), room);
+
+    // 1. PassTurn skips unclaimed seats 1 and 3 and wraps the turn counter only on wrap-around.
+    handle_text(&st.tabletop, &pool, &room_id, "p-tab1", &tx1, r#"{"type":"pass_turn"}"#).await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&room_id).unwrap();
+        assert_eq!(room.active_seat, 2, "must skip unclaimed seat 1");
+        assert_eq!(room.turn, 1);
+    }
+    handle_text(&st.tabletop, &pool, &room_id, "p-seat2", &tx3, r#"{"type":"pass_turn"}"#).await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&room_id).unwrap();
+        assert_eq!(room.active_seat, 0, "must skip unclaimed seat 3 and wrap to seat 0");
+        assert_eq!(room.turn, 2);
+    }
+
+    while rx1.try_recv().is_ok() {}
+    while rx2.try_recv().is_ok() {}
+
+    // 2. LeaveSeat from tab1 revokes BOTH tab1 and sibling tab2, advancing active_seat off the released seat.
+    handle_text(&st.tabletop, &pool, &room_id, "p-tab1", &tx1, r#"{"type":"leave_seat"}"#).await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&room_id).unwrap();
+        assert!(!room.seats[0].claimed);
+        assert_eq!(room.active_seat, 2, "released active seat must advance to next claimed seat");
+        assert_eq!(
+            room.peers.iter().find(|p| p.peer_id == "p-tab1").unwrap().role,
+            PeerRole::Player { seat: None }
+        );
+        let tab2 = room.peers.iter().find(|p| p.peer_id == "p-tab2").unwrap();
+        assert_eq!(tab2.role, PeerRole::Player { seat: None });
+        assert!(!tab2.has_video && !tab2.has_audio);
+    }
+    let saw_cred_clear = |rx: &mut mpsc::Receiver<String>| -> bool {
+        let mut ok = false;
+        while let Ok(msg) = rx.try_recv() {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&msg)
+                && v["type"] == "credentials"
+                && v["seat"].is_null()
+            {
+                ok = true;
+            }
+        }
+        ok
+    };
+    assert!(saw_cred_clear(&mut rx1));
+    assert!(saw_cred_clear(&mut rx2));
+
+    // 3. Another player claims seat 0 with private cards; revoked tab2 receives redacted state and cannot draw.
+    handle_text(&st.tabletop, &pool, &room_id, "p-bob", &tx_spec, r#"{"type":"claim_seat","seat":0,"name":"Bob"}"#).await;
+    let loaded = load_deck_for_seat(
+        &pool,
+        None,
+        &DeckSource { raw_list: Some("10 Sol Ring\n".into()), ..Default::default() },
+        false,
+    )
+    .await
+    .unwrap();
+    {
+        let mut rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get_mut(&room_id).unwrap();
+        room.seats[0].load_deck(loaded, SeatMode::Digital, &mut room.next_instance_id);
+        // Attach a second tab for Bob before broadcasting so both tabs start bound to Seat 0.
+        let (tx_bob2, mut _rx_bob2) = mpsc::channel(16);
+        room.peers.push(PeerConn {
+            peer_id: "p-bob2".into(),
+            user_id: None,
+            display_name: "Bob2".into(),
+            role: PeerRole::Player { seat: Some(0) },
+            has_video: false,
+            has_audio: false,
+            video_seq: 0,
+            tx: tx_bob2,
+        });
+        room.broadcast_state();
+    }
+    let mut tab2_saw_hand = false;
+    while let Ok(msg) = rx2.try_recv() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&msg)
+            && v["type"] == "state"
+            && v["room"]["seats"][0].get("hand").is_some_and(|h| !h.is_null())
+        {
+            tab2_saw_hand = true;
+        }
+    }
+    assert!(!tab2_saw_hand, "revoked sibling tab must never receive the new occupant's private hand");
+
+    let before_hand = st.tabletop.rooms.lock().unwrap().get(&room_id).unwrap().seats[0].hand.len();
+    handle_text(&st.tabletop, &pool, &room_id, "p-tab2", &tx2, r#"{"type":"draw","count":2}"#).await;
+    assert_eq!(
+        st.tabletop.rooms.lock().unwrap().get(&room_id).unwrap().seats[0].hand.len(),
+        before_hand
+    );
+
+    // 4. Switching seats via ClaimSeat also demotes sibling tabs still attached to the previous seat.
+    handle_text(&st.tabletop, &pool, &room_id, "p-bob", &tx_spec, r#"{"type":"claim_seat","seat":1,"name":"Bob"}"#).await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&room_id).unwrap();
+        assert!(!room.seats[0].claimed);
+        assert!(room.seats[1].claimed);
+        assert_eq!(
+            room.peers.iter().find(|p| p.peer_id == "p-bob").unwrap().role,
+            PeerRole::Player { seat: Some(1) }
+        );
+        assert_eq!(
+            room.peers.iter().find(|p| p.peer_id == "p-bob2").unwrap().role,
+            PeerRole::Player { seat: None }
+        );
+    }
+}

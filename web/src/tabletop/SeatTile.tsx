@@ -190,6 +190,15 @@ export function SeatTile({
           {isActive && <StatusPill tone="good">Turn</StatusPill>}
           {seat.poison > 0 && <StatusPill tone="warn">{seat.poison} poison</StatusPill>}
           {seat.commander_tax > 0 && <StatusPill tone="neutral">+{seat.commander_tax} tax</StatusPill>}
+          {seat.top_revealed && seat.top_card && (
+            <Button
+              size="small"
+              aria-label={`Inspect revealed top card ${seat.top_card.name}`}
+              onClick={() => onSelectCard(seat.top_card!)}
+            >
+              Top: {seat.top_card.name}
+            </Button>
+          )}
         </div>
 
         <div className="tt-row">
@@ -385,6 +394,25 @@ export function SeatTile({
 
             <div className="tt-bf-area">
               <div className="tt-bf-grid">
+                {seat.top_revealed && seat.top_card && (
+                  <div key="revealed-top" className="tt-bf-card">
+                    <Button
+                      className="tt-bf-card-btn"
+                      aria-label={`Revealed top card: ${seat.top_card.name}`}
+                      onClick={() => onSelectCard(seat.top_card!)}
+                    >
+                      <CardImage
+                        src={seat.top_card.image_small ?? seat.top_card.image_normal}
+                        name={seat.top_card.name}
+                        className="tt-bf-img"
+                      />
+                    </Button>
+                    <div className="tt-bf-badges">
+                      <span className="small dim">Top</span>
+                    </div>
+                  </div>
+                )}
+
                 {seat.command_zone.map((inst) => (
                   <div key={`cmd-${inst.id}`} className="tt-bf-card">
                     <Button className="tt-bf-card-btn" onClick={() => onSelectCard(inst.card)}>

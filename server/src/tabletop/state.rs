@@ -676,6 +676,36 @@ impl Room {
         }
     }
 
+    /// Find the next claimed seat strictly after `from` (wrapping around), or `Some((from, true))`
+    /// when `from` is the sole claimed seat, or `None` when no seat is claimed.
+    pub fn next_claimed_seat(&self, from: usize) -> Option<(usize, bool)> {
+        let n = self.seats.len();
+        if n == 0 {
+            return None;
+        }
+        let start = if from < n { from } else { 0 };
+        for offset in 1..=n {
+            let cand = (start + offset) % n;
+            if self.seats[cand].claimed {
+                let wrapped = cand <= start;
+                return Some((cand, wrapped));
+            }
+        }
+        None
+    }
+
+    pub fn first_claimed_seat(&self) -> usize {
+        self.seats.iter().position(|s| s.claimed).unwrap_or(0)
+    }
+
+    pub fn ensure_active_seat_claimed(&mut self) {
+        if !self.seats.get(self.active_seat).is_some_and(|s| s.claimed) {
+            self.active_seat = self
+                .next_claimed_seat(self.active_seat)
+                .map_or(0, |(idx, _)| idx);
+        }
+    }
+
     pub fn claim_seat(
         &mut self,
         wanted: Option<usize>,

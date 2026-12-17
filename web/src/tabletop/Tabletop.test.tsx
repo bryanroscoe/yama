@@ -147,4 +147,90 @@ describe("Tabletop UI and session links", () => {
     expect(readerHtml).toContain("Sol Ring");
     expect(readerHtml).toContain("Mark Tedin");
   });
+
+  it("renders a revealed top card in both digital mat and header for opponents and spectators", () => {
+    const seatWithTop: SeatView = {
+      seat: 1,
+      claimed: true,
+      name: "Bob",
+      mode: "digital",
+      life: 40,
+      poison: 0,
+      commander_tax: 0,
+      commander_damage: {},
+      eliminated: false,
+      camera_rotated: false,
+      markers: [],
+      deck_name: "Sol Ring Test",
+      commander_names: [],
+      color_identity: "",
+      has_deck: true,
+      library_count: 85,
+      hand_count: 6,
+      top_revealed: true,
+      top_card: {
+        oracle_id: "o-top",
+        name: "Sensei's Divining Top",
+        mana_cost: "{1}",
+        cmc: 1,
+        type_line: "Artifact",
+        oracle_text: "{1}: Look at the top three cards of your library.",
+        colors: "",
+        color_identity: "",
+        power: null,
+        toughness: null,
+        loyalty: null,
+        layout: "normal",
+        image_normal: null,
+        image_small: "https://cards.scryfall.io/small/top.jpg",
+        image_art_crop: null,
+        back_image_normal: null,
+        artist: "Michael Sutfin",
+      },
+      command_zone: [],
+      battlefield: [],
+      graveyard: [],
+      exile: [],
+      mulligans: 0,
+      phone_camera_connected: false,
+    };
+
+    const opponentDigitalHtml = renderWithRouter(
+      <SeatTile
+        seat={seatWithTop}
+        isMine={false}
+        isActive={false}
+        canClaim={false}
+        hasAudio={false}
+        audioStream={undefined}
+        videoStream={undefined}
+        isMuted={false}
+        spotlightQuad={null}
+        ping={undefined}
+        onToggleMute={() => {}}
+        onClaim={() => {}}
+        onLifeDelta={() => {}}
+        onCounterDelta={() => {}}
+        onVideoClick={() => {}}
+        onOpenPhoneQr={() => {}}
+        onToggleWebcam={() => {}}
+        webcamOn={false}
+        onToggleRotate={() => {}}
+        onToggleMode={() => {}}
+        onOpenDeckPicker={() => {}}
+        onRemoveMarker={() => {}}
+        onSelectCard={() => {}}
+        onTapCard={() => {}}
+        onCardCounter={() => {}}
+        onMoveCard={() => {}}
+        onFlipCard={() => {}}
+        onDraw={() => {}}
+        onUntapAll={() => {}}
+        onOpenZone={() => {}}
+        onOpenTokenDialog={() => {}}
+      />,
+    );
+    expect(opponentDigitalHtml).toContain("Top: Sensei&#x27;s Divining Top");
+    expect(opponentDigitalHtml).toContain("Revealed top card: Sensei&#x27;s Divining Top");
+  });
 });
