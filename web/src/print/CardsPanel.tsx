@@ -320,7 +320,13 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
         <b>{card.name}</b>
         {card.backName && (
           <span className="small dim">
-            Back face: {card.backName} ({project.settings.dfcBacks === "beside" ? "prints as 2nd card" : "prints on back"})
+            Back face: {card.backName} (
+            {project.settings.dfcBacks === "beside"
+              ? "prints as 2nd card"
+              : project.settings.dfcBacks === "both"
+                ? "1 sleeve copy + 1 two-sided"
+                : "prints on back"}
+            )
           </span>
         )}
         <span className="small dim pp-line-facts">

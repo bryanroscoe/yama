@@ -227,4 +227,51 @@ describe("SheetPreview WYSIWYG parity with PDF", () => {
     // Clip width = 31.5 + 2 = 33.5 mm; scaled 75 mm image at 0.5× = 37.5 mm (NOT 31.5 + 12 = 43.5 mm).
     expect(parseFloat(halfImg.style.width)).toBeCloseTo((37.5 / 33.5) * 100, 1);
   });
+
+  it("distinguishes sleeve copy and two-sided copy slots when dfcBacks is both", async () => {
+    const CLEARWATER = "1ZwreKwoYqGBbg6n62SjI3f7lnQIvGysK";
+    const MURKWATER = "1mdv3M47st4RZbCW5PpRFtI_P046EVlKm";
+    const p: PrintProject = {
+      v: 1,
+      name: "Both mode",
+      cards: [
+        {
+          id: "pw1",
+          name: "Clearwater Pathway // Murkwater Pathway",
+          count: 1,
+          backName: "Murkwater Pathway",
+          front: { src: "mpc", id: CLEARWATER, dpi: 1200 },
+          back: { src: "mpc", id: MURKWATER, dpi: 1200 },
+        },
+      ],
+      back: { src: "yama", id: "magic-back", picked: true },
+      settings: scmLetter({ dfcBacks: "both", dfcOwnSheet: false }),
+    };
+    const placed = paginate(p.cards, p.settings, grid(p.settings))[0]!;
+    expect(placed).toHaveLength(2);
+    const picked: string[] = [];
+    await render(
+      <SheetPreview
+        project={p}
+        placed={placed}
+        side="back"
+        sheet={0}
+        total={1}
+        onPick={(_card, face) => picked.push(face)}
+        label="Both mode backs"
+        made="2026-12-17"
+      />,
+    );
+    const slots = [...host.querySelectorAll<HTMLButtonElement>("button.pp-slot")];
+    expect(slots).toHaveLength(2);
+    expect(slots[0]!.title).toContain("sleeve copy");
+    expect(slots[0]!.getAttribute("aria-label")).toContain("sleeve copy");
+    expect(slots[1]!.title).toContain("Murkwater Pathway");
+    expect(slots[1]!.getAttribute("aria-label")).toContain("Murkwater Pathway");
+    await act(async () => {
+      slots[0]!.click();
+      slots[1]!.click();
+    });
+    expect(picked).toEqual(["cardBack", "back"]);
+  });
 });

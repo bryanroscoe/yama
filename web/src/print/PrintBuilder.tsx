@@ -8,7 +8,9 @@ import {
   cleanSettings,
   feedGuide,
   feedWords,
+  formatPageRange,
   grid,
+  isTwoSidedDfc,
   paginate,
   printProblem,
   settingForBack,
@@ -320,6 +322,13 @@ function Builder({ id }: { id: string }) {
   const placed = pages[page] ?? [];
   const totalCopies = project.cards.reduce((n, c) => n + c.count, 0);
   const dfcCopies = project.cards.reduce((n, c) => n + (c.backName ? c.count : 0), 0);
+  const twoSidedSheetIndices: number[] = [];
+  for (let idx = 0; idx < pages.length; idx++) {
+    if (pages[idx]!.some((pl) => isTwoSidedDfc(pl, s))) twoSidedSheetIndices.push(idx);
+  }
+  const currentTwoSided = placed.filter((pl) => isTwoSidedDfc(pl, s)).length;
+  const currentSleeve = placed.filter((pl) => !!pl.sleeveCopy).length;
+  const allTwoSidedOnSheet = placed.length > 0 && currentTwoSided === placed.length;
   const portraitPdf = turnedToPortrait(g, s);
   const sheetRatio = portraitPdf ? g.pageH / g.pageW : g.pageW / g.pageH;
   const guide = !g.problem ? feedGuide(g, s, `PAGE ${2 * Math.max(1, pages.length)}: ${feedWords(s)}`) : null;
@@ -423,6 +432,37 @@ function Builder({ id }: { id: string }) {
         {pages.length > 1 && <Pager label="Sheets" page={page + 1} pages={pages.length} onPrevious={page > 0 ? () => setSheet(page - 1) : undefined} onNext={page < pages.length - 1 ? () => setSheet(page + 1) : undefined} />}
       </div>
       {side === "back" && guide && <p className="small dim pp-sheet-cue">{guide.headline}</p>}
+      {dfcCopies > 0 && s.dfcBacks !== "beside" && (
+        <div className="pp-sheet-dfc-bar small">
+          {allTwoSidedOnSheet ? (
+            <span>
+              <StatusPill tone="good">Two-sided sheet</StatusPill>{" "}
+              {currentTwoSided === 1 ? "1 card prints its back face on the back." : `All ${currentTwoSided} cards print their back faces on the back.`}
+            </span>
+          ) : currentTwoSided > 0 ? (
+            <>
+              <span>
+                <StatusPill>Two-sided</StatusPill> {currentTwoSided} of {placed.length} {placed.length === 1 ? "card prints" : "cards print"} a back face on the back
+                {currentSleeve > 0 ? ` (${currentSleeve} sleeve ${currentSleeve === 1 ? "copy uses" : "copies use"} regular back)` : ""}.
+              </span>
+              {!s.dfcOwnSheet && (
+                <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...x, dfcOwnSheet: true }), "dfcOwnSheet")}>
+                  Move to own sheet
+                </Button>
+              )}
+            </>
+          ) : twoSidedSheetIndices.length > 0 ? (
+            <>
+              <span className="dim">
+                Regular backs only on this sheet{currentSleeve > 0 ? ` (includes ${currentSleeve} sleeve ${currentSleeve === 1 ? "copy" : "copies"})` : ""}.
+              </span>
+              <Button size="small" variant="quiet" onClick={() => setSheet(twoSidedSheetIndices[0]!)}>
+                Two-sided {twoSidedSheetIndices.length === 1 ? `sheet (${twoSidedSheetIndices[0]! + 1})` : `sheets (${formatPageRange(twoSidedSheetIndices)})`}
+              </Button>
+            </>
+          ) : null}
+        </div>
+      )}
       {printProblem(g, side === "front" ? "fronts" : "backs") ? (
         <div className="pp-page-stage">
           <EmptyState variant="boxed">{printProblem(g, side === "front" ? "fronts" : "backs")}</EmptyState>
@@ -542,6 +582,9 @@ function Builder({ id }: { id: string }) {
             <ActionBar>
               <Button size="small" variant="primary" onClick={() => set((x) => ({ ...x, dfcBacks: "behind" }), "dfcBacks")}>
                 Print two-sided (1 card)
+              </Button>
+              <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...x, dfcBacks: "both", dfcOwnSheet: true }), "dfcBacks")}>
+                Sleeve + two-sided (own sheet)
               </Button>
             </ActionBar>
           </div>

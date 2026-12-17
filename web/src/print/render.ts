@@ -698,8 +698,8 @@ export function calibrationPdf(s: PrintSettings): Blob {
 const fileSafe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, "").trim() || "card";
 
 /**
- * Every card line's picture with the sheet's bleed as one ZIP, numbered in print order: its front,
- * its back face or own back beside it ("012 Name - back.jpg"), and the card back first.
+ * Every card line's source picture with the sheet's bleed as one ZIP, numbered in card order: its
+ * front, its back face or own back beside it ("012 Name - back.jpg"), and the card back first.
  */
 export async function buildZip(p: PrintProject, opts: { signal?: AbortSignal; onProgress?: (p: Progress) => void; backs?: boolean } = {}): Promise<Blob> {
   const s = p.settings;

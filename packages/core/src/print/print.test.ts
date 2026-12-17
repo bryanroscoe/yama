@@ -12,11 +12,13 @@ import {
   cutTemplateSvg,
   DEFAULT_SETTINGS,
   detectBleedPx,
+  formatPageRange,
   frontCell,
   frontFaceName,
   grid,
   guideLines,
   imagesNeeded,
+  isTwoSidedDfc,
   jpegInfo,
   layoutWarnings,
   missingFaces,
@@ -106,10 +108,12 @@ describe("the grid", () => {
     expect(grid(settings({ offsetX: 4 })).problem).toBeNull();
     expect(grid(settings({ backOffsetY: -10 })).problem).toBeNull();
     expect(grid(settings({ backOffsetY: -10 })).backProblem).toMatch(/backs run off/);
-    // New and legacy projects default to two-sided double-faced cards ("behind"); an explicit "beside" survives so already-printed fronts stay aligned.
+    // New and legacy projects default to two-sided double-faced cards ("behind"); explicit "beside", "both", and dfcOwnSheet survive.
     expect(cleanProject({ settings: { page: "a4" } }).settings.dfcBacks).toBe("behind");
     expect(cleanProject({}).settings.dfcBacks).toBe("behind");
+    expect(cleanProject({}).settings.dfcOwnSheet).toBe(false);
     expect(cleanProject({ settings: { dfcBacks: "beside" } }).settings.dfcBacks).toBe("beside");
+    expect(cleanProject({ settings: { dfcBacks: "both", dfcOwnSheet: true } }).settings).toMatchObject({ dfcBacks: "both", dfcOwnSheet: true });
     // A profile's id (32 letters and digits) survives, so the print log names the profile used.
     expect(cleanProject({ settings: { profileId: "0123456789abcdef0123456789abcdef" } }).settings.profileId).toBe("0123456789abcdef0123456789abcdef");
   });
@@ -138,13 +142,14 @@ describe("sheet slots", () => {
     const slots = (o: Record<string, unknown>) => {
       const s = cleanSettings(o);
       const g = grid(s);
-      return [g.cols, g.rows, g.perPage - s.skip.filter((i) => i < g.perPage).length, s.dfcBacks === "beside"];
+      return [g.cols, g.rows, g.perPage - s.skip.filter((i) => i < g.perPage).length, s.dfcBacks, s.dfcOwnSheet];
     };
-    expect(slots({})).toEqual([3, 3, 9, false]);
-    expect(slots({ page: "a4", bleed: 1.5, skip: [4, 4, 40] })).toEqual([3, 3, 8, false]);
-    expect(slots({ page: "letter", landscape: true, bleed: 0, dfcBacks: "beside" })).toEqual([4, 2, 8, true]);
-    expect(slots({ columns: 2, rows: 5, dfcBacks: "behind" })).toEqual([2, 5, 10, false]);
-    expect(slots({ page: "custom", pageW: 100, pageH: 100, dfcBacks: "nonsense" })).toEqual([1, 1, 1, false]);
+    expect(slots({})).toEqual([3, 3, 9, "behind", false]);
+    expect(slots({ page: "a4", bleed: 1.5, skip: [4, 4, 40] })).toEqual([3, 3, 8, "behind", false]);
+    expect(slots({ page: "letter", landscape: true, bleed: 0, dfcBacks: "beside" })).toEqual([4, 2, 8, "beside", false]);
+    expect(slots({ page: "letter", landscape: true, bleed: 0, dfcBacks: "both", dfcOwnSheet: true })).toEqual([4, 2, 8, "both", true]);
+    expect(slots({ columns: 2, rows: 5, dfcBacks: "behind", dfcOwnSheet: true })).toEqual([2, 5, 10, "behind", true]);
+    expect(slots({ page: "custom", pageW: 100, pageH: 100, dfcBacks: "nonsense" })).toEqual([1, 1, 1, "behind", false]);
   });
 });
 
@@ -300,6 +305,67 @@ describe("the PDF", () => {
     const turnedProj: PrintProject = { ...proj, settings: { ...proj.settings, landscape: true, flip: "long" } };
     const turnedBacks = sheetPages(turnedProj, "backs", (ref) => ({ key: (ref as { id: string }).id[0]!, extent: { l: 1, t: 2, r: 3, b: 4 } }), undefined, undefined, allPaired);
     expect(turnedBacks[0]!.ops.filter((o) => o.op === "image").every((o) => o.op === "image" && o.turn)).toBe(true);
+  });
+
+  it("prints Sleeve + two-sided (dfcBacks: both) and moves double-faced cards to their own sheets (dfcOwnSheet)", () => {
+    const pathway = card("Clearwater Pathway // Murkwater Pathway", 1, {
+      id: "pw1",
+      front: { src: "mpc", id: "f".repeat(25) },
+      backName: "Murkwater Pathway",
+      back: { src: "mpc", id: "m".repeat(25) },
+    });
+    const ring = card("Sol Ring", 2, { id: "sr1", front: { src: "mpc", id: "s".repeat(25) } });
+
+    // `both` without dfcOwnSheet: sleeve copy (normal card back) + two-sided copy (back face) stay inline in print order.
+    const bothInline: PrintProject = { ...p, cards: [ring, pathway], settings: { ...p.settings, dfcBacks: "both", dfcOwnSheet: false } };
+    const inlinePages = paginate(bothInline.cards, bothInline.settings);
+    expect(inlinePages).toHaveLength(1);
+    expect(inlinePages[0]!.map((pl) => [pl.card.id, !!pl.sleeveCopy, isTwoSidedDfc(pl, bothInline.settings)])).toEqual([
+      ["sr1", false, false],
+      ["sr1", false, false],
+      ["pw1", true, false],
+      ["pw1", false, true],
+    ]);
+    // Unique placedKey distinguishes sleeve copy from two-sided copy.
+    expect(new Set(inlinePages[0]!.map(placedKey)).size).toBe(4);
+    expect(inlinePages[0]!.map((pl) => (pictureAt(bothInline, pl, "back") as { id: string }).id[0])).toEqual(["c", "c", "c", "m"]);
+    expect(inlinePages[0]!.map((pl) => nameAt(bothInline, pl, "back"))).toEqual(["Sol Ring", "Sol Ring", "Clearwater Pathway // Murkwater Pathway", "Murkwater Pathway"]);
+
+    // `both` WITH dfcOwnSheet: Sheet 1 gets single-faced + sleeve copy (all uniform regular backs); Sheet 2 gets two-sided copy alone.
+    const bothOwn: PrintProject = { ...bothInline, settings: { ...bothInline.settings, dfcOwnSheet: true } };
+    const bothOwnPages = paginate(bothOwn.cards, bothOwn.settings);
+    expect(bothOwnPages).toHaveLength(2);
+    expect(bothOwnPages[0]!.map((pl) => [pl.card.id, !!pl.sleeveCopy])).toEqual([
+      ["sr1", false],
+      ["sr1", false],
+      ["pw1", true],
+    ]);
+    expect(bothOwnPages[0]!.every((pl) => (pictureAt(bothOwn, pl, "back") as { id: string }).id[0] === "c")).toBe(true);
+    expect(bothOwnPages[1]!.map((pl) => [pl.card.id, isTwoSidedDfc(pl, bothOwn.settings)])).toEqual([["pw1", true]]);
+    expect((pictureAt(bothOwn, bothOwnPages[1]![0]!, "back") as { id: string }).id[0]).toBe("m");
+    // Missing DFC back face blocks Sheet 2 backs, not Sheet 1 regular backs.
+    const missingBackBoth: PrintProject = { ...bothOwn, cards: [ring, { ...pathway, back: null }] };
+    expect(missingFaces(missingBackBoth, "backs", [0])).toEqual([]);
+    expect(missingFaces(missingBackBoth, "backs", [1])).toEqual(["Murkwater Pathway"]);
+    // Dedicated two-sided sheet label carries "(two-sided)".
+    const renderedOwn = sheetPages(bothOwn, "duplex", (ref) => ({ key: (ref as { id: string }).id[0]!, extent: { l: 0, t: 0, r: 0, b: 0 } }), undefined, "2026-12-17");
+    const sheet2FrontLabel = renderedOwn[2]!.ops.find((o) => o.op === "text" && o.text.includes("sheet 2 of 2"));
+    const sheet2BackLabel = renderedOwn[3]!.ops.find((o) => o.op === "text" && o.text.includes("sheet 2 of 2"));
+    expect(sheet2FrontLabel && sheet2FrontLabel.op === "text" && sheet2FrontLabel.text).toContain("fronts (two-sided)");
+    expect(sheet2BackLabel && sheet2BackLabel.op === "text" && sheet2BackLabel.text).toContain("backs (two-sided)");
+
+    // `behind` WITH dfcOwnSheet: single-faced on Sheet 1, two-sided DFCs on Sheet 2.
+    const behindOwnPages = paginate([ring, pathway], { ...p.settings, dfcBacks: "behind", dfcOwnSheet: true });
+    expect(behindOwnPages.map((pg) => pg.map((pl) => pl.card.id))).toEqual([["sr1", "sr1"], ["pw1"]]);
+
+    // Edge cases: DFC-only project with `behind` + dfcOwnSheet produces no empty Sheet 1; exact full regular sheet produces no blank sheet between.
+    expect(paginate([pathway], { ...p.settings, dfcBacks: "behind", dfcOwnSheet: true })).toHaveLength(1);
+    expect(paginate([card("Sol Ring", 9), pathway], { ...p.settings, dfcBacks: "behind", dfcOwnSheet: true })).toHaveLength(2);
+    expect(paginate([ring], { ...p.settings, dfcBacks: "behind", dfcOwnSheet: true })).toHaveLength(1);
+
+    // Compact page range formatting helper.
+    expect(formatPageRange([0, 1, 2, 4, 6, 7])).toBe("1-3, 5, 7-8");
+    expect(formatPageRange([8])).toBe("9");
   });
 
   it("turns the backs half way round when the printer mirrors rows", () => {

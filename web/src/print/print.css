@@ -1539,3 +1539,37 @@ button.pp-picker-current {
 .pp-export-back-preview .pp-page {
   max-width: min(100%, 300px);
 }
+
+.pp-sheet-dfc-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  padding: var(--s-1) var(--s-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-tile);
+  background: var(--raised);
+}
+
+.pp-range-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+}
+
+.pp-dfc-guide {
+  display: grid;
+  gap: var(--s-1);
+}
+
+.pp-dfc-guide p {
+  margin: 0;
+}
+
+.pp-dfc-steps {
+  margin: var(--s-1) 0 0;
+  padding-left: 1.25em;
+  display: grid;
+  gap: var(--s-1);
+}

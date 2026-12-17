@@ -233,10 +233,32 @@ export interface Placed {
   slot: number;
   /** Which face fills the slot's front: a double-faced card's back face gets a slot of its own when it prints beside its front. */
   face: "front" | "back";
+  /** True for the normal-backed sleeve copy emitted alongside the two-sided copy when `dfcBacks === "both"`. */
+  sleeveCopy?: boolean;
 }
 
 /** Whether a card's back face prints beside its front, in a slot of its own. */
 export const backFaceBeside = (card: PrintCard, s: Pick<PrintSettings, "dfcBacks">) => !!card.backName && s.dfcBacks === "beside";
+
+/** Whether a placed slot prints a double-faced card's own back face behind its front. */
+export const isTwoSidedDfc = (pl: Pick<Placed, "card" | "face" | "sleeveCopy">, s: Pick<PrintSettings, "dfcBacks">) =>
+  !!pl.card.backName && pl.face === "front" && !pl.sleeveCopy && s.dfcBacks !== "beside";
+
+/** Format 0-based sheet indices as a compact 1-based range string (e.g. [0, 1, 2, 4] -> "1-3, 5"). */
+export function formatPageRange(pages: number[]): string {
+  const unique = [...new Set(pages)].sort((a, b) => a - b);
+  const parts: string[] = [];
+  for (let i = 0; i < unique.length; ) {
+    const start = unique[i]!;
+    let end = start;
+    while (i + 1 < unique.length && unique[i + 1] === end + 1) {
+      end = unique[++i]!;
+    }
+    parts.push(start === end ? String(start + 1) : `${start + 1}-${end + 1}`);
+    i++;
+  }
+  return parts.join(", ");
+}
 
 /** The project's copies, page by page, in print order, past the slots left empty. */
 export function paginate(cards: PrintCard[], s: PrintSettings, g: Grid = grid(s)): Placed[][] {
@@ -245,15 +267,50 @@ export function paginate(cards: PrintCard[], s: PrintSettings, g: Grid = grid(s)
   if (!slots.length) return [];
   const pages: Placed[][] = [];
   let at = 0;
-  const place = (card: PrintCard, copy: number, face: Placed["face"]) => {
+  const place = (card: PrintCard, copy: number, face: Placed["face"], sleeveCopy?: boolean) => {
     if (at % slots.length === 0) pages.push([]);
-    pages[pages.length - 1]!.push({ card, copy, slot: slots[at % slots.length]!, face });
+    const entry: Placed = sleeveCopy
+      ? { card, copy, slot: slots[at % slots.length]!, face, sleeveCopy: true }
+      : { card, copy, slot: slots[at % slots.length]!, face };
+    pages[pages.length - 1]!.push(entry);
     at++;
   };
-  for (const card of sorted(cards, s.sort)) {
+  const startNewSheet = () => {
+    if (at % slots.length !== 0) at += slots.length - (at % slots.length);
+  };
+  const ordered = sorted(cards, s.sort);
+  if (!s.dfcOwnSheet) {
+    for (const card of ordered) {
+      for (let copy = 0; copy < card.count; copy++) {
+        if (card.backName && s.dfcBacks === "both") {
+          place(card, copy, "front", true);
+          place(card, copy, "front");
+        } else {
+          place(card, copy, "front");
+          if (backFaceBeside(card, s)) place(card, copy, "back");
+        }
+      }
+    }
+    return pages;
+  }
+  // `dfcOwnSheet`: regular-backed cards first, then a fresh sheet for double-faced cards.
+  // In "both" mode, each double-faced card's normal-backed sleeve copy stays on the regular
+  // sheets (keeping every card there uniformly backed), and the true two-sided copies move to
+  // their own dedicated sheet(s) at the end.
+  const dfcCards = ordered.filter((c) => !!c.backName);
+  for (const card of ordered) {
+    if (card.backName && s.dfcBacks !== "both") continue;
     for (let copy = 0; copy < card.count; copy++) {
-      place(card, copy, "front");
-      if (backFaceBeside(card, s)) place(card, copy, "back");
+      place(card, copy, "front", !!card.backName);
+    }
+  }
+  if (dfcCards.length) {
+    if (at > 0) startNewSheet();
+    for (const card of dfcCards) {
+      for (let copy = 0; copy < card.count; copy++) {
+        place(card, copy, "front");
+        if (backFaceBeside(card, s)) place(card, copy, "back");
+      }
     }
   }
   return pages;
