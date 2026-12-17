@@ -137,6 +137,8 @@ async fn hidden_information_is_redacted_per_seat_and_face_down() {
     let pool = crate::db::test_pool().await;
     seed_card(&pool, "o-cmd", "Kraum, Ludevic's Opus", "Legendary Creature", "normal").await;
     seed_card(&pool, "o-secret", "Force of Will", "Instant", "normal").await;
+    seed_card(&pool, "o-land", "Island", "Basic Land — Island", "normal").await;
+    let land_snap = super::cards::lookup_card_snap(&pool, "o-land").await.unwrap();
     let (alice, _) = user(&pool, "alice@example.com").await;
     let deck_id = crate::decks::create_deck_with_cards(
         &pool,
@@ -164,30 +166,52 @@ async fn hidden_information_is_redacted_per_seat_and_face_down() {
     assert_eq!(room.seats[0].hand.len(), 7);
     assert_eq!(room.seats[0].library.len(), 5);
 
-    // Put one card from Seat 0's hand face-down onto the battlefield.
+    // Put both a non-land and a basic land from Seat 0's hand face-down onto the battlefield without explicit coordinates.
     let inst_id = room.seats[0].hand[0].id;
+    let land_id = room.next_instance_id;
+    room.next_instance_id += 1;
+    room.seats[0].hand.push(super::state::CardInstance {
+        id: land_id,
+        card: land_snap,
+        is_token: false,
+    });
     room.seats[0]
-        .move_card(inst_id, Zone::Hand, Zone::Battlefield, false, Some(0.5), Some(0.5), Some(true))
+        .move_card(inst_id, Zone::Hand, Zone::Battlefield, false, None, None, Some(true))
+        .unwrap();
+    room.seats[0]
+        .move_card(land_id, Zone::Hand, Zone::Battlefield, false, None, None, Some(true))
         .unwrap();
 
-    // Seat 0 sees their own hand and the real face-down card.
+    // Seat 0 sees their own hand and the real face-down cards.
     let view0 = room.view_for(Some(0));
     assert_eq!(view0.seats[0].hand.as_ref().unwrap().len(), 6);
     assert_eq!(view0.seats[0].battlefield[0].card.name, "Force of Will");
+    assert_eq!(view0.seats[0].battlefield[1].card.name, "Island");
     assert!(!view0.seats[0].battlefield[0].hidden);
 
-    // Seat 1 and spectators NEVER see Seat 0's hand or face-down card identity.
+    // Seat 1 and spectators NEVER see Seat 0's hand, face-down identity, or land-specific default row.
     for viewer in [Some(1), None] {
         let view = room.view_for(viewer);
         assert!(view.seats[0].hand.is_none());
         assert_eq!(view.seats[0].hand_count, 6);
         assert_eq!(view.seats[0].library_count, 5);
-        assert_eq!(view.seats[0].battlefield[0].card, CardSnap::face_down_redacted());
-        assert!(view.seats[0].battlefield[0].hidden);
+        assert_eq!(view.seats[0].battlefield.len(), 2);
+        for bf in &view.seats[0].battlefield {
+            assert_eq!(bf.card, CardSnap::face_down_redacted());
+            assert!(bf.hidden);
+            assert!(!bf.transformed);
+            assert!(!bf.is_token);
+            assert!(
+                (bf.y - 0.30).abs() < 1e-6,
+                "face-down card must use type-independent creature row 0.30, got {}",
+                bf.y
+            );
+        }
         let serialized = serde_json::to_string(&view).unwrap();
         assert!(!serialized.contains(&room.seats[0].seat_token));
         assert!(!serialized.contains(&room.seats[0].cam_token));
         assert!(!serialized.contains("Force of Will"));
+        assert!(!serialized.contains("Island"));
     }
 }
 

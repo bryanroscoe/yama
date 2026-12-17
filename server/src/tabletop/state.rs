@@ -492,9 +492,11 @@ impl SeatState {
             Zone::Exile => self.exile.insert(0, inst),
             Zone::Command => self.command_zone.push(inst),
             Zone::Battlefield => {
+                let next_face_down =
+                    face_down.unwrap_or(if from == Zone::Battlefield { was_face_down } else { false });
                 let idx = self.battlefield.len();
                 let default_x = 0.14 + ((idx % 6) as f32) * 0.14;
-                let is_land = inst.card.type_line.to_ascii_lowercase().contains("land");
+                let is_land = !next_face_down && inst.card.type_line.to_ascii_lowercase().contains("land");
                 let default_y = if is_land { 0.72 } else { 0.30 + (((idx / 6) % 2) as f32) * 0.18 };
                 self.battlefield.push(BattlefieldCard {
                     id: inst.id,
@@ -503,8 +505,8 @@ impl SeatState {
                     x: x.unwrap_or(default_x).clamp(0.05, 0.95),
                     y: y.unwrap_or(default_y).clamp(0.06, 0.94),
                     tapped: if from == Zone::Battlefield { was_tapped } else { false },
-                    face_down: face_down.unwrap_or(if from == Zone::Battlefield { was_face_down } else { false }),
-                    transformed: if from == Zone::Battlefield { was_transformed } else { false },
+                    face_down: next_face_down,
+                    transformed: if from == Zone::Battlefield && !next_face_down { was_transformed } else { false },
                     counters: 0,
                     note: None,
                 });
@@ -550,13 +552,13 @@ impl SeatState {
                 BattlefieldCardView {
                     id: bf.id,
                     card: if hidden { CardSnap::face_down_redacted() } else { bf.card.clone() },
-                    is_token: bf.is_token,
+                    is_token: if hidden { false } else { bf.is_token },
                     x: bf.x,
                     y: bf.y,
                     tapped: bf.tapped,
                     face_down: bf.face_down,
                     hidden,
-                    transformed: bf.transformed,
+                    transformed: if hidden { false } else { bf.transformed },
                     counters: bf.counters,
                     note: if hidden { None } else { bf.note.clone() },
                 }

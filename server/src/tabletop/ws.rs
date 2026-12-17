@@ -1292,8 +1292,13 @@ async fn handle_command(
             if let Some(bf) = seat.battlefield.iter_mut().find(|c| c.id == instance_id) {
                 if let Some(fd) = face_down {
                     bf.face_down = fd;
+                    if fd {
+                        bf.transformed = false;
+                    }
                 }
-                if let Some(tr) = transformed {
+                if let Some(tr) = transformed
+                    && !bf.face_down
+                {
                     bf.transformed = tr;
                 }
                 room.broadcast_state();
