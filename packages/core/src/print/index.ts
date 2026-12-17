@@ -16,3 +16,4 @@ export * from "./studio3";
 export * from "./calibration";
 export * from "./frontScan";
 export * from "./custom";
+export * from "./reprint";

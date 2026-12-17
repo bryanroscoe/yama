@@ -905,3 +905,39 @@ async fn migration_0127_preserves_beside_on_legacy_empty_settings_dfc_projects()
     assert_eq!(read_dfc_beside("explicit-behind").await, (Some("behind".into()), false));
     assert_eq!(read_dfc_beside("empty-single").await, (None, false));
 }
+
+#[tokio::test]
+async fn keeps_reprint_marks_privately_and_counts_them_in_list() {
+    let (app, pool) = testutil::app().await;
+    let (_, token) = testutil::user(&pool, "reprints@example.com").await;
+
+    let mut d = doc();
+    d["cards"][0]["reprint"] = json!(2);
+    d["cards"][0]["reprintPart"] = json!("front"); // ignored on non-DFC
+    d["cards"][1]["reprint"] = json!(1);
+    d["cards"][1]["reprintPart"] = json!("two_sided");
+    d["cards"][2]["reprint"] = json!(0); // dropped
+
+    let (s, saved) = put(&app, &token, PID, json!({"name": "Reprint Deck", "doc": d, "version": 0})).await;
+    assert_eq!(s, StatusCode::OK, "{saved}");
+    assert_eq!(saved["copies"], 7, "reprint marks do not alter deck copy totals");
+    assert_eq!(saved["doc"]["cards"][0]["reprint"], json!(2));
+    assert!(saved["doc"]["cards"][0].get("reprintPart").is_none());
+    assert_eq!(saved["doc"]["cards"][1]["reprint"], json!(1));
+    assert_eq!(saved["doc"]["cards"][1]["reprintPart"], json!("two_sided"));
+    assert!(saved["doc"]["cards"][2].get("reprint").is_none());
+
+    // Project list summarizes total reprint copies.
+    let (_, listed) = testutil::send(&app, Method::GET, "/api/print/projects", Some(&token), None).await;
+    assert_eq!(listed["projects"][0]["reprints"], json!(3));
+
+    // Shared link never leaks private reprint marks.
+    let (_, shared) = share_req(&app, &token, json!({"visibility": "link"})).await;
+    let link = shared["share_token"].as_str().unwrap();
+    let (s, seen) = testutil::send(&app, Method::GET, &format!("/api/public/print/{link}"), None, None).await;
+    assert_eq!(s, StatusCode::OK, "{seen}");
+    for c in seen["doc"]["cards"].as_array().unwrap() {
+        assert!(c.get("reprint").is_none(), "shared project leaked reprint: {c}");
+        assert!(c.get("reprintPart").is_none(), "shared project leaked reprintPart: {c}");
+    }
+}

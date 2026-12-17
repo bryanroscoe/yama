@@ -113,6 +113,8 @@ export function SheetPreview({
   backPage,
   frontPage,
   onPick,
+  onToggleReprint,
+  markedKeys,
   label,
   size = "small",
   made,
@@ -130,6 +132,10 @@ export function SheetPreview({
   frontPage?: number;
   /** A slot pressed: which of the card's pictures it shows ("cardBack": the project's card back). */
   onPick?: (card: PrintCard, face: "front" | "back" | "cardBack") => void;
+  /** When picking cards to reprint directly on the sheet, pressing a slot toggles it instead of opening the art picker. */
+  onToggleReprint?: (pl: Placed) => void;
+  /** Placed slot keys (`placedKey`) currently marked to reprint, shown with a corner badge. */
+  markedKeys?: ReadonlySet<string>;
   label: string;
   /** "large" when the sheet is zoomed in: the larger previews, so the cards stay sharp. */
   size?: "small" | "large";
@@ -262,13 +268,32 @@ export function SheetPreview({
                 <PrintImage image={face} size={size} name={side === "back" && !face ? "Card back" : name} className={`pp-slot-img${turned ? " is-turned" : ""}`} style={img} />
               );
             const key = placedKey(pl);
+            const marked = !!markedKeys?.has(key);
+            const slotClass = `pp-slot${marked ? " is-reprint" : ""}${onToggleReprint ? " is-picking" : ""}`;
+            const badge = marked ? (
+              <span className="pp-slot-badge" aria-hidden="true">
+                Reprint
+              </span>
+            ) : null;
+            if (onToggleReprint) {
+              const partNote = pl.sleeveCopy ? " (sleeve copy)" : isTwoSidedDfc(pl, s) ? " (two-sided)" : "";
+              const toggleLabel = `${marked ? "Unmark" : "Mark"} ${name}${partNote} for reprint`;
+              return (
+                <Button key={key} className={slotClass} style={style} aria-pressed={marked} onClick={() => onToggleReprint(pl)} title={toggleLabel} aria-label={toggleLabel}>
+                  {picture}
+                  {badge}
+                </Button>
+              );
+            }
             return onPick ? (
-              <Button key={key} className="pp-slot" style={style} onClick={() => onPick(pl.card, which)} title={slotTitle} aria-label={slotTitle}>
+              <Button key={key} className={slotClass} style={style} onClick={() => onPick(pl.card, which)} title={slotTitle} aria-label={slotTitle}>
                 {picture}
+                {badge}
               </Button>
             ) : (
-              <span key={key} className="pp-slot" style={style}>
+              <span key={key} className={slotClass} style={style}>
                 {picture}
+                {badge}
               </span>
             );
           })}

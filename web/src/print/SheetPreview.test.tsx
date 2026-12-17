@@ -274,4 +274,55 @@ describe("SheetPreview WYSIWYG parity with PDF", () => {
     });
     expect(picked).toEqual(["cardBack", "back"]);
   });
+
+  it("shows Reprint badges on marked slots and toggles reprint selection when onToggleReprint is set", async () => {
+    const p: PrintProject = {
+      v: 1,
+      name: "Reprint pick",
+      cards: [
+        {
+          id: "pw1",
+          name: "Clearwater Pathway // Murkwater Pathway",
+          count: 1,
+          backName: "Murkwater Pathway",
+          front: { src: "mpc", id: "1ZwreKwoYqGBbg6n62SjI3f7lnQIvGysK", dpi: 1200 },
+          back: { src: "mpc", id: "1mdv3M47st4RZbCW5PpRFtI_P046EVlKm", dpi: 1200 },
+        },
+      ],
+      back: { src: "yama", id: "magic-back", picked: true },
+      settings: scmLetter({ dfcBacks: "both", dfcOwnSheet: false }),
+    };
+    const placed = paginate(p.cards, p.settings, grid(p.settings))[0]!;
+    const toggled: string[] = [];
+    await render(
+      <SheetPreview
+        project={p}
+        placed={placed}
+        side="front"
+        sheet={0}
+        total={1}
+        markedKeys={new Set([placedKey(placed[0]!)])}
+        onToggleReprint={(pl) => toggled.push(placedKey(pl))}
+        label="Reprint pick sheet"
+        made="2026-12-17"
+      />,
+    );
+    const slots = [...host.querySelectorAll<HTMLButtonElement>("button.pp-slot")];
+    expect(slots).toHaveLength(2);
+    expect(slots[0]!.classList.contains("is-reprint")).toBe(true);
+    expect(slots[0]!.getAttribute("aria-pressed")).toBe("true");
+    expect(slots[0]!.getAttribute("aria-label")).toContain("Unmark");
+    expect(slots[0]!.getAttribute("aria-label")).toContain("sleeve copy");
+    expect(slots[1]!.classList.contains("is-reprint")).toBe(false);
+    expect(slots[1]!.getAttribute("aria-pressed")).toBe("false");
+    expect(slots[1]!.getAttribute("aria-label")).toContain("Mark");
+    expect(slots[1]!.getAttribute("aria-label")).toContain("two-sided");
+    expect(host.querySelectorAll(".pp-slot-badge")).toHaveLength(1);
+
+    await act(async () => {
+      slots[0]!.click();
+      slots[1]!.click();
+    });
+    expect(toggled).toEqual([placedKey(placed[0]!), placedKey(placed[1]!)]);
+  });
 });

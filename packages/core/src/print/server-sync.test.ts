@@ -1,7 +1,7 @@
 // Lists the server keeps in step with packages/core: read from its Rust source.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { CUSTOM_COLORS, CUSTOM_FONT_STYLES, CUSTOM_FRAMES, CUSTOM_RARITIES, DEFAULT_SETTINGS, ODD_TAGS, ODD_WORDS, YAMA_PICTURES } from "./index";
+import { CUSTOM_COLORS, CUSTOM_FONT_STYLES, CUSTOM_FRAMES, CUSTOM_RARITIES, DEFAULT_SETTINGS, ODD_TAGS, ODD_WORDS, REPRINT_PARTS, YAMA_PICTURES } from "./index";
 
 const rust = (file: string) => readFileSync(new URL(`../../../../server/src/${file}`, import.meta.url), "utf8");
 const list = (source: string, name: string) => {
@@ -22,6 +22,10 @@ describe("the server's copies", () => {
 
   it("keeps built-in Yama picture ids in step", () => {
     expect(list(rust("print.rs"), "YAMA_PICTURES")).toEqual(Object.keys(YAMA_PICTURES));
+  });
+
+  it("keeps reprint part values in step", () => {
+    expect(list(rust("print.rs"), "REPRINT_PARTS")).toEqual([...REPRINT_PARTS]);
   });
 
   it("keeps custom card frame, color, rarity and font lists in step", () => {

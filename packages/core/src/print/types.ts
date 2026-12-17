@@ -121,6 +121,10 @@ export type UploadRef = Extract<ImageRef, { src: "upload" }>;
 export type YamaRef = Extract<ImageRef, { src: "yama" }>;
 export type CustomRef = Extract<ImageRef, { src: "custom" }>;
 
+/** Optional part of a double-faced card to reprint in `"both"` (Sleeve + two-sided) or `"beside"` (Split faces) mode. */
+export const REPRINT_PARTS = ["front", "back", "two_sided"] as const;
+export type ReprintPart = (typeof REPRINT_PARTS)[number];
+
 /** One card line of a project: a card, how many copies, and the image for each face. */
 export interface PrintCard {
   /** The line's own id (made by the client), so edits and the picker find it. */
@@ -146,6 +150,10 @@ export interface PrintCard {
   type?: string;
   mv?: number;
   colors?: string;
+  /** Copies marked to reprint (1 to MAX_COPIES; omitted when none). Keeps the full project's sheets unchanged. */
+  reprint?: number;
+  /** For double-faced cards in `"both"` or `"beside"` mode, optionally reprint only one part (`front`, `back`, or `two_sided`). */
+  reprintPart?: ReprintPart;
 }
 
 export const PAGE_SIZES = {
@@ -674,6 +682,12 @@ export function cleanCard(v: unknown): PrintCard | null {
   if (typeof o.type === "string") card.type = o.type.slice(0, 200);
   if (typeof o.mv === "number" && Number.isFinite(o.mv)) card.mv = o.mv;
   if (typeof o.colors === "string") card.colors = o.colors.replace(/[^WUBRGC]/g, "").slice(0, 6);
+  if (typeof o.reprint === "number" && Number.isInteger(o.reprint) && o.reprint >= 1) {
+    card.reprint = Math.min(MAX_COPIES, o.reprint);
+    if (card.backName && REPRINT_PARTS.includes(o.reprintPart as ReprintPart)) {
+      card.reprintPart = o.reprintPart as ReprintPart;
+    }
+  }
   return card;
 }
 

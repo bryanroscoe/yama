@@ -5,17 +5,26 @@ import { fmtDate } from "@yama/core";
 import type { MpcImage } from "@yama/core/plan";
 import {
   backsTurned,
+  buildReprint,
   cleanSettings,
+  clearReprints,
   feedGuide,
   feedWords,
   formatPageRange,
   grid,
+  isPlacedReprint,
+  isSheetMarkedReprint,
   isTwoSidedDfc,
+  markSheetReprint,
   paginate,
+  placedKey,
   printProblem,
+  reprintCounts,
   settingForBack,
+  togglePlacedReprint,
   turnedToPortrait,
   type ImageRef,
+  type Placed,
   type PrintCard,
   type PrintProject,
   type PrintSettings,
@@ -106,8 +115,11 @@ function Builder({ id }: { id: string }) {
   const ed = useProjectEditor(id);
   const [side, setSide] = useState<"front" | "back">("front");
   const [sheet, setSheet] = useState(0);
+  const [reprintSheet, setReprintSheet] = useState(0);
+  const [sheetView, setSheetView] = useState<"all" | "reprint">("all");
+  const [pickReprint, setPickReprint] = useState(false);
   const [picking, setPicking] = useState<Target | null>(null);
-  const [exporting, setExporting] = useState(false);
+  const [exporting, setExporting] = useState<false | "all" | "reprint">(false);
   const [sharing, setSharing] = useState(false);
   const [batching, setBatching] = useState(false);
   const [panels, setPanels] = useState<Panels>(storedPanels);
@@ -320,18 +332,30 @@ function Builder({ id }: { id: string }) {
   const pages = paginate(project.cards, s, g);
   const page = Math.min(sheet, Math.max(0, pages.length - 1));
   const placed = pages[page] ?? [];
+  const reprintSummary = reprintCounts(project);
+  const reprint = reprintSummary.slots > 0 ? buildReprint(project) : null;
+  const reprintPages = reprint ? paginate(reprint.project.cards, reprint.project.settings, g) : [];
+  const activeSheetView = sheetView === "reprint" && reprint ? "reprint" : "all";
+  const activePages = activeSheetView === "reprint" ? reprintPages : pages;
+  const activePage = Math.min(activeSheetView === "reprint" ? reprintSheet : page, Math.max(0, activePages.length - 1));
+  const activePlaced = activePages[activePage] ?? [];
+  const activeSettings = activeSheetView === "reprint" && reprint ? reprint.project.settings : s;
+  const setActivePage = (n: number) => (activeSheetView === "reprint" ? setReprintSheet(n) : setSheet(n));
+  const markedOnSheet =
+    activeSheetView === "all" && reprintSummary.slots > 0 ? new Set(placed.filter((pl) => isPlacedReprint(pl, s)).map(placedKey)) : undefined;
+  const sheetAllMarked = activeSheetView === "all" && isSheetMarkedReprint(placed, s);
   const totalCopies = project.cards.reduce((n, c) => n + c.count, 0);
   const dfcCopies = project.cards.reduce((n, c) => n + (c.backName ? c.count : 0), 0);
   const twoSidedSheetIndices: number[] = [];
-  for (let idx = 0; idx < pages.length; idx++) {
-    if (pages[idx]!.some((pl) => isTwoSidedDfc(pl, s))) twoSidedSheetIndices.push(idx);
+  for (let idx = 0; idx < activePages.length; idx++) {
+    if (activePages[idx]!.some((pl) => isTwoSidedDfc(pl, activeSettings))) twoSidedSheetIndices.push(idx);
   }
-  const currentTwoSided = placed.filter((pl) => isTwoSidedDfc(pl, s)).length;
-  const currentSleeve = placed.filter((pl) => !!pl.sleeveCopy).length;
-  const allTwoSidedOnSheet = placed.length > 0 && currentTwoSided === placed.length;
+  const currentTwoSided = activePlaced.filter((pl) => isTwoSidedDfc(pl, activeSettings)).length;
+  const currentSleeve = activePlaced.filter((pl) => !!pl.sleeveCopy).length;
+  const allTwoSidedOnSheet = activePlaced.length > 0 && currentTwoSided === activePlaced.length;
   const portraitPdf = turnedToPortrait(g, s);
   const sheetRatio = portraitPdf ? g.pageH / g.pageW : g.pageW / g.pageH;
-  const guide = !g.problem ? feedGuide(g, s, `PAGE ${2 * Math.max(1, pages.length)}: ${feedWords(s)}`) : null;
+  const guide = !g.problem ? feedGuide(g, s, `PAGE ${2 * Math.max(1, activePages.length)}: ${feedWords(s)}`) : null;
   const set = (f: (x: PrintSettings) => PrintSettings, group?: string) => ed.change((p) => ({ ...p, settings: cleanSettings(f(p.settings)) }), group ?? null);
   const hasUploads =
     project.cards.some((c) => c.front?.src === "upload" || c.front?.src === "custom" || c.back?.src === "upload" || c.back?.src === "custom") ||
@@ -381,6 +405,15 @@ function Builder({ id }: { id: string }) {
   };
   // On the backs: a double-faced card's back face, a card's own back, or else the card back.
   const onPickSheet = (card: PrintCard, face: "front" | "back" | "cardBack") => (face === "cardBack" ? setPicking({ kind: "back", current: project.back }) : onPick(card, face));
+  const onPickReprintSheet = (card: PrintCard, face: "front" | "back" | "cardBack") => {
+    if (face === "cardBack") return setPicking({ kind: "back", current: project.back });
+    const src = reprint?.sources.get(card.id);
+    const orig = project.cards.find((c) => c.id === (src?.cardId ?? card.id));
+    if (!orig) return;
+    onPick(orig, src?.frontIsBack && face === "front" ? "back" : face);
+  };
+  const onToggleSheetReprint = (pl: Placed) =>
+    ed.change((p) => ({ ...p, cards: p.cards.map((c) => (c.id === pl.card.id ? togglePlacedReprint(c, pl, p.settings) : c)) }));
 
   const cardsBody = (
     <div className="pp-panel-body pp-cards-body">
@@ -405,7 +438,7 @@ function Builder({ id }: { id: string }) {
           {!!backError && <ErrorText error={backError} small />}
         </span>
       </div>
-      <CardsPanel project={project} change={ed.change} onPick={onPick} />
+      <CardsPanel project={project} change={ed.change} onPick={onPick} onPrintReprints={() => setExporting("reprint")} />
     </div>
   );
 
@@ -428,11 +461,94 @@ function Builder({ id }: { id: string }) {
             </HelpPopover>
           )}
         </span>
+        {reprint && (
+          <Segmented
+            label="Sheet view"
+            value={activeSheetView}
+            options={[
+              ["all", `All (${pages.length})`],
+              ["reprint", `Reprints (${reprintPages.length})`],
+            ]}
+            onChange={(v) => {
+              setSheetView(v);
+              if (v === "reprint") setPickReprint(false);
+            }}
+            compact
+          />
+        )}
+        {activeSheetView === "all" && project.cards.length > 0 && (
+          <Button
+            size="small"
+            variant={pickReprint ? "outline" : "quiet"}
+            aria-pressed={pickReprint}
+            onClick={() => setPickReprint((v) => !v)}
+            title="Click cards on the sheet to mark or unmark them for reprint"
+          >
+            {pickReprint ? "Picking reprints" : "Pick to reprint"}
+          </Button>
+        )}
         <Segmented label="Zoom" value={sheetZoom} options={SHEET_ZOOMS} onChange={setSheetZoom} compact />
-        {pages.length > 1 && <Pager label="Sheets" page={page + 1} pages={pages.length} onPrevious={page > 0 ? () => setSheet(page - 1) : undefined} onNext={page < pages.length - 1 ? () => setSheet(page + 1) : undefined} />}
+        {activePages.length > 1 && (
+          <Pager
+            label="Sheets"
+            page={activePage + 1}
+            pages={activePages.length}
+            onPrevious={activePage > 0 ? () => setActivePage(activePage - 1) : undefined}
+            onNext={activePage < activePages.length - 1 ? () => setActivePage(activePage + 1) : undefined}
+          />
+        )}
       </div>
+      {activeSheetView === "all" && pickReprint && (
+        <div className="pp-sheet-reprint-bar small">
+          <span>
+            <StatusPill tone="warn">Pick to reprint</StatusPill> Click cards on this sheet to mark them for reprint
+            {reprintSummary.slots > 0 ? ` (${reprintSummary.slots} marked)` : ""}.
+          </span>
+          <ActionBar>
+            <Button
+              size="small"
+              variant="quiet"
+              disabled={!placed.length || sheetAllMarked}
+              onClick={() => ed.change((p) => ({ ...p, cards: markSheetReprint(p.cards, placed, p.settings) }))}
+            >
+              {sheetAllMarked ? "Whole sheet marked" : "Mark whole sheet"}
+            </Button>
+            {reprint && (
+              <Button
+                size="small"
+                variant="quiet"
+                onClick={() => {
+                  setPickReprint(false);
+                  setSheetView("reprint");
+                }}
+              >
+                Preview reprints
+              </Button>
+            )}
+            <Button size="small" variant="quiet" onClick={() => setPickReprint(false)}>
+              Done
+            </Button>
+          </ActionBar>
+        </div>
+      )}
+      {activeSheetView === "reprint" && reprint && (
+        <div className="pp-sheet-reprint-bar small">
+          <span>
+            <StatusPill tone="warn">Reprint sheets</StatusPill> {reprintSummary.slots} {reprintSummary.slots === 1 ? "card" : "cards"} packed onto {reprintPages.length}{" "}
+            {reprintPages.length === 1 ? "sheet" : "sheets"} (original sheets unchanged).
+          </span>
+          <ActionBar>
+            <Button size="small" variant="primary" onClick={() => setExporting("reprint")}>
+              Print reprints
+            </Button>
+            <Button size="small" variant="quiet" onClick={() => ed.change((p) => ({ ...p, cards: clearReprints(p.cards) }))}>
+              Clear
+            </Button>
+          </ActionBar>
+        </div>
+      )}
       {side === "back" && guide && <p className="small dim pp-sheet-cue">{guide.headline}</p>}
-      {dfcCopies > 0 && s.dfcBacks !== "beside" && (
+      {dfcCopies > 0 && s.dfcBacks !== "beside" && (allTwoSidedOnSheet || currentTwoSided > 0 || twoSidedSheetIndices.length > 0) && (
         <div className="pp-sheet-dfc-bar small">
           {allTwoSidedOnSheet ? (
             <span>
@@ -442,7 +558,7 @@ function Builder({ id }: { id: string }) {
           ) : currentTwoSided > 0 ? (
             <>
               <span>
-                <StatusPill>Two-sided</StatusPill> {currentTwoSided} of {placed.length} {placed.length === 1 ? "card prints" : "cards print"} a back face on the back
+                <StatusPill>Two-sided</StatusPill> {currentTwoSided} of {activePlaced.length} {activePlaced.length === 1 ? "card prints" : "cards print"} a back face on the back
                 {currentSleeve > 0 ? ` (${currentSleeve} sleeve ${currentSleeve === 1 ? "copy uses" : "copies use"} regular back)` : ""}.
               </span>
               {!s.dfcOwnSheet && (
@@ -456,7 +572,7 @@ function Builder({ id }: { id: string }) {
               <span className="dim">
                 Regular backs only on this sheet{currentSleeve > 0 ? ` (includes ${currentSleeve} sleeve ${currentSleeve === 1 ? "copy" : "copies"})` : ""}.
               </span>
-              <Button size="small" variant="quiet" onClick={() => setSheet(twoSidedSheetIndices[0]!)}>
+              <Button size="small" variant="quiet" onClick={() => setActivePage(twoSidedSheetIndices[0]!)}>
                 Two-sided {twoSidedSheetIndices.length === 1 ? `sheet (${twoSidedSheetIndices[0]! + 1})` : `sheets (${formatPageRange(twoSidedSheetIndices)})`}
               </Button>
             </>
@@ -470,14 +586,16 @@ function Builder({ id }: { id: string }) {
       ) : (
         <div className={["pp-page-stage", sheetZoom > 1 && "is-zoomed"].filter(Boolean).join(" ")}>
           <SheetPreview
-            project={project}
-            placed={placed}
+            project={activeSheetView === "reprint" && reprint ? reprint.project : project}
+            placed={activePlaced}
             side={side}
-            sheet={page}
-            total={Math.max(1, pages.length)}
-            onPick={onPickSheet}
+            sheet={activePage}
+            total={Math.max(1, activePages.length)}
+            onPick={activeSheetView === "reprint" ? onPickReprintSheet : pickReprint ? undefined : onPickSheet}
+            onToggleReprint={activeSheetView === "all" && pickReprint ? onToggleSheetReprint : undefined}
+            markedKeys={markedOnSheet}
             size={sheetZoom > 1 ? "large" : "small"}
-            label={`Sheet ${page + 1} of ${Math.max(1, pages.length)}, ${side === "front" ? "fronts" : "backs, as they print"}`}
+            label={`${activeSheetView === "reprint" ? "Reprint sheet" : "Sheet"} ${activePage + 1} of ${Math.max(1, activePages.length)}, ${side === "front" ? "fronts" : "backs, as they print"}`}
           />
         </div>
       )}
@@ -547,7 +665,12 @@ function Builder({ id }: { id: string }) {
               </Button>
               {(status.data?.status ?? ed.head.status) === "done" && <Button onClick={() => setBatching(true)}>Add to collection</Button>}
               <Button onClick={() => setSharing(true)}>Share</Button>
-              <Button variant="primary" disabled={!project.cards.length} onClick={() => setExporting(true)}>
+              {reprintSummary.slots > 0 && (
+                <Button variant="primary" onClick={() => setExporting("reprint")}>
+                  Print reprints ({reprintSummary.slots})
+                </Button>
+              )}
+              <Button variant={reprintSummary.slots > 0 ? "outline" : "primary"} disabled={!project.cards.length} onClick={() => setExporting("all")}>
                 Print
               </Button>
             </ActionBar>
@@ -683,7 +806,7 @@ function Builder({ id }: { id: string }) {
 
       {picking && <ArtPicker target={picking} onPick={pick} onClose={() => setPicking(null)} settings={s} />}
       {lookBack && project.back && <ZoomDialog image={project.back} name="Card back" onClose={() => setLookBack(false)} />}
-      {exporting && <ExportDialog project={project} projectId={id} onClose={() => setExporting(false)} />}
+      {exporting && <ExportDialog project={project} projectId={id} initialScope={exporting} onChange={ed.change} onClose={() => setExporting(false)} />}
       {batching && <BatchDialog projectId={id} version={ed.version()} saved={ed.save === "saved"} onClose={() => setBatching(false)} />}
       {sharing && <ShareDialog head={ed.head} hasUploads={hasUploads} onClose={() => setSharing(false)} saveNow={ed.saveNow} version={ed.version} />}
       <footer className="small dim pp-credit">

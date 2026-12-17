@@ -97,6 +97,8 @@ pub const YAMA_PICTURES: &[&str] = &[
     "celestial-weave-tile",
     "dark-leather-tile",
 ];
+/// Double-faced card reprint parts (types.ts `REPRINT_PARTS`; server-sync.test.ts keeps them in step).
+pub const REPRINT_PARTS: &[&str] = &["front", "back", "two_sided"];
 
 pub(crate) fn is_drive_id(s: &str) -> bool {
     (20..=80).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -267,6 +269,14 @@ fn clean_card(v: &Value, at: usize) -> AppResult<Value> {
     if let Some(c) = o.get("colors").and_then(Value::as_str) {
         let c: String = c.chars().filter(|ch| "WUBRGC".contains(*ch)).take(6).collect();
         out.insert("colors".into(), json!(c));
+    }
+    if let Some(r) = o.get("reprint").and_then(Value::as_i64).filter(|r| *r >= 1) {
+        out.insert("reprint".into(), json!(r.min(MAX_COPIES)));
+        if out.contains_key("backName")
+            && let Some(part) = o.get("reprintPart").and_then(Value::as_str).filter(|p| REPRINT_PARTS.contains(p))
+        {
+            out.insert("reprintPart".into(), json!(part));
+        }
     }
     Ok(Value::Object(out))
 }
@@ -470,6 +480,7 @@ struct ListRow {
     created_at: String,
     updated_at: String,
     lines: i64,
+    reprints: i64,
     cover: Option<String>,
     printed: i64,
     last_printed: Option<String>,
@@ -481,6 +492,8 @@ pub async fn list(pool: &SqlitePool, owner: &str) -> AppResult<Vec<Value>> {
     let rows: Vec<ListRow> = sqlx::query_as(
         "SELECT p.id, p.name, p.copies, p.version, p.visibility, p.share_token, p.deck_id, p.status, p.done_at, p.created_at, p.updated_at,
                 COALESCE(json_array_length(p.doc, '$.cards'), 0) AS lines,
+                COALESCE((SELECT SUM(CASE WHEN json_type(value, '$.reprint') = 'integer' AND json_extract(value, '$.reprint') > 0 THEN json_extract(value, '$.reprint') ELSE 0 END)
+                          FROM json_each(p.doc, '$.cards')), 0) AS reprints,
                 (SELECT json_object('name', json_extract(value, '$.name'), 'front', json(json_extract(value, '$.front')))
                  FROM json_each(p.doc, '$.cards') WHERE json_type(value, '$.front') = 'object' ORDER BY key LIMIT 1) AS cover,
                 (SELECT COUNT(*) FROM print_log l WHERE l.owner_id = p.owner_id AND l.project_id = p.id AND l.mode != 'alignment') AS printed,
@@ -497,7 +510,7 @@ pub async fn list(pool: &SqlitePool, owner: &str) -> AppResult<Vec<Value>> {
                 "id": r.id, "name": r.name, "copies": r.copies, "version": r.version, "visibility": r.visibility,
                 "share_token": r.share_token, "deck_id": r.deck_id, "status": r.status, "done_at": r.done_at,
                 "created_at": r.created_at, "updated_at": r.updated_at,
-                "lines": r.lines, "cover": r.cover.and_then(|c| serde_json::from_str::<Value>(&c).ok()).unwrap_or(Value::Null),
+                "lines": r.lines, "reprints": r.reprints, "cover": r.cover.and_then(|c| serde_json::from_str::<Value>(&c).ok()).unwrap_or(Value::Null),
                 "printed": r.printed, "last_printed": r.last_printed,
             })
         })
@@ -852,6 +865,11 @@ pub async fn shared(pool: &SqlitePool, token: &str) -> AppResult<Value> {
     };
     if let Some(cards) = doc["cards"].as_array_mut() {
         for c in cards {
+            // Private reprint progress belongs only to the owner and never leaks on shared links.
+            if let Some(o) = c.as_object_mut() {
+                o.remove("reprint");
+                o.remove("reprintPart");
+            }
             // A card named after an uploaded file, or a standalone custom card with no official
             // oracleId, may hold private text that should not leak through a shared project.
             let has_custom = c["front"]["src"] == "custom" || c["back"]["src"] == "custom";

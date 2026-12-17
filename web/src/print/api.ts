@@ -24,6 +24,7 @@ interface ProjectHead {
 /** A project in the list: no document, its first picture for the tile, and how often it was printed. */
 export interface ProjectRow extends ProjectHead {
   lines: number;
+  reprints?: number;
   cover: { name: string; front: ImageRef } | null;
   printed: number;
   last_printed: string | null;

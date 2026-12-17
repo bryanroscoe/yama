@@ -149,6 +149,15 @@ async fn log_lines(pool: &SqlitePool, owner: &str, project: Option<&str>, limit:
             _ => "fronts",
         };
         let _ = write!(out, "- {}: {} of \"{}\", {} sheets, {} cards", e["printed_at"].as_str().unwrap_or(""), mode, e["project_name"].as_str().unwrap_or(""), e["sheets"], e["cards"]);
+        if let Some(pages) = e["pages"].as_str().filter(|p| !p.is_empty()) {
+            if pages == "reprint" {
+                out.push_str(", reprint");
+            } else if let Some(rest) = pages.strip_prefix("reprint ") {
+                let _ = write!(out, ", reprint (sheets {rest})");
+            } else {
+                let _ = write!(out, ", sheets {pages}");
+            }
+        }
         if let Some(d) = e["dpi"].as_i64() {
             let _ = write!(out, ", {d} dpi");
         }
@@ -255,7 +264,36 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
         let _ = writeln!(out, "Low resolution (upscaled when printed): {}.", low.join(", "));
     }
     let back = card_back_words(&doc);
-    let _ = writeln!(out, "Card back: {back}.\nCards:");
+    let _ = writeln!(out, "Card back: {back}.");
+    let reprint_cards: Vec<(i64, String)> = cards
+        .iter()
+        .filter_map(|c| {
+            let n = c["reprint"].as_i64().filter(|n| *n >= 1)?;
+            let name = c["name"].as_str().unwrap_or("");
+            let part = match (c["backName"].as_str(), s["dfcBacks"].as_str().unwrap_or("behind"), c["reprintPart"].as_str()) {
+                (Some(_), "both", Some("front")) => " (sleeve only)",
+                (Some(_), "both", Some("two_sided")) => " (two-sided only)",
+                (Some(_), "beside", Some("front")) => " (front face only)",
+                (Some(_), "beside", Some("back")) => " (back face only)",
+                _ => "",
+            };
+            Some((n, if n > 1 { format!("{n} {name}{part}") } else { format!("{name}{part}") }))
+        })
+        .collect();
+    if !reprint_cards.is_empty() {
+        let total: i64 = reprint_cards.iter().map(|(n, _)| *n).sum();
+        let shown: Vec<&str> = reprint_cards.iter().take(20).map(|(_, s)| s.as_str()).collect();
+        let more = if reprint_cards.len() > 20 { format!(", and {} more", reprint_cards.len() - 20) } else { String::new() };
+        let _ = writeln!(
+            out,
+            "Marked for reprint: {total} {} in {} {} ({}{more}).",
+            if total == 1 { "copy" } else { "copies" },
+            reprint_cards.len(),
+            if reprint_cards.len() == 1 { "line" } else { "lines" },
+            shown.join(", ")
+        );
+    }
+    out.push_str("Cards:\n");
     for c in cards.iter().take(SHOW_LINES) {
         let _ = write!(out, "- {} {}: {}", c["count"], c["name"].as_str().unwrap_or(""), picture(&c["front"]));
         if let Some(b) = c["backName"].as_str() {
@@ -354,7 +392,12 @@ fn slots_used(sheet: &print::Sheet, cards: &[Value]) -> i64 {
 }
 
 /// The last sheet a print log entry printed: its page range's last ("1-8, 9"), else all its sheets.
+/// Selective card reprints ("reprint" / "reprint 1-2") pack a subset onto fresh sheets rather than
+/// printing sheet N of the full project, so they don't advance the full-project sheet watermark.
 fn last_sheet_printed(pages: Option<&str>, sheets: i64) -> i64 {
+    if pages.is_some_and(|p| p == "reprint" || p.starts_with("reprint ")) {
+        return 0;
+    }
     pages.and_then(|p| p.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<i64>().ok()).max()).unwrap_or(sheets)
 }
 
@@ -416,6 +459,9 @@ pub(super) async fn get(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         let _ = write!(out, "- \"{}\" (id {id}, version {}): {}, {} cards, {}", p["name"].as_str().unwrap_or(""), p["version"], status_word(p["status"].as_str().unwrap_or("")), p["copies"], visibility_word(p["visibility"].as_str().unwrap_or("")));
         if let Some(name) = deck_name(pool, &user.id, p["deck_id"].as_str()).await? {
             let _ = write!(out, ", from deck \"{name}\"");
+        }
+        if let Some(r) = p["reprints"].as_i64().filter(|r| *r > 0) {
+            let _ = write!(out, ", {r} marked to reprint");
         }
         match p["printed"].as_i64() {
             Some(n) if n > 0 => {
@@ -2126,6 +2172,42 @@ mod tests {
         assert!(err && !msg.contains("SECRET"), "{msg}");
         let (err, msg) = call(&app, &b_key, "save_print_profile", json!({"copy_from": "prof-base-01", "name": "Cloned"})).await;
         assert!(err && !msg.contains("SECRET"), "{msg}");
+    }
+
+    #[tokio::test]
+    async fn mcp_reports_reprints_and_ignores_reprint_pages_in_watermark() {
+        assert_eq!(super::last_sheet_printed(Some("reprint"), 2), 0);
+        assert_eq!(super::last_sheet_printed(Some("reprint 1-2"), 2), 0);
+        assert_eq!(super::last_sheet_printed(Some("1-5, 8"), 6), 8);
+
+        let (app, pool) = app().await;
+        let (owner, session) = power_user(&pool, "reprint-mcp@example.com").await;
+        let key = super::super::tests::key(&app, &session, Some("mcp")).await;
+        let (doc, copies) = crate::print::clean_doc(&json!({
+            "cards": [
+                {"id": "c1", "name": "Sol Ring", "count": 4, "reprint": 2, "front": null},
+                {"id": "c2", "name": "Clearwater Pathway // Murkwater Pathway", "backName": "Murkwater Pathway", "count": 1, "reprint": 1, "reprintPart": "front", "front": null, "back": null}
+            ],
+            "settings": {"dfcBacks": "both"}
+        }))
+        .unwrap();
+        crate::print::save(&pool, &owner, "proj-reprint-01", "Reprint Test", &doc, copies, crate::print::Base::New, None).await.unwrap();
+        crate::print::log::put(
+            &pool,
+            &owner,
+            "log-reprint-01",
+            &json!({"project_id": "proj-reprint-01", "mode": "fronts", "sheets": 1, "cards": 3, "pages": "reprint", "dpi": 1200}),
+        )
+        .await
+        .unwrap();
+
+        let (err, list_out) = call(&app, &key, "get_print_projects", json!({})).await;
+        assert!(!err && list_out.contains("3 marked to reprint"), "{list_out}");
+
+        let (err, detail_out) = call(&app, &key, "get_print_projects", json!({"project": "proj-reprint-01"})).await;
+        assert!(!err, "{detail_out}");
+        assert!(detail_out.contains("Marked for reprint: 3 copies in 2 lines (2 Sol Ring, Clearwater Pathway // Murkwater Pathway (sleeve only))."), "{detail_out}");
+        assert!(detail_out.contains(", reprint, 1200 dpi"), "{detail_out}");
     }
 
 }
