@@ -1932,6 +1932,111 @@ pub async fn add_to_collection(st: &AppState, user: &User, via: &Via, args: &Val
     stage(st, user, via, args, Staged { kind: "add_to_collection", summary, detail: String::new(), payload }).await
 }
 
+/// `record_print_batch`: a finished batch of a done print project, as proxies, staged (or with
+/// `dry_run`, only shown). Applying records it through print/batch.rs with the change's id as the
+/// batch id, so applying twice adds it once.
+pub async fn record_print_batch(st: &AppState, user: &User, via: &Via, args: &Value) -> AppResult<String> {
+    let pool = &st.pool;
+    let project = super::print::project_id(pool, &user.id, arg::text(args, "project")?).await?;
+    let sets = match args.get("sets").filter(|v| !v.is_null()) {
+        None => 1,
+        Some(v) => v.as_i64().ok_or_else(|| AppError::bad("sets: a whole number from 1 to 100"))?,
+    };
+    let version = match args.get("version").filter(|v| !v.is_null()) {
+        None => None,
+        Some(v) => Some(v.as_i64().ok_or_else(|| AppError::bad("version: a whole number"))?),
+    };
+    let place = match arg::opt_string(args, "container", 200)? {
+        Some(c) => Some(container(pool, &user.id, &c).await?).filter(|(id, _)| id != LOOSE),
+        None => None,
+    };
+    let credits = print_batch_credits(args)?;
+    let preview = crate::print::batch::preview(pool, &user.id, &project, sets, &credits, place.as_ref().map(|(id, _)| id.as_str())).await?;
+    if let Some(v) = version
+        && preview["version"].as_i64() != Some(v)
+    {
+        return Err(AppError::Conflict(format!("That project is at version {}, not {v}: it changed since it was read. Nothing was staged.", preview["version"])));
+    }
+    let name = preview["project_name"].as_str().unwrap_or("").to_string();
+    let where_ = place.as_ref().map(|(_, n)| n.clone()).unwrap_or_else(|| "the collection (not in a binder or box)".into());
+    let copies = preview["copies"].as_i64().unwrap_or(0);
+    let summary = format!("Add {copies} proxies from print project \"{name}\" ({sets} {}) to {where_}", if sets == 1 { "set" } else { "sets" });
+    let mut detail = String::new();
+    for l in preview["lines"].as_array().into_iter().flatten() {
+        let which = if l["exact"] == true { "the printing pictured" } else { "Yama's reference printing; the picture names none" };
+        let credited = match l["credited"].as_i64() {
+            Some(n) if n > 0 => format!("; {n} already in, not added again"),
+            _ => String::new(),
+        };
+        let _ = writeln!(detail, "{} {} ({} #{}, {which}{credited})", l["qty"], l["name"].as_str().unwrap_or(""), l["set"].as_str().unwrap_or("").to_uppercase(), l["number"].as_str().unwrap_or(""));
+    }
+    let skipped: Vec<String> = preview["skipped"].as_array().into_iter().flatten().map(|s| format!("{} {}", s["qty"], s["name"].as_str().unwrap_or(""))).collect();
+    if !skipped.is_empty() {
+        let _ = writeln!(detail, "Not recorded, as Yama knows no card for them: {}", skipped.join(", "));
+    }
+    let before = crate::print::batch::list(pool, &user.id, &project).await?;
+    let mut problems = Vec::new();
+    if preview["status"] != "done" {
+        problems.push(format!("Print project \"{name}\" isn't marked done: mark it done (update_print_project) once the batch is finished."));
+    }
+    if preview["lines"].as_array().is_none_or(|l| l.is_empty()) {
+        problems.push("None of its cards is a card Yama knows, so there is nothing to record.".to_string());
+    }
+    if !before.is_empty() && !arg::flag(args, "another", false)? {
+        let said: Vec<String> = before.iter().map(|b| format!("{}: {}", b["created_at"].as_str().unwrap_or(""), super::print::batch_words(b))).collect();
+        problems.push(format!("It already has batches recorded ({}). Stage another only when they say they finished another, with another=true.", said.join("; ")));
+    }
+    if arg::flag(args, "dry_run", false)? {
+        let mut out = format!("Would: {summary}.\n{detail}");
+        for p in &problems {
+            let _ = writeln!(out, "Before staging: {p}");
+        }
+        out.push_str("Nothing was staged.");
+        return Ok(out);
+    }
+    if let Some(p) = problems.into_iter().next() {
+        return Err(AppError::bad(format!("{p} Nothing was staged.")));
+    }
+    let payload = json!({
+        "project_id": project, "project_name": name, "version": preview["version"], "sets": sets, "seen": before.len(),
+        "container_id": place.as_ref().map(|(id, _)| id), "container": place.as_ref().map(|(_, n)| n),
+        "already_recorded": credits.iter().map(|c| json!({"card": c.name, "qty": c.qty})).collect::<Vec<_>>(),
+    });
+    stage(st, user, via, args, Staged { kind: "print_batch", summary, detail, payload }).await
+}
+
+/// `already_recorded`: [{card, qty}], copies of the batch they entered by hand already.
+fn print_batch_credits(args: &Value) -> AppResult<Vec<crate::print::batch::Credit>> {
+    let Some(list) = args.get("already_recorded").filter(|v| !v.is_null()) else { return Ok(Vec::new()) };
+    let list = list.as_array().filter(|l| l.len() <= 1000).ok_or_else(|| AppError::bad("already_recorded: a list of {card, qty}"))?;
+    list.iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let name = c["card"].as_str().map(str::trim).filter(|n| !n.is_empty() && n.chars().count() <= crate::print::MAX_NAME).ok_or_else(|| AppError::bad(format!("already_recorded[{i}].card: a card's name")))?;
+            let qty = c["qty"].as_i64().filter(|q| (1..=10_000).contains(q)).ok_or_else(|| AppError::bad(format!("already_recorded[{i}].qty: a whole number from 1")))?;
+            Ok(crate::print::batch::Credit { name: name.to_string(), qty })
+        })
+        .collect()
+}
+
+async fn apply_print_batch(st: &AppState, user: &User, change: &str, p: &Value) -> AppResult<Value> {
+    st.limits.collection_writes.check_user(user)?;
+    let (receipt, again) = crate::print::batch::record(
+        &st.pool,
+        &user.id,
+        p["project_id"].as_str().unwrap_or_default(),
+        change,
+        p["sets"].as_i64().unwrap_or(1),
+        p["container_id"].as_str(),
+        p["version"].as_i64(),
+        p["seen"].as_i64().unwrap_or(0),
+        &print_batch_credits(p)?,
+    )
+    .await?;
+    let said = if again { "Already done" } else { "Done" };
+    Ok(json!({"label": format!("{said}: {}", super::print::batch_words(&receipt)), "link": "/collection", "receipt": receipt["id"]}))
+}
+
 /// One row of the caller's collection that a move can take copies from.
 #[derive(sqlx::FromRow, Clone)]
 struct CopyRow {
@@ -3821,6 +3926,7 @@ pub(super) mod staging {
     pub const CANCEL_LAB_RUN: Staging = Staging { kind: "cancel_lab_run", apply: |st, user, _, p| Box::pin(apply_cancel(st, user, p)) };
     pub const ADD_TO_COLLECTION: Staging = Staging { kind: "add_to_collection", apply: |st, user, change, p| Box::pin(apply_collection(st, user, "add_to_collection", change.id, p)) };
     pub const MOVE_CARDS: Staging = Staging { kind: "move_cards", apply: |st, user, change, p| Box::pin(apply_collection(st, user, "move_cards", change.id, p)) };
+    pub const RECORD_PRINT_BATCH: Staging = Staging { kind: "print_batch", apply: |st, user, change, p| Box::pin(apply_print_batch(st, user, change.id, p)) };
     pub const SET_CONDITION: Staging = Staging { kind: "set_condition", apply: |st, user, change, p| Box::pin(apply_collection(st, user, "set_condition", change.id, p)) };
     pub const SET_SHOPPING_RULES: Staging = Staging { kind: "set_shopping_rules", apply: |st, user, _, p| Box::pin(apply_shopping_rules(st, user, p)) };
     pub const SET_STORE_PREFERENCE: Staging = Staging { kind: "set_store_preference", apply: |st, user, _, p| Box::pin(apply_store_preference(st, user, p)) };

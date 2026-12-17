@@ -21,6 +21,7 @@
 //!   refused (409) instead of overwriting newer work. A project's id is made by the client, so a
 //!   retried first save makes it once.
 
+pub mod batch;
 pub mod custom;
 pub mod log;
 pub mod profiles;
@@ -64,6 +65,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/print/projects/{id}", get(get_route).put(put_route).delete(delete_route))
         .route("/api/print/projects/{id}/share", post(share_route))
         .route("/api/print/projects/{id}/status", post(status_route))
+        .route("/api/print/projects/{id}/batches", get(batches_route).post(record_batch_route))
         .route("/api/print/defaults", get(get_defaults).put(put_defaults))
         .route("/api/print/resolve", post(resolve_route))
         .route("/api/print/printings/{oracle_id}", get(printings_route))
@@ -336,6 +338,54 @@ pub fn clean_doc(v: &Value) -> AppResult<(Value, i64)> {
     Ok((doc, copies))
 }
 
+/// A sheet as a project's settings lay it out: the grid, the slots it fills (past those left
+/// empty), and whether a double-faced card's back takes a slot of its own beside its front. Worked
+/// out as packages/core layout.ts `grid` and types.ts `cleanSettings` do (a test there and one here
+/// check the same cases).
+#[derive(Debug, PartialEq)]
+pub struct Sheet {
+    pub cols: i64,
+    pub rows: i64,
+    pub slots: i64,
+    pub dfc_beside: bool,
+}
+
+/// The page's margin each side, in mm (layout.ts `MARGIN`).
+const SHEET_MARGIN: f64 = 3.0;
+
+pub fn sheet(settings: &Value) -> Sheet {
+    let s = settings.as_object().cloned().unwrap_or_default();
+    let num = |k: &str, lo: f64, hi: f64, d: f64| s.get(k).and_then(Value::as_f64).filter(|v| v.is_finite()).map_or(d, |v| v.clamp(lo, hi));
+    let preset = |table: &[(&str, f64, f64)], k: &str, d: &str| -> Option<(f64, f64)> {
+        let name = s.get(k).and_then(Value::as_str).unwrap_or(d);
+        if name == "custom" { None } else { Some(table.iter().find(|(n, ..)| *n == name).or_else(|| table.iter().find(|(n, ..)| *n == d)).map(|(_, w, h)| (*w, *h)).unwrap_or((0.0, 0.0))) }
+    };
+    const PAGES: &[(&str, f64, f64)] = &[("letter", 215.9, 279.4), ("legal", 215.9, 355.6), ("tabloid", 279.4, 431.8), ("superb", 330.2, 482.6), ("a4", 210.0, 297.0), ("a3", 297.0, 420.0), ("archb", 304.8, 457.2)];
+    const CARDS: &[(&str, f64, f64)] = &[("standard", 63.0, 88.0), ("poker", 63.5, 88.9), ("japanese", 59.0, 86.0)];
+    let (pw, ph) = preset(PAGES, "page", "letter").unwrap_or_else(|| (num("pageW", 50.0, 1500.0, 215.9), num("pageH", 50.0, 1500.0, 279.4)));
+    let (cw, ch) = preset(CARDS, "card", "standard").unwrap_or_else(|| (num("cardW", 20.0, 300.0, 63.0), num("cardH", 20.0, 300.0, 88.0)));
+    let (short, long) = (pw.min(ph), pw.max(ph));
+    let (page_w, page_h) = if s.get("landscape") == Some(&Value::Bool(true)) { (long, short) } else { (short, long) };
+    let bleed = num("bleed", 0.0, 5.0, 1.0);
+    let (gap_x, gap_y) = (num("gapX", 0.0, 50.0, 0.0), num("gapY", 0.0, 50.0, 0.0));
+    let fit = |room: f64, cell: f64, gap: f64| ((room - 2.0 * SHEET_MARGIN + gap) / (cell + gap)).floor().max(0.0) as i64;
+    // A whole number, as JavaScript's Number.isInteger sees it (4.0 is 4).
+    let whole = |v: &Value| v.as_f64().filter(|n| n.fract() == 0.0).map(|n| n as i64);
+    let given = |k: &str| s.get(k).and_then(whole).filter(|n| (1..=20).contains(n));
+    let cols = given("columns").unwrap_or_else(|| fit(page_w, cw + 2.0 * bleed, gap_x));
+    let rows = given("rows").unwrap_or_else(|| fit(page_h, ch + 2.0 * bleed, gap_y));
+    let per = cols * rows;
+    let mut skipped: Vec<i64> = s.get("skip").and_then(Value::as_array).into_iter().flatten().filter_map(whole).filter(|i| (0..per).contains(i)).collect();
+    skipped.sort_unstable();
+    skipped.dedup();
+    // A project saved before back faces could go beside (7 Dec 2026) keeps them behind.
+    let dfc_beside = match s.get("dfcBacks") {
+        Some(v) => v.as_str() != Some("behind"),
+        None => s.is_empty(),
+    };
+    Sheet { cols, rows, slots: (per - skipped.len() as i64).max(0), dfc_beside }
+}
+
 fn clean_title(v: Option<&Value>) -> String {
     v.and_then(|n| text(n, MAX_TITLE)).unwrap_or_else(|| "Untitled proxies".into())
 }
@@ -495,6 +545,10 @@ pub enum Base {
     New,
     /// An edit of this version.
     Version(i64),
+    /// Cards added at the end of this version (the MCP's add_to_print_project): also refused when
+    /// the project was marked done or printed since the caller checked, when it had `logs` print
+    /// log entries (test sheets aside).
+    Append { version: i64, logs: i64 },
 }
 
 /// Save a project: make it, or replace its name and document. Returns it as stored.
@@ -509,6 +563,25 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let current: Option<(String, i64, String, String)> =
         sqlx::query_as("SELECT owner_id, version, name, doc FROM print_projects WHERE id = ?").bind(id).fetch_optional(&mut *tx).await?;
+    let base = match base {
+        Base::Append { version, logs } => {
+            let (status, now_logs): (String, i64) = sqlx::query_as(
+                "SELECT status, (SELECT COUNT(*) FROM print_log WHERE owner_id = ? AND project_id = ? AND mode != 'alignment') FROM print_projects WHERE id = ? AND owner_id = ?",
+            )
+            .bind(owner)
+            .bind(id)
+            .bind(id)
+            .bind(owner)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(AppError::NotFound("print project"))?;
+            if status != "in_progress" || now_logs != logs {
+                return Err(AppError::Conflict("This project was marked done or printed while the cards were being looked up. Nothing was added; read it again and decide again.".into()));
+            }
+            Base::Version(version)
+        }
+        b => b,
+    };
     match (current, base) {
         (Some((o, ..)), _) if o != owner => return Err(AppError::NotFound("print project")),
         // A first save sent again (its answer was lost) finds its project as it left it: nothing to
@@ -534,6 +607,7 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
                 .await?;
         }
         (None, Base::Version(_)) => return Err(AppError::NotFound("print project")),
+        (_, Base::Append { .. }) => unreachable!("an append is a Version by here"),
         (None, Base::New) => {
             let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM print_projects WHERE owner_id = ?").bind(owner).fetch_one(&mut *tx).await?;
             if n >= MAX_PROJECTS {
@@ -677,6 +751,36 @@ struct StatusBody {
 async fn status_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(body): Json<StatusBody>) -> AppResult<Json<Value>> {
     st.limits.print_saves.check_user(&user)?;
     Ok(Json(set_status(&st.pool, &user.id, &id, &body.status).await?))
+}
+
+#[derive(Deserialize)]
+struct BatchesQuery {
+    #[serde(default)]
+    sets: Option<i64>,
+}
+
+/// The batches recorded from a project, and what `sets` more (default one) would add.
+async fn batches_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, axum::extract::Query(q): axum::extract::Query<BatchesQuery>) -> AppResult<Json<Value>> {
+    let preview = batch::preview(&st.pool, &user.id, &id, q.sets.unwrap_or(1), &[], None).await?;
+    Ok(Json(json!({"batches": batch::list(&st.pool, &user.id, &id).await?, "preview": preview})))
+}
+
+#[derive(Deserialize)]
+struct BatchBody {
+    batch_id: String,
+    sets: i64,
+    #[serde(default)]
+    container_id: Option<String>,
+    /// The saved version the person checked: a project changed since is refused (409).
+    version: i64,
+    /// The batches already recorded that the person saw: one recorded since is refused (409).
+    seen: i64,
+}
+
+async fn record_batch_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(body): Json<BatchBody>) -> AppResult<Json<Value>> {
+    st.limits.collection_writes.check_user(&user)?;
+    let (receipt, replayed) = batch::record(&st.pool, &user.id, &id, &body.batch_id, body.sets, body.container_id.as_deref(), Some(body.version), body.seen, &[]).await?;
+    Ok(Json(json!({"batch": receipt, "replayed": replayed})))
 }
 
 /// A shared project as anyone may read it: names through the public text filter (links out of

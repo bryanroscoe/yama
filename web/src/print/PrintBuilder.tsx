@@ -28,6 +28,7 @@ import { ActionBar, BackLink, Button, EmptyState, ErrorText, Loading, PageHeader
 import { UnsavedPrompt } from "../unsaved";
 import { defaultsKey, getDefaults, listLog, logKey, profilesKey, projectKey, projectsKey, putDefaults, searchMpc, setStatus, type ProjectFull, type Status } from "./api";
 import { ArtPicker, mpcKey, seedMpc, type Target } from "./ArtPicker";
+import { BatchDialog } from "./BatchDialog";
 import { addCards, CardsPanel, deckLines } from "./CardsPanel";
 import { ExportDialog } from "./ExportDialog";
 import { stampPass, swappedFaces, unlookedFaces, withStampPass } from "./fill";
@@ -106,6 +107,7 @@ function Builder({ id }: { id: string }) {
   const [picking, setPicking] = useState<Target | null>(null);
   const [exporting, setExporting] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [batching, setBatching] = useState(false);
   const [panels, setPanels] = useState<Panels>(storedPanels);
   const [narrowPane, setNarrowPane] = useState<"cards" | "layout">("cards");
   const [narrowHidden, setNarrowHidden] = useState(false);
@@ -502,6 +504,7 @@ function Builder({ id }: { id: string }) {
               <Button size="small" variant="quiet" disabled={ed.save === "saved" || ed.save === "saving" || ed.save === "conflict"} onClick={() => void ed.saveNow()} title="Yama saves each change a moment after it's made; this saves now">
                 {ed.save === "saved" ? "Saved" : ed.save === "saving" ? "Saving…" : "Save now"}
               </Button>
+              {(status.data?.status ?? ed.head.status) === "done" && <Button onClick={() => setBatching(true)}>Add to collection</Button>}
               <Button onClick={() => setSharing(true)}>Share</Button>
               <Button variant="primary" disabled={!project.cards.length} onClick={() => setExporting(true)}>
                 Print
@@ -624,6 +627,7 @@ function Builder({ id }: { id: string }) {
       {picking && <ArtPicker target={picking} onPick={pick} onClose={() => setPicking(null)} settings={s} />}
       {lookBack && project.back && <ZoomDialog image={project.back} name="Card back" onClose={() => setLookBack(false)} />}
       {exporting && <ExportDialog project={project} projectId={id} onClose={() => setExporting(false)} />}
+      {batching && <BatchDialog projectId={id} version={ed.version()} saved={ed.save === "saved"} onClose={() => setBatching(false)} />}
       {sharing && <ShareDialog head={ed.head} hasUploads={hasUploads} onClose={() => setSharing(false)} saveNow={ed.saveNow} version={ed.version} />}
       <footer className="small dim pp-credit">
         <span>

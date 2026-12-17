@@ -633,7 +633,14 @@ list, mark one in progress or done, and note a cut tried on a print or how it ca
 (`get_print_projects`, `make_print_project`, `update_print_project`). It can also read print
 profiles with their back alignment and calibration log, and add a sheet to a profile's log, setting
 the back alignment to the log's average when asked (`get_print_profiles`,
-`record_print_calibration`). Not yet: printing without an account, Cricut layouts, deck links and CSV
+`record_print_calibration`).
+
+Since 16 Dec 2026 a project marked done offers **Add to collection**: whole sets of its cards as
+proxies, unfiled or in a box, each under the printing it pictures or Yama's reference printing,
+with a preview first and a tick before a second batch. Nothing is added by marking done or
+printing. An assistant stages the same with `record_print_batch` (crediting copies already entered
+by hand), adds cards to the end of a project in progress with `add_to_print_project`, and reads a
+project's version, sheet slots and recorded batches. Not yet: printing without an account, Cricut layouts, deck links and CSV
 import, a deck's tokens added for it.
 
 ## Game night

@@ -64,6 +64,48 @@ export const shareProject = (id: string, visibility: Visibility, resetLink = fal
 
 export const setStatus = (id: string, status: Status) => api<{ status: Status; done_at: string | null }>(`${at(id)}/status`, { method: "POST", json: { status } });
 
+/** One printing a finished batch adds as proxies: the one pictured (`exact`), else Yama's reference printing of the card. */
+export interface BatchLine {
+  name: string;
+  scryfall_id: string;
+  set: string;
+  number: string;
+  qty: number;
+  credited?: number;
+  exact: boolean;
+}
+
+/** What recording `sets` finished sets would add, from the project as saved at `version`. */
+export interface BatchPreview {
+  copies: number;
+  lines: BatchLine[];
+  skipped: { name: string; qty: number }[];
+  version: number;
+  status: Status;
+  sets: number;
+}
+
+/** A finished batch recorded in the collection (print/batch.rs). */
+export interface Batch {
+  id: string;
+  project_version: number;
+  sets: number;
+  container_id: string | null;
+  container_name: string | null;
+  copies: number;
+  lines: BatchLine[];
+  skipped: { name: string; qty: number }[];
+  created_at: string;
+}
+
+export const batchesKey = (id: string, sets: number, version: number) => ["print-batches", id, sets, version] as const;
+
+export const listBatches = (id: string, sets: number, signal?: AbortSignal) => api<{ batches: Batch[]; preview: BatchPreview }>(`${at(id)}/batches?sets=${sets}`, { signal });
+
+/** Record a finished batch. `batchId` is made once per dialog, so a resend adds nothing; `version` is the one previewed. */
+export const recordBatch = (id: string, body: { batch_id: string; sets: number; container_id: string | null; version: number; seen: number }) =>
+  api<{ batch: Batch; replayed: boolean }>(`${at(id)}/batches`, { method: "POST", json: body });
+
 // ── print profiles: named settings for a printer and its paper ─────────────
 
 export interface Profile {
