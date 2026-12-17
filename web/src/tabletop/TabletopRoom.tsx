@@ -500,7 +500,6 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
         failedAttempts += 1;
         if (failedAttempts >= MAX_ROOM_RECONNECT_ATTEMPTS) {
           alive = false;
-          pendingLeaveSeatRef.current = false;
           stopAllLocalMedia();
           rtc.close();
           clearPrivateSeatState();
@@ -552,8 +551,8 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
               seatToken: nextSeatToken || undefined,
               camToken: nextCamToken || undefined,
             });
-            if (pendingLeaveSeatRef.current && sendWs({ type: "leave_seat" })) {
-              pendingLeaveSeatRef.current = false;
+            if (pendingLeaveSeatRef.current) {
+              sendWs({ type: "leave_seat" });
             }
           } else {
             pendingLeaveSeatRef.current = false;
@@ -1017,7 +1016,6 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
             onClick={() => {
               minStateSeqRef.current = null;
               pendingClaimGraceRef.current = 0;
-              pendingLeaveSeatRef.current = false;
               clearPrivateSeatState();
               roomRef.current = null;
               setRoom(null);
@@ -1512,11 +1510,10 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           }
         }}
         onLeaveSeat={() => {
+          pendingLeaveSeatRef.current = true;
           stopAllLocalMedia();
           clearPrivateSeatState();
-          if (!sendWs({ type: "leave_seat" })) {
-            pendingLeaveSeatRef.current = true;
-          }
+          sendWs({ type: "leave_seat" });
         }}
         onSaveFinishedGame={null}
         onClose={() => setSettingsOpen(false)}

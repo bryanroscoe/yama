@@ -194,7 +194,7 @@
 .tt-seat {
   position: relative;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(min-content, 1fr);
   border: 1px solid var(--line, #2a2e33);
   border-radius: var(--radius, 12px);
   background: var(--surface, #15171a);
@@ -299,9 +299,8 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  min-height: 140px;
+  min-height: 180px;
   width: 100%;
-  height: 100%;
   background: var(--ground, #0b0c0e);
   overflow: hidden;
   user-select: none;
@@ -309,8 +308,8 @@
 
 .tt-video-surface {
   position: relative;
-  flex: 1 1 0;
-  min-height: 0;
+  flex: 1 0 180px;
+  min-height: 180px;
   width: 100%;
 }
 
@@ -391,8 +390,8 @@
 }
 
 .tt-seat-placeholder {
-  flex: 1 1 0;
-  min-height: 0;
+  flex: 1 0 160px;
+  min-height: 160px;
   width: 100%;
   display: grid;
   place-content: center;
@@ -403,11 +402,11 @@
 }
 
 .tt-digital-mat {
-  flex: 1 1 0;
-  min-height: 0;
+  flex: 1 0 auto;
+  min-height: min-content;
   width: 100%;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(210px, 1fr);
   background: var(--ground, #0b0c0e);
 }
 
@@ -424,7 +423,7 @@
 
 .tt-bf-area {
   position: relative;
-  min-height: 165px;
+  min-height: 0;
   padding: 0.45rem;
   overflow: auto;
 }
@@ -492,6 +491,8 @@
   padding: 0.45rem 0.65rem;
   display: grid;
   gap: 0.45rem;
+  max-height: 36dvh;
+  overflow-y: auto;
 }
 
 .tt-hand-cards {

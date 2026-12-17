@@ -2276,6 +2276,7 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     expect(loadRoomSession("r-cmd", null)?.seatToken).toBe("tok-cmd-alice");
 
     await act(async () => {
+      sockets[0]!.readyState = 3;
       sockets[0]!.onclose?.({ code: 1006, reason: "" });
       await new Promise((r) => setTimeout(r, 1200));
     });
@@ -2283,8 +2284,9 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     expect(sockets[1]!.url).toContain("seat=0");
     expect(sockets[1]!.url).toContain("seat_token=tok-cmd-alice");
 
-    // Once the server confirms release (`credentials(seat: null)`), tokens are cleared and spectator sees read-only pill.
+    // Reconnect #1 receives welcome(seat: 0) -> automatically retransmits leave_seat because release is still unconfirmed.
     await act(async () => {
+      sockets[1]!.onopen?.();
       sockets[1]!.onmessage?.({
         data: JSON.stringify({
           type: "welcome",
@@ -2296,14 +2298,40 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
           ice_servers: [],
         }),
       });
-      sockets[1]!.onmessage?.({
-        data: JSON.stringify({ type: "credentials", seat: null, min_state_seq: 4 }),
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(sockets[1]!.sent.map((raw) => JSON.parse(raw))).toContainEqual({ type: "leave_seat" });
+    expect(loadRoomSession("r-cmd", null)?.seatToken).toBe("tok-cmd-alice");
+
+    // A second disconnect before confirmation still retains tokens and retransmits leave_seat on sockets[2].
+    await act(async () => {
+      sockets[1]!.readyState = 3;
+      sockets[1]!.onclose?.({ code: 1006, reason: "" });
+      await new Promise((r) => setTimeout(r, 1200));
+    });
+    expect(sockets.length).toBeGreaterThanOrEqual(3);
+    await act(async () => {
+      sockets[2]!.onopen?.();
+      sockets[2]!.onmessage?.({
+        data: JSON.stringify({
+          type: "welcome",
+          peer_id: "p3",
+          seat: 0,
+          seat_token: "tok-cmd-alice",
+          cam_token: "cam-cmd-alice",
+          min_state_seq: 4,
+          ice_servers: [],
+        }),
       });
-      sockets[1]!.onmessage?.({
-        data: JSON.stringify({ type: "state", state_seq: 4, room: makeCmdRoom(false, { "1": 21 }) }),
+      sockets[2]!.onmessage?.({
+        data: JSON.stringify({ type: "credentials", seat: null, min_state_seq: 5 }),
+      });
+      sockets[2]!.onmessage?.({
+        data: JSON.stringify({ type: "state", state_seq: 5, room: makeCmdRoom(false, { "1": 21 }) }),
       });
       await new Promise((r) => setTimeout(r, 10));
     });
+    expect(sockets[2]!.sent.map((raw) => JSON.parse(raw))).toContainEqual({ type: "leave_seat" });
     expect(loadRoomSession("r-cmd", null)?.seatToken).toBeUndefined();
     expect(host.textContent).toContain("21 cmd: Bob");
     expect(host.querySelector('button[aria-label="Commander damage for Alice"]')).toBeNull();
@@ -2644,11 +2672,31 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     expect(reconnSent.some((m) => m.type === "media_state" && (m.has_video === true || m.has_audio === true))).toBe(false);
     expect(reconnSent).toContainEqual({ type: "leave_seat" });
 
+    // Even if sockets[1] disconnects again before confirmation, sockets[2] still retransmits leave_seat.
     await act(async () => {
-      sockets[1]!.onmessage?.({ data: JSON.stringify({ type: "credentials", seat: null, min_state_seq: 3 }) });
-      sockets[1]!.onmessage?.({ data: JSON.stringify({ type: "state", state_seq: 3, room: makeReconnRoom(false) }) });
+      sockets[1]!.readyState = 3;
+      sockets[1]!.onclose?.({ code: 1006, reason: "" });
+      await new Promise((r) => setTimeout(r, 1200));
+    });
+    expect(sockets.length).toBeGreaterThanOrEqual(3);
+    await act(async () => {
+      sockets[2]!.onopen?.();
+      sockets[2]!.onmessage?.({
+        data: JSON.stringify({
+          type: "welcome",
+          peer_id: "p3",
+          seat: 0,
+          seat_token: "tok-reconn",
+          cam_token: "cam-reconn",
+          min_state_seq: 3,
+          ice_servers: [],
+        }),
+      });
+      sockets[2]!.onmessage?.({ data: JSON.stringify({ type: "credentials", seat: null, min_state_seq: 4 }) });
+      sockets[2]!.onmessage?.({ data: JSON.stringify({ type: "state", state_seq: 4, room: makeReconnRoom(false) }) });
       await new Promise((r) => setTimeout(r, 10));
     });
+    expect(sockets[2]!.sent.map((raw) => JSON.parse(raw))).toContainEqual({ type: "leave_seat" });
     expect(loadRoomSession("r-reconn", null)?.seatToken).toBeUndefined();
 
     await act(async () => root.unmount());
