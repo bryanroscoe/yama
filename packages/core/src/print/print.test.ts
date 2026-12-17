@@ -391,6 +391,20 @@ describe("storage", () => {
     expect("extra" in clean).toBe(false);
   });
 
+  it("drops legacy backGauges from saved projects and never draws white gauge patches on back bleed", () => {
+    const clean = cleanProject({
+      name: "Legacy Gauges",
+      cards: [{ id: "a", name: "Sol Ring", count: 8, front: { src: "yama", id: "proxy-back" } }],
+      back: { src: "yama", id: "proxy-back" },
+      settings: { ...DEFAULT_SETTINGS, backGauges: true },
+    });
+    expect("backGauges" in clean.settings).toBe(false);
+    const pages = sheetPages(clean, "duplex", () => ({ key: "k", extent: { l: 3, r: 3, t: 3, b: 3 } }));
+    const back = pages[1]!;
+    const whiteRects = back.ops.filter((o) => o.op === "rect" && o.color[0] === 1 && o.color[1] === 1 && o.color[2] === 1);
+    expect(whiteRects).toHaveLength(0);
+  });
+
   it("zips files a reader can find again", () => {
     expect(crc32(new TextEncoder().encode("123456789"))).toBe(0xcbf43926);
     const bytes = join(zipStore([{ name: "001 Sol Ring.jpg", data: new Uint8Array([1, 2, 3]) }], new Date(2026, 11, 6, 12, 0, 0)));

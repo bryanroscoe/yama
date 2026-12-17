@@ -1008,6 +1008,12 @@ reliability". The ordinary 8-card Letter sheet, which leaves 0.66 mm before the 
   Letters come from a full sheet, so a short last sheet keeps them. Nothing changes until "Use
   these numbers", and readings are dropped when the back settings change, so a correction is
   never worked out from settings the sheet wasn't printed with.
+  *(Superseded 16 Dec 2026: Bryan hit white gauge bars showing through inside the back bleed on a
+  shifted test cut — "Let's also fix those fucking bars that are all in the middle of the bleed
+  section. I don't want them to show through." Removed `backGauges` / `gauge.ts` / `BackGauges.tsx`
+  from real proxy sheets and dropped `"backGauges"` from `PrintSettings` and `server/src/print.rs`
+  `SETTINGS` so saved projects stop printing them automatically; base back alignment uses the
+  low-ink calibration sheet and one-off crooked sheets use the flatbed front scan.)*
 - The calibration sheet replaces the duplex alignment test (13 Dec 2026, after Bryan's Card Maker
   app; `packages/core/src/print/calibration.ts`, `web/src/print/CalibrationReader.tsx`). Bryan, on
   the per-card offsets the gauges suggested: "We won't be able to offset a single card like that

@@ -48,7 +48,6 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import { useState, type ReactNode } from "react";
 import { HelpPopover } from "../components/HelpPopover";
 import { canLocalMacPreview, openPdf, saveFile } from "../download";
-import { BackGauges } from "./BackGauges";
 import { CalibrationReader } from "./CalibrationReader";
 import { ActionBar, Button, CheckRow, Details, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
 import { addCalibration, defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, removeCalibration, skipCalibration, type Profile } from "./api";
@@ -247,8 +246,8 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
         paper: snap.paper.trim(),
         notes: snap.notes,
         default: snap.default,
-        // The skew gauges are for one calibration sheet, not the printer: never kept in a profile.
-        settings: { ...(snap.settings as object), sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null, backGauges: false, calibrationCorrected: DEFAULT_SETTINGS.calibrationCorrected },
+        // Sheet order, empty slots, profile link and the calibration-sheet toggle belong to the project, not the printer.
+        settings: { ...(snap.settings as object), sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null, calibrationCorrected: DEFAULT_SETTINGS.calibrationCorrected },
       }),
     onSuccess: (_, snap) => {
       void qc.invalidateQueries({ queryKey: profilesKey });
@@ -282,7 +281,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
               </span>
               {p.notes && <span className="small dim pp-profile-notes">{p.notes}</span>}
               <ActionBar>
-                <Button size="small" disabled={anySaving || using?.id === p.id} onClick={() => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, backGauges: x.backGauges, calibrationCorrected: x.calibrationCorrected, profileId: p.id }), "profile")}>
+                <Button size="small" disabled={anySaving || using?.id === p.id} onClick={() => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, calibrationCorrected: x.calibrationCorrected, profileId: p.id }), "profile")}>
                   Use
                 </Button>
                 <Button size="small" variant="quiet" disabled={anySaving} onClick={() => (save.reset(), setDraft(edit(p, s)))}>
@@ -582,14 +581,14 @@ export function ProfileBar({ settings: s, set, onOpenProfiles }: { settings: Pri
     mutationKey: PROFILE_SAVE_KEY,
     scope: { id: "print-profile-save" },
     // A profile holds the printer's settings: the project's own order and empty slots stay the project's.
-    mutationFn: (p: Profile) => putProfile(p.id, { name: p.name, printer: p.printer, paper: p.paper, notes: p.notes, default: p.default, settings: { ...s, sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null, backGauges: false, calibrationCorrected: DEFAULT_SETTINGS.calibrationCorrected } }),
+    mutationFn: (p: Profile) => putProfile(p.id, { name: p.name, printer: p.printer, paper: p.paper, notes: p.notes, default: p.default, settings: { ...s, sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null, calibrationCorrected: DEFAULT_SETTINGS.calibrationCorrected } }),
     onSuccess: (_, p) => {
       void qc.invalidateQueries({ queryKey: profilesKey });
       void qc.invalidateQueries({ queryKey: defaultsKey });
       set((x) => ({ ...x, profileId: p.id }), "profile");
     },
   });
-  const putBack = (p: Profile) => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, backGauges: x.backGauges, calibrationCorrected: x.calibrationCorrected, profileId: p.id }), "profile");
+  const putBack = (p: Profile) => set((x) => ({ ...cleanSettings(p.settings), sort: x.sort, skip: x.skip, calibrationCorrected: x.calibrationCorrected, profileId: p.id }), "profile");
   if (!q.data) return null;
   return (
     <div className="pp-profile-bar">
@@ -912,8 +911,8 @@ export function LayoutPanel({
                     Yama works out one turn and one move of the whole back page for Turn the backs, Backs right and Backs down.
                   </p>
                   <p>
-                    Or print the skew gauges on a real sheet: after cutting, type where each cut landed on its ruler, and Yama works out those three numbers from how far the backs
-                    were turned and shifted.
+                    For a single front sheet that fed crooked, open Print → Backs only → One-time back adjustment (crooked front) and drop a 200 dpi flatbed scan of that printed
+                    front to match just that sheet without changing your saved settings.
                   </p>
                   <p>Double-faced cards: Beside prints the back face as a card of its own (to sleeve with its front); Behind prints it on the card's back.</p>
                 </>
@@ -949,7 +948,6 @@ export function LayoutPanel({
             </div>
             <Num label="Turn the backs (clockwise)" value={s.backRotate} onChange={field("backRotate")} min={-3} max={3} step={0.05} unit="°" />
             <ProfileCalibration settings={s} onToggle={field("calibrationCorrected")} onApply={(next) => set((x) => ({ ...x, ...next }))} />
-            <BackGauges settings={s} onToggle={field("backGauges")} onApply={(next) => set((x) => ({ ...x, ...next }))} />
             <hr className="pp-rule" />
             <Segmented
               label="Double-faced card's back face"

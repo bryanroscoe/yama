@@ -588,7 +588,7 @@ span.pp-slot {
   margin: 0;
 }
 
-/* Back skew gauges (BackGauges.tsx): a box per gauge, grouped by card, and what they add up to. */
+/* Calibration sheet reader & scan result boxes (CalibrationReader.tsx, FrontScanPanel.tsx). */
 .pp-gauges {
   display: grid;
   gap: var(--s-1);
