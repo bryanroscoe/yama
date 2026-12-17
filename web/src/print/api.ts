@@ -103,7 +103,7 @@ export const batchesKey = (id: string, sets: number, version: number) => ["print
 export const listBatches = (id: string, sets: number, signal?: AbortSignal) => api<{ batches: Batch[]; preview: BatchPreview }>(`${at(id)}/batches?sets=${sets}`, { signal });
 
 /** Record a finished batch. `batchId` is made once per dialog, so a resend adds nothing; `version` is the one previewed. */
-export const recordBatch = (id: string, body: { batch_id: string; sets: number; container_id: string | null; version: number }) =>
+export const recordBatch = (id: string, body: { batch_id: string; sets: number; container_id: string | null; version: number; seen: number }) =>
   api<{ batch: Batch; replayed: boolean }>(`${at(id)}/batches`, { method: "POST", json: body });
 
 // ── print profiles: named settings for a printer and its paper ─────────────

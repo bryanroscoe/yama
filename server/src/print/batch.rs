@@ -16,6 +16,7 @@ use crate::error::{AppError, AppResult};
 use crate::util::{now, sha256_hex};
 use serde_json::{Value, json};
 use sqlx::{Sqlite, SqlitePool, Transaction};
+use std::collections::BTreeMap;
 
 /// Sets one batch may record.
 pub const MAX_SETS: i64 = 100;
@@ -23,6 +24,7 @@ pub const MAX_SETS: i64 = 100;
 /// One printing a batch adds, per set.
 struct Planned {
     name: String,
+    oracle_id: String,
     scryfall_id: String,
     set: String,
     number: String,
@@ -66,31 +68,55 @@ pub struct Credit {
     pub qty: i64,
 }
 
-/// Takes `credits` off the plan. Each must name a card in it, no more copies than the batch adds,
-/// and copies that are there: proxies of that card in the destination (`container`, or none).
-async fn credit(tx: &mut Transaction<'_, Sqlite>, owner: &str, plan: &mut Plan, credits: &[Credit], container: Option<&str>) -> AppResult<()> {
+/// Credits by card name (any case), copies added up; each must be a whole number from 1.
+fn credits_by_name(credits: &[Credit]) -> AppResult<BTreeMap<String, (String, i64)>> {
+    let mut out: BTreeMap<String, (String, i64)> = BTreeMap::new();
     for c in credits {
         if c.qty < 1 {
             return Err(AppError::bad(format!("already_recorded {}: a whole number of copies from 1", c.name)));
         }
-        let sets = plan.sets;
-        let line = plan.lines.iter_mut().find(|l| l.name.eq_ignore_ascii_case(c.name.trim())).ok_or_else(|| AppError::bad(format!("already_recorded: \"{}\" isn't a card this batch adds", c.name)))?;
-        line.credited += c.qty;
-        if line.credited > line.per_set * sets {
-            return Err(AppError::bad(format!("already_recorded: this batch adds {} {}, fewer than the {} said to be in already", line.per_set * sets, line.name, line.credited)));
+        let name = c.name.trim();
+        out.entry(name.to_lowercase()).or_insert_with(|| (name.to_string(), 0)).1 += c.qty;
+    }
+    Ok(out)
+}
+
+/// Takes `credits` off the plan. Each must name a card in it and no more copies than the batch adds
+/// of it (spread over its printings in order), and the copies must be there: proxies of the card
+/// in the destination (`container`, or none), counted once for every name the card goes by.
+async fn credit(tx: &mut Transaction<'_, Sqlite>, owner: &str, plan: &mut Plan, credits: &[Credit], container: Option<&str>) -> AppResult<()> {
+    let sets = plan.sets;
+    for (key, (name, qty)) in credits_by_name(credits)? {
+        let adds: i64 = plan.lines.iter().filter(|l| l.name.to_lowercase() == key).map(|l| l.per_set * sets).sum();
+        if adds == 0 {
+            return Err(AppError::bad(format!("already_recorded: \"{name}\" isn't a card this batch adds")));
         }
+        if qty > adds {
+            return Err(AppError::bad(format!("already_recorded: this batch adds {adds} {name}, fewer than the {qty} said to be in already")));
+        }
+        let mut left = qty;
+        for l in plan.lines.iter_mut().filter(|l| l.name.to_lowercase() == key) {
+            let take = left.min(l.per_set * sets);
+            l.credited += take;
+            left -= take;
+        }
+    }
+    let mut by_card: BTreeMap<&str, (&str, i64)> = BTreeMap::new();
+    for l in plan.lines.iter().filter(|l| l.credited > 0) {
+        by_card.entry(l.oracle_id.as_str()).or_insert((l.name.as_str(), 0)).1 += l.credited;
+    }
+    for (oracle, (name, credited)) in by_card {
         let (there,): (i64,) = sqlx::query_as(
             "SELECT COALESCE(SUM(i.qty), 0) FROM collection_items i JOIN printings p ON p.scryfall_id = i.scryfall_id
-             WHERE i.owner_id = ? AND i.proxy = 1 AND IFNULL(i.container_id, '') = IFNULL(?, '')
-               AND p.oracle_id = (SELECT oracle_id FROM printings WHERE scryfall_id = ?)",
+             WHERE i.owner_id = ? AND i.proxy = 1 AND IFNULL(i.container_id, '') = IFNULL(?, '') AND p.oracle_id = ?",
         )
         .bind(owner)
         .bind(container)
-        .bind(&line.scryfall_id)
+        .bind(oracle)
         .fetch_one(&mut **tx)
         .await?;
-        if there < line.credited {
-            return Err(AppError::bad(format!("already_recorded: {} proxies of {} are in that place, not {}", there, line.name, line.credited)));
+        if there < credited {
+            return Err(AppError::bad(format!("already_recorded: {there} proxies of {name} are in that place, not {credited}")));
         }
     }
     Ok(())
@@ -113,19 +139,19 @@ async fn plan(tx: &mut Transaction<'_, Sqlite>, doc: &Value, sets: i64) -> AppRe
         let count = c["count"].as_i64().unwrap_or(1).max(1);
         let oracle = c["oracleId"].as_str();
         let found = match pictured(tx, &c["front"]).await? {
-            Some((id, of, set, number)) if oracle.is_none_or(|o| o == of) => Some((id, set, number, true)),
+            Some((id, of, set, number)) if oracle.is_none_or(|o| o == of) => Some((id, of, set, number, true)),
             _ => match oracle {
-                Some(o) => printing_for(tx, o, None).await?.map(|p| (p.scryfall_id, p.set_code, p.collector_number, false)),
+                Some(o) => printing_for(tx, o, None).await?.map(|p| (p.scryfall_id, o.to_string(), p.set_code, p.collector_number, false)),
                 None => None,
             },
         };
-        let Some((scryfall_id, set, number, exact)) = found else {
+        let Some((scryfall_id, oracle_id, set, number, exact)) = found else {
             out.skipped.push((name, count));
             continue;
         };
         match out.lines.iter_mut().find(|l| l.scryfall_id == scryfall_id) {
             Some(l) => l.per_set += count,
-            None => out.lines.push(Planned { name, scryfall_id, set, number, per_set: count, exact, credited: 0 }),
+            None => out.lines.push(Planned { name, oracle_id, scryfall_id, set, number, per_set: count, exact, credited: 0 }),
         }
     }
     Ok(out)
@@ -206,25 +232,39 @@ pub async fn preview(pool: &SqlitePool, owner: &str, project: &str, sets: i64, c
 
 /// Record a finished batch: `sets` of every card in the project (as saved at `version`, when
 /// given) added to the collection as proxies, unfiled or in `container`, less `credits` (copies
-/// already there). The project must be marked done. Returns the receipt and whether it was
-/// recorded before (same `key`): then nothing is added again. A `key` used for a different batch
-/// is refused. Credits covering every copy record the batch with nothing added: a project whose
-/// proxies were entered by hand, marked received.
+/// already there). The project must be marked done, and have the `seen` batches recorded the
+/// caller saw before asking, so a batch recorded meanwhile (another tab, a staged change) is not
+/// recorded again unasked. Returns the receipt and whether it was recorded before (same `key`):
+/// then nothing is added again. A `key` used for a different batch is refused. Credits covering
+/// every copy record the batch with nothing added: a project whose proxies were entered by hand,
+/// marked received.
 #[allow(clippy::too_many_arguments)]
-pub async fn record(pool: &SqlitePool, owner: &str, project: &str, key: &str, sets: i64, container: Option<&str>, version: Option<i64>, credits: &[Credit]) -> AppResult<(Value, bool)> {
+pub async fn record(pool: &SqlitePool, owner: &str, project: &str, key: &str, sets: i64, container: Option<&str>, version: Option<i64>, seen: i64, credits: &[Credit]) -> AppResult<(Value, bool)> {
     check_key(key)?;
     check_sets(sets)?;
+    let asked = credits_by_name(credits)?;
     let id = stored_id(owner, key);
     // Read and written under the write lock, so two sends of one batch can't both add it.
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let before: Option<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE b.id = ? AND b.owner_id = ?"))).bind(&id).bind(owner).fetch_optional(&mut *tx).await?;
     if let Some(b) = before {
-        let credited: i64 = credits.iter().map(|c| c.qty).sum();
-        let stored: i64 = b.to_json()["lines"].as_array().into_iter().flatten().filter_map(|l| l["credited"].as_i64()).sum();
-        if b.project_id != project || b.sets != sets || b.container_id.as_deref() != container || credited != stored {
+        let receipt = b.to_json();
+        let mut stored: BTreeMap<String, i64> = BTreeMap::new();
+        for l in receipt["lines"].as_array().into_iter().flatten().filter(|l| l["credited"].as_i64().unwrap_or(0) > 0) {
+            *stored.entry(l["name"].as_str().unwrap_or("").to_lowercase()).or_default() += l["credited"].as_i64().unwrap_or(0);
+        }
+        let credited: BTreeMap<String, i64> = asked.iter().map(|(k, (_, q))| (k.clone(), *q)).collect();
+        let same = b.project_id == project && b.sets == sets && b.container_id.as_deref() == container && credited == stored && version.is_none_or(|v| v == b.project_version);
+        if !same {
             return Err(AppError::Conflict("That batch id was already used for a different batch. Nothing was added.".into()));
         }
-        return Ok((b.to_json(), true));
+        return Ok((receipt, true));
+    }
+    let (recorded,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM print_batches WHERE owner_id = ? AND project_id = ?").bind(owner).bind(project).fetch_one(&mut *tx).await?;
+    if recorded != seen {
+        return Err(AppError::Conflict(format!(
+            "{recorded} batches of this project are recorded now, not the {seen} seen when this one was asked for: one was recorded meanwhile. Nothing was added; check the project's batches and ask again if this is another one."
+        )));
     }
     let (name, doc, at, status): (String, String, i64, String) =
         sqlx::query_as("SELECT name, doc, version, status FROM print_projects WHERE id = ? AND owner_id = ?").bind(project).bind(owner).fetch_optional(&mut *tx).await?.ok_or(AppError::NotFound("print project"))?;

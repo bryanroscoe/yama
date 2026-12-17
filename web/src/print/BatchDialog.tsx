@@ -33,7 +33,7 @@ export function BatchDialog({ projectId, version, saved, onClose }: { projectId:
   });
   const containers = useQuery({ queryKey: ["containers"], queryFn: ({ signal }) => api<Container[]>("/api/containers", { signal }) });
   const record = useMutation({
-    mutationFn: () => recordBatch(projectId, { batch_id: batchId, sets: sets!, container_id: container || null, version: preview.data!.preview.version }),
+    mutationFn: () => recordBatch(projectId, { batch_id: batchId, sets: sets!, container_id: container || null, version: preview.data!.preview.version, seen: preview.data!.batches.length }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["print-batches", projectId] });
       void qc.invalidateQueries({ queryKey: ["containers"] });
@@ -43,7 +43,8 @@ export function BatchDialog({ projectId, version, saved, onClose }: { projectId:
   const p = preview.data?.preview;
   const before = (preview.data?.batches ?? []).filter((b) => b.id !== record.data?.batch.id);
   const done = record.data?.batch;
-  const ready = !!p && sets !== null && saved && p.status === "done" && p.copies > 0 && (!before.length || another) && !done;
+  // Not while a cached answer is being checked again: a batch recorded meanwhile must show first.
+  const ready = !!p && !preview.isFetching && sets !== null && saved && p.status === "done" && p.copies > 0 && (!before.length || another) && !done;
 
   return (
     <Dialog title="Add to collection" onClose={onClose}>

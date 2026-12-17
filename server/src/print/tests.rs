@@ -734,6 +734,7 @@ fn a_sheets_slots_are_worked_out_as_the_page_does() {
     assert_eq!(sheet(&json!({"page": "a4", "bleed": 1.5, "skip": [4, 4, 40]})), Sheet { cols: 3, rows: 3, slots: 8, dfc_beside: false });
     assert_eq!(sheet(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "beside"})), Sheet { cols: 4, rows: 2, slots: 8, dfc_beside: true });
     assert_eq!(sheet(&json!({"columns": 2, "rows": 5, "dfcBacks": "behind"})), Sheet { cols: 2, rows: 5, slots: 10, dfc_beside: false });
+    assert_eq!(sheet(&json!({"columns": 4.0, "rows": 2.0, "dfcBacks": "behind"})), Sheet { cols: 4, rows: 2, slots: 8, dfc_beside: false }, "4.0 is a whole number, as in JavaScript");
     assert_eq!(sheet(&json!({"page": "custom", "pageW": 100, "pageH": 100, "dfcBacks": "nonsense"})), Sheet { cols: 1, rows: 1, slots: 1, dfc_beside: true });
 }
 
@@ -788,7 +789,7 @@ async fn records_a_finished_batch_as_proxies_once_and_only_when_asked() {
     assert_eq!(v["preview"]["skipped"], json!([{"name": "My Own Card", "qty": 3}]));
 
     // Not done yet: nothing recorded.
-    let body = |sets: i64, container: Option<&str>, version: i64| json!({"batch_id": "batch-0001", "sets": sets, "container_id": container, "version": version});
+    let body = |sets: i64, container: Option<&str>, version: i64| json!({"batch_id": "batch-0001", "sets": sets, "container_id": container, "version": version, "seen": 0});
     let (s, _) = testutil::send(&app, Method::POST, &at, Some(&token), Some(body(2, Some("proxy-box"), 1))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     testutil::send(&app, Method::POST, &format!("/api/print/projects/{PID}/status"), Some(&token), Some(json!({"status": "done"}))).await;
@@ -823,6 +824,10 @@ async fn records_a_finished_batch_as_proxies_once_and_only_when_asked() {
     let (_, v) = testutil::send(&app, Method::GET, &at, Some(&token), None).await;
     assert_eq!(v["batches"].as_array().map(Vec::len), Some(1));
     assert_eq!(v["batches"][0]["skipped"], json!([{"name": "My Own Card", "qty": 6}]));
+    // A new batch asked for by someone who hadn't seen that one (a stale tab): refused.
+    let (s, _) = testutil::send(&app, Method::POST, &at, Some(&token), Some(json!({"batch_id": "batch-0002", "sets": 1, "version": 1, "seen": 0}))).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(proxies().await, want);
 
     // Another account sees and records nothing of it; its own id can't meet this one's.
     let (s, _) = testutil::send(&app, Method::GET, &at, Some(&other), None).await;

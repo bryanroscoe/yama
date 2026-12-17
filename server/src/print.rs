@@ -369,11 +369,13 @@ pub fn sheet(settings: &Value) -> Sheet {
     let bleed = num("bleed", 0.0, 5.0, 1.0);
     let (gap_x, gap_y) = (num("gapX", 0.0, 50.0, 0.0), num("gapY", 0.0, 50.0, 0.0));
     let fit = |room: f64, cell: f64, gap: f64| ((room - 2.0 * SHEET_MARGIN + gap) / (cell + gap)).floor().max(0.0) as i64;
-    let given = |k: &str| s.get(k).and_then(Value::as_i64).filter(|n| (1..=20).contains(n));
+    // A whole number, as JavaScript's Number.isInteger sees it (4.0 is 4).
+    let whole = |v: &Value| v.as_f64().filter(|n| n.fract() == 0.0).map(|n| n as i64);
+    let given = |k: &str| s.get(k).and_then(whole).filter(|n| (1..=20).contains(n));
     let cols = given("columns").unwrap_or_else(|| fit(page_w, cw + 2.0 * bleed, gap_x));
     let rows = given("rows").unwrap_or_else(|| fit(page_h, ch + 2.0 * bleed, gap_y));
     let per = cols * rows;
-    let mut skipped: Vec<i64> = s.get("skip").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_i64).filter(|i| (0..per).contains(i)).collect();
+    let mut skipped: Vec<i64> = s.get("skip").and_then(Value::as_array).into_iter().flatten().filter_map(whole).filter(|i| (0..per).contains(i)).collect();
     skipped.sort_unstable();
     skipped.dedup();
     // A project saved before back faces could go beside (7 Dec 2026) keeps them behind.
@@ -543,6 +545,10 @@ pub enum Base {
     New,
     /// An edit of this version.
     Version(i64),
+    /// Cards added at the end of this version (the MCP's add_to_print_project): also refused when
+    /// the project was marked done or printed since the caller checked, when it had `logs` print
+    /// log entries (test sheets aside).
+    Append { version: i64, logs: i64 },
 }
 
 /// Save a project: make it, or replace its name and document. Returns it as stored.
@@ -557,6 +563,25 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let current: Option<(String, i64, String, String)> =
         sqlx::query_as("SELECT owner_id, version, name, doc FROM print_projects WHERE id = ?").bind(id).fetch_optional(&mut *tx).await?;
+    let base = match base {
+        Base::Append { version, logs } => {
+            let (status, now_logs): (String, i64) = sqlx::query_as(
+                "SELECT status, (SELECT COUNT(*) FROM print_log WHERE owner_id = ? AND project_id = ? AND mode != 'alignment') FROM print_projects WHERE id = ? AND owner_id = ?",
+            )
+            .bind(owner)
+            .bind(id)
+            .bind(id)
+            .bind(owner)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(AppError::NotFound("print project"))?;
+            if status != "in_progress" || now_logs != logs {
+                return Err(AppError::Conflict("This project was marked done or printed while the cards were being looked up. Nothing was added; read it again and decide again.".into()));
+            }
+            Base::Version(version)
+        }
+        b => b,
+    };
     match (current, base) {
         (Some((o, ..)), _) if o != owner => return Err(AppError::NotFound("print project")),
         // A first save sent again (its answer was lost) finds its project as it left it: nothing to
@@ -582,6 +607,7 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
                 .await?;
         }
         (None, Base::Version(_)) => return Err(AppError::NotFound("print project")),
+        (_, Base::Append { .. }) => unreachable!("an append is a Version by here"),
         (None, Base::New) => {
             let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM print_projects WHERE owner_id = ?").bind(owner).fetch_one(&mut *tx).await?;
             if n >= MAX_PROJECTS {
@@ -747,11 +773,13 @@ struct BatchBody {
     container_id: Option<String>,
     /// The saved version the person checked: a project changed since is refused (409).
     version: i64,
+    /// The batches already recorded that the person saw: one recorded since is refused (409).
+    seen: i64,
 }
 
 async fn record_batch_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(body): Json<BatchBody>) -> AppResult<Json<Value>> {
     st.limits.collection_writes.check_user(&user)?;
-    let (receipt, replayed) = batch::record(&st.pool, &user.id, &id, &body.batch_id, body.sets, body.container_id.as_deref(), Some(body.version), &[]).await?;
+    let (receipt, replayed) = batch::record(&st.pool, &user.id, &id, &body.batch_id, body.sets, body.container_id.as_deref(), Some(body.version), body.seen, &[]).await?;
     Ok(Json(json!({"batch": receipt, "replayed": replayed})))
 }
 

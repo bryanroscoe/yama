@@ -32,8 +32,9 @@ const preview: BatchPreview = {
 };
 const earlier: Batch = { id: "pb-1", project_version: 2, sets: 1, container_id: "box-1", container_name: "Proxies", copies: 3, lines: [], skipped: [], created_at: "2026-12-15T10:00:00Z" };
 
-function render(batches: Batch[], saved = true) {
-  const client = new QueryClient();
+function render(batches: Batch[], saved = true, fresh = true) {
+  // Fresh answers: a cached one being checked again keeps the button off (its own test below).
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: fresh ? Infinity : 0 } } });
   client.setQueryData(batchesKey("proj-1", 1, 3), { batches, preview });
   client.setQueryData(["containers"], [{ id: "box-1", name: "Proxies", kind: "box", copies: 3 } as Container]);
   const html = renderToStaticMarkup(
@@ -65,13 +66,17 @@ describe("adding a finished batch to the collection", () => {
     expect(render([], false)).toMatch(/<button[^>]*disabled=""[^>]*>Add 3 proxies/);
   });
 
-  it("sends one batch id however often it is sent, with the version previewed", async () => {
-    render([]);
+  it("waits while a cached answer is checked again, so a batch recorded meanwhile shows first", () => {
+    expect(render([], true, false)).toMatch(/<button[^>]*disabled=""[^>]*>Add 3 proxies/);
+  });
+
+  it("sends one batch id however often it is sent, with the version previewed and the batches seen", async () => {
+    render([earlier]);
     await state.options!.mutationFn();
     await state.options!.mutationFn();
-    const sent = vi.mocked(api).mock.calls.map(([, init]) => (init as { json: { batch_id: string; version: number; sets: number } }).json);
+    const sent = vi.mocked(api).mock.calls.map(([, init]) => (init as { json: { batch_id: string; version: number; sets: number; seen: number } }).json);
     expect(sent).toHaveLength(2);
     expect(sent[0]!.batch_id).toBe(sent[1]!.batch_id);
-    expect([sent[0]!.version, sent[0]!.sets]).toEqual([3, 1]);
+    expect([sent[0]!.version, sent[0]!.sets, sent[0]!.seen]).toEqual([3, 1, 1]);
   });
 });

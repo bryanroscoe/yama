@@ -1998,7 +1998,7 @@ pub async fn record_print_batch(st: &AppState, user: &User, via: &Via, args: &Va
         return Err(AppError::bad(format!("{p} Nothing was staged.")));
     }
     let payload = json!({
-        "project_id": project, "project_name": name, "version": preview["version"], "sets": sets,
+        "project_id": project, "project_name": name, "version": preview["version"], "sets": sets, "seen": before.len(),
         "container_id": place.as_ref().map(|(id, _)| id), "container": place.as_ref().map(|(_, n)| n),
         "already_recorded": credits.iter().map(|c| json!({"card": c.name, "qty": c.qty})).collect::<Vec<_>>(),
     });
@@ -2029,6 +2029,7 @@ async fn apply_print_batch(st: &AppState, user: &User, change: &str, p: &Value) 
         p["sets"].as_i64().unwrap_or(1),
         p["container_id"].as_str(),
         p["version"].as_i64(),
+        p["seen"].as_i64().unwrap_or(0),
         &print_batch_credits(p)?,
     )
     .await?;

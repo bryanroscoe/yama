@@ -605,11 +605,21 @@ pub(super) async fn append(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     }
     let version = args.get("version").and_then(Value::as_i64).ok_or_else(|| AppError::bad("version: the project's version, as get_print_projects gives it"))?;
     let wanted = list_lines(args.get("cards").ok_or_else(|| AppError::bad("cards: the cards to add"))?)?;
-    let line_id = |i: usize| format!("mcp-{}", &crate::util::sha256_hex(&format!("{}\n{op}\n{i}", user.id))[..32]);
-    let added_before = |p: &Value| p["doc"]["cards"].as_array().is_some_and(|l| l.iter().any(|c| c["id"].as_str() == Some(line_id(0).as_str())));
+    // Line ids carry the op_id and the cards asked for, so a retry is found, and the same op_id
+    // sent with other cards is refused rather than taken for one.
+    let of_op = format!("mcp-{}-", &crate::util::sha256_hex(&format!("{}\n{op}", user.id))[..16]);
+    let of_call = format!("{of_op}{}-", &crate::util::sha256_hex(&args["cards"].to_string())[..16]);
+    let line_id = |i: usize| format!("{of_call}{i}");
+    let added_before = |p: &Value| -> AppResult<bool> {
+        let ids: Vec<&str> = p["doc"]["cards"].as_array().into_iter().flatten().filter_map(|c| c["id"].as_str()).filter(|i| i.starts_with(&of_op)).collect();
+        if ids.iter().any(|i| !i.starts_with(&of_call)) {
+            return Err(AppError::bad("op_id: that op_id already added other cards to this project. Use a new op_id for new cards."));
+        }
+        Ok(!ids.is_empty())
+    };
     let already = |p: &Value| format!("Those cards were already added with this op_id (project now at version {}); nothing new was added.", p["version"]);
     let p = print::read(pool, &user.id, &id).await?;
-    if added_before(&p) {
+    if added_before(&p)? {
         return Ok(format!("{}\n{}", already(&p), detail(pool, &user.id, &id).await?));
     }
     if p["status"] != "in_progress" {
@@ -623,6 +633,7 @@ pub(super) async fn append(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     // only when every sheet printed is full of the cards before them (a printed sheet unchanged).
     let printed: Vec<(Option<String>, i64)> =
         sqlx::query_as("SELECT pages, sheets FROM print_log WHERE owner_id = ? AND project_id = ? AND mode != 'alignment'").bind(&user.id).bind(&id).fetch_all(pool).await?;
+    let logs = printed.len() as i64;
     if !printed.is_empty() {
         let logged = printed.iter().map(|(pages, sheets)| last_sheet_printed(pages.as_deref(), *sheets)).max().unwrap_or(0);
         let settings = &p["doc"]["settings"];
@@ -636,6 +647,9 @@ pub(super) async fn append(c: Ctx<'_>, args: &Value) -> AppResult<String> {
                 "Print project {id} has been printed: its print log goes up to sheet {logged}, and its first {full} sheets are full. To add cards after them, give printed_sheets: the last sheet printed (at least {logged}); the cards then start on the sheet after the last full one."
             )));
         };
+        if said < 1 {
+            return Err(AppError::bad("printed_sheets: a sheet number from 1"));
+        }
         if said < logged {
             return Err(AppError::bad(format!("printed_sheets: its print log goes up to sheet {logged}, past {said}.")));
         }
@@ -659,11 +673,11 @@ pub(super) async fn append(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     doc["cards"] = json!(cards);
     let (doc, copies) = print::clean_doc(&doc)?;
     let name = p["name"].as_str().unwrap_or("Untitled proxies");
-    match print::save(pool, &user.id, &id, name, &doc, copies, Base::Version(version), None).await {
+    match print::save(pool, &user.id, &id, name, &doc, copies, Base::Append { version, logs }, None).await {
         // The same call twice at once, or a change on the page meanwhile: the read says which.
         Err(AppError::Conflict(e)) => {
             let now = print::read(pool, &user.id, &id).await?;
-            if added_before(&now) {
+            if added_before(&now)? {
                 return Ok(format!("{}\n{}", already(&now), detail(pool, &user.id, &id).await?));
             }
             return Err(AppError::Conflict(e));
@@ -1564,10 +1578,17 @@ mod tests {
         assert!(!err && said.contains("Add 6 proxies from print project \"Blue proxies\" (2 sets) to Proxy Box"), "{said}");
         assert!(held().await.is_empty(), "staged only");
         let change = super::super::tests::change_id(&said);
+        // The same batch staged twice before either is applied: the second can't add it again.
+        let (err, twin) = call(&app, &key, "record_print_batch", json!({"project": "blue", "sets": 2, "container": "proxy box", "op_id": "batch-blue-0002"})).await;
+        assert!(!err, "{twin}");
+        let twin = super::super::tests::change_id(&twin);
         let (err, said) = call(&app, &key, "apply_change", json!({"id": change})).await;
         assert!(!err && said.contains("6 proxies in Proxy Box") && said.contains("receipt pb-"), "{said}");
         let (err, again) = call(&app, &key, "apply_change", json!({"id": change})).await;
         assert!(!again.contains("receipt pb-") || !err, "{again}");
+        assert_eq!(held().await, vec![(Some("box-1".to_string()), 6, true)]);
+        let (_, said) = call(&app, &key, "apply_change", json!({"id": twin})).await;
+        assert!(said.contains("recorded meanwhile"), "{said}");
         assert_eq!(held().await, vec![(Some("box-1".to_string()), 6, true)]);
         // Recorded once already: another needs saying so.
         let (err, said) = call(&app, &key, "record_print_batch", json!({"project": "blue"})).await;
@@ -1631,11 +1652,16 @@ mod tests {
         let (err, said) = call(&app, &key, "add_to_print_project", add(1, "fill-0000001", json!({}))).await;
         assert!(!err && said.contains("already added with this op_id"), "{said}");
         assert_eq!(stored().await["cards"].as_array().map(Vec::len), Some(2));
+        // That op_id again with other cards: refused, not taken for a retry.
+        let (err, said) = call(&app, &key, "add_to_print_project", json!({"project": "proj-fill-0001", "version": 2, "op_id": "fill-0000001", "cards": [{"card": "Sol Ring", "qty": 5}]})).await;
+        assert!(err && said.contains("already added other cards"), "{said}");
 
         // Printed sheet 1 of 2 (fronts): cards only after the full printed sheets, and only when said.
         sqlx::query("INSERT INTO print_log (id, owner_id, project_id, project_name, mode, sheets, pages, printed_at) VALUES ('log-1', ?, 'proj-fill-0001', 'Fill me', 'fronts', 1, '1', 'now')").bind(&a).execute(&pool).await.unwrap();
         let (err, said) = call(&app, &key, "add_to_print_project", add(2, "fill-0000002", json!({}))).await;
         assert!(err && said.contains("print log goes up to sheet 1") && said.contains("first 1 sheets are full"), "{said}");
+        let (err, _) = call(&app, &key, "add_to_print_project", add(2, "fill-0000002", json!({"printed_sheets": 0}))).await;
+        assert!(err);
         let (err, said) = call(&app, &key, "add_to_print_project", add(2, "fill-0000002", json!({"printed_sheets": 2}))).await;
         assert!(err && said.contains("would land on a printed sheet"), "{said}");
         let (err, said) = call(&app, &key, "add_to_print_project", add(2, "fill-0000002", json!({"printed_sheets": 1}))).await;

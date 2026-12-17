@@ -484,6 +484,9 @@ fn isolation_cases(f: &Fixture) -> Vec<(&'static str, Value, ForOwner)> {
         ("get_print_projects", json!({"project": f.print}), Shows),
         ("get_print_projects", json!({"deck": deck}), Works),
         ("update_print_project", json!({"project": f.print, "status": "done"}), Works),
+        // Both have the owner's side in print.rs's own tests: one asks MPC Autofill, the other stages.
+        ("add_to_print_project", json!({"project": f.print, "version": 1, "cards": [{"card": "Sol Ring"}], "op_id": "iso-add-0001"}), Unchecked),
+        ("record_print_batch", json!({"project": f.print, "container": "Box A", "dry_run": true}), Unchecked),
         ("get_print_profiles", json!({"profile": f.profile}), Shows),
         ("record_print_calibration", json!({"profile": f.profile, "sheet": {"date": "2026-12-14", "printed_with": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "says": {"backRotate": 0.3, "backOffsetX": 0, "backOffsetY": -1}, "spread": 0.1}}), Works),
         ("save_custom_card", json!({"id": f.custom_card, "name": "Renamed blade"}), Works),
