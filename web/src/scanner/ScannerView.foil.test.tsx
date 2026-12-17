@@ -8,6 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Printing } from "../api";
 import type { ArtRecognizer, BundleInfo } from "./artClient";
+import type { Provisional } from "./later";
 import type { Quad, ScanCandidate } from "./types";
 
 const V = "gallery-20261106T183001884398Z";
@@ -166,7 +167,7 @@ const chip = () => document.querySelector(".scan-chip")?.textContent ?? "";
 const button = (name: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === name);
 const click = (el: Element) => act(async () => void (el as HTMLElement).click());
 
-function scan(o: { bySheen?: boolean; accepted: ScanCandidate[]; flipped: [ScanCandidate, string][] }) {
+function scan(o: { bySheen?: boolean; accepted: ScanCandidate[]; flipped: [ScanCandidate, string][]; rows?: Provisional[] }) {
   act(() =>
     root.render(
       <ScannerView
@@ -177,6 +178,7 @@ function scan(o: { bySheen?: boolean; accepted: ScanCandidate[]; flipped: [ScanC
           return true;
         }}
         onUndo={async () => undefined}
+        {...(o.rows ? { onProvisional: (row: Provisional) => void o.rows!.push(row) } : {})}
         onFinish={async (c, to) => {
           o.flipped.push([c, to]);
         }}
@@ -339,7 +341,7 @@ describe("the star on the collector line", { timeout: 20_000 }, () => {
     await until(() => (accepted.length === 1 ? true : null), "the card filed");
     expect(accepted[0]!.finish).toBe("nonfoil");
     expect(accepted[0]!.foil).toMatchObject({ foil: false, line: "nonfoil" });
-    await until(() => (chip().includes("Added Arcane Signet (EOC 101), regular by its dot, $1.00") ? true : null), "the regular add, and by what");
+    await until(() => (chip().includes("Added Arcane Signet (EOC 101), regular, no star, $1.00") ? true : null), "the regular add, and by what");
   });
 
   it("files a full-art printing, whose sheen isn't judged, by its line's star", async () => {
@@ -381,7 +383,21 @@ describe("the star on the collector line", { timeout: 20_000 }, () => {
     scan({ accepted, flipped: [] });
     await until(() => (accepted.length === 1 ? true : null), "the card filed");
     expect(accepted[0]!.finish).toBe("nonfoil");
-    await until(() => (chip().includes("regular by its dot") ? true : null), "the dot named as what decided");
+    await until(() => (chip().includes("regular, no star") ? true : null), "the line named as what decided");
+  });
+
+  it("counts the star's shape in Card first when two printings share the art (Codex review of #318)", async () => {
+    localStorage.setItem("yama.scan.cardFirst", "1");
+    cam.printings = 2;
+    cam.glyph = "foil";
+    cam.line = "C 0101\nEOC EN JANE DOE";
+    const accepted: ScanCandidate[] = [];
+    const rows: Provisional[] = [];
+    scan({ accepted, flipped: [], rows });
+    const row = await until(() => rows[0], "the Card first row");
+    await until(() => (row.state.phase === "settled" ? true : null), "the row to settle", 250);
+    expect(row.state.chosen?.scryfall_id).toBe("p1");
+    expect(row.state.filed?.finish).toBe("foil");
   });
 
   it("ignores a mark's shape on a printing from before 2015, whose line prints none", async () => {

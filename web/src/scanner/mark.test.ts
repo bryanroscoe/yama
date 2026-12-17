@@ -60,9 +60,9 @@ function star(s: Strip, cx: number, cy: number, r = 9) {
 }
 
 /** A collector block at x 100: "R 0202" above "TRK", the mark, "EN" and an artist's name. */
-function block(s: Strip, mark: "star" | "dot" | "none" | "glued", opts: { line1?: boolean } = {}) {
-  const top1 = 160;
-  const top2 = 195;
+function block(s: Strip, mark: "star" | "dot" | "none" | "glued" | "E", opts: { line1?: boolean; top?: number; artist?: number } = {}) {
+  const top1 = opts.top ?? 160;
+  const top2 = top1 + 35;
   if (opts.line1 !== false) {
     letter(s, 100, top1);
     for (let i = 0; i < 4; i += 1) letter(s, 130 + i * 18, top1);
@@ -75,9 +75,20 @@ function block(s: Strip, mark: "star" | "dot" | "none" | "glued", opts: { line1?
   if (mark === "star") star(s, afterSet + 13, mid);
   if (mark === "dot") dot(s, afterSet + 13, mid);
   if (mark === "glued") star(s, afterSet + 10, mid);
-  letter(s, lang, top2);
+  // No mark, and the language's E read short (16 px against 20), centred on the row: its top bar runs across.
+  if (mark === "E") capitalE(s, afterSet + 8, mid - 8, 16);
+  else letter(s, lang, top2);
   letter(s, lang + 18, top2);
-  for (let i = 0; i < 8; i += 1) letter(s, lang + 60 + i * 18, top2);
+  for (let i = 0; i < (opts.artist ?? 8); i += 1) letter(s, lang + 60 + i * 18, top2);
+}
+
+/** An E, `size` square, 3 px strokes. */
+function capitalE(s: Strip, x: number, top: number, size: number) {
+  for (let y = top; y < top + size; y += 1)
+    for (let dx = 0; dx < size; dx += 1) {
+      const bar = y < top + 3 || y >= top + size - 3 || Math.abs(y - (top + size / 2)) < 1.5;
+      if (dx < 3 || bar) put(s, x + dx, y);
+    }
 }
 
 describe("the finish mark by its shape", () => {
@@ -140,6 +151,23 @@ describe("the finish mark by its shape", () => {
     expect(readMarkGlyph(s.img).mark).toBeNull();
   });
 
+  it("doesn't take a capital read short for a star: a star comes to a point at its top (Codex review of #318)", () => {
+    const s = strip();
+    block(s, "E");
+    expect(readMarkGlyph(s.img).mark).toBeNull();
+  });
+
+  it("says nothing where two collector blocks disagree (a card's line and one under it)", () => {
+    const s = strip();
+    block(s, "dot", { top: 40 });
+    block(s, "star", { top: 160, artist: 14 });
+    expect(readMarkGlyph(s.img).mark).toBeNull();
+    const same = strip();
+    block(same, "dot", { top: 40 });
+    block(same, "dot", { top: 160 });
+    expect(readMarkGlyph(same.img).mark).toBe("nonfoil");
+  });
+
   it("says nothing of a blank strip", () => {
     expect(readMarkGlyph(strip().img).mark).toBeNull();
   });
@@ -165,5 +193,13 @@ describe("the finish mark by its shape", () => {
     // One read on a laptop is a few milliseconds; a phone several times that (an OCR crop is 150 ms or more).
     const ms = (performance.now() - t0) / 5;
     expect(ms).toBeLessThan(150);
+  });
+
+  it("reads a strip dense with letters about as fast", () => {
+    const s = strip();
+    for (let top = 6; top + CAP < H; top += 28) for (let x = 10; x + LW < W * 0.55; x += 18) letter(s, x, top);
+    const t0 = performance.now();
+    for (let i = 0; i < 3; i += 1) readMarkGlyph(s.img);
+    expect((performance.now() - t0) / 3).toBeLessThan(150);
   });
 });

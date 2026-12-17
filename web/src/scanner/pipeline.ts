@@ -8,7 +8,7 @@ import { STRIP, stripSize } from "./crops";
 import { fittingDistance, NameIndex } from "./fuzzy";
 import { cropToTextBand, prepareText, toGray, warpRegion, type CardRegion } from "./image";
 import { refineQuad } from "./locate";
-import { readMarkGlyph, type GlyphRead } from "./mark";
+import { MARK_STRIP_MAX, readMarkGlyph, type GlyphRead } from "./mark";
 import { normaliseName, parseCollector } from "./parse";
 import { pickPrinting } from "./pick";
 import { RIGHT_STRIP, stripQuality, type StripQuality } from "./quality";
@@ -205,8 +205,11 @@ export async function* readCollectorLines(
   // where it settles all the caller wants (the mark alone), no crop is read at all.
   let glyph: GlyphRead | undefined;
   if (opts.glyph) {
+    // At most as wide as the saved strips it was measured on (scan photos', about 1,500 px): a 4K
+    // frame's strip is no surer for it, only slower.
     const { width, height } = stripSize(q);
-    glyph = readMarkGlyph(warpRegion(gray, q, STRIP, width, height));
+    const k = Math.min(1, MARK_STRIP_MAX / width);
+    glyph = readMarkGlyph(warpRegion(gray, q, STRIP, Math.round(width * k), Math.max(8, Math.round(height * k))));
     opts.glyph(glyph);
     if (glyph.mark && opts.done?.([], glyph)) return;
   }

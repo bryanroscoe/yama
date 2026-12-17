@@ -903,11 +903,12 @@ const tieFinishOf = (f: Found, pool: readonly Printing[], base: ScanFinish, bySh
 };
 /**
  * ", foil" or ", surge foil" (with "?" when the sheen wasn't sure) for a card filed as foil by its
- * sheen; ", foil by its star" where the collector line's star decided it, and ", regular by its dot"
- * where the dot overruled a sheen that looked foil (Bryan, 17 Dec 2026: say which signal decided).
+ * sheen; ", foil by its star" where the collector line's star decided it, and ", regular, no star"
+ * where the line (its dot, or clean reads without a star) overruled a sheen that looked foil (Bryan,
+ * 17 Dec 2026: say which signal decided).
  */
 const foilWord = (c: ScanCandidate) => {
-  if (c.finish === "nonfoil" && c.foil?.line === "nonfoil" && c.foil.foilFrames > 0) return ", regular by its dot";
+  if (c.finish === "nonfoil" && c.foil?.line === "nonfoil" && c.foil.foilFrames > 0) return ", regular, no star";
   if (c.finish !== "foil") return "";
   if (c.foil?.line === "foil") return c.foil.subtype === "surgefoil" && !!c.treatment?.promo_types?.includes("surgefoil") ? ", surge foil by its star" : ", foil by its star";
   const isSurge = c.foil?.subtype === "surgefoil" && !!c.treatment?.promo_types?.includes("surgefoil");
@@ -3291,9 +3292,9 @@ function ScannerScreen({
           // Done once a crop reads the mark either way, or reads the line cleanly without one as often
           // as can count (evidence.ts `lineFinish`): its number isn't needed, the printing is settled.
           const bare = weakOnly(f.foil) ? BARE_AGAINST_WEAK : 1;
-          // Or once the mark's shape was read on the strip (mark.ts): then no crop is read at all.
-          marker.judge({ frameDone: (reads, glyph) => !!glyph?.mark || markDone(finishMarks(reads, sets), bare), skipRight: true, maxLeft: weakOnly(f.foil) ? 3 : 2 });
-          if (marker.glyph()) marker.stop();
+          // Or once the mark's shape was read on the strip (mark.ts) and one crop's text, which a
+          // proxy's stamp on the line is read from (cueOf below; Codex review of #318).
+          marker.judge({ frameDone: (reads, glyph) => (!!glyph?.mark && reads.length > 0) || markDone(finishMarks(reads, sets), bare), skipRight: true, maxLeft: weakOnly(f.foil) ? 3 : 2 });
           const began = performance.now();
           const got = await readForMark(marker);
           if (!current()) return;
@@ -4975,7 +4976,7 @@ function ScannerScreen({
         if (card.foil) f.timing.detail.foil = card.foil;
         f.timing.detail.finish = filedFinish(card.finishes, card.finish ?? finish);
         f.timing.detail.finish_by = finishByOf(f, card);
-        if (card.foil?.line && isFoundNow(f)) f.timing.detail.mark_by = markBy(cardMarkVotes(foundSeq.current), card.foil.line);
+        if (card.foil?.line && isFoundNow(f) && markOf(cardMarkVotes(foundSeq.current))) f.timing.detail.mark_by = markBy(cardMarkVotes(foundSeq.current), card.foil.line);
       }
       // The card's row appears now, with its printing (the first filing only; a correction isn't a
       // new row): the way card first, printing after (later.ts) is weighed against (`rows`).
@@ -5109,7 +5110,7 @@ function ScannerScreen({
         if (f.timing) {
           f.timing.detail.finish = filedFinish(card.finishes, card.finish ?? wanted);
           f.timing.detail.finish_by = finishByOf(f, card);
-          if (card.foil?.line && marks.ev) f.timing.detail.mark_by = markBy(marks.ev.markVotes, card.foil.line);
+          if (card.foil?.line && marks.ev && markOf(marks.ev.markVotes)) f.timing.detail.mark_by = markBy(marks.ev.markVotes, card.foil.line);
         }
         keepIfSlow(f);
         f.rec?.note("final", { id: c.scryfall_id, set: c.set_code, number: c.collector_number, how, later: true });
@@ -5250,12 +5251,12 @@ function ScannerScreen({
           const bare = weakOnly(f.foil) ? BARE_AGAINST_WEAK : 1;
           const checkProxy = allowProxyCheck && pathAt === "exact" && !proxyCueSeen;
           onlyCheck.judge({
-            // The mark's shape on the strip (mark.ts) is enough, unless the line is read for a stamp too.
-            frameDone: (reads, glyph) => (marker ? (!checkProxy && !!glyph?.mark) || markDone(finishMarks(reads, sets), bare) : proxyStamp(reads) !== null),
+            // The mark's shape on the strip (mark.ts) and one crop's text (its proxy cues), unless the
+            // line is read for a stamp too.
+            frameDone: (reads, glyph) => (marker ? (!checkProxy && !!glyph?.mark && reads.length > 0) || markDone(finishMarks(reads, sets), bare) : proxyStamp(reads) !== null),
             skipRight: marker ? (checkProxy ? (leftReads) => leftReads > 0 : true) : false,
             maxLeft: marker ? (weakOnly(f.foil) ? 3 : 2) : Infinity,
           });
-          if (marker && !checkProxy && onlyCheck.glyph()) onlyCheck.stop();
           const got = await readForMark(onlyCheck);
           if (got && camGen.current === gen) {
             if (allowProxyCheck) noteProxyCue((await cueOf(f, got.reads, pathAt, [...opts.printings, ...lockedOut])).cue);
@@ -5284,7 +5285,7 @@ function ScannerScreen({
       // Each crop's reads go into the evidence only in its turn, after its own cues and every
       // earlier crop's decision: a held crop read while the first crop's check is still out can't
       // lend the first crop a settlement its own line would have contradicted.
-      const proven = async (reads: readonly string[], folded?: (v: ReturnType<Evidence["verdict"]>) => void) =>
+      const proven = async (reads: readonly string[], folded?: (v: ReturnType<Evidence["verdict"]>) => void, glyph?: FinishMark | null) =>
         !!(await gate.decide(
           reads,
           () => {
@@ -5293,7 +5294,7 @@ function ScannerScreen({
             return !!hit && row.finding && settleRow(hit, "collector");
           },
           () => {
-            ev.add(reads);
+            ev.add(reads, glyph);
             folded?.(ev.verdict());
           },
         ));
@@ -5311,13 +5312,15 @@ function ScannerScreen({
         first.judge(ev);
         tasks.push(
           (firstRead = (async () => {
-            const { reads, quality, times, skipped } = await first.done;
+            const { reads, quality, times, skipped, glyph } = await first.done;
             if (!row.finding) return;
             if (skipped) ev.markUnread();
             // A camera switch meanwhile: nothing read from the old camera counts (as on the sheet; Codex review of #195).
             if (camGen.current !== gen) return;
-            await proven(reads, (v) =>
-              f.rec?.frame({ source: "later", reads, ...qualityNote(quality), ...captureNote(read.capture), cardPx: Math.round(cardHeight(read.quad)), verdict: v, ...(skipped ? { skipped: true } : {}), ...noteFirstRead(f.timing, times, startedAt, v.kind === "settled") }),
+            await proven(
+              reads,
+              (v) => f.rec?.frame({ source: "later", reads, ...qualityNote(quality), ...captureNote(read.capture), cardPx: Math.round(cardHeight(read.quad)), verdict: v, ...(skipped ? { skipped: true } : {}), ...(glyph ? { glyph } : {}), ...noteFirstRead(f.timing, times, startedAt, v.kind === "settled") }),
+              glyph,
             );
           })().catch((e: unknown) => console.warn("Couldn't read the collector line for its row", e))),
         );
@@ -5339,8 +5342,8 @@ function ScannerScreen({
       // Its collector line from the frames while it still lies there.
       const rowHold =
         f.art && live && camGen.current === gen && !lineless
-          ? holdForLater(row, f, ev, (reads, folded) => {
-              const p = firstRead.then(() => proven(reads, folded));
+          ? holdForLater(row, f, ev, (reads, folded, glyph) => {
+              const p = firstRead.then(() => proven(reads, folded, glyph));
               pendingHoldReads.push(p);
               return p;
             })
@@ -5412,7 +5415,7 @@ function ScannerScreen({
    * one held (hold.ts), until it settles, the card leaves or another comes, or LATER_HOLD runs out.
    * Resolves when that ends.
    */
-  const holdForLater = (row: Provisional, f: Found, ev: Evidence, decide: (reads: readonly string[], folded: (v: ReturnType<Evidence["verdict"]>) => void) => Promise<unknown>): Promise<void> =>
+  const holdForLater = (row: Provisional, f: Found, ev: Evidence, decide: (reads: readonly string[], folded: (v: ReturnType<Evidence["verdict"]>) => void, glyph?: FinishMark | null) => Promise<unknown>): Promise<void> =>
     new Promise<void>((resolve) => {
       // Only while it's still the card held (the printings may have taken a while to come).
       if (!f.art || blocked.current?.index !== f.art.index) return resolve();
@@ -5433,17 +5436,20 @@ function ScannerScreen({
             const reads: string[] = [];
             let quality: StripQuality | null = null;
             let sharp = true;
-            for await (const text of readCollectorLines(view.image, view.quad, await ocrEngine(), { gate: (q) => ((quality = q), (sharp = worthReading(q))), done: (r) => ev.frameDone(r) })) reads.push(text);
+            let glyph: FinishMark | null = null;
+            for await (const text of readCollectorLines(view.image, view.quad, await ocrEngine(), { gate: (q) => ((quality = q), (sharp = worthReading(q))), done: (r) => ev.frameDone(r), glyph: (g) => (glyph = g.mark) })) reads.push(text);
             if (ended || !row.finding) return;
-            const note = { source: "later" as const, ...qualityNote(quality), ...captureNote(view.capture), cardPx: Math.round(cardHeight(quad) * camSrc().fullScale()) };
+            const note = { source: "later" as const, ...qualityNote(quality), ...captureNote(view.capture), cardPx: Math.round(cardHeight(quad) * camSrc().fullScale()), ...(glyph ? { glyph } : {}) };
             if (!sharp) {
               ev.markUnread();
               f.rec?.frame({ ...note, reads: [], skipped: true });
+              // The mark's shape still counts from a blurred strip, in its turn (as on the sheet).
+              if (glyph) await decide([], () => {}, glyph);
               return;
             }
             // Every read's proxy cues are weighed, after the first read's, before its reads go into the
             // evidence or settle anything (lineGate.ts).
-            await decide(reads, (v) => f.rec?.frame({ ...note, reads, verdict: v }));
+            await decide(reads, (v) => f.rec?.frame({ ...note, reads, verdict: v }), glyph);
           } catch (e) {
             console.warn("Reading the card for its row failed", e);
           } finally {

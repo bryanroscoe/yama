@@ -22,6 +22,10 @@ import type { Gray, RgbaImage } from "./types";
 export const DEFAULT_SET_LENGTH = 3;
 /** The share of the strip's width searched: the collector info sits in the card's left half. */
 export const MARK_SEARCH_WIDTH = 0.55;
+/** The widest strip read for the mark, in pixels (the scanner scales a wider one down). */
+export const MARK_STRIP_MAX = 1600;
+/** The widest a star's top fifth runs, over its own width: a capital runs across its top. */
+export const STAR_TOP_SPAN = 0.65;
 /** Letters of the collector line, as shares of the strip's width (about 0.014 of it on a modern card). */
 const LETTER_MIN = 0.0055;
 const LETTER_MAX = 0.03;
@@ -74,14 +78,18 @@ export function readMarkGlyph(img: RgbaImage | Gray, opts: { setLength?: number 
   const scale = gray.width;
   let best: GlyphRead = { mark: null, rows: 0 };
   let rows = 0;
+  const seen = new Set<FinishMark>();
   for (const dark of [false, true]) {
     const ink = inkBlobs(gray, width, dark, Math.max(2, Math.round(scale * 0.02)));
     for (const row of letterRows(ink.blobs, scale)) {
       rows += 1;
       const r = markInRow(row, ink, setLength);
+      if (r?.mark) seen.add(r.mark);
       if (r && (!best.mark || rank(r) > rank(best))) best = r;
     }
   }
+  // Two rows (a card's line and one under it, or the other polarity's) that disagree: neither is said.
+  if (seen.size > 1) return { ...best, mark: null, rows };
   return { ...best, rows };
 }
 
@@ -208,6 +216,7 @@ export function letterRows(blobs: Blob[], scale: number): Row[] {
   for (const start of letters) {
     if (used.has(start)) continue;
     const chain = [start];
+    const inChain = new Set<Blob>(chain);
     // The row's letters of full height: what the next is measured against, its baseline and top
     // followed along the row (a card held a little turned slants its line).
     const full = [start];
@@ -217,7 +226,9 @@ export function letterRows(blobs: Blob[], scale: number): Row[] {
       const line = fitLine(full);
       let pick: Blob | null = null;
       for (const b of letters) {
-        if (used.has(b) || chain.includes(b) || b.x0 <= last.x1 - 0.2 * h || b.x0 - last.x1 > 2.4 * h) continue;
+        // Sorted by their left edge: past two letters' height to the right, none further on can join.
+        if (b.x0 - last.x1 > 2.4 * h) break;
+        if (used.has(b) || inChain.has(b) || b.x0 <= last.x1 - 0.2 * h) continue;
         const hb = bh(b);
         if (hb < 0.5 * h || hb > 1.5 * h) continue;
         const x = cxOf(b);
@@ -231,6 +242,7 @@ export function letterRows(blobs: Blob[], scale: number): Row[] {
       }
       if (!pick) break;
       chain.push(pick);
+      inChain.add(pick);
       if (bh(pick) >= 0.9 * h) full.push(pick);
     }
     if (chain.length >= 3) {
@@ -372,10 +384,11 @@ function judge(m: Blob, prev: Blob, next: Blob, before: number, after: number, i
   const centred = cy >= 0.3 && cy <= 0.7;
   if (centred && h >= 0.2 && w >= 0.28 && w <= 0.68 && w <= 1.6 * h && h <= 1.6 * w && fill >= 0.58 && (h <= 0.62 || (h <= 0.72 && w <= 0.55 && fill >= 0.65))) return { mark: "nonfoil", ...out };
   // A star: most of a capital's height, about as wide, centred on the letters and not sitting on
-  // their baseline as a lower-case letter would. (How wide its top is, `span`, didn't tell a blurred
-  // star from a blurred E: the E's thin top bar fades first; it's kept for the lab.)
-  // A five-pointed star is a little wider than tall; a blurred dot smeared upright is narrower.
-  if (h >= 0.66 && h <= 0.89 && w >= 0.62 && w <= 1.2 && w >= 0.95 * h && fill <= 0.8 && cy >= 0.4 && cy <= 0.6 && m.y1 < base + 0.02 * lineH) return { mark: "foil", ...out };
+  // their baseline as a lower-case letter would, coming to a point at the top. A five-pointed star
+  // is a little wider than tall; a blurred dot smeared upright is narrower. Its top fifth spans at
+  // most 0.61 of its width on the strips (median 0.21); every read there over 0.65 was a capital
+  // (an E's top bar, the copyright line of an older card) or a promo's dot read with its neighbour.
+  if (h >= 0.66 && h <= 0.89 && w >= 0.62 && w <= 1.2 && w >= 0.95 * h && fill <= 0.8 && span <= STAR_TOP_SPAN && cy >= 0.4 && cy <= 0.6 && m.y1 < base + 0.02 * lineH) return { mark: "foil", ...out };
   return { mark: null, ...out };
 }
 

@@ -30,6 +30,8 @@ const signet = (score: number) => ({ index: 4, id: "p-new", name: "Arcane Signet
 const state = vi.hoisted(() => ({
   printings: [] as unknown[],
   line: "",
+  /** The finish mark the shape reader (mark.ts) sees on every strip. */
+  glyph: null as "foil" | "nonfoil" | null,
   /** Holds the text reader's reads back while set. */
   ocrGate: null as Promise<void> | null,
   timings: [] as Record<string, unknown>[],
@@ -179,6 +181,7 @@ vi.mock("./ocrEngine", async (original) => ({
     terminate: async () => undefined,
   }),
 }));
+vi.mock("./mark", async (original) => ({ ...(await original<typeof import("./mark")>()), readMarkGlyph: () => ({ mark: state.glyph }) }));
 vi.mock("./sounds", async (original) => ({ ...(await original<typeof import("./sounds")>()), playScanSound: () => undefined, playPriceSound: () => undefined }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -231,6 +234,7 @@ beforeEach(() => {
   root = createRoot(host);
   state.printings = [printing("p-new", "eoc", "101", "2025-08-01"), printing("p-mid", "woc", "145", "2023-09-08"), printing("p-old", "c19", "236", "2019-08-23")];
   state.line = "";
+  state.glyph = null;
   state.ocrGate = null;
   state.timings.length = 0;
   state.samples.length = 0;
@@ -462,6 +466,15 @@ describe("Card first with a stamped collector line (review of #285)", () => {
 
 describe("single-printing proxy stamps on both sheet finish-mark and Card first paths (review of #285)", () => {
   it("keeps a NOT FOR SALE stamp on the sheet when Foil by its sheen reads the finish mark on one printing", async () => {
+    await notForSaleOnSheet();
+  });
+
+  it("still reads the line for a NOT FOR SALE stamp when the mark's shape was read first (Codex review of #318)", async () => {
+    state.glyph = "nonfoil";
+    await notForSaleOnSheet();
+  });
+
+  const notForSaleOnSheet = async () => {
     const solo = (score: number) => ({ index: 40, id: "p-fdn", name: "Llanowar Elves", set: "fdn", number: "227", illustrationId: `ill-elves-${state.ill}`, layout: "normal", printings: 1, score });
     state.matches = [solo(0.94)];
     state.printings = [printing("p-fdn", "fdn", "227", "2024-11-15", { name: "Llanowar Elves", finishes: ["nonfoil", "foil"] })];
@@ -472,7 +485,7 @@ describe("single-printing proxy stamps on both sheet finish-mark and Card first 
     await until(() => document.body.textContent?.includes("This might be a proxy"), "the sheet proxy question from marker reads");
     await wait(200);
     expect(accepted).toEqual([]);
-  });
+  };
 
   it("holds a Card first single-printing nonfoil-only art scan in pick when its line reads PROXY", async () => {
     localStorage.setItem("yama.scan.cardFirst", "1");
