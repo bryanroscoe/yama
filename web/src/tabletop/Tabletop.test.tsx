@@ -5,7 +5,9 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as artClient from "../scanner/artClient";
 import { followMe, startSession } from "../session";
+import * as videoScan from "./videoScan";
 import {
   applyLibraryMutationToCache,
   clearAllRoomSessions,
@@ -3278,6 +3280,380 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
       await act(async () => {
         await new Promise((r) => setTimeout(r, 15));
       });
+      await act(async () => root.unmount());
+      client.clear();
+    } finally {
+      if (prevSrcDesc) {
+        Object.defineProperty(HTMLMediaElement.prototype, "srcObject", prevSrcDesc);
+      } else {
+        delete (HTMLMediaElement.prototype as { srcObject?: unknown }).srcObject;
+      }
+    }
+  });
+
+  it("preserves inspected card during remote assist_scan and clears transient progress text on cancellation", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    sessionStorage.clear();
+
+    const prevSrcDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "srcObject");
+    const mediaStore = new WeakMap<HTMLMediaElement, MediaProvider | null>();
+    Object.defineProperty(HTMLMediaElement.prototype, "srcObject", {
+      configurable: true,
+      get(this: HTMLMediaElement) {
+        return mediaStore.get(this) ?? null;
+      },
+      set(this: HTMLMediaElement, value: MediaProvider | null) {
+        mediaStore.set(this, value);
+      },
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+
+    try {
+      const sockets: MockWsInstance[] = [];
+      class FakeWebSocket {
+        static OPEN = 1;
+        static CLOSED = 3;
+        url: string;
+        readyState = 1;
+        sent: string[] = [];
+        onopen: (() => void) | null = null;
+        onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+        onmessage: ((ev: { data: string }) => void) | null = null;
+        onerror: (() => void) | null = null;
+        constructor(url: string) {
+          this.url = url;
+          sockets.push(this);
+        }
+        send(data: string) {
+          this.sent.push(data);
+        }
+        close() {
+          this.readyState = 3;
+        }
+      }
+
+      class FakeMediaStream {
+        tracks: MediaStreamTrack[];
+        constructor(tracks: MediaStreamTrack[] = []) {
+          this.tracks = [...tracks];
+        }
+        addTrack(track: MediaStreamTrack) {
+          if (!this.tracks.some((t) => t.id === track.id)) {
+            this.tracks.push(track);
+          }
+        }
+        removeTrack(track: MediaStreamTrack) {
+          this.tracks = this.tracks.filter((t) => t !== track);
+        }
+        getTracks() {
+          return this.tracks;
+        }
+        getVideoTracks() {
+          return this.tracks.filter((t) => t.kind === "video");
+        }
+        getAudioTracks() {
+          return this.tracks.filter((t) => t.kind === "audio");
+        }
+      }
+
+      const pcs: { ontrack?: ((ev: { streams: MediaStream[]; track: MediaStreamTrack }) => void) | null }[] = [];
+      class MockPc {
+        signalingState = "stable";
+        iceConnectionState = "connected";
+        localDescription = null;
+        onicecandidate = null;
+        ontrack: ((ev: { streams: MediaStream[]; track: MediaStreamTrack }) => void) | null = null;
+        oniceconnectionstatechange = null;
+        onnegotiationneeded = null;
+        constructor() {
+          pcs.push(this);
+        }
+        getSenders() {
+          return [];
+        }
+        addTrack() {
+          return {};
+        }
+        removeTrack() {}
+        async setRemoteDescription() {}
+        async setLocalDescription() {}
+        async createOffer() {
+          return { type: "offer", sdp: "v=0" };
+        }
+        async createAnswer() {
+          return { type: "answer", sdp: "v=0" };
+        }
+        async addIceCandidate() {}
+        close() {}
+      }
+
+      const solRing = {
+        oracle_id: "o-sol",
+        name: "Sol Ring",
+        mana_cost: "{1}",
+        cmc: 1,
+        type_line: "Artifact",
+        oracle_text: "{T}: Add {C}{C}.",
+        colors: "",
+        color_identity: "",
+        power: null,
+        toughness: null,
+        loyalty: null,
+        layout: "normal",
+        image_normal: null,
+        image_small: null,
+        image_art_crop: null,
+        back_image_normal: null,
+        artist: "Mark Tedin",
+      };
+      const blackLotus = {
+        ...solRing,
+        oracle_id: "o-lotus",
+        name: "Black Lotus",
+        mana_cost: "{0}",
+        cmc: 0,
+        oracle_text: "{T}, Sacrifice Black Lotus: Add three mana of any one color.",
+      };
+      const oldSpotlight = {
+        ...solRing,
+        oracle_id: "o-rhystic",
+        name: "Rhystic Study",
+        type_line: "Enchantment",
+        oracle_text: "Whenever an opponent casts a spell, you may draw a card.",
+      };
+
+      vi.spyOn(artClient, "loadArtRecognizer").mockResolvedValue({ dispose: vi.fn() } as unknown as artClient.ArtRecognizer);
+      vi.spyOn(videoScan, "identifyVideoClick").mockResolvedValue({ candidates: [], quad: null, back: false });
+      vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
+      vi.stubGlobal("RTCPeerConnection", MockPc as unknown as typeof RTCPeerConnection);
+      vi.stubGlobal("MediaStream", FakeMediaStream as unknown as typeof MediaStream);
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url.includes("/api/tabletop/r-assist/scan-bundle")) {
+            return new Response(
+              JSON.stringify({
+                version: "v1",
+                ready: true,
+                error: null,
+                files: { detector: "", embed: "", search: "", arts: "" },
+                bytes: { detector: 0, embed: 0, search: 0, arts: 0 },
+                constants: null,
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          if (url.includes("/api/tabletop/r-assist/resolve-scan")) {
+            const body = init?.body ? (JSON.parse(String(init.body)) as { query?: string }) : {};
+            const card = body.query ? solRing : blackLotus;
+            return new Response(
+              JSON.stringify({
+                best: { card, rulings: [], score: 1 },
+                matches: [{ card, rulings: [], score: 1 }],
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          if (url.includes("/api/tabletop/r-assist?")) {
+            return new Response(
+              JSON.stringify({ id: "r-assist", format: "commander", starting_life: 40, seat_count: 2, ice_servers: [] }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+        }),
+      );
+
+      const makeAssistRoom = (rotated = false): RoomView => ({
+        id: "r-assist",
+        format: "commander",
+        starting_life: 40,
+        active_seat: 0,
+        turn: 1,
+        spotlight: [
+          {
+            id: "sp-hist",
+            seat: 1,
+            target_seat: 1,
+            actor_name: "Bob",
+            created_at_ms: 1,
+            card: oldSpotlight,
+            rulings: [],
+          },
+        ],
+        log: [],
+        peers: [
+          { peer_id: "p1", kind: "player", seat: 0, has_video: false, has_audio: false },
+          { peer_id: "p2", kind: "camera", seat: 1, has_video: true, has_audio: false },
+        ],
+        seats: [
+          {
+            seat: 0,
+            claimed: true,
+            name: "Alice",
+            mode: "video",
+            life: 40,
+            poison: 0,
+            commander_tax: 0,
+            commander_damage: {},
+            eliminated: false,
+            camera_rotated: false,
+            markers: [],
+            commander_names: [],
+            color_identity: "",
+            has_deck: false,
+            library_count: 0,
+            hand_count: 0,
+            hand: [],
+            top_revealed: false,
+            command_zone: [],
+            battlefield: [],
+            graveyard: [],
+            exile: [],
+            mulligans: 0,
+            library_epoch: 0,
+            library_rev: 0,
+            video_seq: 0,
+            phone_camera_connected: false,
+          },
+          {
+            seat: 1,
+            claimed: true,
+            name: "Bob",
+            mode: "video",
+            life: 40,
+            poison: 0,
+            commander_tax: 0,
+            commander_damage: {},
+            eliminated: false,
+            camera_rotated: rotated,
+            markers: [],
+            commander_names: [],
+            color_identity: "",
+            has_deck: false,
+            library_count: 0,
+            hand_count: 0,
+            top_revealed: false,
+            command_zone: [],
+            battlefield: [],
+            graveyard: [],
+            exile: [],
+            mulligans: 0,
+            video_peer_id: "p2",
+            video_seq: 1,
+            phone_camera_connected: true,
+          },
+        ],
+      });
+
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+      startSession(client, null);
+      client.setQueryData(["me"], null);
+
+      const host = document.createElement("div");
+      document.body.append(host);
+      const root = createRoot(host);
+
+      await act(async () => {
+        root.render(
+          <QueryClientProvider client={client}>
+            <MemoryRouter initialEntries={["/play/tabletop/r-assist#key=k-assist"]}>
+              <Routes>
+                <Route path="/play/tabletop/:id" element={<TabletopRoom />} />
+              </Routes>
+            </MemoryRouter>
+          </QueryClientProvider>,
+        );
+        await new Promise((r) => setTimeout(r, 20));
+      });
+
+      await act(async () => {
+        sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "welcome", peer_id: "p1", seat: 0, seat_token: "tok-a", ice_servers: [] }) });
+        sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", room: makeAssistRoom(false) }) });
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      const remoteVidStream = new FakeMediaStream([
+        { id: "vid-2", stop: vi.fn(), kind: "video" } as unknown as MediaStreamTrack,
+      ]) as unknown as MediaStream;
+      await act(async () => {
+        for (const pc of pcs) {
+          pc.ontrack?.({ streams: [remoteVidStream], track: remoteVidStream.getVideoTracks()[0]! });
+        }
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      // Inspect Sol Ring via search so CardReader shows Sol Ring (not older spotlight Rhystic Study).
+      const searchInput = host.querySelector('.tt-side input[placeholder="Type card name…"]') as HTMLInputElement;
+      const findBtn = Array.from(host.querySelectorAll<HTMLButtonElement>(".tt-side button")).find((b) => b.textContent === "Find")!;
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        setter?.call(searchInput, "Sol Ring");
+        searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+        await Promise.resolve();
+      });
+      await act(async () => {
+        findBtn.click();
+        await new Promise((r) => setTimeout(r, 15));
+      });
+      expect(host.querySelector(".tt-spot-card h3")?.textContent).toBe("Sol Ring");
+
+      const videoEl = host.querySelector("video.tt-video") as HTMLVideoElement;
+      const surfaceEl = host.querySelector(".tt-video-surface") as HTMLElement;
+      const hitEl = host.querySelector(".tt-video-hit") as HTMLElement;
+      Object.defineProperty(videoEl, "videoWidth", { configurable: true, get: () => 1280 });
+      Object.defineProperty(videoEl, "videoHeight", { configurable: true, get: () => 720 });
+      surfaceEl.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, right: 640, bottom: 360, width: 640, height: 360, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+
+      // 1. Clicking opponent video when local detector returns 0 candidates falls back to assist_scan
+      // and must keep Sol Ring mounted (never flashing to empty/Rhystic Study) while waiting.
+      await act(async () => {
+        hitEl.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 320, clientY: 180 }));
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      const assistReq = sockets[0]!.sent
+        .map((s) => JSON.parse(s) as { type: string; req_id?: string; target_seat?: number })
+        .find((m) => m.type === "assist_scan");
+      expect(assistReq).toBeDefined();
+      expect(host.querySelector(".tt-side")?.textContent).toContain("Reading card…");
+      expect(host.querySelector(".tt-side")?.textContent).toContain("Looking at clicked card…");
+      expect(host.querySelector(".tt-spot-card h3")?.textContent).toBe("Sol Ring");
+
+      // Delivering assist_scan_result resolves directly from Sol Ring to Black Lotus.
+      await act(async () => {
+        sockets[0]!.onmessage?.({
+          data: JSON.stringify({
+            type: "assist_scan_result",
+            from: "p2",
+            req_id: assistReq!.req_id,
+            result: {
+              candidates: [{ scryfall_id: "scry-lotus", name: "Black Lotus", score: 0.99 }],
+              quad: null,
+            },
+          }),
+        });
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      expect(host.querySelector(".tt-spot-card h3")?.textContent).toBe("Black Lotus");
+      expect(host.querySelector(".tt-side")?.textContent ?? "").not.toContain("Looking at clicked card…");
+
+      // 2. Starting another scan and rotating seat 1 cancels the scan and clears stale progress text.
+      await act(async () => {
+        hitEl.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 320, clientY: 180 }));
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      expect(host.querySelector(".tt-side")?.textContent).toContain("Looking at clicked card…");
+
+      await act(async () => {
+        sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", room: makeAssistRoom(true) }) });
+        await new Promise((r) => setTimeout(r, 10));
+      });
+      expect(host.querySelector(".tt-spot-card h3")?.textContent).toBe("Black Lotus");
+      expect(host.querySelector(".tt-side")?.textContent ?? "").not.toContain("Reading card…");
+      expect(host.querySelector(".tt-side")?.textContent ?? "").not.toContain("Looking at clicked card…");
+
       await act(async () => root.unmount());
       client.clear();
     } finally {
