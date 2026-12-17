@@ -453,6 +453,7 @@ export function SeatTile({
                         )}
                         {isMine && (
                           <>
+                            <Button size="small" aria-label={`Remove counter from ${bf.card.name}`} onClick={() => onCardCounter(bf.id, -1)}>-</Button>
                             <Button size="small" aria-label={`Add counter to ${bf.card.name}`} onClick={() => onCardCounter(bf.id, 1)}>+</Button>
                             {bf.card.back_image_normal && (
                               <Button size="small" aria-label={`Transform ${bf.card.name}`} onClick={() => onFlipCard(bf, "transformed")}>Flip</Button>

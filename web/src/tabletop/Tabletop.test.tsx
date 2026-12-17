@@ -386,6 +386,8 @@ describe("Tabletop UI and session links", () => {
         onOpenTokenDialog={() => {}}
       />,
     );
+    expect(bfHtml).toContain("Remove counter from Atraxa, Praetors&#x27; Voice");
+    expect(bfHtml).toContain("Add counter to Atraxa, Praetors&#x27; Voice");
     expect(bfHtml).toContain("Exile Atraxa, Praetors&#x27; Voice");
     expect(bfHtml).toContain("Move Atraxa, Praetors&#x27; Voice to command zone");
     expect(bfHtml).toContain("Return Atraxa, Praetors&#x27; Voice to hand");
