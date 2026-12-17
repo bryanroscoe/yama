@@ -658,6 +658,9 @@ pub enum Base {
     New,
     /// An edit of this version.
     Version(i64),
+    /// An edit of this version that also requires the project to still be `in_progress` inside
+    /// the write transaction (used by MCP's `set_print_project_art`).
+    InProgress(i64),
     /// Cards added at the end of this version (the MCP's add_to_print_project): also refused when
     /// the project was marked done or printed since the caller checked, when it had `logs` print
     /// log entries (test sheets aside).
@@ -677,6 +680,14 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
     let current: Option<(String, i64, String, String)> =
         sqlx::query_as("SELECT owner_id, version, name, doc FROM print_projects WHERE id = ?").bind(id).fetch_optional(&mut *tx).await?;
     let base = match base {
+        Base::InProgress(version) => {
+            let status: Option<String> = sqlx::query_scalar("SELECT status FROM print_projects WHERE id = ? AND owner_id = ?").bind(id).bind(owner).fetch_optional(&mut *tx).await?;
+            let status = status.ok_or(AppError::NotFound("print project"))?;
+            if status != "in_progress" {
+                return Err(AppError::Conflict("This project was marked done while artwork was being looked up. Nothing was changed; read it again first.".into()));
+            }
+            Base::Version(version)
+        }
         Base::Append { version, logs } => {
             let (status, now_logs): (String, i64) = sqlx::query_as(
                 "SELECT status, (SELECT COUNT(*) FROM print_log WHERE owner_id = ? AND project_id = ? AND mode != 'alignment') FROM print_projects WHERE id = ? AND owner_id = ?",
@@ -720,7 +731,7 @@ pub async fn save(pool: &SqlitePool, owner: &str, id: &str, name: &str, doc: &Va
                 .await?;
         }
         (None, Base::Version(_)) => return Err(AppError::NotFound("print project")),
-        (_, Base::Append { .. }) => unreachable!("an append is a Version by here"),
+        (_, Base::InProgress(_) | Base::Append { .. }) => unreachable!("InProgress and Append are Version by here"),
         (None, Base::New) => {
             let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM print_projects WHERE owner_id = ?").bind(owner).fetch_one(&mut *tx).await?;
             if n >= MAX_PROJECTS {

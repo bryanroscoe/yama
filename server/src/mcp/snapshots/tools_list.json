@@ -1073,6 +1073,81 @@
     {
       "annotations": {
         "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Pick or replace card artwork on one or more faces of an in-progress proxy print project, leaving untouched cards, order, settings, card back and line ids as they are. Give either an MPC Autofill Google Drive id or a Scryfall set and collector number per face, with the version from get_print_projects.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "picks": {
+            "description": "Artwork picks to apply. Each sets one face using either mpc_id or set+number.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "card": {
+                  "description": "Card name (or front-face name) or line id in the project.",
+                  "maxLength": 150,
+                  "type": "string"
+                },
+                "face": {
+                  "description": "Which face to update (default front).",
+                  "enum": [
+                    "front",
+                    "back"
+                  ],
+                  "type": "string"
+                },
+                "mpc_id": {
+                  "description": "MPC Autofill Google Drive image id. Give this or set+number.",
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                "number": {
+                  "description": "Scryfall printing collector number (with set).",
+                  "maxLength": 20,
+                  "type": "string"
+                },
+                "set": {
+                  "description": "Scryfall printing set code (with number).",
+                  "maxLength": 10,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "card"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "type": "array"
+          },
+          "project": {
+            "description": "The project's id or name.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "version": {
+            "description": "The project's version as read (get_print_projects).",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project",
+          "version",
+          "picks"
+        ],
+        "type": "object"
+      },
+      "name": "set_print_project_art",
+      "title": "Pick card artwork in a proxy print project"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
         "idempotentHint": false,
         "openWorldHint": false,
         "readOnlyHint": false

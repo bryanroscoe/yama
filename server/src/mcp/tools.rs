@@ -496,6 +496,36 @@ pub(super) const TOOLS: &[Tool] = &[
         needs: Needs::Nothing,
     },
     Tool {
+        name: "set_print_project_art",
+        aliases: &[],
+        title: "Pick card artwork in a proxy print project",
+        description: "Pick or replace card artwork on one or more faces of an in-progress proxy print project, leaving untouched cards, \
+                      order, settings, card back and line ids as they are. Give either an MPC Autofill Google Drive id or a Scryfall \
+                      set and collector number per face, with the version from get_print_projects.",
+        schema: || {
+            json!({"type":"object","properties":{
+                "project":{"type":"string","maxLength":200,"description":"The project's id or name."},
+                "version":{"type":"integer","minimum":1,"description":"The project's version as read (get_print_projects)."},
+                "picks":{"type":"array","minItems":1,"maxItems":1000,"description":"Artwork picks to apply. Each sets one face using either mpc_id or set+number.","items":{"type":"object","properties":{
+                    "card":{"type":"string","maxLength":150,"description":"Card name (or front-face name) or line id in the project."},
+                    "face":{"type":"string","enum":["front","back"],"description":"Which face to update (default front)."},
+                    "mpc_id":{"type":"string","maxLength":80,"description":"MPC Autofill Google Drive image id. Give this or set+number."},
+                    "set":{"type":"string","maxLength":10,"description":"Scryfall printing set code (with number)."},
+                    "number":{"type":"string","maxLength":20,"description":"Scryfall printing collector number (with set)."}
+                },"required":["card"],"additionalProperties":false}}
+            },"required":["project","version","picks"],"additionalProperties":false})
+        },
+        kind: Kind::Write { destroys: false },
+        offer: Offer::Everyone,
+        search: false,
+        handler: run!(super::print::set_art),
+        stages: None,
+        output: None,
+        untrusted: Some("project names and card names they typed, and MPC Autofill makers' names and file names"),
+        renamed: &[],
+        needs: Needs::Nothing,
+    },
+    Tool {
         name: "record_print_batch",
         aliases: &[],
         title: "Record a finished proxy batch in the collection",

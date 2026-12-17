@@ -257,6 +257,24 @@ async fn details(http: &reqwest::Client, base: &str, ids: &[String]) -> AppResul
     Ok(out)
 }
 
+/// Look up MPC Autofill metadata for each of `ids`, serialized behind the upstream gate and
+/// bounded by `DEADLINE`. Unknown or non-Google-Drive ids are omitted from the returned map.
+pub(crate) async fn lookup_in_time(http: &reqwest::Client, base: &str, ids: &[String]) -> AppResult<HashMap<String, Image>> {
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    tokio::time::timeout(DEADLINE, async {
+        let mut out = HashMap::new();
+        for chunk in ids.chunks(MAX_LOOKUP) {
+            let _turn = UPSTREAM.acquire().await.map_err(|e| upstream("image lookup", e))?;
+            out.extend(details(http, base, chunk).await?);
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|_| upstream("image lookup", "took too long"))?
+}
+
 /// The images MPC Autofill has for each card name (by its search key), best first. `kind` is
 /// its card type: "CARD", or "TOKEN" for tokens, which it indexes apart.
 pub async fn search(http: &reqwest::Client, base: &str, cards: &[String], kind: &str) -> AppResult<HashMap<String, Vec<Image>>> {
