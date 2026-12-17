@@ -354,6 +354,13 @@ button:is(.primary, .destructive):disabled:hover {
   border-color: var(--raised);
   color: var(--dim);
 }
+/* Pressed toggle buttons that sit outside .segmented and .choice-chip. */
+:is(button.small, button.outline, button.quiet):not(.choice-chip)[aria-pressed="true"],
+:is(button.small, button.outline, button.quiet):not(.choice-chip)[aria-pressed="true"]:hover {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--ground);
+}
 
 input,
 select,
@@ -380,7 +387,23 @@ textarea:hover {
   border-color: color-mix(in srgb, var(--line), var(--text) 18%);
 }
 /* On a surface (sheets, seat cards, side panels) fields drop to the ground color. */
-:where(.sheet, fieldset.seat, .surface, .side, .scan-controls) :is(input, select, textarea) {
+:where(
+  .sheet,
+  fieldset.seat,
+  .surface,
+  .side,
+  .scan-controls,
+  .pp-panel,
+  .pp-row,
+  .cc-stage,
+  .cc-controls,
+  .tt-panel,
+  .tt-side,
+  .lab-run,
+  .lab-running,
+  .why-bracket,
+  .admin-list > li
+) :is(input:not([type="range"]), select, textarea) {
   background-color: var(--ground);
 }
 /* The file picker's button in Yama's secondary style, not the browser's grey default. */
@@ -406,6 +429,13 @@ input:where([type="checkbox"], [type="radio"]) {
   min-height: 0;
   padding: 0;
 }
+input[type="range"] {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  accent-color: var(--text);
+}
 /* The card search box is the one place the mono face appears: what you type is mono, the
    placeholder stays in the body face so its example fits on a phone. */
 form[role="search"] input[type="search"],
@@ -417,9 +447,12 @@ input.search-box::placeholder {
   font-family: var(--body);
 }
 textarea {
-  min-height: 10rem;
+  resize: vertical;
   font-size: var(--t-sm);
   line-height: 1.4;
+}
+textarea:not([rows]) {
+  min-height: 10rem;
 }
 /* Labels sit above their field, 14 px bold. */
 label {
@@ -441,6 +474,7 @@ label:where(:not([class]), .check):where(:has(> input[type="checkbox"], > input[
   align-items: center;
   column-gap: 8px;
   row-gap: 2px;
+  min-height: var(--target);
 }
 label:where(:not([class]), .check):where(:has(> input[type="checkbox"], > input[type="radio"])) > :not(input) {
   grid-column: 2;
@@ -464,7 +498,11 @@ label > span.field-error {
 }
 .stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--gap);
+}
+.stack > :is(p, h1, h2, h3) {
+  margin: 0;
 }
 /* ActionBar: a row of actions, 8 px apart, wrapping on a narrow screen. */
 .action-bar {
@@ -472,6 +510,10 @@ label > span.field-error {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s-1);
+  min-width: 0;
+}
+span.action-bar {
+  display: inline-flex;
 }
 .action-bar.is-end {
   justify-content: flex-end;
@@ -548,6 +590,9 @@ label > span.field-error {
   justify-self: start;
   align-self: start;
 }
+.page > .area-back {
+  margin-bottom: var(--s-2);
+}
 @media (min-width: 900px) {
   .area-back.has-text:not(.on-art) {
     display: inline-flex;
@@ -592,15 +637,25 @@ label > span.field-error {
   padding: 3px;
   background: var(--surface);
   border-radius: var(--r-pill);
+  width: fit-content;
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
 }
+:where(.stack, .sheet, main.page) > .segmented {
+  justify-self: start;
+}
+:where(.sheet, .surface, .side, .pp-panel, .cc-controls, .tt-panel, .tt-side) .segmented {
+  background: var(--ground);
+  border: 1px solid var(--line);
+}
 .segmented > button,
 .segmented > a {
+  flex: none;
   background: transparent;
   border: none;
   color: var(--dim);
+  min-width: var(--target);
   min-height: var(--target);
   padding: 0 1.1rem;
   border-radius: var(--r-pill);
@@ -609,6 +664,7 @@ label > span.field-error {
   text-decoration: none;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
 }
 .segmented > button:hover,
 .segmented > a:hover {
@@ -632,8 +688,9 @@ label > span.field-error {
   color: var(--ground);
 }
 /* The smaller track for a toolbar (Segmented's `compact`). */
-.segmented.is-compact > button {
-  min-height: calc(var(--target) - 6px);
+.segmented.is-compact > button,
+.segmented.is-compact > a {
+  min-height: var(--target-compact);
   padding: 0 12px;
   font-size: var(--t-sm);
 }
@@ -696,7 +753,7 @@ label > span.field-error {
   margin-right: 4px;
 }
 .choice-chip {
-  min-height: 40px;
+  min-height: max(40px, var(--target));
   padding: 0 14px;
   border-radius: var(--r-pill);
   border: 1px solid var(--line);
@@ -730,11 +787,6 @@ a.choice-chip {
 .choice-chip-sub {
   font-weight: 400;
 }
-@media (max-width: 899px) {
-  .choice-chip {
-    min-height: var(--target);
-  }
-}
 .choice-chip:disabled {
   color: var(--dim);
   border-style: dashed;
@@ -743,6 +795,7 @@ a.choice-chip {
 /* "Details": a quiet disclosure for file names, hashes and the full rule discussion
    (components/ui.tsx Details). */
 .details-fold {
+  position: relative;
   margin: 4px 0 0;
   color: var(--dim);
   font-size: var(--t-sm);
@@ -754,6 +807,7 @@ a.choice-chip {
   align-items: center;
   gap: 12px;
   width: fit-content;
+  max-width: 100%;
   min-height: var(--target);
   padding: 8px 8px 8px 0;
   list-style: none;
@@ -761,19 +815,23 @@ a.choice-chip {
   font-weight: 700;
   color: var(--dim);
 }
+.details-fold:has(> .details-help) > summary {
+  padding-right: calc(var(--target) + 8px);
+}
 .details-fold > summary:hover {
   color: var(--text);
 }
 /* Details' `help`: the "?" laid over the right end of the summary's row, taking no room of its own.
    Only the button takes presses; the rest of the row is still the summary's. */
 .details-help {
-  position: relative;
+  position: absolute;
+  top: 0;
+  right: 0;
   z-index: 2;
   display: flex;
   justify-content: flex-end;
   align-items: center;
   height: var(--target);
-  margin-top: calc(-1 * var(--target));
   pointer-events: none;
 }
 .details-help .help-pop {
@@ -860,6 +918,15 @@ body::before {
 }
 .page-head h1 {
   margin: 0;
+  overflow-wrap: anywhere;
+}
+.page-head > div:first-child {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.page-head > div:first-child > p {
+  margin: 0;
 }
 /* The page's actions and the bug (bugs/BugButton.tsx), together at the end of the row. */
 .page-head-end {
@@ -867,6 +934,9 @@ body::before {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+.page-head-end > .action-bar {
+  display: contents;
 }
 /* The bug sits level with the title, as it does in the area heads (components/deck-area.css):
    in the middle of it on a phone, on its foot on a laptop. Under a title with a line below it
@@ -1483,7 +1553,7 @@ body::before {
 }
 .list-row {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 12px;
   align-items: center;
   padding: 10px 16px;
@@ -1885,6 +1955,7 @@ table.plain tr.few td {
 /* A dashed slot where the content will go. */
 .empty.is-boxed {
   margin: 0;
+  max-width: none;
   padding: var(--s-4);
   border: 2px dashed var(--line);
   border-radius: 16px;
@@ -1895,6 +1966,8 @@ table.plain tr.few td {
 }
 /* A surface card, for the first thing on a page. */
 .empty.is-panel {
+  margin: 0;
+  max-width: none;
   padding: var(--s-4);
   background: var(--surface);
   border: 1px solid var(--line);
@@ -2324,7 +2397,7 @@ fieldset.seat > legend:not(.visually-hidden) + * {
   background: none;
 }
 .container-tile .art-panel {
-  height: 76px;
+  min-height: 76px;
   display: grid;
   border-radius: var(--r-panel);
 }
@@ -2361,7 +2434,7 @@ fieldset.seat > legend:not(.visually-hidden) + * {
 }
 @media (min-width: 900px) {
   .container-tile .art-panel {
-    height: 96px;
+    min-height: 96px;
   }
   .container-tile .art-body {
     padding: 10px 12px;
@@ -2560,7 +2633,7 @@ fieldset.seat > legend:not(.visually-hidden) + * {
 }
 .deck-hero .hero-title {
   font-size: var(--t-hero);
-  line-height: 0.85;
+  line-height: 0.9;
   margin: 0;
   text-shadow: var(--art-shadow);
 }
@@ -2618,7 +2691,7 @@ fieldset.seat > legend:not(.visually-hidden) + * {
 .hero-text {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 .hero-status {
@@ -2646,6 +2719,7 @@ fieldset.seat > legend:not(.visually-hidden) + * {
   flex-direction: column;
   align-items: flex-start;
   min-width: 0;
+  overflow: hidden;
   padding: 10px 12px;
   border-radius: 16px;
   border: 1px solid var(--line);
@@ -2929,7 +3003,7 @@ fieldset.seat > legend:not(.visually-hidden) + * {
     flex: 1 1 240px;
     max-width: 300px;
     position: sticky;
-    top: calc(24px + env(safe-area-inset-top));
+    top: calc(var(--sticky-top) + 64px);
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -3038,6 +3112,7 @@ fieldset.seat > legend:not(.visually-hidden) + * {
   position: fixed;
   z-index: var(--z-layer);
   min-width: 240px;
+  max-width: calc(100vw - 16px);
   padding: 6px;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -3127,7 +3202,9 @@ body:has(.view-banner) {
 .section-tabs > a {
   display: inline-flex;
   align-items: baseline;
+  justify-content: center;
   gap: 8px;
+  min-width: var(--target);
   padding: 10px 0 8px;
   min-height: var(--target-primary);
   box-sizing: border-box;
@@ -3172,8 +3249,11 @@ body:has(.view-banner) {
     display: none;
   }
   .deck-head-tile b {
-    font-size: var(--t-lg);
-    overflow-wrap: anywhere;
+    font-size: clamp(1.125rem, 5vw, 1.5rem);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 

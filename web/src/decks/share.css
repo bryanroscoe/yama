@@ -88,7 +88,7 @@
   font-size: var(--t-label);
 }
 /* The whole "?" stays reachable on a touch screen: an invisible 44 px target around the circle. */
-@media (pointer: coarse) {
+@media (any-pointer: coarse) {
   .share-help {
     position: relative;
   }
@@ -170,7 +170,7 @@
   flex-direction: column;
   gap: 8px;
   border-bottom: 1px solid var(--line);
-  padding-bottom: 8px;
+  padding: 8px 0;
 }
 .share-row-head {
   display: flex;
@@ -195,7 +195,11 @@
   padding: 0;
   flex-direction: row;
 }
-.share-lab a {
+.share-lab a,
+.share-row-head a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-compact);
   font-size: var(--t-label);
 }
 

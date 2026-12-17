@@ -170,7 +170,7 @@ export function TabletopHome() {
             />
           </div>
 
-          <div className="tt-row">
+          <div className="tt-row tt-field-row">
             <Field label="Your name (optional)">
               <input
                 value={playerName}

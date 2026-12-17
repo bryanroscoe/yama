@@ -5,7 +5,8 @@
 .card-ref-preview.is-pinned { pointer-events: auto; }
 .card-ref-preview > img { display: block; width: 100%; height: auto; border-radius: 13px; }
 .card-ref-fallback { padding: 20px; font-size: var(--t-label); white-space: pre-line; }
-.card-ref-close { position: sticky; top: 0; display: block; margin-left: auto; min-height: 34px; background: var(--surface); color: var(--text); }
+.card-ref-close { position: sticky; top: 0; display: block; margin-left: auto; min-height: var(--target); background: var(--surface); color: var(--text); }
 .card-ref-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; font-size: var(--t-label); }
+.card-ref-footer a { display: inline-flex; align-items: center; min-height: var(--target-compact); }
 .card-ref-thumb { display: inline-block; vertical-align: middle; width: 42px; border-radius: 3px; margin-right: 8px; }
 @media (max-width: 599px) { .card-ref-preview.is-pinned { left: 50% !important; top: 50% !important; transform: translate(-50%,-50%); max-height: calc(100dvh - 24px) !important; width: min(320px,calc(100vw - 24px)) !important; } }

@@ -35,7 +35,7 @@
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
-  gap: 4px 16px;
+  gap: 8px 16px;
 }
 .admin-section-head .dim,
 .admin .dim {
@@ -373,6 +373,7 @@
   margin: 0;
   font-size: var(--t-12);
   overflow-wrap: anywhere;
+}
 /* What a reporter or an admin wrote, quoted under the row's facts (Reports). */
 .admin-text > span.admin-quote {
   color: var(--text);
@@ -395,5 +396,5 @@
   width: 120px;
   aspect-ratio: 63 / 88;
   border-radius: 6px;
-  background: var(--surface-2, rgba(255, 255, 255, 0.06));
+  background: var(--raised);
 }

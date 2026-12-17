@@ -40,6 +40,7 @@ export function ShareDialog({ head, hasUploads, onClose, saveNow, version }: { h
   const handle = sharing.data?.handle ?? null;
   return (
     <Dialog title="Share" onClose={onClose}>
+      <div className="stack">
       <Segmented
         label="Who can see it"
         value={visibility}
@@ -69,6 +70,7 @@ export function ShareDialog({ head, hasUploads, onClose, saveNow, version }: { h
       )}
       {hasUploads && visibility !== "private" && <p className="small dim">Your own uploads stay in this browser: people you share with see them as missing and can choose their own.</p>}
       {share.error && <ErrorText error={share.error} small />}
+      </div>
     </Dialog>
   );
 }

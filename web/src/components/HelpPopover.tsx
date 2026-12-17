@@ -26,9 +26,9 @@ const TALLEST = 520;
  * room behind.
  */
 export function popoverPlace(buttonLeft: number, page: number): { left: number; width: number } {
-  const width = Math.min(380, page - 2 * MARGIN);
-  const over = buttonLeft - LEAD + width - (page - MARGIN);
-  return { left: -LEAD - Math.max(0, over), width };
+  const width = Math.max(0, Math.min(380, page - 2 * MARGIN));
+  const clamped = Math.min(Math.max(MARGIN, buttonLeft - LEAD), Math.max(MARGIN, page - MARGIN - width));
+  return { left: clamped - buttonLeft, width };
 }
 
 export function HelpPopover({ label, children }: { label: string; children: ReactNode }) {
@@ -42,14 +42,16 @@ export function HelpPopover({ label, children }: { label: string; children: Reac
     if (!button.current) return;
     const at = button.current.getBoundingClientRect();
     const { left, width } = popoverPlace(at.left, document.documentElement.clientWidth);
-    const below = window.innerHeight - at.bottom - GAP - MARGIN;
-    const above = at.top - GAP - MARGIN;
+    const below = Math.max(0, window.innerHeight - at.bottom - GAP - MARGIN);
+    const above = Math.max(0, at.top - GAP - MARGIN);
     const up = below < 240 && above > below;
     const tallest = Math.min(TALLEST, window.innerHeight * 0.6);
     setPlace({
       left: at.left + left,
       width,
-      ...(up ? { bottom: window.innerHeight - at.top + GAP, maxHeight: Math.min(tallest, above) } : { top: at.bottom + GAP, maxHeight: Math.min(tallest, below) }),
+      ...(up
+        ? { bottom: window.innerHeight - at.top + GAP, maxHeight: Math.max(0, Math.min(tallest, above)) }
+        : { top: at.bottom + GAP, maxHeight: Math.max(0, Math.min(tallest, below)) }),
     });
   };
   const toggle = () => {

@@ -110,65 +110,69 @@ export function WhyBracketPanel({
       </span>
       <dl className="why-bracket-rows">
         {power && (
-          <>
-            <div>
-              <dt>Power level, 1 to 10</dt>
-              <dd>
-                {power.power.toFixed(1)} <span className="dim">±{power.margin.toFixed(1)}</span>
-              </dd>
-            </div>
-            <p className="why-bracket-note dim">
-              {playsLike(power)}. <Link to={statsHref}>The dial and what moves it</Link>
-            </p>
-          </>
+          <div>
+            <dt>Power level, 1 to 10</dt>
+            <dd>
+              {power.power.toFixed(1)} <span className="dim">±{power.margin.toFixed(1)}</span>
+            </dd>
+            <dd className="why-bracket-detail">
+              <p className="why-bracket-note dim">
+                {playsLike(power)}. <Link to={statsHref}>The dial and what moves it</Link>
+              </p>
+            </dd>
+          </div>
         )}
         <div>
           <dt>Game Changers</dt>
           <dd>{deck.game_changers ? (keptFastMana > 0 ? `${kept}, ${keptFastMana} Permanent Fast Mana` : n(kept)) : "Not checked yet"}</dd>
+          {gcs.length > 0 && (
+            <dd className="why-bracket-detail">
+              <ul className="why-bracket-chips" aria-label="Game Changers">
+                {gcs.map((g) => {
+                  const cat = gameChangerCategory(g.name);
+                  const label = g.out ? `${g.name}, out at Bracket ${at}` : cat ? `${g.name}, ${cat}` : g.name;
+                  return (
+                    <li key={g.name}>
+                      <Button className={g.out ? "out" : ""} onClick={() => onCard(g.name)} title={cat ?? undefined} aria-label={label}>
+                        <CardHover name={g.name} image={imageOf(g.name)} />
+                      </Button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </dd>
+          )}
         </div>
-        {gcs.length > 0 && (
-          <ul className="why-bracket-chips" aria-label="Game Changers">
-            {gcs.map((g) => {
-              const cat = gameChangerCategory(g.name);
-              const label = g.out ? `${g.name}, out at Bracket ${at}` : cat ? `${g.name}, ${cat}` : g.name;
-              return (
-                <li key={g.name}>
-                  <Button className={g.out ? "out" : ""} onClick={() => onCard(g.name)} title={cat ?? undefined} aria-label={label}>
-                    <CardHover name={g.name} image={imageOf(g.name)} />
-                  </Button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
         <div>
           <dt>Two-card combos</dt>
           <dd>{r ? n(twoCard.length, "None found") : unchecked}</dd>
+          {twoCard.length > 0 && (
+            <dd className="why-bracket-detail">
+              <ul className="why-bracket-combos" aria-label="Two-card combos">
+                {twoCard.map((c) => (
+                  <li key={c.id}>
+                    <ul className="why-bracket-chips" aria-label={c.cards.join(" and ")}>
+                      {c.cards.map((name) => (
+                        <li key={name}>
+                          <Button onClick={() => onCard(name)}>
+                            <CardHover name={name} image={imageOf(name)} />
+                          </Button>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="dim">
+                      {c.templates.length > 0 && <>Plus {c.templates.join(", ").toLowerCase()}. </>}
+                      {comboResult(c.results)}{" "}
+                      <a href={`${SPELLBOOK}combo/${encodeURIComponent(c.id)}/`} target="_blank" rel="noreferrer">
+                        How it works
+                      </a>
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            </dd>
+          )}
         </div>
-        {twoCard.length > 0 && (
-          <ul className="why-bracket-combos" aria-label="Two-card combos">
-            {twoCard.map((c) => (
-              <li key={c.id}>
-                <ul className="why-bracket-chips" aria-label={c.cards.join(" and ")}>
-                  {c.cards.map((name) => (
-                    <li key={name}>
-                      <Button onClick={() => onCard(name)}>
-                        <CardHover name={name} image={imageOf(name)} />
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-                <p className="dim">
-                  {c.templates.length > 0 && <>Plus {c.templates.join(", ").toLowerCase()}. </>}
-                  {comboResult(c.results)}{" "}
-                  <a href={`${SPELLBOOK}combo/${encodeURIComponent(c.id)}/`} target="_blank" rel="noreferrer">
-                    How it works
-                  </a>
-                </p>
-              </li>
-            ))}
-          </ul>
-        )}
         <div>
           <dt>Mass land denial</dt>
           <dd>{r ? n(r.mld.length) : unchecked}</dd>

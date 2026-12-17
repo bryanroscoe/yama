@@ -100,8 +100,8 @@ describe("swap card print CSS", () => {
 
   it("leaves the app's navigation and footer off the paper, and breaks a page after every nine", () => {
     expect(print).toContain("body:has(.sc-sheet) :not(:has(.sc-sheet)):not(.sc-sheet):not(.sc-sheet *) {\n    display: none !important;");
-    // swapsheet.css hides every element in the app on paper; the cards must win over that.
-    expect(readFileSync(new URL("./swapsheet.css", import.meta.url), "utf8")).toContain("body * {\n    visibility: hidden;");
+    // swapsheet.css scopes its print hiding to .swap-sheet so it doesn't blank other pages; the cards still assert visibility defensively.
+    expect(readFileSync(new URL("./swapsheet.css", import.meta.url), "utf8")).toContain("body:has(.swap-sheet) * {\n    visibility: hidden;");
     expect(print).toContain(".sc-sheet,\n  .sc-sheet * {\n    visibility: visible !important;");
     expect(print).toMatch(/\.sc-page \{[^}]*break-after: page;/);
     expect(print).toMatch(/\.sc-page:last-child \{\s*break-after: auto;/);

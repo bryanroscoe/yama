@@ -296,6 +296,7 @@ export function CustomCards() {
 
       {deleting && (
         <Dialog title={`Delete ${deleting.name}?`} onClose={() => setDeleting(null)} centered alert>
+          <div className="stack">
           <p>The custom card recipe goes for good. Any print project pointing at it will show it as missing until you pick another picture.</p>
           {!!remove.error && <ErrorText error={remove.error} small />}
           <ActionBar align="end">
@@ -306,6 +307,7 @@ export function CustomCards() {
               Delete
             </Button>
           </ActionBar>
+          </div>
         </Dialog>
       )}
     </main>

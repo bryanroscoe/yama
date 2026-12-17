@@ -24,8 +24,8 @@
   right: 4px;
   top: 50%;
   transform: translateY(-50%);
-  width: 36px;
-  height: 36px;
+  width: var(--target);
+  height: var(--target);
   min-height: 0;
   padding: 0;
   display: grid;
@@ -102,16 +102,10 @@
 .combo-label {
   font-weight: 700;
   font-size: var(--t-base);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .combo-sub {
   font-size: var(--t-sm);
   color: var(--dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .combo-empty {
   padding: 10px 8px;

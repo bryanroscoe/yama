@@ -89,7 +89,7 @@ export function CardReader({
 
       <div className="tt-side-scroll">
         <form
-          className="tt-row"
+          className="tt-row tt-field-row"
           onSubmit={(e) => {
             e.preventDefault();
             onSearchSubmit();
@@ -102,7 +102,7 @@ export function CardReader({
               placeholder="Type card name…"
             />
           </Field>
-          <Button type="submit" size="small" disabled={searching || !searchQuery.trim()}>
+          <Button type="submit" disabled={searching || !searchQuery.trim()}>
             {searching ? "Finding…" : "Find"}
           </Button>
         </form>

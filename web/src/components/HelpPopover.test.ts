@@ -28,4 +28,10 @@ describe("where a help popover opens", () => {
     expect(120 + left + width).toBe(383 - 16);
     expect(120 + left).toBe(16);
   });
+
+  it("clamps the left edge when a button sits near the left gutter", () => {
+    const { left, width } = popoverPlace(4, 1440);
+    expect(width).toBe(380);
+    expect(4 + left).toBe(16);
+  });
 });

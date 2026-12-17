@@ -446,7 +446,7 @@ export function CustomCardEditor({
                     <option key={n} value={n} />
                   ))}
                 </datalist>
-                <Button type="submit" size="small" disabled={!lookup.trim() || lookupBusy}>
+                <Button type="submit" disabled={!lookup.trim() || lookupBusy}>
                   {lookupBusy ? "Loading…" : "Load card"}
                 </Button>
               </form>
@@ -846,6 +846,7 @@ export function CustomCardDialog({
       });
   return (
     <Dialog title={title} onClose={onClose} className="cc-dialog">
+      <div className="stack">
       {missingExisting && (
         <p className="small">
           <StatusPill tone="warn">Deleted</StatusPill> That saved custom card was deleted — saving will create a fresh copy.
@@ -866,6 +867,7 @@ export function CustomCardDialog({
         }}
         onCancel={onClose}
       />
+      </div>
     </Dialog>
   );
 }

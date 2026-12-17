@@ -251,6 +251,11 @@ button.link-button:hover {
 .plans-crumbs {
   margin: 0 0 8px;
 }
+.plans-crumbs a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-compact);
+}
 
 /* A deck's plan */
 .plans-hero-meta {
@@ -526,6 +531,11 @@ button.link-button:hover {
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
+}
+.plans-store-head a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-compact);
 }
 .plans-check {
   display: grid;

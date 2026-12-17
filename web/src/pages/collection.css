@@ -453,6 +453,7 @@
 .coll-row-text {
   display: flex;
   flex-direction: column;
+  gap: 4px;
   line-height: 1.25;
   min-width: 0;
 }

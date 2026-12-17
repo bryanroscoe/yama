@@ -104,6 +104,9 @@
   color: var(--cf-text-dim);
   font-size: var(--t-sm);
 }
+.online-support .names {
+  line-height: 1.75;
+}
 /* Card names that open the card sheet read as text, not as buttons. */
 .name-link {
   font: inherit;

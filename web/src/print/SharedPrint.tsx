@@ -4,10 +4,10 @@
 import { cardCount, grid, paginate, printProblem } from "@yama/core/print";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { ApiError } from "../api";
 import { useMe } from "../auth";
-import { ActionBar, Button, EmptyState, ErrorText, Loading, PageHeader, Pager, Segmented } from "../components/ui";
+import { ActionBar, Button, ButtonLink, EmptyState, ErrorText, Loading, PageHeader, Pager, Segmented } from "../components/ui";
 import { getShared, saveProject } from "./api";
 import { ExportDialog } from "./ExportDialog";
 import { newLineId } from "./fill";
@@ -83,7 +83,7 @@ export function SharedPrint() {
                 Save a copy
               </Button>
             ) : (
-              <Link to="/">Sign in to save a copy</Link>
+              <ButtonLink to="/" variant="outline">Sign in to save a copy</ButtonLink>
             )}
             <Button variant="primary" disabled={!project.cards.length} onClick={() => setExporting(true)}>
               Print

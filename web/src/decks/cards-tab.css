@@ -422,6 +422,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
   padding: 16px 18px;
   border-radius: 16px;
   border: 1px solid var(--line);
@@ -443,10 +444,11 @@
   font-size: var(--t-sm);
 }
 .why-bracket-rows > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  align-items: baseline;
+  padding: 10px 0;
   border-top: 1px solid var(--line);
 }
 .why-bracket-rows dt {
@@ -457,11 +459,16 @@
   font-weight: 700;
   text-align: right;
 }
+.why-bracket-rows dd.why-bracket-detail {
+  grid-column: 1 / -1;
+  text-align: left;
+  font-weight: 400;
+}
 .why-bracket-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin: 0 0 8px;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
@@ -476,14 +483,14 @@
   font-weight: 400;
 }
 .why-bracket-note {
-  margin: 0 0 8px;
+  margin: 0;
   font-size: var(--t-xs);
 }
 .why-bracket-combos {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin: 0 0 8px;
+  margin: 0;
   padding: 0;
   list-style: none;
 }

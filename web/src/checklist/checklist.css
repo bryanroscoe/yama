@@ -281,6 +281,7 @@
 .cl-undo {
   position: sticky;
   bottom: 16px;
+  z-index: var(--z-bar);
   align-self: center;
   display: flex;
   gap: 8px;
@@ -291,6 +292,11 @@
   background: var(--raised);
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.45);
   max-width: calc(100% - 32px);
+}
+@media (max-width: 899px) {
+  .cl-undo {
+    bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 12px);
+  }
 }
 .cl-undo > span {
   overflow: hidden;
@@ -357,11 +363,11 @@
   }
   /* Only the sheet: the app's navigation, the page's list and its tools stay off the paper,
      white whatever the screen's mode (Bryan's sheets: "a white background, a printable PDF"). */
-  body * {
+  body:has(.cl-sheet-wrap) * {
     visibility: hidden;
   }
-  .cl-sheet-wrap,
-  .cl-sheet-wrap * {
+  body:has(.cl-sheet-wrap) .cl-sheet-wrap,
+  body:has(.cl-sheet-wrap) .cl-sheet-wrap * {
     visibility: visible;
   }
   .checklist > :not(.cl-sheet-wrap) {
@@ -373,12 +379,12 @@
     inset: 0 auto auto 0;
     width: 100%;
   }
-  :root {
+  :root:has(.cl-sheet-wrap) {
     color-scheme: light !important;
   }
-  html,
-  body,
-  #root {
+  html:has(.cl-sheet-wrap),
+  body:has(.cl-sheet-wrap),
+  body:has(.cl-sheet-wrap) #root {
     background: #fff !important;
   }
   .cl-sheet {

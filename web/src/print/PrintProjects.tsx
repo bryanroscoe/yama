@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { api, type DeckView } from "../api";
 import { HelpPopover } from "../components/HelpPopover";
-import { ActionBar, Button, Dialog, EmptyState, ErrorText, Loading, PageHeader, Segmented, StatusPill } from "../components/ui";
+import { ActionBar, Button, ButtonLink, Dialog, EmptyState, ErrorText, Loading, PageHeader, Segmented, StatusPill } from "../components/ui";
 import { deleteProject, getDefaults, listProjects, projectsKey, saveProject, type ProjectRow, type Status } from "./api";
 import { newLineId } from "./fill";
 import { PrintImage } from "./PrintImage";
@@ -110,8 +110,8 @@ export function PrintProjects() {
                 your browser.
               </p>
             </HelpPopover>
-            <Link to="/print/custom">Custom cards</Link>
-            <Link to="/print/log">Print log</Link>
+            <ButtonLink to="/print/custom" variant="outline">Custom cards</ButtonLink>
+            <ButtonLink to="/print/log" variant="outline">Print log</ButtonLink>
             <Button variant="primary" disabled={make.isPending} onClick={() => make.mutate()}>
               New project
             </Button>
@@ -140,16 +140,20 @@ export function PrintProjects() {
           onChange={setShow}
           compact
         />
-        {!rows.length && <EmptyState variant="compact">None {show === "done" ? "done" : "in progress"} yet.</EmptyState>}
-        <ul className="pp-rows">
-          {rows.map((p) => (
-            <Row key={p.id} p={p} onDelete={() => setDeleting(p)} />
-          ))}
-        </ul>
+        {!rows.length ? (
+          <EmptyState variant="compact">None {show === "done" ? "done" : "in progress"} yet.</EmptyState>
+        ) : (
+          <ul className="pp-rows">
+            {rows.map((p) => (
+              <Row key={p.id} p={p} onDelete={() => setDeleting(p)} />
+            ))}
+          </ul>
+        )}
         </>
       )}
       {deleting && (
         <Dialog title={`Delete ${deleting.name}?`} onClose={() => setDeleting(null)} centered alert>
+          <div className="stack">
           <p>The project and its layout go for good{deleting.visibility !== "private" ? ", and its link stops working" : ""}. Your uploaded pictures stay in this browser.</p>
           {remove.error && <ErrorText error={remove.error} small />}
           <ActionBar align="end">
@@ -160,6 +164,7 @@ export function PrintProjects() {
               Delete
             </Button>
           </ActionBar>
+          </div>
         </Dialog>
       )}
     </main>

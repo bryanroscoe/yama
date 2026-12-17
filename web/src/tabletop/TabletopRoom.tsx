@@ -1204,7 +1204,11 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
         </div>
       </header>
 
-      {notice && <ErrorText error={notice} />}
+      {notice && (
+        <div className="tt-room-notice">
+          <ErrorText error={notice} />
+        </div>
+      )}
 
       <div className={`tt-stage ${readerOpen ? "" : "is-collapsed"}`}>
         <div className="tt-main-col">

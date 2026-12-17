@@ -50,6 +50,7 @@ function CorrectionForm({ ids, onClose, onSaved }: EditorProps) {
   });
   const reload = () => { setDestination(null); setChoices({}); operation.current = null; save.reset(); setFrozen(null); setLoad((n) => n + 1); void groups.refetch(); };
   return <Dialog title={ids.length === 1 ? "Playgroup and players" : `Assign ${ids.length} games`} onClose={onClose}>
+    <div className="stack">
     <p>Only games you recorded can be changed. Results and the original event history stay intact.</p>
     <ErrorText error={snapshots.error ?? groups.error} retry={reload} />
     {(!frozen && !snapshots.isError || groups.isPending) && <Loading>Loading saved games…</Loading>}
@@ -87,5 +88,6 @@ function CorrectionForm({ ids, onClose, onSaved }: EditorProps) {
       <ErrorText error={save.error} />
       {save.isError && <Button onClick={reload}>Reload games</Button>}
     </form>}
+    </div>
   </Dialog>;
 }

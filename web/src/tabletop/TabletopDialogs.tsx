@@ -303,7 +303,7 @@ export function ZoneDialog({
 
         <div className="tt-deck-list">
           {cards.map((inst) => (
-            <div key={inst.id} className="tt-between">
+            <div key={inst.id} className="tt-between tt-zone-row">
               <Button size="small" onClick={() => onSelectCard(inst.card)}>
                 {inst.card.name}
               </Button>
@@ -381,7 +381,7 @@ export function TokenDialog({
             </Button>
           ))}
         </div>
-        <div className="tt-row">
+        <div className="tt-row tt-field-row">
           <Field label="Custom token name">
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Elf Warrior" />
           </Field>
@@ -437,23 +437,22 @@ export function SettingsDialog({
     <Dialog title="Table settings" onClose={onClose}>
       <div className="tt-stack">
         {mySeat && (
-          <div className="tt-row">
+          <div className="tt-row tt-field-row">
             <Field label="Your display name">
               <input value={nameInput} onChange={(e) => setNameInput(e.target.value)} maxLength={48} />
             </Field>
             <Button
-              size="small"
               onClick={() => {
                 if (nameInput.trim()) onRenameSeat(nameInput.trim());
               }}
             >
               Save name
             </Button>
-            <Button size="small" onClick={onLeaveSeat}>Leave seat</Button>
+            <Button onClick={onLeaveSeat}>Leave seat</Button>
           </div>
         )}
 
-        <div className="tt-row">
+        <div className="tt-row tt-field-row">
           {room.seats.length < 6 && (
             <Button onClick={onAddSeat}>+ Add open seat</Button>
           )}

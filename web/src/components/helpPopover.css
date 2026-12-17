@@ -13,6 +13,7 @@
   align-items: center;
 }
 .help-pop-button {
+  position: relative;
   width: 28px;
   height: 28px;
   min-height: 28px;
@@ -42,7 +43,7 @@
   position: fixed;
   inset: auto;
   margin: 0;
-  z-index: var(--z-popover);
+  z-index: var(--z-layer);
   pointer-events: auto;
   width: min(380px, calc(100vw - 32px));
   max-height: min(60vh, 520px);

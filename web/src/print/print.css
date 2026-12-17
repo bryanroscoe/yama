@@ -6,6 +6,10 @@
   margin-bottom: 1em;
 }
 
+.stack > .pp-help-line {
+  margin-bottom: 0;
+}
+
 .pp-help-line > p {
   margin: 0;
 }
@@ -32,6 +36,7 @@
   border: 1px solid var(--line);
   border-radius: var(--r-list);
   padding: var(--s-1) var(--s-2);
+  min-width: 0;
 }
 
 .pp-row-link {
@@ -47,8 +52,13 @@
 .pp-row-text,
 .pp-line-text {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   min-width: 0;
+}
+
+.pp-row-link .pp-row-text {
+  flex: 1;
 }
 
 .pp-row-text b,
@@ -75,7 +85,8 @@
   font-size: var(--t-xs);
   text-align: center;
   border: 1px dashed var(--line);
-  padding: 2px;
+  padding: 4px;
+  overflow: hidden;
 }
 
 .pp-row-pic {
@@ -91,6 +102,7 @@
   background: transparent;
   border: 1px solid transparent;
   border-radius: var(--r-input);
+  min-height: var(--target);
   padding: 0 var(--s-1);
   margin-left: calc(-1 * var(--s-1));
   width: min(100%, 26ch);
@@ -117,6 +129,10 @@
   border-radius: var(--r-list);
   padding: var(--s-2) var(--s-3);
   margin-bottom: var(--s-3);
+}
+
+.pp-banner > p {
+  margin: 0;
 }
 
 .pp-workspace {
@@ -151,6 +167,7 @@
 
 .pp-sheet-bar .pager {
   gap: var(--s-1);
+  flex-wrap: wrap;
 }
 
 .pp-sheet-bar .pager > button {
@@ -288,6 +305,7 @@ span.pp-slot {
   padding: var(--s-1);
   border-radius: var(--r-tile);
   background: var(--raised);
+  min-width: 0;
 }
 
 .pp-back {
@@ -333,6 +351,22 @@ span.pp-slot {
   align-items: center;
   gap: 2px;
   font-variant-numeric: tabular-nums;
+}
+
+.pp-line-count button {
+  min-width: var(--target-compact);
+  padding-inline: 8px;
+}
+
+@media (max-width: 599px) {
+  .pp-line {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .pp-line-count {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
 }
 
 .pp-line-more {
@@ -552,13 +586,23 @@ span.pp-slot {
   display: block;
 }
 
-.pp-zoom-button.is-small {
+button.pp-zoom-button.is-small,
+button.pp-zoom-button.quiet.is-small {
   top: auto;
   right: -4px;
   bottom: -4px;
   width: 24px;
   min-width: 24px;
+  height: 24px;
   min-height: 24px;
+}
+
+@media (any-pointer: coarse) {
+  .pp-zoom-button.is-small::after {
+    content: "";
+    position: absolute;
+    inset: -10px;
+  }
 }
 
 .pp-zoom-button.is-small svg {
@@ -573,9 +617,15 @@ span.pp-slot {
 
 .pp-pair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: end;
   gap: var(--s-1);
+}
+
+@media (max-width: 599px) {
+  .pp-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .pp-num input {
@@ -592,6 +642,7 @@ span.pp-slot {
   border-radius: var(--r-tile);
   padding: var(--s-1) var(--s-2);
   margin: 0;
+  min-width: 0;
 }
 
 /* Calibration sheet reader & scan result boxes (CalibrationReader.tsx, FrontScanPanel.tsx). */
@@ -609,6 +660,7 @@ span.pp-slot {
   border-radius: var(--r-tile);
   padding: var(--s-1) var(--s-2) var(--s-2);
   margin: 0;
+  min-width: 0;
 }
 
 .pp-gauge-result {
@@ -633,9 +685,9 @@ span.pp-slot {
 /* The picture picker. */
 .pp-picker-head {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--s-3);
   align-items: flex-start;
-  margin-bottom: var(--s-2);
 }
 
 .pp-picker-current,
@@ -647,17 +699,22 @@ span.pp-slot {
 .pp-picker-now {
   display: grid;
   gap: var(--s-1);
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.pp-picker-now > p {
+  margin: 0;
 }
 
 .pp-picker-body {
-  margin-top: var(--s-2);
   display: grid;
   gap: var(--s-2);
 }
 
 .pp-choices {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(130px, 100%), 1fr));
   gap: var(--s-2);
 }
 
@@ -665,10 +722,12 @@ span.pp-slot {
   display: grid;
   gap: 4px;
   width: 100%;
+  min-width: 0;
   padding: 4px;
   border: 2px solid transparent;
   border-radius: var(--r-tile);
   background: var(--raised);
+  color: var(--text);
   min-height: 0;
   text-align: left;
 }
@@ -738,7 +797,7 @@ span.pp-slot {
 
 .pp-workspace-edit .pp-panel {
   padding: 0;
-  overflow: hidden;
+  overflow: clip;
 }
 
 .pp-workspace-edit .pp-panel-sheets {
@@ -771,10 +830,15 @@ span.pp-slot {
 
 .pp-profile {
   display: grid;
-  gap: var(--s-1);
-  padding: var(--s-1) var(--s-2);
+  gap: var(--s-2);
+  padding: var(--s-2);
   border-radius: var(--r-tile);
   background: var(--raised);
+  min-width: 0;
+}
+
+.pp-profile p {
+  margin: 0;
 }
 
 .pp-profile-notes {
@@ -786,6 +850,13 @@ span.pp-slot {
 .pp-printed {
   display: grid;
   gap: var(--s-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pp-printed p,
+.pp-batch-lines {
+  margin: 0;
 }
 
 .pp-profile-form textarea,
@@ -807,6 +878,7 @@ span.pp-slot {
   border-radius: var(--r-tile);
   padding: var(--s-2);
   margin: 0;
+  min-width: 0;
 }
 
 .pp-cut legend {
@@ -859,7 +931,7 @@ span.pp-slot {
   .pp-workspace-shared > .pp-panel-sheets,
   .pp-workspace-edit > .pp-panel-sheets {
     position: sticky;
-    top: var(--s-3);
+    top: calc(var(--sticky-top) + var(--s-3));
   }
 
   .pp-builder:not(.pp-shared) {
@@ -1058,20 +1130,27 @@ span.pp-slot {
   position: relative;
 }
 
-.pp-zoom-button {
+button.pp-zoom-button,
+button.pp-zoom-button.quiet {
   position: absolute;
   top: 8px;
   right: 8px;
   display: grid;
   place-items: center;
-  width: 32px;
-  min-width: 32px;
-  min-height: 32px;
+  width: var(--target);
+  min-width: var(--target);
+  min-height: var(--target);
   padding: 0;
   border-radius: 999px;
+  z-index: 1;
+}
+
+button.pp-zoom-button,
+button.pp-zoom-button.quiet,
+button.pp-zoom-button:hover,
+button.pp-zoom-button.quiet:hover {
   background: rgb(0 0 0 / 0.65);
   color: #fff;
-  z-index: 1;
 }
 
 .pp-zoom-button svg {
@@ -1181,7 +1260,7 @@ button.pp-picker-current {
 /* The upscalers' four choices: two by two. */
 .pp-layout-shell .segmented.is-grid2 {
   grid-auto-flow: row;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 /* ── custom card studio & library (CustomCardStudio.tsx, CustomCards.tsx) ── */
@@ -1310,8 +1389,12 @@ button.pp-picker-current {
   border-bottom: 1px solid var(--line);
 }
 
-.cc-seed-row > .field {
+.cc-seed-row > label {
   flex: 1 1 14rem;
+}
+
+.cc-seed-row > button {
+  flex: none;
 }
 
 .cc-two {
@@ -1353,8 +1436,12 @@ button.pp-picker-current {
   margin-top: var(--s-2);
 }
 
+.cc-filters > label {
+  min-width: 0;
+}
+
 .cc-filter-search {
-  flex: 1 1 16rem;
+  flex: 1 1 min(100%, 16rem);
 }
 
 .cc-grid {
@@ -1373,6 +1460,7 @@ button.pp-picker-current {
   border: 1px solid var(--line);
   border-radius: var(--r-list);
   padding: var(--s-2);
+  min-width: 0;
 }
 
 .cc-card-link {
@@ -1393,9 +1481,7 @@ button.pp-picker-current {
 }
 
 .cc-card-meta b {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .cc-card-sub {
@@ -1415,6 +1501,18 @@ button.pp-picker-current {
   }
 }
 
+.sheet.cc-dialog :is(.cc-stage, .cc-controls) {
+  background: var(--ground);
+}
+
+.sheet.cc-dialog :is(.cc-stage, .cc-controls) .segmented {
+  background: var(--surface);
+}
+
+.sheet.cc-dialog .cc-controls :is(input:not([type="range"]), select, textarea) {
+  background-color: var(--surface);
+}
+
 @media (min-width: 900px) {
   .cc-studio {
     grid-template-columns: minmax(320px, 380px) minmax(0, 1fr);
@@ -1422,7 +1520,7 @@ button.pp-picker-current {
 
   .cc-stage {
     position: sticky;
-    top: var(--s-3);
+    top: calc(var(--sticky-top) + var(--s-3));
   }
 
   .sheet.cc-dialog {
@@ -1451,12 +1549,12 @@ button.pp-picker-current {
 
 .pp-scan-drop:hover,
 .pp-scan-drop.is-over {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, var(--raised));
+  border-color: var(--text);
+  background: color-mix(in srgb, var(--text) 8%, var(--raised));
 }
 
 .pp-scan-drop:focus-within {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--text);
   outline-offset: 2px;
 }
 
@@ -1546,6 +1644,7 @@ button.pp-picker-current {
   align-items: center;
   justify-content: space-between;
   gap: var(--s-2);
+  width: 100%;
   padding: var(--s-1) var(--s-2);
   border: 1px solid var(--line);
   border-radius: var(--r-tile);
