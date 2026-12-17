@@ -1,7 +1,7 @@
 # Scanning proxies: the art decides, and a photo when nothing matches
 
 Status: In progress. Stage 1 built 28 Nov 2026; stage 3 and MPC proxies (below) built 10 Dec
-2026 (updated 14 Dec 2026: PNG decoding in `scan_mpc`, plain black-border printing selection, cascade stage-1 inclusion for MPC frames, `More → Scan proxies` + `Proxies` pill, and collector-line proxy-cue hardening); stage 2 is proposed, and its open decisions wait on Bryan. Asked for by Bryan, 28 Nov 2026.
+2026 (updated 14 Dec 2026: PNG decoding in `scan_mpc`, plain black-border printing selection, cascade stage-1 inclusion for MPC frames, `More → Scan proxies` + `Proxies` pill, and collector-line proxy-cue hardening; updated 16 Dec 2026: custom-card browser vector sync, title/nickname OCR + 180° proxy fallback, Deck Check/Scan `Proxies` toggle, and global `.ympc` MPC Fill fallback gallery); stage 2 is proposed, and its open decisions wait on Bryan. Asked for by Bryan, 28 Nov 2026.
 
 Bryan, 28 Nov 2026: "we need a new way to scan proxy cards in because they're not going to have
 the printing number on them all the time... Some of them aren't going to have anything on them
@@ -167,8 +167,17 @@ Pacing: one image at a time, 150 ms apart, Yama's User-Agent, at most 600 a run;
 answers in a row end a run without counting against the images; a failed image waits an hour,
 doubling up to a week, and is given up after five tries. No image is stored anywhere.
 
-Not yet: a proxy made of another site's images, or an upload (stage 2's photo would cover those);
+Not yet: a proxy made of another site's images without Custom card sync (stage 2's photo would cover those);
 measured accuracy on Bryan's printed MPC proxies (needs his phone).
+
+## Custom proxies, Deck Check/Scan proxies, and Global MPC Fill fallback (16 Dec 2026)
+
+To support fast scanning of third-party MPC prints, custom reskins, and uploads inside both the collection scanner and deck verification (`DeckCheckPage` / `DeckScanPage`):
+
+- **Deck Check & Deck Scan `Proxies` mode:** Persisted (`yama.deckScan.proxies`) directly on the scanner (`More → Scan proxies` / `Proxies` pill), jumping immediately to title OCR on unknown art (`unknownFrames >= 1`), skipping wasted collector OCR (`skipCollector`), and auto-settling title-named proxies (`proxyPick(..., "black")`) without blocking on a printing picker.
+- **Title & nickname OCR hardening:** `NameIndex` (`fuzzy.ts`) filters multi-word type/footer lines (`"Forest Plains"`) and caps prefixed basic-land fragments (`<= 0.5`). `readTitles` (`pipeline.ts`) searches the Godzilla/UB nickname bar (`NICKNAME_REGION`) and flips 180° when upright reads fail; `/api/scan/aliases` maps English `printed_name` and custom card reskins directly in the offline catalog index.
+- **Browser-only Custom card vectors:** Custom cards render off-screen and compute 128-d float16 vectors in a browser worker using the bundle's `embed.onnx`, syncing vectors-only to `PUT /api/scan/custom-embeddings` (`0128_custom_scan_embeddings.sql`) and merging into `supplement()` without ever uploading user images.
+- **Global `.ympc` fallback gallery:** Built politely from public `mpcfill.com` metadata and small thumbnails in memory (`scanner-lab/mpc_gallery.py`, never training models on MPC Fill art and keeping zero images on disk), deduplicated against Scryfall (`cos >= 0.90`) and intra-card (`cos >= 0.93`), adjusted with CSLS hub penalties, and compressed as per-frame spherical k-means IVF + int8 `.ympc` (`web/src/scanner/mpcGallery.ts`). Loaded lazily in the background after scanner startup and consulted only when primary stage-2 Scryfall + personal recognition does not settle (`score >= 0.68`).
 
 ## Open decisions for Bryan
 

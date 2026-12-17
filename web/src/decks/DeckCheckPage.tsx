@@ -39,6 +39,7 @@ const ScannerView = lazy(() => scanner().then((m) => ({ default: m.ScannerView }
 /** The same switches as Scan this deck's, so the camera behaves the same on both pages. */
 const KEEP_ADDING = "yama.deckScan.keepAdding";
 const CLOSEUPS = "yama.scan.closeups";
+const PROXIES = "yama.deckScan.proxies";
 const MUTE = "yama.deckCheck.mute";
 const PENDING = "pending";
 
@@ -415,6 +416,11 @@ function Camera({ deck, target, draft, verdicts, setDraft, muted, onMute, onClos
   const [reviewing, setReviewing] = useState(false);
   const [keepAdding, setKeepAdding] = useState(() => deviceFlag(KEEP_ADDING, true));
   const [closeups, setCloseups] = useState(() => deviceFlag(CLOSEUPS, true));
+  const [proxies, setProxies] = useState(() => deviceFlag(PROXIES, false));
+  const toggleProxies = (on: boolean) => {
+    setProxies(on);
+    setDeviceFlag(PROXIES, on);
+  };
   // The target's names fill gaps in the offline card names (a card newer than the download).
   const names = useRef([...deck.cards.map((c) => c.name), ...target.cards.map((c) => c.name)]);
   useEffect(() => {
@@ -456,6 +462,10 @@ function Camera({ deck, target, draft, verdicts, setDraft, muted, onMute, onClos
     <>
       {onReadPrintings && <ReadPrintingsSetting on={printings} onChange={onReadPrintings} where={`${deck.name}'s box`} />}
       <label className="scan-keep">
+        <input type="checkbox" checked={proxies} onChange={(e) => toggleProxies(e.target.checked)} />
+        <span><strong>Proxies.</strong> Scan custom or proxy cards with fuzzier art matching and skip reading collector lines.</span>
+      </label>
+      <label className="scan-keep">
         <input type="checkbox" checked={keepAdding} onChange={(e) => { setKeepAdding(e.target.checked); setDeviceFlag(KEEP_ADDING, e.target.checked); }} />
         <span><strong>Keep going.</strong> Check each card as soon as the scanner knows it, and go on to the next. It still asks when a card looks like another.</span>
       </label>
@@ -469,7 +479,7 @@ function Camera({ deck, target, draft, verdicts, setDraft, muted, onMute, onClos
       </label>
     </>
   );
-  const settingsSummary = `${printings ? "Printings, " : ""}${keepAdding ? "Keep going" : "Ask about each card"}${closeups ? "" : ", no close-ups"}${muted ? ", muted" : ""}`;
+  const settingsSummary = `${proxies ? "Proxies, " : ""}${printings ? "Printings, " : ""}${keepAdding ? "Keep going" : "Ask about each card"}${closeups ? "" : ", no close-ups"}${muted ? ", muted" : ""}`;
   return (
     <div ref={root} className="scan-overlay" role="dialog" aria-modal="true" aria-label={`Check ${deck.name}`} tabIndex={-1} {...layer}>
       {catalog ? (
@@ -481,6 +491,8 @@ function Camera({ deck, target, draft, verdicts, setDraft, muted, onMute, onClos
             // The check plays its own sounds for each verdict (checkSound.ts).
             sounds={false}
             identityOnly={!printings}
+            finish={proxies ? "proxy" : "nonfoil"}
+            onProxyFinish={() => toggleProxies(true)}
             exactPrinting
             autoAdd={keepAdding}
             closeups={closeups}

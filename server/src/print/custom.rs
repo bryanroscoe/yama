@@ -531,7 +531,22 @@ pub async fn save_batch(pool: &SqlitePool, owner: &str, items: &[(String, CleanS
 }
 
 pub async fn delete(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<bool> {
-    Ok(sqlx::query("DELETE FROM custom_cards WHERE id = ? AND owner_id = ?").bind(id).bind(owner).execute(pool).await?.rows_affected() > 0)
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let affected = sqlx::query("DELETE FROM custom_cards WHERE id = ? AND owner_id = ?")
+        .bind(id)
+        .bind(owner)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if affected > 0 {
+        sqlx::query("DELETE FROM custom_scan_embeddings WHERE owner_id = ? AND card_key = ?")
+            .bind(owner)
+            .bind(format!("custom:{id}"))
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(affected > 0)
 }
 
 /// Seed data from Yama's Scryfall catalog so the studio can prefill a reskin of any real card.

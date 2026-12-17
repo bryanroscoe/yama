@@ -12,6 +12,7 @@ import { leadingCard, LookFrames, lookTops } from "./look";
 import { cachedFile, SCAN_CACHE } from "./scanCache";
 import { speedCards } from "./speed";
 import { mpcModel, parseMpc, type MpcExpect, type MpcSet } from "./mpc";
+import { readMpcGallery, type MpcGallery } from "./mpcGallery";
 import { accelerate, ENGINE_WASM, ENGINE_WEBGPU, GPU_OFF_REASON, type AccelReport, type GpuOrt, type SessionLike, type WebAccel } from "./accel";
 import { loadGpuOrt } from "./gpuRuntime";
 import { readGalleryV2, type GalleryV2 } from "./galleryV2";
@@ -30,11 +31,33 @@ let catalogBacks: MpcSet | null = null;
 let ownBacks: MpcSet | null = null;
 /** The person's own MPC answer as the page sent it: read once this bundle's gallery is loaded, and again on a reload. */
 let personalRaw: unknown = null;
+/** Global MPC Fill fallback gallery (.ympc), lazily loaded after worker becomes ready. */
+let globalMpc: MpcGallery | null = null;
+let globalMpcSeq = 0;
+let globalMpcMeta: BundleInfo["mpc_gallery"] | null = null;
 /** The person's MPC faces and backs, read against the loaded gallery (refused when for another model or size). */
 function applyPersonal() {
   if (!recognizer) return;
   ownBacks = personalRaw ? parseMpc(personalRaw, frameNames, "back", mpcExpect) : null;
   recognizer.setMpc({ cards: personalRaw ? parseMpc(personalRaw, frameNames, "card", mpcExpect) : null, backs: [catalogBacks, ownBacks] });
+}
+
+function loadGlobalMpcInBackground(meta: BundleInfo["mpc_gallery"], base: string, seq: number) {
+  if (!meta?.url || globalMpc) return;
+  void (async () => {
+    try {
+      const bytes = await file(new URL(meta.url, base || self.location.origin).href, meta.bytes ?? 0, () => undefined, meta.sha256 ?? null);
+      if (seq !== globalMpcSeq || !recognizer) return;
+      const parsed = readMpcGallery(bytes);
+      await enqueue(async () => {
+        if (seq !== globalMpcSeq || !recognizer) return;
+        globalMpc = parsed;
+        recognizer.setMpc({ global: globalMpc });
+      });
+    } catch (e) {
+      console.warn("The global MPC art gallery didn't load", e);
+    }
+  })();
 }
 let arts: Art[] = [];
 /** The bundle's own gallery (without the supplement), for the speed test's cards. */
@@ -189,6 +212,10 @@ async function load(info: BundleInfo, base: string, embedFile: EmbedFile, detect
     progress.set("gallery", [l, t]);
     report();
   });
+  globalMpcSeq += 1;
+  const mpcSeq = globalMpcSeq;
+  globalMpc = null;
+  globalMpcMeta = info.mpc_gallery ?? null;
   recognizer = await createRecognizer(ort as unknown as OrtLike, { detector, embed, search }, info.constants as unknown as BundleConstants, gallery, supplement, { mpcModel: mpcModel(info.version), accelerate: accelerateHook, space });
   frameNames = (info.constants as unknown as BundleConstants).frame_names ?? [];
   mpcExpect = { model: mpcModel(info.version), ...(recognizer.galleryDim != null ? { dim: recognizer.galleryDim } : {}) };
@@ -220,6 +247,7 @@ async function load(info: BundleInfo, base: string, embedFile: EmbedFile, detect
   }
   base_ = base;
   reply({ type: "ready", ms: performance.now() - t0, arts: arts.length, accel: accelNow() });
+  if (!space && globalMpcMeta) loadGlobalMpcInBackground(globalMpcMeta, base, mpcSeq);
 }
 
 /** The server's origin the bundle files are fetched from (set by `load`). */
@@ -235,6 +263,7 @@ async function useEmbed(embedFile: EmbedFile) {
   arts = space ? space.gallery.arts : bundleAndSupplement;
   // The set lock, if on, again over the gallery searched now (the recognizer dropped the old numbers).
   if (poolKeys) recognizer.setPool(poolIndices(arts, poolKeys));
+  if (!space && !globalMpc && globalMpcMeta) loadGlobalMpcInBackground(globalMpcMeta, base_, globalMpcSeq);
 }
 
 /** The set lock's printings, as the page last set them (null: off), to pool them again after a model switch. */

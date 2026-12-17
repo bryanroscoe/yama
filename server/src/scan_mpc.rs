@@ -38,19 +38,20 @@
 //!   scan-mpc-backs` runs the card backs by hand. Off with `YAMA_SCAN_MPC=0`.
 
 use crate::auth::CurrentUser;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::mpc::Image;
 use crate::routes::AppState;
 use crate::scan::{BUNDLE_VERSION, bundle_dir, is_ready};
 use crate::scan_art::{Embed, Fetch, Fetched, INPUT, classify, resize_area};
 use crate::util::now;
 use anyhow::{Context, bail};
-use axum::Router;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, Path as ExtractPath, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{delete, get, put};
+use axum::{Json, Router};
 use base64::Engine;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::SqlitePool;
 use std::collections::{HashMap, HashSet};
@@ -62,6 +63,12 @@ use tokio::sync::Notify;
 
 /// Numbers per vector.
 pub const DIM: usize = 128;
+/// Pointer file inside `data/scan-bundle/<BUNDLE_VERSION>/` naming the active global MPC Fill gallery.
+pub const GLOBAL_GALLERY_CURRENT: &str = "mpc-gallery.current";
+/// Maximum browser-computed custom proxy card embeddings one account may keep per model version.
+pub const MAX_CUSTOM_EMBEDDINGS: i64 = 1000;
+const MAX_CUSTOM_BATCH: usize = 200;
+const MAX_CUSTOM_BODY: usize = 512 * 1024;
 /// MPC Autofill's image service: the only host this fetches from.
 pub const IMAGE_HOST: &str = "img.mpcautofill.com";
 /// Gap between image requests.
@@ -86,11 +93,13 @@ const MAX_BYTES: usize = 8_000_000;
 /// A card's size in mm, for its bleed.
 const CARD_W: f64 = 63.0;
 const CARD_H: f64 = 88.0;
-/// The art box of a modern frame as shares of the card (left, top, right, bottom): about where
-/// Scryfall's `art_crop` (the gallery's source) cuts a modern card (aspect about 1.34).
-pub const MODERN_ART: [f64; 4] = [0.085, 0.113, 0.915, 0.556];
-/// An extended-art card's art runs the card's full width.
-pub const EXTENDED_ART: [f64; 4] = [0.0, 0.113, 1.0, 0.556];
+/// The art box of a modern frame as shares of the card (left, top, right, bottom), matching
+/// `CardWarp.java` `CUT_BOXES["modern"]`.
+pub const MODERN_ART: [f64; 4] = [0.080, 0.1143, 0.920, 0.5514];
+/// Retro / pre-8th-edition frame art box (`CardWarp.java` `CUT_BOXES["old"]`).
+pub const OLD_ART: [f64; 4] = [0.120, 0.100, 0.880, 0.5371];
+/// An extended-art / borderless card's art runs the card's full width (`CardWarp.java` `CUT_BOXES["extended"]`).
+pub const EXTENDED_ART: [f64; 4] = [0.0, 0.120, 1.0, 0.560];
 
 /// The embedding model rows are kept under: the pinned bundle's own embed graph.
 pub fn model_version() -> String {
@@ -107,13 +116,31 @@ pub fn is_drive_id(s: &str) -> bool {
     crate::print::is_drive_id(s)
 }
 
-/// The frame a project image is scored in, in SQL, of a column holding its JSON array of tags:
-/// extended for an image MPC Autofill tags as extended art, else modern.
-fn frame_sql(tags: &str) -> String {
-    format!(
-        "CASE WHEN EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid({tags}) AND json_type({tags}) = 'array' THEN {tags} ELSE '[]' END) ft
-                            WHERE ft.type = 'text' AND instr(lower(ft.value), 'extended') > 0) THEN 'extended' ELSE 'modern' END"
-    )
+/// The frame a project image is scored in, in SQL, reading both its JSON `tags` array and its
+/// `label` (MPC file/slot name): extended/borderless/full-art -> `extended`; retro/old frame -> `old`;
+/// otherwise `modern`.
+fn frame_sql(tags: &str, label: &str) -> String {
+    let tag_has = |needle: &str| {
+        format!(
+            "EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid({tags}) AND json_type({tags}) = 'array' THEN {tags} ELSE '[]' END) ft
+                     WHERE ft.type = 'text' AND instr(lower(ft.value), '{needle}') > 0)"
+        )
+    };
+    let lbl = format!("lower(IFNULL({label}, ''))");
+    let ext = format!(
+        "({} OR {} OR {} OR {} OR instr({lbl}, 'extended') > 0 OR instr({lbl}, 'borderless') > 0 OR instr({lbl}, 'full art') > 0 OR instr({lbl}, 'full-art') > 0)",
+        tag_has("extended"),
+        tag_has("borderless"),
+        tag_has("full art"),
+        tag_has("full-art"),
+    );
+    let old = format!(
+        "({} OR {} OR {} OR instr({lbl}, 'retro frame') > 0 OR instr({lbl}, 'retro border') > 0 OR instr({lbl}, '(retro') > 0 OR instr({lbl}, ' retro)') > 0 OR instr({lbl}, 'old border') > 0 OR instr({lbl}, 'old frame') > 0)",
+        tag_has("retro"),
+        tag_has("old border"),
+        tag_has("old frame"),
+    );
+    format!("CASE WHEN {ext} THEN 'extended' WHEN {old} THEN 'old' ELSE 'modern' END")
 }
 
 /// Every MPC image print projects name, a row per use, with the frame it's cut in:
@@ -123,25 +150,30 @@ fn frame_sql(tags: &str) -> String {
 fn project_images(filter: &str) -> String {
     let uses = format!(
         "SELECT p.owner_id AS owner_id, p.id AS project_id, json_extract(c.value, '$.front.id') AS drive_id, 'card' AS kind,
-                json_extract(c.value, '$.front.tags') AS tags, json_extract(c.value, '$.name') AS name, json_extract(c.value, '$.oracleId') AS oracle_id,
+                json_extract(c.value, '$.front.tags') AS tags,
+                json_extract(c.value, '$.front.name') AS label,
+                json_extract(c.value, '$.name') AS name, json_extract(c.value, '$.oracleId') AS oracle_id,
                 json_extract(c.value, '$.front.source') AS source, 0 AS back_face, p.updated_at AS at, c.key AS k
            FROM print_projects p, json_each(p.doc, '$.cards') c
           WHERE ({filter}) AND json_extract(c.value, '$.front.src') = 'mpc'
          UNION ALL
          SELECT p.owner_id, p.id, json_extract(c.value, '$.back.id'), CASE WHEN json_extract(c.value, '$.backName') IS NULL THEN 'back' ELSE 'card' END,
-                json_extract(c.value, '$.back.tags'), COALESCE(json_extract(c.value, '$.backName'), json_extract(c.value, '$.back.name')), json_extract(c.value, '$.oracleId'),
+                json_extract(c.value, '$.back.tags'),
+                json_extract(c.value, '$.back.name'),
+                COALESCE(json_extract(c.value, '$.backName'), json_extract(c.value, '$.back.name')), json_extract(c.value, '$.oracleId'),
                 json_extract(c.value, '$.back.source'), CASE WHEN json_extract(c.value, '$.backName') IS NULL THEN 0 ELSE 1 END, p.updated_at, c.key
            FROM print_projects p, json_each(p.doc, '$.cards') c
           WHERE ({filter}) AND json_extract(c.value, '$.back.src') = 'mpc'
          UNION ALL
-         SELECT p.owner_id, p.id, json_extract(p.doc, '$.back.id'), 'back', json_extract(p.doc, '$.back.tags'), json_extract(p.doc, '$.back.name'), NULL,
+         SELECT p.owner_id, p.id, json_extract(p.doc, '$.back.id'), 'back', json_extract(p.doc, '$.back.tags'),
+                json_extract(p.doc, '$.back.name'), json_extract(p.doc, '$.back.name'), NULL,
                 json_extract(p.doc, '$.back.source'), 0, p.updated_at, -1
            FROM print_projects p
           WHERE ({filter}) AND json_extract(p.doc, '$.back.src') = 'mpc'"
     );
     format!(
         "SELECT owner_id, project_id, drive_id, kind, {frame} AS frame, name, oracle_id, source, tags, back_face, at, k FROM ({uses}) WHERE drive_id IS NOT NULL",
-        frame = frame_sql("tags")
+        frame = frame_sql("tags", "label")
     )
 }
 
@@ -175,7 +207,11 @@ pub fn art_input(image: &[u8], frame: &str) -> anyhow::Result<Vec<u8>> {
     anyhow::ensure!((32..=6000).contains(&w) && (32..=6000).contains(&h), "the MPC image is {w} × {h}");
     let b = bleed_px(w as f64, h as f64);
     let (cw, ch) = (w as f64 - 2.0 * b, h as f64 - 2.0 * b);
-    let bx = if frame == "extended" { EXTENDED_ART } else { MODERN_ART };
+    let bx = match frame {
+        "extended" => EXTENDED_ART,
+        "old" => OLD_ART,
+        _ => MODERN_ART,
+    };
     let px = |share: f64, len: f64, max: usize| ((b + share * len).round().max(0.0) as usize).min(max);
     let (x0, x1) = (px(bx[0], cw, w), px(bx[2], cw, w));
     let (y0, y1) = (px(bx[1], ch, h), px(bx[3], ch, h));
@@ -711,7 +747,11 @@ pub async fn owner_uses(pool: &SqlitePool, owner: &str) -> anyhow::Result<Vec<Us
             back_face: r.back_face != 0,
             source: text_of(&Value::from(r.source.unwrap_or_default()), 200),
             tags,
-            frame: if r.frame == "extended" { "extended" } else { "modern" },
+            frame: match r.frame.as_str() {
+                "extended" => "extended",
+                "old" => "old",
+                _ => "modern",
+            },
         });
         if out.len() >= MAX_PERSONAL {
             break;
@@ -775,9 +815,52 @@ struct Kept {
     tries: i64,
 }
 
-/// `owner`'s own MPC images that are embedded, as `{model, dim, columns, rows, frames, vectors,
-/// pending}`: each a card face with the printing it's filed as (`id`, a back face's ending in
-/// `-1`, as the scanner names back faces), or a card back. Images not kept yet are queued.
+#[derive(sqlx::FromRow)]
+struct CustomEmbeddingRow {
+    card_key: String,
+    frame: String,
+    card_name: String,
+    display_name: String,
+    oracle_id: Option<String>,
+    vec: Vec<u8>,
+}
+
+/// Canonical card name and preferred ordinary English paper printing for an oracle ID or name.
+async fn canonical_and_printing(
+    pool: &SqlitePool,
+    oracle: Option<&str>,
+    name: &str,
+) -> anyhow::Result<Option<(String, String, String, String)>> {
+    let resolved: Option<(String, String)> = match oracle {
+        Some(o) => match sqlx::query_scalar::<_, String>("SELECT name FROM cards WHERE oracle_id = ?").bind(o).fetch_optional(pool).await? {
+            Some(cname) => Some((o.to_string(), cname)),
+            None => None,
+        },
+        None => None,
+    };
+    let resolved = match resolved {
+        Some(r) => Some(r),
+        None if name.trim().is_empty() => None,
+        None => {
+            sqlx::query_as(
+                "SELECT oracle_id, name FROM cards WHERE name = ?1 COLLATE NOCASE
+                 UNION ALL
+                 SELECT c.oracle_id, c.name FROM card_names n JOIN cards c ON c.oracle_id = n.oracle_id WHERE n.name = lower(?1)
+                 LIMIT 1",
+            )
+            .bind(name.trim())
+            .fetch_optional(pool)
+            .await?
+        }
+    };
+    let Some((oid, cname)) = resolved else { return Ok(None) };
+    let Some((id, set, number)) = printing_for(pool, Some(&oid), &cname).await? else { return Ok(None) };
+    Ok(Some((cname, id, set, number)))
+}
+
+/// `owner`'s own MPC images and custom card vectors that are embedded, as `{model, dim, columns,
+/// rows, frames, vectors, pending}`: each a card face with the printing it's filed as (`id`, a back
+/// face's ending in `-1`, as the scanner names back faces), or a card back. Images not kept yet are queued.
 pub async fn supplement(pool: &SqlitePool, owner: &str) -> anyhow::Result<Served> {
     // Queued from the stored projects themselves (one statement), never from the list read here: a
     // project changed, or the account deleted, meanwhile leaves no row behind.
@@ -826,6 +909,41 @@ pub async fn supplement(pool: &SqlitePool, owner: &str) -> anyhow::Result<Served
         frames.push(k.frame.clone());
         vecs.push(vec.clone());
     }
+    // Also merge owner's browser-computed custom proxy card / upload vectors (zero images on server).
+    let custom_rows: Vec<CustomEmbeddingRow> = sqlx::query_as(
+        "SELECT card_key, frame, card_name, display_name, oracle_id, vec
+           FROM custom_scan_embeddings
+          WHERE owner_id = ? AND model_version = ?
+          ORDER BY updated_at DESC, card_key",
+    )
+    .bind(owner)
+    .bind(model_version())
+    .fetch_all(pool)
+    .await?;
+    let mut custom_cache: HashMap<(Option<String>, String), Option<(String, String, String, String)>> = HashMap::new();
+    for c in custom_rows {
+        if c.vec.len() != DIM * 2 {
+            continue;
+        }
+        let key = (c.oracle_id.clone(), c.card_name.to_lowercase());
+        let resolved = match custom_cache.get(&key) {
+            Some(r) => r.clone(),
+            None => {
+                let r = canonical_and_printing(pool, c.oracle_id.as_deref(), &c.card_name).await?;
+                custom_cache.insert(key, r.clone());
+                r
+            }
+        };
+        let Some((cname, id, set, number)) = resolved else { continue };
+        let source = if !c.display_name.is_empty() && !c.display_name.eq_ignore_ascii_case(&cname) {
+            c.display_name
+        } else {
+            "Custom proxy".to_string()
+        };
+        rows.push(json!([c.card_key, cname, source, ["Custom"], "card", id, set, number]));
+        frames.push(c.frame);
+        vecs.push(c.vec);
+    }
     let n = rows.len();
     served(
         json!({
@@ -854,7 +972,306 @@ pub async fn prune_unreferenced(conn: &mut sqlx::SqliteConnection) -> sqlx::Resu
 }
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/api/scan/mpc-supplement", get(supplement_route)).route("/api/scan/mpc-backs", get(backs_route))
+    Router::new()
+        .route("/api/scan/mpc-supplement", get(supplement_route))
+        .route("/api/scan/mpc-backs", get(backs_route))
+        .route("/api/scan/aliases", get(aliases_route))
+        .route(
+            "/api/scan/custom-embeddings",
+            put(put_custom_embeddings_route).layer(DefaultBodyLimit::max(MAX_CUSTOM_BODY)),
+        )
+        .route("/api/scan/custom-embeddings/{card_key}", delete(delete_custom_embedding_route))
+}
+
+fn is_custom_card_key(s: &str) -> bool {
+    if let Some(id) = s.strip_prefix("custom:") {
+        crate::print::is_project_id(id)
+    } else if let Some(key) = s.strip_prefix("upload:") {
+        crate::print::is_upload_key(key)
+    } else {
+        false
+    }
+}
+
+#[derive(Deserialize)]
+struct CustomEmbeddingsBody {
+    model: String,
+    items: Vec<CustomEmbeddingInput>,
+}
+
+#[derive(Deserialize)]
+struct CustomEmbeddingInput {
+    card_key: String,
+    frame: String,
+    card_name: String,
+    display_name: Option<String>,
+    oracle_id: Option<String>,
+    vector: String,
+}
+
+fn parse_unit_f16_vec(b64: &str) -> Result<Vec<u8>, &'static str> {
+    let raw = base64::engine::general_purpose::STANDARD.decode(b64).map_err(|_| "vector must be valid base64")?;
+    if raw.len() != DIM * 2 {
+        return Err("vector must be 128 LE float16 values (256 bytes)");
+    }
+    let mut floats = Vec::with_capacity(DIM);
+    let mut norm_sq = 0.0f64;
+    for chunk in raw.chunks_exact(2) {
+        let v = half::f16::from_le_bytes([chunk[0], chunk[1]]).to_f32();
+        if !v.is_finite() {
+            return Err("vector contains non-finite values");
+        }
+        norm_sq += (v as f64) * (v as f64);
+        floats.push(v);
+    }
+    let norm = norm_sq.sqrt();
+    if !(0.95..=1.05).contains(&norm) {
+        return Err("vector must be L2-normalised");
+    }
+    let inv = (1.0 / norm) as f32;
+    let mut out = Vec::with_capacity(DIM * 2);
+    for v in floats {
+        out.extend_from_slice(&half::f16::from_f32(v * inv).to_bits().to_le_bytes());
+    }
+    Ok(out)
+}
+
+/// `PUT /api/scan/custom-embeddings`: stores browser-computed 128-d vectors for an account's
+/// custom proxy cards or uploaded artwork. Zero images leave the browser.
+async fn put_custom_embeddings_route(
+    State(st): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    Json(body): Json<CustomEmbeddingsBody>,
+) -> AppResult<Json<Value>> {
+    st.limits.custom_scan_writes.check_user(&user)?;
+    let mv = model_version();
+    if body.model != mv {
+        return Err(AppError::bad(format!("model must be {mv}")));
+    }
+    if body.items.len() > MAX_CUSTOM_BATCH {
+        return Err(AppError::bad(format!("at most {MAX_CUSTOM_BATCH} items per batch")));
+    }
+    let mut clean = Vec::with_capacity(body.items.len());
+    for item in body.items {
+        if !is_custom_card_key(&item.card_key) {
+            return Err(AppError::bad("invalid custom card_key"));
+        }
+        if !matches!(item.frame.as_str(), "modern" | "old" | "extended") {
+            return Err(AppError::bad("frame must be modern, old, or extended"));
+        }
+        let card_name = text_of(&Value::from(item.card_name), 150);
+        if card_name.is_empty() {
+            return Err(AppError::bad("card_name must not be empty"));
+        }
+        let display_name = item.display_name.map(|s| text_of(&Value::from(s), 150)).unwrap_or_default();
+        let oracle_id = match item.oracle_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(oid) if crate::print::is_scryfall_id(oid) => Some(oid.to_string()),
+            Some(_) => return Err(AppError::bad("invalid oracle_id")),
+            None => None,
+        };
+        let vec = parse_unit_f16_vec(&item.vector).map_err(AppError::bad)?;
+        clean.push((item.card_key, item.frame, card_name, display_name, oracle_id, vec));
+    }
+    let at = now();
+    let mut tx = st.pool.begin_with("BEGIN IMMEDIATE").await?;
+    for (card_key, frame, card_name, display_name, oracle_id, vec) in &clean {
+        sqlx::query(
+            "INSERT INTO custom_scan_embeddings (owner_id, card_key, model_version, frame, card_name, display_name, oracle_id, vec, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT (owner_id, card_key, model_version, frame) DO UPDATE SET
+               card_name = excluded.card_name,
+               display_name = excluded.display_name,
+               oracle_id = excluded.oracle_id,
+               vec = excluded.vec,
+               updated_at = excluded.updated_at",
+        )
+        .bind(&user.id)
+        .bind(card_key)
+        .bind(&mv)
+        .bind(frame)
+        .bind(card_name)
+        .bind(display_name)
+        .bind(oracle_id)
+        .bind(vec)
+        .bind(&at)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let (total,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM custom_scan_embeddings WHERE owner_id = ? AND model_version = ?")
+        .bind(&user.id)
+        .bind(&mv)
+        .fetch_one(&mut *tx)
+        .await?;
+    if total > MAX_CUSTOM_EMBEDDINGS {
+        return Err(AppError::bad(format!("at most {MAX_CUSTOM_EMBEDDINGS} custom scanner embeddings per account")));
+    }
+    tx.commit().await?;
+    Ok(Json(json!({ "stored": clean.len(), "total": total })))
+}
+
+async fn delete_custom_embedding_route(
+    State(st): State<AppState>,
+    CurrentUser(user): CurrentUser,
+    ExtractPath(card_key): ExtractPath<String>,
+) -> AppResult<Json<Value>> {
+    if !is_custom_card_key(&card_key) {
+        return Err(AppError::bad("invalid custom card_key"));
+    }
+    let deleted = sqlx::query("DELETE FROM custom_scan_embeddings WHERE owner_id = ? AND card_key = ?")
+        .bind(&user.id)
+        .bind(&card_key)
+        .execute(&st.pool)
+        .await?
+        .rows_affected();
+    Ok(Json(json!({ "deleted": deleted })))
+}
+
+/// `GET /api/scan/aliases`: printed/flavor name aliases (Universes Beyond / Godzilla / Secret Lair)
+/// plus the owner's custom card reskin aliases, so title OCR maps alternate titles directly to canonical card names.
+async fn aliases_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, headers: HeaderMap) -> AppResult<Response> {
+    let custom: Vec<(String, String)> = sqlx::query_as(
+        "SELECT cc.name, COALESCE(c.name, cc.real_name) AS canonical
+           FROM custom_cards cc
+           LEFT JOIN cards c ON c.oracle_id = cc.oracle_id
+          WHERE cc.owner_id = ?
+            AND COALESCE(c.name, cc.real_name) IS NOT NULL
+            AND COALESCE(c.name, cc.real_name) <> ''
+            AND lower(cc.name) <> lower(COALESCE(c.name, cc.real_name))
+          ORDER BY cc.updated_at DESC, cc.name",
+    )
+    .bind(&user.id)
+    .fetch_all(&st.pool)
+    .await?;
+
+    let printed: Vec<(String, String)> = sqlx::query_as(
+        "SELECT DISTINCT p.printed_name, c.name
+           FROM printings p
+           JOIN cards c ON c.oracle_id = p.oracle_id
+          WHERE p.lang = 'en'
+            AND p.printed_name IS NOT NULL
+            AND p.printed_name <> ''
+            AND lower(p.printed_name) <> lower(c.name)
+          ORDER BY p.printed_name, c.name",
+    )
+    .fetch_all(&st.pool)
+    .await?;
+
+    let mut pairs: Vec<[String; 2]> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut push = |alias_raw: &str, canonical_raw: &str| {
+        let alias = alias_raw.trim();
+        let canonical = canonical_raw.trim();
+        if alias.is_empty() || canonical.is_empty() || alias.eq_ignore_ascii_case(canonical) {
+            return;
+        }
+        if seen.insert(alias.to_lowercase()) {
+            pairs.push([alias.to_string(), canonical.to_string()]);
+        }
+        if alias.contains(" // ") {
+            for face in alias.split(" // ").map(str::trim) {
+                if !face.is_empty() && !face.eq_ignore_ascii_case(canonical) && seen.insert(face.to_lowercase()) {
+                    pairs.push([face.to_string(), canonical.to_string()]);
+                }
+            }
+        }
+    };
+    for (alias, canonical) in &custom {
+        push(alias, canonical);
+    }
+    for (alias, canonical) in &printed {
+        push(alias, canonical);
+    }
+    let s = served(json!({ "aliases": pairs }), pairs.len(), 0)?;
+    Ok(respond(&headers, &s, "private, no-cache"))
+}
+
+/// Active global MPC Fill `.ympc` gallery summary exposed in `GET /api/scan/bundle`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GlobalGalleryInfo {
+    pub file: String,
+    pub bytes: u64,
+    pub sha256: String,
+    pub rows: usize,
+}
+
+#[derive(Deserialize)]
+struct YmpcHeader {
+    version: u32,
+    model: String,
+    dim: usize,
+    count: usize,
+    #[serde(default)]
+    n_probe: usize,
+    #[serde(default)]
+    ivf: Vec<YmpcBlock>,
+}
+
+#[derive(Deserialize)]
+struct YmpcBlock {
+    k: usize,
+    rows: usize,
+}
+
+fn is_valid_gallery_filename(name: &str) -> bool {
+    let Some(hex) = name.strip_prefix("mpc-gallery-").and_then(|s| s.strip_suffix(".ympc")) else {
+        return false;
+    };
+    hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn read_verified_gallery(path: &Path, expected_model: &str) -> anyhow::Result<(u64, String, usize)> {
+    use sha2::Digest;
+    let bytes = std::fs::read(path)?;
+    anyhow::ensure!(bytes.len() >= 8 && &bytes[0..4] == b"YMPC", "not a YMPC gallery");
+    let head_len = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+    anyhow::ensure!((2..=16 * 1024 * 1024).contains(&head_len) && 8 + head_len <= bytes.len(), "bad YMPC header length");
+    let head: YmpcHeader = serde_json::from_slice(&bytes[8..8 + head_len]).context("parsing YMPC header")?;
+    anyhow::ensure!(head.version == 1 && head.model == expected_model && head.dim == DIM && head.count > 0 && head.n_probe > 0 && !head.ivf.is_empty(), "YMPC metadata mismatch");
+    let mut p = 8 + head_len;
+    p += (4 - (p % 4)) % 4;
+    let mut total_rows = 0usize;
+    for b in &head.ivf {
+        anyhow::ensure!(b.k > 0, "empty IVF centroid count");
+        let block_bytes = b
+            .k
+            .checked_mul(head.dim)
+            .and_then(|x| x.checked_mul(4))
+            .and_then(|x| x.checked_add((b.k + 1) * 4))
+            .and_then(|x| x.checked_add(b.rows.checked_mul(12 + head.dim)?))
+            .context("YMPC size overflow")?;
+        p = p.checked_add(block_bytes).context("YMPC offset overflow")?;
+        p += (4 - (p % 4)) % 4;
+        total_rows += b.rows;
+    }
+    anyhow::ensure!(total_rows == head.count && p == bytes.len(), "YMPC length or row count mismatch");
+    let sha256 = hex::encode(sha2::Sha256::digest(&bytes));
+    Ok((bytes.len() as u64, sha256, head.count))
+}
+
+/// Active global MPC Fill `.ympc` gallery in `data/scan-bundle/<BUNDLE_VERSION>/`, named by
+/// `mpc-gallery.current`. Cached by filename outside unit tests; returns None when absent or invalid.
+pub async fn global_gallery_info(data_dir: &Path) -> Option<GlobalGalleryInfo> {
+    static CACHE: OnceLock<Mutex<Option<(String, GlobalGalleryInfo)>>> = OnceLock::new();
+    let dir = bundle_dir(data_dir);
+    let raw = tokio::fs::read_to_string(dir.join(GLOBAL_GALLERY_CURRENT)).await.ok()?;
+    let file = raw.trim().to_string();
+    if !is_valid_gallery_filename(&file) {
+        return None;
+    }
+    if !cfg!(test)
+        && let Some((cached_file, info)) = CACHE.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && *cached_file == file
+    {
+        return Some(info.clone());
+    }
+    let full_path = dir.join(&file);
+    let mv = model_version();
+    let verified = tokio::task::spawn_blocking(move || read_verified_gallery(&full_path, &mv)).await.ok()?.ok()?;
+    let info = GlobalGalleryInfo { file: file.clone(), bytes: verified.0, sha256: verified.1, rows: verified.2 };
+    if !cfg!(test) {
+        *CACHE.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner()) = Some((file, info.clone()));
+    }
+    Some(info)
 }
 
 /// The answer, or 304 when the phone has it already (`If-None-Match`).

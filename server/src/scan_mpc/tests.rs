@@ -16,19 +16,25 @@ const PRINT_SOL: &str = "11111111-1111-4111-8111-111111111111";
 const PID_A: &str = "6f1c1a2e-0000-4000-8000-0000000000aa";
 const PID_B: &str = "6f1c1a2e-0000-4000-8000-0000000000bb";
 
-/// An MPC-shaped picture (69 × 94 mm at 10 px/mm, 3 mm bleed) in `format`: blue outside the
-/// modern art box, red inside.
-fn mpc_image(format: image::ImageFormat) -> Vec<u8> {
+/// An MPC-shaped picture (69 × 94 mm at 10 px/mm, 3 mm bleed) in `format`: blue outside `box_rect`,
+/// red inside.
+fn mpc_image_for(format: image::ImageFormat, box_rect: [f64; 4]) -> Vec<u8> {
     let (w, h) = (690u32, 940u32);
     let b = bleed_px(w as f64, h as f64);
     let (cw, ch) = (w as f64 - 2.0 * b, h as f64 - 2.0 * b);
     let img = image::RgbImage::from_fn(w, h, |x, y| {
         let (u, v) = ((x as f64 - b) / cw, (y as f64 - b) / ch);
-        if u >= MODERN_ART[0] && u < MODERN_ART[2] && v >= MODERN_ART[1] && v < MODERN_ART[3] { image::Rgb([220, 10, 10]) } else { image::Rgb([10, 10, 220]) }
+        if u >= box_rect[0] && u < box_rect[2] && v >= box_rect[1] && v < box_rect[3] { image::Rgb([220, 10, 10]) } else { image::Rgb([10, 10, 220]) }
     });
     let mut out = std::io::Cursor::new(Vec::new());
     img.write_to(&mut out, format).unwrap();
     out.into_inner()
+}
+
+/// An MPC-shaped picture (69 × 94 mm at 10 px/mm, 3 mm bleed) in `format`: blue outside the
+/// modern art box, red inside.
+fn mpc_image(format: image::ImageFormat) -> Vec<u8> {
+    mpc_image_for(format, MODERN_ART)
 }
 
 fn mpc_jpeg() -> Vec<u8> {
@@ -103,6 +109,15 @@ fn the_bleed_comes_off_and_the_art_box_is_what_is_embedded() {
         assert!(wide.chunks_exact(3).filter(|p| p[2] > 128).count() > INPUT * 8);
     }
     assert!(art_input(b"not an image", "modern").is_err());
+
+    // Old / retro frame uses OLD_ART (centered narrower and slightly higher than modern).
+    let old_img = mpc_image_for(image::ImageFormat::Png, OLD_ART);
+    let old = art_input(&old_img, "old").unwrap();
+    assert_eq!(old.len(), INPUT * INPUT * 3);
+    assert!(old.chunks_exact(3).filter(|p| p[2] > 128).count() < INPUT * 2);
+    // Cutting an old-frame image with the wider modern box brings in side blue pixels.
+    let wrong_modern = art_input(&old_img, "modern").unwrap();
+    assert!(wrong_modern.chunks_exact(3).filter(|p| p[2] > 128).count() > INPUT * 8);
 }
 
 #[tokio::test]
@@ -684,4 +699,173 @@ async fn printing_for_prefers_ordinary_black_bordered_paper_printings() {
             .unwrap();
     }
     assert_eq!(printing_for(&pool, Some(oracle_sol), "Sol Ring").await.unwrap(), Some(("fdc-s".into(), "fdc".into(), "286".into())));
+}
+
+fn unit_vec_b64() -> String {
+    let v = vec![1.0f32 / (DIM as f32).sqrt(); DIM];
+    let bytes: Vec<u8> = v.iter().flat_map(|x| half::f16::from_f32(*x).to_bits().to_le_bytes()).collect();
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+#[tokio::test]
+async fn frame_sql_detects_borderless_retro_from_names_without_matching_card_titles() {
+    let (app, pool) = testutil::app().await;
+    let (owner, token) = testutil::user(&pool, "frames@example.com").await;
+    put_project(
+        &app,
+        &token,
+        PID_A,
+        json!({
+            "cards": [
+                {"id": "a", "name": "Scrubland", "count": 1, "front": {"src": "mpc", "id": SOL, "name": "Scrubland (Borderless Mark Poole)", "tags": []}},
+                {"id": "b", "name": "Bolt", "count": 1, "front": {"src": "mpc", "id": BOLT, "name": "Lightning Bolt (Retro Frame)", "tags": []}},
+                {"id": "c", "name": "Retrofitter Foundry", "count": 1, "front": {"src": "mpc", "id": DELVER_BACK, "name": "Retrofitter Foundry", "tags": []}}
+            ]
+        }),
+    )
+    .await;
+    let mut uses: Vec<(String, String)> = owner_uses(&pool, &owner).await.unwrap().into_iter().map(|u| (u.drive_id, u.frame.to_string())).collect();
+    uses.sort();
+    let mut want = vec![(SOL.into(), "extended".into()), (BOLT.into(), "old".into()), (DELVER_BACK.into(), "modern".into())];
+    want.sort();
+    assert_eq!(uses, want);
+}
+
+#[tokio::test]
+async fn custom_embeddings_validate_merge_into_supplement_and_clean_up() {
+    let (app, pool) = testutil::app().await;
+    sol_ring(&pool).await;
+    let (alice_id, alice) = testutil::user(&pool, "alice@example.com").await;
+    let (_, bob) = testutil::user(&pool, "bob@example.com").await;
+
+    // Create a custom card first so delete cleanup can be tested too.
+    let custom_id = "custom1234";
+    let (status, _) = testutil::send(
+        &app,
+        Method::PUT,
+        &format!("/api/print/custom-cards/{custom_id}"),
+        Some(&alice),
+        Some(json!({
+            "version": 0,
+            "spec": { "name": "One Ring Proxy", "realName": "Sol Ring", "oracleId": ORACLE_SOL }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let vec_b64 = unit_vec_b64();
+    // Model mismatch is rejected.
+    let (status, _) = testutil::send(
+        &app,
+        Method::PUT,
+        "/api/scan/custom-embeddings",
+        Some(&alice),
+        Some(json!({ "model": "wrong/embed", "items": [] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Non-unit / malformed vector is rejected.
+    let zero_b64 = base64::engine::general_purpose::STANDARD.encode(vec![0u8; DIM * 2]);
+    let (status, _) = testutil::send(
+        &app,
+        Method::PUT,
+        "/api/scan/custom-embeddings",
+        Some(&alice),
+        Some(json!({
+            "model": model_version(),
+            "items": [{ "card_key": "custom:custom1234", "frame": "extended", "card_name": "Sol Ring", "display_name": "One Ring Proxy", "oracle_id": ORACLE_SOL, "vector": zero_b64 }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Valid upsert stores vector and merges it into alice's mpc-supplement only.
+    let (status, body) = testutil::send(
+        &app,
+        Method::PUT,
+        "/api/scan/custom-embeddings",
+        Some(&alice),
+        Some(json!({
+            "model": model_version(),
+            "items": [{ "card_key": "custom:custom1234", "frame": "extended", "card_name": "Sol Ring", "display_name": "One Ring Proxy", "oracle_id": ORACLE_SOL, "vector": vec_b64 }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["stored"], 1);
+
+    let (_, a_supp) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(&alice), None).await;
+    assert_eq!(a_supp["rows"], json!([["custom:custom1234", "Sol Ring", "One Ring Proxy", ["Custom"], "card", PRINT_SOL, "c21", "263"]]));
+    assert_eq!(a_supp["frames"], json!(["extended"]));
+
+    let (_, b_supp) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(&bob), None).await;
+    assert_eq!(b_supp["rows"], json!([]));
+
+    // Deleting the custom card removes its scan embedding too.
+    let (status, _) = testutil::send(&app, Method::DELETE, &format!("/api/print/custom-cards/{custom_id}"), Some(&alice), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, a_supp_after) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(&alice), None).await;
+    assert_eq!(a_supp_after["rows"], json!([]));
+
+    // Upload embedding cleanup via explicit DELETE and account deletion.
+    let upload_key = format!("upload:{}", "a".repeat(64));
+    let (status, _) = testutil::send(
+        &app,
+        Method::PUT,
+        "/api/scan/custom-embeddings",
+        Some(&alice),
+        Some(json!({
+            "model": model_version(),
+            "items": [{ "card_key": upload_key, "frame": "modern", "card_name": "Sol Ring", "oracle_id": ORACLE_SOL, "vector": unit_vec_b64() }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let mut tx = pool.begin().await.unwrap();
+    crate::admin::delete::delete_rows(&mut tx, &alice_id).await.unwrap();
+    tx.commit().await.unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM custom_scan_embeddings WHERE owner_id = ?").bind(&alice_id).fetch_one(&pool).await.unwrap();
+    assert_eq!(left, 0);
+}
+
+#[tokio::test]
+async fn scan_aliases_returns_ub_printed_names_and_owners_custom_cards() {
+    let (app, pool) = testutil::app().await;
+    let oracle_ub = "00000000-0000-4000-8000-00000000b001";
+    sqlx::query("INSERT INTO cards (oracle_id, name, layout, color_identity, colors, cmc, updated_at) VALUES (?, 'Voldaren Bloodcaster // Bloodbat Summoner', 'transform', 'B', 'B', 2, '2026-10-28')")
+        .bind(oracle_ub)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, printed_name, set_code, set_name, collector_number, lang, updated_at) VALUES ('ub-p1', ?, 'Voldaren Bloodcaster // Bloodbat Summoner', 'Dracula, Lord of Blood // Dracula, Lord of Bats', 'vow', 'Innistrad', '334', 'en', '2026-10-28')")
+        .bind(oracle_ub)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let (_, alice) = testutil::user(&pool, "alice@example.com").await;
+    let (_, bob) = testutil::user(&pool, "bob@example.com").await;
+    let (status, _) = testutil::send(
+        &app,
+        Method::PUT,
+        "/api/print/custom-cards/custom9999",
+        Some(&alice),
+        Some(json!({ "version": 0, "spec": { "name": "Guts's Greatsword", "realName": "Buster Sword" } })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, a_res) = testutil::send(&app, Method::GET, "/api/scan/aliases", Some(&alice), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let a_aliases = a_res["aliases"].as_array().unwrap();
+    assert!(a_aliases.contains(&json!(["Guts's Greatsword", "Buster Sword"])));
+    assert!(a_aliases.contains(&json!(["Dracula, Lord of Blood", "Voldaren Bloodcaster // Bloodbat Summoner"])));
+    assert!(a_aliases.contains(&json!(["Dracula, Lord of Bats", "Voldaren Bloodcaster // Bloodbat Summoner"])));
+
+    let (_, b_res) = testutil::send(&app, Method::GET, "/api/scan/aliases", Some(&bob), None).await;
+    let b_aliases = b_res["aliases"].as_array().unwrap();
+    assert!(!b_aliases.contains(&json!(["Guts's Greatsword", "Buster Sword"])));
+    assert!(b_aliases.contains(&json!(["Dracula, Lord of Blood", "Voldaren Bloodcaster // Bloodbat Summoner"])));
 }

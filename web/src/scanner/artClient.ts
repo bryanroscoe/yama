@@ -26,6 +26,8 @@ export interface BundleInfo {
    * hash; absent while there are none, and from servers before 10 Dec 2026.
    */
   mpc_backs?: { url: string; bytes: number; rows: number } | null;
+  /** Global MPC Fill fallback `.ympc` vector gallery (mpcGallery.ts), absent while not built. */
+  mpc_gallery?: { url: string; bytes: number; sha256?: string | null; rows: number } | null;
 }
 
 /** An art query model's file, as the worker loads it, and for a v2 model its gallery, calibration and accurate tier. */

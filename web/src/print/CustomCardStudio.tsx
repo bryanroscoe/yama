@@ -28,6 +28,7 @@ import { ActionBar, BackLink, Button, Dialog, EmptyState, ErrorText, Field, Load
 import { saveFile } from "../download";
 import { customCardKey, customCardsKey, getCardSeed, getCardSeedByName, getCustomCard, invalidateCustomPreview, saveCustomCard } from "./customApi";
 import { renderCustomCardBlob, renderCustomCardCanvas } from "./customRender";
+import { syncOneCustomCard } from "./customScanSync";
 import { newLineId } from "./fill";
 import { putUpload } from "./images";
 import "./print.css";
@@ -291,6 +292,7 @@ export function CustomCardEditor({
       invalidateCustomPreview(saved.id);
       qc.setQueryData(customCardKey(saved.id), saved);
       void qc.invalidateQueries({ queryKey: customCardsKey });
+      void syncOneCustomCard(saved);
       if (editGen.current === vars.gen) {
         setRawSpec(cleanCustomCardSpec(saved.spec));
         setStatusNote("Saved.");

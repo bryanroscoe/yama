@@ -631,10 +631,16 @@ const scaleQuad = (q: Quad, k: number) => q.map(([x, y]) => [x * k, y * k]) as Q
 const quarterTurns = (q: Quad): Quad[] => [q, [q[1], q[2], q[3], q[0]], [q[3], q[0], q[1], q[2]]];
 
 /** Read a card's text at a known quad, upright and turned. The most confident read wins. */
-async function readAt(image: RgbaImage, quad: Quad, reader: { ocr: OcrEngine; catalog: ScanCatalog; names: NameIndex }, turns: Quad[] = quarterTurns(quad)): Promise<ScanResult> {
+async function readAt(
+  image: RgbaImage,
+  quad: Quad,
+  reader: { ocr: OcrEngine; catalog: ScanCatalog; names: NameIndex },
+  turns: Quad[] = quarterTurns(quad),
+  opts?: { skipCollector?: boolean },
+): Promise<ScanResult> {
   let best: ScanResult | null = null;
   for (const q of turns) {
-    const r = await scanFrame(image, { ...reader, guide: q, tryUpsideDown: true });
+    const r = await scanFrame(image, { ...reader, guide: q, tryUpsideDown: true, skipCollector: opts?.skipCollector });
     if (!best || (r.candidates[0]?.confidence ?? 0) > (best.candidates[0]?.confidence ?? 0)) best = r;
     if ((best.candidates[0]?.confidence ?? 0) >= SURE) break;
   }
@@ -3194,12 +3200,12 @@ function ScannerScreen({
         if (!choice.chosen && opts.sameArt) startLook.current(seq, f, opts.printings);
         // A proxy (or Fast printing) with no look to run (off, not loaded, too few pictures): the
         // plainest in the list of its border's colour (look.ts `proxyPick`), since every printing
-        // with its art looks right. With a look, it settles when that ends. A card named by its
-        // title alone, whose printings don't share one art, still shows the picker: only the person
-        // can say which picture theirs is. Never once the person said a printing was wrong or is
-        // naming another card (Gemini review: it re-settled the printing just rejected).
-        if (quickNow() && !choice.chosen && opts.sameArt && !f.misread && !f.correcting && lookRun.current?.seq !== seq) {
-          const hit = proxyPick(choice.options, undefined, proxyEdge);
+        // with its art looks right. For a proxy named by its OCR title (`method === "name"`, not
+        // manually typed), pick an ordinary black-bordered printing at once rather than blocking on
+        // the picker. Never once the person said a printing was wrong or is naming another card.
+        const titleProxy = proxyNow() && f.method === "name" && f.confidence < 1;
+        if (quickNow() && !choice.chosen && (opts.sameArt || titleProxy) && !f.misread && !f.correcting && lookRun.current?.seq !== seq) {
+          const hit = proxyPick(choice.options, undefined, proxyEdge ?? (titleProxy ? "black" : null));
           if (hit) {
             f.rec?.note("lookSettle", { settled: true, option: printingPath(), id: hit.scryfall_id, set: hit.set_code, number: hit.collector_number, lead: null });
             update({ options: [hit, ...choice.options.filter((p) => p !== hit)], chosen: hit, how: "art", sure: true, settledId: hit.scryfall_id });
@@ -3835,7 +3841,7 @@ function ScannerScreen({
           const lead = artLead(ranked, top, unlisted);
           const leadOn = leadRule();
           // A proxy's art may be a little off (fuse.ts PROXY_LEAD_FLOOR); it still has to lead.
-          const floor = finishRef.current === "proxy" && !identityOnly ? PROXY_LEAD_FLOOR : LEAD_FLOOR;
+          const floor = finishRef.current === "proxy" ? PROXY_LEAD_FLOOR : LEAD_FLOOR;
           const leading = leadOn && !artUnknown && artMayName && leadCounts({ locked: !!locked, share: leadShare() }) && !blockedName.current && leads(top.score, lead, floor);
           // (With the gate too: a lead settles on its second read in a row, 50 ms after the first.)
           const leadFrames = leadRun.step(leading ? top.name : null, top.name);
@@ -3928,8 +3934,8 @@ function ScannerScreen({
           // (A back lying in view isn't a card the scanner is slow to find.)
           const seen = blockedName.current || faceDown ? null : seekFrame({ art: artNote.art.slice(0, 3), lead: artNote.lead, cardPx: artNote.cardPx, glare: glareNote(glare), ...(r.haze ? { haze: glareNote(r.haze) } : {}), ...(r.views ? { views: r.views.n, viewTop: Math.round((r.views.matches[0]?.score ?? 0) * 1000) / 1000 } : {}) });
           // A match that is at least fair is read on every frame; a card the art index plainly
-          // doesn't know (a battle, a weak match) after a few frames, as before.
-          if (top.score >= ART_UNKNOWN || artUnknown || gated || ++unknownFrames >= 3) {
+          // doesn't know jumps to title OCR immediately for proxies and deck checks, and after a few frames otherwise.
+          if (top.score >= ART_UNKNOWN || artUnknown || gated || ++unknownFrames >= (identityOnly || finishRef.current === "proxy" ? 1 : 3)) {
             unknownFrames = 0;
             const full = await textReader();
             if (stop) return;
@@ -3947,22 +3953,14 @@ function ScannerScreen({
             // The card from title and art together (fuse.ts): a clear title settles the card when
             // the art has it among its matches, and overrules the art when it doesn't. Matches from
             // art the index doesn't know for the locked sets count for nothing.
-            const titles = await readTitles(hi.image, hi.quad, reader.ocr);
+            const proxyHere = printingPath() === "proxy" || finishRef.current === "proxy";
+            const agree = (identityOnly || proxyHere) && !heldName ? (match: ArtMatch) => !requiresArtTitle(match) : undefined;
+            const titles = await readTitles(hi.image, hi.quad, reader.ocr, {
+              isDone: (t) => fuseTitle(artUnknown ? [] : ranked, titleRead(t, reader), { agree }).kind !== "none",
+            });
             if (stop) return;
             const title = titleRead(titles, reader);
-            // A fairly clear title agreeing with the art only where just the card matters (in the
-            // collection a lookalike with one printing would be filed by itself), and not while a
-            // card filed by its name is held (one read mustn't file a lookalike of it). And for a
-            // proxy, whose art is allowed to be a little off (fuse.ts PROXY_LEAD_FLOOR): an old
-            // card's art leads its retro-framed lookalikes by too little (Bryan's dual lands, 28 Nov
-            // 2026: Savannah's art and its title read "Sava)ah" agreed on the first frame, and it
-            // waited 16 s for a typed name; docs/scanner.md, "Proxies: what the card shows").
-            // Not for Fast printing: it trades the printing's exactness, never the card's (Gemini review,
-            // 29 Nov 2026: a lookalike agreeing with a noisy title would be filed by itself).
-            const proxyHere = printingPath() === "proxy";
-            const fused = fuseTitle(artUnknown ? [] : ranked, title, {
-              agree: (identityOnly || proxyHere) && !heldName ? (match) => !requiresArtTitle(match) : undefined,
-            });
+            const fused = fuseTitle(artUnknown ? [] : ranked, title, { agree });
             if (gateRead && fused.kind !== "none") gateRead.key = fused.kind === "art" ? fused.match.name : fused.name;
             // The title overruled the art: it named a card other than the art's best match.
             scanCtx.current = { ...artNote, titles, title, fused: fused.kind, artUnknown, overruled: fused.kind === "title" && !!top && !sameCardName(top.name, fused.name) };
@@ -4012,9 +4010,11 @@ function ScannerScreen({
               showArt(r, top, read(hi));
               return;
             }
-            // No clear title upright: the whole card's text, one orientation per attempt (sideways
-            // battles, upside down), so the camera stays responsive.
-            const res = await readAt(hi.image, hi.quad, reader, [quarterTurns(hi.quad)[textFrame++ % 3]!]);
+            // No clear title in upright or 180° title crops: try sideways turns (for battles/split cards);
+            // skip wasted collector-line OCR in deck checks or proxy scans.
+            const skipCollector = identityOnly || proxyHere;
+            const textTurns = skipCollector ? [quarterTurns(hi.quad)[1]!, quarterTurns(hi.quad)[2]!] : quarterTurns(hi.quad);
+            const res = await readAt(hi.image, hi.quad, reader, [textTurns[textFrame++ % textTurns.length]!], { skipCollector });
             if (stop) return;
             textEnded = Date.now();
             const said = res.candidates[0];
@@ -4178,7 +4178,7 @@ function ScannerScreen({
         // An outline that isn't one card (cardShape.ts "junk": a column, a sliver) names nothing.
         const usable = !!r.quad && !(r.shaped === false && outlineKind(r.quad) === "junk");
         // (A proxy's floor is lower, fuse.ts PROXY_LEAD_FLOOR, for photos too: Codex review of #228.)
-        const photoFloor = finishRef.current === "proxy" && !identityOnly ? Math.min(LOCK_TWICE, PROXY_LEAD_FLOOR) : LOCK_TWICE;
+        const photoFloor = finishRef.current === "proxy" ? Math.min(LOCK_TWICE, PROXY_LEAD_FLOOR) : LOCK_TWICE;
         if (usable && r.quad && top && top.score >= photoFloor) {
           const artUnknown = !!locked && judged?.kind !== "in-set" && poolShare.current < KNOWN_ART;
           const ranked = artUnknown ? [] : [...r.matches, ...(r.pool ?? [])].sort((a, b) => b.score - a.score);
@@ -4189,7 +4189,7 @@ function ScannerScreen({
           const unlisted = r.matches[r.matches.length - 1]?.score;
           const lead = artLead(ranked, top, unlisted);
           const leadOn = leadRule();
-          const floor = finishRef.current === "proxy" && !identityOnly ? PROXY_LEAD_FLOOR : LEAD_FLOOR;
+          const floor = finishRef.current === "proxy" ? PROXY_LEAD_FLOOR : LEAD_FLOOR;
           const leading = leadOn && !artUnknown && leadCounts({ locked: !!locked, share: leadShare() }) && leads(top.score, lead, floor);
           const photoCtx = (lock: LockRule) => ({ photo: true, top: Math.round(top.score * 1000) / 1000, lead: Math.round(lead * 1000) / 1000, lock });
           if (!artUnknown && r.shaped !== false && !requiresArtTitle(top) && (top.score >= LOCK_ONCE || leading) && !needsTitle(ranked, unlisted, { lead: leadOn, floor })) {
@@ -4201,7 +4201,15 @@ function ScannerScreen({
             return;
           }
           const reader = await textReader();
-          const fused = fuseTitle(ranked, titleRead(await readTitles(hi.image, hi.quad, reader.ocr), reader));
+          const fused = fuseTitle(
+            ranked,
+            titleRead(
+              await readTitles(hi.image, hi.quad, reader.ocr, {
+                isDone: (t) => fuseTitle(ranked, titleRead(t, reader)).kind !== "none",
+              }),
+              reader,
+            ),
+          );
           if (fused.kind === "art") {
             bmp.close();
             if (current()) {
@@ -5898,14 +5906,14 @@ function ScannerScreen({
             <span className="scan-count">{addedWord} {addedCount} so far</span>
           ))}
         {/* Active scanner modes (set lock, Proxy finish) stay visible at the top of the camera; choosing them is under More or Scan settings. */}
-        {((lockOffered && (lockCodes.length > 0 || lockOpen)) || (!identityOnly && finish === "proxy")) && (
+        {((lockOffered && (lockCodes.length > 0 || lockOpen)) || finish === "proxy") && (
           <div className="scan-modes">
             {lockOffered && (lockCodes.length > 0 || lockOpen) && (
               <Button className={`scan-lock${lockOn ? " is-on" : ""}`} onClick={() => setLockOpen((o) => !o)} aria-expanded={lockOpen} aria-haspopup="dialog">
                 {lockCodes.length === 0 ? "Any set" : lockOn ? `Only ${lockLabel}` : lockError ? "Set lock failed" : "Getting the set…"}
               </Button>
             )}
-            {!identityOnly && finish === "proxy" && (
+            {finish === "proxy" && (
               <Button className="scan-proxy-pill is-on" onClick={() => setSettingsOpen(true)} aria-label="Scanning proxies. Change in Scan settings">
                 Proxies
               </Button>
@@ -5983,7 +5991,7 @@ function ScannerScreen({
               </Button>
             )}
           </div>
-        ) : mpcBackSeen && phase === "scanning" && !isFound && !tapNeeded && !lockOpen && !identityOnly && finish !== "proxy" && onProxyFinish ? (
+        ) : mpcBackSeen && phase === "scanning" && !isFound && !tapNeeded && !lockOpen && finish !== "proxy" && onProxyFinish ? (
           <div className="scan-chip has-action">
             <span role="status">{MPC_BACK}</span>
             <Button
@@ -5994,7 +6002,7 @@ function ScannerScreen({
                 setMpcBackSeen(false);
               }}
             >
-              File as proxies
+              {identityOnly ? "Scan proxies" : "File as proxies"}
             </Button>
           </div>
         ) : stuck && phase === "scanning" && !isFound && !tapNeeded && !lockOpen ? (
@@ -6087,10 +6095,10 @@ function ScannerScreen({
                 </div>
               </div>
             )}
-            {mpcBackSeen && (phase === "scanning" || phase === "no-camera") && !identityOnly && finish !== "proxy" && onProxyFinish && (
+            {mpcBackSeen && (phase === "scanning" || phase === "no-camera") && finish !== "proxy" && onProxyFinish && (
               <div className="scan-step" role="status">
                 <p>
-                  <strong>That's an MPC proxy's card back.</strong> Turn it over to scan it. Filing proxies?
+                  <strong>That's an MPC proxy's card back.</strong> Turn it over to scan it. {identityOnly ? "Scanning proxies?" : "Filing proxies?"}
                 </p>
                 <div className="scan-other-ways">
                   <Button
@@ -6100,7 +6108,7 @@ function ScannerScreen({
                       setMpcBackSeen(false);
                     }}
                   >
-                    File as proxies
+                    {identityOnly ? "Scan proxies" : "File as proxies"}
                   </Button>
                 </div>
               </div>
@@ -6133,7 +6141,7 @@ function ScannerScreen({
                 <Button onClick={() => photoInput.current?.click()}>Use a photo</Button>
                 {live && phase === "scanning" && <Button onClick={() => setCloseup("title")}>Read the name up close</Button>}
                 {lockOffered && lockCodes.length === 0 && <Button onClick={() => setLockOpen(true)}>Scan only some sets</Button>}
-                {!identityOnly && onProxyFinish && finish !== "proxy" && <Button onClick={onProxyFinish}>Scan proxies</Button>}
+                {onProxyFinish && finish !== "proxy" && <Button onClick={onProxyFinish}>Scan proxies</Button>}
                 {onShowRecent && <Button onClick={onShowRecent}>Recent scans</Button>}
               </MoreMenu>
             </div>
@@ -6160,11 +6168,23 @@ function ScannerScreen({
                     {`, ${chosenFinish === "proxy" ? "proxy" : copyWords(chosen, chosenFinish)}`}
                   </span>
                 )}
-                {/* An MPC proxy from the person's own print projects: MPC Autofill's own picture of it, and its maker. */}
+                {/* An MPC proxy from the person's own print projects, custom cards, or the global MPC Fill gallery. */}
                 {found.mpc && (
                   <span className="scan-mpc">
-                    <PrintImage className="scan-mpc-thumb" image={{ src: "mpc", id: found.mpc.driveId }} name={`MPC image of ${found.name}`} />
-                    <span className="dim">MPC proxy{found.mpc.source ? `, by ${found.mpc.source}` : ""}</span>
+                    {found.mpc.driveId.startsWith("custom:") ? (
+                      <PrintImage
+                        className="scan-mpc-thumb"
+                        image={{ src: "custom", id: found.mpc.driveId.slice(7), name: found.mpc.source || found.name }}
+                        name={`Custom proxy of ${found.name}`}
+                      />
+                    ) : found.mpc.driveId && !found.mpc.driveId.startsWith("upload:") ? (
+                      <PrintImage className="scan-mpc-thumb" image={{ src: "mpc", id: found.mpc.driveId }} name={`MPC image of ${found.name}`} />
+                    ) : null}
+                    <span className="dim">
+                      {found.mpc.driveId.startsWith("custom:") || found.mpc.driveId.startsWith("upload:")
+                        ? `Custom proxy${found.mpc.source && found.mpc.source !== "Custom proxy" ? `, ${found.mpc.source}` : ""}`
+                        : `MPC proxy${found.mpc.source ? `, by ${found.mpc.source}` : ""}`}
+                    </span>
                   </span>
                 )}
                 {!identityOnly && chosen && chosenFinish !== "proxy" && (
@@ -6548,7 +6568,9 @@ function explain(f: Found, identityOnly: boolean, lockName = "", path: "proxy" |
     {
       const why = path === "fast" ? "With Fast printing the collector number isn't read" : "It's a proxy, so the collector number wasn't read";
       return f.options.length > 1
-        ? `${by}. ${why}: of the printings with this art that look about as close as the closest, this is the plainest (the set's own card before a promo or a reprint). Wrong printing changes it.`
+        ? f.sameArt
+          ? `${by}. ${why}: of the printings with this art that look about as close as the closest, this is the plainest (the set's own card before a promo or a reprint). Wrong printing changes it.`
+          : `${by}. ${why}: picked an ordinary black-bordered printing automatically. Wrong printing changes it.`
         : `${by}. ${why}.`;
     }
     case "picked":

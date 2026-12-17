@@ -2,8 +2,9 @@
 // rendered from its saved recipe, or an upload from this browser. The one place the print pages
 // draw a picture (conventions.test.ts): most of them aren't Scryfall's, so CardThumb's placeholder
 // and sizes don't fit.
+import { QueryClientContext } from "@tanstack/react-query";
 import type { ImageRef } from "@yama/core/print";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useContext, useEffect, useRef, useState, type CSSProperties } from "react";
 import { useCustomCardUrl } from "./customApi";
 import { shownUrl, useUploadUrl } from "./images";
 
@@ -50,8 +51,10 @@ function CustomPrintImage({ id, rev, name, size, className, style }: { id: strin
 }
 
 export function PrintImage({ image, name, size = "small", className, style }: { image: ImageRef | null | undefined; name: string; size?: "small" | "large"; className?: string; style?: CSSProperties }) {
+  const qc = useContext(QueryClientContext);
   const upload = useUploadUrl(image?.src === "upload" ? image.key : null);
   if (image?.src === "custom") {
+    if (!qc) return <span className={["pp-img pp-img-none", className].filter(Boolean).join(" ")} style={style} aria-hidden="true" />;
     return <CustomPrintImage id={image.id} rev={image.rev} name={name} size={size} className={className} style={style} />;
   }
   const src = image ? (image.src === "upload" ? upload : shownUrl(image, size)) : null;

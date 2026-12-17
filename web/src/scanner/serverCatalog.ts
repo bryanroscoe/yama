@@ -6,6 +6,45 @@ import { offlineCardNames } from "../offline/cards";
 import type { CatalogPrinting, ScanCatalog } from "./types";
 
 const SKIP_LAYOUTS = new Set(["token", "double_faced_token", "emblem", "vanguard", "scheme", "planar", "art_series"]);
+const ALIAS_CACHE_KEY = "yama-scan-aliases-v1";
+
+function readCachedAliases(): [string, string][] {
+  try {
+    if (typeof localStorage === "undefined") return [];
+    const raw = localStorage.getItem(ALIAS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (x): x is [string, string] =>
+        Array.isArray(x) && x.length >= 2 && typeof x[0] === "string" && typeof x[1] === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+async function fetchScanAliases(): Promise<[string, string][]> {
+  const cached = readCachedAliases();
+  try {
+    const res = await api<{ aliases?: unknown }>("/api/scan/aliases");
+    if (res && Array.isArray(res.aliases)) {
+      const clean = res.aliases.filter(
+        (x): x is [string, string] =>
+          Array.isArray(x) && x.length >= 2 && typeof x[0] === "string" && typeof x[1] === "string",
+      );
+      try {
+        if (typeof localStorage !== "undefined") localStorage.setItem(ALIAS_CACHE_KEY, JSON.stringify(clean));
+      } catch {
+        /* ignore storage quota failures */
+      }
+      return clean;
+    }
+  } catch {
+    /* offline, signed out, or test stub: fall back to cached aliases */
+  }
+  return cached;
+}
 
 export interface ServerCatalogOptions {
   /**
@@ -21,7 +60,7 @@ export interface ServerCatalogOptions {
 }
 
 export async function createServerCatalog(opts: ServerCatalogOptions = {}): Promise<ScanCatalog> {
-  const cards = await offlineCardNames().catch(() => null);
+  const [cards, aliases] = await Promise.all([offlineCardNames().catch(() => null), fetchScanAliases()]);
   const names: string[] = [];
   const full = new Map<string, string>();
   const oracle = new Map<string, string>();
@@ -42,6 +81,11 @@ export async function createServerCatalog(opts: ServerCatalogOptions = {}): Prom
       names.push(face);
       full.set(face, name);
     }
+  }
+  for (const [alias, canonical] of aliases) {
+    if (!alias || !canonical) continue;
+    names.push(alias);
+    if (!full.has(alias)) full.set(alias, canonical);
   }
   // An adventure can share a face title with a standalone card (Brainstorm). Reading that
   // standalone title must not silently turn it into the other card's full name.

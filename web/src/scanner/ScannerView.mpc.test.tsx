@@ -473,3 +473,88 @@ describe("single-printing proxy stamps on both sheet finish-mark and Card first 
     expect(accepted).toEqual([]);
   });
 });
+
+describe("title-named proxies and custom/global MPC matches", () => {
+  it("auto-settles a title-named proxy onto an ordinary black-bordered printing in proxy finish", async () => {
+    state.matches = [];
+    state.sameArt = false;
+    state.names = ["Savannah"];
+    state.title = "Savannah";
+    state.printings = [
+      printing("p-30a", "30a", "285", "2022-11-28", { name: "Savannah", set_type: "memorabilia", border_color: "black" }),
+      printing("p-lea", "lea", "285", "1993-08-05", { name: "Savannah", set_type: "core", border_color: "black" }),
+    ];
+
+    const { accepted } = scanner({ finish: "proxy", autoAdd: true, withRows: false });
+    await scanPhoto();
+    await until(() => (accepted.length === 1 ? true : null), "title-named proxy auto-accepted");
+    expect(accepted[0]).toMatchObject({ name: "Savannah", scryfall_id: "p-lea", set: "lea" });
+  });
+
+  it("still opens the picker for real cards (even Fast printing) named only by title", async () => {
+    state.matches = [];
+    state.sameArt = false;
+    state.names = ["Savannah"];
+    state.title = "Savannah";
+    state.printings = [
+      printing("p-30a", "30a", "285", "2022-11-28", { name: "Savannah", set_type: "memorabilia", border_color: "black" }),
+      printing("p-lea", "lea", "285", "1993-08-05", { name: "Savannah", set_type: "core", border_color: "black" }),
+    ];
+    localStorage.setItem("yama.scan.fastPrinting", "1");
+
+    const real = scanner({ finish: "nonfoil", autoAdd: true, withRows: false });
+    await scanPhoto();
+    await until(() => document.body.textContent?.includes("Savannah: tap its printing") || null, "real card waiting on picker");
+    await wait(150);
+    expect(real.accepted).toEqual([]);
+  });
+
+  it("renders custom and global MPC badges cleanly without broken external Drive URLs", async () => {
+    state.printings = [printing("p-new", "eoc", "101", "2025-08-01")];
+    state.matches = [
+      {
+        index: 10_000_001,
+        id: "p-new",
+        name: "Arcane Signet",
+        set: "eoc",
+        number: "101",
+        illustrationId: null,
+        layout: "normal",
+        printings: 1,
+        score: 0.91,
+        genuine: -1,
+        mpc: { driveId: "custom:custom1234", kind: "card", name: "Arcane Signet", source: "Ring of Fate", tags: ["Custom"] },
+      },
+    ];
+    scanner({ finish: "proxy", autoAdd: false, withRows: false });
+    await scanPhoto();
+    const customLabel = await until(() => document.querySelector(".scan-mpc .dim")?.textContent ?? null, "custom proxy label");
+    expect(customLabel).toContain("Custom proxy, Ring of Fate");
+    expect(document.querySelector(".scan-mpc img[src*='mpcautofill']")).toBeNull();
+
+    // Global MPC gallery hit (empty driveId): label shown cleanly, zero broken Drive <img>.
+    state.ill += 1;
+    state.matches = [
+      {
+        index: 20_000_002,
+        id: "p-new",
+        name: "Arcane Signet",
+        set: "eoc",
+        number: "101",
+        illustrationId: null,
+        layout: "normal",
+        printings: 1,
+        score: 0.91,
+        genuine: -1,
+        mpc: { driveId: "", kind: "card", name: "Arcane Signet", source: "", tags: [], global: true },
+      },
+    ];
+    scanner({ finish: "proxy", autoAdd: false, withRows: false });
+    await scanPhoto();
+    const globalLabel = await until(() => {
+      const els = [...document.querySelectorAll(".scan-mpc .dim")];
+      return els.find((el) => el.textContent === "MPC proxy")?.textContent ?? null;
+    }, "global MPC proxy label");
+    expect(globalLabel).toBe("MPC proxy");
+  });
+});

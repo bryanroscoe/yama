@@ -29,6 +29,7 @@ const ScannerView = lazy(() => scanner().then((m) => ({ default: m.ScannerView }
 const KEEP_ADDING = "yama.deckScan.keepAdding";
 /** The close-up step; the same setting as the collection scanner's. */
 const CLOSEUPS = "yama.scan.closeups";
+const PROXIES = "yama.deckScan.proxies";
 
 export function DeckScanPage() {
   const { id = "" } = useParams();
@@ -226,6 +227,11 @@ function Camera({ deck, draft, setDraft, onClose, printings, onReadPrintings, fi
   const [reviewing, setReviewing] = useState(false);
   const [keepAdding, setKeepAdding] = useState(() => deviceFlag(KEEP_ADDING, true));
   const [closeups, setCloseups] = useState(() => deviceFlag(CLOSEUPS, true));
+  const [proxies, setProxies] = useState(() => deviceFlag(PROXIES, false));
+  const toggleProxies = (on: boolean) => {
+    setProxies(on);
+    setDeviceFlag(PROXIES, on);
+  };
   const names = useRef(deck.cards.map((c) => c.name));
   useEffect(() => {
     let cancelled = false;
@@ -254,6 +260,12 @@ function Camera({ deck, draft, setDraft, onClose, printings, onReadPrintings, fi
     <>
       {onReadPrintings && <ReadPrintingsSetting on={printings} onChange={onReadPrintings} where={`${deck.name}'s box`} />}
       <label className="scan-keep">
+        <input type="checkbox" checked={proxies} onChange={(e) => toggleProxies(e.target.checked)} />
+        <span>
+          <strong>Proxies.</strong> Scan custom or proxy cards with fuzzier art matching and skip reading collector lines.
+        </span>
+      </label>
+      <label className="scan-keep">
         <input
           type="checkbox"
           checked={keepAdding}
@@ -281,7 +293,7 @@ function Camera({ deck, draft, setDraft, onClose, printings, onReadPrintings, fi
       </label>
     </>
   );
-  const settingsSummary = `${printings ? "Printings, " : ""}${keepAdding ? "Keep adding" : "Ask about each card"}${closeups ? "" : ", no close-ups"}`;
+  const settingsSummary = `${proxies ? "Proxies, " : ""}${printings ? "Printings, " : ""}${keepAdding ? "Keep adding" : "Ask about each card"}${closeups ? "" : ", no close-ups"}`;
   return (
     <div ref={root} className="scan-overlay" role="dialog" aria-modal="true" aria-label={`Scan ${deck.name}`} tabIndex={-1} {...layer}>
       {catalog ? (
@@ -291,6 +303,8 @@ function Camera({ deck, draft, setDraft, onClose, printings, onReadPrintings, fi
             key={printings ? "printings" : "names"}
             catalog={catalog}
             identityOnly={!printings}
+            finish={proxies ? "proxy" : "nonfoil"}
+            onProxyFinish={() => toggleProxies(true)}
             exactPrinting
             autoAdd={keepAdding}
             closeups={closeups}

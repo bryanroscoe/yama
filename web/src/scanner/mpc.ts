@@ -11,13 +11,15 @@ import type { Art, ArtMatch } from "./recognizer";
 /** What the scanner knows of an MPC image a match came from. */
 export interface MpcMeta {
   driveId: string;
-  /** "card": a face from the person's own print projects; "back": a card back. */
+  /** "card": a face from the person's own print projects (or global catalog); "back": a card back. */
   kind: "card" | "back";
   /** The card's name (a face's), or MPC Autofill's name for a card back. */
   name: string;
-  /** Who made it (MPC Autofill's source). */
+  /** Who made it (MPC Autofill's source, or custom card name). */
   source: string;
   tags: string[];
+  /** True when matched from the global deduplicated MPC Fill fallback gallery (.ympc). */
+  global?: boolean;
 }
 
 /** MPC rows and their gallery, scored like the bundle's (`gallery.ts`). */
@@ -43,6 +45,10 @@ export interface MpcBackMatch {
  * taken for a gallery artwork (the look's kept frames, the set lock's pool).
  */
 export const MPC_INDEX = 10_000_000;
+/** Match indices of global MPC Fill fallback rows start here, above personal MPC rows. */
+export const GLOBAL_MPC_INDEX = 20_000_000;
+/** Minimum calibrated score for global MPC Fill fallback matches to compete. */
+export const GLOBAL_MPC_FLOOR = 0.68;
 
 /**
  * A card back is said to be an MPC one at this score or more, and this far ahead of the best card

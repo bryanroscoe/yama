@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRecognizer, parseArts, type ArtMatch, type OrtLike } from "./recognizer";
-import { distinctArt, MPC_INDEX, mpcBackOf, mpcBackWins, mpcMatches, mpcModel, followPersonalMpc, parseMpc, personalMpc, regularTop } from "./mpc";
+import { distinctArt, GLOBAL_MPC_INDEX, MPC_INDEX, mpcBackOf, mpcBackWins, mpcMatches, mpcModel, followPersonalMpc, parseMpc, personalMpc, regularTop } from "./mpc";
+import { readMpcGallery } from "./mpcGallery";
+import { buildYmpcFixture } from "./mpcGallery.fixture";
 import type { RgbaImage } from "./types";
 
 // MPC proxies known by their art (mpc.ts): a person's own MPC faces merge with the gallery by score
@@ -432,5 +434,57 @@ describe("following the person's MPC images while the server makes them", () => 
     await flush();
     expect(late).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("global MPC Fill fallback gallery in recognizer", () => {
+  it("runs only as fallback after primary stage-2 fails to settle, never adding stage-1 cuts or slowing real cards", async () => {
+    const { ort, cutsFed } = fakeOrt([[0, 0.9], [1, 0.2]], [[0, 0.9], [1, 0.2]]);
+    const r = await createRecognizer(ort, graphs, constants, arts, null, { mpcModel: "test/embed" });
+    const ympc = readMpcGallery(
+      buildYmpcFixture({
+        model: "test/embed",
+        dim: D,
+        cards: [["Savannah", "sav1", "3ed", "285"]],
+        blocks: [{ frame: 2, centroids: [[0, 0, 1, 0]], rowsPerCluster: [[{ cardIdx: 0, vec: [0, 0, 1, 0], penalty: 0 }]] }],
+      }),
+    );
+    r.setMpc({ global: ympc });
+
+    // Real card settles on stage 1 (modern+old only) without running stage 2 (extended) or global fallback.
+    const settled = await r.identify(frame());
+    expect(cutsFed.at(-1)).toEqual([0, 1]);
+    expect(settled.matches[0]?.name).toBe("Sol Ring");
+    expect(settled.matches[0]?.mpc).toBeUndefined();
+
+    // Unknown real card (weak score 0.45): cascade falls through to stage 2 (extended),
+    // and global .ympc fallback identifies the extended-art Savanna proxy!
+    const weak = fakeOrt([[0, 0.45]], [[0, 0.45], [1, 0.4]]);
+    const r2 = await createRecognizer(weak.ort, graphs, constants, arts, null, { mpcModel: "test/embed" });
+    r2.setMpc({ global: ympc });
+    const proxyRes = await r2.identify(frame());
+    expect(weak.cutsFed.slice(-2)).toEqual([[0, 1], [2]]);
+    expect(proxyRes.matches[0]).toMatchObject({
+      name: "Savannah",
+      set: "3ed",
+      number: "285",
+      index: GLOBAL_MPC_INDEX,
+      mpc: { driveId: "", kind: "card", name: "Savannah", global: true },
+    });
+    expect(proxyRes.matches[0]!.score).toBeCloseTo(1, 1);
+
+    // Mismatched model version is rejected (fails closed).
+    const wrongModel = readMpcGallery(
+      buildYmpcFixture({
+        model: "other/embed",
+        dim: D,
+        cards: [["Savannah", "sav1", "3ed", "285"]],
+        blocks: [{ frame: 2, centroids: [[0, 0, 1, 0]], rowsPerCluster: [[{ cardIdx: 0, vec: [0, 0, 1, 0] }]] }],
+      }),
+    );
+    r2.setMpc({ global: wrongModel });
+    const rejected = await r2.identify(frame());
+    expect(rejected.matches[0]?.name).toBe("Sol Ring");
+    expect(rejected.matches[0]?.mpc).toBeUndefined();
   });
 });
