@@ -709,8 +709,12 @@ export async function buildZip(p: PrintProject, opts: { signal?: AbortSignal; on
   lines.forEach((c, i) => {
     const n = String(i + 1).padStart(3, "0");
     const x = c.count > 1 ? ` x${c.count}` : "";
+    if (c.besideFace === "back") {
+      if (c.back) jobs.push({ ref: c.back, name: `${n} ${fileSafe(c.backName ?? c.name)}${x}.jpg`, bleed: c.bleed ?? s.bleed });
+      return;
+    }
     if (c.front) jobs.push({ ref: c.front, name: `${n} ${fileSafe(c.name)}${x}.jpg`, bleed: c.bleed ?? s.bleed });
-    if (opts.backs !== false && c.back) jobs.push({ ref: c.back, name: `${n} ${fileSafe(c.backName ?? c.name)}${x} - back.jpg`, bleed: c.bleed ?? s.bleed });
+    if (opts.backs !== false && c.back && c.besideFace !== "front") jobs.push({ ref: c.back, name: `${n} ${fileSafe(c.backName ?? c.name)}${x} - back.jpg`, bleed: c.bleed ?? s.bleed });
   });
   let done = 0;
   let live = true;

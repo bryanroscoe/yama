@@ -150,10 +150,18 @@ export interface PrintCard {
   type?: string;
   mv?: number;
   colors?: string;
-  /** Copies marked to reprint (1 to MAX_COPIES; omitted when none). Keeps the full project's sheets unchanged. */
-  reprint?: number;
-  /** For double-faced cards in `"both"` or `"beside"` mode, optionally reprint only one part (`front`, `back`, or `two_sided`). */
-  reprintPart?: ReprintPart;
+  /**
+   * Exact slots marked to reprint on this line, persisted privately on the owner's project:
+   * `"<copy>"` for single-faced cards (`0..MAX_COPIES-1`), or `"<copy>:front"`, `"<copy>:back"`,
+   * `"<copy>:two_sided"` for double-faced cards. Omitted when empty.
+   */
+  reprints?: string[];
+  /**
+   * Runtime-only hint set by `buildReprint` for partial `"beside"` (split) double-faced reprints
+   * so `paginate` places only the requested face while keeping `backName`, `front` and `back`
+   * intact for dedicated-sheet placement and one-time opposite-face back pairing. Never persisted.
+   */
+  besideFace?: "front" | "back";
 }
 
 export const PAGE_SIZES = {
@@ -664,6 +672,36 @@ export function cleanSettings(v: unknown): PrintSettings {
   };
 }
 
+const REPRINT_PART_ORDER: Record<ReprintPart, number> = { front: 0, two_sided: 1, back: 2 };
+
+/** Parse and validate one canonical reprint slot key (`"<copy>"` or `"<copy>:<part>"`). */
+export function parseReprintKey(raw: unknown): { copy: number; part?: ReprintPart } | null {
+  if (typeof raw !== "string") return null;
+  const m = /^(0|[1-9]\d*)(?::(front|back|two_sided))?$/.exec(raw);
+  if (!m) return null;
+  const copy = Number(m[1]);
+  if (!Number.isInteger(copy) || copy < 0 || copy >= MAX_COPIES) return null;
+  const part = m[2] as ReprintPart | undefined;
+  return part ? { copy, part } : { copy };
+}
+
+/** Canonical, deduplicated, sorted list of reprint slot keys for a card line. */
+export function cleanReprintKeys(v: unknown, isDfc: boolean): string[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Map<string, { copy: number; part?: ReprintPart }>();
+  for (const item of v) {
+    const parsed = parseReprintKey(item);
+    if (!parsed) continue;
+    if (isDfc ? !parsed.part : !!parsed.part) continue;
+    const key = parsed.part ? `${parsed.copy}:${parsed.part}` : String(parsed.copy);
+    if (!seen.has(key)) seen.set(key, parsed);
+    if (seen.size >= MAX_COPIES * 2) break;
+  }
+  return [...seen.entries()]
+    .sort(([, a], [, b]) => a.copy - b.copy || (a.part ? REPRINT_PART_ORDER[a.part] : -1) - (b.part ? REPRINT_PART_ORDER[b.part] : -1))
+    .map(([k]) => k);
+}
+
 /** A card line as stored, or null when it isn't one. */
 export function cleanCard(v: unknown): PrintCard | null {
   if (!v || typeof v !== "object") return null;
@@ -682,12 +720,8 @@ export function cleanCard(v: unknown): PrintCard | null {
   if (typeof o.type === "string") card.type = o.type.slice(0, 200);
   if (typeof o.mv === "number" && Number.isFinite(o.mv)) card.mv = o.mv;
   if (typeof o.colors === "string") card.colors = o.colors.replace(/[^WUBRGC]/g, "").slice(0, 6);
-  if (typeof o.reprint === "number" && Number.isInteger(o.reprint) && o.reprint >= 1) {
-    card.reprint = Math.min(MAX_COPIES, o.reprint);
-    if (card.backName && REPRINT_PARTS.includes(o.reprintPart as ReprintPart)) {
-      card.reprintPart = o.reprintPart as ReprintPart;
-    }
-  }
+  const reprints = cleanReprintKeys(o.reprints, !!card.backName);
+  if (reprints.length) card.reprints = reprints;
   return card;
 }
 

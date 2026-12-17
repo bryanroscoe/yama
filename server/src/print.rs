@@ -228,6 +228,53 @@ pub fn clean_image(v: &Value) -> Option<Value> {
     Some(Value::Object(out))
 }
 
+fn parse_reprint_key(raw: &str, is_dfc: bool) -> Option<(i64, Option<&'static str>)> {
+    let (copy_str, part_str) = match raw.split_once(':') {
+        Some((c, p)) => (c, Some(p)),
+        None => (raw, None),
+    };
+    if copy_str.is_empty() || (copy_str.len() > 1 && copy_str.starts_with('0')) || !copy_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let copy: i64 = copy_str.parse().ok()?;
+    if !(0..MAX_COPIES).contains(&copy) {
+        return None;
+    }
+    match (is_dfc, part_str) {
+        (false, None) => Some((copy, None)),
+        (true, Some(p)) => REPRINT_PARTS.iter().copied().find(|k| *k == p).map(|p| (copy, Some(p))),
+        _ => None,
+    }
+}
+
+fn clean_reprints(v: Option<&Value>, is_dfc: bool) -> Vec<String> {
+    let part_rank = |p: Option<&str>| match p {
+        None => 0u8,
+        Some("front") => 1,
+        Some("two_sided") => 2,
+        Some("back") => 3,
+        Some(_) => 4,
+    };
+    let mut parsed: Vec<(i64, Option<&'static str>)> = Vec::new();
+    for item in v.and_then(Value::as_array).into_iter().flatten() {
+        let Some(key) = item.as_str().and_then(|s| parse_reprint_key(s, is_dfc)) else { continue };
+        if !parsed.contains(&key) {
+            parsed.push(key);
+            if parsed.len() >= (MAX_COPIES as usize) * 2 {
+                break;
+            }
+        }
+    }
+    parsed.sort_by_key(|&(copy, part)| (copy, part_rank(part)));
+    parsed
+        .into_iter()
+        .map(|(copy, part)| match part {
+            Some(p) => format!("{copy}:{p}"),
+            None => copy.to_string(),
+        })
+        .collect()
+}
+
 fn clean_card(v: &Value, at: usize) -> AppResult<Value> {
     let o = v.as_object().ok_or_else(|| bad(format!("cards[{at}] is not a card")))?;
     let id = o.get("id").and_then(Value::as_str).filter(|s| is_line_id(s)).ok_or_else(|| bad(format!("cards[{at}].id: 1 to 64 letters, digits, - or _")))?;
@@ -270,13 +317,9 @@ fn clean_card(v: &Value, at: usize) -> AppResult<Value> {
         let c: String = c.chars().filter(|ch| "WUBRGC".contains(*ch)).take(6).collect();
         out.insert("colors".into(), json!(c));
     }
-    if let Some(r) = o.get("reprint").and_then(Value::as_i64).filter(|r| *r >= 1) {
-        out.insert("reprint".into(), json!(r.min(MAX_COPIES)));
-        if out.contains_key("backName")
-            && let Some(part) = o.get("reprintPart").and_then(Value::as_str).filter(|p| REPRINT_PARTS.contains(p))
-        {
-            out.insert("reprintPart".into(), json!(part));
-        }
+    let reprints = clean_reprints(o.get("reprints"), out.contains_key("backName"));
+    if !reprints.is_empty() {
+        out.insert("reprints".into(), json!(reprints));
     }
     Ok(Value::Object(out))
 }
@@ -492,7 +535,7 @@ pub async fn list(pool: &SqlitePool, owner: &str) -> AppResult<Vec<Value>> {
     let rows: Vec<ListRow> = sqlx::query_as(
         "SELECT p.id, p.name, p.copies, p.version, p.visibility, p.share_token, p.deck_id, p.status, p.done_at, p.created_at, p.updated_at,
                 COALESCE(json_array_length(p.doc, '$.cards'), 0) AS lines,
-                COALESCE((SELECT SUM(CASE WHEN json_type(value, '$.reprint') = 'integer' AND json_extract(value, '$.reprint') > 0 THEN json_extract(value, '$.reprint') ELSE 0 END)
+                COALESCE((SELECT SUM(CASE WHEN json_type(value, '$.reprints') = 'array' THEN json_array_length(value, '$.reprints') ELSE 0 END)
                           FROM json_each(p.doc, '$.cards')), 0) AS reprints,
                 (SELECT json_object('name', json_extract(value, '$.name'), 'front', json(json_extract(value, '$.front')))
                  FROM json_each(p.doc, '$.cards') WHERE json_type(value, '$.front') = 'object' ORDER BY key LIMIT 1) AS cover,
@@ -867,8 +910,10 @@ pub async fn shared(pool: &SqlitePool, token: &str) -> AppResult<Value> {
         for c in cards {
             // Private reprint progress belongs only to the owner and never leaks on shared links.
             if let Some(o) = c.as_object_mut() {
+                o.remove("reprints");
                 o.remove("reprint");
                 o.remove("reprintPart");
+                o.remove("besideFace");
             }
             // A card named after an uploaded file, or a standalone custom card with no official
             // oracleId, may hold private text that should not leak through a shared project.

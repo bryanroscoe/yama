@@ -912,24 +912,20 @@ async fn keeps_reprint_marks_privately_and_counts_them_in_list() {
     let (_, token) = testutil::user(&pool, "reprints@example.com").await;
 
     let mut d = doc();
-    d["cards"][0]["reprint"] = json!(2);
-    d["cards"][0]["reprintPart"] = json!("front"); // ignored on non-DFC
-    d["cards"][1]["reprint"] = json!(1);
-    d["cards"][1]["reprintPart"] = json!("two_sided");
-    d["cards"][2]["reprint"] = json!(0); // dropped
+    d["cards"][0]["reprints"] = json!(["3", "0", "3", "0:front", "01", "100"]); // keeps ["0", "3"]
+    d["cards"][1]["reprints"] = json!(["1:two_sided", "0:front", "0", "bad"]); // keeps ["0:front", "1:two_sided"]
+    d["cards"][2]["reprints"] = json!(["0:front"]); // dropped (non-DFC)
 
     let (s, saved) = put(&app, &token, PID, json!({"name": "Reprint Deck", "doc": d, "version": 0})).await;
     assert_eq!(s, StatusCode::OK, "{saved}");
     assert_eq!(saved["copies"], 7, "reprint marks do not alter deck copy totals");
-    assert_eq!(saved["doc"]["cards"][0]["reprint"], json!(2));
-    assert!(saved["doc"]["cards"][0].get("reprintPart").is_none());
-    assert_eq!(saved["doc"]["cards"][1]["reprint"], json!(1));
-    assert_eq!(saved["doc"]["cards"][1]["reprintPart"], json!("two_sided"));
-    assert!(saved["doc"]["cards"][2].get("reprint").is_none());
+    assert_eq!(saved["doc"]["cards"][0]["reprints"], json!(["0", "3"]));
+    assert_eq!(saved["doc"]["cards"][1]["reprints"], json!(["0:front", "1:two_sided"]));
+    assert!(saved["doc"]["cards"][2].get("reprints").is_none());
 
-    // Project list summarizes total reprint copies.
+    // Project list summarizes total reprint slots.
     let (_, listed) = testutil::send(&app, Method::GET, "/api/print/projects", Some(&token), None).await;
-    assert_eq!(listed["projects"][0]["reprints"], json!(3));
+    assert_eq!(listed["projects"][0]["reprints"], json!(4));
 
     // Shared link never leaks private reprint marks.
     let (_, shared) = share_req(&app, &token, json!({"visibility": "link"})).await;
@@ -937,7 +933,6 @@ async fn keeps_reprint_marks_privately_and_counts_them_in_list() {
     let (s, seen) = testutil::send(&app, Method::GET, &format!("/api/public/print/{link}"), None, None).await;
     assert_eq!(s, StatusCode::OK, "{seen}");
     for c in seen["doc"]["cards"].as_array().unwrap() {
-        assert!(c.get("reprint").is_none(), "shared project leaked reprint: {c}");
-        assert!(c.get("reprintPart").is_none(), "shared project leaked reprintPart: {c}");
+        assert!(c.get("reprints").is_none(), "shared project leaked reprints: {c}");
     }
 }

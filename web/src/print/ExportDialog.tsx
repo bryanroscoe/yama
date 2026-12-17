@@ -6,13 +6,13 @@ import {
   backFaceBeside,
   calibrationSheetSettings,
   cardCount,
+  cardReprintState,
   clearReprints,
   pictureAt,
   cleanSettings,
   cutBorderProblem,
   cutSlotsFor,
   cutTrims,
-  effectiveReprintPart,
   feedNoteProblem,
   feedWords,
   formatPageRange,
@@ -34,12 +34,15 @@ import {
   SCM_SITE,
   scmFor,
   scmProblem,
-  setCardReprint,
+  setCardReprintPart,
+  setCardReprints,
   sheetSizes,
   sheetTrims,
   slotsInAlphaBands,
   slotsUnderMarks,
+  stepCardReprint,
   studio3Problem,
+  toggleCardReprint,
   alphaBandWords,
   backsTurned,
   upscaleFor,
@@ -155,6 +158,16 @@ export function mpcOrderOf(p: PrintProject, stock: MpcStock, foil: boolean): { o
     else into.set(ref.id, { id: ref.id, name: `${name.replace(/[\\/:*?"<>|]/g, "")}.${ext(ref)}`, query: mpcQuery(name), slots: [slot] });
   };
   placed.forEach((pl, slot) => {
+    if (pl.card.besideFace === "back") {
+      add(fronts, pl.card.back, pl.card.backName ?? `${pl.card.name} back`, slot);
+      usesCardBack = true;
+      return;
+    }
+    if (pl.card.besideFace === "front") {
+      add(fronts, pl.card.front, pl.card.name, slot);
+      usesCardBack = true;
+      return;
+    }
     add(fronts, pl.card.front, pl.card.name, slot);
     if (pl.sleeveCopy) usesCardBack = true;
     else if (pl.card.back) add(backs, pl.card.back, pl.card.backName ?? `${pl.card.name} back`, slot);
@@ -268,12 +281,15 @@ function ReprintPicker({
 }) {
   const [filter, setFilter] = useState("");
   const [onlyChecked, setOnlyChecked] = useState(false);
-  const markedLines = cards.filter((c) => (c.reprint ?? 0) > 0).length;
+  const markedLines = cards.filter((c) => cardReprintState(c, dfcBacks).checked).length;
+  useEffect(() => {
+    if (markedLines === 0) setOnlyChecked(false);
+  }, [markedLines]);
   const activeOnly = onlyChecked && markedLines > 0;
   const needle = filter.trim().toLowerCase();
   const shown = cards.filter(
     (c) =>
-      (!activeOnly || (c.reprint ?? 0) > 0) &&
+      (!activeOnly || cardReprintState(c, dfcBacks).checked) &&
       (!needle || c.name.toLowerCase().includes(needle) || (c.backName?.toLowerCase().includes(needle) ?? false)),
   );
   const update = (id: string, f: (c: PrintCard) => PrintCard, group?: string) => onEdit((list) => list.map((c) => (c.id === id ? f(c) : c)), group);
@@ -307,7 +323,15 @@ function ReprintPicker({
               disabled={disabled}
               compact
             />
-            <Button size="small" variant="quiet" disabled={disabled} onClick={() => onEdit(clearReprints)}>
+            <Button
+              size="small"
+              variant="quiet"
+              disabled={disabled}
+              onClick={() => {
+                setOnlyChecked(false);
+                onEdit(clearReprints);
+              }}
+            >
               Clear all
             </Button>
           </ActionBar>
@@ -318,19 +342,19 @@ function ReprintPicker({
       ) : (
         <ul className="pp-reprint-list">
           {shown.map((card) => {
-            const reprint = card.reprint ?? 0;
-            const part = effectiveReprintPart(card, dfcBacks);
-            const showQty = reprint > 0 && (card.count > 1 || reprint > 1);
-            const showPart = reprint > 0 && !!card.backName && (dfcBacks === "both" || dfcBacks === "beside");
+            const rs = cardReprintState(card, dfcBacks);
+            const showQty = rs.checked && rs.part !== "mixed" && (card.count > 1 || rs.copies > 1);
+            const showMixed = rs.checked && rs.part === "mixed";
+            const showPart = rs.checked && !!card.backName && (dfcBacks === "both" || dfcBacks === "beside");
             return (
-              <li key={card.id} className={`pp-reprint-row${reprint > 0 ? " is-reprint" : ""}`}>
+              <li key={card.id} className={`pp-reprint-row${rs.checked ? " is-reprint" : ""}`}>
                 <input
                   type="checkbox"
                   className="pp-line-check"
-                  checked={reprint > 0}
+                  checked={rs.checked}
                   disabled={disabled}
-                  aria-label={reprint > 0 ? `Unmark ${card.name} for reprint` : `Mark ${card.name} for reprint`}
-                  onChange={(e) => update(card.id, (c) => setCardReprint(c, e.target.checked ? 1 : null), `reprint-${card.id}`)}
+                  aria-label={rs.checked ? `Unmark ${card.name} for reprint` : `Mark ${card.name} for reprint`}
+                  onChange={(e) => update(card.id, (c) => toggleCardReprint(c, e.target.checked, dfcBacks), `reprint-${card.id}`)}
                 />
                 <span className="pp-reprint-thumb">
                   <PrintImage image={card.front} name={card.name} />
@@ -338,25 +362,31 @@ function ReprintPicker({
                 <span className="pp-reprint-name">
                   <b>{card.name}</b>
                   {card.count > 1 && <span className="small dim"> ({card.count} in project)</span>}
+                  {showMixed && (
+                    <span className="small dim">
+                      {" "}
+                      ({rs.firstCount} {dfcBacks === "both" ? "sleeve" : "front"}, {rs.secondCount} {dfcBacks === "both" ? "two-sided" : "back"})
+                    </span>
+                  )}
                 </span>
                 {showQty && (
                   <span className="pp-reprint-qty small">
                     <Button
                       size="small"
                       variant="quiet"
-                      disabled={disabled || reprint <= 1}
+                      disabled={disabled || rs.copies <= 1}
                       aria-label={`One fewer reprint of ${card.name}`}
-                      onClick={() => update(card.id, (c) => setCardReprint(c, Math.max(1, reprint - 1), part), `reprint-count-${card.id}`)}
+                      onClick={() => update(card.id, (c) => stepCardReprint(c, -1, dfcBacks), `reprint-count-${card.id}`)}
                     >
                       −
                     </Button>
-                    <span>{reprint}</span>
+                    <span>{rs.copies}</span>
                     <Button
                       size="small"
                       variant="quiet"
-                      disabled={disabled || reprint >= MAX_COPIES}
+                      disabled={disabled || rs.copies >= MAX_COPIES}
                       aria-label={`One more reprint of ${card.name}`}
-                      onClick={() => update(card.id, (c) => setCardReprint(c, reprint + 1, part), `reprint-count-${card.id}`)}
+                      onClick={() => update(card.id, (c) => stepCardReprint(c, 1, dfcBacks), `reprint-count-${card.id}`)}
                     >
                       +
                     </Button>
@@ -366,13 +396,13 @@ function ReprintPicker({
                   <div className="pp-reprint-part">
                     <Segmented<ReprintPart | "both">
                       label={`Which copy of ${card.name} to reprint`}
-                      value={part ?? "both"}
+                      value={rs.part && rs.part !== "mixed" ? rs.part : undefined}
                       options={[
                         ["both", "Both"],
                         ["front", "Sleeve"],
                         ["two_sided", "Two-sided"],
                       ]}
-                      onChange={(v) => update(card.id, (c) => setCardReprint(c, reprint, v === "both" ? null : v), `reprint-part-${card.id}`)}
+                      onChange={(v) => update(card.id, (c) => setCardReprintPart(c, v, dfcBacks), `reprint-part-${card.id}`)}
                       disabled={disabled}
                       compact
                     />
@@ -382,13 +412,13 @@ function ReprintPicker({
                   <div className="pp-reprint-part">
                     <Segmented<ReprintPart | "both">
                       label={`Which face of ${card.name} to reprint`}
-                      value={part ?? "both"}
+                      value={rs.part && rs.part !== "mixed" ? rs.part : undefined}
                       options={[
                         ["both", "Both"],
                         ["front", "Front"],
                         ["back", "Back"],
                       ]}
-                      onChange={(v) => update(card.id, (c) => setCardReprint(c, reprint, v === "both" ? null : v), `reprint-part-${card.id}`)}
+                      onChange={(v) => update(card.id, (c) => setCardReprintPart(c, v, dfcBacks), `reprint-part-${card.id}`)}
                       disabled={disabled}
                       compact
                     />
@@ -420,17 +450,23 @@ export function ExportDialog({
   onChange?: (f: (p: PrintProject) => PrintProject, group?: string | null) => void;
   onClose: () => void;
 }) {
-  const [localCards, setLocalCards] = useState<PrintCard[] | null>(null);
-  const sourceProject: PrintProject = onChange || !localCards ? project : { ...project, cards: localCards };
-  const editCards = (f: (cards: PrintCard[]) => PrintCard[], group?: string | null) => {
-    if (onChange) onChange((p) => ({ ...p, cards: f(p.cards) }), group ?? null);
-    else setLocalCards((cur) => f(cur ?? project.cards));
-  };
+  // For read-only callers (shared projects without `onChange`), keep ONLY local reprint slot marks
+  // by card id and overlay them onto live `project.cards` so refreshes never serve stale artwork or counts.
+  const [localMarks, setLocalMarks] = useState<Map<string, string[]>>(() => new Map());
+  const sourceProject: PrintProject = onChange
+    ? project
+    : {
+        ...project,
+        cards: project.cards.map((c) => {
+          const marks = localMarks.get(c.id);
+          return marks === undefined ? c : setCardReprints(c, marks);
+        }),
+      };
   const [scope, setScope] = useState<"all" | "reprint">(initialScope);
   const [previewSide, setPreviewSide] = useState<"front" | "back">("front");
   const [previewSheet, setPreviewSheet] = useState(0);
   const reprintSummary = reprintCounts(sourceProject);
-  const activeProject = scope === "reprint" ? reprintProject(sourceProject) : sourceProject;
+  const activeProject = scope === "reprint" ? reprintProject(sourceProject) : project;
   const s = activeProject.settings;
   const g = grid(s);
   const all = paginate(activeProject.cards, s, g);
@@ -449,6 +485,29 @@ export function ExportDialog({
   const effectiveProject = activeOverride ? { ...activeProject, settings: effectiveSettings } : activeProject;
   const effectiveGrid = activeOverride ? grid(effectiveSettings) : g;
   const [range, setRange] = useState("");
+  useEffect(() => {
+    if (sheets <= 1 && range !== "") setRange("");
+  }, [sheets, range]);
+  const editCards = (f: (cards: PrintCard[]) => PrintCard[], group?: string | null) => {
+    if (scope === "reprint") {
+      setRange("");
+      setExcludedSplitKeys(new Set());
+      setPreviewSheet(0);
+    }
+    if (onChange) {
+      onChange((p) => ({ ...p, cards: f(p.cards) }), group ?? null);
+    } else {
+      setLocalMarks((cur) => {
+        const overlaid = project.cards.map((c) => {
+          const marks = cur.get(c.id);
+          return marks === undefined ? c : setCardReprints(c, marks);
+        });
+        const next = new Map(cur);
+        for (const c of f(overlaid)) next.set(c.id, c.reprints ?? []);
+        return next;
+      });
+    }
+  };
   const [busy, setBusy] = useState<Progress | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -664,10 +723,17 @@ export function ExportDialog({
   const splitNamesSummary = [...new Set(splitSlots.map((item) => item.frontLabel))].slice(0, 4).join(", ");
   const regularRangeText = formatPageRange(regularOnlyPages);
   const twoSidedRangeText = formatPageRange(twoSidedPages);
-  const markedCards = sourceProject.cards.filter((c) => (c.reprint ?? 0) > 0);
+  const markedCards = sourceProject.cards
+    .map((c) => ({ card: c, rs: cardReprintState(c, sourceProject.settings.dfcBacks) }))
+    .filter(({ rs }) => rs.checked);
   const markedSummary = markedCards
     .slice(0, 6)
-    .map((c) => ((c.reprint ?? 1) > 1 ? `${c.reprint}× ${c.name}` : c.name))
+    .map(({ card, rs }) => {
+      if (rs.part === "mixed") {
+        return `${card.name} (${rs.firstCount} ${sourceProject.settings.dfcBacks === "both" ? "sleeve" : "front"}, ${rs.secondCount} ${sourceProject.settings.dfcBacks === "both" ? "two-sided" : "back"})`;
+      }
+      return rs.copies > 1 ? `${rs.copies}× ${card.name}` : card.name;
+    })
     .join(", ");
   const clampedPreviewSheet = Math.min(previewSheet, Math.max(0, sheets - 1));
   return (
@@ -682,10 +748,16 @@ export function ExportDialog({
             ["reprint", reprintSummary.slots > 0 ? `Selected to reprint (${reprintSummary.slots})` : "Selected cards"],
           ]}
           onChange={(next) => {
+            if (next === scope) return;
             setScope(next);
             setRange("");
+            setBackOverride(null);
+            setPairSplitEnabled(false);
             setExcludedSplitKeys(new Set());
             setPreviewSheet(0);
+            setDone(null);
+            setLogged(null);
+            setError(null);
           }}
           disabled={!!busy}
         />
@@ -977,6 +1049,7 @@ export function ExportDialog({
       )}
       {mode === "backs" && (
         <FrontScanPanel
+          key={scope}
           settings={s}
           profileId={matchedProfile?.id ?? project.settings.profileId}
           override={backOverride}
@@ -1180,7 +1253,7 @@ export function ExportDialog({
       >
         <ActionBar>
           <Button
-            disabled={!!busy || !activeProject.cards.some((c) => c.front) || lostUploads.length > 0 || lostCustomArt.length > 0}
+            disabled={!!busy || !activeProject.cards.some((c) => (c.besideFace === "back" ? c.back : c.front)) || lostUploads.length > 0 || lostCustomArt.length > 0}
             onClick={() => void run("Making the pictures", (signal, onProgress) => buildZip(activeProject, { signal, onProgress, backs: zipBacks }), fileName(activeProject, "zip"))}
           >
             Card pictures (ZIP)

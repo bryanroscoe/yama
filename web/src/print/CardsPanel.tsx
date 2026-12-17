@@ -3,9 +3,9 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
   backFromSetting,
+  cardReprintState,
   cardsFromMpcXml,
   clearReprints,
-  effectiveReprintPart,
   grid,
   MAX_CARDS,
   MAX_COPIES,
@@ -13,13 +13,16 @@ import {
   parseMpcXml,
   reprintCounts,
   reprintProject,
-  setCardReprint,
+  setCardReprintPart,
+  setCardReprints,
+  stepCardReprint,
+  toggleCardReprint,
   type ImageRef,
   type PrintCard,
   type PrintProject,
   type ReprintPart,
 } from "@yama/core/print";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type DeckSummary, type DeckView } from "../api";
 import { ActionBar, Button, Details, EmptyState, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
 import { seedMpc } from "./ArtPicker";
@@ -305,11 +308,11 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
       return { ...p, cards };
     });
   const back: ImageRef | null = card.back ?? null;
-  const reprint = card.reprint ?? 0;
-  const part = effectiveReprintPart(card, project.settings.dfcBacks);
   const dfcBacks = project.settings.dfcBacks;
-  const showPartChoice = reprint > 0 && !!card.backName && (dfcBacks === "both" || dfcBacks === "beside");
-  const showReprintCount = reprint > 0 && (card.count > 1 || reprint > 1);
+  const rs = cardReprintState(card, dfcBacks);
+  const showPartChoice = rs.checked && !!card.backName && (dfcBacks === "both" || dfcBacks === "beside");
+  const showReprintCount = rs.checked && rs.part !== "mixed" && (card.count > 1 || rs.copies > 1);
+  const showMixedSummary = rs.checked && rs.part === "mixed";
   const [look, setLook] = useState<"front" | "back" | null>(null);
   const [customizing, setCustomizing] = useState(false);
   const customCards = useQuery({
@@ -321,14 +324,14 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
   const existingCustom =
     card.front?.src === "custom" ? (customCards.data?.cards.find((c) => c.id === (card.front as { id: string }).id) ?? null) : null;
   return (
-    <li className={`pp-line${reprint > 0 ? " is-reprint" : ""}`}>
+    <li className={`pp-line${rs.checked ? " is-reprint" : ""}`}>
       <input
         type="checkbox"
         className="pp-line-check"
-        checked={reprint > 0}
-        aria-label={reprint > 0 ? `Unmark ${card.name} for reprint` : `Mark ${card.name} for reprint`}
-        title={reprint > 0 ? "Marked to reprint (click to unmark)" : "Mark to reprint"}
-        onChange={(e) => edit((c) => setCardReprint(c, e.target.checked ? 1 : null), `reprint-${card.id}`)}
+        checked={rs.checked}
+        aria-label={rs.checked ? `Unmark ${card.name} for reprint` : `Mark ${card.name} for reprint`}
+        title={rs.checked ? "Marked to reprint (click to unmark)" : "Mark to reprint"}
+        onChange={(e) => edit((c) => toggleCardReprint(c, e.target.checked, dfcBacks), `reprint-${card.id}`)}
       />
       <span className="pp-line-pics">
         <span className="pp-line-pic-wrap">
@@ -385,7 +388,7 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
           +
         </Button>
       </span>
-      {(showReprintCount || showPartChoice) && (
+      {(showReprintCount || showMixedSummary || showPartChoice) && (
         <div className="pp-line-reprint small">
           {showReprintCount && (
             <span className="pp-reprint-qty">
@@ -394,49 +397,54 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
                 size="small"
                 variant="quiet"
                 aria-label={`One fewer reprint of ${card.name}`}
-                disabled={reprint <= 1}
-                onClick={() => edit((c) => setCardReprint(c, Math.max(1, reprint - 1), part), `reprint-count-${card.id}`)}
+                disabled={rs.copies <= 1}
+                onClick={() => edit((c) => stepCardReprint(c, -1, dfcBacks), `reprint-count-${card.id}`)}
               >
                 −
               </Button>
-              <span aria-label={`${reprint} to reprint`}>
-                {reprint}
-                {card.count > 1 && reprint <= card.count ? ` of ${card.count}` : ""}
+              <span aria-label={`${rs.copies} to reprint`}>
+                {rs.copies}
+                {card.count > 1 && rs.copies <= card.count ? ` of ${card.count}` : ""}
               </span>
               <Button
                 size="small"
                 variant="quiet"
                 aria-label={`One more reprint of ${card.name}`}
-                disabled={reprint >= MAX_COPIES}
-                onClick={() => edit((c) => setCardReprint(c, reprint + 1, part), `reprint-count-${card.id}`)}
+                disabled={rs.copies >= MAX_COPIES}
+                onClick={() => edit((c) => stepCardReprint(c, 1, dfcBacks), `reprint-count-${card.id}`)}
               >
                 +
               </Button>
             </span>
           )}
+          {showMixedSummary && (
+            <span className="dim">
+              Reprint: {rs.firstCount} {dfcBacks === "both" ? "sleeve" : "front"}, {rs.secondCount} {dfcBacks === "both" ? "two-sided" : "back"}
+            </span>
+          )}
           {showPartChoice && dfcBacks === "both" && (
             <Segmented<ReprintPart | "both">
               label={`Which copy of ${card.name} to reprint`}
-              value={part ?? "both"}
+              value={rs.part && rs.part !== "mixed" ? rs.part : undefined}
               options={[
                 { value: "both", label: "Both", title: "Reprint both the sleeve copy and the two-sided copy" },
                 { value: "front", label: "Sleeve", title: "Reprint only the regular-backed sleeve copy" },
                 { value: "two_sided", label: "Two-sided", title: "Reprint only the two-sided copy" },
               ]}
-              onChange={(v) => edit((c) => setCardReprint(c, reprint, v === "both" ? null : v), `reprint-part-${card.id}`)}
+              onChange={(v) => edit((c) => setCardReprintPart(c, v, dfcBacks), `reprint-part-${card.id}`)}
               compact
             />
           )}
           {showPartChoice && dfcBacks === "beside" && (
             <Segmented<ReprintPart | "both">
               label={`Which face of ${card.name} to reprint`}
-              value={part ?? "both"}
+              value={rs.part && rs.part !== "mixed" ? rs.part : undefined}
               options={[
                 { value: "both", label: "Both", title: "Reprint both the front and back face cards" },
                 { value: "front", label: "Front", title: "Reprint only the front face card" },
                 { value: "back", label: "Back", title: "Reprint only the back face card" },
               ]}
-              onChange={(v) => edit((c) => setCardReprint(c, reprint, v === "both" ? null : v), `reprint-part-${card.id}`)}
+              onChange={(v) => edit((c) => setCardReprintPart(c, v, dfcBacks), `reprint-part-${card.id}`)}
               compact
             />
           )}
@@ -463,25 +471,25 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
             <option value="0">None: cut on the card's edge</option>
           </select>
         </Field>
-        {reprint > 0 && card.count === 1 && (
+        {rs.checked && card.count === 1 && rs.part !== "mixed" && (
           <Field label="Reprint copies">
             <span className="pp-reprint-qty">
               <Button
                 size="small"
                 variant="quiet"
                 aria-label={`One fewer reprint of ${card.name}`}
-                disabled={reprint <= 1}
-                onClick={() => edit((c) => setCardReprint(c, Math.max(1, reprint - 1), part), `reprint-count-${card.id}`)}
+                disabled={rs.copies <= 1}
+                onClick={() => edit((c) => stepCardReprint(c, -1, dfcBacks), `reprint-count-${card.id}`)}
               >
                 −
               </Button>
-              <span>{reprint}</span>
+              <span>{rs.copies}</span>
               <Button
                 size="small"
                 variant="quiet"
                 aria-label={`One more reprint of ${card.name}`}
-                disabled={reprint >= MAX_COPIES}
-                onClick={() => edit((c) => setCardReprint(c, reprint + 1, part), `reprint-count-${card.id}`)}
+                disabled={rs.copies >= MAX_COPIES}
+                onClick={() => edit((c) => stepCardReprint(c, 1, dfcBacks), `reprint-count-${card.id}`)}
               >
                 +
               </Button>
@@ -516,7 +524,7 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
               change((p) =>
                 p.cards.length >= MAX_CARDS
                   ? p
-                  : { ...p, cards: [...p.cards.slice(0, index + 1), setCardReprint({ ...card, id: newLineId() }, null), ...p.cards.slice(index + 1)] },
+                  : { ...p, cards: [...p.cards.slice(0, index + 1), setCardReprints({ ...card, id: newLineId() }, []), ...p.cards.slice(index + 1)] },
               )
             }
           >
@@ -545,13 +553,16 @@ export function CardsPanel({
   const [filter, setFilter] = useState("");
   const [showMode, setShowMode] = useState<"all" | "reprint">("all");
   const summary = reprintCounts(project);
+  useEffect(() => {
+    if (summary.lines === 0) setShowMode("all");
+  }, [summary.lines]);
   const activeShow = summary.lines > 0 ? showMode : "all";
   const rp = summary.slots > 0 ? reprintProject(project) : null;
   const reprintSheets = rp ? paginate(rp.cards, rp.settings, grid(rp.settings)).length : 0;
   const needle = filter.trim().toLowerCase();
   const shown = project.cards
     .map((c, i) => ({ c, i }))
-    .filter(({ c }) => (activeShow === "reprint" ? (c.reprint ?? 0) > 0 : true))
+    .filter(({ c }) => (activeShow === "reprint" ? cardReprintState(c, project.settings.dfcBacks).checked : true))
     .filter(({ c }) => !needle || c.name.toLowerCase().includes(needle) || (c.backName?.toLowerCase().includes(needle) ?? false));
   return (
     <div className="pp-cards">
@@ -580,7 +591,14 @@ export function CardsPanel({
                   Print reprints
                 </Button>
               )}
-              <Button size="small" variant="quiet" onClick={() => change((p) => ({ ...p, cards: clearReprints(p.cards) }))}>
+              <Button
+                size="small"
+                variant="quiet"
+                onClick={() => {
+                  setShowMode("all");
+                  change((p) => ({ ...p, cards: clearReprints(p.cards) }));
+                }}
+              >
                 Clear
               </Button>
             </ActionBar>

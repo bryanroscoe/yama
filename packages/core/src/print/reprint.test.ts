@@ -1,24 +1,32 @@
 import { describe, expect, it } from "vitest";
 import {
+  backFaceBeside,
   buildReprint,
+  cardReprintState,
   cleanCard,
   cleanProject,
   clearReprints,
   cutSlotsFor,
   DEFAULT_SETTINGS,
   imagesNeeded,
+  isPairedSplitBack,
   isPlacedReprint,
   isSheetMarkedReprint,
   isTwoSidedDfc,
   markSheetReprint,
   missingFaces,
+  nameAt,
   paginate,
   pictureAt,
+  placedKey,
   reprintCounts,
   reprintProject,
   scmSettings,
-  setCardReprint,
+  setCardReprintPart,
+  setCardReprints,
   sheetChrome,
+  stepCardReprint,
+  toggleCardReprint,
   togglePlacedReprint,
   type MpcRef,
   type PrintCard,
@@ -43,29 +51,32 @@ function makeProject(cards: PrintCard[], settings: Partial<PrintProject["setting
 }
 
 describe("cleanCard / cleanProject reprint fields", () => {
-  it("preserves valid reprint counts and DFC parts, and drops invalid or inapplicable ones", () => {
-    const single = cleanCard({ id: "c1", name: "Sol Ring", count: 1, front: img("a"), reprint: 2, reprintPart: "front" });
-    expect(single?.reprint).toBe(2);
-    expect(single?.reprintPart).toBeUndefined(); // not a DFC
+  it("preserves canonical slot keys, sorts and deduplicates them, and drops invalid or mismatched keys", () => {
+    const single = cleanCard({
+      id: "c1",
+      name: "Sol Ring",
+      count: 4,
+      front: img("a"),
+      reprints: ["3", "0", "3", "0:front", "-1", "100", "01", "bogus"],
+    });
+    expect(single?.reprints).toEqual(["0", "3"]);
 
-    const dfc = cleanCard({ id: "c2", name: "Clearwater Pathway // Murkwater Pathway", backName: "Murkwater Pathway", count: 1, front: img("a"), back: img("c"), reprint: 1, reprintPart: "two_sided" });
-    expect(dfc?.reprint).toBe(1);
-    expect(dfc?.reprintPart).toBe("two_sided");
+    const dfc = cleanCard({
+      id: "c2",
+      name: "Clearwater Pathway // Murkwater Pathway",
+      backName: "Murkwater Pathway",
+      count: 2,
+      front: img("a"),
+      back: img("c"),
+      reprints: ["1:two_sided", "0:front", "0", "0:bogus", "1:two_sided", "99:back", "100:front"],
+    });
+    expect(dfc?.reprints).toEqual(["0:front", "1:two_sided", "99:back"]);
 
-    const zero = cleanCard({ id: "c3", name: "Island", count: 4, front: img("d"), reprint: 0, reprintPart: "front" });
-    expect(zero?.reprint).toBeUndefined();
-    expect(zero?.reprintPart).toBeUndefined();
-
-    const clamped = cleanCard({ id: "c4", name: "Mountain", count: 1, front: img("e"), reprint: 500 });
-    expect(clamped?.reprint).toBe(100);
-
-    const badPart = cleanCard({ id: "c5", name: "Delver // Bug", backName: "Bug", count: 1, front: img("f"), reprint: 1, reprintPart: "bogus" });
-    expect(badPart?.reprint).toBe(1);
-    expect(badPart?.reprintPart).toBeUndefined();
+    const empty = cleanCard({ id: "c3", name: "Island", count: 4, front: img("d"), reprints: ["bad", "0:front"] });
+    expect(empty?.reprints).toBeUndefined();
 
     const cleaned = cleanProject({ name: "Test", cards: [dfc], back: BACK, settings: {} });
-    expect(cleaned.cards[0]?.reprint).toBe(1);
-    expect(cleaned.cards[0]?.reprintPart).toBe("two_sided");
+    expect(cleaned.cards[0]?.reprints).toEqual(["0:front", "1:two_sided", "99:back"]);
   });
 });
 
@@ -74,7 +85,7 @@ describe("buildReprint and reprint pagination", () => {
     const cards = Array.from({ length: 40 }, (_, i) =>
       makeCard(`c${i}`, `Card ${i + 1}`, {
         count: i === 5 ? 4 : 1,
-        reprint: [1, 5, 9, 14, 19, 24, 28, 33, 37].includes(i) ? (i === 5 ? 2 : 1) : undefined,
+        reprints: [1, 5, 9, 14, 19, 24, 28, 33, 37].includes(i) ? (i === 5 ? ["0", "3"] : ["0"]) : undefined,
       }),
     );
     const project = makeProject(cards, scmSettings({ ...DEFAULT_SETTINGS, page: "letter", card: "standard" })); // 4x2 = 8 per sheet
@@ -97,7 +108,7 @@ describe("buildReprint and reprint pagination", () => {
     expect(labelOp?.op === "text" && labelOp.text).toContain("sheet 1 of 2");
   });
 
-  it("handles Sleeve + two-sided (both) with whole, sleeve-only, and two-sided-only reprints plus dfcOwnSheet", () => {
+  it("handles Sleeve + two-sided (both) with whole, sleeve-only, two-sided-only, and asymmetric multi-copy reprints plus dfcOwnSheet", () => {
     const f1 = img("a");
     const b1 = img("x");
     const f2 = img("c");
@@ -106,27 +117,52 @@ describe("buildReprint and reprint pagination", () => {
     const b3 = img("z");
     const project = makeProject(
       [
-        makeCard("reg", "Sol Ring", { reprint: 1 }),
-        makeCard("dfc_both", "Clearwater Pathway // Murkwater Pathway", { backName: "Murkwater Pathway", front: f1, back: b1, reprint: 1 }),
-        makeCard("dfc_sleeve", "Delver of Secrets // Insectile Aberration", { backName: "Insectile Aberration", front: f2, back: b2, reprint: 1, reprintPart: "front" }),
-        makeCard("dfc_two", "Bala Ged Recovery // Bala Ged Sanctuary", { backName: "Bala Ged Sanctuary", front: f3, back: b3, reprint: 1, reprintPart: "two_sided" }),
+        makeCard("reg", "Sol Ring", { reprints: ["0"] }),
+        makeCard("dfc_both", "Clearwater Pathway // Murkwater Pathway", {
+          backName: "Murkwater Pathway",
+          front: f1,
+          back: b1,
+          reprints: ["0:front", "0:two_sided"],
+        }),
+        makeCard("dfc_sleeve", "Delver of Secrets // Insectile Aberration", {
+          backName: "Insectile Aberration",
+          front: f2,
+          back: b2,
+          reprints: ["0:front"],
+        }),
+        makeCard("dfc_mixed", "Bala Ged Recovery // Bala Ged Sanctuary", {
+          backName: "Bala Ged Sanctuary",
+          count: 2,
+          front: f3,
+          back: b3,
+          reprints: ["0:front", "1:two_sided"], // 1 sleeve + 1 two-sided (2 slots, NOT 4!)
+        }),
       ],
       { dfcBacks: "both", dfcOwnSheet: true },
     );
 
-    expect(reprintCounts(project)).toEqual({ lines: 4, copies: 4, slots: 5 });
+    expect(cardReprintState(project.cards[3]!, "both")).toEqual({
+      checked: true,
+      slots: 2,
+      copies: 2,
+      firstCount: 1,
+      secondCount: 1,
+      part: "mixed",
+    });
+    expect(reprintCounts(project)).toEqual({ lines: 4, copies: 5, slots: 6 });
     const { project: rp, sources } = buildReprint(project);
     expect(rp.settings.dfcBacks).toBe("behind");
     expect(rp.settings.dfcOwnSheet).toBe(true);
 
     const pages = paginate(rp.cards, rp.settings);
-    // Sheet 1 (regular backs): Sol Ring + Clearwater sleeve copy + Delver sleeve copy (3 cards).
+    // Sheet 1 (regular backs): Sol Ring + Clearwater sleeve + Delver sleeve + Bala Ged sleeve (4 cards).
     // Sheet 2 (two-sided): Clearwater two-sided + Bala Ged two-sided (2 cards).
     expect(pages).toHaveLength(2);
     expect(pages[0]!.map((pl) => pl.card.name)).toEqual([
       "Sol Ring",
       "Clearwater Pathway // Murkwater Pathway",
       "Delver of Secrets // Insectile Aberration",
+      "Bala Ged Recovery // Bala Ged Sanctuary",
     ]);
     for (const pl of pages[0]!) {
       expect(isTwoSidedDfc(pl, rp.settings)).toBe(false);
@@ -157,7 +193,12 @@ describe("buildReprint and reprint pagination", () => {
     const project = makeProject(
       [
         makeCard("reg", "Sol Ring"),
-        makeCard("dfc", "Clearwater Pathway // Murkwater Pathway", { backName: "Murkwater Pathway", front: img("a"), back: img("c"), reprint: 1, reprintPart: "two_sided" }),
+        makeCard("dfc", "Clearwater Pathway // Murkwater Pathway", {
+          backName: "Murkwater Pathway",
+          front: img("a"),
+          back: img("c"),
+          reprints: ["0:two_sided"],
+        }),
       ],
       { dfcBacks: "both", dfcOwnSheet: true },
     );
@@ -168,35 +209,60 @@ describe("buildReprint and reprint pagination", () => {
     expect(isTwoSidedDfc(pages[0]![0]!, rp.settings)).toBe(true);
   });
 
-  it("handles split (beside) mode with front-only, back-only, and both-face reprints", () => {
+  it("preserves split-face provenance for single-face beside reprints (dfcOwnSheet, pairSplitBacks, missingFaces)", () => {
     const frontImg = img("a");
     const backImg = img("c");
     const project = makeProject(
       [
-        makeCard("d1", "Delver of Secrets // Insectile Aberration", { backName: "Insectile Aberration", front: frontImg, back: backImg, reprint: 1, reprintPart: "back" }),
-        makeCard("d2", "Fable of the Mirror-Breaker // Reflection of Kiki-Jiki", { backName: "Reflection of Kiki-Jiki", front: img("d"), back: null, reprint: 1, reprintPart: "front" }),
+        makeCard("reg", "Sol Ring", { reprints: ["0"] }),
+        makeCard("d1", "Delver of Secrets // Insectile Aberration", {
+          backName: "Insectile Aberration",
+          front: frontImg,
+          back: backImg,
+          reprints: ["0:back"],
+        }),
+        makeCard("d2", "Fable of the Mirror-Breaker // Reflection of Kiki-Jiki", {
+          backName: "Reflection of Kiki-Jiki",
+          front: img("d"),
+          back: null,
+          reprints: ["0:front"],
+        }),
       ],
-      { dfcBacks: "beside" },
+      { dfcBacks: "beside", dfcOwnSheet: true },
     );
     const { project: rp, sources } = buildReprint(project);
     const pages = paginate(rp.cards, rp.settings);
-    expect(pages).toHaveLength(1);
-    expect(pages[0]).toHaveLength(2);
-    expect(pages[0]![0]!.card.name).toBe("Insectile Aberration");
-    expect(pictureAt(rp, pages[0]![0]!, "front")).toEqual(backImg);
-    expect(pictureAt(rp, pages[0]![0]!, "back")).toEqual(BACK);
-    expect(sources.get(pages[0]![0]!.card.id)).toEqual({ cardId: "d1", frontIsBack: true });
+    // With dfcOwnSheet, single-face split DFC reprints stay on the dedicated DFC sheet (Sheet 2).
+    expect(pages).toHaveLength(2);
+    expect(pages[0]!.map((pl) => pl.card.name)).toEqual(["Sol Ring"]);
+    expect(pages[1]).toHaveLength(2);
 
-    expect(pages[0]![1]!.card.name).toBe("Fable of the Mirror-Breaker");
-    expect(missingFaces(rp, "duplex")).toEqual([]); // Fable's missing back isn't needed for a front-only reprint!
+    const backOnlySlot = pages[1]![0]!;
+    const frontOnlySlot = pages[1]![1]!;
+    expect(backFaceBeside(backOnlySlot.card, rp.settings)).toBe(true);
+    expect(backOnlySlot.face).toBe("back");
+    expect(nameAt(rp, backOnlySlot, "front")).toBe("Insectile Aberration");
+    expect(pictureAt(rp, backOnlySlot, "front")).toEqual(backImg);
+    // Unpaired backs get the common card back; paired split backs get the opposite face (frontImg)!
+    expect(pictureAt(rp, backOnlySlot, "back")).toEqual(BACK);
+    const pairBackOnly = new Set([placedKey(backOnlySlot)]);
+    expect(isPairedSplitBack(rp, backOnlySlot, pairBackOnly)).toBe(true);
+    expect(pictureAt(rp, backOnlySlot, "back", { pairSplitBacks: pairBackOnly })).toEqual(frontImg);
+    expect(nameAt(rp, backOnlySlot, "back", { pairSplitBacks: pairBackOnly })).toBe("Delver of Secrets");
+    expect(sources.get(backOnlySlot.card.id)).toEqual({ cardId: "d1" });
+
+    // Unpaired front-only reprint of Fable doesn't require its missing back face; pairing DOES flag it!
+    expect(missingFaces(rp, "duplex")).toEqual([]);
+    const pairFrontOnly = new Set([placedKey(frontOnlySlot)]);
+    expect(missingFaces(rp, "backs", undefined, { pairSplitBacks: pairFrontOnly })).toEqual(["Reflection of Kiki-Jiki"]);
   });
 
   it("preserves non-DFC custom backs, skip slots, and sort order", () => {
     const ownBack = img("z");
     const project = makeProject(
       [
-        makeCard("b", "Zulaport Cutthroat", { reprint: 1, back: ownBack }),
-        makeCard("a", "Arcane Signet", { reprint: 1 }),
+        makeCard("b", "Zulaport Cutthroat", { reprints: ["0"], back: ownBack }),
+        makeCard("a", "Arcane Signet", { reprints: ["0"] }),
       ],
       { sort: "name", skip: [0] },
     );
@@ -211,47 +277,72 @@ describe("buildReprint and reprint pagination", () => {
   });
 });
 
-describe("visual slot toggling and whole-sheet marking", () => {
-  it("toggles single-copy, multi-copy, and Sleeve + two-sided slots cleanly", () => {
-    const sBoth = { dfcBacks: "both" as const };
-    const multi = makeCard("m", "Mountain", { count: 3 });
-    let c = togglePlacedReprint(multi, { copy: 0, face: "front" }, sBoth);
-    expect(c.reprint).toBe(1);
-    expect(isPlacedReprint({ card: c, copy: 0, face: "front" }, sBoth)).toBe(true);
-    expect(isPlacedReprint({ card: c, copy: 1, face: "front" }, sBoth)).toBe(false);
+describe("exact multi-copy slot toggling and whole-sheet marking", () => {
+  it("toggles copy 9 on Sheet 2 independently without touching Sheet 1 copies 0..8, and unions both sheets cleanly", () => {
+    const project = makeProject([makeCard("m", "Island", { count: 10 })]); // 9 on sheet 1 (0..8), 1 on sheet 2 (9)
+    const pages = paginate(project.cards, project.settings);
+    expect(pages).toHaveLength(2);
+    expect(pages[0]).toHaveLength(9);
+    expect(pages[1]).toHaveLength(1);
 
-    c = togglePlacedReprint(c, { copy: 1, face: "front" }, sBoth);
-    expect(c.reprint).toBe(2);
-    c = togglePlacedReprint(c, { copy: 0, face: "front" }, sBoth);
-    expect(c.reprint).toBe(1);
-    c = togglePlacedReprint(c, { copy: 0, face: "front" }, sBoth);
-    expect(c.reprint).toBeUndefined();
+    // Click copy 9 on Sheet 2 -> marks ONLY copy 9!
+    let c = togglePlacedReprint(project.cards[0]!, pages[1]![0]!, project.settings);
+    expect(c.reprints).toEqual(["9"]);
+    expect(isPlacedReprint({ ...pages[0]![0]!, card: c }, project.settings)).toBe(false);
+    expect(isPlacedReprint({ ...pages[1]![0]!, card: c }, project.settings)).toBe(true);
 
-    const dfc = makeCard("d", "Clearwater Pathway // Murkwater Pathway", { backName: "Murkwater Pathway", count: 1 });
-    // Click sleeve copy -> front only
-    let d = togglePlacedReprint(dfc, { copy: 0, face: "front", sleeveCopy: true }, sBoth);
-    expect(d.reprint).toBe(1);
-    expect(d.reprintPart).toBe("front");
-    expect(isPlacedReprint({ card: d, copy: 0, face: "front", sleeveCopy: true }, sBoth)).toBe(true);
-    expect(isPlacedReprint({ card: d, copy: 0, face: "front" }, sBoth)).toBe(false);
+    // Clicking copy 9 a second time unmarks it back to empty (NOT 2 copies!).
+    c = togglePlacedReprint(c, pages[1]![0]!, project.settings);
+    expect(c.reprints).toBeUndefined();
 
-    // Click two-sided copy too -> upgrades to both
-    d = togglePlacedReprint(d, { copy: 0, face: "front" }, sBoth);
-    expect(d.reprint).toBe(1);
-    expect(d.reprintPart).toBeUndefined();
+    // Mark whole Sheet 1 (9 copies) then Mark whole Sheet 2 (10th copy) -> all 10 copies marked!
+    const afterSheet1 = markSheetReprint(project.cards, pages[0]!, project.settings);
+    expect(afterSheet1[0]!.reprints).toHaveLength(9);
+    const pagesAfter1 = paginate(afterSheet1, project.settings);
+    expect(isSheetMarkedReprint(pagesAfter1[0]!, project.settings)).toBe(true);
+    expect(isSheetMarkedReprint(pagesAfter1[1]!, project.settings)).toBe(false);
 
-    // Unclick sleeve copy -> narrows to two_sided only
-    d = togglePlacedReprint(d, { copy: 0, face: "front", sleeveCopy: true }, sBoth);
-    expect(d.reprint).toBe(1);
-    expect(d.reprintPart).toBe("two_sided");
-
-    // Unclick two-sided copy -> clears completely
-    d = togglePlacedReprint(d, { copy: 0, face: "front" }, sBoth);
-    expect(d.reprint).toBeUndefined();
-    expect(d.reprintPart).toBeUndefined();
+    const afterBothSheets = markSheetReprint(afterSheet1, pagesAfter1[1]!, project.settings);
+    expect(afterBothSheets[0]!.reprints).toHaveLength(10);
+    expect(reprintProject({ ...project, cards: afterBothSheets }).cards[0]!.count).toBe(10);
   });
 
-  it("marks a whole regular sheet without accidentally marking DFC two-sided copies on a later sheet", () => {
+  it("toggles DFC sleeve and two-sided slots independently across copies without multiplying into 4 slots", () => {
+    const sBoth = { dfcBacks: "both" as const };
+    const dfc = makeCard("d", "Clearwater Pathway // Murkwater Pathway", { backName: "Murkwater Pathway", count: 2 });
+
+    // Select copy 0 sleeve + copy 1 two-sided -> exactly 2 slots (1 sleeve + 1 two-sided).
+    let d = togglePlacedReprint(dfc, { copy: 0, face: "front", sleeveCopy: true }, sBoth);
+    d = togglePlacedReprint(d, { copy: 1, face: "front" }, sBoth);
+    expect(d.reprints).toEqual(["0:front", "1:two_sided"]);
+    expect(reprintCounts(makeProject([d], sBoth))).toEqual({ lines: 1, copies: 2, slots: 2 });
+
+    // Unclick copy 0 sleeve -> leaves only copy 1 two-sided.
+    d = togglePlacedReprint(d, { copy: 0, face: "front", sleeveCopy: true }, sBoth);
+    expect(d.reprints).toEqual(["1:two_sided"]);
+
+    // Unclick copy 1 two-sided -> cleared completely.
+    d = togglePlacedReprint(d, { copy: 1, face: "front" }, sBoth);
+    expect(d.reprints).toBeUndefined();
+  });
+
+  it("supports list-level check, copy stepping, DFC part switching, whole-sheet marking, and clear", () => {
+    const sBoth = { dfcBacks: "both" as const };
+    let c = makeCard("d", "Clearwater Pathway // Murkwater Pathway", { backName: "Murkwater Pathway", count: 3 });
+
+    // Checking from list marks copy 0 both parts.
+    c = toggleCardReprint(c, true, "both");
+    expect(c.reprints).toEqual(["0:front", "0:two_sided"]);
+
+    // Switching to Sleeve narrows to copy 0 front only; stepping +1 adds copy 1 front only.
+    c = setCardReprintPart(c, "front", "both");
+    expect(c.reprints).toEqual(["0:front"]);
+    c = stepCardReprint(c, 1, "both");
+    expect(c.reprints).toEqual(["0:front", "1:front"]);
+    c = stepCardReprint(c, -1, "both");
+    expect(c.reprints).toEqual(["0:front"]);
+
+    // Mark whole Sheet 1 (regular backs) never marks Sheet 2 (two-sided).
     const project = makeProject(
       [
         makeCard("a", "Sol Ring"),
@@ -260,25 +351,19 @@ describe("visual slot toggling and whole-sheet marking", () => {
       { dfcBacks: "both", dfcOwnSheet: true },
     );
     const pages = paginate(project.cards, project.settings);
-    expect(pages).toHaveLength(2);
-
-    // Mark Sheet 1 (regular backs: Sol Ring + Clearwater sleeve copy).
     const marked = markSheetReprint(project.cards, pages[0]!, project.settings);
-    expect(marked[0]!.reprint).toBe(1);
-    expect(marked[1]!.reprint).toBe(1);
-    expect(marked[1]!.reprintPart).toBe("front");
+    expect(marked[0]!.reprints).toEqual(["0"]);
+    expect(marked[1]!.reprints).toEqual(["0:front"]);
     const nextPages = paginate(marked, project.settings);
     expect(isSheetMarkedReprint(nextPages[0]!, project.settings)).toBe(true);
     expect(isSheetMarkedReprint(nextPages[1]!, project.settings)).toBe(false);
 
-    // Marking Sheet 2 upgrades Clearwater Pathway to both parts.
     const markedBoth = markSheetReprint(marked, nextPages[1]!, project.settings);
-    expect(markedBoth[1]!.reprint).toBe(1);
-    expect(markedBoth[1]!.reprintPart).toBeUndefined();
+    expect(markedBoth[1]!.reprints).toEqual(["0:front", "0:two_sided"]);
 
-    // Clearing removes all marks cleanly.
     const cleared = clearReprints(markedBoth);
-    expect(cleared.every((card) => card.reprint === undefined && card.reprintPart === undefined)).toBe(true);
-    expect(setCardReprint(markedBoth[0]!, null).reprint).toBeUndefined();
+    expect(cleared.every((card) => card.reprints === undefined)).toBe(true);
+    expect(setCardReprints(markedBoth[0]!, []).reprints).toBeUndefined();
+    expect(sBoth.dfcBacks).toBe("both");
   });
 });

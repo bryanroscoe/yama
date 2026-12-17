@@ -555,23 +555,66 @@ describe("the print builder", () => {
       expect(document.body.textContent).toContain("2× Sol Ring, Card 2");
       await act(async () => button("Close").click());
 
-      // Auto-save persists reprint counts on PUT.
+      // Auto-save persists exact reprint slot keys on PUT.
       await act(async () => vi.advanceTimersByTimeAsync(1500));
       await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")).toBe(true));
       const put = mock.api.mock.calls.find(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")!;
-      expect(put[1].json.doc.cards[0].reprint).toBe(2);
-      expect(put[1].json.doc.cards[1].reprint).toBe(1);
-      expect(put[1].json.doc.cards[2].reprint).toBeUndefined();
+      expect(put[1].json.doc.cards[0].reprints).toEqual(["0", "1"]);
+      expect(put[1].json.doc.cards[1].reprints).toEqual(["0"]);
+      expect(put[1].json.doc.cards[2].reprints).toBeUndefined();
 
-      // Clear reprints and verify Undo brings them back.
+      // Clear reprints from Reprints view resets both sheetView and showMode to All, so marking
+      // another card later stays on All sheets and in the full Cards list.
       await act(async () => button("Clear").click());
       expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(9);
+      expect(host.querySelectorAll(".pp-lines .pp-line")).toHaveLength(12);
       expect(button("Print reprints (3)")).toBeUndefined();
+
+      const card3Check = host.querySelector<HTMLInputElement>('input[aria-label="Mark Card 3 for reprint"]')!;
+      await act(async () => card3Check.click());
+      // Still showing All sheets (9 slots) and all 12 card lines, not snapping back into Reprints/To reprint!
+      expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(9);
+      expect(host.querySelectorAll(".pp-lines .pp-line")).toHaveLength(12);
+
+      // Undo unmarks Card 3, then a second Undo restores the cleared 3 marks.
+      await act(async () => button("Undo").click());
       await act(async () => button("Undo").click());
       expect(button("Print reprints (3)")).toBeDefined();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("hides Move to own sheet in Reprints preview so previewing reprints cannot rearrange original sheets", async () => {
+    const dfcDoc = {
+      cards: [
+        { id: "a", name: "Sol Ring", count: 2, front: { src: "mpc", id: SOL, source: "Chilli", dpi: 1200 }, reprints: ["0"] },
+        {
+          id: "b",
+          name: "Clearwater Pathway",
+          count: 1,
+          backName: "Murkwater Pathway",
+          front: { src: "mpc", id: SOL, source: "Chilli", dpi: 1200 },
+          back: { src: "mpc", id: BACK, source: "Chilli", dpi: 1200 },
+          reprints: ["0:two_sided"],
+        },
+      ],
+      back: { src: "mpc", id: BACK },
+      settings: { page: "letter", dfcBacks: "behind", dfcOwnSheet: false },
+    };
+    const base = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { version?: number } }) =>
+      path === "/api/print/projects/p1" && !init?.method ? { ...project, doc: dfcDoc } : base(path, init),
+    );
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+
+    // All sheets view offers Move to own sheet.
+    expect(button("Move to own sheet")).toBeDefined();
+    // Switch to Reprints sheet preview -> Move to own sheet is hidden so it cannot mutate project.settings.dfcOwnSheet.
+    await act(async () => button("Reprints (1)").click());
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(2);
+    expect(button("Move to own sheet")).toBeUndefined();
   });
 });
 

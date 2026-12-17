@@ -315,6 +315,14 @@ function Builder({ id }: { id: string }) {
     return () => window.removeEventListener("keydown", on);
   }, [ed]);
 
+  const reprintSlotsCount = project ? reprintCounts(project).slots : 0;
+  useEffect(() => {
+    if (reprintSlotsCount === 0) {
+      setSheetView("all");
+      setReprintSheet(0);
+    }
+  }, [reprintSlotsCount]);
+
   if (ed.query.isPending) return <Loading page>Loading the project…</Loading>;
   if (ed.query.error) {
     const missing = ed.query.error instanceof ApiError && ed.query.error.status === 404;
@@ -410,7 +418,7 @@ function Builder({ id }: { id: string }) {
     const src = reprint?.sources.get(card.id);
     const orig = project.cards.find((c) => c.id === (src?.cardId ?? card.id));
     if (!orig) return;
-    onPick(orig, src?.frontIsBack && face === "front" ? "back" : face);
+    onPick(orig, face);
   };
   const onToggleSheetReprint = (pl: Placed) =>
     ed.change((p) => ({ ...p, cards: p.cards.map((c) => (c.id === pl.card.id ? togglePlacedReprint(c, pl, p.settings) : c)) }));
@@ -541,7 +549,15 @@ function Builder({ id }: { id: string }) {
             <Button size="small" variant="primary" onClick={() => setExporting("reprint")}>
               Print reprints
             </Button>
-            <Button size="small" variant="quiet" onClick={() => ed.change((p) => ({ ...p, cards: clearReprints(p.cards) }))}>
+            <Button
+              size="small"
+              variant="quiet"
+              onClick={() => {
+                setSheetView("all");
+                setReprintSheet(0);
+                ed.change((p) => ({ ...p, cards: clearReprints(p.cards) }));
+              }}
+            >
               Clear
             </Button>
           </ActionBar>
@@ -561,7 +577,7 @@ function Builder({ id }: { id: string }) {
                 <StatusPill>Two-sided</StatusPill> {currentTwoSided} of {activePlaced.length} {activePlaced.length === 1 ? "card prints" : "cards print"} a back face on the back
                 {currentSleeve > 0 ? ` (${currentSleeve} sleeve ${currentSleeve === 1 ? "copy uses" : "copies use"} regular back)` : ""}.
               </span>
-              {!s.dfcOwnSheet && (
+              {!s.dfcOwnSheet && activeSheetView === "all" && (
                 <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...x, dfcOwnSheet: true }), "dfcOwnSheet")}>
                   Move to own sheet
                 </Button>
