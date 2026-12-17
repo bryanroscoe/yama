@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
-import { parseInviteInput, phoneCameraUrl, roomInviteUrl, tabletopWsUrl } from "./session";
+import { applyLibraryMutationToCache, parseInviteInput, phoneCameraUrl, roomInviteUrl, tabletopWsUrl } from "./session";
 import { TabletopHome } from "./TabletopHome";
 import { SeatTile } from "./SeatTile";
 import { CardReader } from "./CardReader";
@@ -232,5 +232,59 @@ describe("Tabletop UI and session links", () => {
     );
     expect(opponentDigitalHtml).toContain("Top: Sensei&#x27;s Divining Top");
     expect(opponentDigitalHtml).toContain("Revealed top card: Sensei&#x27;s Divining Top");
+  });
+
+  it("refreshes or invalidates cached library peek and search cards on shuffle and card moves", () => {
+    const sol = {
+      oracle_id: "o-sol",
+      name: "Sol Ring",
+      mana_cost: "{1}",
+      cmc: 1,
+      type_line: "Artifact",
+      oracle_text: "{T}: Add {C}{C}.",
+      colors: "",
+      color_identity: "",
+      power: null,
+      toughness: null,
+      loyalty: null,
+      layout: "normal",
+      image_normal: null,
+      image_small: null,
+      image_art_crop: null,
+      back_image_normal: null,
+      artist: null,
+    };
+    const bolt = { ...sol, oracle_id: "o-bolt", name: "Lightning Bolt" };
+    const startCache = {
+      peekCards: [
+        { id: 10, card: sol, is_token: false },
+        { id: 11, card: bolt, is_token: false },
+      ],
+      libraryCards: [
+        { id: 10, card: sol, is_token: false },
+        { id: 11, card: bolt, is_token: false },
+      ],
+      query: "Sol",
+    };
+
+    const movedOut = applyLibraryMutationToCache(startCache, {
+      type: "move_card",
+      instanceId: 10,
+      from: "library",
+      to: "hand",
+    });
+    expect(movedOut.cache.peekCards.map((c) => c.id)).toEqual([11]);
+    expect(movedOut.cache.libraryCards.map((c) => c.id)).toEqual([11]);
+    expect(movedOut.refreshSearch).toBe("Sol");
+
+    const shuffled = applyLibraryMutationToCache(startCache, { type: "shuffle" });
+    expect(shuffled.cache.peekCards).toEqual([]);
+    expect(shuffled.cache.libraryCards).toEqual([]);
+    expect(shuffled.refreshSearch).toBe("Sol");
+
+    const reset = applyLibraryMutationToCache(startCache, { type: "reset" });
+    expect(reset.cache.peekCards).toEqual([]);
+    expect(reset.cache.query).toBe("");
+    expect(reset.refreshSearch).toBeNull();
   });
 });

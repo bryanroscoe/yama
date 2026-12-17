@@ -687,26 +687,19 @@ async fn handle_command(
             {
                 return;
             }
-            if let Some(want) = seat
-                && room.seats.get(want).is_some_and(|s| s.claimed)
-            {
+            if !room.can_claim_seat(seat) {
                 let _ = tx.try_send(serde_json::json!({ "type": "notice", "error": "Seat could not be claimed." }).to_string());
                 return;
             }
-            let uid = room.peers[peer_idx].user_id.clone();
-            let fallback_name = room.peers[peer_idx].display_name.clone();
-            let desired_name = name.or_else(|| (!fallback_name.is_empty()).then_some(fallback_name));
-            let Ok((idx, seat_token, cam_token)) = room.claim_seat(seat, desired_name.as_deref(), uid) else {
-                let _ = tx.try_send(serde_json::json!({ "type": "notice", "error": "Seat could not be claimed." }).to_string());
-                return;
-            };
             if let Some(prev) = prev_seat {
                 let starting = room.starting_life;
                 if let Some(old_seat) = room.seats.get_mut(prev) {
                     old_seat.release(starting);
                 }
                 demote_seat_players(room, prev, Some(peer_id));
-                room.ensure_active_seat_claimed();
+                if room.active_seat == prev && room.seats.iter().any(|s| s.claimed) {
+                    room.on_active_seat_released();
+                }
                 eject_seat_cameras(
                     room,
                     prev,
@@ -714,6 +707,14 @@ async fn handle_command(
                     &mut kicked_cams,
                 );
             }
+            let uid = room.peers.iter().find(|p| p.peer_id == peer_id).and_then(|p| p.user_id.clone());
+            let fallback_name = room.peers.iter().find(|p| p.peer_id == peer_id).map(|p| p.display_name.clone()).unwrap_or_default();
+            let desired_name = name.or_else(|| (!fallback_name.is_empty()).then_some(fallback_name));
+            let Ok((idx, seat_token, cam_token)) = room.claim_seat(seat, desired_name.as_deref(), uid) else {
+                let _ = tx.try_send(serde_json::json!({ "type": "notice", "error": "Seat could not be claimed." }).to_string());
+                return;
+            };
+            room.ensure_active_seat_claimed();
             if let Some(peer) = room.peers.iter_mut().find(|p| p.peer_id == peer_id) {
                 peer.role = PeerRole::Player { seat: Some(idx) };
             }
@@ -751,7 +752,7 @@ async fn handle_command(
                 seat.release(starting);
             }
             demote_seat_players(room, s, None);
-            room.ensure_active_seat_claimed();
+            room.on_active_seat_released();
             eject_seat_cameras(
                 room,
                 s,
@@ -1014,19 +1015,9 @@ async fn handle_command(
             if player_seat(room, peer_id).is_none() || room.seats.is_empty() {
                 return;
             }
-            let Some((next, wrapped)) = room.next_claimed_seat(room.active_seat) else {
-                return;
-            };
-            if wrapped {
-                room.turn = room.turn.saturating_add(1);
+            if room.advance_turn().is_some() {
+                room.broadcast_state();
             }
-            room.active_seat = next;
-            if let Some(active) = room.seats.get_mut(next) {
-                active.untap_all();
-            }
-            let active_name = room.seats.get(next).map(|s| s.name.clone()).unwrap_or_default();
-            room.push_log(format!("Turn {} — {active_name}", room.turn));
-            room.broadcast_state();
         }
         ClientMsg::ResetGame { starting_life } => {
             if player_seat(room, peer_id).is_none() {

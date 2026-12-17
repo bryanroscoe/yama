@@ -223,7 +223,7 @@ impl TabletopHub {
                         }
                     });
                     if !released_seats.is_empty() {
-                        room.ensure_active_seat_claimed();
+                        room.on_active_seat_released();
                     }
                     if !released_seats.is_empty() || cleared_decks || room.peers.len() != before_peers {
                         room.broadcast_state();

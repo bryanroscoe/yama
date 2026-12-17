@@ -698,11 +698,45 @@ impl Room {
         self.seats.iter().position(|s| s.claimed).unwrap_or(0)
     }
 
+    /// Advance to the next claimed seat after `self.active_seat`, incrementing `self.turn` on
+    /// wraparound, untapping the successor's battlefield, and logging the turn transition.
+    pub fn advance_turn(&mut self) -> Option<usize> {
+        let (next, wrapped) = self.next_claimed_seat(self.active_seat)?;
+        if wrapped {
+            self.turn = self.turn.saturating_add(1);
+        }
+        self.active_seat = next;
+        if let Some(active) = self.seats.get_mut(next) {
+            active.untap_all();
+        }
+        let active_name = self.seats.get(next).map(|s| s.name.clone()).unwrap_or_default();
+        self.push_log(format!("Turn {} — {active_name}", self.turn));
+        Some(next)
+    }
+
+    /// When a seat release vacates `self.active_seat`, pass the turn (with wraparound and untap) to
+    /// the next remaining claimed seat, or reset `active_seat = 0` when the table becomes empty.
+    pub fn on_active_seat_released(&mut self) {
+        if !self.seats.get(self.active_seat).is_some_and(|s| s.claimed)
+            && self.advance_turn().is_none()
+        {
+            self.active_seat = 0;
+        }
+    }
+
+    /// Ensure `self.active_seat` points to a claimed seat (e.g. when rejoining an empty table on a
+    /// non-zero seat).
     pub fn ensure_active_seat_claimed(&mut self) {
         if !self.seats.get(self.active_seat).is_some_and(|s| s.claimed) {
-            self.active_seat = self
-                .next_claimed_seat(self.active_seat)
-                .map_or(0, |(idx, _)| idx);
+            self.active_seat = self.first_claimed_seat();
+        }
+    }
+
+    pub fn can_claim_seat(&self, wanted: Option<usize>) -> bool {
+        match wanted {
+            Some(i) if i < self.seats.len() => !self.seats[i].claimed,
+            Some(i) => i == self.seats.len() && self.seats.len() < MAX_SEATS,
+            None => self.seats.iter().any(|s| !s.claimed) || self.seats.len() < MAX_SEATS,
         }
     }
 

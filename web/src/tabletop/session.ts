@@ -1,5 +1,6 @@
-// URL hash, invite parsing, and per-tab credential persistence for Tabletop rooms.
+// URL hash, invite parsing, library cache updates, and per-tab credential persistence for Tabletop rooms.
 import { API_BASE } from "../api";
+import type { CardInstance, ZoneName } from "./types";
 
 export interface RoomSession {
   key: string;
@@ -131,4 +132,53 @@ export function tabletopWsUrl(
   }
   const proto = base.protocol === "https:" ? "wss:" : "ws:";
   return `${proto}//${base.host}/api/tabletop/${encodeURIComponent(roomId)}/ws?${qs.toString()}`;
+}
+
+export interface LibraryViewCache {
+  peekCards: CardInstance[];
+  libraryCards: CardInstance[];
+  query: string;
+}
+
+export type LibraryMutationAction =
+  | { type: "shuffle" | "draw" | "mulligan" | "reset" }
+  | { type: "move_card"; instanceId: number; from: ZoneName; to: ZoneName };
+
+/** Update or invalidate cached library peek/search cards when a library-mutating action occurs. */
+export function applyLibraryMutationToCache(
+  cache: LibraryViewCache,
+  action: LibraryMutationAction,
+): { cache: LibraryViewCache; refreshSearch: string | null } {
+  if (action.type === "move_card") {
+    const peekCards =
+      action.from === "library"
+        ? cache.peekCards.filter((c) => c.id !== action.instanceId)
+        : action.to === "library"
+          ? []
+          : cache.peekCards;
+    const libraryCards =
+      action.from === "library"
+        ? cache.libraryCards.filter((c) => c.id !== action.instanceId)
+        : action.to === "library"
+          ? []
+          : cache.libraryCards;
+    const refreshSearch =
+      (action.from === "library" || action.to === "library") && cache.query.trim()
+        ? cache.query
+        : null;
+    return {
+      cache: { peekCards, libraryCards, query: cache.query },
+      refreshSearch,
+    };
+  }
+  const clearQuery = action.type === "reset" || action.type === "mulligan";
+  const q = cache.query.trim();
+  return {
+    cache: {
+      peekCards: [],
+      libraryCards: [],
+      query: clearQuery ? "" : cache.query,
+    },
+    refreshSearch: !clearQuery && action.type === "shuffle" && q ? cache.query : null,
+  };
 }

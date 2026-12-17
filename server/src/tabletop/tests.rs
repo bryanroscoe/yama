@@ -1585,4 +1585,42 @@ async fn multi_tab_seat_release_revokes_all_tabs_and_pass_turn_skips_unclaimed_s
             PeerRole::Player { seat: None }
         );
     }
+
+    // 5. Releasing the active seat untaps the successor and increments turn on wraparound;
+    //    rejoining an empty table on Seat 3 (idx 2) immediately sets active_seat = 2.
+    let tap_turn = {
+        let mut rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get_mut(&room_id).unwrap();
+        room.active_seat = 2;
+        room.seats[1].battlefield.push(super::state::BattlefieldCard {
+            id: 777,
+            card: CardSnap::custom_token("Tapped Elk".into(), Some("3/3")),
+            is_token: true,
+            x: 0.5,
+            y: 0.5,
+            tapped: true,
+            face_down: false,
+            transformed: false,
+            counters: 0,
+            note: None,
+        });
+        room.turn
+    };
+    handle_text(&st.tabletop, &pool, &room_id, "p-seat2", &tx3, r#"{"type":"leave_seat"}"#).await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&room_id).unwrap();
+        assert_eq!(room.active_seat, 1, "wraparound departure must pass turn to Seat 1");
+        assert_eq!(room.turn, tap_turn + 1, "wraparound departure must increment turn counter");
+        assert!(!room.seats[1].battlefield[0].tapped, "successor battlefield must untap on active departure");
+    }
+
+    // Last player leaves -> empty table, then joining Seat 2 assigns active_seat = 2.
+    handle_text(&st.tabletop, &pool, &room_id, "p-bob", &tx_spec, r#"{"type":"leave_seat"}"#).await;
+    handle_text(&st.tabletop, &pool, &room_id, "p-bob", &tx_spec, r#"{"type":"claim_seat","seat":2,"name":"Rejoin3"}"#).await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let room = rooms.get(&room_id).unwrap();
+        assert_eq!(room.active_seat, 2, "rejoining an empty table on Seat 3 must make Seat 3 active");
+    }
 }

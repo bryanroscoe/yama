@@ -17,12 +17,14 @@ import type { NormalizedVideoPoint } from "./coords";
 import { TabletopRtc } from "./rtc";
 import { SeatTile, type MatPingDot } from "./SeatTile";
 import {
+  applyLibraryMutationToCache,
   loadRoomSession,
   parseHashParams,
   phoneCameraUrl,
   roomInviteUrl,
   saveRoomSession,
   tabletopWsUrl,
+  type LibraryMutationAction,
 } from "./session";
 import {
   InviteDialog,
@@ -127,6 +129,9 @@ export function TabletopRoom() {
   const roomRef = useRef<RoomView | null>(null);
   const mySeatRef = useRef<number | null>(mySeat);
   const remoteStreamsRef = useRef<Record<string, MediaStream>>({});
+  const peekCardsRef = useRef<CardInstance[]>(peekCards);
+  const libraryCardsRef = useRef<CardInstance[]>(libraryCards);
+  const libraryQueryRef = useRef(libraryQuery);
   const selectionSeqRef = useRef(0);
   const searchSeqRef = useRef(0);
   const sourceTrackerRef = useRef<ReturnType<typeof createSeatSourceTracker> | null>(null);
@@ -138,6 +143,9 @@ export function TabletopRoom() {
 
   roomRef.current = room;
   mySeatRef.current = mySeat;
+  peekCardsRef.current = peekCards;
+  libraryCardsRef.current = libraryCards;
+  libraryQueryRef.current = libraryQuery;
 
   const loader = useMemo(
     () =>
@@ -152,6 +160,29 @@ export function TabletopRoom() {
       wsRef.current.send(JSON.stringify(payload));
     }
   }, []);
+
+  const invalidateLibraryView = useCallback(
+    (action: LibraryMutationAction) => {
+      const next = applyLibraryMutationToCache(
+        {
+          peekCards: peekCardsRef.current,
+          libraryCards: libraryCardsRef.current,
+          query: libraryQueryRef.current,
+        },
+        action,
+      );
+      peekCardsRef.current = next.cache.peekCards;
+      libraryCardsRef.current = next.cache.libraryCards;
+      libraryQueryRef.current = next.cache.query;
+      setPeekCards(next.cache.peekCards);
+      setLibraryCards(next.cache.libraryCards);
+      setLibraryQuery(next.cache.query);
+      if (next.refreshSearch) {
+        sendWs({ type: "search_library", query: next.refreshSearch });
+      }
+    },
+    [sendWs],
+  );
 
   const clearPendingAssists = useCallback(() => {
     for (const entry of pendingAssistRef.current.values()) {
@@ -415,6 +446,7 @@ export function TabletopRoom() {
             stopAllLocalMedia();
           }
         } else if (msg.type === "credentials") {
+          const prevSeat = mySeatRef.current;
           setMySeat(msg.seat);
           const nextSeatToken = msg.seat_token ?? "";
           const nextCamToken = msg.cam_token ?? "";
@@ -422,6 +454,9 @@ export function TabletopRoom() {
           setCamToken(nextCamToken);
           if (msg.seat === null) {
             stopAllLocalMedia();
+          }
+          if (msg.seat === null || msg.seat !== prevSeat) {
+            invalidateLibraryView({ type: "reset" });
           }
           saveRoomSession(id, {
             key: shareKey,
@@ -514,7 +549,7 @@ export function TabletopRoom() {
       rtc.close();
       loader.dispose();
     };
-  }, [id, roomInfo, loadError, shareKey, loader, resolveCandidates, sendWs, clearPendingAssists, cancelSeatScans, bumpSeatSourceEpoch, isAssistStillValid, stopAllLocalMedia]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, roomInfo, loadError, shareKey, loader, resolveCandidates, sendWs, clearPendingAssists, cancelSeatScans, bumpSeatSourceEpoch, isAssistStillValid, invalidateLibraryView, stopAllLocalMedia]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Stop local webcam / mic tracks cleanly and invalidate pending capture prompts on unmount.
   useEffect(() => {
@@ -744,6 +779,7 @@ export function TabletopRoom() {
         ...source,
       },
     });
+    invalidateLibraryView({ type: "reset" });
     setNotice(`Loaded ${res.deck_name}`);
   }
 
@@ -873,9 +909,10 @@ export function TabletopRoom() {
                   onSelectCard={(card) => inspectManualCard({ card, fromSeat: seat.seat })}
                   onTapCard={(instanceId, tapped) => sendWs({ type: "tap_card", instance_id: instanceId, tapped })}
                   onCardCounter={(instanceId, delta) => sendWs({ type: "card_counter", instance_id: instanceId, delta })}
-                  onMoveCard={(instanceId, from, to) =>
-                    sendWs({ type: "move_card", instance_id: instanceId, from, to })
-                  }
+                  onMoveCard={(instanceId, from, to) => {
+                    sendWs({ type: "move_card", instance_id: instanceId, from, to });
+                    invalidateLibraryView({ type: "move_card", instanceId, from, to });
+                  }}
                   onFlipCard={(bf: BattlefieldCardView, field: "face_down" | "transformed") =>
                     sendWs({
                       type: "flip_card",
@@ -883,7 +920,10 @@ export function TabletopRoom() {
                       [field]: field === "face_down" ? !bf.face_down : !bf.transformed,
                     })
                   }
-                  onDraw={(count) => sendWs({ type: "draw", count })}
+                  onDraw={(count) => {
+                    sendWs({ type: "draw", count });
+                    invalidateLibraryView({ type: "draw" });
+                  }}
                   onUntapAll={() => sendWs({ type: "untap_all" })}
                   onOpenZone={(zone) => {
                     if (zone === "library") {
@@ -905,9 +945,33 @@ export function TabletopRoom() {
               <div className="tt-between">
                 <strong>Hand ({mySeatView.hand.length})</strong>
                 <div className="tt-row">
-                  <Button size="small" onClick={() => sendWs({ type: "draw", count: 1 })}>Draw</Button>
-                  <Button size="small" onClick={() => sendWs({ type: "mulligan" })}>Mulligan</Button>
-                  <Button size="small" onClick={() => sendWs({ type: "shuffle" })}>Shuffle</Button>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      sendWs({ type: "draw", count: 1 });
+                      invalidateLibraryView({ type: "draw" });
+                    }}
+                  >
+                    Draw
+                  </Button>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      sendWs({ type: "mulligan" });
+                      invalidateLibraryView({ type: "mulligan" });
+                    }}
+                  >
+                    Mulligan
+                  </Button>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      sendWs({ type: "shuffle" });
+                      invalidateLibraryView({ type: "shuffle" });
+                    }}
+                  >
+                    Shuffle
+                  </Button>
                   <Button
                     size="small"
                     onClick={() => sendWs({ type: "set_top_revealed", revealed: !mySeatView.top_revealed })}
@@ -1067,11 +1131,15 @@ export function TabletopRoom() {
             setLibraryQuery("");
             sendWs({ type: "peek_top", count: n });
           }}
-          onShuffle={() => sendWs({ type: "shuffle" })}
+          onShuffle={() => {
+            sendWs({ type: "shuffle" });
+            invalidateLibraryView({ type: "shuffle" });
+          }}
           onSelectCard={(card: CardSnap) => inspectManualCard({ card, fromSeat: activeSeatObj.seat })}
-          onMoveCard={(instanceId: number, from: ZoneName, to: ZoneName, toBottom = false) =>
-            sendWs({ type: "move_card", instance_id: instanceId, from, to, to_bottom: toBottom })
-          }
+          onMoveCard={(instanceId: number, from: ZoneName, to: ZoneName, toBottom = false) => {
+            sendWs({ type: "move_card", instance_id: instanceId, from, to, to_bottom: toBottom });
+            invalidateLibraryView({ type: "move_card", instanceId, from, to });
+          }}
           onClose={() => setZoneDialog(null)}
         />
       )}
@@ -1082,9 +1150,13 @@ export function TabletopRoom() {
         mySeat={mySeatView}
         onAddSeat={() => sendWs({ type: "add_seat" })}
         onRenameSeat={(name) => sendWs({ type: "set_name", name })}
-        onResetGame={(life) => sendWs({ type: "reset_game", starting_life: life })}
+        onResetGame={(life) => {
+          sendWs({ type: "reset_game", starting_life: life });
+          invalidateLibraryView({ type: "reset" });
+        }}
         onLeaveSeat={() => {
           stopAllLocalMedia();
+          invalidateLibraryView({ type: "reset" });
           sendWs({ type: "leave_seat" });
           setSettingsOpen(false);
         }}
