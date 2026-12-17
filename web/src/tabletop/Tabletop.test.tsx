@@ -2311,4 +2311,347 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     await act(async () => root.unmount());
     client.clear();
   });
+
+  it("renders remote video fit control without audio and stops local media when leaving seat during reconnect", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    sessionStorage.clear();
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => {});
+
+    // 1. Remote SeatTile with videoStream and hasAudio=false still renders "Fit all" and toggles .is-contain.
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+
+    const remoteVideoTrack = { stop: vi.fn(), kind: "video" } as unknown as MediaStreamTrack;
+    vi.stubGlobal(
+      "MediaStream",
+      class {
+        tracks: MediaStreamTrack[];
+        constructor(tracks: MediaStreamTrack[] = []) {
+          this.tracks = tracks;
+        }
+        getTracks() {
+          return this.tracks;
+        }
+        getVideoTracks() {
+          return this.tracks.filter((t) => t.kind === "video");
+        }
+        getAudioTracks() {
+          return this.tracks.filter((t) => t.kind === "audio");
+        }
+      },
+    );
+    const remoteStream = new MediaStream([remoteVideoTrack]);
+    const remoteSeat: SeatView = {
+      seat: 1,
+      claimed: true,
+      name: "Bob",
+      mode: "video",
+      life: 40,
+      poison: 0,
+      commander_tax: 0,
+      commander_damage: {},
+      eliminated: false,
+      camera_rotated: false,
+      markers: [],
+      commander_names: [],
+      color_identity: "",
+      has_deck: false,
+      library_count: 0,
+      hand_count: 0,
+      top_revealed: false,
+      command_zone: [],
+      battlefield: [],
+      graveyard: [],
+      exile: [],
+      mulligans: 0,
+      phone_camera_connected: true,
+    };
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/play/tabletop/r-reconn#key=k-reconn"]}>
+            <SeatTile
+              seat={remoteSeat}
+              isMine={false}
+              isActive={false}
+              canClaim={false}
+              hasAudio={false}
+              audioStream={undefined}
+              videoStream={remoteStream}
+              isMuted={false}
+              spotlightQuad={null}
+              ping={undefined}
+              onToggleMute={() => {}}
+              onClaim={() => {}}
+              onLifeDelta={() => {}}
+              onCounterDelta={() => {}}
+              onVideoClick={() => {}}
+              onOpenPhoneQr={() => {}}
+              onToggleWebcam={() => {}}
+              webcamOn={false}
+              onToggleRotate={() => {}}
+              onToggleMode={() => {}}
+              onOpenDeckPicker={() => {}}
+              onRemoveMarker={() => {}}
+              onSelectCard={() => {}}
+              onTapCard={() => {}}
+              onCardCounter={() => {}}
+              onMoveCard={() => {}}
+              onFlipCard={() => {}}
+              onDraw={() => {}}
+              onUntapAll={() => {}}
+              onOpenZone={() => {}}
+              onOpenTokenDialog={() => {}}
+            />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    expect(Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Mute audio")).toBeUndefined();
+    const fitBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Fit all");
+    expect(fitBtn).toBeDefined();
+    expect(host.querySelector("video.tt-video")?.classList.contains("is-contain")).toBe(false);
+    await act(async () => {
+      fitBtn!.click();
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    expect(host.querySelector("video.tt-video")?.classList.contains("is-contain")).toBe(true);
+    expect(Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Fill")).toBeDefined();
+
+    // 2. Clicking Leave seat while WS is reconnecting stops media & closes private state immediately,
+    // sends has_video:false/has_audio:false on reconnect, then flushes leave_seat upon welcome.
+    const sockets: MockWsInstance[] = [];
+    class FakeWebSocket {
+      static OPEN = 1;
+      static CLOSED = 3;
+      url: string;
+      readyState = 1;
+      sent: string[] = [];
+      onopen: (() => void) | null = null;
+      onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(url: string) {
+        this.url = url;
+        sockets.push(this);
+      }
+      send(data: string) {
+        this.sent.push(data);
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+    const videoTrack = { stop: vi.fn(), kind: "video" } as unknown as MediaStreamTrack;
+    const audioTrack = { stop: vi.fn(), kind: "audio" } as unknown as MediaStreamTrack;
+    const getUserMedia = vi.fn(async (constraints?: MediaStreamConstraints) => {
+      if (constraints?.video) {
+        return { getTracks: () => [videoTrack], getVideoTracks: () => [videoTrack], getAudioTracks: () => [] } as unknown as MediaStream;
+      }
+      return { getTracks: () => [audioTrack], getVideoTracks: () => [], getAudioTracks: () => [audioTrack] } as unknown as MediaStream;
+    });
+    vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
+    vi.stubGlobal("RTCPeerConnection", class { close() {} } as unknown as typeof RTCPeerConnection);
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/tabletop/r-reconn?")) {
+          return new Response(
+            JSON.stringify({ id: "r-reconn", format: "commander", starting_life: 40, seat_count: 2, ice_servers: [] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+      }),
+    );
+
+    const makeReconnRoom = (isOwner: boolean): RoomView => ({
+      id: "r-reconn",
+      format: "commander",
+      starting_life: 40,
+      active_seat: 0,
+      turn: 1,
+      spotlight: [],
+      log: [],
+      peers: [],
+      seats: [
+        {
+          seat: 0,
+          claimed: isOwner,
+          name: isOwner ? "Alice" : "Seat 1",
+          mode: "digital",
+          life: 40,
+          poison: 0,
+          commander_tax: 0,
+          commander_damage: {},
+          eliminated: false,
+          camera_rotated: false,
+          markers: [],
+          commander_names: [],
+          color_identity: "",
+          has_deck: isOwner,
+          library_count: isOwner ? 90 : 0,
+          hand_count: isOwner ? 1 : 0,
+          ...(isOwner
+            ? {
+                hand: [
+                  {
+                    id: 77,
+                    is_token: false,
+                    card: {
+                      oracle_id: "o-priv-hand",
+                      name: "Secret Hand Card",
+                      mana_cost: "{U}",
+                      cmc: 1,
+                      type_line: "Instant",
+                      oracle_text: "Draw a card.",
+                      colors: "U",
+                      color_identity: "U",
+                      power: null,
+                      toughness: null,
+                      loyalty: null,
+                      layout: "normal",
+                      image_normal: null,
+                      image_small: null,
+                      image_art_crop: null,
+                      back_image_normal: null,
+                      artist: "Test",
+                    },
+                  },
+                ],
+                library_epoch: 1,
+                library_rev: 1,
+              }
+            : {}),
+          top_revealed: false,
+          command_zone: [],
+          battlefield: [],
+          graveyard: [],
+          exile: [],
+          mulligans: 0,
+          video_seq: 0,
+          phone_camera_connected: false,
+        },
+      ],
+    });
+
+    startSession(client, null);
+    client.setQueryData(["me"], null);
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/play/tabletop/r-reconn#key=k-reconn"]}>
+            <Routes>
+              <Route path="/play/tabletop/:id" element={<TabletopRoom />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    await act(async () => {
+      sockets[0]!.onopen?.();
+      sockets[0]!.onmessage?.({
+        data: JSON.stringify({
+          type: "welcome",
+          peer_id: "p1",
+          seat: 0,
+          seat_token: "tok-reconn",
+          cam_token: "cam-reconn",
+          min_state_seq: 1,
+          ice_servers: [],
+        }),
+      });
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", state_seq: 1, room: makeReconnRoom(true) }) });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    const webcamBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Webcam");
+    const micBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Mic");
+    await act(async () => {
+      webcamBtn!.click();
+      micBtn!.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+
+    // Inspect private hand card, open Setup, then lose the WebSocket connection before clicking Leave seat.
+    const handCardBtn = host.querySelector(".tt-hand-card .tt-bf-card-btn") as HTMLButtonElement | null;
+    expect(handCardBtn).not.toBeNull();
+    await act(async () => {
+      handCardBtn!.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(host.querySelector(".tt-side")?.textContent).toContain("Secret Hand Card");
+
+    const setupBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Setup");
+    await act(async () => {
+      setupBtn!.click();
+      sockets[0]!.readyState = 3;
+      sockets[0]!.onclose?.({ code: 1006, reason: "" });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    const leaveBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Leave seat");
+    expect(leaveBtn).toBeDefined();
+    await act(async () => {
+      leaveBtn!.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    // Local tracks stop immediately, Setup closes, private inspection clears, yet recovery token remains saved.
+    expect((videoTrack.stop as ReturnType<typeof vi.fn>)).toHaveBeenCalledTimes(1);
+    expect((audioTrack.stop as ReturnType<typeof vi.fn>)).toHaveBeenCalledTimes(1);
+    expect(Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Leave seat")).toBeUndefined();
+    expect(host.querySelector(".tt-side")?.textContent ?? "").not.toContain("Secret Hand Card");
+    expect(loadRoomSession("r-reconn", null)?.seatToken).toBe("tok-reconn");
+
+    // Reconnect opens sockets[1] -> publishes has_video:false, has_audio:false and completes leave_seat upon welcome.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 1200));
+    });
+    expect(sockets.length).toBeGreaterThanOrEqual(2);
+    expect(sockets[1]!.url).toContain("seat=0");
+    expect(sockets[1]!.url).toContain("seat_token=tok-reconn");
+
+    await act(async () => {
+      sockets[1]!.onopen?.();
+      sockets[1]!.onmessage?.({
+        data: JSON.stringify({
+          type: "welcome",
+          peer_id: "p2",
+          seat: 0,
+          seat_token: "tok-reconn",
+          cam_token: "cam-reconn",
+          min_state_seq: 2,
+          ice_servers: [],
+        }),
+      });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    const reconnSent = sockets[1]!.sent.map((raw) => JSON.parse(raw) as Record<string, unknown>);
+    expect(reconnSent).toContainEqual({ type: "media_state", has_video: false, has_audio: false });
+    expect(reconnSent.some((m) => m.type === "media_state" && (m.has_video === true || m.has_audio === true))).toBe(false);
+    expect(reconnSent).toContainEqual({ type: "leave_seat" });
+
+    await act(async () => {
+      sockets[1]!.onmessage?.({ data: JSON.stringify({ type: "credentials", seat: null, min_state_seq: 3 }) });
+      sockets[1]!.onmessage?.({ data: JSON.stringify({ type: "state", state_seq: 3, room: makeReconnRoom(false) }) });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(loadRoomSession("r-reconn", null)?.seatToken).toBeUndefined();
+
+    await act(async () => root.unmount());
+    client.clear();
+  });
 });

@@ -129,7 +129,7 @@ export function SeatTile({
     if (!el) return;
     el.srcObject = videoMounted ? (videoStream ?? null) : null;
     if (videoMounted && videoStream) {
-      void el.play().catch(() => {});
+      void el.play?.()?.catch(() => {});
     }
     return () => {
       onVideoElement?.(null);
@@ -337,7 +337,7 @@ export function SeatTile({
             <Button size="small" variant={seat.phone_camera_connected ? "primary" : "secondary"} onClick={onOpenPhoneQr}>
               {seat.phone_camera_connected ? "Phone cam live" : "Phone QR"}
             </Button>
-            {showVideo && (
+            {videoMounted && (
               <>
                 <Button size="small" onClick={onToggleRotate}>Flip 180°</Button>
                 <Button size="small" onClick={() => setContainFit((v) => !v)}>{containFit ? "Fill" : "Fit all"}</Button>
@@ -352,16 +352,18 @@ export function SeatTile({
           </div>
         )}
 
-        {!isMine && hasAudio && (
+        {!isMine && (hasAudio || videoMounted) && (
           <div className="tt-zones-bar">
-            <Button size="small" onClick={onToggleMute}>{isMuted ? "Unmute" : "Mute audio"}</Button>
-            {showVideo && (
+            {hasAudio && (
+              <Button size="small" onClick={onToggleMute}>{isMuted ? "Unmute" : "Mute audio"}</Button>
+            )}
+            {videoMounted && (
               <Button size="small" onClick={() => setContainFit((v) => !v)}>{containFit ? "Fill" : "Fit all"}</Button>
             )}
           </div>
         )}
 
-        {showVideo && seat.mode !== "digital" ? (
+        {videoMounted ? (
           <div ref={surfaceRef} className="tt-video-surface">
             <video
               ref={videoRef}

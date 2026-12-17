@@ -157,6 +157,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
   const camTokenRef = useRef(camToken);
   const minStateSeqRef = useRef<number | null>(null);
   const pendingClaimGraceRef = useRef(0);
+  const pendingLeaveSeatRef = useRef(false);
   const remoteStreamsRef = useRef<Record<string, MediaStream>>({});
   const libCacheRef = useRef<LibraryViewCache>(emptyLibraryCache());
   const selectionSeqRef = useRef(0);
@@ -486,6 +487,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
         const terminalErr = terminalWsCloseError(ev.code, ev.reason);
         if (terminalErr) {
           alive = false;
+          pendingLeaveSeatRef.current = false;
           stopAllLocalMedia();
           rtc.close();
           clearPrivateSeatState();
@@ -498,6 +500,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
         failedAttempts += 1;
         if (failedAttempts >= MAX_ROOM_RECONNECT_ATTEMPTS) {
           alive = false;
+          pendingLeaveSeatRef.current = false;
           stopAllLocalMedia();
           rtc.close();
           clearPrivateSeatState();
@@ -549,7 +552,11 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
               seatToken: nextSeatToken || undefined,
               camToken: nextCamToken || undefined,
             });
+            if (pendingLeaveSeatRef.current && sendWs({ type: "leave_seat" })) {
+              pendingLeaveSeatRef.current = false;
+            }
           } else {
+            pendingLeaveSeatRef.current = false;
             seatTokenRef.current = "";
             camTokenRef.current = "";
             setMySeat(null);
@@ -564,6 +571,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           }
         } else if (msg.type === "credentials") {
           const prevSeat = mySeatRef.current;
+          pendingLeaveSeatRef.current = false;
           minStateSeqRef.current = typeof msg.min_state_seq === "number" ? msg.min_state_seq : null;
           pendingClaimGraceRef.current = msg.seat !== null && msg.min_state_seq === undefined ? 1 : 0;
           mySeatRef.current = msg.seat;
@@ -608,6 +616,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
               setZoneDialog((z) => (z?.zone === "library" ? null : z));
               setInspection((prev) => (prev?.isPrivate ? null : prev));
             } else {
+              pendingLeaveSeatRef.current = false;
               mySeatRef.current = null;
               seatTokenRef.current = "";
               camTokenRef.current = "";
@@ -1008,6 +1017,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
             onClick={() => {
               minStateSeqRef.current = null;
               pendingClaimGraceRef.current = 0;
+              pendingLeaveSeatRef.current = false;
               clearPrivateSeatState();
               roomRef.current = null;
               setRoom(null);
@@ -1068,7 +1078,14 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
 
         <div className="tt-row">
           {mySeat === null && (
-            <Button size="small" variant="primary" onClick={() => sendWs({ type: "claim_seat", seat: null })}>
+            <Button
+              size="small"
+              variant="primary"
+              onClick={() => {
+                pendingLeaveSeatRef.current = false;
+                sendWs({ type: "claim_seat", seat: null });
+              }}
+            >
               Join table
             </Button>
           )}
@@ -1125,7 +1142,10 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                   spotlightQuad={latestQuad}
                   ping={pings[seat.seat]}
                   onToggleMute={() => setMutedSeats((prev) => ({ ...prev, [seat.seat]: !prev[seat.seat] }))}
-                  onClaim={() => sendWs({ type: "claim_seat", seat: seat.seat })}
+                  onClaim={() => {
+                    pendingLeaveSeatRef.current = false;
+                    sendWs({ type: "claim_seat", seat: seat.seat });
+                  }}
                   onLifeDelta={(delta) => sendWs({ type: "life_delta", target_seat: seat.seat, delta })}
                   onCounterDelta={(kind, delta) => sendWs({ type: "counter_delta", target_seat: seat.seat, kind, delta })}
                   onCommanderDamage={(fromSeat, delta) =>
@@ -1492,9 +1512,10 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           }
         }}
         onLeaveSeat={() => {
-          if (sendWs({ type: "leave_seat" })) {
-            stopAllLocalMedia();
-            clearPrivateSeatState();
+          stopAllLocalMedia();
+          clearPrivateSeatState();
+          if (!sendWs({ type: "leave_seat" })) {
+            pendingLeaveSeatRef.current = true;
           }
         }}
         onSaveFinishedGame={null}
