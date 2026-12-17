@@ -484,8 +484,9 @@ fn isolation_cases(f: &Fixture) -> Vec<(&'static str, Value, ForOwner)> {
         ("get_print_projects", json!({"project": f.print}), Shows),
         ("get_print_projects", json!({"deck": deck}), Works),
         ("update_print_project", json!({"project": f.print, "status": "done"}), Works),
-        // Both have the owner's side in print.rs's own tests: one asks MPC Autofill, the other stages.
+        // All three have the owner's side in print.rs's own tests: two ask MPC Autofill, the third stages.
         ("add_to_print_project", json!({"project": f.print, "version": 1, "cards": [{"card": "Sol Ring"}], "op_id": "iso-add-0001"}), Unchecked),
+        ("set_print_project_art", json!({"project": f.print, "version": 1, "picks": [{"card": "Sol Ring", "mpc_id": "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE"}]}), Unchecked),
         ("record_print_batch", json!({"project": f.print, "container": "Box A", "dry_run": true}), Unchecked),
         ("get_print_profiles", json!({"profile": f.profile}), Shows),
         ("save_print_profile", json!({"profile": f.profile, "notes": "Updated"}), Works),
@@ -783,8 +784,9 @@ fn descriptions_are_short_and_written_for_anyone() {
     // ratings") about 380, to about 33,700; add_to_print_project and record_print_batch (16 Dec
     // 2026, Bryan: finished proxy projects into the collection, unfinished ones filled out) about
     // 900, to about 34,600; save_print_profile (16 Dec 2026, Bryan: save per-paper printer profiles
-    // over MCP) about 260, to about 34,860.
-    assert!(total <= 35_000, "the descriptions are {total} characters in all");
+    // over MCP) about 260, to about 34,860; set_print_project_art (17 Dec 2026, pick/replace card
+    // artwork on an in-progress print project) about 315, to about 35,175.
+    assert!(total <= 35_300, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {
