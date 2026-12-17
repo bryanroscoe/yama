@@ -17,6 +17,8 @@ import {
   IMAGE_ORDERS,
   imagesNeeded,
   layoutWarnings,
+  leadingEdgePortraitPreset,
+  leadingEdgeShift,
   PAGE_SIZES,
   paginate,
   pictureDpi,
@@ -28,6 +30,7 @@ import {
   scmHasBorderless,
   scmProblem,
   scmSettings,
+  sheetMargins,
   sheetTrims,
   slotsInAlphaBands,
   slotsUnderMarks,
@@ -713,6 +716,7 @@ export function LayoutPanel({
   const tab = tabProp ?? ownTab;
   const setTab = onTabChange ?? setOwnTab;
   const g = grid(s);
+  const margins = sheetMargins(g, s);
   const cutSlots = cutSlotsFor(s, project);
   const sheets = project ? Math.max(1, paginate(project.cards, s, g).length) : 1;
   const widestNote = `PAGE ${2 * sheets}: ${feedWords(s)}`;
@@ -844,9 +848,49 @@ export function LayoutPanel({
               <Num label="Space down" value={s.gapY} onChange={field("gapY")} min={0} max={50} />
             </div>
             <div className="pp-pair">
-              <Num label="Move right" value={s.offsetX} onChange={field("offsetX")} min={-50} max={50} step={0.1} />
-              <Num label="Move down" value={s.offsetY} onChange={field("offsetY")} min={-50} max={50} step={0.1} />
+              <Num label="Move right" value={s.offsetX} onChange={field("offsetX")} min={-80} max={80} step={0.1} />
+              <Num label="Move down" value={s.offsetY} onChange={field("offsetY")} min={-80} max={80} step={0.1} />
             </div>
+            {margins && (
+              <>
+                <p className="small dim">
+                  {s.landscape
+                    ? `Margins: left ${margins.left} mm, right ${margins.right} mm (top ${margins.top} mm, bottom ${margins.bottom} mm)`
+                    : `Margins: top ${margins.top} mm, bottom ${margins.bottom} mm (left ${margins.left} mm, right ${margins.right} mm)`}
+                </p>
+                <ActionBar>
+                  {s.landscape ? (
+                    <>
+                      <Button size="small" variant="quiet" onClick={() => set((x) => leadingEdgeShift(x, "left"), "offsetX")}>
+                        Move to left edge
+                      </Button>
+                      <Button size="small" variant="quiet" onClick={() => set((x) => leadingEdgeShift(x, "right"), "offsetX")}>
+                        Move to right edge
+                      </Button>
+                      {Math.max(margins.left, margins.right) < 25 && (
+                        <Button
+                          size="small"
+                          variant="quiet"
+                          title="Switch to Portrait 3 × 2 shifted to the top leading edge so cards stay well clear of the trailing end of the sheet"
+                          onClick={() => set((x) => leadingEdgePortraitPreset(x), "leadingPreset")}
+                        >
+                          Portrait 3 × 2 at leading edge
+                        </Button>
+                      )}
+                    </>
+                  ) : (
+                    <Button size="small" variant="quiet" onClick={() => set((x) => leadingEdgeShift(x, "top"), "offsetY")}>
+                      Move to top edge
+                    </Button>
+                  )}
+                  {(s.offsetX !== 0 || s.offsetY !== 0) && (
+                    <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...x, offsetX: 0, offsetY: 0 }), "offsetReset")}>
+                      Center
+                    </Button>
+                  )}
+                </ActionBar>
+              </>
+            )}
             <fieldset className="pp-slots">
               <legend>Leave slots empty</legend>
               <div className="pp-slot-grid" style={{ gridTemplateColumns: `repeat(${Math.max(1, g.cols)}, auto)` }}>
@@ -869,7 +913,11 @@ export function LayoutPanel({
             {s.registration === "scm" && <p className="small dim">Silhouette Card Maker's fronts print no guides: the machine could take one for a mark. Backs still can.</p>}
             <Segmented label="Cut guides" value={s.guides} options={[["none", "None"], ["corners", "Corners"], ["lines", "Lines across"]]} onChange={field("guides")} />
             {s.guides !== "lines" && (
-              <CheckRow checked={s.marginMarks} onChange={(e) => field("marginMarks")(e.target.checked)}>
+              <CheckRow
+                checked={s.marginMarks}
+                onChange={(e) => field("marginMarks")(e.target.checked)}
+                hint="Cut-line ticks in the white margin outside the black border."
+              >
                 Marks in the margin
               </CheckRow>
             )}
@@ -951,6 +999,18 @@ export function LayoutPanel({
               <Num label="Backs down" value={s.backOffsetY} onChange={field("backOffsetY")} min={-50} max={50} step={0.1} />
             </div>
             <Num label="Turn the backs (clockwise)" value={s.backRotate} onChange={field("backRotate")} min={-3} max={3} step={0.05} unit="°" />
+            <CheckRow
+              checked={s.guidesOnBacks && (s.marginMarks || s.guides !== "none")}
+              onChange={(e) =>
+                set(
+                  (x) => (e.target.checked ? { ...x, guidesOnBacks: true, marginMarks: true } : { ...x, guidesOnBacks: false }),
+                  "guidesOnBacks",
+                )
+              }
+              hint="Draws cut-line ticks in the white margin outside the black border on every back sheet."
+            >
+              Print cut guides outside the black border on backs
+            </CheckRow>
             <ProfileCalibration settings={s} onToggle={field("calibrationCorrected")} onApply={(next) => set((x) => ({ ...x, ...next }))} />
             <hr className="pp-rule" />
             <Segmented

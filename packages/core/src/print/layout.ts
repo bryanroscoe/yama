@@ -1,9 +1,12 @@
 // Where every card goes on a sheet, and the cut guides and registration marks around them. All
 // lengths are millimetres, measured from the page's top left corner.
 import {
+  activeRegistrationLength,
   clampedRegLength,
+  cutBorderProblem,
   cutRadius,
   cutTrims,
+  SCM_BLEED,
   SCM_BORDERLESS_INSET,
   SCM_CLEAR_KEEP,
   SCM_CLEAR_ZONE,
@@ -359,15 +362,21 @@ export function clipLines(lines: Line[], keepOut: Rect[], half: number): Line[] 
   return out;
 }
 
-/** The cut guides on a side, clear of the cards, the registration marks and `note` (the feed note's box, when the front says it). */
-export function guideLines(g: Grid, s: PrintSettings, slots: number[], side: "front" | "back", note?: Rect): Line[] {
+/** The cut guides on a side, clear of the cards, the registration marks and any avoid boxes (feed note, margin label). */
+export function guideLines(g: Grid, s: PrintSettings, slots: number[], side: "front" | "back", avoid?: Rect | Rect[]): Line[] {
   if (side === "back" && !s.guidesOnBacks) return [];
   // Silhouette Card Maker's fronts carry nothing but the cards and its marks: the machine could
   // take a guide for a mark, and a Cameo 5 Alpha's scan bands run the sheet's whole width.
-  if (side === "front" && s.registration === "scm") return [];
+  // Custom Silhouette layouts with `guides: "none"` and corner clearing keep fronts clean too.
+  if (side === "front" && (s.registration === "scm" || (s.registration === "silhouette" && s.scmClearCorners && s.guides === "none"))) return [];
+  const avoidBoxes = !avoid ? [] : Array.isArray(avoid) ? avoid : [avoid];
+  const frontKeepOut =
+    side === "front"
+      ? [...registrationMarks(g, s).clear, ...(s.registration === "silhouette" ? (cornerClearing(g, s)?.zones ?? []) : [])]
+      : [];
   return clipLines(
     rawGuides(g, s, slots, side),
-    [...slots.map((i) => trimOf(cellOf(g, s, i, side), s)), ...(side === "front" ? registrationMarks(g, s).clear : []), ...(note ? [note] : [])],
+    [...slots.map((i) => trimOf(cellOf(g, s, i, side), s)), ...frontKeepOut, ...avoidBoxes],
     (s.guideWidth * PT) / 2,
   );
 }
@@ -386,6 +395,24 @@ const signedBack = (v: number, places: number) => (v < 0 ? "-" : "") + Math.abs(
 /** The back alignment settings a sheet was printed with, as the Backs tab names them (ASCII `-` for PDF Helvetica). */
 export const backSettingsWords = (s: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">) =>
   `Turn the backs ${signedBack(s.backRotate, 2)}°, Backs right ${signedBack(s.backOffsetX, 2)} mm, Backs down ${signedBack(s.backOffsetY, 2)} mm`;
+
+/** Active offsets printed in a sheet's margin label (ASCII `-` for PDF Helvetica), or "" when all are 0. */
+export function sheetOffsetsWords(
+  s: Pick<PrintSettings, "offsetX" | "offsetY" | "backRotate" | "backOffsetX" | "backOffsetY" | "cutShiftX" | "cutShiftY">,
+  side: "front" | "back",
+): string {
+  const parts: string[] = [];
+  if (side === "back" && (s.backRotate !== 0 || s.backOffsetX !== 0 || s.backOffsetY !== 0)) {
+    parts.push(backSettingsWords(s));
+  }
+  if (s.offsetX !== 0 || s.offsetY !== 0) {
+    parts.push(`Grid right ${signedBack(s.offsetX, 2)} mm, down ${signedBack(s.offsetY, 2)} mm`);
+  }
+  if (s.cutShiftX !== 0 || s.cutShiftY !== 0) {
+    parts.push(`Cut offset right ${signedBack(s.cutShiftX, 2)} mm, down ${signedBack(s.cutShiftY, 2)} mm`);
+  }
+  return parts.join(", ");
+}
 
 /** Standard PDF Type 1 Helvetica AFM glyph widths (1/1000 em) for printable ASCII (32..126). */
 const HELVETICA_ASCII = [
@@ -614,8 +641,9 @@ function rawGuides(g: Grid, s: PrintSettings, slots: number[], side: "front" | "
   // The columns' and rows' cut lines on this side.
   const xs = [...new Set(trims.flatMap((t) => [t.x, t.x + t.w]).map((v) => Math.round(v * 1000) / 1000))].sort((a, b) => a - b);
   const ys = [...new Set(trims.flatMap((t) => [t.y, t.y + t.h]).map((v) => Math.round(v * 1000) / 1000))].sort((a, b) => a - b);
-  // The margin ticks stay clear of all the printing, the backs' outer bleed included.
-  const printed = cells.map((_, i) => printedArea(g, s, i, side, s.bleed));
+  // The margin ticks stay clear of all the printing on this sheet, the backs' outer bleed included.
+  const filled = new Set(slots);
+  const printed = slots.map((i) => printedArea(g, s, i, side, s.bleed, filled));
   const left = Math.min(...printed.map((c) => c.x));
   const right = Math.max(...printed.map((c) => c.x + c.w));
   const top = Math.min(...printed.map((c) => c.y));
@@ -901,6 +929,113 @@ export function layoutWarnings(g: Grid, s: PrintSettings): string[] {
     );
   }
   return out;
+}
+
+/** Printed front-sheet margins (mm from each paper edge to the nearest card's printed bleed). */
+export function sheetMargins(g: Grid, s: PrintSettings, slots?: number[]): { left: number; right: number; top: number; bottom: number } | null {
+  if (g.problem || !g.perPage) return null;
+  const skip = new Set(s.skip);
+  const used = slots?.length ? slots : Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !skip.has(i));
+  const active = used.length ? used : Array.from({ length: g.perPage }, (_, i) => i);
+  const areas = active.map((i) => printedArea(g, s, i, "front", s.bleed));
+  const round = (v: number) => Math.round(v * 10) / 10;
+  return {
+    left: round(Math.min(...areas.map((a) => a.x))),
+    right: round(g.pageW - Math.max(...areas.map((a) => a.x + a.w))),
+    top: round(Math.min(...areas.map((a) => a.y))),
+    bottom: round(g.pageH - Math.max(...areas.map((a) => a.y + a.h))),
+  };
+}
+
+/**
+ * Shift the card grid as close to a leading paper edge (`"top"`, `"left"`, or `"right"`) as safely
+ * fits without crossing Silhouette registration marks, cut borders, or the printer's unprintable
+ * 3.5 mm margin (and keeping backs inside the sheet). When shifting an SCM layout, converts it to
+ * custom Silhouette marks with the same 10 mm inset, arm length, corner clearing and `.studio3`
+ * compatibility so moving off-centre never triggers upstream SCM-template warnings.
+ */
+export function leadingEdgeShift(s: PrintSettings, edge: "top" | "left" | "right"): PrintSettings {
+  const base: PrintSettings =
+    s.registration === "scm" && !s.scmBorderless
+      ? {
+          ...s,
+          registration: "silhouette",
+          registrationInset: SCM_INSET,
+          registrationLength: activeRegistrationLength(s),
+          roundCorners: true,
+          scmClearCorners: true,
+          marginMarks: true,
+          guidesOnBacks: true,
+        }
+      : { ...s };
+  const g0 = grid(base);
+  if (g0.problem || !g0.perPage) return base;
+  const skip = new Set(base.skip);
+  const used = Array.from({ length: g0.perPage }, (_, i) => i).filter((i) => !skip.has(i));
+  if (!used.length) return base;
+  const borderless = base.registration === "scm" && base.scmBorderless;
+  const minEdge = borderless ? 0 : 3.5;
+  const axis: "offsetX" | "offsetY" = edge === "top" ? "offsetY" : "offsetX";
+  const dir = edge === "right" ? 1 : -1;
+  const safe = (cand: PrintSettings): boolean => {
+    const cg = grid(cand);
+    if (cg.problem || cg.backProblem) return false;
+    const m = sheetMargins(cg, cand, used);
+    if (!m || m[edge] < minEdge - 0.01) return false;
+    if (layoutWarnings(cg, cand).length > 0) return false;
+    const { pageW, pageH, trims } = sheetTrims(cand, used);
+    if (cutBorderProblem(pageW, pageH, cutTrims(trims, cand), cand)) return false;
+    return true;
+  };
+  let best: PrintSettings | null = safe({ ...base, [axis]: 0 }) ? { ...base, [axis]: 0 } : null;
+  for (let mag = 0.5; mag <= 80; mag += 0.5) {
+    const cand: PrintSettings = { ...base, [axis]: dir * mag };
+    if (safe(cand)) best = cand;
+    else if (best) break;
+  }
+  return best ?? base;
+}
+
+/**
+ * Portrait 3 × 2 leading-edge preset for avoiding trailing-edge roller/smudge zones while keeping
+ * full Silhouette Studio `.studio3` compatibility (about 80 mm clear tail on US Letter).
+ */
+export function leadingEdgePortraitPreset(s: PrintSettings): PrintSettings {
+  const fromScm = s.registration === "scm";
+  const bleed = fromScm ? SCM_BLEED : Math.min(s.bleed, 1);
+  const probe: PrintSettings = {
+    ...s,
+    landscape: false,
+    columns: null,
+    rows: null,
+    bleed,
+    gapX: 0,
+    gapY: 0,
+    offsetX: 0,
+    offsetY: 0,
+    skip: [],
+  };
+  const fit = grid(probe);
+  const cols = Math.max(1, Math.min(3, fit.cols));
+  const rows = Math.max(1, Math.min(2, fit.rows));
+  const base: PrintSettings = {
+    ...probe,
+    columns: cols,
+    rows,
+    guides: s.registration === "none" ? s.guides : "none",
+    marginMarks: true,
+    guidesOnBacks: true,
+    ...(fromScm
+      ? {
+          registration: "silhouette" as const,
+          registrationInset: SCM_INSET,
+          registrationLength: activeRegistrationLength(s),
+          roundCorners: true,
+          scmClearCorners: true,
+        }
+      : {}),
+  };
+  return leadingEdgeShift(base, "top");
 }
 
 const n = (v: number) => (Math.round(v * 1000) / 1000).toString();

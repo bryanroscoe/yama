@@ -3,7 +3,6 @@
 // guides and registration marks on top.
 import {
   backFaceBeside,
-  backSettingsWords,
   cellOf,
   clipLines,
   cornerClearing,
@@ -17,6 +16,7 @@ import {
   printedArea,
   printedAreasOnPaper,
   registrationMarks,
+  sheetOffsetsWords,
   sheetTrims,
   trimOf,
   turnedBox,
@@ -294,10 +294,10 @@ function cardOps(g: Grid, s: PrintSettings, placed: Placed[], side: "front" | "b
   return ops;
 }
 
-function guideOps(g: Grid, s: PrintSettings, slots: number[], side: "front" | "back", note?: Rect): PdfOp[] {
+function guideOps(g: Grid, s: PrintSettings, slots: number[], side: "front" | "back", avoid?: Rect | Rect[]): PdfOp[] {
   const color = rgb(s.guideColor);
   const dash = s.guideStyle === "dashed" ? [3, 2] : undefined;
-  return guideLines(g, s, slots, side, note).map((l) => ({
+  return guideLines(g, s, slots, side, avoid).map((l) => ({
     op: "line" as const,
     x1: pt(l.x1),
     y1: pt(g.pageH - l.y1),
@@ -462,6 +462,18 @@ export function noteOps(g: Grid, s: PrintSettings, text: string, side: "front" |
   return t ? [said, arrow(mid - w / 2 - gap), arrow(mid + w / 2 + gap)] : [said];
 }
 
+/** Bounding box (mm from page top-left, padded 1 mm) of a placed margin label text op. */
+function labelTextBox(g: Grid, op: Extract<PdfOp, { op: "text" }>): Rect {
+  const w = helveticaWidth(op.text, op.size);
+  const h = (op.size * 25.4) / 72;
+  const x = (op.x * 25.4) / 72;
+  const y = g.pageH - (op.y * 25.4) / 72;
+  const pad = 1;
+  if (op.up) return { x: x - h - pad, y: y - w - pad, w: h + 2 * pad, h: w + 2 * pad };
+  if (op.down) return { x: x - pad, y: y - pad, w: h + 2 * pad, h: w + 2 * pad };
+  return { x: x - pad, y: y - h - pad, w: w + 2 * pad, h: h + 2 * pad };
+}
+
 /**
  * The margin text and arrows drawn on one side of a sheet (label + turn-over feed note), in the
  * PDF's pre-wrap coordinates. Shared by `sheetPages` and the on-screen `SheetPreview`, so the
@@ -472,7 +484,7 @@ export function sheetChrome(
   placed: Placed[],
   side: "front" | "back",
   opts: { sheet: number; total: number; mode: PrintMode; backPage?: number; frontPage?: number; made?: string; pairSplitBacks?: SplitBackPairing },
-): { label: PdfOp[]; note: PdfOp[]; noteBox?: Rect } {
+): { label: PdfOp[]; labelBox?: Rect; note: PdfOp[]; noteBox?: Rect } {
   const s = p.settings;
   const g = grid(s);
   const found = s.registration === "scm" ? scmFor(s) : null;
@@ -480,12 +492,13 @@ export function sheetChrome(
   const sheetWords = `sheet ${opts.sheet + 1} of ${Math.max(1, opts.total)}`;
   const twoSidedTag = s.dfcOwnSheet && placed.length > 0 && placed.every((pl) => isTwoSidedDfc(pl, s));
   const sideLabel = side === "front" ? (twoSidedTag ? "fronts (two-sided)" : "fronts") : twoSidedTag ? "backs (two-sided)" : "backs";
-  const hasBackAdjust = side === "back" && (s.backRotate !== 0 || s.backOffsetX !== 0 || s.backOffsetY !== 0);
-  // When back alignment settings are active, lead the back label with them so a long project title
-  // truncates before the settings and any cut sheet can be matched to what printed it.
+  const offsets = sheetOffsetsWords(s, side);
+  // When any offset (grid shift, cut offset, or back alignment) is active, lead the sheet's label
+  // with it so a long project title truncates before the offsets and any printed sheet records
+  // exactly what produced it.
   const labelText = (
-    hasBackAdjust
-      ? [backSettingsWords(s), sheetWords, sideLabel, opts.made, p.name]
+    offsets
+      ? [offsets, sheetWords, sideLabel, opts.made, p.name]
       : [p.name, opts.made, sheetWords, sideLabel, layout]
   )
     .filter(Boolean)
@@ -506,7 +519,9 @@ export function sheetChrome(
   const note = fn && noteText ? noteOps(g, s, noteText, side) : [];
   const noteBox = note.length ? fn!.box : undefined;
   const label = labelOps(g, s, labelText, side, note.length ? fn!.edge : undefined, noteBox);
-  return { label, note, noteBox };
+  const firstLabel = label.find((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text");
+  const labelBox = firstLabel ? labelTextBox(g, firstLabel) : undefined;
+  return { label, labelBox, note, noteBox };
 }
 
 /**
@@ -535,12 +550,13 @@ export function sheetPages(
     const sheet = numbers[n] ?? n;
     if (mode !== "backs") {
       const chrome = sheetChrome(p, placed, "front", { sheet, total: all.length, mode, backPage: out.length + 2, made, pairSplitBacks: opts?.pairSplitBacks });
+      const frontAvoid = [chrome.noteBox, chrome.labelBox].filter((r): r is Rect => !!r);
       out.push({
         ...size,
         ops: [
           ...cardOps(g, s, placed, "front", (pl) => pictureAt(p, pl, "front", opts), prepared),
           ...clearOps(g, s),
-          ...guideOps(g, s, slots, "front", chrome.noteBox),
+          ...guideOps(g, s, slots, "front", frontAvoid),
           ...markOps(g, s),
           ...chrome.label,
           ...chrome.note,
@@ -549,12 +565,13 @@ export function sheetPages(
     }
     if (mode !== "fronts") {
       const chrome = sheetChrome(p, placed, "back", { sheet, total: all.length, mode, frontPage: out.length, made, pairSplitBacks: opts?.pairSplitBacks });
-      const backNoteClip = chrome.noteBox && s.backRotate ? turnedBox(chrome.noteBox, { x: g.pageW / 2, y: g.pageH / 2 }, -s.backRotate) : chrome.noteBox;
+      const rawAvoid = [chrome.noteBox, chrome.labelBox].filter((r): r is Rect => !!r);
+      const backAvoid = s.backRotate ? rawAvoid.map((r) => turnedBox(r, { x: g.pageW / 2, y: g.pageH / 2 }, -s.backRotate)) : rawAvoid;
       out.push({
         ...size,
         ops: [
           ...cardOps(g, s, placed, "back", (pl) => pictureAt(p, pl, "back", opts), prepared),
-          ...guideOps(g, s, slots, "back", backNoteClip),
+          ...guideOps(g, s, slots, "back", backAvoid),
           ...chrome.label,
           ...chrome.note,
         ],
@@ -712,9 +729,11 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string):
   }
 
   ops.push(...markOps(g, s));
+  const gridOffset = sheetOffsetsWords({ ...s, cutShiftX: 0, cutShiftY: 0 }, "front");
   const labelText = [
     "Cut test sheet",
     s.cutShiftX || s.cutShiftY ? `saved offset ${s.cutShiftX >= 0 ? "+" : ""}${s.cutShiftX}R ${s.cutShiftY >= 0 ? "+" : ""}${s.cutShiftY}D mm (add remaining shift)` : null,
+    gridOffset,
     made,
   ]
     .filter(Boolean)
