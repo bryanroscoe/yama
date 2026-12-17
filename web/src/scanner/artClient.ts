@@ -26,6 +26,8 @@ export interface BundleInfo {
    * hash; absent while there are none, and from servers before 10 Dec 2026.
    */
   mpc_backs?: { url: string; bytes: number; rows: number } | null;
+  /** Global MPC Fill fallback `.ympc` vector gallery (mpcGallery.ts), absent while not built. */
+  mpc_gallery?: { url: string; bytes: number; sha256?: string | null; rows: number } | null;
 }
 
 /** An art query model's file, as the worker loads it, and for a v2 model its gallery, calibration and accurate tier. */
@@ -67,6 +69,8 @@ export type ArtWorkerRequest =
   | { type: "sample"; id: number; count: number }
   /** The person's own MPC images (`GET /api/scan/mpc-supplement`, mpc.ts), or null for none. */
   | { type: "mpc"; personal: unknown }
+  /** Enable or disable lazy fetching & search of the global MPC Fill gallery (Proxy finish only). */
+  | { type: "global-mpc"; on: boolean }
   /** `quad`: the card's corners in this frame, from a `locate` of it: the finder isn't run again. */
   | { type: "identify"; id: number; width: number; height: number; buffer: ArrayBuffer; quad?: Quad | null }
   /** The card finder alone (the placement gate, gate.ts); with `handed`, the card is described at corners found elsewhere. */
@@ -179,6 +183,8 @@ export interface ArtRecognizer {
   accelNow?(): WebAccel;
   /** Hear each change of `accelNow`; returns how to stop hearing. */
   onAccel?(listener: (a: WebAccel) => void): () => void;
+  /** Toggle global MPC Fill fallback gallery (.ympc): fetched & searched only when Proxy finish is active. */
+  setGlobalMpc?(on: boolean): void;
 }
 
 /** What kept photos and diagnostics say ran when the scanner read text only, with no art model. */
@@ -835,6 +841,9 @@ async function startRecognizer(
         pooling.set(id, resolve);
         worker.postMessage({ type: "pool", id, keys } satisfies ArtWorkerRequest);
       });
+    },
+    setGlobalMpc(on) {
+      if (!disposed && !workerFailed) worker.postMessage({ type: "global-mpc", on } satisfies ArtWorkerRequest);
     },
     dispose() {
       disposed = true;

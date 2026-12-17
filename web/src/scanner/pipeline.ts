@@ -32,6 +32,8 @@ export const RIGHT_COLLECTOR_REGION: CardRegion = { x0: 0.38, y0: 0.88, x1: 0.99
 export const NAME_REGION: CardRegion = { x0: 0.05, y0: 0.03, x1: 0.8, y1: 0.125 };
 /** Tighter title crop, tried when the first read matched nothing (busy old frames). */
 export const ALT_NAME_REGION: CardRegion = { x0: 0.07, y0: 0.04, x1: 0.72, y1: 0.11 };
+/** Official-name bar directly under the title on Godzilla / Universes Beyond / custom reskin cards. */
+export const NICKNAME_REGION: CardRegion = { x0: 0.07, y0: 0.105, x1: 0.85, y1: 0.168 };
 
 /** Pixels per card height at which each crop is sampled for OCR. */
 const COLLECTOR_DENSITY = 2400;
@@ -53,6 +55,8 @@ export interface ScanOptions {
   refine?: boolean;
   /** Retry upside down when nothing sure was found. Default true. */
   tryUpsideDown?: boolean;
+  /** Skip collector-line OCR (deck checks and proxy scans ignore collector lines). Default false. */
+  skipCollector?: boolean;
 }
 
 const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
@@ -223,30 +227,46 @@ export async function* readCollectorLines(
 
 /**
  * The title of a card whose quad is known: the usual title cut, then the tighter one, each read as
- * one line. For telling cards apart when the art isn't sure (fuse.ts).
+ * one line. With `opts.isDone`, also tries the Godzilla/UB nickname bar and, when upright reads
+ * fail to match cleanly (e.g. an upside-down proxy without a copyright line), flips the quad 180°
+ * and tries the other end. For telling cards apart when the art isn't sure (fuse.ts).
  */
-export async function readTitles(frame: RgbaImage, quad: Quad, ocr: OcrEngine): Promise<string[]> {
+export async function readTitles(
+  frame: RgbaImage,
+  quad: Quad,
+  ocr: OcrEngine,
+  opts?: { isDone?: (texts: readonly string[]) => boolean; extended?: boolean },
+): Promise<string[]> {
   const gray = toGray(frame);
   const q = refineQuad(gray, quad) ?? quad;
-  const read = async (at: Quad) => {
-    const out: string[] = [];
-    for (const r of [NAME_REGION, ALT_NAME_REGION]) out.push((await ocr.read(crop(gray, at, r, NAME_DENSITY, true), { mode: "line" })).text);
-    return out;
-  };
+  const one = (at: Quad, r: CardRegion) => ocr.read(crop(gray, at, r, NAME_DENSITY, true), { mode: "line" }).then((x) => x.text);
+  const read = async (at: Quad) => [await one(at, NAME_REGION), await one(at, ALT_NAME_REGION)];
+  const flipped: Quad = [q[2], q[3], q[0], q[1]];
   const out = await read(q);
-  // A crop read the card's legal line ("© 2026 Wizards of the Coast"), printed at the bottom:
-  // the card was cut upside down, so its title is at the other end (Bryan, 23 Nov 2026: a
-  // Sunpetal Grove and a foil Forest, both cut upside down, read only that line for a minute and
-  // more until the name close-up). Read it there.
-  if (out.some(legalLine)) return read([q[2], q[3], q[0], q[1]]);
+  // A crop read the card's legal line ("© 2026 Wizards of the Coast", or a proxy's bottom footer),
+  // printed at the bottom: the card was cut upside down, so its title is at the other end.
+  if (out.some(legalLine)) {
+    const f = await read(flipped);
+    if (opts?.extended !== false && opts?.isDone && !opts.isDone(f)) f.push(await one(flipped, NICKNAME_REGION));
+    return f;
+  }
+  if (opts?.extended === false || !opts?.isDone || opts.isDone(out)) return out;
+  out.push(await one(q, NICKNAME_REGION));
+  if (opts.isDone(out)) return out;
+  for (const r of [NAME_REGION, ALT_NAME_REGION, NICKNAME_REGION]) {
+    out.push(await one(flipped, r));
+    if (opts.isDone(out)) return out;
+  }
   return out;
 }
 
 /**
- * Whether a read is a card's legal line: its copyright year with "Wizards" or "Coast" (never a
- * card's name: "Wizards of Thay" and the Un-cards that name Wizards of the Coast have no year).
+ * Whether a read is a card's legal line or proxy footer: its copyright year with "Wizards" or "Coast",
+ * or a proxy footer phrase (never a card's name: "Wizards of Thay" and Un-cards have no year).
  */
-export const legalLine = (text: string): boolean => /(?:19|20)\d\d/.test(text) && /w\s*[il1]?\s*z\s*a\s*r\s*d|c\s*o\s*a\s*s/i.test(text);
+export const legalLine = (text: string): boolean =>
+  (/(?:19|20)\d\d/.test(text) && /w\s*[il1]?\s*z\s*a\s*r\s*d|c\s*o\s*a\s*s/i.test(text)) ||
+  /\b(?:not\s*for\s*sale|mpc\s*proxy|make\s*playing\s*cards)\b/i.test(text);
 
 /**
  * OCR of a close-up: the person holds the camera close to the collector line or the title and
@@ -304,19 +324,22 @@ export async function scanFrame(frame: RgbaImage, opts: ScanOptions): Promise<Sc
 
   const attempt = async (q: Quad): Promise<Attempt> => {
     const a = now();
-    const collectorP = opts.ocr.read(crop(gray, q, COLLECTOR_REGION, COLLECTOR_DENSITY, false), { mode: "block", whitelist: COLLECTOR_WHITELIST });
+    const collectorP = opts.skipCollector
+      ? Promise.resolve<OcrResult>({ text: "", confidence: 0 })
+      : opts.ocr.read(crop(gray, q, COLLECTOR_REGION, COLLECTOR_DENSITY, false), { mode: "block", whitelist: COLLECTOR_WHITELIST });
     const nameP = opts.ocr.read(crop(gray, q, NAME_REGION, NAME_DENSITY, true), { mode: "line" });
     const collector = await collectorP;
     const b = now();
     let name = await nameP;
     nameMs += now() - b;
-    collectorMs += b - a;
+    if (!opts.skipCollector) collectorMs += b - a;
     let m = now();
     let candidates = await decide(collector.text, name.text, opts);
     matchMs += now() - m;
-    if ((candidates[0]?.confidence ?? 0) < SURE) {
+    for (const region of [ALT_NAME_REGION, NICKNAME_REGION]) {
+      if ((candidates[0]?.confidence ?? 0) >= SURE) break;
       const c = now();
-      const alt = await opts.ocr.read(crop(gray, q, ALT_NAME_REGION, NAME_DENSITY, true), { mode: "line" });
+      const alt = await opts.ocr.read(crop(gray, q, region, NAME_DENSITY, true), { mode: "line" });
       nameMs += now() - c;
       m = now();
       const altCandidates = await decide(collector.text, alt.text, opts);

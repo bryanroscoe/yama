@@ -30,6 +30,15 @@ vi.mock("./scanCache", () => ({
       const { ygv2 } = await import("./galleryV2.fixture");
       return ygv2([["a", "Sol Ring", "ecc", "57", "ill-a", "normal", 1]], [[1, 0, 0, 0]], [0]);
     }
+    if (url.endsWith(".ympc")) {
+      const { buildYmpcFixture } = await import("./mpcGallery.fixture");
+      return buildYmpcFixture({
+        model: "v/embed",
+        dim: 4,
+        cards: [["Savannah", "sav1", "3ed", "285"]],
+        blocks: [{ frame: 0, centroids: [[1, 0, 0, 0]], rowsPerCluster: [[{ cardIdx: 0, vec: [1, 0, 0, 0] }]] }],
+      });
+    }
     return new TextEncoder().encode(url.endsWith("/arts") ? JSON.stringify({ columns: ["id", "name"], rows: [] }) : "graph");
   },
 }));
@@ -51,6 +60,8 @@ let gpuCompiles = true;
 let switchFails = false;
 /** Optional barrier held while validating the switched model, to test concurrent `accel` queries. */
 let validateGate: Promise<void> | null = null;
+/** Last `setMpc` call received by the mocked recognizer. */
+let lastMpc: unknown = null;
 /** Barrier and invocation counters for serialized recognizer calls in worker tests. */
 let identifyGate: Promise<void> | null = null;
 let matchAtGate: Promise<void> | null = null;
@@ -101,7 +112,9 @@ vi.mock("./recognizer", async (importOriginal) => ({
         }
       },
       // (The MPC images the worker hands it: mpc.ts.)
-      setMpc() {},
+      setMpc(sets: unknown) {
+        lastMpc = sets;
+      },
       reset() {
         activeCalls += 1;
         maxActive = Math.max(maxActive, activeCalls);
@@ -150,6 +163,7 @@ beforeEach(async () => {
   events.length = 0;
   failUrls.clear();
   seenSha.clear();
+  lastMpc = null;
   vi.stubGlobal("caches", { open: async () => ({ keys: async () => [], delete: async () => true }) });
   vi.spyOn(self, "postMessage").mockImplementation(((m: ArtWorkerReply) => void posted.push(m)) as never);
   vi.resetModules();
@@ -258,5 +272,29 @@ describe("a model switched in Scan settings", () => {
     await Promise.all([p1, p2]);
     expect(maxActive).toBe(1);
     expect(events).toEqual(["match-at:start", "match-at:end", "identify:start", "identify:end"]);
+  });
+
+  it("lazily fetches and attaches mpc_gallery only when Proxy mode enables global-mpc", async () => {
+    posted.length = 0;
+    lastMpc = null;
+    await send({
+      type: "load",
+      info: { ...info, mpc_gallery: { url: "/b/mpc-gallery-0123456789abcdef.ympc", bytes: 100, sha256: "f".repeat(64), rows: 1 } },
+      base: "https://yama.test",
+      embed: { url: "/b/embed", bytes: 1 },
+      detector: { url: "/b/detector", bytes: 1 },
+    });
+    expect(posted.find((m) => m.type === "ready")).toBeDefined();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(seenSha.has("https://yama.test/b/mpc-gallery-0123456789abcdef.ympc")).toBe(false);
+    expect((lastMpc as { global?: unknown } | null)?.global).toBeUndefined();
+
+    await send({ type: "global-mpc", on: true });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(seenSha.get("https://yama.test/b/mpc-gallery-0123456789abcdef.ympc")).toBe("f".repeat(64));
+    expect(lastMpc).toMatchObject({ global: { count: 1, model: "v/embed" } });
+
+    await send({ type: "global-mpc", on: false });
+    expect(lastMpc).toEqual({ global: null });
   });
 });

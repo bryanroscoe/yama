@@ -22,6 +22,7 @@ import {
   saveCustomCard,
 } from "./customApi";
 import { newLineId } from "./fill";
+import { syncCustomCardsToScanner, syncOneCustomCard } from "./customScanSync";
 import { PrintImage } from "./PrintImage";
 import "./print.css";
 
@@ -36,6 +37,7 @@ export function CustomCards() {
   const [deleting, setDeleting] = useState<CustomCard | null>(null);
   const [busyNote, setBusyNote] = useState<string | null>(null);
   const [actionError, setActionError] = useState<unknown>(null);
+  const [syncing, setSyncing] = useState(false);
   const packInput = useRef<HTMLInputElement>(null);
 
   const remove = useMutation({
@@ -53,8 +55,9 @@ export function CustomCards() {
       const copyId = newLineId();
       return saveCustomCard(copyId, { ...card.spec, name: `${card.spec.name} (copy)` }, 0);
     },
-    onSuccess: () => {
+    onSuccess: (saved) => {
       void qc.invalidateQueries({ queryKey: customCardsKey });
+      void syncOneCustomCard(saved);
     },
   });
 
@@ -111,6 +114,9 @@ export function CustomCards() {
         `loaded ${res.artLoaded} artwork ${res.artLoaded === 1 ? "file" : "files"}`,
       ].filter(Boolean);
       setBusyNote(`${parts.join(", ")}${res.missingArt ? ` (${res.missingArt} art files not in the pack)` : ""}.`);
+      if (res.cards.length > 0) {
+        void syncCustomCardsToScanner(res.cards).catch((e) => console.warn("Couldn't sync imported custom cards to scanner", e));
+      }
     } catch (e) {
       qc.removeQueries({ queryKey: customCardDetailPrefix });
       void qc.invalidateQueries({ queryKey: customCardsKey });
@@ -133,6 +139,27 @@ export function CustomCards() {
     } catch (e) {
       setBusyNote(null);
       setActionError(e);
+    }
+  };
+
+  const handleSyncScanner = async () => {
+    if (!shown.length || syncing) return;
+    setActionError(null);
+    setSyncing(true);
+    setBusyNote(`Syncing ${shown.length} custom ${shown.length === 1 ? "card" : "cards"} to scanner…`);
+    try {
+      const res = await syncCustomCardsToScanner(shown, {
+        onProgress: (done, total) => setBusyNote(`Syncing to scanner (${done}/${total})…`),
+      });
+      const notes = [`Synced ${res.synced} ${res.synced === 1 ? "card" : "cards"} to scanner`];
+      if (res.skipped) notes.push(`${res.skipped} skipped`);
+      if (res.failed) notes.push(`${res.failed} failed`);
+      setBusyNote(`${notes.join(", ")}.`);
+    } catch (e) {
+      setBusyNote(null);
+      setActionError(e);
+    } finally {
+      setSyncing(false);
     }
   };
 
@@ -164,6 +191,11 @@ export function CustomCards() {
             <Button variant="outline" size="small" onClick={() => packInput.current?.click()}>
               Import pack
             </Button>
+            {shown.length > 0 && (
+              <Button variant="outline" size="small" disabled={syncing} onClick={() => void handleSyncScanner()}>
+                {syncing ? "Syncing…" : "Sync to scanner"}
+              </Button>
+            )}
             {shown.length > 0 && (
               <Button variant="outline" size="small" onClick={() => void handleExportPack()}>
                 Export pack

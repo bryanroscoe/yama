@@ -16,7 +16,8 @@ import { ART_SURE, artLead, LEAD_MARGIN, leads, PROXY_LEAD_FLOOR, sameCard } fro
 import { meanEmbedding, ViewMemory, viewsAgree } from "./views";
 import { cardThumb, frameSharpness } from "./gateFrame";
 import { fromBase64, galleryOf, readGallery, upTo, type Gallery } from "./gallery";
-import { mpcBackOf, mpcMatches, type MpcBackMatch, type MpcMeta, type MpcSet } from "./mpc";
+import { GLOBAL_MPC_FLOOR, GLOBAL_MPC_INDEX, mpcBackOf, mpcMatches, type MpcBackMatch, type MpcMeta, type MpcSet } from "./mpc";
+import { searchMpcGallery, type MpcGallery } from "./mpcGallery";
 import type { Point, Quad, RgbaImage } from "./types";
 import { textured } from "./accel";
 import { galleryOfV2, type GalleryV2 } from "./galleryV2";
@@ -206,11 +207,11 @@ export interface Recognizer {
    */
   setDetector(graph: Uint8Array): Promise<void>;
   /**
-   * The MPC proxies to know by their art (mpc.ts): the person's own faces (`cards`), matched beside
-   * the gallery, and card backs (`backs`), read as `Recognition.mpcBack`. Each given replaces the one
-   * before; null or none clears it.
+   * The MPC proxies to know by their art (mpc.ts, mpcGallery.ts): the person's own faces (`cards`),
+   * card backs (`backs`), and the global MPC Fill fallback gallery (`global`), searched only when
+   * primary recognition didn't settle. Each given replaces the one before; null clears it.
    */
-  setMpc(sets: { cards?: MpcSet | null; backs?: (MpcSet | null)[] }): void;
+  setMpc(sets: { cards?: MpcSet | null; backs?: (MpcSet | null)[]; global?: MpcGallery | null }): void;
   /** Numbers per vector of the bundle's gallery (null when its search graph can't be read): an MPC answer must match it. */
   readonly galleryDim?: number | null;
 }
@@ -618,9 +619,10 @@ export async function createRecognizer(
     console.warn("The set lock can't search this bundle", e);
   }
   let pool: number[] | null = null;
-  // The person's MPC faces and the card backs known by their art (setMpc).
+  // The person's MPC faces, card backs, and global MPC Fill fallback gallery (setMpc).
   let mpcCards: MpcSet | null = null;
   let mpcBacks: (MpcSet | null)[] = [];
+  let mpcGlobal: MpcGallery | null = null;
   const now = () => performance.now();
 
   // Each graph run's time, into the frame's own record (Recognition.timings.runs): passed down, so a
@@ -740,13 +742,38 @@ export async function createRecognizer(
       const personal = mpcMatches(mpcCards, vector, Math.max(indices.length, 1)).map((m) => ({ ...m, genuine: best }));
       return personal.length ? mergeTop(Math.max(indices.length, 1), merged, personal) : merged;
     };
+    const searchGlobal = (vector: Float32Array, current: ArtMatch[]): ArtMatch[] => {
+      if (!mpcGlobal || settles(current)) return current;
+      const t = now();
+      const topN = Math.max(current.length, 5);
+      const bestGenuine = current.filter((m) => !m.mpc).reduce((b, m) => Math.max(b, m.score), -1);
+      const globalHits = searchMpcGallery(mpcGlobal, vector, frameNames, topN)
+        .filter((h) => h.score >= GLOBAL_MPC_FLOOR)
+        .map((h): ArtMatch => ({
+          id: h.id,
+          name: h.name,
+          set: h.set,
+          number: h.number,
+          illustrationId: null,
+          layout: "normal",
+          printings: 1,
+          index: GLOBAL_MPC_INDEX + h.rowIndex,
+          score: h.score,
+          genuine: bestGenuine,
+          mpc: { driveId: "", kind: "card", name: h.name, source: "", tags: [], global: true },
+        }));
+      into.search.push(now() - t);
+      return globalHits.length ? mergeTop(topN, current, globalHits) : current;
+    };
+    const rankWithGlobal = async (embedding: unknown): Promise<ArtMatch[]> =>
+      searchGlobal((embedding as { data: Float32Array }).data, await rank(embedding));
     // The session and pool this frame runs with (setEmbed and setPool may change them meanwhile).
     // With the set lock every cut is embedded at once: the pool's best can be in any frame.
     const session = embed;
     const lockPool = pool;
     const baseCascade = lockPool ? null : stagesFor(session);
-    // Include any cut frames needed by loaded MPC faces/backs in stage 1 so an extended-art MPC proxy
-    // is still scored even when a modern/old gallery match would settle stage 1 on its own.
+    // Include any cut frames needed by loaded personal MPC faces/backs in stage 1 (never global
+    // .ympc frames, so regular cards pay 0 ms overhead on stage 1).
     const mpcCuts = [mpcCards, ...mpcBacks].flatMap((s) => s?.frameIndices ?? []);
     const cascade =
       baseCascade && mpcCuts.length > 0
@@ -769,9 +796,10 @@ export async function createRecognizer(
       cuts = frameNames.length;
     }
     const vector = (embedding as { data: Float32Array }).data;
+    out = searchGlobal(vector, out);
     const dims = (embedding as { dims?: readonly number[] }).dims;
     const shape = { rows: dims?.length === 2 ? dims[0]! : 1, dim: dims?.length === 2 ? dims[1]! : vector.length, dims: dims ?? [vector.length] };
-    if (!lockPool || !gallery) return { matches: out, cuts, vector, shape, rank };
+    if (!lockPool || !gallery) return { matches: out, cuts, vector, shape, rank: rankWithGlobal };
     const main = lockPool.filter((i) => i < bundleCount && !hidden.has(i));
     const local = lockPool.filter((i) => i >= bundleCount).map((i) => i - bundleCount);
     const pooled = mergeTop(
@@ -779,7 +807,7 @@ export async function createRecognizer(
       gallery.search(vector, main, POOL_TOP).flatMap(({ index, score }) => (arts[index] ? [{ ...arts[index]!, index, score }] : [])),
       fromExtra(vector, local, POOL_TOP),
     );
-    return { matches: out, pool: pooled, cuts, vector, shape, rank };
+    return { matches: out, pool: pooled, cuts, vector, shape, rank: rankWithGlobal };
   };
 
   /**
@@ -1052,8 +1080,11 @@ export async function createRecognizer(
       const dimNow = gallery?.dim ?? extra?.gallery.dim ?? null;
       const modelNow = extras.mpcModel ?? null;
       const fits = (set: MpcSet | null | undefined): set is MpcSet => !!set && dimNow != null && modelNow != null && set.gallery.dim === dimNow && set.model === modelNow;
+      const fitsGlobal = (g: MpcGallery | null | undefined): g is MpcGallery =>
+        !!g && dimNow != null && modelNow != null && g.dim === dimNow && g.model === modelNow;
       if (sets.cards !== undefined) mpcCards = fits(sets.cards) ? sets.cards : null;
       if (sets.backs !== undefined) mpcBacks = sets.backs.filter(fits);
+      if (sets.global !== undefined) mpcGlobal = fitsGlobal(sets.global) ? sets.global : null;
       // Views averaged with other rows known are another search's.
       views.clear();
     },

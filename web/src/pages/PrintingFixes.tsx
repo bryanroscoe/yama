@@ -40,7 +40,7 @@ export const refreshCollection = (qc: ReturnType<typeof useQueryClient>) =>
  * price): that's a guess, and the card counts by name.
  */
 export function scannedPrinting(card: ScanCandidate): ScannedPrinting | undefined {
-  if (!card.scryfall_id || !card.set || !card.number || card.byPrice) return undefined;
+  if (!card.scryfall_id || !card.set || !card.number || card.byPrice || card.inferredPrinting) return undefined;
   return { scryfall_id: card.scryfall_id, set: card.set, number: card.number, ...(card.finishes?.length ? { finishes: card.finishes } : {}) };
 }
 

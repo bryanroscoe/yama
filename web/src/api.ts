@@ -135,6 +135,10 @@ export function setSignedInAccount(id: string | null) {
   signedIn = id;
 }
 
+export function signedInAccount(): string | null | undefined {
+  return signedIn;
+}
+
 /** Whether `userId`'s own work may be sent now: that account is the one signed in (or the session hasn't said yet). */
 export function isSignedInAs(userId: string): boolean {
   return signedIn === undefined || signedIn === userId;

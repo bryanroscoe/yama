@@ -7,9 +7,9 @@ import { applyH, cropToTextBand, prepareText, rectQuad, squareToQuad, warpRegion
 import { cutBox, LINE_PART, partQuad } from "./cameraSource";
 import { refineQuad } from "./locate";
 import { parseCollector, setVariants } from "./parse";
-import { decide } from "./pipeline";
+import { decide, scanFrame } from "./pipeline";
 import { pickPrinting } from "./pick";
-import type { CatalogPrinting, Gray, Quad, ScanCatalog } from "./types";
+import type { CatalogPrinting, Gray, OcrEngine, Quad, ScanCatalog } from "./types";
 
 const SETS = new Set(["mom", "m19", "m15", "dmu", "blb", "sta", "ecc", "rtr", "mkm"]);
 const hasSet = (c: string) => SETS.has(c);
@@ -49,7 +49,20 @@ describe("parseCollector", () => {
 });
 
 describe("names", () => {
-  const index = new NameIndex(["War Historian", "Novice Knight", "Sheoldred, the Apocalypse", "Sol Ring", "Opt", "Invasion of Tolvada", "Charge"]);
+  const index = new NameIndex([
+    "War Historian",
+    "Novice Knight",
+    "Sheoldred, the Apocalypse",
+    "Sol Ring",
+    "Opt",
+    "Invasion of Tolvada",
+    "Charge",
+    "Plains",
+    "Forest",
+    "Snow-Covered Plains",
+    "Savannah",
+    "Scrubland",
+  ]);
   it("matches OCR'd titles with junk around them", () => {
     expect(index.match("[Var Historian")[0]?.name).toBe("War Historian");
     expect(index.match("( Novice Knight")[0]?.name).toBe("Novice Knight");
@@ -58,6 +71,19 @@ describe("names", () => {
   it("does not let a short name win inside long garbage", () => {
     const m = index.match("ATTNOTCAMECOASISRAEE Si")[0];
     expect(m?.score ?? 0).toBeLessThan(0.6);
+  });
+  it("never locks type-line fragments or proxy footers onto a basic land", () => {
+    expect(index.match("Forest Plains")).toEqual([]);
+    expect(index.match("Plains Swamp")).toEqual([]);
+    expect(index.match("Basic Land — Forest")).toEqual([]);
+    expect(index.match("Not For Sale")).toEqual([]);
+    expect((index.match("est Plains")[0]?.score ?? 0)).toBeLessThanOrEqual(0.5);
+    // Real basic lands and duals still match cleanly.
+    expect(index.match("Plains")[0]?.score).toBeGreaterThan(0.9);
+    expect(index.match("Forest")[0]?.score).toBeGreaterThan(0.9);
+    expect(index.match("Snow-Covered Plains")[0]?.name).toBe("Snow-Covered Plains");
+    expect(index.match("Savannah")[0]?.name).toBe("Savannah");
+    expect(index.match("Scrubland")[0]?.name).toBe("Scrubland");
   });
   it("fitting distance ignores text around the needle", () => {
     expect(fittingDistance("sol ring", "xx sol ring yy")).toBe(0);
@@ -186,5 +212,31 @@ describe("geometry", () => {
     const { g, truth } = scene(0);
     const crop = prepareText(warpRegion(g, truth, { x0: 0, y0: 0, x1: 1, y1: 0.2 }, 200, 70), 0);
     expect(cropToTextBand(crop).height).toBeLessThanOrEqual(crop.height);
+  });
+});
+
+describe("scanFrame skipCollector & nickname", () => {
+  it("skips collector OCR when skipCollector is set and falls through to NICKNAME_REGION", async () => {
+    const catalog: ScanCatalog = {
+      hasSet: () => false,
+      lookup: async () => null,
+      names: () => ["Sol Ring", "Buster Sword"],
+    };
+    const names = new NameIndex(catalog.names());
+    const modes: string[] = [];
+    const texts = ["Custom Reskin Name", "Custom Reskin Name", "Buster Sword"];
+    let i = 0;
+    const ocr: OcrEngine = {
+      read: async (_img, o) => {
+        modes.push(o.mode);
+        return { text: texts[i++] ?? "", confidence: 95 };
+      },
+    };
+    const frame = { width: 400, height: 560, data: new Uint8ClampedArray(400 * 560 * 4) };
+    const guide: Quad = [[50, 50], [350, 50], [350, 510], [50, 510]];
+    const res = await scanFrame(frame, { ocr, catalog, names, guide, refine: false, tryUpsideDown: false, skipCollector: true });
+    expect(modes).toEqual(["line", "line", "line"]);
+    expect(res.candidates[0]?.name).toBe("Buster Sword");
+    expect(res.timings.collectorOcrMs).toBe(0);
   });
 });

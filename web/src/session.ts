@@ -14,6 +14,7 @@
 import type { Mutation, QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { abortRequests, ApiError, setSignedInAccount, type User } from "./api";
+import { clearScanAliasCache } from "./scanner/serverCatalog";
 import { clearAllRoomSessions } from "./tabletop/session";
 
 /** The cached user (auth.tsx keeps it): a change from another tab means the account changed there. */
@@ -112,6 +113,7 @@ const removeAccountQueries = () => client?.removeQueries({ predicate: (q) => !ke
 const clearAccountData = () => {
   abortRequests();
   clearAllRoomSessions();
+  clearScanAliasCache();
   if (!client) return;
   const mutations = client.getMutationCache();
   const onTheirWay = new Set<Mutation<unknown, Error, unknown, unknown>>(
@@ -191,6 +193,8 @@ export function followSession(now: string | null) {
  */
 export function signingOut({ tellOtherTabs = true }: { tellOtherTabs?: boolean } = {}) {
   deliberate = true;
+  clearAllRoomSessions();
+  clearScanAliasCache();
   if (!tellOtherTabs) return;
   try {
     localStorage.setItem(SIGNED_OUT_KEY, String(Date.now()));

@@ -4,6 +4,28 @@
 
 import { normaliseName } from "./parse";
 
+const BASIC_LAND_WORDS = new Set(["plains", "island", "swamp", "mountain", "forest", "wastes"]);
+const TYPE_OR_FOOTER_RE =
+  /\b(?:basic land|snow land|snow basic|legendary (?:creature|artifact|enchantment|planeswalker)|artifact creature|enchantment creature|not for sale|mpc proxy)\b/;
+
+/**
+ * Whether an OCR'd line from a title crop is actually a type line ("Forest Plains",
+ * "Basic Land — Forest") or proxy footer ("Not For Sale", "MPC Proxy") rather than a card name.
+ * Verified across all cards in Yama's catalog: zero real Magic cards match either rule.
+ */
+export function isTypeOrFooterLine(normalized: string): boolean {
+  if (!normalized) return false;
+  if (TYPE_OR_FOOTER_RE.test(normalized)) return true;
+  const seen = new Set<string>();
+  for (const w of normalized.split(" ")) {
+    if (BASIC_LAND_WORDS.has(w)) {
+      seen.add(w);
+      if (seen.size >= 2) return true;
+    }
+  }
+  return false;
+}
+
 export interface NameMatch {
   name: string;
   /** 0..1: 1 - edit distance / name length, lowered when the name covers little of the text. */
@@ -34,7 +56,8 @@ export class NameIndex {
   /** Best matches for OCR'd title text, best first. */
   match(text: string, limit = 3): NameMatch[] {
     const q = normaliseName(text);
-    if (q.replace(/ /g, "").length < 3) return [];
+    if (q.replace(/ /g, "").length < 3 || isTypeOrFooterLine(q)) return [];
+    const words = q.split(" ");
     const counts = new Map<number, number>();
     for (const g of new Set(trigrams(q))) {
       const list = this.grams.get(g);
@@ -52,6 +75,16 @@ export class NameIndex {
       // A short name found inside long text ("opt" in a garbled line) is weak evidence.
       const coverage = name.length / q.length;
       if (coverage < 0.7) score *= Math.max(0.3, coverage / 0.7);
+      // A cropped type line like "est Plains" (from "Forest Plains") has a non-matching
+      // alphabetic prefix word before a single basic land word; keep it from locking as "Plains".
+      if (
+        BASIC_LAND_WORDS.has(name) &&
+        words.length >= 2 &&
+        words[0]!.replace(/[^a-z]/g, "").length >= 2 &&
+        !words[0]!.startsWith(name.slice(0, 2))
+      ) {
+        score = Math.min(score, 0.5);
+      }
       return { name: this.names[id]!, score };
     });
     scored.sort((a, b) => b.score - a.score || b.name.length - a.name.length);

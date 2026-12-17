@@ -143,4 +143,17 @@ describe("ScannerView proxy controls", () => {
     const settingsDialog = await until(() => document.querySelector<HTMLElement>("[role='dialog']"), "Scan settings dialog");
     expect(settingsDialog.textContent).toContain("Scan settings");
   });
+
+  it("exposes Scan proxies and the Proxies pill in identityOnly mode (Check/Scan this deck)", async () => {
+    const onProxyFinish = vi.fn();
+    act(() =>
+      root.render(
+        <ScanOverlay label="Check deck" onClose={() => undefined}>
+          <ScannerView identityOnly finish="proxy" onProxyFinish={onProxyFinish} onAccept={async () => true} onClose={() => undefined} />
+        </ScanOverlay>,
+      ),
+    );
+    const proxyPill = await until(() => host.querySelector<HTMLButtonElement>(".scan-proxy-pill"), "identityOnly Proxies pill");
+    expect(proxyPill.textContent).toBe("Proxies");
+  });
 });
