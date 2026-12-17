@@ -464,6 +464,72 @@ pub(super) const TOOLS: &[Tool] = &[
         needs: Needs::Nothing,
     },
     Tool {
+        name: "add_to_print_project",
+        aliases: &[],
+        title: "Add cards to a proxy print project",
+        description: "Add cards to the end of one of their proxy print projects in progress, leaving its cards, pictures, card \
+                      back, order and settings as they are; new faces get pictures as make_print_project picks them. Give the \
+                      version get_print_projects shows (it also shows the sheet's free slots). A project already printed takes cards \
+                      only after its full printed sheets (printed_sheets).",
+        schema: || {
+            json!({"type":"object","properties":{
+                "project":{"type":"string","maxLength":200,"description":"The project's id or name."},
+                "version":{"type":"integer","minimum":1,"description":"The project's version as read (get_print_projects)."},
+                "cards":{"type":"array","minItems":1,"maxItems":1000,"description":"The cards to add, in order.","items":{"type":"object","properties":{
+                    "card":{"type":"string","maxLength":150,"description":"The card's name."},
+                    "qty":{"type":"integer","minimum":1,"maximum":100},
+                    "set":{"type":"string","maxLength":10,"description":"Optional: a printing's set code, for its Scryfall picture."},
+                    "number":{"type":"string","maxLength":20,"description":"Optional: its collector number."}
+                },"required":["card"],"additionalProperties":false}},
+                "printed_sheets":{"type":"integer","minimum":1,"description":"Only for a project already printed: the last sheet printed (at least its print log's). Allowed only in print order Added and when every sheet up to it is full, so the printed sheets stay as they are."},
+                "op_id":{"type":"string","minLength":8,"maxLength":64,"pattern":"^[A-Za-z0-9_-]+$","description":"Your own id for this addition, so a retry adds the cards once."}
+            },"required":["project","version","cards","op_id"],"additionalProperties":false})
+        },
+        kind: Kind::Write { destroys: false },
+        offer: Offer::Everyone,
+        search: false,
+        handler: run!(super::print::append),
+        stages: None,
+        output: None,
+        untrusted: Some("project names and card names they typed, and MPC Autofill makers' names and file names"),
+        renamed: &[],
+        needs: Needs::Nothing,
+    },
+    Tool {
+        name: "record_print_batch",
+        aliases: &[],
+        title: "Record a finished proxy batch in the collection",
+        description: staged!(
+            "Record finished sets of one of their proxy print projects (marked done) in their collection as proxies: each card \
+             once per set, a double-faced card once, under the printing it pictures, else Yama's reference printing; cards Yama \
+             knows no card for are left out. dry_run only shows it. Only when they say a batch is finished; with one already \
+             recorded, give another=true."
+        ),
+        schema: || {
+            json!({"type":"object","properties":{
+                "project":{"type":"string","maxLength":200,"description":"The project's id or name."},
+                "sets":{"type":"integer","minimum":1,"maximum":100,"description":"Whole sets finished in this batch (default 1)."},
+                "container":{"type":"string","description":"Optional: their box, binder or section for the proxies, by name or path, or \"Loose\" (the default) for none."},
+                "version":{"type":"integer","minimum":1,"description":"Optional: the project's version as read; a project changed since is refused."},
+                "another":{"type":"boolean","description":"true when the project already has a batch recorded and they finished another."},
+                "already_recorded":{"type":"array","maxItems":1000,"description":"Optional: copies of this batch they already entered by hand, so they aren't added again; each must be there as proxies of that card in the destination. Covering every copy records the batch with nothing added (a project reconciled by hand, marked received).","items":{"type":"object","properties":{
+                    "card":{"type":"string","maxLength":150,"description":"The card's name as the project names it."},
+                    "qty":{"type":"integer","minimum":1}
+                },"required":["card","qty"],"additionalProperties":false}},
+                "dry_run":{"type":"boolean","description":"true: only show what it would add."}
+            },"required":["project"],"additionalProperties":false})
+        },
+        kind: Kind::Stage,
+        offer: Offer::Everyone,
+        search: false,
+        handler: stage!(changes::record_print_batch),
+        stages: Some(changes::staging::RECORD_PRINT_BATCH),
+        output: None,
+        untrusted: Some("project names and card names they typed"),
+        renamed: &[],
+        needs: Needs::Nothing,
+    },
+    Tool {
         name: "get_print_profiles",
         aliases: &[],
         title: "Their print profiles and calibration logs",

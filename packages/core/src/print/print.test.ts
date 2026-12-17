@@ -6,6 +6,7 @@ import {
   bleedMm,
   cardsFromMpcXml,
   cleanProject,
+  cleanSettings,
   crc32,
   cutTemplateSvg,
   DEFAULT_SETTINGS,
@@ -120,6 +121,22 @@ describe("the grid", () => {
     expect(sorted(cs, "color").map((c) => c.name)).toEqual(["Bolt", "Bear", "Forest"]);
     expect(sorted(cs, "mv").map((c) => c.name)).toEqual(["Forest", "Bolt", "Bear"]);
     expect(sorted(cs, "added")).toBe(cs);
+  });
+});
+
+describe("sheet slots", () => {
+  // The same cases as server/src/print/tests.rs, which works out a sheet's slots for the MCP.
+  it("counts a sheet's slots and where double-faced backs go as the server does", () => {
+    const slots = (o: Record<string, unknown>) => {
+      const s = cleanSettings(o);
+      const g = grid(s);
+      return [g.cols, g.rows, g.perPage - s.skip.filter((i) => i < g.perPage).length, s.dfcBacks === "beside"];
+    };
+    expect(slots({})).toEqual([3, 3, 9, true]);
+    expect(slots({ page: "a4", bleed: 1.5, skip: [4, 4, 40] })).toEqual([3, 3, 8, false]);
+    expect(slots({ page: "letter", landscape: true, bleed: 0, dfcBacks: "beside" })).toEqual([4, 2, 8, true]);
+    expect(slots({ columns: 2, rows: 5, dfcBacks: "behind" })).toEqual([2, 5, 10, false]);
+    expect(slots({ page: "custom", pageW: 100, pageH: 100, dfcBacks: "nonsense" })).toEqual([1, 1, 1, true]);
   });
 });
 

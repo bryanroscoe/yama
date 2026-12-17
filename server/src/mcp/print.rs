@@ -2,7 +2,9 @@
 //! reads their proxy print projects (pictures, their quality, what still needs one, the print log),
 //! makes one from a deck or a list with the sharpest MPC Autofill images, marks one in progress
 //! or done, and notes on its print log how a print came out and each cut tried on it (the cutting
-//! machine's settings and whether it went through; Bryan, 8 Dec 2026). Bryan, 7 Dec 2026: "I do want to be able to make proxies for this deck and record that
+//! machine's settings and whether it went through; Bryan, 8 Dec 2026). `add_to_print_project`
+//! adds cards to the end of one in progress (16 Dec 2026); `record_print_batch` (changes.rs)
+//! stages a finished batch into the collection. Bryan, 7 Dec 2026: "I do want to be able to make proxies for this deck and record that
 //! they're in progress versus done." Making and marking save directly, privately, and change no
 //! deck or card; the PDF is made in Yama's page, in their browser.
 
@@ -25,7 +27,7 @@ fn page(id: &str) -> String {
 }
 
 /// The caller's project by id or (case-insensitive) exact name, else one whose name contains it.
-async fn project_id(pool: &SqlitePool, owner: &str, wanted: &str) -> AppResult<String> {
+pub(super) async fn project_id(pool: &SqlitePool, owner: &str, wanted: &str) -> AppResult<String> {
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT id, name FROM print_projects WHERE owner_id = ?1 AND (id = ?2 OR lower(name) = lower(?2) OR instr(lower(name), lower(?2)) > 0)
          ORDER BY id = ?2 DESC, lower(name) = lower(?2) DESC, updated_at DESC LIMIT 10",
@@ -172,7 +174,7 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
     if let Some(d) = p["done_at"].as_str() {
         let _ = write!(out, " since {d}");
     }
-    let _ = write!(out, ", {}. {} cards in {} lines.", visibility_word(p["visibility"].as_str().unwrap_or("")), p["copies"], cards.len());
+    let _ = write!(out, ", {}, version {}. {} cards in {} lines.", visibility_word(p["visibility"].as_str().unwrap_or("")), p["version"], p["copies"], cards.len());
     if let Some(name) = deck_name(pool, owner, p["deck_id"].as_str()).await? {
         let _ = write!(out, " Made from their deck \"{name}\".");
     }
@@ -195,6 +197,7 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
             (false, false) => "left alone",
         }
     );
+    let _ = writeln!(out, "{}", sheet_words(s, &cards));
     let mut tiers = [0usize; 5];
     let mut missing: Vec<String> = Vec::new();
     let mut low: Vec<String> = Vec::new();
@@ -239,7 +242,62 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
     } else {
         let _ = write!(out, "Printed (newest first):\n{log}");
     }
+    let batches = print::batch::list(pool, owner, id).await?;
+    if batches.is_empty() {
+        out.push_str("No finished batch recorded in their collection.\n");
+    } else {
+        out.push_str("Finished batches recorded in their collection as proxies (newest first):\n");
+        for b in &batches {
+            let _ = writeln!(out, "- {}: {}", b["created_at"].as_str().unwrap_or(""), batch_words(b));
+        }
+    }
     Ok(out)
+}
+
+/// The sheet's grid and how this project's cards fill it, for adding cards that fill the last sheet.
+fn sheet_words(settings: &Value, cards: &[Value]) -> String {
+    let sheet = print::sheet(settings);
+    let used = slots_used(&sheet, cards);
+    let two_faced: i64 = cards.iter().filter(|c| c["backName"].is_string()).map(|c| c["count"].as_i64().unwrap_or(1)).sum();
+    let dfc = if sheet.dfc_beside {
+        "a double-faced card's back face prints beside its front, in a slot of its own"
+    } else {
+        "a double-faced card's back face prints behind its front (duplex), taking no slot of its own"
+    };
+    let mut out = format!("Sheet: {} × {} grid, {} card slots a sheet; {dfc}.", sheet.cols, sheet.rows, sheet.slots);
+    if sheet.slots > 0 {
+        let sheets = (used + sheet.slots - 1) / sheet.slots;
+        let empty = sheets * sheet.slots - used;
+        let _ = write!(out, " Its cards fill {used} slots ({two_faced} double-faced copies): {sheets} sheets, {empty} slots empty on the last.");
+    }
+    out
+}
+
+/// The slots a project's cards fill, in print order (layout.ts `paginate`).
+fn slots_used(sheet: &print::Sheet, cards: &[Value]) -> i64 {
+    cards.iter().map(|c| c["count"].as_i64().unwrap_or(1) * if sheet.dfc_beside && c["backName"].is_string() { 2 } else { 1 }).sum()
+}
+
+/// The last sheet a print log entry printed: its page range's last ("1-8, 9"), else all its sheets.
+fn last_sheet_printed(pages: Option<&str>, sheets: i64) -> i64 {
+    pages.and_then(|p| p.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<i64>().ok()).max()).unwrap_or(sheets)
+}
+
+/// A recorded batch in words: sets, copies, where, the receipt.
+pub(super) fn batch_words(b: &Value) -> String {
+    let sets = b["sets"].as_i64().unwrap_or(1);
+    let place = b["container_name"].as_str().map(|n| format!("in {n}")).unwrap_or_else(|| if b["container_id"].is_string() { "in a container since deleted".into() } else { "not in a container".into() });
+    let reference = b["lines"].as_array().map(|l| l.iter().filter(|l| l["exact"] == false).count()).unwrap_or(0);
+    let skipped: Vec<String> = b["skipped"].as_array().into_iter().flatten().map(|s| format!("{} {}", s["qty"], s["name"].as_str().unwrap_or(""))).collect();
+    let mut out = format!("{sets} {} of \"{}\" (version {}), {} proxies {place}", if sets == 1 { "set" } else { "sets" }, b["project_name"].as_str().unwrap_or(""), b["project_version"], b["copies"]);
+    if reference > 0 {
+        let _ = write!(out, ", {reference} printings filed under Yama's reference printing (the picture named none)");
+    }
+    if !skipped.is_empty() {
+        let _ = write!(out, ", not recorded (no card Yama knows): {}", skipped.join(", "));
+    }
+    let _ = write!(out, " (receipt {})", b["id"].as_str().unwrap_or(""));
+    out
 }
 
 /// `get_print_projects`: their projects (filtered by deck or status), or one in full.
@@ -280,7 +338,7 @@ pub(super) async fn get(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let mut out = format!("{} print projects (newest change first):\n", rows.len());
     for p in &rows {
         let id = p["id"].as_str().unwrap_or("");
-        let _ = write!(out, "- \"{}\" (id {id}): {}, {} cards, {}", p["name"].as_str().unwrap_or(""), status_word(p["status"].as_str().unwrap_or("")), p["copies"], visibility_word(p["visibility"].as_str().unwrap_or("")));
+        let _ = write!(out, "- \"{}\" (id {id}, version {}): {}, {} cards, {}", p["name"].as_str().unwrap_or(""), p["version"], status_word(p["status"].as_str().unwrap_or("")), p["copies"], visibility_word(p["visibility"].as_str().unwrap_or("")));
         if let Some(name) = deck_name(pool, &user.id, p["deck_id"].as_str()).await? {
             let _ = write!(out, ", from deck \"{name}\"");
         }
@@ -304,6 +362,25 @@ struct Wanted {
     number: Option<String>,
 }
 
+/// A `cards` argument: {card, qty, set, number} each.
+fn list_lines(list: &Value) -> AppResult<Vec<Wanted>> {
+    let list = list.as_array().ok_or_else(|| AppError::bad("cards: a list of {card, qty}"))?;
+    if list.is_empty() || list.len() > MAX_LIST {
+        return Err(AppError::bad(format!("cards: 1 to {MAX_LIST} cards")));
+    }
+    let mut lines = Vec::new();
+    for (i, c) in list.iter().enumerate() {
+        let name = c["card"].as_str().map(str::trim).filter(|n| !n.is_empty() && n.chars().count() <= print::MAX_NAME).ok_or_else(|| AppError::bad(format!("cards[{i}].card: a card's name")))?;
+        let qty = c.get("qty").and_then(Value::as_i64).unwrap_or(1);
+        if !(1..=print::MAX_COPIES).contains(&qty) {
+            return Err(AppError::bad(format!("cards[{i}].qty: 1 to {}", print::MAX_COPIES)));
+        }
+        let text = |k: &str| c[k].as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 20).map(str::to_string);
+        lines.push(Wanted { name: name.to_string(), qty, set: text("set"), number: text("number") });
+    }
+    Ok(lines)
+}
+
 fn image_json(img: &Image) -> Value {
     // Yama's own pick: the holo stamp pass may swap it when the page opens.
     let mut v = json!({"src": "mpc", "id": img.id, "name": img.name, "source": img.source, "dpi": img.dpi, "size": img.size, "auto": true});
@@ -318,6 +395,102 @@ fn scryfall(printing: &Value, face: &str) -> Value {
         return Value::Null;
     }
     json!({"src": "scryfall", "id": printing["id"], "face": face, "set": printing["set"], "number": printing["number"]})
+}
+
+/// Lines as `make_print_project` and `add_to_print_project` make them: each face given MPC
+/// Autofill's sharpest image (Scryfall's printing when it has none), with MPC Autofill's card backs.
+struct Built {
+    cards: Vec<Value>,
+    backs: Vec<Image>,
+    from_mpc: usize,
+    from_scryfall: usize,
+    none: Vec<String>,
+    mpc_note: Option<&'static str>,
+}
+
+async fn build_lines(st: &crate::routes::AppState, user: &crate::auth::User, wanted: &[Wanted]) -> AppResult<Built> {
+    let pool = &st.pool;
+    st.limits.print_saves.check_user(user)?;
+    st.limits.print_lookups.check_user(user)?;
+    let resolved = print::resolve(pool, &wanted.iter().map(|w| print::Wanted { name: w.name.clone(), set: w.set.clone(), number: w.number.clone() }).collect::<Vec<_>>()).await?;
+
+    // MPC Autofill's images for every face: one search, its card backs too.
+    let mut names: Vec<String> = Vec::new();
+    let mut tokens: Vec<String> = Vec::new();
+    for (w, r) in wanted.iter().zip(&resolved) {
+        let front = r["card"].as_str().unwrap_or(&w.name).to_string();
+        let into = if r["token"] == true { &mut tokens } else { &mut names };
+        into.push(front);
+        if let Some(b) = r["back_name"].as_str() {
+            into.push(b.to_string());
+        }
+    }
+    let mut mpc_note = None;
+    let answer = if st.cfg.offline {
+        mpc_note = Some("MPC Autofill isn't reachable from this server, so pictures come from Scryfall.");
+        None
+    } else {
+        // Each name once, then MPC Autofill's limit; the rest get Scryfall's pictures.
+        let mut seen = std::collections::HashSet::new();
+        names.retain(|n| seen.insert(n.to_lowercase()));
+        let mut seen = std::collections::HashSet::new();
+        tokens.retain(|n| seen.insert(n.to_lowercase()));
+        names.truncate(mpc::MAX_NAMES);
+        tokens.truncate(mpc::MAX_NAMES - names.len());
+        st.limits.mpc_images.check_user_n(user, mpc::search_cost(mpc::MPCFILL, &names, &tokens))?;
+        match mpc::answer_in_time(&st.http, mpc::MPCFILL, &names, &tokens, true).await {
+            Ok(a) => Some(a),
+            Err(e) => {
+                tracing::warn!("print project pictures: MPC Autofill: {e:?}");
+                mpc_note = Some("MPC Autofill didn't answer, so pictures come from Scryfall; pick MPC Autofill's in Yama later.");
+                None
+            }
+        }
+    };
+    let images = |name: &str, token: bool| -> Vec<Image> {
+        answer.as_ref().and_then(|a| a[if token { "tokens" } else { "cards" }].get(name)).and_then(|v| serde_json::from_value::<Vec<Image>>(v.clone()).ok()).unwrap_or_default()
+    };
+    let best = |name: &str, token: bool| -> Option<Value> {
+        let list = images(name, token);
+        mpc::best_first(&list).first().map(|i| image_json(i))
+    };
+    let (mut from_mpc, mut from_scryfall, mut none) = (0, 0, Vec::new());
+    let mut cards = Vec::new();
+    for (w, r) in wanted.iter().zip(&resolved) {
+        let token = r["token"] == true;
+        let front_name = r["card"].as_str().unwrap_or(&w.name).to_string();
+        let mut card = json!({"id": uuid::Uuid::new_v4().simple().to_string(), "name": front_name, "count": w.qty});
+        if r["found"] == true {
+            card["oracleId"] = r["oracle_id"].clone();
+            card["type"] = r["type"].clone();
+            card["mv"] = r["mv"].clone();
+            card["colors"] = r["colors"].clone();
+            if token {
+                card["token"] = json!(true);
+            }
+        }
+        let mut pick = |face_name: &str, face: &str| -> Value {
+            if let Some(img) = best(face_name, token) {
+                from_mpc += 1;
+                return img;
+            }
+            let s = scryfall(&r["printing"], face);
+            if s.is_null() {
+                none.push(face_name.to_string());
+            } else {
+                from_scryfall += 1;
+            }
+            s
+        };
+        card["front"] = pick(&front_name, "front");
+        if let Some(b) = r["back_name"].as_str() {
+            card["backName"] = json!(b);
+            card["back"] = pick(b, "back");
+        }
+        cards.push(card);
+    }
+    let backs: Vec<Image> = answer.as_ref().and_then(|a| a["cardbacks"].as_array()).map(|l| l.iter().filter_map(|v| serde_json::from_value::<Image>(v.clone()).ok()).collect()).unwrap_or_default();
+    Ok(Built { cards, backs, from_mpc, from_scryfall, none, mpc_note })
 }
 
 /// `make_print_project`: a project from one of their decks or a list, each face given MPC
@@ -368,23 +541,7 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
             }
             (Some(deck), format!("{name} proxies"), lines)
         }
-        (None, Some(list)) => {
-            let list = list.as_array().ok_or_else(|| AppError::bad("cards: a list of {card, qty}"))?;
-            if list.is_empty() || list.len() > MAX_LIST {
-                return Err(AppError::bad(format!("cards: 1 to {MAX_LIST} cards")));
-            }
-            let mut lines = Vec::new();
-            for (i, c) in list.iter().enumerate() {
-                let name = c["card"].as_str().map(str::trim).filter(|n| !n.is_empty() && n.chars().count() <= print::MAX_NAME).ok_or_else(|| AppError::bad(format!("cards[{i}].card: a card's name")))?;
-                let qty = c.get("qty").and_then(Value::as_i64).unwrap_or(1);
-                if !(1..=print::MAX_COPIES).contains(&qty) {
-                    return Err(AppError::bad(format!("cards[{i}].qty: 1 to {}", print::MAX_COPIES)));
-                }
-                let text = |k: &str| c[k].as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 20).map(str::to_string);
-                lines.push(Wanted { name: name.to_string(), qty, set: text("set"), number: text("number") });
-            }
-            (None, "Proxies".to_string(), lines)
-        }
+        (None, Some(list)) => (None, "Proxies".to_string(), list_lines(list)?),
         (None, None) => return Err(AppError::bad("Give deck (one of theirs) or cards (a list).")),
     };
     if wanted.is_empty() {
@@ -394,88 +551,9 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         return Err(AppError::bad(format!("At most {} card lines in a project.", print::MAX_CARDS)));
     }
     let name = arg::opt_text(args, "name", print::MAX_TITLE)?.map(|n| n.chars().filter(|c| !c.is_control()).collect::<String>()).filter(|n| !n.trim().is_empty()).unwrap_or(default_name);
-    st.limits.print_saves.check_user(user)?;
-    st.limits.print_lookups.check_user(user)?;
-    let resolved = print::resolve(pool, &wanted.iter().map(|w| print::Wanted { name: w.name.clone(), set: w.set.clone(), number: w.number.clone() }).collect::<Vec<_>>()).await?;
-
-    // MPC Autofill's images for every face: one search, its card backs too.
-    let mut names: Vec<String> = Vec::new();
-    let mut tokens: Vec<String> = Vec::new();
-    for (w, r) in wanted.iter().zip(&resolved) {
-        let front = r["card"].as_str().unwrap_or(&w.name).to_string();
-        let into = if r["token"] == true { &mut tokens } else { &mut names };
-        into.push(front);
-        if let Some(b) = r["back_name"].as_str() {
-            into.push(b.to_string());
-        }
-    }
-    let mut mpc_note = None;
-    let answer = if st.cfg.offline {
-        mpc_note = Some("MPC Autofill isn't reachable from this server, so pictures come from Scryfall.");
-        None
-    } else {
-        // Each name once, then MPC Autofill's limit; the rest get Scryfall's pictures.
-        let mut seen = std::collections::HashSet::new();
-        names.retain(|n| seen.insert(n.to_lowercase()));
-        let mut seen = std::collections::HashSet::new();
-        tokens.retain(|n| seen.insert(n.to_lowercase()));
-        names.truncate(mpc::MAX_NAMES);
-        tokens.truncate(mpc::MAX_NAMES - names.len());
-        st.limits.mpc_images.check_user_n(user, mpc::search_cost(mpc::MPCFILL, &names, &tokens))?;
-        match mpc::answer_in_time(&st.http, mpc::MPCFILL, &names, &tokens, true).await {
-            Ok(a) => Some(a),
-            Err(e) => {
-                tracing::warn!("make_print_project: MPC Autofill: {e:?}");
-                mpc_note = Some("MPC Autofill didn't answer, so pictures come from Scryfall; pick MPC Autofill's in Yama later.");
-                None
-            }
-        }
-    };
-    let images = |name: &str, token: bool| -> Vec<Image> {
-        answer.as_ref().and_then(|a| a[if token { "tokens" } else { "cards" }].get(name)).and_then(|v| serde_json::from_value::<Vec<Image>>(v.clone()).ok()).unwrap_or_default()
-    };
-    let best = |name: &str, token: bool| -> Option<Value> {
-        let list = images(name, token);
-        mpc::best_first(&list).first().map(|i| image_json(i))
-    };
-    let (mut from_mpc, mut from_scryfall, mut none) = (0, 0, Vec::new());
-    let mut cards = Vec::new();
-    for (w, r) in wanted.iter().zip(&resolved) {
-        let token = r["token"] == true;
-        let front_name = r["card"].as_str().unwrap_or(&w.name).to_string();
-        let mut card = json!({"id": uuid::Uuid::new_v4().simple().to_string(), "name": front_name, "count": w.qty});
-        if r["found"] == true {
-            card["oracleId"] = r["oracle_id"].clone();
-            card["type"] = r["type"].clone();
-            card["mv"] = r["mv"].clone();
-            card["colors"] = r["colors"].clone();
-            if token {
-                card["token"] = json!(true);
-            }
-        }
-        let mut pick = |face_name: &str, face: &str| -> Value {
-            if let Some(img) = best(face_name, token) {
-                from_mpc += 1;
-                return img;
-            }
-            let s = scryfall(&r["printing"], face);
-            if s.is_null() {
-                none.push(face_name.to_string());
-            } else {
-                from_scryfall += 1;
-            }
-            s
-        };
-        card["front"] = pick(&front_name, "front");
-        if let Some(b) = r["back_name"].as_str() {
-            card["backName"] = json!(b);
-            card["back"] = pick(b, "back");
-        }
-        cards.push(card);
-    }
+    let Built { cards, backs, from_mpc, from_scryfall, none, mpc_note } = build_lines(st, user, &wanted).await?;
     let settings = print::profiles::default_settings(pool, &user.id).await?.unwrap_or_else(|| json!({}));
     // The card back: the one the default profile names (`cardBack`, types.ts), else MPC Autofill's first.
-    let backs: Vec<Image> = answer.as_ref().and_then(|a| a["cardbacks"].as_array()).map(|l| l.iter().filter_map(|v| serde_json::from_value::<Image>(v.clone()).ok()).collect()).unwrap_or_default();
     let back = match settings["cardBack"].as_str() {
         Some("magic") => json!({"src": "scryfall", "id": MAGIC_BACK_ID, "face": "front", "picked": true}),
         Some("magic-scan") => json!({"src": "yama", "id": print::SCANNED_MAGIC_BACK, "picked": true}),
@@ -510,6 +588,113 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         if back.is_null() { "none (fronts only)".to_string() } else { picture(&doc["back"]) },
         page(&id)
     );
+    Ok(out)
+}
+
+/// `add_to_print_project`: cards added to the end of an in-progress project not printed yet, in
+/// place: its lines, their pictures, its card back, order and settings stay as they are. The
+/// caller names the version it read, so cards aren't added to a project changed since; the new
+/// lines' ids come from `op_id`, so a retry finds them there and adds nothing.
+pub(super) async fn append(c: Ctx<'_>, args: &Value) -> AppResult<String> {
+    let Ctx { st, user, .. } = c;
+    let pool = &st.pool;
+    let id = project_id(pool, &user.id, arg::text(args, "project")?).await?;
+    let op = arg::text(args, "op_id")?;
+    if !(8..=64).contains(&op.len()) || !op.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-') {
+        return Err(AppError::bad("op_id: 8 to 64 letters, digits, - or _"));
+    }
+    let version = args.get("version").and_then(Value::as_i64).ok_or_else(|| AppError::bad("version: the project's version, as get_print_projects gives it"))?;
+    let wanted = list_lines(args.get("cards").ok_or_else(|| AppError::bad("cards: the cards to add"))?)?;
+    // Line ids carry the op_id and the cards asked for, so a retry is found, and the same op_id
+    // sent with other cards is refused rather than taken for one.
+    let of_op = format!("mcp-{}-", &crate::util::sha256_hex(&format!("{}\n{op}", user.id))[..16]);
+    let of_call = format!("{of_op}{}-", &crate::util::sha256_hex(&args["cards"].to_string())[..16]);
+    let line_id = |i: usize| format!("{of_call}{i}");
+    let added_before = |p: &Value| -> AppResult<bool> {
+        let ids: Vec<&str> = p["doc"]["cards"].as_array().into_iter().flatten().filter_map(|c| c["id"].as_str()).filter(|i| i.starts_with(&of_op)).collect();
+        if ids.iter().any(|i| !i.starts_with(&of_call)) {
+            return Err(AppError::bad("op_id: that op_id already added other cards to this project. Use a new op_id for new cards."));
+        }
+        Ok(!ids.is_empty())
+    };
+    let already = |p: &Value| format!("Those cards were already added with this op_id (project now at version {}); nothing new was added.", p["version"]);
+    let p = print::read(pool, &user.id, &id).await?;
+    if added_before(&p)? {
+        return Ok(format!("{}\n{}", already(&p), detail(pool, &user.id, &id).await?));
+    }
+    if p["status"] != "in_progress" {
+        return Err(AppError::bad(format!("Print project {id} is marked done: cards are added only to one in progress. Mark it in progress first if it isn't finished.")));
+    }
+    if p["version"].as_i64() != Some(version) {
+        return Err(AppError::Conflict(format!("Print project {id} is at version {}, not {version}: it changed since it was read. Read it again (get_print_projects) and decide again.", p["version"])));
+    }
+    let mut cards = p["doc"]["cards"].as_array().cloned().unwrap_or_default();
+    // Printed already: new cards go after the last card, so only in print order "added", and
+    // only when every sheet printed is full of the cards before them (a printed sheet unchanged).
+    let printed: Vec<(Option<String>, i64)> =
+        sqlx::query_as("SELECT pages, sheets FROM print_log WHERE owner_id = ? AND project_id = ? AND mode != 'alignment'").bind(&user.id).bind(&id).fetch_all(pool).await?;
+    let logs = printed.len() as i64;
+    if !printed.is_empty() {
+        let logged = printed.iter().map(|(pages, sheets)| last_sheet_printed(pages.as_deref(), *sheets)).max().unwrap_or(0);
+        let settings = &p["doc"]["settings"];
+        let sheet = print::sheet(settings);
+        let full = if sheet.slots > 0 { slots_used(&sheet, &cards) / sheet.slots } else { 0 };
+        if settings["sort"].as_str().is_some_and(|s| s != "added") {
+            return Err(AppError::bad(format!("Print project {id} has been printed and sorts its cards by {}: new cards would move cards on the printed sheets. Make a new project for them, or set Order to \"Added\" in Yama first.", settings["sort"].as_str().unwrap_or(""))));
+        }
+        let Some(said) = args.get("printed_sheets").and_then(Value::as_i64) else {
+            return Err(AppError::bad(format!(
+                "Print project {id} has been printed: its print log goes up to sheet {logged}, and its first {full} sheets are full. To add cards after them, give printed_sheets: the last sheet printed (at least {logged}); the cards then start on the sheet after the last full one."
+            )));
+        };
+        if said < 1 {
+            return Err(AppError::bad("printed_sheets: a sheet number from 1"));
+        }
+        if said < logged {
+            return Err(AppError::bad(format!("printed_sheets: its print log goes up to sheet {logged}, past {said}.")));
+        }
+        if said > full {
+            return Err(AppError::bad(format!(
+                "Print project {id} has {full} full sheets, and sheet {said} was printed: new cards would land on a printed sheet ({} slots a sheet). Make a new project for them.",
+                sheet.slots
+            )));
+        }
+    }
+    if cards.len() + wanted.len() > print::MAX_CARDS {
+        return Err(AppError::bad(format!("At most {} card lines in a project; it has {}.", print::MAX_CARDS, cards.len())));
+    }
+    let Built { cards: new, from_mpc, from_scryfall, none, mpc_note, .. } = build_lines(st, user, &wanted).await?;
+    let copies_added: i64 = new.iter().map(|c| c["count"].as_i64().unwrap_or(1)).sum();
+    for (i, mut card) in new.into_iter().enumerate() {
+        card["id"] = json!(line_id(i));
+        cards.push(card);
+    }
+    let mut doc = p["doc"].clone();
+    doc["cards"] = json!(cards);
+    let (doc, copies) = print::clean_doc(&doc)?;
+    let name = p["name"].as_str().unwrap_or("Untitled proxies");
+    match print::save(pool, &user.id, &id, name, &doc, copies, Base::Append { version, logs }, None).await {
+        // The same call twice at once, or a change on the page meanwhile: the read says which.
+        Err(AppError::Conflict(e)) => {
+            let now = print::read(pool, &user.id, &id).await?;
+            if added_before(&now)? {
+                return Ok(format!("{}\n{}", already(&now), detail(pool, &user.id, &id).await?));
+            }
+            return Err(AppError::Conflict(e));
+        }
+        other => other?,
+    };
+    let mut out = format!("Added {copies_added} cards in {} lines to the end of print project \"{name}\" (id {id}); its other cards, pictures, card back and settings are as they were. ", wanted.len());
+    let _ = write!(out, "Pictures: {from_mpc} faces from MPC Autofill, {from_scryfall} from Scryfall");
+    if none.is_empty() {
+        out.push_str(". ");
+    } else {
+        let _ = write!(out, ", and none yet for {}. ", none.join(", "));
+    }
+    if let Some(n) = mpc_note {
+        let _ = write!(out, "{n} ");
+    }
+    let _ = write!(out, "They check it at {}.\n{}", page(&id), detail(pool, &user.id, &id).await?);
     Ok(out)
 }
 
@@ -1344,4 +1529,158 @@ mod tests {
         assert_eq!(back_spec["rulesText"], "{1}, {T}: Create a token copy.");
         assert_eq!((back_spec["power"].as_str(), back_spec["toughness"].as_str()), (Some("2"), Some("2")));
     }
+
+    const ORACLE_SOL: &str = "00000000-0000-4000-8000-00000000501a";
+    const PRINT_SOL: &str = "11111111-1111-4111-8111-111111111111";
+
+    async fn seed_sol(pool: &sqlx::SqlitePool) {
+        sqlx::query("INSERT INTO cards (oracle_id, name, type_line, default_printing, cmc, colors, updated_at) VALUES (?, 'Sol Ring', 'Artifact', ?, 1, '', 'now')").bind(ORACLE_SOL).bind(PRINT_SOL).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO card_names (name, oracle_id) VALUES ('Sol Ring', ?)").bind(ORACLE_SOL).execute(pool).await.unwrap();
+        sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, released_at, updated_at) VALUES (?, ?, 'Sol Ring', 'c21', 'Commander 2021', '263', 'en', '2021-04-23', 'now')")
+            .bind(PRINT_SOL)
+            .bind(ORACLE_SOL)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    fn sol_line(id: &str, count: i64) -> Value {
+        json!({"id": id, "name": "Sol Ring", "count": count, "oracleId": ORACLE_SOL, "front": {"src": "mpc", "id": "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE", "dpi": 1200}})
+    }
+
+    #[tokio::test]
+    async fn stages_a_finished_batch_then_applies_it_once_with_credits_for_copies_already_in() {
+        let (app, pool) = app().await;
+        seed_sol(&pool).await;
+        let (a, a_session) = power_user(&pool, "batcher@example.com").await;
+        let (_, b_session) = power_user(&pool, "other@example.com").await;
+        let key = super::super::tests::key(&app, &a_session, Some("mcp")).await;
+        let other = super::super::tests::key(&app, &b_session, Some("mcp")).await;
+        sqlx::query("INSERT INTO containers (id, owner_id, kind, name, created_at) VALUES ('box-1', ?, 'box', 'Proxy Box', 'now')").bind(&a).execute(&pool).await.unwrap();
+        let doc = json!({"cards": [sol_line("a", 3), {"id": "b", "name": "My Own Card", "count": 1, "front": {"src": "upload", "key": "b".repeat(64)}}]});
+        let (doc, copies) = crate::print::clean_doc(&doc).unwrap();
+        crate::print::save(&pool, &a, "proj-batch-01", "Blue proxies", &doc, copies, crate::print::Base::New, None).await.unwrap();
+        let held = || async { sqlx::query_as::<_, (Option<String>, i64, bool)>("SELECT container_id, qty, proxy FROM collection_items WHERE owner_id = ?").bind(&a).fetch_all(&pool).await.unwrap() };
+        let staged = || async { sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM assistant_changes").fetch_one(&pool).await.unwrap() };
+
+        // Shown, not staged, and refused while it isn't done.
+        let (err, said) = call(&app, &key, "record_print_batch", json!({"project": "blue", "sets": 2, "container": "proxy box", "dry_run": true})).await;
+        assert!(!err && said.contains("Would: Add 6 proxies") && said.contains("isn't marked done") && said.contains("6 Sol Ring (C21 #263, Yama's reference printing"), "{said}");
+        assert!(said.contains("Not recorded, as Yama knows no card for them: 2 My Own Card"), "{said}");
+        let (err, said) = call(&app, &key, "record_print_batch", json!({"project": "blue", "sets": 2})).await;
+        assert!(err && said.contains("isn't marked done"), "{said}");
+        assert_eq!(staged().await, 0);
+
+        call(&app, &key, "update_print_project", json!({"project": "blue", "status": "done"})).await;
+        let (err, said) = call(&app, &key, "record_print_batch", json!({"project": "blue", "sets": 2, "container": "proxy box", "version": 9})).await;
+        assert!(err && said.contains("version 1, not 9"), "{said}");
+        let (err, said) = call(&app, &key, "record_print_batch", json!({"project": "blue", "sets": 2, "container": "proxy box", "version": 1, "op_id": "batch-blue-0001"})).await;
+        assert!(!err && said.contains("Add 6 proxies from print project \"Blue proxies\" (2 sets) to Proxy Box"), "{said}");
+        assert!(held().await.is_empty(), "staged only");
+        let change = super::super::tests::change_id(&said);
+        // The same batch staged twice before either is applied: the second can't add it again.
+        let (err, twin) = call(&app, &key, "record_print_batch", json!({"project": "blue", "sets": 2, "container": "proxy box", "op_id": "batch-blue-0002"})).await;
+        assert!(!err, "{twin}");
+        let twin = super::super::tests::change_id(&twin);
+        let (err, said) = call(&app, &key, "apply_change", json!({"id": change})).await;
+        assert!(!err && said.contains("6 proxies in Proxy Box") && said.contains("receipt pb-"), "{said}");
+        let (err, again) = call(&app, &key, "apply_change", json!({"id": change})).await;
+        assert!(!again.contains("receipt pb-") || !err, "{again}");
+        assert_eq!(held().await, vec![(Some("box-1".to_string()), 6, true)]);
+        let (_, said) = call(&app, &key, "apply_change", json!({"id": twin})).await;
+        assert!(said.contains("recorded meanwhile"), "{said}");
+        assert_eq!(held().await, vec![(Some("box-1".to_string()), 6, true)]);
+        // Recorded once already: another needs saying so.
+        let (err, said) = call(&app, &key, "record_print_batch", json!({"project": "blue"})).await;
+        assert!(err && said.contains("already has batches recorded"), "{said}");
+
+        // Copies entered by hand: credited, checked against what is there, never more than the batch.
+        let (err, said) = call(&app, &key, "record_print_batch", json!({"project": "blue", "another": true, "container": "proxy box", "already_recorded": [{"card": "Sol Ring", "qty": 4}]})).await;
+        assert!(err && said.contains("adds 3 Sol Ring"), "{said}");
+        let (err, said) = call(&app, &key, "record_print_batch", json!({"project": "blue", "another": true, "already_recorded": [{"card": "Sol Ring", "qty": 1}]})).await;
+        assert!(err && said.contains("0 proxies of Sol Ring are in that place"), "{said}");
+        let (err, said) = call(&app, &key, "record_print_batch", json!({"project": "blue", "another": true, "container": "proxy box", "already_recorded": [{"card": "Mox Pearl", "qty": 1}]})).await;
+        assert!(err && said.contains("isn't a card this batch adds"), "{said}");
+        let (err, said) = call(&app, &key, "record_print_batch", json!({"project": "blue", "another": true, "container": "proxy box", "already_recorded": [{"card": "sol ring", "qty": 3}]})).await;
+        assert!(!err && said.contains("Add 0 proxies") && said.contains("3 already in, not added again"), "{said}");
+        let (err, said) = call(&app, &key, "apply_change", json!({"id": super::super::tests::change_id(&said)})).await;
+        assert!(!err, "{said}");
+        assert_eq!(held().await, vec![(Some("box-1".to_string()), 6, true)], "a fully credited batch adds nothing");
+        let (_, read) = call(&app, &key, "get_print_projects", json!({"project": "blue"})).await;
+        assert_eq!(read.matches("(receipt pb-").count(), 2, "{read}");
+
+        // Someone else can't see or stage it.
+        let (err, _) = call(&app, &other, "record_print_batch", json!({"project": "proj-batch-01", "dry_run": true})).await;
+        assert!(err);
+    }
+
+    #[tokio::test]
+    async fn adds_cards_to_the_end_of_a_project_in_place_once() {
+        let mut cfg = crate::testutil::config();
+        cfg.offline = true;
+        let st = crate::testutil::state_with(cfg, crate::db::test_pool().await).await;
+        let pool = st.pool.clone();
+        let app = crate::routes::app(st);
+        seed_sol(&pool).await;
+        let (a, session) = power_user(&pool, "filler@example.com").await;
+        let (_, b_session) = power_user(&pool, "other@example.com").await;
+        let key = super::super::tests::key(&app, &session, Some("mcp")).await;
+        let other = super::super::tests::key(&app, &b_session, Some("mcp")).await;
+        let back = json!({"src": "yama", "id": "proxy-back", "picked": true});
+        let (doc, copies) = crate::print::clean_doc(&json!({"cards": [sol_line("first-line", 8)], "back": back, "settings": {"bleed": 0.5, "dfcBacks": "beside"}})).unwrap();
+        crate::print::save(&pool, &a, "proj-fill-0001", "Fill me", &doc, copies, crate::print::Base::New, None).await.unwrap();
+        let stored = || async { serde_json::from_str::<Value>(&sqlx::query_scalar::<_, String>("SELECT doc FROM print_projects WHERE id = 'proj-fill-0001'").fetch_one(&pool).await.unwrap()).unwrap() };
+
+        let (_, read) = call(&app, &key, "get_print_projects", json!({"project": "fill me"})).await;
+        assert!(read.contains("version 1") && read.contains("Sheet: 3 × 3 grid, 9 card slots a sheet") && read.contains("fill 8 slots") && read.contains("1 slots empty on the last"), "{read}");
+        let add = |version: i64, op: &str, extra: Value| {
+            let mut a = json!({"project": "proj-fill-0001", "version": version, "op_id": op, "cards": [{"card": "Sol Ring", "qty": 2}]});
+            for (k, v) in extra.as_object().unwrap() {
+                a[k] = v.clone();
+            }
+            a
+        };
+        let (err, said) = call(&app, &key, "add_to_print_project", add(3, "fill-0000001", json!({}))).await;
+        assert!(err && said.contains("version 1, not 3"), "{said}");
+        let (err, said) = call(&app, &key, "add_to_print_project", add(1, "fill-0000001", json!({}))).await;
+        assert!(!err && said.contains("Added 2 cards in 1 lines") && said.contains("version 2"), "{said}");
+        let doc = stored().await;
+        assert_eq!(doc["cards"][0], crate::print::clean_doc(&json!({"cards": [sol_line("first-line", 8)]})).unwrap().0["cards"][0], "the first line as it was");
+        assert_eq!((doc["back"]["id"].as_str(), doc["settings"]["bleed"].as_f64(), doc["cards"].as_array().map(Vec::len)), (Some("proxy-back"), Some(0.5), Some(2)));
+        assert_eq!((doc["cards"][1]["count"].as_i64(), doc["cards"][1]["front"]["id"].as_str()), (Some(2), Some(PRINT_SOL)));
+        // The same call again (its answer lost): nothing more.
+        let (err, said) = call(&app, &key, "add_to_print_project", add(1, "fill-0000001", json!({}))).await;
+        assert!(!err && said.contains("already added with this op_id"), "{said}");
+        assert_eq!(stored().await["cards"].as_array().map(Vec::len), Some(2));
+        // That op_id again with other cards: refused, not taken for a retry.
+        let (err, said) = call(&app, &key, "add_to_print_project", json!({"project": "proj-fill-0001", "version": 2, "op_id": "fill-0000001", "cards": [{"card": "Sol Ring", "qty": 5}]})).await;
+        assert!(err && said.contains("already added other cards"), "{said}");
+
+        // Printed sheet 1 of 2 (fronts): cards only after the full printed sheets, and only when said.
+        sqlx::query("INSERT INTO print_log (id, owner_id, project_id, project_name, mode, sheets, pages, printed_at) VALUES ('log-1', ?, 'proj-fill-0001', 'Fill me', 'fronts', 1, '1', 'now')").bind(&a).execute(&pool).await.unwrap();
+        let (err, said) = call(&app, &key, "add_to_print_project", add(2, "fill-0000002", json!({}))).await;
+        assert!(err && said.contains("print log goes up to sheet 1") && said.contains("first 1 sheets are full"), "{said}");
+        let (err, _) = call(&app, &key, "add_to_print_project", add(2, "fill-0000002", json!({"printed_sheets": 0}))).await;
+        assert!(err);
+        let (err, said) = call(&app, &key, "add_to_print_project", add(2, "fill-0000002", json!({"printed_sheets": 2}))).await;
+        assert!(err && said.contains("would land on a printed sheet"), "{said}");
+        let (err, said) = call(&app, &key, "add_to_print_project", add(2, "fill-0000002", json!({"printed_sheets": 1}))).await;
+        assert!(!err && said.contains("Added 2 cards"), "{said}");
+        // Sorted by name, new cards would move printed ones.
+        let mut doc = stored().await;
+        doc["settings"]["sort"] = json!("name");
+        let (doc, copies) = crate::print::clean_doc(&doc).unwrap();
+        crate::print::save(&pool, &a, "proj-fill-0001", "Fill me", &doc, copies, crate::print::Base::Version(3), None).await.unwrap();
+        let (err, said) = call(&app, &key, "add_to_print_project", add(4, "fill-0000003", json!({"printed_sheets": 1}))).await;
+        assert!(err && said.contains("sorts its cards by name"), "{said}");
+
+        // Done, or someone else's: nothing added.
+        call(&app, &key, "update_print_project", json!({"project": "proj-fill-0001", "status": "done"})).await;
+        let (err, said) = call(&app, &key, "add_to_print_project", add(4, "fill-0000004", json!({"printed_sheets": 1}))).await;
+        assert!(err && said.contains("marked done"), "{said}");
+        let (err, _) = call(&app, &other, "add_to_print_project", add(4, "fill-0000005", json!({}))).await;
+        assert!(err);
+        assert_eq!(stored().await["cards"].as_array().map(Vec::len), Some(3));
+    }
+
 }

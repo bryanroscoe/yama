@@ -484,6 +484,9 @@ fn isolation_cases(f: &Fixture) -> Vec<(&'static str, Value, ForOwner)> {
         ("get_print_projects", json!({"project": f.print}), Shows),
         ("get_print_projects", json!({"deck": deck}), Works),
         ("update_print_project", json!({"project": f.print, "status": "done"}), Works),
+        // Both have the owner's side in print.rs's own tests: one asks MPC Autofill, the other stages.
+        ("add_to_print_project", json!({"project": f.print, "version": 1, "cards": [{"card": "Sol Ring"}], "op_id": "iso-add-0001"}), Unchecked),
+        ("record_print_batch", json!({"project": f.print, "container": "Box A", "dry_run": true}), Unchecked),
         ("get_print_profiles", json!({"profile": f.profile}), Shows),
         ("record_print_calibration", json!({"profile": f.profile, "sheet": {"date": "2026-12-14", "printed_with": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "says": {"backRotate": 0.3, "backOffsetX": 0, "backOffsetY": -1}, "spread": 0.1}}), Works),
         ("save_custom_card", json!({"id": f.custom_card, "name": "Renamed blade"}), Works),
@@ -775,8 +778,10 @@ fn descriptions_are_short_and_written_for_anyone() {
     // 140, to about 32,930; list_custom_cards and save_custom_card (14 Dec 2026, custom proxy card
     // recipes for /print/custom) about 390, to about 33,320; get_print_profiles and
     // record_print_calibration (14 Dec 2026, Bryan: "Let's make sure Yama knows about these
-    // ratings") about 380, to about 33,700.
-    assert!(total <= 33_800, "the descriptions are {total} characters in all");
+    // ratings") about 380, to about 33,700; add_to_print_project and record_print_batch (16 Dec
+    // 2026, Bryan: finished proxy projects into the collection, unfinished ones filled out) about
+    // 900, to about 34,600.
+    assert!(total <= 34_700, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {

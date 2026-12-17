@@ -992,6 +992,166 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Add cards to the end of one of their proxy print projects in progress, leaving its cards, pictures, card back, order and settings as they are; new faces get pictures as make_print_project picks them. Give the version get_print_projects shows (it also shows the sheet's free slots). A project already printed takes cards only after its full printed sheets (printed_sheets).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cards": {
+            "description": "The cards to add, in order.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "card": {
+                  "description": "The card's name.",
+                  "maxLength": 150,
+                  "type": "string"
+                },
+                "number": {
+                  "description": "Optional: its collector number.",
+                  "maxLength": 20,
+                  "type": "string"
+                },
+                "qty": {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "set": {
+                  "description": "Optional: a printing's set code, for its Scryfall picture.",
+                  "maxLength": 10,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "card"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "minItems": 1,
+            "type": "array"
+          },
+          "op_id": {
+            "description": "Your own id for this addition, so a retry adds the cards once.",
+            "maxLength": 64,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "printed_sheets": {
+            "description": "Only for a project already printed: the last sheet printed (at least its print log's). Allowed only in print order Added and when every sheet up to it is full, so the printed sheets stay as they are.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "project": {
+            "description": "The project's id or name.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "version": {
+            "description": "The project's version as read (get_print_projects).",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project",
+          "version",
+          "cards",
+          "op_id"
+        ],
+        "type": "object"
+      },
+      "name": "add_to_print_project",
+      "title": "Add cards to a proxy print project"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Record finished sets of one of their proxy print projects (marked done) in their collection as proxies: each card once per set, a double-faced card once, under the printing it pictures, else Yama's reference printing; cards Yama knows no card for are left out. dry_run only shows it. Only when they say a batch is finished; with one already recorded, give another=true. Stage it only when they asked for it or agreed to it: the change waits in Yama for them to apply or discard, and nothing changes until then.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "already_recorded": {
+            "description": "Optional: copies of this batch they already entered by hand, so they aren't added again; each must be there as proxies of that card in the destination. Covering every copy records the batch with nothing added (a project reconciled by hand, marked received).",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "card": {
+                  "description": "The card's name as the project names it.",
+                  "maxLength": 150,
+                  "type": "string"
+                },
+                "qty": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "card",
+                "qty"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          },
+          "another": {
+            "description": "true when the project already has a batch recorded and they finished another.",
+            "type": "boolean"
+          },
+          "container": {
+            "description": "Optional: their box, binder or section for the proxies, by name or path, or \"Loose\" (the default) for none.",
+            "maxLength": 300,
+            "type": "string"
+          },
+          "dry_run": {
+            "description": "true: only show what it would add.",
+            "type": "boolean"
+          },
+          "op_id": {
+            "description": "Optional: your own id for this call, a new UUID each time you stage something. Calling again with the same op_id and the same arguments answers with the change already staged instead of staging another, so a retry after a lost reply is safe. Never reuse one for a different change: that is refused.",
+            "maxLength": 64,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "project": {
+            "description": "The project's id or name.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "sets": {
+            "description": "Whole sets finished in this batch (default 1).",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "version": {
+            "description": "Optional: the project's version as read; a project changed since is refused.",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "type": "object"
+      },
+      "name": "record_print_batch",
+      "title": "Record a finished proxy batch in the collection"
+    },
+    {
+      "annotations": {
         "openWorldHint": false,
         "readOnlyHint": true
       },
