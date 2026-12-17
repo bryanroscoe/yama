@@ -26,6 +26,7 @@ import {
   studio3MarkLength,
   upscaleFor,
   writePdf,
+  YAMA_PICTURES,
   zipStore,
   type Extent,
   type ImageRef,
@@ -35,6 +36,7 @@ import {
   type PrintSettings,
   type SplitBackPairing,
   type Upscale,
+  type YamaPictureSpec,
 } from "@yama/core/print";
 import { getCustomCard } from "./customApi";
 import { renderCustomCardCanvas } from "./customRender";
@@ -47,6 +49,10 @@ export interface Ready {
   info: JpegInfo;
   data: Blob;
   extent: Extent;
+  /** Seamless square tile size (mm) when tiled continuously in sheet coordinates across back slots. */
+  tileMm?: number;
+  /** Toroidal wrapped apron on each edge of the tile JPEG (mm) to avoid PDF viewer hairlines. */
+  tilePadMm?: number;
   /** What was done to it. */
   upscaled: Upscale;
   covered: boolean;
@@ -151,11 +157,19 @@ function edgeColor(img: ImageBitmap): string {
 }
 
 /** The card a picture shows and the bleed it already has, in its own pixels. */
-function ownCard(img: { width: number; height: number }, source: ImageRef["src"], s: PrintSettings) {
-  // Scryfall's and Yama's own are the card exactly; MPC Autofill's are Magic cards with about 3 mm; an upload is the sheet's card, bleed from its shape.
-  const card = source === "mpc" ? MAGIC : { w: s.cardW, h: s.cardH };
-  let b = source === "scryfall" || source === "yama" ? 0 : detectBleedPx(img.width, img.height, card.w, card.h);
-  if (b && (b * card.w) / (img.width - 2 * b) > MAX_BLEED_MM) b = 0;
+function ownCard(img: { width: number; height: number }, source: ImageRef["src"], s: PrintSettings, knownBleedMm = 0) {
+  // Scryfall's and 0-bleed Yama scans are the card exactly; bleed-tolerant Yama backs carry known real bleed around a 63 × 88 mm Magic card;
+  // MPC Autofill's are Magic cards with about 3 mm; an upload is the sheet's card, bleed from its shape.
+  const card = source === "mpc" || (source === "yama" && knownBleedMm > 0) ? MAGIC : { w: s.cardW, h: s.cardH };
+  let b =
+    source === "scryfall"
+      ? 0
+      : source === "yama"
+        ? knownBleedMm > 0
+          ? (img.width * knownBleedMm) / (MAGIC.w + 2 * knownBleedMm)
+          : 0
+        : detectBleedPx(img.width, img.height, card.w, card.h);
+  if (source !== "yama" && b && (b * card.w) / (img.width - 2 * b) > MAX_BLEED_MM) b = 0;
   const srcW = img.width - 2 * b;
   const srcH = img.height - 2 * b;
   return { card, b, srcW, srcH, dpi: Math.min(srcW / card.w, srcH / card.h) * 25.4 };
@@ -163,6 +177,8 @@ function ownCard(img: { width: number; height: number }, source: ImageRef["src"]
 
 export interface RedrawOptions {
   source: ImageRef["src"];
+  /** Known real bleed already baked into a built-in Yama picture (mm around a 63 × 88 mm card). */
+  knownBleedMm?: number;
   /** Paint out a holo stamp if the picture has one. */
   cover?: boolean;
   signal?: AbortSignal;
@@ -219,7 +235,7 @@ export async function redraw(blob: Blob, s: PrintSettings, bleed: number, opts: 
     img = cropped;
   }
   try {
-    const own = ownCard(img, opts.source, s);
+    const own = ownCard(img, opts.source, s, opts.knownBleedMm ?? 0);
     const fill = s.bleedFill === "black" ? "#000" : edgeColor(img);
     const upscaled = upscaleMethod(own.dpi, img.width * img.height, s);
     const colour = changesColour(s) ? { brightness: s.brightness, contrast: s.contrast, saturation: s.saturation, gamma: s.gamma } : null;
@@ -247,7 +263,7 @@ export async function redraw(blob: Blob, s: PrintSettings, bleed: number, opts: 
       img = await createImageBitmap(new ImageData(new Uint8ClampedArray(done.pixels), done.width, done.height));
     }
     // Its card and bleed again, at the size it is now.
-    const now = ownCard(img, opts.source, s);
+    const now = ownCard(img, opts.source, s, opts.knownBleedMm ?? 0);
     const pxmm = Math.min(now.srcW / s.cardW, now.srcH / s.cardH, s.dpi / 25.4);
     const pad = bleed * pxmm;
     const cw = s.cardW * pxmm;
@@ -323,6 +339,188 @@ export function asIsBleed(info: { width: number; height: number }, s: PrintSetti
   return own <= MAX_BLEED_MM && shape < 0.015 && own + 0.05 >= need && dpi <= s.dpi * 1.5 && upscaleFor(dpi, s) === "none" ? own : null;
 }
 
+/**
+ * The bleed a built-in Yama picture with real baked-in bleed (`spec.bleedMm > 0`) brings when it
+ * can go straight into the PDF untouched (matching card shape, enough real bleed, not far above
+ * the asked DPI, no colour adjustment). Returns null when it should be redrawn.
+ */
+export function asIsYamaBleed(info: { width: number; height: number }, spec: Pick<YamaPictureSpec, "bleedMm" | "tileMm">, s: PrintSettings, need: number): number | null {
+  if (spec.tileMm || spec.bleedMm <= 0) return null;
+  const own = spec.bleedMm * (s.cardW / MAGIC.w);
+  const shape = Math.abs(info.width / info.height - (s.cardW + 2 * own) / (s.cardH + 2 * own));
+  const dpi = (info.width / (s.cardW + 2 * own)) * 25.4;
+  return shape < 0.015 && own + 0.05 >= need && dpi <= s.dpi * 1.5 && upscaleFor(dpi, s) === "none" ? own : null;
+}
+
+/** Redraw a seamless tile JPEG at a lower DPI or with colour adjustments while preserving exact toroidal wrapping and apron. */
+async function prepareYamaTile(
+  ref: Extract<ImageRef, { src: "yama" }>,
+  blob: Blob,
+  spec: YamaPictureSpec & { tileMm: number },
+  s: PrintSettings,
+  need: number,
+  opts: { signal?: AbortSignal; onProgress?: (label: string) => void },
+): Promise<Ready> {
+  const key = imageKey(ref);
+  const info = jpegInfo(new Uint8Array(await blob.slice(0, 256 * 1024).arrayBuffer()));
+  if (info && !changesColour(s) && spec.dpi <= s.dpi * 1.5) {
+    return {
+      key,
+      info,
+      data: blob,
+      extent: { l: need, t: need, r: need, b: need },
+      tileMm: spec.tileMm,
+      tilePadMm: spec.tilePadMm ?? 0,
+      upscaled: "none",
+      covered: false,
+      engine: null,
+    };
+  }
+  const img = await createImageBitmap(blob);
+  try {
+    const padRatio = (spec.tilePadMm ?? 0) / spec.tileMm;
+    const srcPad = Math.round((img.width * padRatio) / (1 + 2 * padRatio));
+    const srcCore = Math.max(1, img.width - 2 * srcPad);
+    const targetCore = Math.max(64, Math.round((spec.tileMm / 25.4) * Math.min(s.dpi, spec.dpi)));
+    const dstPad = padRatio > 0 ? Math.max(2, Math.round(targetCore * padRatio)) : 0;
+    const padOut = (srcPad / srcCore) * targetCore;
+    // Draw the full source tile (with its wrapped toroidal apron) across the core bounds so
+    // downsampling filters across the periodic edge rather than clamping at the crop boundary,
+    // then wrap the finished core 3×3 onto `outCanvas` to rebuild a clean toroidal apron.
+    const coreCanvas = canvasOf(targetCore, targetCore);
+    const outCanvas = canvasOf(targetCore + 2 * dstPad, targetCore + 2 * dstPad);
+    try {
+      const cctx = coreCanvas.getContext("2d", { willReadFrequently: changesColour(s) });
+      if (!cctx) throw new Error("The browser couldn't make a tile picture: it may be out of memory.");
+      cctx.imageSmoothingQuality = "high";
+      cctx.drawImage(img, 0, 0, img.width, img.height, -padOut, -padOut, targetCore + 2 * padOut, targetCore + 2 * padOut);
+      if (changesColour(s)) {
+        const pixels = cctx.getImageData(0, 0, targetCore, targetCore).data.buffer as ArrayBuffer;
+        const done = await processPicture(
+          {
+            pixels,
+            width: targetCore,
+            height: targetCore,
+            cover: false,
+            cardW: spec.tileMm,
+            cardH: spec.tileMm,
+            method: "none",
+            target: null,
+            colour: { brightness: s.brightness, contrast: s.contrast, saturation: s.saturation, gamma: s.gamma },
+          },
+          opts.onProgress,
+          opts.signal,
+        );
+        cctx.putImageData(new ImageData(new Uint8ClampedArray(done.pixels), done.width, done.height), 0, 0);
+      }
+      const octx = outCanvas.getContext("2d");
+      if (!octx) throw new Error("The browser couldn't make a tile picture: it may be out of memory.");
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          octx.drawImage(coreCanvas, dstPad + dx * targetCore, dstPad + dy * targetCore);
+        }
+      }
+      const data = await toJpeg(outCanvas, jpegQuality(s));
+      const outInfo = jpegInfo(new Uint8Array(await data.slice(0, 256 * 1024).arrayBuffer()));
+      if (!outInfo) throw new Error("The browser made a tile picture the PDF can't hold.");
+      return {
+        key,
+        info: outInfo,
+        data,
+        extent: { l: need, t: need, r: need, b: need },
+        tileMm: spec.tileMm,
+        tilePadMm: (spec.tileMm * dstPad) / targetCore,
+        upscaled: "none",
+        covered: false,
+        engine: null,
+      };
+    } finally {
+      release(coreCanvas);
+      release(outCanvas);
+    }
+  } finally {
+    img.close();
+  }
+}
+
+/** Canvas pixel size and tile period for a standalone card rendered from a seamless tile, capped at MAX_PIXELS. */
+export function tileCardLayout(
+  spec: Pick<YamaPictureSpec, "dpi"> & { tileMm: number },
+  s: Pick<PrintSettings, "dpi" | "cardW" | "cardH">,
+  bleed: number,
+): { width: number; height: number; tilePx: number; pxmm: number } {
+  const physW = Math.max(1, s.cardW + 2 * bleed);
+  const physH = Math.max(1, s.cardH + 2 * bleed);
+  const pxmm = Math.min(Math.min(s.dpi, spec.dpi) / 25.4, Math.sqrt(MAX_PIXELS / (physW * physH)));
+  return {
+    width: Math.max(1, Math.floor(physW * pxmm)),
+    height: Math.max(1, Math.floor(physH * pxmm)),
+    tilePx: Math.max(8, spec.tileMm * pxmm),
+    pxmm,
+  };
+}
+
+/** Render a standalone full-bleed card image from a seamless Yama tile (for ZIP exports). */
+async function redrawYamaTileCard(
+  blob: Blob,
+  spec: YamaPictureSpec & { tileMm: number },
+  s: PrintSettings,
+  bleed: number,
+  opts: { signal?: AbortSignal; onProgress?: (label: string) => void },
+): Promise<Omit<Ready, "key">> {
+  const img = await createImageBitmap(blob);
+  try {
+    const padRatio = (spec.tilePadMm ?? 0) / spec.tileMm;
+    const { width: W, height: H, tilePx } = tileCardLayout(spec, s, bleed);
+    const dstPadPx = tilePx * padRatio;
+    const c = canvasOf(W, H);
+    try {
+      const ctx = c.getContext("2d", { willReadFrequently: changesColour(s) });
+      if (!ctx) throw new Error("The browser couldn't make a picture: it may be out of memory. Try a lower resolution or smaller card size.");
+      ctx.imageSmoothingQuality = "high";
+      const ox = W / 2;
+      const oy = H / 2;
+      const c0 = Math.floor(-ox / tilePx);
+      const c1 = Math.ceil((W - ox) / tilePx) - 1;
+      const r0 = Math.floor(-oy / tilePx);
+      const r1 = Math.ceil((H - oy) / tilePx) - 1;
+      for (let r = r0; r <= r1; r++) {
+        for (let col = c0; col <= c1; col++) {
+          // Draw including the toroidal wrapped apron so overlapping edges never leave subpixel hairlines.
+          ctx.drawImage(img, 0, 0, img.width, img.height, ox + col * tilePx - dstPadPx, oy + r * tilePx - dstPadPx, tilePx + 2 * dstPadPx, tilePx + 2 * dstPadPx);
+        }
+      }
+      if (changesColour(s)) {
+        const pixels = ctx.getImageData(0, 0, W, H).data.buffer as ArrayBuffer;
+        const done = await processPicture(
+          {
+            pixels,
+            width: W,
+            height: H,
+            cover: false,
+            cardW: s.cardW,
+            cardH: s.cardH,
+            method: "none",
+            target: null,
+            colour: { brightness: s.brightness, contrast: s.contrast, saturation: s.saturation, gamma: s.gamma },
+          },
+          opts.onProgress,
+          opts.signal,
+        );
+        ctx.putImageData(new ImageData(new Uint8ClampedArray(done.pixels), done.width, done.height), 0, 0);
+      }
+      const data = await toJpeg(c, jpegQuality(s));
+      const info = jpegInfo(new Uint8Array(await data.slice(0, 256 * 1024).arrayBuffer()));
+      if (!info) throw new Error("The browser made a picture the ZIP can't hold.");
+      return { data, info, extent: { l: bleed, t: bleed, r: bleed, b: bleed }, upscaled: "none", covered: false, engine: null };
+    } finally {
+      release(c);
+    }
+  } finally {
+    img.close();
+  }
+}
+
 // Painted out when asked, unless the picture is known to have none: Yama's scanned card back and
 // custom cards have no holo stamp, and scanning 12 megapixels wastes memory.
 export const coversStamp = (ref: ImageRef, s: Pick<PrintSettings, "coverStamp">) => !!s.coverStamp && ref.src !== "yama" && ref.src !== "custom" && !(ref.src === "mpc" && ref.stamp === false);
@@ -389,13 +587,22 @@ export async function prepare(ref: ImageRef, s: PrintSettings, opts: { signal?: 
   if (ref.src === "custom") return prepareCustom(ref, s, need, opts);
   const blob = await fetchBytes(ref, s.dpi, opts.signal);
   const key = imageKey(ref);
+  const yamaSpec: YamaPictureSpec | null = ref.src === "yama" ? YAMA_PICTURES[ref.id] : null;
+  if (ref.src === "yama" && yamaSpec?.tileMm) {
+    return prepareYamaTile(ref, blob, yamaSpec as YamaPictureSpec & { tileMm: number }, s, need, opts);
+  }
   const cover = coversStamp(ref, s);
-  // Only MPC Autofill's JPEGs go in as they are: an upload may carry an EXIF turn a PDF wouldn't
-  // follow, and Scryfall's are PNGs.
-  const info = ref.src === "mpc" ? jpegInfo(new Uint8Array(await blob.slice(0, 256 * 1024).arrayBuffer())) : null;
-  const own = info && !cover && !changesColour(s) ? asIsBleed(info, s, need) : null;
+  // MPC Autofill's JPEGs and Yama's own real-bleed JPEGs go in as they are when their size, bleed
+  // and DPI already fit (no EXIF rotation on either); uploads and Scryfall PNGs are always redrawn.
+  const info = ref.src === "mpc" || (ref.src === "yama" && (yamaSpec?.bleedMm ?? 0) > 0) ? jpegInfo(new Uint8Array(await blob.slice(0, 256 * 1024).arrayBuffer())) : null;
+  const own =
+    info && !cover && !changesColour(s)
+      ? ref.src === "yama" && yamaSpec
+        ? asIsYamaBleed(info, yamaSpec, s, need)
+        : asIsBleed(info, s, need)
+      : null;
   if (info && own != null) return { key, info, data: blob, extent: { l: own, t: own, r: own, b: own }, upscaled: "none", covered: false, engine: null };
-  return { key, ...(await redraw(blob, s, need, { source: ref.src, cover, signal: opts.signal, onProgress: opts.onProgress })) };
+  return { key, ...(await redraw(blob, s, need, { source: ref.src, knownBleedMm: yamaSpec?.bleedMm ?? 0, cover, signal: opts.signal, onProgress: opts.onProgress })) };
 }
 
 /**
@@ -511,10 +718,18 @@ export async function buildZip(p: PrintProject, opts: { signal?: AbortSignal; on
     const files = await pool(
       jobs,
       async (job, _i, signal) => {
+        const yamaSpec: YamaPictureSpec | null = job.ref.src === "yama" ? YAMA_PICTURES[job.ref.id] : null;
         const made =
           job.ref.src === "custom"
             ? await prepareCustom(job.ref, s, job.bleed, { signal })
-            : await redraw(await fetchBytes(job.ref, s.dpi, signal), s, job.bleed, { source: job.ref.src, cover: coversStamp(job.ref, s), signal });
+            : yamaSpec?.tileMm
+              ? await redrawYamaTileCard(await fetchBytes(job.ref, s.dpi, signal), yamaSpec as YamaPictureSpec & { tileMm: number }, s, job.bleed, { signal })
+              : await redraw(await fetchBytes(job.ref, s.dpi, signal), s, job.bleed, {
+                  source: job.ref.src,
+                  knownBleedMm: yamaSpec?.bleedMm ?? 0,
+                  cover: coversStamp(job.ref, s),
+                  signal,
+                });
         done++;
         if (live) opts.onProgress?.({ done, total: jobs.length, label: `Made ${done} of ${jobs.length} pictures` });
         return { name: job.name, data: new Uint8Array(await made.data.arrayBuffer()) };

@@ -30,7 +30,7 @@ export type ImageRef =
   | { src: "scryfall"; id: string; face?: "front" | "back"; set?: string; number?: string; picked?: boolean }
   /** An image the person uploaded, kept in their browser only, by the SHA-256 of its bytes. `dpi`: its resolution on the card, measured when it was added. */
   | { src: "upload"; key: string; name?: string; dpi?: number | null }
-  /** A picture Yama serves itself (YAMA_PICTURES): the scanned Magic back and Yama's Proxy: The Gathering back. */
+  /** A picture Yama serves itself (YAMA_PICTURES): built-in 1200 dpi card backs (scanned, Proxy: The Gathering, and bleed-tolerant backs). */
   | { src: "yama"; id: YamaPictureId; picked?: boolean }
   /** A custom card designed in Yama's card maker: rendered at print DPI from the owner's saved spec. */
   | { src: "custom"; id: string; rev?: number; name?: string };
@@ -46,32 +46,66 @@ export const MAGIC_BACK: ImageRef = { src: "scryfall", id: MAGIC_BACK_ID, face: 
 /** Whether a picture is Magic's own card back (MAGIC_BACK). */
 export const isMagicBack = (ref: ImageRef | null | undefined) => ref?.src === "scryfall" && ref.id === MAGIC_BACK_ID;
 
+export interface YamaPictureSpec {
+  readonly dpi: number;
+  /** Real artwork bleed around the 63 × 88 mm card in the print asset, mm (0 for exact-trim scans or tiled patterns). */
+  readonly bleedMm: number;
+  /** Seamless square tile period (mm) when tiled continuously across the sheet in sheet coordinates. */
+  readonly tileMm?: number;
+  /** Wrapped toroidal apron on each edge of a tiled print asset (mm) so adjacent PDF tiles never show hairlines. */
+  readonly tilePadMm?: number;
+  /** Designed to look clean even when back alignment is off by 2–3+ mm (no outer frame, real bleed or seamless sheet tiling). */
+  readonly bleedTolerant: boolean;
+}
+
+/** Toroidal apron on Yama's 1200 dpi seamless tiles (4 px around a 1200 × 1200 core = 25.4 mm). */
+const TILE_25_4_PAD_MM = (25.4 * 4) / 1200;
+
 /**
- * Pictures Yama serves from its own build, each the card exactly (no bleed) at `dpi`.
+ * Pictures Yama serves from its own build at `dpi`:
  * - `magic-back`: Bryan's 2400 dpi scan of a real Magic back (10 Dec 2026), FFT-descreened and
  *   color-graded to Scryfall's real-card palette with a pure black outer border (16 Dec 2026),
- *   shipped at 1200 dpi.
+ *   shipped at 1200 dpi (0 mm bleed).
  * - `proxy-back`: "Proxy: The Gathering" / "PROXYMASTER" back built directly from that 1200 dpi
  *   scan (16 Dec 2026), keeping the real card's colors, border, oval, pips and "The Gathering"
  *   while replacing "MAGIC" with fractured 1993-style "PROXY" and "DECKMASTER" with "PROXYMASTER".
+ * - `proxy-back-bleed`, `magic-back-bleed`, `mana-compass-bleed`: borderless 1200 dpi backs with
+ *   6 mm of real, edge-matched bleed (`75 × 100 mm`) and generous safe center margins so ±2–3+ mm
+ *   duplex shifts never clip borders or create seams between neighboring cards.
+ * - `arcane-filigree-tile`, `celestial-weave-tile`, `dark-leather-tile`: 1200 dpi mathematically
+ *   toroidal seamless patterns (`25.4 mm` repeat) tiled continuously in sheet coordinates across
+ *   the back page inside each slot's printed area — zero border and zero interior seam across
+ *   touching same-back slots, pairing with Outer back bleed (up to 5 mm) on exposed outer edges.
  */
-export const YAMA_PICTURES = { "magic-back": { dpi: 1200 }, "proxy-back": { dpi: 1200 } } as const;
+export const YAMA_PICTURES = {
+  "magic-back": { dpi: 1200, bleedMm: 0, bleedTolerant: false },
+  "proxy-back": { dpi: 1200, bleedMm: 0, bleedTolerant: false },
+  "proxy-back-bleed": { dpi: 1200, bleedMm: 6, bleedTolerant: true },
+  "magic-back-bleed": { dpi: 1200, bleedMm: 6, bleedTolerant: true },
+  "mana-compass-bleed": { dpi: 1200, bleedMm: 6, bleedTolerant: true },
+  "arcane-filigree-tile": { dpi: 1200, bleedMm: 0, tileMm: 25.4, tilePadMm: TILE_25_4_PAD_MM, bleedTolerant: true },
+  "celestial-weave-tile": { dpi: 1200, bleedMm: 0, tileMm: 25.4, tilePadMm: TILE_25_4_PAD_MM, bleedTolerant: true },
+  "dark-leather-tile": { dpi: 1200, bleedMm: 0, tileMm: 25.4, tilePadMm: TILE_25_4_PAD_MM, bleedTolerant: true },
+} as const satisfies Record<string, YamaPictureSpec>;
 export type YamaPictureId = keyof typeof YAMA_PICTURES;
+export const YAMA_PICTURE_IDS = Object.keys(YAMA_PICTURES) as YamaPictureId[];
 export const isYamaPictureId = (id: unknown): id is YamaPictureId => typeof id === "string" && Object.hasOwn(YAMA_PICTURES, id);
-export const SCANNED_MAGIC_BACK: ImageRef = { src: "yama", id: "magic-back", picked: true };
-export const isScannedMagicBack = (ref: ImageRef | null | undefined) => ref?.src === "yama" && ref.id === "magic-back";
-export const PROXY_MAGIC_BACK: ImageRef = { src: "yama", id: "proxy-back", picked: true };
-export const isProxyMagicBack = (ref: ImageRef | null | undefined) => ref?.src === "yama" && ref.id === "proxy-back";
+export const yamaPicture = (id: YamaPictureId): YamaRef => ({ src: "yama", id, picked: true });
+export const isYamaPicture = (ref: ImageRef | null | undefined, id: YamaPictureId) => ref?.src === "yama" && ref.id === id;
+export const SCANNED_MAGIC_BACK: ImageRef = yamaPicture("magic-back");
+export const isScannedMagicBack = (ref: ImageRef | null | undefined) => isYamaPicture(ref, "magic-back");
+export const PROXY_MAGIC_BACK: ImageRef = yamaPicture("proxy-back");
+export const isProxyMagicBack = (ref: ImageRef | null | undefined) => isYamaPicture(ref, "proxy-back");
 
 /**
- * The picture a `cardBack` setting names: Magic's own (Scryfall's, or Yama's scan), Yama's
- * Proxy: The Gathering back, or an MPC Autofill back (its details from `known`, MPC Autofill's
- * list of backs, when it's there). Null for none.
+ * The picture a `cardBack` setting names: Magic's own (Scryfall's, or Yama's scan), any other
+ * built-in Yama back (YAMA_PICTURES), or an MPC Autofill back (its details from `known`, MPC
+ * Autofill's list of backs, when it's there). Null for none.
  */
 export function backFromSetting(v: string | null | undefined, known: { id: string; name?: string; source?: string; dpi?: number | null }[] = []): ImageRef | null {
   if (v === "magic") return MAGIC_BACK;
   if (v === "magic-scan") return SCANNED_MAGIC_BACK;
-  if (v === "proxy-back") return PROXY_MAGIC_BACK;
+  if (isYamaPictureId(v)) return yamaPicture(v);
   if (!v || !/^[A-Za-z0-9_-]{20,80}$/.test(v)) return null;
   const k = known.find((b) => b.id === v);
   return { src: "mpc", id: v, ...(k ? { name: k.name, source: k.source, dpi: k.dpi ?? null } : {}) };
@@ -79,7 +113,7 @@ export function backFromSetting(v: string | null | undefined, known: { id: strin
 
 /** A card back as a `cardBack` setting: Yama's/Scryfall's built-in backs or an MPC Autofill back; null for others (an upload stays in one browser). */
 export const settingForBack = (ref: ImageRef | null | undefined): string | null =>
-  isMagicBack(ref) ? "magic" : isScannedMagicBack(ref) ? "magic-scan" : isProxyMagicBack(ref) ? "proxy-back" : ref?.src === "mpc" ? ref.id : null;
+  isMagicBack(ref) ? "magic" : isScannedMagicBack(ref) ? "magic-scan" : ref?.src === "yama" ? ref.id : ref?.src === "mpc" ? ref.id : null;
 
 export type MpcRef = Extract<ImageRef, { src: "mpc" }>;
 export type ScryfallRef = Extract<ImageRef, { src: "scryfall" }>;
@@ -295,9 +329,9 @@ export interface PrintSettings {
   /**
    * The card back new projects start with (kept in the default profile): "magic" for Scryfall's
    * official back (MAGIC_BACK), "magic-scan" for Yama's 1200 dpi scanned back (SCANNED_MAGIC_BACK),
-   * "proxy-back" for Yama's 1200 dpi Proxy: The Gathering back (PROXY_MAGIC_BACK), an MPC Autofill
-   * back by its Drive id, or null for MPC Autofill's first. Bryan, 8 Dec 2026: "Need to be able to
-   * set the default back easily".
+   * any built-in Yama picture id in YAMA_PICTURES (such as "proxy-back" or the bleed-tolerant backs),
+   * an MPC Autofill back by its Drive id, or null for MPC Autofill's first. Bryan, 8 Dec 2026:
+   * "Need to be able to set the default back easily".
    */
   cardBack: string | null;
 }
@@ -601,7 +635,14 @@ export function cleanSettings(v: unknown): PrintSettings {
     roundCorners: typeof o.roundCorners === "boolean" ? o.roundCorners : d.roundCorners,
     pageLabels: typeof o.pageLabels === "boolean" ? o.pageLabels : d.pageLabels,
     feedNotes: typeof o.feedNotes === "boolean" ? o.feedNotes : d.feedNotes,
-    cardBack: o.cardBack === "magic" || o.cardBack === "magic-scan" || o.cardBack === "proxy-back" || isDriveId(o.cardBack) ? o.cardBack : null,
+    cardBack:
+      o.cardBack === "magic" || o.cardBack === "magic-scan"
+        ? o.cardBack
+        : o.cardBack === "magic-back"
+          ? "magic-scan"
+          : isYamaPictureId(o.cardBack) || isDriveId(o.cardBack)
+            ? o.cardBack
+            : null,
   };
 }
 

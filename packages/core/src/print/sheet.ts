@@ -37,10 +37,14 @@ export interface Extent {
   b: number;
 }
 
-/** A picture ready for the PDF: the key it's stored under and how far it reaches past the cut. */
+/** A picture ready for the PDF: the key it's stored under, how far it reaches past the cut, and optional seamless sheet-tiling period. */
 export interface Prepared {
   key: string;
   extent: Extent;
+  /** When set, a mathematically seamless square tile of this period (mm), tiled continuously in sheet coordinates across every slot. */
+  tileMm?: number;
+  /** Wrapped toroidal apron on each edge of the tile image (mm) so overlapping tiles never show viewer hairlines. */
+  tilePadMm?: number;
 }
 
 /**
@@ -172,18 +176,117 @@ function cardOps(g: Grid, s: PrintSettings, placed: Placed[], side: "front" | "b
   const ops: PdfOp[] = [];
   const turn = side === "back" && backsTurned(g);
   const filled = new Set(placed.map((pl) => pl.slot));
-  for (const pl of placed) {
+  // Precompute each placed slot's image and clip so abutting same-back slots can underlap by a
+  // tiny 0.2 mm (eliminating rotated-clip anti-aliasing hairlines in PDFKit / Preview / printers).
+  const items = placed.flatMap((pl) => {
     const ref = face(pl);
     const img = ref && prepared(ref);
-    if (!img) continue;
+    if (!img) return [];
     const trim = trimOf(cellOf(g, s, pl.slot, side), s);
     const bleed = Math.min(pl.card.bleed ?? s.bleed, s.bleed);
-    // Turned half way round, the picture's left reach lands on the right.
-    const e = turn ? { l: img.extent.r, t: img.extent.b, r: img.extent.l, b: img.extent.t } : img.extent;
-    const rect = { x: trim.x - e.l, y: trim.y - e.t, w: trim.w + e.l + e.r, h: trim.h + e.t + e.b };
-    // Its bleed, and on the backs the outer cards' extra past the sheet's edge, as far as the picture reaches.
     const clip = printedArea(g, s, pl.slot, side, bleed, filled);
+    const e = turn ? { l: img.extent.r, t: img.extent.b, r: img.extent.l, b: img.extent.t } : img.extent;
+    return [{ pl, img, trim, bleed, clip, e }];
+  });
+  const LAP = 0.2;
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.02;
+  const rectInside = (r: Rect, box: Rect) =>
+    r.x >= box.x - 0.02 && r.y >= box.y - 0.02 && r.x + r.w <= box.x + box.w + 0.02 && r.y + r.h <= box.y + box.h + 0.02;
+  const emitClip = (img: Prepared, trim: Rect, clip: Rect, e: { l: number; t: number; r: number; b: number }) => {
+    if (img.tileMm && img.tileMm > 0) {
+      // Seamless sheet-space tiling anchored to the page centre: neighbouring cards share exact tile
+      // phase across their clip boundary, so shifting backs several mm produces zero interior seam.
+      const t = img.tileMm;
+      const pad = img.tilePadMm ?? 0;
+      const ox = g.pageW / 2;
+      const oy = g.pageH / 2;
+      const c0 = Math.floor((clip.x - ox) / t);
+      const c1 = Math.ceil((clip.x + clip.w - ox) / t) - 1;
+      const r0 = Math.floor((clip.y - oy) / t);
+      const r1 = Math.ceil((clip.y + clip.h - oy) / t) - 1;
+      const pdfClip = toPdf(g, clip);
+      for (let r = r0; r <= r1; r++) {
+        for (let c = c0; c <= c1; c++) {
+          const tileRect = { x: ox + c * t - pad, y: oy + r * t - pad, w: t + 2 * pad, h: t + 2 * pad };
+          ops.push({ op: "image", image: img.key, ...toPdf(g, tileRect), clip: pdfClip, ...(turn ? { turn: true } : {}) });
+        }
+      }
+      return;
+    }
+    // Turned half way round, the picture's left reach lands on the right.
+    const rect = { x: trim.x - e.l, y: trim.y - e.t, w: trim.w + e.l + e.r, h: trim.h + e.t + e.b };
     ops.push({ op: "image", image: img.key, ...toPdf(g, rect), clip: toPdf(g, clip), ...(turn ? { turn: true } : {}) });
+  };
+
+  for (let i = 0; i < items.length; i++) {
+    const a = items[i]!;
+    let drawClip = a.clip;
+    const strips: Rect[] = [];
+    if (side === "back") {
+      // Prevent rotated-clip anti-aliasing hairlines between touching same-back clips: expand
+      // `a.clip` directly when a later same-back clip spans the full edge (and any 2-axis corner
+      // is covered by a later slot), otherwise draw a narrow overlap strip bounded strictly to the
+      // shared edge segment so nothing ever spills into a margin or blank diagonal slot.
+      type Seam = { edge: "l" | "r" | "t" | "b"; fullSpan: boolean; strip: Rect };
+      const seams: Seam[] = [];
+      for (let j = i + 1; j < items.length; j++) {
+        const b = items[j]!;
+        if (b.img.key !== a.img.key) continue;
+        const y0 = Math.max(a.clip.y, b.clip.y);
+        const y1 = Math.min(a.clip.y + a.clip.h, b.clip.y + b.clip.h);
+        if (y1 - y0 > 0.02) {
+          const fullY = b.clip.y <= a.clip.y + 0.02 && b.clip.y + b.clip.h >= a.clip.y + a.clip.h - 0.02;
+          const inA = Math.min(LAP, a.clip.w);
+          const intoB = Math.min(LAP, b.clip.w);
+          if (near(a.clip.x + a.clip.w, b.clip.x) && (a.img.tileMm || a.trim.x + a.trim.w + a.e.r >= a.clip.x + a.clip.w + intoB - 0.01)) {
+            seams.push({ edge: "r", fullSpan: fullY, strip: { x: a.clip.x + a.clip.w - inA, y: y0, w: inA + intoB, h: y1 - y0 } });
+          }
+          if (near(b.clip.x + b.clip.w, a.clip.x) && (a.img.tileMm || a.trim.x - a.e.l <= a.clip.x - intoB + 0.01)) {
+            seams.push({ edge: "l", fullSpan: fullY, strip: { x: a.clip.x - intoB, y: y0, w: intoB + inA, h: y1 - y0 } });
+          }
+        }
+        const x0 = Math.max(a.clip.x, b.clip.x);
+        const x1 = Math.min(a.clip.x + a.clip.w, b.clip.x + b.clip.w);
+        if (x1 - x0 > 0.02) {
+          const fullX = b.clip.x <= a.clip.x + 0.02 && b.clip.x + b.clip.w >= a.clip.x + a.clip.w - 0.02;
+          const inA = Math.min(LAP, a.clip.h);
+          const intoB = Math.min(LAP, b.clip.h);
+          if (near(a.clip.y + a.clip.h, b.clip.y) && (a.img.tileMm || a.trim.y + a.trim.h + a.e.b >= a.clip.y + a.clip.h + intoB - 0.01)) {
+            seams.push({ edge: "b", fullSpan: fullX, strip: { x: x0, y: a.clip.y + a.clip.h - inA, w: x1 - x0, h: inA + intoB } });
+          }
+          if (near(b.clip.y + b.clip.h, a.clip.y) && (a.img.tileMm || a.trim.y - a.e.t <= a.clip.y - intoB + 0.01)) {
+            seams.push({ edge: "t", fullSpan: fullX, strip: { x: x0, y: a.clip.y - intoB, w: x1 - x0, h: intoB + inA } });
+          }
+        }
+      }
+      let exL = seams.some((s) => s.edge === "l" && s.fullSpan) ? LAP : 0;
+      let exR = seams.some((s) => s.edge === "r" && s.fullSpan) ? LAP : 0;
+      let exT = seams.some((s) => s.edge === "t" && s.fullSpan) ? LAP : 0;
+      let exB = seams.some((s) => s.edge === "b" && s.fullSpan) ? LAP : 0;
+      const coveredLater = (corner: Rect) => {
+        for (let k = i + 1; k < items.length; k++) {
+          if (rectInside(corner, items[k]!.clip)) return true;
+        }
+        return false;
+      };
+      // If expanding both X and Y would add a diagonal corner not covered by any later slot, demote
+      // the Y edge expansion to its bounded horizontal strip so nothing leaks into an empty slot.
+      if (exT && ((exL && !coveredLater({ x: a.clip.x - exL, y: a.clip.y - exT, w: exL, h: exT })) || (exR && !coveredLater({ x: a.clip.x + a.clip.w, y: a.clip.y - exT, w: exR, h: exT })))) {
+        exT = 0;
+      }
+      if (exB && ((exL && !coveredLater({ x: a.clip.x - exL, y: a.clip.y + a.clip.h, w: exL, h: exB })) || (exR && !coveredLater({ x: a.clip.x + a.clip.w, y: a.clip.y + a.clip.h, w: exR, h: exB })))) {
+        exB = 0;
+      }
+      if (exL || exR || exT || exB) {
+        drawClip = { x: a.clip.x - exL, y: a.clip.y - exT, w: a.clip.w + exL + exR, h: a.clip.h + exT + exB };
+      }
+      const handled = (edge: Seam["edge"]) => (edge === "l" && exL > 0) || (edge === "r" && exR > 0) || (edge === "t" && exT > 0) || (edge === "b" && exB > 0);
+      for (const seam of seams) {
+        if (!handled(seam.edge)) strips.push(seam.strip);
+      }
+    }
+    emitClip(a.img, a.trim, drawClip, a.e);
+    for (const strip of strips) emitClip(a.img, a.trim, strip, a.e);
   }
   return ops;
 }

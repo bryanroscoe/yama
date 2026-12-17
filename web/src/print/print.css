@@ -217,6 +217,12 @@ span.pp-slot {
   aspect-ratio: auto;
 }
 
+.pp-slot-tile {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
 /* A duplex back printed half way round (the printer mirrors rows): shown as it prints. */
 .pp-slot-img.is-turned {
   transform: rotate(180deg);
@@ -1108,6 +1114,10 @@ span.pp-slot {
   max-width: none;
   margin: 0 auto;
   border-radius: var(--card-radius);
+}
+
+.pp-zoom-tile {
+  aspect-ratio: 63 / 88;
 }
 
 button.pp-picker-current {
