@@ -91,6 +91,9 @@ vi.mock("../api", async (original) => ({
   },
 }));
 
+// Warm the mocked ../scanner module graph at file load so the first test's 2 s `until` wait for
+// React.lazy(() => import("../scanner")) doesn't race cold module loading on busy CI runners.
+await import("../scanner");
 const { RecentScans } = await import("./RecentScans");
 const { CollectionPage, MoveAllBar, ScanPage, ScanToCollection } = await import("./Collection");
 
