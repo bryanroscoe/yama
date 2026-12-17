@@ -98,6 +98,8 @@ export interface ScanCandidate {
   prices?: Prices | null;
   /** Filed as the dearest of printings the scanner couldn't tell apart, priced alike (Tie by price). */
   byPrice?: boolean;
+  /** Settled onto a stand-in printing for a title-only or MPC/custom proxy without verifying that printing on the card. */
+  inferredPrinting?: boolean;
   /**
    * The finish the scanner files it in, having judged it by its sheen (foil.ts), or Proxy for an MPC
    * proxy found by its art or one the person said is a proxy (mpc.ts, proxyCues.ts); absent, the

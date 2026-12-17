@@ -345,6 +345,13 @@ async fn save_in_tx(conn: &mut SqliteConnection, owner: &str, id: &str, clean: &
             .bind(version)
             .execute(&mut *conn)
             .await?;
+            // Drop any previously synced scanner vectors inside the same transaction so delayed
+            // background uploads for earlier versions cannot leave superseded art vectors active.
+            sqlx::query("DELETE FROM custom_scan_embeddings WHERE owner_id = ? AND card_key = ?")
+                .bind(owner)
+                .bind(format!("custom:{id}"))
+                .execute(&mut *conn)
+                .await?;
         }
         (None, SaveBase::Version(_)) => return Err(AppError::NotFound("custom card")),
         (None, SaveBase::New) => {

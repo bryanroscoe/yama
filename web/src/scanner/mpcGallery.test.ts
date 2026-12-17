@@ -72,4 +72,43 @@ describe("mpcGallery (.ympc)", () => {
     extraBytes.set(valid);
     expect(() => readMpcGallery(extraBytes)).toThrow();
   });
+
+  it("rejects duplicate frames, non-unit centroids, and implausible scale or penalty bounds", () => {
+    // Non-unit centroid ([5, 0, 0, 0])
+    const badCentroid = buildYmpcFixture({
+      dim: 4,
+      cards: [["Savannah", "sav1", "3ed", "285"]],
+      blocks: [{ frame: 0, centroids: [[5, 0, 0, 0]], rowsPerCluster: [[{ cardIdx: 0, vec: [1, 0, 0, 0] }]] }],
+    });
+    expect(() => readMpcGallery(badCentroid)).toThrow();
+
+    // Implausible scale (vector magnitude 127 -> scale = 1.0, which could inflate scores to 127)
+    const badScale = buildYmpcFixture({
+      dim: 4,
+      cards: [["Savannah", "sav1", "3ed", "285"]],
+      blocks: [{ frame: 0, centroids: [[1, 0, 0, 0]], rowsPerCluster: [[{ cardIdx: 0, vec: [127, 0, 0, 0] }]] }],
+    });
+    expect(() => readMpcGallery(badScale)).toThrow();
+
+    // Negative or out-of-bounds penalty (< 0 or > 0.5)
+    for (const badPen of [-0.01, -5, 0.75]) {
+      const badPenalty = buildYmpcFixture({
+        dim: 4,
+        cards: [["Savannah", "sav1", "3ed", "285"]],
+        blocks: [{ frame: 0, centroids: [[1, 0, 0, 0]], rowsPerCluster: [[{ cardIdx: 0, vec: [1, 0, 0, 0], penalty: badPen }]] }],
+      });
+      expect(() => readMpcGallery(badPenalty)).toThrow();
+    }
+
+    // Duplicate frame index across two IVF blocks
+    const dupFrame = buildYmpcFixture({
+      dim: 4,
+      cards: [["Savannah", "sav1", "3ed", "285"]],
+      blocks: [
+        { frame: 0, centroids: [[1, 0, 0, 0]], rowsPerCluster: [[{ cardIdx: 0, vec: [1, 0, 0, 0] }]] },
+        { frame: 0, centroids: [[0, 1, 0, 0]], rowsPerCluster: [[{ cardIdx: 0, vec: [0, 1, 0, 0] }]] },
+      ],
+    });
+    expect(() => readMpcGallery(dupFrame)).toThrow();
+  });
 });

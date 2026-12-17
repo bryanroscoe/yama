@@ -15,6 +15,7 @@ import { chooseGuest } from "./guest";
 import { isNative, nativeGoogleCredential } from "./native";
 import { ask } from "./components/confirm";
 import { accountConfirmed, ME_KEY, SIGN_IN_MUTATION, signingOut } from "./session";
+import { clearScanAliasCache } from "./scanner/serverCatalog";
 import { usePageTitle } from "./pageTitle";
 import { forgetJoinCode } from "./play/setup";
 
@@ -141,6 +142,7 @@ export function useLogout() {
         // Access still holds the sign-in until its own logout page has run: other tabs aren't
         // told to reload yet, or the server would sign them straight back in.
         signingOut({ tellOtherTabs: false });
+        clearScanAliasCache();
         localStorage.removeItem(ME_KEY);
         forgetJoinCode(userId);
         location.href = "/cdn-cgi/access/logout";
@@ -148,6 +150,7 @@ export function useLogout() {
       finish: () => {
         // Every other tab of this browser signs out with this one (session.ts).
         signingOut();
+        clearScanAliasCache();
         setToken(null);
         localStorage.removeItem(ME_KEY);
         // A table code kept for this tab (Play online) was this account's invitation.
@@ -207,6 +210,7 @@ export function useDeleteAccount() {
       }
       await clearPlans();
       signingOut();
+      clearScanAliasCache();
       setToken(null);
       localStorage.removeItem(ME_KEY);
       qc.setQueryData(["me"], null);

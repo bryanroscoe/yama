@@ -1006,6 +1006,8 @@ struct CustomEmbeddingInput {
     card_name: String,
     display_name: Option<String>,
     oracle_id: Option<String>,
+    #[serde(default)]
+    card_version: Option<i64>,
     vector: String,
 }
 
@@ -1038,6 +1040,16 @@ fn parse_unit_f16_vec(b64: &str) -> Result<Vec<u8>, &'static str> {
 
 /// `PUT /api/scan/custom-embeddings`: stores browser-computed 128-d vectors for an account's
 /// custom proxy cards or uploaded artwork. Zero images leave the browser.
+struct CleanCustomEmbedding {
+    card_key: String,
+    frame: String,
+    card_name: String,
+    display_name: String,
+    oracle_id: Option<String>,
+    card_version: Option<i64>,
+    vec: Vec<u8>,
+}
+
 async fn put_custom_embeddings_route(
     State(st): State<AppState>,
     CurrentUser(user): CurrentUser,
@@ -1059,6 +1071,9 @@ async fn put_custom_embeddings_route(
         if !matches!(item.frame.as_str(), "modern" | "old" | "extended") {
             return Err(AppError::bad("frame must be modern, old, or extended"));
         }
+        if item.card_key.starts_with("custom:") && item.card_version.is_none_or(|v| v < 1) {
+            return Err(AppError::bad("custom cards require card_version >= 1"));
+        }
         let card_name = text_of(&Value::from(item.card_name), 150);
         if card_name.is_empty() {
             return Err(AppError::bad("card_name must not be empty"));
@@ -1070,11 +1085,44 @@ async fn put_custom_embeddings_route(
             None => None,
         };
         let vec = parse_unit_f16_vec(&item.vector).map_err(AppError::bad)?;
-        clean.push((item.card_key, item.frame, card_name, display_name, oracle_id, vec));
+        clean.push(CleanCustomEmbedding {
+            card_key: item.card_key,
+            frame: item.frame,
+            card_name,
+            display_name,
+            oracle_id,
+            card_version: item.card_version,
+            vec,
+        });
     }
     let at = now();
     let mut tx = st.pool.begin_with("BEGIN IMMEDIATE").await?;
-    for (card_key, frame, card_name, display_name, oracle_id, vec) in &clean {
+    let mut stored = 0usize;
+    let mut skipped = 0usize;
+    let mut replaced_frames: HashSet<String> = HashSet::new();
+    for item in &clean {
+        if let Some(custom_id) = item.card_key.strip_prefix("custom:") {
+            let expected_version = item.card_version.expect("validated above");
+            let current_version: Option<i64> = sqlx::query_scalar("SELECT version FROM custom_cards WHERE id = ? AND owner_id = ?")
+                .bind(custom_id)
+                .bind(&user.id)
+                .fetch_optional(&mut *tx)
+                .await?;
+            if current_version != Some(expected_version) {
+                skipped += 1;
+                continue;
+            }
+        }
+        // Remove any prior frame vectors for this accepted card_key once per batch before inserting
+        // its current frames so switching modern/old/extended never leaves duplicate stale frames.
+        if replaced_frames.insert(item.card_key.clone()) {
+            sqlx::query("DELETE FROM custom_scan_embeddings WHERE owner_id = ? AND card_key = ? AND model_version = ?")
+                .bind(&user.id)
+                .bind(&item.card_key)
+                .bind(&mv)
+                .execute(&mut *tx)
+                .await?;
+        }
         sqlx::query(
             "INSERT INTO custom_scan_embeddings (owner_id, card_key, model_version, frame, card_name, display_name, oracle_id, vec, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
@@ -1086,16 +1134,17 @@ async fn put_custom_embeddings_route(
                updated_at = excluded.updated_at",
         )
         .bind(&user.id)
-        .bind(card_key)
+        .bind(&item.card_key)
         .bind(&mv)
-        .bind(frame)
-        .bind(card_name)
-        .bind(display_name)
-        .bind(oracle_id)
-        .bind(vec)
+        .bind(&item.frame)
+        .bind(&item.card_name)
+        .bind(&item.display_name)
+        .bind(&item.oracle_id)
+        .bind(&item.vec)
         .bind(&at)
         .execute(&mut *tx)
         .await?;
+        stored += 1;
     }
     let (total,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM custom_scan_embeddings WHERE owner_id = ? AND model_version = ?")
         .bind(&user.id)
@@ -1106,7 +1155,7 @@ async fn put_custom_embeddings_route(
         return Err(AppError::bad(format!("at most {MAX_CUSTOM_EMBEDDINGS} custom scanner embeddings per account")));
     }
     tx.commit().await?;
-    Ok(Json(json!({ "stored": clean.len(), "total": total })))
+    Ok(Json(json!({ "stored": stored, "skipped": skipped, "total": total })))
 }
 
 async fn delete_custom_embedding_route(
@@ -1114,6 +1163,7 @@ async fn delete_custom_embedding_route(
     CurrentUser(user): CurrentUser,
     ExtractPath(card_key): ExtractPath<String>,
 ) -> AppResult<Json<Value>> {
+    st.limits.custom_scan_writes.check_user(&user)?;
     if !is_custom_card_key(&card_key) {
         return Err(AppError::bad("invalid custom card_key"));
     }
@@ -1126,9 +1176,56 @@ async fn delete_custom_embedding_route(
     Ok(Json(json!({ "deleted": deleted })))
 }
 
+async fn printed_aliases_cached(
+    pool: &SqlitePool,
+    cache: &Mutex<Option<(String, Vec<(String, String)>)>>,
+    use_cache: bool,
+) -> AppResult<Vec<(String, String)>> {
+    let gen_key: String = if use_cache {
+        sqlx::query_scalar(
+            "SELECT COALESCE(
+                (SELECT id || '@' || finished_at
+                   FROM import_runs
+                  WHERE kind IN ('oracle_cards', 'default_cards') AND finished_at IS NOT NULL AND error IS NULL
+                  ORDER BY finished_at DESC, rowid DESC
+                  LIMIT 1),
+                ''
+            )",
+        )
+        .fetch_one(pool)
+        .await?
+    } else {
+        String::new()
+    };
+    if use_cache
+        && !gen_key.is_empty()
+        && let Some((cached_gen, cached_rows)) = cache.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+        && *cached_gen == gen_key
+    {
+        return Ok(cached_rows.clone());
+    }
+    let printed: Vec<(String, String)> = sqlx::query_as(
+        "SELECT DISTINCT p.printed_name, c.name
+           FROM printings p
+           JOIN cards c ON c.oracle_id = p.oracle_id
+          WHERE p.lang = 'en'
+            AND p.printed_name IS NOT NULL
+            AND p.printed_name <> ''
+            AND lower(p.printed_name) <> lower(c.name)
+          ORDER BY p.printed_name, c.name",
+    )
+    .fetch_all(pool)
+    .await?;
+    if use_cache && !gen_key.is_empty() {
+        *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((gen_key, printed.clone()));
+    }
+    Ok(printed)
+}
+
 /// `GET /api/scan/aliases`: printed/flavor name aliases (Universes Beyond / Godzilla / Secret Lair)
 /// plus the owner's custom card reskin aliases, so title OCR maps alternate titles directly to canonical card names.
 async fn aliases_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, headers: HeaderMap) -> AppResult<Response> {
+    static PRINTED_CACHE: OnceLock<Mutex<Option<(String, Vec<(String, String)>)>>> = OnceLock::new();
     let custom: Vec<(String, String)> = sqlx::query_as(
         "SELECT cc.name, COALESCE(c.name, cc.real_name) AS canonical
            FROM custom_cards cc
@@ -1143,18 +1240,7 @@ async fn aliases_route(State(st): State<AppState>, CurrentUser(user): CurrentUse
     .fetch_all(&st.pool)
     .await?;
 
-    let printed: Vec<(String, String)> = sqlx::query_as(
-        "SELECT DISTINCT p.printed_name, c.name
-           FROM printings p
-           JOIN cards c ON c.oracle_id = p.oracle_id
-          WHERE p.lang = 'en'
-            AND p.printed_name IS NOT NULL
-            AND p.printed_name <> ''
-            AND lower(p.printed_name) <> lower(c.name)
-          ORDER BY p.printed_name, c.name",
-    )
-    .fetch_all(&st.pool)
-    .await?;
+    let printed = printed_aliases_cached(&st.pool, PRINTED_CACHE.get_or_init(Mutex::default), !cfg!(test)).await?;
 
     let mut pairs: Vec<[String; 2]> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
@@ -1181,7 +1267,7 @@ async fn aliases_route(State(st): State<AppState>, CurrentUser(user): CurrentUse
     for (alias, canonical) in &printed {
         push(alias, canonical);
     }
-    let s = served(json!({ "aliases": pairs }), pairs.len(), 0)?;
+    let s = served(json!({ "owner_id": user.id, "aliases": pairs }), pairs.len(), 0)?;
     Ok(respond(&headers, &s, "private, no-cache"))
 }
 
@@ -1194,6 +1280,15 @@ pub struct GlobalGalleryInfo {
     pub rows: usize,
 }
 
+const MAX_GALLERY_BYTES: usize = 192 * 1024 * 1024;
+const MAX_GALLERY_HEADER_BYTES: usize = 64 * 1024 * 1024;
+const MAX_GALLERY_FRAMES: usize = 16;
+const MAX_GALLERY_N_PROBE: usize = 256;
+const MAX_GALLERY_K: usize = 4096;
+const MAX_GALLERY_SCALE: f32 = 0.02;
+const MIN_GALLERY_PENALTY: f32 = 0.0;
+const MAX_GALLERY_PENALTY: f32 = 0.50;
+
 #[derive(Deserialize)]
 struct YmpcHeader {
     version: u32,
@@ -1201,50 +1296,152 @@ struct YmpcHeader {
     dim: usize,
     count: usize,
     #[serde(default)]
+    frame_names: Vec<String>,
+    #[serde(default)]
     n_probe: usize,
+    #[serde(default)]
+    cards: Vec<[String; 4]>,
     #[serde(default)]
     ivf: Vec<YmpcBlock>,
 }
 
 #[derive(Deserialize)]
 struct YmpcBlock {
+    frame: usize,
     k: usize,
     rows: usize,
 }
 
+fn gallery_filename_digest(name: &str) -> Option<&str> {
+    let hex = name.strip_prefix("mpc-gallery-")?.strip_suffix(".ympc")?;
+    (hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))).then_some(hex)
+}
+
 fn is_valid_gallery_filename(name: &str) -> bool {
-    let Some(hex) = name.strip_prefix("mpc-gallery-").and_then(|s| s.strip_suffix(".ympc")) else {
-        return false;
-    };
-    hex.len() == 16 && hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    gallery_filename_digest(name).is_some()
+}
+
+fn read_u32_le(bytes: &[u8], off: usize) -> u32 {
+    u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
+}
+
+fn read_f32_le(bytes: &[u8], off: usize) -> f32 {
+    f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap())
 }
 
 fn read_verified_gallery(path: &Path, expected_model: &str) -> anyhow::Result<(u64, String, usize)> {
     use sha2::Digest;
+    let fname = path.file_name().and_then(|s| s.to_str()).context("YMPC path missing filename")?;
+    let expected_digest = gallery_filename_digest(fname).context("invalid YMPC gallery filename")?;
+    let meta = std::fs::metadata(path)?;
+    anyhow::ensure!(meta.len() <= MAX_GALLERY_BYTES as u64, "YMPC gallery exceeds size limit");
     let bytes = std::fs::read(path)?;
-    anyhow::ensure!(bytes.len() >= 8 && &bytes[0..4] == b"YMPC", "not a YMPC gallery");
+    anyhow::ensure!(bytes.len() >= 8 && bytes.len() <= MAX_GALLERY_BYTES && &bytes[0..4] == b"YMPC", "not a YMPC gallery");
     let head_len = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
-    anyhow::ensure!((2..=16 * 1024 * 1024).contains(&head_len) && 8 + head_len <= bytes.len(), "bad YMPC header length");
+    anyhow::ensure!((2..=MAX_GALLERY_HEADER_BYTES).contains(&head_len) && 8 + head_len <= bytes.len(), "bad YMPC header length");
     let head: YmpcHeader = serde_json::from_slice(&bytes[8..8 + head_len]).context("parsing YMPC header")?;
-    anyhow::ensure!(head.version == 1 && head.model == expected_model && head.dim == DIM && head.count > 0 && head.n_probe > 0 && !head.ivf.is_empty(), "YMPC metadata mismatch");
+    anyhow::ensure!(
+        head.version == 1
+            && head.model == expected_model
+            && head.dim == DIM
+            && head.count > 0
+            && (1..=MAX_GALLERY_N_PROBE).contains(&head.n_probe)
+            && !head.frame_names.is_empty()
+            && head.frame_names.len() <= MAX_GALLERY_FRAMES
+            && head.frame_names.iter().all(|f| !f.trim().is_empty())
+            && !head.cards.is_empty()
+            && head.cards.iter().all(|c| !c[0].trim().is_empty() && !c[1].trim().is_empty())
+            && !head.ivf.is_empty()
+            && head.ivf.len() <= head.frame_names.len(),
+        "YMPC metadata mismatch"
+    );
     let mut p = 8 + head_len;
     p += (4 - (p % 4)) % 4;
+    anyhow::ensure!(p <= bytes.len(), "YMPC header padding out of bounds");
     let mut total_rows = 0usize;
+    let mut seen_frames = HashSet::with_capacity(head.ivf.len());
     for b in &head.ivf {
-        anyhow::ensure!(b.k > 0, "empty IVF centroid count");
-        let block_bytes = b
-            .k
-            .checked_mul(head.dim)
-            .and_then(|x| x.checked_mul(4))
-            .and_then(|x| x.checked_add((b.k + 1) * 4))
-            .and_then(|x| x.checked_add(b.rows.checked_mul(12 + head.dim)?))
+        anyhow::ensure!(b.frame < head.frame_names.len() && seen_frames.insert(b.frame), "invalid or duplicate YMPC frame");
+        anyhow::ensure!((1..=MAX_GALLERY_K).contains(&b.k) && b.rows > 0, "invalid IVF centroid or row count");
+        let centroids_bytes = b.k.checked_mul(head.dim).and_then(|x| x.checked_mul(4)).context("YMPC centroid size overflow")?;
+        let offsets_bytes = (b.k + 1).checked_mul(4).context("YMPC offsets size overflow")?;
+        let card_idx_bytes = b.rows.checked_mul(4).context("YMPC card_idx size overflow")?;
+        let scale_bytes = b.rows.checked_mul(4).context("YMPC scale size overflow")?;
+        let penalty_bytes = b.rows.checked_mul(4).context("YMPC penalty size overflow")?;
+        let q_bytes = b.rows.checked_mul(head.dim).context("YMPC q size overflow")?;
+        let block_bytes = centroids_bytes
+            .checked_add(offsets_bytes)
+            .and_then(|x| x.checked_add(card_idx_bytes))
+            .and_then(|x| x.checked_add(scale_bytes))
+            .and_then(|x| x.checked_add(penalty_bytes))
+            .and_then(|x| x.checked_add(q_bytes))
             .context("YMPC size overflow")?;
-        p = p.checked_add(block_bytes).context("YMPC offset overflow")?;
+        let block_end = p.checked_add(block_bytes).context("YMPC offset overflow")?;
+        anyhow::ensure!(block_end <= bytes.len(), "YMPC block extends past end of file");
+
+        // Validate centroids: finite components and near-unit L2 norm.
+        for c in 0..b.k {
+            let base = p + c * head.dim * 4;
+            let mut norm_sq = 0.0f64;
+            for j in 0..head.dim {
+                let v = read_f32_le(&bytes, base + j * 4);
+                anyhow::ensure!(v.is_finite(), "non-finite YMPC centroid");
+                norm_sq += (v as f64) * (v as f64);
+            }
+            let norm = norm_sq.sqrt();
+            anyhow::ensure!((0.90..=1.10).contains(&norm), "YMPC centroid norm out of bounds");
+        }
+        p += centroids_bytes;
+
+        // Validate offsets: starts at 0, monotonic, ends at b.rows.
+        let mut prev_off = read_u32_le(&bytes, p);
+        anyhow::ensure!(prev_off == 0, "YMPC offsets must start at 0");
+        for i in 1..=b.k {
+            let cur = read_u32_le(&bytes, p + i * 4);
+            anyhow::ensure!(cur >= prev_off, "YMPC offsets must be monotonic");
+            prev_off = cur;
+        }
+        anyhow::ensure!(prev_off as usize == b.rows, "YMPC offsets must end at block row count");
+        p += offsets_bytes;
+
+        // Validate card_idx bounds.
+        for i in 0..b.rows {
+            let cid = read_u32_le(&bytes, p + i * 4) as usize;
+            anyhow::ensure!(cid < head.cards.len(), "YMPC card_idx out of bounds");
+        }
+        p += card_idx_bytes;
+
+        // Validate scales & penalties, keeping scales to verify reconstructed int8 row norms.
+        let scales_off = p;
+        for i in 0..b.rows {
+            let sc = read_f32_le(&bytes, scales_off + i * 4);
+            anyhow::ensure!(sc.is_finite() && (0.0..=MAX_GALLERY_SCALE).contains(&sc), "YMPC scale out of bounds");
+        }
+        p += scale_bytes;
+        for i in 0..b.rows {
+            let pen = read_f32_le(&bytes, p + i * 4);
+            anyhow::ensure!(pen.is_finite() && (MIN_GALLERY_PENALTY..=MAX_GALLERY_PENALTY).contains(&pen), "YMPC penalty out of bounds");
+        }
+        p += penalty_bytes;
+
+        for i in 0..b.rows {
+            let sc = read_f32_le(&bytes, scales_off + i * 4) as f64;
+            let row_off = p + i * head.dim;
+            let mut norm_sq = 0.0f64;
+            for j in 0..head.dim {
+                let qv = (bytes[row_off + j] as i8) as f64 * sc;
+                norm_sq += qv * qv;
+            }
+            anyhow::ensure!(norm_sq.is_finite() && (0.75..=1.25).contains(&norm_sq), "YMPC row vector norm out of bounds");
+        }
+        p += q_bytes;
         p += (4 - (p % 4)) % 4;
+        anyhow::ensure!(p <= bytes.len(), "YMPC block padding out of bounds");
         total_rows += b.rows;
     }
     anyhow::ensure!(total_rows == head.count && p == bytes.len(), "YMPC length or row count mismatch");
     let sha256 = hex::encode(sha2::Sha256::digest(&bytes));
+    anyhow::ensure!(sha256.starts_with(expected_digest), "YMPC filename digest mismatch");
     Ok((bytes.len() as u64, sha256, head.count))
 }
 

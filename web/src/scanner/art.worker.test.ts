@@ -274,7 +274,7 @@ describe("a model switched in Scan settings", () => {
     expect(events).toEqual(["match-at:start", "match-at:end", "identify:start", "identify:end"]);
   });
 
-  it("lazily fetches and attaches mpc_gallery after reporting ready", async () => {
+  it("lazily fetches and attaches mpc_gallery only when Proxy mode enables global-mpc", async () => {
     posted.length = 0;
     lastMpc = null;
     await send({
@@ -286,7 +286,15 @@ describe("a model switched in Scan settings", () => {
     });
     expect(posted.find((m) => m.type === "ready")).toBeDefined();
     await new Promise((r) => setTimeout(r, 20));
+    expect(seenSha.has("https://yama.test/b/mpc-gallery-0123456789abcdef.ympc")).toBe(false);
+    expect((lastMpc as { global?: unknown } | null)?.global).toBeUndefined();
+
+    await send({ type: "global-mpc", on: true });
+    await new Promise((r) => setTimeout(r, 20));
     expect(seenSha.get("https://yama.test/b/mpc-gallery-0123456789abcdef.ympc")).toBe("f".repeat(64));
     expect(lastMpc).toMatchObject({ global: { count: 1, model: "v/embed" } });
+
+    await send({ type: "global-mpc", on: false });
+    expect(lastMpc).toEqual({ global: null });
   });
 });

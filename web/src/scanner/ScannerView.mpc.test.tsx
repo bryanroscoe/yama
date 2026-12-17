@@ -15,6 +15,7 @@ import type { ArtRecognizer, BundleInfo, LookDone } from "./artClient";
 import type { Provisional } from "./later";
 import { setDiagnosticsOn } from "./diagnostics";
 import { saveModel } from "./models";
+import { scannedPrinting } from "../pages/PrintingFixes";
 import type { ScanCandidate } from "./types";
 
 const V = "gallery-20261106T183001884398Z";
@@ -49,6 +50,8 @@ const state = vi.hoisted(() => ({
   standardBack: false,
   /** The printings each set holds, for the proxy cues (`/api/scan/set`). */
   sets: {} as Record<string, unknown[]>,
+  /** Calls to setGlobalMpc(on) from ScannerView. */
+  globalMpcCalls: [] as boolean[],
   /** What a title read gives (the text reader's line reads), when set; the card names it knows. */
   title: null as string | null,
   names: [] as string[],
@@ -146,6 +149,7 @@ vi.mock("./artClient", async (original) => ({
       matchAt: () => new Promise(() => undefined),
       reset: () => undefined,
       setPool: async () => -1,
+      setGlobalMpc: (on) => void state.globalMpcCalls.push(on),
       dispose: () => undefined,
     };
     return r;
@@ -488,7 +492,8 @@ describe("title-named proxies and custom/global MPC matches", () => {
     const { accepted } = scanner({ finish: "proxy", autoAdd: true, withRows: false });
     await scanPhoto();
     await until(() => (accepted.length === 1 ? true : null), "title-named proxy auto-accepted");
-    expect(accepted[0]).toMatchObject({ name: "Savannah", scryfall_id: "p-lea", set: "lea" });
+    expect(accepted[0]).toMatchObject({ name: "Savannah", scryfall_id: "p-lea", set: "lea", inferredPrinting: true });
+    expect(scannedPrinting(accepted[0]!)).toBeUndefined();
   });
 
   it("still opens the picker for real cards (even Fast printing) named only by title", async () => {
@@ -556,5 +561,41 @@ describe("title-named proxies and custom/global MPC matches", () => {
       return els.find((el) => el.textContent === "MPC proxy")?.textContent ?? null;
     }, "global MPC proxy label");
     expect(globalLabel).toBe("MPC proxy");
+  });
+
+  it("enables global MPC gallery only in Proxy finish and never files global hits as proxy outside Proxy finish", async () => {
+    state.globalMpcCalls = [];
+    state.printings = [printing("p-new", "eoc", "101", "2025-08-01")];
+    state.sameArt = true;
+    state.matches = [
+      {
+        index: 20_000_003,
+        id: "p-new",
+        name: "Arcane Signet",
+        set: "eoc",
+        number: "101",
+        illustrationId: `ill-signet-${state.ill}`,
+        layout: "normal",
+        printings: 1,
+        score: 0.91,
+        genuine: 0.4,
+        mpc: { driveId: "", kind: "card", name: "Arcane Signet", source: "", tags: [], global: true },
+      },
+    ];
+    const { accepted } = scanner({ finish: "nonfoil", autoAdd: true, withRows: false });
+    await scanPhoto();
+    await until(() => (accepted.length === 1 ? true : null), "non-proxy global match filed");
+    expect(state.globalMpcCalls).toContain(false);
+    expect(state.globalMpcCalls).not.toContain(true);
+    expect(accepted[0]?.finish).not.toBe("proxy");
+
+    // In Proxy finish, global MPC is enabled and files as proxy.
+    state.globalMpcCalls = [];
+    state.ill += 1;
+    const proxyScan = scanner({ finish: "proxy", autoAdd: true, withRows: false });
+    await scanPhoto();
+    await until(() => (proxyScan.accepted.length === 1 ? true : null), "proxy global match filed");
+    expect(state.globalMpcCalls).toContain(true);
+    expect(proxyScan.accepted[0]?.finish).toBe("proxy");
   });
 });

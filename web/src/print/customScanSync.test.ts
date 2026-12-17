@@ -145,7 +145,7 @@ describe("syncCustomCardsToScanner", () => {
     ];
 
     const { w, requests } = makeFakeWorker();
-    const uploads: { model: string; count: number; firstKey: string; firstName: string; firstDisplay?: string; firstFrame: string }[] = [];
+    const uploads: { model: string; count: number; firstKey: string; firstName: string; firstDisplay?: string; firstFrame: string; firstVersion: number }[] = [];
     const res = await syncCustomCardsToScanner(cards, {
       fetchBundle: async () => readyInfo,
       createWorker: () => w as unknown as Worker,
@@ -161,6 +161,7 @@ describe("syncCustomCardsToScanner", () => {
           firstName: items[0]!.card_name,
           firstDisplay: items[0]!.display_name,
           firstFrame: items[0]!.frame,
+          firstVersion: items[0]!.card_version,
         });
       },
     });
@@ -181,8 +182,48 @@ describe("syncCustomCardsToScanner", () => {
       firstName: "Buster Sword",
       firstDisplay: "Dragonslayer",
       firstFrame: "extended",
+      firstVersion: 1,
     });
     expect(uploads[1]!.count).toBe(5);
+  });
+
+  it("stops immediately, terminates the worker, and never uploads to the next account on abort", async () => {
+    const controller = new AbortController();
+    const { w } = makeFakeWorker();
+    const uploads: unknown[] = [];
+    const cards = Array.from({ length: 60 }, (_, i) => makeCard(`c${i}`, "Sol Ring"));
+    await expect(
+      syncCustomCardsToScanner(cards, {
+        signal: controller.signal,
+        fetchBundle: async () => readyInfo,
+        createWorker: () => w as unknown as Worker,
+        renderCard: async (card) => {
+          if (card.id === "c1") controller.abort();
+          return { rgba: new ArrayBuffer(16), width: 2, height: 2 };
+        },
+        upload: async (_model, items) => {
+          uploads.push(items);
+        },
+      }),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(w.terminated).toBe(true);
+    expect(uploads).toHaveLength(0);
+  });
+
+  it("propagates mid-loop batch upload failures instead of swallowing them in per-card catch", async () => {
+    const { w } = makeFakeWorker();
+    const cards = Array.from({ length: 55 }, (_, i) => makeCard(`c${i}`, "Sol Ring"));
+    await expect(
+      syncCustomCardsToScanner(cards, {
+        fetchBundle: async () => readyInfo,
+        createWorker: () => w as unknown as Worker,
+        renderCard: async () => ({ rgba: new ArrayBuffer(16), width: 2, height: 2 }),
+        upload: async () => {
+          throw new Error("429 Too Many Requests");
+        },
+      }),
+    ).rejects.toThrow("429 Too Many Requests");
+    expect(w.terminated).toBe(true);
   });
 
   it("skips sync cleanly when scan bundle is not ready yet", async () => {

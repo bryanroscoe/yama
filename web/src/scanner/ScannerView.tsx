@@ -846,8 +846,8 @@ export function priceRange(printings: Printing[], finish: ScanFinish): { low: nu
  * and it comes in regular. Otherwise the host's choice stands (no `finish`).
  */
 const sheenFinish = (f: Found, p: Printing | null, finish: ScanFinish, bySheen: boolean, mark: FinishMark | null = f.lineMark ?? null): Pick<ScanCandidate, "finish" | "foil"> => {
-  // A proxy by its MPC art, or one the person said is a proxy: filed as one, whatever the host's finish.
-  if (f.mpc || f.asProxy) return { finish: "proxy" };
+  // A personal MPC proxy by its art, a global MPC gallery match while Proxy finish is on, or one the person said is a proxy.
+  if ((f.mpc && !f.mpc.global) || f.asProxy || (f.mpc?.global && finish === "proxy")) return { finish: "proxy" };
   // The person's own Foil or Not foil for this card stands (another copy of it goes in the same).
   if (p && f.finishSet && p.finishes.includes(f.finishSet)) return { finish: f.finishSet };
   const foil = f.foil;
@@ -900,6 +900,11 @@ const candidateOf = (f: Found, p: Printing | null): ScanCandidate => ({
   method: f.method,
   prices: p ? pricesOf(p) : undefined,
   ...(p && f.how === "price" && f.chosen === p ? { byPrice: true } : {}),
+  ...(p &&
+  f.chosen === p &&
+  ((f.how === "art" && (!f.sameArt || f.method === "name")) || (!!f.mpc && f.how !== "picked"))
+    ? { inferredPrinting: true }
+    : {}),
 });
 
 /**
@@ -2230,6 +2235,10 @@ function ScannerScreen({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [textReader]);
 
+  useEffect(() => {
+    artRef.current?.setGlobalMpc?.(finish === "proxy");
+  }, [finish, artGen]);
+
   // Another art model chosen in Scan settings: the recognizer swaps its embed graph, keeping
   // everything else (and the scan) as it is. Asked for every change, even back to the one running:
   // switches run one after another (artClient.ts), so the last one asked for is the one that runs.
@@ -3052,7 +3061,7 @@ function ScannerScreen({
       // An MPC face from the person's own print projects (mpc.ts): the printing named for it, at once.
       // Its art is the image's own, so nothing else is read or compared; the list is the card's every
       // printing, for Wrong printing.
-      if (f.mpc && f.art) {
+      if (f.mpc && f.art && (!f.mpc.global || proxyNow())) {
         try {
           const opts = await printingOptions({ id: f.art.id });
           if (!current()) return;
@@ -3316,8 +3325,8 @@ function ScannerScreen({
       // (A title read that confirmed the card keeps it: only a genuine match of the same card replaces it.)
       const top = regularTop(matched, [...r.matches, ...(r.pool ?? [])], finishRef.current === "proxy", !!carry.titled);
       const seq = ++foundSeq.current;
-      // An MPC face (as above): a proxy, filed as one, its printing the one named for it (mpc.ts).
-      if (top.mpc && !identityOnly) proxySeq.current = seq;
+      // An MPC face (personal, or global while finish is Proxy): filed as a proxy.
+      if (top.mpc && !identityOnly && (!top.mpc.global || finishRef.current === "proxy")) proxySeq.current = seq;
       if (mpcBackRef.current) {
         mpcBackRef.current = false;
         setMpcBackSeen(false);
@@ -3359,7 +3368,7 @@ function ScannerScreen({
       // Card first, printing after, with Keep adding: its row now, the printing after. The frames
       // kept for its look are asked for now, before the next frame replaces them.
       // (Not an MPC face: its printing is named at once, below.)
-      if (!identityOnly && !f.mpc && laterAuto(f)) {
+      if (!identityOnly && (!f.mpc || (f.mpc.global && finishRef.current !== "proxy")) && laterAuto(f)) {
         buzzFound();
         fileLaterRef.current(f, 1, true, { read, frames: artRef.current?.keepLook?.(top.index) ?? null });
         return;
@@ -3934,8 +3943,8 @@ function ScannerScreen({
           // (A back lying in view isn't a card the scanner is slow to find.)
           const seen = blockedName.current || faceDown ? null : seekFrame({ art: artNote.art.slice(0, 3), lead: artNote.lead, cardPx: artNote.cardPx, glare: glareNote(glare), ...(r.haze ? { haze: glareNote(r.haze) } : {}), ...(r.views ? { views: r.views.n, viewTop: Math.round((r.views.matches[0]?.score ?? 0) * 1000) / 1000 } : {}) });
           // A match that is at least fair is read on every frame; a card the art index plainly
-          // doesn't know jumps to title OCR immediately for proxies and deck checks, and after a few frames otherwise.
-          if (top.score >= ART_UNKNOWN || artUnknown || gated || ++unknownFrames >= (identityOnly || finishRef.current === "proxy" ? 1 : 3)) {
+          // doesn't know jumps to title OCR immediately for proxies, and after a few frames otherwise.
+          if (top.score >= ART_UNKNOWN || artUnknown || gated || ++unknownFrames >= (finishRef.current === "proxy" ? 1 : 3)) {
             unknownFrames = 0;
             const full = await textReader();
             if (stop) return;
@@ -3956,6 +3965,7 @@ function ScannerScreen({
             const proxyHere = printingPath() === "proxy" || finishRef.current === "proxy";
             const agree = (identityOnly || proxyHere) && !heldName ? (match: ArtMatch) => !requiresArtTitle(match) : undefined;
             const titles = await readTitles(hi.image, hi.quad, reader.ocr, {
+              extended: proxyHere,
               isDone: (t) => fuseTitle(artUnknown ? [] : ranked, titleRead(t, reader), { agree }).kind !== "none",
             });
             if (stop) return;

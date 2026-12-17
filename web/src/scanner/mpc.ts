@@ -156,7 +156,8 @@ function sameCardName(a: string, b: string): boolean {
 export function regularTop<T extends ArtMatch>(top: T, matches: readonly T[], proxyFinish: boolean, titled = false): T {
   if (!top.mpc || proxyFinish) return top;
   const genuines = matches.filter((m) => !m.mpc).sort((a, b) => b.score - a.score);
-  if (distinctArt(top.score, top.genuine ?? genuines[0]?.score)) return top;
+  // Global MPC Fill gallery hits never force proxy finish or skip printing verification outside Proxy mode.
+  if (!top.mpc.global && distinctArt(top.score, top.genuine ?? genuines[0]?.score)) return top;
   const genuine = titled ? genuines.find((m) => sameCardName(m.name, top.name)) : genuines[0];
   if (genuine) return genuine;
   const { mpc: _mpc, genuine: _genuine, ...plain } = top;

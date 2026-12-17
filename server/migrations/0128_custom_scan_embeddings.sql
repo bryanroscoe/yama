@@ -16,3 +16,10 @@ CREATE TABLE custom_scan_embeddings (
 
 CREATE INDEX idx_custom_scan_embeddings_owner_model
     ON custom_scan_embeddings (owner_id, model_version);
+
+-- Aligning MODERN_ART / OLD_ART / EXTENDED_ART in scan_mpc.rs with CardWarp.java changes the crop
+-- boxes slightly; clear existing server-computed MPC vectors once so the background worker re-embeds
+-- them cleanly under the matching geometry instead of mixing old and new crop spaces.
+UPDATE mpc_embeddings
+   SET vec = NULL, tries = 0, error = NULL, failed_at = NULL
+ WHERE vec IS NOT NULL;

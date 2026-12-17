@@ -774,7 +774,7 @@ async fn custom_embeddings_validate_merge_into_supplement_and_clean_up() {
         Some(&alice),
         Some(json!({
             "model": model_version(),
-            "items": [{ "card_key": "custom:custom1234", "frame": "extended", "card_name": "Sol Ring", "display_name": "One Ring Proxy", "oracle_id": ORACLE_SOL, "vector": zero_b64 }]
+            "items": [{ "card_key": "custom:custom1234", "frame": "extended", "card_name": "Sol Ring", "display_name": "One Ring Proxy", "oracle_id": ORACLE_SOL, "card_version": 1, "vector": zero_b64 }]
         })),
     )
     .await;
@@ -788,16 +788,95 @@ async fn custom_embeddings_validate_merge_into_supplement_and_clean_up() {
         Some(&alice),
         Some(json!({
             "model": model_version(),
-            "items": [{ "card_key": "custom:custom1234", "frame": "extended", "card_name": "Sol Ring", "display_name": "One Ring Proxy", "oracle_id": ORACLE_SOL, "vector": vec_b64 }]
+            "items": [{ "card_key": "custom:custom1234", "frame": "extended", "card_name": "Sol Ring", "display_name": "One Ring Proxy", "oracle_id": ORACLE_SOL, "card_version": 1, "vector": vec_b64 }]
         })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["stored"], 1);
+    assert_eq!(body["skipped"], 0);
 
     let (_, a_supp) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(&alice), None).await;
     assert_eq!(a_supp["rows"], json!([["custom:custom1234", "Sol Ring", "One Ring Proxy", ["Custom"], "card", PRINT_SOL, "c21", "263"]]));
     assert_eq!(a_supp["frames"], json!(["extended"]));
+
+    // Replacing frame on the current version deletes obsolete frame rows instead of duplicating them.
+    let (status, body) = testutil::send(
+        &app,
+        Method::PUT,
+        "/api/scan/custom-embeddings",
+        Some(&alice),
+        Some(json!({
+            "model": model_version(),
+            "items": [{ "card_key": "custom:custom1234", "frame": "modern", "card_name": "Sol Ring", "display_name": "One Ring Proxy", "oracle_id": ORACLE_SOL, "card_version": 1, "vector": vec_b64 }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["total"], 1);
+    let (_, a_supp_mod) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(&alice), None).await;
+    assert_eq!(a_supp_mod["frames"], json!(["modern"]));
+
+    // Saving a new version of the custom card invalidates previous vectors, and stale syncs are skipped.
+    let (status, _) = testutil::send(
+        &app,
+        Method::PUT,
+        &format!("/api/print/custom-cards/{custom_id}"),
+        Some(&alice),
+        Some(json!({
+            "version": 1,
+            "spec": { "name": "One Ring Proxy v2", "realName": "Sol Ring", "oracleId": ORACLE_SOL }
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, a_supp_invalidated) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(&alice), None).await;
+    assert_eq!(a_supp_invalidated["rows"], json!([]));
+
+    let (status, stale_res) = testutil::send(
+        &app,
+        Method::PUT,
+        "/api/scan/custom-embeddings",
+        Some(&alice),
+        Some(json!({
+            "model": model_version(),
+            "items": [{ "card_key": "custom:custom1234", "frame": "modern", "card_name": "Sol Ring", "display_name": "Old Sync", "oracle_id": ORACLE_SOL, "card_version": 1, "vector": vec_b64 }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(stale_res["stored"], 0);
+    assert_eq!(stale_res["skipped"], 1);
+
+    // Nonexistent custom card id is also skipped rather than creating orphan vectors.
+    let (status, orphan_res) = testutil::send(
+        &app,
+        Method::PUT,
+        "/api/scan/custom-embeddings",
+        Some(&alice),
+        Some(json!({
+            "model": model_version(),
+            "items": [{ "card_key": "custom:missing99", "frame": "modern", "card_name": "Sol Ring", "card_version": 1, "vector": vec_b64 }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(orphan_res["stored"], 0);
+    assert_eq!(orphan_res["skipped"], 1);
+
+    // Re-store valid current version (2) before DELETE & account cleanup checks.
+    let (status, _) = testutil::send(
+        &app,
+        Method::PUT,
+        "/api/scan/custom-embeddings",
+        Some(&alice),
+        Some(json!({
+            "model": model_version(),
+            "items": [{ "card_key": "custom:custom1234", "frame": "modern", "card_name": "Sol Ring", "display_name": "One Ring Proxy v2", "oracle_id": ORACLE_SOL, "card_version": 2, "vector": vec_b64 }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
 
     let (_, b_supp) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(&bob), None).await;
     assert_eq!(b_supp["rows"], json!([]));
@@ -808,8 +887,28 @@ async fn custom_embeddings_validate_merge_into_supplement_and_clean_up() {
     let (_, a_supp_after) = testutil::send(&app, Method::GET, "/api/scan/mpc-supplement", Some(&alice), None).await;
     assert_eq!(a_supp_after["rows"], json!([]));
 
-    // Upload embedding cleanup via explicit DELETE and account deletion.
+    // Upload embedding cleanup via explicit DELETE (rate-limited) and account deletion.
     let upload_key = format!("upload:{}", "a".repeat(64));
+    let (status, _) = testutil::send(
+        &app,
+        Method::PUT,
+        "/api/scan/custom-embeddings",
+        Some(&alice),
+        Some(json!({
+            "model": model_version(),
+            "items": [{ "card_key": upload_key, "frame": "modern", "card_name": "Sol Ring", "oracle_id": ORACLE_SOL, "vector": unit_vec_b64() }]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, del_res) = testutil::send(&app, Method::DELETE, &format!("/api/scan/custom-embeddings/{upload_key}"), Some(&bob), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(del_res["deleted"], 0);
+    let (status, del_ok) = testutil::send(&app, Method::DELETE, &format!("/api/scan/custom-embeddings/{upload_key}"), Some(&alice), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(del_ok["deleted"], 1);
+
     let (status, _) = testutil::send(
         &app,
         Method::PUT,
@@ -845,8 +944,8 @@ async fn scan_aliases_returns_ub_printed_names_and_owners_custom_cards() {
         .await
         .unwrap();
 
-    let (_, alice) = testutil::user(&pool, "alice@example.com").await;
-    let (_, bob) = testutil::user(&pool, "bob@example.com").await;
+    let (alice_id, alice) = testutil::user(&pool, "alice@example.com").await;
+    let (bob_id, bob) = testutil::user(&pool, "bob@example.com").await;
     let (status, _) = testutil::send(
         &app,
         Method::PUT,
@@ -859,13 +958,111 @@ async fn scan_aliases_returns_ub_printed_names_and_owners_custom_cards() {
 
     let (status, a_res) = testutil::send(&app, Method::GET, "/api/scan/aliases", Some(&alice), None).await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(a_res["owner_id"], alice_id);
     let a_aliases = a_res["aliases"].as_array().unwrap();
     assert!(a_aliases.contains(&json!(["Guts's Greatsword", "Buster Sword"])));
     assert!(a_aliases.contains(&json!(["Dracula, Lord of Blood", "Voldaren Bloodcaster // Bloodbat Summoner"])));
     assert!(a_aliases.contains(&json!(["Dracula, Lord of Bats", "Voldaren Bloodcaster // Bloodbat Summoner"])));
 
     let (_, b_res) = testutil::send(&app, Method::GET, "/api/scan/aliases", Some(&bob), None).await;
+    assert_eq!(b_res["owner_id"], bob_id);
     let b_aliases = b_res["aliases"].as_array().unwrap();
     assert!(!b_aliases.contains(&json!(["Guts's Greatsword", "Buster Sword"])));
     assert!(b_aliases.contains(&json!(["Dracula, Lord of Blood", "Voldaren Bloodcaster // Bloodbat Summoner"])));
+
+    // Public printed-name cache invalidates when a new default_cards import_run finishes.
+    sqlx::query("INSERT INTO import_runs (id, kind, started_at, finished_at) VALUES ('imp1', 'default_cards', '2026-12-16T00:00:00Z', '2026-12-16T00:01:00Z')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let cache = Mutex::new(None);
+    let first = printed_aliases_cached(&pool, &cache, true).await.unwrap();
+    assert_eq!(first.len(), 1);
+    sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, printed_name, set_code, set_name, collector_number, lang, updated_at) VALUES ('ub-p2', ?, 'Voldaren Bloodcaster // Bloodbat Summoner', 'Nosferatu Lord', 'vow', 'Innistrad', '335', 'en', '2026-10-28')")
+        .bind(oracle_ub)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Still cached under imp1:
+    assert_eq!(printed_aliases_cached(&pool, &cache, true).await.unwrap().len(), 1);
+    // New import invalidates cache:
+    sqlx::query("INSERT INTO import_runs (id, kind, started_at, finished_at) VALUES ('imp2', 'default_cards', '2026-12-16T01:00:00Z', '2026-12-16T01:01:00Z')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(printed_aliases_cached(&pool, &cache, true).await.unwrap().len(), 2);
+
+    // Explicitly verify DELETE custom-embeddings obeys custom_scan_writes rate limiter (120 / 10m).
+    let upload_key = format!("upload:{}", "b".repeat(64));
+    let (rlim_id, rlim_tok) = testutil::user(&pool, "ratelimit@example.com").await;
+    let _ = rlim_id;
+    let mut got_limited = false;
+    for _ in 0..125 {
+        let (st_code, _) = testutil::send(&app, Method::DELETE, &format!("/api/scan/custom-embeddings/{upload_key}"), Some(&rlim_tok), None).await;
+        if st_code == StatusCode::TOO_MANY_REQUESTS {
+            got_limited = true;
+            break;
+        }
+        assert_eq!(st_code, StatusCode::OK);
+    }
+    assert!(got_limited, "DELETE custom-embeddings must enforce custom_scan_writes rate limit");
+}
+
+#[test]
+fn read_verified_gallery_enforces_structural_and_numeric_bounds() {
+    let dir = tempfile::tempdir().unwrap();
+    let mv = model_version();
+    let dim = DIM;
+    let check_case = |head_json: serde_json::Value, body: Vec<u8>, should_ok: bool| {
+        let head = serde_json::to_vec(&head_json).unwrap();
+        let mut full = Vec::new();
+        full.extend_from_slice(b"YMPC");
+        full.extend_from_slice(&(head.len() as u32).to_le_bytes());
+        full.extend_from_slice(&head);
+        while full.len() % 4 != 0 {
+            full.push(0);
+        }
+        full.extend_from_slice(&body);
+        use sha2::Digest;
+        let digest = hex::encode(sha2::Sha256::digest(&full));
+        let path = dir.path().join(format!("mpc-gallery-{}.ympc", &digest[..16]));
+        std::fs::write(&path, &full).unwrap();
+        assert_eq!(read_verified_gallery(&path, &mv).is_ok(), should_ok, "expected should_ok={should_ok}");
+    };
+    let make_valid_body = |scale: f32, penalty: f32, q0: i8, c0: f32, off1: u32, card_idx: u32| -> Vec<u8> {
+        let mut body = Vec::new();
+        body.extend_from_slice(&c0.to_le_bytes());
+        for _ in 1..dim {
+            body.extend_from_slice(&0.0f32.to_le_bytes());
+        }
+        body.extend_from_slice(&0u32.to_le_bytes());
+        body.extend_from_slice(&off1.to_le_bytes());
+        body.extend_from_slice(&card_idx.to_le_bytes());
+        body.extend_from_slice(&scale.to_le_bytes());
+        body.extend_from_slice(&penalty.to_le_bytes());
+        body.push(q0 as u8);
+        body.extend(std::iter::repeat_n(0u8, dim - 1));
+        while body.len() % 4 != 0 {
+            body.push(0);
+        }
+        body
+    };
+    let valid_head = json!({
+        "version": 1, "model": mv, "dim": dim, "count": 1,
+        "frame_names": ["modern"], "n_probe": 1,
+        "cards": [["Sol Ring", "id1", "c21", "263"]],
+        "ivf": [{ "frame": 0, "k": 1, "rows": 1 }]
+    });
+    check_case(valid_head.clone(), make_valid_body(1.0 / 127.0, 0.0, 127, 1.0, 1, 0), true);
+    // Out-of-range scale (would inflate score to 127).
+    check_case(valid_head.clone(), make_valid_body(1.0, 0.0, 127, 1.0, 1, 0), false);
+    // Out-of-range / negative penalty (< 0.0).
+    check_case(valid_head.clone(), make_valid_body(1.0 / 127.0, -0.01, 127, 1.0, 1, 0), false);
+    check_case(valid_head.clone(), make_valid_body(1.0 / 127.0, -5.0, 127, 1.0, 1, 0), false);
+    // Zero centroid norm.
+    check_case(valid_head.clone(), make_valid_body(1.0 / 127.0, 0.0, 127, 0.0, 1, 0), false);
+    // Bad offset (off1 = 0 != rows = 1).
+    check_case(valid_head.clone(), make_valid_body(1.0 / 127.0, 0.0, 127, 1.0, 0, 0), false);
+    // Out-of-bounds card_idx.
+    check_case(valid_head, make_valid_body(1.0 / 127.0, 0.0, 127, 1.0, 1, 99), false);
 }

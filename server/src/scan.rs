@@ -2522,32 +2522,43 @@ mod tests {
         while ympc.len() % 4 != 0 {
             ympc.push(0);
         }
-        // centroids: 1 * dim * f32
-        for _ in 0..dim {
+        // centroids: 1 * dim * f32 (unit vector [1, 0, ...])
+        ympc.extend_from_slice(&1.0f32.to_le_bytes());
+        for _ in 1..dim {
             ympc.extend_from_slice(&0.0f32.to_le_bytes());
         }
         // offsets: [0, 1] u32
         ympc.extend_from_slice(&0u32.to_le_bytes());
         ympc.extend_from_slice(&1u32.to_le_bytes());
-        // card_idx: [0] u32, scale: [0.01] f32, penalty: [0.0] f32
+        // card_idx: [0] u32, scale: [1/127] f32, penalty: [0.0] f32
         ympc.extend_from_slice(&0u32.to_le_bytes());
-        ympc.extend_from_slice(&0.01f32.to_le_bytes());
+        ympc.extend_from_slice(&(1.0f32 / 127.0).to_le_bytes());
         ympc.extend_from_slice(&0.0f32.to_le_bytes());
-        // q: dim * i8
-        ympc.extend(std::iter::repeat_n(0u8, dim));
+        // q: unit int8 vector [127, 0, ...]
+        ympc.push(127u8);
+        ympc.extend(std::iter::repeat_n(0u8, dim - 1));
         while ympc.len() % 4 != 0 {
             ympc.push(0);
         }
-        let fname = "mpc-gallery-0123456789abcdef.ympc";
-        std::fs::write(dir.join(fname), &ympc).unwrap();
-        std::fs::write(dir.join(crate::scan_mpc::GLOBAL_GALLERY_CURRENT), fname).unwrap();
+        use sha2::Digest;
+        let digest = hex::encode(sha2::Sha256::digest(&ympc));
+        let fname = format!("mpc-gallery-{}.ympc", &digest[..16]);
+        std::fs::write(dir.join(&fname), &ympc).unwrap();
+        std::fs::write(dir.join(crate::scan_mpc::GLOBAL_GALLERY_CURRENT), &fname).unwrap();
 
         let (status, info) = testutil::send(&app, Method::GET, "/api/scan/bundle", Some(&token), None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(info["mpc_gallery"]["url"], format!("/scan-bundle/{BUNDLE_VERSION}/{fname}"));
         assert_eq!(info["mpc_gallery"]["bytes"], ympc.len());
         assert_eq!(info["mpc_gallery"]["rows"], 1);
-        assert_eq!(info["mpc_gallery"]["sha256"].as_str().unwrap().len(), 64);
+        assert_eq!(info["mpc_gallery"]["sha256"], digest);
+
+        // Wrong filename digest prefix is rejected cleanly.
+        let wrong_fname = "mpc-gallery-0000000000000000.ympc";
+        std::fs::write(dir.join(wrong_fname), &ympc).unwrap();
+        std::fs::write(dir.join(crate::scan_mpc::GLOBAL_GALLERY_CURRENT), wrong_fname).unwrap();
+        let (_, info_wrong_digest) = testutil::send(&app, Method::GET, "/api/scan/bundle", Some(&token), None).await;
+        assert!(info_wrong_digest.get("mpc_gallery").is_none());
 
         // Path traversal / malformed filename in pointer is ignored cleanly.
         std::fs::write(dir.join(crate::scan_mpc::GLOBAL_GALLERY_CURRENT), "../escape.ympc").unwrap();

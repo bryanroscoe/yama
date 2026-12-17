@@ -235,7 +235,7 @@ export async function readTitles(
   frame: RgbaImage,
   quad: Quad,
   ocr: OcrEngine,
-  opts?: { isDone?: (texts: readonly string[]) => boolean },
+  opts?: { isDone?: (texts: readonly string[]) => boolean; extended?: boolean },
 ): Promise<string[]> {
   const gray = toGray(frame);
   const q = refineQuad(gray, quad) ?? quad;
@@ -247,10 +247,10 @@ export async function readTitles(
   // printed at the bottom: the card was cut upside down, so its title is at the other end.
   if (out.some(legalLine)) {
     const f = await read(flipped);
-    if (opts?.isDone && !opts.isDone(f)) f.push(await one(flipped, NICKNAME_REGION));
+    if (opts?.extended !== false && opts?.isDone && !opts.isDone(f)) f.push(await one(flipped, NICKNAME_REGION));
     return f;
   }
-  if (!opts?.isDone || opts.isDone(out)) return out;
+  if (opts?.extended === false || !opts?.isDone || opts.isDone(out)) return out;
   out.push(await one(q, NICKNAME_REGION));
   if (opts.isDone(out)) return out;
   for (const r of [NAME_REGION, ALT_NAME_REGION, NICKNAME_REGION]) {

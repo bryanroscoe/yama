@@ -1,5 +1,5 @@
 // Global MPC Fill fallback gallery (.ympc): deduplicated int8 vectors with per-frame IVF-Flat
-// clustering across MPC Fill's card catalog, searched in ~1.5 ms only when primary Scryfall +
+// clustering across MPC Fill's card catalog, searched on fallback when primary Scryfall +
 // personal Tier-1 recognition didn't already settle the card. Zero images are stored or shipped.
 //
 // Binary layout (little-endian, version 1):
@@ -60,13 +60,23 @@ interface RawHeader {
   ivf?: unknown;
 }
 
+const MAX_GALLERY_BYTES = 192 * 1024 * 1024;
+const MAX_GALLERY_HEADER_BYTES = 64 * 1024 * 1024;
+const MAX_GALLERY_DIM = 512;
+const MAX_GALLERY_FRAMES = 16;
+const MAX_GALLERY_N_PROBE = 256;
+const MAX_GALLERY_K = 4096;
+const MAX_GALLERY_SCALE = 0.02;
+const MIN_GALLERY_PENALTY = 0.0;
+const MAX_GALLERY_PENALTY = 0.50;
+
 /** Parse a `.ympc` global MPC gallery buffer. Throws on any format, alignment, or size error. */
 export function readMpcGallery(bytes: Uint8Array): MpcGallery {
   const bad = (why = "The global MPC art gallery isn't in a form the scanner reads") => new Error(why);
-  if (bytes.length < 8 || String.fromCharCode(bytes[0]!, bytes[1]!, bytes[2]!, bytes[3]!) !== "YMPC") throw bad();
+  if (bytes.length < 8 || bytes.length > MAX_GALLERY_BYTES || String.fromCharCode(bytes[0]!, bytes[1]!, bytes[2]!, bytes[3]!) !== "YMPC") throw bad();
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const headLen = view.getUint32(4, true);
-  if (headLen < 2 || 8 + headLen > bytes.length) throw bad();
+  if (headLen < 2 || headLen > MAX_GALLERY_HEADER_BYTES || 8 + headLen > bytes.length) throw bad();
   const head = JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + headLen))) as RawHeader;
   const { version, model, dim, count, frame_names: frameNames, n_probe: nProbe, cards: rawCards, ivf } = head;
   if (
@@ -76,26 +86,34 @@ export function readMpcGallery(bytes: Uint8Array): MpcGallery {
     typeof dim !== "number" ||
     !Number.isInteger(dim) ||
     dim <= 0 ||
+    dim > MAX_GALLERY_DIM ||
     typeof count !== "number" ||
     !Number.isInteger(count) ||
     count <= 0 ||
     !Array.isArray(frameNames) ||
-    !frameNames.every((f): f is string => typeof f === "string") ||
+    frameNames.length === 0 ||
+    frameNames.length > MAX_GALLERY_FRAMES ||
+    !frameNames.every((f): f is string => typeof f === "string" && f.trim().length > 0) ||
     typeof nProbe !== "number" ||
     !Number.isInteger(nProbe) ||
     nProbe <= 0 ||
+    nProbe > MAX_GALLERY_N_PROBE ||
     !Array.isArray(rawCards) ||
     rawCards.length === 0 ||
     !Array.isArray(ivf) ||
-    ivf.length === 0
+    ivf.length === 0 ||
+    ivf.length > frameNames.length
   ) {
     throw bad();
   }
   const cards: MpcGalleryCard[] = rawCards.map((c) => {
-    if (!Array.isArray(c) || c.length < 4) throw bad();
+    if (!Array.isArray(c) || c.length < 4 || typeof c[0] !== "string" || typeof c[1] !== "string") throw bad();
+    const name = c[0].trim();
+    const id = c[1].trim();
+    if (!name || !id) throw bad();
     return {
-      name: String(c[0] ?? ""),
-      id: String(c[1] ?? ""),
+      name: c[0],
+      id: c[1],
       set: String(c[2] ?? ""),
       number: String(c[3] ?? ""),
     };
@@ -103,9 +121,19 @@ export function readMpcGallery(bytes: Uint8Array): MpcGallery {
 
   let p = 8 + headLen;
   p += (4 - (p % 4)) % 4;
+  if (p > bytes.length) throw bad();
   let totalRows = 0;
   const blocks: MpcGalleryBlock[] = [];
-  const alignedSlice = (len: number) => bytes.slice(p, p + len).buffer;
+  const alignedView = <T extends ArrayBufferView>(
+    Ctor: new (buf: ArrayBufferLike, byteOffset: number, len: number) => T,
+    countElems: number,
+    byteLen: number,
+  ): T => {
+    const absOff = bytes.byteOffset + p;
+    if (absOff % 4 === 0) return new Ctor(bytes.buffer, absOff, countElems);
+    return new Ctor(bytes.slice(p, p + byteLen).buffer, 0, countElems);
+  };
+  const seenFrames = new Set<number>();
 
   for (const rawBlock of ivf) {
     if (!rawBlock || typeof rawBlock !== "object") throw bad();
@@ -115,41 +143,72 @@ export function readMpcGallery(bytes: Uint8Array): MpcGallery {
       !Number.isInteger(frame) ||
       frame < 0 ||
       frame >= frameNames.length ||
+      seenFrames.has(frame) ||
       typeof k !== "number" ||
       !Number.isInteger(k) ||
       k <= 0 ||
+      k > MAX_GALLERY_K ||
       typeof rows !== "number" ||
       !Number.isInteger(rows) ||
-      rows < 0
+      rows <= 0
     ) {
       throw bad();
     }
+    seenFrames.add(frame);
     const need = k * dim * 4 + (k + 1) * 4 + rows * 12 + rows * dim;
-    if (p + need > bytes.length) throw bad();
+    if (!Number.isSafeInteger(need) || p + need > bytes.length) throw bad();
 
-    const centroids = new Float32Array(alignedSlice(k * dim * 4));
+    const centroids = alignedView(Float32Array, k * dim, k * dim * 4);
     p += k * dim * 4;
-    const offsets = new Uint32Array(alignedSlice((k + 1) * 4));
+    const offsets = alignedView(Uint32Array, k + 1, (k + 1) * 4);
     p += (k + 1) * 4;
-    const cardIdx = new Uint32Array(alignedSlice(rows * 4));
+    const cardIdx = alignedView(Uint32Array, rows, rows * 4);
     p += rows * 4;
-    const scale = new Float32Array(alignedSlice(rows * 4));
+    const scale = alignedView(Float32Array, rows, rows * 4);
     p += rows * 4;
-    const penalty = new Float32Array(alignedSlice(rows * 4));
+    const penalty = alignedView(Float32Array, rows, rows * 4);
     p += rows * 4;
-    const q = new Int8Array(alignedSlice(rows * dim));
+    const q = new Int8Array(bytes.buffer, bytes.byteOffset + p, rows * dim);
     p += rows * dim;
     p += (4 - (p % 4)) % 4;
+    if (p > bytes.length) throw bad();
 
     if (offsets[0] !== 0 || offsets[k] !== rows) throw bad();
     for (let i = 0; i < k; i += 1) {
       if (offsets[i]! > offsets[i + 1]!) throw bad();
     }
-    for (let i = 0; i < k * dim; i += 1) {
-      if (!Number.isFinite(centroids[i])) throw bad();
+    for (let c = 0; c < k; c += 1) {
+      let normSq = 0;
+      const base = c * dim;
+      for (let j = 0; j < dim; j += 1) {
+        const v = centroids[base + j]!;
+        if (!Number.isFinite(v)) throw bad();
+        normSq += v * v;
+      }
+      const norm = Math.sqrt(normSq);
+      if (norm < 0.9 || norm > 1.1) throw bad();
     }
     for (let i = 0; i < rows; i += 1) {
-      if (cardIdx[i]! >= cards.length || !Number.isFinite(scale[i]) || !Number.isFinite(penalty[i])) throw bad();
+      const sc = scale[i]!;
+      const pen = penalty[i]!;
+      if (
+        cardIdx[i]! >= cards.length ||
+        !Number.isFinite(sc) ||
+        sc < 0 ||
+        sc > MAX_GALLERY_SCALE ||
+        !Number.isFinite(pen) ||
+        pen < MIN_GALLERY_PENALTY ||
+        pen > MAX_GALLERY_PENALTY
+      ) {
+        throw bad();
+      }
+      let rowNormSq = 0;
+      const rowBase = i * dim;
+      for (let j = 0; j < dim; j += 1) {
+        const v = q[rowBase + j]! * sc;
+        rowNormSq += v * v;
+      }
+      if (!Number.isFinite(rowNormSq) || rowNormSq < 0.75 || rowNormSq > 1.25) throw bad();
     }
     blocks.push({ frame, k, rows, baseRow: totalRows, centroids, offsets, cardIdx, scale, penalty, q });
     totalRows += rows;

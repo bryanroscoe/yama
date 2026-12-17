@@ -15,10 +15,12 @@ Robots & privacy policy:
 from __future__ import annotations
 
 import argparse
+import base64
 import dataclasses
 import gzip
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -55,10 +57,19 @@ CUT_BOXES: dict[str, tuple[float, float, float, float]] = {
 MEAN = (0.485, 0.456, 0.406)
 STD = (0.229, 0.224, 0.225)
 GLOBAL_FLOOR = 0.68
-PRIMARY_ONCE = 0.82
-PRIMARY_LEAD_FLOOR = 0.65
+PRIMARY_FLOOR = 0.70
 PRIMARY_LEAD_MARGIN = 0.10
 MAX_DRIVE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{20,80}$")
+
+MAX_GALLERY_BYTES = 192 * 1024 * 1024
+MAX_GALLERY_HEADER_BYTES = 64 * 1024 * 1024
+MAX_GALLERY_DIM = 512
+MAX_GALLERY_FRAMES = 16
+MAX_GALLERY_N_PROBE = 256
+MAX_GALLERY_K = 4096
+MAX_GALLERY_SCALE = 0.02
+MIN_GALLERY_PENALTY = 0.0
+MAX_GALLERY_PENALTY = 0.50
 
 # Matches server/src/scan_mpc.rs::printing_for ranking.
 MAIN_SET_TYPES = (
@@ -230,6 +241,15 @@ class PoliteHttp:
         raise RuntimeError("unreachable")
 
 
+def bundle_model_id(bundle_dir: Path) -> str:
+    """Stable identity for the bundle's embed graph (`<version>/embed:<sha256[:16]>`)."""
+    manifest = json.loads((bundle_dir / "manifest.json").read_text())
+    version = str(manifest["version"]).strip()
+    embed_path = bundle_dir / "embed.onnx"
+    digest = hashlib.sha256(embed_path.read_bytes()).hexdigest()[:16]
+    return f"{version}/embed:{digest}"
+
+
 def open_work_db(work_dir: Path) -> sqlite3.Connection:
     work_dir.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(work_dir / "mpc_work.sqlite"), timeout=30.0)
@@ -261,6 +281,7 @@ def open_work_db(work_dir: Path) -> sqlite3.Connection:
             rank_in_card INTEGER NOT NULL DEFAULT 0,
             priority INTEGER NOT NULL,
             vec BLOB,
+            model_id TEXT,
             tries INTEGER NOT NULL DEFAULT 0,
             error TEXT,
             failed_at TEXT,
@@ -271,24 +292,34 @@ def open_work_db(work_dir: Path) -> sqlite3.Connection:
         CREATE INDEX IF NOT EXISTS idx_images_card ON images(canonical_name, frame);
         """
     )
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(images)").fetchall()}
+    if "model_id" not in cols:
+        conn.execute("ALTER TABLE images ADD COLUMN model_id TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_images_model ON images(model_id, frame) WHERE vec IS NOT NULL")
     conn.commit()
     return conn
 
 
-def resolve_catalog_priorities(ro_db_path: Path, staples_limit: int = 2500) -> list[tuple[str, str, str, str, str, int]]:
-    """Return ordered list of (canonical_name, oracle_id, scryfall_id, set_code, collector_number, priority)."""
+def resolve_catalog_priorities(
+    ro_db_path: Path,
+    staples_limit: int = 2500,
+    popular_limit: int = 7500,
+) -> list[tuple[str, str, str, str, str, int]]:
+    """Return ordered list of (canonical_name, oracle_id, scryfall_id, set_code, collector_number, priority)
+    using strictly public catalog tables (`cards` and `printings`), never private user data."""
     uri = f"file:{ro_db_path}?mode=ro"
     db = sqlite3.connect(uri, uri=True, timeout=30.0)
     db.row_factory = sqlite3.Row
 
-    # Build preferred printing per oracle_id using exact scan_mpc.rs ranking.
+    # Rank strictly by public catalog signals (EDHREC rank, then English paper printing count)
+    # and select preferred printing per oracle_id matching scan_mpc.rs ranking.
     printing_rows = db.execute(
         f"""
         WITH ranked AS (
             SELECT
                 p.oracle_id,
                 c.name AS canonical_name,
-                c.layout,
+                c.edhrec_rank AS edhrec_rank,
                 p.scryfall_id,
                 p.set_code,
                 p.collector_number,
@@ -322,96 +353,24 @@ def resolve_catalog_priorities(ro_db_path: Path, staples_limit: int = 2500) -> l
               AND IFNULL(p.digital, 0) = 0
               AND IFNULL(c.layout, 'normal') NOT IN {EXCLUDED_LAYOUTS}
         )
-        SELECT oracle_id, canonical_name, scryfall_id, set_code, collector_number, printing_count
+        SELECT oracle_id, canonical_name, scryfall_id, set_code, collector_number
         FROM ranked
         WHERE rn = 1
-        ORDER BY printing_count DESC, canonical_name
+        ORDER BY edhrec_rank IS NULL, edhrec_rank ASC, printing_count DESC, canonical_name ASC
         """
     ).fetchall()
-
-    by_oracle: dict[str, tuple[str, str, str, str, str, int]] = {}
-    name_to_oracle: dict[str, str] = {}
-    for r in printing_rows:
-        oid = r["oracle_id"]
-        cname = r["canonical_name"]
-        by_oracle[oid] = (cname, oid, r["scryfall_id"], r["set_code"], r["collector_number"], int(r["printing_count"]))
-        name_to_oracle.setdefault(cname.lower(), oid)
-
-    for r in db.execute("SELECT oracle_id, name FROM card_names"):
-        if r["oracle_id"] in by_oracle and r["name"]:
-            name_to_oracle.setdefault(r["name"].strip().lower(), r["oracle_id"])
-
-    p0_oracles: set[str] = set()
-
-    # Active decks -> deck_versions.cards JSON
-    for (cards_json,) in db.execute(
-        """
-        SELECT dv.cards
-        FROM decks d
-        JOIN deck_versions dv ON dv.id = d.current_version_id
-        WHERE d.archived = 0 AND dv.cards IS NOT NULL
-        """
-    ):
-        try:
-            items = json.loads(cards_json)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(items, list):
-            for it in items:
-                if not isinstance(it, dict):
-                    continue
-                oid = it.get("oracle_id")
-                nm = it.get("name")
-                if isinstance(oid, str) and oid in by_oracle:
-                    p0_oracles.add(oid)
-                elif isinstance(nm, str):
-                    mapped = name_to_oracle.get(nm.strip().lower())
-                    if mapped:
-                        p0_oracles.add(mapped)
-
-    # Collection items -> printings.oracle_id
-    for (oid,) in db.execute(
-        """
-        SELECT DISTINCT p.oracle_id
-        FROM collection_items ci
-        JOIN printings p ON p.scryfall_id = ci.scryfall_id
-        WHERE ci.qty > 0
-        """
-    ):
-        if oid in by_oracle:
-            p0_oracles.add(oid)
-
-    # Custom cards & print projects
-    for (oid, nm) in db.execute(
-        """
-        SELECT oracle_id, COALESCE(real_name, name) FROM custom_cards
-        UNION ALL
-        SELECT json_extract(c.value, '$.oracleId'), json_extract(c.value, '$.name')
-        FROM print_projects p, json_each(p.doc, '$.cards') c
-        """
-    ):
-        if isinstance(oid, str) and oid in by_oracle:
-            p0_oracles.add(oid)
-        elif isinstance(nm, str):
-            mapped = name_to_oracle.get(nm.strip().lower())
-            if mapped:
-                p0_oracles.add(mapped)
-
     db.close()
 
     out: list[tuple[str, str, str, str, str, int]] = []
-    p1_remaining = staples_limit
-    for oid, (cname, _, sid, sc, cn, _cnt) in by_oracle.items():
-        if oid in p0_oracles:
+    for idx, r in enumerate(printing_rows):
+        if idx < staples_limit:
             prio = 0
-        elif p1_remaining > 0:
+        elif idx < staples_limit + popular_limit:
             prio = 1
-            p1_remaining -= 1
         else:
             prio = 2
-        out.append((cname, oid, sid, sc, cn, prio))
+        out.append((r["canonical_name"], r["oracle_id"], r["scryfall_id"], r["set_code"], r["collector_number"], prio))
 
-    out.sort(key=lambda x: (x[5], x[0]))
     return out
 
 
@@ -456,7 +415,7 @@ def cmd_discover(args: argparse.Namespace) -> None:
     work_dir = Path(args.work_dir)
     conn = open_work_db(work_dir)
     print(f"Resolving playable English cards from {db_path} ...", flush=True)
-    catalog = resolve_catalog_priorities(db_path, staples_limit=args.staples)
+    catalog = resolve_catalog_priorities(db_path, staples_limit=args.staples, popular_limit=args.popular)
     print(
         f"Resolved {len(catalog)} cards: "
         f"P0={sum(1 for r in catalog if r[5] == 0)}, "
@@ -476,7 +435,7 @@ def cmd_discover(args: argparse.Namespace) -> None:
                     scryfall_id = excluded.scryfall_id,
                     set_code = excluded.set_code,
                     collector_number = excluded.collector_number,
-                    priority = MIN(cards.priority, excluded.priority)
+                    priority = excluded.priority
                 """,
                 (cname, oid, sid, sc, cn, prio),
             )
@@ -559,7 +518,11 @@ def cmd_discover(args: argparse.Namespace) -> None:
                     label = str(info.get("name") or "")[:150]
                     source = str(info.get("sourceVerbose") or info.get("sourceName") or info.get("source") or "")[:200]
                     frame = classify_frame(tags, label)
-                    cur = conn.execute(
+                    existed = conn.execute(
+                        "SELECT 1 FROM images WHERE drive_id = ? AND frame = ?",
+                        (did, frame),
+                    ).fetchone() is not None
+                    conn.execute(
                         """
                         INSERT INTO images (drive_id, frame, canonical_name, label, source, tags, rank_in_card, priority, updated_at)
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -568,7 +531,7 @@ def cmd_discover(args: argparse.Namespace) -> None:
                         """,
                         (did, frame, cname, label, source, json.dumps(tags), rank, prio, now_str),
                     )
-                    if cur.rowcount > 0:
+                    if not existed:
                         new_images += 1
                 conn.execute(
                     "UPDATE cards SET searched = 1, searched_at = ? WHERE canonical_name = ?",
@@ -608,13 +571,15 @@ def crop_and_normalise_art(image_bytes: bytes, frame: str):
 
 
 def load_sub_embedder(bundle_dir: Path):
-    """Slice embed.onnx from /Div_5_output_0 -> embeddings and verify >= 0.999 cosine parity against full embed.onnx."""
+    """Slice embed.onnx from /Div_5_output_0 -> embeddings and verify >= 0.999 cosine parity across all frames."""
+    import cv2
     import numpy as np
     import onnx
     import onnxruntime as ort
 
     embed_path = bundle_dir / "embed.onnx"
-    extracted_path = bundle_dir / ".mpc_div5_sub.onnx"
+    manifest = json.loads((bundle_dir / "manifest.json").read_text())
+    bundle_frames = manifest["constants"]["frame_names"]
     # Extract into temp in-memory ModelProto and verify parity on a synthetic test card.
     full_model = onnx.load(str(embed_path))
     inferred = onnx.shape_inference.infer_shapes(full_model)
@@ -628,7 +593,7 @@ def load_sub_embedder(bundle_dir: Path):
     except Exception:
         sub_sess = ort.InferenceSession(sub_bytes, providers=["CPUExecutionProvider"])
 
-    # Synthetic parity check matching warp_fixture.py scene on modern cut (index 0).
+    # Synthetic parity check matching warp_fixture.py scene across all three frame boxes.
     h_s, w_s = 350, 250
     yy, xx = np.mgrid[0:h_s, 0:w_s].astype(np.int64)
     rgba = np.empty((h_s, w_s, 4), dtype=np.uint8)
@@ -638,25 +603,27 @@ def load_sub_embedder(bundle_dir: Path):
     rgba[..., 3] = 255
     quad = np.array([[0.0, 0.0], [float(w_s), 0.0], [float(w_s), float(h_s)], [0.0, float(h_s)]], dtype=np.float32)
     full_out = full_sess.run(["embeddings"], {"scene": rgba, "quad": quad})[0]
-    full_vec = full_out[0] / np.maximum(np.linalg.norm(full_out[0]), 1e-12)
 
-    # Encode synthetic RGB identically with cv2 INTER_AREA for crop parity test.
-    import cv2
-
-    bx = CUT_BOXES["modern"]
-    x0, y0, x1, y1 = round(bx[0] * w_s), round(bx[1] * h_s), round(bx[2] * w_s), round(bx[3] * h_s)
-    crop = cv2.resize(rgba[y0:y1, x0:x1, :3], (DIM, DIM), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
-    crop_nchw = ((crop - np.array(MEAN, np.float32)) / np.array(STD, np.float32)).transpose(2, 0, 1)
     batch = np.zeros((BATCH_SIZE, 3, DIM, DIM), dtype=np.float32)
-    batch[0] = crop_nchw
-    sub_out = sub_sess.run(["embeddings"], {"/Div_5_output_0": batch})[0][0]
-    sub_vec = sub_out / np.maximum(np.linalg.norm(sub_out), 1e-12)
-    cos = float(np.dot(full_vec, sub_vec))
-    if cos < 0.999:
-        raise RuntimeError(f"Sliced embedder parity failed: cosine={cos:.6f} < 0.999")
-    print(f"Verified sliced embedder parity on synthetic card: cosine={cos:.6f} (providers={sub_sess.get_providers()})", flush=True)
-    if extracted_path.exists():
-        extracted_path.unlink()
+    checked: list[tuple[int, str, int]] = []
+    for pos, fname in enumerate(FRAME_NAMES):
+        if fname in bundle_frames:
+            fi = bundle_frames.index(fname)
+            bx = CUT_BOXES[fname]
+            x0, y0, x1, y1 = round(bx[0] * w_s), round(bx[1] * h_s), round(bx[2] * w_s), round(bx[3] * h_s)
+            crop = cv2.resize(rgba[y0:y1, x0:x1, :3], (DIM, DIM), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+            batch[pos] = ((crop - np.array(MEAN, np.float32)) / np.array(STD, np.float32)).transpose(2, 0, 1)
+            checked.append((pos, fname, fi))
+    sub_out = sub_sess.run(["embeddings"], {"/Div_5_output_0": batch})[0]
+    min_cos = 1.0
+    for pos, fname, fi in checked:
+        fv = full_out[fi] / np.maximum(np.linalg.norm(full_out[fi]), 1e-12)
+        sv = sub_out[pos] / np.maximum(np.linalg.norm(sub_out[pos]), 1e-12)
+        cos = float(np.dot(fv, sv))
+        min_cos = min(min_cos, cos)
+        if cos < 0.999:
+            raise RuntimeError(f"Sliced embedder parity failed on frame {fname}: cosine={cos:.6f} < 0.999")
+    print(f"Verified sliced embedder parity across {len(checked)} frames (min cosine={min_cos:.6f}, providers={sub_sess.get_providers()})", flush=True)
     return sub_sess
 
 
@@ -676,7 +643,10 @@ def cmd_embed(args: argparse.Namespace) -> None:
 
     work_dir = Path(args.work_dir)
     bundle_dir = Path(args.bundle_dir)
+    model_id = bundle_model_id(bundle_dir)
     conn = open_work_db(work_dir)
+    conn.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('active_model_id', ?)", (model_id,))
+    conn.commit()
     sess = load_sub_embedder(bundle_dir)
     http = PoliteHttp(pause_s=args.pause_ms / 1000.0)
 
@@ -685,15 +655,15 @@ def cmd_embed(args: argparse.Namespace) -> None:
         """
         SELECT drive_id, frame, priority, tries, failed_at
         FROM images
-        WHERE vec IS NULL AND priority <= ? AND tries < ?
+        WHERE (vec IS NULL OR model_id IS NULL OR model_id <> ?) AND priority <= ? AND tries < ?
         ORDER BY priority ASC, rank_in_card ASC, drive_id ASC
         """,
-        (args.max_priority, MAX_TRIES),
+        (model_id, args.max_priority, MAX_TRIES),
     ).fetchall()
     pending = [(did, frame) for (did, frame, _prio, tries, fat) in rows if retry_ready(tries, fat, now_dt)]
     if args.limit is not None:
         pending = pending[: args.limit]
-    print(f"Embedding {len(pending)} pending MPC images (max_priority={args.max_priority}, pause={args.pause_ms}ms) ...", flush=True)
+    print(f"Embedding {len(pending)} pending MPC images (model_id={model_id}, max_priority={args.max_priority}, pause={args.pause_ms}ms) ...", flush=True)
 
     embedded = 0
     failed = 0
@@ -716,8 +686,8 @@ def cmd_embed(args: argparse.Namespace) -> None:
             v /= max(float(np.linalg.norm(v)), 1e-12)
             blob = v.astype("<f2").tobytes()
             conn.execute(
-                "UPDATE images SET vec = ?, error = NULL, failed_at = NULL, updated_at = ? WHERE drive_id = ? AND frame = ?",
-                (blob, at, did, frame),
+                "UPDATE images SET vec = ?, model_id = ?, error = NULL, failed_at = NULL, updated_at = ? WHERE drive_id = ? AND frame = ?",
+                (blob, model_id, at, did, frame),
             )
             embedded += 1
             dirty_updates += 1
@@ -850,13 +820,23 @@ def dedup_intra_card(vecs_f32, card_keys: list[tuple[Any, ...]], threshold: floa
     return kept
 
 
-def compute_hub_penalties(G, k: int = HUB_K, weight: float = 0.35, clip_range: tuple[float, float] = (-0.05, 0.15)):
-    """CSLS hubness penalties bounded to clip_range."""
+def compute_hub_penalties(
+    G,
+    card_ids: list[int] | None = None,
+    k: int = HUB_K,
+    weight: float = 0.35,
+    clip_range: tuple[float, float] = (0.0, 0.15),
+):
+    """Non-negative CSLS hubness penalties excluding same-card rows, bounded to clip_range."""
     import numpy as np
 
     n = len(G)
     if n <= 1:
         return np.zeros(n, dtype=np.float32)
+    cids = np.asarray(card_ids, dtype=np.int64) if card_ids is not None else None
+    if cids is not None and len(np.unique(cids)) <= 1:
+        return np.zeros(n, dtype=np.float32)
+
     kk = min(k, n - 1)
     r = np.zeros(n, dtype=np.float32)
     chunk = 1024
@@ -868,11 +848,21 @@ def compute_hub_penalties(G, k: int = HUB_K, weight: float = 0.35, clip_range: t
         if torch.cuda.is_available():
             dev = "cuda"
             gt = torch.from_numpy(G.astype(np.float32, copy=False)).to(dev)
+            ct = torch.from_numpy(cids).to(dev) if cids is not None else None
             for s in range(0, n, chunk):
-                sims = gt[s : s + chunk] @ gt.T
-                idx = torch.arange(s, min(s + chunk, n), device=dev)
-                sims[torch.arange(len(idx), device=dev), idx] = -2.0
-                r[s : s + len(idx)] = sims.topk(kk, dim=1).values.mean(1).cpu().numpy()
+                end = min(s + chunk, n)
+                sims = gt[s:end] @ gt.T
+                if ct is not None:
+                    sims[ct[s:end].unsqueeze(1) == ct.unsqueeze(0)] = -2.0
+                else:
+                    idx = torch.arange(s, end, device=dev)
+                    sims[torch.arange(len(idx), device=dev), idx] = -2.0
+                vals = sims.topk(kk, dim=1).values
+                valid = vals > -1.5
+                counts = valid.sum(dim=1).clamp(min=1)
+                sums = vals.masked_fill(~valid, 0.0).sum(dim=1)
+                means = (sums / counts.float()).masked_fill(valid.sum(dim=1) == 0, 0.0)
+                r[s:end] = means.cpu().numpy()
             used_torch = True
     except ImportError:
         pass
@@ -882,10 +872,16 @@ def compute_hub_penalties(G, k: int = HUB_K, weight: float = 0.35, clip_range: t
         for s in range(0, n, chunk):
             end = min(s + chunk, n)
             sims = G[s:end] @ gt_t
-            rows_idx = np.arange(end - s)
-            sims[rows_idx, np.arange(s, end)] = -2.0
+            if cids is not None:
+                sims[cids[s:end, None] == cids[None, :]] = -2.0
+            else:
+                rows_idx = np.arange(end - s)
+                sims[rows_idx, np.arange(s, end)] = -2.0
             part = np.partition(sims, -kk, axis=1)[:, -kk:]
-            r[s:end] = part.mean(axis=1)
+            valid = part > -1.5
+            vcount = valid.sum(axis=1)
+            sums = np.where(valid, part, 0.0).sum(axis=1)
+            r[s:end] = np.where(vcount > 0, sums / np.maximum(vcount, 1), 0.0)
 
     med = float(np.median(r))
     pen = weight * (r - med)
@@ -997,13 +993,14 @@ def build_ympc_from_frames(
     scryfall_by_frame: dict[str, Any] | None = None,
     scryfall_dedup_floor: float = 0.90,
     intra_card_dedup_floor: float = 0.93,
+    max_per_card: int = 12,
+    max_bytes: int = 32_000_000,
 ) -> tuple[bytes, dict[str, int]]:
-    """Run Stage 1 + Stage 2 dedup, CSLS penalties, spherical IVF clustering, and serialize .ympc."""
+    """Run Stage 1 + Stage 2 dedup, per-card & byte caps, same-card-exclusive CSLS penalties, and sqrt(n) spherical IVF."""
     import numpy as np
 
-    stats = {"input_rows": 0, "dropped_scryfall": 0, "dropped_intra": 0, "output_rows": 0, "cards": 0}
-    raw_cards_by_frame: dict[int, tuple[Any, list[int], Any]] = {}
-    referenced_card_ids: set[int] = set()
+    stats = {"input_rows": 0, "dropped_scryfall": 0, "dropped_intra": 0, "dropped_cap": 0, "output_rows": 0, "cards": 0}
+    deduped_by_frame: dict[int, tuple[Any, list[int]]] = {}
 
     for fname in FRAME_NAMES:
         if fname not in frame_vectors:
@@ -1031,67 +1028,140 @@ def build_ympc_from_frames(
         if len(cids) == 0:
             continue
 
-        pen = compute_hub_penalties(G)
-        raw_cards_by_frame[FRAME_TO_IDX[fname]] = (G, cids, pen)
-        referenced_card_ids.update(cids)
+        deduped_by_frame[FRAME_TO_IDX[fname]] = (G, cids)
 
-    if not referenced_card_ids:
+    # Enforce per-card diversity cap across frames (round-robin across frames so each card
+    # preserves modern/old/extended variety while bounding gallery size).
+    if max_per_card > 0 and deduped_by_frame:
+        by_cid_slots: dict[int, list[list[tuple[int, int]]]] = {}
+        for f_idx in sorted(deduped_by_frame):
+            _G, cids = deduped_by_frame[f_idx]
+            frame_lists: dict[int, list[tuple[int, int]]] = {}
+            for row_pos, cid in enumerate(cids):
+                frame_lists.setdefault(cid, []).append((f_idx, row_pos))
+            for cid, lst in frame_lists.items():
+                by_cid_slots.setdefault(cid, []).append(lst)
+
+        keep_mask_by_frame: dict[int, set[int]] = {f_idx: set() for f_idx in deduped_by_frame}
+        for cid, lists in by_cid_slots.items():
+            picked = 0
+            pos_in_list = 0
+            while picked < max_per_card:
+                progressed = False
+                for lst in lists:
+                    if pos_in_list < len(lst) and picked < max_per_card:
+                        f_idx, r_pos = lst[pos_in_list]
+                        keep_mask_by_frame[f_idx].add(r_pos)
+                        picked += 1
+                        progressed = True
+                if not progressed:
+                    break
+                pos_in_list += 1
+            total_for_card = sum(len(lst) for lst in lists)
+            stats["dropped_cap"] += total_for_card - picked
+
+        filtered: dict[int, tuple[Any, list[int]]] = {}
+        for f_idx, (G, cids) in deduped_by_frame.items():
+            kpos = sorted(keep_mask_by_frame[f_idx])
+            if kpos:
+                filtered[f_idx] = (G[kpos], [cids[i] for i in kpos])
+        deduped_by_frame = filtered
+
+    if not deduped_by_frame:
         raise RuntimeError("No vectors remained after deduplication; cannot write empty .ympc")
 
-    sorted_old_ids = sorted(referenced_card_ids)
-    remap = {old_id: new_idx for new_idx, old_id in enumerate(sorted_old_ids)}
-    compact_cards = [cards[old_id] for old_id in sorted_old_ids]
-    stats["cards"] = len(compact_cards)
+    def pack(frame_map: dict[int, tuple[Any, list[int]]]) -> tuple[bytes, int, int]:
+        ref_ids = sorted({cid for _G, cids in frame_map.values() for cid in cids})
+        remap = {old_id: new_idx for new_idx, old_id in enumerate(ref_ids)}
+        compact_cards = [cards[old_id] for old_id in ref_ids]
 
-    blocks: list[IvfBlockData] = []
-    max_k = 1
-    for frame_idx in sorted(raw_cards_by_frame):
-        G, old_cids, pen = raw_cards_by_frame[frame_idx]
-        n = len(old_cids)
-        k = max(1, min(256, n // 40)) if n >= 40 else 1
-        max_k = max(max_k, k)
-        centroids, assign = spherical_kmeans(G, k)
+        blocks: list[IvfBlockData] = []
+        max_k = 1
+        out_rows = 0
+        for frame_idx in sorted(frame_map):
+            G, old_cids = frame_map[frame_idx]
+            pen = compute_hub_penalties(G, card_ids=old_cids)
+            n = len(old_cids)
+            k = min(2048, max(1, int(round(math.sqrt(n) * 2)))) if n >= 64 else max(1, min(n, 8))
+            max_k = max(max_k, k)
+            centroids, assign = spherical_kmeans(G, k)
 
-        order = np.argsort(assign, kind="stable")
-        G_ord = G[order]
-        pen_ord = pen[order]
-        cids_ord = np.array([remap[old_cids[i]] for i in order], dtype="<u4")
-        assign_ord = assign[order]
+            order = np.argsort(assign, kind="stable")
+            G_ord = G[order]
+            pen_ord = pen[order]
+            cids_ord = np.array([remap[old_cids[i]] for i in order], dtype="<u4")
+            assign_ord = assign[order]
 
-        counts = np.bincount(assign_ord, minlength=k)
-        offsets = np.zeros(k + 1, dtype="<u4")
-        offsets[1:] = np.cumsum(counts, dtype="<u4")
-        q_ord, scale_ord = quantise_int8(G_ord)
+            counts = np.bincount(assign_ord, minlength=k)
+            offsets = np.zeros(k + 1, dtype="<u4")
+            offsets[1:] = np.cumsum(counts, dtype="<u4")
+            q_ord, scale_ord = quantise_int8(G_ord)
 
-        blocks.append(
-            IvfBlockData(
-                frame=frame_idx,
-                centroids_bytes=centroids.astype("<f4").tobytes(),
-                offsets_bytes=offsets.tobytes(),
-                card_idx_bytes=cids_ord.tobytes(),
-                scale_bytes=scale_ord.astype("<f4").tobytes(),
-                penalty_bytes=pen_ord.astype("<f4").tobytes(),
-                q_bytes=q_ord.tobytes(),
-                k=k,
-                rows=n,
+            blocks.append(
+                IvfBlockData(
+                    frame=frame_idx,
+                    centroids_bytes=centroids.astype("<f4").tobytes(),
+                    offsets_bytes=offsets.tobytes(),
+                    card_idx_bytes=cids_ord.tobytes(),
+                    scale_bytes=scale_ord.astype("<f4").tobytes(),
+                    penalty_bytes=pen_ord.astype("<f4").tobytes(),
+                    q_bytes=q_ord.tobytes(),
+                    k=k,
+                    rows=n,
+                )
             )
-        )
-        stats["output_rows"] += n
+            out_rows += n
 
-    n_probe = min(16, max_k)
-    blob = write_ympc_bytes(
-        model=model,
-        dim=DIM,
-        frame_names=FRAME_NAMES,
-        n_probe=n_probe,
-        cards=compact_cards,
-        blocks=blocks,
-    )
+        n_probe = min(16, max(1, max_k))
+        data_bytes = write_ympc_bytes(
+            model=model,
+            dim=DIM,
+            frame_names=FRAME_NAMES,
+            n_probe=n_probe,
+            cards=compact_cards,
+            blocks=blocks,
+        )
+        return data_bytes, out_rows, len(compact_cards)
+
+    blob, out_rows, out_cards = pack(deduped_by_frame)
+    # Trim lower-priority cards / excess rows deterministically until under max_bytes.
+    for ratio in (0.90, 0.80, 0.65):
+        if len(blob) <= max_bytes:
+            break
+        target_rows = max(1, int(out_rows * (max_bytes * ratio) / len(blob)))
+        # Order rows by (card_id ASC [priority order], occurrence_rank ASC, frame_idx ASC)
+        seen_per_card: dict[int, int] = {}
+        all_rows: list[tuple[int, int, int, int]] = []
+        for f_idx in sorted(deduped_by_frame):
+            _G, cids = deduped_by_frame[f_idx]
+            for r_pos, cid in enumerate(cids):
+                occ = seen_per_card.get(cid, 0)
+                seen_per_card[cid] = occ + 1
+                all_rows.append((cid, occ, f_idx, r_pos))
+        all_rows.sort()
+        kept_rows = all_rows[:target_rows]
+        stats["dropped_cap"] += len(all_rows) - len(kept_rows)
+        by_f: dict[int, list[int]] = {}
+        for _cid, _occ, f_idx, r_pos in kept_rows:
+            by_f.setdefault(f_idx, []).append(r_pos)
+        trimmed: dict[int, tuple[Any, list[int]]] = {}
+        for f_idx, pos_list in by_f.items():
+            pos_list.sort()
+            G_f, cids_f = deduped_by_frame[f_idx]
+            trimmed[f_idx] = (G_f[pos_list], [cids_f[i] for i in pos_list])
+        deduped_by_frame = trimmed
+        blob, out_rows, out_cards = pack(deduped_by_frame)
+
+    if len(blob) > max_bytes:
+        raise RuntimeError(f"Exported .ympc ({len(blob)} bytes) exceeds max_bytes={max_bytes}")
+    stats["output_rows"] = out_rows
+    stats["cards"] = out_cards
     return blob, stats
 
 
 def load_scryfall_gallery(bundle_dir: Path):
-    """Return (model_version, dict[frame_name -> unit_f32_matrix], raw_f32_matrix, raw_frames_idx, raw_penalties, manifest)."""
+    """Return (model_version, dict[frame_name -> unit_f32_matrix], raw_f32_matrix, raw_frames_idx, raw_penalties, card_names, manifest)
+    combining `search.onnx` and any active server supplement so MPC dedup & validation match the full genuine index."""
     import numpy as np
     import onnx
     from onnx import numpy_helper
@@ -1103,8 +1173,38 @@ def load_scryfall_gallery(bundle_dir: Path):
     inits = {t.name: numpy_helper.to_array(t) for t in model.graph.initializer}
     G = inits["gallery"].astype(np.float32)
     G /= np.maximum(np.linalg.norm(G, axis=1, keepdims=True), 1e-12)
-    frames = inits["frames"].reshape(-1)
+    frames = inits["frames"].astype(np.int64).reshape(-1)
     penalties = inits["penalties"].astype(np.float32).reshape(-1) if "penalties" in inits else np.zeros(len(G), dtype=np.float32)
+    card_names = load_scryfall_card_names(bundle_dir, len(G))
+
+    cur_ptr = bundle_dir / "supplement.current"
+    if cur_ptr.exists():
+        cur_name = cur_ptr.read_text().strip()
+        supp_doc = None
+        for cand in (bundle_dir / cur_name, bundle_dir / f"{cur_name}.gz"):
+            if cand.exists():
+                opener = gzip.open if cand.name.endswith(".gz") else open
+                with opener(cand, "rt", encoding="utf-8") as f:
+                    supp_doc = json.load(f)
+                break
+        if supp_doc and supp_doc.get("rows") and supp_doc.get("vectors"):
+            raw_vecs = base64.b64decode(supp_doc["vectors"])
+            s_rows = supp_doc["rows"]
+            s_vecs = np.frombuffer(raw_vecs, dtype="<f2").astype(np.float32).reshape(len(s_rows), DIM).copy()
+            s_vecs /= np.maximum(np.linalg.norm(s_vecs, axis=1, keepdims=True), 1e-12)
+            s_frames = np.asarray(supp_doc["frames"], dtype=np.int64).reshape(-1)
+            s_penalties = (
+                np.asarray(supp_doc["penalties"], dtype=np.float32).reshape(-1)
+                if "penalties" in supp_doc
+                else np.zeros(len(s_rows), dtype=np.float32)
+            )
+            name_idx = supp_doc["columns"].index("name")
+            s_names = [str(r[name_idx]) for r in s_rows]
+            G = np.vstack([G, s_vecs])
+            frames = np.concatenate([frames, s_frames])
+            penalties = np.concatenate([penalties, s_penalties])
+            card_names.extend(s_names)
+
     by_frame: dict[str, Any] = {}
     for fname in FRAME_NAMES:
         if fname in bundle_frames:
@@ -1112,7 +1212,7 @@ def load_scryfall_gallery(bundle_dir: Path):
             mask = frames == fi
             if mask.any():
                 by_frame[fname] = G[mask]
-    return f"{version}/embed", by_frame, G, frames, penalties, manifest
+    return f"{version}/embed", by_frame, G, frames, penalties, card_names, manifest
 
 
 def cmd_export(args: argparse.Namespace) -> None:
@@ -1122,11 +1222,20 @@ def cmd_export(args: argparse.Namespace) -> None:
     bundle_dir = Path(args.bundle_dir)
     out_dir = Path(args.out_dir) if args.out_dir else work_dir
     out_dir.mkdir(parents=True, exist_ok=True)
+    if args.publish and not args.validate_db:
+        raise SystemExit("--publish requires --validate-db so validation runs before updating mpc-gallery.current")
 
-    model_version, scry_by_frame, _G, _frames, _penalties, _manifest = load_scryfall_gallery(bundle_dir)
+    model_version, scry_by_frame, _G, _frames, _penalties, _scry_names, _manifest = load_scryfall_gallery(bundle_dir)
+    model_id = bundle_model_id(bundle_dir)
     conn = open_work_db(work_dir)
+    mismatched = conn.execute(
+        "SELECT COUNT(*) FROM images WHERE vec IS NOT NULL AND (model_id IS NULL OR model_id <> ?)",
+        (model_id,),
+    ).fetchone()[0]
+    if mismatched:
+        print(f"[export] skipping {mismatched} vectors whose model_id does not match {model_id}", flush=True)
     card_rows = conn.execute(
-        "SELECT canonical_name, scryfall_id, set_code, collector_number FROM cards ORDER BY canonical_name"
+        "SELECT canonical_name, scryfall_id, set_code, collector_number FROM cards ORDER BY priority ASC, canonical_name ASC"
     ).fetchall()
     cards = [[r[0], r[1], r[2], r[3]] for r in card_rows]
     card_to_id = {r[0]: idx for idx, r in enumerate(card_rows)}
@@ -1137,10 +1246,10 @@ def cmd_export(args: argparse.Namespace) -> None:
             """
             SELECT canonical_name, vec
             FROM images
-            WHERE frame = ? AND vec IS NOT NULL
+            WHERE frame = ? AND vec IS NOT NULL AND model_id = ?
             ORDER BY priority ASC, rank_in_card ASC, drive_id ASC
             """,
-            (fname,),
+            (fname, model_id),
         ).fetchall()
         vecs = []
         cids = []
@@ -1156,12 +1265,16 @@ def cmd_export(args: argparse.Namespace) -> None:
         if vecs:
             frame_vectors[fname] = (np.vstack(vecs), cids)
     conn.close()
+    if not frame_vectors:
+        raise SystemExit(f"Export failed: no embedded vectors match model_id={model_id}")
 
     data, stats = build_ympc_from_frames(
         model=model_version,
         cards=cards,
         frame_vectors=frame_vectors,
         scryfall_by_frame=scry_by_frame,
+        max_per_card=args.max_per_card,
+        max_bytes=args.max_bytes,
     )
     digest16 = hashlib.sha256(data).hexdigest()[:16]
     fname = f"mpc-gallery-{digest16}.ympc"
@@ -1179,11 +1292,20 @@ def cmd_export(args: argparse.Namespace) -> None:
     print(
         f"Exported {fname}: {stats['output_rows']} rows across {stats['cards']} cards "
         f"(input={stats['input_rows']}, dropped_scryfall={stats['dropped_scryfall']}, "
-        f"dropped_intra={stats['dropped_intra']}), raw={len(data) / 1e6:.2f} MB, gz={len(gz_data) / 1e6:.2f} MB",
+        f"dropped_intra={stats['dropped_intra']}, dropped_cap={stats['dropped_cap']}), "
+        f"raw={len(data) / 1e6:.2f} MB, gz={len(gz_data) / 1e6:.2f} MB",
         flush=True,
     )
 
     if args.publish:
+        validate_ympc(
+            ympc_path=out_path,
+            bundle_dir=bundle_dir,
+            db_path=Path(args.validate_db),
+            samples_dir=Path(args.samples_dir) if args.samples_dir else None,
+            max_samples=args.max_samples,
+            query_model=args.query_model,
+        )
         # Preserve current + 1 previous .ympc/.ympc.gz so in-flight phones finish downloads cleanly.
         cur_file = bundle_dir / "mpc-gallery.current"
         prev_name = cur_file.read_text().strip() if cur_file.exists() else None
@@ -1212,19 +1334,83 @@ def cmd_export(args: argparse.Namespace) -> None:
         print(f"Atomically published {fname} -> {cur_file}", flush=True)
 
 
-def read_ympc(blob: bytes):
-    """Parse a .ympc gallery buffer for Python search/validation (mirrors web/src/scanner/mpcGallery.ts)."""
+def read_ympc(blob: bytes, expected_model: str | None = None, expected_dim: int | None = None):
+    """Parse and strictly validate a .ympc gallery buffer (matching scan_mpc.rs and mpcGallery.ts)."""
     import numpy as np
 
-    if len(blob) < 8 or blob[:4] != b"YMPC":
-        raise ValueError("Not a YMPC file")
+    if not isinstance(blob, (bytes, bytearray, memoryview)) or len(blob) < 8 or len(blob) > MAX_GALLERY_BYTES or bytes(blob[:4]) != b"YMPC":
+        raise ValueError("Not a valid YMPC file")
     head_len = struct.unpack("<I", blob[4:8])[0]
-    head = json.loads(blob[8 : 8 + head_len].decode("utf-8"))
+    if head_len < 2 or head_len > MAX_GALLERY_HEADER_BYTES or 8 + head_len > len(blob):
+        raise ValueError("Invalid YMPC header length")
+    head = json.loads(bytes(blob[8 : 8 + head_len]).decode("utf-8"))
+    if not isinstance(head, dict):
+        raise ValueError("Invalid YMPC header object")
+    if head.get("version") != 1:
+        raise ValueError("Unsupported YMPC version")
+    model = head.get("model")
+    if not isinstance(model, str) or not model or (expected_model is not None and model != expected_model):
+        raise ValueError("Invalid YMPC model")
+    dim = head.get("dim")
+    if not isinstance(dim, int) or isinstance(dim, bool) or dim <= 0 or dim > MAX_GALLERY_DIM:
+        raise ValueError("Invalid YMPC dim")
+    if expected_dim is not None and dim != expected_dim:
+        raise ValueError("Unexpected YMPC dim")
+    count = head.get("count")
+    if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
+        raise ValueError("Invalid YMPC count")
+    n_probe = head.get("n_probe")
+    if not isinstance(n_probe, int) or isinstance(n_probe, bool) or n_probe <= 0 or n_probe > MAX_GALLERY_N_PROBE:
+        raise ValueError("Invalid YMPC n_probe")
+    frame_names = head.get("frame_names")
+    if (
+        not isinstance(frame_names, list)
+        or not (1 <= len(frame_names) <= MAX_GALLERY_FRAMES)
+        or not all(isinstance(f, str) and f.strip() for f in frame_names)
+    ):
+        raise ValueError("Invalid YMPC frame_names")
+    cards = head.get("cards")
+    if not isinstance(cards, list) or len(cards) == 0:
+        raise ValueError("Invalid YMPC cards list")
+    for c in cards:
+        if not isinstance(c, list) or len(c) < 4 or not isinstance(c[0], str) or not c[0].strip() or not isinstance(c[1], str) or not c[1].strip():
+            raise ValueError("Invalid YMPC card metadata entry")
+    ivf = head.get("ivf")
+    if not isinstance(ivf, list) or not (1 <= len(ivf) <= len(frame_names)):
+        raise ValueError("Invalid YMPC ivf block list")
+
     p = 8 + head_len + ((-(8 + head_len)) % 4)
-    dim = int(head["dim"])
+    if p > len(blob):
+        raise ValueError("YMPC header padding out of bounds")
+
+    seen_frames: set[int] = set()
+    total_rows = 0
     blocks = []
-    for b in head["ivf"]:
-        k, rows = int(b["k"]), int(b["rows"])
+    for b in ivf:
+        if not isinstance(b, dict):
+            raise ValueError("Invalid YMPC block entry")
+        frame = b.get("frame")
+        k = b.get("k")
+        rows = b.get("rows")
+        if (
+            not isinstance(frame, int)
+            or isinstance(frame, bool)
+            or not (0 <= frame < len(frame_names))
+            or frame in seen_frames
+            or not isinstance(k, int)
+            or isinstance(k, bool)
+            or not (1 <= k <= MAX_GALLERY_K)
+            or not isinstance(rows, int)
+            or isinstance(rows, bool)
+            or rows <= 0
+        ):
+            raise ValueError("Invalid YMPC block frame, k, or rows")
+        seen_frames.add(frame)
+
+        need = k * dim * 4 + (k + 1) * 4 + rows * 12 + rows * dim
+        if p + need > len(blob):
+            raise ValueError("Truncated YMPC block payload")
+
         centroids = np.frombuffer(blob, "<f4", k * dim, p).reshape(k, dim).copy()
         p += k * dim * 4
         offsets = np.frombuffer(blob, "<u4", k + 1, p).copy()
@@ -1238,9 +1424,30 @@ def read_ympc(blob: bytes):
         q = np.frombuffer(blob, np.int8, rows * dim, p).reshape(rows, dim).copy()
         p += rows * dim
         p += (-p) % 4
+        if p > len(blob):
+            raise ValueError("YMPC block padding out of bounds")
+
+        if int(offsets[0]) != 0 or int(offsets[-1]) != rows or not bool(np.all(offsets[:-1] <= offsets[1:])):
+            raise ValueError("Invalid YMPC IVF offsets")
+        if not bool(np.all(np.isfinite(centroids))):
+            raise ValueError("Non-finite YMPC centroids")
+        c_norms = np.linalg.norm(centroids, axis=1)
+        if not bool(np.all((c_norms >= 0.90) & (c_norms <= 1.10))):
+            raise ValueError("YMPC centroid norm out of bounds")
+        if not bool(np.all(card_idx < len(cards))):
+            raise ValueError("YMPC card_idx out of bounds")
+        if not bool(np.all(np.isfinite(scale))) or not bool(np.all((scale >= 0.0) & (scale <= MAX_GALLERY_SCALE))):
+            raise ValueError("YMPC scale out of bounds")
+        if not bool(np.all(np.isfinite(penalty))) or not bool(np.all((penalty >= MIN_GALLERY_PENALTY) & (penalty <= MAX_GALLERY_PENALTY))):
+            raise ValueError("YMPC penalty out of bounds")
+        recon = q.astype(np.float32) * scale[:, None]
+        row_norms_sq = np.sum(recon * recon, axis=1)
+        if not bool(np.all(np.isfinite(row_norms_sq))) or not bool(np.all((row_norms_sq >= 0.75) & (row_norms_sq <= 1.25))):
+            raise ValueError("YMPC quantized row norm out of bounds")
+
         blocks.append(
             {
-                "frame": int(b["frame"]),
+                "frame": frame,
                 "k": k,
                 "rows": rows,
                 "centroids": centroids,
@@ -1251,6 +1458,10 @@ def read_ympc(blob: bytes):
                 "q": q,
             }
         )
+        total_rows += rows
+
+    if total_rows != count or p != len(blob):
+        raise ValueError("YMPC row count or total length mismatch")
     return head, blocks
 
 
@@ -1309,20 +1520,97 @@ def same_card_name(a: str, b: str, alias_map: dict[str, str]) -> bool:
     return bool(fa & fb)
 
 
-def cmd_validate(args: argparse.Namespace) -> None:
+def _card_faces(name: str) -> list[str]:
+    return [p.strip().lower() for p in name.split("//") if p.strip()]
+
+
+def _same_card_runtime(art_name: str, title: str) -> bool:
+    a = art_name.strip().lower()
+    t = title.strip().lower()
+    if a == t:
+        return True
+    a_faces = _card_faces(art_name)
+    t_faces = _card_faces(title)
+    return t in a_faces or any(f in a_faces for f in t_faces)
+
+
+def primary_settles_and_best(ranked_primary: list[tuple[str, float]]) -> tuple[bool, float, float]:
+    """Mirror web/src/scanner/recognizer.ts:673 (`settles(out)`): score >= 0.70 and distinct-card lead >= 0.10."""
+    if not ranked_primary:
+        return False, -1.0, -1.0
+    top_name, best = ranked_primary[0]
+    lowest = min(s for _n, s in ranked_primary)
+    rival = lowest
+    for name, score in ranked_primary:
+        if not _same_card_runtime(name, top_name) and score > rival:
+            rival = score
+    lead = best - rival
+    return (best >= PRIMARY_FLOOR and lead >= PRIMARY_LEAD_MARGIN), best, lead
+
+
+def load_scryfall_card_names(bundle_dir: Path, expected_count: int) -> list[str]:
+    for fname in ("arts.slim.json.gz", "arts.slim.json"):
+        p = bundle_dir / fname
+        if not p.exists():
+            continue
+        opener = gzip.open if fname.endswith(".gz") else open
+        with opener(p, "rt", encoding="utf-8") as f:
+            doc = json.load(f)
+        cols = doc["columns"]
+        name_idx = cols.index("name")
+        names = [str(r[name_idx]) for r in doc["rows"]]
+        if len(names) != expected_count:
+            raise ValueError(f"{fname} row count ({len(names)}) != search.onnx count ({expected_count})")
+        return names
+    raise FileNotFoundError(f"Neither arts.slim.json.gz nor arts.slim.json exists in {bundle_dir}")
+
+
+def fetch_shared_scan_samples(db: sqlite3.Connection, max_samples: int) -> list[sqlite3.Row]:
+    """Only select scan samples explicitly opted in with shared = 1 before LIMIT."""
+    return db.execute(
+        """
+        SELECT id, owner_id, label_name, label_scryfall_id, quad, image
+        FROM scan_samples
+        WHERE shared = 1
+          AND kind IN ('added', 'corrected')
+          AND label_name IS NOT NULL
+          AND quad IS NOT NULL
+        ORDER BY created_at DESC
+        LIMIT ?
+        """,
+        (max_samples,),
+    ).fetchall()
+
+
+def validate_ympc(
+    *,
+    ympc_path: Path,
+    bundle_dir: Path,
+    db_path: Path,
+    samples_dir: Path | None = None,
+    max_samples: int = 300,
+    query_model: str | None = None,
+) -> dict[str, Any]:
     import cv2
     import numpy as np
     import onnxruntime as ort
 
-    bundle_dir = Path(args.bundle_dir)
-    ympc_path = Path(args.ympc)
-    samples_dir = Path(args.samples_dir) if args.samples_dir else None
-    db_path = Path(args.db)
+    ympc_bytes = ympc_path.read_bytes()
+    if ympc_path.name.startswith("mpc-gallery-"):
+        expected_name = f"mpc-gallery-{hashlib.sha256(ympc_bytes).hexdigest()[:16]}.ympc"
+        if ympc_path.name != expected_name:
+            raise ValueError(f"YMPC filename digest mismatch: expected {expected_name}, got {ympc_path.name}")
 
-    ympc = read_ympc(ympc_path.read_bytes())
-    _mv, _scry_by_frame, scry_g, scry_frames, scry_penalties, manifest = load_scryfall_gallery(bundle_dir)
+    mv, _scry_by_frame, scry_g, scry_frames, scry_penalties, scry_names, manifest = load_scryfall_gallery(bundle_dir)
+    ympc = read_ympc(ympc_bytes, expected_model=mv, expected_dim=DIM)
     bundle_frame_names = manifest["constants"]["frame_names"]
-    embed_sess = ort.InferenceSession(str(bundle_dir / "embed.onnx"), providers=["CPUExecutionProvider"])
+
+    candidates = [query_model] if query_model else ["query-a9545c3fbf02.onnx", "query-a8bd75db96d5.onnx", "embed.onnx"]
+    qm_path = next((bundle_dir / name for name in candidates if name and (bundle_dir / name).exists()), None)
+    if qm_path is None:
+        raise FileNotFoundError(f"No query/embed ONNX model found in {bundle_dir} among {candidates}")
+    embed_sess = ort.InferenceSession(str(qm_path), providers=["CPUExecutionProvider"])
+    input_names = {inp.name for inp in embed_sess.get_inputs()}
 
     db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=30.0)
     db.row_factory = sqlite3.Row
@@ -1338,16 +1626,7 @@ def cmd_validate(args: argparse.Namespace) -> None:
         ck = " ".join(re.sub(r"[^a-z0-9/ ]+", " ", row["canonical"].lower()).split())
         alias_map[ak] = ck
 
-    samples = db.execute(
-        """
-        SELECT id, owner_id, label_name, label_scryfall_id, quad, image
-        FROM scan_samples
-        WHERE kind IN ('added', 'corrected') AND label_name IS NOT NULL AND quad IS NOT NULL
-        ORDER BY created_at DESC
-        LIMIT ?
-        """,
-        (args.max_samples,),
-    ).fetchall()
+    samples = fetch_shared_scan_samples(db, max_samples)
     db.close()
 
     total = 0
@@ -1356,7 +1635,8 @@ def cmd_validate(args: argparse.Namespace) -> None:
     global_hits = 0
     global_correct = 0
     wrong_over_068: list[str] = []
-    wrong_high_conf: list[str] = []
+    wrong_winning: list[str] = []
+    cuts_arr = np.arange(len(bundle_frame_names), dtype=np.int64)
 
     for row in samples:
         try:
@@ -1381,31 +1661,33 @@ def cmd_validate(args: argparse.Namespace) -> None:
         rgba[..., :3] = bgr[:, :, ::-1]
         rgba[..., 3] = 255
 
-        emb = embed_sess.run(["embeddings"], {"scene": rgba, "quad": quad})[0]
+        feeds: dict[str, Any] = {"scene": rgba, "quad": quad}
+        if "cuts" in input_names:
+            feeds["cuts"] = cuts_arr
+        emb = embed_sess.run(["embeddings"], feeds)[0]
         total += 1
 
-        # Score against Scryfall gallery rows.
-        best_primary = -1.0
-        second_primary = -1.0
+        # Score against Scryfall gallery + supplement rows and keep top 5 rows matching runtime settles().
+        top_by_row: dict[int, float] = {}
         for fi in range(emb.shape[0]):
             norm = float(np.linalg.norm(emb[fi]))
             if norm < 0.5:
                 continue
-            mask = scry_frames == fi
-            if not mask.any():
+            row_idxs = np.flatnonzero(scry_frames == fi)
+            if len(row_idxs) == 0:
                 continue
-            sims = scry_g[mask] @ (emb[fi] / norm) - scry_penalties[mask]
-            top2 = np.partition(sims, -min(2, len(sims)))[-min(2, len(sims)) :]
-            top2.sort()
-            if float(top2[-1]) > best_primary:
-                second_primary = max(best_primary, float(top2[-2]) if len(top2) > 1 else -1.0)
-                best_primary = float(top2[-1])
-            elif float(top2[-1]) > second_primary:
-                second_primary = float(top2[-1])
+            sims = scry_g[row_idxs] @ (emb[fi] / norm) - scry_penalties[row_idxs]
+            k_pick = min(5, len(sims))
+            top_rel = np.argpartition(sims, -k_pick)[-k_pick:]
+            for r_pos in top_rel:
+                r_idx = int(row_idxs[int(r_pos)])
+                s_val = float(sims[int(r_pos)])
+                if s_val > top_by_row.get(r_idx, -999.0):
+                    top_by_row[r_idx] = s_val
 
-        settles = best_primary >= PRIMARY_ONCE or (
-            best_primary >= PRIMARY_LEAD_FLOOR and (best_primary - second_primary) >= PRIMARY_LEAD_MARGIN
-        )
+        ranked_rows = sorted(top_by_row.items(), key=lambda x: -x[1])[:5]
+        ranked_primary = [(scry_names[idx], score) for idx, score in ranked_rows]
+        settles, best_primary, _lead = primary_settles_and_best(ranked_primary)
         if settles:
             settled_primary += 1
             continue
@@ -1421,20 +1703,44 @@ def cmd_validate(args: argparse.Namespace) -> None:
         else:
             msg = f"{row['label_name']} -> {top['name']} ({top['score']:.3f} vs scry={best_primary:.3f})"
             wrong_over_068.append(msg)
-            if top["score"] >= 0.78 or (top["score"] - max(best_primary, 0.0) >= 0.10):
-                wrong_high_conf.append(msg)
+            # Fail on any wrong global match >= GLOBAL_FLOOR (0.68) that would beat primary or cross 0.78.
+            if top["score"] >= best_primary or top["score"] >= 0.78:
+                wrong_winning.append(msg)
 
     print(
-        f"Validated {total} real scan photos: primary_settled={settled_primary}, "
+        f"Validated {total} real scan photos (query={qm_path.name}): primary_settled={settled_primary}, "
         f"unsettled={unsettled}, global_hits(>={GLOBAL_FLOOR})={global_hits}, "
         f"global_correct={global_correct}, wrong_over_{GLOBAL_FLOOR}={len(wrong_over_068)}, "
-        f"wrong_high_conf={len(wrong_high_conf)}",
+        f"wrong_winning={len(wrong_winning)}",
         flush=True,
     )
     for w in wrong_over_068[:10]:
         print(f"  [wrong] {w}", flush=True)
-    if wrong_high_conf:
-        raise SystemExit(f"Validation failed: {len(wrong_high_conf)} high-confidence wrong global matches")
+    if total == 0:
+        raise SystemExit("Validation failed: 0 usable shared scan photos were evaluated")
+    if wrong_winning:
+        raise SystemExit(f"Validation failed: {len(wrong_winning)} winning wrong global matches >= {GLOBAL_FLOOR}")
+    return {
+        "query_model": qm_path.name,
+        "total": total,
+        "primary_settled": settled_primary,
+        "unsettled": unsettled,
+        "global_hits": global_hits,
+        "global_correct": global_correct,
+        "wrong_over_068": len(wrong_over_068),
+        "wrong_winning": len(wrong_winning),
+    }
+
+
+def cmd_validate(args: argparse.Namespace) -> None:
+    validate_ympc(
+        ympc_path=Path(args.ympc),
+        bundle_dir=Path(args.bundle_dir),
+        db_path=Path(args.db),
+        samples_dir=Path(args.samples_dir) if args.samples_dir else None,
+        max_samples=args.max_samples,
+        query_model=args.query_model,
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1446,6 +1752,7 @@ def main(argv: list[str] | None = None) -> int:
     p_disc.add_argument("--work-dir", required=True, help="Working directory for mpc_work.sqlite")
     p_disc.add_argument("--pause-ms", type=float, default=180.0)
     p_disc.add_argument("--staples", type=int, default=2500)
+    p_disc.add_argument("--popular", type=int, default=7500)
     p_disc.add_argument("--per-card", type=int, default=400)
     p_disc.add_argument("--max-priority", type=int, default=2)
     p_disc.add_argument("--max-cards", type=int, default=None)
@@ -1461,14 +1768,21 @@ def main(argv: list[str] | None = None) -> int:
     p_exp.add_argument("--work-dir", required=True)
     p_exp.add_argument("--bundle-dir", required=True)
     p_exp.add_argument("--out-dir", default=None)
+    p_exp.add_argument("--max-per-card", type=int, default=12)
+    p_exp.add_argument("--max-bytes", type=int, default=32_000_000)
+    p_exp.add_argument("--validate-db", default=None)
+    p_exp.add_argument("--samples-dir", default=None)
+    p_exp.add_argument("--max-samples", type=int, default=300)
+    p_exp.add_argument("--query-model", default=None)
     p_exp.add_argument("--publish", action="store_true")
 
-    p_val = sub.add_parser("validate", help="Validate .ympc against real scan photos")
+    p_val = sub.add_parser("validate", help="Validate .ympc against real shared scan photos")
     p_val.add_argument("--ympc", required=True)
     p_val.add_argument("--bundle-dir", required=True)
     p_val.add_argument("--db", required=True)
     p_val.add_argument("--samples-dir", default=None)
     p_val.add_argument("--max-samples", type=int, default=300)
+    p_val.add_argument("--query-model", default=None)
 
     args = parser.parse_args(argv)
     if args.cmd == "discover":

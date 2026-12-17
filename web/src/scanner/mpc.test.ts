@@ -358,6 +358,11 @@ describe("a real card with the same art as a person's MPC face (review of #285)"
     expect(regularTop(face(0.7, 0.66), [face(0.7, 0.66), other, real(0.6)], false, true)).toMatchObject({ id: "a", name: "Sol Ring", index: 0 });
     // Not confirmed by a title: the best genuine match, as before.
     expect(regularTop(face(0.7, 0.66), [face(0.7, 0.66), other], false)).toMatchObject({ name: "Mind Stone" });
+    // Global MPC gallery hits never keep proxy metadata outside Proxy finish, even if art looks distinct.
+    const globalFace: ArtMatch = { ...face(0.92, 0.3), mpc: { driveId: "", kind: "card", name: "Sol Ring", source: "", tags: [], global: true } };
+    expect(regularTop(globalFace, [globalFace, real(0.3)], false).mpc).toBeUndefined();
+    expect(regularTop(globalFace, [globalFace], false).mpc).toBeUndefined();
+    expect(regularTop(globalFace, [globalFace], true).mpc).toBeDefined();
   });
 
   it("is what the recognizer gives each MPC face: the best genuine score of the same read", async () => {

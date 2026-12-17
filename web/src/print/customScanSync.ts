@@ -1,7 +1,7 @@
 // Syncs browser-rendered 128-d art vectors for custom proxy cards to `PUT /api/scan/custom-embeddings`
 // without ever uploading user artwork to the server.
 import type { CustomCard, CustomFrame } from "@yama/core/print";
-import { api, API_BASE } from "../api";
+import { accountSignal, api, API_BASE } from "../api";
 import { scanBundleInfo, type BundleInfo } from "../scanner/artClient";
 import { renderCustomCardCanvas } from "./customRender";
 import type { CustomEmbedReply, CustomEmbedRequest } from "./customEmbed.worker";
@@ -80,6 +80,7 @@ interface CustomEmbeddingPayloadItem {
   card_name: string;
   display_name?: string;
   oracle_id?: string;
+  card_version: number;
   vector: string;
 }
 
@@ -93,8 +94,9 @@ export interface SyncCustomCardsDeps {
   fetchBundle?: () => Promise<BundleInfo | null>;
   renderCard?: (card: CustomCard) => Promise<{ rgba: ArrayBuffer; width: number; height: number }>;
   createWorker?: () => Worker;
-  upload?: (model: string, items: CustomEmbeddingPayloadItem[]) => Promise<unknown>;
+  upload?: (model: string, items: CustomEmbeddingPayloadItem[], signal?: AbortSignal) => Promise<unknown>;
   onProgress?: (done: number, total: number) => void;
+  signal?: AbortSignal;
 }
 
 function originBase(): string {
@@ -133,9 +135,20 @@ async function defaultRenderCard(card: CustomCard): Promise<{ rgba: ArrayBuffer;
 
 type CustomEmbedPayload = CustomEmbedRequest extends infer T ? (T extends unknown ? Omit<T, "id"> : never) : never;
 
+function abortError(): Error {
+  const err = new Error("Custom card sync cancelled");
+  err.name = "AbortError";
+  return err;
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
 class WorkerClient {
   private nextId = 1;
   private pending = new Map<number, { resolve: (r: CustomEmbedReply) => void; reject: (e: Error) => void }>();
+  private aborted = false;
 
   constructor(private readonly worker: Worker) {
     worker.onmessage = (ev: MessageEvent<CustomEmbedReply>) => {
@@ -154,11 +167,20 @@ class WorkerClient {
   }
 
   request(msg: CustomEmbedPayload, transfer: Transferable[] = []): Promise<CustomEmbedReply> {
+    if (this.aborted) return Promise.reject(abortError());
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
       this.worker.postMessage({ ...msg, id } as CustomEmbedRequest, transfer);
     });
+  }
+
+  abort() {
+    this.aborted = true;
+    const err = abortError();
+    for (const [, entry] of this.pending) entry.reject(err);
+    this.pending.clear();
+    this.worker.terminate();
   }
 
   terminate() {
@@ -175,8 +197,11 @@ export async function syncCustomCardsToScanner(
   deps: SyncCustomCardsDeps = {},
 ): Promise<SyncCustomCardsResult> {
   if (cards.length === 0) return { synced: 0, skipped: 0, failed: 0 };
+  const signal = deps.signal ?? accountSignal();
+  if (signal.aborted) throw abortError();
 
   const info = await (deps.fetchBundle ?? scanBundleInfo)();
+  if (signal.aborted) throw abortError();
   if (!info?.ready) return { synced: 0, skipped: cards.length, failed: 0 };
 
   const { embedUrl, bytes, frameNames, model } = defaultBundleEmbedInfo(info);
@@ -184,13 +209,15 @@ export async function syncCustomCardsToScanner(
   const renderCard = deps.renderCard ?? defaultRenderCard;
   const upload =
     deps.upload ??
-    ((m: string, items: CustomEmbeddingPayloadItem[]) =>
-      api("/api/scan/custom-embeddings", { method: "PUT", json: { model: m, items } }));
+    ((m: string, items: CustomEmbeddingPayloadItem[], sig?: AbortSignal) =>
+      api("/api/scan/custom-embeddings", { method: "PUT", json: { model: m, items }, signal: sig }));
 
   const worker = deps.createWorker
     ? deps.createWorker()
     : new Worker(new URL("./customEmbed.worker.ts", import.meta.url), { type: "module" });
   const client = new WorkerClient(worker);
+  const onAbort = () => client.abort();
+  signal.addEventListener("abort", onAbort, { once: true });
 
   let synced = 0;
   let skipped = 0;
@@ -199,11 +226,13 @@ export async function syncCustomCardsToScanner(
 
   const flushBatch = async () => {
     if (batch.length === 0) return;
+    if (signal.aborted) throw abortError();
     const chunk = batch.splice(0, batch.length);
     try {
-      await upload(model, chunk);
+      await upload(model, chunk, signal);
       synced += chunk.length;
     } catch (e) {
+      if (signal.aborted || isAbortError(e)) throw abortError();
       failed += chunk.length;
       throw e;
     }
@@ -213,6 +242,7 @@ export async function syncCustomCardsToScanner(
     await client.request({ type: "init", embedUrl, bytes, frameNames });
 
     for (let i = 0; i < cards.length; i += 1) {
+      if (signal.aborted) throw abortError();
       const card = cards[i]!;
       const cardName = (card.real_name || card.spec.realName || card.name || "").trim();
       if (!cardName) {
@@ -224,19 +254,23 @@ export async function syncCustomCardsToScanner(
       let rendered: { rgba: ArrayBuffer; width: number; height: number };
       try {
         rendered = await renderCard(card);
-      } catch {
+      } catch (e) {
+        if (signal.aborted || isAbortError(e)) throw abortError();
         skipped += 1;
         deps.onProgress?.(i + 1, cards.length);
         continue;
       }
+      if (signal.aborted) throw abortError();
 
       const rawFrame = customCardScanFrame(card.spec.frame);
       const frame = frameSet.has(rawFrame) ? rawFrame : "modern";
+      let queued = false;
       try {
         const res = await client.request(
           { type: "embed", rgba: rendered.rgba, width: rendered.width, height: rendered.height, frame },
           [rendered.rgba],
         );
+        if (signal.aborted) throw abortError();
         if (!("vector" in res)) throw new Error("Worker returned no embedding vector");
         const vector = encodeUnitFloat16Base64(new Float32Array(res.vector));
         batch.push({
@@ -245,19 +279,23 @@ export async function syncCustomCardsToScanner(
           card_name: cardName,
           ...(card.name.trim() ? { display_name: card.name.trim() } : {}),
           ...(card.oracle_id ? { oracle_id: card.oracle_id } : {}),
+          card_version: card.version,
           vector,
         });
-        if (batch.length >= SYNC_BATCH_SIZE) {
-          await flushBatch();
-        }
-      } catch {
+        queued = true;
+      } catch (e) {
+        if (signal.aborted || isAbortError(e)) throw abortError();
         failed += 1;
       }
       deps.onProgress?.(i + 1, cards.length);
+      if (queued && batch.length >= SYNC_BATCH_SIZE) {
+        await flushBatch();
+      }
     }
 
     await flushBatch();
   } finally {
+    signal.removeEventListener("abort", onAbort);
     client.terminate();
   }
 
@@ -266,9 +304,11 @@ export async function syncCustomCardsToScanner(
 
 /** Fire-and-forget vector sync after saving one custom card; errors are logged so saving never fails. */
 export async function syncOneCustomCard(card: CustomCard): Promise<void> {
+  const signal = accountSignal();
   try {
-    await syncCustomCardsToScanner([card]);
+    await syncCustomCardsToScanner([card], { signal });
   } catch (e) {
+    if (signal.aborted || isAbortError(e)) return;
     console.warn("Couldn't sync custom card vector to scanner", e);
   }
 }
