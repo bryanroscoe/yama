@@ -1126,8 +1126,8 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         return Err(AppError::bad("Give at least one field to change (name, printer, paper, notes, default, back, cut_mat, cut_shift, flip or landscape)."));
     }
 
-    let all = print::profiles::list(pool, &user.id).await?;
     let (id, verb, mut name, mut printer, mut paper, mut notes, mut is_default, mut settings) = if let Some(wanted) = target {
+        let all = print::profiles::list(pool, &user.id).await?;
         let id = profile_id(pool, &user.id, Some(wanted)).await?;
         let existing = all.iter().find(|p| p["id"].as_str() == Some(&id)).ok_or(AppError::NotFound("print profile"))?;
         (
@@ -1142,17 +1142,30 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         )
     } else {
         let new_name = name_arg.clone().ok_or_else(|| AppError::bad("A new print profile needs a name."))?;
+        // 32 chars total ("mcp-" + 28 hex), matching `profileId` length limits in profiles.rs and types.ts.
+        let id = match op {
+            Some(op) => format!("mcp-{}", &crate::util::sha256_hex(&format!("{}\n{op}", user.id))[..28]),
+            None => uuid::Uuid::new_v4().simple().to_string(),
+        };
+        // Check completed creation receipts before resolving mutable clone dependencies (`copy_from`),
+        // so retrying an identical op_id still replays even if the source profile was renamed or deleted.
+        if let Some(op) = op {
+            let request_hash = crate::util::sha256_hex(&json!({"id": id, "args": args}).to_string());
+            if let Some(saved) = print::profiles::check_op_receipt(pool, &user.id, &id, op, &request_hash).await? {
+                return Ok(format!(
+                    "Already created print profile \"{}\" for this op_id.\n{}",
+                    saved["name"].as_str().unwrap_or(""),
+                    profile_words(&saved, false).trim_start_matches("- ")
+                ));
+            }
+        }
         let (printer, settings) = if let Some(src_wanted) = copy_from {
+            let all = print::profiles::list(pool, &user.id).await?;
             let src_id = profile_id(pool, &user.id, Some(src_wanted)).await?;
             let src = all.iter().find(|p| p["id"].as_str() == Some(&src_id)).ok_or(AppError::NotFound("print profile"))?;
             (src["printer"].as_str().unwrap_or("").to_string(), src["settings"].as_object().cloned().unwrap_or_default())
         } else {
             (String::new(), serde_json::Map::new())
-        };
-        // 32 chars total ("mcp-" + 28 hex), matching `profileId` length limits in profiles.rs and types.ts.
-        let id = match op {
-            Some(op) => format!("mcp-{}", &crate::util::sha256_hex(&format!("{}\n{op}", user.id))[..28]),
-            None => uuid::Uuid::new_v4().simple().to_string(),
         };
         (id, "Created", new_name, printer, String::new(), String::new(), false, settings)
     };
@@ -1945,10 +1958,16 @@ mod tests {
 
         // Retry create with same op_id returns existing without clobbering later cut_shift/default edits;
         // reusing op_id with different args is refused with Conflict.
-        let (err, replay) = call(&app, &a_key, "save_print_profile", create_args).await;
+        let (err, replay) = call(&app, &a_key, "save_print_profile", create_args.clone()).await;
         assert!(!err && replay.contains("Already created print profile") && replay.contains("cut offset right +0.20 mm"), "{replay}");
         let (err, conflict) = call(&app, &a_key, "save_print_profile", json!({"name": "Different", "op_id": "thin-glossy-001"})).await;
         assert!(err && conflict.contains("already used"), "{conflict}");
+
+        // Retrying create with copy_from + op_id still replays cleanly even after the clone source is renamed.
+        let (err, renamed_base) = call(&app, &a_key, "save_print_profile", json!({"profile": "prof-base-01", "name": "SECRET Base Renamed"})).await;
+        assert!(!err, "{renamed_base}");
+        let (err, replay_after_rename) = call(&app, &a_key, "save_print_profile", create_args).await;
+        assert!(!err && replay_after_rename.contains("Already created print profile") && replay_after_rename.contains("cut offset right +0.20 mm"), "{replay_after_rename}");
 
         let (stored_settings,): (String,) = sqlx::query_as("SELECT settings FROM print_profiles WHERE id = ?").bind(&new_id).fetch_one(&pool).await.unwrap();
         let stored_settings: Value = serde_json::from_str(&stored_settings).unwrap();

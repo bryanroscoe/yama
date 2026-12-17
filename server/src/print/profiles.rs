@@ -119,6 +119,29 @@ fn op_key(op_id: &str) -> String {
     format!("print_profile:{op_id}")
 }
 
+/// Check if an MCP create `op_id` was already applied for `owner`. Returns `Ok(Some(profile))`
+/// (the current stored row, or the recorded snapshot if deleted) when `request_hash` matches,
+/// or `Conflict` if reused for a different call.
+pub async fn check_op_receipt(pool: &SqlitePool, owner: &str, id: &str, op_id: &str, request_hash: &str) -> AppResult<Option<Value>> {
+    let key = op_key(op_id);
+    let done: Option<(String, String)> = sqlx::query_as("SELECT kind, payload FROM applied_ops WHERE owner_id = ? AND op_id = ?")
+        .bind(owner)
+        .bind(&key)
+        .fetch_optional(pool)
+        .await?;
+    let Some((kind, payload)) = done else { return Ok(None) };
+    let rec: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
+    if kind != OP_KIND || rec["hash"].as_str() != Some(request_hash) {
+        return Err(AppError::Conflict("That op_id was already used for a different print profile.".into()));
+    }
+    let current: Option<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?")))
+        .bind(id)
+        .bind(owner)
+        .fetch_optional(pool)
+        .await?;
+    Ok(Some(current.map(|r| r.to_json()).unwrap_or_else(|| rec["saved"].clone())))
+}
+
 /// Make or replace a profile (its id is the client's). Making one the default takes that from any other.
 pub async fn put(pool: &SqlitePool, owner: &str, id: &str, p: &Profile) -> AppResult<Value> {
     put_with_op(pool, owner, id, p, None, "").await.map(|(saved, _)| saved)
