@@ -9,9 +9,12 @@ import { followMe, startSession } from "../session";
 import {
   applyLibraryMutationToCache,
   clearAllRoomSessions,
+  emptyLibraryCache,
   loadRoomSession,
   parseInviteInput,
   phoneCameraUrl,
+  receiveLibraryResult,
+  reconcileLibraryCacheWithState,
   roomInviteUrl,
   saveRoomSession,
   tabletopMicSupported,
@@ -20,7 +23,7 @@ import {
 } from "./session";
 import { TabletopHome } from "./TabletopHome";
 import { MAX_CAM_RECONNECT_ATTEMPTS, TabletopPhoneCam } from "./TabletopPhoneCam";
-import { TabletopRoom } from "./TabletopRoom";
+import { MAX_ROOM_RECONNECT_ATTEMPTS, TabletopRoom } from "./TabletopRoom";
 import { SeatTile } from "./SeatTile";
 import { ZoneDialog } from "./TabletopDialogs";
 import { CardReader } from "./CardReader";
@@ -1128,6 +1131,299 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
       await new Promise((r) => setTimeout(r, 10));
     });
     expect(host.textContent).not.toContain("Remaining Scry Card");
+
+    // Finding #1a & #1b + #2 (pure cache + rapid scry + peek-to-hand + cross-cache validation):
+    const cardC = { ...cardA, oracle_id: "o-c", name: "Third Scry Card" };
+    let cache = reconcileLibraryCacheWithState(emptyLibraryCache(), makeRoom(2, 3).seats[0]).cache;
+    cache = receiveLibraryResult(
+      cache,
+      "peek",
+      0,
+      [
+        { id: 2001, card: cardA, is_token: false },
+        { id: 2002, card: cardB, is_token: false },
+        { id: 2003, card: cardC, is_token: false },
+      ],
+      2,
+      3,
+    );
+    // Two rapid Bottom moves accumulate rev 3 -> 4 -> 5 cleanly across coalesced state.
+    cache = applyLibraryMutationToCache(cache, {
+      type: "move_card",
+      instanceId: 2001,
+      from: "library",
+      to: "library",
+      toBottom: true,
+    }).cache;
+    cache = applyLibraryMutationToCache(cache, {
+      type: "move_card",
+      instanceId: 2002,
+      from: "library",
+      to: "library",
+      toBottom: true,
+    }).cache;
+    expect(cache.predictedRev).toBe(5);
+    expect(cache.peekMeta?.rev).toBe(5);
+    cache = reconcileLibraryCacheWithState(cache, makeRoom(2, 5).seats[0]).cache;
+    expect(cache.peekCards.map((c) => c.id)).toEqual([2003]);
+
+    // Finding #1a: moving peeked card 2003 out to hand retains remaining meta; remote reset clears any retained cache.
+    const movedHand = applyLibraryMutationToCache(
+      receiveLibraryResult(
+        cache,
+        "peek",
+        0,
+        [
+          { id: 2003, card: cardC, is_token: false },
+          { id: 2004, card: cardA, is_token: false },
+        ],
+        2,
+        5,
+      ),
+      { type: "move_card", instanceId: 2003, from: "library", to: "hand" },
+    ).cache;
+    expect(movedHand.peekCards.map((c) => c.id)).toEqual([2004]);
+    expect(movedHand.peekMeta?.rev).toBe(6);
+    const afterRemoteReset = reconcileLibraryCacheWithState(movedHand, makeRoom(3, 6).seats[0]).cache;
+    expect(afterRemoteReset.peekCards).toEqual([]);
+
+    // Finding #1b: fresh search result at epoch 4 arriving before state(epoch 4) invalidates stale epoch 2 peek cards.
+    const peekAt2 = receiveLibraryResult(
+      emptyLibraryCache(),
+      "peek",
+      0,
+      [{ id: 3001, card: cardA, is_token: false }],
+      2,
+      5,
+    );
+    const searchAt4 = receiveLibraryResult(
+      peekAt2,
+      "search",
+      0,
+      [{ id: 3002, card: cardB, is_token: false }],
+      4,
+      1,
+    );
+    expect(searchAt4.peekCards).toEqual([]);
+    expect(searchAt4.libraryCards.map((c) => c.id)).toEqual([3002]);
+
+    // Finding #3: reconnecting and receiving seatless welcome clears open peek results immediately.
+    await act(async () => {
+      sockets[0]!.onmessage?.({
+        data: JSON.stringify({
+          type: "peek_result",
+          cards: [{ id: 4001, card: cardC, is_token: false }],
+          library_epoch: 2,
+          library_rev: 3,
+        }),
+      });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(host.textContent).toContain("Third Scry Card");
+    await act(async () => {
+      sockets[0]!.onmessage?.({
+        data: JSON.stringify({ type: "welcome", peer_id: "p2", seat: null, ice_servers: [] }),
+      });
+      sockets[0]!.onmessage?.({
+        data: JSON.stringify({ type: "state", room: makeRoom(2, 3) }),
+      });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(host.textContent).not.toContain("Third Scry Card");
+
+    await act(async () => root.unmount());
+    client.clear();
+  });
+
+  it("stops desktop webcam and microphone and bounds reconnects after repeated disconnect failures", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    sessionStorage.clear();
+    saveRoomSession("r-media", {
+      key: "k-media",
+      accountId: null,
+      seat: 0,
+      seatToken: "tok-media",
+    });
+
+    const sockets: MockWsInstance[] = [];
+    class FakeWebSocket {
+      static OPEN = 1;
+      url: string;
+      readyState = 1;
+      sent: string[] = [];
+      onopen: (() => void) | null = null;
+      onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(url: string) {
+        this.url = url;
+        sockets.push(this);
+      }
+      send(data: string) {
+        this.sent.push(data);
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+    const videoTrack = { stop: vi.fn(), kind: "video" } as unknown as MediaStreamTrack;
+    const audioTrack = { stop: vi.fn(), kind: "audio" } as unknown as MediaStreamTrack;
+    const getUserMedia = vi.fn(async (constraints?: MediaStreamConstraints) => {
+      if (constraints?.video) {
+        return { getTracks: () => [videoTrack], getVideoTracks: () => [videoTrack], getAudioTracks: () => [] } as unknown as MediaStream;
+      }
+      return { getTracks: () => [audioTrack], getVideoTracks: () => [], getAudioTracks: () => [audioTrack] } as unknown as MediaStream;
+    });
+
+    vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
+    vi.stubGlobal("RTCPeerConnection", class { close() {} } as unknown as typeof RTCPeerConnection);
+    vi.stubGlobal(
+      "MediaStream",
+      class {
+        tracks: MediaStreamTrack[];
+        constructor(tracks: MediaStreamTrack[] = []) {
+          this.tracks = tracks;
+        }
+        getTracks() {
+          return this.tracks;
+        }
+        getVideoTracks() {
+          return this.tracks.filter((t) => t.kind === "video");
+        }
+        getAudioTracks() {
+          return this.tracks.filter((t) => t.kind === "audio");
+        }
+      },
+    );
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/tabletop/r-media?")) {
+          return new Response(
+            JSON.stringify({
+              id: "r-media",
+              format: "commander",
+              starting_life: 40,
+              ice_servers: [],
+              room: { id: "r-media", format: "commander", starting_life: 40, active_seat: 0, turn: 1, seats: [], spotlight: [], log: [], peers: [] },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+      }),
+    );
+
+    const mediaRoom: RoomView = {
+      id: "r-media",
+      format: "commander",
+      starting_life: 40,
+      active_seat: 0,
+      turn: 1,
+      spotlight: [],
+      log: [],
+      peers: [],
+      seats: [
+        {
+          seat: 0,
+          claimed: true,
+          name: "Alice",
+          mode: "video",
+          life: 40,
+          poison: 0,
+          commander_tax: 0,
+          commander_damage: {},
+          eliminated: false,
+          camera_rotated: false,
+          markers: [],
+          commander_names: [],
+          color_identity: "",
+          has_deck: false,
+          library_count: 0,
+          hand_count: 0,
+          top_revealed: false,
+          command_zone: [],
+          battlefield: [],
+          graveyard: [],
+          exile: [],
+          mulligans: 0,
+          video_seq: 0,
+          phone_camera_connected: false,
+        },
+      ],
+    };
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    startSession(client, null);
+    client.setQueryData(["me"], null);
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/play/tabletop/r-media#key=k-media"]}>
+            <Routes>
+              <Route path="/play/tabletop/:id" element={<TabletopRoom />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    await act(async () => {
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "welcome", peer_id: "p1", seat: 0, seat_token: "tok-media", ice_servers: [] }) });
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", room: mediaRoom }) });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    const webcamBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Webcam");
+    const micBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Mic");
+    expect(webcamBtn).toBeDefined();
+    expect(micBtn).toBeDefined();
+
+    await act(async () => {
+      webcamBtn!.click();
+      await new Promise((r) => setTimeout(r, 20));
+      micBtn!.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+
+    vi.useFakeTimers();
+    const stopVid = videoTrack.stop as unknown as ReturnType<typeof vi.fn>;
+    const stopAud = audioTrack.stop as unknown as ReturnType<typeof vi.fn>;
+    stopVid.mockClear();
+    stopAud.mockClear();
+
+    await act(async () => {
+      sockets[0]!.onclose?.({ code: 1006, reason: "" });
+    });
+    for (let attempt = 1; attempt < MAX_ROOM_RECONNECT_ATTEMPTS; attempt += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      await act(async () => {
+        sockets[sockets.length - 1]!.onclose?.({ code: 1006, reason: "" });
+      });
+    }
+
+    expect(stopVid).toHaveBeenCalledTimes(1);
+    expect(stopAud).toHaveBeenCalledTimes(1);
+    expect(sockets.length).toBe(MAX_ROOM_RECONNECT_ATTEMPTS);
+    expect(host.textContent).toContain("Try reconnecting");
+
+    const countBefore = sockets.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect(sockets.length).toBe(countBefore);
+    vi.useRealTimers();
 
     await act(async () => root.unmount());
     client.clear();
