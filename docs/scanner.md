@@ -1,5 +1,7 @@
 # Card scanner
 
+Status (2026-12-17): **the finish mark is read by its shape.** The star or dot on the collector line decides a card's finish, but the text reader on the phone left it unread on 76 of 107 scans since 5 Dec. A small reader that finds the mark by its shape between the set code and the language (`web/src/scanner/mark.ts`, about 4 ms a strip) now runs on every collector strip before the text is read, and the chip says what decided ("foil by its star", "regular by its dot"). On 1,659 saved strips it read the mark on 776 of the 1,023 photos of printings from 2016 on (the text, 658), never against the text where the strip was checked by eye. See "The mark by its shape".
+
 Status (2026-12-10): **Scanner v2, opt-in.** Three new art models that read the whole card in one look (v2 fast, balanced and accurate) and a fine-tuned card finder, each as `.onnx` and FP16 and INT8 `.tflite`, so the app's GPU and NPU tiers finally have something to run. They reject other games' cards far better than the 2 Dec model (1 to 3 false locks of 2,500 against 18), but none names more of Bryan's 1,517 held-out real photos right first (1,437 to 1,460 against 1,472), so no default changed: they are options in Scan settings. See "Scanner v2".
 
 Status (2026-12-05): **the finish is read off the collector line.** A modern card prints a star between its set code and language when it's foil ("ABC ★ EN") and a dot when it isn't ("ABC • EN"). In a 129-card booster bundle scanned on 5 Dec, that mark on the saved strips showed the sheen had filed 8 foils as regular and 6 regular cards as foil. The scanner now counts the mark wherever it reads the line, reads the line for it when nothing else would (Keep adding waits up to 1.5 s), and lets it decide over the sheen, full-art and borderless printings included. A rarity letter glued to a padded number ("40391" for "L 0391") now counts as that number, which left a surge-foil land waiting for a tap beside its regular twin. See "The star on the collector line".
@@ -252,6 +254,32 @@ Bryan's Westvale photo, through the same steps (`eval/sample.test.ts`): the titl
 - **The "worth it" amount** is $2 by default ("more than a couple bucks"); an amount already set on a device stays.
 
 **The sheet (2026-11-13).** Bryan, on the Pixel 3: "All this extra question stuff should be a tapable expandable thing. There should be a pinch-to-zoom on the picture too. I should be able to drag away this huge bottom drawer if I want as well." So (`sheet.tsx`): the choices that rarely change (finish, where cards go, Keep adding, Close-ups, Mute, Save scan photos) sit in one "Scan settings" row that shows what's set and opens with a tap, remembered per device (`yama.scan.settingsOpen`); progress notes and errors stay in view (`ScannerView`'s `controls` against `settings`). Two fingers on the camera pinch its zoom, within the camera's own range or 1× to 3× digital, alongside the + and − buttons. The sheet has a handle: drag it down to hide the sheet and see the whole camera, drag it up or tap it (or Enter) to bring it back; a card that needs a tap brings it back by itself.
+## The mark by its shape (2026-12-17)
+
+Bryan, 17 Dec 2026, on finding five of a 9 Dec collector booster's 16 cards filed in the wrong finish: "we should probably backtrain on anything and look for those stars for the foil. I didn't know the stars meant foil. That's pretty useful if we can identify that as part of the foil training corpus, that'd be useful as well." (The cards and their copies are his collection's; they stay out of this file.)
+
+**Why the text wasn't enough.** "The star on the collector line" (5 Dec) counts the mark wherever the text reader reads it. On the phone ML Kit drops the glyph more often than not: of the 107 cards timed since then, `mark` was "unread" on 76, and 10 cards went in the wrong finish (6 foils as regular, 4 regular cards as foil; before 5 Dec, 23 of 374). All five on the 9 Dec booster show their mark plainly on the saved strip.
+
+**The shape reader** (`mark.ts` `readMarkGlyph`). On the strip's left 55% it marks ink against the local mean (both dark on light and light on dark), takes 8-connected blobs, and chains letter-sized ones into rows along a fitted baseline, measured against the row's full-height letters so a star or dot doesn't break the chain. A row counts only with a line above it (rarity and number) and the set code's letter count (3 unless the printing says otherwise) before the mark, and the mark has to sit in a wide gap after the code, or be the one blob there with a letter after it. It's judged against the letters on either side: a dot is about half their height (0.41 to 0.58 on the strips, median 0.47), round, centred and solid; a star is 0.66 to 0.89 of their height (median 0.84), about as wide, less solid, centred and on the baseline. Anything else is no read. Both polarities are tried; where they disagree, nothing is read.
+
+**In the scanner.** `readCollectorLines` runs it on the strip before any crop is read (blurred frames too, since the mark is a big shape) and hands it to the caller; a shape read counts in `evidence.ts` as one star or dot vote beside the text's (`MarkVotes.shapeStar`, `shapeDot`; `markBy` says shape, text or both). Where only the mark is wanted (the `wantsMark` read, and Card first's only printing), a shape read ends the read without any text crop, and a shape read survives a text reader that hangs. The mark decides only for a printing released after 2014 that prints a set code on a line it knows (`expectedOf`), as before. The chip says what decided: ", foil by its star" (or surge foil), ", regular by its dot" where the sheen had said foil, and otherwise as before. Timing records add `finish_by` (mark, sheen, person or setting) and `mark_by` (shape, text or both); the diagnostics' frame notes add `glyph`.
+
+**Measured on saved strips** (`scanner-lab/mark/`, run on saget where the photos are; text read with PaddleOCR the way the scanner reads a line):
+
+| On 1,659 strips | Shape nonfoil | Shape foil | Shape no read |
+|---|---|---|---|
+| Text nonfoil | 566 | 0 | 27 |
+| Text foil | 5 | 34 | 26 |
+| Text no read | 304 | 81 | |
+
+The five where they disagree were each checked by eye: a dot every time, the text reader taking a smudge for a star. Of the 1,023 photos of printings from 2016 on, the shape reads 776, the text 658, either 829. On the 9 Dec booster's 12 readable strips it reads all 12 right, the five misfiled cards included. False reads found by eye along the way (letters, rules text, a blurred dot measured as a star) were fixed in turn, and every case in the last run where the mark disagreed with the finish held was checked against its strip.
+
+**The sheen against the card's own mark.** With 847 photos labelled by their mark (shape and text agreeing, or one alone), `foil_eval.py` on the 785 with a text box: the shipped rule (two hues over 12) calls 73 of 111 foils and 13 of 674 regular cards foil; three hues, 60 and 3. No threshold does better: 21 of the 111 foils spread under 7, as flat as a regular card. So `foil.ts` stays as it is; the mark is what fixes the finish, and the sheen is left for cards without one. The labels stay on saget with the corpus.
+
+**The collection.** Six copies whose strip shows a mark against the finish held, and one unsure (glare), were sent to Bryan to check; nothing was changed in his collection.
+
+Not done: how often the shape reads on a phone's live frames (`mark_by` in the timing records will say), strips with glare over the mark, and pre-2015 or promo lines without a mark.
+
 ## Scanner v2 (2026-12-10)
 
 Track E of the scanner speed work ([plans/scanner-models.md](plans/scanner-models.md), [plans/scanner-hardware-accel.md](plans/scanner-hardware-accel.md)). The goal: art models that read the whole card in one look, in `.tflite` as well as `.onnx`, so the Android app's GPU and NPU tiers have something to run. They had to beat the 2 Dec defaults on Bryan's real scan photos before any default changed.

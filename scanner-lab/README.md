@@ -256,6 +256,11 @@ the outputs the repository's parity test compares with, one file per model
 byte for byte with onnxruntime 1.32). The look models' training scripts and their guide
 are [LOOK.md](LOOK.md)'s; the real-photo replay's inputs stay in the lab: they are people's data.
 
+## The finish mark on saved strips
+
+`mark/` reads the star or dot on each saved strip by its shape and by its text, where the photos
+are, and gives `foil_eval.py` labels from the card itself ([mark/README.md](mark/README.md)).
+
 ## Foil by its sheen on real photos
 
 `foil_eval.py` measures each scan photo's text box as `web/src/scanner/foil.ts` does (spread and

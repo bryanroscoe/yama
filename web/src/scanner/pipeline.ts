@@ -4,9 +4,11 @@
 //         ─▶ collector line crop ─▶ OCR ─▶ set + number ─▶ catalog lookup
 //         ─▶ title crop ─────────▶ OCR ─▶ fuzzy name match (checks the lookup; fallback for old cards)
 
+import { STRIP, stripSize } from "./crops";
 import { fittingDistance, NameIndex } from "./fuzzy";
 import { cropToTextBand, prepareText, toGray, warpRegion, type CardRegion } from "./image";
 import { refineQuad } from "./locate";
+import { readMarkGlyph, type GlyphRead } from "./mark";
 import { normaliseName, parseCollector } from "./parse";
 import { pickPrinting } from "./pick";
 import { RIGHT_STRIP, stripQuality, type StripQuality } from "./quality";
@@ -190,14 +192,24 @@ export async function* readCollectorLines(
   opts: {
     gate?: (q: StripQuality) => boolean;
     timed?: (t: CropTime) => void;
-    done?: (reads: readonly string[]) => boolean;
+    done?: (reads: readonly string[], glyph?: GlyphRead) => boolean;
     skipRight?: (leftReads: number) => boolean;
     maxLeft?: () => number;
+    glyph?: (g: GlyphRead) => void;
   } = {},
 ): AsyncGenerator<string> {
   const gray = toGray(frame);
   const refined = refineQuad(gray, quad);
   const q = refined ?? quad;
+  // The finish mark by its shape (mark.ts), from the strip before any crop is read, blurred or not:
+  // where it settles all the caller wants (the mark alone), no crop is read at all.
+  let glyph: GlyphRead | undefined;
+  if (opts.glyph) {
+    const { width, height } = stripSize(q);
+    glyph = readMarkGlyph(warpRegion(gray, q, STRIP, width, height));
+    opts.glyph(glyph);
+    if (glyph.mark && opts.done?.([], glyph)) return;
+  }
   const read = async (at: Quad, region: CardRegion, pad: number) => {
     const img = prepareText(warpRegion(gray, at, region, Math.round(((region.x1 - region.x0) * COLLECTOR_DENSITY * 63) / 88), Math.round((region.y1 - region.y0) * COLLECTOR_DENSITY)), pad);
     const sentAt = Date.now();
@@ -216,7 +228,7 @@ export async function* readCollectorLines(
       const text = await read(at, region, pad);
       reads.push(text);
       yield text;
-      if (opts.done?.(reads)) return;
+      if (opts.done?.(reads, glyph)) return;
       if (reads.length >= (opts.maxLeft?.() ?? Infinity)) break;
     }
   }
