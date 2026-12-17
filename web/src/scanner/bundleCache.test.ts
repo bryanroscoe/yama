@@ -32,6 +32,18 @@ describe("the art worker's cache clean-up", () => {
     }
   });
 
+  it("keeps the active mpc_gallery and drops superseded mpc-gallery-*.ympc files", () => {
+    const named = namedPaths(
+      {
+        files: files("embed.onnx", null),
+        mpc_gallery: { url: `/scan-bundle/${V}/mpc-gallery-1111222233334444.ympc`, bytes: 100, sha256: "a".repeat(64), rows: 1 },
+      },
+      "https://yama.ing",
+    );
+    expect(isStale(`https://yama.ing/scan-bundle/${V}/mpc-gallery-1111222233334444.ympc`, named)).toBe(false);
+    expect(isStale(`https://yama.ing/scan-bundle/${V}/mpc-gallery-0000000000000000.ympc`, named)).toBe(true);
+  });
+
   it("keeps the bundle's embed graph when that is what the server names, and no supplement means none kept", () => {
     const named = namedPaths({ files: files("embed.onnx", null) }, "https://yama.ing");
     expect(isStale(`https://yama.ing/scan-bundle/${V}/embed.onnx`, named)).toBe(false);

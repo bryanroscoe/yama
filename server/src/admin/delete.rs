@@ -61,6 +61,7 @@ pub const USER_COLUMNS: &[(&str, &str)] = &[
     ("client_builds", "user_id"),
     ("custom_cards", "owner_id"),
     ("print_batches", "owner_id"),
+    ("custom_scan_embeddings", "owner_id"),
     ("print_log", "owner_id"),
     ("print_profiles", "owner_id"),
     ("print_projects", "owner_id"),
@@ -167,8 +168,9 @@ const OWNED_DELETES: &[(&str, &str)] = &[
     ("checklist_steps", "owner_id"),
     ("checklists", "owner_id"),
     // Its print projects (print.rs); their share links end with them, and the images they used
-    // (print_image_uses) go with them. Its custom cards, print profiles, print log and the
-    // finished batches it recorded in its collection.
+    // (print_image_uses) go with them. Its custom cards, custom scanner embeddings, print profiles,
+    // print log and the finished batches it recorded in its collection.
+    ("custom_scan_embeddings", "owner_id"),
     ("custom_cards", "owner_id"),
     ("print_projects", "owner_id"),
     ("print_profiles", "owner_id"),

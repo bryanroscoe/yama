@@ -23,9 +23,10 @@ describe("the printing a scan read", () => {
     expect(scannedPrinting(card({ scryfall_id: "sol-cmm", set: "cmm", number: "410", finishes: ["nonfoil", "foil"] }))).toEqual({ ...CMM, finishes: ["nonfoil", "foil"] });
   });
 
-  it("is nothing for a card named only, or filed as the dearest of printings alike", () => {
+  it("is nothing for a card named only, filed as the dearest of printings alike, or an inferred proxy printing", () => {
     expect(scannedPrinting(card({}))).toBeUndefined();
     expect(scannedPrinting(card({ scryfall_id: "sol-cmm", set: "cmm", number: "410", byPrice: true }))).toBeUndefined();
+    expect(scannedPrinting(card({ scryfall_id: "sol-cmm", set: "cmm", number: "410", inferredPrinting: true }))).toBeUndefined();
   });
 });
 

@@ -15,6 +15,7 @@ import type { ArtRecognizer, BundleInfo, LookDone } from "./artClient";
 import type { Provisional } from "./later";
 import { setDiagnosticsOn } from "./diagnostics";
 import { saveModel } from "./models";
+import { scannedPrinting } from "../pages/PrintingFixes";
 import type { ScanCandidate } from "./types";
 
 const V = "gallery-20261106T183001884398Z";
@@ -49,9 +50,15 @@ const state = vi.hoisted(() => ({
   standardBack: false,
   /** The printings each set holds, for the proxy cues (`/api/scan/set`). */
   sets: {} as Record<string, unknown[]>,
+  /** Calls to setGlobalMpc(on) from ScannerView. */
+  globalMpcCalls: [] as boolean[],
   /** What a title read gives (the text reader's line reads), when set; the card names it knows. */
   title: null as string | null,
   names: [] as string[],
+  /** Optional gates to hold in-flight printingOptions / identify calls open across finish changes. */
+  printingsGate: null as ((path: string) => Promise<void>) | null,
+  identifyGate: null as Promise<void> | null,
+  identifyStarted: 0,
 }));
 const bundle = (): BundleInfo => ({
   version: V,
@@ -77,7 +84,10 @@ vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
   api: (path: string, opts?: { json?: unknown }) => {
     if (path === "/api/scan/bundle?can=cuts,settle,whole224") return Promise.resolve(bundle());
-    if (path.startsWith("/api/scan/printings")) return Promise.resolve({ same_art: state.sameArt, printings: state.printings });
+    if (path.startsWith("/api/scan/printings")) {
+      const gate = state.printingsGate?.(path);
+      return Promise.resolve(gate).then(() => ({ same_art: state.sameArt, printings: state.printings }));
+    }
     if (path === "/api/scan/diagnostics/timings") {
       state.timings.push(opts?.json as Record<string, unknown>);
       return Promise.resolve({ id: "t" });
@@ -134,18 +144,23 @@ vi.mock("./artClient", async (original) => ({
       },
       keepLook: async () => [],
       // The photo: a card in the middle, its art shared by the printings.
-      identify: async () => ({
-        quad: [[100, 100], [400, 100], [400, 520], [100, 520]],
-        upright: 1,
-        matches: (state.matches ?? [signet(0.93)]) as never,
-        ...(state.mpcBack ? { mpcBack: state.mpcBack as never } : {}),
-        ...(state.standardBack ? { back: true } : {}),
-        timings: { detectMs: 1, embedMs: 1, totalMs: 2 },
-      }),
+      identify: async () => {
+        state.identifyStarted += 1;
+        await state.identifyGate;
+        return {
+          quad: [[100, 100], [400, 100], [400, 520], [100, 520]],
+          upright: 1,
+          matches: (state.matches ?? [signet(0.93)]) as never,
+          ...(state.mpcBack ? { mpcBack: state.mpcBack as never } : {}),
+          ...(state.standardBack ? { back: true } : {}),
+          timings: { detectMs: 1, embedMs: 1, totalMs: 2 },
+        };
+      },
       locate: () => new Promise(() => undefined),
       matchAt: () => new Promise(() => undefined),
       reset: () => undefined,
       setPool: async () => -1,
+      setGlobalMpc: (on) => void state.globalMpcCalls.push(on),
       dispose: () => undefined,
     };
     return r;
@@ -230,6 +245,9 @@ beforeEach(() => {
   state.sets = {};
   state.title = null;
   state.names = [];
+  state.printingsGate = null;
+  state.identifyGate = null;
+  state.identifyStarted = 0;
   setDiagnosticsOn(true);
 });
 afterEach(() => {
@@ -471,5 +489,228 @@ describe("single-printing proxy stamps on both sheet finish-mark and Card first 
     expect(row.state.why).toContain("PROXY");
     await wait(200);
     expect(accepted).toEqual([]);
+  });
+});
+
+describe("title-named proxies and custom/global MPC matches", () => {
+  it("auto-settles a title-named proxy onto an ordinary black-bordered printing in proxy finish", async () => {
+    state.matches = [];
+    state.sameArt = false;
+    state.names = ["Savannah"];
+    state.title = "Savannah";
+    state.printings = [
+      printing("p-30a", "30a", "285", "2022-11-28", { name: "Savannah", set_type: "memorabilia", border_color: "black" }),
+      printing("p-lea", "lea", "285", "1993-08-05", { name: "Savannah", set_type: "core", border_color: "black" }),
+    ];
+
+    const { accepted } = scanner({ finish: "proxy", autoAdd: true, withRows: false });
+    await scanPhoto();
+    await until(() => (accepted.length === 1 ? true : null), "title-named proxy auto-accepted");
+    expect(accepted[0]).toMatchObject({ name: "Savannah", scryfall_id: "p-lea", set: "lea", inferredPrinting: true });
+    expect(scannedPrinting(accepted[0]!)).toBeUndefined();
+  });
+
+  it("still opens the picker for real cards (even Fast printing) named only by title", async () => {
+    state.matches = [];
+    state.sameArt = false;
+    state.names = ["Savannah"];
+    state.title = "Savannah";
+    state.printings = [
+      printing("p-30a", "30a", "285", "2022-11-28", { name: "Savannah", set_type: "memorabilia", border_color: "black" }),
+      printing("p-lea", "lea", "285", "1993-08-05", { name: "Savannah", set_type: "core", border_color: "black" }),
+    ];
+    localStorage.setItem("yama.scan.fastPrinting", "1");
+
+    const real = scanner({ finish: "nonfoil", autoAdd: true, withRows: false });
+    await scanPhoto();
+    await until(() => document.body.textContent?.includes("Savannah: tap its printing") || null, "real card waiting on picker");
+    await wait(150);
+    expect(real.accepted).toEqual([]);
+  });
+
+  it("renders custom and global MPC badges cleanly without broken external Drive URLs", async () => {
+    state.printings = [printing("p-new", "eoc", "101", "2025-08-01")];
+    state.matches = [
+      {
+        index: 10_000_001,
+        id: "p-new",
+        name: "Arcane Signet",
+        set: "eoc",
+        number: "101",
+        illustrationId: null,
+        layout: "normal",
+        printings: 1,
+        score: 0.91,
+        genuine: -1,
+        mpc: { driveId: "custom:custom1234", kind: "card", name: "Arcane Signet", source: "Ring of Fate", tags: ["Custom"] },
+      },
+    ];
+    scanner({ finish: "proxy", autoAdd: false, withRows: false });
+    await scanPhoto();
+    const customLabel = await until(() => document.querySelector(".scan-mpc .dim")?.textContent ?? null, "custom proxy label");
+    expect(customLabel).toContain("Custom proxy, Ring of Fate");
+    expect(document.querySelector(".scan-mpc img[src*='mpcautofill']")).toBeNull();
+
+    // Global MPC gallery hit (empty driveId): label shown cleanly, zero broken Drive <img>.
+    state.ill += 1;
+    state.matches = [
+      {
+        index: 20_000_002,
+        id: "p-new",
+        name: "Arcane Signet",
+        set: "eoc",
+        number: "101",
+        illustrationId: null,
+        layout: "normal",
+        printings: 1,
+        score: 0.91,
+        genuine: -1,
+        mpc: { driveId: "", kind: "card", name: "Arcane Signet", source: "", tags: [], global: true },
+      },
+    ];
+    scanner({ finish: "proxy", autoAdd: false, withRows: false });
+    await scanPhoto();
+    const globalLabel = await until(() => {
+      const els = [...document.querySelectorAll(".scan-mpc .dim")];
+      return els.find((el) => el.textContent === "MPC proxy")?.textContent ?? null;
+    }, "global MPC proxy label");
+    expect(globalLabel).toBe("MPC proxy");
+  });
+
+  it("enables global MPC gallery only in Proxy finish and never files global hits as proxy outside Proxy finish", async () => {
+    state.globalMpcCalls = [];
+    state.printings = [printing("p-new", "eoc", "101", "2025-08-01")];
+    state.sameArt = true;
+    const globalHit = {
+      index: 20_000_003,
+      id: "p-new",
+      name: "Arcane Signet",
+      set: "eoc",
+      number: "101",
+      illustrationId: `ill-signet-${state.ill}`,
+      layout: "normal",
+      printings: 1,
+      score: 0.91,
+      genuine: 0.89,
+      mpc: { driveId: "", kind: "card", name: "Arcane Signet", source: "", tags: [], global: true },
+    };
+    state.matches = [globalHit, signet(0.89)];
+    const { accepted } = scanner({ finish: "nonfoil", autoAdd: true, withRows: false });
+    await scanPhoto();
+    await until(() => (accepted.length === 1 ? true : null), "non-proxy global match filed");
+    expect(state.globalMpcCalls).toContain(false);
+    expect(state.globalMpcCalls).not.toContain(true);
+    expect(accepted[0]?.finish).not.toBe("proxy");
+
+    // In Proxy finish, global MPC is enabled and files as proxy even without a genuine fallback.
+    state.globalMpcCalls = [];
+    state.ill += 1;
+    state.matches = [{ ...globalHit, illustrationId: `ill-signet-${state.ill}`, genuine: 0.4 }];
+    const proxyScan = scanner({ finish: "proxy", autoAdd: true, withRows: false });
+    await scanPhoto();
+    await until(() => (proxyScan.accepted.length === 1 ? true : null), "proxy global match filed");
+    expect(state.globalMpcCalls).toContain(true);
+    expect(proxyScan.accepted[0]?.finish).toBe("proxy");
+  });
+
+  it("drops the global MPC printing shortcut and asks for a printing when switching out of Proxy mode", async () => {
+    state.printings = [
+      printing("p-lp-1", "tmp", "294", "1997-10-14", { name: "Lotus Petal" }),
+      printing("p-lp-2", "mb2", "226", "2024-08-02", { name: "Lotus Petal" }),
+    ];
+    state.sameArt = true;
+    state.matches = [
+      {
+        index: 20_000_004,
+        id: "p-lp-1",
+        name: "Lotus Petal",
+        set: "tmp",
+        number: "294",
+        illustrationId: `ill-lp-${state.ill}`,
+        layout: "normal",
+        printings: 2,
+        score: 0.91,
+        genuine: 0.4,
+        mpc: { driveId: "", kind: "card", name: "Lotus Petal", source: "", tags: [], global: true },
+      },
+    ];
+    scanner({ finish: "proxy", autoAdd: false, withRows: false });
+    await scanPhoto();
+    await until(() => document.querySelector(".scan-mpc .dim")?.textContent === "MPC proxy", "proxy global match on sheet");
+
+    // Switching out of Proxy finish clears the inferred global shortcut and re-settles for a real printing.
+    scanner({ finish: "nonfoil", autoAdd: false, withRows: false });
+    await until(() => document.body.textContent?.includes("Lotus Petal: tap its printing") || null, "re-settled onto real card picker");
+    expect(document.querySelector(".scan-mpc")).toBeNull();
+  });
+
+  it("drops an in-flight global MPC printing shortcut while printing options are still loading", async () => {
+    state.printings = [
+      printing("p-cm-1", "mrd", "152", "2003-10-02", { name: "Chrome Mox" }),
+      printing("p-cm-2", "2xm", "240", "2020-08-07", { name: "Chrome Mox" }),
+    ];
+    state.sameArt = true;
+    let releaseGlobal!: () => void;
+    const globalWait = new Promise<void>((resolve) => {
+      releaseGlobal = resolve;
+    });
+    state.printingsGate = (path) => (path.includes("id=") ? globalWait : Promise.resolve());
+    state.matches = [
+      {
+        index: 20_000_005,
+        id: "p-cm-1",
+        name: "Chrome Mox",
+        set: "mrd",
+        number: "152",
+        illustrationId: `ill-cm-${state.ill}`,
+        layout: "normal",
+        printings: 1,
+        score: 0.91,
+        genuine: 0.4,
+        mpc: { driveId: "", kind: "card", name: "Chrome Mox", source: "", tags: [], global: true },
+      },
+    ];
+    scanner({ finish: "proxy", autoAdd: false, withRows: false });
+    await scanPhoto();
+    await until(() => document.body.textContent?.includes("Chrome Mox") || null, "global card matched before printings arrive");
+
+    scanner({ finish: "nonfoil", autoAdd: false, withRows: false });
+    releaseGlobal();
+    await until(() => document.body.textContent?.includes("Chrome Mox: tap its printing") || null, "re-settled onto real card picker");
+    expect(document.querySelector(".scan-mpc")).toBeNull();
+  });
+
+  it("ignores an in-flight global MPC identify result that finishes after leaving Proxy mode", async () => {
+    let releaseIdentify!: () => void;
+    state.identifyGate = new Promise<void>((resolve) => {
+      releaseIdentify = resolve;
+    });
+    state.matches = [
+      {
+        index: 20_000_006,
+        id: "p-new",
+        name: "Arcane Signet",
+        set: "eoc",
+        number: "101",
+        illustrationId: `ill-signet-${state.ill}`,
+        layout: "normal",
+        printings: 1,
+        score: 0.91,
+        genuine: 0.4,
+        mpc: { driveId: "", kind: "card", name: "Arcane Signet", source: "", tags: [], global: true },
+      },
+    ];
+    const { accepted } = scanner({ finish: "proxy", autoAdd: true, withRows: false });
+    await scanPhoto();
+    await until(() => (state.identifyStarted > 0 ? true : null), "identify started");
+
+    scanner({ finish: "nonfoil", autoAdd: true, withRows: false });
+    await wait(30);
+    await act(async () => {
+      releaseIdentify();
+    });
+    await wait(50);
+    expect(document.querySelector(".scan-mpc")).toBeNull();
+    expect(accepted).toHaveLength(0);
   });
 });

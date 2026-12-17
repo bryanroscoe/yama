@@ -721,9 +721,11 @@ async fn deleting_an_account_leaves_nothing_of_it() {
         fill(&pool,"research_reviews",&[("owner_id",t(owner)),("report_id",t(&report)),("version",V::I(1))]).await;
         fill(&pool,"research_review_ops",&[("owner_id",t(owner)),("receipt",t("{}"))]).await;
     }
-    // Custom proxy cards belong privately to their owner.
+    // Custom proxy cards and browser-synced scanner embeddings belong privately to their owner.
     let v_custom = fill(&pool, "custom_cards", &[("owner_id", t(&v)), ("name", t("Dragonslayer")), ("spec", t("{}"))]).await;
     let b_custom = fill(&pool, "custom_cards", &[("owner_id", t(&b)), ("name", t("Bystander Blade")), ("spec", t("{}"))]).await;
+    fill(&pool, "custom_scan_embeddings", &[("owner_id", t(&v)), ("card_key", t(format!("custom:{v_custom}"))), ("vec", V::B(vec![0u8; 256]))]).await;
+    fill(&pool, "custom_scan_embeddings", &[("owner_id", t(&b)), ("card_key", t(format!("custom:{b_custom}"))), ("vec", V::B(vec![0u8; 256]))]).await;
     // Bug reports each sent: the victim's go, the bystander's stay.
     for owner in [&v, &b] {
         fill(&pool, "bug_reports", &[("owner_id", t(owner)), ("page", t("/decks")), ("message", t("broken"))]).await;

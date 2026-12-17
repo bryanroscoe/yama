@@ -1,7 +1,7 @@
 # Scanning proxies: the art decides, and a photo when nothing matches
 
 Status: In progress. Stage 1 built 28 Nov 2026; stage 3 and MPC proxies (below) built 10 Dec
-2026 (updated 14 Dec 2026: PNG decoding in `scan_mpc`, plain black-border printing selection, cascade stage-1 inclusion for MPC frames, `More → Scan proxies` + `Proxies` pill, and collector-line proxy-cue hardening); stage 2 is proposed, and its open decisions wait on Bryan. Asked for by Bryan, 28 Nov 2026.
+2026 (updated 14 Dec 2026: PNG decoding in `scan_mpc`, plain black-border printing selection, cascade stage-1 inclusion for MPC frames, `More → Scan proxies` + `Proxies` pill, and collector-line proxy-cue hardening; updated 16 Dec 2026: custom-card browser vector sync, title/nickname OCR + 180° proxy fallback, Deck Check/Scan `Proxies` toggle, and global `.ympc` MPC Fill fallback gallery); stage 2 is proposed, and its open decisions wait on Bryan. Asked for by Bryan, 28 Nov 2026.
 
 Bryan, 28 Nov 2026: "we need a new way to scan proxy cards in because they're not going to have
 the printing number on them all the time... Some of them aren't going to have anything on them
@@ -63,8 +63,7 @@ With the finish set to Proxy in the collection scanner:
 
 **Later the same day** (docs/scanner.md, "Proxies: what the card shows"): measured on 392 of Bryan's 437 proxy photos (in-sample), the closest by look alone had the card's frame on 82.7%. Now the plainest printing within 0.10 of the look's best, of the border colour the card's edge shows (read by most of its sides), is filed: 90.6%, with nothing added to the scan's time. And a proxy is named when its art and a fairly clear title read agree.
 
-Not changed: a card named by its title alone (printings with different art) still shows the
-picker, since only the person can say which picture theirs is; stage 2 adds "none of these".
+Not changed for real cards: a card named by its title alone (printings with different art) shows the picker in Regular and Fast printing; since 16 Dec 2026 in Proxy finish, title-named proxies auto-settle onto an ordinary black-bordered stand-in printing flagged `inferredPrinting: true` (excluded from box printing reconciliation).
 Naming the card is unchanged too: a card whose art isn't known can still be named from its
 collector line when its title can't be read (pipeline.ts `decide`), so a custom-art proxy whose
 line names another card is named as that card. Stage 3's hints are where that gets caught.
@@ -158,17 +157,26 @@ artist's alter), so the bundle's gallery may not know them. The scanner now lear
   (`in_catalog`) are served here; a back only someone's project names stays in their tier 1.
 
 The art box: an MPC image has about 3 mm of bleed (found as the print pages find it, from its
-size), and once that is off, the modern frame's art is 8.5–91.5% across and 11.3–55.6% down.
-Checked on 10 Scryfall cards against the bundle's own gallery rows: that crop embeds at cosine
-0.994–0.998 with a modern card's row (about 0.95 for old frames), as close as the phone's own
-modern cut (0.986–0.996). Extended-art images (tagged so) use the full width.
+size), and once that is off, the art cut boxes match `CardWarp` (`MODERN_ART` 8.0–92.0% across
+and 11.43–55.14% down, `OLD_ART` 12.0–88.0% and 10.0–53.71%, and `EXTENDED_ART` 0–100% and
+12.0–56.0% down). Extended-art/borderless/full-art images use `EXTENDED_ART`; retro/old-border
+slots use `OLD_ART`.
 
 Pacing: one image at a time, 150 ms apart, Yama's User-Agent, at most 600 a run; four unavailable
 answers in a row end a run without counting against the images; a failed image waits an hour,
 doubling up to a week, and is given up after five tries. No image is stored anywhere.
 
-Not yet: a proxy made of another site's images, or an upload (stage 2's photo would cover those);
+Not yet: a proxy made of another site's images without Custom card sync (stage 2's photo would cover those);
 measured accuracy on Bryan's printed MPC proxies (needs his phone).
+
+## Custom proxies, Deck Check/Scan proxies, and Global MPC Fill fallback (16 Dec 2026)
+
+To support fast scanning of third-party MPC prints, custom reskins, and uploads inside both the collection scanner and deck verification (`DeckCheckPage` / `DeckScanPage`):
+
+- **Deck Check & Deck Scan `Proxies` mode:** Persisted (`yama.deckScan.proxies`) directly on the scanner (`More → Scan proxies` / `Proxies` pill), jumping immediately to title OCR on unknown art (`unknownFrames >= 1`), skipping wasted collector OCR (`skipCollector`), and auto-settling title-named or global-MPC proxies onto black-bordered stand-ins flagged `inferredPrinting: true` (never used for box printing reconciliation in `PrintingFixes.tsx`).
+- **Title & nickname OCR hardening:** `NameIndex` (`fuzzy.ts`) filters multi-word type/footer lines (`"Forest Plains"`) and caps prefixed basic-land fragments (`<= 0.5`). `readTitles` (`pipeline.ts`) searches the Godzilla/UB nickname bar (`NICKNAME_REGION`) and flips 180° when upright reads fail (`extended: proxyHere`); `/api/scan/aliases` merges English `printed_name` and owner custom card reskins into an owner-scoped local cache (`yama-scan-aliases-v2`, 1.5 s timeout, cleared on logout/401).
+- **Browser-only Custom card vectors:** Custom cards render off-screen and compute 128-d float16 vectors in a browser worker using the bundle's `embed.onnx`, syncing vectors-only (with `card_version` checks, `accountSignal()` cancellation, and obsolete-frame cleanup) to `PUT /api/scan/custom-embeddings` (`0128_custom_scan_embeddings.sql`) and merging into `supplement()` without ever uploading user images.
+- **Global `.ympc` fallback gallery:** Built strictly from public catalog priorities (`cards.edhrec_rank` / English `printings` count — never private decks, collections, or print projects) and public `mpcfill.com` metadata/thumbnails decoded in memory (`scanner-lab/mpc_gallery.py`, obeying `Content-Signal: search=yes,ai-train=no,use=reference` with frozen `embed.onnx`, zero training, and zero stored images), deduplicated against Scryfall + server supplement (`cos >= 0.90`) and intra-card (`cos >= 0.93`), capped per card (12) and total bytes (32 MB), adjusted with non-negative same-card-exclusive CSLS hub penalties `[0.0, 0.15]`, clustered via `sqrt(n)` spherical IVF + int8 `.ympc`, validated against `shared = 1` scan photos using the default query model before atomic publish, downloads lazily in the background once Proxy finish (`finish === "proxy"`) is active, and is searched only on fallback when primary recognition does not settle (`score >= 0.68`).
 
 ## Open decisions for Bryan
 

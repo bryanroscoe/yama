@@ -12,9 +12,9 @@ import { modelFiles } from "./models";
  * and every option's on offer in its slots (models.ts), so a model chosen in Scan settings and the
  * one it replaced both stay cached for switching back.
  */
-export function namedPaths(info: Pick<BundleInfo, "files" | "models">, base: string): Set<string> {
+export function namedPaths(info: Pick<BundleInfo, "files" | "models" | "mpc_gallery">, base: string): Set<string> {
   const { detector, embed, search, arts, supplement } = info.files;
-  return new Set([detector, embed, search, arts, supplement, ...modelFiles(info)].filter((u): u is string => !!u).map((u) => new URL(u, base).pathname));
+  return new Set([detector, embed, search, arts, supplement, info.mpc_gallery?.url, ...modelFiles(info)].filter((u): u is string => !!u).map((u) => new URL(u, base).pathname));
 }
 
 /** Whether the cached file at `url` is a scanner file the server no longer names. */
