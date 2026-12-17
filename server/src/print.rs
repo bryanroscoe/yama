@@ -87,7 +87,16 @@ pub const SCANNED_MAGIC_BACK: &str = "magic-back";
 /// Yama's "Proxy: The Gathering" / "PROXYMASTER" card back, derived from the 1200 dpi scan (types.ts `YAMA_PICTURES`).
 pub const PROXY_MAGIC_BACK: &str = "proxy-back";
 /// Every picture id Yama serves itself (types.ts `YAMA_PICTURES`; server-sync.test.ts keeps them in step).
-pub const YAMA_PICTURES: &[&str] = &["magic-back", "proxy-back"];
+pub const YAMA_PICTURES: &[&str] = &[
+    "magic-back",
+    "proxy-back",
+    "proxy-back-bleed",
+    "magic-back-bleed",
+    "mana-compass-bleed",
+    "arcane-filigree-tile",
+    "celestial-weave-tile",
+    "dark-leather-tile",
+];
 
 pub(crate) fn is_drive_id(s: &str) -> bool {
     (20..=80).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -289,8 +298,8 @@ pub fn clean_settings(v: Option<&Value>) -> AppResult<Value> {
         let ok = match val {
             Value::Null | Value::Bool(_) => true,
             Value::Number(n) => n.as_f64().is_some_and(f64::is_finite),
-            // The default card back is a Drive id (up to 80 characters), "magic" (Scryfall's), "magic-scan" (Yama's scan) or "proxy-back" (Yama's Proxy: The Gathering back).
-            Value::String(s) if k == "cardBack" => s == "magic" || s == "magic-scan" || s == "proxy-back" || ((20..=80).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')),
+            // The default card back is a Drive id (up to 80 characters), "magic" (Scryfall's), "magic-scan" (Yama's scan), or any id in YAMA_PICTURES.
+            Value::String(s) if k == "cardBack" => s == "magic" || s == "magic-scan" || YAMA_PICTURES.contains(&s.as_str()) || is_drive_id(s),
             Value::String(s) => s.chars().count() <= 32,
             Value::Array(a) => a.len() <= 400 && a.iter().all(|x| x.as_u64().is_some_and(|n| n < 400)),
             Value::Object(_) => false,
@@ -298,7 +307,13 @@ pub fn clean_settings(v: Option<&Value>) -> AppResult<Value> {
         if !ok {
             return Err(bad(format!("settings.{k}: not a value a setting takes")));
         }
-        out.insert(k.clone(), val.clone());
+        // Canonicalize the raw Yama picture id "magic-back" to its setting alias "magic-scan".
+        let stored = if k == "cardBack" && val.as_str() == Some(SCANNED_MAGIC_BACK) {
+            json!("magic-scan")
+        } else {
+            val.clone()
+        };
+        out.insert(k.clone(), stored);
     }
     let out = Value::Object(out);
     if out.to_string().len() > MAX_SETTINGS {

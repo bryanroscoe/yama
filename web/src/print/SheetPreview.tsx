@@ -19,6 +19,8 @@ import {
   trimOf,
   turnedBox,
   turnedToPortrait,
+  YAMA_PICTURES,
+  type ImageRef,
   type PdfOp,
   type Placed,
   type PrintCard,
@@ -27,9 +29,11 @@ import {
   type PrintSettings,
   type RoundRect,
   type SplitBackPairing,
+  type YamaPictureSpec,
 } from "@yama/core/print";
 import { useId, type CSSProperties } from "react";
 import { Button } from "../components/ui";
+import { yamaImage } from "./images";
 import { PrintImage } from "./PrintImage";
 
 const pct = (v: number) => `${v * 100}%`;
@@ -58,8 +62,11 @@ export function cutRadius(s: PrintSettings): number | null {
 /** A rounded rectangle as an SVG path. */
 const roundRect = ({ x, y, w, h, r }: RoundRect) => `M${x + r} ${y}H${x + w - r}A${r} ${r} 0 0 1 ${x + w} ${y + r}V${y + h - r}A${r} ${r} 0 0 1 ${x + w - r} ${y + h}H${x + r}A${r} ${r} 0 0 1 ${x} ${y + h - r}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`;
 
-/** How far a thumbnail reaches past its card, mm: MPC Autofill's scans carry about 3 mm of bleed. */
-const thumbExtent = (src: string | undefined) => (src === "mpc" ? 3.2 : 0);
+/** Standard Magic card trim (mm): the source trim behind MPC Autofill and Yama's real-bleed backs. */
+const MAGIC = { w: 63, h: 88 };
+
+/** How far a preview picture reaches past a 63 × 88 mm Magic trim, mm (MPC Autofill ~3.2 mm, bleed-tolerant Yama backs their real bleed). */
+const thumbExtent = (ref: ImageRef | null | undefined) => (ref?.src === "mpc" ? 3.2 : ref?.src === "yama" ? YAMA_PICTURES[ref.id].bleedMm : 0);
 
 /** Render PDF text and polygon ops (sheet labels, feed note, feed arrows) in layout mm coordinates. */
 function ChromeOps({ ops, pageH, prefix }: { ops: PdfOp[]; pageH: number; prefix: string }) {
@@ -153,6 +160,7 @@ export function SheetPreview({
   // The fronts' corners left white around Silhouette Card Maker's marks, as the PDF does.
   const clearing = side === "front" ? cornerClearing(g, s) : null;
   const clipId = `pp-clear-${useId().replace(/[^A-Za-z0-9_-]/g, "")}`;
+  const tileId = `pp-tile-${useId().replace(/[^A-Za-z0-9_-]/g, "")}`;
   const skipped = new Set(s.skip);
   // On the backs, as they print: turned half way round when the printer mirrors rows, and by the backs' own turn.
   const turned = side === "back" && backsTurned(g);
@@ -186,12 +194,25 @@ export function SheetPreview({
             const face = pictureAt(project, pl, side, sheetOpts);
             const trim = trimOf(cellOf(g, s, pl.slot, side), s);
             const bleed = Math.min(pl.card.bleed ?? s.bleed, s.bleed);
-            const ext = Math.max(thumbExtent(face?.src), 0);
+            const yamaSpec: YamaPictureSpec | null = face?.src === "yama" ? YAMA_PICTURES[face.id] : null;
+            const ext = Math.max(thumbExtent(face), 0);
             // Match the PDF's exact clip box (including backOuterBleed on outside edges): where the
-            // thumbnail itself lacks bleed (Scryfall / Yama scan), the dark slot extends to the
-            // full printed area while the card art stays locked to its exact trim coordinates.
+            // thumbnail itself lacks bleed (Scryfall / 0-bleed Yama scan), the dark slot extends to
+            // the full printed area while the card art stays locked to its exact trim coordinates.
+            // For Magic-proportioned real-bleed art (MPC / Yama 6 mm backs) on custom card sizes,
+            // scale relative to the 63 × 88 mm source trim (cover-crop centred) just as render.ts does.
             const clip = printedArea(g, s, pl.slot, side, bleed, filled);
-            const img = { left: pct((trim.x - ext - clip.x) / clip.w), top: pct((trim.y - ext - clip.y) / clip.h), width: pct((trim.w + 2 * ext) / clip.w), height: pct((trim.h + 2 * ext) / clip.h) };
+            const img =
+              ext > 0
+                ? (() => {
+                    const scale = Math.max(trim.w / MAGIC.w, trim.h / MAGIC.h);
+                    const imgW = (MAGIC.w + 2 * ext) * scale;
+                    const imgH = (MAGIC.h + 2 * ext) * scale;
+                    const imgX = trim.x + (trim.w - imgW) / 2;
+                    const imgY = trim.y + (trim.h - imgH) / 2;
+                    return { left: pct((imgX - clip.x) / clip.w), top: pct((imgY - clip.y) / clip.h), width: pct(imgW / clip.w), height: pct(imgH / clip.h) };
+                  })()
+                : { left: pct((trim.x - clip.x) / clip.w), top: pct((trim.y - clip.y) / clip.h), width: pct(trim.w / clip.w), height: pct(trim.h / clip.h) };
             const name = nameAt(project, pl, side, sheetOpts);
             // Which picture a press changes: the face the slot shows, or on the backs the card's own
             // back (a back face behind it, or a back of its own), else the project's card back.
@@ -206,7 +227,28 @@ export function SheetPreview({
                     ? "back"
                     : "cardBack";
             const style = { left: pct(clip.x / W), top: pct(clip.y / H), width: pct(clip.w / W), height: pct(clip.h / H) };
-            const picture = <PrintImage image={face} size={size} name={side === "back" && !face ? "Card back" : name} className={`pp-slot-img${turned ? " is-turned" : ""}`} style={img} />;
+            const patId = `${tileId}-${pl.slot}`;
+            const picture =
+              face?.src === "yama" && yamaSpec?.tileMm ? (
+                <svg className="pp-slot-img pp-slot-tile" viewBox={`${clip.x} ${clip.y} ${clip.w} ${clip.h}`} preserveAspectRatio="none" role="img" aria-label={name}>
+                  <defs>
+                    <pattern id={patId} patternUnits="userSpaceOnUse" x={W / 2} y={H / 2} width={yamaSpec.tileMm} height={yamaSpec.tileMm}>
+                      <image
+                        href={yamaImage(face.id, "print")}
+                        x={-(yamaSpec.tilePadMm ?? 0)}
+                        y={-(yamaSpec.tilePadMm ?? 0)}
+                        width={yamaSpec.tileMm + 2 * (yamaSpec.tilePadMm ?? 0)}
+                        height={yamaSpec.tileMm + 2 * (yamaSpec.tilePadMm ?? 0)}
+                        preserveAspectRatio="none"
+                        transform={turned ? `rotate(180 ${yamaSpec.tileMm / 2} ${yamaSpec.tileMm / 2})` : undefined}
+                      />
+                    </pattern>
+                  </defs>
+                  <rect x={clip.x} y={clip.y} width={clip.w} height={clip.h} fill={`url(#${patId})`} />
+                </svg>
+              ) : (
+                <PrintImage image={face} size={size} name={side === "back" && !face ? "Card back" : name} className={`pp-slot-img${turned ? " is-turned" : ""}`} style={img} />
+              );
             const key = `${pl.card.id}-${pl.copy}-${pl.face}`;
             return onPick ? (
               <Button key={key} className="pp-slot" style={style} onClick={() => onPick(pl.card, which)} title={`${name}: change its picture`}>

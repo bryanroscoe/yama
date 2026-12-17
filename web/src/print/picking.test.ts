@@ -73,6 +73,7 @@ describe("Yama's built-in card backs", () => {
     expect(backFromSetting("magic-scan")).toEqual(SCANNED_MAGIC_BACK);
     expect(settingForBack(SCANNED_MAGIC_BACK)).toBe("magic-scan");
     expect(cleanSettings({ cardBack: "magic-scan" }).cardBack).toBe("magic-scan");
+    expect(cleanSettings({ cardBack: "magic-back" }).cardBack).toBe("magic-scan");
     expect(cleanImage(SCANNED_MAGIC_BACK)).toEqual(SCANNED_MAGIC_BACK);
 
     expect(yamaImage("proxy-back", "print")).toMatch(/proxy-back-1200.*\.jpg$/);
@@ -89,6 +90,47 @@ describe("Yama's built-in card backs", () => {
     expect(cleanImage(PROXY_MAGIC_BACK)).toEqual(PROXY_MAGIC_BACK);
 
     expect(cleanImage({ src: "yama", id: "../../etc/passwd" })).toBeNull();
+  });
+
+  it("includes six 1200 dpi bleed-tolerant backs (three 6 mm real-bleed, three seamless sheet tiles) with clean settings round-trips", async () => {
+    const { backFromSetting, cleanImage, cleanSettings, imageKey, pictureDpi, settingForBack, YAMA_PICTURES, yamaPicture } = await import("@yama/core/print");
+    const bleedIds = ["proxy-back-bleed", "magic-back-bleed", "mana-compass-bleed"] as const;
+    const tileIds = ["arcane-filigree-tile", "celestial-weave-tile", "dark-leather-tile"] as const;
+    for (const id of bleedIds) {
+      const ref = yamaPicture(id);
+      expect(YAMA_PICTURES[id].bleedTolerant).toBe(true);
+      expect(YAMA_PICTURES[id].bleedMm).toBe(6);
+      expect(yamaImage(id, "print")).toMatch(new RegExp(`${id}-1200.*\\.jpg$`));
+      expect(yamaImage(id, "normal")).toMatch(new RegExp(`${id}-normal.*\\.jpg$`));
+      expect(shownUrl(ref)).toBe(yamaImage(id, "normal"));
+      expect(zoomUrl(ref, 1)).toBe(yamaImage(id, "normal"));
+      expect(zoomUrl(ref, 2)).toBe(yamaImage(id, "print"));
+      expect(sourceLine(ref)).toContain("bleed-tolerant card back, made for Yama, 1200 dpi, best");
+      expect(pictureDpi(ref)).toBe(1200);
+      expect(imageKey(ref)).toBe(`yama:${id}`);
+      expect(backFromSetting(id)).toEqual(ref);
+      expect(settingForBack(ref)).toBe(id);
+      expect(cleanSettings({ cardBack: id }).cardBack).toBe(id);
+      expect(cleanImage(ref)).toEqual(ref);
+    }
+    for (const id of tileIds) {
+      const ref = yamaPicture(id);
+      expect(YAMA_PICTURES[id].bleedTolerant).toBe(true);
+      expect(YAMA_PICTURES[id].tileMm).toBe(25.4);
+      expect(YAMA_PICTURES[id].tilePadMm).toBeGreaterThan(0);
+      expect(yamaImage(id, "print")).toMatch(new RegExp(`${id}-1200.*\\.jpg$`));
+      expect(yamaImage(id, "normal")).toMatch(new RegExp(`${id}-normal.*\\.jpg$`));
+      expect(shownUrl(ref)).toBe(yamaImage(id, "normal"));
+      expect(zoomUrl(ref, 1)).toBe(yamaImage(id, "normal"));
+      expect(zoomUrl(ref, 2)).toBe(yamaImage(id, "print"));
+      expect(sourceLine(ref)).toContain("seamless pattern card back, made for Yama, 1200 dpi, best");
+      expect(pictureDpi(ref)).toBe(1200);
+      expect(imageKey(ref)).toBe(`yama:${id}`);
+      expect(backFromSetting(id)).toEqual(ref);
+      expect(settingForBack(ref)).toBe(id);
+      expect(cleanSettings({ cardBack: id }).cardBack).toBe(id);
+      expect(cleanImage(ref)).toEqual(ref);
+    }
   });
 });
 

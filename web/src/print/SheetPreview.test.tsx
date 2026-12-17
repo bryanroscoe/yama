@@ -183,4 +183,48 @@ describe("SheetPreview WYSIWYG parity with PDF", () => {
     expect(imgs[0]!.alt).toBe("Murkwater Pathway");
     expect(imgs[1]!.src).not.toContain(CLEARWATER);
   });
+
+  it("shows real 6 mm bleed for bleed-tolerant backs and continuous sheet-space SVG patterns for seamless tiles", async () => {
+    const s = scmLetter({ backOuterBleed: 3 });
+    const g = grid(s);
+
+    // Real 6 mm bleed back: preview image extends 6 mm past the 63 mm trim into the clip box.
+    const bleedProj: PrintProject = {
+      ...makeProject(s, true),
+      back: { src: "yama", id: "proxy-back-bleed", picked: true },
+    };
+    const placed = paginate(bleedProj.cards, s, g)[0]!;
+    await render(<SheetPreview project={bleedProj} placed={placed} side="back" sheet={0} total={1} label="Bleed back" made="2026-12-16" />);
+    const slot0Img = host.querySelector<HTMLImageElement>(".pp-slot img.pp-slot-img")!;
+    // Slot 0 clip width = 63 + 0.625 (inner) + 3.625 (outer) = 67.25 mm; image spans 63 + 12 = 75 mm (> 100% of clip).
+    expect(parseFloat(slot0Img.style.width)).toBeCloseTo((75 / 67.25) * 100, 1);
+
+    // Seamless sheet-tiled back: every slot renders an SVG pattern anchored at the exact same sheet centre (W/2, H/2).
+    const tileProj: PrintProject = {
+      ...makeProject(s, true),
+      back: { src: "yama", id: "arcane-filigree-tile", picked: true },
+    };
+    await render(<SheetPreview project={tileProj} placed={placed} side="back" sheet={0} total={1} label="Tiled back" made="2026-12-16" />);
+    const patterns = [...host.querySelectorAll("svg.pp-slot-tile pattern")];
+    expect(patterns).toHaveLength(placed.length);
+    for (const pat of patterns) {
+      expect(pat.getAttribute("patternUnits")).toBe("userSpaceOnUse");
+      expect(Number(pat.getAttribute("x"))).toBeCloseTo(g.pageW / 2, 3);
+      expect(Number(pat.getAttribute("y"))).toBeCloseTo(g.pageH / 2, 3);
+      expect(Number(pat.getAttribute("width"))).toBeCloseTo(25.4, 3);
+    }
+
+    // Custom half-size card (31.5 × 44 mm) with 6 mm bleed back: preview scales bleed proportionally (3 mm, matching render.ts).
+    const halfSettings: PrintSettings = { ...DEFAULT_SETTINGS, card: "custom", cardW: 31.5, cardH: 44, bleed: 1, backOuterBleed: 0, columns: 1, rows: 1 };
+    const halfProj: PrintProject = {
+      ...makeProject(halfSettings, false),
+      cards: [{ id: "c1", name: "Sol Ring", count: 1, front: { src: "scryfall", id: "11111111-1111-4111-8111-111111111111", face: "front" } }],
+      back: { src: "yama", id: "proxy-back-bleed", picked: true },
+    };
+    const halfPlaced = paginate(halfProj.cards, halfSettings, grid(halfSettings))[0]!;
+    await render(<SheetPreview project={halfProj} placed={halfPlaced} side="back" sheet={0} total={1} label="Half card bleed back" made="2026-12-16" />);
+    const halfImg = host.querySelector<HTMLImageElement>(".pp-slot img.pp-slot-img")!;
+    // Clip width = 31.5 + 2 = 33.5 mm; scaled 75 mm image at 0.5× = 37.5 mm (NOT 31.5 + 12 = 43.5 mm).
+    expect(parseFloat(halfImg.style.width)).toBeCloseTo((37.5 / 33.5) * 100, 1);
+  });
 });

@@ -530,16 +530,16 @@ async fn logs_prints_once_each_with_notes_afterwards() {
 
 #[test]
 fn yamas_built_in_card_backs_are_kept_and_no_other_yama_picture() {
-    let scan = json!({"src": "yama", "id": "magic-back", "picked": true});
-    assert_eq!(clean_image(&scan), Some(scan));
-    let proxy = json!({"src": "yama", "id": "proxy-back", "picked": true});
-    assert_eq!(clean_image(&proxy), Some(proxy));
-    assert_eq!(clean_image(&json!({"src": "yama", "id": "magic-back", "dpi": 4800})), Some(json!({"src": "yama", "id": "magic-back"})));
-    assert_eq!(clean_image(&json!({"src": "yama", "id": "proxy-back", "dpi": 4800})), Some(json!({"src": "yama", "id": "proxy-back"})));
+    for id in YAMA_PICTURES {
+        let pic = json!({"src": "yama", "id": id, "picked": true});
+        assert_eq!(clean_image(&pic), Some(pic));
+        assert_eq!(clean_image(&json!({"src": "yama", "id": id, "dpi": 4800})), Some(json!({"src": "yama", "id": id})));
+        let expected_setting = if *id == SCANNED_MAGIC_BACK { "magic-scan" } else { *id };
+        assert_eq!(clean_settings(Some(&json!({"cardBack": id}))).unwrap()["cardBack"], expected_setting);
+    }
     assert_eq!(clean_image(&json!({"src": "yama", "id": "../etc/passwd"})), None);
     assert_eq!(clean_image(&json!({"src": "yama"})), None);
     assert_eq!(clean_settings(Some(&json!({"cardBack": "magic-scan"}))).unwrap()["cardBack"], "magic-scan");
-    assert_eq!(clean_settings(Some(&json!({"cardBack": "proxy-back"}))).unwrap()["cardBack"], "proxy-back");
     let cutter = clean_settings(Some(&json!({"cutMat": "electrostatic", "cutShiftX": 0.5, "cutShiftY": -0.25, "registrationLength": 12}))).unwrap();
     assert_eq!((cutter["cutMat"].as_str(), cutter["cutShiftX"].as_f64(), cutter["cutShiftY"].as_f64(), cutter["registrationLength"].as_f64()), (Some("electrostatic"), Some(0.5), Some(-0.25), Some(12.0)));
     // Legacy backGauges setting is silently dropped so saved projects stop printing in-bleed bars.

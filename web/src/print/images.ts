@@ -2,12 +2,156 @@
 // card backs (YAMA_PICTURES), which ship in the build: an MPC Autofill scan loads from MPC
 // Autofill's own image service, a Scryfall printing from Scryfall, and an upload from this
 // browser's storage, where it stays (keyed by the SHA-256 of its bytes).
-import { detectBleedPx, dpiFromPixels, isMagicBack, MAGIC_BACK_ID, qualityOf, type ImageRef, type YamaPictureId } from "@yama/core/print";
+import { detectBleedPx, dpiFromPixels, isMagicBack, MAGIC_BACK_ID, qualityOf, YAMA_PICTURES, yamaPicture, type ImageRef, type YamaPictureId } from "@yama/core/print";
 import { useEffect, useState } from "react";
+import arcaneFiligreePrint from "./backs/arcane-filigree-tile-1200.jpg";
+import arcaneFiligreeShown from "./backs/arcane-filigree-tile-normal.jpg";
+import celestialWeavePrint from "./backs/celestial-weave-tile-1200.jpg";
+import celestialWeaveShown from "./backs/celestial-weave-tile-normal.jpg";
+import darkLeatherPrint from "./backs/dark-leather-tile-1200.jpg";
+import darkLeatherShown from "./backs/dark-leather-tile-normal.jpg";
 import magicBackPrint from "./backs/magic-back-1200.jpg";
 import magicBackShown from "./backs/magic-back-normal.jpg";
+import magicBackBleedPrint from "./backs/magic-back-bleed-1200.jpg";
+import magicBackBleedShown from "./backs/magic-back-bleed-normal.jpg";
+import manaCompassPrint from "./backs/mana-compass-bleed-1200.jpg";
+import manaCompassShown from "./backs/mana-compass-bleed-normal.jpg";
 import proxyBackPrint from "./backs/proxy-back-1200.jpg";
 import proxyBackShown from "./backs/proxy-back-normal.jpg";
+import proxyBackBleedPrint from "./backs/proxy-back-bleed-1200.jpg";
+import proxyBackBleedShown from "./backs/proxy-back-bleed-normal.jpg";
+
+/** Built-in card back shipped in Yama's web build. */
+export interface YamaBackInfo {
+  readonly id: YamaPictureId;
+  /** Value stored in `settings.cardBack` when chosen as a default profile back. */
+  readonly settingId: string;
+  readonly ref: ImageRef;
+  readonly print: string;
+  readonly normal: string;
+  /** Short picker name. */
+  readonly name: string;
+  /** Attribution prefix used in `sourceLine`. */
+  readonly label: string;
+  /** Picker subtitle (resolution and bleed/tiling facts). */
+  readonly facts: string;
+  /** Search keywords for the card-back picker filter. */
+  readonly words: string;
+  readonly official?: boolean;
+  readonly bleedTolerant: boolean;
+  readonly tiled: boolean;
+}
+
+export const YAMA_BACKS: Record<YamaPictureId, YamaBackInfo> = {
+  "magic-back": {
+    id: "magic-back",
+    settingId: "magic-scan",
+    ref: yamaPicture("magic-back"),
+    print: magicBackPrint,
+    normal: magicBackShown,
+    name: "Official Magic card back, scanned",
+    label: "Official Magic card back, scanned for Yama",
+    facts: "Official Magic card back, scanned for Yama, 1200 dpi",
+    words: "magic the gathering official real wizards scanned classic card back",
+    official: true,
+    bleedTolerant: YAMA_PICTURES["magic-back"].bleedTolerant,
+    tiled: false,
+  },
+  "proxy-back": {
+    id: "proxy-back",
+    settingId: "proxy-back",
+    ref: yamaPicture("proxy-back"),
+    print: proxyBackPrint,
+    normal: proxyBackShown,
+    name: "Proxy: The Gathering card back",
+    label: "Proxy: The Gathering card back, made for Yama",
+    facts: "Proxy: The Gathering card back, made for Yama, 1200 dpi",
+    words: "proxy the gathering proxymaster playtest classic scanned card back",
+    bleedTolerant: YAMA_PICTURES["proxy-back"].bleedTolerant,
+    tiled: false,
+  },
+  "proxy-back-bleed": {
+    id: "proxy-back-bleed",
+    settingId: "proxy-back-bleed",
+    ref: yamaPicture("proxy-back-bleed"),
+    print: proxyBackBleedPrint,
+    normal: proxyBackBleedShown,
+    name: "Proxy: The Gathering (bleed-tolerant)",
+    label: "Proxy: The Gathering bleed-tolerant card back, made for Yama",
+    facts: "Proxy: The Gathering (bleed-tolerant), 6 mm real bleed, no border, made for Yama, 1200 dpi",
+    words: "proxy the gathering proxymaster playtest classic bleed tolerant borderless forgiving no border offset leather card back",
+    bleedTolerant: YAMA_PICTURES["proxy-back-bleed"].bleedTolerant,
+    tiled: false,
+  },
+  "magic-back-bleed": {
+    id: "magic-back-bleed",
+    settingId: "magic-back-bleed",
+    ref: yamaPicture("magic-back-bleed"),
+    print: magicBackBleedPrint,
+    normal: magicBackBleedShown,
+    name: "Official Magic card back (bleed-tolerant)",
+    label: "Official Magic bleed-tolerant card back, made for Yama",
+    facts: "Official Magic card back (bleed-tolerant), 6 mm real bleed, no border, made for Yama, 1200 dpi",
+    words: "magic the gathering official real wizards deckmaster bleed tolerant borderless forgiving no border offset leather card back",
+    official: true,
+    bleedTolerant: YAMA_PICTURES["magic-back-bleed"].bleedTolerant,
+    tiled: false,
+  },
+  "mana-compass-bleed": {
+    id: "mana-compass-bleed",
+    settingId: "mana-compass-bleed",
+    ref: yamaPicture("mana-compass-bleed"),
+    print: manaCompassPrint,
+    normal: manaCompassShown,
+    name: "Five-Color Compass (bleed-tolerant)",
+    label: "Five-Color Compass bleed-tolerant card back, made for Yama",
+    facts: "Five-Color Compass (bleed-tolerant), 6 mm real bleed, no border, made for Yama, 1200 dpi",
+    words: "five color wubrg compass medallion pentagram gold obsidian black dark bleed tolerant borderless forgiving no border offset card back",
+    bleedTolerant: YAMA_PICTURES["mana-compass-bleed"].bleedTolerant,
+    tiled: false,
+  },
+  "arcane-filigree-tile": {
+    id: "arcane-filigree-tile",
+    settingId: "arcane-filigree-tile",
+    ref: yamaPicture("arcane-filigree-tile"),
+    print: arcaneFiligreePrint,
+    normal: arcaneFiligreeShown,
+    name: "Arcane Filigree (seamless pattern)",
+    label: "Arcane Filigree seamless pattern card back, made for Yama",
+    facts: "Arcane Filigree, seamless sheet pattern, edge-to-edge bleed, made for Yama, 1200 dpi",
+    words: "arcane filigree damask baroque gold bronze dark charcoal seamless pattern tile bleed tolerant borderless forgiving no border offset card back",
+    bleedTolerant: YAMA_PICTURES["arcane-filigree-tile"].bleedTolerant,
+    tiled: true,
+  },
+  "celestial-weave-tile": {
+    id: "celestial-weave-tile",
+    settingId: "celestial-weave-tile",
+    ref: yamaPicture("celestial-weave-tile"),
+    print: celestialWeavePrint,
+    normal: celestialWeaveShown,
+    name: "Celestial Astrolabe (seamless pattern)",
+    label: "Celestial Astrolabe seamless pattern card back, made for Yama",
+    facts: "Celestial Astrolabe, seamless sheet pattern, edge-to-edge bleed, made for Yama, 1200 dpi",
+    words: "celestial astrolabe stars moon cosmic midnight blue navy gold sacred geometry seamless pattern tile bleed tolerant borderless forgiving no border offset card back",
+    bleedTolerant: YAMA_PICTURES["celestial-weave-tile"].bleedTolerant,
+    tiled: true,
+  },
+  "dark-leather-tile": {
+    id: "dark-leather-tile",
+    settingId: "dark-leather-tile",
+    ref: yamaPicture("dark-leather-tile"),
+    print: darkLeatherPrint,
+    normal: darkLeatherShown,
+    name: "Diamond Grimoire Leather (seamless pattern)",
+    label: "Diamond Grimoire Leather seamless pattern card back, made for Yama",
+    facts: "Diamond Grimoire Leather, seamless sheet pattern, edge-to-edge bleed, made for Yama, 1200 dpi",
+    words: "diamond grimoire tooled leather brown espresso casino bee lattice gold seamless pattern tile bleed tolerant borderless forgiving no border offset card back",
+    bleedTolerant: YAMA_PICTURES["dark-leather-tile"].bleedTolerant,
+    tiled: true,
+  },
+};
+
+export const YAMA_BACK_LIST: readonly YamaBackInfo[] = Object.values(YAMA_BACKS);
 
 /** MPC Autofill's small thumbnail of a scan (its image bucket). */
 export const mpcThumb = (id: string) => `https://img.mpcautofill.com/${encodeURIComponent(id)}-small-google_drive`;
@@ -25,14 +169,10 @@ export function scryfallImage(id: string, face: "front" | "back", kind: "normal"
   return `https://cards.scryfall.io/${kind}/${face}/${id[0]}/${id[1]}/${id}.${kind === "png" ? "png" : "jpg"}`;
 }
 
-/** One of Yama's own pictures: `print` at its full resolution, `normal` (488 × 680) to show. */
+/** One of Yama's own pictures: `print` at its full resolution, `normal` to show. */
 export function yamaImage(id: YamaPictureId, kind: "normal" | "print"): string {
-  switch (id) {
-    case "magic-back":
-      return kind === "print" ? magicBackPrint : magicBackShown;
-    case "proxy-back":
-      return kind === "print" ? proxyBackPrint : proxyBackShown;
-  }
+  const b = YAMA_BACKS[id];
+  return kind === "print" ? b.print : b.normal;
 }
 
 // ── uploads, in this browser only ──────────────────────────────────────────
@@ -139,8 +279,7 @@ export function sourceLine(ref: ImageRef, { quality = true }: { quality?: boolea
   const q = quality ? qualityOf(ref).words : null;
   if (isMagicBack(ref)) return ["Official Magic card back, from Scryfall", q].filter(Boolean).join(", ");
   if (ref.src === "yama") {
-    const label = ref.id === "proxy-back" ? "Proxy: The Gathering card back, made for Yama" : "Official Magic card back, scanned for Yama";
-    return [label, q].filter(Boolean).join(", ");
+    return [YAMA_BACKS[ref.id].label, q].filter(Boolean).join(", ");
   }
   if (ref.src === "mpc") return ["MPC Autofill", ref.source, q].filter(Boolean).join(", ");
   if (ref.src === "scryfall") return ["Scryfall", ref.set && ref.number ? `${ref.set.toUpperCase()} ${ref.number}` : null, q].filter(Boolean).join(", ");
