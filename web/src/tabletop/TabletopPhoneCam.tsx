@@ -10,6 +10,7 @@ import { createRoomRecognizerLoader, identifyVideoClick } from "./videoScan";
 import "./tabletop.css";
 
 const DEFAULT_ICE: RTCIceServer[] = [{ urls: "stun:stun.l.google.com:19302" }];
+export const MAX_CAM_RECONNECT_ATTEMPTS = 3;
 
 export function TabletopPhoneCam() {
   const { id = "" } = useParams();
@@ -149,6 +150,7 @@ export function TabletopPhoneCam() {
 
     let alive = true;
     let retryMs = 1000;
+    let failedAttempts = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     stoppedRef.current = false;
     sessionReadyRef.current = false;
@@ -182,7 +184,6 @@ export function TabletopPhoneCam() {
 
       ws.onopen = () => {
         if (!alive) return;
-        retryMs = 1000;
         setWsState("live");
         const hasVid = !!streamRef.current?.getVideoTracks().length;
         sendWs({ type: "media_state", has_video: hasVid, has_audio: false });
@@ -204,6 +205,16 @@ export function TabletopPhoneCam() {
           if (!errorRef.current) setError("This phone camera session ended.");
           return;
         }
+        failedAttempts += 1;
+        if (failedAttempts >= MAX_CAM_RECONNECT_ATTEMPTS) {
+          stoppedRef.current = true;
+          stopCamera();
+          setWsState("stopped");
+          if (!errorRef.current) {
+            setError("Camera connection ended or code expired. Tap Reconnect camera or scan a fresh QR code from your seat.");
+          }
+          return;
+        }
         setWsState("error");
         retryTimer = setTimeout(connect, retryMs);
         retryMs = Math.min(8000, Math.round(retryMs * 1.6));
@@ -217,6 +228,8 @@ export function TabletopPhoneCam() {
           return;
         }
         if (msg.type === "welcome") {
+          failedAttempts = 0;
+          retryMs = 1000;
           sessionReadyRef.current = true;
           setSessionReady(true);
           if (Array.isArray(msg.ice_servers)) {

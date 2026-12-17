@@ -1169,6 +1169,10 @@ async fn handle_command(
                     seat.mulligans = 0;
                     seat.top_revealed = false;
                     seat.draw_n(7);
+                } else {
+                    seat.bump_library_epoch();
+                    seat.mulligans = 0;
+                    seat.top_revealed = false;
                 }
             }
             room.active_seat = room.first_claimed_seat();
@@ -1234,7 +1238,17 @@ async fn handle_command(
             let Some(seat) = room.seats.get(s) else { return };
             let n = count.clamp(1, 20).min(seat.library.len());
             let cards = &seat.library[..n];
-            send_to_peer(room, peer_id, serde_json::json!({ "type": "peek_result", "cards": cards }).to_string());
+            send_to_peer(
+                room,
+                peer_id,
+                serde_json::json!({
+                    "type": "peek_result",
+                    "cards": cards,
+                    "library_epoch": seat.library_epoch,
+                    "library_rev": seat.library_rev,
+                })
+                .to_string(),
+            );
         }
         ClientMsg::SearchLibrary { query } => {
             let Some(s) = player_seat(room, peer_id) else { return };
@@ -1252,7 +1266,15 @@ async fn handle_command(
             send_to_peer(
                 room,
                 peer_id,
-                serde_json::json!({ "type": "library_search_result", "query": q, "cards": matched, "total": total }).to_string(),
+                serde_json::json!({
+                    "type": "library_search_result",
+                    "query": q,
+                    "cards": matched,
+                    "total": total,
+                    "library_epoch": seat.library_epoch,
+                    "library_rev": seat.library_rev,
+                })
+                .to_string(),
             );
         }
         ClientMsg::Mill { count } => {

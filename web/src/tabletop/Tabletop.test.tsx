@@ -19,7 +19,7 @@ import {
   terminalWsCloseError,
 } from "./session";
 import { TabletopHome } from "./TabletopHome";
-import { TabletopPhoneCam } from "./TabletopPhoneCam";
+import { MAX_CAM_RECONNECT_ATTEMPTS, TabletopPhoneCam } from "./TabletopPhoneCam";
 import { TabletopRoom } from "./TabletopRoom";
 import { SeatTile } from "./SeatTile";
 import { ZoneDialog } from "./TabletopDialogs";
@@ -910,6 +910,224 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     });
     expect(getUserMedia).toHaveBeenCalledTimes(1);
     expect(sockets[0]!.sent.some((m) => m.includes('"has_video":true'))).toBe(true);
+
+    // Bounded reconnect stops camera tracks cleanly when authorization cannot be reestablished.
+    vi.useFakeTimers();
+    const stopMock = track.stop as unknown as ReturnType<typeof vi.fn>;
+    stopMock.mockClear();
+    await act(async () => {
+      sockets[0]!.onclose?.({ code: 1006, reason: "" });
+    });
+    for (let attempt = 1; attempt < MAX_CAM_RECONNECT_ATTEMPTS; attempt += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      const sock = sockets[sockets.length - 1]!;
+      await act(async () => {
+        sock.onclose?.({ code: 1006, reason: "" });
+      });
+    }
+    expect(stopMock).toHaveBeenCalled();
+    expect(host.textContent).toContain("Reconnect camera");
+    const countAfterStop = sockets.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect(sockets.length).toBe(countAfterStop);
+    vi.useRealTimers();
+
+    await act(async () => root.unmount());
+    client.clear();
+  });
+
+  it("invalidates stale library peek/search cards on remote reset while preserving in-library scry order", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    sessionStorage.clear();
+    saveRoomSession("r-lib", {
+      key: "k-lib",
+      accountId: "u-alice",
+      seat: 0,
+      seatToken: "tok-alice",
+    });
+
+    const sockets: MockWsInstance[] = [];
+    class FakeWebSocket {
+      static OPEN = 1;
+      url: string;
+      readyState = 1;
+      sent: string[] = [];
+      onopen: (() => void) | null = null;
+      onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(url: string) {
+        this.url = url;
+        sockets.push(this);
+      }
+      send(data: string) {
+        this.sent.push(data);
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+    vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
+    vi.stubGlobal("RTCPeerConnection", class { close() {} } as unknown as typeof RTCPeerConnection);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/tabletop/r-lib?")) {
+          return new Response(
+            JSON.stringify({
+              id: "r-lib",
+              format: "commander",
+              starting_life: 40,
+              ice_servers: [],
+              room: { id: "r-lib", format: "commander", starting_life: 40, active_seat: 0, turn: 1, seats: [], spotlight: [], log: [], peers: [] },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+      }),
+    );
+
+    const cardA = {
+      oracle_id: "o-a",
+      name: "Pre-Reset Top Card",
+      mana_cost: "{U}",
+      cmc: 1,
+      type_line: "Instant",
+      oracle_text: "Scry check",
+      colors: "U",
+      color_identity: "U",
+      power: null,
+      toughness: null,
+      loyalty: null,
+      layout: "normal",
+      image_normal: null,
+      image_small: null,
+      image_art_crop: null,
+      back_image_normal: null,
+      artist: null,
+    };
+    const cardB = { ...cardA, oracle_id: "o-b", name: "Remaining Scry Card" };
+
+    const makeRoom = (epoch: number, rev: number): RoomView => ({
+      id: "r-lib",
+      format: "commander",
+      starting_life: 40,
+      active_seat: 0,
+      turn: 1,
+      spotlight: [],
+      log: [],
+      peers: [],
+      seats: [
+        {
+          seat: 0,
+          claimed: true,
+          name: "Alice",
+          mode: "digital",
+          life: 40,
+          poison: 0,
+          commander_tax: 0,
+          commander_damage: {},
+          eliminated: false,
+          camera_rotated: false,
+          markers: [],
+          commander_names: [],
+          color_identity: "",
+          has_deck: true,
+          library_count: 10,
+          hand_count: 0,
+          hand: [],
+          top_revealed: false,
+          command_zone: [],
+          battlefield: [],
+          graveyard: [],
+          exile: [],
+          mulligans: 0,
+          library_epoch: epoch,
+          library_rev: rev,
+          video_seq: 0,
+          phone_camera_connected: false,
+        },
+      ],
+    });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    startSession(client, "u-alice");
+    client.setQueryData(["me"], { id: "u-alice", email: "alice@example.com", display_name: "Alice", is_admin: false });
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/play/tabletop/r-lib#key=k-lib"]}>
+            <Routes>
+              <Route path="/play/tabletop/:id" element={<TabletopRoom />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    await act(async () => {
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "welcome", peer_id: "p1", seat: 0, seat_token: "tok-alice", ice_servers: [] }) });
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", room: makeRoom(1, 1) }) });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    // Open Deck ZoneDialog (the zone-bar Deck button after Untap all).
+    const deckBtns = Array.from(host.querySelectorAll("button")).filter((b) => b.textContent === "Deck");
+    expect(deckBtns.length).toBeGreaterThanOrEqual(2);
+    const deckBtn = deckBtns[deckBtns.length - 1];
+    expect(deckBtn).toBeDefined();
+    await act(async () => {
+      deckBtn!.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    await act(async () => {
+      sockets[0]!.onmessage?.({
+        data: JSON.stringify({
+          type: "peek_result",
+          cards: [
+            { id: 1001, card: cardA, is_token: false },
+            { id: 1002, card: cardB, is_token: false },
+          ],
+          library_epoch: 1,
+          library_rev: 1,
+        }),
+      });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    expect(host.textContent).toContain("Pre-Reset Top Card");
+    expect(host.textContent).toContain("Remaining Scry Card");
+
+    // Local scry Bottom on Pre-Reset Top Card increments rev to 2 and must keep Remaining Scry Card visible.
+    const bottomBtns = Array.from(host.querySelectorAll("button")).filter((b) => b.textContent === "Bottom");
+    expect(bottomBtns.length).toBeGreaterThanOrEqual(1);
+    await act(async () => {
+      bottomBtns[0]!.click();
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", room: makeRoom(1, 2) }) });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(host.textContent).not.toContain("Pre-Reset Top Card");
+    expect(host.textContent).toContain("Remaining Scry Card");
+
+    // Remote ResetGame bumps library_epoch to 2 and invalidates the open peek/library cache immediately.
+    await act(async () => {
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", room: makeRoom(2, 3) }) });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(host.textContent).not.toContain("Remaining Scry Card");
 
     await act(async () => root.unmount());
     client.clear();

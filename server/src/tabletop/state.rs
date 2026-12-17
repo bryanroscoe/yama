@@ -345,6 +345,8 @@ pub struct SeatState {
     pub exile: Vec<CardInstance>,
     pub mulligans: u32,
     pub top_revealed: bool,
+    pub library_epoch: u64,
+    pub library_rev: u64,
 }
 
 impl SeatState {
@@ -385,7 +387,18 @@ impl SeatState {
             exile: Vec::new(),
             mulligans: 0,
             top_revealed: false,
+            library_epoch: 0,
+            library_rev: 0,
         }
+    }
+
+    pub fn bump_library_rev(&mut self) {
+        self.library_rev = self.library_rev.saturating_add(1);
+    }
+
+    pub fn bump_library_epoch(&mut self) {
+        self.library_epoch = self.library_epoch.saturating_add(1);
+        self.library_rev = self.library_rev.saturating_add(1);
     }
 
     /// Clear all deck cards, metadata, and private priors while preserving seat identity/claims.
@@ -411,11 +424,16 @@ impl SeatState {
         self.mulligans = 0;
         self.top_revealed = false;
         self.commander_tax = 0;
+        self.bump_library_epoch();
     }
 
     /// Fully reset a vacated seat so the next player never inherits cards, life, or decklist priors.
     pub fn release(&mut self, starting_life: i64) {
+        let next_epoch = self.library_epoch.saturating_add(1);
+        let next_rev = self.library_rev.saturating_add(1);
         *self = Self::new(self.seat, starting_life, false);
+        self.library_epoch = next_epoch;
+        self.library_rev = next_rev;
     }
 
     /// Remint a card's instance ID across hidden transitions while keeping commander tracking in sync.
@@ -462,6 +480,9 @@ impl SeatState {
         let drawn: Vec<CardInstance> = self.library.drain(..n).collect();
         let actual = drawn.len();
         self.hand.extend(drawn);
+        if actual > 0 {
+            self.bump_library_rev();
+        }
         actual
     }
 
@@ -481,6 +502,7 @@ impl SeatState {
             let new_id = self.remint_card_id(old_id, id_mint);
             self.library[idx].id = new_id;
         }
+        self.bump_library_epoch();
     }
 
     pub fn untap_all(&mut self) {
@@ -494,6 +516,9 @@ impl SeatState {
         let milled: Vec<CardInstance> = self.library.drain(..n).collect();
         for c in milled.iter().cloned() {
             self.graveyard.insert(0, c);
+        }
+        if !milled.is_empty() {
+            self.bump_library_rev();
         }
         milled
     }
@@ -552,6 +577,9 @@ impl SeatState {
 
         // Tokens cease to exist outside the battlefield.
         if inst.is_token && to != Zone::Battlefield {
+            if from == Zone::Library {
+                self.bump_library_rev();
+            }
             return Ok((inst.id, snap, false));
         }
 
@@ -621,6 +649,9 @@ impl SeatState {
                 id
             }
         };
+        if from == Zone::Library || to == Zone::Library {
+            self.bump_library_rev();
+        }
         Ok((result_id, snap, result_face_down))
     }
 
@@ -737,6 +768,8 @@ impl SeatState {
             graveyard: self.graveyard.clone(),
             exile: self.exile.clone(),
             mulligans: self.mulligans,
+            library_epoch: if is_owner { Some(self.library_epoch) } else { None },
+            library_rev: if is_owner { Some(self.library_rev) } else { None },
             video_peer_id: active_cam.map(|p| p.peer_id.clone()),
             video_seq: self.seat_video_seq,
             audio_peer_id: audio_peer.map(|p| p.peer_id.clone()),
@@ -783,6 +816,10 @@ pub struct SeatView {
     pub graveyard: Vec<CardInstance>,
     pub exile: Vec<CardInstance>,
     pub mulligans: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub library_epoch: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub library_rev: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video_peer_id: Option<String>,
     pub video_seq: u64,

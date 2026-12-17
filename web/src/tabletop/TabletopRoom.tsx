@@ -146,6 +146,17 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
   const selectionSeqRef = useRef(0);
   const searchSeqRef = useRef(0);
   const sourceTrackerRef = useRef<ReturnType<typeof createSeatSourceTracker> | null>(null);
+  const trackedLibRef = useRef<{ seat: number | null; epoch: number | null; rev: number | null }>({
+    seat: null,
+    epoch: null,
+    rev: null,
+  });
+  const expectedScryRevRef = useRef<{ seat: number; epoch: number; rev: number } | null>(null);
+  const resultsLibRef = useRef<{ seat: number | null; epoch: number | null; rev: number | null }>({
+    seat: null,
+    epoch: null,
+    rev: null,
+  });
   const activeScanRef = useRef<{ selSeq: number; seat: number; sourceEpoch: number } | null>(null);
   const pendingAssistRef = useRef<Map<string, PendingAssist>>(new Map());
   const localVideoElRef = useRef<HTMLVideoElement | null>(null);
@@ -187,6 +198,13 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
       peekCardsRef.current = next.cache.peekCards;
       libraryCardsRef.current = next.cache.libraryCards;
       libraryQueryRef.current = next.cache.query;
+      if (action.type === "move_card" && action.from === "library" && action.to === "library") {
+        if (expectedScryRevRef.current) {
+          resultsLibRef.current = expectedScryRevRef.current;
+        }
+      } else {
+        resultsLibRef.current = { seat: null, epoch: null, rev: null };
+      }
       setPeekCards(next.cache.peekCards);
       setLibraryCards(next.cache.libraryCards);
       setLibraryQuery(next.cache.query);
@@ -457,6 +475,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           setMyPeerId(msg.peer_id);
           rtc.configure(msg.peer_id, Array.isArray(msg.ice_servers) ? msg.ice_servers : roomInfo.ice_servers);
           void rtc.setLocalTracks({ video: videoTrackRef.current, audio: audioTrackRef.current });
+          mySeatRef.current = msg.seat;
           if (msg.seat !== null) {
             setMySeat(msg.seat);
             if (msg.seat_token) setSeatToken(msg.seat_token);
@@ -469,11 +488,15 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
               camToken: msg.cam_token ?? latestSess?.camToken,
             });
           } else {
+            trackedLibRef.current = { seat: null, epoch: null, rev: null };
+            expectedScryRevRef.current = null;
+            resultsLibRef.current = { seat: null, epoch: null, rev: null };
             setMySeat(null);
             stopAllLocalMedia();
           }
         } else if (msg.type === "credentials") {
           const prevSeat = mySeatRef.current;
+          mySeatRef.current = msg.seat;
           setMySeat(msg.seat);
           const nextSeatToken = msg.seat_token ?? "";
           const nextCamToken = msg.cam_token ?? "";
@@ -483,6 +506,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
             stopAllLocalMedia();
           }
           if (msg.seat === null || msg.seat !== prevSeat) {
+            trackedLibRef.current = { seat: null, epoch: null, rev: null };
+            expectedScryRevRef.current = null;
+            resultsLibRef.current = { seat: null, epoch: null, rev: null };
             invalidateLibraryView({ type: "reset" });
           }
           saveRoomSession(id, {
@@ -495,6 +521,38 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
         } else if (msg.type === "state") {
           roomRef.current = msg.room;
           setRoom(msg.room);
+          const ownSeatIdx = mySeatRef.current;
+          const ownSeat = ownSeatIdx !== null ? msg.room.seats[ownSeatIdx] : undefined;
+          if (!ownSeat || ownSeat.library_epoch === undefined || ownSeat.library_rev === undefined) {
+            if (trackedLibRef.current.seat !== null) {
+              trackedLibRef.current = { seat: null, epoch: null, rev: null };
+              expectedScryRevRef.current = null;
+              invalidateLibraryView({ type: "reset" });
+            }
+          } else {
+            const prev = trackedLibRef.current;
+            const nextEpoch = ownSeat.library_epoch;
+            const nextRev = ownSeat.library_rev;
+            trackedLibRef.current = { seat: ownSeat.seat, epoch: nextEpoch, rev: nextRev };
+            const exp = expectedScryRevRef.current;
+            expectedScryRevRef.current = null;
+            const isExpectedScry =
+              exp !== null && exp.seat === ownSeat.seat && exp.epoch === nextEpoch && exp.rev === nextRev;
+            const resMeta = resultsLibRef.current;
+            const resultsAlreadyMatch =
+              resMeta.seat === ownSeat.seat && resMeta.epoch === nextEpoch && resMeta.rev === nextRev;
+            if (prev.seat !== null && prev.seat !== ownSeat.seat) {
+              invalidateLibraryView(ownSeat.has_deck ? { type: "shuffle" } : { type: "reset" });
+            } else if (!isExpectedScry && !resultsAlreadyMatch && resMeta.seat === ownSeat.seat) {
+              if (prev.seat !== null && prev.epoch !== nextEpoch) {
+                invalidateLibraryView(ownSeat.has_deck ? { type: "shuffle" } : { type: "reset" });
+              } else if (prev.seat !== null && prev.rev !== nextRev) {
+                invalidateLibraryView(ownSeat.has_deck ? { type: "draw" } : { type: "reset" });
+              }
+            } else if (prev.seat !== null && !ownSeat.has_deck && (prev.epoch !== nextEpoch || prev.rev !== nextRev)) {
+              invalidateLibraryView({ type: "reset" });
+            }
+          }
           for (const seatIdx of getSourceTracker().observeSeats(msg.room.seats)) {
             cancelSeatScans(seatIdx);
           }
@@ -558,8 +616,42 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
             .then((res) => sendWs({ type: "assist_scan_result", to: msg.from, req_id: msg.req_id, result: res }))
             .catch(() => {});
         } else if (msg.type === "peek_result") {
+          const cur = trackedLibRef.current;
+          if (
+            cur.seat !== null &&
+            ((msg.library_epoch !== undefined && cur.epoch !== null && msg.library_epoch < cur.epoch) ||
+              (msg.library_epoch === cur.epoch &&
+                msg.library_rev !== undefined &&
+                cur.rev !== null &&
+                msg.library_rev < cur.rev))
+          ) {
+            return;
+          }
+          resultsLibRef.current = {
+            seat: mySeatRef.current,
+            epoch: msg.library_epoch ?? cur.epoch,
+            rev: msg.library_rev ?? cur.rev,
+          };
+          peekCardsRef.current = msg.cards;
           setPeekCards(msg.cards);
         } else if (msg.type === "library_search_result") {
+          const cur = trackedLibRef.current;
+          if (
+            cur.seat !== null &&
+            ((msg.library_epoch !== undefined && cur.epoch !== null && msg.library_epoch < cur.epoch) ||
+              (msg.library_epoch === cur.epoch &&
+                msg.library_rev !== undefined &&
+                cur.rev !== null &&
+                msg.library_rev < cur.rev))
+          ) {
+            return;
+          }
+          resultsLibRef.current = {
+            seat: mySeatRef.current,
+            epoch: msg.library_epoch ?? cur.epoch,
+            rev: msg.library_rev ?? cur.rev,
+          };
+          libraryCardsRef.current = msg.cards;
           setLibraryCards(msg.cards);
         } else if (msg.type === "notice") {
           setNotice(msg.error);
@@ -968,6 +1060,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                       peekCardsRef.current = [];
                       libraryCardsRef.current = [];
                       libraryQueryRef.current = "";
+                      resultsLibRef.current = { seat: null, epoch: null, rev: null };
                       setPeekCards([]);
                       setLibraryCards([]);
                       setLibraryQuery("");
@@ -1231,6 +1324,19 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           }}
           onSelectCard={(card: CardSnap) => inspectManualCard({ card, fromSeat: activeSeatObj.seat })}
           onMoveCard={(instanceId: number, from: ZoneName, to: ZoneName, toBottom = false, faceDown = false) => {
+            if (
+              from === "library" &&
+              to === "library" &&
+              trackedLibRef.current.seat !== null &&
+              trackedLibRef.current.epoch !== null &&
+              trackedLibRef.current.rev !== null
+            ) {
+              expectedScryRevRef.current = {
+                seat: trackedLibRef.current.seat,
+                epoch: trackedLibRef.current.epoch,
+                rev: trackedLibRef.current.rev + 1,
+              };
+            }
             sendWs({
               type: "move_card",
               instance_id: instanceId,

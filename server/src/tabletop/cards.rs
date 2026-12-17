@@ -188,21 +188,32 @@ pub async fn load_deck_for_seat(
                 visibility: String,
                 archived: i64,
                 taken_down_at: Option<String>,
+                owner_disabled: bool,
             }
             let meta: DeckMeta = sqlx::query_as(
-                "SELECT owner_id, name, current_version_id, visibility, archived, taken_down_at FROM decks WHERE id = ?",
+                "SELECT d.owner_id, d.name, d.current_version_id, d.visibility, d.archived, d.taken_down_at,
+                        u.disabled_at IS NOT NULL AS owner_disabled
+                   FROM decks d
+                   JOIN users u ON u.id = d.owner_id
+                  WHERE d.id = ?",
             )
             .bind(did)
             .fetch_optional(pool)
             .await?
             .ok_or(AppError::NotFound("deck"))?;
             let is_owner = caller_user_id == Some(meta.owner_id.as_str());
-            let is_private = meta.visibility != "public" || meta.archived != 0 || meta.taken_down_at.is_some();
-            if !is_owner && is_private {
+            let deck_not_public = meta.visibility != "public"
+                || meta.archived != 0
+                || meta.taken_down_at.is_some()
+                || meta.owner_disabled;
+            if !is_owner && deck_not_public {
                 return Err(AppError::NotFound("deck"));
             }
             let vid = match src.version_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
                 Some(v) => {
+                    if !is_owner && meta.current_version_id.as_deref() != Some(v) {
+                        return Err(AppError::NotFound("deck version"));
+                    }
                     let owns_v: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM deck_versions WHERE id = ? AND deck_id = ?)")
                         .bind(v)
                         .bind(did)
@@ -215,8 +226,10 @@ pub async fn load_deck_for_seat(
                 }
                 None => meta
                     .current_version_id
+                    .clone()
                     .ok_or_else(|| AppError::bad("That deck doesn't have a saved card list yet."))?,
             };
+            let is_private = deck_not_public || meta.current_version_id.as_deref() != Some(vid.as_str());
             let cards = crate::decks::load_version_cards(pool, &vid).await?;
             (Some(meta.owner_id), is_private, Some(did.to_string()), Some(vid), meta.name, cards, None, Vec::new())
         } else if let Some(pid) = src.precon_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {

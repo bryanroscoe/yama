@@ -118,6 +118,8 @@ export interface SeatView {
   graveyard: CardInstance[];
   exile: CardInstance[];
   mulligans: number;
+  library_epoch?: number;
+  library_rev?: number;
   video_peer_id?: string;
   video_seq?: number;
   audio_peer_id?: string;
@@ -218,7 +220,7 @@ export type ServerWsMsg =
   | { type: "rtc_ice"; from: string; candidate: RTCIceCandidateInit }
   | { type: "assist_scan"; from: string; target_seat: number; req_id: string; norm_x: number; norm_y: number }
   | { type: "assist_scan_result"; from: string; req_id: string; result: AssistScanPayload }
-  | { type: "peek_result"; cards: CardInstance[] }
-  | { type: "library_search_result"; query: string; cards: CardInstance[]; total: number }
+  | { type: "peek_result"; cards: CardInstance[]; library_epoch?: number; library_rev?: number }
+  | { type: "library_search_result"; query: string; cards: CardInstance[]; total: number; library_epoch?: number; library_rev?: number }
   | { type: "camera_stopped"; reason: string }
   | { type: "notice"; error: string };

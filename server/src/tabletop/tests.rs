@@ -117,6 +117,85 @@ async fn room_creation_requires_valid_key_to_read_and_load_decks() {
     assert_eq!(status, StatusCode::OK, "{res}");
     assert_eq!(res["deck_name"], "Alice Private");
 
+    // Seed a public deck with a historical v1 and current v2 version to test non-owner version gating.
+    seed_card(&pool, "o-hist", "Force of Will", "Instant", "normal").await;
+    let public_deck_id = crate::decks::create_deck_with_cards(
+        &pool,
+        &alice,
+        "Alice Public",
+        None,
+        vec![
+            crate::decks::DeckCard { oracle_id: "o-cmd".into(), name: "Atraxa, Praetors' Voice".into(), qty: 1, board: crate::decks::Board::Commander },
+            crate::decks::DeckCard { oracle_id: "o-hist".into(), name: "Force of Will".into(), qty: 1, board: crate::decks::Board::Main },
+        ],
+    )
+    .await
+    .unwrap();
+    sqlx::query("UPDATE decks SET visibility = 'public' WHERE id = ?")
+        .bind(&public_deck_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let v1_id: String = sqlx::query_scalar("SELECT current_version_id FROM decks WHERE id = ?")
+        .bind(&public_deck_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let v2_id = crate::decks::insert_version(
+        &pool,
+        &public_deck_id,
+        &[
+            crate::decks::DeckCard { oracle_id: "o-cmd".into(), name: "Atraxa, Praetors' Voice".into(), qty: 1, board: crate::decks::Board::Commander },
+            crate::decks::DeckCard { oracle_id: "o-sol".into(), name: "Sol Ring".into(), qty: 10, board: crate::decks::Board::Main },
+        ],
+        Some("v2 public"),
+    )
+    .await
+    .unwrap();
+
+    // Non-owners (Bob and guests) cannot load historical v1 of a public deck via room creation or deck loading.
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        "/api/tabletop",
+        Some(&bob_tok),
+        Some(json!({ "deck_id": public_deck_id, "version_id": v1_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        "/api/tabletop",
+        None,
+        Some(json!({ "deck_id": public_deck_id, "version_id": v1_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Non-owners CAN load the current version (v2) of the public deck.
+    let (status, _) = send(
+        &app,
+        Method::POST,
+        "/api/tabletop",
+        Some(&bob_tok),
+        Some(json!({ "deck_id": public_deck_id, "version_id": v2_id })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Owner CAN load historical v1, which marks seat deck metadata private for non-owners.
+    let alice_hist = load_deck_for_seat(
+        &pool,
+        Some(&alice),
+        &DeckSource { deck_id: Some(public_deck_id.clone()), version_id: Some(v1_id.clone()), ..Default::default() },
+        true,
+    )
+    .await
+    .unwrap();
+    assert!(alice_hist.deck_is_private);
+    assert!(alice_hist.private_oracles.contains("o-hist"));
+
     // Deleting Alice's account releases the seat and drops her private cards even with no active WS.
     st.tabletop.end_for(&alice);
     let rooms = st.tabletop.rooms.lock().unwrap();
@@ -1018,11 +1097,21 @@ async fn video_mode_resolve_scan_constructed_seating_and_reset_keep_commander() 
     .await
     .unwrap();
     room.seats[0].load_deck(cmd_deck, SeatMode::Digital, &mut room.id_mint);
+    let epoch_after_load = room.seats[0].library_epoch;
+    let rev_after_load = room.seats[0].library_rev;
+    assert!(epoch_after_load > 0);
+    assert!(rev_after_load >= epoch_after_load);
+    let own_view = room.view_for(Some(0));
+    assert_eq!(own_view.seats[0].library_epoch, Some(epoch_after_load));
+    assert_eq!(own_view.seats[0].library_rev, Some(rev_after_load));
+    assert!(room.view_for(None).seats[0].library_epoch.is_none());
+    assert!(room.view_for(None).seats[0].library_rev.is_none());
     let cmd_id = room.seats[0].command_zone[0].id;
     // Tucking the commander into the library must still return it to command zone on reset with a freshly reminted ID.
     let (tucked_cmd_id, _, _) = room.seats[0]
         .move_card(cmd_id, Zone::Command, Zone::Library, true, None, None, None, &mut room.id_mint)
         .unwrap();
+    assert!(room.seats[0].library_rev > rev_after_load);
     room.peers.push(PeerConn {
         peer_id: "p1".into(),
         user_id: None,
@@ -1049,6 +1138,8 @@ async fn video_mode_resolve_scan_constructed_seating_and_reset_keep_commander() 
         assert_ne!(r.seats[0].command_zone[0].id, tucked_cmd_id);
         assert!(r.seats[0].commander_ids.contains(&r.seats[0].command_zone[0].id));
         assert!(!r.seats[0].library.iter().any(|c| c.id == r.seats[0].command_zone[0].id));
+        assert!(r.seats[0].library_epoch > epoch_after_load);
+        assert!(r.seats[0].library_rev > rev_after_load);
         assert!(r.seats[0].battlefield.is_empty());
         assert_eq!(r.seats[0].life, 30);
     }
