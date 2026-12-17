@@ -70,6 +70,7 @@ mod sharing;
 mod signup_tests;
 mod stats;
 mod table_rooms;
+mod tabletop;
 #[cfg(test)]
 mod testutil;
 mod util;

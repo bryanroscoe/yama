@@ -1314,7 +1314,7 @@ pub(crate) fn gzip(data: &[u8]) -> anyhow::Result<Vec<u8>> {
 }
 
 #[derive(Serialize)]
-struct BundleInfo {
+pub(crate) struct BundleInfo {
     version: &'static str,
     /// False while the server is still downloading it (the scanner reads text meanwhile).
     ready: bool,
@@ -1342,14 +1342,14 @@ struct BundleInfo {
 }
 
 #[derive(Serialize)]
-struct MpcBacks {
+pub(crate) struct MpcBacks {
     url: String,
     bytes: u64,
     rows: usize,
 }
 
 #[derive(Serialize)]
-struct MpcGallery {
+pub(crate) struct MpcGallery {
     url: String,
     bytes: u64,
     sha256: String,
@@ -1357,14 +1357,14 @@ struct MpcGallery {
 }
 
 #[derive(Serialize)]
-struct SlotInfo {
+pub(crate) struct SlotInfo {
     /// The option the slot runs unless the app chooses another on offer; null when none is.
     default: Option<&'static str>,
     options: Vec<OptionInfo>,
 }
 
 #[derive(Serialize)]
-struct OptionInfo {
+pub(crate) struct OptionInfo {
     id: &'static str,
     label: &'static str,
     note: &'static str,
@@ -1418,7 +1418,7 @@ impl OptionInfo {
 }
 
 #[derive(Serialize)]
-struct BundleBytes {
+pub(crate) struct BundleBytes {
     detector: u64,
     embed: u64,
     search: u64,
@@ -1427,7 +1427,7 @@ struct BundleBytes {
 }
 
 #[derive(Serialize)]
-struct BundleFiles {
+pub(crate) struct BundleFiles {
     detector: String,
     embed: String,
     search: String,
@@ -1443,8 +1443,15 @@ struct BundleQuery {
 }
 
 async fn bundle_info(State(st): State<AppState>, _user: CurrentUser, Query(q): Query<BundleQuery>) -> AppResult<Json<BundleInfo>> {
+    Ok(Json(bundle_info_for(&st, q.can.as_deref(), true).await?))
+}
+
+/// Build bundle metadata for the scanner. Signed-in callers may trigger first-time bundle/model
+/// downloads (`allow_download = true`); unauthenticated Tabletop guests only read what is already
+/// present on disk so guest link visits cannot start outbound downloads.
+pub(crate) async fn bundle_info_for(st: &AppState, can_param: Option<&str>, allow_download: bool) -> AppResult<BundleInfo> {
     let dir = bundle_dir(&st.cfg.data_dir);
-    let error = if st.cfg.offline {
+    let error = if !allow_download || st.cfg.offline {
         (!is_ready(&dir)).then(|| crate::error::offline("the scanner's download site").to_string())
     } else {
         ensure(st.cfg.data_dir.clone(), st.http.clone()).await
@@ -1457,13 +1464,13 @@ async fn bundle_info(State(st): State<AppState>, _user: CurrentUser, Query(q): Q
     };
     let constants = manifest.as_ref().and_then(|m| m.get("constants").cloned());
     let off = Withdrawn::of(&st.cfg);
-    if ready && !st.cfg.offline {
+    if ready && allow_download && !st.cfg.offline {
         ensure_models(st.cfg.data_dir.clone(), st.http.clone(), off.clone()).await;
     }
     let url = |f: &str| format!("/scan-bundle/{BUNDLE_VERSION}/{f}");
     let on_offer = offered(&off, &dir, manifest.as_ref()).await;
     // Listed to this app: what it can run (an option that needs more, only when it says it can).
-    let can = capabilities(q.can.as_deref());
+    let can = capabilities(can_param);
     let listed: Vec<&'static ModelOption> = on_offer.iter().copied().filter(|o| runs_on(o, &can)).collect();
     let mut models = BTreeMap::new();
     for &slot in &SLOTS {
@@ -1490,7 +1497,7 @@ async fn bundle_info(State(st): State<AppState>, _user: CurrentUser, Query(q): Q
     } else {
         None
     };
-    Ok(Json(BundleInfo {
+    Ok(BundleInfo {
         version: BUNDLE_VERSION,
         ready,
         error,
@@ -1513,7 +1520,7 @@ async fn bundle_info(State(st): State<AppState>, _user: CurrentUser, Query(q): Q
         can,
         mpc_backs: crate::scan_mpc::backs_info(&st.pool).await.map(|(url, bytes, rows)| MpcBacks { url, bytes, rows }),
         mpc_gallery,
-    }))
+    })
 }
 
 #[derive(Deserialize)]

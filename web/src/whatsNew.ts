@@ -15,6 +15,17 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-16-tabletop",
+    date: "2026-12-16",
+    title: "Tabletop rooms with webcam click-to-read and phone cameras",
+    items: [
+      "Open a shared Tabletop room from Play or any deck page and invite friends by link or QR code, with no account needed.",
+      "Stream a webcam or scan a seat QR code with your phone rear camera over your physical playmat, or load a Yama deck or precon onto a digital board in the same room.",
+      "Click any card on a video mat to identify it locally with Yama's art recognizer and show its card text and rulings to everyone at the table.",
+    ],
+    link: { to: "/play/tabletop", label: "Open Tabletop" },
+  },
+  {
     id: "2026-12-14-calibration-log",
     date: "2026-12-14",
     title: "A calibration log for each print profile",

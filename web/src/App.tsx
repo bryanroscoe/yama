@@ -59,6 +59,7 @@ const gameDetail = area(() => import("./table/GameDetail"));
 const gameHistory = area(() => import("./table/GameHistory"));
 const browse = area(() => import("./browse/Browse"));
 const print = area(() => import("./print/pages"));
+const tabletop = area(() => import("./tabletop/pages"));
 
 const PlayHome = play.page("PlayHome");
 const GuestPlayHome = play.page("GuestPlayHome");
@@ -132,6 +133,9 @@ const CustomCardPage = print.page("CustomCardPage");
 const GameDetailPage = gameDetail.page("GameDetailPage");
 const GameHistoryPage = gameHistory.page("GameHistoryPage");
 const TablePlay = tablePlay.page("TablePlay");
+const TabletopHome = tabletop.page("TabletopHome");
+const TabletopRoom = tabletop.page("TabletopRoom");
+const TabletopPhoneCam = tabletop.page("TabletopPhoneCam");
 
 /** A deck's tabs (Cards, Stats, Plan, History) are one page at four addresses: its strip of tabs
  *  keeps its own place as they change (components/SectionTabs.tsx, PageTabs). Only a deck's:
@@ -332,6 +336,8 @@ export function App() {
       {/* A guest player (guests.rs) plays its own games without an account. */}
       <Route path="/play/:id" element={signedIn ? <Paged page={PlayGame} kind="board" title="Play online" /> : <GuestOrSignIn><Paged page={PlayGame} kind="board" title="Play online" /></GuestOrSignIn>} />
       <Route path="/play/watch/:id" element={signedIn ? <Paged page={WatchGame} kind="board" title="Watch the computer play" /> : <Login />} />
+      <Route path="/play/tabletop/:id" element={<Paged key={me.data?.id ?? "guest"} page={TabletopRoom} kind="board" title="Tabletop" />} />
+      <Route path="/play/tabletop/:id/cam" element={<Paged key={me.data?.id ?? "guest"} page={TabletopPhoneCam} kind="counter" title="Tabletop camera" />} />
       <Route element={<Shell />}>
         {/* Home: where Yama opens and the wordmark goes. Keyed by who's signed in, so one
             account's decks and games never stay on screen as the next one's. */}
@@ -340,6 +346,7 @@ export function App() {
             session that ends (or starts) under an open setup starts it afresh, so no account's
             seats, decks or playgroup carry into a guest game. */}
         <Route path="play/table" element={<Framed><TableHome key={me.data?.id ?? "guest"} /></Framed>} />
+        <Route path="play/tabletop" element={<Framed><TabletopHome key={me.data?.id ?? "guest"} /></Framed>} />
         {/* Keyed by who is signed in, as the Table is: one account's results (with its own copies)
             never stay on screen as the next account's placeholder. */}
         <Route path="cards" element={<Framed><CardsPage key={me.data?.id ?? "guest"} /></Framed>} />

@@ -110,6 +110,7 @@ export const NEVER_VISIT = [
   /^\/\.well-known\//,
   /^\/scan-bundle/,
   /^\/table\/join\//,
+  /^\/play\/tabletop\/[^/]+/,
   /^\/sitemap\.xml$/,
   /\.(json|csv|zip|txt|xml|pdf|png|jpe?g|webp|svg)$/i,
 ];

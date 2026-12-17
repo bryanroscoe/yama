@@ -123,7 +123,7 @@ describe("the tabs", () => {
     // Pages with no tab: Home (the wordmark goes there), and the sign-in and consent pages and
     // the full-screen life counter and online board, which draw no frame. Add a route to a tab
     // in nav.tsx, not to this list.
-    const frameless = ["/", "/signin", "/oauth/authorize", "/table/play", "/table/join/:gameId", "/play/:id", "/play/watch/:id"];
+    const frameless = ["/", "/signin", "/oauth/authorize", "/table/play", "/table/join/:gameId", "/play/:id", "/play/watch/:id", "/play/tabletop/:id", "/play/tabletop/:id/cam"];
     const routes = (routesFromApp(readFileSync(new URL("./App.tsx", import.meta.url), "utf8")) as string[]).filter((r) => !frameless.includes(r));
     expect(routes.length).toBeGreaterThan(40);
     const tabless = routes.filter((r) => !tabOf(r.replace(/:\w+/g, "x")));
@@ -132,10 +132,10 @@ describe("the tabs", () => {
 
   it("list a section only for the people it is for", () => {
     const labels = (id: Parameters<typeof tab>[0], who: Who) => sectionsFor(tab(id), who).map((s) => s.label);
-    expect(labels("play", guest)).toEqual(["Life counter", "Play online"]);
+    expect(labels("play", guest)).toEqual(["Life counter", "Tabletop", "Play online"]);
     // Every account may watch the computer play and start a simulation, power user or not.
-    expect(labels("play", account)).toEqual(["Life counter", "Play online", "Watch", "Game history"]);
-    expect(labels("play", owner)).toEqual(["Life counter", "Play online", "Watch", "Game history"]);
+    expect(labels("play", account)).toEqual(["Life counter", "Tabletop", "Play online", "Watch", "Game history"]);
+    expect(labels("play", owner)).toEqual(["Life counter", "Tabletop", "Play online", "Watch", "Game history"]);
     expect(labels("workshop", account)).toEqual(["Plans", "Get the cards", "Swap cards", "Checklists", "Print proxies", "Try a change", "Compare decks", "Lab runs"]);
     expect(labels("workshop", { ...account, evidence: true })).toContain("Datasets");
     expect(labels("workshop", owner)).toEqual(["Plans", "Get the cards", "Swap cards", "Checklists", "Print proxies", "Try a change", "Compare decks", "Lab runs", "Datasets"]);
@@ -231,7 +231,7 @@ describe("the strip of a tab's pages", () => {
     const html = strip("/decks", null);
     expect(links(html)).toEqual(["/decks", "/decks/browse", "https://yama.ing/precons", "https://yama.ing/commanders", "/check"]);
     expect(links(strip("/decks"))).toEqual(["/decks", "/decks/browse", "/lab", "https://yama.ing/commanders", "/check"]);
-    expect(links(strip("/play/table", null))).toEqual(["/play/table", "/play"]);
+    expect(links(strip("/play/table", null))).toEqual(["/play/table", "/play/tabletop", "/play"]);
   });
 
   it("says online play is in alpha where it is reached", () => {
