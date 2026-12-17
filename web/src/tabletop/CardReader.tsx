@@ -18,6 +18,7 @@ export interface ActiveInspection {
   rulings?: CardRuling[];
   candidates?: ResolvedCard[];
   fromSeat: number | null;
+  isPrivate?: boolean;
   quad?: [number, number][] | null;
   source?: SpotlightVideoSource | null;
   previewText?: string;

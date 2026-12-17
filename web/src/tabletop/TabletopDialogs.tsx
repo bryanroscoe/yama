@@ -14,7 +14,8 @@ import {
   Segmented,
 } from "../components/ui";
 import { QrCode } from "./QrCode";
-import type { CardInstance, CardSnap, PublicPreconList, RoomView, SeatMode, SeatView, ZoneName } from "./types";
+import { formatDeckLoadNotice } from "./session";
+import type { CardInstance, CardSnap, LoadDeckRes, PublicPreconList, RoomView, SeatMode, SeatView, ZoneName } from "./types";
 
 export function InviteDialog({
   open,
@@ -91,7 +92,7 @@ export function LoadDeckDialog({
 }: {
   open: boolean;
   currentMode: SeatMode;
-  onLoad: (source: { deck_id?: string; precon_id?: string; raw_list?: string; mode: SeatMode }) => Promise<void>;
+  onLoad: (source: { deck_id?: string; precon_id?: string; raw_list?: string; mode: SeatMode }) => Promise<LoadDeckRes | void>;
   onClose: () => void;
 }) {
   const me = useMe();
@@ -130,7 +131,11 @@ export function LoadDeckDialog({
     setError("");
     setBusy(true);
     try {
-      await onLoad({ ...payload, mode });
+      const res = await onLoad({ ...payload, mode });
+      if (res?.unknown && res.unknown.length > 0) {
+        setError(formatDeckLoadNotice(res.deck_name, res.unknown));
+        return;
+      }
       onClose();
     } catch (e) {
       setError(errorMessage(e));

@@ -20,7 +20,9 @@ import { SeatTile, type MatPingDot } from "./SeatTile";
 import {
   applyLibraryMutationToCache,
   emptyLibraryCache,
+  formatDeckLoadNotice,
   loadRoomSession,
+  noteLibraryQuerySent,
   parseHashParams,
   phoneCameraUrl,
   receiveLibraryResult,
@@ -45,6 +47,7 @@ import type {
   BattlefieldCardView,
   CardInstance,
   CardSnap,
+  LoadDeckRes,
   ResolvedCard,
   ResolveScanRes,
   RoomInfoRes,
@@ -85,14 +88,17 @@ interface PendingAssist {
 }
 
 export function TabletopRoom() {
+  const { id = "" } = useParams();
   const me = useMe();
   const accountId = me.data?.id ?? null;
-  return <TabletopRoomSession key={accountId ?? "guest"} accountId={accountId} />;
+  return <TabletopRoomSession key={`${id}:${accountId ?? "guest"}`} accountId={accountId} />;
 }
 
 function TabletopRoomSession({ accountId }: { accountId: string | null }) {
   const { id = "" } = useParams();
-  const { hash } = useLocation();
+  const location = useLocation();
+  const { hash } = location;
+  const navState = (location.state as { initialNotice?: string; noticeAccountId?: string | null } | null) ?? null;
   useScreenAwake(true);
 
   const stored = useMemo(() => loadRoomSession(id, accountId), [id, accountId]);
@@ -122,7 +128,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<ResolvedCard[]>([]);
   const [searching, setSearching] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState(() =>
+    navState?.initialNotice && (navState.noticeAccountId ?? null) === accountId ? navState.initialNotice : "",
+  );
 
   const [inviteOpen, setInviteOpen] = useState(false);
   const [phoneQrOpen, setPhoneQrOpen] = useState(false);
@@ -170,21 +178,24 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
     [id, shareKey],
   );
 
-  const sendWs = useCallback((payload: unknown) => {
+  const sendWs = useCallback((payload: unknown): boolean => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify(payload));
+      return true;
     }
+    return false;
   }, []);
 
   const commitLibCache = useCallback(
     (next: LibraryViewCache, refreshSearch: string | null) => {
-      libCacheRef.current = next;
-      setPeekCards(next.peekCards);
-      setLibraryCards(next.libraryCards);
-      setLibraryQuery(next.query);
-      if (refreshSearch) {
-        sendWs({ type: "search_library", query: refreshSearch });
+      let updated = next;
+      if (refreshSearch && sendWs({ type: "search_library", query: refreshSearch })) {
+        updated = noteLibraryQuerySent(updated, "search", refreshSearch);
       }
+      libCacheRef.current = updated;
+      setPeekCards(updated.peekCards);
+      setLibraryCards(updated.libraryCards);
+      setLibraryQuery(updated.query);
     },
     [sendWs],
   );
@@ -203,6 +214,27 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
     }
     pendingAssistRef.current.clear();
   }, []);
+
+  const clearPrivateSeatState = useCallback(
+    (opts?: { keepSeatDialogs?: boolean }) => {
+      selectionSeqRef.current += 1;
+      searchSeqRef.current += 1;
+      clearPendingAssists();
+      setScanning(false);
+      setSearching(false);
+      invalidateLibraryView({ type: "reset" });
+      setZoneDialog((z) => (z?.zone === "library" ? null : z));
+      setSearchResults([]);
+      setInspection((prev) => (prev?.isPrivate ? null : prev));
+      if (!opts?.keepSeatDialogs) {
+        setDeckOpen(false);
+        setPhoneQrOpen(false);
+        setTokenOpen(false);
+        setSettingsOpen(false);
+      }
+    },
+    [clearPendingAssists, invalidateLibraryView],
+  );
 
   const cancelSeatScans = useCallback((seatIdx: number) => {
     for (const [reqId, pending] of [...pendingAssistRef.current.entries()]) {
@@ -436,6 +468,10 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           alive = false;
           stopAllLocalMedia();
           rtc.close();
+          clearPrivateSeatState();
+          roomRef.current = null;
+          setRoom(null);
+          setRoomInfo(null);
           setLoadError(terminalErr);
           return;
         }
@@ -444,8 +480,10 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           alive = false;
           stopAllLocalMedia();
           rtc.close();
-          invalidateLibraryView({ type: "reset" });
-          setZoneDialog((z) => (z?.zone === "library" ? null : z));
+          clearPrivateSeatState();
+          roomRef.current = null;
+          setRoom(null);
+          setRoomInfo(null);
           setLoadError("Connection to this Tabletop room ended or expired. Try reconnecting or return to Tabletop.");
           return;
         }
@@ -474,8 +512,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           if (msg.seat !== null) {
             setMySeat(msg.seat);
             if (prevSeat !== null && msg.seat !== prevSeat) {
-              invalidateLibraryView({ type: "reset" });
-              setZoneDialog((z) => (z?.zone === "library" ? null : z));
+              clearPrivateSeatState({ keepSeatDialogs: true });
             }
             if (msg.seat_token) setSeatToken(msg.seat_token);
             if (msg.cam_token) setCamToken(msg.cam_token);
@@ -489,8 +526,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           } else {
             setMySeat(null);
             stopAllLocalMedia();
-            invalidateLibraryView({ type: "reset" });
-            setZoneDialog((z) => (z?.zone === "library" ? null : z));
+            clearPrivateSeatState();
           }
         } else if (msg.type === "credentials") {
           const prevSeat = mySeatRef.current;
@@ -504,8 +540,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
             stopAllLocalMedia();
           }
           if (msg.seat === null || msg.seat !== prevSeat) {
-            invalidateLibraryView({ type: "reset" });
-            setZoneDialog((z) => (z?.zone === "library" ? null : z));
+            clearPrivateSeatState({ keepSeatDialogs: msg.seat !== null });
           }
           saveRoomSession(id, {
             key: shareKey,
@@ -522,6 +557,25 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           const reconciled = reconcileLibraryCacheWithState(libCacheRef.current, ownSeat);
           if (reconciled.cache !== libCacheRef.current || reconciled.refreshSearch) {
             commitLibCache(reconciled.cache, reconciled.refreshSearch);
+          }
+          const lostSeatOwnership =
+            ownSeatIdx !== null &&
+            (!ownSeat ||
+              !ownSeat.claimed ||
+              (ownSeat.has_deck && ownSeat.hand === undefined && ownSeat.library_epoch === undefined));
+          if (lostSeatOwnership) {
+            clearPrivateSeatState();
+          } else if (
+            !ownSeat ||
+            !ownSeat.claimed ||
+            !ownSeat.has_deck ||
+            ownSeat.library_epoch === undefined ||
+            ownSeat.library_rev === undefined
+          ) {
+            setZoneDialog((z) => (z?.zone === "library" ? null : z));
+            if (!ownSeat || !ownSeat.claimed || (ownSeat.hand === undefined && ownSeat.library_epoch === undefined)) {
+              setInspection((prev) => (prev?.isPrivate ? null : prev));
+            }
           }
           for (const seatIdx of getSourceTracker().observeSeats(msg.room.seats)) {
             cancelSeatScans(seatIdx);
@@ -625,7 +679,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
       rtc.close();
       loader.dispose();
     };
-  }, [id, roomInfo, loadError, shareKey, reconnectNonce, loader, resolveCandidates, sendWs, clearPendingAssists, cancelSeatScans, bumpSeatSourceEpoch, isAssistStillValid, commitLibCache, invalidateLibraryView, stopAllLocalMedia]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, roomInfo, loadError, shareKey, reconnectNonce, loader, resolveCandidates, sendWs, clearPendingAssists, clearPrivateSeatState, cancelSeatScans, bumpSeatSourceEpoch, isAssistStillValid, commitLibCache, invalidateLibraryView, stopAllLocalMedia]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Stop local webcam / mic tracks cleanly and invalidate pending capture prompts on unmount.
   useEffect(() => {
@@ -851,6 +905,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           rulings: res.best.rulings,
           candidates: res.matches,
           fromSeat: targetSeat,
+          isPrivate: !!ownSeatToken,
         });
       }
     } catch (e) {
@@ -864,9 +919,14 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
     }
   }
 
-  async function loadDeckForSeat(source: { deck_id?: string; precon_id?: string; raw_list?: string; mode: SeatMode }) {
+  async function loadDeckForSeat(source: {
+    deck_id?: string;
+    precon_id?: string;
+    raw_list?: string;
+    mode: SeatMode;
+  }): Promise<LoadDeckRes | void> {
     if (mySeat === null) return;
-    const res = await api<{ deck_name: string }>(`/api/tabletop/${encodeURIComponent(id)}/deck`, {
+    const res = await api<LoadDeckRes>(`/api/tabletop/${encodeURIComponent(id)}/deck`, {
       method: "POST",
       json: {
         key: shareKey,
@@ -876,7 +936,8 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
       },
     });
     invalidateLibraryView({ type: "reset" });
-    setNotice(`Loaded ${res.deck_name}`);
+    setNotice(formatDeckLoadNotice(res.deck_name, res.unknown));
+    return res;
   }
 
   if (loadError) {
@@ -887,6 +948,10 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           <Button
             variant="primary"
             onClick={() => {
+              clearPrivateSeatState();
+              roomRef.current = null;
+              setRoom(null);
+              setRoomInfo(null);
               setLoadError("");
               setWsStatus("connecting");
               setReconnectNonce((n) => n + 1);
@@ -1012,12 +1077,13 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                   onVideoElement={isMine ? (el) => { localVideoElRef.current = el; } : undefined}
                   onOpenDeckPicker={() => setDeckOpen(true)}
                   onRemoveMarker={(mid) => sendWs({ type: "marker_remove", id: mid })}
-                  onSelectCard={(card) => inspectManualCard({ card, fromSeat: seat.seat })}
+                  onSelectCard={(card, opts) => inspectManualCard({ card, fromSeat: seat.seat, isPrivate: opts?.isPrivate })}
                   onTapCard={(instanceId, tapped) => sendWs({ type: "tap_card", instance_id: instanceId, tapped })}
                   onCardCounter={(instanceId, delta) => sendWs({ type: "card_counter", instance_id: instanceId, delta })}
                   onMoveCard={(instanceId, from, to, toBottom = false) => {
-                    sendWs({ type: "move_card", instance_id: instanceId, from, to, to_bottom: toBottom });
-                    invalidateLibraryView({ type: "move_card", instanceId, from, to, toBottom });
+                    if (sendWs({ type: "move_card", instance_id: instanceId, from, to, to_bottom: toBottom })) {
+                      invalidateLibraryView({ type: "move_card", instanceId, from, to, toBottom });
+                    }
                   }}
                   onFlipCard={(bf: BattlefieldCardView, field: "face_down" | "transformed") =>
                     sendWs({
@@ -1027,8 +1093,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                     })
                   }
                   onDraw={(count) => {
-                    sendWs({ type: "draw", count });
-                    invalidateLibraryView({ type: "draw" });
+                    if (sendWs({ type: "draw", count })) {
+                      invalidateLibraryView({ type: "draw" });
+                    }
                   }}
                   onUntapAll={() => sendWs({ type: "untap_all" })}
                   onOpenZone={(zone) => {
@@ -1037,7 +1104,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                         {
                           ...emptyLibraryCache(),
                           serverTag: libCacheRef.current.serverTag ?? null,
-                          predictedRev: libCacheRef.current.predictedRev ?? null,
+                          mutationSeq: libCacheRef.current.mutationSeq ?? 0,
                         },
                         null,
                       );
@@ -1058,8 +1125,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                   <Button
                     size="small"
                     onClick={() => {
-                      sendWs({ type: "draw", count: 1 });
-                      invalidateLibraryView({ type: "draw" });
+                      if (sendWs({ type: "draw", count: 1 })) {
+                        invalidateLibraryView({ type: "draw" });
+                      }
                     }}
                   >
                     Draw
@@ -1067,8 +1135,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                   <Button
                     size="small"
                     onClick={() => {
-                      sendWs({ type: "mulligan" });
-                      invalidateLibraryView({ type: "mulligan" });
+                      if (sendWs({ type: "mulligan" })) {
+                        invalidateLibraryView({ type: "mulligan" });
+                      }
                     }}
                   >
                     Mulligan
@@ -1076,8 +1145,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                   <Button
                     size="small"
                     onClick={() => {
-                      sendWs({ type: "shuffle" });
-                      invalidateLibraryView({ type: "shuffle" });
+                      if (sendWs({ type: "shuffle" })) {
+                        invalidateLibraryView({ type: "shuffle" });
+                      }
                     }}
                   >
                     Shuffle
@@ -1095,7 +1165,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                   <div key={inst.id} className="tt-hand-card">
                     <Button
                       className="tt-bf-card-btn"
-                      onClick={() => inspectManualCard({ card: inst.card, fromSeat: mySeatView.seat })}
+                      onClick={() => inspectManualCard({ card: inst.card, fromSeat: mySeatView.seat, isPrivate: true })}
                     >
                       <CardImage
                         src={inst.card.image_small ?? inst.card.image_normal}
@@ -1141,8 +1211,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                         size="small"
                         aria-label={`Put ${inst.card.name} on top of library`}
                         onClick={() => {
-                          sendWs({ type: "move_card", instance_id: inst.id, from: "hand", to: "library", to_bottom: false });
-                          invalidateLibraryView({ type: "move_card", instanceId: inst.id, from: "hand", to: "library", toBottom: false });
+                          if (sendWs({ type: "move_card", instance_id: inst.id, from: "hand", to: "library", to_bottom: false })) {
+                            invalidateLibraryView({ type: "move_card", instanceId: inst.id, from: "hand", to: "library", toBottom: false });
+                          }
                         }}
                       >
                         Top
@@ -1151,8 +1222,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                         size="small"
                         aria-label={`Put ${inst.card.name} on bottom of library`}
                         onClick={() => {
-                          sendWs({ type: "move_card", instance_id: inst.id, from: "hand", to: "library", to_bottom: true });
-                          invalidateLibraryView({ type: "move_card", instanceId: inst.id, from: "hand", to: "library", toBottom: true });
+                          if (sendWs({ type: "move_card", instance_id: inst.id, from: "hand", to: "library", to_bottom: true })) {
+                            invalidateLibraryView({ type: "move_card", instanceId: inst.id, from: "hand", to: "library", toBottom: true });
+                          }
                         }}
                       >
                         Bottom
@@ -1201,6 +1273,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                 rulings: resolved.rulings,
                 candidates: inspection?.candidates,
                 fromSeat: inspection?.fromSeat ?? mySeat,
+                isPrivate: inspection?.isPrivate,
                 quad: inspection?.quad ?? null,
                 source: inspection?.source ?? null,
               })
@@ -1284,40 +1357,55 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           cards={zoneDialogCards}
           librarySearchQuery={libraryQuery}
           onLibrarySearch={(q) => {
-            libCacheRef.current = { ...libCacheRef.current, query: q, searchMeta: null };
+            const base: LibraryViewCache = { ...libCacheRef.current, query: q, searchMeta: null };
+            libCacheRef.current = sendWs({ type: "search_library", query: q })
+              ? noteLibraryQuerySent(base, "search", q)
+              : base;
             setLibraryQuery(q);
-            sendWs({ type: "search_library", query: q });
           }}
           onPeekTop={(n) => {
-            libCacheRef.current = {
+            const cleared: LibraryViewCache = {
               ...libCacheRef.current,
               query: "",
               libraryCards: [],
               searchMeta: null,
             };
+            libCacheRef.current = sendWs({ type: "peek_top", count: n })
+              ? noteLibraryQuerySent(cleared, "peek")
+              : cleared;
             setLibraryQuery("");
             setLibraryCards([]);
-            sendWs({ type: "peek_top", count: n });
           }}
           onShuffle={() => {
-            sendWs({ type: "shuffle" });
-            invalidateLibraryView({ type: "shuffle" });
+            if (sendWs({ type: "shuffle" })) {
+              invalidateLibraryView({ type: "shuffle" });
+            }
           }}
           onMill={(count) => {
-            sendWs({ type: "mill", count });
-            invalidateLibraryView({ type: "draw" });
+            if (sendWs({ type: "mill", count })) {
+              invalidateLibraryView({ type: "draw" });
+            }
           }}
-          onSelectCard={(card: CardSnap) => inspectManualCard({ card, fromSeat: activeSeatObj.seat })}
+          onSelectCard={(card: CardSnap) =>
+            inspectManualCard({
+              card,
+              fromSeat: activeSeatObj.seat,
+              isPrivate: zoneDialog.zone === "library",
+            })
+          }
           onMoveCard={(instanceId: number, from: ZoneName, to: ZoneName, toBottom = false, faceDown = false) => {
-            sendWs({
-              type: "move_card",
-              instance_id: instanceId,
-              from,
-              to,
-              to_bottom: toBottom,
-              ...(faceDown ? { face_down: true } : {}),
-            });
-            invalidateLibraryView({ type: "move_card", instanceId, from, to, toBottom });
+            if (
+              sendWs({
+                type: "move_card",
+                instance_id: instanceId,
+                from,
+                to,
+                to_bottom: toBottom,
+                ...(faceDown ? { face_down: true } : {}),
+              })
+            ) {
+              invalidateLibraryView({ type: "move_card", instanceId, from, to, toBottom });
+            }
           }}
           onClose={() => setZoneDialog(null)}
         />
@@ -1330,14 +1418,14 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
         onAddSeat={() => sendWs({ type: "add_seat" })}
         onRenameSeat={(name) => sendWs({ type: "set_name", name })}
         onResetGame={(life) => {
-          sendWs({ type: "reset_game", starting_life: life });
-          invalidateLibraryView({ type: "reset" });
+          if (sendWs({ type: "reset_game", starting_life: life })) {
+            invalidateLibraryView({ type: "reset" });
+          }
         }}
         onLeaveSeat={() => {
           stopAllLocalMedia();
-          invalidateLibraryView({ type: "reset" });
+          clearPrivateSeatState();
           sendWs({ type: "leave_seat" });
-          setSettingsOpen(false);
         }}
         onSaveFinishedGame={null}
         onClose={() => setSettingsOpen(false)}

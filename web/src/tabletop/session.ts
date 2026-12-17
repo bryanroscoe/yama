@@ -190,6 +190,9 @@ export interface LibraryViewCache {
   query: string;
   serverTag?: LibraryRevTag | null;
   predictedRev?: number | null;
+  mutationSeq?: number;
+  peekQueryMutationSeq?: number;
+  searchQueryMutationSeq?: number;
 }
 
 export function emptyLibraryCache(): LibraryViewCache {
@@ -201,6 +204,45 @@ export function emptyLibraryCache(): LibraryViewCache {
     query: "",
     serverTag: null,
     predictedRev: null,
+    mutationSeq: 0,
+  };
+}
+
+/** Format a clear notice when a loaded pasted deck omits unrecognized card names. */
+export function formatDeckLoadNotice(deckName: string | null, unknown?: string[] | null): string {
+  const missing = (unknown ?? []).map((s) => s.trim()).filter(Boolean);
+  if (missing.length === 0) {
+    return deckName ? `Loaded ${deckName}` : "";
+  }
+  const preview = missing.slice(0, 8).join(", ");
+  const rest = missing.length > 8 ? ` (+${missing.length - 8} more)` : "";
+  const noun = missing.length === 1 ? "card" : "cards";
+  if (deckName) {
+    return `Loaded ${deckName} — skipped ${missing.length} unrecognized ${noun}: ${preview}${rest}. Edit and reload your list to replace.`;
+  }
+  return `Skipped ${missing.length} unrecognized ${noun} from pasted list: ${preview}${rest}. Open Deck to load a corrected list.`;
+}
+
+/** Record a newly sent peek/search request against the current local mutation sequence. */
+export function noteLibraryQuerySent(
+  cache: LibraryViewCache,
+  kind: "peek" | "search",
+  query?: string,
+): LibraryViewCache {
+  const seq = cache.mutationSeq ?? 0;
+  if (kind === "peek") {
+    return {
+      ...cache,
+      query: "",
+      libraryCards: [],
+      searchMeta: null,
+      peekQueryMutationSeq: seq,
+    };
+  }
+  return {
+    ...cache,
+    query: query ?? cache.query,
+    searchQueryMutationSeq: seq,
   };
 }
 
@@ -213,13 +255,14 @@ function isTagCompatible(
   seat: number,
   target: LibraryRevTag | null,
   predictedRev: number | null,
+  confirmedRev: number | null,
 ): boolean {
   if (!meta || meta.seat !== seat) return false;
   if (!target) return true;
   if (meta.epoch !== target.epoch) return false;
   if (meta.rev === target.rev) return true;
   if (predictedRev !== null && target.rev <= predictedRev && meta.rev === predictedRev) return true;
-  return meta.rev > target.rev;
+  return confirmedRev !== null && meta.rev <= confirmedRev && meta.rev > target.rev;
 }
 
 /** Update or invalidate cached library peek/search cards when a library-mutating action occurs. */
@@ -231,12 +274,14 @@ export function applyLibraryMutationToCache(
   const peekMeta = cache.peekMeta ?? null;
   const searchMeta = cache.searchMeta ?? null;
   const predictedRev = cache.predictedRev ?? null;
+  const mutSeq = cache.mutationSeq ?? 0;
 
   if (action.type === "move_card") {
     if (action.from !== "library" && action.to !== "library") {
       return { cache, refreshSearch: null };
     }
 
+    const nextMutationSeq = mutSeq + 1;
     const nextRev = serverTag ? (predictedRev ?? serverTag.rev) + 1 : null;
     if (action.from === "library" && action.to === "library") {
       let peekCards: CardInstance[];
@@ -257,22 +302,27 @@ export function applyLibraryMutationToCache(
           ? { seat: serverTag.seat, epoch: serverTag.epoch, rev: nextRev }
           : null;
       const nextSearchMeta =
+        cache.libraryCards.length > 0 &&
         searchMeta &&
         serverTag &&
         searchMeta.seat === serverTag.seat &&
         searchMeta.epoch === serverTag.epoch &&
         nextRev !== null
           ? { seat: serverTag.seat, epoch: serverTag.epoch, rev: nextRev }
-          : searchMeta;
+          : cache.libraryCards.length > 0
+            ? searchMeta
+            : null;
       return {
         cache: {
+          ...cache,
           peekCards,
           peekMeta: nextPeekMeta,
-          libraryCards: cache.libraryCards,
+          libraryCards: cache.libraryCards.length > 0 ? cache.libraryCards : [],
           searchMeta: nextSearchMeta,
           query: cache.query,
           serverTag,
-          predictedRev: nextRev,
+          predictedRev: nextPeekMeta !== null || nextSearchMeta !== null ? nextRev : null,
+          mutationSeq: nextMutationSeq,
         },
         refreshSearch: null,
       };
@@ -291,6 +341,7 @@ export function applyLibraryMutationToCache(
           ? { seat: serverTag.seat, epoch: serverTag.epoch, rev: nextRev }
           : null;
       const nextSearchMeta =
+        libraryCards.length > 0 &&
         searchMeta &&
         serverTag &&
         searchMeta.seat === serverTag.seat &&
@@ -300,28 +351,33 @@ export function applyLibraryMutationToCache(
           : null;
       return {
         cache: {
+          ...cache,
           peekCards,
           peekMeta: nextPeekMeta,
           libraryCards,
           searchMeta: nextSearchMeta,
           query: cache.query,
           serverTag,
-          predictedRev: nextRev,
+          predictedRev: nextPeekMeta !== null || nextSearchMeta !== null ? nextRev : null,
+          mutationSeq: nextMutationSeq,
         },
         refreshSearch,
       };
     }
 
+    // Moves entering library (including battlefield tokens deleted on move) wipe any cached library view and hold no prediction.
     const refreshSearch = cache.query.trim() ? cache.query : null;
     return {
       cache: {
+        ...cache,
         peekCards: [],
         peekMeta: null,
         libraryCards: [],
         searchMeta: null,
         query: cache.query,
         serverTag,
-        predictedRev: nextRev,
+        predictedRev: null,
+        mutationSeq: nextMutationSeq,
       },
       refreshSearch,
     };
@@ -329,6 +385,7 @@ export function applyLibraryMutationToCache(
 
   const clearQuery = action.type === "reset" || action.type === "mulligan";
   const q = cache.query.trim();
+  const nextMutationSeq = action.type === "reset" ? 0 : mutSeq + 1;
   return {
     cache: {
       peekCards: [],
@@ -338,6 +395,9 @@ export function applyLibraryMutationToCache(
       query: clearQuery ? "" : cache.query,
       serverTag: action.type === "reset" ? null : serverTag,
       predictedRev: null,
+      mutationSeq: nextMutationSeq,
+      peekQueryMutationSeq: undefined,
+      searchQueryMutationSeq: undefined,
     },
     refreshSearch: !clearQuery && (action.type === "shuffle" || action.type === "draw") && q ? cache.query : null,
   };
@@ -356,10 +416,14 @@ export function receiveLibraryResult(
 
   const serverTag = cache.serverTag ?? null;
   const predictedRev = cache.predictedRev ?? null;
+  const mutSeq = cache.mutationSeq ?? 0;
+  const querySeq = kind === "peek" ? cache.peekQueryMutationSeq : cache.searchQueryMutationSeq;
+  const isPreMoveResponse = querySeq !== undefined && querySeq < mutSeq;
+
   if (serverTag && serverTag.seat === seat) {
     if (epoch !== undefined && epoch < serverTag.epoch) return cache;
     const minRev =
-      predictedRev !== null && (epoch === undefined || epoch === serverTag.epoch)
+      isPreMoveResponse && predictedRev !== null && (epoch === undefined || epoch === serverTag.epoch)
         ? Math.max(serverTag.rev, predictedRev)
         : serverTag.rev;
     if ((epoch === undefined || epoch === serverTag.epoch) && rev !== undefined && rev < minRev) {
@@ -386,15 +450,25 @@ export function receiveLibraryResult(
       nextServerTag = tag;
     }
     nextPredictedRev =
-      predictedRev !== null && serverTag?.seat === seat && tag.epoch === serverTag.epoch && tag.rev < predictedRev
+      isPreMoveResponse &&
+      predictedRev !== null &&
+      serverTag?.seat === seat &&
+      tag.epoch === serverTag.epoch &&
+      tag.rev < predictedRev
         ? predictedRev
         : null;
   }
 
+  const confirmedRev =
+    nextServerTag && nextServerTag.seat === seat && (!tag || nextServerTag.epoch === tag.epoch)
+      ? nextServerTag.rev
+      : null;
+
   if (kind === "peek") {
     const keepSearch =
-      cache.searchMeta != null && isTagCompatible(cache.searchMeta, seat, tag, nextPredictedRev);
+      cache.searchMeta != null && isTagCompatible(cache.searchMeta, seat, tag, nextPredictedRev, confirmedRev);
     return {
+      ...cache,
       peekCards: cards,
       peekMeta: cards.length > 0 ? tag : null,
       libraryCards: keepSearch ? cache.libraryCards : [],
@@ -402,12 +476,14 @@ export function receiveLibraryResult(
       query: cache.query,
       serverTag: nextServerTag,
       predictedRev: nextPredictedRev,
+      peekQueryMutationSeq: undefined,
     };
   }
 
   const keepPeek =
-    cache.peekCards.length > 0 && isTagCompatible(cache.peekMeta, seat, tag, nextPredictedRev);
+    cache.peekCards.length > 0 && isTagCompatible(cache.peekMeta, seat, tag, nextPredictedRev, confirmedRev);
   return {
+    ...cache,
     peekCards: keepPeek ? cache.peekCards : [],
     peekMeta: keepPeek ? (cache.peekMeta ?? null) : null,
     libraryCards: cards,
@@ -415,6 +491,7 @@ export function receiveLibraryResult(
     query: cache.query,
     serverTag: nextServerTag,
     predictedRev: nextPredictedRev,
+    searchQueryMutationSeq: undefined,
   };
 }
 
@@ -446,6 +523,7 @@ export function reconcileLibraryCacheWithState(
 
   const seatChanged = prevServer !== null && prevServer.seat !== seat;
   const epochChanged = prevServer !== null && !seatChanged && prevServer.epoch !== nextEpoch;
+  const confirmedRev = prevServer && !seatChanged && !epochChanged ? Math.max(prevServer.rev, nextRev) : nextRev;
   const withinPrediction =
     !seatChanged &&
     !epochChanged &&
@@ -459,7 +537,7 @@ export function reconcileLibraryCacheWithState(
     if (!meta || meta.seat !== seat || meta.epoch !== nextEpoch) return false;
     if (meta.rev === nextRev) return true;
     if (withinPrediction && pred !== null && meta.rev === pred) return true;
-    return !seatChanged && !epochChanged && meta.rev > nextRev;
+    return !seatChanged && !epochChanged && meta.rev <= confirmedRev && meta.rev > nextRev;
   };
 
   const keepPeek = cache.peekCards.length > 0 && metaMatches(cache.peekMeta);
@@ -497,6 +575,7 @@ export function reconcileLibraryCacheWithState(
 
   return {
     cache: {
+      ...cache,
       peekCards: nextPeekCards,
       peekMeta: nextPeekMeta,
       libraryCards: nextLibraryCards,

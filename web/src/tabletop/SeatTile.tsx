@@ -80,7 +80,7 @@ export function SeatTile({
   onToggleMode: () => void;
   onOpenDeckPicker: () => void;
   onRemoveMarker: (markerId: string) => void;
-  onSelectCard: (card: CardSnap) => void;
+  onSelectCard: (card: CardSnap, opts?: { isPrivate?: boolean }) => void;
   onTapCard: (cardId: number, tapped: boolean) => void;
   onCardCounter: (cardId: number, delta: number) => void;
   onMoveCard: (cardId: number, from: ZoneName, to: ZoneName, toBottom?: boolean) => void;
@@ -449,7 +449,7 @@ export function SeatTile({
                       <Button
                         className="tt-bf-card-btn"
                         onClick={() => {
-                          if (!bf.hidden) onSelectCard(bf.card);
+                          if (!bf.hidden) onSelectCard(bf.card, { isPrivate: bf.face_down });
                           if (isMine) onTapCard(bf.id, !bf.tapped);
                         }}
                       >

@@ -14,7 +14,7 @@ import {
   Pips,
   Segmented,
 } from "../components/ui";
-import { parseInviteInput, saveRoomSession } from "./session";
+import { formatDeckLoadNotice, parseInviteInput, saveRoomSession } from "./session";
 import type { CreateRoomRes, PublicPreconList, SeatMode } from "./types";
 import "./tabletop.css";
 
@@ -120,7 +120,11 @@ export function TabletopHome() {
         seatToken: res.seat_token,
         camToken: res.cam_token,
       });
-      void navigate(`/play/tabletop/${encodeURIComponent(res.id)}#key=${encodeURIComponent(res.share_key)}`);
+      const initialNotice = res.unknown?.length ? formatDeckLoadNotice(null, res.unknown) : "";
+      void navigate(
+        `/play/tabletop/${encodeURIComponent(res.id)}#key=${encodeURIComponent(res.share_key)}`,
+        initialNotice ? { state: { initialNotice, noticeAccountId: me.data?.id ?? null } } : undefined,
+      );
     } catch (e) {
       setCreateError(errorMessage(e));
     } finally {

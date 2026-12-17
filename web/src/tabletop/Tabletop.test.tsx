@@ -10,7 +10,9 @@ import {
   applyLibraryMutationToCache,
   clearAllRoomSessions,
   emptyLibraryCache,
+  formatDeckLoadNotice,
   loadRoomSession,
+  noteLibraryQuerySent,
   parseInviteInput,
   phoneCameraUrl,
   receiveLibraryResult,
@@ -25,7 +27,7 @@ import { TabletopHome } from "./TabletopHome";
 import { MAX_CAM_RECONNECT_ATTEMPTS, TabletopPhoneCam } from "./TabletopPhoneCam";
 import { MAX_ROOM_RECONNECT_ATTEMPTS, TabletopRoom } from "./TabletopRoom";
 import { SeatTile } from "./SeatTile";
-import { ZoneDialog } from "./TabletopDialogs";
+import { LoadDeckDialog, ZoneDialog } from "./TabletopDialogs";
 import { CardReader } from "./CardReader";
 import type { RoomView, SeatView } from "./types";
 
@@ -1424,6 +1426,466 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     });
     expect(sockets.length).toBe(countBefore);
     vi.useRealTimers();
+
+    await act(async () => root.unmount());
+    client.clear();
+  });
+
+  it("recovers from unfulfilled token/rejected predictions, clears private inspection on seat loss, and avoids stale reconnect flashes", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    sessionStorage.clear();
+
+    const makeCard = (oracleId: string, name: string) => ({
+      oracle_id: oracleId,
+      name,
+      mana_cost: "{U}",
+      cmc: 1,
+      type_line: "Instant",
+      oracle_text: "Secret text",
+      colors: "U",
+      color_identity: "U",
+      power: null,
+      toughness: null,
+      loyalty: null,
+      layout: "normal",
+      image_normal: null,
+      image_small: null,
+      image_art_crop: null,
+      back_image_normal: null,
+      artist: null,
+    });
+    const libSecret = makeCard("o-lib-sec", "Secret Library Card");
+    const libOther = makeCard("o-lib-oth", "Followup Library Card");
+    const handSecret = makeCard("o-hand-sec", "Private Hand Card");
+    const tokenCard = makeCard("o-tok", "Soldier Token");
+
+    // 1. Pure cache tests: token-to-library holds no prediction; rejected move does not block newer queries.
+    let cache = reconcileLibraryCacheWithState(emptyLibraryCache(), {
+      seat: 0,
+      has_deck: true,
+      library_epoch: 1,
+      library_rev: 1,
+    }).cache;
+    cache = noteLibraryQuerySent(cache, "peek");
+    cache = receiveLibraryResult(
+      cache,
+      "peek",
+      0,
+      [
+        { id: 10, card: libSecret, is_token: false },
+        { id: 11, card: libOther, is_token: false },
+      ],
+      1,
+      1,
+    );
+    const tokenMove = applyLibraryMutationToCache(cache, {
+      type: "move_card",
+      instanceId: 901,
+      from: "battlefield",
+      to: "library",
+    }).cache;
+    expect(tokenMove.predictedRev).toBeNull();
+    const peekAfterToken = receiveLibraryResult(
+      noteLibraryQuerySent(tokenMove, "peek"),
+      "peek",
+      0,
+      [
+        { id: 10, card: libSecret, is_token: false },
+        { id: 11, card: libOther, is_token: false },
+      ],
+      1,
+      1,
+    );
+    expect(peekAfterToken.peekCards.map((c) => c.id)).toEqual([10, 11]);
+
+    const rejectedLibMove = applyLibraryMutationToCache(peekAfterToken, {
+      type: "move_card",
+      instanceId: 10,
+      from: "library",
+      to: "hand",
+    }).cache;
+    expect(rejectedLibMove.predictedRev).toBe(2);
+    const searchAfterRejected = receiveLibraryResult(
+      noteLibraryQuerySent(rejectedLibMove, "search", "Library"),
+      "search",
+      0,
+      [
+        { id: 10, card: libSecret, is_token: false },
+        { id: 11, card: libOther, is_token: false },
+      ],
+      1,
+      1,
+    );
+    expect(searchAfterRejected.predictedRev).toBeNull();
+    expect(searchAfterRejected.libraryCards.map((c) => c.id)).toEqual([10, 11]);
+    // Refuted optimistic peek (at rev 2 > confirmed rev 1) is invalidated cleanly.
+    expect(searchAfterRejected.peekCards).toEqual([]);
+
+    // 2. End-to-end TabletopRoom UI: token move -> peek, private inspection + spectator fallback, terminal manual reconnect.
+    const sockets: MockWsInstance[] = [];
+    class FakeWebSocket {
+      static OPEN = 1;
+      static CLOSED = 3;
+      url: string;
+      readyState = 1;
+      sent: string[] = [];
+      onopen: (() => void) | null = null;
+      onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(url: string) {
+        this.url = url;
+        sockets.push(this);
+      }
+      send(data: string) {
+        this.sent.push(data);
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+    vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
+    vi.stubGlobal("RTCPeerConnection", class { close() {} } as unknown as typeof RTCPeerConnection);
+
+    let deferRoomInfo = false;
+    let resolveRoomInfo: (() => void) | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/tabletop/r-edge?")) {
+          if (deferRoomInfo) {
+            await new Promise<void>((r) => {
+              resolveRoomInfo = r;
+            });
+          }
+          return new Response(
+            JSON.stringify({
+              id: "r-edge",
+              format: "commander",
+              starting_life: 40,
+              seat_count: 1,
+              ice_servers: [],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+      }),
+    );
+
+    const makeEdgeRoom = (isOwner: boolean): RoomView => ({
+      id: "r-edge",
+      format: "commander",
+      starting_life: 40,
+      active_seat: 0,
+      turn: 1,
+      spotlight: [],
+      log: [],
+      peers: [],
+      seats: [
+        {
+          seat: 0,
+          claimed: true,
+          name: isOwner ? "Alice" : "Bob",
+          mode: "digital",
+          life: 40,
+          poison: 0,
+          commander_tax: 0,
+          commander_damage: {},
+          eliminated: false,
+          camera_rotated: false,
+          markers: [],
+          commander_names: [],
+          color_identity: "",
+          has_deck: true,
+          library_count: 10,
+          hand_count: 1,
+          ...(isOwner ? { hand: [{ id: 501, card: handSecret, is_token: false }], library_epoch: 1, library_rev: 1 } : {}),
+          top_revealed: false,
+          command_zone: [],
+          battlefield: [
+            {
+              id: 901,
+              card: tokenCard,
+              is_token: true,
+              hidden: false,
+              x: 0.4,
+              y: 0.4,
+              tapped: false,
+              face_down: false,
+              transformed: false,
+              counters: 0,
+              note: null,
+            },
+          ],
+          graveyard: [],
+          exile: [],
+          mulligans: 0,
+          video_seq: 0,
+          phone_camera_connected: false,
+        },
+      ],
+    });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    startSession(client, null);
+    client.setQueryData(["me"], null);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/play/tabletop/r-edge#key=k-edge"]}>
+            <Routes>
+              <Route path="/play/tabletop/:id" element={<TabletopRoom />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    await act(async () => {
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "welcome", peer_id: "p1", seat: 0, seat_token: "tok-edge", ice_servers: [] }) });
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", room: makeEdgeRoom(true) }) });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    // Move battlefield token to library (server keeps library_rev=1), then open Deck and Scry 1.
+    const toDeckBtn = host.querySelector('button[aria-label="Put Soldier Token on top of library"]') as HTMLButtonElement | null;
+    expect(toDeckBtn).toBeDefined();
+    expect(toDeckBtn).not.toBeNull();
+    await act(async () => {
+      toDeckBtn!.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    const deckButtons = Array.from(host.querySelectorAll("button")).filter((b) => b.textContent === "Deck");
+    await act(async () => {
+      deckButtons[deckButtons.length - 1]!.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    const scryBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Scry 1");
+    await act(async () => {
+      scryBtn!.click();
+      sockets[0]!.onmessage?.({
+        data: JSON.stringify({
+          type: "peek_result",
+          cards: [{ id: 10, card: libSecret, is_token: false }],
+          library_epoch: 1,
+          library_rev: 1,
+        }),
+      });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(host.textContent).toContain("Secret Library Card");
+
+    // Inspect the peeked library card into CardReader, then receive spectator state with dropped credentials.
+    const peekCardBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Secret Library Card");
+    await act(async () => {
+      peekCardBtn!.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(host.querySelector(".tt-side")?.textContent).toContain("Secret Library Card");
+
+    await act(async () => {
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", room: makeEdgeRoom(false) }) });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(host.querySelector(".tt-side")?.textContent).not.toContain("Secret Library Card");
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+
+    // Reclaim seat, put private hand card on screen, then disconnect terminally (4000) and verify Try reconnecting.
+    await act(async () => {
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "credentials", seat: 0, seat_token: "tok-edge-2", cam_token: "cam-2" }) });
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", room: makeEdgeRoom(true) }) });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(host.textContent).toContain("Private Hand Card");
+
+    deferRoomInfo = true;
+    await act(async () => {
+      sockets[0]!.onclose?.({ code: 4000, reason: "room expired" });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    const retryBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Try reconnecting");
+    expect(retryBtn).toBeDefined();
+
+    const socketsBeforeRetry = sockets.length;
+    await act(async () => {
+      retryBtn!.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(host.textContent).toContain("Connecting to table");
+    expect(host.textContent).not.toContain("Private Hand Card");
+    expect(sockets.length).toBe(socketsBeforeRetry);
+
+    await act(async () => {
+      resolveRoomInfo?.();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(sockets.length).toBe(socketsBeforeRetry + 1);
+
+    await act(async () => root.unmount());
+    client.clear();
+  });
+
+  it("surfaces unrecognized pasted-deck card names in notices, room creation, and LoadDeckDialog", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    expect(formatDeckLoadNotice("Pasted deck", [])).toBe("Loaded Pasted deck");
+    expect(formatDeckLoadNotice("Pasted deck", ["Typo Card"])).toContain("Typo Card");
+    expect(formatDeckLoadNotice(null, ["Missing One", "Missing Two"])).toContain("Missing One, Missing Two");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/api/tabletop") && init?.method === "POST") {
+          return new Response(
+            JSON.stringify({
+              id: "r-unk",
+              share_key: "k-unk",
+              seat: 0,
+              seat_token: "tok-unk",
+              cam_token: "cam-unk",
+              ice_servers: [],
+              unknown: ["Not A Real Card"],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (url.includes("/api/tabletop/r-unk?")) {
+          return new Response(
+            JSON.stringify({ id: "r-unk", format: "commander", starting_life: 40, seat_count: 1, ice_servers: [] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+      }),
+    );
+    const sockets: MockWsInstance[] = [];
+    class IdleWebSocket {
+      static OPEN = 1;
+      url = "";
+      readyState = 1;
+      sent: string[] = [];
+      onopen: (() => void) | null = null;
+      onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(url: string) {
+        this.url = url;
+        sockets.push(this);
+      }
+      send(data: string) {
+        this.sent.push(data);
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+    vi.stubGlobal("WebSocket", IdleWebSocket as unknown as typeof WebSocket);
+    vi.stubGlobal("RTCPeerConnection", class { close() {} } as unknown as typeof RTCPeerConnection);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    startSession(client, null);
+    client.setQueryData(["me"], null);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/play/tabletop"]}>
+            <Routes>
+              <Route path="/play/tabletop" element={<TabletopHome />} />
+              <Route path="/play/tabletop/:id" element={<TabletopRoom />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await new Promise((r) => setTimeout(r, 15));
+    });
+
+    const pasteTab = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Paste list");
+    await act(async () => {
+      pasteTab!.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    const textarea = host.querySelector("textarea") as HTMLTextAreaElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(textarea, "1 Sol Ring\n1 Not A Real Card");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    const openBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Open tabletop room");
+    expect(openBtn).toBeDefined();
+    await act(async () => {
+      openBtn!.click();
+      await new Promise((r) => setTimeout(r, 25));
+    });
+    expect(sockets.length).toBeGreaterThanOrEqual(1);
+    await act(async () => {
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "welcome", peer_id: "p1", seat: 0, seat_token: "tok-unk", cam_token: "cam-unk", ice_servers: [] }) });
+      sockets[0]!.onmessage?.({
+        data: JSON.stringify({
+          type: "state",
+          room: {
+            id: "r-unk",
+            format: "commander",
+            starting_life: 40,
+            active_seat: 0,
+            turn: 1,
+            spotlight: [],
+            log: [],
+            peers: [],
+            seats: [],
+          },
+        }),
+      });
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    expect(host.textContent).toContain("Not A Real Card");
+
+    // LoadDeckDialog keeps the dialog open with an explicit warning when unknown names are returned.
+    const onClose = vi.fn();
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <LoadDeckDialog
+            open
+            currentMode="digital"
+            onLoad={async () => ({ ok: true, deck_name: "Pasted deck", unknown: ["Typo Bolt"] })}
+            onClose={onClose}
+          />
+        </QueryClientProvider>,
+      );
+      await new Promise((r) => setTimeout(r, 15));
+    });
+    const dlgPaste = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Paste list");
+    await act(async () => {
+      dlgPaste!.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    const dlgTextarea = host.querySelector("textarea") as HTMLTextAreaElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(dlgTextarea, "1 Sol Ring\n1 Typo Bolt");
+      dlgTextarea.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    const loadBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Load list");
+    await act(async () => {
+      loadBtn!.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Typo Bolt");
 
     await act(async () => root.unmount());
     client.clear();
