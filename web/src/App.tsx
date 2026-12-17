@@ -346,7 +346,7 @@ export function App() {
             session that ends (or starts) under an open setup starts it afresh, so no account's
             seats, decks or playgroup carry into a guest game. */}
         <Route path="play/table" element={<Framed><TableHome key={me.data?.id ?? "guest"} /></Framed>} />
-        <Route path="play/tabletop" element={<Framed><TabletopHome key={me.data?.id ?? "guest"} /></Framed>} />
+        <Route path="play/tabletop" element={<Paged key={me.data?.id ?? "guest"} page={TabletopHome} title="Tabletop" />} />
         {/* Keyed by who is signed in, as the Table is: one account's results (with its own copies)
             never stay on screen as the next account's placeholder. */}
         <Route path="cards" element={<Framed><CardsPage key={me.data?.id ?? "guest"} /></Framed>} />

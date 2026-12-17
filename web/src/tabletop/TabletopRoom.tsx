@@ -166,6 +166,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
   const activeScanRef = useRef<{ selSeq: number; seat: number; sourceEpoch: number } | null>(null);
   const pendingAssistRef = useRef<Map<string, PendingAssist>>(new Map());
   const localVideoElRef = useRef<HTMLVideoElement | null>(null);
+  const handleOwnVideoElement = useCallback((el: HTMLVideoElement | null) => {
+    localVideoElRef.current = el;
+  }, []);
 
   const getSourceTracker = () => (sourceTrackerRef.current ??= createSeatSourceTracker());
 
@@ -868,7 +871,15 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
       }
 
       setScanning(true);
-      setInspection({ card: null, fromSeat: seatIdx, previewText: "Looking at clicked card…" });
+      setInspection((prev) => ({
+        card: prev?.card ?? null,
+        rulings: prev?.rulings,
+        fromSeat: prev?.card ? prev.fromSeat : seatIdx,
+        isPrivate: prev?.isPrivate,
+        quad: null,
+        source: null,
+        previewText: "Looking at clicked card…",
+      }));
       try {
         const rec = await loader.ensureLoaded((ls) => {
           if (mountedRef.current && selectionSeqRef.current === selSeq) {
@@ -1165,7 +1176,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                   onToggleMode={() =>
                     sendWs({ type: "set_mode", mode: seat.mode === "digital" ? "video" : "digital" })
                   }
-                  onVideoElement={isMine ? (el) => { localVideoElRef.current = el; } : undefined}
+                  onVideoElement={isMine ? handleOwnVideoElement : undefined}
                   onOpenDeckPicker={() => setDeckOpen(true)}
                   onRemoveMarker={(mid) => sendWs({ type: "marker_remove", id: mid })}
                   onSelectCard={(card, opts) => inspectManualCard({ card, fromSeat: seat.seat, isPrivate: opts?.isPrivate })}

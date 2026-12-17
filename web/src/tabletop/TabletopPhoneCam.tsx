@@ -80,7 +80,7 @@ export function TabletopPhoneCam() {
     camGenRef.current += 1;
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
-    if (videoRef.current) videoRef.current.srcObject = null;
+    if (videoRef.current && videoRef.current.srcObject !== null) videoRef.current.srcObject = null;
     setCamActive(false);
     void rtcRef.current?.setLocalTracks({ video: null, audio: null });
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -101,7 +101,7 @@ export function TabletopPhoneCam() {
       const hadPrev = !!streamRef.current;
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
-      if (videoRef.current) videoRef.current.srcObject = null;
+      if (videoRef.current && videoRef.current.srcObject !== null) videoRef.current.srcObject = null;
       if (hadPrev) {
         setCamActive(false);
         void rtcRef.current?.setLocalTracks({ video: null, audio: null });
@@ -123,8 +123,10 @@ export function TabletopPhoneCam() {
       }
       streamRef.current = stream;
       if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        void videoRef.current.play().catch(() => {});
+        if (videoRef.current.srcObject !== stream) {
+          videoRef.current.srcObject = stream;
+        }
+        void videoRef.current.play?.()?.catch(() => {});
       }
       const videoTrack = stream.getVideoTracks()[0] ?? null;
       setCamActive(!!videoTrack);

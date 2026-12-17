@@ -2842,4 +2842,450 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     await act(async () => root.unmount());
     client.clear();
   });
+
+  it("initializes TabletopHome player name synchronously from cached user without overwriting clears", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    sessionStorage.clear();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("[]", { status: 200, headers: { "content-type": "application/json" } })),
+    );
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    startSession(client, "u-bryan");
+    client.setQueryData(["me"], { id: "u-bryan", email: "bryan@example.com", display_name: "Bryan", is_admin: false });
+    client.setQueryData(["decks"], []);
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/play/tabletop"]}>
+            <Routes>
+              <Route path="/play/tabletop" element={<TabletopHome />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+
+    const nameInput = Array.from(host.querySelectorAll("label")).find((l) =>
+      l.textContent?.includes("Your name (optional)"),
+    )?.querySelector("input") as HTMLInputElement | null;
+    expect(nameInput).not.toBeNull();
+    expect(nameInput!.value).toBe("Bryan");
+
+    // Clearing the optional field must stick rather than snapping back to cached display_name.
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(nameInput!, "");
+      nameInput!.dispatchEvent(new Event("input", { bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(nameInput!.value).toBe("");
+
+    await act(async () => root.unmount());
+    client.clear();
+  });
+
+  it("never resets video/audio srcObject or flashes CardReader empty across clicks and re-renders", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    sessionStorage.clear();
+
+    const prevSrcDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "srcObject");
+    const mediaStore = new WeakMap<HTMLMediaElement, MediaProvider | null>();
+    const videoSrcSets: (MediaProvider | null)[] = [];
+    const audioSrcSets: (MediaProvider | null)[] = [];
+    const playCalls = { video: 0, audio: 0 };
+
+    Object.defineProperty(HTMLMediaElement.prototype, "srcObject", {
+      configurable: true,
+      get(this: HTMLMediaElement) {
+        return mediaStore.get(this) ?? null;
+      },
+      set(this: HTMLMediaElement, value: MediaProvider | null) {
+        mediaStore.set(this, value);
+        if (this.tagName === "VIDEO") videoSrcSets.push(value);
+        else if (this.tagName === "AUDIO") audioSrcSets.push(value);
+      },
+    });
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (this: HTMLMediaElement) {
+      if (this.tagName === "VIDEO") playCalls.video += 1;
+      else if (this.tagName === "AUDIO") playCalls.audio += 1;
+      return Promise.resolve();
+    });
+
+    try {
+      const sockets: MockWsInstance[] = [];
+      class FakeWebSocket {
+        static OPEN = 1;
+        static CLOSED = 3;
+        url: string;
+        readyState = 1;
+        sent: string[] = [];
+        onopen: (() => void) | null = null;
+        onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+        onmessage: ((ev: { data: string }) => void) | null = null;
+        onerror: (() => void) | null = null;
+        constructor(url: string) {
+          this.url = url;
+          sockets.push(this);
+        }
+        send(data: string) {
+          this.sent.push(data);
+        }
+        close() {
+          this.readyState = 3;
+        }
+      }
+
+      const videoTrack = { id: "vid-1", stop: vi.fn(), kind: "video" } as unknown as MediaStreamTrack;
+      const getUserMedia = vi.fn(async () => ({
+        getTracks: () => [videoTrack],
+        getVideoTracks: () => [videoTrack],
+        getAudioTracks: () => [],
+      }) as unknown as MediaStream);
+      class FakeMediaStream {
+        tracks: MediaStreamTrack[];
+        constructor(tracks: MediaStreamTrack[] = []) {
+          this.tracks = [...tracks];
+        }
+        addTrack(track: MediaStreamTrack) {
+          if (!this.tracks.some((t) => t.id === track.id)) {
+            this.tracks.push(track);
+          }
+        }
+        removeTrack(track: MediaStreamTrack) {
+          this.tracks = this.tracks.filter((t) => t !== track);
+        }
+        getTracks() {
+          return this.tracks;
+        }
+        getVideoTracks() {
+          return this.tracks.filter((t) => t.kind === "video");
+        }
+        getAudioTracks() {
+          return this.tracks.filter((t) => t.kind === "audio");
+        }
+      }
+
+      let resolveBundle!: (res: Response) => void;
+      const solRing = {
+        oracle_id: "o-sol",
+        name: "Sol Ring",
+        mana_cost: "{1}",
+        cmc: 1,
+        type_line: "Artifact",
+        oracle_text: "{T}: Add {C}{C}.",
+        colors: "",
+        color_identity: "",
+        power: null,
+        toughness: null,
+        loyalty: null,
+        layout: "normal",
+        image_normal: null,
+        image_small: null,
+        image_art_crop: null,
+        back_image_normal: null,
+        artist: "Mark Tedin",
+      };
+      const oldSpotlight = {
+        ...solRing,
+        oracle_id: "o-rhystic",
+        name: "Rhystic Study",
+        type_line: "Enchantment",
+        oracle_text: "Whenever an opponent casts a spell, you may draw a card unless that player pays {1}.",
+      };
+
+      vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
+      vi.stubGlobal("MediaStream", FakeMediaStream as unknown as typeof MediaStream);
+      vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url.includes("/api/tabletop/r-stab/scan-bundle")) {
+            return new Promise<Response>((res) => {
+              resolveBundle = res;
+            });
+          }
+          if (url.includes("/api/tabletop/r-stab/resolve-scan")) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  best: { card: solRing, rulings: [], score: 1 },
+                  matches: [{ card: solRing, rulings: [], score: 1 }],
+                }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              ),
+            );
+          }
+          if (url.includes("/api/tabletop/r-stab?")) {
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({ id: "r-stab", format: "commander", starting_life: 40, seat_count: 2, ice_servers: [] }),
+                { status: 200, headers: { "content-type": "application/json" } },
+              ),
+            );
+          }
+          return Promise.resolve(new Response("[]", { status: 200, headers: { "content-type": "application/json" } }));
+        }),
+      );
+
+      // Build a room where Peer 2 provides remote audio through RTCPeerConnection ontrack.
+      const pcs: { ontrack?: ((ev: { streams: MediaStream[]; track: MediaStreamTrack }) => void) | null }[] = [];
+      class MockPc {
+        signalingState = "stable";
+        iceConnectionState = "connected";
+        localDescription = null;
+        onicecandidate = null;
+        ontrack: ((ev: { streams: MediaStream[]; track: MediaStreamTrack }) => void) | null = null;
+        oniceconnectionstatechange = null;
+        onnegotiationneeded = null;
+        constructor() {
+          pcs.push(this);
+        }
+        getSenders() {
+          return [];
+        }
+        addTrack() {
+          return {};
+        }
+        removeTrack() {}
+        async setRemoteDescription() {}
+        async setLocalDescription() {}
+        async createOffer() {
+          return { type: "offer", sdp: "v=0" };
+        }
+        async createAnswer() {
+          return { type: "answer", sdp: "v=0" };
+        }
+        async addIceCandidate() {}
+        close() {}
+      }
+      vi.stubGlobal("RTCPeerConnection", MockPc as unknown as typeof RTCPeerConnection);
+
+      const stabRoom = (turn = 1, active = true): RoomView => ({
+        id: "r-stab",
+        format: "commander",
+        starting_life: 40,
+        active_seat: 0,
+        turn,
+        spotlight: [
+          {
+            id: "sp-hist",
+            seat: 1,
+            target_seat: 1,
+            actor_name: "Bob",
+            created_at_ms: 1,
+            card: oldSpotlight,
+            rulings: [],
+          },
+        ],
+        log: [],
+        peers: [
+          { peer_id: "p1", kind: "player", seat: 0, has_video: active, has_audio: false },
+          { peer_id: "p2", kind: "player", seat: 1, has_video: false, has_audio: true },
+        ],
+        seats: [
+          {
+            seat: 0,
+            claimed: true,
+            name: "Alice",
+            mode: "video",
+            life: 40,
+            poison: 0,
+            commander_tax: 0,
+            commander_damage: {},
+            eliminated: false,
+            camera_rotated: false,
+            markers: [],
+            commander_names: [],
+            color_identity: "",
+            has_deck: false,
+            library_count: 0,
+            hand_count: 0,
+            hand: [],
+            top_revealed: false,
+            command_zone: [],
+            battlefield: [],
+            graveyard: [],
+            exile: [],
+            mulligans: 0,
+            library_epoch: 0,
+            library_rev: 0,
+            video_peer_id: active ? "p1" : undefined,
+            video_seq: active ? 1 : 0,
+            phone_camera_connected: false,
+          },
+          {
+            seat: 1,
+            claimed: true,
+            name: "Bob",
+            mode: "video",
+            life: 40,
+            poison: 0,
+            commander_tax: 0,
+            commander_damage: {},
+            eliminated: false,
+            camera_rotated: false,
+            markers: [],
+            commander_names: [],
+            color_identity: "",
+            has_deck: false,
+            library_count: 0,
+            hand_count: 0,
+            top_revealed: false,
+            command_zone: [],
+            battlefield: [],
+            graveyard: [],
+            exile: [],
+            mulligans: 0,
+            audio_peer_id: "p2",
+            video_seq: 0,
+            phone_camera_connected: false,
+          },
+        ],
+      });
+
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+      startSession(client, null);
+      client.setQueryData(["me"], null);
+
+      const host = document.createElement("div");
+      document.body.append(host);
+      const root = createRoot(host);
+
+      await act(async () => {
+        root.render(
+          <QueryClientProvider client={client}>
+            <MemoryRouter initialEntries={["/play/tabletop/r-stab#key=k-stab"]}>
+              <Routes>
+                <Route path="/play/tabletop/:id" element={<TabletopRoom />} />
+              </Routes>
+            </MemoryRouter>
+          </QueryClientProvider>,
+        );
+        await new Promise((r) => setTimeout(r, 20));
+      });
+
+      await act(async () => {
+        sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "welcome", peer_id: "p1", seat: 0, seat_token: "tok-stab", ice_servers: [] }) });
+        sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", room: stabRoom(1, false) }) });
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      // Turn on local webcam.
+      const webcamBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Webcam");
+      expect(webcamBtn).toBeDefined();
+      await act(async () => {
+        webcamBtn!.click();
+        sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", room: stabRoom(1, true) }) });
+        await new Promise((r) => setTimeout(r, 20));
+      });
+
+      // Deliver remote audio track for peer p2.
+      const remoteAudStream = new FakeMediaStream([
+        { id: "aud-1", stop: vi.fn(), kind: "audio" } as unknown as MediaStreamTrack,
+      ]) as unknown as MediaStream;
+      await act(async () => {
+        for (const pc of pcs) {
+          pc.ontrack?.({ streams: [remoteAudStream], track: remoteAudStream.getAudioTracks()[0]! });
+        }
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      expect(videoSrcSets.length).toBe(1);
+      expect(playCalls.video).toBe(1);
+      expect(audioSrcSets.length).toBe(1);
+
+      // Search a card ("Sol Ring") so CardReader is showing an active inspection card distinct from spotlightHistory.
+      const searchInput = host.querySelector('.tt-side input[placeholder="Type card name…"]') as HTMLInputElement | null;
+      const findBtn = Array.from(host.querySelectorAll<HTMLButtonElement>(".tt-side button")).find((b) => b.textContent === "Find");
+      expect(searchInput).not.toBeNull();
+      expect(findBtn).toBeDefined();
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        setter?.call(searchInput!, "Sol Ring");
+        searchInput!.dispatchEvent(new Event("input", { bubbles: true }));
+        await Promise.resolve();
+      });
+      await act(async () => {
+        findBtn!.click();
+        await new Promise((r) => setTimeout(r, 15));
+      });
+      expect(host.querySelector(".tt-side")?.textContent).toContain("Sol Ring");
+
+      // Interact across controls that re-render TabletopRoomSession + SeatTile + MediaAudioPlayer.
+      const plus1 = host.querySelector('button[aria-label="Add 1 life to Alice"]') as HTMLButtonElement | null;
+      const rollBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Roll d20");
+      const passBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Pass turn");
+      const muteBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Mute audio");
+      expect(plus1).not.toBeNull();
+      expect(rollBtn).toBeDefined();
+      expect(passBtn).toBeDefined();
+      expect(muteBtn).toBeDefined();
+
+      await act(async () => {
+        plus1!.click();
+        rollBtn!.click();
+        passBtn!.click();
+        muteBtn!.click();
+        sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", room: stabRoom(2, true) }) });
+        await new Promise((r) => setTimeout(r, 15));
+      });
+
+      const unmuteBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Unmute");
+      expect(unmuteBtn).toBeDefined();
+      await act(async () => {
+        unmuteBtn!.click();
+        await Promise.resolve();
+      });
+
+      // Clicking video while Sol Ring is inspected keeps Sol Ring displayed (never flashes back to Rhystic Study).
+      const videoEl = host.querySelector("video.tt-video") as HTMLVideoElement | null;
+      const surfaceEl = host.querySelector(".tt-video-surface") as HTMLElement | null;
+      const hitEl = host.querySelector(".tt-video-hit") as HTMLElement | null;
+      expect(videoEl).not.toBeNull();
+      expect(surfaceEl).not.toBeNull();
+      expect(hitEl).not.toBeNull();
+
+      Object.defineProperty(videoEl!, "videoWidth", { configurable: true, get: () => 1280 });
+      Object.defineProperty(videoEl!, "videoHeight", { configurable: true, get: () => 720 });
+      surfaceEl!.getBoundingClientRect = () =>
+        ({ left: 0, top: 0, right: 640, bottom: 360, width: 640, height: 360, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+
+      await act(async () => {
+        hitEl!.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 320, clientY: 180 }));
+        await Promise.resolve();
+      });
+
+      const readerTextWhileScanning = host.querySelector(".tt-side")?.textContent ?? "";
+      expect(readerTextWhileScanning).toContain("Looking at clicked card…");
+      expect(host.querySelector(".tt-spot-card h3")?.textContent).toBe("Sol Ring");
+
+      // None of those clicks, state broadcasts, or mute toggles re-assigned video/audio srcObject or called video.play().
+      expect(videoSrcSets.length).toBe(1);
+      expect(playCalls.video).toBe(1);
+      expect(audioSrcSets.length).toBe(1);
+
+      resolveBundle(new Response("unavailable", { status: 503 }));
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 15));
+      });
+      await act(async () => root.unmount());
+      client.clear();
+    } finally {
+      if (prevSrcDesc) {
+        Object.defineProperty(HTMLMediaElement.prototype, "srcObject", prevSrcDesc);
+      } else {
+        delete (HTMLMediaElement.prototype as { srcObject?: unknown }).srcObject;
+      }
+    }
+  });
 });

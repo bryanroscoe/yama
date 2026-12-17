@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionBar, Button, CardImage, StatusPill } from "../components/ui";
 import { clientToVideoPoint, videoNormToTilePercent, type NormalizedVideoPoint } from "./coords";
 import { commanderDamageKey, commanderSlotsForNames } from "./session";
@@ -14,10 +14,16 @@ export interface MatPingDot {
 function MediaAudioPlayer({ stream, muted }: { stream: MediaStream | undefined; muted: boolean }) {
   const ref = useRef<HTMLAudioElement | null>(null);
   useEffect(() => {
-    if (ref.current) {
-      ref.current.srcObject = stream ?? null;
-      ref.current.muted = muted;
-      if (stream && !muted) void ref.current.play().catch(() => {});
+    const el = ref.current;
+    if (!el) return;
+    const nextStream = stream ?? null;
+    const streamChanged = el.srcObject !== nextStream;
+    if (streamChanged) {
+      el.srcObject = nextStream;
+    }
+    el.muted = muted;
+    if (nextStream && !muted && (streamChanged || el.paused)) {
+      void el.play?.()?.catch(() => {});
     }
   }, [stream, muted]);
   return <audio ref={ref} autoPlay playsInline />;
@@ -130,38 +136,51 @@ export function SeatTile({
   const showDigital = seat.mode === "digital" || (!showVideo && seat.has_deck);
   const fit = containFit ? "contain" : "cover";
 
+  const updateBoxSize = useCallback(() => {
+    const surface = surfaceRef.current;
+    const vid = videoRef.current;
+    if (!surface) return;
+    const r = surface.getBoundingClientRect();
+    const vw = vid?.videoWidth ?? 0;
+    const vh = vid?.videoHeight ?? 0;
+    setBoxSize((prev) =>
+      prev.width === r.width &&
+      prev.height === r.height &&
+      prev.videoWidth === vw &&
+      prev.videoHeight === vh
+        ? prev
+        : { width: r.width, height: r.height, videoWidth: vw, videoHeight: vh },
+    );
+  }, []);
+
   useEffect(() => {
-    const el = videoRef.current;
-    onVideoElement?.(videoMounted ? el : null);
-    if (!el) return;
-    el.srcObject = videoMounted ? (videoStream ?? null) : null;
-    if (videoMounted && videoStream) {
-      void el.play?.()?.catch(() => {});
-    }
+    onVideoElement?.(videoMounted ? videoRef.current : null);
     return () => {
       onVideoElement?.(null);
     };
-  }, [videoStream, videoMounted, onVideoElement]);
+  }, [videoMounted, onVideoElement]);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    const nextStream = videoMounted ? (videoStream ?? null) : null;
+    if (el.srcObject !== nextStream) {
+      el.srcObject = nextStream;
+      if (nextStream) {
+        void el.play?.()?.catch(() => {});
+      }
+    }
+  }, [videoStream, videoMounted]);
 
   useEffect(() => {
     if (!videoMounted) return;
     const surface = surfaceRef.current;
-    const vid = videoRef.current;
     if (!surface || typeof ResizeObserver === "undefined") return;
-    const update = () => {
-      const r = surface.getBoundingClientRect();
-      setBoxSize({
-        width: r.width,
-        height: r.height,
-        videoWidth: vid?.videoWidth ?? 0,
-        videoHeight: vid?.videoHeight ?? 0,
-      });
-    };
-    update();
-    const ro = new ResizeObserver(update);
+    updateBoxSize();
+    const ro = new ResizeObserver(updateBoxSize);
     ro.observe(surface);
     return () => ro.disconnect();
-  }, [videoStream, videoMounted]);
+  }, [videoStream, videoMounted, updateBoxSize]);
 
   const quadPoints =
     spotlightQuad && spotlightQuad.length === 4
@@ -442,14 +461,7 @@ export function SeatTile({
               autoPlay
               muted
               playsInline
-              onLoadedMetadata={() => {
-                const s = surfaceRef.current;
-                const v = videoRef.current;
-                if (s && v) {
-                  const r = s.getBoundingClientRect();
-                  setBoxSize({ width: r.width, height: r.height, videoWidth: v.videoWidth, videoHeight: v.videoHeight });
-                }
-              }}
+              onLoadedMetadata={updateBoxSize}
             />
 
             <div
