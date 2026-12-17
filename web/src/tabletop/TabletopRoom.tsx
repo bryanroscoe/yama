@@ -66,6 +66,7 @@ import {
 import "./tabletop.css";
 
 export const MAX_ROOM_RECONNECT_ATTEMPTS = 3;
+const SCANNING_PREVIEW_TEXT = "Looking at clicked card…";
 
 function formatLoadState(s: LoadState): string {
   if (s.kind === "preparing") return "Preparing card recognizer…";
@@ -166,6 +167,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
   const activeScanRef = useRef<{ selSeq: number; seat: number; sourceEpoch: number } | null>(null);
   const pendingAssistRef = useRef<Map<string, PendingAssist>>(new Map());
   const localVideoElRef = useRef<HTMLVideoElement | null>(null);
+  const handleOwnVideoElement = useCallback((el: HTMLVideoElement | null) => {
+    localVideoElRef.current = el;
+  }, []);
 
   const getSourceTracker = () => (sourceTrackerRef.current ??= createSeatSourceTracker());
 
@@ -223,6 +227,18 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
     pendingAssistRef.current.clear();
   }, []);
 
+  const clearTransientScanStatus = useCallback(() => {
+    setScanStatus((prev) => (prev && prev !== "Scanner ready" ? "" : prev));
+  }, []);
+
+  const clearTransientScanPreview = useCallback(() => {
+    clearTransientScanStatus();
+    setInspection((prev) => {
+      if (!prev || prev.previewText !== SCANNING_PREVIEW_TEXT) return prev;
+      return prev.card ? { ...prev, previewText: undefined } : null;
+    });
+  }, [clearTransientScanStatus]);
+
   const clearPrivateSeatState = useCallback(
     (opts?: { keepSeatDialogs?: boolean }) => {
       selectionSeqRef.current += 1;
@@ -230,10 +246,18 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
       clearPendingAssists();
       setScanning(false);
       setSearching(false);
+      clearTransientScanStatus();
       invalidateLibraryView({ type: "reset" });
       setZoneDialog((z) => (z?.zone === "library" ? null : z));
       setSearchResults([]);
-      setInspection((prev) => (prev?.isPrivate ? null : prev));
+      setInspection((prev) => {
+        if (!prev || prev.isPrivate) return null;
+        return prev.previewText === SCANNING_PREVIEW_TEXT
+          ? prev.card
+            ? { ...prev, previewText: undefined }
+            : null
+          : prev;
+      });
       if (!opts?.keepSeatDialogs) {
         setDeckOpen(false);
         setPhoneQrOpen(false);
@@ -241,22 +265,33 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
         setSettingsOpen(false);
       }
     },
-    [clearPendingAssists, invalidateLibraryView],
+    [clearPendingAssists, clearTransientScanStatus, invalidateLibraryView],
   );
 
-  const cancelSeatScans = useCallback((seatIdx: number) => {
-    for (const [reqId, pending] of [...pendingAssistRef.current.entries()]) {
-      if (pending.seat === seatIdx) {
-        clearTimeout(pending.timer);
-        pendingAssistRef.current.delete(reqId);
+  const cancelSeatScans = useCallback(
+    (seatIdx: number) => {
+      let canceledCurrent = false;
+      for (const [reqId, pending] of [...pendingAssistRef.current.entries()]) {
+        if (pending.seat === seatIdx) {
+          clearTimeout(pending.timer);
+          pendingAssistRef.current.delete(reqId);
+          if (selectionSeqRef.current === pending.selSeq) {
+            canceledCurrent = true;
+          }
+        }
       }
-    }
-    if (activeScanRef.current?.seat === seatIdx && selectionSeqRef.current === activeScanRef.current.selSeq) {
-      selectionSeqRef.current += 1;
-      activeScanRef.current = null;
-      setScanning(false);
-    }
-  }, []);
+      if (activeScanRef.current?.seat === seatIdx && selectionSeqRef.current === activeScanRef.current.selSeq) {
+        activeScanRef.current = null;
+        canceledCurrent = true;
+      }
+      if (canceledCurrent) {
+        selectionSeqRef.current += 1;
+        setScanning(false);
+        clearTransientScanPreview();
+      }
+    },
+    [clearTransientScanPreview],
+  );
 
   const bumpSeatSourceEpoch = useCallback(
     (seatIdx: number) => {
@@ -279,10 +314,11 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
       clearPendingAssists();
       setScanning(false);
       setSearching(false);
+      clearTransientScanStatus();
       setReaderOpen(true);
       setInspection(next);
     },
-    [clearPendingAssists],
+    [clearPendingAssists, clearTransientScanStatus],
   );
 
   const syncLocalMedia = useCallback(
@@ -482,6 +518,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           cancelSeatScans(seatIdx);
         }
         setScanning(false);
+        clearTransientScanPreview();
         remoteStreamsRef.current = {};
         setRemoteStreams({});
         const terminalErr = terminalWsCloseError(ev.code, ev.reason);
@@ -651,7 +688,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
               clearTimeout(pending.timer);
               pendingAssistRef.current.delete(reqId);
               if (selectionSeqRef.current === pending.selSeq) {
+                selectionSeqRef.current += 1;
                 setScanning(false);
+                clearTransientScanPreview();
               }
             }
           }
@@ -682,17 +721,52 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           clearTimeout(pending.timer);
           pendingAssistRef.current.delete(msg.req_id);
           if (!isAssistStillValid(pending, msg.from)) {
+            if (selectionSeqRef.current === pending.selSeq) {
+              selectionSeqRef.current += 1;
+              setScanning(false);
+              clearTransientScanPreview();
+            }
             return;
           }
-          setScanning(false);
           if (msg.result.candidates.length > 0) {
+            activeScanRef.current = {
+              selSeq: pending.selSeq,
+              seat: pending.seat,
+              sourceEpoch: pending.epoch,
+            };
             void resolveCandidates(pending.seat, msg.result.candidates, msg.result.quad ?? null, undefined, {
               selSeq: pending.selSeq,
               source: { peerId: pending.videoPeerId, videoSeq: pending.videoSeq, rotated: pending.rotated },
               checkValid: () => isAssistStillValid(pending, msg.from),
-            });
-          } else if (msg.result.error) {
-            setNotice(msg.result.error);
+            })
+              .catch((e) => {
+                if (isAssistStillValid(pending, msg.from)) {
+                  const errText = errorMessage(e);
+                  setNotice(errText);
+                  setInspection({ card: null, fromSeat: pending.seat, previewText: errText });
+                }
+              })
+              .finally(() => {
+                if (activeScanRef.current?.selSeq === pending.selSeq) {
+                  activeScanRef.current = null;
+                }
+                if (mountedRef.current && selectionSeqRef.current === pending.selSeq) {
+                  setScanning(false);
+                  clearTransientScanPreview();
+                }
+              });
+          } else {
+            setScanning(false);
+            if (msg.result.error) {
+              setNotice(msg.result.error);
+              setInspection({ card: null, fromSeat: pending.seat, previewText: msg.result.error });
+            } else {
+              setInspection({
+                card: null,
+                fromSeat: pending.seat,
+                previewText: "No clear card border found there — click directly over the artwork or type a card name above.",
+              });
+            }
           }
         } else if (msg.type === "assist_scan") {
           const vid = localVideoElRef.current;
@@ -747,7 +821,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
       rtc.close();
       loader.dispose();
     };
-  }, [id, roomInfo, loadError, shareKey, reconnectNonce, loader, resolveCandidates, sendWs, clearPendingAssists, clearPrivateSeatState, cancelSeatScans, bumpSeatSourceEpoch, isAssistStillValid, commitLibCache, invalidateLibraryView, stopAllLocalMedia]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, roomInfo, loadError, shareKey, reconnectNonce, loader, resolveCandidates, sendWs, clearPendingAssists, clearPrivateSeatState, clearTransientScanPreview, cancelSeatScans, bumpSeatSourceEpoch, isAssistStillValid, commitLibCache, invalidateLibraryView, stopAllLocalMedia]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Stop local webcam / mic tracks cleanly and invalidate pending capture prompts on unmount.
   useEffect(() => {
@@ -868,15 +942,26 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
       }
 
       setScanning(true);
-      setInspection({ card: null, fromSeat: seatIdx, previewText: "Looking at clicked card…" });
+      setInspection((prev) => ({
+        card: prev?.card ?? null,
+        rulings: prev?.rulings,
+        fromSeat: prev?.card ? prev.fromSeat : seatIdx,
+        isPrivate: prev?.isPrivate,
+        quad: null,
+        source: null,
+        previewText: SCANNING_PREVIEW_TEXT,
+      }));
+      let awaitingAssist = false;
       try {
         const rec = await loader.ensureLoaded((ls) => {
           if (mountedRef.current && selectionSeqRef.current === selSeq) {
             setScanStatus(formatLoadState(ls));
           }
         });
+        if (mountedRef.current) {
+          setScanStatus("Scanner ready");
+        }
         if (!isClickSourceStillValid()) return;
-        setScanStatus("Scanner ready");
         const out = await identifyVideoClick(
           rec,
           videoEl,
@@ -907,7 +992,15 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
             }
           }
           const timer = setTimeout(() => {
-            pendingAssistRef.current.delete(reqId);
+            if (!pendingAssistRef.current.delete(reqId)) return;
+            if (mountedRef.current && selectionSeqRef.current === selSeq) {
+              setScanning(false);
+              setInspection({
+                card: null,
+                fromSeat: seatIdx,
+                previewText: "No clear card border found there — click directly over the artwork or type a card name above.",
+              });
+            }
           }, 8000);
           pendingAssistRef.current.set(reqId, {
             seat: seatIdx,
@@ -919,7 +1012,12 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
             selSeq,
             timer,
           });
-          sendWs({ type: "assist_scan", target_seat: seatIdx, req_id: reqId, norm_x: pt.dispX, norm_y: pt.dispY });
+          if (sendWs({ type: "assist_scan", target_seat: seatIdx, req_id: reqId, norm_x: pt.dispX, norm_y: pt.dispY })) {
+            awaitingAssist = true;
+            return;
+          }
+          clearTimeout(timer);
+          pendingAssistRef.current.delete(reqId);
         }
         setInspection({
           card: null,
@@ -934,12 +1032,13 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
         if (activeScanRef.current?.selSeq === selSeq) {
           activeScanRef.current = null;
         }
-        if (mountedRef.current && selectionSeqRef.current === selSeq) {
+        if (!awaitingAssist && mountedRef.current && selectionSeqRef.current === selSeq) {
           setScanning(false);
+          clearTransientScanPreview();
         }
       }
     },
-    [clearPendingAssists, loader, myPeerId, resolveCandidates, sendWs],
+    [clearPendingAssists, clearTransientScanPreview, loader, myPeerId, resolveCandidates, sendWs],
   );
 
   async function runTextSearch() {
@@ -949,6 +1048,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
     const selSeq = ++selectionSeqRef.current;
     clearPendingAssists();
     setScanning(false);
+    clearTransientScanPreview();
     const targetSeat = inspection?.fromSeat ?? mySeat;
     setSearching(true);
     try {
@@ -1165,7 +1265,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                   onToggleMode={() =>
                     sendWs({ type: "set_mode", mode: seat.mode === "digital" ? "video" : "digital" })
                   }
-                  onVideoElement={isMine ? (el) => { localVideoElRef.current = el; } : undefined}
+                  onVideoElement={isMine ? handleOwnVideoElement : undefined}
                   onOpenDeckPicker={() => setDeckOpen(true)}
                   onRemoveMarker={(mid) => sendWs({ type: "marker_remove", id: mid })}
                   onSelectCard={(card, opts) => inspectManualCard({ card, fromSeat: seat.seat, isPrivate: opts?.isPrivate })}

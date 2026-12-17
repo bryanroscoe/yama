@@ -10,6 +10,7 @@ import {
   Dialog,
   ErrorText,
   Field,
+  Loading,
   Pips,
   Segmented,
 } from "../components/ui";
@@ -181,6 +182,8 @@ export function LoadDeckDialog({
 
         {tab === "mine" && signedIn && (
           <div className="tt-deck-list">
+            {myDecks.isPending && <Loading small quiet>Loading your decks…</Loading>}
+            <ErrorText small error={myDecks.error} />
             {(myDecks.data ?? []).map((d) => (
               <Button
                 key={d.id}
@@ -205,6 +208,8 @@ export function LoadDeckDialog({
               <input value={preconSearch} onChange={(e) => setPreconSearch(e.target.value)} placeholder="Precon or commander…" />
             </Field>
             <div className="tt-deck-list">
+              {precons.isPending && <Loading small quiet>Loading precons…</Loading>}
+              <ErrorText small error={precons.error} />
               {filteredPrecons.map((p) => (
                 <Button key={p.id} className="tt-deck-choice" disabled={busy} onClick={() => void pick({ precon_id: p.id })}>
                   <span className="tt-deck-meta">

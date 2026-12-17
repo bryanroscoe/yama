@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { api, errorMessage, type DeckSummary } from "../api";
 import { useMe } from "../auth";
@@ -10,6 +10,7 @@ import {
   CardThumb,
   ErrorText,
   Field,
+  Loading,
   PageHeader,
   Pips,
   Segmented,
@@ -32,7 +33,8 @@ export function TabletopHome() {
   const location = useLocation();
   const navState = (location.state as HomeLocationState | null) ?? null;
 
-  const [playerName, setPlayerName] = useState("");
+  const [playerName, setPlayerName] = useState(() => me.data?.display_name ?? "");
+  const seededNameRef = useRef(Boolean(me.data?.display_name));
   const [format, setFormat] = useState<FormatChoice>("commander");
   const [mode, setMode] = useState<SeatMode>(navState?.startDeckId ? "digital" : "video");
   const [sourceKind, setSourceKind] = useState<DeckSourceKind>(navState?.startDeckId ? "mine" : signedIn ? "mine" : "none");
@@ -46,10 +48,11 @@ export function TabletopHome() {
   const [createError, setCreateError] = useState("");
 
   useEffect(() => {
-    if (me.data?.display_name && !playerName) {
-      setPlayerName(me.data.display_name);
+    if (!seededNameRef.current && me.data?.display_name) {
+      seededNameRef.current = true;
+      setPlayerName((prev) => prev || me.data!.display_name!);
     }
-  }, [me.data?.display_name, playerName]);
+  }, [me.data?.display_name]);
 
   useEffect(() => {
     if (navState?.startDeckId) {
@@ -211,6 +214,8 @@ export function TabletopHome() {
 
           {sourceKind === "mine" && signedIn && (
             <div className="tt-deck-list" role="group" aria-label="Choose one of your decks">
+              {myDecks.isPending && <Loading small quiet>Loading your decks…</Loading>}
+              <ErrorText small error={myDecks.error} />
               {(myDecks.data ?? []).map((d) => {
                 const active = selectedDeckId === d.id;
                 return (
@@ -252,6 +257,8 @@ export function TabletopHome() {
                 />
               </Field>
               <div className="tt-deck-list" role="group" aria-label="Choose a precon">
+                {precons.isPending && <Loading small quiet>Loading precons…</Loading>}
+                <ErrorText small error={precons.error} />
                 {filteredPrecons.map((p) => {
                   const active = selectedPreconId === p.id;
                   return (
