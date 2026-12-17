@@ -111,6 +111,7 @@ impl DeckSource {
 #[derive(Debug, Clone)]
 pub struct LoadedSeatDeck {
     pub deck_owner_id: Option<String>,
+    pub deck_is_private: bool,
     pub deck_id: Option<String>,
     pub deck_version_id: Option<String>,
     pub deck_name: String,
@@ -177,7 +178,7 @@ pub async fn load_deck_for_seat(
     src: &DeckSource,
     is_commander_format: bool,
 ) -> AppResult<LoadedSeatDeck> {
-    let (deck_owner_id, deck_id, deck_version_id, mut deck_name, deck_cards, precon_identity, unknown) =
+    let (deck_owner_id, deck_is_private, deck_id, deck_version_id, mut deck_name, deck_cards, precon_identity, unknown) =
         if let Some(did) = src.deck_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             #[derive(sqlx::FromRow)]
             struct DeckMeta {
@@ -196,7 +197,8 @@ pub async fn load_deck_for_seat(
             .await?
             .ok_or(AppError::NotFound("deck"))?;
             let is_owner = caller_user_id == Some(meta.owner_id.as_str());
-            if !is_owner && (meta.visibility != "public" || meta.archived != 0 || meta.taken_down_at.is_some()) {
+            let is_private = meta.visibility != "public" || meta.archived != 0 || meta.taken_down_at.is_some();
+            if !is_owner && is_private {
                 return Err(AppError::NotFound("deck"));
             }
             let vid = match src.version_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -216,7 +218,7 @@ pub async fn load_deck_for_seat(
                     .ok_or_else(|| AppError::bad("That deck doesn't have a saved card list yet."))?,
             };
             let cards = crate::decks::load_version_cards(pool, &vid).await?;
-            (Some(meta.owner_id), Some(did.to_string()), Some(vid), meta.name, cards, None, Vec::new())
+            (Some(meta.owner_id), is_private, Some(did.to_string()), Some(vid), meta.name, cards, None, Vec::new())
         } else if let Some(pid) = src.precon_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             let (name, identity, raw_cards): (String, String, String) =
                 sqlx::query_as("SELECT name, color_identity, cards FROM precons WHERE id = ?")
@@ -245,7 +247,7 @@ pub async fn load_deck_for_seat(
                     })
                 })
                 .collect();
-            (caller_user_id.map(str::to_string), Some(format!("precon:{pid}")), None, name, cards, Some(identity), Vec::new())
+            (caller_user_id.map(str::to_string), false, Some(format!("precon:{pid}")), None, name, cards, Some(identity), Vec::new())
         } else if let Some(raw) = src.raw_list.as_deref().filter(|s| !s.trim().is_empty()) {
             if raw.len() > MAX_RAW_LIST_BYTES {
                 return Err(AppError::bad("That deck list is too large."));
@@ -258,7 +260,7 @@ pub async fn load_deck_for_seat(
                 .map(|s| clean_short_text(s, 80))
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "Pasted deck".into());
-            (caller_user_id.map(str::to_string), None, None, label, parsed.cards, None, parsed.unknown)
+            (caller_user_id.map(str::to_string), caller_user_id.is_some(), None, None, label, parsed.cards, None, parsed.unknown)
         } else {
             return Err(AppError::bad("Choose a deck, precon, or paste a list."));
         };
@@ -302,7 +304,7 @@ pub async fn load_deck_for_seat(
     }
 
     let commander_names: Vec<String> = commanders.iter().map(|c| c.name.clone()).collect();
-    let lead = commanders.first().or_else(|| main.first());
+    let lead = commanders.first();
     let commander_art = lead.and_then(|c| c.image_art_crop.clone().or_else(|| c.image_normal.clone()));
     let commander_artist = lead.and_then(|c| c.artist.clone());
     let color_identity = precon_identity.unwrap_or_else(|| {
@@ -315,6 +317,7 @@ pub async fn load_deck_for_seat(
 
     Ok(LoadedSeatDeck {
         deck_owner_id,
+        deck_is_private,
         deck_id,
         deck_version_id,
         deck_name,

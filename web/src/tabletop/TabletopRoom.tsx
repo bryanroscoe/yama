@@ -129,6 +129,7 @@ export function TabletopRoom() {
   const mountedRef = useRef(true);
   const roomRef = useRef<RoomView | null>(null);
   const mySeatRef = useRef<number | null>(mySeat);
+  const seatTokenRef = useRef(seatToken);
   const remoteStreamsRef = useRef<Record<string, MediaStream>>({});
   const peekCardsRef = useRef<CardInstance[]>(peekCards);
   const libraryCardsRef = useRef<CardInstance[]>(libraryCards);
@@ -144,6 +145,7 @@ export function TabletopRoom() {
 
   roomRef.current = room;
   mySeatRef.current = mySeat;
+  seatTokenRef.current = seatToken;
   peekCardsRef.current = peekCards;
   libraryCardsRef.current = libraryCards;
   libraryQueryRef.current = libraryQuery;
@@ -308,11 +310,14 @@ export function TabletopRoom() {
         return true;
       };
       if (!stillValid()) return;
+      const ownSeatToken =
+        mySeatRef.current === seatIdx && seatTokenRef.current ? seatTokenRef.current : undefined;
       const res = await api<ResolveScanRes>(`/api/tabletop/${encodeURIComponent(id)}/resolve-scan`, {
         method: "POST",
         json: {
           key: shareKey,
           seat: seatIdx,
+          ...(ownSeatToken ? { seat_token: ownSeatToken } : {}),
           candidates,
         },
       });
@@ -753,9 +758,18 @@ export function TabletopRoom() {
     const targetSeat = inspection?.fromSeat ?? mySeat;
     setSearching(true);
     try {
+      const ownSeatToken =
+        targetSeat !== null && mySeatRef.current === targetSeat && seatTokenRef.current
+          ? seatTokenRef.current
+          : undefined;
       const res = await api<ResolveScanRes>(`/api/tabletop/${encodeURIComponent(id)}/resolve-scan`, {
         method: "POST",
-        json: { key: shareKey, seat: targetSeat, query: q },
+        json: {
+          key: shareKey,
+          seat: targetSeat,
+          ...(ownSeatToken ? { seat_token: ownSeatToken } : {}),
+          query: q,
+        },
       });
       if (!mountedRef.current || searchSeqRef.current !== searchSeq || selectionSeqRef.current !== selSeq) return;
       setSearchResults(res.matches);

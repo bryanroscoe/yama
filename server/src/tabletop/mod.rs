@@ -444,9 +444,14 @@ async fn create_room(
         let next_id = &mut room.next_instance_id;
         let seat0 = &mut room.seats[0];
         let deck_name = deck.deck_name.clone();
+        let hide_title = deck.deck_is_private;
         seat0.load_deck(deck, mode, next_id);
         let who = seat0.name.clone();
-        room.push_log(format!("{who} opened table with {deck_name}"));
+        if hide_title {
+            room.push_log(format!("{who} opened table with a deck"));
+        } else {
+            room.push_log(format!("{who} opened table with {deck_name}"));
+        }
     } else {
         let who = room.seats[0].name.clone();
         room.push_log(format!("{who} opened the table"));
@@ -609,9 +614,14 @@ async fn load_deck(
         seat.user_id = user.as_ref().map(|u| u.id.clone());
     }
     let mode = req.mode.unwrap_or(seat.mode);
+    let hide_title = deck.deck_is_private;
     seat.load_deck(deck, mode, next_id);
     let who = seat.name.clone();
-    room.push_log(format!("{who} loaded {deck_name}"));
+    if hide_title {
+        room.push_log(format!("{who} loaded a deck"));
+    } else {
+        room.push_log(format!("{who} loaded {deck_name}"));
+    }
     room.touch();
     room.broadcast_state();
 
@@ -666,6 +676,8 @@ struct ResolveScanReq {
     #[serde(default)]
     seat: Option<usize>,
     #[serde(default)]
+    seat_token: String,
+    #[serde(default)]
     candidates: Vec<ScanCandidate>,
     #[serde(default)]
     query: Option<String>,
@@ -695,9 +707,10 @@ async fn resolve_scan(
         if !room.has_access(user.as_ref().map(|u| u.id.as_str()), &req.key) {
             return Err(AppError::Forbidden("That room link isn't right or has expired.".into()));
         }
+        let caller_uid = user.as_ref().map(|u| u.id.as_str());
         req.seat
             .and_then(|s| room.seats.get(s))
-            .filter(|s| !s.private_oracles.is_empty())
+            .filter(|s| s.can_use_deck_prior(caller_uid, &req.seat_token))
             .map(|s| s.private_oracles.clone())
     };
 

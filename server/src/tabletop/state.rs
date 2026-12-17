@@ -272,6 +272,7 @@ pub struct SeatState {
     pub last_effective_video_key: Option<(String, u64, bool)>,
     pub markers: Vec<MatMarker>,
     pub deck_owner_id: Option<String>,
+    pub deck_is_private: bool,
     pub deck_id: Option<String>,
     pub deck_version_id: Option<String>,
     pub deck_name: Option<String>,
@@ -312,6 +313,7 @@ impl SeatState {
             last_effective_video_key: None,
             markers: Vec::new(),
             deck_owner_id: None,
+            deck_is_private: false,
             deck_id: None,
             deck_version_id: None,
             deck_name: None,
@@ -336,6 +338,7 @@ impl SeatState {
     pub fn clear_deck(&mut self) {
         self.mode = SeatMode::Video;
         self.deck_owner_id = None;
+        self.deck_is_private = false;
         self.deck_id = None;
         self.deck_version_id = None;
         self.deck_name = None;
@@ -364,6 +367,7 @@ impl SeatState {
     pub fn load_deck(&mut self, deck: LoadedSeatDeck, mode: SeatMode, next_id: &mut u64) {
         self.clear_deck();
         self.deck_owner_id = deck.deck_owner_id;
+        self.deck_is_private = deck.deck_is_private;
         self.deck_id = deck.deck_id;
         self.deck_version_id = deck.deck_version_id;
         self.deck_name = Some(deck.deck_name);
@@ -539,8 +543,24 @@ impl SeatState {
                 .is_some_and(|p| p.peer_id == peer_id)
     }
 
+    /// Authorize using this seat's loaded decklist prior when disambiguating `/resolve-scan`.
+    pub fn can_use_deck_prior(&self, caller_user_id: Option<&str>, req_seat_token: &str) -> bool {
+        if !self.claimed || self.private_oracles.is_empty() {
+            return false;
+        }
+        if req_seat_token.is_empty() || self.seat_token != req_seat_token {
+            return false;
+        }
+        if self.deck_is_private {
+            return self.deck_owner_id.is_some()
+                && caller_user_id == self.deck_owner_id.as_deref();
+        }
+        true
+    }
+
     pub fn view_for(&self, viewer_seat: Option<usize>, peers: &[PeerConn]) -> SeatView {
         let is_owner = viewer_seat == Some(self.seat);
+        let hide_deck_meta = self.deck_is_private && !is_owner;
         let audio_peer = peers.iter().find(|p| matches!(p.role, PeerRole::Player { seat: Some(s) } if s == self.seat && p.has_audio));
         let phone_camera_connected = peers.iter().any(|p| matches!(p.role, PeerRole::Camera { seat } if seat == self.seat));
 
@@ -578,9 +598,9 @@ impl SeatState {
             eliminated: self.eliminated,
             camera_rotated: self.camera_rotated,
             markers: self.markers.clone(),
-            deck_id: self.deck_id.clone(),
-            deck_version_id: self.deck_version_id.clone(),
-            deck_name: self.deck_name.clone(),
+            deck_id: if hide_deck_meta { None } else { self.deck_id.clone() },
+            deck_version_id: if hide_deck_meta { None } else { self.deck_version_id.clone() },
+            deck_name: if hide_deck_meta { None } else { self.deck_name.clone() },
             commander_names: self.commander_names.clone(),
             commander_art: self.commander_art.clone(),
             commander_artist: self.commander_artist.clone(),

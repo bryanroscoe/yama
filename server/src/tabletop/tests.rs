@@ -264,6 +264,97 @@ async fn resolve_scan_prefers_seat_deck_without_leaking_decklist() {
     let (best_q, list_q) = resolve_scan(&pool, Some(&seat_oracles), &[], Some("Bolt")).await.unwrap();
     assert_eq!(best_q.unwrap().card.name, "Lightning Bolt");
     assert_eq!(list_q.len(), 1);
+
+    // HTTP /resolve-scan only applies private deck priors when authorized by the seat owner.
+    let st = state_with(config(), pool.clone()).await;
+    let http_app = crate::routes::app(st.clone());
+    let (alice, alice_tok) = user(&pool, "alice-prior@example.com").await;
+    let (_, bob_tok) = user(&pool, "bob-prior@example.com").await;
+    let alice_priv_deck = crate::decks::create_deck_with_cards(
+        &pool,
+        &alice,
+        "Secret Storm",
+        Some("private"),
+        vec![crate::decks::DeckCard { oracle_id: "o-mine".into(), name: "Lightning Bolt".into(), qty: 4, board: crate::decks::Board::Main }],
+    )
+    .await
+    .unwrap();
+    let (status, created) = send(
+        &http_app,
+        Method::POST,
+        "/api/tabletop",
+        Some(&alice_tok),
+        Some(json!({ "format": "constructed", "deck_id": alice_priv_deck })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let room_id = created["id"].as_str().unwrap();
+    let key = created["share_key"].as_str().unwrap();
+    let seat_token = created["seat_token"].as_str().unwrap();
+
+    // Opponent/spectator RoomView must not leak private deck metadata or deck title in logs.
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let opp_view = rooms.get(room_id).unwrap().view_for(Some(1));
+        assert!(opp_view.seats[0].deck_id.is_none());
+        assert!(opp_view.seats[0].deck_version_id.is_none());
+        assert!(opp_view.seats[0].deck_name.is_none());
+        let json_opp = serde_json::to_string(&opp_view).unwrap();
+        assert!(!json_opp.contains("Secret Storm"));
+        assert!(!json_opp.contains(&alice_priv_deck));
+    }
+
+    let tie_candidates = json!([
+        { "scryfall_id": "sid-other", "name": "Lightning Strike", "score": 0.68 },
+        { "scryfall_id": "sid-mine-1", "name": "Lightning Bolt", "score": 0.62 }
+    ]);
+    // 1. Spectator without token gets deck-independent ordering ("o-other").
+    let (st_spec, res_spec) = send(
+        &http_app,
+        Method::POST,
+        &format!("/api/tabletop/{room_id}/resolve-scan"),
+        None,
+        Some(json!({ "key": key, "seat": 0, "candidates": tie_candidates })),
+    )
+    .await;
+    assert_eq!(st_spec, StatusCode::OK, "{res_spec}");
+    assert_eq!(res_spec["best"]["card"]["oracle_id"], "o-other");
+
+    // 2. Signed-in opponent without owner auth/token gets deck-independent ordering ("o-other").
+    let (st_bob, res_bob) = send(
+        &http_app,
+        Method::POST,
+        &format!("/api/tabletop/{room_id}/resolve-scan"),
+        Some(&bob_tok),
+        Some(json!({ "key": key, "seat": 0, "seat_token": seat_token, "candidates": tie_candidates })),
+    )
+    .await;
+    assert_eq!(st_bob, StatusCode::OK, "{res_bob}");
+    assert_eq!(res_bob["best"]["card"]["oracle_id"], "o-other");
+
+    // 3. Unauthenticated caller even with stolen seat_token gets deck-independent ordering ("o-other").
+    let (st_anon_tok, res_anon_tok) = send(
+        &http_app,
+        Method::POST,
+        &format!("/api/tabletop/{room_id}/resolve-scan"),
+        None,
+        Some(json!({ "key": key, "seat": 0, "seat_token": seat_token, "candidates": tie_candidates })),
+    )
+    .await;
+    assert_eq!(st_anon_tok, StatusCode::OK, "{res_anon_tok}");
+    assert_eq!(res_anon_tok["best"]["card"]["oracle_id"], "o-other");
+
+    // 4. Seat owner Alice with her auth token and seat_token receives her private deck prior ("o-mine").
+    let (st_own, res_own) = send(
+        &http_app,
+        Method::POST,
+        &format!("/api/tabletop/{room_id}/resolve-scan"),
+        Some(&alice_tok),
+        Some(json!({ "key": key, "seat": 0, "seat_token": seat_token, "candidates": tie_candidates })),
+    )
+    .await;
+    assert_eq!(st_own, StatusCode::OK, "{res_own}");
+    assert_eq!(res_own["best"]["card"]["oracle_id"], "o-mine");
 }
 
 #[tokio::test]
