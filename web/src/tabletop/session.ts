@@ -639,12 +639,6 @@ export function reconcileLibraryCacheWithState(
     return { cache, refreshSearch: null };
   }
 
-  const invalidatedByState =
-    seatChanged ||
-    epochChanged ||
-    (cache.peekCards.length > 0 && !keepPeek) ||
-    (hasSearchMeta && !keepSearch);
-
   return {
     cache: {
       ...cache,
@@ -655,7 +649,7 @@ export function reconcileLibraryCacheWithState(
       query: cache.query,
       serverTag: nextServerTag,
       predictedRev: shouldRefreshSearch ? null : nextPredictedRev,
-      mutationSeq: invalidatedByState ? (cache.mutationSeq ?? 0) + 1 : (cache.mutationSeq ?? 0),
+      mutationSeq: seatChanged ? (cache.mutationSeq ?? 0) + 1 : (cache.mutationSeq ?? 0),
     },
     refreshSearch: shouldRefreshSearch ? cache.query : null,
   };

@@ -206,6 +206,7 @@ export type ServerWsMsg =
       seat: number | null;
       seat_token: string | null;
       cam_token: string | null;
+      min_state_seq?: number;
       ice_servers?: RTCIceServer[];
     }
   | {
@@ -213,8 +214,9 @@ export type ServerWsMsg =
       seat: number | null;
       seat_token?: string;
       cam_token?: string;
+      min_state_seq?: number;
     }
-  | { type: "state"; room: RoomView }
+  | { type: "state"; state_seq?: number; room: RoomView }
   | { type: "mat_ping"; seat: number; x: number; y: number; from: string; name: string }
   | { type: "rtc_sdp"; from: string; description: RTCSessionDescriptionInit }
   | { type: "rtc_ice"; from: string; candidate: RTCIceCandidateInit }

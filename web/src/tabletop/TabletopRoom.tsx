@@ -154,6 +154,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
   const roomRef = useRef<RoomView | null>(null);
   const mySeatRef = useRef<number | null>(mySeat);
   const seatTokenRef = useRef(seatToken);
+  const camTokenRef = useRef(camToken);
+  const minStateSeqRef = useRef<number | null>(null);
+  const pendingClaimGraceRef = useRef(0);
   const remoteStreamsRef = useRef<Record<string, MediaStream>>({});
   const libCacheRef = useRef<LibraryViewCache>(emptyLibraryCache());
   const selectionSeqRef = useRef(0);
@@ -169,6 +172,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
   roomRef.current = room;
   mySeatRef.current = mySeat;
   seatTokenRef.current = seatToken;
+  camTokenRef.current = camToken;
 
   const loader = useMemo(
     () =>
@@ -325,12 +329,13 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
       .then((info) => {
         if (!alive) return;
         setRoomInfo(info);
+        const currentSeat = mySeatRef.current;
         saveRoomSession(id, {
           key: shareKey,
           accountId: accountIdRef.current,
-          seat: mySeatRef.current ?? undefined,
-          seatToken: seatToken || undefined,
-          camToken: camToken || undefined,
+          seat: currentSeat ?? undefined,
+          seatToken: currentSeat !== null ? (seatTokenRef.current || undefined) : undefined,
+          camToken: currentSeat !== null ? (camTokenRef.current || undefined) : undefined,
         });
       })
       .catch((e) => {
@@ -437,11 +442,16 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
     const connect = () => {
       if (!alive) return;
       const latestSess = loadRoomSession(id, accountIdRef.current);
+      const reconnectSeat = latestSess?.seat ?? mySeatRef.current;
+      const reconnectSeatToken =
+        reconnectSeat !== null && reconnectSeat !== undefined
+          ? (latestSess?.seatToken ?? (seatTokenRef.current || undefined))
+          : undefined;
       const url = tabletopWsUrl(id, {
         role: "player",
         key: shareKey,
-        seat: latestSess?.seat ?? mySeatRef.current,
-        seat_token: latestSess?.seatToken ?? seatToken,
+        seat: reconnectSeat,
+        seat_token: reconnectSeatToken,
       });
       const ws = new WebSocket(url);
       wsRef.current = ws;
@@ -460,6 +470,8 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
         if (!alive) return;
         clearTimeout(retryTimer);
         clearPendingAssists();
+        minStateSeqRef.current = null;
+        pendingClaimGraceRef.current = 0;
         libCacheRef.current = {
           ...libCacheRef.current,
           mutationSeq: (libCacheRef.current.mutationSeq ?? 0) + 1,
@@ -512,6 +524,8 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
         if (msg.type === "welcome") {
           failedAttempts = 0;
           retryMs = 1000;
+          minStateSeqRef.current = typeof msg.min_state_seq === "number" ? msg.min_state_seq : null;
+          pendingClaimGraceRef.current = 0;
           setMyPeerId(msg.peer_id);
           rtc.configure(msg.peer_id, Array.isArray(msg.ice_servers) ? msg.ice_servers : roomInfo.ice_servers);
           void rtc.setLocalTracks({ video: videoTrackRef.current, audio: audioTrackRef.current });
@@ -522,17 +536,22 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
             if (prevSeat !== null && msg.seat !== prevSeat) {
               clearPrivateSeatState({ keepSeatDialogs: true });
             }
+            const nextSeatToken = msg.seat_token ?? latestSess?.seatToken ?? seatTokenRef.current;
+            const nextCamToken = msg.cam_token ?? latestSess?.camToken ?? camTokenRef.current;
+            seatTokenRef.current = nextSeatToken;
+            camTokenRef.current = nextCamToken;
             if (msg.seat_token) setSeatToken(msg.seat_token);
             if (msg.cam_token) setCamToken(msg.cam_token);
             saveRoomSession(id, {
               key: shareKey,
               accountId: accountIdRef.current,
               seat: msg.seat,
-              seatToken: msg.seat_token ?? latestSess?.seatToken,
-              camToken: msg.cam_token ?? latestSess?.camToken,
+              seatToken: nextSeatToken || undefined,
+              camToken: nextCamToken || undefined,
             });
           } else {
             seatTokenRef.current = "";
+            camTokenRef.current = "";
             setMySeat(null);
             setSeatToken("");
             setCamToken("");
@@ -545,10 +564,14 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           }
         } else if (msg.type === "credentials") {
           const prevSeat = mySeatRef.current;
+          minStateSeqRef.current = typeof msg.min_state_seq === "number" ? msg.min_state_seq : null;
+          pendingClaimGraceRef.current = msg.seat !== null && msg.min_state_seq === undefined ? 1 : 0;
           mySeatRef.current = msg.seat;
           setMySeat(msg.seat);
-          const nextSeatToken = msg.seat_token ?? "";
-          const nextCamToken = msg.cam_token ?? "";
+          const nextSeatToken = msg.seat !== null ? (msg.seat_token ?? "") : "";
+          const nextCamToken = msg.seat !== null ? (msg.cam_token ?? "") : "";
+          seatTokenRef.current = nextSeatToken;
+          camTokenRef.current = nextCamToken;
           setSeatToken(nextSeatToken);
           setCamToken(nextCamToken);
           if (msg.seat === null) {
@@ -565,6 +588,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
             camToken: nextCamToken || undefined,
           });
         } else if (msg.type === "state") {
+          if (typeof msg.state_seq === "number" && minStateSeqRef.current !== null && msg.state_seq < minStateSeqRef.current) {
+            return;
+          }
           roomRef.current = msg.room;
           setRoom(msg.room);
           const ownSeatIdx = mySeatRef.current;
@@ -573,18 +599,28 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
             !!ownSeat &&
             ownSeat.claimed &&
             (ownSeat.hand !== undefined || ownSeat.library_epoch !== undefined || ownSeat.library_rev !== undefined);
+          if (isConfirmedSeatOwner) {
+            pendingClaimGraceRef.current = 0;
+          }
           if (ownSeatIdx !== null && !isConfirmedSeatOwner) {
-            mySeatRef.current = null;
-            seatTokenRef.current = "";
-            setMySeat(null);
-            setSeatToken("");
-            setCamToken("");
-            stopAllLocalMedia();
-            clearPrivateSeatState();
-            saveRoomSession(id, {
-              key: shareKey,
-              accountId: accountIdRef.current,
-            });
+            if (msg.state_seq === undefined && pendingClaimGraceRef.current > 0) {
+              pendingClaimGraceRef.current -= 1;
+              setZoneDialog((z) => (z?.zone === "library" ? null : z));
+              setInspection((prev) => (prev?.isPrivate ? null : prev));
+            } else {
+              mySeatRef.current = null;
+              seatTokenRef.current = "";
+              camTokenRef.current = "";
+              setMySeat(null);
+              setSeatToken("");
+              setCamToken("");
+              stopAllLocalMedia();
+              clearPrivateSeatState();
+              saveRoomSession(id, {
+                key: shareKey,
+                accountId: accountIdRef.current,
+              });
+            }
           } else {
             const reconciled = reconcileLibraryCacheWithState(libCacheRef.current, isConfirmedSeatOwner ? ownSeat : undefined);
             if (reconciled.cache !== libCacheRef.current || reconciled.refreshSearch) {
@@ -970,6 +1006,8 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           <Button
             variant="primary"
             onClick={() => {
+              minStateSeqRef.current = null;
+              pendingClaimGraceRef.current = 0;
               clearPrivateSeatState();
               roomRef.current = null;
               setRoom(null);
@@ -1451,7 +1489,18 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
         onLeaveSeat={() => {
           stopAllLocalMedia();
           clearPrivateSeatState();
-          sendWs({ type: "leave_seat" });
+          if (sendWs({ type: "leave_seat" })) {
+            mySeatRef.current = null;
+            seatTokenRef.current = "";
+            camTokenRef.current = "";
+            setMySeat(null);
+            setSeatToken("");
+            setCamToken("");
+            saveRoomSession(id, {
+              key: shareKey,
+              accountId: accountIdRef.current,
+            });
+          }
         }}
         onSaveFinishedGame={null}
         onClose={() => setSettingsOpen(false)}

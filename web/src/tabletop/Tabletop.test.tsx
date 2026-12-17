@@ -1364,6 +1364,7 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     startSession(client, null);
     client.setQueryData(["me"], null);
+    saveRoomSession("r-edge", { key: "k-edge", accountId: null, seat: 0, seatToken: "tok-initial" });
 
     const host = document.createElement("div");
     document.body.append(host);
@@ -1591,6 +1592,26 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     );
     expect(acceptedOverlapR2.libraryCards.map((c) => c.id)).toEqual([11]);
 
+    // 1c. Shuffle -> Scry 1 -> state(epoch bumped) -> peek_result must preserve the fresh peek result.
+    const shuf = applyLibraryMutationToCache(acceptedOverlapR2, { type: "shuffle" }).cache;
+    const scryPostShuf = issueLibraryRequest(shuf, "peek");
+    const reconciledPostShuf = reconcileLibraryCacheWithState(scryPostShuf.cache, {
+      seat: 0,
+      has_deck: true,
+      library_epoch: 2,
+      library_rev: 3,
+    }).cache;
+    const peekAfterShuf = receiveLibraryResult(
+      reconciledPostShuf,
+      "peek",
+      0,
+      [{ id: 12, card: libOther, is_token: false }],
+      2,
+      3,
+      scryPostShuf.reqId,
+    );
+    expect(peekAfterShuf.peekCards.map((c) => c.id)).toEqual([12]);
+
     // 2. End-to-end TabletopRoom UI: token move -> peek, private inspection + spectator fallback, terminal manual reconnect.
     const sockets: MockWsInstance[] = [];
     class FakeWebSocket {
@@ -1715,6 +1736,7 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     startSession(client, null);
     client.setQueryData(["me"], null);
+    saveRoomSession("r-edge", { key: "k-edge", accountId: null, seat: 0, seatToken: "tok-initial" });
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
@@ -1815,17 +1837,68 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     });
     expect(host.querySelector(".tt-side")?.textContent).toContain("Lightning Bolt");
 
-    // Reclaim seat, put private hand card on screen, then disconnect terminally (4000) and verify Try reconnecting.
+    // Automatic reconnect while seatless must NOT resend the previously cleared seatToken (`tok-initial`).
     await act(async () => {
-      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "credentials", seat: 0, seat_token: "tok-edge-2", cam_token: "cam-2" }) });
-      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", room: makeEdgeRoom(true) }) });
+      sockets[0]!.onclose?.({ code: 1006, reason: "" });
+      await new Promise((r) => setTimeout(r, 1200));
+    });
+    expect(sockets.length).toBeGreaterThanOrEqual(2);
+    expect(sockets[1]!.url).not.toContain("tok-initial");
+    expect(sockets[1]!.url).not.toContain("seat_token=");
+    expect(sockets[1]!.url).not.toContain("&seat=");
+
+    // Reclaim seat with stale pre-claim snapshot fencing (`min_state_seq`), put private hand card on screen,
+    // then disconnect terminally (4000) and verify Try reconnecting.
+    await act(async () => {
+      sockets[1]!.onmessage?.({ data: JSON.stringify({ type: "welcome", peer_id: "p2", seat: null, seat_token: null, cam_token: null, min_state_seq: 4, ice_servers: [] }) });
+      sockets[1]!.onmessage?.({ data: JSON.stringify({ type: "credentials", seat: 0, seat_token: "tok-edge-2", cam_token: "cam-2", min_state_seq: 5 }) });
+      // Stale pre-claim spectator snapshot (`state_seq: 4 < min_state_seq: 5`) must not revoke Seat 0.
+      sockets[1]!.onmessage?.({ data: JSON.stringify({ type: "state", state_seq: 4, room: makeEdgeRoom(false) }) });
+      sockets[1]!.onmessage?.({ data: JSON.stringify({ type: "state", state_seq: 5, room: makeEdgeRoom(true) }) });
       await new Promise((r) => setTimeout(r, 10));
     });
     expect(host.textContent).toContain("Private Hand Card");
+    expect(loadRoomSession("r-edge", null)?.seatToken).toBe("tok-edge-2");
+
+    // Shuffle -> Scry 1 -> state(epoch=2, rev=4) -> peek_result must keep the fresh peek card visible.
+    const deckButtons2 = Array.from(host.querySelectorAll("button")).filter((b) => b.textContent === "Deck");
+    await act(async () => {
+      deckButtons2[deckButtons2.length - 1]!.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    const shufBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Shuffle");
+    const scryBtn2 = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Scry 1");
+    await act(async () => {
+      shufBtn!.click();
+      scryBtn2!.click();
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    const peekCmd2 = sockets[1]!.sent
+      .map((raw) => JSON.parse(raw) as { type: string; req_id?: number })
+      .reverse()
+      .find((m) => m.type === "peek_top");
+    expect(peekCmd2?.req_id).toBeTypeOf("number");
+    const shufRoom = makeEdgeRoom(true);
+    shufRoom.seats[0]!.library_epoch = 2;
+    shufRoom.seats[0]!.library_rev = 4;
+    await act(async () => {
+      sockets[1]!.onmessage?.({ data: JSON.stringify({ type: "state", state_seq: 6, room: shufRoom }) });
+      sockets[1]!.onmessage?.({
+        data: JSON.stringify({
+          type: "peek_result",
+          req_id: peekCmd2!.req_id,
+          cards: [{ id: 12, card: libOther, is_token: false }],
+          library_epoch: 2,
+          library_rev: 4,
+        }),
+      });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(host.textContent).toContain("Followup Library Card");
 
     deferRoomInfo = true;
     await act(async () => {
-      sockets[0]!.onclose?.({ code: 4000, reason: "room expired" });
+      sockets[1]!.onclose?.({ code: 4000, reason: "room expired" });
       await new Promise((r) => setTimeout(r, 10));
     });
     const retryBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Try reconnecting");
@@ -1910,6 +1983,7 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     startSession(client, null);
     client.setQueryData(["me"], null);
+    saveRoomSession("r-edge", { key: "k-edge", accountId: null, seat: 0, seatToken: "tok-initial" });
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);

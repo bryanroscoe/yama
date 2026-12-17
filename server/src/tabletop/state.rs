@@ -1137,6 +1137,7 @@ impl Room {
 
     fn serialize_and_send_state(&mut self) -> usize {
         self.broadcast_serializations += 1;
+        let state_seq = self.broadcast_serializations;
         let mut by_viewer: HashMap<Option<usize>, Arc<String>> = HashMap::new();
         let mut unique_bytes = 0usize;
         let mut fanout_bytes = 0usize;
@@ -1151,6 +1152,7 @@ impl Room {
                 .or_insert_with(|| {
                     let s = serde_json::json!({
                         "type": "state",
+                        "state_seq": state_seq,
                         "room": self.view_for(viewer_seat),
                     })
                     .to_string();

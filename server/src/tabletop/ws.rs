@@ -240,7 +240,13 @@ fn send_to_peer(room: &Room, target_id: &str, msg: String) {
 }
 
 fn demote_seat_players(room: &mut Room, target_seat: usize, skip_peer_id: Option<&str>) {
-    let cleared = serde_json::json!({ "type": "credentials", "seat": null }).to_string();
+    let min_state_seq = room.broadcast_serializations + 1;
+    let cleared = serde_json::json!({
+        "type": "credentials",
+        "seat": null,
+        "min_state_seq": min_state_seq,
+    })
+    .to_string();
     for p in &mut room.peers {
         if skip_peer_id == Some(p.peer_id.as_str()) {
             continue;
@@ -259,7 +265,13 @@ fn demote_seat_players(room: &mut Room, target_seat: usize, skip_peer_id: Option
 }
 
 pub(super) fn demote_unauthorized_seat_players(room: &mut Room, target_seat: usize) {
-    let cleared = serde_json::json!({ "type": "credentials", "seat": null }).to_string();
+    let min_state_seq = room.broadcast_serializations + 1;
+    let cleared = serde_json::json!({
+        "type": "credentials",
+        "seat": null,
+        "min_state_seq": min_state_seq,
+    })
+    .to_string();
     for p in &mut room.peers {
         let allowed = room
             .seats
@@ -432,6 +444,7 @@ pub async fn run_socket(
                                 PeerRole::Camera { seat } => Some((Some(seat), None, None)),
                             };
 
+                            let min_state_seq = room.broadcast_serializations + 1;
                             let welcome = serde_json::json!({
                                 "type": "welcome",
                                 "peer_id": peer_id,
@@ -439,6 +452,7 @@ pub async fn run_socket(
                                 "seat": credentials.as_ref().and_then(|c| c.0),
                                 "seat_token": credentials.as_ref().and_then(|c| c.1.as_ref()),
                                 "cam_token": credentials.as_ref().and_then(|c| c.2.as_ref()),
+                                "min_state_seq": min_state_seq,
                                 "ice_servers": ice_servers,
                             })
                             .to_string();
@@ -798,7 +812,11 @@ async fn handle_command(
             room.ensure_active_seat_claimed();
             if let Some(peer) = room.peers.iter_mut().find(|p| p.peer_id == peer_id) {
                 peer.role = PeerRole::Player { seat: Some(idx) };
+                if let Some(ref stx) = peer.state_tx {
+                    let _ = stx.send(None);
+                }
             }
+            let min_state_seq = room.broadcast_serializations + 1;
             send_to_peer(
                 room,
                 peer_id,
@@ -807,6 +825,7 @@ async fn handle_command(
                     "seat": idx,
                     "seat_token": seat_token,
                     "cam_token": cam_token,
+                    "min_state_seq": min_state_seq,
                 })
                 .to_string(),
             );
@@ -884,6 +903,7 @@ async fn handle_command(
                 "This phone camera session ended. Scan the seat's QR code again to reconnect.",
                 &mut kicked_cams,
             );
+            let min_state_seq = room.broadcast_serializations + 1;
             send_to_peer(
                 room,
                 peer_id,
@@ -892,6 +912,7 @@ async fn handle_command(
                     "seat": s,
                     "seat_token": seat_token,
                     "cam_token": cam_token,
+                    "min_state_seq": min_state_seq,
                 })
                 .to_string(),
             );

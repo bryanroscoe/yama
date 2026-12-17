@@ -653,6 +653,7 @@ async fn websocket_commands_handle_seating_webrtc_relay_tokens_and_sandbox() {
         state_tx: None,
         queued_bytes: Default::default(),
     });
+    let (p2_stx, p2_srx) = tokio::sync::watch::channel(Some(Arc::new(r#"{"type":"state","state_seq":0}"#.to_string())));
     room.peers.push(PeerConn {
         peer_id: "p2".into(),
         user_id: None,
@@ -662,7 +663,7 @@ async fn websocket_commands_handle_seating_webrtc_relay_tokens_and_sandbox() {
         has_audio: false,
         video_seq: 0,
         tx: tx1.clone(),
-        state_tx: None,
+        state_tx: Some(p2_stx),
         queued_bytes: Default::default(),
     });
     room.peers.push(PeerConn {
@@ -679,11 +680,21 @@ async fn websocket_commands_handle_seating_webrtc_relay_tokens_and_sandbox() {
     });
     hub.rooms.lock().unwrap().insert("r-ws".into(), room);
 
-    // Spectator p2 claims Seat 2 -> receives private credentials.
+    // Spectator p2 claims Seat 2 -> receives private credentials with min_state_seq matching the new state broadcast.
     handle_text(&hub, &pool, "r-ws", "p2", &tx1, r#"{"type":"claim_seat","name":"Sam"}"#).await;
     let cred_msg = rx1.try_recv().unwrap();
-    assert!(cred_msg.contains(r#""type":"credentials""#));
-    assert!(cred_msg.contains(r#""seat":1"#));
+    let cred_json: serde_json::Value = serde_json::from_str(&cred_msg).unwrap();
+    assert_eq!(cred_json["type"], "credentials");
+    assert_eq!(cred_json["seat"], 1);
+    let min_seq = cred_json["min_state_seq"].as_u64().expect("min_state_seq on credentials");
+    let pushed_state: serde_json::Value = p2_srx
+        .borrow()
+        .as_ref()
+        .map(|s| serde_json::from_str(s).unwrap())
+        .expect("fresh state broadcast after claim");
+    assert_eq!(pushed_state["type"], "state");
+    assert!(pushed_state["state_seq"].as_u64().unwrap() >= min_seq);
+    assert!(pushed_state["room"]["seats"][1]["hand"].is_array());
     // Drain broadcast state messages.
     while rx0.try_recv().is_ok() {}
     while rx1.try_recv().is_ok() {}
