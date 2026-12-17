@@ -203,6 +203,6 @@ export function applyLibraryMutationToCache(
       libraryCards: [],
       query: clearQuery ? "" : cache.query,
     },
-    refreshSearch: !clearQuery && action.type === "shuffle" && q ? cache.query : null,
+    refreshSearch: !clearQuery && (action.type === "shuffle" || action.type === "draw") && q ? cache.query : null,
   };
 }

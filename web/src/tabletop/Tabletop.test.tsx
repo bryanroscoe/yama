@@ -331,6 +331,20 @@ describe("Tabletop UI and session links", () => {
       artist: null,
     };
 
+    const bfCard = {
+      id: 55,
+      card: commanderCard,
+      is_token: false,
+      x: 0.5,
+      y: 0.5,
+      tapped: false,
+      face_down: false,
+      hidden: false,
+      transformed: false,
+      counters: 0,
+      note: null,
+    };
+
     const bfSeat: SeatView = {
       seat: 0,
       claimed: true,
@@ -350,21 +364,7 @@ describe("Tabletop UI and session links", () => {
       hand_count: 7,
       top_revealed: false,
       command_zone: [],
-      battlefield: [
-        {
-          id: 55,
-          card: commanderCard,
-          is_token: false,
-          x: 0.5,
-          y: 0.5,
-          tapped: false,
-          face_down: false,
-          hidden: false,
-          transformed: false,
-          counters: 0,
-          note: null,
-        },
-      ],
+      battlefield: [bfCard],
       graveyard: [],
       exile: [],
       mulligans: 0,
@@ -409,9 +409,106 @@ describe("Tabletop UI and session links", () => {
     );
     expect(bfHtml).toContain("Remove counter from Atraxa, Praetors&#x27; Voice");
     expect(bfHtml).toContain("Add counter to Atraxa, Praetors&#x27; Voice");
+    expect(bfHtml).toContain("Turn Atraxa, Praetors&#x27; Voice face down");
+    expect(bfHtml).toContain("Put Atraxa, Praetors&#x27; Voice on top of library");
+    expect(bfHtml).toContain("Put Atraxa, Praetors&#x27; Voice on bottom of library");
     expect(bfHtml).toContain("Exile Atraxa, Praetors&#x27; Voice");
     expect(bfHtml).toContain("Move Atraxa, Praetors&#x27; Voice to command zone");
     expect(bfHtml).toContain("Return Atraxa, Praetors&#x27; Voice to hand");
+
+    const faceDownOwnerSeat: SeatView = {
+      ...bfSeat,
+      battlefield: [{ ...bfCard, face_down: true, hidden: false }],
+    };
+    const faceDownOwnerHtml = renderWithRouter(
+      <SeatTile
+        seat={faceDownOwnerSeat}
+        isCommander
+        isMine
+        isActive
+        canClaim={false}
+        hasAudio={false}
+        audioStream={undefined}
+        videoStream={undefined}
+        isMuted={false}
+        spotlightQuad={null}
+        ping={undefined}
+        onToggleMute={() => {}}
+        onClaim={() => {}}
+        onLifeDelta={() => {}}
+        onCounterDelta={() => {}}
+        onVideoClick={() => {}}
+        onOpenPhoneQr={() => {}}
+        onToggleWebcam={() => {}}
+        webcamOn={false}
+        onToggleRotate={() => {}}
+        onToggleMode={() => {}}
+        onOpenDeckPicker={() => {}}
+        onRemoveMarker={() => {}}
+        onSelectCard={() => {}}
+        onTapCard={() => {}}
+        onCardCounter={() => {}}
+        onMoveCard={() => {}}
+        onFlipCard={() => {}}
+        onDraw={() => {}}
+        onUntapAll={() => {}}
+        onOpenZone={() => {}}
+        onOpenTokenDialog={() => {}}
+      />,
+    );
+    expect(faceDownOwnerHtml).toContain("Turn Atraxa, Praetors&#x27; Voice face up");
+    expect(faceDownOwnerHtml).toContain("(face down)");
+
+    const faceDownOppSeat: SeatView = {
+      ...bfSeat,
+      commander_names: [],
+      battlefield: [
+        {
+          ...bfCard,
+          face_down: true,
+          hidden: true,
+          card: { ...commanderCard, oracle_id: "", name: "Face-down card" },
+        },
+      ],
+    };
+    const faceDownOppHtml = renderWithRouter(
+      <SeatTile
+        seat={faceDownOppSeat}
+        isCommander
+        isMine={false}
+        isActive
+        canClaim={false}
+        hasAudio={false}
+        audioStream={undefined}
+        videoStream={undefined}
+        isMuted={false}
+        spotlightQuad={null}
+        ping={undefined}
+        onToggleMute={() => {}}
+        onClaim={() => {}}
+        onLifeDelta={() => {}}
+        onCounterDelta={() => {}}
+        onVideoClick={() => {}}
+        onOpenPhoneQr={() => {}}
+        onToggleWebcam={() => {}}
+        webcamOn={false}
+        onToggleRotate={() => {}}
+        onToggleMode={() => {}}
+        onOpenDeckPicker={() => {}}
+        onRemoveMarker={() => {}}
+        onSelectCard={() => {}}
+        onTapCard={() => {}}
+        onCardCounter={() => {}}
+        onMoveCard={() => {}}
+        onFlipCard={() => {}}
+        onDraw={() => {}}
+        onUntapAll={() => {}}
+        onOpenZone={() => {}}
+        onOpenTokenDialog={() => {}}
+      />,
+    );
+    expect(faceDownOppHtml).toContain("Face-down card");
+    expect(faceDownOppHtml).not.toContain("Atraxa, Praetors&#x27; Voice");
 
     const gyHtml = renderWithRouter(
       <ZoneDialog
@@ -452,6 +549,7 @@ describe("Tabletop UI and session links", () => {
       />,
     );
     expect(libHtml).toContain("Scry 1");
+    expect(libHtml).toContain("Face down");
     expect(libHtml).toContain("Top");
     expect(libHtml).toContain("Bottom");
 

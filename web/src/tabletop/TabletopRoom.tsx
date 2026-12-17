@@ -919,9 +919,9 @@ export function TabletopRoom() {
                   onSelectCard={(card) => inspectManualCard({ card, fromSeat: seat.seat })}
                   onTapCard={(instanceId, tapped) => sendWs({ type: "tap_card", instance_id: instanceId, tapped })}
                   onCardCounter={(instanceId, delta) => sendWs({ type: "card_counter", instance_id: instanceId, delta })}
-                  onMoveCard={(instanceId, from, to) => {
-                    sendWs({ type: "move_card", instance_id: instanceId, from, to });
-                    invalidateLibraryView({ type: "move_card", instanceId, from, to });
+                  onMoveCard={(instanceId, from, to, toBottom = false) => {
+                    sendWs({ type: "move_card", instance_id: instanceId, from, to, to_bottom: toBottom });
+                    invalidateLibraryView({ type: "move_card", instanceId, from, to, toBottom });
                   }}
                   onFlipCard={(bf: BattlefieldCardView, field: "face_down" | "transformed") =>
                     sendWs({
@@ -1014,6 +1014,21 @@ export function TabletopRoom() {
                       </Button>
                       <Button
                         size="small"
+                        aria-label={`Play ${inst.card.name} face down`}
+                        onClick={() =>
+                          sendWs({
+                            type: "move_card",
+                            instance_id: inst.id,
+                            from: "hand",
+                            to: "battlefield",
+                            face_down: true,
+                          })
+                        }
+                      >
+                        Face down
+                      </Button>
+                      <Button
+                        size="small"
                         onClick={() => sendWs({ type: "move_card", instance_id: inst.id, from: "hand", to: "graveyard" })}
                       >
                         GY
@@ -1023,6 +1038,26 @@ export function TabletopRoom() {
                         onClick={() => sendWs({ type: "move_card", instance_id: inst.id, from: "hand", to: "exile" })}
                       >
                         Exile
+                      </Button>
+                      <Button
+                        size="small"
+                        aria-label={`Put ${inst.card.name} on top of library`}
+                        onClick={() => {
+                          sendWs({ type: "move_card", instance_id: inst.id, from: "hand", to: "library", to_bottom: false });
+                          invalidateLibraryView({ type: "move_card", instanceId: inst.id, from: "hand", to: "library", toBottom: false });
+                        }}
+                      >
+                        Top
+                      </Button>
+                      <Button
+                        size="small"
+                        aria-label={`Put ${inst.card.name} on bottom of library`}
+                        onClick={() => {
+                          sendWs({ type: "move_card", instance_id: inst.id, from: "hand", to: "library", to_bottom: true });
+                          invalidateLibraryView({ type: "move_card", instanceId: inst.id, from: "hand", to: "library", toBottom: true });
+                        }}
+                      >
+                        Bottom
                       </Button>
                       {room.format === "commander" && mySeatView.commander_names.includes(inst.card.name) && (
                         <Button
@@ -1162,9 +1197,20 @@ export function TabletopRoom() {
             sendWs({ type: "shuffle" });
             invalidateLibraryView({ type: "shuffle" });
           }}
+          onMill={(count) => {
+            sendWs({ type: "mill", count });
+            invalidateLibraryView({ type: "draw" });
+          }}
           onSelectCard={(card: CardSnap) => inspectManualCard({ card, fromSeat: activeSeatObj.seat })}
-          onMoveCard={(instanceId: number, from: ZoneName, to: ZoneName, toBottom = false) => {
-            sendWs({ type: "move_card", instance_id: instanceId, from, to, to_bottom: toBottom });
+          onMoveCard={(instanceId: number, from: ZoneName, to: ZoneName, toBottom = false, faceDown = false) => {
+            sendWs({
+              type: "move_card",
+              instance_id: instanceId,
+              from,
+              to,
+              to_bottom: toBottom,
+              ...(faceDown ? { face_down: true } : {}),
+            });
             invalidateLibraryView({ type: "move_card", instanceId, from, to, toBottom });
           }}
           onClose={() => setZoneDialog(null)}

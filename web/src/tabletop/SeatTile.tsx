@@ -83,7 +83,7 @@ export function SeatTile({
   onSelectCard: (card: CardSnap) => void;
   onTapCard: (cardId: number, tapped: boolean) => void;
   onCardCounter: (cardId: number, delta: number) => void;
-  onMoveCard: (cardId: number, from: ZoneName, to: ZoneName) => void;
+  onMoveCard: (cardId: number, from: ZoneName, to: ZoneName, toBottom?: boolean) => void;
   onFlipCard: (card: BattlefieldCardView, field: "face_down" | "transformed") => void;
   onDraw: (n: number) => void;
   onUntapAll: () => void;
@@ -421,9 +421,18 @@ export function SeatTile({
                     <div className="tt-bf-badges">
                       <span className="small dim">Cmd</span>
                       {isMine && (
-                        <Button size="small" onClick={() => onMoveCard(inst.id, "command", "battlefield")}>
-                          Cast
-                        </Button>
+                        <>
+                          <Button size="small" onClick={() => onMoveCard(inst.id, "command", "battlefield")}>
+                            Cast
+                          </Button>
+                          <Button
+                            size="small"
+                            aria-label={`Move ${inst.card.name} from command zone to hand`}
+                            onClick={() => onMoveCard(inst.id, "command", "hand")}
+                          >
+                            Hand
+                          </Button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -444,7 +453,11 @@ export function SeatTile({
                           if (isMine) onTapCard(bf.id, !bf.tapped);
                         }}
                       >
-                        <CardImage src={img} name={bf.hidden ? "Face-down card" : bf.card.name} className="tt-bf-img" />
+                        <CardImage
+                          src={img}
+                          name={bf.hidden ? "Face-down card" : bf.face_down ? `${bf.card.name} (face down)` : bf.card.name}
+                          className="tt-bf-img"
+                        />
                       </Button>
                       <div className="tt-bf-badges">
                         {bf.counters !== 0 && <span className="tt-counter-badge">{bf.counters > 0 ? `+${bf.counters}` : bf.counters}</span>}
@@ -455,12 +468,21 @@ export function SeatTile({
                           <>
                             <Button size="small" aria-label={`Remove counter from ${bf.card.name}`} onClick={() => onCardCounter(bf.id, -1)}>-</Button>
                             <Button size="small" aria-label={`Add counter to ${bf.card.name}`} onClick={() => onCardCounter(bf.id, 1)}>+</Button>
-                            {bf.card.back_image_normal && (
+                            <Button
+                              size="small"
+                              aria-label={bf.face_down ? `Turn ${bf.card.name} face up` : `Turn ${bf.card.name} face down`}
+                              onClick={() => onFlipCard(bf, "face_down")}
+                            >
+                              {bf.face_down ? "Face up" : "Face down"}
+                            </Button>
+                            {bf.card.back_image_normal && !bf.face_down && (
                               <Button size="small" aria-label={`Transform ${bf.card.name}`} onClick={() => onFlipCard(bf, "transformed")}>Flip</Button>
                             )}
                             <Button size="small" aria-label={`Return ${bf.card.name} to hand`} onClick={() => onMoveCard(bf.id, "battlefield", "hand")}>Hand</Button>
                             <Button size="small" aria-label={`Move ${bf.card.name} to graveyard`} onClick={() => onMoveCard(bf.id, "battlefield", "graveyard")}>GY</Button>
                             <Button size="small" aria-label={`Exile ${bf.card.name}`} onClick={() => onMoveCard(bf.id, "battlefield", "exile")}>Exile</Button>
+                            <Button size="small" aria-label={`Put ${bf.card.name} on top of library`} onClick={() => onMoveCard(bf.id, "battlefield", "library", false)}>Top</Button>
+                            <Button size="small" aria-label={`Put ${bf.card.name} on bottom of library`} onClick={() => onMoveCard(bf.id, "battlefield", "library", true)}>Bottom</Button>
                             {isCommander && seat.commander_names.includes(bf.card.name) && (
                               <Button size="small" aria-label={`Move ${bf.card.name} to command zone`} onClick={() => onMoveCard(bf.id, "battlefield", "command")}>Cmd</Button>
                             )}

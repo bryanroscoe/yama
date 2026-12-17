@@ -247,6 +247,7 @@ export function ZoneDialog({
   onLibrarySearch,
   onPeekTop,
   onShuffle,
+  onMill,
   onSelectCard,
   onMoveCard,
   onClose,
@@ -261,8 +262,9 @@ export function ZoneDialog({
   onLibrarySearch: (q: string) => void;
   onPeekTop: (n: number) => void;
   onShuffle: () => void;
+  onMill?: (count: number) => void;
   onSelectCard: (card: CardSnap) => void;
-  onMoveCard: (instanceId: number, from: ZoneName, to: ZoneName, toBottom?: boolean) => void;
+  onMoveCard: (instanceId: number, from: ZoneName, to: ZoneName, toBottom?: boolean, faceDown?: boolean) => void;
   onClose: () => void;
 }) {
   if (!open) return null;
@@ -277,6 +279,7 @@ export function ZoneDialog({
               <Button size="small" onClick={() => onPeekTop(3)}>Scry / Peek 3</Button>
               <Button size="small" onClick={() => onPeekTop(7)}>Peek 7</Button>
               <Button size="small" onClick={onShuffle}>Shuffle</Button>
+              {onMill && <Button size="small" onClick={() => onMill(1)}>Mill 1</Button>}
             </ActionBar>
             <Field label="Search your library">
               <input
@@ -297,6 +300,13 @@ export function ZoneDialog({
               {isMine && (
                 <div className="tt-row">
                   <Button size="small" onClick={() => onMoveCard(inst.id, zone, "battlefield")}>Play</Button>
+                  <Button
+                    size="small"
+                    aria-label={`Put ${inst.card.name} onto battlefield face down`}
+                    onClick={() => onMoveCard(inst.id, zone, "battlefield", false, true)}
+                  >
+                    Face down
+                  </Button>
                   <Button size="small" onClick={() => onMoveCard(inst.id, zone, "hand")}>Hand</Button>
                   {zone !== "graveyard" && (
                     <Button size="small" onClick={() => onMoveCard(inst.id, zone, "graveyard")}>GY</Button>
