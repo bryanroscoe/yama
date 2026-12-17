@@ -1,6 +1,12 @@
 // URL hash, invite parsing, library cache updates, and per-tab credential persistence for Tabletop rooms.
 import { API_BASE } from "../api";
+import { isNative } from "../native";
 import type { CardInstance, ZoneName } from "./types";
+
+/** The sideloaded Android app declares CAMERA only and omits RECORD_AUDIO (docs/mobile.md). */
+export function tabletopMicSupported(nativePlatform = isNative()): boolean {
+  return !nativePlatform;
+}
 
 export interface RoomSession {
   key: string;

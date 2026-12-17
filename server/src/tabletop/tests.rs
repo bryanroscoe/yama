@@ -213,6 +213,45 @@ async fn hidden_information_is_redacted_per_seat_and_face_down() {
         assert!(!serialized.contains("Force of Will"));
         assert!(!serialized.contains("Island"));
     }
+
+    // Repositioning an already face-down card on the battlefield without `face_down` keeps it face down
+    // and never logs its card name.
+    let hub = Arc::new(TabletopHub::default());
+    let (tx0, _rx0) = mpsc::channel(16);
+    room.peers.push(PeerConn {
+        peer_id: "p0".into(),
+        user_id: Some(room.host_user_id.clone().unwrap()),
+        display_name: "Alice".into(),
+        role: PeerRole::Player { seat: Some(0) },
+        has_video: false,
+        has_audio: false,
+        video_seq: 0,
+        tx: tx0.clone(),
+        state_tx: None,
+        queued_bytes: Default::default(),
+    });
+    hub.rooms.lock().unwrap().insert("r1".into(), room);
+    handle_text(
+        &hub,
+        &pool,
+        "r1",
+        "p0",
+        &tx0,
+        &json!({ "type": "move_card", "instance_id": inst_id, "from": "battlefield", "to": "battlefield", "x": 0.4, "y": 0.4 }).to_string(),
+    )
+    .await;
+    let room = hub.rooms.lock().unwrap().remove("r1").unwrap();
+    let moved = room.seats[0].battlefield.iter().find(|c| c.id == inst_id).unwrap();
+    assert!(moved.face_down);
+    assert!((moved.y - 0.4).abs() < 1e-6);
+    assert!(!room.log.iter().any(|l| l.text.contains("Force of Will")));
+    for viewer in [Some(1), None] {
+        let view = room.view_for(viewer);
+        assert!(view.seats[0].battlefield.iter().all(|bf| bf.hidden && bf.card == CardSnap::face_down_redacted()));
+        let serialized = serde_json::to_string(&view).unwrap();
+        assert!(!serialized.contains("Force of Will"));
+        assert!(!serialized.contains("Island"));
+    }
 }
 
 #[tokio::test]
@@ -355,6 +394,99 @@ async fn resolve_scan_prefers_seat_deck_without_leaking_decklist() {
     .await;
     assert_eq!(st_own, StatusCode::OK, "{res_own}");
     assert_eq!(res_own["best"]["card"]["oracle_id"], "o-mine");
+
+    // 5. WebSocket seat restoration enforces private-deck ownership and demotes unauthorized tabs on deck load.
+    let (st_g, g_created) = send(&http_app, Method::POST, "/api/tabletop", None, Some(json!({}))).await;
+    assert_eq!(st_g, StatusCode::OK, "{g_created}");
+    let gid = g_created["id"].as_str().unwrap().to_string();
+    let gkey = g_created["share_key"].as_str().unwrap().to_string();
+    let g_seat_tok = g_created["seat_token"].as_str().unwrap().to_string();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let ws_srv = tokio::spawn(async move { axum::serve(listener, http_app).await.unwrap() });
+    let http_client = reqwest::Client::new();
+
+    // Guest WebSocket initially holds Seat 0 before Alice loads her private deck.
+    let (_guest_ws, g_welcome) = connect_ws_and_read_welcome(
+        addr,
+        &format!("/api/tabletop/{gid}/ws?role=player&key={gkey}&seat=0&seat_token={g_seat_tok}"),
+    )
+    .await;
+    assert_eq!(g_welcome["seat"], 0);
+
+    // Alice loads her private deck into Seat 0 -> guest sibling tab is demoted to spectator (`seat: None`).
+    let load_res = http_client
+        .post(format!("http://{addr}/api/tabletop/{gid}/deck"))
+        .bearer_auth(&alice_tok)
+        .json(&json!({ "key": gkey, "seat": 0, "seat_token": g_seat_tok, "deck_id": alice_priv_deck, "mode": "digital" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(load_res.status(), StatusCode::OK);
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let p = &rooms.get(&gid).unwrap().peers[0];
+        assert!(matches!(p.role, PeerRole::Player { seat: None }));
+    }
+
+    // Reconnecting without auth or as Bob using Seat 0's seat_token downgrades to spectator; Alice restores Seat 0.
+    let (_anon_ws, anon_welcome) = connect_ws_and_read_welcome(
+        addr,
+        &format!("/api/tabletop/{gid}/ws?role=player&key={gkey}&seat=0&seat_token={g_seat_tok}"),
+    )
+    .await;
+    assert!(anon_welcome["seat"].is_null());
+    let (_bob_ws, bob_welcome) = connect_ws_and_read_welcome(
+        addr,
+        &format!("/api/tabletop/{gid}/ws?role=player&key={gkey}&seat=0&seat_token={g_seat_tok}&token={bob_tok}"),
+    )
+    .await;
+    assert!(bob_welcome["seat"].is_null());
+    let (_alice_ws, alice_welcome) = connect_ws_and_read_welcome(
+        addr,
+        &format!("/api/tabletop/{gid}/ws?role=player&key={gkey}&seat=0&seat_token={g_seat_tok}&token={alice_tok}"),
+    )
+    .await;
+    assert_eq!(alice_welcome["seat"], 0);
+    ws_srv.abort();
+    let _ = ws_srv.await;
+
+    // 6. shuffle_library re-mints library CardInstance IDs while preserving commander_ids for tucked commanders.
+    let mut seq_seat = super::state::SeatState::new(0, 40, true);
+    let mut next_id = 100u64;
+    let cmd_snap = super::cards::lookup_card_snap(&pool, "o-mine").await.unwrap();
+    let other_snap = super::cards::lookup_card_snap(&pool, "o-other").await.unwrap();
+    let mut deck_main = Vec::new();
+    for i in 0..8 {
+        deck_main.push(if i == 0 { cmd_snap.clone() } else { other_snap.clone() });
+    }
+    seq_seat.load_deck(
+        super::cards::LoadedSeatDeck {
+            deck_owner_id: None,
+            deck_is_private: false,
+            deck_id: None,
+            deck_version_id: None,
+            deck_name: "ShuffleCheck".into(),
+            commander_names: vec!["Lightning Bolt".into()],
+            commander_art: None,
+            commander_artist: None,
+            color_identity: "R".into(),
+            private_oracles: HashSet::new(),
+            commanders: vec![cmd_snap],
+            main: deck_main,
+            unknown: Vec::new(),
+        },
+        SeatMode::Digital,
+        &mut next_id,
+    );
+    let orig_cmd_id = seq_seat.command_zone[0].id;
+    seq_seat.move_card(orig_cmd_id, Zone::Command, Zone::Library, false, None, None, None).unwrap();
+    let lib_ids_before: Vec<u64> = seq_seat.library.iter().map(|c| c.id).collect();
+    seq_seat.shuffle_library(&mut next_id);
+    let lib_ids_after: Vec<u64> = seq_seat.library.iter().map(|c| c.id).collect();
+    assert!(lib_ids_before.iter().all(|id| !lib_ids_after.contains(id)));
+    assert!(!seq_seat.commander_ids.contains(&orig_cmd_id));
+    assert!(seq_seat.commander_ids.iter().any(|id| lib_ids_after.contains(id)));
 }
 
 #[tokio::test]

@@ -23,6 +23,7 @@ import {
   phoneCameraUrl,
   roomInviteUrl,
   saveRoomSession,
+  tabletopMicSupported,
   tabletopWsUrl,
   terminalWsCloseError,
   type LibraryMutationAction,
@@ -614,6 +615,7 @@ export function TabletopRoom() {
   }, [bumpSeatSourceEpoch, syncLocalMedia]);
 
   const toggleMic = useCallback(async () => {
+    if (!tabletopMicSupported()) return;
     setNotice("");
     if (audioTrackRef.current) {
       audioGenRef.current += 1;
@@ -865,7 +867,7 @@ export function TabletopRoom() {
               Join table
             </Button>
           )}
-          {mySeat !== null && (
+          {mySeat !== null && tabletopMicSupported() && (
             <Button size="small" variant={localMicOn ? "primary" : "secondary"} onClick={() => void toggleMic()}>
               {localMicOn ? "Mic on" : "Mic"}
             </Button>

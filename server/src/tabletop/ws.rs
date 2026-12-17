@@ -254,6 +254,26 @@ fn demote_seat_players(room: &mut Room, target_seat: usize, skip_peer_id: Option
     }
 }
 
+pub(super) fn demote_unauthorized_seat_players(room: &mut Room, target_seat: usize) {
+    let cleared = serde_json::json!({ "type": "credentials", "seat": null }).to_string();
+    for p in &mut room.peers {
+        let allowed = room
+            .seats
+            .get(target_seat)
+            .is_some_and(|st| st.can_hold_player_seat(p.user_id.as_deref()));
+        if matches!(p.role, PeerRole::Player { seat: Some(s) } if s == target_seat) && !allowed {
+            p.role = PeerRole::Player { seat: None };
+            p.has_video = false;
+            p.has_audio = false;
+            p.video_seq = 0;
+            if let Some(ref stx) = p.state_tx {
+                let _ = stx.send(None);
+            }
+            let _ = p.try_send_direct(cleared.clone());
+        }
+    }
+}
+
 fn eject_seat_cameras(room: &mut Room, target_seat: usize, reason: &str, ejected: &mut Vec<String>) {
     let notice = serde_json::json!({
         "type": "camera_stopped",
@@ -348,7 +368,7 @@ pub async fn run_socket(
                             } else {
                                 let resolved_seat = seat.and_then(|s| {
                                     room.seats.get_mut(s).and_then(|st| {
-                                        if st.claimed && !seat_token.is_empty() && st.seat_token == *seat_token {
+                                        if st.can_restore_player_session(user_id.as_deref(), seat_token) {
                                             if st.user_id.is_none()
                                                 && let Some(ref uid) = user_id
                                             {
@@ -360,6 +380,9 @@ pub async fn run_socket(
                                         }
                                     })
                                 });
+                                if let Some(s) = resolved_seat {
+                                    demote_unauthorized_seat_players(room, s);
+                                }
                                 Ok(PeerRole::Player { seat: resolved_seat })
                             }
                         }
@@ -1099,6 +1122,7 @@ async fn handle_command(
                 room.starting_life = life.clamp(1, 999);
             }
             let starting = room.starting_life;
+            let next_id = &mut room.next_instance_id;
             for seat in &mut room.seats {
                 seat.life = starting;
                 seat.poison = 0;
@@ -1137,7 +1161,7 @@ async fn handle_command(
                 }
                 if !pool_cards.is_empty() {
                     seat.library.extend(pool_cards);
-                    seat.shuffle_library();
+                    seat.shuffle_library(next_id);
                     seat.mulligans = 0;
                     seat.top_revealed = false;
                     seat.draw_n(7);
@@ -1170,8 +1194,9 @@ async fn handle_command(
         }
         ClientMsg::Mulligan => {
             let Some(s) = player_seat(room, peer_id) else { return };
+            let next_id = &mut room.next_instance_id;
             let Some(seat) = room.seats.get_mut(s) else { return };
-            seat.mulligan();
+            seat.mulligan(next_id);
             let who = seat.name.clone();
             let m = seat.mulligans;
             room.push_log(format!("{who} took a mulligan ({m})"));
@@ -1186,8 +1211,9 @@ async fn handle_command(
         }
         ClientMsg::Shuffle => {
             let Some(s) = player_seat(room, peer_id) else { return };
+            let next_id = &mut room.next_instance_id;
             let Some(seat) = room.seats.get_mut(s) else { return };
-            seat.shuffle_library();
+            seat.shuffle_library(next_id);
             let who = seat.name.clone();
             room.push_log(format!("{who} shuffled their library"));
             room.broadcast_state();
@@ -1239,15 +1265,16 @@ async fn handle_command(
         ClientMsg::MoveCard { instance_id, from, to, to_bottom, x, y, face_down } => {
             let Some(s) = player_seat(room, peer_id) else { return };
             let Some(seat) = room.seats.get_mut(s) else { return };
-            let Ok(snap) = seat.move_card(instance_id, from, to, to_bottom, x, y, face_down) else {
+            let Ok((snap, result_face_down)) = seat.move_card(instance_id, from, to, to_bottom, x, y, face_down) else {
                 return;
             };
             let who = seat.name.clone();
-            let hidden = face_down.unwrap_or(false) || (from == Zone::Library && to == Zone::Hand) || to == Zone::Library || to == Zone::Hand;
-            if to == Zone::Battlefield && !hidden {
-                room.push_log(format!("{who} played {}", snap.name));
-            } else if to == Zone::Battlefield && hidden {
-                room.push_log(format!("{who} put a card face down"));
+            if to == Zone::Battlefield && from != Zone::Battlefield {
+                if result_face_down {
+                    room.push_log(format!("{who} put a card face down"));
+                } else {
+                    room.push_log(format!("{who} played {}", snap.name));
+                }
             } else if to == Zone::Graveyard && from == Zone::Battlefield {
                 room.push_log(format!("{who} put {} into graveyard", snap.name));
             }

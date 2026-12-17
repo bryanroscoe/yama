@@ -2,7 +2,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
-import { applyLibraryMutationToCache, parseInviteInput, phoneCameraUrl, roomInviteUrl, tabletopWsUrl, terminalWsCloseError } from "./session";
+import {
+  applyLibraryMutationToCache,
+  parseInviteInput,
+  phoneCameraUrl,
+  roomInviteUrl,
+  tabletopMicSupported,
+  tabletopWsUrl,
+  terminalWsCloseError,
+} from "./session";
 import { TabletopHome } from "./TabletopHome";
 import { SeatTile } from "./SeatTile";
 import { ZoneDialog } from "./TabletopDialogs";
@@ -30,6 +38,8 @@ describe("Tabletop UI and session links", () => {
 
     const wsNative = tabletopWsUrl("room-42", { role: "player", key: "k-abc", seat: 0 }, "https://yama.ing");
     expect(wsNative).toBe("wss://yama.ing/api/tabletop/room-42/ws?role=player&key=k-abc&seat=0");
+    expect(tabletopMicSupported(true)).toBe(false);
+    expect(tabletopMicSupported(false)).toBe(true);
   });
 
   it("renders TabletopHome start and join flows", () => {

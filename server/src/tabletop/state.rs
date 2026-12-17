@@ -378,18 +378,21 @@ impl SeatState {
         self.private_oracles = deck.private_oracles;
         self.mode = mode;
 
-        for card in deck.commanders {
+        let mut commanders = deck.commanders;
+        shuffle_vec(&mut commanders);
+        for card in commanders {
             let id = *next_id;
             *next_id += 1;
             self.commander_ids.insert(id);
             self.command_zone.push(CardInstance { id, card, is_token: false });
         }
-        for card in deck.main {
+        let mut main = deck.main;
+        shuffle_vec(&mut main);
+        for card in main {
             let id = *next_id;
             *next_id += 1;
             self.library.push(CardInstance { id, card, is_token: false });
         }
-        shuffle_vec(&mut self.library);
         self.draw_n(7);
     }
 
@@ -401,16 +404,25 @@ impl SeatState {
         actual
     }
 
-    pub fn mulligan(&mut self) {
+    pub fn mulligan(&mut self, next_id: &mut u64) {
         let back: Vec<CardInstance> = self.hand.drain(..).collect();
         self.library.extend(back);
-        shuffle_vec(&mut self.library);
+        self.shuffle_library(next_id);
         self.draw_n(7);
         self.mulligans = self.mulligans.saturating_add(1);
     }
 
-    pub fn shuffle_library(&mut self) {
+    pub fn shuffle_library(&mut self, next_id: &mut u64) {
         shuffle_vec(&mut self.library);
+        for inst in &mut self.library {
+            let old_id = inst.id;
+            let new_id = *next_id;
+            *next_id += 1;
+            inst.id = new_id;
+            if self.commander_ids.remove(&old_id) {
+                self.commander_ids.insert(new_id);
+            }
+        }
     }
 
     pub fn untap_all(&mut self) {
@@ -437,7 +449,7 @@ impl SeatState {
         x: Option<f32>,
         y: Option<f32>,
         face_down: Option<bool>,
-    ) -> Result<CardSnap, &'static str> {
+    ) -> Result<(CardSnap, bool), &'static str> {
         let projected_bf = if from == Zone::Battlefield {
             self.battlefield.len().saturating_sub(1)
         } else {
@@ -480,9 +492,10 @@ impl SeatState {
 
         // Tokens cease to exist outside the battlefield.
         if inst.is_token && to != Zone::Battlefield {
-            return Ok(snap);
+            return Ok((snap, false));
         }
 
+        let mut result_face_down = false;
         match to {
             Zone::Library => {
                 if to_bottom {
@@ -498,6 +511,7 @@ impl SeatState {
             Zone::Battlefield => {
                 let next_face_down =
                     face_down.unwrap_or(if from == Zone::Battlefield { was_face_down } else { false });
+                result_face_down = next_face_down;
                 let idx = self.battlefield.len();
                 let default_x = 0.14 + ((idx % 6) as f32) * 0.14;
                 let is_land = !next_face_down && inst.card.type_line.to_ascii_lowercase().contains("land");
@@ -516,7 +530,7 @@ impl SeatState {
                 });
             }
         }
-        Ok(snap)
+        Ok((snap, result_face_down))
     }
 
     pub fn active_video_peer<'a>(&self, peers: &'a [PeerConn]) -> Option<&'a PeerConn> {
@@ -543,19 +557,35 @@ impl SeatState {
                 .is_some_and(|p| p.peer_id == peer_id)
     }
 
-    /// Authorize using this seat's loaded decklist prior when disambiguating `/resolve-scan`.
-    pub fn can_use_deck_prior(&self, caller_user_id: Option<&str>, req_seat_token: &str) -> bool {
-        if !self.claimed || self.private_oracles.is_empty() {
+    /// Check whether a caller/peer account is permitted to hold this seat (fencing private decks and bound seats).
+    pub fn can_hold_player_seat(&self, caller_user_id: Option<&str>) -> bool {
+        if !self.claimed {
             return false;
         }
-        if req_seat_token.is_empty() || self.seat_token != req_seat_token {
+        if self.deck_is_private
+            && (self.deck_owner_id.is_none() || caller_user_id != self.deck_owner_id.as_deref())
+        {
             return false;
         }
-        if self.deck_is_private {
-            return self.deck_owner_id.is_some()
-                && caller_user_id == self.deck_owner_id.as_deref();
+        if let Some(ref owner_uid) = self.user_id
+            && caller_user_id != Some(owner_uid.as_str())
+        {
+            return false;
         }
         true
+    }
+
+    /// Check whether a reconnecting WebSocket player can restore this seat via `seat_token`.
+    pub fn can_restore_player_session(&self, caller_user_id: Option<&str>, req_seat_token: &str) -> bool {
+        !req_seat_token.is_empty()
+            && self.seat_token == req_seat_token
+            && self.can_hold_player_seat(caller_user_id)
+    }
+
+    /// Authorize using this seat's loaded decklist prior when disambiguating `/resolve-scan`.
+    pub fn can_use_deck_prior(&self, caller_user_id: Option<&str>, req_seat_token: &str) -> bool {
+        !self.private_oracles.is_empty()
+            && self.can_restore_player_session(caller_user_id, req_seat_token)
     }
 
     pub fn view_for(&self, viewer_seat: Option<usize>, peers: &[PeerConn]) -> SeatView {

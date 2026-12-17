@@ -610,6 +610,11 @@ async fn load_deck(
     if !seat.claimed || seat.seat_token != req.seat_token {
         return Err(AppError::Forbidden("That seat is no longer held by this device.".into()));
     }
+    if let Some(ref existing_uid) = seat.user_id
+        && user.as_ref().map(|u| u.id.as_str()) != Some(existing_uid.as_str())
+    {
+        return Err(AppError::Forbidden("That seat belongs to another signed-in player.".into()));
+    }
     if seat.user_id.is_none() {
         seat.user_id = user.as_ref().map(|u| u.id.clone());
     }
@@ -622,6 +627,7 @@ async fn load_deck(
     } else {
         room.push_log(format!("{who} loaded {deck_name}"));
     }
+    ws::demote_unauthorized_seat_players(room, req.seat);
     room.touch();
     room.broadcast_state();
 
