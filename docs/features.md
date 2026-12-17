@@ -527,20 +527,12 @@ said instead of a switch that changed nothing.
   one-line cue when previewing Backs). The Silhouette cutting steps in Cutter (folded behind one
   disclosure) also cover blade depth 5–6 for thick card stock, peeling a sticky mat face-down away
   from cards so they stay flat, and Cameo 5 Alpha's Electrostatic Mat.
-- **Back skew gauges** (since 13 Dec 2026, after the same tool in Bryan's Card Maker app: on a
-  sheet turned over by hand the backs land a little turned and shifted, differently each time).
-  Layout → Backs, `Print skew gauges on the backs` (off by default, `backGauges`): the back pages
-  print small lettered rulers just outside the outer cards' edges, two on each edge that faces open
-  paper (the sheet's outside or a slot left empty), with a blue 0 line on the back's own cut and
-  lines every 0.5 mm outward, numbered each mm, on a white patch so they read on a dark back. A
-  ruler is shortened where the paper's edge is near and left off where it would reach another card,
-  the back's label or the place behind a registration mark; nothing prints inside a card. The cut
-  follows the fronts (the cutting machine reads their marks, or a trimmer follows their guides), so
-  on the leftover frame each cut lands on a ruler. Typed in, one box per letter, the readings are
-  fitted by least squares (one turn, a shift per card, averaged since the backs move together):
-  the panel says how far the backs were turned and shifted, flags a reading that doesn't fit the
-  rest, and offers new Turn the backs, Backs right and Backs down, changed only on "Use these
-  numbers". The sheet preview draws the gauges too.
+- **Back skew gauges** (added 13 Dec 2026, removed 16 Dec 2026): the per-sheet `Print skew gauges
+  on the backs` (`backGauges`) rulers started at 0 mm inside the outer back bleed on white patches
+  and could show through onto cut cards whenever backs shifted. Removed from real proxy sheets (and
+  stripped automatically from existing saved projects) in favour of the low-ink **Calibration
+  sheet** for baseline back alignment and the flatbed **One-time back adjustment (crooked front)**
+  scan for one-off crooked sheets.
 - **Calibration sheet** (since 13 Dec 2026, in place of the duplex alignment test, after the same
   sheet in Bryan's Card Maker app). Layout → Backs, `Calibration sheet (PDF)` (also under the
   print dialog's More files): two plain-paper pages fed exactly as a sheet of cards is, almost all

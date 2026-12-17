@@ -62,7 +62,7 @@ import { cutWords, ScmSteps } from "./ScmSteps";
  * "Use it" keeps).
  */
 export function matchingProfile(s: PrintSettings, profiles: Profile[]): Profile | null {
-  const key = (x: PrintSettings) => JSON.stringify({ ...x, sort: "added", skip: [], profileId: null, backGauges: false, calibrationCorrected: true });
+  const key = (x: PrintSettings) => JSON.stringify({ ...x, sort: "added", skip: [], profileId: null, calibrationCorrected: true });
   const same = profiles.filter((p) => key(cleanSettings(p.settings)) === key(s));
   return same.find((p) => p.id === s.profileId) ?? same[0] ?? null;
 }
