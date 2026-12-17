@@ -964,21 +964,31 @@ fn parse_art_picks(list: &Value) -> AppResult<Vec<ArtPick>> {
     Ok(out)
 }
 
+fn cap_list(items: &[&str], limit: usize) -> String {
+    let shown = items.iter().take(limit).copied().collect::<Vec<_>>().join(", ");
+    if items.len() > limit {
+        format!("{shown}, and {} more", items.len() - limit)
+    } else {
+        shown
+    }
+}
+
 fn find_card_line(cards: &[Value], wanted: &str, pick_idx: usize) -> AppResult<usize> {
     if let Some(idx) = cards.iter().position(|c| c["id"].as_str() == Some(wanted)) {
         return Ok(idx);
     }
+    let wanted_lower = wanted.to_lowercase();
     let exact: Vec<usize> = cards
         .iter()
         .enumerate()
         .filter_map(|(idx, c)| {
             let name = c["name"].as_str()?;
-            if name.eq_ignore_ascii_case(wanted) {
+            if name.to_lowercase() == wanted_lower {
                 return Some(idx);
             }
             if !name.contains(" // ")
                 && let Some(back) = c["backName"].as_str()
-                && format!("{name} // {back}").eq_ignore_ascii_case(wanted)
+                && format!("{name} // {back}").to_lowercase() == wanted_lower
             {
                 return Some(idx);
             }
@@ -992,7 +1002,7 @@ fn find_card_line(cards: &[Value], wanted: &str, pick_idx: usize) -> AppResult<u
         let ids: Vec<&str> = exact.iter().filter_map(|&idx| cards[idx]["id"].as_str()).collect();
         return Err(AppError::bad(format!(
             "picks[{pick_idx}].card: several lines match \"{wanted}\" (ids: {}). Pass the line id instead.",
-            ids.join(", ")
+            cap_list(&ids, 20)
         )));
     }
     let front_matches: Vec<usize> = cards
@@ -1001,7 +1011,7 @@ fn find_card_line(cards: &[Value], wanted: &str, pick_idx: usize) -> AppResult<u
         .filter_map(|(idx, c)| {
             let name = c["name"].as_str()?;
             let front = name.split(" // ").next().unwrap_or(name).trim();
-            front.eq_ignore_ascii_case(wanted).then_some(idx)
+            (front.to_lowercase() == wanted_lower).then_some(idx)
         })
         .collect();
     match front_matches.as_slice() {
@@ -1011,7 +1021,7 @@ fn find_card_line(cards: &[Value], wanted: &str, pick_idx: usize) -> AppResult<u
             let ids: Vec<&str> = many.iter().filter_map(|&idx| cards[idx]["id"].as_str()).collect();
             Err(AppError::bad(format!(
                 "picks[{pick_idx}].card: several lines match \"{wanted}\" (ids: {}). Pass the line id instead.",
-                ids.join(", ")
+                cap_list(&ids, 20)
             )))
         }
     }
@@ -1019,19 +1029,22 @@ fn find_card_line(cards: &[Value], wanted: &str, pick_idx: usize) -> AppResult<u
 
 async fn resolve_scryfall_pick(pool: &SqlitePool, card: &Value, face: &str, set: &str, number: &str, pick_idx: usize) -> AppResult<Value> {
     let card_name = card["name"].as_str().unwrap_or("");
+    let is_token = card["token"] == true;
     let oracle_id: Option<String> = if let Some(oid) = card["oracleId"].as_str().filter(|s| !s.is_empty()) {
         Some(oid.to_string())
     } else if !card_name.is_empty() {
         let front = card_name.split(" // ").next().unwrap_or(card_name).trim();
         sqlx::query_scalar(
             "SELECT c.oracle_id FROM card_names n JOIN cards c ON c.oracle_id = n.oracle_id
-             WHERE n.name = ? OR n.name = ?
-             ORDER BY c.type_line LIKE 'Token%', c.name = ? DESC, json_extract(c.legalities, '$.commander') IS NOT 'legal'
+             WHERE n.name = ?1 OR n.name = ?2
+             ORDER BY CASE WHEN ?4 THEN c.type_line NOT LIKE 'Token%' ELSE c.type_line LIKE 'Token%' END,
+                      c.name = ?3 DESC, json_extract(c.legalities, '$.commander') IS NOT 'legal'
              LIMIT 1",
         )
         .bind(card_name)
         .bind(front)
         .bind(card_name)
+        .bind(is_token)
         .fetch_optional(pool)
         .await?
     } else {
@@ -1043,8 +1056,13 @@ async fn resolve_scryfall_pick(pool: &SqlitePool, card: &Value, face: &str, set:
         sqlx::query_as(
             "SELECT scryfall_id, set_code, collector_number, image_normal, back_image_normal
              FROM printings
-             WHERE oracle_id = ?1 AND lower(set_code) = ?2 AND lower(collector_number) = lower(?3)
-             ORDER BY lang = 'en' DESC, CASE WHEN ?4 = 'back' THEN back_image_normal IS NOT NULL ELSE image_normal IS NOT NULL END DESC
+             WHERE oracle_id = ?1 AND set_code = ?2 AND lower(collector_number) = lower(?3)
+             ORDER BY CASE WHEN ?4 = 'back'
+                           THEN back_image_normal LIKE 'https://cards.scryfall.io/%'
+                           ELSE image_normal LIKE 'https://cards.scryfall.io/%'
+                      END DESC,
+                      lang = 'en' DESC,
+                      scryfall_id ASC
              LIMIT 1",
         )
         .bind(oid)
@@ -1058,8 +1076,13 @@ async fn resolve_scryfall_pick(pool: &SqlitePool, card: &Value, face: &str, set:
         sqlx::query_as(
             "SELECT scryfall_id, set_code, collector_number, image_normal, back_image_normal
              FROM printings
-             WHERE (lower(name) = lower(?1) OR lower(name) = lower(?5)) AND lower(set_code) = ?2 AND lower(collector_number) = lower(?3)
-             ORDER BY lang = 'en' DESC, CASE WHEN ?4 = 'back' THEN back_image_normal IS NOT NULL ELSE image_normal IS NOT NULL END DESC
+             WHERE set_code = ?2 AND lower(collector_number) = lower(?3) AND (lower(name) = lower(?1) OR lower(name) = lower(?5))
+             ORDER BY CASE WHEN ?4 = 'back'
+                           THEN back_image_normal LIKE 'https://cards.scryfall.io/%'
+                           ELSE image_normal LIKE 'https://cards.scryfall.io/%'
+                      END DESC,
+                      lang = 'en' DESC,
+                      scryfall_id ASC
              LIMIT 1",
         )
         .bind(card_name)
@@ -1112,7 +1135,7 @@ pub(super) async fn set_art(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 async fn set_art_with_mpc_base(c: Ctx<'_>, args: &Value, mpc_base: &str) -> AppResult<String> {
     let Ctx { st, user, .. } = c;
     let pool = &st.pool;
-    let id = project_id(pool, &user.id, arg::text(args, "project")?).await?;
+    let id = project_id(pool, &user.id, arg::text_max(args, "project", 200)?).await?;
     let version = args
         .get("version")
         .and_then(Value::as_i64)
@@ -1165,6 +1188,10 @@ async fn set_art_with_mpc_base(c: Ctx<'_>, args: &Value, mpc_base: &str) -> AppR
         resolved_targets.push(idx);
     }
 
+    if !mpc_ids.is_empty() && st.cfg.offline {
+        return Err(crate::error::offline("MPC Autofill"));
+    }
+
     st.limits.print_saves.check_user(user)?;
     if has_scryfall {
         st.limits.print_lookups.check_user(user)?;
@@ -1184,36 +1211,21 @@ async fn set_art_with_mpc_base(c: Ctx<'_>, args: &Value, mpc_base: &str) -> AppR
     let mpc_known = if mpc_ids.is_empty() {
         std::collections::HashMap::new()
     } else {
-        if st.cfg.offline {
-            return Err(crate::error::offline("MPC Autofill"));
-        }
         st.limits.mpc_images.check_user_n(user, 1)?;
         let known = mpc::lookup_in_time(&st.http, mpc_base, &mpc_ids).await?;
         let missing: Vec<&str> = mpc_ids.iter().filter(|mid| !known.contains_key(mid.as_str())).map(String::as_str).collect();
         if !missing.is_empty() {
-            return Err(AppError::bad(format!("MPC Autofill doesn't know image id(s): {}.", missing.join(", "))));
+            return Err(AppError::bad(format!("MPC Autofill doesn't know image id(s): {}.", cap_list(&missing, 20))));
         }
         known
     };
 
-    let mut updated: Vec<String> = Vec::with_capacity(picks.len());
     for ((pick, &idx), scry) in picks.iter().zip(&resolved_targets).zip(scryfall_images) {
         let img = match (&pick.source, scry) {
             (PickSource::Mpc(mid), _) => picked_mpc_image(&mpc_known[mid]),
             (PickSource::Scryfall { .. }, Some(v)) => v,
             (PickSource::Scryfall { .. }, None) => unreachable!("resolved above"),
         };
-        let card_name = cards[idx]["name"].as_str().unwrap_or(&pick.card).to_string();
-        let back_name = cards[idx]["backName"].as_str().map(str::to_string);
-        let label = if pick.face == "back" {
-            match back_name {
-                Some(b) => format!("{card_name} (back face {b})"),
-                None => format!("{card_name} (back)"),
-            }
-        } else {
-            format!("{card_name} (front)")
-        };
-        updated.push(format!("{label}: {}", picture(&img)));
         cards[idx][pick.face] = img;
     }
 
@@ -1228,6 +1240,22 @@ async fn set_art_with_mpc_base(c: Ctx<'_>, args: &Value, mpc_base: &str) -> AppR
             Ok(_) => crate::scan_mpc::nudge(),
             Err(e) => tracing::warn!(error = %format!("{e:#}"), "couldn't queue a print project's MPC images for the scanner"),
         }
+    }
+
+    let cleaned_cards = doc["cards"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let mut updated: Vec<String> = Vec::with_capacity(picks.len());
+    for (pick, &idx) in picks.iter().zip(&resolved_targets) {
+        let card = &cleaned_cards[idx];
+        let card_name = card["name"].as_str().unwrap_or(&pick.card);
+        let label = if pick.face == "back" {
+            match card["backName"].as_str() {
+                Some(b) => format!("{card_name} (back face {b})"),
+                None => format!("{card_name} (back)"),
+            }
+        } else {
+            format!("{card_name} (front)")
+        };
+        updated.push(format!("{label}: {}", picture(&card[pick.face])));
     }
 
     let new_version = saved["version"].as_i64().unwrap_or(version + 1);
@@ -2993,6 +3021,165 @@ mod tests {
         .await
         .unwrap_err();
         assert!(matches!(stale, crate::error::AppError::Conflict(_)), "{stale:?}");
+    }
+
+    #[tokio::test]
+    async fn set_art_handles_unicode_tokens_imageless_rows_null_mpc_and_in_progress_guard() {
+        use axum::{Json, routing::post};
+
+        const MPC_NULL: &str = "1NullResultDriveId00000000000006";
+        const MPC_EMPTY: &str = "1EmptyObjDriveId0000000000000007";
+        const ORACLE_EOWYN: &str = "00000000-0000-4000-8000-00000000e001";
+        const PRINT_EOWYN_NOIMG_EN: &str = "55555555-5555-4555-8555-555555555551";
+        const PRINT_EOWYN_IMG_FR: &str = "55555555-5555-4555-8555-555555555552";
+        const ORACLE_ELF_CARD: &str = "00000000-0000-4000-8000-00000000e1f1";
+        const ORACLE_ELF_TOKEN: &str = "00000000-0000-4000-8000-00000000e1f2";
+        const PRINT_ELF_TOKEN: &str = "66666666-6666-4666-8666-666666666661";
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let mock = axum::Router::new().route(
+            "/2/cards/",
+            post(|Json(b): Json<Value>| async move {
+                let mut results = serde_json::Map::new();
+                for id in b["cardIdentifiers"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    match id {
+                        MPC_NULL => {
+                            results.insert(id.into(), Value::Null);
+                        }
+                        MPC_EMPTY => {
+                            results.insert(id.into(), json!({}));
+                        }
+                        MPC_SOL_THEMED => {
+                            results.insert(
+                                id.into(),
+                                json!({"name": "Sol Ring.png", "sourceVerbose": "", "dpi": 1200, "size": 1234, "sourceType": "Google Drive"}),
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                Json(json!({"results": results}))
+            }),
+        );
+        tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+
+        let mut cfg = crate::testutil::config();
+        cfg.scan_mpc = true;
+        let st = crate::testutil::state_with(cfg, crate::db::test_pool().await).await;
+        let pool = st.pool.clone();
+        seed_art_cards(&pool).await;
+
+        // Seed accented card with an imageless EN row and a valid Scryfall-imaged row for the same set+number.
+        sqlx::query("INSERT INTO cards (oracle_id, name, type_line, cmc, colors, updated_at) VALUES (?, 'Éowyn, Shieldmaiden', 'Legendary Creature — Human Knight', 5, 'RWU', 'now')")
+            .bind(ORACLE_EOWYN)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO card_names (name, oracle_id) VALUES ('Éowyn, Shieldmaiden', ?)").bind(ORACLE_EOWYN).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, image_normal, updated_at) VALUES (?, ?, 'Éowyn, Shieldmaiden', 'ltc', 'LTC', '1', 'en', NULL, 'now')")
+            .bind(PRINT_EOWYN_NOIMG_EN)
+            .bind(ORACLE_EOWYN)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, image_normal, updated_at) VALUES (?, ?, 'Éowyn, Shieldmaiden', 'ltc', 'LTC', '1', 'fr', 'https://cards.scryfall.io/normal/front/5/5/eowyn.jpg', 'now')")
+            .bind(PRINT_EOWYN_IMG_FR)
+            .bind(ORACLE_EOWYN)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        // Seed colliding card + token of the same name.
+        sqlx::query("INSERT INTO cards (oracle_id, name, type_line, cmc, colors, updated_at) VALUES (?, 'Llanowar Elves', 'Creature — Elf Druid', 1, 'G', 'now')")
+            .bind(ORACLE_ELF_CARD)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO cards (oracle_id, name, type_line, layout, cmc, colors, updated_at) VALUES (?, 'Llanowar Elves', 'Token Creature — Elf Druid', 'token', 0, 'G', 'now')")
+            .bind(ORACLE_ELF_TOKEN)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO card_names (name, oracle_id) VALUES ('Llanowar Elves', ?), ('Llanowar Elves', ?)")
+            .bind(ORACLE_ELF_CARD)
+            .bind(ORACLE_ELF_TOKEN)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, image_normal, updated_at) VALUES (?, ?, 'Llanowar Elves', 'tdmu', 'DMU Tokens', '12', 'en', 'https://cards.scryfall.io/normal/front/6/6/elf-token.jpg', 'now')")
+            .bind(PRINT_ELF_TOKEN)
+            .bind(ORACLE_ELF_TOKEN)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let (owner_id, _) = power_user(&pool, "edge-owner@example.com").await;
+        let (other_id, _) = power_user(&pool, "edge-other@example.com").await;
+        let owner = crate::auth::User { id: owner_id.clone(), email: "edge-owner@example.com".into(), display_name: "Owner".into(), is_admin: false, limited: false, power: true, guest: false };
+        let ctx = super::Ctx { st: &st, user: &owner, via: &super::super::Via::Key };
+
+        let doc = json!({
+            "cards": [
+                {"id": "eowyn-1", "name": "Éowyn, Shieldmaiden", "count": 1, "oracleId": ORACLE_EOWYN, "front": null},
+                {"id": "tok-1", "name": "Llanowar Elves", "count": 1, "token": true, "front": null},
+                {"id": "sol-1", "name": "Sol Ring", "count": 1, "oracleId": ORACLE_SOL, "front": null}
+            ]
+        });
+        let (doc, copies) = crate::print::clean_doc(&doc).unwrap();
+        crate::print::save(&pool, &owner_id, "proj-edge-001", "Edge Cases", &doc, copies, crate::print::Base::New, None).await.unwrap();
+
+        // /2/cards/ returning null or {} for an id must be rejected as unknown.
+        for bad_id in [MPC_NULL, MPC_EMPTY] {
+            let err = super::set_art_with_mpc_base(
+                ctx,
+                &json!({"project": "proj-edge-001", "version": 1, "picks": [{"card": "sol-1", "mpc_id": bad_id}]}),
+                &base,
+            )
+            .await
+            .unwrap_err();
+            assert!(err.to_string().contains(bad_id), "{bad_id}: {err}");
+        }
+
+        // Unicode case-folding, imageless-EN fallback to imaged row, token fallback without oracleId, empty MPC source formatting, and scan_mpc enqueue.
+        let out = super::set_art_with_mpc_base(
+            ctx,
+            &json!({
+                "project": "proj-edge-001",
+                "version": 1,
+                "picks": [
+                    {"card": "éowyn, shieldmaiden", "set": "ltc", "number": "1"},
+                    {"card": "llanowar elves", "set": "tdmu", "number": "12"},
+                    {"card": "sol ring", "mpc_id": MPC_SOL_THEMED}
+                ]
+            }),
+            &base,
+        )
+        .await
+        .unwrap();
+        assert!(out.contains("Updated artwork for 3 faces") && out.contains("MPC Autofill (unknown maker)"), "{out}");
+        let stored: Value = serde_json::from_str(&sqlx::query_scalar::<_, String>("SELECT doc FROM print_projects WHERE id = 'proj-edge-001'").fetch_one(&pool).await.unwrap()).unwrap();
+        assert_eq!(stored["cards"][0]["front"]["id"], PRINT_EOWYN_IMG_FR);
+        assert_eq!(stored["cards"][1]["front"]["id"], PRINT_ELF_TOKEN);
+        assert_eq!(stored["cards"][2]["front"]["id"], MPC_SOL_THEMED);
+
+        let queued: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM mpc_embeddings WHERE drive_id = ?").bind(MPC_SOL_THEMED).fetch_one(&pool).await.unwrap();
+        assert!(queued >= 1, "newly picked MPC image should be enqueued when scan_mpc is enabled");
+
+        // Direct Base::InProgress transaction guards in print::save: stale version, wrong owner, and done status.
+        assert!(matches!(
+            crate::print::save(&pool, &owner_id, "proj-edge-001", "Edge Cases", &stored, copies, crate::print::Base::InProgress(1), None).await,
+            Err(crate::error::AppError::Conflict(_))
+        ));
+        assert!(matches!(
+            crate::print::save(&pool, &other_id, "proj-edge-001", "Edge Cases", &stored, copies, crate::print::Base::InProgress(2), None).await,
+            Err(crate::error::AppError::NotFound(_))
+        ));
+        crate::print::set_status(&pool, &owner_id, "proj-edge-001", "done").await.unwrap();
+        assert!(matches!(
+            crate::print::save(&pool, &owner_id, "proj-edge-001", "Edge Cases", &stored, copies, crate::print::Base::InProgress(2), None).await,
+            Err(crate::error::AppError::Conflict(_))
+        ));
     }
 
 }

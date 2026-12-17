@@ -227,17 +227,25 @@ fn settings(sources: &[i64]) -> Value {
 }
 
 fn image(id: &str, v: &Value) -> Option<Image> {
-    let s = |k: &str| v[k].as_str().map(str::to_string);
+    let o = v.as_object()?;
+    if o.is_empty() {
+        return None;
+    }
+    let s = |k: &str| o.get(k).and_then(Value::as_str).map(str::to_string);
     // A Google Drive file id, as `isDriveId` in packages/core and the helper accept.
     let valid = (20..=80).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-    (valid && v["sourceType"].as_str().is_none_or(|t| t == "Google Drive")).then(|| Image {
+    (valid && o.get("sourceType").and_then(Value::as_str).is_none_or(|t| t == "Google Drive")).then(|| Image {
         id: id.to_string(),
         name: s("name").unwrap_or_default(),
         source: s("sourceVerbose").or_else(|| s("sourceName")).or_else(|| s("source")).unwrap_or_default(),
-        dpi: v["dpi"].as_u64().and_then(|d| u32::try_from(d).ok()),
-        size: v["size"].as_u64(),
+        dpi: o.get("dpi").and_then(Value::as_u64).and_then(|d| u32::try_from(d).ok()),
+        size: o.get("size").and_then(Value::as_u64),
         ext: s("extension"),
-        tags: v["tags"].as_array().map(|a| a.iter().filter_map(Value::as_str).filter(|t| !t.is_empty() && t.len() <= 40).take(12).map(str::to_string).collect()).unwrap_or_default(),
+        tags: o
+            .get("tags")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).filter(|t| !t.is_empty() && t.len() <= 40).take(12).map(str::to_string).collect())
+            .unwrap_or_default(),
     })
 }
 
