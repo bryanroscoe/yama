@@ -233,6 +233,67 @@ pub async fn put_with_op(pool: &SqlitePool, owner: &str, id: &str, p: &Profile, 
     Ok((saved, false))
 }
 
+/// Partial updates to apply atomically to an existing profile inside `BEGIN IMMEDIATE`.
+pub struct ProfilePatch {
+    pub name: Option<String>,
+    pub printer: Option<String>,
+    pub paper: Option<String>,
+    pub notes: Option<String>,
+    pub default: Option<bool>,
+    pub settings: Map<String, Value>,
+}
+
+/// Read, merge and update an existing profile inside one `BEGIN IMMEDIATE` transaction so
+/// concurrent saves (such as `record_print_calibration`) are never overwritten by a stale read.
+pub async fn patch(pool: &SqlitePool, owner: &str, id: &str, p: &ProfilePatch) -> AppResult<Value> {
+    if !is_id(id) {
+        return Err(bad("id: 8 to 64 letters, digits, - or _"));
+    }
+    let at = now();
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let current: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?")))
+        .bind(id)
+        .bind(owner)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AppError::NotFound("print profile"))?;
+    let mut settings = serde_json::from_str::<Value>(&current.settings).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    for (k, v) in &p.settings {
+        settings.insert(k.clone(), v.clone());
+    }
+    settings.remove("profileId");
+    let merged = Profile::from_json(&json!({
+        "name": p.name.as_deref().unwrap_or(&current.name),
+        "printer": p.printer.as_deref().unwrap_or(&current.printer),
+        "paper": p.paper.as_deref().unwrap_or(&current.paper),
+        "notes": p.notes.as_deref().unwrap_or(&current.notes),
+        "default": p.default.unwrap_or(current.is_default),
+        "settings": Value::Object(settings),
+    }))?;
+    if merged.default {
+        sqlx::query("UPDATE print_profiles SET is_default = 0 WHERE owner_id = ? AND id != ?").bind(owner).bind(id).execute(&mut *tx).await?;
+    }
+    sqlx::query("UPDATE print_profiles SET name = ?, settings = ?, printer = ?, paper = ?, notes = ?, is_default = ?, updated_at = ? WHERE id = ? AND owner_id = ?")
+        .bind(&merged.name)
+        .bind(merged.settings.to_string())
+        .bind(&merged.printer)
+        .bind(&merged.paper)
+        .bind(&merged.notes)
+        .bind(merged.default)
+        .bind(&at)
+        .bind(id)
+        .bind(owner)
+        .execute(&mut *tx)
+        .await?;
+    let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?")))
+        .bind(id)
+        .bind(owner)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(row.to_json())
+}
+
 pub async fn delete(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<bool> {
     Ok(sqlx::query("DELETE FROM print_profiles WHERE id = ? AND owner_id = ?").bind(id).bind(owner).execute(pool).await?.rows_affected() > 0)
 }

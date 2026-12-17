@@ -1126,64 +1126,51 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         return Err(AppError::bad("Give at least one field to change (name, printer, paper, notes, default, back, cut_mat, cut_shift, flip or landscape)."));
     }
 
-    let (id, verb, mut name, mut printer, mut paper, mut notes, mut is_default, mut settings) = if let Some(wanted) = target {
-        let all = print::profiles::list(pool, &user.id).await?;
+    if let Some(wanted) = target {
         let id = profile_id(pool, &user.id, Some(wanted)).await?;
-        let existing = all.iter().find(|p| p["id"].as_str() == Some(&id)).ok_or(AppError::NotFound("print profile"))?;
-        (
-            id,
-            "Updated",
-            existing["name"].as_str().unwrap_or("").to_string(),
-            existing["printer"].as_str().unwrap_or("").to_string(),
-            existing["paper"].as_str().unwrap_or("").to_string(),
-            existing["notes"].as_str().unwrap_or("").to_string(),
-            existing["default"] == true,
-            existing["settings"].as_object().cloned().unwrap_or_default(),
+        st.limits.print_saves.check_user(user)?;
+        let saved = print::profiles::patch(
+            pool,
+            &user.id,
+            &id,
+            &print::profiles::ProfilePatch { name: name_arg, printer: printer_arg, paper: paper_arg, notes: notes_arg, default: default_arg, settings: patch_settings },
         )
-    } else {
-        let new_name = name_arg.clone().ok_or_else(|| AppError::bad("A new print profile needs a name."))?;
-        // 32 chars total ("mcp-" + 28 hex), matching `profileId` length limits in profiles.rs and types.ts.
-        let id = match op {
-            Some(op) => format!("mcp-{}", &crate::util::sha256_hex(&format!("{}\n{op}", user.id))[..28]),
-            None => uuid::Uuid::new_v4().simple().to_string(),
-        };
-        // Check completed creation receipts before resolving mutable clone dependencies (`copy_from`),
-        // so retrying an identical op_id still replays even if the source profile was renamed or deleted.
-        if let Some(op) = op {
-            let request_hash = crate::util::sha256_hex(&json!({"id": id, "args": args}).to_string());
-            if let Some(saved) = print::profiles::check_op_receipt(pool, &user.id, &id, op, &request_hash).await? {
-                return Ok(format!(
-                    "Already created print profile \"{}\" for this op_id.\n{}",
-                    saved["name"].as_str().unwrap_or(""),
-                    profile_words(&saved, false).trim_start_matches("- ")
-                ));
-            }
-        }
-        let (printer, settings) = if let Some(src_wanted) = copy_from {
-            let all = print::profiles::list(pool, &user.id).await?;
-            let src_id = profile_id(pool, &user.id, Some(src_wanted)).await?;
-            let src = all.iter().find(|p| p["id"].as_str() == Some(&src_id)).ok_or(AppError::NotFound("print profile"))?;
-            (src["printer"].as_str().unwrap_or("").to_string(), src["settings"].as_object().cloned().unwrap_or_default())
-        } else {
-            (String::new(), serde_json::Map::new())
-        };
-        (id, "Created", new_name, printer, String::new(), String::new(), false, settings)
-    };
-
-    if let Some(v) = name_arg {
-        name = v;
+        .await?;
+        return Ok(format!(
+            "Updated print profile \"{}\". A project keeps its own copy of the settings until the profile is applied to it in Yama's print page.\n{}",
+            saved["name"].as_str().unwrap_or(""),
+            profile_words(&saved, false).trim_start_matches("- ")
+        ));
     }
+
+    let new_name = name_arg.ok_or_else(|| AppError::bad("A new print profile needs a name."))?;
+    // 32 chars total ("mcp-" + 28 hex), matching `profileId` length limits in profiles.rs and types.ts.
+    let id = match op {
+        Some(op) => format!("mcp-{}", &crate::util::sha256_hex(&format!("{}\n{op}", user.id))[..28]),
+        None => uuid::Uuid::new_v4().simple().to_string(),
+    };
+    let request_hash = crate::util::sha256_hex(&json!({"id": id, "args": args}).to_string());
+    // Check completed creation receipts before resolving mutable clone dependencies (`copy_from`),
+    // so retrying an identical op_id still replays even if the source profile was renamed or deleted.
+    if let Some(op) = op
+        && let Some(saved) = print::profiles::check_op_receipt(pool, &user.id, &id, op, &request_hash).await?
+    {
+        return Ok(format!(
+            "Already created print profile \"{}\" for this op_id.\n{}",
+            saved["name"].as_str().unwrap_or(""),
+            profile_words(&saved, false).trim_start_matches("- ")
+        ));
+    }
+    let (mut printer, mut settings) = if let Some(src_wanted) = copy_from {
+        let all = print::profiles::list(pool, &user.id).await?;
+        let src_id = profile_id(pool, &user.id, Some(src_wanted)).await?;
+        let src = all.iter().find(|p| p["id"].as_str() == Some(&src_id)).ok_or(AppError::NotFound("print profile"))?;
+        (src["printer"].as_str().unwrap_or("").to_string(), src["settings"].as_object().cloned().unwrap_or_default())
+    } else {
+        (String::new(), serde_json::Map::new())
+    };
     if let Some(v) = printer_arg {
         printer = v;
-    }
-    if let Some(v) = paper_arg {
-        paper = v;
-    }
-    if let Some(v) = notes_arg {
-        notes = v;
-    }
-    if let Some(v) = default_arg {
-        is_default = v;
     }
     for (k, v) in patch_settings {
         settings.insert(k, v);
@@ -1191,14 +1178,13 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
 
     st.limits.print_saves.check_user(user)?;
     let profile = print::profiles::Profile::from_json(&json!({
-        "name": name,
+        "name": new_name,
         "printer": printer,
-        "paper": paper,
-        "notes": notes,
-        "default": is_default,
+        "paper": paper_arg.unwrap_or_default(),
+        "notes": notes_arg.unwrap_or_default(),
+        "default": default_arg.unwrap_or(false),
         "settings": Value::Object(settings),
     }))?;
-    let request_hash = crate::util::sha256_hex(&json!({"id": id, "args": args}).to_string());
     let (saved, replayed) = print::profiles::put_with_op(pool, &user.id, &id, &profile, op, &request_hash).await?;
     if replayed {
         return Ok(format!(
@@ -1208,7 +1194,7 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         ));
     }
     Ok(format!(
-        "{verb} print profile \"{}\". A project keeps its own copy of the settings until the profile is applied to it in Yama's print page.\n{}",
+        "Created print profile \"{}\". A project keeps its own copy of the settings until the profile is applied to it in Yama's print page.\n{}",
         saved["name"].as_str().unwrap_or(""),
         profile_words(&saved, false).trim_start_matches("- ")
     ))
