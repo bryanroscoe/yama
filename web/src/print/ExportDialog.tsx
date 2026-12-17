@@ -21,7 +21,6 @@ import {
   imagesNeeded,
   isPairedSplitBack,
   isTwoSidedDfc,
-  MAX_COPIES,
   missingFaces,
   paginate,
   pictureDpi,
@@ -384,7 +383,7 @@ function ReprintPicker({
                     <Button
                       size="small"
                       variant="quiet"
-                      disabled={disabled || rs.copies >= MAX_COPIES}
+                      disabled={disabled || rs.copies >= card.count}
                       aria-label={`One more reprint of ${card.name}`}
                       onClick={() => update(card.id, (c) => stepCardReprint(c, 1, dfcBacks), `reprint-count-${card.id}`)}
                     >
@@ -465,6 +464,7 @@ export function ExportDialog({
   const [scope, setScope] = useState<"all" | "reprint">(initialScope);
   const [previewSide, setPreviewSide] = useState<"front" | "back">("front");
   const [previewSheet, setPreviewSheet] = useState(0);
+  const [scanReset, setScanReset] = useState(0);
   const reprintSummary = reprintCounts(sourceProject);
   const activeProject = scope === "reprint" ? reprintProject(sourceProject) : project;
   const s = activeProject.settings;
@@ -491,8 +491,11 @@ export function ExportDialog({
   const editCards = (f: (cards: PrintCard[]) => PrintCard[], group?: string | null) => {
     if (scope === "reprint") {
       setRange("");
+      setBackOverride(null);
+      setPairSplitEnabled(false);
       setExcludedSplitKeys(new Set());
       setPreviewSheet(0);
+      setScanReset((n) => n + 1);
     }
     if (onChange) {
       onChange((p) => ({ ...p, cards: f(p.cards) }), group ?? null);
@@ -735,7 +738,9 @@ export function ExportDialog({
       return rs.copies > 1 ? `${rs.copies}× ${card.name}` : card.name;
     })
     .join(", ");
-  const clampedPreviewSheet = Math.min(previewSheet, Math.max(0, sheets - 1));
+  const previewSheets = selectedPages.length ? selectedPages : all.map((_, i) => i);
+  const clampedPreviewPos = Math.min(previewSheet, Math.max(0, previewSheets.length - 1));
+  const previewSheetIdx = previewSheets[clampedPreviewPos] ?? 0;
   return (
     <Dialog title={scope === "reprint" ? "Print reprints" : "Print"} onClose={() => (stop.current?.abort(), onClose())} className="pp-export">
       <div className="stack">
@@ -778,7 +783,7 @@ export function ExportDialog({
             <ReprintPicker cards={sourceProject.cards} dfcBacks={sourceProject.settings.dfcBacks} disabled={!!busy} onEdit={editCards} />
           </Details>
           {reprintSummary.slots > 0 && !problem && sheets > 0 && (
-            <Details label={`Preview reprint ${sheets === 1 ? "sheet" : `sheets (${sheets})`}`}>
+            <Details label={`Preview reprint ${previewSheets.length === 1 ? "sheet" : `sheets (${previewSheets.length})`}`}>
               <div className="pp-export-reprint-preview">
                 <div className="pp-sheet-bar">
                   <Segmented
@@ -791,25 +796,27 @@ export function ExportDialog({
                     onChange={setPreviewSide}
                     compact
                   />
-                  {sheets > 1 && (
+                  {previewSheets.length > 1 && (
                     <Pager
                       label="Reprint preview sheets"
-                      page={clampedPreviewSheet + 1}
-                      pages={sheets}
-                      onPrevious={clampedPreviewSheet > 0 ? () => setPreviewSheet(clampedPreviewSheet - 1) : undefined}
-                      onNext={clampedPreviewSheet < sheets - 1 ? () => setPreviewSheet(clampedPreviewSheet + 1) : undefined}
+                      page={clampedPreviewPos + 1}
+                      pages={previewSheets.length}
+                      onPrevious={clampedPreviewPos > 0 ? () => setPreviewSheet(clampedPreviewPos - 1) : undefined}
+                      onNext={clampedPreviewPos < previewSheets.length - 1 ? () => setPreviewSheet(clampedPreviewPos + 1) : undefined}
                     />
                   )}
                 </div>
                 <SheetPreview
                   project={effectiveProject}
-                  placed={all[clampedPreviewSheet] ?? []}
+                  placed={all[previewSheetIdx] ?? []}
                   side={previewSide}
-                  sheet={clampedPreviewSheet}
+                  sheet={previewSheetIdx}
                   total={sheets}
                   mode={mode}
+                  frontPage={2 * clampedPreviewPos + 1}
+                  backPage={2 * clampedPreviewPos + 2}
                   pairSplitBacks={activePairSplitBacks}
-                  label={`Reprint sheet ${clampedPreviewSheet + 1} of ${sheets}, ${previewSide === "front" ? "fronts" : "backs"}`}
+                  label={`Reprint sheet ${previewSheetIdx + 1} of ${sheets}, ${previewSide === "front" ? "fronts" : "backs"}`}
                 />
               </div>
             </Details>
@@ -1049,7 +1056,7 @@ export function ExportDialog({
       )}
       {mode === "backs" && (
         <FrontScanPanel
-          key={scope}
+          key={`${scope}-${scanReset}`}
           settings={s}
           profileId={matchedProfile?.id ?? project.settings.profileId}
           override={backOverride}

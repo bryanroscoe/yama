@@ -19,9 +19,11 @@ import {
   paginate,
   pictureAt,
   placedKey,
+  printListText,
   reprintCounts,
   reprintProject,
   scmSettings,
+  setCardCount,
   setCardReprintPart,
   setCardReprints,
   sheetChrome,
@@ -68,15 +70,15 @@ describe("cleanCard / cleanProject reprint fields", () => {
       count: 2,
       front: img("a"),
       back: img("c"),
-      reprints: ["1:two_sided", "0:front", "0", "0:bogus", "1:two_sided", "99:back", "100:front"],
+      reprints: ["1:two_sided", "0:front", "0", "0:bogus", "1:two_sided", "2:back", "99:back", "100:front"],
     });
-    expect(dfc?.reprints).toEqual(["0:front", "1:two_sided", "99:back"]);
+    expect(dfc?.reprints).toEqual(["0:front", "1:two_sided"]);
 
-    const empty = cleanCard({ id: "c3", name: "Island", count: 4, front: img("d"), reprints: ["bad", "0:front"] });
+    const empty = cleanCard({ id: "c3", name: "Island", count: 4, front: img("d"), reprints: ["bad", "0:front", "4"] });
     expect(empty?.reprints).toBeUndefined();
 
     const cleaned = cleanProject({ name: "Test", cards: [dfc], back: BACK, settings: {} });
-    expect(cleaned.cards[0]?.reprints).toEqual(["0:front", "1:two_sided", "99:back"]);
+    expect(cleaned.cards[0]?.reprints).toEqual(["0:front", "1:two_sided"]);
   });
 });
 
@@ -255,6 +257,39 @@ describe("buildReprint and reprint pagination", () => {
     expect(missingFaces(rp, "duplex")).toEqual([]);
     const pairFrontOnly = new Set([placedKey(frontOnlySlot)]);
     expect(missingFaces(rp, "backs", undefined, { pairSplitBacks: pairFrontOnly })).toEqual(["Reflection of Kiki-Jiki"]);
+
+    // Text list export respects besideFace so back-only exports the back face's name and image (not the front).
+    const listOut = printListText(rp, { images: true });
+    expect(listOut).toContain(`1 Insectile Aberration [mpc:${backImg.id}]`);
+    expect(listOut).not.toContain(`[mpc-back:${backImg.id}]`);
+    expect(listOut).toContain(`1 Fable of the Mirror-Breaker [mpc:${img("d").id}]`);
+  });
+
+  it("keeps unmatched split-face copies separate and reconciles marks when reducing project quantity", () => {
+    const frontImg = img("a");
+    const backImg = img("c");
+    const dfc = makeCard("pw", "Clearwater Pathway // Murkwater Pathway", {
+      backName: "Murkwater Pathway",
+      count: 2,
+      front: frontImg,
+      back: backImg,
+      reprints: ["0:front", "1:back"], // asymmetric across two copies!
+    });
+    const rp = reprintProject(makeProject([dfc], { dfcBacks: "beside" }));
+    expect(rp.cards).toHaveLength(2);
+    expect(rp.cards.map((c) => [c.count, c.besideFace])).toEqual([
+      [1, "front"],
+      [1, "back"],
+    ]);
+
+    // Reducing count from 2 -> 1 remaps copy 1's back mark onto copy 0 so visual sheet marking stays exact.
+    const reduced = setCardCount({ ...dfc, reprints: ["1:back"] }, 1, "beside");
+    expect(reduced.count).toBe(1);
+    expect(reduced.reprints).toEqual(["0:back"]);
+    const pages = paginate([reduced], { ...DEFAULT_SETTINGS, dfcBacks: "beside" });
+    const whole = markSheetReprint([reduced], pages[0]!, { dfcBacks: "beside" });
+    expect(whole[0]!.reprints).toEqual(["0:front", "0:back"]);
+    expect(reprintCounts(makeProject(whole, { dfcBacks: "beside" }))).toEqual({ lines: 1, copies: 1, slots: 2 });
   });
 
   it("preserves non-DFC custom backs, skip slots, and sort order", () => {

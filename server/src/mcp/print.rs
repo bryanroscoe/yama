@@ -265,7 +265,11 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
     }
     let back = card_back_words(&doc);
     let _ = writeln!(out, "Card back: {back}.");
-    let dfc_backs = s["dfcBacks"].as_str().unwrap_or("behind");
+    let dfc_backs = match s["dfcBacks"].as_str() {
+        Some("both") => "both",
+        Some("beside") => "beside",
+        _ => "behind",
+    };
     let reprint_cards: Vec<(usize, String)> = cards
         .iter()
         .filter_map(|c| {

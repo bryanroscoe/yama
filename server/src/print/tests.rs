@@ -912,20 +912,38 @@ async fn keeps_reprint_marks_privately_and_counts_them_in_list() {
     let (_, token) = testutil::user(&pool, "reprints@example.com").await;
 
     let mut d = doc();
-    d["cards"][0]["reprints"] = json!(["3", "0", "3", "0:front", "01", "100"]); // keeps ["0", "3"]
-    d["cards"][1]["reprints"] = json!(["1:two_sided", "0:front", "0", "bad"]); // keeps ["0:front", "1:two_sided"]
+    d["cards"][0]["reprints"] = json!(["3", "0", "3", "4", "0:front", "01", "100"]); // count=4 -> keeps ["0", "3"]
+    d["cards"][1]["count"] = json!(2);
+    d["cards"][1]["reprints"] = json!(["1:two_sided", "0:front", "2:front", "0", "bad"]); // count=2 -> keeps ["0:front", "1:two_sided"]
     d["cards"][2]["reprints"] = json!(["0:front"]); // dropped (non-DFC)
+    d["settings"]["dfcBacks"] = json!("both");
 
     let (s, saved) = put(&app, &token, PID, json!({"name": "Reprint Deck", "doc": d, "version": 0})).await;
     assert_eq!(s, StatusCode::OK, "{saved}");
-    assert_eq!(saved["copies"], 7, "reprint marks do not alter deck copy totals");
+    assert_eq!(saved["copies"], 8, "reprint marks do not alter deck copy totals");
     assert_eq!(saved["doc"]["cards"][0]["reprints"], json!(["0", "3"]));
     assert_eq!(saved["doc"]["cards"][1]["reprints"], json!(["0:front", "1:two_sided"]));
     assert!(saved["doc"]["cards"][2].get("reprints").is_none());
 
-    // Project list summarizes total reprint slots.
+    // Project list summarizes exact mode-aware reprint slots across dfcBacks modes:
+    // "both": 2 Sol Ring + 1 sleeve + 1 two-sided = 4.
     let (_, listed) = testutil::send(&app, Method::GET, "/api/print/projects", Some(&token), None).await;
     assert_eq!(listed["projects"][0]["reprints"], json!(4));
+
+    // Switch to "beside": 1:two_sided expands to front+back (2) + 0:front (1) + 2 Sol Ring = 5!
+    d["settings"]["dfcBacks"] = json!("beside");
+    let (s, _) = put(&app, &token, PID, json!({"name": "Reprint Deck", "doc": d, "version": 1})).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, listed) = testutil::send(&app, Method::GET, "/api/print/projects", Some(&token), None).await;
+    assert_eq!(listed["projects"][0]["reprints"], json!(5));
+
+    // Switch to "behind" with both parts on copy 0: collapses 0:front + 0:two_sided into 1 slot (+ 2 Sol Ring = 3)!
+    d["settings"]["dfcBacks"] = json!("behind");
+    d["cards"][1]["reprints"] = json!(["0:front", "0:two_sided"]);
+    let (s, _) = put(&app, &token, PID, json!({"name": "Reprint Deck", "doc": d, "version": 2})).await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, listed) = testutil::send(&app, Method::GET, "/api/print/projects", Some(&token), None).await;
+    assert_eq!(listed["projects"][0]["reprints"], json!(3));
 
     // Shared link never leaks private reprint marks.
     let (_, shared) = share_req(&app, &token, json!({"visibility": "link"})).await;

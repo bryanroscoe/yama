@@ -247,7 +247,8 @@ fn parse_reprint_key(raw: &str, is_dfc: bool) -> Option<(i64, Option<&'static st
     }
 }
 
-fn clean_reprints(v: Option<&Value>, is_dfc: bool) -> Vec<String> {
+fn clean_reprints(v: Option<&Value>, is_dfc: bool, count: i64) -> Vec<String> {
+    let cap = count.clamp(1, MAX_COPIES);
     let part_rank = |p: Option<&str>| match p {
         None => 0u8,
         Some("front") => 1,
@@ -257,10 +258,10 @@ fn clean_reprints(v: Option<&Value>, is_dfc: bool) -> Vec<String> {
     };
     let mut parsed: Vec<(i64, Option<&'static str>)> = Vec::new();
     for item in v.and_then(Value::as_array).into_iter().flatten() {
-        let Some(key) = item.as_str().and_then(|s| parse_reprint_key(s, is_dfc)) else { continue };
+        let Some(key) = item.as_str().and_then(|s| parse_reprint_key(s, is_dfc)).filter(|(copy, _)| *copy < cap) else { continue };
         if !parsed.contains(&key) {
             parsed.push(key);
-            if parsed.len() >= (MAX_COPIES as usize) * 2 {
+            if parsed.len() >= (cap as usize) * 2 {
                 break;
             }
         }
@@ -317,7 +318,7 @@ fn clean_card(v: &Value, at: usize) -> AppResult<Value> {
         let c: String = c.chars().filter(|ch| "WUBRGC".contains(*ch)).take(6).collect();
         out.insert("colors".into(), json!(c));
     }
-    let reprints = clean_reprints(o.get("reprints"), out.contains_key("backName"));
+    let reprints = clean_reprints(o.get("reprints"), out.contains_key("backName"), count);
     if !reprints.is_empty() {
         out.insert("reprints".into(), json!(reprints));
     }
@@ -535,8 +536,37 @@ pub async fn list(pool: &SqlitePool, owner: &str) -> AppResult<Vec<Value>> {
     let rows: Vec<ListRow> = sqlx::query_as(
         "SELECT p.id, p.name, p.copies, p.version, p.visibility, p.share_token, p.deck_id, p.status, p.done_at, p.created_at, p.updated_at,
                 COALESCE(json_array_length(p.doc, '$.cards'), 0) AS lines,
-                COALESCE((SELECT SUM(CASE WHEN json_type(value, '$.reprints') = 'array' THEN json_array_length(value, '$.reprints') ELSE 0 END)
-                          FROM json_each(p.doc, '$.cards')), 0) AS reprints,
+                COALESCE((
+                    SELECT SUM(
+                        CASE
+                            WHEN json_type(c.value, '$.reprints') IS NOT 'array' THEN 0
+                            WHEN json_type(c.value, '$.backName') IS NOT 'text' THEN json_array_length(c.value, '$.reprints')
+                            WHEN json_extract(p.doc, '$.settings.dfcBacks') = 'both' THEN (
+                                SELECT COUNT(DISTINCT CASE WHEN instr(r.value, ':') > 0 THEN substr(r.value, 1, instr(r.value, ':') - 1) ELSE r.value END)
+                                FROM json_each(c.value, '$.reprints') r
+                                WHERE instr(r.value, ':') = 0 OR r.value LIKE '%:front'
+                            ) + (
+                                SELECT COUNT(DISTINCT CASE WHEN instr(r.value, ':') > 0 THEN substr(r.value, 1, instr(r.value, ':') - 1) ELSE r.value END)
+                                FROM json_each(c.value, '$.reprints') r
+                                WHERE instr(r.value, ':') = 0 OR r.value LIKE '%:two_sided' OR r.value LIKE '%:back'
+                            )
+                            WHEN json_extract(p.doc, '$.settings.dfcBacks') = 'beside' THEN (
+                                SELECT COUNT(DISTINCT CASE WHEN instr(r.value, ':') > 0 THEN substr(r.value, 1, instr(r.value, ':') - 1) ELSE r.value END)
+                                FROM json_each(c.value, '$.reprints') r
+                                WHERE instr(r.value, ':') = 0 OR r.value LIKE '%:front' OR r.value LIKE '%:two_sided'
+                            ) + (
+                                SELECT COUNT(DISTINCT CASE WHEN instr(r.value, ':') > 0 THEN substr(r.value, 1, instr(r.value, ':') - 1) ELSE r.value END)
+                                FROM json_each(c.value, '$.reprints') r
+                                WHERE instr(r.value, ':') = 0 OR r.value LIKE '%:back' OR r.value LIKE '%:two_sided'
+                            )
+                            ELSE (
+                                SELECT COUNT(DISTINCT CASE WHEN instr(r.value, ':') > 0 THEN substr(r.value, 1, instr(r.value, ':') - 1) ELSE r.value END)
+                                FROM json_each(c.value, '$.reprints') r
+                            )
+                        END
+                    )
+                    FROM json_each(p.doc, '$.cards') c
+                ), 0) AS reprints,
                 (SELECT json_object('name', json_extract(value, '$.name'), 'front', json(json_extract(value, '$.front')))
                  FROM json_each(p.doc, '$.cards') WHERE json_type(value, '$.front') = 'object' ORDER BY key LIMIT 1) AS cover,
                 (SELECT COUNT(*) FROM print_log l WHERE l.owner_id = p.owner_id AND l.project_id = p.id AND l.mode != 'alignment') AS printed,

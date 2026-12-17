@@ -25,15 +25,16 @@ export function placedReprintKey(
  * Handles mode switches cleanly without dropping checked cards or duplicating slots.
  */
 export function normalizedReprintKeys(
-  card: Pick<PrintCard, "backName" | "reprints">,
+  card: Pick<PrintCard, "backName" | "reprints"> & { count?: number },
   dfcBacks: PrintSettings["dfcBacks"],
 ): string[] {
   const raw = card.reprints;
   if (!raw?.length) return [];
+  const cap = card.count != null ? Math.min(MAX_COPIES, Math.max(1, card.count)) : MAX_COPIES;
   const out: string[] = [];
   for (const item of raw) {
     const parsed = parseReprintKey(item);
-    if (!parsed) continue;
+    if (!parsed || parsed.copy >= cap) continue;
     if (!card.backName) {
       out.push(String(parsed.copy));
       continue;
@@ -51,7 +52,7 @@ export function normalizedReprintKeys(
       else out.push(`${parsed.copy}:front`, `${parsed.copy}:back`);
     }
   }
-  return cleanReprintKeys(out, !!card.backName);
+  return cleanReprintKeys(out, !!card.backName, cap);
 }
 
 /** Summary of one card line's reprint marks for the Cards panel and ExportDialog checklist. */
@@ -70,7 +71,7 @@ export interface CardReprintState {
 }
 
 export function cardReprintState(
-  card: Pick<PrintCard, "backName" | "reprints">,
+  card: Pick<PrintCard, "backName" | "reprints"> & { count?: number },
   dfcBacks: PrintSettings["dfcBacks"],
 ): CardReprintState {
   const keys = normalizedReprintKeys(card, dfcBacks);
@@ -105,7 +106,7 @@ export function cardReprintState(
 
 /** How many printed sheet slots a card line's reprint marks fill under `dfcBacks`. */
 export function reprintLineSlots(
-  card: Pick<PrintCard, "backName" | "reprints">,
+  card: Pick<PrintCard, "backName" | "reprints"> & { count?: number },
   dfcBacks: PrintSettings["dfcBacks"],
 ): number {
   return normalizedReprintKeys(card, dfcBacks).length;
@@ -131,9 +132,38 @@ export function setCardReprints(card: PrintCard, keys: readonly string[] | null 
   const next: PrintCard = { ...card };
   delete next.reprints;
   delete next.besideFace;
-  const cleaned = cleanReprintKeys(keys ?? [], !!next.backName);
+  const cleaned = cleanReprintKeys(keys ?? [], !!next.backName, next.count);
   if (cleaned.length) next.reprints = cleaned;
   return next;
+}
+
+/**
+ * Change a card line's project copy count while reconciling any reprint slot marks that would
+ * otherwise point past the remaining copies (remapping them onto unmarked in-range slots so
+ * visual selection and whole-sheet marking stay exact).
+ */
+export function setCardCount(card: PrintCard, nextCount: number, dfcBacks: PrintSettings["dfcBacks"]): PrintCard {
+  const clamped = Math.min(MAX_COPIES, Math.max(1, Math.floor(nextCount)));
+  if (clamped >= card.count || !card.reprints?.length) return { ...card, count: clamped };
+  const keys = normalizedReprintKeys(card, dfcBacks);
+  const kept = new Set<string>();
+  const overflow: { copy: number; part?: ReprintPart }[] = [];
+  for (const k of keys) {
+    const p = parseReprintKey(k);
+    if (!p) continue;
+    if (p.copy < clamped) kept.add(k);
+    else overflow.push(p);
+  }
+  for (const item of overflow) {
+    for (let copy = 0; copy < clamped; copy++) {
+      const candidate = item.part ? `${copy}:${item.part}` : String(copy);
+      if (!kept.has(candidate)) {
+        kept.add(candidate);
+        break;
+      }
+    }
+  }
+  return setCardReprints({ ...card, count: clamped }, [...kept]);
 }
 
 /** Toggle a card line checked/unchecked from a list checkbox. */
@@ -188,7 +218,8 @@ export function stepCardReprint(card: PrintCard, delta: 1 | -1, dfcBacks: PrintS
     );
   }
   let addCopy = -1;
-  for (let i = 0; i < MAX_COPIES; i++) {
+  const maxCopy = Math.min(MAX_COPIES, Math.max(1, card.count));
+  for (let i = 0; i < maxCopy; i++) {
     if (!copySet.has(i)) {
       addCopy = i;
       break;
@@ -314,28 +345,41 @@ export function buildReprint(project: PrintProject): { project: PrintProject; so
       }
       continue;
     }
-    // `dfcBacks === "beside"`: preserve `backName`, `front`, and `back` via `besideFace` so
-    // `dfcOwnSheet`, one-time opposite-face back pairing (`pairSplitBacks`), and `missingFaces`
-    // stay intact even when reprinting only one face of a split double-faced card.
-    if (st.firstCount > 0 && st.firstCount === st.secondCount) {
-      const bothFaces = stripReprint(c, Math.min(MAX_COPIES, st.firstCount));
-      cards.push(bothFaces);
-      sources.set(bothFaces.id, { cardId: c.id });
-    } else {
-      if (st.firstCount > 0) {
-        const frontOnly = stripReprint(c, Math.min(MAX_COPIES, st.firstCount));
-        if (st.secondCount > 0) frontOnly.id = uniqueId(c.id);
-        frontOnly.besideFace = "front";
-        cards.push(frontOnly);
-        sources.set(frontOnly.id, { cardId: c.id });
-      }
-      if (st.secondCount > 0) {
-        const backOnly = stripReprint(c, Math.min(MAX_COPIES, st.secondCount));
-        backOnly.besideFace = "back";
-        cards.push(backOnly);
-        sources.set(backOnly.id, { cardId: c.id });
-      }
+    // `dfcBacks === "beside"`: group matching copy indices that have both faces marked first so
+    // full-copy reprints stay paired for MPC orders, and emit any unmatched single-face slots with
+    // `besideFace` so `dfcOwnSheet`, `pairSplitBacks`, `missingFaces`, ZIP and text lists stay exact.
+    const keys = normalizedReprintKeys(c, "beside");
+    const frontSet = new Set<number>();
+    const backSet = new Set<number>();
+    for (const k of keys) {
+      const p = parseReprintKey(k);
+      if (!p) continue;
+      if (p.part === "front") frontSet.add(p.copy);
+      else if (p.part === "back") backSet.add(p.copy);
     }
+    let bothCount = 0;
+    let frontOnlyCount = 0;
+    let backOnlyCount = 0;
+    for (const copy of frontSet) {
+      if (backSet.has(copy)) bothCount++;
+      else frontOnlyCount++;
+    }
+    for (const copy of backSet) {
+      if (!frontSet.has(copy)) backOnlyCount++;
+    }
+    let emitted = false;
+    const emitBeside = (count: number, besideFace?: "front" | "back") => {
+      if (count <= 0) return;
+      const entry = stripReprint(c, Math.min(MAX_COPIES, count));
+      if (emitted) entry.id = uniqueId(c.id);
+      if (besideFace) entry.besideFace = besideFace;
+      cards.push(entry);
+      sources.set(entry.id, { cardId: c.id });
+      emitted = true;
+    };
+    emitBeside(bothCount);
+    emitBeside(frontOnlyCount, "front");
+    emitBeside(backOnlyCount, "back");
   }
 
   const settings: PrintSettings = s.dfcBacks === "both" ? { ...s, dfcBacks: "behind" } : { ...s };

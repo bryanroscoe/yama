@@ -686,16 +686,17 @@ export function parseReprintKey(raw: unknown): { copy: number; part?: ReprintPar
 }
 
 /** Canonical, deduplicated, sorted list of reprint slot keys for a card line. */
-export function cleanReprintKeys(v: unknown, isDfc: boolean): string[] {
+export function cleanReprintKeys(v: unknown, isDfc: boolean, maxCount = MAX_COPIES): string[] {
   if (!Array.isArray(v)) return [];
+  const cap = Math.min(MAX_COPIES, Math.max(1, Math.floor(maxCount)));
   const seen = new Map<string, { copy: number; part?: ReprintPart }>();
   for (const item of v) {
     const parsed = parseReprintKey(item);
-    if (!parsed) continue;
+    if (!parsed || parsed.copy >= cap) continue;
     if (isDfc ? !parsed.part : !!parsed.part) continue;
     const key = parsed.part ? `${parsed.copy}:${parsed.part}` : String(parsed.copy);
     if (!seen.has(key)) seen.set(key, parsed);
-    if (seen.size >= MAX_COPIES * 2) break;
+    if (seen.size >= cap * 2) break;
   }
   return [...seen.entries()]
     .sort(([, a], [, b]) => a.copy - b.copy || (a.part ? REPRINT_PART_ORDER[a.part] : -1) - (b.part ? REPRINT_PART_ORDER[b.part] : -1))
@@ -720,7 +721,7 @@ export function cleanCard(v: unknown): PrintCard | null {
   if (typeof o.type === "string") card.type = o.type.slice(0, 200);
   if (typeof o.mv === "number" && Number.isFinite(o.mv)) card.mv = o.mv;
   if (typeof o.colors === "string") card.colors = o.colors.replace(/[^WUBRGC]/g, "").slice(0, 6);
-  const reprints = cleanReprintKeys(o.reprints, !!card.backName);
+  const reprints = cleanReprintKeys(o.reprints, !!card.backName, count);
   if (reprints.length) card.reprints = reprints;
   return card;
 }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { DEFAULT_SETTINGS, placedKey, scmSettings, type PrintProject } from "@yama/core/print";
+import { DEFAULT_SETTINGS, placedKey, reprintProject, scmSettings, type PrintProject } from "@yama/core/print";
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -743,6 +743,22 @@ describe("ExportDialog selective card reprints", () => {
     expect(mpcReprint!.fronts).toEqual([expect.objectContaining({ id: MURKWATER, slots: [0] })]);
     expect(mpcReprint!.backs).toEqual([]);
 
+    // Asymmetric split reprint (["0:front", "1:back"]) emits TWO separate regular-backed MPC cards, not 1 duplex card.
+    const asymProject: PrintProject = {
+      ...splitProject,
+      cards: [{ ...splitProject.cards[1]!, count: 2, reprints: ["0:front", "1:back"] }],
+    };
+    const { order: asymMpc, problem: asymProblem } = mpcOrderOf(reprintProject(asymProject), "(S30) Standard Smooth", false);
+    expect(asymProblem).toBeNull();
+    expect(asymMpc!.quantity).toBe(2);
+    expect(asymMpc!.fronts).toEqual([
+      expect.objectContaining({ id: CLEARWATER, slots: [0] }),
+      expect.objectContaining({ id: MURKWATER, slots: [1] }),
+    ]);
+    expect(asymMpc!.backs).toEqual([]);
+    await show(asymProject, { initialScope: "reprint" });
+    expect(document.body.textContent).toContain("2 cards on 1 sheet");
+
     await show(splitProject, { initialScope: "reprint" });
     await act(async () => findButton("Backs only")!.click());
 
@@ -766,7 +782,24 @@ describe("ExportDialog selective card reprints", () => {
     expect(p1.settings.backOffsetX).toBe(-1.8);
     expect((opts1.pairSplitBacks as Set<string>).size).toBe(1);
 
-    // Switch scope to All cards -> both backOverride and pairSplitEnabled must reset cleanly!
+    // Changing the reprint selection resets both pairing and one-time alignment overrides so an
+    // old sheet's correction or pairing never silently applies to newly packed sheets.
+    await act(async () => findSummary("Change selected cards")!.click());
+    const solBox = document.querySelector<HTMLInputElement>('input[aria-label="Mark Sol Ring for reprint"]')!;
+    await act(async () => solBox.click());
+    expect(document.body.textContent).not.toContain("saved profile unchanged");
+    const pairBoxAfterEdit = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Print opposite face behind split double-faced cards"),
+    )!;
+    expect(pairBoxAfterEdit.checked).toBe(false);
+
+    // Re-enable pairing & alignment, then switch scope to All cards -> both reset cleanly too!
+    await act(async () => pairBoxAfterEdit.click());
+    await act(async () => findSummary("One-time back adjustment")!.click());
+    const rightInput2 = [...document.querySelectorAll<HTMLInputElement>("label")].find((l) => l.textContent?.includes("Backs right"))?.querySelector("input")!;
+    await act(async () => setInputValue(rightInput2, "-1.4"));
+    expect(document.body.textContent).toContain("saved profile unchanged");
+
     await act(async () => findButton("All cards (2)")!.click());
     expect(document.body.textContent).not.toContain("saved profile unchanged");
     const pairBoxAfter = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
@@ -778,5 +811,27 @@ describe("ExportDialog selective card reprints", () => {
     const [p2, , opts2] = mocks.buildPdf.mock.calls[1]!;
     expect(p2.settings.backOffsetX).toBe(0.2);
     expect(opts2.pairSplitBacks).toBeUndefined();
+  });
+
+  it("uses exported PDF page numbers in ranged duplex reprint previews", async () => {
+    const project: PrintProject = {
+      ...makeProject(1),
+      cards: Array.from({ length: 10 }, (_, i) => ({
+        id: `c${i}`,
+        name: `Card ${i + 1}`,
+        count: 1,
+        reprints: ["0"],
+        front: { src: "mpc" as const, id: SOL, dpi: 1200 },
+      })),
+    }; // 10 cards on 4x2 = 2 reprint sheets
+    await show(project, { initialScope: "reprint" });
+    await act(async () => findButton("Fronts and backs")!.click());
+    const rangeInput = document.querySelector<HTMLInputElement>('input[placeholder="1-2"]')!;
+    await act(async () => setInputValue(rangeInput, "2"));
+    await act(async () => findSummary("Preview reprint sheet")!.click());
+    const previewText = document.querySelector(".pp-export-reprint-preview")?.textContent ?? "";
+    expect(previewText).toContain("sheet 2 of 2");
+    expect(previewText).toContain("PAGE 2:");
+    expect(previewText).not.toContain("PAGE 4:");
   });
 });

@@ -13,6 +13,7 @@ import {
   parseMpcXml,
   reprintCounts,
   reprintProject,
+  setCardCount,
   setCardReprintPart,
   setCardReprints,
   stepCardReprint,
@@ -380,11 +381,11 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
         )}
       </span>
       <span className="pp-line-count">
-        <Button size="small" variant="quiet" aria-label={`One fewer ${card.name}`} disabled={card.count <= 1} onClick={() => edit((c) => ({ ...c, count: c.count - 1 }), `count-${card.id}`)}>
+        <Button size="small" variant="quiet" aria-label={`One fewer ${card.name}`} disabled={card.count <= 1} onClick={() => edit((c) => setCardCount(c, c.count - 1, dfcBacks), `count-${card.id}`)}>
           −
         </Button>
         <span aria-label={`${card.count} copies`}>{card.count}</span>
-        <Button size="small" variant="quiet" aria-label={`One more ${card.name}`} disabled={card.count >= MAX_COPIES} onClick={() => edit((c) => ({ ...c, count: c.count + 1 }), `count-${card.id}`)}>
+        <Button size="small" variant="quiet" aria-label={`One more ${card.name}`} disabled={card.count >= MAX_COPIES} onClick={() => edit((c) => setCardCount(c, c.count + 1, dfcBacks), `count-${card.id}`)}>
           +
         </Button>
       </span>
@@ -410,7 +411,7 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
                 size="small"
                 variant="quiet"
                 aria-label={`One more reprint of ${card.name}`}
-                disabled={rs.copies >= MAX_COPIES}
+                disabled={rs.copies >= card.count}
                 onClick={() => edit((c) => stepCardReprint(c, 1, dfcBacks), `reprint-count-${card.id}`)}
               >
                 +
@@ -488,7 +489,7 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
                 size="small"
                 variant="quiet"
                 aria-label={`One more reprint of ${card.name}`}
-                disabled={rs.copies >= MAX_COPIES}
+                disabled={rs.copies >= card.count}
                 onClick={() => edit((c) => stepCardReprint(c, 1, dfcBacks), `reprint-count-${card.id}`)}
               >
                 +
