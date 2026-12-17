@@ -151,8 +151,9 @@ Three things run on the device so that game night needs no connection:
 Card images load from Scryfall's CDN straight to the device, where the service worker may keep
 a bounded cache of them. Yama's server never stores, proxies or alters them. The only card images
 Yama ships are static files in the web build for the print builder's built-in 1200 dpi card backs:
-its own scan of the Magic card back and its "Proxy: The Gathering" / "PROXYMASTER" variant built
-from that scan ([The scanned card back](#the-scanned-card-back-10-december-2026)).
+its own scan of the Magic card back, its "Proxy: The Gathering" / "PROXYMASTER" variant built
+from that scan, and six bleed-tolerant borderless / seamless-pattern backs designed to survive
+±2–3+ mm duplex alignment shifts ([The scanned card back](#the-scanned-card-back-10-december-2026)).
 
 An online game can also be played on Phase's own board client, built to WASM from the same
 pinned engine and served under `/board/`.
@@ -758,6 +759,47 @@ past mobile Safari's canvas limit.
   `server/src/print.rs`, kept in step by `server-sync.test.ts`), listed in the card-back picker
   right after the scanned official back; the picker filter also ignores punctuation such as `:` so
   searching `Proxy: The Gathering` finds both Yama's back and MPC Autofill's.
+- **Bleed-tolerant borderless and seamless-pattern card backs (16 December 2026).** Bryan asked for
+  a set of card backs that stay clean when home duplex alignment drifts a couple millimetres
+  ("a new set of card backs that can be off by a fair bit... Basically the bleed is all legit card
+  backs"), noting MPC Autofill's 1220 dpi backs (which turned out to be standard ~3 mm bleed cards
+  that still carry rectangular borders and corner rivets). Two failure modes break ordinary backs
+  at ±2–3 mm shift: (1) outer rectangular frames become visibly lopsided or get sliced off, and
+  (2) on tightly-packed sheets (such as Silhouette Card Maker's 0.625 mm interior bleed between
+  cards), a 2–3 mm shift crosses into the neighbouring card's cell and exposes a hard seam unless
+  the perimeter is edge-matched or the pattern tiles continuously in sheet coordinates. Six new
+  1200 dpi built-in backs (`YAMA_PICTURES` in `packages/core/src/print/types.ts` and
+  `server/src/print.rs`) solve both:
+  - **Three borderless 6 mm real-bleed backs (`75 × 100 mm`, `3543 × 4724` px):**
+    `proxy-back-bleed` (Yama's `Proxy: The Gathering` oval, logo, pips and `PROXYMASTER` plaque
+    scaled to ~85.5% with no outer border, frame or rivets over a seamless edge-matched weathered
+    leather field), `magic-back-bleed` (the same borderless treatment on Yama's scanned Magic back),
+    and `mana-compass-bleed` (a centered burnished antique-gold WUBRG compass medallion on a
+    seamless matte obsidian-linen field). `render.ts` (`asIsYamaBleed` / `ownCard`) passes their
+    real 6 mm bleed straight into the PDF without re-encoding at 800–1200 dpi with default colour
+    (re-encoding only when downsampling to 300–600 dpi, applying colour adjustments, or resizing for
+    non-Magic card dimensions), and `SheetPreview` scales their 6 mm bleed proportionally to the
+    card trim.
+  - **Three mathematically toroidal seamless sheet-pattern backs (`25.4 mm` repeat, `1208 × 1208` px
+    including a 4 px wrapped apron to avoid PDF viewer hairlines):** `arcane-filigree-tile`
+    (antique-gold Baroque damask on charcoal-espresso), `celestial-weave-tile` (midnight-navy &
+    gold astrolabe lattice), and `dark-leather-tile` (warm diamond-tooled espresso leather with
+    antique gold studs). `sheet.ts` (`cardOps`) tiles them continuously in sheet coordinates
+    anchored to the page centre inside each slot's `printedArea` (with a 0.2 mm underlap or bounded
+    seam strip across touching same-back slots to avoid rotated-clip anti-aliasing hairlines), so
+    touching same-back slots share exact pattern phase across interior seams while outer coverage
+    follows `printedArea` (`bleed + backOuterBleed`, e.g. 2.625 mm on Silhouette Card Maker at the
+    default 2 mm `Outer back bleed` up to 5.625 mm at 5 mm; gaps, reduced per-card bleed, or
+    differing neighbouring backs still bound each slot). Because sheet-space tiling intentionally
+    gives cards at different positions different pattern phases after cutting, unsleeved decks that
+    need identical backs should use the centered 6 mm backs (or opaque sleeves). `SheetPreview` and
+    `Zoom` render them with matching sheet-space SVG `<pattern>` tiles; `render.ts` passes the tile
+    straight through at 800–1200 dpi without colour adjustments (re-encoding with a wrapped toroidal
+    apron at lower DPI or with colour adjustments), and `buildZip` renders full-bleed standalone
+    cards capped to `MAX_PIXELS`.
+  All six work as `cardBack` defaults in print profiles and MCP `make_print_project` (canonicalizing
+  raw `"magic-back"` to `"magic-scan"`), carry `Bleed-tolerant` (and `Seamless` for tiled patterns)
+  pills in `ArtPicker`, and are filterable with a `Bleed-tolerant only` switch.
 
 ## Printing proxies at home (6 December 2026)
 

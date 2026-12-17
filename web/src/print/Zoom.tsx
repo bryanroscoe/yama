@@ -2,8 +2,8 @@
 // can see exactly what the cards look like"): the picture as large as the window allows, zoomed
 // in with + and −, and from 2× a sharper copy (MPC Autofill's image at 600 dpi, Scryfall's PNG)
 // so the small print and a holo stamp can be read. Yama stores none of it.
-import type { ImageRef } from "@yama/core/print";
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { YAMA_PICTURES, type ImageRef, type YamaPictureSpec } from "@yama/core/print";
+import { useId, useState, type CSSProperties, type ReactNode } from "react";
 import { SearchIcon } from "../components/icons";
 import { ActionBar, Button, Dialog } from "../components/ui";
 import { useCustomCardUrl } from "./customApi";
@@ -43,7 +43,10 @@ function CustomZoomImg({ id, rev, zoom, name }: { id: string; rev?: number; zoom
 
 export function ZoomView({ image, name, facts }: { image: ImageRef; name: string; facts?: string }) {
   const [zoom, setZoom] = useState(1);
+  const tileId = `pp-zoom-tile-${useId().replace(/[^A-Za-z0-9_-]/g, "")}`;
   const upload = useUploadUrl(image.src === "upload" ? image.key : null);
+  const yamaSpec: YamaPictureSpec | null = image.src === "yama" ? YAMA_PICTURES[image.id] : null;
+  const tileZoom = image.src === "yama" && !!yamaSpec?.tileMm && zoom >= 2;
   const src = image.src === "upload" ? upload : image.src === "custom" ? null : zoomUrl(image, zoom);
   return (
     <div className="pp-zoom">
@@ -68,6 +71,22 @@ export function ZoomView({ image, name, facts }: { image: ImageRef; name: string
       <div className="pp-zoom-view" style={{ "--pp-zoom": zoom } as CSSProperties} onDoubleClick={() => setZoom((z) => (z >= ZOOMS[ZOOMS.length - 1]! ? 1 : stepZoom(z, 1)))}>
         {image.src === "custom" ? (
           <CustomZoomImg id={image.id} rev={image.rev} zoom={zoom} name={name} />
+        ) : tileZoom && image.src === "yama" && yamaSpec?.tileMm ? (
+          <svg className={["pp-zoom-img", "pp-zoom-tile", zoom === 1 && "is-fit"].filter(Boolean).join(" ")} viewBox="0 0 63 88" role="img" aria-label={name}>
+            <defs>
+              <pattern id={tileId} patternUnits="userSpaceOnUse" x={31.5} y={44} width={yamaSpec.tileMm} height={yamaSpec.tileMm}>
+                <image
+                  href={yamaImage(image.id, "print")}
+                  x={-(yamaSpec.tilePadMm ?? 0)}
+                  y={-(yamaSpec.tilePadMm ?? 0)}
+                  width={yamaSpec.tileMm + 2 * (yamaSpec.tilePadMm ?? 0)}
+                  height={yamaSpec.tileMm + 2 * (yamaSpec.tilePadMm ?? 0)}
+                  preserveAspectRatio="none"
+                />
+              </pattern>
+            </defs>
+            <rect x={0} y={0} width={63} height={88} fill={`url(#${tileId})`} />
+          </svg>
         ) : src ? (
           <img className={["pp-zoom-img", zoom === 1 && "is-fit"].filter(Boolean).join(" ")} src={src} alt={name} decoding="async" referrerPolicy="no-referrer" />
         ) : (

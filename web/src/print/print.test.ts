@@ -29,7 +29,7 @@ vi.mock("./stamps", () => ({
 
 const { mpcOrderOf, readRange } = await import("./ExportDialog");
 const { addLines, fillPictures, linesFromText, stampPass, swappedFaces, withStampPass } = await import("./fill");
-const { asIsBleed, coversStamp, jpegQuality, uploadCrop, upscaleMethod } = await import("./render");
+const { asIsBleed, asIsYamaBleed, coversStamp, jpegQuality, tileCardLayout, uploadCrop, upscaleMethod } = await import("./render");
 const api = await import("./api");
 const settingsOf = (prefer: "mpc" | "scryfall") => ({ prefer, imageOrder: "quality" as const, avoidStamp: true });
 
@@ -289,6 +289,31 @@ describe("redrawing a picture", () => {
     expect(asIsBleed(jpeg, s, 2)).toBeCloseTo(3, 1);
     // 2 mm of sheet bleed and 2 more on the backs' outside: 4 mm, more than it has.
     expect(asIsBleed(jpeg, s, 4)).toBeNull();
+  });
+
+  it("passes bleed-tolerant Yama backs with 6 mm real bleed straight through up to 6 mm need, and redraws when smaller or tinted", async () => {
+    const { CARD_SIZES, DEFAULT_SETTINGS, YAMA_PICTURES } = await import("@yama/core/print");
+    const spec = YAMA_PICTURES["proxy-back-bleed"];
+    // 75 × 100 mm at 1200 dpi (63 × 88 mm card + 6 mm real bleed on all four sides).
+    const jpeg = { width: 3543, height: 4724 };
+    expect(asIsYamaBleed(jpeg, spec, DEFAULT_SETTINGS, 3)).toBeCloseTo(6, 2);
+    expect(asIsYamaBleed(jpeg, spec, DEFAULT_SETTINGS, 6)).toBeCloseTo(6, 2);
+    expect(asIsYamaBleed(jpeg, spec, { ...DEFAULT_SETTINGS, dpi: 800 }, 5)).toBeCloseTo(6, 2);
+    // Past 6 mm, at 300 dpi (needs downsampling), on Japanese cards (different aspect), or on 0-bleed / tiled backs -> redraw.
+    expect(asIsYamaBleed(jpeg, spec, DEFAULT_SETTINGS, 7)).toBeNull();
+    expect(asIsYamaBleed(jpeg, spec, { ...DEFAULT_SETTINGS, dpi: 300 }, 3)).toBeNull();
+    expect(asIsYamaBleed(jpeg, spec, { ...DEFAULT_SETTINGS, card: "japanese", cardW: CARD_SIZES.japanese.w, cardH: CARD_SIZES.japanese.h }, 3)).toBeNull();
+    expect(asIsYamaBleed(jpeg, YAMA_PICTURES["proxy-back"], DEFAULT_SETTINGS, 1)).toBeNull();
+    expect(asIsYamaBleed({ width: 1208, height: 1208 }, YAMA_PICTURES["arcane-filigree-tile"], DEFAULT_SETTINGS, 3)).toBeNull();
+
+    // Standalone tile ZIP cards stay full 1200 dpi for Magic size, and cap within MAX_PIXELS (24M) on giant 300 × 300 mm custom cards while preserving physical tile period.
+    const tileSpec = YAMA_PICTURES["arcane-filigree-tile"];
+    const stdTile = tileCardLayout(tileSpec, { dpi: 1200, cardW: 63, cardH: 88 }, 3);
+    expect(stdTile.width).toBe(Math.floor((69 * 1200) / 25.4));
+    expect(stdTile.tilePx).toBeCloseTo(1200, 1);
+    const hugeTile = tileCardLayout(tileSpec, { dpi: 1200, cardW: 300, cardH: 300 }, 1);
+    expect(hugeTile.width * hugeTile.height).toBeLessThanOrEqual(24e6);
+    expect(hugeTile.tilePx / hugeTile.width).toBeCloseTo(25.4 / 302, 3);
   });
 
   it("saves redrawn pictures at JPEG 100 unless a smaller file is asked for", async () => {

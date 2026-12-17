@@ -432,7 +432,15 @@ Magic card back, scanned"), and since 16 Dec 2026 Yama's own 1200 dpi "Proxy: Th
 "PROXYMASTER" back derived from that scan (`proxy-back`), matching the real card's colors, border,
 pips and "The Gathering" with fractured `PROXY` lettering in place of `MAGIC` and
 punctuation-tolerant search (so typing `Proxy: The Gathering` finds it and MPC
-Autofill's variants). A card's MPC Autofill images can be narrowed by file name, maker or tag,
+Autofill's variants). Also since 16 Dec 2026, Yama ships six 1200 dpi **bleed-tolerant** card backs
+designed to handle ±2–3 mm duplex shifts cleanly by dropping the outer rectangular border: three
+centered borderless designs carrying 6 mm of real edge-matched bleed (`proxy-back-bleed`,
+`magic-back-bleed`, and `mana-compass-bleed`) and three mathematically seamless repeating patterns
+(`arcane-filigree-tile`, `celestial-weave-tile`, and `dark-leather-tile`) tiled continuously in
+sheet coordinates across touching same-back slots inside each card's printed area (pair with
+**Sheet → Outer back bleed**, up to 5 mm, for outer-edge coverage; seamless patterns intentionally
+vary in phase by sheet position after cutting). The picker marks them `Bleed-tolerant` (and
+`Seamless`) and offers a **Bleed-tolerant only** filter. A card's MPC Autofill images can be narrowed by file name, maker or tag,
 which finds a printing when its maker named the file with a set code, artist or frame, and "Search
 all of its images" asks for every one MPC Autofill has (up to 400, not the usual first 40). The top of the layout says which print profile the settings follow, or
 what they were changed from, with Save into it and Back to it; the header has Save now. The four

@@ -297,16 +297,45 @@ describe("the print builder", () => {
     expect(shown()).toEqual([
       "Official Magic card back, scanned for Yama, 1200 dpi",
       "Proxy: The Gathering card back, made for Yama, 1200 dpi",
+      "Proxy: The Gathering (bleed-tolerant), 6 mm real bleed, no border, made for Yama, 1200 dpi",
+      "Official Magic card back (bleed-tolerant), 6 mm real bleed, no border, made for Yama, 1200 dpi",
+      "Five-Color Compass (bleed-tolerant), 6 mm real bleed, no border, made for Yama, 1200 dpi",
+      "Arcane Filigree, seamless sheet pattern, edge-to-edge bleed, made for Yama, 1200 dpi",
+      "Celestial Astrolabe, seamless sheet pattern, edge-to-edge bleed, made for Yama, 1200 dpi",
+      "Diamond Grimoire Leather, seamless sheet pattern, edge-to-edge bleed, made for Yama, 1200 dpi",
     ]);
+    await type("Bleed-tolerant");
+    expect(shown()).toHaveLength(6);
+    await type("Five-Color Compass");
+    expect(shown()).toEqual(["Five-Color Compass (bleed-tolerant), 6 mm real bleed, no border, made for Yama, 1200 dpi"]);
     await type("Proxy: The Gathering");
-    expect(shown()).toEqual(["Proxy: The Gathering card back, made for Yama, 1200 dpi"]);
+    expect(shown()).toEqual([
+      "Proxy: The Gathering card back, made for Yama, 1200 dpi",
+      "Proxy: The Gathering (bleed-tolerant), 6 mm real bleed, no border, made for Yama, 1200 dpi",
+    ]);
+    await type("seamless");
+    expect(shown()).toEqual([
+      "Arcane Filigree, seamless sheet pattern, edge-to-edge bleed, made for Yama, 1200 dpi",
+      "Celestial Astrolabe, seamless sheet pattern, edge-to-edge bleed, made for Yama, 1200 dpi",
+      "Diamond Grimoire Leather, seamless sheet pattern, edge-to-edge bleed, made for Yama, 1200 dpi",
+    ]);
     await type("scryfall");
     expect(shown()).toEqual(["Official Magic card back, from Scryfall, 300 dpi"]);
     await type("");
-    await act(async () => (document.querySelector("[role=dialog] .pp-picker-filters input[type=checkbox]") as HTMLInputElement).click());
+    const boxes = [...document.querySelectorAll<HTMLInputElement>("[role=dialog] .pp-picker-filters input[type=checkbox]")];
+    // First checkbox: 1200 dpi only (drops Scryfall 300 dpi, keeps all 8 Yama 1200 dpi backs).
+    await act(async () => boxes[0]!.click());
+    expect(shown()).toHaveLength(8);
+    expect(shown()[0]).toBe("Official Magic card back, scanned for Yama, 1200 dpi");
+    // Second checkbox: Bleed-tolerant only (keeps strictly the 6 bleed-tolerant backs).
+    await act(async () => boxes[1]!.click());
     expect(shown()).toEqual([
-      "Official Magic card back, scanned for Yama, 1200 dpi",
-      "Proxy: The Gathering card back, made for Yama, 1200 dpi",
+      "Proxy: The Gathering (bleed-tolerant), 6 mm real bleed, no border, made for Yama, 1200 dpi",
+      "Official Magic card back (bleed-tolerant), 6 mm real bleed, no border, made for Yama, 1200 dpi",
+      "Five-Color Compass (bleed-tolerant), 6 mm real bleed, no border, made for Yama, 1200 dpi",
+      "Arcane Filigree, seamless sheet pattern, edge-to-edge bleed, made for Yama, 1200 dpi",
+      "Celestial Astrolabe, seamless sheet pattern, edge-to-edge bleed, made for Yama, 1200 dpi",
+      "Diamond Grimoire Leather, seamless sheet pattern, edge-to-edge bleed, made for Yama, 1200 dpi",
     ]);
   });
 

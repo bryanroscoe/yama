@@ -2,7 +2,7 @@
 // printings (every frame Wizards printed, at about 300 dpi), or your own upload. Also the card
 // back, from MPC Autofill's card backs or an upload.
 import type { MpcImage } from "@yama/core/plan";
-import { imageKey, isMagicBack, isOdd, isProxyMagicBack, isScannedMagicBack, MAGIC_BACK, PROXY_MAGIC_BACK, qualityOf, SCANNED_MAGIC_BACK, rankImages, type CustomCard, type ImageOrder, type ImageRef, type PrintCard, type PrintSettings } from "@yama/core/print";
+import { backFromSetting, imageKey, isMagicBack, isOdd, isYamaPicture, MAGIC_BACK, qualityOf, rankImages, settingForBack, type CustomCard, type ImageOrder, type ImageRef, type PrintCard, type PrintSettings } from "@yama/core/print";
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode } from "react";
 import { HelpPopover } from "../components/HelpPopover";
@@ -11,7 +11,7 @@ import { getPrintings, MPC_PER_CARD, printingsKey, searchMpc, searchMpcWide, typ
 import { customCardsKey, listCustomCards } from "./customApi";
 import { CustomCardDialog } from "./CustomCardStudio";
 import { fromMpc } from "./fill";
-import { putUpload, sourceLine, uploadDpi } from "./images";
+import { putUpload, sourceLine, uploadDpi, YAMA_BACK_LIST } from "./images";
 import { PrintImage } from "./PrintImage";
 import { QualityPill } from "./Quality";
 import { knownStamp, useStamp } from "./stamps";
@@ -55,12 +55,12 @@ function Choice({ image, name, chosen, onPick, facts, pills, onLook }: { image: 
 /** An MPC Autofill file's name without its extension: makers often put the set, artist or treatment in it. */
 const fileName = (name: string) => name.replace(/\.(png|jpe?g|webp)$/i, "").trim();
 
-/** Strip common search punctuation (like colons, trailing periods and quotes in "Proxy: The Gathering") while keeping decimal numbers and normalizing apostrophes. */
+/** Strip common search punctuation (like hyphens, colons, trailing periods and quotes in "Bleed-tolerant" or "Proxy: The Gathering") while keeping decimal numbers and normalizing apostrophes. */
 const cleanSearch = (s: string) =>
   s
     .toLowerCase()
     .replace(/[‘’]/g, "'")
-    .replace(/(?<=\d)\.(?!\d)|(?<!\d)\.|[:;,!?"“”()[\]]+/g, " ")
+    .replace(/(?<=\d)\.(?!\d)|(?<!\d)\.|[-–—:;,!?"“”()[\]]+/g, " ")
     .replace(/(?<![a-z0-9])'+|'+(?![a-z0-9])/g, " ");
 
 /** Whether every word typed is in the image's file name, maker or tags. */
@@ -74,8 +74,6 @@ export function narrows(img: Pick<MpcImage, "name" | "source" | "tags">, typed: 
 
 /** Words that find Magic's own back in the backs' filter. */
 const MAGIC_BACK_WORDS = "magic the gathering official real wizards card back";
-/** Words that find Yama's Proxy: The Gathering back in the backs' filter. */
-const PROXY_BACK_WORDS = "proxy the gathering proxymaster playtest classic scanned card back";
 
 /** One of MPC Autofill's images: its resolution, tags, holo stamp (looked at as it shows) and how many on Yama picked it. */
 function MpcChoice({
@@ -153,6 +151,7 @@ function MpcChoices({
   const [order, setOrder] = useState<ImageOrder>(settings.imageOrder);
   const [noStamp, setNoStamp] = useState(false);
   const [sharpest, setSharpest] = useState(false);
+  const [bleedOnly, setBleedOnly] = useState(false);
   const q = useQuery({
     queryKey: backs ? backsKey : mpcKey(asked, token),
     queryFn: async () => {
@@ -178,15 +177,20 @@ function MpcChoices({
   const all: MpcImage[] = (wide && w.data) || q.data || [];
   // Up to this many tiles at first: MPC Autofill has hundreds of card backs.
   const [shown, setShown] = useState(120);
-  const list = rankImages(all, order, { avoidStamp: settings.avoidStamp && !backs, stamp: (id) => knownStamp(id) ?? undefined }).filter(
-    (img) => (backs || !noStamp || knownStamp(img.id) !== true) && (!sharpest || (img.dpi ?? 0) >= 1150) && narrows(img, narrow),
-  );
-  // Card backs: Scryfall's official back, Yama's scanned official back, and Yama's Proxy: The Gathering back first, while the filter fits them.
-  const scryfallBack = backs && !sharpest && narrows({ name: MAGIC_BACK_WORDS, source: "Scryfall", tags: [] }, narrow);
-  const scannedBack = backs && narrows({ name: `${MAGIC_BACK_WORDS} scanned`, source: "Yama", tags: [] }, narrow);
-  const proxyBack = backs && narrows({ name: PROXY_BACK_WORDS, source: "Yama", tags: [] }, narrow);
-  const magic = scryfallBack || scannedBack || proxyBack;
-  const isDefault = (id: string) => settings.cardBack === id;
+  const list =
+    backs && bleedOnly
+      ? []
+      : rankImages(all, order, { avoidStamp: settings.avoidStamp && !backs, stamp: (id) => knownStamp(id) ?? undefined }).filter(
+          (img) => (backs || !noStamp || knownStamp(img.id) !== true) && (!sharpest || (img.dpi ?? 0) >= 1150) && narrows(img, narrow),
+        );
+  // Card backs: Scryfall's official back, then Yama's built-in 1200 dpi backs (classic + bleed-tolerant), while the filter fits them.
+  const scryfallBack = backs && !sharpest && !bleedOnly && narrows({ name: MAGIC_BACK_WORDS, source: "Scryfall", tags: [] }, narrow);
+  const yamaBacks = backs
+    ? YAMA_BACK_LIST.filter((b) => (!bleedOnly || b.bleedTolerant) && narrows({ name: `${b.name} ${b.words}`, source: "Yama", tags: [] }, narrow))
+    : [];
+  const magic = scryfallBack || yamaBacks.length > 0;
+  const defaultBack = settingForBack(backFromSetting(settings.cardBack));
+  const isDefault = (id: string) => defaultBack === id;
   // Yama's and Scryfall's, so offered whatever MPC Autofill answers (or doesn't).
   const magicChoice = (
     <>
@@ -206,39 +210,26 @@ function MpcChoices({
           }
         />
       )}
-      {scannedBack && (
+      {yamaBacks.map((b) => (
         <Choice
-          image={SCANNED_MAGIC_BACK}
-          name="Official Magic card back, scanned"
-          chosen={isScannedMagicBack(current)}
-          onPick={() => onPick(SCANNED_MAGIC_BACK)}
+          key={b.id}
+          image={b.ref}
+          name={b.name}
+          chosen={isYamaPicture(current, b.id)}
+          onPick={() => onPick(b.ref)}
           onLook={onLook}
-          facts="Official Magic card back, scanned for Yama, 1200 dpi"
+          facts={b.facts}
           pills={
             <>
-              <StatusPill tone="good">Official</StatusPill>
-              {isDefault("magic-scan") && <StatusPill>Your default</StatusPill>}
+              {b.id !== "magic-back" && <QualityPill image={b.ref} />}
+              {b.official && <StatusPill tone="good">Official</StatusPill>}
+              {b.bleedTolerant ? <StatusPill tone="good">Bleed-tolerant</StatusPill> : !b.official && <StatusPill tone="good">Yama</StatusPill>}
+              {b.tiled && <StatusPill>Seamless</StatusPill>}
+              {isDefault(b.settingId) && <StatusPill>Your default</StatusPill>}
             </>
           }
         />
-      )}
-      {proxyBack && (
-        <Choice
-          image={PROXY_MAGIC_BACK}
-          name="Proxy: The Gathering card back"
-          chosen={isProxyMagicBack(current)}
-          onPick={() => onPick(PROXY_MAGIC_BACK)}
-          onLook={onLook}
-          facts="Proxy: The Gathering card back, made for Yama, 1200 dpi"
-          pills={
-            <>
-              <QualityPill image={PROXY_MAGIC_BACK} />
-              <StatusPill tone="good">Yama</StatusPill>
-              {isDefault("proxy-back") && <StatusPill>Your default</StatusPill>}
-            </>
-          }
-        />
-      )}
+      ))}
     </>
   );
   return (
@@ -272,7 +263,7 @@ function MpcChoices({
                 type="search"
                 value={narrow}
                 onChange={(e) => setNarrow(e.target.value)}
-                placeholder={backs ? "Proxy the Gathering, a maker, a colour" : "A set code, an artist, a maker, a tag"}
+                placeholder={backs ? "Bleed-tolerant, seamless, Proxy: The Gathering, a maker" : "A set code, an artist, a maker, a tag"}
                 maxLength={100}
               />
             </Field>
@@ -293,7 +284,18 @@ function MpcChoices({
             <CheckRow checked={sharpest} onChange={(e) => setSharpest(e.target.checked)}>
               1200 dpi only
             </CheckRow>
-            {!backs && (
+            {backs && (
+              <CheckRow checked={bleedOnly} onChange={(e) => setBleedOnly(e.target.checked)}>
+                Bleed-tolerant only
+              </CheckRow>
+            )}
+            {backs ? (
+              <HelpPopover label="Bleed-tolerant card backs">
+                <p>
+                  Bleed-tolerant backs drop the outer rectangular border and carry either 6 mm of real edge-matched bleed or a seamless pattern tiled continuously across touching back slots, so cards stay clean when hand-fed backs shift 2–3 mm. Pair with <b>Sheet → Outer back bleed</b> (up to 5 mm) for outer cards. Seamless patterns intentionally land at different pattern phases by sheet position after cutting — use a centered 6 mm back (or opaque sleeves) if unsleeved backs need to look identical.
+                </p>
+              </HelpPopover>
+            ) : (
               <HelpPopover label="Finding a printing">
                 <p>To find a printing, type its set code, artist or frame (borderless, showcase) in the filter: MPC Autofill's makers often put them in the file name.</p>
               </HelpPopover>

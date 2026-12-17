@@ -5,6 +5,7 @@ import {
   backCell,
   bleedMm,
   cardsFromMpcXml,
+  cellOf,
   cleanProject,
   cleanSettings,
   crc32,
@@ -27,6 +28,7 @@ import {
   parsePrintList,
   pictureAt,
   placedKey,
+  printedArea,
   printListText,
   registrationMarks,
   sheetPages,
@@ -474,6 +476,110 @@ describe("storage", () => {
     const back = pages[1]!;
     const whiteRects = back.ops.filter((o) => o.op === "rect" && o.color[0] === 1 && o.color[1] === 1 && o.color[2] === 1);
     expect(whiteRects).toHaveLength(0);
+  });
+
+  it("tiles seamless sheet-pattern backs continuously in sheet coordinates across neighbouring slots", () => {
+    const tileMm = 25.4;
+    const tilePadMm = (25.4 * 4) / 1200;
+    const proj = newProject("Seamless Backs");
+    proj.cards = [card("Sol Ring", 2)];
+    proj.back = { src: "yama", id: "arcane-filigree-tile", picked: true };
+    proj.settings = { ...DEFAULT_SETTINGS, bleed: 1, backOuterBleed: 3 };
+    const pages = sheetPages(proj, "backs", (ref) =>
+      ref.src === "yama" && ref.id === "arcane-filigree-tile"
+        ? { key: "yama:arcane-filigree-tile", extent: { l: 4, t: 4, r: 4, b: 4 }, tileMm, tilePadMm }
+        : { key: "front", extent: { l: 1, t: 1, r: 1, b: 1 } },
+    );
+    const backOps = pages[0]!.ops.filter((o): o is Extract<typeof o, { op: "image" }> => o.op === "image");
+    // 2 slots × ~3×4 tiles each -> multiple tiled placements, all anchored to the exact same sheet-centre grid!
+    expect(backOps.length).toBeGreaterThanOrEqual(20);
+    const g = grid(proj.settings);
+    const ptPerMm = 72 / 25.4;
+    const oxPt = (g.pageW / 2) * ptPerMm;
+    const oyPt = (g.pageH / 2) * ptPerMm;
+    const stepPt = tileMm * ptPerMm;
+    const padPt = tilePadMm * ptPerMm;
+    for (const op of backOps) {
+      expect(op.w).toBeCloseTo(stepPt + 2 * padPt, 3);
+      expect(op.h).toBeCloseTo(stepPt + 2 * padPt, 3);
+      // Every tile's inner origin (x + padPt, y + padPt) lies on an exact integer multiple of stepPt from page centre.
+      const col = (op.x + padPt - oxPt) / stepPt;
+      const row = (op.y + padPt - oyPt) / stepPt;
+      expect(Math.abs(col - Math.round(col))).toBeLessThan(1e-4);
+      expect(Math.abs(row - Math.round(row))).toBeLessThan(1e-4);
+    }
+    // When rows mirror (landscape long-edge), tiled back ops keep turn: true.
+    const turnedPages = sheetPages({ ...proj, settings: { ...proj.settings, landscape: true, flip: "long" } }, "backs", () => ({
+      key: "yama:arcane-filigree-tile",
+      extent: { l: 4, t: 4, r: 4, b: 4 },
+      tileMm,
+      tilePadMm,
+    }));
+    const turnedImgs = turnedPages[0]!.ops.filter((o) => o.op === "image");
+    expect(turnedImgs.length).toBeGreaterThan(0);
+    expect(turnedImgs.every((o) => o.op === "image" && o.turn === true)).toBe(true);
+    // Abutting same-back slots underlap by 0.2 mm underneath the later slot (preventing rotated-clip
+    // anti-aliasing hairlines in PDFKit / printers) while never expanding outer edges or fronts.
+    const sameBackProj = newProject("Underlap Check");
+    sameBackProj.cards = [card("Sol Ring", 2)];
+    sameBackProj.back = { src: "yama", id: "proxy-back-bleed", picked: true };
+    sameBackProj.settings = { ...DEFAULT_SETTINGS, bleed: 1, backOuterBleed: 3, gapX: 0, gapY: 0 };
+    const duplex = sheetPages(sameBackProj, "duplex", (ref) => ({
+      key: ref.src === "yama" ? "yama:proxy-back-bleed" : "front",
+      extent: { l: 6, t: 6, r: 6, b: 6 },
+    }));
+    const backClips = duplex[1]!.ops.filter((o): o is Extract<typeof o, { op: "image" }> => o.op === "image").map((o) => o.clip!);
+    // Slot 0 (drawn first, on the right after column mirroring) extends 0.2 mm leftward under slot 1.
+    const pt = (mm: number) => (mm * 72) / 25.4;
+    expect(backClips[0]!.x).toBeCloseTo(backClips[1]!.x + backClips[1]!.w - pt(0.2), 2);
+    // Slot 1's outer left edge and slot 0's outer right edge remain unchanged.
+    const frontClips = duplex[0]!.ops.filter((o): o is Extract<typeof o, { op: "image" }> => o.op === "image").map((o) => o.clip!);
+    expect(frontClips[0]!.x + frontClips[0]!.w).toBeCloseTo(frontClips[1]!.x, 3);
+
+    // Skipped-slot partial shared vertical edge (3-column sheet, slot 3 skipped, slot 4 occupied, rotated backs):
+    // slot 0 gets extra bottom outer bleed while slot 1 does not, so the shared seam emits a bounded overlap
+    // strip strictly inside [y0, y1] without spilling into the exposed bottom outer strip.
+    const skippedProj = newProject("Skipped Seam");
+    skippedProj.cards = [card("Sol Ring", 4)];
+    skippedProj.back = { src: "yama", id: "proxy-back-bleed", picked: true };
+    skippedProj.settings = { ...DEFAULT_SETTINGS, columns: 3, rows: 2, bleed: 1, backOuterBleed: 2, gapX: 0, gapY: 0, skip: [3], backRotate: 0.4 };
+    const skippedPage = sheetPages(skippedProj, "backs", () => ({ key: "yama:proxy-back-bleed", extent: { l: 6, t: 6, r: 6, b: 6 } }))[0]!;
+    const skippedClips = skippedPage.ops.filter((o): o is Extract<typeof o, { op: "image" }> => o.op === "image").map((o) => o.clip!);
+    // 4 main slot clips + 1 bounded vertical overlap strip between slot 0 (taller bottom) and slot 1.
+    expect(skippedClips.length).toBeGreaterThan(4);
+    const stripClip = skippedClips.find((c) => c.w < pt(1))!;
+    expect(stripClip).toBeDefined();
+    // Bounded strip spans strictly slot 1's unexpanded printedArea height (slot 1 has slot 4 below it,
+    // so no bottom outer bleed), not slot 0's extra 2 mm bottom outer bleed.
+    const sg = grid(skippedProj.settings);
+    const slot0Clip = skippedClips[0]!;
+    const slot1Area = printedArea(sg, skippedProj.settings, 1, "back", 1, new Set([0, 1, 2, 4]));
+    expect(stripClip.y).toBeCloseTo(pt(sg.pageH - (slot1Area.y + slot1Area.h)), 2);
+    expect(stripClip.h).toBeCloseTo(pt(slot1Area.h), 2);
+    expect(stripClip.y).toBeGreaterThan(slot0Clip.y + pt(1.5));
+
+    // 2×2 grid with 3 tiled cards, 0 outer bleed, and empty 4th slot: two-axis underlap never spills a
+    // 0.2 × 0.2 mm corner square into the empty diagonal slot!
+    const threeProj = newProject("Three of Four");
+    threeProj.cards = [card("Sol Ring", 3)];
+    threeProj.back = { src: "yama", id: "arcane-filigree-tile", picked: true };
+    threeProj.settings = { ...DEFAULT_SETTINGS, columns: 2, rows: 2, bleed: 1, backOuterBleed: 0, gapX: 0, gapY: 0, backRotate: 0.4 };
+    const g2 = grid(threeProj.settings);
+    const threePage = sheetPages(threeProj, "backs", () => ({ key: "yama:arcane-filigree-tile", extent: { l: 1, t: 1, r: 1, b: 1 }, tileMm, tilePadMm }))[0]!;
+    // Empty slot is front slot 3 (row 1, col 1) -> back row 1, col 0.
+    const emptyBackCell = cellOf(g2, threeProj.settings, 3, "back");
+    const emptyPdf = { x: pt(emptyBackCell.x), y: pt(g2.pageH - (emptyBackCell.y + emptyBackCell.h)), w: pt(emptyBackCell.w), h: pt(emptyBackCell.h) };
+    const uniqueClips = [...new Map(threePage.ops.filter((o): o is Extract<typeof o, { op: "image" }> => o.op === "image").map((o) => [JSON.stringify(o.clip), o.clip!])).values()];
+    for (const c of uniqueClips) {
+      const overlapsEmpty =
+        c.x < emptyPdf.x + emptyPdf.w - 0.05 &&
+        emptyPdf.x < c.x + c.w - 0.05 &&
+        c.y < emptyPdf.y + emptyPdf.h - 0.05 &&
+        emptyPdf.y < c.y + c.h - 0.05;
+      expect(overlapsEmpty).toBe(false);
+    }
+    // Confirm the horizontal seam strip between back (row 0, col 1) and back (row 1, col 1) was emitted.
+    expect(uniqueClips.some((c) => c.h < pt(1))).toBe(true);
   });
 
   it("zips files a reader can find again", () => {
