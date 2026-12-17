@@ -21,8 +21,8 @@ import {
   applyLibraryMutationToCache,
   emptyLibraryCache,
   formatDeckLoadNotice,
+  issueLibraryRequest,
   loadRoomSession,
-  noteLibraryQuerySent,
   parseHashParams,
   phoneCameraUrl,
   receiveLibraryResult,
@@ -189,8 +189,11 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
   const commitLibCache = useCallback(
     (next: LibraryViewCache, refreshSearch: string | null) => {
       let updated = next;
-      if (refreshSearch && sendWs({ type: "search_library", query: refreshSearch })) {
-        updated = noteLibraryQuerySent(updated, "search", refreshSearch);
+      if (refreshSearch) {
+        const issued = issueLibraryRequest(updated, "search", refreshSearch);
+        if (sendWs({ type: "search_library", query: refreshSearch, req_id: issued.reqId })) {
+          updated = issued.cache;
+        }
       }
       libCacheRef.current = updated;
       setPeekCards(updated.peekCards);
@@ -457,6 +460,11 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
         if (!alive) return;
         clearTimeout(retryTimer);
         clearPendingAssists();
+        libCacheRef.current = {
+          ...libCacheRef.current,
+          mutationSeq: (libCacheRef.current.mutationSeq ?? 0) + 1,
+          pendingRequests: [],
+        };
         for (const seatIdx of getSourceTracker().resetAll()) {
           cancelSeatScans(seatIdx);
         }
@@ -524,9 +532,16 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
               camToken: msg.cam_token ?? latestSess?.camToken,
             });
           } else {
+            seatTokenRef.current = "";
             setMySeat(null);
+            setSeatToken("");
+            setCamToken("");
             stopAllLocalMedia();
             clearPrivateSeatState();
+            saveRoomSession(id, {
+              key: shareKey,
+              accountId: accountIdRef.current,
+            });
           }
         } else if (msg.type === "credentials") {
           const prevSeat = mySeatRef.current;
@@ -554,27 +569,32 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           setRoom(msg.room);
           const ownSeatIdx = mySeatRef.current;
           const ownSeat = ownSeatIdx !== null ? msg.room.seats[ownSeatIdx] : undefined;
-          const reconciled = reconcileLibraryCacheWithState(libCacheRef.current, ownSeat);
-          if (reconciled.cache !== libCacheRef.current || reconciled.refreshSearch) {
-            commitLibCache(reconciled.cache, reconciled.refreshSearch);
-          }
-          const lostSeatOwnership =
-            ownSeatIdx !== null &&
-            (!ownSeat ||
-              !ownSeat.claimed ||
-              (ownSeat.has_deck && ownSeat.hand === undefined && ownSeat.library_epoch === undefined));
-          if (lostSeatOwnership) {
+          const isConfirmedSeatOwner =
+            !!ownSeat &&
+            ownSeat.claimed &&
+            (ownSeat.hand !== undefined || ownSeat.library_epoch !== undefined || ownSeat.library_rev !== undefined);
+          if (ownSeatIdx !== null && !isConfirmedSeatOwner) {
+            mySeatRef.current = null;
+            seatTokenRef.current = "";
+            setMySeat(null);
+            setSeatToken("");
+            setCamToken("");
+            stopAllLocalMedia();
             clearPrivateSeatState();
-          } else if (
-            !ownSeat ||
-            !ownSeat.claimed ||
-            !ownSeat.has_deck ||
-            ownSeat.library_epoch === undefined ||
-            ownSeat.library_rev === undefined
-          ) {
-            setZoneDialog((z) => (z?.zone === "library" ? null : z));
-            if (!ownSeat || !ownSeat.claimed || (ownSeat.hand === undefined && ownSeat.library_epoch === undefined)) {
-              setInspection((prev) => (prev?.isPrivate ? null : prev));
+            saveRoomSession(id, {
+              key: shareKey,
+              accountId: accountIdRef.current,
+            });
+          } else {
+            const reconciled = reconcileLibraryCacheWithState(libCacheRef.current, isConfirmedSeatOwner ? ownSeat : undefined);
+            if (reconciled.cache !== libCacheRef.current || reconciled.refreshSearch) {
+              commitLibCache(reconciled.cache, reconciled.refreshSearch);
+            }
+            if (!isConfirmedSeatOwner || !ownSeat.has_deck || ownSeat.library_epoch === undefined || ownSeat.library_rev === undefined) {
+              setZoneDialog((z) => (z?.zone === "library" ? null : z));
+              if (!isConfirmedSeatOwner) {
+                setInspection((prev) => (prev?.isPrivate ? null : prev));
+              }
             }
           }
           for (const seatIdx of getSourceTracker().observeSeats(msg.room.seats)) {
@@ -647,6 +667,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
             msg.cards,
             msg.library_epoch,
             msg.library_rev,
+            msg.req_id,
           );
           if (next !== libCacheRef.current) {
             commitLibCache(next, null);
@@ -659,6 +680,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
             msg.cards,
             msg.library_epoch,
             msg.library_rev,
+            msg.req_id,
           );
           if (next !== libCacheRef.current) {
             commitLibCache(next, null);
@@ -1104,7 +1126,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                         {
                           ...emptyLibraryCache(),
                           serverTag: libCacheRef.current.serverTag ?? null,
-                          mutationSeq: libCacheRef.current.mutationSeq ?? 0,
+                          mutationSeq: (libCacheRef.current.mutationSeq ?? 0) + 1,
+                          nextReqId: libCacheRef.current.nextReqId ?? 1,
+                          pendingRequests: libCacheRef.current.pendingRequests ?? [],
                         },
                         null,
                       );
@@ -1358,8 +1382,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           librarySearchQuery={libraryQuery}
           onLibrarySearch={(q) => {
             const base: LibraryViewCache = { ...libCacheRef.current, query: q, searchMeta: null };
-            libCacheRef.current = sendWs({ type: "search_library", query: q })
-              ? noteLibraryQuerySent(base, "search", q)
+            const issued = issueLibraryRequest(base, "search", q);
+            libCacheRef.current = sendWs({ type: "search_library", query: q, req_id: issued.reqId })
+              ? issued.cache
               : base;
             setLibraryQuery(q);
           }}
@@ -1370,8 +1395,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
               libraryCards: [],
               searchMeta: null,
             };
-            libCacheRef.current = sendWs({ type: "peek_top", count: n })
-              ? noteLibraryQuerySent(cleared, "peek")
+            const issued = issueLibraryRequest(cleared, "peek");
+            libCacheRef.current = sendWs({ type: "peek_top", count: n, req_id: issued.reqId })
+              ? issued.cache
               : cleared;
             setLibraryQuery("");
             setLibraryCards([]);

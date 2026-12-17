@@ -695,10 +695,18 @@ async fn websocket_commands_handle_seating_webrtc_relay_tokens_and_sandbox() {
     assert!(sdp.contains(r#""from":"p1""#));
     assert!(rx2.try_recv().is_err());
 
-    // Private peek_top only goes to Seat 0 (`rx0`), never Seat 1 (`rx1`).
-    handle_text(&hub, &pool, "r-ws", "p1", &tx0, r#"{"type":"peek_top","count":3}"#).await;
+    // Private peek_top only goes to Seat 0 (`rx0`), never Seat 1 (`rx1`), and echoes `req_id`.
+    handle_text(&hub, &pool, "r-ws", "p1", &tx0, r#"{"type":"peek_top","count":3,"req_id":7}"#).await;
     let peek = rx0.try_recv().unwrap();
     assert!(peek.contains(r#""type":"peek_result""#));
+    assert!(peek.contains(r#""req_id":7"#));
+    assert!(rx1.try_recv().is_err());
+
+    // Private search_library echoes `req_id` and goes strictly to Seat 0.
+    handle_text(&hub, &pool, "r-ws", "p1", &tx0, r#"{"type":"search_library","query":"","req_id":8}"#).await;
+    let srch = rx0.try_recv().unwrap();
+    assert!(srch.contains(r#""type":"library_search_result""#));
+    assert!(srch.contains(r#""req_id":8"#));
     assert!(rx1.try_recv().is_err());
 
     // Create a token on Seat 0, then move it to graveyard -> token vanishes cleanly.

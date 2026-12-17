@@ -157,9 +157,13 @@ enum ClientMsg {
     },
     PeekTop {
         count: usize,
+        #[serde(default)]
+        req_id: Option<u64>,
     },
     SearchLibrary {
         query: String,
+        #[serde(default)]
+        req_id: Option<u64>,
     },
     Mill {
         count: usize,
@@ -1233,7 +1237,7 @@ async fn handle_command(
             }
             room.broadcast_state();
         }
-        ClientMsg::PeekTop { count } => {
+        ClientMsg::PeekTop { count, req_id } => {
             let Some(s) = player_seat(room, peer_id) else { return };
             let Some(seat) = room.seats.get(s) else { return };
             let n = count.clamp(1, 20).min(seat.library.len());
@@ -1243,6 +1247,7 @@ async fn handle_command(
                 peer_id,
                 serde_json::json!({
                     "type": "peek_result",
+                    "req_id": req_id,
                     "cards": cards,
                     "library_epoch": seat.library_epoch,
                     "library_rev": seat.library_rev,
@@ -1250,7 +1255,7 @@ async fn handle_command(
                 .to_string(),
             );
         }
-        ClientMsg::SearchLibrary { query } => {
+        ClientMsg::SearchLibrary { query, req_id } => {
             let Some(s) = player_seat(room, peer_id) else { return };
             let Some(seat) = room.seats.get(s) else { return };
             let q = clean_short_text(&query, 80).to_ascii_lowercase();
@@ -1268,6 +1273,7 @@ async fn handle_command(
                 peer_id,
                 serde_json::json!({
                     "type": "library_search_result",
+                    "req_id": req_id,
                     "query": q,
                     "cards": matched,
                     "total": total,

@@ -182,6 +182,13 @@ export interface LibraryRevTag {
   rev: number;
 }
 
+export interface PendingLibraryRequest {
+  reqId: number;
+  kind: "peek" | "search";
+  mutSeq: number;
+  query?: string;
+}
+
 export interface LibraryViewCache {
   peekCards: CardInstance[];
   peekMeta?: LibraryRevTag | null;
@@ -191,8 +198,8 @@ export interface LibraryViewCache {
   serverTag?: LibraryRevTag | null;
   predictedRev?: number | null;
   mutationSeq?: number;
-  peekQueryMutationSeq?: number;
-  searchQueryMutationSeq?: number;
+  nextReqId?: number;
+  pendingRequests?: PendingLibraryRequest[];
 }
 
 export function emptyLibraryCache(): LibraryViewCache {
@@ -205,6 +212,8 @@ export function emptyLibraryCache(): LibraryViewCache {
     serverTag: null,
     predictedRev: null,
     mutationSeq: 0,
+    nextReqId: 1,
+    pendingRequests: [],
   };
 }
 
@@ -223,27 +232,49 @@ export function formatDeckLoadNotice(deckName: string | null, unknown?: string[]
   return `Skipped ${missing.length} unrecognized ${noun} from pasted list: ${preview}${rest}. Open Deck to load a corrected list.`;
 }
 
+/** Issue a tracked library peek/search request tied to the current local mutation sequence. */
+export function issueLibraryRequest(
+  cache: LibraryViewCache,
+  kind: "peek" | "search",
+  query?: string,
+): { cache: LibraryViewCache; reqId: number } {
+  const mutSeq = cache.mutationSeq ?? 0;
+  const reqId = cache.nextReqId ?? 1;
+  const nextQuery = kind === "peek" ? "" : (query ?? cache.query);
+  const entry: PendingLibraryRequest =
+    kind === "search" ? { reqId, kind, mutSeq, query: nextQuery } : { reqId, kind, mutSeq };
+  const pendingRequests = [...(cache.pendingRequests ?? []), entry].slice(-64);
+  if (kind === "peek") {
+    return {
+      reqId,
+      cache: {
+        ...cache,
+        query: "",
+        libraryCards: [],
+        searchMeta: null,
+        nextReqId: reqId + 1,
+        pendingRequests,
+      },
+    };
+  }
+  return {
+    reqId,
+    cache: {
+      ...cache,
+      query: nextQuery,
+      nextReqId: reqId + 1,
+      pendingRequests,
+    },
+  };
+}
+
 /** Record a newly sent peek/search request against the current local mutation sequence. */
 export function noteLibraryQuerySent(
   cache: LibraryViewCache,
   kind: "peek" | "search",
   query?: string,
 ): LibraryViewCache {
-  const seq = cache.mutationSeq ?? 0;
-  if (kind === "peek") {
-    return {
-      ...cache,
-      query: "",
-      libraryCards: [],
-      searchMeta: null,
-      peekQueryMutationSeq: seq,
-    };
-  }
-  return {
-    ...cache,
-    query: query ?? cache.query,
-    searchQueryMutationSeq: seq,
-  };
+  return issueLibraryRequest(cache, kind, query).cache;
 }
 
 export type LibraryMutationAction =
@@ -385,7 +416,7 @@ export function applyLibraryMutationToCache(
 
   const clearQuery = action.type === "reset" || action.type === "mulligan";
   const q = cache.query.trim();
-  const nextMutationSeq = action.type === "reset" ? 0 : mutSeq + 1;
+  const nextMutationSeq = mutSeq + 1;
   return {
     cache: {
       peekCards: [],
@@ -396,8 +427,8 @@ export function applyLibraryMutationToCache(
       serverTag: action.type === "reset" ? null : serverTag,
       predictedRev: null,
       mutationSeq: nextMutationSeq,
-      peekQueryMutationSeq: undefined,
-      searchQueryMutationSeq: undefined,
+      nextReqId: cache.nextReqId ?? 1,
+      pendingRequests: cache.pendingRequests ?? [],
     },
     refreshSearch: !clearQuery && (action.type === "shuffle" || action.type === "draw") && q ? cache.query : null,
   };
@@ -411,23 +442,53 @@ export function receiveLibraryResult(
   cards: CardInstance[],
   epoch?: number,
   rev?: number,
+  reqId?: number | null,
 ): LibraryViewCache {
-  if (seat === null) return emptyLibraryCache();
+  if (seat === null) {
+    return {
+      ...emptyLibraryCache(),
+      mutationSeq: (cache.mutationSeq ?? 0) + 1,
+      nextReqId: cache.nextReqId ?? 1,
+    };
+  }
 
   const serverTag = cache.serverTag ?? null;
   const predictedRev = cache.predictedRev ?? null;
   const mutSeq = cache.mutationSeq ?? 0;
-  const querySeq = kind === "peek" ? cache.peekQueryMutationSeq : cache.searchQueryMutationSeq;
-  const isPreMoveResponse = querySeq !== undefined && querySeq < mutSeq;
+  const pending = cache.pendingRequests ?? [];
+
+  let matchedReq: PendingLibraryRequest | undefined;
+  let nextPending = pending;
+  if (reqId !== undefined && reqId !== null) {
+    matchedReq = pending.find((r) => r.reqId === reqId && r.kind === kind);
+    nextPending = pending.filter((r) => r.reqId > reqId);
+    if (!matchedReq) {
+      return nextPending.length === pending.length ? cache : { ...cache, pendingRequests: nextPending };
+    }
+  } else if (pending.length > 0) {
+    const idx = pending.findIndex((r) => r.kind === kind);
+    if (idx >= 0) {
+      matchedReq = pending[idx];
+      nextPending = [...pending.slice(0, idx), ...pending.slice(idx + 1)];
+    }
+  }
+
+  if (matchedReq && (matchedReq.mutSeq < mutSeq || (matchedReq.kind === "search" && matchedReq.query !== undefined && matchedReq.query !== cache.query))) {
+    return { ...cache, pendingRequests: nextPending };
+  }
+
+  const isConfirmedPostMoveRequest = matchedReq !== undefined && matchedReq.mutSeq === mutSeq;
 
   if (serverTag && serverTag.seat === seat) {
-    if (epoch !== undefined && epoch < serverTag.epoch) return cache;
+    if (epoch !== undefined && epoch < serverTag.epoch) {
+      return nextPending === pending ? cache : { ...cache, pendingRequests: nextPending };
+    }
     const minRev =
-      isPreMoveResponse && predictedRev !== null && (epoch === undefined || epoch === serverTag.epoch)
+      !isConfirmedPostMoveRequest && predictedRev !== null && (epoch === undefined || epoch === serverTag.epoch)
         ? Math.max(serverTag.rev, predictedRev)
         : serverTag.rev;
     if ((epoch === undefined || epoch === serverTag.epoch) && rev !== undefined && rev < minRev) {
-      return cache;
+      return nextPending === pending ? cache : { ...cache, pendingRequests: nextPending };
     }
   }
 
@@ -449,12 +510,9 @@ export function receiveLibraryResult(
     ) {
       nextServerTag = tag;
     }
-    nextPredictedRev =
-      isPreMoveResponse &&
-      predictedRev !== null &&
-      serverTag?.seat === seat &&
-      tag.epoch === serverTag.epoch &&
-      tag.rev < predictedRev
+    nextPredictedRev = isConfirmedPostMoveRequest
+      ? null
+      : predictedRev !== null && serverTag?.seat === seat && tag.epoch === serverTag.epoch && tag.rev < predictedRev
         ? predictedRev
         : null;
   }
@@ -476,7 +534,7 @@ export function receiveLibraryResult(
       query: cache.query,
       serverTag: nextServerTag,
       predictedRev: nextPredictedRev,
-      peekQueryMutationSeq: undefined,
+      pendingRequests: nextPending,
     };
   }
 
@@ -491,7 +549,7 @@ export function receiveLibraryResult(
     query: cache.query,
     serverTag: nextServerTag,
     predictedRev: nextPredictedRev,
-    searchQueryMutationSeq: undefined,
+    pendingRequests: nextPending,
   };
 }
 
@@ -510,7 +568,15 @@ export function reconcileLibraryCacheWithState(
       cache.searchMeta != null ||
       cache.predictedRev != null
     ) {
-      return { cache: emptyLibraryCache(), refreshSearch: null };
+      return {
+        cache: {
+          ...emptyLibraryCache(),
+          mutationSeq: (cache.mutationSeq ?? 0) + 1,
+          nextReqId: cache.nextReqId ?? 1,
+          pendingRequests: cache.pendingRequests ?? [],
+        },
+        refreshSearch: null,
+      };
     }
     return { cache, refreshSearch: null };
   }
@@ -573,6 +639,12 @@ export function reconcileLibraryCacheWithState(
     return { cache, refreshSearch: null };
   }
 
+  const invalidatedByState =
+    seatChanged ||
+    epochChanged ||
+    (cache.peekCards.length > 0 && !keepPeek) ||
+    (hasSearchMeta && !keepSearch);
+
   return {
     cache: {
       ...cache,
@@ -583,6 +655,7 @@ export function reconcileLibraryCacheWithState(
       query: cache.query,
       serverTag: nextServerTag,
       predictedRev: shouldRefreshSearch ? null : nextPredictedRev,
+      mutationSeq: invalidatedByState ? (cache.mutationSeq ?? 0) + 1 : (cache.mutationSeq ?? 0),
     },
     refreshSearch: shouldRefreshSearch ? cache.query : null,
   };

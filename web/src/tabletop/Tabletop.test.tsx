@@ -11,6 +11,7 @@ import {
   clearAllRoomSessions,
   emptyLibraryCache,
   formatDeckLoadNotice,
+  issueLibraryRequest,
   loadRoomSession,
   noteLibraryQuerySent,
   parseInviteInput,
@@ -1345,12 +1346,15 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
           has_deck: false,
           library_count: 0,
           hand_count: 0,
+          hand: [],
           top_revealed: false,
           command_zone: [],
           battlefield: [],
           graveyard: [],
           exile: [],
           mulligans: 0,
+          library_epoch: 0,
+          library_rev: 0,
           video_seq: 0,
           phone_camera_connected: false,
         },
@@ -1521,6 +1525,72 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     // Refuted optimistic peek (at rev 2 > confirmed rev 1) is invalidated cleanly.
     expect(searchAfterRejected.peekCards).toEqual([]);
 
+    // 1b. Pre-mutation R1 must be rejected even when moving the last card cleared predictedRev,
+    // and issuing R2 in between must not allow R1 to be accepted or consume R2.
+    const singleIssued = issueLibraryRequest(searchAfterRejected, "peek");
+    const singlePeeked = receiveLibraryResult(
+      singleIssued.cache,
+      "peek",
+      0,
+      [{ id: 10, card: libSecret, is_token: false }],
+      1,
+      2,
+      singleIssued.reqId,
+    );
+    const reqR1 = issueLibraryRequest(singlePeeked, "peek");
+    // Move the last visible card out -> peekCards becomes [] and predictedRev becomes null!
+    const movedLast = applyLibraryMutationToCache(reqR1.cache, {
+      type: "move_card",
+      instanceId: 10,
+      from: "library",
+      to: "hand",
+    }).cache;
+    expect(movedLast.predictedRev).toBeNull();
+    // Pre-move R1 arrives late after moving the last card -> must NOT restore id=10.
+    const afterStaleR1 = receiveLibraryResult(
+      movedLast,
+      "peek",
+      0,
+      [{ id: 10, card: libSecret, is_token: false }],
+      1,
+      2,
+      reqR1.reqId,
+    );
+    expect(afterStaleR1.peekCards).toEqual([]);
+
+    // Now overlap R1 (before move) + move + R2 (after move): R1 is rejected and R2 still succeeds.
+    const overlapR1 = issueLibraryRequest(singlePeeked, "search", "Card");
+    const overlapMoved = applyLibraryMutationToCache(overlapR1.cache, {
+      type: "move_card",
+      instanceId: 10,
+      from: "library",
+      to: "hand",
+    }).cache;
+    const overlapR2 = issueLibraryRequest(overlapMoved, "search", "Card");
+    const rejectedOverlapR1 = receiveLibraryResult(
+      overlapR2.cache,
+      "search",
+      0,
+      [
+        { id: 10, card: libSecret, is_token: false },
+        { id: 11, card: libOther, is_token: false },
+      ],
+      1,
+      2,
+      overlapR1.reqId,
+    );
+    expect(rejectedOverlapR1.libraryCards).toEqual([]);
+    const acceptedOverlapR2 = receiveLibraryResult(
+      rejectedOverlapR1,
+      "search",
+      0,
+      [{ id: 11, card: libOther, is_token: false }],
+      1,
+      2,
+      overlapR2.reqId,
+    );
+    expect(acceptedOverlapR2.libraryCards.map((c) => c.id)).toEqual([11]);
+
     // 2. End-to-end TabletopRoom UI: token move -> peek, private inspection + spectator fallback, terminal manual reconnect.
     const sockets: MockWsInstance[] = [];
     class FakeWebSocket {
@@ -1549,10 +1619,24 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
 
     let deferRoomInfo = false;
     let resolveRoomInfo: (() => void) | null = null;
+    let resolveScanPromise: (() => void) | null = null;
+    const searchedCard = makeCard("o-bolt", "Lightning Bolt");
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        if (url.includes("/resolve-scan") && init?.method === "POST") {
+          await new Promise<void>((r) => {
+            resolveScanPromise = r;
+          });
+          return new Response(
+            JSON.stringify({
+              best: { card: searchedCard, score: 1, rulings: [] },
+              matches: [{ card: searchedCard, score: 1 }],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
         if (url.includes("/api/tabletop/r-edge?")) {
           if (deferRoomInfo) {
             await new Promise<void>((r) => {
@@ -1671,9 +1755,18 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     const scryBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Scry 1");
     await act(async () => {
       scryBtn!.click();
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    const peekCmd = sockets[0]!.sent
+      .map((raw) => JSON.parse(raw) as { type: string; req_id?: number })
+      .reverse()
+      .find((m) => m.type === "peek_top");
+    expect(peekCmd?.req_id).toBeTypeOf("number");
+    await act(async () => {
       sockets[0]!.onmessage?.({
         data: JSON.stringify({
           type: "peek_result",
+          req_id: peekCmd!.req_id,
           cards: [{ id: 10, card: libSecret, is_token: false }],
           library_epoch: 1,
           library_rev: 1,
@@ -1697,6 +1790,30 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     });
     expect(host.querySelector(".tt-side")?.textContent).not.toContain("Secret Library Card");
     expect(host.querySelector('[role="dialog"]')).toBeNull();
+    // Spectator ownership transition restored Join table and hid owner controls + private hand.
+    expect(host.textContent).toContain("Join table");
+    expect(host.textContent).not.toContain("Pass turn");
+    expect(host.textContent).not.toContain("Private Hand Card");
+
+    // Subsequent spectator snapshots must NOT cancel a public CardReader search.
+    const searchInput = host.querySelector('input[placeholder="Type card name…"]') as HTMLInputElement;
+    const findBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent === "Find") as HTMLButtonElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(searchInput, "Lightning Bolt");
+      searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    await act(async () => {
+      findBtn.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    await act(async () => {
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", room: makeEdgeRoom(false) }) });
+      resolveScanPromise?.();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(host.querySelector(".tt-side")?.textContent).toContain("Lightning Bolt");
 
     // Reclaim seat, put private hand card on screen, then disconnect terminally (4000) and verify Try reconnecting.
     await act(async () => {
