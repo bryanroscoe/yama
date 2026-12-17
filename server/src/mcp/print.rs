@@ -222,7 +222,7 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
     if !low.is_empty() {
         let _ = writeln!(out, "Low resolution (upscaled when printed): {}.", low.join(", "));
     }
-    let back = if doc["back"].is_object() { picture(&doc["back"]) } else { "none (fronts only)".into() };
+    let back = card_back_words(&doc);
     let _ = writeln!(out, "Card back: {back}.\nCards:");
     for c in cards.iter().take(SHOW_LINES) {
         let _ = write!(out, "- {} {}: {}", c["count"], c["name"].as_str().unwrap_or(""), picture(&c["front"]));
@@ -252,6 +252,22 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
         }
     }
     Ok(out)
+}
+
+/// How a project's common card back is described: its picture, or whether card-specific backs still print.
+fn card_back_words(doc: &Value) -> String {
+    if doc["back"].is_object() {
+        return picture(&doc["back"]);
+    }
+    let sheet = print::sheet(&doc["settings"]);
+    let has_card_backs = doc["cards"].as_array().into_iter().flatten().any(|c| {
+        if c["backName"].is_string() {
+            !sheet.dfc_beside
+        } else {
+            c["back"].is_object()
+        }
+    });
+    if has_card_backs { "none (only card-specific backs print)".into() } else { "none (fronts only)".into() }
 }
 
 /// The sheet's grid and how this project's cards fill it, for adding cards that fill the last sheet.
@@ -585,7 +601,7 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let _ = write!(
         out,
         "Card back: {}. They check pictures, holo stamps (looked at when the page opens), the layout and print at {}: the PDF is made in their browser. Mark it done with update_print_project.",
-        if back.is_null() { "none (fronts only)".to_string() } else { picture(&doc["back"]) },
+        card_back_words(&doc),
         page(&id)
     );
     Ok(out)
@@ -914,6 +930,12 @@ fn profile_words(p: &Value, full: bool) -> String {
             let _ = write!(out, " Cutter: {mat}.");
         }
     }
+    let dfc_backs = if s["dfcBacks"].as_str() == Some("beside") {
+        "split into 2 cards (beside front)"
+    } else {
+        "two-sided (behind front)"
+    };
+    let _ = write!(out, " Double-faced cards: {dfc_backs}.");
     let log: Vec<Value> = p["calibration_log"].as_array().cloned().unwrap_or_default();
     if log.is_empty() {
         out.push_str(" Calibration log: empty.\n");
@@ -1255,6 +1277,7 @@ mod tests {
         assert!(!err && list.contains("SECRET Epson") && list.contains("(default)") && list.contains("letter portrait, turned over by hand"), "{list}");
         assert!(list.contains("Turn the backs 0.2°, Backs right 0 mm, Backs down 0 mm") && list.contains("Calibration log: empty"), "{list}");
         assert!(list.contains("Cutter: Electrostatic 12×12 mat, cut offset right +0.25 mm, down -0.50 mm."), "{list}");
+        assert!(list.contains("Double-faced cards: two-sided (behind front)."), "{list}");
 
         // Card Maker's four sheets: a retry with the same op_id adds a sheet once.
         let sheets = [sheet("2026-12-13", 0.35976888104623544, -0.25, -0.325), sheet("2026-12-14", 0.3429539901067711, 0.23253689282152962, -1.3625368928215296), sheet("2026-12-14", 0.222106696048238, 0.16450894332069094, -1.4375), sheet("2026-12-14", 0.40117886843235184, -0.15247226614262044, -0.6503531808775173)];
@@ -1326,6 +1349,22 @@ mod tests {
         assert!(one.contains("1 best (1200 dpi)") && one.contains("1 low") && one.contains("has a holo stamp"), "{one}");
         assert!(one.contains("No picture yet: Insectile Aberration"), "{one}");
         assert!(one.contains("Low resolution (upscaled when printed): Delver of Secrets (300 dpi)"), "{one}");
+        assert!(one.contains("a double-faced card's back face prints behind its front"), "{one}");
+        assert!(one.contains("Card back: none (only card-specific backs print)."), "{one}");
+
+        let split_doc = json!({"cards": [
+            {"id": "b", "name": "Clearwater Pathway // Murkwater Pathway", "count": 1, "backName": "Murkwater Pathway", "front": null, "back": null}
+        ], "settings": {"dpi": 1200, "dfcBacks": "beside"}});
+        let (split_doc, split_copies) = crate::print::clean_doc(&split_doc).unwrap();
+        crate::print::save(&pool, &a, "proj-split-1", "Split pathway", &split_doc, split_copies, crate::print::Base::New, None).await.unwrap();
+        let (err, split_one) = call(&app, &a_key, "get_print_projects", json!({"project": "Split pathway"})).await;
+        assert!(!err && split_one.contains("a double-faced card's back face prints beside its front"), "{split_one}");
+        assert!(split_one.contains("Card back: none (fronts only)."), "{split_one}");
+
+        let split_profile = crate::print::profiles::Profile::from_json(&json!({"name": "Split profile", "settings": {"page": "letter", "dfcBacks": "beside"}})).unwrap();
+        crate::print::profiles::put(&pool, &a, "prof-split-1", &split_profile).await.unwrap();
+        let (err, prof_list) = call(&app, &a_key, "get_print_profiles", json!({})).await;
+        assert!(!err && prof_list.contains("Double-faced cards: split into 2 cards (beside front)."), "{prof_list}");
 
         let (err, done) = call(&app, &a_key, "update_print_project", json!({"project": "proj-secret-1", "status": "done"})).await;
         assert!(!err && done.contains("marked it done"), "{done}");

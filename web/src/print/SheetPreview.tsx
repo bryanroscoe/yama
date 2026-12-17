@@ -10,6 +10,7 @@ import {
   FILL_PAST,
   grid,
   guideLines,
+  isPairedSplitBack,
   nameAt,
   pictureAt,
   printedArea,
@@ -25,6 +26,7 @@ import {
   type PrintProject,
   type PrintSettings,
   type RoundRect,
+  type SplitBackPairing,
 } from "@yama/core/print";
 import { useId, type CSSProperties } from "react";
 import { Button } from "../components/ui";
@@ -105,6 +107,7 @@ export function SheetPreview({
   label,
   size = "small",
   made,
+  pairSplitBacks,
 }: {
   project: PrintProject;
   placed: Placed[];
@@ -123,13 +126,16 @@ export function SheetPreview({
   size?: "small" | "large";
   /** Override date string for deterministic tests. */
   made?: string;
+  /** One-time backs-only opposite-face pairing for split double-faced slots. */
+  pairSplitBacks?: SplitBackPairing;
 }) {
   const s = project.settings;
   const g = grid(s);
   const W = g.pageW;
   const H = g.pageH;
   const portrait = turnedToPortrait(g, s);
-  const hasBacks = !!project.back || placed.some((pl) => pictureAt(project, pl, "back"));
+  const sheetOpts = pairSplitBacks ? { pairSplitBacks } : undefined;
+  const hasBacks = !!project.back || placed.some((pl) => pictureAt(project, pl, "back", sheetOpts));
   const chrome = sheetChrome(project, placed, side, {
     sheet,
     total,
@@ -137,6 +143,7 @@ export function SheetPreview({
     backPage: backPage ?? 2 * sheet + 2,
     frontPage: frontPage ?? 2 * sheet + 1,
     made: made ?? todayIso(),
+    pairSplitBacks,
   });
   const backNoteClip = side === "back" && chrome.noteBox && s.backRotate ? turnedBox(chrome.noteBox, { x: W / 2, y: H / 2 }, -s.backRotate) : chrome.noteBox;
   const lines = guideLines(g, s, placed.map((p) => p.slot), side, backNoteClip);
@@ -176,7 +183,7 @@ export function SheetPreview({
               return <span key={`skip-${i}`} className="pp-skipped" style={{ left: pct(t.x / W), top: pct(t.y / H), width: pct(t.w / W), height: pct(t.h / H) }} aria-hidden="true" />;
             })}
           {placed.map((pl) => {
-            const face = pictureAt(project, pl, side);
+            const face = pictureAt(project, pl, side, sheetOpts);
             const trim = trimOf(cellOf(g, s, pl.slot, side), s);
             const bleed = Math.min(pl.card.bleed ?? s.bleed, s.bleed);
             const ext = Math.max(thumbExtent(face?.src), 0);
@@ -185,10 +192,19 @@ export function SheetPreview({
             // full printed area while the card art stays locked to its exact trim coordinates.
             const clip = printedArea(g, s, pl.slot, side, bleed, filled);
             const img = { left: pct((trim.x - ext - clip.x) / clip.w), top: pct((trim.y - ext - clip.y) / clip.h), width: pct((trim.w + 2 * ext) / clip.w), height: pct((trim.h + 2 * ext) / clip.h) };
-            const name = nameAt(project, pl, side);
+            const name = nameAt(project, pl, side, sheetOpts);
             // Which picture a press changes: the face the slot shows, or on the backs the card's own
             // back (a back face behind it, or a back of its own), else the project's card back.
-            const which = side === "front" ? pl.face : pl.face === "front" && !backFaceBeside(pl.card, s) && (pl.card.backName || pl.card.back) ? "back" : "cardBack";
+            const which =
+              side === "front"
+                ? pl.face
+                : isPairedSplitBack(project, pl, pairSplitBacks)
+                  ? pl.face === "back"
+                    ? "front"
+                    : "back"
+                  : pl.face === "front" && !backFaceBeside(pl.card, s) && (pl.card.backName || pl.card.back)
+                    ? "back"
+                    : "cardBack";
             const style = { left: pct(clip.x / W), top: pct(clip.y / H), width: pct(clip.w / W), height: pct(clip.h / H) };
             const picture = <PrintImage image={face} size={size} name={side === "back" && !face ? "Card back" : name} className={`pp-slot-img${turned ? " is-turned" : ""}`} style={img} />;
             const key = `${pl.card.id}-${pl.copy}-${pl.face}`;

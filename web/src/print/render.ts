@@ -33,6 +33,7 @@ import {
   type PrintMode,
   type PrintProject,
   type PrintSettings,
+  type SplitBackPairing,
   type Upscale,
 } from "@yama/core/print";
 import { getCustomCard } from "./customApi";
@@ -441,10 +442,15 @@ const summarise = (ready: { upscaled: Upscale; covered: boolean; engine: Ready["
 };
 
 /** The project's PDF and what was done to its pictures. `pages` limits it to those sheets (0-based). */
-export async function buildPdf(p: PrintProject, mode: PrintMode, opts: { pages?: number[]; signal?: AbortSignal; onProgress?: (p: Progress) => void } = {}): Promise<{ blob: Blob; report: Report }> {
-  const refs = imagesNeeded(p, mode, opts.pages);
+export async function buildPdf(
+  p: PrintProject,
+  mode: PrintMode,
+  opts: { pages?: number[]; signal?: AbortSignal; onProgress?: (p: Progress) => void; pairSplitBacks?: SplitBackPairing } = {},
+): Promise<{ blob: Blob; report: Report }> {
+  const sheetOpts = opts.pairSplitBacks ? { pairSplitBacks: opts.pairSplitBacks } : undefined;
+  const refs = imagesNeeded(p, mode, opts.pages, sheetOpts);
   // Pictures that print on the backs reach further, for the outer cards' extra bleed (printedArea).
-  const onBacks = mode === "fronts" ? new Set<string>() : new Set(imagesNeeded(p, "backs", opts.pages).map(imageKey));
+  const onBacks = mode === "fronts" ? new Set<string>() : new Set(imagesNeeded(p, "backs", opts.pages, sheetOpts).map(imageKey));
   const backBleed = p.settings.bleed + p.settings.backOuterBleed;
   let done = 0;
   const total = refs.length;
@@ -466,7 +472,7 @@ export async function buildPdf(p: PrintProject, mode: PrintMode, opts: { pages?:
     // The day it's made, in this browser's time, for each sheet's label.
     const now = new Date();
     const made = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    const pages = sheetPages(p, mode, (ref) => byKey.get(imageKey(ref)) ?? null, opts.pages, made);
+    const pages = sheetPages(p, mode, (ref) => byKey.get(imageKey(ref)) ?? null, opts.pages, made, sheetOpts);
     say("Putting the PDF together");
     const images = new Map(ready.map((r) => [r.key, { ...r.info, length: r.data.size, data: r.data }]));
     const parts = writePdf(pages, images, { title: p.name, duplex: mode === "duplex" && p.settings.flip !== "hand" ? p.settings.flip : undefined }) as BlobPart[];

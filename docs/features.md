@@ -468,7 +468,10 @@ said instead of a switch that changed nothing.
   duplex on the long or short edge, or turned over by hand (other end first; since 8 Dec 2026),
   with the backs' own offset and turn (backs printed upside down on the sheet where the turn
   mirrors rows, so they read upright on the cut card); a
-  double-faced card's back face beside its front as a card of its own, or behind it; resolution 300,
+  double-faced card's back face behind its front as one two-sided card by default (since 16 Dec
+  2026), or beside its front as two separate cards for single-sided printing (with a split-faces
+  banner and one-click switch in the builder when a project has split double-faced cards);
+  resolution 300,
   600, 800 or 1200 dpi (1200 by default); pictures below it upscaled with AI (Real-ESRGAN, for those
   under 600 dpi), Lanczos, bicubic or not at all; holo stamps painted out if asked; brightness,
   contrast, saturation and gamma for a printer that prints dark; the order on the sheets (as added,
@@ -579,7 +582,12 @@ said instead of a switch that changed nothing.
   Silhouette registration marks in any orientation, shows an upright crosshair preview, optionally
   subtracts a saved straight-front baseline to cancel scanner glass margin and normal front drift,
   and fills temporary Turn / Right / Down values for that print alone (or you can type one-off
-  values by hand) without changing the project's saved settings, profile or calibration log. MPC Autofill's images go in as they
+  values by hand) without changing the project's saved settings, profile or calibration log. When
+  a project with split double-faced cards (`Beside front`) already had fronts printed, `Backs only`
+  also offers **Print opposite face behind split double-faced cards (this print only)** (with
+  per-slot checkboxes and a live single-sheet back preview) to print each split slot's opposite
+  face on its back without shifting slots or mutating the saved project (composing with one-time
+  front-scan alignment). MPC Autofill's images go in as they
   are when nothing needs doing, clipped to the bleed; other pictures are redrawn: upscaled, colour
   changed, stamp painted out, bleed made. The dialog says beforehand how many pictures will be
   upscaled and how, and the PDF's rough size, and stops a print that would put a registration mark

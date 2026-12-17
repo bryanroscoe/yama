@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { DEFAULT_SETTINGS, scmSettings, type PrintProject } from "@yama/core/print";
+import { DEFAULT_SETTINGS, placedKey, scmSettings, type PrintProject } from "@yama/core/print";
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -302,5 +302,173 @@ describe("ExportDialog one-time back adjustment", () => {
       updated_at: "2026-12-16T00:00:00Z",
     };
     expect(matchingProfile(project.settings, [legacy])?.id).toBe("p1");
+  });
+
+  it("offers one-time opposite-face back pairing for already-printed split DFC sheets, per slot, composable with back alignment", async () => {
+    const CLEARWATER = "1ZwreKwoYqGBbg6n62SjI3f7lnQIvGysK";
+    const MURKWATER = "1mdv3M47st4RZbCW5PpRFtI_P046EVlKm";
+    const splitProject: PrintProject = {
+      ...makeProject(5),
+      cards: [
+        { id: "c1", name: "Sol Ring", count: 5, front: { src: "mpc", id: SOL, dpi: 1200 } },
+        {
+          id: "pw1",
+          name: "Clearwater Pathway // Murkwater Pathway",
+          count: 1,
+          backName: "Murkwater Pathway",
+          front: { src: "mpc", id: CLEARWATER, dpi: 1200 },
+          back: { src: "mpc", id: MURKWATER, dpi: 1200 },
+        },
+        { id: "c2", name: "Gitaxian Probe", count: 1, front: { src: "mpc", id: SOL, dpi: 1200 } },
+      ],
+      settings: scmSettings({
+        ...DEFAULT_SETTINGS,
+        page: "letter",
+        card: "standard",
+        flip: "hand",
+        dfcBacks: "beside",
+        backRotate: 0.35,
+        backOffsetX: 0.2,
+        backOffsetY: -0.8,
+      }),
+    };
+    const origSettings = { ...splitProject.settings };
+    await show(splitProject);
+
+    // Fronts mode warns that DFCs are split and does not show the one-time backs pairing toggle.
+    expect(document.body.textContent).toContain("8 printed faces — 1 double-faced split");
+    expect(document.body.textContent).toContain("are split into 2 separate cards");
+    expect(document.body.textContent).not.toContain("Print opposite face behind split double-faced cards");
+
+    // Switch to Backs only -> shows one-time pairing option for slots 6 and 7.
+    await act(async () => findButton("Backs only")!.click());
+    expect(document.body.textContent).toContain("Print opposite face behind split double-faced cards (this print only)");
+    expect(document.body.textContent).toContain("Clearwater Pathway, Murkwater Pathway");
+
+    const masterCheckbox = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Print opposite face behind split double-faced cards"),
+    )!;
+    await act(async () => masterCheckbox.click());
+    expect(document.body.textContent).toContain("Slot 6: Clearwater Pathway front → Murkwater Pathway on back");
+    expect(document.body.textContent).toContain("Slot 7: Murkwater Pathway front → Clearwater Pathway on back");
+    expect(document.body.textContent).toContain("Preview sheet 1 backs as they will print");
+    // Each slot checkbox keeps its full description in a single <span> beside the checkbox (2 grid children).
+    const slot6Checkbox = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Slot 6: Clearwater Pathway"),
+    );
+    expect(slot6Checkbox?.closest("label")?.children.length).toBe(2);
+
+    // Also set a one-time back alignment offset to prove both compose cleanly without mutating project.
+    await act(async () => findSummary("One-time back adjustment")!.click());
+    const rightInput = [...document.querySelectorAll<HTMLInputElement>("label")].find((l) => l.textContent?.includes("Backs right"))?.querySelector("input")!;
+    await act(async () => setInputValue(rightInput, "-1.2"));
+
+    // Build PDF with both slots paired -> receives both placedKeys and overridden backOffsetX.
+    await act(async () => findButton("Make the PDF")!.click());
+    expect(mocks.buildPdf).toHaveBeenCalledTimes(1);
+    const [p1, mode1, opts1] = mocks.buildPdf.mock.calls[0]!;
+    expect(mode1).toBe("backs");
+    expect(p1.settings.backOffsetX).toBe(-1.2);
+    expect([...(opts1.pairSplitBacks as Set<string>)]).toEqual([
+      placedKey({ card: splitProject.cards[1]!, copy: 0, face: "front" }),
+      placedKey({ card: splitProject.cards[1]!, copy: 0, face: "back" }),
+    ]);
+    expect(splitProject.settings).toEqual(origSettings);
+
+    // Uncheck Slot 7 (Murkwater Pathway) -> only Slot 6 stays paired; Slot 7 reverts to card back.
+    const slot7Checkbox = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Slot 7:"),
+    )!;
+    await act(async () => slot7Checkbox.click());
+    expect(document.body.textContent).toContain("Slot 7: Murkwater Pathway front → card back");
+
+    await act(async () => findButton("Make the PDF")!.click());
+    const [, , opts2] = mocks.buildPdf.mock.calls[1]!;
+    expect([...(opts2.pairSplitBacks as Set<string>)]).toEqual([placedKey({ card: splitProject.cards[1]!, copy: 0, face: "front" })]);
+
+    // Switching back to Fronts must not leak pairSplitBacks into the fronts PDF.
+    await act(async () => findButton("Fronts")!.click());
+    await act(async () => findButton("Make the PDF")!.click());
+    expect(mocks.buildPdf.mock.calls[2]![2].pairSplitBacks).toBeUndefined();
+  });
+
+  it("blocks PDF with missing face name (not a false blank-back warning) when a paired split DFC lacks its back image", async () => {
+    const project: PrintProject = {
+      ...makeProject(1),
+      cards: [
+        {
+          id: "pw1",
+          name: "Clearwater Pathway // Murkwater Pathway",
+          count: 1,
+          backName: "Murkwater Pathway",
+          front: { src: "mpc", id: SOL, dpi: 1200 },
+          back: null,
+        },
+      ],
+      settings: scmSettings({ ...DEFAULT_SETTINGS, dfcBacks: "beside" }),
+    };
+    await show(project);
+    await act(async () => findButton("Backs only")!.click());
+    const masterCheckbox = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Print opposite face behind split double-faced cards"),
+    )!;
+    await act(async () => masterCheckbox.click());
+    expect(document.body.textContent).toContain("No picture yet for Murkwater Pathway");
+    expect(document.body.textContent).not.toContain("no card back is chosen");
+    expect(findButton("Make the PDF")!.disabled).toBe(true);
+  });
+
+  it("describes unchecked split slots as blank when the project has no common card back", async () => {
+    const CLEARWATER = "1ZwreKwoYqGBbg6n62SjI3f7lnQIvGysK";
+    const MURKWATER = "1mdv3M47st4RZbCW5PpRFtI_P046EVlKm";
+    const backlessSplit: PrintProject = {
+      ...makeProject(1),
+      back: null,
+      cards: [
+        {
+          id: "pw1",
+          name: "Clearwater Pathway // Murkwater Pathway",
+          count: 1,
+          backName: "Murkwater Pathway",
+          front: { src: "mpc", id: CLEARWATER, dpi: 1200 },
+          back: { src: "mpc", id: MURKWATER, dpi: 1200 },
+        },
+      ],
+      settings: scmSettings({ ...DEFAULT_SETTINGS, dfcBacks: "beside" }),
+    };
+    await show(backlessSplit);
+    await act(async () => findButton("Backs only")!.click());
+    expect(document.body.textContent).toContain("will stay blank on the back unless checked");
+    expect(document.body.textContent).not.toContain("regular card back");
+
+    const masterCheckbox = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Print opposite face behind split double-faced cards"),
+    );
+    await act(async () => masterCheckbox!.click());
+    expect(document.body.textContent).toContain("leave its back blank instead");
+    const slot2 = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Slot 2: Murkwater Pathway"),
+    );
+    await act(async () => slot2!.click());
+    expect(document.body.textContent).toContain("Slot 2: Murkwater Pathway front → blank back");
+  });
+
+  it("reminds that two-sided DFC back faces print on the backs pass when exporting Fronts with dfcBacks behind", async () => {
+    const project: PrintProject = {
+      ...makeProject(1),
+      cards: [
+        {
+          id: "pw1",
+          name: "Clearwater Pathway // Murkwater Pathway",
+          count: 1,
+          backName: "Murkwater Pathway",
+          front: { src: "mpc", id: SOL, dpi: 1200 },
+          back: { src: "mpc", id: BACK, dpi: 1200 },
+        },
+      ],
+      settings: scmSettings({ ...DEFAULT_SETTINGS, dfcBacks: "behind" }),
+    };
+    await show(project);
+    expect(document.body.textContent).toContain("1 double-faced card on sheet 1 will print its back face on the Backs only");
   });
 });
