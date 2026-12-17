@@ -512,6 +512,8 @@ describe("ExportDialog one-time back adjustment", () => {
     // Selecting Two-sided (2) sets the range input to "2" and exports only page index 1.
     await act(async () => findButton("Two-sided (2)")!.click());
     await act(async () => findButton("Backs only")!.click());
+    expect(document.body.textContent).toContain("Sheet 1 has regular backs only. Sheet 2 has 1 two-sided double-faced card.");
+    expect(document.body.textContent).not.toContain("·");
     await act(async () => findButton("Make the PDF")!.click());
     expect(mocks.buildPdf).toHaveBeenCalledTimes(1);
     expect(mocks.buildPdf.mock.calls[0]![2].pages).toEqual([1]);

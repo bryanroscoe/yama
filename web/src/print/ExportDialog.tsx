@@ -568,7 +568,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           ) : (
             <p className="dim">
               {regularOnlyPages.length > 0
-                ? `${regularOnlyPages.length === 1 ? `Sheet ${regularRangeText}` : `Sheets ${regularRangeText}`}: regular backs only · ${twoSidedPages.length === 1 ? `Sheet ${twoSidedRangeText}` : `Sheets ${twoSidedRangeText}`}: ${twoSidedTotal} two-sided double-faced ${twoSidedTotal === 1 ? "card" : "cards"}.`
+                ? `${regularOnlyPages.length === 1 ? `Sheet ${regularRangeText} has` : `Sheets ${regularRangeText} have`} regular backs only. ${twoSidedPages.length === 1 ? `Sheet ${twoSidedRangeText} has` : `Sheets ${twoSidedRangeText} have`} ${twoSidedTotal} two-sided double-faced ${twoSidedTotal === 1 ? "card" : "cards"}.`
                 : `${twoSidedTotal} two-sided double-faced ${twoSidedTotal === 1 ? "card prints" : "cards print"} ${twoSidedTotal === 1 ? "its back face" : "their back faces"} behind the front on ${twoSidedPages.length === 1 ? `sheet ${twoSidedRangeText}` : `sheets ${twoSidedRangeText}`}.`}
             </p>
           )}
@@ -579,21 +579,28 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
                 copy in your sleeved deck and a two-sided copy in a clear sleeve. Check <b>Put double-faced cards on their own sheets</b> to keep all two-sided cards on separate
                 final sheet(s).
               </li>
-              <li>
-                Print <b>Fronts</b> first (every card's front face, including two-sided cards).
-              </li>
-              <li>
-                {s.flip === "hand" ? (
-                  <>
-                    Turn each sheet over by hand using the feed guide and print <b>Backs only</b> (don't use the printer's automatic duplex).
-                  </>
-                ) : (
-                  <>
-                    Print <b>Backs only</b> on the second pass (turning sheets over their {s.flip} edge), or use <b>Fronts and backs</b> for automatic duplex on the {s.flip} edge.
-                  </>
-                )}{" "}
-                Yama places each double-faced card's back face behind its front—mirrored and rotated to match—and puts the regular card back behind single-faced and sleeve copies.
-              </li>
+              {s.flip === "hand" ? (
+                <>
+                  <li>
+                    Print <b>Fronts</b> first (every card's front face, including two-sided cards).
+                  </li>
+                  <li>
+                    Turn each sheet over by hand using the feed guide and print <b>Backs only</b> (don't use the printer's automatic duplex). Yama places each double-faced card's
+                    back face behind its front—mirrored and rotated to match—and puts the regular card back behind single-faced and sleeve copies.
+                  </li>
+                </>
+              ) : (
+                <>
+                  <li>
+                    Use <b>Fronts and backs</b> for automatic duplex on the {s.flip} edge, or print <b>Fronts</b> first and turn the sheets over their {s.flip} edge to print{" "}
+                    <b>Backs only</b> on the second pass.
+                  </li>
+                  <li>
+                    Yama places each double-faced card's back face behind its front—mirrored and rotated to match—and puts the regular card back behind single-faced and sleeve
+                    copies.
+                  </li>
+                </>
+              )}
             </ol>
           </Details>
         </div>
