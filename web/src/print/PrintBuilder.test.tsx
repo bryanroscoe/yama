@@ -398,6 +398,33 @@ describe("the print builder", () => {
     expect(host.textContent).not.toContain("Split faces");
     expect(host.textContent).toContain("Back face: Murkwater Pathway (prints on back)");
   });
+
+  it("qualifies split double-faced card copy in Layout → Backs when no common card back is chosen", async () => {
+    const backlessSplitDoc = {
+      cards: [
+        {
+          id: "b",
+          name: "Clearwater Pathway",
+          count: 1,
+          backName: "Murkwater Pathway",
+          front: { src: "mpc", id: SOL, source: "Chilli", dpi: 1200 },
+          back: { src: "mpc", id: BACK, source: "Chilli", dpi: 1200 },
+        },
+      ],
+      back: null,
+      settings: { page: "letter", dfcBacks: "beside" },
+    };
+    const base = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { version?: number } }) =>
+      path === "/api/print/projects/p1" && !init?.method ? { ...project, doc: backlessSplitDoc } : base(path, init),
+    );
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+    const layoutBacks = [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent === "Backs")!;
+    await act(async () => layoutBacks.click());
+    expect(host.textContent).toContain("backs stay blank unless you choose a card back");
+    expect(host.textContent).not.toContain("(with the regular card back)");
+  });
 });
 
 describe("the other print pages", () => {

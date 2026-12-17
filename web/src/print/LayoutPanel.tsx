@@ -728,6 +728,7 @@ export function LayoutPanel({
     Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !skip.has(i)),
   );
   const hasAnyBack = !project || !!project.back || project.cards.some((c) => c.back || c.backName);
+  const hasCommonBack = !project || !!project.back;
 
   return (
     <div className="pp-layout-shell">
@@ -965,7 +966,9 @@ export function LayoutPanel({
             <p className="small dim">
               {s.dfcBacks === "behind"
                 ? "Each double-faced card prints as one two-sided card (back face behind its front)."
-                : "Each double-faced card splits into two separate front cards (with the regular card back)."}
+                : hasCommonBack
+                  ? "Each double-faced card splits into two separate front cards (with the regular card back)."
+                  : "Each double-faced card splits into two separate front cards (backs stay blank unless you choose a card back)."}
             </p>
           </>
         )}

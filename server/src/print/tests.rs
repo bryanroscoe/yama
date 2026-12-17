@@ -837,3 +837,70 @@ async fn records_a_finished_batch_as_proxies_once_and_only_when_asked() {
     let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM print_batches WHERE owner_id = ?").bind(&a).fetch_one(&pool).await.unwrap();
     assert_eq!(n, 1);
 }
+
+#[tokio::test]
+async fn migration_0127_preserves_beside_on_legacy_empty_settings_dfc_projects() {
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+    use std::str::FromStr;
+
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("sqlite://{}", dir.path().join("legacy-print.db").display());
+    let opts = SqliteConnectOptions::from_str(&url).unwrap().create_if_missing(true).foreign_keys(true);
+    let pool = SqlitePoolOptions::new().max_connections(1).connect_with(opts).await.unwrap();
+    let migrator = sqlx::migrate!("./migrations");
+    let before_0127 = sqlx::migrate::Migrator {
+        migrations: std::borrow::Cow::Owned(migrator.migrations.iter().filter(|m| m.version < 127).cloned().collect()),
+        ..migrator
+    };
+    before_0127.run(&pool).await.unwrap();
+
+    let (u, _) = testutil::user(&pool, "legacy-print@example.com").await;
+    let insert = |id: &'static str, doc: Value, created_at: &'static str| {
+        let pool = pool.clone();
+        let u = u.clone();
+        async move {
+            sqlx::query("INSERT INTO print_projects (id, owner_id, name, doc, copies, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)")
+                .bind(id)
+                .bind(&u)
+                .bind(id)
+                .bind(doc.to_string())
+                .bind(created_at)
+                .bind(created_at)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    let dfc = json!({"id": "c1", "name": "Clearwater Pathway // Murkwater Pathway", "count": 1, "backName": "Murkwater Pathway"});
+    let single = json!({"id": "c2", "name": "Sol Ring", "count": 1});
+
+    // Empty settings + DFC created in the 7–16 Dec 2026 "beside" window -> pinned to "beside".
+    insert("empty-dfc", json!({"cards": [&dfc], "settings": {}}), "2026-12-10T12:00:00Z").await;
+    // Missing settings key + DFC in the same window -> pinned to "beside".
+    insert("no-settings-dfc", json!({"cards": [&dfc]}), "2026-12-12T12:00:00Z").await;
+    // Pre-Dec-7 empty settings + DFC -> untouched (remains "behind").
+    insert("pre-dec7-dfc", json!({"cards": [&dfc], "settings": {}}), "2026-12-06T23:59:59Z").await;
+    // Non-empty settings without dfcBacks + DFC -> untouched (already defaulted to "behind").
+    insert("partial-dfc", json!({"cards": [&dfc], "settings": {"page": "a4"}}), "2026-12-10T12:00:00Z").await;
+    // Explicit "behind" -> untouched.
+    insert("explicit-behind", json!({"cards": [&dfc], "settings": {"dfcBacks": "behind"}}), "2026-12-10T12:00:00Z").await;
+    // Empty settings without any DFC -> untouched (new DFCs added later print two-sided).
+    insert("empty-single", json!({"cards": [&single], "settings": {}}), "2026-12-10T12:00:00Z").await;
+
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+    let read_dfc_beside = |id: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let raw: String = sqlx::query_scalar("SELECT doc FROM print_projects WHERE id = ?").bind(id).fetch_one(&pool).await.unwrap();
+            let doc: Value = serde_json::from_str(&raw).unwrap();
+            (doc["settings"]["dfcBacks"].as_str().map(str::to_string), sheet(&doc["settings"]).dfc_beside)
+        }
+    };
+    assert_eq!(read_dfc_beside("empty-dfc").await, (Some("beside".into()), true));
+    assert_eq!(read_dfc_beside("no-settings-dfc").await, (Some("beside".into()), true));
+    assert_eq!(read_dfc_beside("pre-dec7-dfc").await, (None, false));
+    assert_eq!(read_dfc_beside("partial-dfc").await, (None, false));
+    assert_eq!(read_dfc_beside("explicit-behind").await, (Some("behind".into()), false));
+    assert_eq!(read_dfc_beside("empty-single").await, (None, false));
+}
