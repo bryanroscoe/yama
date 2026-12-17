@@ -3422,11 +3422,21 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
         oracle_text: "Whenever an opponent casts a spell, you may draw a card.",
       };
 
-      vi.spyOn(artClient, "loadArtRecognizer").mockResolvedValue({ dispose: vi.fn() } as unknown as artClient.ArtRecognizer);
+      let resolveRecognizer!: (rec: artClient.ArtRecognizer) => void;
+      let loadRecCalls = 0;
+      vi.spyOn(artClient, "loadArtRecognizer").mockImplementation((onState) => {
+        loadRecCalls += 1;
+        onState?.({ kind: "weights", loaded: 50, total: 100 } as never);
+        return new Promise<artClient.ArtRecognizer>((res) => {
+          resolveRecognizer = res;
+        });
+      });
       vi.spyOn(videoScan, "identifyVideoClick").mockResolvedValue({ candidates: [], quad: null, back: false });
       vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
       vi.stubGlobal("RTCPeerConnection", MockPc as unknown as typeof RTCPeerConnection);
       vi.stubGlobal("MediaStream", FakeMediaStream as unknown as typeof MediaStream);
+      let holdResolveScan = false;
+      let releaseResolveScan!: () => void;
       vi.stubGlobal(
         "fetch",
         vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -3447,6 +3457,11 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
           if (url.includes("/api/tabletop/r-assist/resolve-scan")) {
             const body = init?.body ? (JSON.parse(String(init.body)) as { query?: string }) : {};
             const card = body.query ? solRing : blackLotus;
+            if (holdResolveScan) {
+              await new Promise<void>((res) => {
+                releaseResolveScan = res;
+              });
+            }
             return new Response(
               JSON.stringify({
                 best: { card, rulings: [], score: 1 },
@@ -3607,6 +3622,31 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
       surfaceEl.getBoundingClientRect = () =>
         ({ left: 0, top: 0, right: 640, bottom: 360, width: 640, height: 360, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
 
+      // 0. Canceling during recognizer initialization clears "Downloading scanner (50%)…" immediately and after init completes.
+      await act(async () => {
+        hitEl.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 320, clientY: 180 }));
+        await new Promise((r) => setTimeout(r, 20));
+      });
+      expect(loadRecCalls).toBe(1);
+      expect(host.querySelector(".tt-side")?.textContent).toContain("Reading card…");
+      expect(host.querySelector(".tt-side")?.textContent).toContain("Looking at clicked card…");
+
+      await act(async () => {
+        sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", room: makeAssistRoom(true) }) });
+        await new Promise((r) => setTimeout(r, 10));
+      });
+      expect(host.querySelector(".tt-side")?.textContent).toContain("Click any card");
+      expect(host.querySelector(".tt-side")?.textContent ?? "").not.toContain("Downloading scanner (50%)…");
+      expect(host.querySelector(".tt-side")?.textContent ?? "").not.toContain("Looking at clicked card…");
+      expect(host.querySelector(".tt-spot-card h3")?.textContent).toBe("Sol Ring");
+
+      resolveRecognizer({ dispose: vi.fn() } as unknown as artClient.ArtRecognizer);
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 15));
+      });
+      expect(host.querySelector(".tt-side")?.textContent ?? "").not.toContain("Downloading scanner (50%)…");
+      expect(host.querySelector(".tt-side")?.textContent ?? "").not.toContain("Looking at clicked card…");
+
       // 1. Clicking opponent video when local detector returns 0 candidates falls back to assist_scan
       // and must keep Sol Ring mounted (never flashing to empty/Rhystic Study) while waiting.
       await act(async () => {
@@ -3639,19 +3679,47 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
       expect(host.querySelector(".tt-spot-card h3")?.textContent).toBe("Black Lotus");
       expect(host.querySelector(".tt-side")?.textContent ?? "").not.toContain("Looking at clicked card…");
 
-      // 2. Starting another scan and rotating seat 1 cancels the scan and clears stale progress text.
+      // 2. Starting another scan, receiving assist_scan_result, and rotating seat 1 while /resolve-scan
+      // is in flight cancels the active resolution and clears transient progress text immediately.
+      holdResolveScan = true;
       await act(async () => {
         hitEl.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 320, clientY: 180 }));
         await new Promise((r) => setTimeout(r, 20));
       });
+      const assistReqs = sockets[0]!.sent
+        .map((s) => JSON.parse(s) as { type: string; req_id?: string })
+        .filter((m) => m.type === "assist_scan");
+      const assistReq2 = assistReqs[assistReqs.length - 1]!;
+
+      await act(async () => {
+        sockets[0]!.onmessage?.({
+          data: JSON.stringify({
+            type: "assist_scan_result",
+            from: "p2",
+            req_id: assistReq2.req_id,
+            result: {
+              candidates: [{ scryfall_id: "scry-sol", name: "Sol Ring", score: 0.9 }],
+              quad: null,
+            },
+          }),
+        });
+        await new Promise((r) => setTimeout(r, 10));
+      });
       expect(host.querySelector(".tt-side")?.textContent).toContain("Looking at clicked card…");
 
       await act(async () => {
-        sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", room: makeAssistRoom(true) }) });
+        sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", room: makeAssistRoom(false) }) });
         await new Promise((r) => setTimeout(r, 10));
       });
       expect(host.querySelector(".tt-spot-card h3")?.textContent).toBe("Black Lotus");
       expect(host.querySelector(".tt-side")?.textContent ?? "").not.toContain("Reading card…");
+      expect(host.querySelector(".tt-side")?.textContent ?? "").not.toContain("Looking at clicked card…");
+
+      releaseResolveScan();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 15));
+      });
+      expect(host.querySelector(".tt-spot-card h3")?.textContent).toBe("Black Lotus");
       expect(host.querySelector(".tt-side")?.textContent ?? "").not.toContain("Looking at clicked card…");
 
       await act(async () => root.unmount());

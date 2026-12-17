@@ -227,12 +227,17 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
     pendingAssistRef.current.clear();
   }, []);
 
+  const clearTransientScanStatus = useCallback(() => {
+    setScanStatus((prev) => (prev && prev !== "Scanner ready" ? "" : prev));
+  }, []);
+
   const clearTransientScanPreview = useCallback(() => {
+    clearTransientScanStatus();
     setInspection((prev) => {
       if (!prev || prev.previewText !== SCANNING_PREVIEW_TEXT) return prev;
       return prev.card ? { ...prev, previewText: undefined } : null;
     });
-  }, []);
+  }, [clearTransientScanStatus]);
 
   const clearPrivateSeatState = useCallback(
     (opts?: { keepSeatDialogs?: boolean }) => {
@@ -241,6 +246,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
       clearPendingAssists();
       setScanning(false);
       setSearching(false);
+      clearTransientScanStatus();
       invalidateLibraryView({ type: "reset" });
       setZoneDialog((z) => (z?.zone === "library" ? null : z));
       setSearchResults([]);
@@ -259,7 +265,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
         setSettingsOpen(false);
       }
     },
-    [clearPendingAssists, invalidateLibraryView],
+    [clearPendingAssists, clearTransientScanStatus, invalidateLibraryView],
   );
 
   const cancelSeatScans = useCallback(
@@ -308,10 +314,11 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
       clearPendingAssists();
       setScanning(false);
       setSearching(false);
+      clearTransientScanStatus();
       setReaderOpen(true);
       setInspection(next);
     },
-    [clearPendingAssists],
+    [clearPendingAssists, clearTransientScanStatus],
   );
 
   const syncLocalMedia = useCallback(
@@ -722,6 +729,11 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
             return;
           }
           if (msg.result.candidates.length > 0) {
+            activeScanRef.current = {
+              selSeq: pending.selSeq,
+              seat: pending.seat,
+              sourceEpoch: pending.epoch,
+            };
             void resolveCandidates(pending.seat, msg.result.candidates, msg.result.quad ?? null, undefined, {
               selSeq: pending.selSeq,
               source: { peerId: pending.videoPeerId, videoSeq: pending.videoSeq, rotated: pending.rotated },
@@ -735,8 +747,12 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                 }
               })
               .finally(() => {
+                if (activeScanRef.current?.selSeq === pending.selSeq) {
+                  activeScanRef.current = null;
+                }
                 if (mountedRef.current && selectionSeqRef.current === pending.selSeq) {
                   setScanning(false);
+                  clearTransientScanPreview();
                 }
               });
           } else {
@@ -942,8 +958,10 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
             setScanStatus(formatLoadState(ls));
           }
         });
+        if (mountedRef.current) {
+          setScanStatus("Scanner ready");
+        }
         if (!isClickSourceStillValid()) return;
-        setScanStatus("Scanner ready");
         const out = await identifyVideoClick(
           rec,
           videoEl,
@@ -1016,10 +1034,11 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
         }
         if (!awaitingAssist && mountedRef.current && selectionSeqRef.current === selSeq) {
           setScanning(false);
+          clearTransientScanPreview();
         }
       }
     },
-    [clearPendingAssists, loader, myPeerId, resolveCandidates, sendWs],
+    [clearPendingAssists, clearTransientScanPreview, loader, myPeerId, resolveCandidates, sendWs],
   );
 
   async function runTextSearch() {
