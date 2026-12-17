@@ -194,11 +194,13 @@
 .tt-seat {
   position: relative;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(min-content, 1fr);
   border: 1px solid var(--line, #2a2e33);
   border-radius: var(--radius, 12px);
   background: var(--surface, #15171a);
   overflow: hidden;
+  min-width: 0;
   min-height: 260px;
 }
 
@@ -220,6 +222,7 @@
   background: var(--raised, #1e2125);
   border-bottom: 1px solid var(--line, #2a2e33);
   font-size: var(--t-12, 0.75em);
+  min-width: 0;
 }
 
 .tt-seat-id {
@@ -234,6 +237,13 @@
 .tt-seat-id .tt-deck-meta {
   flex: 0 1 auto;
   max-width: 100%;
+}
+
+.tt-seat-id > .tag,
+.tt-seat-id > .btn {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .tt-seat-dot {
@@ -286,13 +296,23 @@
 }
 
 .tt-cmd-dmg-item {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem;
+  max-width: 100%;
+  min-width: 0;
   padding: 0.15rem 0.35rem;
   border-radius: 6px;
   background: var(--surface, #15171a);
   border: 1px solid var(--line, #2a2e33);
+}
+
+.tt-cmd-dmg-item > span {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .tt-mat-wrap {
@@ -444,12 +464,10 @@
   padding: 0.2rem;
   display: grid;
   gap: 0.2rem;
-  transition: transform 140ms ease;
 }
 
 .tt-bf-card.is-tapped {
-  transform: rotate(90deg) scale(0.92);
-  margin: 0.25rem 0.65rem;
+  width: 112px;
 }
 
 .tt-bf-card-btn {
@@ -460,12 +478,37 @@
   display: block;
 }
 
-.tt-bf-img {
+.tt-bf-card.is-tapped .tt-bf-card-btn {
+  height: 76px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: 5px;
+}
+
+.tt-bf-img,
+.tt-bf-card-btn .card-fallback {
   width: 100%;
   aspect-ratio: 488 / 680;
   object-fit: cover;
   border-radius: 5px;
   display: block;
+  transition: transform 140ms ease;
+}
+
+.tt-bf-card-btn .card-fallback {
+  padding: 0.35rem;
+  font-size: var(--t-xs, 0.6875em);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.tt-bf-card.is-tapped .tt-bf-img,
+.tt-bf-card.is-tapped .tt-bf-card-btn .card-fallback {
+  width: 74px;
+  height: 103px;
+  aspect-ratio: auto;
+  transform: rotate(90deg);
 }
 
 .tt-bf-badges {

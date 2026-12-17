@@ -570,7 +570,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           }
         } else if (msg.type === "credentials") {
           const prevSeat = mySeatRef.current;
-          pendingLeaveSeatRef.current = false;
+          if (msg.seat === null || msg.seat !== prevSeat) {
+            pendingLeaveSeatRef.current = false;
+          }
           minStateSeqRef.current = typeof msg.min_state_seq === "number" ? msg.min_state_seq : null;
           pendingClaimGraceRef.current = msg.seat !== null && msg.min_state_seq === undefined ? 1 : 0;
           mySeatRef.current = msg.seat;
@@ -1146,8 +1148,14 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
                   }}
                   onLifeDelta={(delta) => sendWs({ type: "life_delta", target_seat: seat.seat, delta })}
                   onCounterDelta={(kind, delta) => sendWs({ type: "counter_delta", target_seat: seat.seat, kind, delta })}
-                  onCommanderDamage={(fromSeat, delta) =>
-                    sendWs({ type: "commander_damage", target_seat: seat.seat, from_seat: fromSeat, delta })
+                  onCommanderDamage={(fromSeat, delta, commander) =>
+                    sendWs({
+                      type: "commander_damage",
+                      target_seat: seat.seat,
+                      from_seat: fromSeat,
+                      ...(commander ? { commander } : {}),
+                      delta,
+                    })
                   }
                   onVideoClick={(s, vid, pt) => void handleVideoClick(s, vid, pt)}
                   onOpenPhoneQr={() => setPhoneQrOpen(true)}

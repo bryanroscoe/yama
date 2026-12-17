@@ -136,6 +136,8 @@ enum ClientMsg {
     CommanderDamage {
         target_seat: usize,
         from_seat: usize,
+        #[serde(default)]
+        commander: Option<String>,
         delta: i64,
     },
     PassTurn,
@@ -1117,16 +1119,63 @@ async fn handle_command(
             }
             room.broadcast_state();
         }
-        ClientMsg::CommanderDamage { target_seat, from_seat, delta } => {
-            if player_seat(room, peer_id).is_none() || from_seat >= room.seats.len() {
+        ClientMsg::CommanderDamage {
+            target_seat,
+            from_seat,
+            commander,
+            delta,
+        } => {
+            if player_seat(room, peer_id).is_none()
+                || from_seat >= room.seats.len()
+                || target_seat >= room.seats.len()
+            {
+                return;
+            }
+            let slots = super::state::seat_commander_slots(&room.seats[from_seat].commander_names);
+            let raw = commander.as_deref().map(str::trim).unwrap_or("");
+            let cmd_id = if raw.is_empty() {
+                if slots.is_empty() {
+                    String::new()
+                } else if slots.len() == 1 {
+                    slots[0].clone()
+                } else {
+                    let legacy_key = super::state::commander_damage_key(from_seat, "");
+                    if room.seats[target_seat].commander_damage.contains_key(&legacy_key) {
+                        String::new()
+                    } else {
+                        return;
+                    }
+                }
+            } else {
+                raw.to_string()
+            };
+            let key = super::state::commander_damage_key(from_seat, &cmd_id);
+            let exists = room.seats[target_seat].commander_damage.contains_key(&key);
+            let active_valid = if slots.is_empty() {
+                cmd_id.is_empty() || cmd_id == "#2"
+            } else {
+                slots.iter().any(|s| s == &cmd_id)
+            };
+            if !exists
+                && (!active_valid
+                    || room.seats[target_seat].commander_damage.len()
+                        >= super::state::MAX_COMMANDER_DAMAGE_ENTRIES)
+            {
                 return;
             }
             let delta = delta.clamp(-100, 100);
-            let Some(seat) = room.seats.get_mut(target_seat) else { return };
-            let entry = seat.commander_damage.entry(from_seat).or_insert(0);
-            let next = (*entry + delta).clamp(0, 999);
-            let applied = next - *entry;
-            *entry = next;
+            let seat = &mut room.seats[target_seat];
+            let prev = seat.commander_damage.get(&key).copied().unwrap_or(0);
+            let next = (prev + delta).clamp(0, 999);
+            let applied = next - prev;
+            if next == 0 {
+                if !exists {
+                    return;
+                }
+                seat.commander_damage.remove(&key);
+            } else {
+                seat.commander_damage.insert(key, next);
+            }
             seat.life = (seat.life - applied).clamp(-9999, 9999);
             room.broadcast_state();
         }

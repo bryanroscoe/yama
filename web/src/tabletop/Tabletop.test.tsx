@@ -2122,7 +2122,11 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
       }),
     );
 
-    const makeCmdRoom = (isOwner: boolean, cmdDmg: Record<string, number> = {}, bobName = "Bob"): RoomView => ({
+    const makeCmdRoom = (
+      isOwner: boolean,
+      cmdDmg: Record<string, number> = {},
+      bobName = "Bob",
+    ): RoomView => ({
       id: "r-cmd",
       format: "commander",
       starting_life: 40,
@@ -2185,6 +2189,58 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
           video_seq: 0,
           phone_camera_connected: false,
         },
+        {
+          seat: 2,
+          claimed: true,
+          name: "Carol",
+          mode: "digital",
+          life: 40,
+          poison: 0,
+          commander_tax: 0,
+          commander_damage: {},
+          eliminated: false,
+          camera_rotated: false,
+          markers: [],
+          commander_names: ["Tymna the Weaver", "Kraum, Ludevic's Opus"],
+          color_identity: "",
+          has_deck: true,
+          library_count: 90,
+          hand_count: 0,
+          top_revealed: false,
+          command_zone: [],
+          battlefield: [],
+          graveyard: [],
+          exile: [],
+          mulligans: 0,
+          video_seq: 0,
+          phone_camera_connected: false,
+        },
+        {
+          seat: 3,
+          claimed: true,
+          name: "Dave",
+          mode: "video",
+          life: 40,
+          poison: 0,
+          commander_tax: 0,
+          commander_damage: {},
+          eliminated: false,
+          camera_rotated: false,
+          markers: [],
+          commander_names: [],
+          color_identity: "",
+          has_deck: false,
+          library_count: 0,
+          hand_count: 0,
+          top_revealed: false,
+          command_zone: [],
+          battlefield: [],
+          graveyard: [],
+          exile: [],
+          mulligans: 0,
+          video_seq: 0,
+          phone_camera_connected: false,
+        },
       ],
     });
 
@@ -2224,7 +2280,7 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
       await new Promise((r) => setTimeout(r, 10));
     });
 
-    // Commander damage controls: open drawer on Alice's seat, add +5 from Bob, then confirm lethal >= 21 pill & -1.
+    // Commander damage controls: open drawer on Alice's seat, add +5 from Bob, verify per-partner tracking, then lethal >= 21 pill & -1.
     const cmdDmgBtn = host.querySelector('button[aria-label="Commander damage for Alice"]') as HTMLButtonElement | null;
     expect(cmdDmgBtn).not.toBeNull();
     await act(async () => {
@@ -2233,15 +2289,55 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
     });
     const addFiveFromBob = host.querySelector('button[aria-label="Add 5 commander damage to Alice from Bob"]') as HTMLButtonElement | null;
     expect(addFiveFromBob).not.toBeNull();
+    const addFiveFromTymna = host.querySelector('button[aria-label="Add 5 commander damage to Alice from Carol (Tymna the Weaver)"]') as HTMLButtonElement | null;
+    expect(addFiveFromTymna).not.toBeNull();
     await act(async () => {
       addFiveFromBob!.click();
+      addFiveFromTymna!.click();
       await new Promise((r) => setTimeout(r, 5));
     });
     const sentCmdDmg = sockets[0]!.sent.map((raw) => JSON.parse(raw) as Record<string, unknown>);
-    expect(sentCmdDmg).toContainEqual({ type: "commander_damage", target_seat: 0, from_seat: 1, delta: 5 });
+    expect(sentCmdDmg).toContainEqual({ type: "commander_damage", target_seat: 0, from_seat: 1, commander: "Kenrith", delta: 5 });
+    expect(sentCmdDmg).toContainEqual({ type: "commander_damage", target_seat: 0, from_seat: 2, commander: "Tymna the Weaver", delta: 5 });
+
+    // Deckless seat Dave can reveal Partner 2 (#2) independently.
+    const addPartnerDave = host.querySelector('button[aria-label="Track partner commander for Dave"]') as HTMLButtonElement | null;
+    expect(addPartnerDave).not.toBeNull();
+    await act(async () => {
+      addPartnerDave!.click();
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    const addOneDaveP2 = host.querySelector('button[aria-label="Add 1 commander damage to Alice from Dave (Partner 2)"]') as HTMLButtonElement | null;
+    expect(addOneDaveP2).not.toBeNull();
+    await act(async () => {
+      addOneDaveP2!.click();
+      await new Promise((r) => setTimeout(r, 5));
+    });
+    expect(sockets[0]!.sent.map((raw) => JSON.parse(raw))).toContainEqual({
+      type: "commander_damage",
+      target_seat: 0,
+      from_seat: 3,
+      commander: "#2",
+      delta: 1,
+    });
+
+    // 11 + 11 from two partner commanders renders two warn pills and zero lethal bad pill; 21 from Kenrith renders bad pill.
+    await act(async () => {
+      sockets[0]!.onmessage?.({
+        data: JSON.stringify({
+          type: "state",
+          state_seq: 2,
+          room: makeCmdRoom(true, { "2:Tymna the Weaver": 11, "2:Kraum, Ludevic's Opus": 11 }),
+        }),
+      });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(host.textContent).toContain("11 cmd: Carol (Tymna the Weaver)");
+    expect(host.textContent).toContain("11 cmd: Carol (Kraum, Ludevic's Opus)");
+    expect(host.querySelector(".tag.bad")).toBeNull();
 
     await act(async () => {
-      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", state_seq: 2, room: makeCmdRoom(true, { "1": 21 }) }) });
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", state_seq: 3, room: makeCmdRoom(true, { "1:Kenrith": 21 }) }) });
       await new Promise((r) => setTimeout(r, 10));
     });
     expect(host.textContent).toContain("21 cmd: Bob");
@@ -2256,6 +2352,7 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
       type: "commander_damage",
       target_seat: 0,
       from_seat: 1,
+      commander: "Kenrith",
       delta: -1,
     });
 
@@ -2272,7 +2369,20 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
       await new Promise((r) => setTimeout(r, 10));
     });
     expect(sockets[0]!.sent.map((raw) => JSON.parse(raw))).toContainEqual({ type: "leave_seat" });
-    // Before server confirms release, seat and seatToken stay saved for recovery if dropped.
+    // Before server confirms release, seat and seatToken stay saved for recovery if dropped,
+    // even if a delayed same-seat QR rotation (`credentials` with seat: 0) arrives afterward.
+    await act(async () => {
+      sockets[0]!.onmessage?.({
+        data: JSON.stringify({
+          type: "credentials",
+          seat: 0,
+          seat_token: "tok-cmd-alice",
+          cam_token: "cam-cmd-alice-rotated",
+          min_state_seq: 3,
+        }),
+      });
+      await new Promise((r) => setTimeout(r, 5));
+    });
     expect(loadRoomSession("r-cmd", null)?.seatToken).toBe("tok-cmd-alice");
 
     await act(async () => {
@@ -2327,7 +2437,7 @@ describe("Tabletop privacy isolation and phone-camera gating", () => {
         data: JSON.stringify({ type: "credentials", seat: null, min_state_seq: 5 }),
       });
       sockets[2]!.onmessage?.({
-        data: JSON.stringify({ type: "state", state_seq: 5, room: makeCmdRoom(false, { "1": 21 }) }),
+        data: JSON.stringify({ type: "state", state_seq: 5, room: makeCmdRoom(false, { "1:Kenrith": 21 }) }),
       });
       await new Promise((r) => setTimeout(r, 10));
     });

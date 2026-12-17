@@ -654,3 +654,31 @@ export function reconcileLibraryCacheWithState(
     refreshSearch: shouldRefreshSearch ? cache.query : null,
   };
 }
+
+/** Disambiguate per-commander slot labels for tracking individual commander damage. */
+export function commanderSlotsForNames(commanderNames: readonly string[]): string[] {
+  const totals = new Map<string, number>();
+  for (const raw of commanderNames) {
+    const trimmed = raw.trim();
+    if (trimmed) totals.set(trimmed, (totals.get(trimmed) ?? 0) + 1);
+  }
+  const seen = new Map<string, number>();
+  const out: string[] = [];
+  for (const raw of commanderNames) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if ((totals.get(trimmed) ?? 0) > 1) {
+      const n = (seen.get(trimmed) ?? 0) + 1;
+      seen.set(trimmed, n);
+      out.push(`${trimmed} #${n}`);
+    } else {
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+export function commanderDamageKey(fromSeat: number, commander = ""): string {
+  const trimmed = commander.trim();
+  return trimmed ? `${fromSeat}:${trimmed}` : String(fromSeat);
+}

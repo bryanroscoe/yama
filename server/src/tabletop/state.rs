@@ -70,6 +70,7 @@ pub const MAX_ROOMS_PER_CREATOR: usize = 4;
 pub const MAX_SEATS: usize = 6;
 pub const MAX_PEERS_PER_ROOM: usize = 24;
 pub const MAX_MARKERS_PER_SEAT: usize = 40;
+pub const MAX_COMMANDER_DAMAGE_ENTRIES: usize = 32;
 pub const MAX_BATTLEFIELD_PER_SEAT: usize = 250;
 pub const MAX_SPOTLIGHT: usize = 40;
 pub const MAX_LOG_ENTRIES: usize = 120;
@@ -319,7 +320,7 @@ pub struct SeatState {
     pub life: i64,
     pub poison: i64,
     pub commander_tax: i64,
-    pub commander_damage: BTreeMap<usize, i64>,
+    pub commander_damage: BTreeMap<String, i64>,
     pub eliminated: bool,
     pub camera_rotated: bool,
     pub seat_video_seq: u64,
@@ -778,6 +779,42 @@ impl SeatState {
     }
 }
 
+/// Returns disambiguated per-commander slot names for tracking individual commander damage.
+pub fn seat_commander_slots(commander_names: &[String]) -> Vec<String> {
+    let mut totals: HashMap<&str, usize> = HashMap::new();
+    for raw in commander_names {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            *totals.entry(trimmed).or_insert(0) += 1;
+        }
+    }
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    let mut out = Vec::new();
+    for raw in commander_names {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if totals.get(trimmed).copied().unwrap_or(0) > 1 {
+            let n = seen.entry(trimmed).or_insert(0);
+            *n += 1;
+            out.push(format!("{trimmed} #{n}"));
+        } else {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
+}
+
+pub fn commander_damage_key(from_seat: usize, commander: &str) -> String {
+    let trimmed = commander.trim();
+    if trimmed.is_empty() {
+        from_seat.to_string()
+    } else {
+        format!("{from_seat}:{trimmed}")
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SeatView {
     pub seat: usize,
@@ -787,7 +824,7 @@ pub struct SeatView {
     pub life: i64,
     pub poison: i64,
     pub commander_tax: i64,
-    pub commander_damage: BTreeMap<usize, i64>,
+    pub commander_damage: BTreeMap<String, i64>,
     pub eliminated: bool,
     pub camera_rotated: bool,
     pub markers: Vec<MatMarker>,

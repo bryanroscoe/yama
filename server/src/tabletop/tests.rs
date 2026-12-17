@@ -2250,3 +2250,133 @@ async fn marker_fields_and_slow_peer_outbox_bytes_are_strictly_bounded() {
     }
     while rx_slow.try_recv().is_ok() {}
 }
+
+#[tokio::test]
+async fn commander_damage_tracks_partners_independently_and_rejects_unknown_keys() {
+    let st = state_with(config(), crate::db::test_pool().await).await;
+    let pool = st.pool.clone();
+    let room_id = "r-partner-cmd".to_string();
+    let mut room = Room::new(room_id.clone(), None, "Host".into(), "commander".into(), 40, 3, Some("Alice".into()));
+    room.seats[1].claimed = true;
+    room.seats[1].name = "Carol".into();
+    room.seats[1].commander_names = vec!["Tymna the Weaver".into(), "Kraum, Ludevic's Opus".into()];
+    room.seats[2].claimed = true;
+    room.seats[2].name = "Dave".into();
+
+    let (tx, _rx) = mpsc::channel(32);
+    room.peers.push(PeerConn {
+        peer_id: "p-alice".into(),
+        user_id: None,
+        display_name: "Alice".into(),
+        role: PeerRole::Player { seat: Some(0) },
+        has_video: false,
+        has_audio: false,
+        video_seq: 0,
+        tx: tx.clone(),
+        state_tx: None,
+        queued_bytes: Default::default(),
+    });
+    st.tabletop.rooms.lock().unwrap().insert(room_id.clone(), room);
+
+    // Separate partner commanders accumulate independently (11 + 11 != 22 lethal).
+    handle_text(
+        &st.tabletop,
+        &pool,
+        &room_id,
+        "p-alice",
+        &tx,
+        r#"{"type":"commander_damage","target_seat":0,"from_seat":1,"commander":"Tymna the Weaver","delta":11}"#,
+    )
+    .await;
+    handle_text(
+        &st.tabletop,
+        &pool,
+        &room_id,
+        "p-alice",
+        &tx,
+        r#"{"type":"commander_damage","target_seat":0,"from_seat":1,"commander":"Kraum, Ludevic's Opus","delta":11}"#,
+    )
+    .await;
+    // Unknown commander name and ambiguous omitted commander on a 2-commander seat must be rejected.
+    handle_text(
+        &st.tabletop,
+        &pool,
+        &room_id,
+        "p-alice",
+        &tx,
+        r#"{"type":"commander_damage","target_seat":0,"from_seat":1,"commander":"Fake Commander","delta":5}"#,
+    )
+    .await;
+    handle_text(
+        &st.tabletop,
+        &pool,
+        &room_id,
+        "p-alice",
+        &tx,
+        r#"{"type":"commander_damage","target_seat":0,"from_seat":1,"delta":5}"#,
+    )
+    .await;
+    // Deckless seat supports default key ("2") and Partner 2 ("2:#2").
+    handle_text(
+        &st.tabletop,
+        &pool,
+        &room_id,
+        "p-alice",
+        &tx,
+        r#"{"type":"commander_damage","target_seat":0,"from_seat":2,"delta":3}"#,
+    )
+    .await;
+    handle_text(
+        &st.tabletop,
+        &pool,
+        &room_id,
+        "p-alice",
+        &tx,
+        r#"{"type":"commander_damage","target_seat":0,"from_seat":2,"commander":" #2 ","delta":4}"#,
+    )
+    .await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let alice = &rooms.get(&room_id).unwrap().seats[0];
+        assert_eq!(alice.commander_damage.get("1:Tymna the Weaver"), Some(&11));
+        assert_eq!(alice.commander_damage.get("1:Kraum, Ludevic's Opus"), Some(&11));
+        assert_eq!(alice.commander_damage.get("2"), Some(&3));
+        assert_eq!(alice.commander_damage.get("2:#2"), Some(&4));
+        assert!(!alice.commander_damage.contains_key("1:Fake Commander"));
+        assert!(!alice.commander_damage.contains_key("1"));
+        assert_eq!(alice.commander_damage.len(), 4);
+        assert_eq!(alice.life, 40 - 11 - 11 - 3 - 4);
+    }
+
+    // Duplicate commanders (e.g. twin Brothers Yamazaki) disambiguate cleanly, and reducing historical damage to 0 removes it.
+    {
+        let mut rooms = st.tabletop.rooms.lock().unwrap();
+        rooms.get_mut(&room_id).unwrap().seats[1].commander_names =
+            vec!["Brothers Yamazaki".into(), "Brothers Yamazaki".into()];
+    }
+    handle_text(
+        &st.tabletop,
+        &pool,
+        &room_id,
+        "p-alice",
+        &tx,
+        r#"{"type":"commander_damage","target_seat":0,"from_seat":1,"commander":"Brothers Yamazaki #1","delta":5}"#,
+    )
+    .await;
+    handle_text(
+        &st.tabletop,
+        &pool,
+        &room_id,
+        "p-alice",
+        &tx,
+        r#"{"type":"commander_damage","target_seat":0,"from_seat":1,"commander":"Tymna the Weaver","delta":-11}"#,
+    )
+    .await;
+    {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        let alice = &rooms.get(&room_id).unwrap().seats[0];
+        assert_eq!(alice.commander_damage.get("1:Brothers Yamazaki #1"), Some(&5));
+        assert!(!alice.commander_damage.contains_key("1:Tymna the Weaver"));
+        assert_eq!(alice.life, 40 - 11 - 3 - 4 - 5);
+    }
+}
