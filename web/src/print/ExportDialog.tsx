@@ -13,10 +13,12 @@ import {
   cutTrims,
   feedNoteProblem,
   feedWords,
+  formatPageRange,
   frontFaceName,
   grid,
   imagesNeeded,
   isPairedSplitBack,
+  isTwoSidedDfc,
   missingFaces,
   paginate,
   pictureDpi,
@@ -124,8 +126,9 @@ export function readRange(text: string, pages: number): number[] | null {
  * swapped for another picture.
  */
 export function mpcOrderOf(p: PrintProject, stock: MpcStock, foil: boolean): { order: MpcOrder | null; problem: string | null } {
-  // MakePlayingCards prints both sides of every card: a double-faced card's back face goes behind it.
-  const placed = paginate(p.cards, { ...p.settings, dfcBacks: "behind" }).flat();
+  // MakePlayingCards prints both sides of every card: keep "both" (normal-backed sleeve copy + two-sided copy)
+  // when requested, and treat "beside" as two-sided "behind" since MPC prints backs directly.
+  const placed = paginate(p.cards, { ...p.settings, dfcBacks: p.settings.dfcBacks === "both" ? "both" : "behind" }).flat();
   const quantity = placed.length;
   const bracket = mpcBracket(quantity);
   const fronts = new Map<string, MpcSlotImage>();
@@ -144,7 +147,8 @@ export function mpcOrderOf(p: PrintProject, stock: MpcStock, foil: boolean): { o
   };
   placed.forEach((pl, slot) => {
     add(fronts, pl.card.front, pl.card.name, slot);
-    if (pl.card.back) add(backs, pl.card.back, pl.card.backName ?? `${pl.card.name} back`, slot);
+    if (pl.sleeveCopy) usesCardBack = true;
+    else if (pl.card.back) add(backs, pl.card.back, pl.card.backName ?? `${pl.card.name} back`, slot);
     else if (pl.card.backName) notMpc.add(pl.card.backName);
     else usesCardBack = true;
   });
@@ -288,7 +292,25 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   const activePairedKeys = new Set(splitSlots.filter((item) => !excludedSplitKeys.has(item.key)).map((item) => item.key));
   const activePairSplitBacks: SplitBackPairing | undefined = mode === "backs" && pairSplitEnabled && activePairedKeys.size > 0 ? activePairedKeys : undefined;
   const sheetOpts: SheetOptions | undefined = activePairSplitBacks ? { pairSplitBacks: activePairSplitBacks } : undefined;
-  const dfcBehindOnSelected = s.dfcBacks === "behind" ? selectedPages.flatMap((i) => all[i] ?? []).filter((pl) => !!pl.card.backName).length : 0;
+  const twoSidedPages: number[] = [];
+  const regularOnlyPages: number[] = [];
+  let twoSidedTotal = 0;
+  for (let idx = 0; idx < all.length; idx++) {
+    const pg = all[idx]!;
+    let hasTwoSided = false;
+    let hasSplit = false;
+    for (const pl of pg) {
+      if (isTwoSidedDfc(pl, s)) {
+        hasTwoSided = true;
+        twoSidedTotal++;
+      } else if (backFaceBeside(pl.card, s)) {
+        hasSplit = true;
+      }
+    }
+    if (hasTwoSided) twoSidedPages.push(idx);
+    else if (!hasSplit) regularOnlyPages.push(idx);
+  }
+  const dfcBehindOnSelected = selectedPages.flatMap((i) => all[i] ?? []).filter((pl) => isTwoSidedDfc(pl, s)).length;
   const missing = pages ? missingFaces(effectiveProject, mode, pages, sheetOpts) : [];
   // What the chosen sheets' backs actually show, card by card (a back face beside its front leaves the card back behind both unless paired for this backs print).
   const placedSelected = selectedPages.flatMap((i) => all[i] ?? []);
@@ -300,7 +322,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           if (backs[idx]) return false;
           // Missing DFC face pictures are reported by `missing`, not as a missing common card back.
           if (isPairedSplitBack(effectiveProject, pl, activePairSplitBacks)) return false;
-          if (pl.face === "front" && pl.card.backName && !backFaceBeside(pl.card, s)) return false;
+          if (isTwoSidedDfc(pl, s)) return false;
           return true;
         }).length;
   const [withIds, setWithIds] = useState(true);
@@ -406,13 +428,24 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
       if (log && mine) {
         const placed = (pages ?? []).flatMap((i) => all[i] ?? []);
         const profile = matchingProfile(s, profiles.data?.profiles ?? []);
+        const rawRange = range.trim();
+        // Keep the print log's pages string within the 200-char server cap without ever truncating
+        // away the highest printed sheet number (used by MCP's `add_to_print_project` safety guard).
+        const loggedPages =
+          !rawRange || log === "alignment"
+            ? null
+            : rawRange.length <= 200
+              ? rawRange
+              : pages?.length
+                ? `${pages[0]! + 1}-${pages[pages.length - 1]! + 1} (${pages.length} sheets)`
+                : rawRange.slice(0, 200);
         try {
           const entry = await putLog(newLineId(), {
             project_id: projectId,
             mode: log,
             sheets: log === "alignment" ? 1 : (pages ?? []).length,
             cards: log === "alignment" ? 0 : placed.length,
-            pages: range.trim() || null,
+            pages: loggedPages,
             dpi: s.dpi,
             profile_name: profile?.name ?? null,
             printer: profile?.printer ?? "",
@@ -436,15 +469,23 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
 
   const suffix = mode === "fronts" ? "" : mode === "duplex" ? " (duplex)" : " (backs)";
   const cardsTotal = cardCount(project);
-  const splitExtra = placedTotal - cardsTotal;
+  const extraSlots = placedTotal - cardsTotal;
   const splitNamesSummary = [...new Set(splitSlots.map((item) => item.frontLabel))].slice(0, 4).join(", ");
+  const regularRangeText = formatPageRange(regularOnlyPages);
+  const twoSidedRangeText = formatPageRange(twoSidedPages);
   return (
     <Dialog title="Print" onClose={() => (stop.current?.abort(), onClose())} className="pp-export">
       <div className="help-heading pp-help-line">
         <p className="dim">
           {cardsTotal} {cardsTotal === 1 ? "card" : "cards"}
-          {splitExtra > 0 ? ` (${placedTotal} printed faces — ${splitExtra} double-faced split)` : ""} on {sheets} {sheets === 1 ? "sheet" : "sheets"} of {g.cols} × {g.rows}, at{" "}
-          {s.dpi} dpi.
+          {s.dfcBacks === "beside" && extraSlots > 0
+            ? ` (${placedTotal} printed faces — ${extraSlots} double-faced split)`
+            : s.dfcBacks === "both" && extraSlots > 0
+              ? ` (${placedTotal} printed — ${extraSlots} double-faced as sleeve + two-sided)`
+              : twoSidedTotal > 0
+                ? ` (${twoSidedTotal} two-sided)`
+                : ""}{" "}
+          on {sheets} {sheets === 1 ? "sheet" : "sheets"} of {g.cols} × {g.rows}, at {s.dpi} dpi.
         </p>
         <HelpPopover label="How the PDF is made">
           <p>The PDF is made in this browser: Yama fetches each picture from MPC Autofill or Scryfall, adds the bleed and puts the pages together.</p>
@@ -498,21 +539,77 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         </p>
       )}
       {sheets > 1 && (
-        <Field label={`Sheets (1 to ${sheets}; blank for all)`} error={pages ? undefined : "Write sheets like 1-3, 5"}>
-          <input value={range} onChange={(e) => setRange(e.target.value)} placeholder={`1-${sheets}`} disabled={!!busy} />
-        </Field>
+        <>
+          <Field label={`Sheets (1 to ${sheets}; blank for all)`} error={pages ? undefined : "Write sheets like 1-3, 5"}>
+            <input value={range} onChange={(e) => setRange(e.target.value)} placeholder={`1-${sheets}`} disabled={!!busy} />
+          </Field>
+          {twoSidedPages.length > 0 && regularOnlyPages.length > 0 && (
+            <div className="pp-range-picks small">
+              <Button size="small" variant={!range.trim() ? "outline" : "quiet"} disabled={!!busy} onClick={() => setRange("")}>
+                All (1–{sheets})
+              </Button>
+              <Button size="small" variant={range.trim() === regularRangeText ? "outline" : "quiet"} disabled={!!busy} onClick={() => setRange(regularRangeText)}>
+                Regular backs ({regularRangeText.length <= 36 ? regularRangeText : `${regularOnlyPages.length} sheets`})
+              </Button>
+              <Button size="small" variant={range.trim() === twoSidedRangeText ? "outline" : "quiet"} disabled={!!busy} onClick={() => setRange(twoSidedRangeText)}>
+                Two-sided ({twoSidedRangeText.length <= 36 ? twoSidedRangeText : `${twoSidedPages.length} sheets`})
+              </Button>
+            </div>
+          )}
+        </>
       )}
-      {mode === "fronts" && dfcBehindOnSelected > 0 && (
-        <p className="small dim">
-          {dfcBehindOnSelected} double-faced {dfcBehindOnSelected === 1 ? "card" : "cards"} on {selectedPages.length === 1 ? `sheet ${selectedPages[0]! + 1}` : "these sheets"}{" "}
-          will print {dfcBehindOnSelected === 1 ? "its back face" : "their back faces"} on the Backs only (or Fronts and backs) pass.
-        </p>
+      {twoSidedTotal > 0 && (
+        <div className="pp-dfc-guide small">
+          {mode === "fronts" && dfcBehindOnSelected > 0 ? (
+            <p className="dim">
+              {dfcBehindOnSelected} double-faced {dfcBehindOnSelected === 1 ? "card" : "cards"} on {selectedPages.length === 1 ? `sheet ${selectedPages[0]! + 1}` : "these sheets"}{" "}
+              will print {dfcBehindOnSelected === 1 ? "its back face" : "their back faces"} on the Backs only (or Fronts and backs) pass.
+            </p>
+          ) : (
+            <p className="dim">
+              {regularOnlyPages.length > 0
+                ? `${regularOnlyPages.length === 1 ? `Sheet ${regularRangeText} has` : `Sheets ${regularRangeText} have`} regular backs only. ${twoSidedPages.length === 1 ? `Sheet ${twoSidedRangeText} has` : `Sheets ${twoSidedRangeText} have`} ${twoSidedTotal} two-sided double-faced ${twoSidedTotal === 1 ? "card" : "cards"}.`
+                : `${twoSidedTotal} two-sided double-faced ${twoSidedTotal === 1 ? "card prints" : "cards print"} ${twoSidedTotal === 1 ? "its back face" : "their back faces"} behind the front on ${twoSidedPages.length === 1 ? `sheet ${twoSidedRangeText}` : `sheets ${twoSidedRangeText}`}.`}
+            </p>
+          )}
+          <Details label="How to print double-faced cards">
+            <ol className="pp-dfc-steps">
+              <li>
+                In <b>Layout → Backs</b>, choose <b>Two-sided (1 card)</b> to flip inside an opaque sleeve, or <b>Sleeve + two-sided (2 cards)</b> to keep a regular-backed front
+                copy in your sleeved deck and a two-sided copy in a clear sleeve. Check <b>Put double-faced cards on their own sheets</b> to keep all two-sided cards on separate
+                final sheet(s).
+              </li>
+              {s.flip === "hand" ? (
+                <>
+                  <li>
+                    Print <b>Fronts</b> first (every card's front face, including two-sided cards).
+                  </li>
+                  <li>
+                    Turn each sheet over by hand using the feed guide and print <b>Backs only</b> (don't use the printer's automatic duplex). Yama places each double-faced card's
+                    back face behind its front—mirrored and rotated to match—and puts the regular card back behind single-faced and sleeve copies.
+                  </li>
+                </>
+              ) : (
+                <>
+                  <li>
+                    Use <b>Fronts and backs</b> for automatic duplex on the {s.flip} edge, or print <b>Fronts</b> first and turn the sheets over their {s.flip} edge to print{" "}
+                    <b>Backs only</b> on the second pass.
+                  </li>
+                  <li>
+                    Yama places each double-faced card's back face behind its front—mirrored and rotated to match—and puts the regular card back behind single-faced and sleeve
+                    copies.
+                  </li>
+                </>
+              )}
+            </ol>
+          </Details>
+        </div>
       )}
       {mode !== "backs" && splitSlots.length > 0 && (
         <p className="small">
           <StatusPill tone="warn">Check</StatusPill> Double-faced cards on {selectedPages.length === 1 ? `sheet ${selectedPages[0]! + 1}` : "these sheets"} are split into 2
           separate cards ({splitNamesSummary}
-          {splitSlots.length > 4 ? "…" : ""}). Switch Layout → Backs → Double-faced cards to Behind front before printing fronts to print them two-sided.
+          {splitSlots.length > 4 ? "…" : ""}). Switch Layout → Backs → Double-faced cards to Two-sided (or Sleeve + two-sided) before printing fronts to print them two-sided.
         </p>
       )}
       {mode === "backs" && splitSlots.length > 0 && (
@@ -792,7 +889,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         label="More files"
         help={
           <ul className="pp-tips">
-            <li>Pictures (ZIP): each card with bleed, numbered in print order.</li>
+            <li>Pictures (ZIP): each card line's front and back picture with bleed, numbered in card order.</li>
             <li>Cutting templates (DXF / SVG): cut outlines only (no marks), shifted by Cut offset. DXF opens in Silhouette Studio Free Edition; SVG needs Designer Edition.</li>
             <li>Calibration sheet: two low-ink pages; held to a light, its scales say how to turn and move the backs (read them in Layout, Backs), and the 50 mm ruler checks actual size.</li>
           </ul>

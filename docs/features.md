@@ -477,8 +477,14 @@ said instead of a switch that changed nothing.
   with the backs' own offset and turn (backs printed upside down on the sheet where the turn
   mirrors rows, so they read upright on the cut card); a
   double-faced card's back face behind its front as one two-sided card by default (since 16 Dec
-  2026), or beside its front as two separate cards for single-sided printing (with a split-faces
-  banner and one-click switch in the builder when a project has split double-faced cards);
+  2026), **Sleeve + two-sided (2 cards)** (`dfcBacks: "both"`, since 17 Dec 2026 — one regular-backed
+  front copy to stay in a sleeved deck plus one true two-sided copy for a clear sleeve), or beside
+  its front as two separate cards (with a split-faces banner and one-click switch in the builder
+  when a project has split double-faced cards); **Put double-faced cards on their own sheets**
+  (`dfcOwnSheet`, since 17 Dec 2026 — starts double-faced cards, or the two-sided copies in
+  Sleeve + two-sided mode, on fresh final sheet(s) with sheet-level badges, one-click jump/move
+  controls, printed `(two-sided)` sheet labels, and quick regular/two-sided sheet range picks in
+  the print dialog);
   resolution 300,
   600, 800 or 1200 dpi (1200 by default); pictures below it upscaled with AI (Real-ESRGAN, for those
   under 600 dpi), Lanczos, bicubic or not at all; holo stamps painted out if asked; brightness,
@@ -595,7 +601,9 @@ said instead of a switch that changed nothing.
   also offers **Print opposite face behind split double-faced cards (this print only)** (with
   per-slot checkboxes and a live single-sheet back preview) to print each split slot's opposite
   face on its back without shifting slots or mutating the saved project (composing with one-time
-  front-scan alignment). MPC Autofill's images go in as they
+  front-scan alignment). Projects with two-sided cards also show a sheet breakdown (with one-click
+  `All`, `Regular backs`, and `Two-sided` sheet range buttons when separated) and an inline **How
+  to print double-faced cards** guide. MPC Autofill's images go in as they
   are when nothing needs doing, clipped to the bleed; other pictures are redrawn: upscaled, colour
   changed, stamp painted out, bleed made. The dialog says beforehand how many pictures will be
   upscaled and how, and the PDF's rough size, and stops a print that would put a registration mark

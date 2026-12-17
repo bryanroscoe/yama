@@ -31,7 +31,7 @@ vi.mock("./frontScanBrowser", async (orig) => {
   };
 });
 
-import { ExportDialog, matchingProfile } from "./ExportDialog";
+import { ExportDialog, matchingProfile, mpcOrderOf } from "./ExportDialog";
 
 const SOL = "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE";
 const BACK = "1LrVX0pUcye9n_0RtaDNVl2xPrQgn7CYf";
@@ -470,5 +470,61 @@ describe("ExportDialog one-time back adjustment", () => {
     };
     await show(project);
     expect(document.body.textContent).toContain("1 double-faced card on sheet 1 will print its back face on the Backs only");
+    expect(document.body.textContent).toContain("How to print double-faced cards");
+    // Hand-flip settings must not recommend automatic duplex in the DFC printing guide.
+    expect(document.body.textContent).toContain("don't use the printer's automatic duplex");
+    // Long-edge duplex settings guide automatic duplex on the long edge.
+    await show({ ...project, settings: { ...project.settings, flip: "long" } });
+    expect(document.body.textContent).toContain("automatic duplex on the long edge");
+  });
+
+  it("offers Regular backs / Two-sided quick range buttons and handles Sleeve + two-sided with dfcOwnSheet and MPC orders", async () => {
+    const CLEARWATER = "1ZwreKwoYqGBbg6n62SjI3f7lnQIvGysK";
+    const MURKWATER = "1mdv3M47st4RZbCW5PpRFtI_P046EVlKm";
+    const bothOwn: PrintProject = {
+      ...makeProject(2),
+      cards: [
+        { id: "c1", name: "Sol Ring", count: 2, front: { src: "mpc", id: SOL, dpi: 1200 } },
+        {
+          id: "pw1",
+          name: "Clearwater Pathway // Murkwater Pathway",
+          count: 1,
+          backName: "Murkwater Pathway",
+          front: { src: "mpc", id: CLEARWATER, dpi: 1200 },
+          back: { src: "mpc", id: MURKWATER, dpi: 1200 },
+        },
+      ],
+      settings: scmSettings({ ...DEFAULT_SETTINGS, dfcBacks: "both", dfcOwnSheet: true }),
+    };
+
+    // MPC order emits 4 cards total: 2 Sol Ring + 1 normal-backed sleeve copy + 1 two-sided copy.
+    const { order, problem } = mpcOrderOf(bothOwn, "(S30) Standard Smooth", false);
+    expect(problem).toBeNull();
+    expect(order!.quantity).toBe(4);
+    expect(order!.backs).toEqual([expect.objectContaining({ id: MURKWATER, slots: [3] })]);
+
+    await show(bothOwn);
+    expect(document.body.textContent).toContain("3 cards (4 printed — 1 double-faced as sleeve + two-sided) on 2 sheets");
+    expect(findButton("All (1–2)")).toBeDefined();
+    expect(findButton("Regular backs (1)")).toBeDefined();
+    expect(findButton("Two-sided (2)")).toBeDefined();
+
+    // Selecting Two-sided (2) sets the range input to "2" and exports only page index 1.
+    await act(async () => findButton("Two-sided (2)")!.click());
+    await act(async () => findButton("Backs only")!.click());
+    expect(document.body.textContent).toContain("Sheet 1 has regular backs only. Sheet 2 has 1 two-sided double-faced card.");
+    expect(document.body.textContent).not.toContain("·");
+    await act(async () => findButton("Make the PDF")!.click());
+    expect(mocks.buildPdf).toHaveBeenCalledTimes(1);
+    expect(mocks.buildPdf.mock.calls[0]![2].pages).toEqual([1]);
+
+    // Without a common card back, Backs only warns on Regular backs (sheet 1, including the sleeve copy), not on Two-sided (sheet 2).
+    await show({ ...bothOwn, back: null });
+    await act(async () => findButton("Backs only")!.click());
+    await act(async () => findButton("Regular backs (1)")!.click());
+    expect(document.body.textContent).toContain("No card on the sheets chosen has a back to print");
+    await act(async () => findButton("Two-sided (2)")!.click());
+    expect(document.body.textContent).not.toContain("no card back is chosen");
+    expect(document.body.textContent).not.toContain("No card on the sheets chosen has a back to print");
   });
 });

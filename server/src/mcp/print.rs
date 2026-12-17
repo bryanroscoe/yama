@@ -294,7 +294,7 @@ fn card_back_words(doc: &Value) -> String {
     let sheet = print::sheet(&doc["settings"]);
     let has_card_backs = doc["cards"].as_array().into_iter().flatten().any(|c| {
         if c["backName"].is_string() {
-            !sheet.dfc_beside
+            !matches!(sheet.dfc_backs, print::DfcBacks::Beside)
         } else {
             c["back"].is_object()
         }
@@ -307,23 +307,50 @@ fn sheet_words(settings: &Value, cards: &[Value]) -> String {
     let sheet = print::sheet(settings);
     let used = slots_used(&sheet, cards);
     let two_faced: i64 = cards.iter().filter(|c| c["backName"].is_string()).map(|c| c["count"].as_i64().unwrap_or(1)).sum();
-    let dfc = if sheet.dfc_beside {
-        "a double-faced card's back face prints beside its front, in a slot of its own"
-    } else {
-        "a double-faced card's back face prints behind its front (duplex), taking no slot of its own"
+    let dfc = match sheet.dfc_backs {
+        print::DfcBacks::Beside => "a double-faced card's back face prints beside its front, in a slot of its own",
+        print::DfcBacks::Both => "each double-faced card prints twice (1 normal-backed sleeve copy + 1 two-sided copy)",
+        print::DfcBacks::Behind => "a double-faced card's back face prints behind its front (duplex), taking no slot of its own",
     };
-    let mut out = format!("Sheet: {} × {} grid, {} card slots a sheet; {dfc}.", sheet.cols, sheet.rows, sheet.slots);
+    let own = if sheet.dfc_own_sheet {
+        if matches!(sheet.dfc_backs, print::DfcBacks::Both) {
+            "; two-sided copies start on their own sheets"
+        } else {
+            "; double-faced cards start on their own sheets"
+        }
+    } else {
+        ""
+    };
+    let mut out = format!("Sheet: {} × {} grid, {} card slots a sheet; {dfc}{own}.", sheet.cols, sheet.rows, sheet.slots);
     if sheet.slots > 0 {
-        let sheets = (used + sheet.slots - 1) / sheet.slots;
-        let empty = sheets * sheet.slots - used;
-        let _ = write!(out, " Its cards fill {used} slots ({two_faced} double-faced copies): {sheets} sheets, {empty} slots empty on the last.");
+        if sheet.dfc_own_sheet {
+            let single: i64 = cards.iter().filter(|c| !c["backName"].is_string()).map(|c| c["count"].as_i64().unwrap_or(1)).sum();
+            let regular_slots = single + if matches!(sheet.dfc_backs, print::DfcBacks::Both) { two_faced } else { 0 };
+            let dfc_slots = two_faced * if matches!(sheet.dfc_backs, print::DfcBacks::Beside) { 2 } else { 1 };
+            let regular_sheets = (regular_slots + sheet.slots - 1) / sheet.slots;
+            let dfc_sheets = (dfc_slots + sheet.slots - 1) / sheet.slots;
+            let total_sheets = regular_sheets + dfc_sheets;
+            let empty = if dfc_sheets > 0 { dfc_sheets * sheet.slots - dfc_slots } else { regular_sheets * sheet.slots - regular_slots };
+            let _ = write!(
+                out,
+                " Its cards fill {used} slots ({two_faced} double-faced copies): {total_sheets} sheets ({regular_sheets} regular-backed, {dfc_sheets} double-faced), {empty} slots empty on the last."
+            );
+        } else {
+            let sheets = (used + sheet.slots - 1) / sheet.slots;
+            let empty = sheets * sheet.slots - used;
+            let _ = write!(out, " Its cards fill {used} slots ({two_faced} double-faced copies): {sheets} sheets, {empty} slots empty on the last.");
+        }
     }
     out
 }
 
 /// The slots a project's cards fill, in print order (layout.ts `paginate`).
 fn slots_used(sheet: &print::Sheet, cards: &[Value]) -> i64 {
-    cards.iter().map(|c| c["count"].as_i64().unwrap_or(1) * if sheet.dfc_beside && c["backName"].is_string() { 2 } else { 1 }).sum()
+    let per_dfc = match sheet.dfc_backs {
+        print::DfcBacks::Behind => 1,
+        print::DfcBacks::Both | print::DfcBacks::Beside => 2,
+    };
+    cards.iter().map(|c| c["count"].as_i64().unwrap_or(1) * if c["backName"].is_string() { per_dfc } else { 1 }).sum()
 }
 
 /// The last sheet a print log entry printed: its page range's last ("1-8, 9"), else all its sheets.
@@ -690,6 +717,11 @@ pub(super) async fn append(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         if settings["sort"].as_str().is_some_and(|s| s != "added") {
             return Err(AppError::bad(format!("Print project {id} has been printed and sorts its cards by {}: new cards would move cards on the printed sheets. Make a new project for them, or set Order to \"Added\" in Yama first.", settings["sort"].as_str().unwrap_or(""))));
         }
+        if sheet.dfc_own_sheet {
+            return Err(AppError::bad(format!(
+                "Print project {id} has been printed and puts double-faced cards on their own sheets: adding cards could shift the printed sheets. Make a new project for them, or turn off \"Put double-faced cards on their own sheets\" in Yama first."
+            )));
+        }
         let Some(said) = args.get("printed_sheets").and_then(Value::as_i64) else {
             return Err(AppError::bad(format!(
                 "Print project {id} has been printed: its print log goes up to sheet {logged}, and its first {full} sheets are full. To add cards after them, give printed_sheets: the last sheet printed (at least {logged}); the cards then start on the sheet after the last full one."
@@ -973,12 +1005,13 @@ fn profile_words(p: &Value, full: bool) -> String {
             let _ = write!(out, " Cutter: {mat}.");
         }
     }
-    let dfc_backs = if s["dfcBacks"].as_str() == Some("beside") {
-        "split into 2 cards (beside front)"
-    } else {
-        "two-sided (behind front)"
+    let dfc_backs = match s["dfcBacks"].as_str() {
+        Some("beside") => "split into 2 cards (beside front)",
+        Some("both") => "sleeve copy + two-sided (2 cards)",
+        _ => "two-sided (behind front)",
     };
-    let _ = write!(out, " Double-faced cards: {dfc_backs}.");
+    let own_sheet = if s["dfcOwnSheet"] == true { ", on their own sheets" } else { "" };
+    let _ = write!(out, " Double-faced cards: {dfc_backs}{own_sheet}.");
     let log: Vec<Value> = p["calibration_log"].as_array().cloned().unwrap_or_default();
     if log.is_empty() {
         out.push_str(" Calibration log: empty.\n");
@@ -1588,8 +1621,22 @@ mod tests {
 
         let split_profile = crate::print::profiles::Profile::from_json(&json!({"name": "Split profile", "settings": {"page": "letter", "dfcBacks": "beside"}})).unwrap();
         crate::print::profiles::put(&pool, &a, "prof-split-1", &split_profile).await.unwrap();
+        let both_profile = crate::print::profiles::Profile::from_json(&json!({"name": "Sleeve + DFC", "settings": {"page": "letter", "dfcBacks": "both", "dfcOwnSheet": true}})).unwrap();
+        crate::print::profiles::put(&pool, &a, "prof-both-1", &both_profile).await.unwrap();
         let (err, prof_list) = call(&app, &a_key, "get_print_profiles", json!({})).await;
         assert!(!err && prof_list.contains("Double-faced cards: split into 2 cards (beside front)."), "{prof_list}");
+        assert!(prof_list.contains("Double-faced cards: sleeve copy + two-sided (2 cards), on their own sheets."), "{prof_list}");
+
+        let both_doc = json!({"cards": [
+            {"id": "a", "name": "Sol Ring", "count": 2, "front": null},
+            {"id": "b", "name": "Clearwater Pathway // Murkwater Pathway", "count": 1, "backName": "Murkwater Pathway", "front": null, "back": null}
+        ], "settings": {"dpi": 1200, "dfcBacks": "both", "dfcOwnSheet": true}});
+        let (both_doc, both_copies) = crate::print::clean_doc(&both_doc).unwrap();
+        crate::print::save(&pool, &a, "proj-both-1", "Own sheet pathway", &both_doc, both_copies, crate::print::Base::New, None).await.unwrap();
+        let (err, both_one) = call(&app, &a_key, "get_print_projects", json!({"project": "Own sheet pathway"})).await;
+        assert!(!err && both_one.contains("each double-faced card prints twice (1 normal-backed sleeve copy + 1 two-sided copy); two-sided copies start on their own sheets"), "{both_one}");
+        assert!(both_one.contains("2 sheets (1 regular-backed, 1 double-faced), 8 slots empty on the last"), "{both_one}");
+        assert!(both_one.contains("Card back: none (only card-specific backs print)."), "{both_one}");
 
         let (err, done) = call(&app, &a_key, "update_print_project", json!({"project": "proj-secret-1", "status": "done"})).await;
         assert!(!err && done.contains("marked it done"), "{done}");
@@ -1937,12 +1984,20 @@ mod tests {
         crate::print::save(&pool, &a, "proj-fill-0001", "Fill me", &doc, copies, crate::print::Base::Version(3), None).await.unwrap();
         let (err, said) = call(&app, &key, "add_to_print_project", add(4, "fill-0000003", json!({"printed_sheets": 1}))).await;
         assert!(err && said.contains("sorts its cards by name"), "{said}");
+        // Own-sheet double-faced layout on a printed project also refuses appending so printed sheets don't shift.
+        let mut own_doc = stored().await;
+        own_doc["settings"]["sort"] = json!("added");
+        own_doc["settings"]["dfcOwnSheet"] = json!(true);
+        let (own_doc, own_copies) = crate::print::clean_doc(&own_doc).unwrap();
+        crate::print::save(&pool, &a, "proj-fill-0001", "Fill me", &own_doc, own_copies, crate::print::Base::Version(4), None).await.unwrap();
+        let (err, said) = call(&app, &key, "add_to_print_project", add(5, "fill-0000003b", json!({"printed_sheets": 1}))).await;
+        assert!(err && said.contains("puts double-faced cards on their own sheets"), "{said}");
 
         // Done, or someone else's: nothing added.
         call(&app, &key, "update_print_project", json!({"project": "proj-fill-0001", "status": "done"})).await;
-        let (err, said) = call(&app, &key, "add_to_print_project", add(4, "fill-0000004", json!({"printed_sheets": 1}))).await;
+        let (err, said) = call(&app, &key, "add_to_print_project", add(5, "fill-0000004", json!({"printed_sheets": 1}))).await;
         assert!(err && said.contains("marked done"), "{said}");
-        let (err, _) = call(&app, &other, "add_to_print_project", add(4, "fill-0000005", json!({}))).await;
+        let (err, _) = call(&app, &other, "add_to_print_project", add(5, "fill-0000005", json!({}))).await;
         assert!(err);
         assert_eq!(stored().await["cards"].as_array().map(Vec::len), Some(3));
     }

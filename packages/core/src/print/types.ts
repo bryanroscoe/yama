@@ -292,10 +292,18 @@ export interface PrintSettings {
   cutSpeed: number | null;
   cutPasses: number | null;
   /**
-   * A double-faced card's back face: printed behind its front as a two-sided card (default), or
-   * beside its front as a separate card (for single-sided printers / sleeving both faces).
+   * How double-faced cards print:
+   * - `"behind"`: one two-sided card (back face behind its front; default).
+   * - `"both"`: two cards per copy — one normal-backed front copy to keep sleeved in the deck plus
+   *   one true two-sided copy (front + back face) to keep in a clear sleeve outside the deck.
+   * - `"beside"`: two separate regular-backed cards (front face and back face side by side).
    */
-  dfcBacks: "beside" | "behind";
+  dfcBacks: "beside" | "behind" | "both";
+  /**
+   * Put double-faced cards on their own fresh sheet(s) at the end (in `"both"` mode, the normal-backed
+   * sleeve copies stay with the regular sheets while the true two-sided copies move to their own sheets).
+   */
+  dfcOwnSheet: boolean;
   dpi: Dpi;
   /** How pictures below `dpi` are brought up to it. */
   upscale: Upscaler;
@@ -475,6 +483,7 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   cutSpeed: null,
   cutPasses: null,
   dfcBacks: "behind",
+  dfcOwnSheet: false,
   dpi: 1200,
   upscale: "ai",
   prefer: "mpc",
@@ -616,8 +625,9 @@ export function cleanSettings(v: unknown): PrintSettings {
     cutSpeed: optNum(o.cutSpeed, 1, 30),
     cutPasses: optNum(o.cutPasses, 1, 10),
     // Double-faced cards print behind their front (two-sided) by default; a project or profile
-    // that explicitly saved "beside" keeps it so already-printed front sheets stay aligned.
-    dfcBacks: oneOf(o.dfcBacks, ["beside", "behind"] as const, d.dfcBacks),
+    // that explicitly saved "beside" or "both" keeps it so already-printed front sheets stay aligned.
+    dfcBacks: oneOf(o.dfcBacks, ["beside", "behind", "both"] as const, d.dfcBacks),
+    dfcOwnSheet: o.dfcOwnSheet === true,
     dpi: oneOf<Dpi>(o.dpi, DPIS, d.dpi),
     upscale: oneOf(o.upscale, UPSCALERS, d.upscale),
     prefer: oneOf(o.prefer, ["mpc", "scryfall"] as const, d.prefer),
