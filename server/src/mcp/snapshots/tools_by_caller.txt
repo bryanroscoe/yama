@@ -1,4 +1,4 @@
-## script key, power user: 96 tools
+## script key, power user: 97 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -19,6 +19,7 @@ update_print_project	write
 add_to_print_project	write
 record_print_batch	write
 get_print_profiles	read
+save_print_profile	write
 record_print_calibration	write
 list_custom_cards	read
 save_custom_card	write
@@ -96,7 +97,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in, power user: 96 tools
+## OAuth sign-in, power user: 97 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -117,6 +118,7 @@ update_print_project	write
 add_to_print_project	write
 record_print_batch	write
 get_print_profiles	read
+save_print_profile	write
 record_print_calibration	write
 list_custom_cards	read
 save_custom_card	write
@@ -194,7 +196,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## script key: 96 tools
+## script key: 97 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -215,6 +217,7 @@ update_print_project	write
 add_to_print_project	write
 record_print_batch	write
 get_print_profiles	read
+save_print_profile	write
 record_print_calibration	write
 list_custom_cards	read
 save_custom_card	write
@@ -292,7 +295,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in: 96 tools
+## OAuth sign-in: 97 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -313,6 +316,7 @@ update_print_project	write
 add_to_print_project	write
 record_print_batch	write
 get_print_profiles	read
+save_print_profile	write
 record_print_calibration	write
 list_custom_cards	read
 save_custom_card	write
@@ -390,7 +394,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## Ask Claude, power user: 94 tools
+## Ask Claude, power user: 95 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -411,6 +415,7 @@ update_print_project	write
 add_to_print_project	write
 record_print_batch	write
 get_print_profiles	read
+save_print_profile	write
 record_print_calibration	write
 list_custom_cards	read
 save_custom_card	write
@@ -486,7 +491,7 @@ list_collection_cards	read
 save_deck	write
 get_research_sources	read
 
-## OAuth sign-in limited to reading and staging, power user: 94 tools
+## OAuth sign-in limited to reading and staging, power user: 95 tools
 import_mythic_game	write
 list_datasets	read
 get_dataset	read
@@ -507,6 +512,7 @@ update_print_project	write
 add_to_print_project	write
 record_print_batch	write
 get_print_profiles	read
+save_print_profile	write
 record_print_calibration	write
 list_custom_cards	read
 save_custom_card	write
@@ -635,7 +641,7 @@ list_deck_versions	read
 list_collection_cards	read
 get_research_sources	read
 
-## script key, an account with no stores, datasets or lab runs: 81 tools
+## script key, an account with no stores, datasets or lab runs: 82 tools
 import_mythic_game
 get_research
 save_research
@@ -654,6 +660,7 @@ update_print_project
 add_to_print_project
 record_print_batch
 get_print_profiles
+save_print_profile
 record_print_calibration
 list_custom_cards
 save_custom_card

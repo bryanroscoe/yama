@@ -631,8 +631,9 @@ the browser, on the GPU where it can; its model and GPU runtime download once on
 (about 11 MB, pinned and checked). An assistant can read print projects, make one from a deck or a
 list, mark one in progress or done, and note a cut tried on a print or how it came out
 (`get_print_projects`, `make_print_project`, `update_print_project`). It can also read print
-profiles with their back alignment and calibration log, and add a sheet to a profile's log, setting
-the back alignment to the log's average when asked (`get_print_profiles`,
+profiles with their back alignment and calibration log, create/clone or update a print profile
+(including per-paper back alignment and cutter mat), and add a sheet to a profile's log, setting
+the back alignment to the log's average when asked (`get_print_profiles`, `save_print_profile`,
 `record_print_calibration`).
 
 Since 16 Dec 2026 a project marked done offers **Add to collection**: whole sets of its cards as
