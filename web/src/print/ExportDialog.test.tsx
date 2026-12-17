@@ -31,7 +31,7 @@ vi.mock("./frontScanBrowser", async (orig) => {
   };
 });
 
-import { ExportDialog } from "./ExportDialog";
+import { ExportDialog, matchingProfile } from "./ExportDialog";
 
 const SOL = "1O6s0C_XyLXsrGQEhg04kSPnWhjqMMBCE";
 const BACK = "1LrVX0pUcye9n_0RtaDNVl2xPrQgn7CYf";
@@ -286,5 +286,21 @@ describe("ExportDialog one-time back adjustment", () => {
     expect(document.body.textContent).not.toContain("saved profile unchanged");
     await act(async () => findButton("Make the PDF")!.click());
     expect(mocks.buildPdf.mock.calls[0]![0].settings).toEqual(project.settings);
+  });
+
+  it("matches a saved profile whose legacy JSON still carries backGauges", () => {
+    const project = makeProject(8);
+    const legacy = {
+      id: "p1",
+      name: "ET-8550 Glossy",
+      printer: "ET-8550",
+      paper: "Glossy",
+      notes: "",
+      default: true,
+      settings: { ...project.settings, backGauges: true },
+      created_at: "2026-12-16T00:00:00Z",
+      updated_at: "2026-12-16T00:00:00Z",
+    };
+    expect(matchingProfile(project.settings, [legacy])?.id).toBe("p1");
   });
 });

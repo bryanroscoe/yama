@@ -25,7 +25,6 @@ import {
   type Placed,
   type Rect,
 } from "./layout";
-import { backGauges, gaugeOps } from "./gauge";
 import { pt, rgb, type PdfOp, type PdfPage } from "./pdf";
 import { activeRegistrationLength, cutRadius, SCM_CLEAR_ZONE, scmAlphaBands, scmFor, scmReach } from "./silhouette";
 import { backOf, type ImageRef, type PrintProject, type PrintSettings } from "./types";
@@ -399,7 +398,6 @@ export function sheetPages(p: PrintProject, mode: PrintMode, prepared: (ref: Ima
         ops: [
           ...cardOps(g, s, placed, "back", (pl) => pictureAt(p, pl, "back"), prepared),
           ...guideOps(g, s, slots, "back", backNoteClip),
-          ...(s.backGauges ? gaugeOps(g, backGauges(s, g).filter((gauge) => slots.includes(gauge.slot))) : []),
           ...chrome.label,
           ...chrome.note,
         ],

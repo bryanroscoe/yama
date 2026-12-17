@@ -542,6 +542,10 @@ fn yamas_built_in_card_backs_are_kept_and_no_other_yama_picture() {
     assert_eq!(clean_settings(Some(&json!({"cardBack": "proxy-back"}))).unwrap()["cardBack"], "proxy-back");
     let cutter = clean_settings(Some(&json!({"cutMat": "electrostatic", "cutShiftX": 0.5, "cutShiftY": -0.25, "registrationLength": 12}))).unwrap();
     assert_eq!((cutter["cutMat"].as_str(), cutter["cutShiftX"].as_f64(), cutter["cutShiftY"].as_f64(), cutter["registrationLength"].as_f64()), (Some("electrostatic"), Some(0.5), Some(-0.25), Some(12.0)));
+    // Legacy backGauges setting is silently dropped so saved projects stop printing in-bleed bars.
+    let legacy = clean_settings(Some(&json!({"backGauges": true, "flip": "hand"}))).unwrap();
+    assert_eq!(legacy.get("backGauges"), None);
+    assert_eq!(legacy["flip"], "hand");
 }
 
 #[test]

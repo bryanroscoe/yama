@@ -3,13 +3,11 @@
 // turn-over feed directions, drawn from the same layout and chrome code as the PDF.
 import {
   backFaceBeside,
-  backGauges,
   backsTurned,
   cellOf,
   cornerClearing,
   cutRadius as coreCutRadius,
   FILL_PAST,
-  gaugeInk,
   grid,
   guideLines,
   nameAt,
@@ -158,8 +156,6 @@ export function SheetPreview({
     ? { left: 0, top: "100%", width: pct(W / H), height: pct(H / W), transformOrigin: "0 0", transform: "rotate(-90deg)" }
     : { inset: 0 };
   const filled = new Set(placed.map((pl) => pl.slot));
-  // The back skew gauges beside this sheet's cards, as the PDF prints them.
-  const gauges = side === "back" && s.backGauges ? backGauges(s, g).filter((x) => filled.has(x.slot)) : [];
   // Where a cutting machine cuts each card, corners as it rounds them, on the fronts.
   const radius = side === "front" ? cutRadius(s) : null;
   const cuts = radius == null ? [] : placed.map((pl) => trimOf(cellOf(g, s, pl.slot, side), s));
@@ -225,22 +221,6 @@ export function SheetPreview({
             {cuts.map((t, i) => (
               <rect key={`cut${i}`} className="pp-cut-line" x={t.x} y={t.y} width={t.w} height={t.h} rx={radius ?? 0} ry={radius ?? 0} fill="none" />
             ))}
-            {gauges.map((x) => {
-              const ink = gaugeInk(x);
-              return (
-                <g key={`gauge-${x.letter}`} className="pp-gauge">
-                  <rect x={ink.patch.x} y={ink.patch.y} width={ink.patch.w} height={ink.patch.h} fill="#fff" />
-                  {ink.lines.map((l, i) => (
-                    <line key={i} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} stroke={cssColor(l.color)} strokeWidth={l.width} />
-                  ))}
-                  {ink.texts.map((t, i) => (
-                    <text key={`t${i}`} x={t.x} y={t.y} fill="#000" className="pp-pdf-text" fontSize={fromPt(t.size)}>
-                      {t.text}
-                    </text>
-                  ))}
-                </g>
-              );
-            })}
             <ChromeOps ops={rotatedChrome} pageH={H} prefix="rot" />
           </svg>
         </div>
