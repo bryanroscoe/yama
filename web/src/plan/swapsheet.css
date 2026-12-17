@@ -226,11 +226,11 @@
     margin: 0.45in;
   }
   /* Only the sheet: the app's navigation and anything else around it stay off the paper. */
-  body * {
+  body:has(.swap-sheet) * {
     visibility: hidden;
   }
-  .swap-sheet,
-  .swap-sheet * {
+  body:has(.swap-sheet) .swap-sheet,
+  body:has(.swap-sheet) .swap-sheet * {
     visibility: visible;
   }
   .swap-sheet {
@@ -241,12 +241,12 @@
     background: #fff;
     font-size: var(--t-xs);
   }
-  :root {
+  :root:has(.swap-sheet) {
     color-scheme: light !important;
   }
-  html,
-  body,
-  #root {
+  html:has(.swap-sheet),
+  body:has(.swap-sheet),
+  body:has(.swap-sheet) #root {
     background: #fff !important;
   }
   .swap-sheet .no-print {
@@ -350,4 +350,6 @@
 }
 .ss-deck-select-actions > button {
   padding-inline: 0;
+  min-width: var(--target);
+  justify-content: flex-start;
 }

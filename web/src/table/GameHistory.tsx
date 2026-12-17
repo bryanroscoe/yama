@@ -21,7 +21,7 @@ const PAGE_SIZE = 50;
 
 
 function HistoryControls({ embedded, children, onToggle }: { embedded: boolean; children: ReactNode; onToggle: (open: boolean) => void }) {
-  return embedded ? <details className="gh-controls" onToggle={(e) => onToggle(e.currentTarget.open)}><summary>Search and manage games</summary>{children}</details> : <>{children}</>;
+  return embedded ? <details className="gh-controls" onToggle={(e) => onToggle(e.currentTarget.open)}><summary>Search and manage games</summary><div className="gh-controls-body">{children}</div></details> : <>{children}</>;
 }
 
 /**

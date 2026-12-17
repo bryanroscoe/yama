@@ -15,7 +15,13 @@
   border-radius: var(--radius, 12px);
   padding: 1.1rem 1.2rem;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.9rem;
+  min-width: 0;
+}
+
+.tt-panel > h2 {
+  margin: 0;
 }
 
 .tt-row {
@@ -23,6 +29,16 @@
   flex-wrap: wrap;
   gap: 0.6rem;
   align-items: center;
+  min-width: 0;
+}
+
+.tt-row > label {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.tt-field-row {
+  align-items: flex-end;
 }
 
 .tt-between {
@@ -31,11 +47,18 @@
   gap: 0.6rem;
   align-items: center;
   justify-content: space-between;
+  min-width: 0;
 }
 
 .tt-stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.65rem;
+  min-width: 0;
+}
+
+.tt-stack > :is(p, h2, h3) {
+  margin: 0;
 }
 
 .tt-deck-list {
@@ -44,6 +67,7 @@
   max-height: 240px;
   overflow: auto;
   padding-right: 0.25rem;
+  min-width: 0;
 }
 
 .tt-deck-choice {
@@ -51,6 +75,8 @@
   align-items: center;
   gap: 0.65rem;
   width: 100%;
+  min-width: 0;
+  overflow: hidden;
   text-align: left;
   padding: 0.5rem 0.65rem;
   border-radius: 9px;
@@ -76,11 +102,16 @@
 }
 
 .tt-deck-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
   min-width: 0;
   flex: 1;
 }
 
 .tt-deck-name {
+  display: block;
+  min-width: 0;
   font-size: var(--t-sm, 0.8125em);
   font-weight: 600;
   white-space: nowrap;
@@ -89,6 +120,8 @@
 }
 
 .tt-deck-sub {
+  display: block;
+  min-width: 0;
   font-size: var(--t-12, 0.75em);
   color: var(--dim, #a9adb3);
   white-space: nowrap;
@@ -129,13 +162,21 @@
 
 .tt-room {
   min-height: 100dvh;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
   background: var(--ground, #0b0c0e);
   color: var(--text, #f2efe8);
 }
 
+.tt-room-notice {
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--line, #2a2e33);
+}
+
 .tt-topbar {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -155,10 +196,11 @@
 }
 
 .tt-stage {
+  flex: 1 1 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(290px, 360px);
   min-height: 0;
-  height: calc(100dvh - 54px);
+  height: auto;
 }
 
 .tt-stage.is-collapsed {
@@ -225,6 +267,11 @@
   min-width: 0;
 }
 
+.tt-seat-head :where(button:not(.primary):not(.quiet):not(.outline)) {
+  border: 1px solid var(--line, #2a2e33);
+  background: var(--surface, #15171a);
+}
+
 .tt-seat-id {
   display: flex;
   flex-wrap: wrap;
@@ -240,7 +287,7 @@
 }
 
 .tt-seat-id > .tag,
-.tt-seat-id > .btn {
+.tt-seat-id > button {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -465,17 +512,17 @@
 
 .tt-bf-card {
   position: relative;
-  width: 82px;
+  width: 104px;
   border-radius: 7px;
   border: 1px solid var(--line, #2a2e33);
   background: var(--surface, #15171a);
-  padding: 0.2rem;
+  padding: 0.25rem;
   display: grid;
-  gap: 0.2rem;
+  gap: 0.25rem;
 }
 
 .tt-bf-card.is-tapped {
-  width: 112px;
+  width: 124px;
 }
 
 .tt-bf-card-btn {
@@ -530,6 +577,17 @@
   font-size: var(--t-xs, 0.6875em);
 }
 
+.tt-bf-badges button {
+  min-height: 28px;
+  padding: 0 6px;
+  font-size: var(--t-xs);
+}
+
+.tt-zone-row {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line, #2a2e33);
+}
+
 .tt-counter-badge {
   padding: 0.08rem 0.32rem;
   border-radius: 999px;
@@ -557,7 +615,7 @@
 
 .tt-hand-card {
   flex: none;
-  width: 88px;
+  width: 108px;
   display: grid;
   gap: 0.25rem;
 }
@@ -657,11 +715,16 @@
 .tt-phone-cam {
   min-height: 100dvh;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(200px, 1fr);
+  grid-auto-rows: auto;
   background: var(--ground, #0b0c0e);
   color: var(--text, #f2efe8);
   padding: 0.75rem;
   gap: 0.75rem;
+}
+
+.tt-phone-cam > p {
+  margin: 0;
 }
 
 .tt-phone-preview {
@@ -677,11 +740,15 @@
   .tt-home-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  .tt-room {
+    height: auto;
+    overflow: visible;
+  }
   .tt-stage {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
     height: auto;
-    min-height: calc(100dvh - 54px);
+    min-height: 0;
   }
   .tt-board,
   .tt-board[data-seats="5"],

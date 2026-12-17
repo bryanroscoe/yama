@@ -475,6 +475,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   const twoSidedRangeText = formatPageRange(twoSidedPages);
   return (
     <Dialog title="Print" onClose={() => (stop.current?.abort(), onClose())} className="pp-export">
+      <div className="stack">
       <div className="help-heading pp-help-line">
         <p className="dim">
           {cardsTotal} {cardsTotal === 1 ? "card" : "cards"}
@@ -967,6 +968,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           </p>
         )}
       </Details>
+      </div>
     </Dialog>
   );
 }

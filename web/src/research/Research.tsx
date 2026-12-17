@@ -316,7 +316,7 @@ function NoteLists({ doc, lists: given, onAll }: { doc: ResearchBundle["document
       </SectionHead>
       <p className="small dim note-how">
         Standard text lists (Commander, then Deck), for Moxfield, Archidekt or Yama's own import. The builds follow the shopping list's choice;{" "}
-        <Button className="link-button" onClick={onAll}>
+        <Button className="research-link-button" onClick={onAll}>
           every build
         </Button>{" "}
         lists them all.

@@ -137,7 +137,7 @@ export function Ideas({ deck, view }: { deck: PlanDeck; view: PlanView }) {
             <input value={out} onChange={(e) => setOut(e.target.value)} maxLength={200} />
           </Field>
           <Field label="Why (optional)">
-            <textarea value={why} onChange={(e) => setWhy(e.target.value)} maxLength={2000} />
+            <textarea rows={3} value={why} onChange={(e) => setWhy(e.target.value)} maxLength={2000} />
           </Field>
           <div className="row">
             <Button type="submit" variant="primary" disabled={!inn.trim()}>Send to the inbox</Button>

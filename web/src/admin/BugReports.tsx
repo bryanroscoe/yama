@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { ago, count } from "@yama/core";
 import { RegionPreview } from "../bugs/BugReport";
 import { ask } from "../components/confirm";
-import { Button, ErrorText, Loading, Segmented } from "../components/ui";
+import { ActionBar, Button, ErrorText, Loading, Segmented } from "../components/ui";
 import { adminApi, type BugReport } from "./api";
 
 /** Bug reports people sent from the bug buttons (bugs/BugReport.tsx), newest first. */
@@ -68,7 +68,7 @@ function ReportRow({ report: r }: { report: BugReport }) {
           {str(c.dialog) ? `, in the ${str(c.dialog)} dialog` : ""}
         </span>
       </div>
-      <div className="admin-actions">
+      <ActionBar className="admin-actions">
         <Button size="small" onClick={() => resolve.mutate()} disabled={resolve.isPending}>
           {r.resolved_at ? "Reopen" : "Resolve"}
         </Button>
@@ -83,7 +83,7 @@ function ReportRow({ report: r }: { report: BugReport }) {
         >
           Delete
         </Button>
-      </div>
+      </ActionBar>
       {sel && (
         <div className="bug-detail">
           <RegionPreview region={sel} viewport={viewport} />

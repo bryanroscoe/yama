@@ -317,15 +317,15 @@ function MpcChoices({
             </Button>
           )}
           {!backs && (wide || all.length >= MPC_PER_CARD) && (
-            <p className="small dim">
+            <div className="small dim action-bar">
               {!wide && all.length >= MPC_PER_CARD && (
                 <Button size="small" variant="quiet" onClick={() => setWide(true)}>
                   Search all of its images
                 </Button>
               )}
               {wide && w.isFetching && <Loading small>Asking MPC Autofill for every image of {asked}…</Loading>}
-              {wide && w.data && `All ${w.data.length} of its images.`}
-            </p>
+              {wide && w.data && <span>All {w.data.length} of its images.</span>}
+            </div>
           )}
           {wide && !!w.error && <ErrorText error={w.error} retry={() => void w.refetch()} small />}
         </>
@@ -545,6 +545,7 @@ export function ArtPicker({
   );
   const picker = (
     <Dialog title={isBack ? "Card back" : face === "back" && !card?.backName ? `Own back for ${name}` : `Picture for ${name}`} onClose={onClose} className="pp-picker">
+      <div className="stack">
       <div className="pp-picker-head">
         {current ? (
           <Button className="pp-picker-current" onClick={() => setLook({ image: current, name, facts: sourceLine(current) })} title="Look closer" aria-label={`Look closer at the picture now: ${name}`}>
@@ -584,6 +585,7 @@ export function ArtPicker({
           ))}
         {source === "custom" && <CustomChoices card={card} face={face} name={name} current={current} onPick={pick} onLook={setLook} />}
         {source === "upload" && <UploadChoice onPick={pick} card={{ w: settings.cardW, h: settings.cardH }} />}
+      </div>
       </div>
     </Dialog>
   );

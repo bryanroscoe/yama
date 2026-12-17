@@ -24,6 +24,7 @@
   grid-area: title;
   margin: 0;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 /* A status line gets its own row under the title: beside it, a long one squeezed the title. */
 .area-top > .area-status {

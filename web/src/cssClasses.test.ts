@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 const SRC = fileURLToPath(new URL(".", import.meta.url));
 
 // Older clashes, not yet untangled. Don't add to this list.
-const KNOWN = new Set([".link-button", ".rail-foot"]);
+const KNOWN = new Set([".rail-foot"]);
 
 function cssFiles(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {

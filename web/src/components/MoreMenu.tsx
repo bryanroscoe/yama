@@ -107,13 +107,23 @@ export function MoreMenu({
   const toggle = () => {
     const r = button.current?.getBoundingClientRect();
     if (r) {
-      const side: CSSProperties = align === "start" ? { left: Math.max(8, r.left) } : { right: Math.max(8, window.innerWidth - r.right) };
-      const below = window.innerHeight - r.bottom - 14;
-      const above = r.top - 14;
+      const vw = document.documentElement.clientWidth || window.innerWidth;
+      const vh = window.innerHeight;
+      const minW = Math.min(240, Math.max(0, vw - 16));
+      let side: CSSProperties;
+      if (align === "start") {
+        const left = Math.max(8, Math.min(r.left, vw - minW - 8));
+        side = { left, maxWidth: Math.max(minW, vw - left - 8) };
+      } else {
+        const right = Math.max(8, Math.min(vw - r.right, vw - minW - 8));
+        side = { right, maxWidth: Math.max(minW, vw - right - 8) };
+      }
+      const below = Math.max(0, vh - r.bottom - 14);
+      const above = Math.max(0, r.top - 14);
       setPlace(
         below >= 360 || below >= above
           ? { ...side, top: r.bottom + 6, maxHeight: below }
-          : { ...side, bottom: window.innerHeight - r.top + 6, maxHeight: above },
+          : { ...side, bottom: vh - r.top + 6, maxHeight: above },
       );
     }
     setOpen((o) => !o);

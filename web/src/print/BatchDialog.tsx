@@ -48,6 +48,7 @@ export function BatchDialog({ projectId, version, saved, onClose }: { projectId:
 
   return (
     <Dialog title="Add to collection" onClose={onClose}>
+      <div className="stack">
       {done ? (
         <>
           <p role="status">
@@ -119,6 +120,7 @@ export function BatchDialog({ projectId, version, saved, onClose }: { projectId:
           </ActionBar>
         </>
       )}
+      </div>
     </Dialog>
   );
 }

@@ -32,7 +32,7 @@
 .ph-hero {
   position: relative;
   display: block;
-  height: 170px;
+  min-height: 170px;
   border-radius: 22px;
   overflow: hidden;
   color: var(--on-art);
@@ -229,7 +229,7 @@
   text-overflow: ellipsis;
 }
 .ph-change {
-  min-height: 40px;
+  min-height: max(40px, var(--target));
   padding: 0 14px;
   font-size: var(--t-sm);
 }
@@ -251,11 +251,12 @@
 .ph-kind {
   background: var(--ground);
   display: flex;
+  width: 100%;
 }
 .ph-kind > button {
   flex: 1;
   justify-content: center;
-  min-height: 38px;
+  min-height: var(--target);
   font-size: var(--t-label);
 }
 .ph-skills {
@@ -264,7 +265,7 @@
 }
 .ph-skills button {
   flex: 1;
-  min-height: 36px;
+  min-height: var(--target);
   padding: 0 8px;
   border: 1px solid var(--line);
   background: transparent;
@@ -460,7 +461,7 @@
     padding-top: 40px;
   }
   .ph-hero {
-    height: 180px;
+    min-height: 180px;
   }
   .ph-hero-art,
   .ph-hero[data-n] .ph-hero-art {
@@ -535,7 +536,7 @@
   /* Laptops: the art header with the seat's name, and every field showing. */
   .ph-seat-head.art-panel {
     display: grid;
-    height: 96px;
+    min-height: 96px;
     border-radius: 0;
   }
   .ph-seat-head.art-empty {

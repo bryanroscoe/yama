@@ -85,6 +85,9 @@
   color: var(--cal-text);
 }
 a.upcoming-name {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--target-compact);
   text-decoration-color: color-mix(in srgb, var(--cal-text) 35%, transparent);
   text-underline-offset: 0.2em;
 }

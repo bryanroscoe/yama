@@ -181,12 +181,14 @@ export function MpcPrint() {
 
           {images.isPending && <p className="small dim">Finding images on MPC Autofill.</p>}
           {images.isError && (
-            <p className="small">
-              <StatusPill tone="warn">Check</StatusPill> {images.error instanceof Error ? errorMessage(images.error) : "Couldn't reach MPC Autofill."}{" "}
+            <div className="action-bar small">
+              <span>
+                <StatusPill tone="warn">Check</StatusPill> {images.error instanceof Error ? errorMessage(images.error) : "Couldn't reach MPC Autofill."}
+              </span>
               <Button variant="quiet" size="small" onClick={() => void images.refetch()}>
                 Try again
               </Button>
-            </p>
+            </div>
           )}
 
           {images.data && (

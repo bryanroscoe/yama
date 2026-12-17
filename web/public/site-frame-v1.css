@@ -110,7 +110,7 @@
 .site-frame-footer a:focus-visible { outline: 2px solid var(--text, #f2efe8); outline-offset: 4px; border-radius: 4px; }
 
 .site-frame-footer { margin-top: 64px; padding-bottom: 40px; color: var(--dim, #a9adb3); font-size: 13px; line-height: 1.5; }
-.site-frame-footer nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; margin: 0; padding: 12px 0; border: 0; border-top: 1px solid var(--line, #2a2e33); }
+.site-frame-footer nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; margin: 0 0 8px; padding: 12px 0; border: 0; border-top: 1px solid var(--line, #2a2e33); }
 .site-frame-footer .site-notice { max-width: 100ch; padding: 0; font-size: 11px; line-height: 1.6; }
 .site-frame-footer .site-notice p { margin: 0; color: inherit; font-size: inherit; }
 .site-frame-footer .site-notice p + p { margin-top: 8px; }

@@ -23,3 +23,4 @@
 .dataset-toggle { display: flex; gap: .5rem; align-items: center; min-height: var(--target); margin-block: .6rem; }
 /* The global input rule is width 100%: a checkbox took the row and pushed its words to the edge. */
 .dataset-toggle input { flex: none; width: 20px; height: 20px; min-height: 0; padding: 0; }
+.dataset-card h2 a { display: inline-flex; align-items: center; min-height: var(--target); }

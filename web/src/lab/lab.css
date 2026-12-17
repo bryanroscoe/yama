@@ -315,9 +315,9 @@
   gap: 6px;
 }
 .lab .lab-colors button {
-  width: 44px;
-  height: 40px;
-  min-height: var(--target);
+  width: max(40px, var(--target));
+  height: max(40px, var(--target));
+  min-height: 0;
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 50%;
@@ -731,7 +731,7 @@
 @media (min-width: 900px) {
   .lab-try-side {
     position: sticky;
-    top: calc(16px + env(safe-area-inset-top));
+    top: calc(var(--sticky-top) + 16px);
   }
 }
 .lab .lab-step {
@@ -887,9 +887,9 @@
   color: var(--dim);
 }
 .lab .lab-diff-undo {
-  width: 40px;
-  height: 40px;
-  min-height: var(--target);
+  width: max(40px, var(--target));
+  height: max(40px, var(--target));
+  min-height: 0;
   padding: 0;
   border-radius: 50%;
   background: transparent;

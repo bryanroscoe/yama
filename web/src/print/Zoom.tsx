@@ -101,8 +101,10 @@ export function ZoomView({ image, name, facts }: { image: ImageRef; name: string
 export function ZoomDialog({ image, name, facts, onClose, action }: { image: ImageRef; name: string; facts?: string; onClose: () => void; action?: ReactNode }) {
   return (
     <Dialog title={name} onClose={onClose} className="pp-zoom-dialog">
-      <ZoomView image={image} name={name} facts={facts} />
-      {action && <ActionBar>{action}</ActionBar>}
+      <div className="stack">
+        <ZoomView image={image} name={name} facts={facts} />
+        {action && <ActionBar>{action}</ActionBar>}
+      </div>
     </Dialog>
   );
 }
