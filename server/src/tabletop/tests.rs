@@ -162,25 +162,30 @@ async fn hidden_information_is_redacted_per_seat_and_face_down() {
     .unwrap();
 
     let mut room = Room::new("r1".into(), Some(alice.clone()), alice, "commander".into(), 40, 2, Some("Alice".into()));
-    room.seats[0].load_deck(loaded, SeatMode::Digital, &mut room.next_instance_id);
+    room.seats[0].load_deck(loaded, SeatMode::Digital, &mut room.id_mint);
     assert_eq!(room.seats[0].hand.len(), 7);
     assert_eq!(room.seats[0].library.len(), 5);
 
     // Put both a non-land and a basic land from Seat 0's hand face-down onto the battlefield without explicit coordinates.
     let inst_id = room.seats[0].hand[0].id;
-    let land_id = room.next_instance_id;
-    room.next_instance_id += 1;
+    let land_id = room.id_mint.next();
     room.seats[0].hand.push(super::state::CardInstance {
         id: land_id,
         card: land_snap,
         is_token: false,
     });
-    room.seats[0]
-        .move_card(inst_id, Zone::Hand, Zone::Battlefield, false, None, None, Some(true))
+    let (fd_inst_id, _, _) = room.seats[0]
+        .move_card(inst_id, Zone::Hand, Zone::Battlefield, false, None, None, Some(true), &mut room.id_mint)
         .unwrap();
-    room.seats[0]
-        .move_card(land_id, Zone::Hand, Zone::Battlefield, false, None, None, Some(true))
+    let (fd_land_id, _, _) = room.seats[0]
+        .move_card(land_id, Zone::Hand, Zone::Battlefield, false, None, None, Some(true), &mut room.id_mint)
         .unwrap();
+    assert_ne!(fd_inst_id, inst_id, "playing a card face down must remint its public instance ID");
+    assert_ne!(fd_land_id, land_id);
+    if let Some(bf) = room.seats[0].battlefield.iter_mut().find(|c| c.id == fd_inst_id) {
+        bf.counters = 3;
+        bf.note = Some("Morph".into());
+    }
 
     // Seat 0 sees their own hand and the real face-down cards.
     let view0 = room.view_for(Some(0));
@@ -237,13 +242,15 @@ async fn hidden_information_is_redacted_per_seat_and_face_down() {
         "r1",
         "p0",
         &tx0,
-        &json!({ "type": "move_card", "instance_id": inst_id, "from": "battlefield", "to": "battlefield", "x": 0.4, "y": 0.4 }).to_string(),
+        &json!({ "type": "move_card", "instance_id": fd_inst_id, "from": "battlefield", "to": "battlefield", "x": 0.4, "y": 0.4 }).to_string(),
     )
     .await;
-    let room = hub.rooms.lock().unwrap().remove("r1").unwrap();
-    let moved = room.seats[0].battlefield.iter().find(|c| c.id == inst_id).unwrap();
+    let mut room = hub.rooms.lock().unwrap().remove("r1").unwrap();
+    let moved = room.seats[0].battlefield.iter().find(|c| c.id == fd_inst_id).unwrap();
     assert!(moved.face_down);
     assert!((moved.y - 0.4).abs() < 1e-6);
+    assert_eq!(moved.counters, 3, "repositioning on battlefield must preserve counters");
+    assert_eq!(moved.note.as_deref(), Some("Morph"), "repositioning on battlefield must preserve note");
     assert!(!room.log.iter().any(|l| l.text.contains("Force of Will")));
     for viewer in [Some(1), None] {
         let view = room.view_for(viewer);
@@ -252,6 +259,18 @@ async fn hidden_information_is_redacted_per_seat_and_face_down() {
         assert!(!serialized.contains("Force of Will"));
         assert!(!serialized.contains("Island"));
     }
+
+    // Returning a battlefield card to hand and replaying it face down remints IDs at each hidden transition.
+    let (hand_id, _, _) = room.seats[0]
+        .move_card(fd_inst_id, Zone::Battlefield, Zone::Hand, false, None, None, None, &mut room.id_mint)
+        .unwrap();
+    assert_ne!(hand_id, fd_inst_id);
+    let (replayed_fd_id, _, replayed_fd) = room.seats[0]
+        .move_card(hand_id, Zone::Hand, Zone::Battlefield, false, None, None, Some(true), &mut room.id_mint)
+        .unwrap();
+    assert!(replayed_fd);
+    assert_ne!(replayed_fd_id, hand_id);
+    assert_ne!(replayed_fd_id, fd_inst_id);
 }
 
 #[tokio::test]
@@ -451,13 +470,13 @@ async fn resolve_scan_prefers_seat_deck_without_leaking_decklist() {
     ws_srv.abort();
     let _ = ws_srv.await;
 
-    // 6. shuffle_library re-mints library CardInstance IDs while preserving commander_ids for tucked commanders.
+    // 6. Initial load and shuffle assign non-monotonic opaque IDs while keeping commander_ids synced.
     let mut seq_seat = super::state::SeatState::new(0, 40, true);
-    let mut next_id = 100u64;
+    let mut id_mint = super::state::InstanceIdMint::new();
     let cmd_snap = super::cards::lookup_card_snap(&pool, "o-mine").await.unwrap();
     let other_snap = super::cards::lookup_card_snap(&pool, "o-other").await.unwrap();
     let mut deck_main = Vec::new();
-    for i in 0..8 {
+    for i in 0..32 {
         deck_main.push(if i == 0 { cmd_snap.clone() } else { other_snap.clone() });
     }
     seq_seat.load_deck(
@@ -477,16 +496,49 @@ async fn resolve_scan_prefers_seat_deck_without_leaking_decklist() {
             unknown: Vec::new(),
         },
         SeatMode::Digital,
-        &mut next_id,
+        &mut id_mint,
+    );
+    let lib_ids_before: Vec<u64> = seq_seat.library.iter().map(|c| c.id).collect();
+    assert_eq!(lib_ids_before.len(), 25);
+    assert!(lib_ids_before.iter().all(|&id| id > 0 && id < (1u64 << 52)));
+    assert_eq!(lib_ids_before.iter().copied().collect::<HashSet<_>>().len(), lib_ids_before.len());
+    assert!(
+        !lib_ids_before.windows(2).all(|w| w[0] < w[1])
+            && !lib_ids_before.windows(2).all(|w| w[0] > w[1]),
+        "library IDs must not increase/decrease monotonically with draw order: {lib_ids_before:?}"
     );
     let orig_cmd_id = seq_seat.command_zone[0].id;
-    seq_seat.move_card(orig_cmd_id, Zone::Command, Zone::Library, false, None, None, None).unwrap();
-    let lib_ids_before: Vec<u64> = seq_seat.library.iter().map(|c| c.id).collect();
-    seq_seat.shuffle_library(&mut next_id);
+    let (lib_cmd_id, _, _) = seq_seat
+        .move_card(orig_cmd_id, Zone::Command, Zone::Library, false, None, None, None, &mut id_mint)
+        .unwrap();
+    assert_ne!(lib_cmd_id, orig_cmd_id);
+    seq_seat.shuffle_library(&mut id_mint);
     let lib_ids_after: Vec<u64> = seq_seat.library.iter().map(|c| c.id).collect();
     assert!(lib_ids_before.iter().all(|id| !lib_ids_after.contains(id)));
+    assert!(!lib_ids_after.contains(&orig_cmd_id));
+    assert!(!lib_ids_after.contains(&lib_cmd_id));
+    assert!(
+        !lib_ids_after.windows(2).all(|w| w[0] < w[1])
+            && !lib_ids_after.windows(2).all(|w| w[0] > w[1]),
+        "shuffled library IDs must not leak draw order"
+    );
     assert!(!seq_seat.commander_ids.contains(&orig_cmd_id));
-    assert!(seq_seat.commander_ids.iter().any(|id| lib_ids_after.contains(id)));
+    assert!(!seq_seat.commander_ids.contains(&lib_cmd_id));
+    let shuffled_cmd_id = *seq_seat
+        .commander_ids
+        .iter()
+        .find(|id| lib_ids_after.contains(id))
+        .expect("commander_ids must stay synced through shuffle");
+    let (hand_cmd_id, _, _) = seq_seat
+        .move_card(shuffled_cmd_id, Zone::Library, Zone::Hand, false, None, None, None, &mut id_mint)
+        .unwrap();
+    assert_ne!(hand_cmd_id, shuffled_cmd_id);
+    assert!(seq_seat.commander_ids.contains(&hand_cmd_id));
+    let (fd_cmd_id, _, _) = seq_seat
+        .move_card(hand_cmd_id, Zone::Hand, Zone::Battlefield, false, None, None, Some(true), &mut id_mint)
+        .unwrap();
+    assert_ne!(fd_cmd_id, hand_cmd_id);
+    assert!(seq_seat.commander_ids.contains(&fd_cmd_id));
 }
 
 #[tokio::test]
@@ -509,7 +561,7 @@ async fn websocket_commands_handle_seating_webrtc_relay_tokens_and_sandbox() {
     )
     .await
     .unwrap();
-    room.seats[0].load_deck(loaded, SeatMode::Digital, &mut room.next_instance_id);
+    room.seats[0].load_deck(loaded, SeatMode::Digital, &mut room.id_mint);
     room.peers.push(PeerConn {
         peer_id: "p1".into(),
         user_id: None,
@@ -621,9 +673,11 @@ async fn websocket_commands_handle_seating_webrtc_relay_tokens_and_sandbox() {
         assert!(!r.peers.iter().any(|p| matches!(p.role, PeerRole::Camera { seat: 0 })));
 
         // At MAX_BATTLEFIELD_PER_SEAT, move_card rejects without removing from the source zone or moving into hand.
+        let id_mint = &mut r.id_mint;
         let seat = &mut r.seats[0];
-        let gy_id = seat.library[0].id;
-        seat.move_card(gy_id, super::state::Zone::Library, super::state::Zone::Graveyard, false, None, None, None)
+        let orig_gy_id = seat.library[0].id;
+        let (gy_id, _, _) = seat
+            .move_card(orig_gy_id, super::state::Zone::Library, super::state::Zone::Graveyard, false, None, None, None, id_mint)
             .unwrap();
         for i in 0..super::state::MAX_BATTLEFIELD_PER_SEAT {
             seat.battlefield.push(super::state::BattlefieldCard {
@@ -642,7 +696,7 @@ async fn websocket_commands_handle_seating_webrtc_relay_tokens_and_sandbox() {
         let gy_before = seat.graveyard.clone();
         let hand_before = seat.hand.len();
         let err = seat
-            .move_card(gy_id, super::state::Zone::Graveyard, super::state::Zone::Battlefield, false, None, None, None)
+            .move_card(gy_id, super::state::Zone::Graveyard, super::state::Zone::Battlefield, false, None, None, None, id_mint)
             .unwrap_err();
         assert_eq!(err, "battlefield limit reached");
         assert_eq!(seat.graveyard, gy_before);
@@ -963,10 +1017,12 @@ async fn video_mode_resolve_scan_constructed_seating_and_reset_keep_commander() 
     )
     .await
     .unwrap();
-    room.seats[0].load_deck(cmd_deck, SeatMode::Digital, &mut room.next_instance_id);
+    room.seats[0].load_deck(cmd_deck, SeatMode::Digital, &mut room.id_mint);
     let cmd_id = room.seats[0].command_zone[0].id;
-    // Tucking the commander into the library must still return it to command zone on reset.
-    room.seats[0].move_card(cmd_id, Zone::Command, Zone::Library, true, None, None, None).unwrap();
+    // Tucking the commander into the library must still return it to command zone on reset with a freshly reminted ID.
+    let (tucked_cmd_id, _, _) = room.seats[0]
+        .move_card(cmd_id, Zone::Command, Zone::Library, true, None, None, None, &mut room.id_mint)
+        .unwrap();
     room.peers.push(PeerConn {
         peer_id: "p1".into(),
         user_id: None,
@@ -989,8 +1045,10 @@ async fn video_mode_resolve_scan_constructed_seating_and_reset_keep_commander() 
         assert_eq!(r.seats.len(), 2);
         assert!(!r.seats[1].claimed);
         assert_eq!(r.seats[0].command_zone.len(), 1);
-        assert_eq!(r.seats[0].command_zone[0].id, cmd_id);
-        assert!(!r.seats[0].library.iter().any(|c| c.id == cmd_id));
+        assert_ne!(r.seats[0].command_zone[0].id, cmd_id);
+        assert_ne!(r.seats[0].command_zone[0].id, tucked_cmd_id);
+        assert!(r.seats[0].commander_ids.contains(&r.seats[0].command_zone[0].id));
+        assert!(!r.seats[0].library.iter().any(|c| c.id == r.seats[0].command_zone[0].id));
         assert!(r.seats[0].battlefield.is_empty());
         assert_eq!(r.seats[0].life, 30);
     }
@@ -1284,7 +1342,7 @@ async fn account_deletion_fences_inflight_loads_and_restores_video_mode_on_retai
     let mut shared_room = Room::new("r-retained".into(), Some(eli.clone()), eli.clone(), "commander".into(), 40, 2, Some("Eli".into()));
     shared_room.seats[1].claimed = true;
     shared_room.seats[1].user_id = Some(eli.clone());
-    shared_room.seats[1].load_deck(loaded_dana, SeatMode::Digital, &mut shared_room.next_instance_id);
+    shared_room.seats[1].load_deck(loaded_dana, SeatMode::Digital, &mut shared_room.id_mint);
     st.tabletop.rooms.lock().unwrap().insert("r-retained".into(), shared_room);
 
     st.tabletop.end_for(&dana);
@@ -1844,7 +1902,7 @@ async fn multi_tab_seat_release_revokes_all_tabs_and_pass_turn_skips_unclaimed_s
     {
         let mut rooms = st.tabletop.rooms.lock().unwrap();
         let room = rooms.get_mut(&room_id).unwrap();
-        room.seats[0].load_deck(loaded, SeatMode::Digital, &mut room.next_instance_id);
+        room.seats[0].load_deck(loaded, SeatMode::Digital, &mut room.id_mint);
         // Attach a second tab for Bob before broadcasting so both tabs start bound to Seat 0.
         let (tx_bob2, mut _rx_bob2) = mpsc::channel(16);
         room.peers.push(PeerConn {

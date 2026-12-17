@@ -336,8 +336,8 @@ export function App() {
       {/* A guest player (guests.rs) plays its own games without an account. */}
       <Route path="/play/:id" element={signedIn ? <Paged page={PlayGame} kind="board" title="Play online" /> : <GuestOrSignIn><Paged page={PlayGame} kind="board" title="Play online" /></GuestOrSignIn>} />
       <Route path="/play/watch/:id" element={signedIn ? <Paged page={WatchGame} kind="board" title="Watch the computer play" /> : <Login />} />
-      <Route path="/play/tabletop/:id" element={<Paged page={TabletopRoom} kind="board" title="Tabletop" />} />
-      <Route path="/play/tabletop/:id/cam" element={<Paged page={TabletopPhoneCam} kind="counter" title="Tabletop camera" />} />
+      <Route path="/play/tabletop/:id" element={<Paged key={me.data?.id ?? "guest"} page={TabletopRoom} kind="board" title="Tabletop" />} />
+      <Route path="/play/tabletop/:id/cam" element={<Paged key={me.data?.id ?? "guest"} page={TabletopPhoneCam} kind="counter" title="Tabletop camera" />} />
       <Route element={<Shell />}>
         {/* Home: where Yama opens and the wordmark goes. Keyed by who's signed in, so one
             account's decks and games never stay on screen as the next one's. */}

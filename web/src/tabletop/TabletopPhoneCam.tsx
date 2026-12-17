@@ -38,11 +38,13 @@ export function TabletopPhoneCam() {
   const iceRef = useRef<RTCIceServer[]>(DEFAULT_ICE);
   const camGenRef = useRef(0);
   const mountedRef = useRef(true);
+  const sessionReadyRef = useRef(false);
   const stoppedRef = useRef(false);
   const errorRef = useRef("");
 
   const [room, setRoom] = useState<RoomView | null>(null);
   const [camActive, setCamActive] = useState(false);
+  const [sessionReady, setSessionReady] = useState(false);
   const [facingEnv, setFacingEnv] = useState(true);
   const [wsState, setWsState] = useState<"connecting" | "live" | "error" | "stopped">("connecting");
   const [error, setError] = useState("");
@@ -86,6 +88,9 @@ export function TabletopPhoneCam() {
   }, []);
 
   const startCamera = useCallback(async (useEnv: boolean) => {
+    if (!sessionReadyRef.current || stoppedRef.current || wsRef.current?.readyState !== WebSocket.OPEN) {
+      return;
+    }
     setError("");
     const gen = ++camGenRef.current;
     try {
@@ -111,7 +116,7 @@ export function TabletopPhoneCam() {
         },
         audio: false,
       });
-      if (!mountedRef.current || camGenRef.current !== gen) {
+      if (!mountedRef.current || camGenRef.current !== gen || !sessionReadyRef.current || stoppedRef.current) {
         stream.getTracks().forEach((t) => t.stop());
         return;
       }
@@ -135,6 +140,8 @@ export function TabletopPhoneCam() {
 
   useEffect(() => {
     if (!id || creds.seat === null || !creds.cam) {
+      sessionReadyRef.current = false;
+      setSessionReady(false);
       setError("Scan a valid phone camera QR code from your seat in the Tabletop room.");
       setWsState("error");
       return;
@@ -144,6 +151,8 @@ export function TabletopPhoneCam() {
     let retryMs = 1000;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     stoppedRef.current = false;
+    sessionReadyRef.current = false;
+    setSessionReady(false);
 
     const sendWs = (payload: unknown) => {
       if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -185,6 +194,8 @@ export function TabletopPhoneCam() {
 
       ws.onclose = (ev) => {
         if (!alive) return;
+        sessionReadyRef.current = false;
+        setSessionReady(false);
         rtc.resetPeers();
         if (stoppedRef.current || (ev.code >= 4000 && ev.code < 4100)) {
           stoppedRef.current = true;
@@ -206,6 +217,8 @@ export function TabletopPhoneCam() {
           return;
         }
         if (msg.type === "welcome") {
+          sessionReadyRef.current = true;
+          setSessionReady(true);
           if (Array.isArray(msg.ice_servers)) {
             iceRef.current = msg.ice_servers;
           }
@@ -256,6 +269,8 @@ export function TabletopPhoneCam() {
               });
             });
         } else if (msg.type === "camera_stopped") {
+          sessionReadyRef.current = false;
+          setSessionReady(false);
           stoppedRef.current = true;
           stopCamera();
           setWsState("stopped");
@@ -266,11 +281,12 @@ export function TabletopPhoneCam() {
       };
     };
 
-    void startCamera(true);
     connect();
 
     return () => {
       alive = false;
+      sessionReadyRef.current = false;
+      setSessionReady(false);
       camGenRef.current += 1;
       clearTimeout(retryTimer);
       wsRef.current?.close();
@@ -280,7 +296,7 @@ export function TabletopPhoneCam() {
       streamRef.current = null;
       loader.dispose();
     };
-  }, [id, creds.seat, creds.cam, creds.key, loader, reconnectNonce, startCamera, stopCamera]);
+  }, [id, creds.seat, creds.cam, creds.key, loader, reconnectNonce, stopCamera]);
 
   const sendWs = (payload: unknown) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -295,7 +311,7 @@ export function TabletopPhoneCam() {
           <strong>{seatInfo ? `${seatInfo.name} camera` : "Phone camera"}</strong>
           <StatusPill
             tone={
-              wsState === "live" && camActive
+              wsState === "live" && (camActive || sessionReady)
                 ? "good"
                 : wsState === "error" || wsState === "stopped"
                   ? "bad"
@@ -304,11 +320,13 @@ export function TabletopPhoneCam() {
           >
             {wsState === "live" && camActive
               ? "Streaming"
-              : wsState === "stopped"
-                ? "Stopped"
-                : wsState === "error"
-                  ? "Disconnected"
-                  : "Starting…"}
+              : wsState === "live" && sessionReady
+                ? "Ready"
+                : wsState === "stopped"
+                  ? "Stopped"
+                  : wsState === "error"
+                    ? "Disconnected"
+                    : "Connecting…"}
           </StatusPill>
         </div>
         {lastAssist && <span className="small dim">{lastAssist}</span>}
@@ -324,6 +342,11 @@ export function TabletopPhoneCam() {
         />
       </div>
 
+      {!camActive && wsState === "live" && sessionReady && (
+        <p className="small dim">
+          Session verified. Tap Start overhead camera when your phone is mounted and ready to stream.
+        </p>
+      )}
       {error && <ErrorText error={error} />}
 
       <ActionBar align="between">
@@ -333,6 +356,8 @@ export function TabletopPhoneCam() {
               variant="primary"
               onClick={() => {
                 stoppedRef.current = false;
+                sessionReadyRef.current = false;
+                setSessionReady(false);
                 setError("");
                 setWsState("connecting");
                 setReconnectNonce((n) => n + 1);
@@ -341,7 +366,11 @@ export function TabletopPhoneCam() {
               Reconnect camera
             </Button>
           ) : !camActive ? (
-            <Button variant="primary" onClick={() => void startCamera(facingEnv)}>
+            <Button
+              variant="primary"
+              disabled={wsState !== "live" || !sessionReady}
+              onClick={() => void startCamera(facingEnv)}
+            >
               Start overhead camera
             </Button>
           ) : (
@@ -351,12 +380,17 @@ export function TabletopPhoneCam() {
             onClick={() => {
               const next = !facingEnv;
               setFacingEnv(next);
-              void startCamera(next);
+              if (camActive) {
+                void startCamera(next);
+              }
             }}
           >
             {facingEnv ? "Switch to front" : "Switch to rear"}
           </Button>
-          <Button onClick={() => sendWs({ type: "set_camera_rotated", rotated: !seatInfo?.camera_rotated })}>
+          <Button
+            disabled={wsState !== "live" || !sessionReady}
+            onClick={() => sendWs({ type: "set_camera_rotated", rotated: !seatInfo?.camera_rotated })}
+          >
             Flip 180°
           </Button>
         </div>

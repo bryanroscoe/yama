@@ -441,11 +441,11 @@ async fn create_room(
     room.attach_hub(&st.tabletop);
     if let Some(deck) = loaded_deck {
         let mode = req.mode.unwrap_or(SeatMode::Digital);
-        let next_id = &mut room.next_instance_id;
+        let id_mint = &mut room.id_mint;
         let seat0 = &mut room.seats[0];
         let deck_name = deck.deck_name.clone();
         let hide_title = deck.deck_is_private;
-        seat0.load_deck(deck, mode, next_id);
+        seat0.load_deck(deck, mode, id_mint);
         let who = seat0.name.clone();
         if hide_title {
             room.push_log(format!("{who} opened table with a deck"));
@@ -605,7 +605,7 @@ async fn load_deck(
     )?;
     let room = rooms.get_mut(&id).ok_or(AppError::NotFound("tabletop room"))?;
     room.attach_hub(&st.tabletop);
-    let next_id = &mut room.next_instance_id;
+    let id_mint = &mut room.id_mint;
     let seat = room.seats.get_mut(req.seat).ok_or(AppError::NotFound("seat"))?;
     if !seat.claimed || seat.seat_token != req.seat_token {
         return Err(AppError::Forbidden("That seat is no longer held by this device.".into()));
@@ -620,7 +620,7 @@ async fn load_deck(
     }
     let mode = req.mode.unwrap_or(seat.mode);
     let hide_title = deck.deck_is_private;
-    seat.load_deck(deck, mode, next_id);
+    seat.load_deck(deck, mode, id_mint);
     let who = seat.name.clone();
     if hide_title {
         room.push_log(format!("{who} loaded a deck"));

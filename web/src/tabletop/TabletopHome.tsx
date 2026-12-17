@@ -115,6 +115,7 @@ export function TabletopHome() {
       const res = await api<CreateRoomRes>("/api/tabletop", { method: "POST", json: payload });
       saveRoomSession(res.id, {
         key: res.share_key,
+        accountId: me.data?.id ?? null,
         seat: res.seat,
         seatToken: res.seat_token,
         camToken: res.cam_token,

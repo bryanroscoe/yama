@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams } from "react-router";
 import { api, errorMessage, publicOrigin } from "../api";
+import { useMe } from "../auth";
 import {
   ActionBar,
   Button,
@@ -78,11 +79,17 @@ interface PendingAssist {
 }
 
 export function TabletopRoom() {
+  const me = useMe();
+  const accountId = me.data?.id ?? null;
+  return <TabletopRoomSession key={accountId ?? "guest"} accountId={accountId} />;
+}
+
+function TabletopRoomSession({ accountId }: { accountId: string | null }) {
   const { id = "" } = useParams();
   const { hash } = useLocation();
   useScreenAwake(true);
 
-  const stored = useMemo(() => loadRoomSession(id), [id]);
+  const stored = useMemo(() => loadRoomSession(id, accountId), [id, accountId]);
   const hashParams = useMemo(() => parseHashParams(hash), [hash]);
   const shareKey = hashParams.get("key") ?? stored?.key ?? "";
 
@@ -128,6 +135,7 @@ export function TabletopRoom() {
   const videoGenRef = useRef(0);
   const audioGenRef = useRef(0);
   const mountedRef = useRef(true);
+  const accountIdRef = useRef<string | null>(accountId);
   const roomRef = useRef<RoomView | null>(null);
   const mySeatRef = useRef<number | null>(mySeat);
   const seatTokenRef = useRef(seatToken);
@@ -144,6 +152,7 @@ export function TabletopRoom() {
 
   const getSourceTracker = () => (sourceTrackerRef.current ??= createSeatSourceTracker());
 
+  accountIdRef.current = accountId;
   roomRef.current = room;
   mySeatRef.current = mySeat;
   seatTokenRef.current = seatToken;
@@ -283,6 +292,7 @@ export function TabletopRoom() {
         setRoomInfo(info);
         saveRoomSession(id, {
           key: shareKey,
+          accountId: accountIdRef.current,
           seat: mySeatRef.current ?? undefined,
           seatToken: seatToken || undefined,
           camToken: camToken || undefined,
@@ -390,7 +400,7 @@ export function TabletopRoom() {
 
     const connect = () => {
       if (!alive) return;
-      const latestSess = loadRoomSession(id);
+      const latestSess = loadRoomSession(id, accountIdRef.current);
       const url = tabletopWsUrl(id, {
         role: "player",
         key: shareKey,
@@ -453,6 +463,7 @@ export function TabletopRoom() {
             if (msg.cam_token) setCamToken(msg.cam_token);
             saveRoomSession(id, {
               key: shareKey,
+              accountId: accountIdRef.current,
               seat: msg.seat,
               seatToken: msg.seat_token ?? latestSess?.seatToken,
               camToken: msg.cam_token ?? latestSess?.camToken,
@@ -476,6 +487,7 @@ export function TabletopRoom() {
           }
           saveRoomSession(id, {
             key: shareKey,
+            accountId: accountIdRef.current,
             seat: msg.seat ?? undefined,
             seatToken: nextSeatToken || undefined,
             camToken: nextCamToken || undefined,

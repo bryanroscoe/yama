@@ -713,8 +713,7 @@ async fn handle_command(
             let Some(seat_idx) = player_seat(room, peer_id) else {
                 return;
             };
-            let next_id = room.next_instance_id;
-            room.next_instance_id += 1;
+            let next_id = room.id_mint.next();
             let Some(seat) = room.seats.get_mut(seat_idx) else {
                 return;
             };
@@ -1122,7 +1121,7 @@ async fn handle_command(
                 room.starting_life = life.clamp(1, 999);
             }
             let starting = room.starting_life;
-            let next_id = &mut room.next_instance_id;
+            let id_mint = &mut room.id_mint;
             for seat in &mut room.seats {
                 seat.life = starting;
                 seat.poison = 0;
@@ -1159,9 +1158,14 @@ async fn handle_command(
                         }
                     }
                 }
+                for idx in 0..seat.command_zone.len() {
+                    let old_id = seat.command_zone[idx].id;
+                    let new_id = seat.remint_card_id(old_id, id_mint);
+                    seat.command_zone[idx].id = new_id;
+                }
                 if !pool_cards.is_empty() {
                     seat.library.extend(pool_cards);
-                    seat.shuffle_library(next_id);
+                    seat.shuffle_library(id_mint);
                     seat.mulligans = 0;
                     seat.top_revealed = false;
                     seat.draw_n(7);
@@ -1194,9 +1198,9 @@ async fn handle_command(
         }
         ClientMsg::Mulligan => {
             let Some(s) = player_seat(room, peer_id) else { return };
-            let next_id = &mut room.next_instance_id;
+            let id_mint = &mut room.id_mint;
             let Some(seat) = room.seats.get_mut(s) else { return };
-            seat.mulligan(next_id);
+            seat.mulligan(id_mint);
             let who = seat.name.clone();
             let m = seat.mulligans;
             room.push_log(format!("{who} took a mulligan ({m})"));
@@ -1211,9 +1215,9 @@ async fn handle_command(
         }
         ClientMsg::Shuffle => {
             let Some(s) = player_seat(room, peer_id) else { return };
-            let next_id = &mut room.next_instance_id;
+            let id_mint = &mut room.id_mint;
             let Some(seat) = room.seats.get_mut(s) else { return };
-            seat.shuffle_library(next_id);
+            seat.shuffle_library(id_mint);
             let who = seat.name.clone();
             room.push_log(format!("{who} shuffled their library"));
             room.broadcast_state();
@@ -1264,8 +1268,9 @@ async fn handle_command(
         }
         ClientMsg::MoveCard { instance_id, from, to, to_bottom, x, y, face_down } => {
             let Some(s) = player_seat(room, peer_id) else { return };
+            let id_mint = &mut room.id_mint;
             let Some(seat) = room.seats.get_mut(s) else { return };
-            let Ok((snap, result_face_down)) = seat.move_card(instance_id, from, to, to_bottom, x, y, face_down) else {
+            let Ok((_, snap, result_face_down)) = seat.move_card(instance_id, from, to, to_bottom, x, y, face_down, id_mint) else {
                 return;
             };
             let who = seat.name.clone();
@@ -1315,18 +1320,25 @@ async fn handle_command(
         }
         ClientMsg::FlipCard { instance_id, face_down, transformed } => {
             let Some(s) = player_seat(room, peer_id) else { return };
+            let id_mint = &mut room.id_mint;
             let Some(seat) = room.seats.get_mut(s) else { return };
-            if let Some(bf) = seat.battlefield.iter_mut().find(|c| c.id == instance_id) {
+            if let Some(pos) = seat.battlefield.iter().position(|c| c.id == instance_id) {
+                let was_face_down = seat.battlefield[pos].face_down;
                 if let Some(fd) = face_down {
-                    bf.face_down = fd;
+                    seat.battlefield[pos].face_down = fd;
                     if fd {
-                        bf.transformed = false;
+                        seat.battlefield[pos].transformed = false;
+                        if !was_face_down {
+                            let old_id = seat.battlefield[pos].id;
+                            let new_id = seat.remint_card_id(old_id, id_mint);
+                            seat.battlefield[pos].id = new_id;
+                        }
                     }
                 }
                 if let Some(tr) = transformed
-                    && !bf.face_down
+                    && !seat.battlefield[pos].face_down
                 {
-                    bf.transformed = tr;
+                    seat.battlefield[pos].transformed = tr;
                 }
                 room.broadcast_state();
             }

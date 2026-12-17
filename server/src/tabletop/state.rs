@@ -10,6 +10,60 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
+use uuid::Uuid;
+
+const ID_HALF_BITS: u32 = 26;
+const ID_HALF_MASK: u64 = (1u64 << ID_HALF_BITS) - 1;
+const ID_DOMAIN_MASK: u64 = (1u64 << (ID_HALF_BITS * 2)) - 1;
+
+fn mix64(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// Keyed 52-bit pseudorandom permutation generating unique, JS-safe, non-sequential card IDs.
+pub struct InstanceIdMint {
+    seq: u64,
+    k0: u64,
+    k1: u64,
+}
+
+impl Default for InstanceIdMint {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl InstanceIdMint {
+    pub fn new() -> Self {
+        let bytes = Uuid::new_v4().into_bytes();
+        let k0 = u64::from_le_bytes(bytes[..8].try_into().unwrap());
+        let k1 = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+        Self { seq: 1, k0, k1 }
+    }
+
+    pub fn next(&mut self) -> u64 {
+        loop {
+            let x = self.seq & ID_DOMAIN_MASK;
+            self.seq = self.seq.wrapping_add(1);
+            let mut l = x & ID_HALF_MASK;
+            let mut r = (x >> ID_HALF_BITS) & ID_HALF_MASK;
+            for round in 0..6u64 {
+                let rk = self.k0.wrapping_add(round.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+                let f = mix64(r ^ rk ^ self.k1.rotate_left((round as u32) * 11)) & ID_HALF_MASK;
+                let next_l = r;
+                let next_r = l ^ f;
+                l = next_l;
+                r = next_r;
+            }
+            let out = (r << ID_HALF_BITS) | l;
+            if out != 0 {
+                return out;
+            }
+        }
+    }
+}
 
 pub const MAX_ROOMS: usize = 64;
 pub const MAX_ROOMS_PER_CREATOR: usize = 4;
@@ -364,7 +418,16 @@ impl SeatState {
         *self = Self::new(self.seat, starting_life, false);
     }
 
-    pub fn load_deck(&mut self, deck: LoadedSeatDeck, mode: SeatMode, next_id: &mut u64) {
+    /// Remint a card's instance ID across hidden transitions while keeping commander tracking in sync.
+    pub fn remint_card_id(&mut self, old_id: u64, id_mint: &mut InstanceIdMint) -> u64 {
+        let new_id = id_mint.next();
+        if self.commander_ids.remove(&old_id) {
+            self.commander_ids.insert(new_id);
+        }
+        new_id
+    }
+
+    pub fn load_deck(&mut self, deck: LoadedSeatDeck, mode: SeatMode, id_mint: &mut InstanceIdMint) {
         self.clear_deck();
         self.deck_owner_id = deck.deck_owner_id;
         self.deck_is_private = deck.deck_is_private;
@@ -381,16 +444,14 @@ impl SeatState {
         let mut commanders = deck.commanders;
         shuffle_vec(&mut commanders);
         for card in commanders {
-            let id = *next_id;
-            *next_id += 1;
+            let id = id_mint.next();
             self.commander_ids.insert(id);
             self.command_zone.push(CardInstance { id, card, is_token: false });
         }
         let mut main = deck.main;
         shuffle_vec(&mut main);
         for card in main {
-            let id = *next_id;
-            *next_id += 1;
+            let id = id_mint.next();
             self.library.push(CardInstance { id, card, is_token: false });
         }
         self.draw_n(7);
@@ -404,24 +465,21 @@ impl SeatState {
         actual
     }
 
-    pub fn mulligan(&mut self, next_id: &mut u64) {
+    pub fn mulligan(&mut self, id_mint: &mut InstanceIdMint) {
         let back: Vec<CardInstance> = self.hand.drain(..).collect();
         self.library.extend(back);
-        self.shuffle_library(next_id);
+        self.shuffle_library(id_mint);
         self.draw_n(7);
         self.mulligans = self.mulligans.saturating_add(1);
     }
 
-    pub fn shuffle_library(&mut self, next_id: &mut u64) {
+    pub fn shuffle_library(&mut self, id_mint: &mut InstanceIdMint) {
         shuffle_vec(&mut self.library);
-        for inst in &mut self.library {
-            let old_id = inst.id;
-            let new_id = *next_id;
-            *next_id += 1;
-            inst.id = new_id;
-            if self.commander_ids.remove(&old_id) {
-                self.commander_ids.insert(new_id);
-            }
+        let len = self.library.len();
+        for idx in 0..len {
+            let old_id = self.library[idx].id;
+            let new_id = self.remint_card_id(old_id, id_mint);
+            self.library[idx].id = new_id;
         }
     }
 
@@ -440,6 +498,7 @@ impl SeatState {
         milled
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn move_card(
         &mut self,
         instance_id: u64,
@@ -449,7 +508,8 @@ impl SeatState {
         x: Option<f32>,
         y: Option<f32>,
         face_down: Option<bool>,
-    ) -> Result<(CardSnap, bool), &'static str> {
+        id_mint: &mut InstanceIdMint,
+    ) -> Result<(u64, CardSnap, bool), &'static str> {
         let projected_bf = if from == Zone::Battlefield {
             self.battlefield.len().saturating_sub(1)
         } else {
@@ -459,32 +519,32 @@ impl SeatState {
             return Err("battlefield limit reached");
         }
 
-        let (inst, was_tapped, was_face_down, was_transformed) = match from {
+        let (mut inst, was_tapped, was_face_down, was_transformed, prev_counters, prev_note, prev_pos) = match from {
             Zone::Library => {
                 let pos = self.library.iter().position(|c| c.id == instance_id).ok_or("card not in library")?;
-                (self.library.remove(pos), false, false, false)
+                (self.library.remove(pos), false, false, false, 0, None, None)
             }
             Zone::Hand => {
                 let pos = self.hand.iter().position(|c| c.id == instance_id).ok_or("card not in hand")?;
-                (self.hand.remove(pos), false, false, false)
+                (self.hand.remove(pos), false, false, false, 0, None, None)
             }
             Zone::Graveyard => {
                 let pos = self.graveyard.iter().position(|c| c.id == instance_id).ok_or("card not in graveyard")?;
-                (self.graveyard.remove(pos), false, false, false)
+                (self.graveyard.remove(pos), false, false, false, 0, None, None)
             }
             Zone::Exile => {
                 let pos = self.exile.iter().position(|c| c.id == instance_id).ok_or("card not in exile")?;
-                (self.exile.remove(pos), false, false, false)
+                (self.exile.remove(pos), false, false, false, 0, None, None)
             }
             Zone::Command => {
                 let pos = self.command_zone.iter().position(|c| c.id == instance_id).ok_or("card not in command zone")?;
-                (self.command_zone.remove(pos), false, false, false)
+                (self.command_zone.remove(pos), false, false, false, 0, None, None)
             }
             Zone::Battlefield => {
                 let pos = self.battlefield.iter().position(|c| c.id == instance_id).ok_or("card not on battlefield")?;
                 let bf = self.battlefield.remove(pos);
                 let inst = CardInstance { id: bf.id, card: bf.card, is_token: bf.is_token };
-                (inst, bf.tapped, bf.face_down, bf.transformed)
+                (inst, bf.tapped, bf.face_down, bf.transformed, bf.counters, bf.note, Some((bf.x, bf.y)))
             }
         };
 
@@ -492,45 +552,76 @@ impl SeatState {
 
         // Tokens cease to exist outside the battlefield.
         if inst.is_token && to != Zone::Battlefield {
-            return Ok((snap, false));
+            return Ok((inst.id, snap, false));
         }
 
         let mut result_face_down = false;
-        match to {
+        let result_id = match to {
             Zone::Library => {
+                if from != Zone::Library {
+                    inst.id = self.remint_card_id(inst.id, id_mint);
+                }
+                let id = inst.id;
                 if to_bottom {
                     self.library.push(inst);
                 } else {
                     self.library.insert(0, inst);
                 }
+                id
             }
-            Zone::Hand => self.hand.push(inst),
-            Zone::Graveyard => self.graveyard.insert(0, inst),
-            Zone::Exile => self.exile.insert(0, inst),
-            Zone::Command => self.command_zone.push(inst),
+            Zone::Hand => {
+                inst.id = self.remint_card_id(inst.id, id_mint);
+                let id = inst.id;
+                self.hand.push(inst);
+                id
+            }
+            Zone::Graveyard => {
+                let id = inst.id;
+                self.graveyard.insert(0, inst);
+                id
+            }
+            Zone::Exile => {
+                let id = inst.id;
+                self.exile.insert(0, inst);
+                id
+            }
+            Zone::Command => {
+                let id = inst.id;
+                self.command_zone.push(inst);
+                id
+            }
             Zone::Battlefield => {
+                let same_battlefield = from == Zone::Battlefield;
                 let next_face_down =
-                    face_down.unwrap_or(if from == Zone::Battlefield { was_face_down } else { false });
+                    face_down.unwrap_or(if same_battlefield { was_face_down } else { false });
+                if next_face_down && (!same_battlefield || !was_face_down) {
+                    inst.id = self.remint_card_id(inst.id, id_mint);
+                }
+                let id = inst.id;
                 result_face_down = next_face_down;
                 let idx = self.battlefield.len();
-                let default_x = 0.14 + ((idx % 6) as f32) * 0.14;
+                let default_x = prev_pos.map_or_else(|| 0.14 + ((idx % 6) as f32) * 0.14, |(px, _)| px);
                 let is_land = !next_face_down && inst.card.type_line.to_ascii_lowercase().contains("land");
-                let default_y = if is_land { 0.72 } else { 0.30 + (((idx / 6) % 2) as f32) * 0.18 };
+                let default_y = prev_pos.map_or_else(
+                    || if is_land { 0.72 } else { 0.30 + (((idx / 6) % 2) as f32) * 0.18 },
+                    |(_, py)| py,
+                );
                 self.battlefield.push(BattlefieldCard {
-                    id: inst.id,
+                    id,
                     card: inst.card,
                     is_token: inst.is_token,
                     x: x.unwrap_or(default_x).clamp(0.05, 0.95),
                     y: y.unwrap_or(default_y).clamp(0.06, 0.94),
-                    tapped: if from == Zone::Battlefield { was_tapped } else { false },
+                    tapped: if same_battlefield { was_tapped } else { false },
                     face_down: next_face_down,
-                    transformed: if from == Zone::Battlefield && !next_face_down { was_transformed } else { false },
-                    counters: 0,
-                    note: None,
+                    transformed: if same_battlefield && !next_face_down { was_transformed } else { false },
+                    counters: if same_battlefield { prev_counters } else { 0 },
+                    note: if same_battlefield { prev_note } else { None },
                 });
+                id
             }
-        }
-        Ok((snap, result_face_down))
+        };
+        Ok((result_id, snap, result_face_down))
     }
 
     pub fn active_video_peer<'a>(&self, peers: &'a [PeerConn]) -> Option<&'a PeerConn> {
@@ -725,7 +816,7 @@ pub struct Room {
     pub starting_life: i64,
     pub active_seat: usize,
     pub turn: u32,
-    pub next_instance_id: u64,
+    pub id_mint: InstanceIdMint,
     pub next_peer_num: u64,
     pub next_video_seq: u64,
     pub next_log_seq: u64,
@@ -773,7 +864,7 @@ impl Room {
             starting_life,
             active_seat: 0,
             turn: 1,
-            next_instance_id: 1,
+            id_mint: InstanceIdMint::new(),
             next_peer_num: 1,
             next_video_seq: 1,
             next_log_seq: 1,

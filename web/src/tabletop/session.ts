@@ -10,6 +10,7 @@ export function tabletopMicSupported(nativePlatform = isNative()): boolean {
 
 export interface RoomSession {
   key: string;
+  accountId?: string | null;
   seat?: number;
   seatToken?: string;
   camToken?: string;
@@ -21,14 +22,20 @@ export function storageKeyFor(roomId: string): string {
   return `${STORAGE_PREFIX}${roomId}`;
 }
 
-export function loadRoomSession(roomId: string): RoomSession | null {
+export function loadRoomSession(roomId: string, currentAccountId?: string | null): RoomSession | null {
   try {
     const raw = sessionStorage.getItem(storageKeyFor(roomId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<RoomSession>;
     if (!parsed || typeof parsed.key !== "string") return null;
+    const savedAccount = typeof parsed.accountId === "string" ? parsed.accountId : null;
+    if (currentAccountId !== undefined && savedAccount !== (currentAccountId ?? null)) {
+      sessionStorage.removeItem(storageKeyFor(roomId));
+      return null;
+    }
     return {
       key: parsed.key,
+      accountId: savedAccount,
       seat: typeof parsed.seat === "number" ? parsed.seat : undefined,
       seatToken: typeof parsed.seatToken === "string" ? parsed.seatToken : undefined,
       camToken: typeof parsed.camToken === "string" ? parsed.camToken : undefined,
@@ -43,6 +50,26 @@ export function saveRoomSession(roomId: string, session: RoomSession) {
     sessionStorage.setItem(storageKeyFor(roomId), JSON.stringify(session));
   } catch {
     // Private browsing or quota errors are non-fatal.
+  }
+}
+
+/** Drop every per-room credential entry so private seat/cam tokens never survive an account switch. */
+export function clearAllRoomSessions(
+  storage: Pick<Storage, "length" | "key" | "removeItem"> | undefined =
+    typeof sessionStorage === "undefined" ? undefined : sessionStorage,
+) {
+  if (!storage) return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const k = storage.key(i);
+      if (k?.startsWith(STORAGE_PREFIX)) keys.push(k);
+    }
+    for (const k of keys) {
+      storage.removeItem(k);
+    }
+  } catch {
+    // Storage access may fail in restricted contexts.
   }
 }
 

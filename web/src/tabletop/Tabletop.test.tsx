@@ -1,21 +1,30 @@
+// @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MemoryRouter } from "react-router";
-import { describe, expect, it } from "vitest";
+import { MemoryRouter, Route, Routes } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { followMe, startSession } from "../session";
 import {
   applyLibraryMutationToCache,
+  clearAllRoomSessions,
+  loadRoomSession,
   parseInviteInput,
   phoneCameraUrl,
   roomInviteUrl,
+  saveRoomSession,
   tabletopMicSupported,
   tabletopWsUrl,
   terminalWsCloseError,
 } from "./session";
 import { TabletopHome } from "./TabletopHome";
+import { TabletopPhoneCam } from "./TabletopPhoneCam";
+import { TabletopRoom } from "./TabletopRoom";
 import { SeatTile } from "./SeatTile";
 import { ZoneDialog } from "./TabletopDialogs";
 import { CardReader } from "./CardReader";
-import type { SeatView } from "./types";
+import type { RoomView, SeatView } from "./types";
 
 function renderWithRouter(el: React.ReactNode, entry = "/play/tabletop") {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -566,5 +575,343 @@ describe("Tabletop UI and session links", () => {
     expect(terminalWsCloseError(4000, "room expired")).toContain("expired");
     expect(terminalWsCloseError(4000, "session ended")).toContain("ended");
     expect(terminalWsCloseError(1006, "")).toBeNull();
+  });
+});
+
+interface MockWsInstance {
+  url: string;
+  readyState: number;
+  sent: string[];
+  close: () => void;
+  onopen: (() => void) | null;
+  onclose: ((ev: { code: number; reason: string }) => void) | null;
+  onmessage: ((ev: { data: string }) => void) | null;
+  onerror: (() => void) | null;
+}
+
+describe("Tabletop privacy isolation and phone-camera gating", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
+    localStorage.clear();
+    document.body.innerHTML = "";
+  });
+
+  it("scopes room session storage per account and remounts TabletopRoom cleanly when the account changes", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    sessionStorage.clear();
+    saveRoomSession("r-priv", {
+      key: "k-1",
+      accountId: "u-alice",
+      seat: 0,
+      seatToken: "tok-alice",
+      camToken: "cam-alice",
+    });
+    expect(loadRoomSession("r-priv", "u-alice")?.seatToken).toBe("tok-alice");
+    expect(loadRoomSession("r-priv", "u-bob")).toBeNull();
+    expect(loadRoomSession("r-priv", "u-alice")).toBeNull();
+
+    saveRoomSession("r-priv", {
+      key: "k-1",
+      accountId: "u-alice",
+      seat: 0,
+      seatToken: "tok-alice",
+      camToken: "cam-alice",
+    });
+    saveRoomSession("r-other", {
+      key: "k-2",
+      accountId: "u-bob",
+      seat: 1,
+      seatToken: "tok-bob",
+    });
+    clearAllRoomSessions();
+    expect(loadRoomSession("r-priv")).toBeNull();
+    expect(loadRoomSession("r-other")).toBeNull();
+
+    saveRoomSession("r-priv", {
+      key: "k-1",
+      accountId: "u-alice",
+      seat: 0,
+      seatToken: "tok-alice",
+      camToken: "cam-alice",
+    });
+
+    const sockets: MockWsInstance[] = [];
+    class FakeWebSocket {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      static CLOSED = 3;
+      url: string;
+      readyState = 1;
+      sent: string[] = [];
+      onopen: (() => void) | null = null;
+      onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(url: string) {
+        this.url = url;
+        sockets.push(this);
+      }
+      send(data: string) {
+        this.sent.push(data);
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+    vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
+    vi.stubGlobal("RTCPeerConnection", class { close() {} } as unknown as typeof RTCPeerConnection);
+    let currentMe: Record<string, unknown> = {
+      id: "u-alice",
+      email: "alice@example.com",
+      display_name: "Alice",
+      is_admin: false,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/me")) {
+          return new Response(JSON.stringify(currentMe), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        if (url.includes("/api/tabletop/r-priv?")) {
+          return new Response(
+            JSON.stringify({
+              id: "r-priv",
+              format: "commander",
+              starting_life: 40,
+              ice_servers: [],
+              room: {
+                id: "r-priv",
+                format: "commander",
+                starting_life: 40,
+                active_seat: 0,
+                turn: 1,
+                seats: [],
+                spotlight: [],
+                log: [],
+                peers: [],
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+      }),
+    );
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    startSession(client, "u-alice");
+    const stopFollow = followMe(client);
+    client.setQueryData(["me"], { id: "u-alice", email: "alice@example.com", display_name: "Alice", is_admin: false });
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/play/tabletop/r-priv#key=k-1"]}>
+            <Routes>
+              <Route path="/play/tabletop/:id" element={<TabletopRoom />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(sockets.length).toBe(1);
+    expect(sockets[0]!.url).toContain("seat_token=tok-alice");
+
+    const secretCard = {
+      oracle_id: "o-secret",
+      name: "Alice Private Tutor",
+      mana_cost: "{B}",
+      cmc: 1,
+      type_line: "Instant",
+      oracle_text: "Secret",
+      colors: "B",
+      color_identity: "B",
+      power: null,
+      toughness: null,
+      loyalty: null,
+      layout: "normal",
+      image_normal: null,
+      image_small: null,
+      image_art_crop: null,
+      back_image_normal: null,
+      artist: null,
+    };
+    const aliceRoom: RoomView = {
+      id: "r-priv",
+      format: "commander",
+      starting_life: 40,
+      active_seat: 0,
+      turn: 1,
+      spotlight: [],
+      log: [],
+      peers: [],
+      seats: [
+        {
+          seat: 0,
+          claimed: true,
+          name: "Alice",
+          mode: "digital",
+          life: 40,
+          poison: 0,
+          commander_tax: 0,
+          commander_damage: {},
+          eliminated: false,
+          camera_rotated: false,
+          markers: [],
+          commander_names: [],
+          color_identity: "",
+          has_deck: true,
+          library_count: 10,
+          hand_count: 1,
+          hand: [{ id: 99, card: secretCard, is_token: false }],
+          top_revealed: false,
+          command_zone: [],
+          battlefield: [],
+          graveyard: [],
+          exile: [],
+          mulligans: 0,
+          video_seq: 0,
+          phone_camera_connected: false,
+        },
+      ],
+    };
+
+    await act(async () => {
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "welcome", peer_id: "p-alice", seat: 0, seat_token: "tok-alice", cam_token: "cam-alice", ice_servers: [] }) });
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "state", room: aliceRoom }) });
+      await Promise.resolve();
+    });
+
+    expect(host.textContent).toContain("Alice Private Tutor");
+
+    // Simulate `/api/me` transitioning to a different account (Bob).
+    currentMe = { id: "u-bob", email: "bob@example.com", display_name: "Bob", is_admin: false };
+    await act(async () => {
+      client.setQueryData(["me"], currentMe);
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(sockets[0]!.readyState).toBe(3);
+    const bobStored = loadRoomSession("r-priv", "u-bob");
+    expect(bobStored?.accountId).toBe("u-bob");
+    expect(bobStored?.seat).toBeUndefined();
+    expect(bobStored?.seatToken).toBeUndefined();
+    expect(bobStored?.camToken).toBeUndefined();
+    expect(loadRoomSession("r-priv", "u-alice")).toBeNull();
+    expect(sockets.length).toBeGreaterThanOrEqual(2);
+    expect(sockets[1]!.url).not.toContain("seat_token=tok-alice");
+    expect(host.textContent).not.toContain("Alice Private Tutor");
+
+    await act(async () => root.unmount());
+    stopFollow();
+    client.clear();
+  });
+
+  it("requires an explicit start tap after welcome verification before opening the phone camera", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const sockets: MockWsInstance[] = [];
+    class FakeWebSocket {
+      static OPEN = 1;
+      url: string;
+      readyState = 1;
+      sent: string[] = [];
+      onopen: (() => void) | null = null;
+      onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(url: string) {
+        this.url = url;
+        sockets.push(this);
+      }
+      send(data: string) {
+        this.sent.push(data);
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+    const track = { stop: vi.fn(), kind: "video" } as unknown as MediaStreamTrack;
+    const getUserMedia = vi.fn(async () => ({ getTracks: () => [track], getVideoTracks: () => [track] }) as unknown as MediaStream);
+    vi.stubGlobal("WebSocket", FakeWebSocket as unknown as typeof WebSocket);
+    vi.stubGlobal("RTCPeerConnection", class { close() {} } as unknown as typeof RTCPeerConnection);
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+    Object.defineProperty(HTMLMediaElement.prototype, "srcObject", {
+      configurable: true,
+      writable: true,
+      value: null,
+    });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter initialEntries={["/play/tabletop/r-cam/cam#seat=0&cam=cam-1&key=k-1"]}>
+            <Routes>
+              <Route path="/play/tabletop/:id/cam" element={<TabletopPhoneCam />} />
+            </Routes>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await new Promise((r) => setTimeout(r, 10));
+    });
+
+    // Opening the camera URL must never auto-capture before welcome + explicit tap.
+    expect(getUserMedia).not.toHaveBeenCalled();
+    const startBtnBefore = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Start overhead camera"),
+    );
+    expect(startBtnBefore?.disabled).toBe(true);
+
+    // Rejected/expired link closed with 4000 never opens camera either.
+    await act(async () => {
+      sockets[0]!.onopen?.();
+      sockets[0]!.onmessage?.({ data: JSON.stringify({ type: "welcome", peer_id: "p-cam", seat: 0, ice_servers: [] }) });
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(getUserMedia).not.toHaveBeenCalled();
+
+    const startBtnReady = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Start overhead camera"),
+    );
+    expect(startBtnReady?.disabled).toBe(false);
+
+    // Switching facing mode before starting does not start capture automatically.
+    const switchBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Switch to front"),
+    );
+    await act(async () => {
+      switchBtn?.click();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(getUserMedia).not.toHaveBeenCalled();
+
+    // Tapping Start overhead camera finally opens capture and announces video.
+    await act(async () => {
+      startBtnReady?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(sockets[0]!.sent.some((m) => m.includes('"has_video":true'))).toBe(true);
+
+    await act(async () => root.unmount());
+    client.clear();
   });
 });
