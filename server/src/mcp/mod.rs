@@ -196,10 +196,10 @@ account: their decks, collection, games, plans and notes, with Yama's card data 
 flags, dated market prices) and research from outside sources. Start with `get_overview`. \
 Read before advising: `get_deck_analysis` grounds advice in their list, what they own and dated prices, and \
 `get_cards` checks a card before you recommend it. \
-Write tools stage a change: it waits in Yama for the person to apply or discard, and nothing changes until then. \
-Stage one only when they ask for it or agree to it, recommend reviewing it in Yama, and call `apply_change` only after \
-they have said yes to that exact change. `save_research`, `review_research`, `track_build`, `record_plan_history`, \
-`make_checklist`, `mark_checklist`, `make_print_project`, `update_print_project`, `record_print_calibration` and `save_custom_card` are the exception: they save private \
+Write tools stage a change in Yama to apply or discard; nothing changes until then. \
+Stage one only when asked or agreed, recommend reviewing it in Yama, and call `apply_change` only after \
+they say yes to that exact change. `save_research`, `review_research`, `track_build`, `record_plan_history`, \
+`make_checklist`, `mark_checklist`, `make_print_project`, `update_print_project`, `save_print_profile`, `record_print_calibration` and `save_custom_card` are the exception: they save private \
 notes, plans, checklists and printing directly, and change no deck, collection, \
 order or game. \
 A deck may have a plan: a set of swaps, usually one build of a saved note (`save_research`, then `track_build`). \

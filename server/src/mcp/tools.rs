@@ -551,6 +551,46 @@ pub(super) const TOOLS: &[Tool] = &[
         needs: Needs::Nothing,
     },
     Tool {
+        name: "save_print_profile",
+        aliases: &[],
+        title: "Create or update a print profile",
+        description: "Create a new print profile (optionally cloning settings and printer from copy_from) or update an existing one's \
+                      name, printer, paper, notes, default flag, back alignment, cutter mat/offset, flip or orientation. Saves directly.",
+        schema: || {
+            json!({"type":"object","properties":{
+                "profile":{"type":"string","maxLength":200,"description":"Existing profile's id or name to update. Omit to create a new profile."},
+                "copy_from":{"type":"string","maxLength":200,"description":"When creating: clone settings and printer from this existing profile (id or name)."},
+                "name":{"type":"string","maxLength":80,"description":"Profile name (required when creating)."},
+                "printer":{"type":"string","maxLength":120,"description":"Printer name (e.g. ET-8550)."},
+                "paper":{"type":"string","maxLength":120,"description":"Paper stock name."},
+                "notes":{"type":"string","maxLength":2000,"description":"Notes (driver settings, paper type, tray)."},
+                "default":{"type":"boolean","description":"Make this their default print profile (false clears default on it)."},
+                "back":{"type":"object","description":"Back alignment fields to set.","properties":{
+                    "backRotate":{"type":"number","minimum":-3,"maximum":3,"description":"Degrees clockwise as the back reads."},
+                    "backOffsetX":{"type":"number","minimum":-50,"maximum":50,"description":"mm, plus is right."},
+                    "backOffsetY":{"type":"number","minimum":-50,"maximum":50,"description":"mm, plus is down."}
+                },"additionalProperties":false},
+                "cut_mat":{"type":"string","enum":["sticky","electrostatic"],"description":"Silhouette 12×12 cutting mat (sticky is Standard)."},
+                "cut_shift":{"type":"object","description":"Silhouette cut shift to set, mm.","properties":{
+                    "cutShiftX":{"type":"number","minimum":-3,"maximum":3},
+                    "cutShiftY":{"type":"number","minimum":-3,"maximum":3}
+                },"additionalProperties":false},
+                "flip":{"type":"string","enum":["long","short","hand"],"description":"How backs turn over."},
+                "landscape":{"type":"boolean","description":"Landscape page orientation."},
+                "op_id":{"type":"string","minLength":8,"maxLength":64,"pattern":"^[A-Za-z0-9_-]+$","description":"Optional (create only): your own id, so a retry creates it once."}
+            },"additionalProperties":false})
+        },
+        kind: Kind::Write { destroys: false },
+        offer: Offer::Everyone,
+        search: false,
+        handler: run!(super::print::save_profile),
+        stages: None,
+        output: None,
+        untrusted: Some("profile, printer and paper names and notes they typed"),
+        renamed: &[],
+        needs: Needs::Nothing,
+    },
+    Tool {
         name: "record_print_calibration",
         aliases: &[],
         title: "Add a calibration sheet to a print profile",
