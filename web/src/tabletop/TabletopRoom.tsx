@@ -24,6 +24,7 @@ import {
   roomInviteUrl,
   saveRoomSession,
   tabletopWsUrl,
+  terminalWsCloseError,
   type LibraryMutationAction,
 } from "./session";
 import {
@@ -404,9 +405,9 @@ export function TabletopRoom() {
         });
       };
 
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         if (!alive) return;
-        rtc.resetPeers();
+        clearTimeout(retryTimer);
         clearPendingAssists();
         for (const seatIdx of getSourceTracker().resetAll()) {
           cancelSeatScans(seatIdx);
@@ -414,6 +415,15 @@ export function TabletopRoom() {
         setScanning(false);
         remoteStreamsRef.current = {};
         setRemoteStreams({});
+        const terminalErr = terminalWsCloseError(ev.code, ev.reason);
+        if (terminalErr) {
+          alive = false;
+          stopAllLocalMedia();
+          rtc.close();
+          setLoadError(terminalErr);
+          return;
+        }
+        rtc.resetPeers();
         setWsStatus("reconnecting");
         retryTimer = setTimeout(connect, retryMs);
         retryMs = Math.min(8000, Math.round(retryMs * 1.6));
@@ -1006,6 +1016,20 @@ export function TabletopRoom() {
                       >
                         GY
                       </Button>
+                      <Button
+                        size="small"
+                        onClick={() => sendWs({ type: "move_card", instance_id: inst.id, from: "hand", to: "exile" })}
+                      >
+                        Exile
+                      </Button>
+                      {room.format === "commander" && mySeatView.commander_names.includes(inst.card.name) && (
+                        <Button
+                          size="small"
+                          onClick={() => sendWs({ type: "move_card", instance_id: inst.id, from: "hand", to: "command" })}
+                        >
+                          Cmd
+                        </Button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -1121,6 +1145,7 @@ export function TabletopRoom() {
           title={`${activeSeatObj.name}: ${zoneDialog.zone}`}
           zone={zoneDialog.zone}
           isMine={zoneDialog.seat === mySeat}
+          commanderNames={room.format === "commander" ? activeSeatObj.commander_names : undefined}
           cards={zoneDialogCards}
           librarySearchQuery={libraryQuery}
           onLibrarySearch={(q) => {

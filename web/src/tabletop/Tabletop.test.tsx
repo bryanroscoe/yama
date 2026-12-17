@@ -2,9 +2,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
-import { applyLibraryMutationToCache, parseInviteInput, phoneCameraUrl, roomInviteUrl, tabletopWsUrl } from "./session";
+import { applyLibraryMutationToCache, parseInviteInput, phoneCameraUrl, roomInviteUrl, tabletopWsUrl, terminalWsCloseError } from "./session";
 import { TabletopHome } from "./TabletopHome";
 import { SeatTile } from "./SeatTile";
+import { ZoneDialog } from "./TabletopDialogs";
 import { CardReader } from "./CardReader";
 import type { SeatView } from "./types";
 
@@ -286,5 +287,132 @@ describe("Tabletop UI and session links", () => {
     expect(reset.cache.peekCards).toEqual([]);
     expect(reset.cache.query).toBe("");
     expect(reset.refreshSearch).toBeNull();
+  });
+
+  it("exposes Exile, Hand, and Cmd zone moves and treats code 4000 WS closes as terminal", () => {
+    const commanderCard = {
+      oracle_id: "o-cmd",
+      name: "Atraxa, Praetors' Voice",
+      mana_cost: "{G}{W}{U}{B}",
+      cmc: 4,
+      type_line: "Legendary Creature — Phyrexian Angel Horror",
+      oracle_text: "Flying, vigilance, deathtouch, lifelink",
+      colors: "BGWU",
+      color_identity: "BGWU",
+      power: "4",
+      toughness: "4",
+      loyalty: null,
+      layout: "normal",
+      image_normal: null,
+      image_small: null,
+      image_art_crop: null,
+      back_image_normal: null,
+      artist: null,
+    };
+
+    const bfSeat: SeatView = {
+      seat: 0,
+      claimed: true,
+      name: "Alice",
+      mode: "digital",
+      life: 40,
+      poison: 0,
+      commander_tax: 0,
+      commander_damage: {},
+      eliminated: false,
+      camera_rotated: false,
+      markers: [],
+      commander_names: ["Atraxa, Praetors' Voice"],
+      color_identity: "WUBG",
+      has_deck: true,
+      library_count: 90,
+      hand_count: 7,
+      top_revealed: false,
+      command_zone: [],
+      battlefield: [
+        {
+          id: 55,
+          card: commanderCard,
+          is_token: false,
+          x: 0.5,
+          y: 0.5,
+          tapped: false,
+          face_down: false,
+          hidden: false,
+          transformed: false,
+          counters: 0,
+          note: null,
+        },
+      ],
+      graveyard: [],
+      exile: [],
+      mulligans: 0,
+      phone_camera_connected: false,
+    };
+
+    const bfHtml = renderWithRouter(
+      <SeatTile
+        seat={bfSeat}
+        isCommander
+        isMine
+        isActive
+        canClaim={false}
+        hasAudio={false}
+        audioStream={undefined}
+        videoStream={undefined}
+        isMuted={false}
+        spotlightQuad={null}
+        ping={undefined}
+        onToggleMute={() => {}}
+        onClaim={() => {}}
+        onLifeDelta={() => {}}
+        onCounterDelta={() => {}}
+        onVideoClick={() => {}}
+        onOpenPhoneQr={() => {}}
+        onToggleWebcam={() => {}}
+        webcamOn={false}
+        onToggleRotate={() => {}}
+        onToggleMode={() => {}}
+        onOpenDeckPicker={() => {}}
+        onRemoveMarker={() => {}}
+        onSelectCard={() => {}}
+        onTapCard={() => {}}
+        onCardCounter={() => {}}
+        onMoveCard={() => {}}
+        onFlipCard={() => {}}
+        onDraw={() => {}}
+        onUntapAll={() => {}}
+        onOpenZone={() => {}}
+        onOpenTokenDialog={() => {}}
+      />,
+    );
+    expect(bfHtml).toContain("Exile Atraxa, Praetors&#x27; Voice");
+    expect(bfHtml).toContain("Move Atraxa, Praetors&#x27; Voice to command zone");
+    expect(bfHtml).toContain("Return Atraxa, Praetors&#x27; Voice to hand");
+
+    const gyHtml = renderWithRouter(
+      <ZoneDialog
+        open
+        title="Alice: graveyard"
+        zone="graveyard"
+        isMine
+        commanderNames={["Atraxa, Praetors' Voice"]}
+        cards={[{ id: 55, card: commanderCard, is_token: false }]}
+        librarySearchQuery=""
+        onLibrarySearch={() => {}}
+        onPeekTop={() => {}}
+        onShuffle={() => {}}
+        onSelectCard={() => {}}
+        onMoveCard={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(gyHtml).toContain("Exile");
+    expect(gyHtml).toContain("Cmd");
+    expect(gyHtml).toContain("Bottom");
+
+    expect(terminalWsCloseError(4000, "room expired")).toContain("expired");
+    expect(terminalWsCloseError(4000, "session ended")).toContain("ended");
+    expect(terminalWsCloseError(1006, "")).toBeNull();
   });
 });

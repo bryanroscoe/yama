@@ -134,6 +134,15 @@ export function tabletopWsUrl(
   return `${proto}//${base.host}/api/tabletop/${encodeURIComponent(roomId)}/ws?${qs.toString()}`;
 }
 
+export function terminalWsCloseError(code: number, reason?: string): string | null {
+  if (code >= 4000 && code < 4100) {
+    return reason?.trim() === "room expired"
+      ? "This Tabletop room expired due to inactivity."
+      : "This Tabletop room has ended.";
+  }
+  return null;
+}
+
 export interface LibraryViewCache {
   peekCards: CardInstance[];
   libraryCards: CardInstance[];

@@ -241,6 +241,7 @@ export function ZoneDialog({
   title,
   zone,
   isMine,
+  commanderNames,
   cards,
   librarySearchQuery,
   onLibrarySearch,
@@ -254,6 +255,7 @@ export function ZoneDialog({
   title: string;
   zone: "graveyard" | "exile" | "library";
   isMine: boolean;
+  commanderNames?: string[];
   cards: CardInstance[];
   librarySearchQuery: string;
   onLibrarySearch: (q: string) => void;
@@ -294,8 +296,20 @@ export function ZoneDialog({
                 <div className="tt-row">
                   <Button size="small" onClick={() => onMoveCard(inst.id, zone, "battlefield")}>Play</Button>
                   <Button size="small" onClick={() => onMoveCard(inst.id, zone, "hand")}>Hand</Button>
+                  {zone !== "graveyard" && (
+                    <Button size="small" onClick={() => onMoveCard(inst.id, zone, "graveyard")}>GY</Button>
+                  )}
+                  {zone !== "exile" && (
+                    <Button size="small" onClick={() => onMoveCard(inst.id, zone, "exile")}>Exile</Button>
+                  )}
+                  {commanderNames?.includes(inst.card.name) && (
+                    <Button size="small" onClick={() => onMoveCard(inst.id, zone, "command")}>Cmd</Button>
+                  )}
                   {zone !== "library" && (
-                    <Button size="small" onClick={() => onMoveCard(inst.id, zone, "library", false)}>Top</Button>
+                    <>
+                      <Button size="small" onClick={() => onMoveCard(inst.id, zone, "library", false)}>Top</Button>
+                      <Button size="small" onClick={() => onMoveCard(inst.id, zone, "library", true)}>Bottom</Button>
+                    </>
                   )}
                 </div>
               )}

@@ -457,7 +457,12 @@ export function SeatTile({
                             {bf.card.back_image_normal && (
                               <Button size="small" aria-label={`Transform ${bf.card.name}`} onClick={() => onFlipCard(bf, "transformed")}>Flip</Button>
                             )}
+                            <Button size="small" aria-label={`Return ${bf.card.name} to hand`} onClick={() => onMoveCard(bf.id, "battlefield", "hand")}>Hand</Button>
                             <Button size="small" aria-label={`Move ${bf.card.name} to graveyard`} onClick={() => onMoveCard(bf.id, "battlefield", "graveyard")}>GY</Button>
+                            <Button size="small" aria-label={`Exile ${bf.card.name}`} onClick={() => onMoveCard(bf.id, "battlefield", "exile")}>Exile</Button>
+                            {isCommander && seat.commander_names.includes(bf.card.name) && (
+                              <Button size="small" aria-label={`Move ${bf.card.name} to command zone`} onClick={() => onMoveCard(bf.id, "battlefield", "command")}>Cmd</Button>
+                            )}
                           </>
                         )}
                       </div>
