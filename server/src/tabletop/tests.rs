@@ -843,7 +843,8 @@ async fn replaced_phone_camera_receives_camera_stopped_and_close_code_4000() {
     {
         let rooms = hub.rooms.lock().unwrap();
         let peers = &rooms.get(&id).unwrap().peers;
-        assert!(peers.iter().any(|p| p.peer_id == peer_b));
+        let active_cam = peers.iter().find(|p| p.peer_id == peer_b).expect("replacement camera registered");
+        assert!(!active_cam.has_video && active_cam.video_seq == 0, "camera must wait for confirmed media_state before advertising video");
         assert!(!peers.iter().any(|p| p.peer_id == peer_a));
     }
 

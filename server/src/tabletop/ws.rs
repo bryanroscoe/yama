@@ -353,22 +353,14 @@ pub async fn run_socket(
                             let peer_id = format!("p{}", room.next_peer_num);
                             room.next_peer_num += 1;
 
-                            let initial_has_video = matches!(role, PeerRole::Camera { .. });
-                            let video_seq = if initial_has_video {
-                                let seq = room.next_video_seq;
-                                room.next_video_seq += 1;
-                                seq
-                            } else {
-                                0
-                            };
                             room.peers.push(PeerConn {
                                 peer_id: peer_id.clone(),
                                 user_id: user_id.clone(),
                                 display_name: display_name.clone(),
                                 role: role.clone(),
-                                has_video: initial_has_video,
+                                has_video: false,
                                 has_audio: false,
-                                video_seq,
+                                video_seq: 0,
                                 tx: tx.clone(),
                             });
 
