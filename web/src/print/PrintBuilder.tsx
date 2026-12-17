@@ -319,6 +319,7 @@ function Builder({ id }: { id: string }) {
   const page = Math.min(sheet, Math.max(0, pages.length - 1));
   const placed = pages[page] ?? [];
   const totalCopies = project.cards.reduce((n, c) => n + c.count, 0);
+  const dfcCopies = project.cards.reduce((n, c) => n + (c.backName ? c.count : 0), 0);
   const portraitPdf = turnedToPortrait(g, s);
   const sheetRatio = portraitPdf ? g.pageH / g.pageW : g.pageW / g.pageH;
   const guide = !g.problem ? feedGuide(g, s, `PAGE ${2 * Math.max(1, pages.length)}: ${feedWords(s)}`) : null;
@@ -530,6 +531,19 @@ function Builder({ id }: { id: string }) {
         {ed.save === "error" && (
           <div className="pp-banner">
             <ErrorText error={ed.saveError} retry={() => void ed.retrySave()} small />
+          </div>
+        )}
+        {s.dfcBacks === "beside" && dfcCopies > 0 && (
+          <div className="pp-banner">
+            <span className="small">
+              <StatusPill tone="warn">Split faces</StatusPill> {dfcCopies} double-faced {dfcCopies === 1 ? "card prints" : "cards print"} as 2 separate cards (front and back side by
+              side). Already printed fronts? Print their backs under Print → Backs only first, then switch.
+            </span>
+            <ActionBar>
+              <Button size="small" variant="primary" onClick={() => set((x) => ({ ...x, dfcBacks: "behind" }), "dfcBacks")}>
+                Print two-sided (1 card)
+              </Button>
+            </ActionBar>
           </div>
         )}
         {deckBusy === true && <Loading small>Adding the deck's cards and finding their pictures…</Loading>}

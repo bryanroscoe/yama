@@ -113,13 +113,70 @@ fn is_id(id: &str) -> bool {
     (8..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+const OP_KIND: &str = "print_profile.create";
+
+fn op_key(op_id: &str) -> String {
+    format!("print_profile:{op_id}")
+}
+
+/// Check if an MCP create `op_id` was already applied for `owner`. Returns `Ok(Some(profile))`
+/// (the current stored row, or the recorded snapshot if deleted) when `request_hash` matches,
+/// or `Conflict` if reused for a different call.
+pub async fn check_op_receipt(pool: &SqlitePool, owner: &str, id: &str, op_id: &str, request_hash: &str) -> AppResult<Option<Value>> {
+    let key = op_key(op_id);
+    let done: Option<(String, String)> = sqlx::query_as("SELECT kind, payload FROM applied_ops WHERE owner_id = ? AND op_id = ?")
+        .bind(owner)
+        .bind(&key)
+        .fetch_optional(pool)
+        .await?;
+    let Some((kind, payload)) = done else { return Ok(None) };
+    let rec: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
+    if kind != OP_KIND || rec["hash"].as_str() != Some(request_hash) {
+        return Err(AppError::Conflict("That op_id was already used for a different print profile.".into()));
+    }
+    let current: Option<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?")))
+        .bind(id)
+        .bind(owner)
+        .fetch_optional(pool)
+        .await?;
+    Ok(Some(current.map(|r| r.to_json()).unwrap_or_else(|| rec["saved"].clone())))
+}
+
 /// Make or replace a profile (its id is the client's). Making one the default takes that from any other.
 pub async fn put(pool: &SqlitePool, owner: &str, id: &str, p: &Profile) -> AppResult<Value> {
+    put_with_op(pool, owner, id, p, None, "").await.map(|(saved, _)| saved)
+}
+
+/// Make or replace a profile with an optional idempotency receipt recorded in `applied_ops` inside
+/// the same transaction. Returns `(profile_json, replayed)`. Reusing `op_id` for a different
+/// `request_hash` returns `Conflict`; an identical retry returns the current stored profile (or the
+/// recorded snapshot if deleted) without overwriting later edits.
+pub async fn put_with_op(pool: &SqlitePool, owner: &str, id: &str, p: &Profile, op_id: Option<&str>, request_hash: &str) -> AppResult<(Value, bool)> {
     if !is_id(id) {
         return Err(bad("id: 8 to 64 letters, digits, - or _"));
     }
     let at = now();
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    if let Some(op) = op_id {
+        let key = op_key(op);
+        let done: Option<(String, String)> = sqlx::query_as("SELECT kind, payload FROM applied_ops WHERE owner_id = ? AND op_id = ?")
+            .bind(owner)
+            .bind(&key)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if let Some((kind, payload)) = done {
+            let rec: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
+            if kind != OP_KIND || rec["hash"].as_str() != Some(request_hash) {
+                return Err(AppError::Conflict("That op_id was already used for a different print profile.".into()));
+            }
+            let current: Option<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?")))
+                .bind(id)
+                .bind(owner)
+                .fetch_optional(&mut *tx)
+                .await?;
+            return Ok((current.map(|r| r.to_json()).unwrap_or_else(|| rec["saved"].clone()), true));
+        }
+    }
     let found: Option<(String,)> = sqlx::query_as("SELECT owner_id FROM print_profiles WHERE id = ?").bind(id).fetch_optional(&mut *tx).await?;
     match found {
         Some((o,)) if o != owner => return Err(AppError::NotFound("print profile")),
@@ -159,6 +216,80 @@ pub async fn put(pool: &SqlitePool, owner: &str, id: &str, p: &Profile) -> AppRe
     .execute(&mut *tx)
     .await?;
     let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
+    let saved = row.to_json();
+    if let Some(op) = op_id {
+        let key = op_key(op);
+        let payload = json!({"hash": request_hash, "saved": saved});
+        sqlx::query("INSERT INTO applied_ops (owner_id, op_id, device_id, kind, payload, applied_at) VALUES (?, ?, NULL, ?, ?, ?)")
+            .bind(owner)
+            .bind(&key)
+            .bind(OP_KIND)
+            .bind(payload.to_string())
+            .bind(&at)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok((saved, false))
+}
+
+/// Partial updates to apply atomically to an existing profile inside `BEGIN IMMEDIATE`.
+pub struct ProfilePatch {
+    pub name: Option<String>,
+    pub printer: Option<String>,
+    pub paper: Option<String>,
+    pub notes: Option<String>,
+    pub default: Option<bool>,
+    pub settings: Map<String, Value>,
+}
+
+/// Read, merge and update an existing profile inside one `BEGIN IMMEDIATE` transaction so
+/// concurrent saves (such as `record_print_calibration`) are never overwritten by a stale read.
+pub async fn patch(pool: &SqlitePool, owner: &str, id: &str, p: &ProfilePatch) -> AppResult<Value> {
+    if !is_id(id) {
+        return Err(bad("id: 8 to 64 letters, digits, - or _"));
+    }
+    let at = now();
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let current: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?")))
+        .bind(id)
+        .bind(owner)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AppError::NotFound("print profile"))?;
+    let mut settings = serde_json::from_str::<Value>(&current.settings).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    for (k, v) in &p.settings {
+        settings.insert(k.clone(), v.clone());
+    }
+    settings.remove("profileId");
+    let merged = Profile::from_json(&json!({
+        "name": p.name.as_deref().unwrap_or(&current.name),
+        "printer": p.printer.as_deref().unwrap_or(&current.printer),
+        "paper": p.paper.as_deref().unwrap_or(&current.paper),
+        "notes": p.notes.as_deref().unwrap_or(&current.notes),
+        "default": p.default.unwrap_or(current.is_default),
+        "settings": Value::Object(settings),
+    }))?;
+    if merged.default {
+        sqlx::query("UPDATE print_profiles SET is_default = 0 WHERE owner_id = ? AND id != ?").bind(owner).bind(id).execute(&mut *tx).await?;
+    }
+    sqlx::query("UPDATE print_profiles SET name = ?, settings = ?, printer = ?, paper = ?, notes = ?, is_default = ?, updated_at = ? WHERE id = ? AND owner_id = ?")
+        .bind(&merged.name)
+        .bind(merged.settings.to_string())
+        .bind(&merged.printer)
+        .bind(&merged.paper)
+        .bind(&merged.notes)
+        .bind(merged.default)
+        .bind(&at)
+        .bind(id)
+        .bind(owner)
+        .execute(&mut *tx)
+        .await?;
+    let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?")))
+        .bind(id)
+        .bind(owner)
+        .fetch_one(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(row.to_json())
 }

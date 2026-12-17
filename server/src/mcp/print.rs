@@ -198,6 +198,30 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
         }
     );
     let _ = writeln!(out, "{}", sheet_words(s, &cards));
+    let flip = match s["flip"].as_str().unwrap_or("long") {
+        "hand" => "turned over by hand",
+        "short" => "duplex, short edge",
+        _ => "duplex, long edge",
+    };
+    let num = |k: &str| s[k].as_f64().unwrap_or(0.0);
+    let _ = write!(
+        out,
+        "Layout: {}, {flip}; back alignment: turn {}°, right {} mm, down {} mm",
+        if s["landscape"] == true { "landscape" } else { "portrait" },
+        num("backRotate"),
+        num("backOffsetX"),
+        num("backOffsetY"),
+    );
+    if matches!(s["registration"].as_str(), Some("scm" | "silhouette")) {
+        let mat = if s["cutMat"].as_str() == Some("electrostatic") { "Electrostatic 12×12 mat" } else { "Standard 12×12 mat" };
+        let (cx, cy) = (num("cutShiftX"), num("cutShiftY"));
+        if cx != 0.0 || cy != 0.0 {
+            let _ = write!(out, "; cutter: {mat}, cut offset right {} mm, down {} mm", signed(cx, 2), signed(cy, 2));
+        } else {
+            let _ = write!(out, "; cutter: {mat}");
+        }
+    }
+    out.push_str(".\n");
     let mut tiers = [0usize; 5];
     let mut missing: Vec<String> = Vec::new();
     let mut low: Vec<String> = Vec::new();
@@ -222,7 +246,7 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
     if !low.is_empty() {
         let _ = writeln!(out, "Low resolution (upscaled when printed): {}.", low.join(", "));
     }
-    let back = if doc["back"].is_object() { picture(&doc["back"]) } else { "none (fronts only)".into() };
+    let back = card_back_words(&doc);
     let _ = writeln!(out, "Card back: {back}.\nCards:");
     for c in cards.iter().take(SHOW_LINES) {
         let _ = write!(out, "- {} {}: {}", c["count"], c["name"].as_str().unwrap_or(""), picture(&c["front"]));
@@ -252,6 +276,22 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
         }
     }
     Ok(out)
+}
+
+/// How a project's common card back is described: its picture, or whether card-specific backs still print.
+fn card_back_words(doc: &Value) -> String {
+    if doc["back"].is_object() {
+        return picture(&doc["back"]);
+    }
+    let sheet = print::sheet(&doc["settings"]);
+    let has_card_backs = doc["cards"].as_array().into_iter().flatten().any(|c| {
+        if c["backName"].is_string() {
+            !sheet.dfc_beside
+        } else {
+            c["back"].is_object()
+        }
+    });
+    if has_card_backs { "none (only card-specific backs print)".into() } else { "none (fronts only)".into() }
 }
 
 /// The sheet's grid and how this project's cards fill it, for adding cards that fill the last sheet.
@@ -585,7 +625,7 @@ pub(super) async fn make(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let _ = write!(
         out,
         "Card back: {}. They check pictures, holo stamps (looked at when the page opens), the layout and print at {}: the PDF is made in their browser. Mark it done with update_print_project.",
-        if back.is_null() { "none (fronts only)".to_string() } else { picture(&doc["back"]) },
+        card_back_words(&doc),
         page(&id)
     );
     Ok(out)
@@ -810,7 +850,7 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
 async fn profile_id(pool: &SqlitePool, owner: &str, wanted: Option<&str>) -> AppResult<String> {
     let rows: Vec<(String, String, bool)> = sqlx::query_as(
         "SELECT id, name, is_default FROM print_profiles WHERE owner_id = ?1 AND (?2 IS NULL OR id = ?2 OR lower(name) = lower(?2) OR instr(lower(name), lower(?2)) > 0)
-         ORDER BY id = ?2 DESC, lower(name) = lower(?2) DESC, is_default DESC, name LIMIT 50",
+         ORDER BY id = ?2 DESC, lower(name) = lower(?2) DESC, is_default DESC, name, id LIMIT 50",
     )
     .bind(owner)
     .bind(wanted)
@@ -819,13 +859,24 @@ async fn profile_id(pool: &SqlitePool, owner: &str, wanted: Option<&str>) -> App
     let Some(wanted) = wanted else {
         return rows.iter().find(|r| r.2).map(|r| r.0.clone()).ok_or_else(|| AppError::bad("They have no default print profile: give profile (get_print_profiles lists them)."));
     };
-    match rows.as_slice() {
-        [] => Err(AppError::NotFound("print profile")),
-        [(id, _, _), ..] if id == wanted => Ok(id.clone()),
-        [(id, _, _)] => Ok(id.clone()),
-        [(id, name, _), ..] if name.eq_ignore_ascii_case(wanted) => Ok(id.clone()),
-        many => Err(AppError::bad(format!("Several print profiles match \"{wanted}\": {}. Say which.", many.iter().map(|r| r.1.as_str()).collect::<Vec<_>>().join(", ")))),
+    if let Some((id, _, _)) = rows.iter().find(|r| r.0 == wanted) {
+        return Ok(id.clone());
     }
+    if rows.is_empty() {
+        return Err(AppError::NotFound("print profile"));
+    }
+    if rows.len() == 1 {
+        return Ok(rows[0].0.clone());
+    }
+    let exact: Vec<&(String, String, bool)> = rows.iter().filter(|r| r.1.eq_ignore_ascii_case(wanted)).collect();
+    if exact.len() == 1 {
+        return Ok(exact[0].0.clone());
+    }
+    let list = if exact.len() > 1 { exact } else { rows.iter().collect() };
+    Err(AppError::bad(format!(
+        "Several print profiles match \"{wanted}\": {}. Say which by id.",
+        list.iter().map(|r| format!("\"{}\" (id {})", r.1, r.0)).collect::<Vec<_>>().join(", ")
+    )))
 }
 
 const BACK_KEYS: [&str; 3] = ["backRotate", "backOffsetX", "backOffsetY"];
@@ -905,15 +956,21 @@ fn profile_words(p: &Value, full: bool) -> String {
         num("backOffsetY"),
         if s["calibrationCorrected"] == false { "raw (corrections off)" } else { "with the corrections" },
     );
-    if matches!(s["registration"].as_str(), Some("scm" | "silhouette")) {
+    let (cx, cy) = (num("cutShiftX"), num("cutShiftY"));
+    if matches!(s["registration"].as_str(), Some("scm" | "silhouette")) || s["cutMat"].as_str() == Some("electrostatic") || cx != 0.0 || cy != 0.0 {
         let mat = if s["cutMat"].as_str() == Some("electrostatic") { "Electrostatic 12×12 mat" } else { "Standard 12×12 mat" };
-        let (cx, cy) = (num("cutShiftX"), num("cutShiftY"));
         if cx != 0.0 || cy != 0.0 {
             let _ = write!(out, " Cutter: {mat}, cut offset right {} mm, down {} mm.", signed(cx, 2), signed(cy, 2));
         } else {
             let _ = write!(out, " Cutter: {mat}.");
         }
     }
+    let dfc_backs = if s["dfcBacks"].as_str() == Some("beside") {
+        "split into 2 cards (beside front)"
+    } else {
+        "two-sided (behind front)"
+    };
+    let _ = write!(out, " Double-faced cards: {dfc_backs}.");
     let log: Vec<Value> = p["calibration_log"].as_array().cloned().unwrap_or_default();
     if log.is_empty() {
         out.push_str(" Calibration log: empty.\n");
@@ -987,6 +1044,182 @@ pub(super) async fn profiles(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     }
     out.push_str("Give profile for each calibration sheet in its log and their notes.");
     Ok(out)
+}
+
+/// Optional text field on `save_print_profile`: absent/null keeps the current value, `""` clears it.
+fn opt_patch_text(args: &Value, key: &str, max: usize, keep_newlines: bool) -> AppResult<Option<String>> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed.chars().count() > max {
+                return Err(AppError::bad(format!("{key} is too long: at most {max} characters")));
+            }
+            let cleaned: String = if keep_newlines {
+                trimmed.chars().filter(|c| *c == '\n' || !c.is_control()).collect()
+            } else {
+                trimmed.chars().filter(|c| !c.is_control()).collect()
+            };
+            Ok(Some(cleaned))
+        }
+        Some(_) => Err(AppError::bad(format!("{key} must be text"))),
+    }
+}
+
+/// Patch a numeric sub-object (`back` or `cut_shift`) into `settings`, validating keys and bounds.
+fn patch_numbers(args: &Value, key: &str, allowed: &[(&str, f64)], settings: &mut serde_json::Map<String, Value>) -> AppResult<()> {
+    let Some(v) = args.get(key).filter(|v| !v.is_null()) else { return Ok(()) };
+    let o = v.as_object().ok_or_else(|| AppError::bad(format!("{key} must be an object")))?;
+    for (k, val) in o {
+        let Some(&(_, limit)) = allowed.iter().find(|(name, _)| *name == k.as_str()) else {
+            return Err(AppError::bad(format!("{key}.{k}: unknown field")));
+        };
+        let n = val.as_f64().filter(|n| n.is_finite() && n.abs() <= limit).ok_or_else(|| AppError::bad(format!("{key}.{k}: a number from -{limit} to {limit}")))?;
+        settings.insert(k.clone(), json!(if n == 0.0 { 0.0 } else { n }));
+    }
+    Ok(())
+}
+
+/// `save_print_profile`: create a new print profile (optionally cloning an existing one's settings)
+/// or update an existing one's metadata, back alignment, cutter mat/offset, or flip/orientation.
+pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> {
+    let Ctx { st, user, .. } = c;
+    let pool = &st.pool;
+    let target = arg::opt_text(args, "profile", 200)?;
+    let copy_from = arg::opt_text(args, "copy_from", 200)?;
+    if target.is_some() && copy_from.is_some() {
+        return Err(AppError::bad("Give profile (to update) or copy_from (to clone into a new profile), not both."));
+    }
+    let op = arg::opt_text(args, "op_id", 64)?;
+    if let Some(op) = op {
+        if target.is_some() {
+            return Err(AppError::bad("Give op_id only when creating a new profile (omit profile)."));
+        }
+        if op.len() < 8 || !op.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-') {
+            return Err(AppError::bad("op_id: 8 to 64 letters, digits, - or _"));
+        }
+    }
+
+    // Parse and validate every field up front so malformed calls never replay an earlier op_id.
+    let name_arg = match args.get("name") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if s.trim().is_empty() => return Err(AppError::bad("A profile needs a name.")),
+        _ => arg::opt_text(args, "name", 80)?.map(String::from),
+    };
+    let printer_arg = opt_patch_text(args, "printer", 120, false)?;
+    let paper_arg = opt_patch_text(args, "paper", 120, false)?;
+    let notes_arg = opt_patch_text(args, "notes", 2000, true)?;
+    let default_arg = match args.get("default") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(_) => return Err(AppError::bad("default must be true or false")),
+    };
+    let mut patch_settings = serde_json::Map::new();
+    patch_numbers(args, "back", &[("backRotate", 3.0), ("backOffsetX", 50.0), ("backOffsetY", 50.0)], &mut patch_settings)?;
+    patch_numbers(args, "cut_shift", &[("cutShiftX", 3.0), ("cutShiftY", 3.0)], &mut patch_settings)?;
+    if let Some(mat) = arg::opt_text(args, "cut_mat", 20)? {
+        if !matches!(mat, "sticky" | "electrostatic") {
+            return Err(AppError::bad("cut_mat: sticky or electrostatic"));
+        }
+        patch_settings.insert("cutMat".into(), json!(mat));
+    }
+    if let Some(flip) = arg::opt_text(args, "flip", 20)? {
+        if !matches!(flip, "long" | "short" | "hand") {
+            return Err(AppError::bad("flip: long, short or hand"));
+        }
+        patch_settings.insert("flip".into(), json!(flip));
+    }
+    match args.get("landscape") {
+        None | Some(Value::Null) => {}
+        Some(Value::Bool(b)) => {
+            patch_settings.insert("landscape".into(), json!(*b));
+        }
+        Some(_) => return Err(AppError::bad("landscape must be true or false")),
+    }
+
+    if target.is_some()
+        && name_arg.is_none()
+        && printer_arg.is_none()
+        && paper_arg.is_none()
+        && notes_arg.is_none()
+        && default_arg.is_none()
+        && patch_settings.is_empty()
+    {
+        return Err(AppError::bad("Give at least one field to change (name, printer, paper, notes, default, back, cut_mat, cut_shift, flip or landscape)."));
+    }
+
+    if let Some(wanted) = target {
+        let id = profile_id(pool, &user.id, Some(wanted)).await?;
+        st.limits.print_saves.check_user(user)?;
+        let saved = print::profiles::patch(
+            pool,
+            &user.id,
+            &id,
+            &print::profiles::ProfilePatch { name: name_arg, printer: printer_arg, paper: paper_arg, notes: notes_arg, default: default_arg, settings: patch_settings },
+        )
+        .await?;
+        return Ok(format!(
+            "Updated print profile \"{}\". A project keeps its own copy of the settings until the profile is applied to it in Yama's print page.\n{}",
+            saved["name"].as_str().unwrap_or(""),
+            profile_words(&saved, false).trim_start_matches("- ")
+        ));
+    }
+
+    let new_name = name_arg.ok_or_else(|| AppError::bad("A new print profile needs a name."))?;
+    // 32 chars total ("mcp-" + 28 hex), matching `profileId` length limits in profiles.rs and types.ts.
+    let id = match op {
+        Some(op) => format!("mcp-{}", &crate::util::sha256_hex(&format!("{}\n{op}", user.id))[..28]),
+        None => uuid::Uuid::new_v4().simple().to_string(),
+    };
+    let request_hash = crate::util::sha256_hex(&json!({"id": id, "args": args}).to_string());
+    // Check completed creation receipts before resolving mutable clone dependencies (`copy_from`),
+    // so retrying an identical op_id still replays even if the source profile was renamed or deleted.
+    if let Some(op) = op
+        && let Some(saved) = print::profiles::check_op_receipt(pool, &user.id, &id, op, &request_hash).await?
+    {
+        return Ok(format!(
+            "Already created print profile \"{}\" for this op_id.\n{}",
+            saved["name"].as_str().unwrap_or(""),
+            profile_words(&saved, false).trim_start_matches("- ")
+        ));
+    }
+    let (mut printer, mut settings) = if let Some(src_wanted) = copy_from {
+        let all = print::profiles::list(pool, &user.id).await?;
+        let src_id = profile_id(pool, &user.id, Some(src_wanted)).await?;
+        let src = all.iter().find(|p| p["id"].as_str() == Some(&src_id)).ok_or(AppError::NotFound("print profile"))?;
+        (src["printer"].as_str().unwrap_or("").to_string(), src["settings"].as_object().cloned().unwrap_or_default())
+    } else {
+        (String::new(), serde_json::Map::new())
+    };
+    if let Some(v) = printer_arg {
+        printer = v;
+    }
+    for (k, v) in patch_settings {
+        settings.insert(k, v);
+    }
+
+    st.limits.print_saves.check_user(user)?;
+    let profile = print::profiles::Profile::from_json(&json!({
+        "name": new_name,
+        "printer": printer,
+        "paper": paper_arg.unwrap_or_default(),
+        "notes": notes_arg.unwrap_or_default(),
+        "default": default_arg.unwrap_or(false),
+        "settings": Value::Object(settings),
+    }))?;
+    let (saved, replayed) = print::profiles::put_with_op(pool, &user.id, &id, &profile, op, &request_hash).await?;
+    if replayed {
+        return Ok(format!(
+            "Already created print profile \"{}\" for this op_id.\n{}",
+            saved["name"].as_str().unwrap_or(""),
+            profile_words(&saved, false).trim_start_matches("- ")
+        ));
+    }
+    Ok(format!(
+        "Created print profile \"{}\". A project keeps its own copy of the settings until the profile is applied to it in Yama's print page.\n{}",
+        saved["name"].as_str().unwrap_or(""),
+        profile_words(&saved, false).trim_start_matches("- ")
+    ))
 }
 
 /// `record_print_calibration`: adds a calibration sheet to a profile's log and, when asked, sets
@@ -1255,6 +1488,7 @@ mod tests {
         assert!(!err && list.contains("SECRET Epson") && list.contains("(default)") && list.contains("letter portrait, turned over by hand"), "{list}");
         assert!(list.contains("Turn the backs 0.2°, Backs right 0 mm, Backs down 0 mm") && list.contains("Calibration log: empty"), "{list}");
         assert!(list.contains("Cutter: Electrostatic 12×12 mat, cut offset right +0.25 mm, down -0.50 mm."), "{list}");
+        assert!(list.contains("Double-faced cards: two-sided (behind front)."), "{list}");
 
         // Card Maker's four sheets: a retry with the same op_id adds a sheet once.
         let sheets = [sheet("2026-12-13", 0.35976888104623544, -0.25, -0.325), sheet("2026-12-14", 0.3429539901067711, 0.23253689282152962, -1.3625368928215296), sheet("2026-12-14", 0.222106696048238, 0.16450894332069094, -1.4375), sheet("2026-12-14", 0.40117886843235184, -0.15247226614262044, -0.6503531808775173)];
@@ -1326,6 +1560,22 @@ mod tests {
         assert!(one.contains("1 best (1200 dpi)") && one.contains("1 low") && one.contains("has a holo stamp"), "{one}");
         assert!(one.contains("No picture yet: Insectile Aberration"), "{one}");
         assert!(one.contains("Low resolution (upscaled when printed): Delver of Secrets (300 dpi)"), "{one}");
+        assert!(one.contains("a double-faced card's back face prints behind its front"), "{one}");
+        assert!(one.contains("Card back: none (only card-specific backs print)."), "{one}");
+
+        let split_doc = json!({"cards": [
+            {"id": "b", "name": "Clearwater Pathway // Murkwater Pathway", "count": 1, "backName": "Murkwater Pathway", "front": null, "back": null}
+        ], "settings": {"dpi": 1200, "dfcBacks": "beside"}});
+        let (split_doc, split_copies) = crate::print::clean_doc(&split_doc).unwrap();
+        crate::print::save(&pool, &a, "proj-split-1", "Split pathway", &split_doc, split_copies, crate::print::Base::New, None).await.unwrap();
+        let (err, split_one) = call(&app, &a_key, "get_print_projects", json!({"project": "Split pathway"})).await;
+        assert!(!err && split_one.contains("a double-faced card's back face prints beside its front"), "{split_one}");
+        assert!(split_one.contains("Card back: none (fronts only)."), "{split_one}");
+
+        let split_profile = crate::print::profiles::Profile::from_json(&json!({"name": "Split profile", "settings": {"page": "letter", "dfcBacks": "beside"}})).unwrap();
+        crate::print::profiles::put(&pool, &a, "prof-split-1", &split_profile).await.unwrap();
+        let (err, prof_list) = call(&app, &a_key, "get_print_profiles", json!({})).await;
+        assert!(!err && prof_list.contains("Double-faced cards: split into 2 cards (beside front)."), "{prof_list}");
 
         let (err, done) = call(&app, &a_key, "update_print_project", json!({"project": "proj-secret-1", "status": "done"})).await;
         assert!(!err && done.contains("marked it done"), "{done}");
@@ -1681,6 +1931,132 @@ mod tests {
         let (err, _) = call(&app, &other, "add_to_print_project", add(4, "fill-0000005", json!({}))).await;
         assert!(err);
         assert_eq!(stored().await["cards"].as_array().map(Vec::len), Some(3));
+    }
+
+    #[tokio::test]
+    async fn saves_clones_and_updates_print_profiles_for_owner_only() {
+        let (app, pool) = app().await;
+        let (a, a_session) = power_user(&pool, "owner@example.com").await;
+        let (_, b_session) = power_user(&pool, "other@example.com").await;
+        let a_key = super::super::tests::key(&app, &a_session, Some("mcp")).await;
+        let b_key = super::super::tests::key(&app, &b_session, Some("mcp")).await;
+
+        // Seed a base profile with rich settings + a calibration sheet to confirm update preserves both.
+        let base = crate::print::profiles::Profile::from_json(&json!({
+            "name": "SECRET Base",
+            "printer": "ET-8550",
+            "paper": "Matte 250g",
+            "notes": "Rear tray",
+            "default": true,
+            "settings": {"page": "letter", "landscape": true, "flip": "hand", "dpi": 1200, "bleed": 1.5, "registration": "scm", "cutMat": "sticky", "backOffsetX": 0.2, "backOffsetY": -0.3}
+        }))
+        .unwrap();
+        crate::print::profiles::put(&pool, &a, "prof-base-01", &base).await.unwrap();
+        let (err, _) = call(&app, &a_key, "record_print_calibration", json!({"profile": "prof-base-01", "sheet": sheet("2026-12-16", 0.0, 0.2, -0.3), "op_id": "base-cal-001"})).await;
+        assert!(!err);
+
+        // Clone into a new thin glossy profile with adjusted back alignment and electrostatic mat; retry with same op_id does not overwrite.
+        let create_args = json!({
+            "copy_from": "SECRET Base",
+            "name": "ET-8550 · Thin glossy",
+            "paper": "Thin glossy photo paper",
+            "notes": "Line 1\nLine 2\u{0007}",
+            "back": {"backOffsetX": 1.6, "backOffsetY": -0.7, "backRotate": 0.0},
+            "cut_mat": "electrostatic",
+            "op_id": "thin-glossy-001"
+        });
+        let (err, created) = call(&app, &a_key, "save_print_profile", create_args.clone()).await;
+        assert!(!err && created.contains("Created print profile \"ET-8550 · Thin glossy\""), "{created}");
+        assert!(created.contains("printer \"ET-8550\"") && created.contains("paper \"Thin glossy photo paper\""), "{created}");
+        assert!(created.contains("Backs right 1.6 mm, Backs down -0.7 mm") && created.contains("Electrostatic 12×12 mat"), "{created}");
+
+        // The op_id-derived id is 32 chars so default_settings() attaches profileId when set as default.
+        let (new_id, new_notes): (String, String) = sqlx::query_as("SELECT id, notes FROM print_profiles WHERE owner_id = ? AND name = 'ET-8550 · Thin glossy'").bind(&a).fetch_one(&pool).await.unwrap();
+        assert_eq!(new_id.len(), 32, "{new_id}");
+        assert_eq!(new_notes, "Line 1\nLine 2");
+
+        // Update the new profile: set default + cut_shift, and confirm untouched cloned settings survive.
+        let (err, updated) = call(&app, &a_key, "save_print_profile", json!({"profile": "ET-8550 · Thin glossy", "default": true, "cut_shift": {"cutShiftX": 0.2, "cutShiftY": -0.1}})).await;
+        assert!(!err && updated.contains("Updated print profile \"ET-8550 · Thin glossy\"") && updated.contains("(default)") && updated.contains("cut offset right +0.20 mm, down -0.10 mm"), "{updated}");
+        let def = crate::print::profiles::default_settings(&pool, &a).await.unwrap().unwrap();
+        assert_eq!(def["profileId"], json!(new_id));
+
+        // Retry create with same op_id returns existing without clobbering later cut_shift/default edits;
+        // reusing op_id with different args is refused with Conflict.
+        let (err, replay) = call(&app, &a_key, "save_print_profile", create_args.clone()).await;
+        assert!(!err && replay.contains("Already created print profile") && replay.contains("cut offset right +0.20 mm"), "{replay}");
+        let (err, conflict) = call(&app, &a_key, "save_print_profile", json!({"name": "Different", "op_id": "thin-glossy-001"})).await;
+        assert!(err && conflict.contains("already used"), "{conflict}");
+
+        // Retrying create with copy_from + op_id still replays cleanly even after the clone source is renamed.
+        let (err, renamed_base) = call(&app, &a_key, "save_print_profile", json!({"profile": "prof-base-01", "name": "SECRET Base Renamed"})).await;
+        assert!(!err, "{renamed_base}");
+        let (err, replay_after_rename) = call(&app, &a_key, "save_print_profile", create_args).await;
+        assert!(!err && replay_after_rename.contains("Already created print profile") && replay_after_rename.contains("cut offset right +0.20 mm"), "{replay_after_rename}");
+
+        let (stored_settings,): (String,) = sqlx::query_as("SELECT settings FROM print_profiles WHERE id = ?").bind(&new_id).fetch_one(&pool).await.unwrap();
+        let stored_settings: Value = serde_json::from_str(&stored_settings).unwrap();
+        assert_eq!(stored_settings["landscape"], json!(true));
+        assert_eq!(stored_settings["flip"], json!("hand"));
+        assert_eq!(stored_settings["dpi"], json!(1200));
+        assert_eq!(stored_settings["bleed"], json!(1.5));
+        assert_eq!(stored_settings["cutMat"], json!("electrostatic"));
+        assert_eq!(stored_settings["backOffsetX"], json!(1.6));
+        assert_eq!(stored_settings["backOffsetY"], json!(-0.7));
+
+        // Clear printer/paper/notes with "" and toggle cut_mat back to canonical "sticky" and default off.
+        let (err, cleared) = call(&app, &a_key, "save_print_profile", json!({"profile": new_id, "printer": "", "paper": "", "notes": "", "cut_mat": "sticky", "default": false})).await;
+        assert!(!err && !cleared.contains("(default)") && cleared.contains("Standard 12×12 mat"), "{cleared}");
+        let (p_str, pa_str, n_str, s_str): (String, String, String, String) = sqlx::query_as("SELECT printer, paper, notes, settings FROM print_profiles WHERE id = ?").bind(&new_id).fetch_one(&pool).await.unwrap();
+        assert_eq!((p_str.as_str(), pa_str.as_str(), n_str.as_str()), ("", "", ""));
+        assert_eq!(serde_json::from_str::<Value>(&s_str).unwrap()["cutMat"], json!("sticky"));
+
+        // Updating the base profile preserves its calibration log.
+        let (err, base_up) = call(&app, &a_key, "save_print_profile", json!({"profile": "prof-base-01", "default": true, "notes": "Updated note"})).await;
+        assert!(!err && base_up.contains("(default)") && base_up.contains("Calibration log: 1 sheet"), "{base_up}");
+
+        // Fresh profile without copy_from still reports explicit electrostatic mat / cut shift.
+        let (err, fresh) = call(&app, &a_key, "save_print_profile", json!({"name": "Fresh ES", "cut_mat": "electrostatic", "flip": "hand", "landscape": true})).await;
+        assert!(!err && fresh.contains("Electrostatic 12×12 mat") && fresh.contains("letter landscape, turned over by hand"), "{fresh}");
+
+        // Duplicate exact names require disambiguation by id rather than silently picking one.
+        let (err, dup) = call(&app, &a_key, "save_print_profile", json!({"name": "Fresh ES"})).await;
+        assert!(!err, "{dup}");
+        let (err, ambig) = call(&app, &a_key, "save_print_profile", json!({"profile": "Fresh ES", "notes": "Which one?"})).await;
+        assert!(err && ambig.contains("Several print profiles match") && ambig.contains("(id "), "{ambig}");
+
+        // Project detail reports layout, back alignment and cutter mat.
+        let (doc, copies) = crate::print::clean_doc(&json!({
+            "cards": [{"id": "c1", "name": "Sol Ring", "count": 1, "front": null}],
+            "settings": {"landscape": true, "flip": "hand", "backRotate": 0.25, "backOffsetX": 1.6, "backOffsetY": -0.7, "registration": "scm", "cutMat": "electrostatic"}
+        }))
+        .unwrap();
+        crate::print::save(&pool, &a, "proj-layout-01", "Layout check", &doc, copies, crate::print::Base::New, None).await.unwrap();
+        let (err, proj_out) = call(&app, &a_key, "get_print_projects", json!({"project": "proj-layout-01"})).await;
+        assert!(!err && proj_out.contains("Layout: landscape, turned over by hand; back alignment: turn 0.25°, right 1.6 mm, down -0.7 mm; cutter: Electrostatic 12×12 mat."), "{proj_out}");
+
+        // Bad arguments rejected cleanly (including no-op update, blank name, unknown keys, non-canonical mat).
+        for bad_args in [
+            json!({}),
+            json!({"profile": "prof-base-01"}),
+            json!({"profile": "prof-base-01", "name": "   "}),
+            json!({"profile": "prof-base-01", "copy_from": "prof-base-01"}),
+            json!({"profile": "prof-base-01", "op_id": "bad-update-op"}),
+            json!({"name": "Bad back", "back": {"backRotate": 9.0}}),
+            json!({"name": "Bad back key", "back": {"extra": 1.0}}),
+            json!({"name": "Bad mat", "cut_mat": "standard"}),
+            json!({"name": "Bad shift", "cut_shift": {"cutShiftX": 9.0}}),
+            json!({"name": "Bad shift key", "cut_shift": {"extra": 1.0}}),
+        ] {
+            let (err, msg) = call(&app, &a_key, "save_print_profile", bad_args.clone()).await;
+            assert!(err, "expected error for {bad_args}: {msg}");
+        }
+
+        // Another account cannot update or clone A's profile.
+        let (err, msg) = call(&app, &b_key, "save_print_profile", json!({"profile": "prof-base-01", "name": "Stolen"})).await;
+        assert!(err && !msg.contains("SECRET"), "{msg}");
+        let (err, msg) = call(&app, &b_key, "save_print_profile", json!({"copy_from": "prof-base-01", "name": "Cloned"})).await;
+        assert!(err && !msg.contains("SECRET"), "{msg}");
     }
 
 }

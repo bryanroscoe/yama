@@ -27,7 +27,7 @@ import {
 } from "./layout";
 import { pt, rgb, type PdfOp, type PdfPage } from "./pdf";
 import { activeRegistrationLength, cutRadius, SCM_CLEAR_ZONE, scmAlphaBands, scmFor, scmReach } from "./silhouette";
-import { backOf, type ImageRef, type PrintProject, type PrintSettings } from "./types";
+import { backOf, type ImageRef, type PrintCard, type PrintProject, type PrintSettings } from "./types";
 
 /** How far a picture reaches past its card's cut on each side, mm. */
 export interface Extent {
@@ -71,20 +71,55 @@ export function imageKey(ref: ImageRef): string {
   return `upload:${ref.key}`;
 }
 
+/** Stable key for one placed copy on a sheet (unique across copies and faces). */
+export const placedKey = (pl: Pick<Placed, "card" | "copy" | "face">): string => `${pl.card.id}:${pl.copy}:${pl.face}`;
+
+/** A card's front face name: the front half of "A // B" on a double-faced card, else its full name. */
+export const frontFaceName = (card: Pick<PrintCard, "name" | "backName">): string =>
+  (card.backName && card.name.includes(" // ") ? card.name.split(" // ")[0]!.trim() : "") || card.name;
+
+/**
+ * One-time opposite-face back pairing for sheets whose fronts were already printed with
+ * `dfcBacks: "beside"` (each face printed in its own front slot):
+ * - `true`: every split double-faced slot prints its opposite face on the back (front face gets
+ *   `card.back`, back face gets `card.front`).
+ * - `ReadonlySet<string>`: only the placed slots whose `placedKey(pl)` is in the set print their
+ *   opposite face; unchecked slots keep the common card back.
+ */
+export type SplitBackPairing = boolean | ReadonlySet<string>;
+
+export interface SheetOptions {
+  /** One-time backs-only override: print the opposite face behind split double-faced slots without re-paginating. */
+  pairSplitBacks?: SplitBackPairing;
+}
+
+/** Whether a placed slot uses one-time opposite-face back printing (applies only to split DFC slots). */
+export function isPairedSplitBack(p: Pick<PrintProject, "settings">, pl: Placed, pairSplitBacks?: SplitBackPairing): boolean {
+  if (!pairSplitBacks || !backFaceBeside(pl.card, p.settings)) return false;
+  return pairSplitBacks === true || pairSplitBacks.has(placedKey(pl));
+}
+
 /**
  * The picture a placed copy prints on one side of the sheet. On the front: its face (a
- * double-faced card's back face, when that has a slot of its own). On the back: the card back
- * for a face printed beside the other, else the card's own back (backOf).
+ * double-faced card's back face, when that has a slot of its own). On the back: the opposite face
+ * when one-time `pairSplitBacks` pairs a split double-faced slot, the card back for an unpaired
+ * split face, else the card's own back (backOf).
  */
-export function pictureAt(p: PrintProject, pl: Placed, side: "front" | "back"): ImageRef | null {
+export function pictureAt(p: PrintProject, pl: Placed, side: "front" | "back", opts?: SheetOptions): ImageRef | null {
   if (side === "front") return pl.face === "back" ? (pl.card.back ?? null) : pl.card.front;
+  if (isPairedSplitBack(p, pl, opts?.pairSplitBacks)) {
+    return pl.face === "back" ? pl.card.front : (pl.card.back ?? null);
+  }
   return pl.face === "back" || backFaceBeside(pl.card, p.settings) ? p.back : backOf(p, pl.card);
 }
 
 /** The name of what a placed copy shows on one side: a double-faced card's back face by its own name. */
-export function nameAt(p: PrintProject, pl: Placed, side: "front" | "back"): string {
+export function nameAt(p: PrintProject, pl: Placed, side: "front" | "back", opts?: SheetOptions): string {
   const c = pl.card;
   if (side === "front") return pl.face === "back" && c.backName ? c.backName : c.name;
+  if (isPairedSplitBack(p, pl, opts?.pairSplitBacks)) {
+    return pl.face === "back" ? frontFaceName(c) : (c.backName ?? c.name);
+  }
   return pl.face === "front" && c.backName && !backFaceBeside(c, p.settings) ? c.backName : c.name;
 }
 
@@ -94,11 +129,11 @@ const chosenPages = (p: PrintProject, pages?: number[]) => {
 };
 
 /** Every distinct picture a print needs, in first-use order. */
-export function imagesNeeded(p: PrintProject, mode: PrintMode, pages?: number[]): ImageRef[] {
+export function imagesNeeded(p: PrintProject, mode: PrintMode, pages?: number[], opts?: SheetOptions): ImageRef[] {
   const out = new Map<string, ImageRef>();
   for (const pl of chosenPages(p, pages).flat()) {
-    const front = mode !== "backs" ? pictureAt(p, pl, "front") : null;
-    const back = mode !== "fronts" ? pictureAt(p, pl, "back") : null;
+    const front = mode !== "backs" ? pictureAt(p, pl, "front", opts) : null;
+    const back = mode !== "fronts" ? pictureAt(p, pl, "back", opts) : null;
     if (front) out.set(imageKey(front), front);
     if (back) out.set(imageKey(back), back);
   }
@@ -106,13 +141,20 @@ export function imagesNeeded(p: PrintProject, mode: PrintMode, pages?: number[])
 }
 
 /** Card names with no picture for a face the print needs, on the sheets it prints (0-based; all when none given). */
-export function missingFaces(p: PrintProject, mode: PrintMode, pages?: number[]): string[] {
+export function missingFaces(p: PrintProject, mode: PrintMode, pages?: number[], opts?: SheetOptions): string[] {
   const out = new Set<string>();
   for (const pl of chosenPages(p, pages).flat()) {
     const c = pl.card;
-    if (mode !== "backs" && !pictureAt(p, pl, "front")) out.add(pl.face === "back" ? (c.backName ?? c.name) : c.name);
-    // A back face behind its front, with no picture: the card back doesn't stand in for it.
-    if (mode !== "fronts" && pl.face === "front" && c.backName && !backFaceBeside(c, p.settings) && !c.back) out.add(c.backName);
+    if (mode !== "backs" && !pictureAt(p, pl, "front", opts)) out.add(pl.face === "back" ? (c.backName ?? c.name) : c.name);
+    // A back face behind its front (or a split double-faced slot paired for a one-time backs
+    // print), with no picture: the card back doesn't stand in for it.
+    if (mode !== "fronts") {
+      if (isPairedSplitBack(p, pl, opts?.pairSplitBacks)) {
+        if (!pictureAt(p, pl, "back", opts)) out.add(nameAt(p, pl, "back", opts));
+      } else if (pl.face === "front" && c.backName && !backFaceBeside(c, p.settings) && !c.back) {
+        out.add(c.backName);
+      }
+    }
   }
   return [...out];
 }
@@ -323,7 +365,7 @@ export function sheetChrome(
   p: PrintProject,
   placed: Placed[],
   side: "front" | "back",
-  opts: { sheet: number; total: number; mode: PrintMode; backPage?: number; frontPage?: number; made?: string },
+  opts: { sheet: number; total: number; mode: PrintMode; backPage?: number; frontPage?: number; made?: string; pairSplitBacks?: SplitBackPairing },
 ): { label: PdfOp[]; note: PdfOp[]; noteBox?: Rect } {
   const s = p.settings;
   const g = grid(s);
@@ -348,7 +390,7 @@ export function sheetChrome(
         : "FRONTS"
       : opts.mode === "duplex"
         ? `PAGE ${opts.backPage ?? 2}`
-        : placed.some((pl) => pictureAt(p, pl, "back"))
+        : placed.some((pl) => pictureAt(p, pl, "back", opts))
           ? "BACKS"
           : null;
   const noteText = target ? `${target}: ${feedWords(s)}` : null;
@@ -364,7 +406,14 @@ export function sheetChrome(
  * or the backs alone. `pages` limits it to those front pages (0-based). A face whose picture
  * isn't `prepared` is left blank; check `missingFaces` first.
  */
-export function sheetPages(p: PrintProject, mode: PrintMode, prepared: (ref: ImageRef) => Prepared | null, pages?: number[], made?: string): PdfPage[] {
+export function sheetPages(
+  p: PrintProject,
+  mode: PrintMode,
+  prepared: (ref: ImageRef) => Prepared | null,
+  pages?: number[],
+  made?: string,
+  opts?: SheetOptions,
+): PdfPage[] {
   const s = p.settings;
   const g = grid(s);
   const all = paginate(p.cards, s, g);
@@ -377,11 +426,11 @@ export function sheetPages(p: PrintProject, mode: PrintMode, prepared: (ref: Ima
     const slots = placed.map((pl) => pl.slot);
     const sheet = numbers[n] ?? n;
     if (mode !== "backs") {
-      const chrome = sheetChrome(p, placed, "front", { sheet, total: all.length, mode, backPage: out.length + 2, made });
+      const chrome = sheetChrome(p, placed, "front", { sheet, total: all.length, mode, backPage: out.length + 2, made, pairSplitBacks: opts?.pairSplitBacks });
       out.push({
         ...size,
         ops: [
-          ...cardOps(g, s, placed, "front", (pl) => pictureAt(p, pl, "front"), prepared),
+          ...cardOps(g, s, placed, "front", (pl) => pictureAt(p, pl, "front", opts), prepared),
           ...clearOps(g, s),
           ...guideOps(g, s, slots, "front", chrome.noteBox),
           ...markOps(g, s),
@@ -391,12 +440,12 @@ export function sheetPages(p: PrintProject, mode: PrintMode, prepared: (ref: Ima
       });
     }
     if (mode !== "fronts") {
-      const chrome = sheetChrome(p, placed, "back", { sheet, total: all.length, mode, frontPage: out.length, made });
+      const chrome = sheetChrome(p, placed, "back", { sheet, total: all.length, mode, frontPage: out.length, made, pairSplitBacks: opts?.pairSplitBacks });
       const backNoteClip = chrome.noteBox && s.backRotate ? turnedBox(chrome.noteBox, { x: g.pageW / 2, y: g.pageH / 2 }, -s.backRotate) : chrome.noteBox;
       out.push({
         ...size,
         ops: [
-          ...cardOps(g, s, placed, "back", (pl) => pictureAt(p, pl, "back"), prepared),
+          ...cardOps(g, s, placed, "back", (pl) => pictureAt(p, pl, "back", opts), prepared),
           ...guideOps(g, s, slots, "back", backNoteClip),
           ...chrome.label,
           ...chrome.note,

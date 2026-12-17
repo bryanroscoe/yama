@@ -1500,3 +1500,32 @@ button.pp-picker-current {
   margin: 0;
   padding-left: 1.2em;
 }
+
+.pp-split-backs {
+  display: grid;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-tile);
+  background: var(--raised);
+}
+
+.pp-split-slot-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--s-1);
+  max-height: 220px;
+  overflow: auto;
+}
+
+.pp-export-back-preview {
+  display: grid;
+  justify-items: center;
+  padding-top: var(--s-2);
+}
+
+.pp-export-back-preview .pp-page {
+  max-width: min(100%, 300px);
+}

@@ -12,17 +12,21 @@ import {
   DEFAULT_SETTINGS,
   detectBleedPx,
   frontCell,
+  frontFaceName,
   grid,
   guideLines,
   imagesNeeded,
   jpegInfo,
   layoutWarnings,
   missingFaces,
+  nameAt,
   newProject,
   paginate,
   parseMpcXml,
   pdfString,
   parsePrintList,
+  pictureAt,
+  placedKey,
   printListText,
   registrationMarks,
   sheetPages,
@@ -31,6 +35,7 @@ import {
   writePdf,
   zipStore,
   type PrintCard,
+  type PrintProject,
   type PrintSettings,
 } from "./index";
 
@@ -99,9 +104,10 @@ describe("the grid", () => {
     expect(grid(settings({ offsetX: 4 })).problem).toBeNull();
     expect(grid(settings({ backOffsetY: -10 })).problem).toBeNull();
     expect(grid(settings({ backOffsetY: -10 })).backProblem).toMatch(/backs run off/);
-    // A project saved before back faces could go beside keeps them behind; a new one puts them beside.
+    // New and legacy projects default to two-sided double-faced cards ("behind"); an explicit "beside" survives so already-printed fronts stay aligned.
     expect(cleanProject({ settings: { page: "a4" } }).settings.dfcBacks).toBe("behind");
-    expect(cleanProject({}).settings.dfcBacks).toBe("beside");
+    expect(cleanProject({}).settings.dfcBacks).toBe("behind");
+    expect(cleanProject({ settings: { dfcBacks: "beside" } }).settings.dfcBacks).toBe("beside");
     // A profile's id (32 letters and digits) survives, so the print log names the profile used.
     expect(cleanProject({ settings: { profileId: "0123456789abcdef0123456789abcdef" } }).settings.profileId).toBe("0123456789abcdef0123456789abcdef");
   });
@@ -132,11 +138,11 @@ describe("sheet slots", () => {
       const g = grid(s);
       return [g.cols, g.rows, g.perPage - s.skip.filter((i) => i < g.perPage).length, s.dfcBacks === "beside"];
     };
-    expect(slots({})).toEqual([3, 3, 9, true]);
+    expect(slots({})).toEqual([3, 3, 9, false]);
     expect(slots({ page: "a4", bleed: 1.5, skip: [4, 4, 40] })).toEqual([3, 3, 8, false]);
     expect(slots({ page: "letter", landscape: true, bleed: 0, dfcBacks: "beside" })).toEqual([4, 2, 8, true]);
     expect(slots({ columns: 2, rows: 5, dfcBacks: "behind" })).toEqual([2, 5, 10, false]);
-    expect(slots({ page: "custom", pageW: 100, pageH: 100, dfcBacks: "nonsense" })).toEqual([1, 1, 1, true]);
+    expect(slots({ page: "custom", pageW: 100, pageH: 100, dfcBacks: "nonsense" })).toEqual([1, 1, 1, false]);
   });
 });
 
@@ -244,6 +250,54 @@ describe("the PDF", () => {
     expect(images(0).filter((k) => k === "b")).toHaveLength(1);
     expect(images(1)).toEqual(["c", "c", "c", "c"]);
     expect(missingFaces({ ...beside, cards: [card("Delver", 1, { backName: "Insectile Aberration" })] }, "fronts")).toEqual(["Insectile Aberration"]);
+  });
+
+  it("supports one-time opposite-face back pairing for already-printed split DFC sheets without shifting slots", () => {
+    const pathway = card("Clearwater Pathway // Murkwater Pathway", 1, {
+      id: "pw1",
+      front: { src: "mpc", id: "f".repeat(25) },
+      backName: "Murkwater Pathway",
+      back: { src: "mpc", id: "m".repeat(25) },
+    });
+    const proj: PrintProject = {
+      ...p,
+      cards: [card("Gitaxian Probe", 1, { id: "gp1", front: { src: "mpc", id: "g".repeat(25) } }), pathway],
+      settings: { ...p.settings, dfcBacks: "beside" },
+    };
+    const placed = paginate(proj.cards, proj.settings).flat();
+    expect(placed.map((pl) => [pl.slot, pl.card.id, pl.face])).toEqual([
+      [0, "gp1", "front"],
+      [1, "pw1", "front"],
+      [2, "pw1", "back"],
+    ]);
+    expect(frontFaceName(pathway)).toBe("Clearwater Pathway");
+    expect(frontFaceName(card("Fire // Ice", 1))).toBe("Fire // Ice");
+
+    // Pairing all split slots puts Murkwater behind Clearwater and Clearwater behind Murkwater, keeping card back on regular slots.
+    const allPaired = { pairSplitBacks: true as const };
+    expect(placed.map((pl) => pictureAt(proj, pl, "back", allPaired)?.src === "mpc" && (pictureAt(proj, pl, "back", allPaired) as { id: string }).id[0])).toEqual(["c", "m", "f"]);
+    expect(placed.map((pl) => nameAt(proj, pl, "back", allPaired))).toEqual(["Gitaxian Probe", "Murkwater Pathway", "Clearwater Pathway"]);
+    expect(imagesNeeded(proj, "backs", undefined, allPaired).map((r) => (r as { id: string }).id[0])).toEqual(["c", "m", "f"]);
+    const backsAll = sheetPages(proj, "backs", (ref) => ({ key: (ref as { id: string }).id[0]!, extent: { l: 0, t: 0, r: 0, b: 0 } }), undefined, undefined, allPaired);
+    expect(backsAll[0]!.ops.flatMap((o) => (o.op === "image" ? [o.image] : []))).toEqual(["c", "m", "f"]);
+
+    // Pairing only the front slot puts Murkwater behind Clearwater while leaving the split Murkwater slot with the card back.
+    const frontOnly = { pairSplitBacks: new Set([placedKey(placed[1]!)]) };
+    expect(placed.map((pl) => (pictureAt(proj, pl, "back", frontOnly) as { id: string }).id[0])).toEqual(["c", "m", "c"]);
+    const backsOne = sheetPages(proj, "backs", (ref) => ({ key: (ref as { id: string }).id[0]!, extent: { l: 0, t: 0, r: 0, b: 0 } }), undefined, undefined, frontOnly);
+    expect(backsOne[0]!.ops.flatMap((o) => (o.op === "image" ? [o.image] : []))).toEqual(["c", "m", "c"]);
+
+    // Missing opposite-face images are caught only for paired slots.
+    const missingBack = { ...proj, cards: [{ ...pathway, back: null }] };
+    expect(missingFaces(missingBack, "backs", undefined, allPaired)).toEqual(["Murkwater Pathway"]);
+    expect(missingFaces(missingBack, "backs", undefined, { pairSplitBacks: new Set([placedKey(placed[2]!)]) })).toEqual([]);
+    const missingFront = { ...proj, cards: [{ ...pathway, front: null }] };
+    expect(missingFaces(missingFront, "backs", undefined, allPaired)).toEqual(["Clearwater Pathway"]);
+
+    // Landscape long-edge duplex turns paired opposite backs 180° just like regular backs.
+    const turnedProj: PrintProject = { ...proj, settings: { ...proj.settings, landscape: true, flip: "long" } };
+    const turnedBacks = sheetPages(turnedProj, "backs", (ref) => ({ key: (ref as { id: string }).id[0]!, extent: { l: 1, t: 2, r: 3, b: 4 } }), undefined, undefined, allPaired);
+    expect(turnedBacks[0]!.ops.filter((o) => o.op === "image").every((o) => o.op === "image" && o.turn)).toBe(true);
   });
 
   it("turns the backs half way round when the printer mirrors rows", () => {

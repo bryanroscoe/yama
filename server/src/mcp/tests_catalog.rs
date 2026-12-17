@@ -289,7 +289,7 @@ async fn every_tool_answers_empty_and_wrong_arguments_cleanly() {
 /// `deck`.) A tool with one of these must be in
 /// `isolation_cases` (or `ISOLATION_ELSEWHERE`), so a new tool that takes an id can't ship
 /// without its two-account check.
-const OWNED: [&str; 18] = ["id", "run_id", "deck", "plan", "key", "store", "stores", "container", "from", "to", "other", "entrants", "left", "right", "wish", "playgroup", "checklist", "project"];
+const OWNED: [&str; 20] = ["id", "run_id", "deck", "plan", "key", "store", "stores", "container", "from", "to", "other", "entrants", "left", "right", "wish", "playgroup", "checklist", "project", "profile", "copy_from"];
 
 /// Tools with an owned argument whose isolation is tested where their fixtures live.
 const ISOLATION_ELSEWHERE: [(&str, &str); 1] = [("dataset", "datasets/tests.rs, mcp_reads_are_owner_scoped_and_never_offer_dataset_import_permissions")];
@@ -488,6 +488,8 @@ fn isolation_cases(f: &Fixture) -> Vec<(&'static str, Value, ForOwner)> {
         ("add_to_print_project", json!({"project": f.print, "version": 1, "cards": [{"card": "Sol Ring"}], "op_id": "iso-add-0001"}), Unchecked),
         ("record_print_batch", json!({"project": f.print, "container": "Box A", "dry_run": true}), Unchecked),
         ("get_print_profiles", json!({"profile": f.profile}), Shows),
+        ("save_print_profile", json!({"profile": f.profile, "notes": "Updated"}), Works),
+        ("save_print_profile", json!({"copy_from": f.profile, "name": "Copied profile"}), Works),
         ("record_print_calibration", json!({"profile": f.profile, "sheet": {"date": "2026-12-14", "printed_with": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "says": {"backRotate": 0.3, "backOffsetX": 0, "backOffsetY": -1}, "spread": 0.1}}), Works),
         ("save_custom_card", json!({"id": f.custom_card, "name": "Renamed blade"}), Works),
         // It asks MPC Autofill: the owner's call is in print.rs's own tests, offline.
@@ -780,8 +782,9 @@ fn descriptions_are_short_and_written_for_anyone() {
     // record_print_calibration (14 Dec 2026, Bryan: "Let's make sure Yama knows about these
     // ratings") about 380, to about 33,700; add_to_print_project and record_print_batch (16 Dec
     // 2026, Bryan: finished proxy projects into the collection, unfinished ones filled out) about
-    // 900, to about 34,600.
-    assert!(total <= 34_700, "the descriptions are {total} characters in all");
+    // 900, to about 34,600; save_print_profile (16 Dec 2026, Bryan: save per-paper printer profiles
+    // over MCP) about 260, to about 34,860.
+    assert!(total <= 35_000, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {

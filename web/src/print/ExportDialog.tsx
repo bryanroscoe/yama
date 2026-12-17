@@ -3,7 +3,7 @@
 // sheet, the list, and the same cards as a MakePlayingCards order. All made in this browser.
 import { isDriveId, MPC_DEFAULT_STOCK, MPC_MAX, MPC_STOCKS, mpcBracket, mpcQuery, mpcXml, type MpcOrder, type MpcSlotImage, type MpcStock } from "@yama/core/plan";
 import {
-  backOf,
+  backFaceBeside,
   calibrationSheetSettings,
   cardCount,
   pictureAt,
@@ -13,11 +13,14 @@ import {
   cutTrims,
   feedNoteProblem,
   feedWords,
+  frontFaceName,
   grid,
   imagesNeeded,
+  isPairedSplitBack,
   missingFaces,
   paginate,
   pictureDpi,
+  placedKey,
   printListText,
   printProblem,
   SCM_DISCORD,
@@ -38,6 +41,8 @@ import {
   type PrintMode,
   type PrintProject,
   type PrintSettings,
+  type SheetOptions,
+  type SplitBackPairing,
   type Upscale,
 } from "@yama/core/print";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -55,6 +60,7 @@ import { FrontScanPanel } from "./FrontScanPanel";
 import { getUpload } from "./images";
 import { buildPdf, calibrationPdf, buildZip, cutTemplate, cutTemplateDxfFile, cutTemplateStudio3File, cutTestPdf, fileName, studio3FileName, type Progress, type Report } from "./render";
 import { cutWords, ScmSteps } from "./ScmSteps";
+import { SheetPreview } from "./SheetPreview";
 
 /**
  * The profile this project prints with: the one it last used (`profileId`) while its settings are
@@ -71,9 +77,9 @@ export function matchingProfile(s: PrintSettings, profiles: Profile[]): Profile 
 const MB_PER_PICTURE: Record<number, number> = { 300: 0.2, 600: 0.7, 800: 1.2, 1200: 2.4 };
 
 /** What the print will do to its pictures, before it starts. */
-function plan(p: PrintProject, mode: PrintMode, pages: number[] | undefined) {
+function plan(p: PrintProject, mode: PrintMode, pages: number[] | undefined, sheetOpts?: SheetOptions) {
   const s = p.settings;
-  const refs = imagesNeeded(p, mode, pages);
+  const refs = imagesNeeded(p, mode, pages, sheetOpts);
   const by: Partial<Record<Upscale, number>> = {};
   for (const r of refs) {
     const dpi = pictureDpi(r);
@@ -246,6 +252,8 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   const sheets = all.length;
   const [mode, setMode] = useState<PrintMode>("fronts");
   const [backOverride, setBackOverride] = useState<BackFit | null>(null);
+  const [pairSplitEnabled, setPairSplitEnabled] = useState(false);
+  const [excludedSplitKeys, setExcludedSplitKeys] = useState<Set<string>>(() => new Set());
   const activeOverride =
     mode === "backs" &&
     backOverride &&
@@ -262,10 +270,39 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   const [logged, setLogged] = useState<LogEntry | null>(null);
   const stop = useRef<AbortController | null>(null);
   const pages = readRange(range, sheets);
-  const missing = pages ? missingFaces(project, mode, pages) : [];
-  // What the chosen sheets' backs actually show, card by card (a back face beside its front leaves the card back behind both).
-  const backs = (pages ?? []).flatMap((i) => all[i] ?? []).map((pl) => pictureAt(project, pl, "back"));
-  const blankBacks = mode === "fronts" ? 0 : backs.filter((b) => !b).length;
+  const selectedPages = pages ?? [];
+  const placedTotal = all.reduce((n, p) => n + p.length, 0);
+  const splitSlots = selectedPages.flatMap((pageIdx) =>
+    (all[pageIdx] ?? [])
+      .filter((pl) => backFaceBeside(pl.card, s))
+      .map((pl) => ({
+        pageIdx,
+        sheetNumber: pageIdx + 1,
+        slotNumber: pl.slot + 1,
+        key: placedKey(pl),
+        frontLabel: pl.face === "back" ? (pl.card.backName ?? pl.card.name) : frontFaceName(pl.card),
+        backLabel: pl.face === "back" ? frontFaceName(pl.card) : (pl.card.backName ?? pl.card.name),
+      })),
+  );
+  const hasCommonBack = !!project.back;
+  const activePairedKeys = new Set(splitSlots.filter((item) => !excludedSplitKeys.has(item.key)).map((item) => item.key));
+  const activePairSplitBacks: SplitBackPairing | undefined = mode === "backs" && pairSplitEnabled && activePairedKeys.size > 0 ? activePairedKeys : undefined;
+  const sheetOpts: SheetOptions | undefined = activePairSplitBacks ? { pairSplitBacks: activePairSplitBacks } : undefined;
+  const dfcBehindOnSelected = s.dfcBacks === "behind" ? selectedPages.flatMap((i) => all[i] ?? []).filter((pl) => !!pl.card.backName).length : 0;
+  const missing = pages ? missingFaces(effectiveProject, mode, pages, sheetOpts) : [];
+  // What the chosen sheets' backs actually show, card by card (a back face beside its front leaves the card back behind both unless paired for this backs print).
+  const placedSelected = selectedPages.flatMap((i) => all[i] ?? []);
+  const backs = placedSelected.map((pl) => pictureAt(effectiveProject, pl, "back", sheetOpts));
+  const blankBacks =
+    mode === "fronts"
+      ? 0
+      : placedSelected.filter((pl, idx) => {
+          if (backs[idx]) return false;
+          // Missing DFC face pictures are reported by `missing`, not as a missing common card back.
+          if (isPairedSplitBack(effectiveProject, pl, activePairSplitBacks)) return false;
+          if (pl.face === "front" && pl.card.backName && !backFaceBeside(pl.card, s)) return false;
+          return true;
+        }).length;
   const [withIds, setWithIds] = useState(true);
   const [zipBacks, setZipBacks] = useState(true);
   const [stock, setStock] = useState<MpcStock>(MPC_DEFAULT_STOCK);
@@ -296,7 +333,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   const exportSheets = Math.max(1, (pages ?? all).length);
   const noteText = mode === "duplex" ? `PAGE ${2 * exportSheets}: ${feedWords(s)}` : `BACKS: ${feedWords(s)}`;
   const feedIssue = mode !== "backs" && (mode === "duplex" || backs.some(Boolean)) ? feedNoteProblem(g, s, noteText) : null;
-  const ahead = plan(project, mode, pages ?? undefined);
+  const ahead = plan(effectiveProject, mode, pages ?? undefined, sheetOpts);
   const customList = useQuery({ queryKey: customCardsKey, queryFn: ({ signal }) => listCustomCards({ signal }), enabled: ahead.customs.length > 0 && !!me.data, staleTime: 60_000 });
   // An upload or custom card art this browser doesn't have: said before anything downloads.
   const [lostUploads, setLostUploads] = useState<string[]>([]);
@@ -398,11 +435,16 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   };
 
   const suffix = mode === "fronts" ? "" : mode === "duplex" ? " (duplex)" : " (backs)";
+  const cardsTotal = cardCount(project);
+  const splitExtra = placedTotal - cardsTotal;
+  const splitNamesSummary = [...new Set(splitSlots.map((item) => item.frontLabel))].slice(0, 4).join(", ");
   return (
     <Dialog title="Print" onClose={() => (stop.current?.abort(), onClose())} className="pp-export">
       <div className="help-heading pp-help-line">
         <p className="dim">
-          {cardCount(project)} {cardCount(project) === 1 ? "card" : "cards"} on {sheets} {sheets === 1 ? "sheet" : "sheets"} of {g.cols} × {g.rows}, at {s.dpi} dpi.
+          {cardsTotal} {cardsTotal === 1 ? "card" : "cards"}
+          {splitExtra > 0 ? ` (${placedTotal} printed faces — ${splitExtra} double-faced split)` : ""} on {sheets} {sheets === 1 ? "sheet" : "sheets"} of {g.cols} × {g.rows}, at{" "}
+          {s.dpi} dpi.
         </p>
         <HelpPopover label="How the PDF is made">
           <p>The PDF is made in this browser: Yama fetches each picture from MPC Autofill or Scryfall, adds the bleed and puts the pages together.</p>
@@ -459,6 +501,107 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
         <Field label={`Sheets (1 to ${sheets}; blank for all)`} error={pages ? undefined : "Write sheets like 1-3, 5"}>
           <input value={range} onChange={(e) => setRange(e.target.value)} placeholder={`1-${sheets}`} disabled={!!busy} />
         </Field>
+      )}
+      {mode === "fronts" && dfcBehindOnSelected > 0 && (
+        <p className="small dim">
+          {dfcBehindOnSelected} double-faced {dfcBehindOnSelected === 1 ? "card" : "cards"} on {selectedPages.length === 1 ? `sheet ${selectedPages[0]! + 1}` : "these sheets"}{" "}
+          will print {dfcBehindOnSelected === 1 ? "its back face" : "their back faces"} on the Backs only (or Fronts and backs) pass.
+        </p>
+      )}
+      {mode !== "backs" && splitSlots.length > 0 && (
+        <p className="small">
+          <StatusPill tone="warn">Check</StatusPill> Double-faced cards on {selectedPages.length === 1 ? `sheet ${selectedPages[0]! + 1}` : "these sheets"} are split into 2
+          separate cards ({splitNamesSummary}
+          {splitSlots.length > 4 ? "…" : ""}). Switch Layout → Backs → Double-faced cards to Behind front before printing fronts to print them two-sided.
+        </p>
+      )}
+      {mode === "backs" && splitSlots.length > 0 && (
+        <div className="pp-split-backs">
+          <CheckRow
+            checked={pairSplitEnabled}
+            disabled={!!busy}
+            onChange={(e) => {
+              const on = e.target.checked;
+              setPairSplitEnabled(on);
+              if (on) setExcludedSplitKeys(new Set());
+            }}
+          >
+            Print opposite face behind split double-faced cards (this print only)
+          </CheckRow>
+          {!pairSplitEnabled ? (
+            <p className="small dim">
+              {splitSlots.length === 1
+                ? `Slot ${splitSlots[0]!.slotNumber} (${splitSlots[0]!.frontLabel}) is split from a double-faced card and will ${hasCommonBack ? "print the regular card back" : "stay blank on the back"} unless checked.`
+                : `${splitSlots.length} slots on ${selectedPages.length === 1 ? `sheet ${selectedPages[0]! + 1}` : "these sheets"} (${splitNamesSummary}${splitSlots.length > 4 ? "…" : ""}) are split double-faced faces and will ${hasCommonBack ? "print the regular card back" : "stay blank on the back"} unless checked.`}
+            </p>
+          ) : (
+            <>
+              <p className="small">
+                {activePairedKeys.size > 0 ? (
+                  <>
+                    <StatusPill tone="good">One-time</StatusPill> Printing the opposite face behind{" "}
+                    {activePairedKeys.size === splitSlots.length
+                      ? `${splitSlots.length === 1 ? "this split slot" : `all ${splitSlots.length} split slots`}`
+                      : `${activePairedKeys.size} of ${splitSlots.length} split slots`}{" "}
+                    (saved project unchanged). Uncheck any slot to {hasCommonBack ? "print the regular card back behind it" : "leave its back blank"} instead.
+                  </>
+                ) : (
+                  <span className="dim">
+                    All split slots unchecked — {hasCommonBack ? "printing the regular card back behind them" : "leaving their backs blank"}.
+                  </span>
+                )}
+              </p>
+              <ul className="pp-split-slot-list">
+                {splitSlots.map((item) => {
+                  const checked = !excludedSplitKeys.has(item.key);
+                  return (
+                    <li key={item.key}>
+                      <CheckRow
+                        checked={checked}
+                        disabled={!!busy}
+                        onChange={(e) =>
+                          setExcludedSplitKeys((cur) => {
+                            const next = new Set(cur);
+                            if (e.target.checked) next.delete(item.key);
+                            else next.add(item.key);
+                            return next;
+                          })
+                        }
+                      >
+                        <span>
+                          {selectedPages.length > 1 ? `Sheet ${item.sheetNumber}, slot ${item.slotNumber}` : `Slot ${item.slotNumber}`}: <b>{item.frontLabel}</b> front →{" "}
+                          {checked ? (
+                            <>
+                              <b>{item.backLabel}</b> on back
+                            </>
+                          ) : (
+                            <span className="dim">{hasCommonBack ? "card back" : "blank back"}</span>
+                          )}
+                        </span>
+                      </CheckRow>
+                    </li>
+                  );
+                })}
+              </ul>
+              {selectedPages.length === 1 && activePairSplitBacks && !problem && (
+                <Details label={`Preview sheet ${selectedPages[0]! + 1} backs as they will print`}>
+                  <div className="pp-export-back-preview">
+                    <SheetPreview
+                      project={effectiveProject}
+                      placed={all[selectedPages[0]!] ?? []}
+                      side="back"
+                      sheet={selectedPages[0]!}
+                      total={sheets}
+                      mode="backs"
+                      pairSplitBacks={activePairSplitBacks}
+                      label={`Sheet ${selectedPages[0]! + 1} backs preview with one-time opposite faces`}
+                    />
+                  </div>
+                </Details>
+              )}
+            </>
+          )}
+        </div>
       )}
       {mode === "backs" && (
         <FrontScanPanel
@@ -532,14 +675,29 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           <Button
             variant="primary"
             disabled={!sheets || !pages?.length || missing.length > 0 || !!problem || underMarks.length > 0 || banded.length > 0 || lostUploads.length > 0 || lostCustomArt.length > 0 || noScmTemplate}
-            onClick={() => void run("Getting the pictures", (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, signal, onProgress }), fileName({ name: project.name + suffix }, "pdf"), mode)}
+            onClick={() =>
+              void run(
+                "Getting the pictures",
+                (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress }),
+                fileName({ name: project.name + suffix }, "pdf"),
+                mode,
+              )
+            }
           >
             Make the PDF
           </Button>
           <Button
             variant="outline"
             disabled={!sheets || !pages?.length || missing.length > 0 || !!problem || underMarks.length > 0 || banded.length > 0 || lostUploads.length > 0 || lostCustomArt.length > 0 || noScmTemplate}
-            onClick={() => void run("Getting the pictures", (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, signal, onProgress }), fileName({ name: project.name + suffix }, "pdf"), mode, "open")}
+            onClick={() =>
+              void run(
+                "Getting the pictures",
+                (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress }),
+                fileName({ name: project.name + suffix }, "pdf"),
+                mode,
+                "open",
+              )
+            }
           >
             {canLocalMacPreview() ? "Open in Preview" : "Open PDF"}
           </Button>

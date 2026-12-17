@@ -1182,6 +1182,127 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
+      "description": "Create a new print profile (optionally cloning settings and printer from copy_from) or update an existing one's name, printer, paper, notes, default flag, back alignment, cutter mat/offset, flip or orientation. Saves directly.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "back": {
+            "additionalProperties": false,
+            "description": "Back alignment fields to set.",
+            "properties": {
+              "backOffsetX": {
+                "description": "mm, plus is right.",
+                "maximum": 50,
+                "minimum": -50,
+                "type": "number"
+              },
+              "backOffsetY": {
+                "description": "mm, plus is down.",
+                "maximum": 50,
+                "minimum": -50,
+                "type": "number"
+              },
+              "backRotate": {
+                "description": "Degrees clockwise as the back reads.",
+                "maximum": 3,
+                "minimum": -3,
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "copy_from": {
+            "description": "When creating: clone settings and printer from this existing profile (id or name).",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "cut_mat": {
+            "description": "Silhouette 12×12 cutting mat (sticky is Standard).",
+            "enum": [
+              "sticky",
+              "electrostatic"
+            ],
+            "type": "string"
+          },
+          "cut_shift": {
+            "additionalProperties": false,
+            "description": "Silhouette cut shift to set, mm.",
+            "properties": {
+              "cutShiftX": {
+                "maximum": 3,
+                "minimum": -3,
+                "type": "number"
+              },
+              "cutShiftY": {
+                "maximum": 3,
+                "minimum": -3,
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "default": {
+            "description": "Make this their default print profile (false clears default on it).",
+            "type": "boolean"
+          },
+          "flip": {
+            "description": "How backs turn over.",
+            "enum": [
+              "long",
+              "short",
+              "hand"
+            ],
+            "type": "string"
+          },
+          "landscape": {
+            "description": "Landscape page orientation.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Profile name (required when creating).",
+            "maxLength": 80,
+            "type": "string"
+          },
+          "notes": {
+            "description": "Notes (driver settings, paper type, tray).",
+            "maxLength": 2000,
+            "type": "string"
+          },
+          "op_id": {
+            "description": "Optional (create only): your own id, so a retry creates it once.",
+            "maxLength": 64,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "paper": {
+            "description": "Paper stock name.",
+            "maxLength": 120,
+            "type": "string"
+          },
+          "printer": {
+            "description": "Printer name (e.g. ET-8550).",
+            "maxLength": 120,
+            "type": "string"
+          },
+          "profile": {
+            "description": "Existing profile's id or name to update. Omit to create a new profile.",
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "save_print_profile",
+      "title": "Create or update a print profile"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
       "description": "Add a calibration sheet they read to a print profile's log (default: their default profile); optionally set its back alignment to the log's average. Saves directly.",
       "inputSchema": {
         "additionalProperties": false,

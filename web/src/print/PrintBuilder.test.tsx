@@ -353,6 +353,78 @@ describe("the print builder", () => {
     expect(document.body.textContent).toContain("No picture yet for Delver of Secrets // Insectile Aberration");
     expect(button("Make the PDF").disabled).toBe(true);
   });
+
+  it("flags split double-faced cards and switches them to two-sided in one click, and finds cards by back face name", async () => {
+    const splitDoc = {
+      cards: [
+        { id: "a", name: "Sol Ring", count: 1, front: { src: "mpc", id: SOL, source: "Chilli", dpi: 1200 } },
+        {
+          id: "b",
+          name: "Clearwater Pathway",
+          count: 1,
+          backName: "Murkwater Pathway",
+          front: { src: "mpc", id: SOL, source: "Chilli", dpi: 1200 },
+          back: { src: "mpc", id: BACK, source: "Chilli", dpi: 1200 },
+        },
+      ],
+      back: { src: "mpc", id: BACK },
+      settings: { page: "letter", dfcBacks: "beside" },
+    };
+    const base = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { version?: number } }) =>
+      path === "/api/print/projects/p1" && !init?.method ? { ...project, doc: splitDoc } : base(path, init),
+    );
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+
+    // 1 Sol Ring + 2 split Pathway faces = 3 slots, plus the split-faces banner.
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(3);
+    expect(host.textContent).toContain("Split faces");
+    expect(host.textContent).toContain("1 double-faced card prints as 2 separate cards");
+    expect(host.textContent).toContain("Back face: Murkwater Pathway (prints as 2nd card)");
+
+    // Filter finds the card by its back face name even when c.name only has the front face.
+    const findInput = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(findInput, "murkwater");
+      findInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(host.querySelectorAll(".pp-lines .pp-line")).toHaveLength(1);
+    expect(host.querySelector(".pp-lines")?.textContent).toContain("Clearwater Pathway");
+
+    // One-click switch collapses Clearwater/Murkwater back to 1 two-sided card (2 slots total).
+    await act(async () => button("Print two-sided (1 card)").click());
+    expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(2);
+    expect(host.textContent).not.toContain("Split faces");
+    expect(host.textContent).toContain("Back face: Murkwater Pathway (prints on back)");
+  });
+
+  it("qualifies split double-faced card copy in Layout → Backs when no common card back is chosen", async () => {
+    const backlessSplitDoc = {
+      cards: [
+        {
+          id: "b",
+          name: "Clearwater Pathway",
+          count: 1,
+          backName: "Murkwater Pathway",
+          front: { src: "mpc", id: SOL, source: "Chilli", dpi: 1200 },
+          back: { src: "mpc", id: BACK, source: "Chilli", dpi: 1200 },
+        },
+      ],
+      back: null,
+      settings: { page: "letter", dfcBacks: "beside" },
+    };
+    const base = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { version?: number } }) =>
+      path === "/api/print/projects/p1" && !init?.method ? { ...project, doc: backlessSplitDoc } : base(path, init),
+    );
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+    const layoutBacks = [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent === "Backs")!;
+    await act(async () => layoutBacks.click());
+    expect(host.textContent).toContain("backs stay blank unless you choose a card back");
+    expect(host.textContent).not.toContain("(with the regular card back)");
+  });
 });
 
 describe("the other print pages", () => {
