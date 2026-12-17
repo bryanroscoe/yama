@@ -434,6 +434,15 @@ impl SeatState {
         y: Option<f32>,
         face_down: Option<bool>,
     ) -> Result<CardSnap, &'static str> {
+        let projected_bf = if from == Zone::Battlefield {
+            self.battlefield.len().saturating_sub(1)
+        } else {
+            self.battlefield.len()
+        };
+        if to == Zone::Battlefield && projected_bf >= MAX_BATTLEFIELD_PER_SEAT {
+            return Err("battlefield limit reached");
+        }
+
         let (inst, was_tapped, was_face_down, was_transformed) = match from {
             Zone::Library => {
                 let pos = self.library.iter().position(|c| c.id == instance_id).ok_or("card not in library")?;
@@ -483,11 +492,6 @@ impl SeatState {
             Zone::Exile => self.exile.insert(0, inst),
             Zone::Command => self.command_zone.push(inst),
             Zone::Battlefield => {
-                if self.battlefield.len() >= MAX_BATTLEFIELD_PER_SEAT {
-                    // Put back so we never drop the card.
-                    self.hand.push(inst);
-                    return Err("battlefield limit reached");
-                }
                 let idx = self.battlefield.len();
                 let default_x = 0.14 + ((idx % 6) as f32) * 0.14;
                 let is_land = inst.card.type_line.to_ascii_lowercase().contains("land");

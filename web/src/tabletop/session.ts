@@ -151,7 +151,7 @@ export interface LibraryViewCache {
 
 export type LibraryMutationAction =
   | { type: "shuffle" | "draw" | "mulligan" | "reset" }
-  | { type: "move_card"; instanceId: number; from: ZoneName; to: ZoneName };
+  | { type: "move_card"; instanceId: number; from: ZoneName; to: ZoneName; toBottom?: boolean };
 
 /** Update or invalidate cached library peek/search cards when a library-mutating action occurs. */
 export function applyLibraryMutationToCache(
@@ -159,6 +159,21 @@ export function applyLibraryMutationToCache(
   action: LibraryMutationAction,
 ): { cache: LibraryViewCache; refreshSearch: string | null } {
   if (action.type === "move_card") {
+    if (action.from === "library" && action.to === "library") {
+      let peekCards: CardInstance[];
+      if (action.toBottom) {
+        peekCards = cache.peekCards.filter((c) => c.id !== action.instanceId);
+      } else {
+        const moved = cache.peekCards.find((c) => c.id === action.instanceId);
+        peekCards = moved
+          ? [moved, ...cache.peekCards.filter((c) => c.id !== action.instanceId)]
+          : [];
+      }
+      return {
+        cache: { peekCards, libraryCards: cache.libraryCards, query: cache.query },
+        refreshSearch: null,
+      };
+    }
     const peekCards =
       action.from === "library"
         ? cache.peekCards.filter((c) => c.id !== action.instanceId)

@@ -278,6 +278,27 @@ describe("Tabletop UI and session links", () => {
     expect(movedOut.cache.libraryCards.map((c) => c.id)).toEqual([11]);
     expect(movedOut.refreshSearch).toBe("Sol");
 
+    const bottomed = applyLibraryMutationToCache(startCache, {
+      type: "move_card",
+      instanceId: 10,
+      from: "library",
+      to: "library",
+      toBottom: true,
+    });
+    expect(bottomed.cache.peekCards.map((c) => c.id)).toEqual([11]);
+    expect(bottomed.cache.libraryCards.map((c) => c.id)).toEqual([10, 11]);
+    expect(bottomed.refreshSearch).toBeNull();
+
+    const topped = applyLibraryMutationToCache(startCache, {
+      type: "move_card",
+      instanceId: 11,
+      from: "library",
+      to: "library",
+      toBottom: false,
+    });
+    expect(topped.cache.peekCards.map((c) => c.id)).toEqual([11, 10]);
+    expect(topped.refreshSearch).toBeNull();
+
     const shuffled = applyLibraryMutationToCache(startCache, { type: "shuffle" });
     expect(shuffled.cache.peekCards).toEqual([]);
     expect(shuffled.cache.libraryCards).toEqual([]);
@@ -412,6 +433,27 @@ describe("Tabletop UI and session links", () => {
     expect(gyHtml).toContain("Exile");
     expect(gyHtml).toContain("Cmd");
     expect(gyHtml).toContain("Bottom");
+
+    const libHtml = renderWithRouter(
+      <ZoneDialog
+        open
+        title="Alice: library"
+        zone="library"
+        isMine
+        commanderNames={["Atraxa, Praetors' Voice"]}
+        cards={[{ id: 55, card: commanderCard, is_token: false }]}
+        librarySearchQuery=""
+        onLibrarySearch={() => {}}
+        onPeekTop={() => {}}
+        onShuffle={() => {}}
+        onSelectCard={() => {}}
+        onMoveCard={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(libHtml).toContain("Scry 1");
+    expect(libHtml).toContain("Top");
+    expect(libHtml).toContain("Bottom");
 
     expect(terminalWsCloseError(4000, "room expired")).toContain("expired");
     expect(terminalWsCloseError(4000, "session ended")).toContain("ended");

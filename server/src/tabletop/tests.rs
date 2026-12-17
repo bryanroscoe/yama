@@ -368,10 +368,38 @@ async fn websocket_commands_handle_seating_webrtc_relay_tokens_and_sandbox() {
     }
     handle_text(&hub, &pool, "r-ws", "p1", &tx0, r#"{"type":"rotate_cam_token"}"#).await;
     {
-        let rooms = hub.rooms.lock().unwrap();
-        let r = rooms.get("r-ws").unwrap();
+        let mut rooms = hub.rooms.lock().unwrap();
+        let r = rooms.get_mut("r-ws").unwrap();
         assert_ne!(r.seats[0].cam_token, old_cam);
         assert!(!r.peers.iter().any(|p| matches!(p.role, PeerRole::Camera { seat: 0 })));
+
+        // At MAX_BATTLEFIELD_PER_SEAT, move_card rejects without removing from the source zone or moving into hand.
+        let seat = &mut r.seats[0];
+        let gy_id = seat.library[0].id;
+        seat.move_card(gy_id, super::state::Zone::Library, super::state::Zone::Graveyard, false, None, None, None)
+            .unwrap();
+        for i in 0..super::state::MAX_BATTLEFIELD_PER_SEAT {
+            seat.battlefield.push(super::state::BattlefieldCard {
+                id: 90_000 + i as u64,
+                card: super::cards::CardSnap::custom_token("Pest".into(), Some("1/1")),
+                is_token: true,
+                x: 0.5,
+                y: 0.5,
+                tapped: false,
+                face_down: false,
+                transformed: false,
+                counters: 0,
+                note: None,
+            });
+        }
+        let gy_before = seat.graveyard.clone();
+        let hand_before = seat.hand.len();
+        let err = seat
+            .move_card(gy_id, super::state::Zone::Graveyard, super::state::Zone::Battlefield, false, None, None, None)
+            .unwrap_err();
+        assert_eq!(err, "battlefield limit reached");
+        assert_eq!(seat.graveyard, gy_before);
+        assert_eq!(seat.hand.len(), hand_before);
     }
 }
 

@@ -937,10 +937,12 @@ export function TabletopRoom() {
                   onUntapAll={() => sendWs({ type: "untap_all" })}
                   onOpenZone={(zone) => {
                     if (zone === "library") {
+                      peekCardsRef.current = [];
+                      libraryCardsRef.current = [];
+                      libraryQueryRef.current = "";
                       setPeekCards([]);
                       setLibraryCards([]);
                       setLibraryQuery("");
-                      sendWs({ type: "peek_top", count: 7 });
                     }
                     setZoneDialog({ seat: seat.seat, zone });
                   }}
@@ -1163,7 +1165,7 @@ export function TabletopRoom() {
           onSelectCard={(card: CardSnap) => inspectManualCard({ card, fromSeat: activeSeatObj.seat })}
           onMoveCard={(instanceId: number, from: ZoneName, to: ZoneName, toBottom = false) => {
             sendWs({ type: "move_card", instance_id: instanceId, from, to, to_bottom: toBottom });
-            invalidateLibraryView({ type: "move_card", instanceId, from, to });
+            invalidateLibraryView({ type: "move_card", instanceId, from, to, toBottom });
           }}
           onClose={() => setZoneDialog(null)}
         />

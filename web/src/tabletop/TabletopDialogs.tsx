@@ -272,8 +272,10 @@ export function ZoneDialog({
         {zone === "library" && isMine && (
           <div className="tt-stack">
             <ActionBar>
-              <Button size="small" onClick={() => onPeekTop(3)}>Scry / Peek top 3</Button>
-              <Button size="small" onClick={() => onPeekTop(7)}>Peek top 7</Button>
+              <Button size="small" onClick={() => onPeekTop(1)}>Scry 1</Button>
+              <Button size="small" onClick={() => onPeekTop(2)}>Scry 2</Button>
+              <Button size="small" onClick={() => onPeekTop(3)}>Scry / Peek 3</Button>
+              <Button size="small" onClick={() => onPeekTop(7)}>Peek 7</Button>
               <Button size="small" onClick={onShuffle}>Shuffle</Button>
             </ActionBar>
             <Field label="Search your library">
@@ -305,12 +307,8 @@ export function ZoneDialog({
                   {commanderNames?.includes(inst.card.name) && (
                     <Button size="small" onClick={() => onMoveCard(inst.id, zone, "command")}>Cmd</Button>
                   )}
-                  {zone !== "library" && (
-                    <>
-                      <Button size="small" onClick={() => onMoveCard(inst.id, zone, "library", false)}>Top</Button>
-                      <Button size="small" onClick={() => onMoveCard(inst.id, zone, "library", true)}>Bottom</Button>
-                    </>
-                  )}
+                  <Button size="small" onClick={() => onMoveCard(inst.id, zone, "library", false)}>Top</Button>
+                  <Button size="small" onClick={() => onMoveCard(inst.id, zone, "library", true)}>Bottom</Button>
                 </div>
               )}
             </div>
