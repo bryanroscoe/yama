@@ -1,20 +1,29 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { DEFAULT_SETTINGS, placedKey, scmSettings, type PrintProject } from "@yama/core/print";
+import { DEFAULT_SETTINGS, placedKey, reprintProject, scmSettings, type PrintProject } from "@yama/core/print";
 import { act, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   buildPdf: vi.fn(),
+  cutTemplateStudio3File: vi.fn(),
   saveFile: vi.fn(),
   loadFrontScanFile: vi.fn(),
   drawScanOverlay: vi.fn(),
+  putLog: vi.fn(),
 }));
 
 vi.mock("./render", async (orig) => ({
   ...(await orig<typeof import("./render")>()),
   buildPdf: mocks.buildPdf,
+  cutTemplateStudio3File: mocks.cutTemplateStudio3File,
+}));
+
+vi.mock("./api", async (orig) => ({
+  ...(await orig<typeof import("./api")>()),
+  putLog: mocks.putLog,
+  listProfiles: vi.fn(async () => ({ profiles: [], max: 50 })),
 }));
 
 vi.mock("../download", async (orig) => ({
@@ -67,6 +76,25 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   mocks.buildPdf.mockReset();
   mocks.buildPdf.mockResolvedValue({ blob: new Blob(["%PDF-1.7"], { type: "application/pdf" }), report: { upscaled: {}, covered: 0, engine: null } });
+  mocks.cutTemplateStudio3File.mockReset();
+  mocks.cutTemplateStudio3File.mockReturnValue(new Blob(["studio3"], { type: "application/octet-stream" }));
+  mocks.putLog.mockReset();
+  mocks.putLog.mockImplementation(async (id: string, body: Record<string, unknown>) => ({
+    id,
+    project_id: body.project_id ?? null,
+    project_name: "Test deck",
+    profile_name: null,
+    mode: body.mode ?? "fronts",
+    sheets: body.sheets ?? 1,
+    cards: body.cards ?? 0,
+    pages: body.pages ?? null,
+    dpi: body.dpi ?? 1200,
+    printer: "",
+    outcome: null,
+    note: "",
+    cuts: [],
+    printed_at: "2026-12-17T12:00:00Z",
+  }));
   mocks.saveFile.mockReset();
   mocks.saveFile.mockResolvedValue(undefined);
   mocks.loadFrontScanFile.mockReset();
@@ -79,12 +107,15 @@ afterEach(async () => {
   client.clear();
 });
 
-async function show(project: PrintProject) {
+async function show(
+  project: PrintProject,
+  opts: { projectId?: string; initialScope?: "all" | "reprint"; onChange?: (f: (p: PrintProject) => PrintProject, group?: string | null) => void } = {},
+) {
   await act(async () =>
     root.render(
       <StrictMode>
         <QueryClientProvider client={client}>
-          <ExportDialog project={project} onClose={() => {}} />
+          <ExportDialog project={project} projectId={opts.projectId} initialScope={opts.initialScope} onChange={opts.onChange} onClose={() => {}} />
         </QueryClientProvider>
       </StrictMode>,
     ),
@@ -526,5 +557,281 @@ describe("ExportDialog one-time back adjustment", () => {
     await act(async () => findButton("Two-sided (2)")!.click());
     expect(document.body.textContent).not.toContain("no card back is chosen");
     expect(document.body.textContent).not.toContain("No card on the sheets chosen has a back to print");
+  });
+});
+
+describe("ExportDialog selective card reprints", () => {
+  it("packs selected cards onto fresh reprint sheets, builds matching PDF and Studio cut slots, logs reprint, and keeps marks until cleared", async () => {
+    const CLEARWATER = "1ZwreKwoYqGBbg6n62SjI3f7lnQIvGysK";
+    const MURKWATER = "1mdv3M47st4RZbCW5PpRFtI_P046EVlKm";
+    client.setQueryData(["me"], { id: "u1", email: "pat@example.com", display_name: "Pat", is_admin: false });
+    const fullProject: PrintProject = {
+      v: 1,
+      name: "Commander Deck",
+      cards: [
+        ...Array.from({ length: 10 }, (_, i) => ({
+          id: `c${i}`,
+          name: `Card ${i + 1}`,
+          count: 1,
+          front: { src: "mpc" as const, id: SOL, dpi: 1200 },
+          ...(i === 1 || i === 4 || i === 8 ? { reprints: ["0"] } : {}),
+        })),
+        {
+          id: "pw1",
+          name: "Clearwater Pathway // Murkwater Pathway",
+          count: 1,
+          backName: "Murkwater Pathway",
+          front: { src: "mpc" as const, id: CLEARWATER, dpi: 1200 },
+          back: { src: "mpc" as const, id: MURKWATER, dpi: 1200 },
+          reprints: ["0:front"], // sleeve copy only!
+        },
+      ],
+      back: { src: "mpc", id: BACK, dpi: 1200 },
+      settings: scmSettings({ ...DEFAULT_SETTINGS, page: "letter", card: "standard", flip: "hand", dfcBacks: "both", dfcOwnSheet: true }),
+    };
+
+    let live = fullProject;
+    const onChange = vi.fn((f: (p: PrintProject) => PrintProject) => {
+      live = f(live);
+    });
+
+    await show(live, { projectId: "proj-1", initialScope: "reprint", onChange });
+    expect(document.body.textContent).toContain("Print reprints");
+    // 3 regular cards + 1 sleeve-only copy of Clearwater Pathway = 4 cards on 1 sheet of 4 x 2 (no two-sided sheet!).
+    expect(document.body.textContent).toContain("4 cards on 1 sheet of 4 × 2");
+
+    // Make the PDF -> passes derived reprint project named "(reprint)" and logs pages: "reprint".
+    await act(async () => findButton("Make the PDF")!.click());
+    expect(mocks.buildPdf).toHaveBeenCalledTimes(1);
+    const [passedProject, passedMode] = mocks.buildPdf.mock.calls[0]!;
+    expect(passedMode).toBe("fronts");
+    expect(passedProject.name).toBe("Commander Deck (reprint)");
+    expect(passedProject.cards).toHaveLength(4);
+    expect(mocks.saveFile).toHaveBeenCalledWith(expect.any(Blob), "Commander Deck (reprint).pdf");
+    expect(mocks.putLog).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ project_id: "proj-1", mode: "fronts", sheets: 1, cards: 4, pages: "reprint" }),
+    );
+
+    // Studio cut file cuts ONLY the 4 occupied reprint slots [0, 1, 2, 3], named "(reprint)".
+    await act(async () => findButton("Studio file (.studio3)")!.click());
+    expect(mocks.cutTemplateStudio3File).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ name: "Commander Deck (reprint)" }), [0, 1, 2, 3]);
+    expect(mocks.saveFile).toHaveBeenLastCalledWith(expect.any(Blob), "Commander Deck (reprint) cut.studio3");
+
+    // Reprint marks are NOT auto-cleared; user can clear explicitly when finished.
+    expect(live.cards.filter((c) => c.reprints?.length).length).toBe(4);
+    await act(async () => findButton("Clear reprint marks")!.click());
+    expect(live.cards.filter((c) => c.reprints?.length).length).toBe(0);
+  });
+
+  it("lets a viewer check cards directly inside ExportDialog without onChange and stays fresh after project updates", async () => {
+    const ART_V2 = "1ZwreKwoYqGBbg6n62SjI3f7lnQIvGysK";
+    const project: PrintProject = {
+      ...makeProject(12),
+      cards: [
+        { id: "c1", name: "Sol Ring", count: 1, front: { src: "mpc", id: SOL, dpi: 1200 } },
+        { id: "c2", name: "Arcane Signet", count: 1, front: { src: "mpc", id: SOL, dpi: 1200 } },
+        { id: "c3", name: "Command Tower", count: 1, front: { src: "mpc", id: SOL, dpi: 1200 } },
+      ],
+    };
+    await show(project);
+
+    // Switch to Selected cards inside the dialog -> opens inline checklist automatically.
+    await act(async () => findButton("Selected cards")!.click());
+    expect(document.body.textContent).toContain("No cards selected to reprint yet.");
+    expect(findButton("Make the PDF")!.disabled).toBe(true);
+
+    // Check 2 cards right inside the dialog.
+    const solBox = document.querySelector<HTMLInputElement>('input[aria-label="Mark Sol Ring for reprint"]')!;
+    const towerBox = document.querySelector<HTMLInputElement>('input[aria-label="Mark Command Tower for reprint"]')!;
+    await act(async () => {
+      solBox.click();
+      towerBox.click();
+    });
+    expect(document.body.textContent).toContain("2 cards on 1 sheet");
+    expect(findButton("Make the PDF")!.disabled).toBe(false);
+
+    // Simulate a live shared-project refresh updating Sol Ring's art and adding a 4th card.
+    const refreshed: PrintProject = {
+      ...project,
+      cards: [
+        { id: "c1", name: "Sol Ring", count: 1, front: { src: "mpc", id: ART_V2, dpi: 1200 } },
+        { id: "c2", name: "Arcane Signet", count: 1, front: { src: "mpc", id: SOL, dpi: 1200 } },
+        { id: "c3", name: "Command Tower", count: 1, front: { src: "mpc", id: SOL, dpi: 1200 } },
+        { id: "c4", name: "Fellwar Stone", count: 2, front: { src: "mpc", id: SOL, dpi: 1200 } },
+      ],
+    };
+    await show(refreshed);
+
+    // Selected cards keeps local marks on c1 and c3, but exports Sol Ring's refreshed ART_V2!
+    await act(async () => findButton("Make the PDF")!.click());
+    expect(mocks.buildPdf.mock.calls[0]![0].cards.map((c: { name: string }) => c.name)).toEqual(["Sol Ring", "Command Tower"]);
+    expect(mocks.buildPdf.mock.calls[0]![0].cards[0].front.id).toBe(ART_V2);
+
+    // Switching back to All cards uses the refreshed project (5 copies, updated Sol Ring art).
+    await act(async () => findButton("All cards (5)")!.click());
+    await act(async () => findButton("Make the PDF")!.click());
+    expect(mocks.buildPdf.mock.calls[1]![0].cards).toHaveLength(4);
+    expect(mocks.buildPdf.mock.calls[1]![0].cards[0].front.id).toBe(ART_V2);
+  });
+
+  it("clears a stale multi-sheet range permanently when unchecking shrinks a reprint to 1 sheet and later regrows", async () => {
+    const project: PrintProject = {
+      ...makeProject(1),
+      cards: Array.from({ length: 10 }, (_, i) => ({
+        id: `c${i}`,
+        name: `Card ${i + 1}`,
+        count: 1,
+        reprints: ["0"],
+        front: { src: "mpc" as const, id: SOL, dpi: 1200 },
+      })),
+    }; // 10 cards on 4x2 = 2 reprint sheets
+    await show(project, { initialScope: "reprint" });
+    const rangeInput = document.querySelector<HTMLInputElement>('input[placeholder="1-2"]')!;
+    await act(async () => setInputValue(rangeInput, "2"));
+    expect(findButton("Make the PDF")!.disabled).toBe(false);
+
+    // Uncheck 3 cards -> drops to 7 cards (1 sheet); Make the PDF exports sheet 1.
+    await act(async () => findSummary("Change selected cards")!.click());
+    for (const idx of [1, 2, 3]) {
+      const box = document.querySelector<HTMLInputElement>(`input[aria-label="Unmark Card ${idx} for reprint"]`)!;
+      await act(async () => box.click());
+    }
+    expect(document.body.textContent).toContain("7 cards on 1 sheet");
+    await act(async () => findButton("Make the PDF")!.click());
+    expect(mocks.buildPdf.mock.calls[0]![2].pages).toEqual([0]);
+
+    // Re-check 2 cards -> regrows to 9 cards (2 sheets); stale "2" must NOT come back!
+    for (const idx of [1, 2]) {
+      const box = document.querySelector<HTMLInputElement>(`input[aria-label="Mark Card ${idx} for reprint"]`)!;
+      await act(async () => box.click());
+    }
+    expect(document.body.textContent).toContain("9 cards on 2 sheets");
+    expect(document.querySelector<HTMLInputElement>('input[placeholder="1-2"]')!.value).toBe("");
+    await act(async () => findButton("Make the PDF")!.click());
+    expect(mocks.buildPdf.mock.calls[1]![2].pages).toEqual([0, 1]);
+  });
+
+  it("preserves opposite-face back pairing for single-face split DFC reprints and resets one-time overrides when switching scope", async () => {
+    const CLEARWATER = "1ZwreKwoYqGBbg6n62SjI3f7lnQIvGysK";
+    const MURKWATER = "1mdv3M47st4RZbCW5PpRFtI_P046EVlKm";
+    const splitProject: PrintProject = {
+      ...makeProject(1),
+      cards: [
+        { id: "c1", name: "Sol Ring", count: 1, front: { src: "mpc", id: SOL, dpi: 1200 } },
+        {
+          id: "pw1",
+          name: "Clearwater Pathway // Murkwater Pathway",
+          count: 1,
+          backName: "Murkwater Pathway",
+          front: { src: "mpc", id: CLEARWATER, dpi: 1200 },
+          back: { src: "mpc", id: MURKWATER, dpi: 1200 },
+          reprints: ["0:back"], // back face only!
+        },
+      ],
+      settings: scmSettings({ ...DEFAULT_SETTINGS, dfcBacks: "beside", backOffsetX: 0.2 }),
+    };
+
+    // Single-face back-only reprint in MPC order emits the back face art on the front with the regular card back.
+    const { order: mpcReprint, problem: mpcProblem } = mpcOrderOf(
+      { ...splitProject, cards: [{ ...splitProject.cards[1]!, id: "pw1#back", besideFace: "back" }] },
+      "(S30) Standard Smooth",
+      false,
+    );
+    expect(mpcProblem).toBeNull();
+    expect(mpcReprint!.quantity).toBe(1);
+    expect(mpcReprint!.fronts).toEqual([expect.objectContaining({ id: MURKWATER, slots: [0] })]);
+    expect(mpcReprint!.backs).toEqual([]);
+
+    // Asymmetric split reprint (["0:front", "1:back"]) emits TWO separate regular-backed MPC cards, not 1 duplex card.
+    const asymProject: PrintProject = {
+      ...splitProject,
+      cards: [{ ...splitProject.cards[1]!, count: 2, reprints: ["0:front", "1:back"] }],
+    };
+    const { order: asymMpc, problem: asymProblem } = mpcOrderOf(reprintProject(asymProject), "(S30) Standard Smooth", false);
+    expect(asymProblem).toBeNull();
+    expect(asymMpc!.quantity).toBe(2);
+    expect(asymMpc!.fronts).toEqual([
+      expect.objectContaining({ id: CLEARWATER, slots: [0] }),
+      expect.objectContaining({ id: MURKWATER, slots: [1] }),
+    ]);
+    expect(asymMpc!.backs).toEqual([]);
+    await show(asymProject, { initialScope: "reprint" });
+    expect(document.body.textContent).toContain("2 cards on 1 sheet");
+
+    await show(splitProject, { initialScope: "reprint" });
+    await act(async () => findButton("Backs only")!.click());
+
+    // Single-face split reprint still offers opposite-face pairing (Murkwater front -> Clearwater on back).
+    const pairBox = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Print opposite face behind split double-faced cards"),
+    )!;
+    expect(pairBox).toBeDefined();
+    await act(async () => pairBox.click());
+    expect(document.body.textContent).toContain("Slot 1: Murkwater Pathway front → Clearwater Pathway on back");
+
+    // Set a one-time back alignment override while in Selected cards scope.
+    await act(async () => findSummary("One-time back adjustment")!.click());
+    const rightInput = [...document.querySelectorAll<HTMLInputElement>("label")].find((l) => l.textContent?.includes("Backs right"))?.querySelector("input")!;
+    await act(async () => setInputValue(rightInput, "-1.8"));
+    expect(document.body.textContent).toContain("saved profile unchanged");
+
+    await act(async () => findButton("Make the PDF")!.click());
+    const [p1, mode1, opts1] = mocks.buildPdf.mock.calls[0]!;
+    expect(mode1).toBe("backs");
+    expect(p1.settings.backOffsetX).toBe(-1.8);
+    expect((opts1.pairSplitBacks as Set<string>).size).toBe(1);
+
+    // Changing the reprint selection resets both pairing and one-time alignment overrides so an
+    // old sheet's correction or pairing never silently applies to newly packed sheets.
+    await act(async () => findSummary("Change selected cards")!.click());
+    const solBox = document.querySelector<HTMLInputElement>('input[aria-label="Mark Sol Ring for reprint"]')!;
+    await act(async () => solBox.click());
+    expect(document.body.textContent).not.toContain("saved profile unchanged");
+    const pairBoxAfterEdit = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Print opposite face behind split double-faced cards"),
+    )!;
+    expect(pairBoxAfterEdit.checked).toBe(false);
+
+    // Re-enable pairing & alignment, then switch scope to All cards -> both reset cleanly too!
+    await act(async () => pairBoxAfterEdit.click());
+    await act(async () => findSummary("One-time back adjustment")!.click());
+    const rightInput2 = [...document.querySelectorAll<HTMLInputElement>("label")].find((l) => l.textContent?.includes("Backs right"))?.querySelector("input")!;
+    await act(async () => setInputValue(rightInput2, "-1.4"));
+    expect(document.body.textContent).toContain("saved profile unchanged");
+
+    await act(async () => findButton("All cards (2)")!.click());
+    expect(document.body.textContent).not.toContain("saved profile unchanged");
+    const pairBoxAfter = [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Print opposite face behind split double-faced cards"),
+    )!;
+    expect(pairBoxAfter.checked).toBe(false);
+
+    await act(async () => findButton("Make the PDF")!.click());
+    const [p2, , opts2] = mocks.buildPdf.mock.calls[1]!;
+    expect(p2.settings.backOffsetX).toBe(0.2);
+    expect(opts2.pairSplitBacks).toBeUndefined();
+  });
+
+  it("uses exported PDF page numbers in ranged duplex reprint previews", async () => {
+    const project: PrintProject = {
+      ...makeProject(1),
+      cards: Array.from({ length: 10 }, (_, i) => ({
+        id: `c${i}`,
+        name: `Card ${i + 1}`,
+        count: 1,
+        reprints: ["0"],
+        front: { src: "mpc" as const, id: SOL, dpi: 1200 },
+      })),
+    }; // 10 cards on 4x2 = 2 reprint sheets
+    await show(project, { initialScope: "reprint" });
+    await act(async () => findButton("Fronts and backs")!.click());
+    const rangeInput = document.querySelector<HTMLInputElement>('input[placeholder="1-2"]')!;
+    await act(async () => setInputValue(rangeInput, "2"));
+    await act(async () => findSummary("Preview reprint sheet")!.click());
+    const previewText = document.querySelector(".pp-export-reprint-preview")?.textContent ?? "";
+    expect(previewText).toContain("sheet 2 of 2");
+    expect(previewText).toContain("PAGE 2:");
+    expect(previewText).not.toContain("PAGE 4:");
   });
 });

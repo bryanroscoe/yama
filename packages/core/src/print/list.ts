@@ -87,11 +87,15 @@ export function parsePrintList(text: string): PrintLine[] {
 export function printListText(p: Pick<PrintProject, "cards">, opts: { images?: boolean } = {}): string {
   return p.cards
     .map((c) => {
-      let line = `${c.count} ${c.name}`;
+      const onlyBack = c.besideFace === "back";
+      const onlyFront = c.besideFace === "front";
+      const faceName = onlyBack ? (c.backName ?? c.name) : onlyFront && c.backName ? c.name.split(" // ")[0]! : c.name;
+      const primary = onlyBack ? c.back : c.front;
+      let line = `${c.count} ${faceName}`;
       if (opts.images) {
-        if (c.front?.src === "scryfall" && c.front.set && c.front.number) line += ` (${c.front.set.toUpperCase()}) ${c.front.number}`;
-        if (c.front?.src === "mpc") line += ` [mpc:${c.front.id}]`;
-        if (c.back?.src === "mpc") line += ` [mpc-back:${c.back.id}]`;
+        if (primary?.src === "scryfall" && primary.set && primary.number) line += ` (${primary.set.toUpperCase()}) ${primary.number}`;
+        if (primary?.src === "mpc") line += ` [mpc:${primary.id}]`;
+        if (!onlyBack && !onlyFront && c.back?.src === "mpc") line += ` [mpc-back:${c.back.id}]`;
       }
       return line;
     })

@@ -620,6 +620,20 @@ said instead of a switch that changed nothing.
   More menu of the deck it was made from.
   The same cards can be ordered from MakePlayingCards instead (the Yama print helper or
   `order.xml`, as Print with MakePlayingCards does) when every face is an MPC Autofill image.
+- **Selective reprints.** Since 17 Dec 2026 (Bryan: "some cards are going to fail or break while
+  we're printing them … We need a way to just print, check, and print some of them easily. For
+  example I have about 8 to 10 cards I need to reprint due to issues with cutting, etc."), any card
+  line in a project can be checked for reprint right in the Cards panel (with per-card reprint copy
+  counts for multi-copy lines and `Both` / `Sleeve` / `Two-sided` or `Both` / `Front` / `Back` part
+  choices for double-faced cards), directly on the sheet preview via **Pick to reprint** (including
+  **Mark whole sheet**), or inline inside the **Print** dialog under **Selected cards**. Reprint
+  marks save privately on the project (persisting across Fronts → Backs passes and devices, never
+  altering full-project sheet positions, total copy counts, collection batches, or shared links),
+  show a `to reprint` badge on `/print` and in MCP `get_print_projects`, pack the checked cards onto
+  fresh `(reprint)` sheets with matching PDFs, `.studio3` / `.dxf` / `.svg` cut files covering only
+  the occupied reprint slots, live **Reprints** sheet previews, and `reprint` entries in the print
+  log. Marks stay checked until you uncheck cards as you inspect them or press **Clear** / **Clear
+  reprint marks** (undoable).
 - **Custom cards.** Since 14 Dec 2026, **Custom cards** (`/print/custom`, from Print proxies' header,
   or right inside a print project's Add cards panel, each card line's More menu, and the picture
   picker's Custom card tab) lets you reskin real Magic cards or create new custom cards and tokens

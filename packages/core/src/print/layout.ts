@@ -286,8 +286,8 @@ export function paginate(cards: PrintCard[], s: PrintSettings, g: Grid = grid(s)
           place(card, copy, "front", true);
           place(card, copy, "front");
         } else {
-          place(card, copy, "front");
-          if (backFaceBeside(card, s)) place(card, copy, "back");
+          if (!card.besideFace || card.besideFace === "front" || !backFaceBeside(card, s)) place(card, copy, "front");
+          if (backFaceBeside(card, s) && (!card.besideFace || card.besideFace === "back")) place(card, copy, "back");
         }
       }
     }
@@ -308,8 +308,8 @@ export function paginate(cards: PrintCard[], s: PrintSettings, g: Grid = grid(s)
     if (at > 0) startNewSheet();
     for (const card of dfcCards) {
       for (let copy = 0; copy < card.count; copy++) {
-        place(card, copy, "front");
-        if (backFaceBeside(card, s)) place(card, copy, "back");
+        if (!card.besideFace || card.besideFace === "front" || !backFaceBeside(card, s)) place(card, copy, "front");
+        if (backFaceBeside(card, s) && (!card.besideFace || card.besideFace === "back")) place(card, copy, "back");
       }
     }
   }

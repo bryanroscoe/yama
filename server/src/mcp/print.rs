@@ -149,6 +149,15 @@ async fn log_lines(pool: &SqlitePool, owner: &str, project: Option<&str>, limit:
             _ => "fronts",
         };
         let _ = write!(out, "- {}: {} of \"{}\", {} sheets, {} cards", e["printed_at"].as_str().unwrap_or(""), mode, e["project_name"].as_str().unwrap_or(""), e["sheets"], e["cards"]);
+        if let Some(pages) = e["pages"].as_str().filter(|p| !p.is_empty()) {
+            if pages == "reprint" {
+                out.push_str(", reprint");
+            } else if let Some(rest) = pages.strip_prefix("reprint ") {
+                let _ = write!(out, ", reprint (sheets {rest})");
+            } else {
+                let _ = write!(out, ", sheets {pages}");
+            }
+        }
         if let Some(d) = e["dpi"].as_i64() {
             let _ = write!(out, ", {d} dpi");
         }
@@ -255,7 +264,92 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
         let _ = writeln!(out, "Low resolution (upscaled when printed): {}.", low.join(", "));
     }
     let back = card_back_words(&doc);
-    let _ = writeln!(out, "Card back: {back}.\nCards:");
+    let _ = writeln!(out, "Card back: {back}.");
+    let dfc_backs = match s["dfcBacks"].as_str() {
+        Some("both") => "both",
+        Some("beside") => "beside",
+        _ => "behind",
+    };
+    let reprint_cards: Vec<(usize, String)> = cards
+        .iter()
+        .filter_map(|c| {
+            let keys = c["reprints"].as_array().filter(|a| !a.is_empty())?;
+            let name = c["name"].as_str().unwrap_or("");
+            let is_dfc = c["backName"].is_string();
+            if !is_dfc {
+                let n = keys.len();
+                return Some((n, if n > 1 { format!("{n} {name}") } else { name.to_string() }));
+            }
+            if dfc_backs == "behind" {
+                let copies: std::collections::HashSet<&str> = keys.iter().filter_map(|v| v.as_str()?.split(':').next()).collect();
+                let n = copies.len();
+                return (n > 0).then(|| (n, if n > 1 { format!("{n} {name}") } else { name.to_string() }));
+            }
+            let mut first_copies = std::collections::BTreeSet::<u32>::new();
+            let mut second_copies = std::collections::BTreeSet::<u32>::new();
+            for k in keys.iter().filter_map(Value::as_str) {
+                let Some((copy_s, part)) = k.split_once(':') else {
+                    if let Ok(copy) = k.parse::<u32>() {
+                        first_copies.insert(copy);
+                        second_copies.insert(copy);
+                    }
+                    continue;
+                };
+                let Ok(copy) = copy_s.parse::<u32>() else {
+                    continue;
+                };
+                match (dfc_backs, part) {
+                    ("both", "front") => {
+                        first_copies.insert(copy);
+                    }
+                    ("both", "two_sided" | "back") => {
+                        second_copies.insert(copy);
+                    }
+                    ("beside", "front") => {
+                        first_copies.insert(copy);
+                    }
+                    ("beside", "back") => {
+                        second_copies.insert(copy);
+                    }
+                    ("beside", "two_sided") => {
+                        first_copies.insert(copy);
+                        second_copies.insert(copy);
+                    }
+                    _ => {}
+                }
+            }
+            let (first, second) = (first_copies.len(), second_copies.len());
+            let slots = first + second;
+            if slots == 0 {
+                return None;
+            }
+            let (first_label, second_label) = if dfc_backs == "both" { ("sleeve", "two-sided") } else { ("front face", "back face") };
+            let desc = if first > 0 && second == 0 {
+                if first > 1 { format!("{first} {name} ({first_label} only)") } else { format!("{name} ({first_label} only)") }
+            } else if second > 0 && first == 0 {
+                if second > 1 { format!("{second} {name} ({second_label} only)") } else { format!("{name} ({second_label} only)") }
+            } else if first_copies == second_copies {
+                if first > 1 { format!("{first} {name}") } else { name.to_string() }
+            } else {
+                format!("{name} ({first} {first_label}, {second} {second_label})")
+            };
+            Some((slots, desc))
+        })
+        .collect();
+    if !reprint_cards.is_empty() {
+        let total: usize = reprint_cards.iter().map(|(n, _)| *n).sum();
+        let shown: Vec<&str> = reprint_cards.iter().take(20).map(|(_, s)| s.as_str()).collect();
+        let more = if reprint_cards.len() > 20 { format!(", and {} more", reprint_cards.len() - 20) } else { String::new() };
+        let _ = writeln!(
+            out,
+            "Marked for reprint: {total} {} in {} {} ({}{more}).",
+            if total == 1 { "card" } else { "cards" },
+            reprint_cards.len(),
+            if reprint_cards.len() == 1 { "line" } else { "lines" },
+            shown.join(", ")
+        );
+    }
+    out.push_str("Cards:\n");
     for c in cards.iter().take(SHOW_LINES) {
         let _ = write!(out, "- {} {}: {}", c["count"], c["name"].as_str().unwrap_or(""), picture(&c["front"]));
         if let Some(b) = c["backName"].as_str() {
@@ -353,8 +447,17 @@ fn slots_used(sheet: &print::Sheet, cards: &[Value]) -> i64 {
     cards.iter().map(|c| c["count"].as_i64().unwrap_or(1) * if c["backName"].is_string() { per_dfc } else { 1 }).sum()
 }
 
+fn is_reprint_pages(pages: Option<&str>) -> bool {
+    pages.is_some_and(|p| p == "reprint" || p.starts_with("reprint "))
+}
+
 /// The last sheet a print log entry printed: its page range's last ("1-8, 9"), else all its sheets.
+/// Selective card reprints ("reprint" / "reprint 1-2") pack a subset onto fresh sheets rather than
+/// printing sheet N of the full project, so they don't advance the full-project sheet watermark.
 fn last_sheet_printed(pages: Option<&str>, sheets: i64) -> i64 {
+    if is_reprint_pages(pages) {
+        return 0;
+    }
     pages.and_then(|p| p.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<i64>().ok()).max()).unwrap_or(sheets)
 }
 
@@ -416,6 +519,9 @@ pub(super) async fn get(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         let _ = write!(out, "- \"{}\" (id {id}, version {}): {}, {} cards, {}", p["name"].as_str().unwrap_or(""), p["version"], status_word(p["status"].as_str().unwrap_or("")), p["copies"], visibility_word(p["visibility"].as_str().unwrap_or("")));
         if let Some(name) = deck_name(pool, &user.id, p["deck_id"].as_str()).await? {
             let _ = write!(out, ", from deck \"{name}\"");
+        }
+        if let Some(r) = p["reprints"].as_i64().filter(|r| *r > 0) {
+            let _ = write!(out, ", {r} marked to reprint");
         }
         match p["printed"].as_i64() {
             Some(n) if n > 0 => {
@@ -709,8 +815,9 @@ pub(super) async fn append(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     let printed: Vec<(Option<String>, i64)> =
         sqlx::query_as("SELECT pages, sheets FROM print_log WHERE owner_id = ? AND project_id = ? AND mode != 'alignment'").bind(&user.id).bind(&id).fetch_all(pool).await?;
     let logs = printed.len() as i64;
-    if !printed.is_empty() {
-        let logged = printed.iter().map(|(pages, sheets)| last_sheet_printed(pages.as_deref(), *sheets)).max().unwrap_or(0);
+    let full_printed: Vec<&(Option<String>, i64)> = printed.iter().filter(|(pages, _)| !is_reprint_pages(pages.as_deref())).collect();
+    if !full_printed.is_empty() {
+        let logged = full_printed.iter().map(|(pages, sheets)| last_sheet_printed(pages.as_deref(), *sheets)).max().unwrap_or(0);
         let settings = &p["doc"]["settings"];
         let sheet = print::sheet(settings);
         let full = if sheet.slots > 0 { slots_used(&sheet, &cards) / sheet.slots } else { 0 };
@@ -2126,6 +2233,52 @@ mod tests {
         assert!(err && !msg.contains("SECRET"), "{msg}");
         let (err, msg) = call(&app, &b_key, "save_print_profile", json!({"copy_from": "prof-base-01", "name": "Cloned"})).await;
         assert!(err && !msg.contains("SECRET"), "{msg}");
+    }
+
+    #[tokio::test]
+    async fn mcp_reports_reprints_and_allows_append_after_reprint_only_log() {
+        assert_eq!(super::last_sheet_printed(Some("reprint"), 2), 0);
+        assert_eq!(super::last_sheet_printed(Some("reprint 1-2"), 2), 0);
+        assert_eq!(super::last_sheet_printed(Some("1-5, 8"), 6), 8);
+
+        let (app, pool) = app().await;
+        let (owner, session) = power_user(&pool, "reprint-mcp@example.com").await;
+        let key = super::super::tests::key(&app, &session, Some("mcp")).await;
+        let (doc, copies) = crate::print::clean_doc(&json!({
+            "cards": [
+                {"id": "c1", "name": "Sol Ring", "count": 4, "reprints": ["0", "3"], "front": null},
+                {"id": "c2", "name": "Clearwater Pathway // Murkwater Pathway", "backName": "Murkwater Pathway", "count": 2, "reprints": ["0:front", "1:two_sided"], "front": null, "back": null}
+            ],
+            "settings": {"dfcBacks": "both", "dfcOwnSheet": false}
+        }))
+        .unwrap();
+        crate::print::save(&pool, &owner, "proj-reprint-01", "Reprint Test", &doc, copies, crate::print::Base::New, None).await.unwrap();
+        crate::print::log::put(
+            &pool,
+            &owner,
+            "log-reprint-01",
+            &json!({"project_id": "proj-reprint-01", "mode": "fronts", "sheets": 1, "cards": 4, "pages": "reprint", "dpi": 1200}),
+        )
+        .await
+        .unwrap();
+
+        let (err, list_out) = call(&app, &key, "get_print_projects", json!({})).await;
+        assert!(!err && list_out.contains("4 marked to reprint"), "{list_out}");
+
+        let (err, detail_out) = call(&app, &key, "get_print_projects", json!({"project": "proj-reprint-01"})).await;
+        assert!(!err, "{detail_out}");
+        assert!(detail_out.contains("Marked for reprint: 4 cards in 2 lines (2 Sol Ring, Clearwater Pathway // Murkwater Pathway (1 sleeve, 1 two-sided))."), "{detail_out}");
+        assert!(detail_out.contains(", reprint, 1200 dpi"), "{detail_out}");
+
+        // A partially-filled project with ONLY a reprint log is not deadlocked by the full-sheet watermark guard.
+        let (err, append_out) = call(
+            &app,
+            &key,
+            "add_to_print_project",
+            json!({"project": "proj-reprint-01", "version": 1, "op_id": "reprint-append-001", "cards": [{"card": "Arcane Signet", "qty": 1}]}),
+        )
+        .await;
+        assert!(!err && append_out.contains("Added 1 cards"), "{append_out}");
     }
 
 }

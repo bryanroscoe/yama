@@ -6,6 +6,8 @@ import {
   backFaceBeside,
   calibrationSheetSettings,
   cardCount,
+  cardReprintState,
+  clearReprints,
   pictureAt,
   cleanSettings,
   cutBorderProblem,
@@ -25,24 +27,32 @@ import {
   placedKey,
   printListText,
   printProblem,
+  reprintCounts,
+  reprintProject,
   SCM_DISCORD,
   SCM_SITE,
   scmFor,
   scmProblem,
+  setCardReprintPart,
+  setCardReprints,
   sheetSizes,
   sheetTrims,
   slotsInAlphaBands,
   slotsUnderMarks,
+  stepCardReprint,
   studio3Problem,
+  toggleCardReprint,
   alphaBandWords,
   backsTurned,
   upscaleFor,
   UPSCALE_WORDS,
   type BackFit,
   type ImageRef,
+  type PrintCard,
   type PrintMode,
   type PrintProject,
   type PrintSettings,
+  type ReprintPart,
   type SheetOptions,
   type SplitBackPairing,
   type Upscale,
@@ -51,7 +61,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useMe } from "../auth";
 import { HelpPopover } from "../components/HelpPopover";
-import { ActionBar, Button, CheckRow, CopyButton, Details, Dialog, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
+import { ActionBar, Button, CheckRow, CopyButton, Details, Dialog, ErrorText, Field, Pager, Segmented, StatusPill } from "../components/ui";
 import { canLocalMacPreview, openPdf, openPendingPdfTab, saveFile } from "../download";
 import { useHelper } from "../plan/mpcHelper";
 import { listProfiles, logKey, profilesKey, projectsKey, putLog, type LogEntry, type Profile } from "./api";
@@ -60,6 +70,7 @@ import { newLineId } from "./fill";
 import { FeedGuide } from "./FeedGuide";
 import { FrontScanPanel } from "./FrontScanPanel";
 import { getUpload } from "./images";
+import { PrintImage } from "./PrintImage";
 import { buildPdf, calibrationPdf, buildZip, cutTemplate, cutTemplateDxfFile, cutTemplateStudio3File, cutTestPdf, fileName, studio3FileName, type Progress, type Report } from "./render";
 import { cutWords, ScmSteps } from "./ScmSteps";
 import { SheetPreview } from "./SheetPreview";
@@ -146,6 +157,16 @@ export function mpcOrderOf(p: PrintProject, stock: MpcStock, foil: boolean): { o
     else into.set(ref.id, { id: ref.id, name: `${name.replace(/[\\/:*?"<>|]/g, "")}.${ext(ref)}`, query: mpcQuery(name), slots: [slot] });
   };
   placed.forEach((pl, slot) => {
+    if (pl.card.besideFace === "back") {
+      add(fronts, pl.card.back, pl.card.backName ?? `${pl.card.name} back`, slot);
+      usesCardBack = true;
+      return;
+    }
+    if (pl.card.besideFace === "front") {
+      add(fronts, pl.card.front, pl.card.name, slot);
+      usesCardBack = true;
+      return;
+    }
     add(fronts, pl.card.front, pl.card.name, slot);
     if (pl.sleeveCopy) usesCardBack = true;
     else if (pl.card.back) add(backs, pl.card.back, pl.card.backName ?? `${pl.card.name} back`, slot);
@@ -245,14 +266,210 @@ function HowItPrinted({ entry }: { entry: LogEntry }) {
   );
 }
 
+/** Inline checklist for choosing which cards (and copies / DFC parts) to reprint right inside the Print dialog. */
+function ReprintPicker({
+  cards,
+  dfcBacks,
+  disabled,
+  onEdit,
+}: {
+  cards: PrintCard[];
+  dfcBacks: PrintSettings["dfcBacks"];
+  disabled: boolean;
+  onEdit: (f: (cards: PrintCard[]) => PrintCard[], group?: string | null) => void;
+}) {
+  const [filter, setFilter] = useState("");
+  const [onlyChecked, setOnlyChecked] = useState(false);
+  const markedLines = cards.filter((c) => cardReprintState(c, dfcBacks).checked).length;
+  useEffect(() => {
+    if (markedLines === 0) setOnlyChecked(false);
+  }, [markedLines]);
+  const activeOnly = onlyChecked && markedLines > 0;
+  const needle = filter.trim().toLowerCase();
+  const shown = cards.filter(
+    (c) =>
+      (!activeOnly || cardReprintState(c, dfcBacks).checked) &&
+      (!needle || c.name.toLowerCase().includes(needle) || (c.backName?.toLowerCase().includes(needle) ?? false)),
+  );
+  const update = (id: string, f: (c: PrintCard) => PrintCard, group?: string) => onEdit((list) => list.map((c) => (c.id === id ? f(c) : c)), group);
+  return (
+    <div className="pp-reprint-picker">
+      <div className="pp-reprint-picker-top">
+        <Field label="Find a card">
+          <input
+            type="search"
+            value={filter}
+            disabled={disabled}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape" && filter) {
+                e.stopPropagation();
+                setFilter("");
+              }
+            }}
+          />
+        </Field>
+        {markedLines > 0 && (
+          <ActionBar>
+            <Segmented
+              label="Show cards"
+              value={activeOnly ? "checked" : "all"}
+              options={[
+                ["all", `All (${cards.length})`],
+                ["checked", `Checked (${markedLines})`],
+              ]}
+              onChange={(v) => setOnlyChecked(v === "checked")}
+              disabled={disabled}
+              compact
+            />
+            <Button
+              size="small"
+              variant="quiet"
+              disabled={disabled}
+              onClick={() => {
+                setOnlyChecked(false);
+                onEdit(clearReprints);
+              }}
+            >
+              Clear all
+            </Button>
+          </ActionBar>
+        )}
+      </div>
+      {!shown.length ? (
+        <p className="small dim">No matching cards.</p>
+      ) : (
+        <ul className="pp-reprint-list">
+          {shown.map((card) => {
+            const rs = cardReprintState(card, dfcBacks);
+            const showQty = rs.checked && rs.part !== "mixed" && (card.count > 1 || rs.copies > 1);
+            const showMixed = rs.checked && rs.part === "mixed";
+            const showPart = rs.checked && !!card.backName && (dfcBacks === "both" || dfcBacks === "beside");
+            return (
+              <li key={card.id} className={`pp-reprint-row${rs.checked ? " is-reprint" : ""}`}>
+                <input
+                  type="checkbox"
+                  className="pp-line-check"
+                  checked={rs.checked}
+                  disabled={disabled}
+                  aria-label={rs.checked ? `Unmark ${card.name} for reprint` : `Mark ${card.name} for reprint`}
+                  onChange={(e) => update(card.id, (c) => toggleCardReprint(c, e.target.checked, dfcBacks), `reprint-${card.id}`)}
+                />
+                <span className="pp-reprint-thumb">
+                  <PrintImage image={card.front} name={card.name} />
+                </span>
+                <span className="pp-reprint-name">
+                  <b>{card.name}</b>
+                  {card.count > 1 && <span className="small dim"> ({card.count} in project)</span>}
+                  {showMixed && (
+                    <span className="small dim">
+                      {" "}
+                      ({rs.firstCount} {dfcBacks === "both" ? "sleeve" : "front"}, {rs.secondCount} {dfcBacks === "both" ? "two-sided" : "back"})
+                    </span>
+                  )}
+                </span>
+                {showQty && (
+                  <span className="pp-reprint-qty small">
+                    <Button
+                      size="small"
+                      variant="quiet"
+                      disabled={disabled || rs.copies <= 1}
+                      aria-label={`One fewer reprint of ${card.name}`}
+                      onClick={() => update(card.id, (c) => stepCardReprint(c, -1, dfcBacks), `reprint-count-${card.id}`)}
+                    >
+                      −
+                    </Button>
+                    <span>{rs.copies}</span>
+                    <Button
+                      size="small"
+                      variant="quiet"
+                      disabled={disabled || rs.copies >= card.count}
+                      aria-label={`One more reprint of ${card.name}`}
+                      onClick={() => update(card.id, (c) => stepCardReprint(c, 1, dfcBacks), `reprint-count-${card.id}`)}
+                    >
+                      +
+                    </Button>
+                  </span>
+                )}
+                {showPart && dfcBacks === "both" && (
+                  <div className="pp-reprint-part">
+                    <Segmented<ReprintPart | "both">
+                      label={`Which copy of ${card.name} to reprint`}
+                      value={rs.part && rs.part !== "mixed" ? rs.part : undefined}
+                      options={[
+                        ["both", "Both"],
+                        ["front", "Sleeve"],
+                        ["two_sided", "Two-sided"],
+                      ]}
+                      onChange={(v) => update(card.id, (c) => setCardReprintPart(c, v, dfcBacks), `reprint-part-${card.id}`)}
+                      disabled={disabled}
+                      compact
+                    />
+                  </div>
+                )}
+                {showPart && dfcBacks === "beside" && (
+                  <div className="pp-reprint-part">
+                    <Segmented<ReprintPart | "both">
+                      label={`Which face of ${card.name} to reprint`}
+                      value={rs.part && rs.part !== "mixed" ? rs.part : undefined}
+                      options={[
+                        ["both", "Both"],
+                        ["front", "Front"],
+                        ["back", "Back"],
+                      ]}
+                      onChange={(v) => update(card.id, (c) => setCardReprintPart(c, v, dfcBacks), `reprint-part-${card.id}`)}
+                      disabled={disabled}
+                      compact
+                    />
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /**
  * The print dialog. `projectId` is the owner's project: a PDF made from it goes in their print
  * log. A shared project's viewer prints without one.
  */
-export function ExportDialog({ project, projectId, onClose }: { project: PrintProject; projectId?: string; onClose: () => void }) {
-  const s = project.settings;
+export function ExportDialog({
+  project,
+  projectId,
+  initialScope = "all",
+  onChange,
+  onClose,
+}: {
+  project: PrintProject;
+  projectId?: string;
+  initialScope?: "all" | "reprint";
+  onChange?: (f: (p: PrintProject) => PrintProject, group?: string | null) => void;
+  onClose: () => void;
+}) {
+  // For read-only callers (shared projects without `onChange`), keep ONLY local reprint slot marks
+  // by card id and overlay them onto live `project.cards` so refreshes never serve stale artwork or counts.
+  const [localMarks, setLocalMarks] = useState<Map<string, string[]>>(() => new Map());
+  const sourceProject: PrintProject = onChange
+    ? project
+    : {
+        ...project,
+        cards: project.cards.map((c) => {
+          const marks = localMarks.get(c.id);
+          return marks === undefined ? c : setCardReprints(c, marks);
+        }),
+      };
+  const [scope, setScope] = useState<"all" | "reprint">(initialScope);
+  const [previewSide, setPreviewSide] = useState<"front" | "back">("front");
+  const [previewSheet, setPreviewSheet] = useState(0);
+  const [scanReset, setScanReset] = useState(0);
+  const reprintSummary = reprintCounts(sourceProject);
+  const activeProject = scope === "reprint" ? reprintProject(sourceProject) : project;
+  const s = activeProject.settings;
   const g = grid(s);
-  const all = paginate(project.cards, s, g);
+  const all = paginate(activeProject.cards, s, g);
   const sheets = all.length;
   const [mode, setMode] = useState<PrintMode>("fronts");
   const [backOverride, setBackOverride] = useState<BackFit | null>(null);
@@ -265,15 +482,41 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
       ? backOverride
       : null;
   const effectiveSettings = activeOverride ? { ...s, ...activeOverride } : s;
-  const effectiveProject = activeOverride ? { ...project, settings: effectiveSettings } : project;
+  const effectiveProject = activeOverride ? { ...activeProject, settings: effectiveSettings } : activeProject;
   const effectiveGrid = activeOverride ? grid(effectiveSettings) : g;
   const [range, setRange] = useState("");
+  useEffect(() => {
+    if (sheets <= 1 && range !== "") setRange("");
+  }, [sheets, range]);
+  const editCards = (f: (cards: PrintCard[]) => PrintCard[], group?: string | null) => {
+    if (scope === "reprint") {
+      setRange("");
+      setBackOverride(null);
+      setPairSplitEnabled(false);
+      setExcludedSplitKeys(new Set());
+      setPreviewSheet(0);
+      setScanReset((n) => n + 1);
+    }
+    if (onChange) {
+      onChange((p) => ({ ...p, cards: f(p.cards) }), group ?? null);
+    } else {
+      setLocalMarks((cur) => {
+        const overlaid = project.cards.map((c) => {
+          const marks = cur.get(c.id);
+          return marks === undefined ? c : setCardReprints(c, marks);
+        });
+        const next = new Map(cur);
+        for (const c of f(overlaid)) next.set(c.id, c.reprints ?? []);
+        return next;
+      });
+    }
+  };
   const [busy, setBusy] = useState<Progress | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [done, setDone] = useState<string | null>(null);
   const [logged, setLogged] = useState<LogEntry | null>(null);
   const stop = useRef<AbortController | null>(null);
-  const pages = readRange(range, sheets);
+  const pages = sheets <= 1 ? (sheets === 1 ? [0] : []) : readRange(range, sheets);
   const selectedPages = pages ?? [];
   const placedTotal = all.reduce((n, p) => n + p.length, 0);
   const splitSlots = selectedPages.flatMap((pageIdx) =>
@@ -330,17 +573,17 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   const [stock, setStock] = useState<MpcStock>(MPC_DEFAULT_STOCK);
   const [foil, setFoil] = useState(false);
   const helper = useHelper();
-  const mpc = mpcOrderOf(project, stock, foil);
+  const mpc = mpcOrderOf(activeProject, stock, foil);
   const me = useMe();
   const qc = useQueryClient();
   const mine = !!projectId && !!me.data;
   const profiles = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), enabled: mine, staleTime: 60_000 });
-  const matchedProfile = matchingProfile(s, profiles.data?.profiles ?? []);
+  const matchedProfile = matchingProfile(project.settings, profiles.data?.profiles ?? []);
   const problem = printProblem(effectiveGrid, mode);
   // Silhouette Card Maker's marks with no template for this paper and card: nothing would cut it (ScmNote says why).
   const noScmTemplate = s.registration === "scm" && "problem" in scmFor(s);
   const studio3Issue = s.registration !== "none" ? studio3Problem(s) : null;
-  const cutSlots = cutSlotsFor(s, project, pages ?? undefined);
+  const cutSlots = cutSlotsFor(s, activeProject, pages ?? undefined);
   const { pageW: cutPageW, pageH: cutPageH, trims: rawCutTrims } = sheetTrims(s, cutSlots);
   const cutBorderIssue = s.registration !== "none" && !g.problem ? cutBorderProblem(cutPageW, cutPageH, cutTrims(rawCutTrims, s), s) : null;
   const chosenSheetLayouts = new Set((pages ?? all.map((_, i) => i)).map((i) => (all[i] ?? []).map((pl) => pl.slot).join(",")));
@@ -427,18 +670,28 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
       setDone(`${name} ${verb} (${(blob.size / 1048576).toFixed(1)} MB)${did.length ? `: ${did.join(", ")}` : ""}. Print it at actual size (100%), not "Fit".`);
       if (log && mine) {
         const placed = (pages ?? []).flatMap((i) => all[i] ?? []);
-        const profile = matchingProfile(s, profiles.data?.profiles ?? []);
-        const rawRange = range.trim();
+        const profile = matchingProfile(project.settings, profiles.data?.profiles ?? []);
+        const rawRange = sheets > 1 ? range.trim() : "";
         // Keep the print log's pages string within the 200-char server cap without ever truncating
         // away the highest printed sheet number (used by MCP's `add_to_print_project` safety guard).
         const loggedPages =
-          !rawRange || log === "alignment"
+          log === "alignment"
             ? null
-            : rawRange.length <= 200
-              ? rawRange
-              : pages?.length
-                ? `${pages[0]! + 1}-${pages[pages.length - 1]! + 1} (${pages.length} sheets)`
-                : rawRange.slice(0, 200);
+            : scope === "reprint"
+              ? !rawRange
+                ? "reprint"
+                : rawRange.length <= 192
+                  ? `reprint ${rawRange}`
+                  : pages?.length
+                    ? `reprint ${pages[0]! + 1}-${pages[pages.length - 1]! + 1}`
+                    : "reprint"
+              : !rawRange
+                ? null
+                : rawRange.length <= 200
+                  ? rawRange
+                  : pages?.length
+                    ? `${pages[0]! + 1}-${pages[pages.length - 1]! + 1} (${pages.length} sheets)`
+                    : rawRange.slice(0, 200);
         try {
           const entry = await putLog(newLineId(), {
             project_id: projectId,
@@ -468,25 +721,125 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
   };
 
   const suffix = mode === "fronts" ? "" : mode === "duplex" ? " (duplex)" : " (backs)";
-  const cardsTotal = cardCount(project);
+  const cardsTotal = cardCount(activeProject);
   const extraSlots = placedTotal - cardsTotal;
   const splitNamesSummary = [...new Set(splitSlots.map((item) => item.frontLabel))].slice(0, 4).join(", ");
   const regularRangeText = formatPageRange(regularOnlyPages);
   const twoSidedRangeText = formatPageRange(twoSidedPages);
+  const markedCards = sourceProject.cards
+    .map((c) => ({ card: c, rs: cardReprintState(c, sourceProject.settings.dfcBacks) }))
+    .filter(({ rs }) => rs.checked);
+  const markedSummary = markedCards
+    .slice(0, 6)
+    .map(({ card, rs }) => {
+      if (rs.part === "mixed") {
+        return `${card.name} (${rs.firstCount} ${sourceProject.settings.dfcBacks === "both" ? "sleeve" : "front"}, ${rs.secondCount} ${sourceProject.settings.dfcBacks === "both" ? "two-sided" : "back"})`;
+      }
+      return rs.copies > 1 ? `${rs.copies}× ${card.name}` : card.name;
+    })
+    .join(", ");
+  const previewSheets = selectedPages.length ? selectedPages : all.map((_, i) => i);
+  const clampedPreviewPos = Math.min(previewSheet, Math.max(0, previewSheets.length - 1));
+  const previewSheetIdx = previewSheets[clampedPreviewPos] ?? 0;
   return (
-    <Dialog title="Print" onClose={() => (stop.current?.abort(), onClose())} className="pp-export">
+    <Dialog title={scope === "reprint" ? "Print reprints" : "Print"} onClose={() => (stop.current?.abort(), onClose())} className="pp-export">
       <div className="stack">
+      {sourceProject.cards.length > 0 && (
+        <Segmented
+          label="Cards to print"
+          value={scope}
+          options={[
+            ["all", `All cards (${cardCount(sourceProject)})`],
+            ["reprint", reprintSummary.slots > 0 ? `Selected to reprint (${reprintSummary.slots})` : "Selected cards"],
+          ]}
+          onChange={(next) => {
+            if (next === scope) return;
+            setScope(next);
+            setRange("");
+            setBackOverride(null);
+            setPairSplitEnabled(false);
+            setExcludedSplitKeys(new Set());
+            setPreviewSheet(0);
+            setDone(null);
+            setLogged(null);
+            setError(null);
+          }}
+          disabled={!!busy}
+        />
+      )}
+      {scope === "reprint" && (
+        <div className="pp-reprint-box">
+          {reprintSummary.slots === 0 ? (
+            <p className="small dim">
+              Check the cards that failed or need reprinting — Yama packs them onto fresh sheet(s) with the exact same pictures, backs and cut layout without changing your saved project.
+            </p>
+          ) : (
+            <p className="small">
+              <StatusPill tone="warn">Reprint</StatusPill> {markedSummary}
+              {markedCards.length > 6 ? `, and ${markedCards.length - 6} more` : ""}.
+            </p>
+          )}
+          <Details label={reprintSummary.slots === 0 ? "Choose cards to reprint" : "Change selected cards"} open={reprintSummary.slots === 0}>
+            <ReprintPicker cards={sourceProject.cards} dfcBacks={sourceProject.settings.dfcBacks} disabled={!!busy} onEdit={editCards} />
+          </Details>
+          {reprintSummary.slots > 0 && !problem && sheets > 0 && (
+            <Details label={`Preview reprint ${previewSheets.length === 1 ? "sheet" : `sheets (${previewSheets.length})`}`}>
+              <div className="pp-export-reprint-preview">
+                <div className="pp-sheet-bar">
+                  <Segmented
+                    label="Reprint preview side"
+                    value={previewSide}
+                    options={[
+                      ["front", "Fronts"],
+                      ["back", "Backs"],
+                    ]}
+                    onChange={setPreviewSide}
+                    compact
+                  />
+                  {previewSheets.length > 1 && (
+                    <Pager
+                      label="Reprint preview sheets"
+                      page={clampedPreviewPos + 1}
+                      pages={previewSheets.length}
+                      onPrevious={clampedPreviewPos > 0 ? () => setPreviewSheet(clampedPreviewPos - 1) : undefined}
+                      onNext={clampedPreviewPos < previewSheets.length - 1 ? () => setPreviewSheet(clampedPreviewPos + 1) : undefined}
+                    />
+                  )}
+                </div>
+                <SheetPreview
+                  project={effectiveProject}
+                  placed={all[previewSheetIdx] ?? []}
+                  side={previewSide}
+                  sheet={previewSheetIdx}
+                  total={sheets}
+                  mode={mode}
+                  frontPage={2 * clampedPreviewPos + 1}
+                  backPage={2 * clampedPreviewPos + 2}
+                  pairSplitBacks={activePairSplitBacks}
+                  label={`Reprint sheet ${previewSheetIdx + 1} of ${sheets}, ${previewSide === "front" ? "fronts" : "backs"}`}
+                />
+              </div>
+            </Details>
+          )}
+        </div>
+      )}
       <div className="help-heading pp-help-line">
         <p className="dim">
-          {cardsTotal} {cardsTotal === 1 ? "card" : "cards"}
-          {s.dfcBacks === "beside" && extraSlots > 0
-            ? ` (${placedTotal} printed faces — ${extraSlots} double-faced split)`
-            : s.dfcBacks === "both" && extraSlots > 0
-              ? ` (${placedTotal} printed — ${extraSlots} double-faced as sleeve + two-sided)`
-              : twoSidedTotal > 0
-                ? ` (${twoSidedTotal} two-sided)`
-                : ""}{" "}
-          on {sheets} {sheets === 1 ? "sheet" : "sheets"} of {g.cols} × {g.rows}, at {s.dpi} dpi.
+          {scope === "reprint" && reprintSummary.slots === 0 ? (
+            "No cards selected to reprint yet."
+          ) : (
+            <>
+              {cardsTotal} {cardsTotal === 1 ? "card" : "cards"}
+              {s.dfcBacks === "beside" && extraSlots > 0
+                ? ` (${placedTotal} printed faces — ${extraSlots} double-faced split)`
+                : s.dfcBacks === "both" && extraSlots > 0
+                  ? ` (${placedTotal} printed — ${extraSlots} double-faced as sleeve + two-sided)`
+                  : twoSidedTotal > 0
+                    ? ` (${twoSidedTotal} two-sided)`
+                    : ""}{" "}
+              on {sheets} {sheets === 1 ? "sheet" : "sheets"} of {g.cols} × {g.rows}, at {s.dpi} dpi.
+            </>
+          )}
         </p>
         <HelpPopover label="How the PDF is made">
           <p>The PDF is made in this browser: Yama fetches each picture from MPC Autofill or Scryfall, adds the bleed and puts the pages together.</p>
@@ -703,8 +1056,9 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
       )}
       {mode === "backs" && (
         <FrontScanPanel
+          key={`${scope}-${scanReset}`}
           settings={s}
-          profileId={matchedProfile?.id ?? s.profileId}
+          profileId={matchedProfile?.id ?? project.settings.profileId}
           override={backOverride}
           onChange={setBackOverride}
           selectedSheets={pages?.length ?? sheets}
@@ -777,7 +1131,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
               void run(
                 "Getting the pictures",
                 (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress }),
-                fileName({ name: project.name + suffix }, "pdf"),
+                fileName({ name: activeProject.name + suffix }, "pdf"),
                 mode,
               )
             }
@@ -791,7 +1145,7 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
               void run(
                 "Getting the pictures",
                 (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress }),
-                fileName({ name: project.name + suffix }, "pdf"),
+                fileName({ name: activeProject.name + suffix }, "pdf"),
                 mode,
                 "open",
               )
@@ -803,6 +1157,14 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
       )}
       {done && <p className="small" role="status">{done}</p>}
       {logged && <HowItPrinted entry={logged} />}
+      {done && scope === "reprint" && reprintSummary.slots > 0 && (
+        <div className="pp-reprint-done small">
+          <span className="dim">Reprint marks stay checked so you can print backs, download the cut file, or uncheck cards as you inspect them.</span>
+          <Button size="small" variant="quiet" onClick={() => editCards(clearReprints)}>
+            Clear reprint marks
+          </Button>
+        </div>
+      )}
       {!!error && <ErrorText error={error} small />}
       {s.registration !== "none" && !g.problem && (
         <>
@@ -815,21 +1177,21 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
             {!studio3Issue && (
               <Button
                 size="small"
-                disabled={!!busy || !pages || !!cutBorderIssue || !rawCutTrims.length}
-                onClick={() => void run("Writing the Studio file", () => cutTemplateStudio3File(s, project, cutSlots), studio3FileName(project.name, s))}
+                disabled={!!busy || !pages || !sheets || !!cutBorderIssue || !rawCutTrims.length}
+                onClick={() => void run("Writing the Studio file", () => cutTemplateStudio3File(s, activeProject, cutSlots), studio3FileName(activeProject.name, s))}
               >
                 {s.cutMat === "electrostatic" ? "Studio file (.studio3, Electrostatic)" : "Studio file (.studio3)"}
               </Button>
             )}
-            <Button size="small" variant="outline" disabled={!!busy || !pages || !rawCutTrims.length || cutScanBlocked} onClick={() => void run("Drawing the cut test", () => cutTestPdf(s, project, cutSlots), "Cut test sheet.pdf")}>
+            <Button size="small" variant="outline" disabled={!!busy || !pages || !sheets || !rawCutTrims.length || cutScanBlocked} onClick={() => void run("Drawing the cut test", () => cutTestPdf(s, activeProject, cutSlots), "Cut test sheet.pdf")}>
               Cut test sheet (PDF)
             </Button>
             {studio3Issue && (
               <Button
                 size="small"
                 variant="outline"
-                disabled={!!busy || !pages || !rawCutTrims.length}
-                onClick={() => void run("Writing the DXF", () => cutTemplateDxfFile(s, project, cutSlots), fileName({ name: `${project.name} cut` }, "dxf"))}
+                disabled={!!busy || !pages || !sheets || !rawCutTrims.length}
+                onClick={() => void run("Writing the DXF", () => cutTemplateDxfFile(s, activeProject, cutSlots), fileName({ name: `${activeProject.name} cut` }, "dxf"))}
               >
                 Cutting template (DXF)
               </Button>
@@ -898,15 +1260,15 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
       >
         <ActionBar>
           <Button
-            disabled={!!busy || !project.cards.some((c) => c.front) || lostUploads.length > 0 || lostCustomArt.length > 0}
-            onClick={() => void run("Making the pictures", (signal, onProgress) => buildZip(project, { signal, onProgress, backs: zipBacks }), fileName(project, "zip"))}
+            disabled={!!busy || !activeProject.cards.some((c) => (c.besideFace === "back" ? c.back : c.front)) || lostUploads.length > 0 || lostCustomArt.length > 0}
+            onClick={() => void run("Making the pictures", (signal, onProgress) => buildZip(activeProject, { signal, onProgress, backs: zipBacks }), fileName(activeProject, "zip"))}
           >
             Card pictures (ZIP)
           </Button>
-          <Button disabled={!!busy || !pages || !!g.problem || !rawCutTrims.length} onClick={() => void run("Writing the DXF", () => cutTemplateDxfFile(s, project, cutSlots), fileName({ name: `${project.name} cut` }, "dxf"))}>
+          <Button disabled={!!busy || !pages || !sheets || !!g.problem || !rawCutTrims.length} onClick={() => void run("Writing the DXF", () => cutTemplateDxfFile(s, activeProject, cutSlots), fileName({ name: `${activeProject.name} cut` }, "dxf"))}>
             Cutting template (DXF)
           </Button>
-          <Button disabled={!!busy || !pages || !!g.problem || !rawCutTrims.length} onClick={() => void run("Drawing the template", () => cutTemplate(project, cutSlots), fileName({ name: `${project.name} cut template` }, "svg"))}>
+          <Button disabled={!!busy || !pages || !sheets || !!g.problem || !rawCutTrims.length} onClick={() => void run("Drawing the template", () => cutTemplate(activeProject, cutSlots), fileName({ name: `${activeProject.name} cut template` }, "svg"))}>
             Cutting template (SVG)
           </Button>
           <Button disabled={!!busy || !!grid(calibrationSheetSettings(s)).backProblem} onClick={() => void run("Drawing the sheet", () => calibrationPdf(s), "Calibration sheet.pdf", "alignment")}>
@@ -920,8 +1282,8 @@ export function ExportDialog({ project, projectId, onClose }: { project: PrintPr
           Include picture sources
         </CheckRow>
         <ActionBar>
-          <CopyButton text={printListText(project, { images: withIds })} label="Copy card list" />
-          <Button onClick={() => void saveFile(new Blob([printListText(project, { images: withIds })], { type: "text/plain" }), fileName(project, "txt"))}>Download card list</Button>
+          <CopyButton text={printListText(activeProject, { images: withIds })} label="Copy card list" />
+          <Button disabled={!activeProject.cards.length} onClick={() => void saveFile(new Blob([printListText(activeProject, { images: withIds })], { type: "text/plain" }), fileName(activeProject, "txt"))}>Download card list</Button>
         </ActionBar>
       </Details>
 

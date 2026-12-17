@@ -97,6 +97,8 @@ pub const YAMA_PICTURES: &[&str] = &[
     "celestial-weave-tile",
     "dark-leather-tile",
 ];
+/// Double-faced card reprint parts (types.ts `REPRINT_PARTS`; server-sync.test.ts keeps them in step).
+pub const REPRINT_PARTS: &[&str] = &["front", "back", "two_sided"];
 
 pub(crate) fn is_drive_id(s: &str) -> bool {
     (20..=80).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -226,6 +228,54 @@ pub fn clean_image(v: &Value) -> Option<Value> {
     Some(Value::Object(out))
 }
 
+fn parse_reprint_key(raw: &str, is_dfc: bool) -> Option<(i64, Option<&'static str>)> {
+    let (copy_str, part_str) = match raw.split_once(':') {
+        Some((c, p)) => (c, Some(p)),
+        None => (raw, None),
+    };
+    if copy_str.is_empty() || (copy_str.len() > 1 && copy_str.starts_with('0')) || !copy_str.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let copy: i64 = copy_str.parse().ok()?;
+    if !(0..MAX_COPIES).contains(&copy) {
+        return None;
+    }
+    match (is_dfc, part_str) {
+        (false, None) => Some((copy, None)),
+        (true, Some(p)) => REPRINT_PARTS.iter().copied().find(|k| *k == p).map(|p| (copy, Some(p))),
+        _ => None,
+    }
+}
+
+fn clean_reprints(v: Option<&Value>, is_dfc: bool, count: i64) -> Vec<String> {
+    let cap = count.clamp(1, MAX_COPIES);
+    let part_rank = |p: Option<&str>| match p {
+        None => 0u8,
+        Some("front") => 1,
+        Some("two_sided") => 2,
+        Some("back") => 3,
+        Some(_) => 4,
+    };
+    let mut parsed: Vec<(i64, Option<&'static str>)> = Vec::new();
+    for item in v.and_then(Value::as_array).into_iter().flatten() {
+        let Some(key) = item.as_str().and_then(|s| parse_reprint_key(s, is_dfc)).filter(|(copy, _)| *copy < cap) else { continue };
+        if !parsed.contains(&key) {
+            parsed.push(key);
+            if parsed.len() >= (cap as usize) * 2 {
+                break;
+            }
+        }
+    }
+    parsed.sort_by_key(|&(copy, part)| (copy, part_rank(part)));
+    parsed
+        .into_iter()
+        .map(|(copy, part)| match part {
+            Some(p) => format!("{copy}:{p}"),
+            None => copy.to_string(),
+        })
+        .collect()
+}
+
 fn clean_card(v: &Value, at: usize) -> AppResult<Value> {
     let o = v.as_object().ok_or_else(|| bad(format!("cards[{at}] is not a card")))?;
     let id = o.get("id").and_then(Value::as_str).filter(|s| is_line_id(s)).ok_or_else(|| bad(format!("cards[{at}].id: 1 to 64 letters, digits, - or _")))?;
@@ -267,6 +317,10 @@ fn clean_card(v: &Value, at: usize) -> AppResult<Value> {
     if let Some(c) = o.get("colors").and_then(Value::as_str) {
         let c: String = c.chars().filter(|ch| "WUBRGC".contains(*ch)).take(6).collect();
         out.insert("colors".into(), json!(c));
+    }
+    let reprints = clean_reprints(o.get("reprints"), out.contains_key("backName"), count);
+    if !reprints.is_empty() {
+        out.insert("reprints".into(), json!(reprints));
     }
     Ok(Value::Object(out))
 }
@@ -470,6 +524,7 @@ struct ListRow {
     created_at: String,
     updated_at: String,
     lines: i64,
+    reprints: i64,
     cover: Option<String>,
     printed: i64,
     last_printed: Option<String>,
@@ -481,6 +536,37 @@ pub async fn list(pool: &SqlitePool, owner: &str) -> AppResult<Vec<Value>> {
     let rows: Vec<ListRow> = sqlx::query_as(
         "SELECT p.id, p.name, p.copies, p.version, p.visibility, p.share_token, p.deck_id, p.status, p.done_at, p.created_at, p.updated_at,
                 COALESCE(json_array_length(p.doc, '$.cards'), 0) AS lines,
+                COALESCE((
+                    SELECT SUM(
+                        CASE
+                            WHEN json_type(c.value, '$.reprints') IS NOT 'array' THEN 0
+                            WHEN json_type(c.value, '$.backName') IS NOT 'text' THEN json_array_length(c.value, '$.reprints')
+                            WHEN json_extract(p.doc, '$.settings.dfcBacks') = 'both' THEN (
+                                SELECT COUNT(DISTINCT CASE WHEN instr(r.value, ':') > 0 THEN substr(r.value, 1, instr(r.value, ':') - 1) ELSE r.value END)
+                                FROM json_each(c.value, '$.reprints') r
+                                WHERE instr(r.value, ':') = 0 OR r.value LIKE '%:front'
+                            ) + (
+                                SELECT COUNT(DISTINCT CASE WHEN instr(r.value, ':') > 0 THEN substr(r.value, 1, instr(r.value, ':') - 1) ELSE r.value END)
+                                FROM json_each(c.value, '$.reprints') r
+                                WHERE instr(r.value, ':') = 0 OR r.value LIKE '%:two_sided' OR r.value LIKE '%:back'
+                            )
+                            WHEN json_extract(p.doc, '$.settings.dfcBacks') = 'beside' THEN (
+                                SELECT COUNT(DISTINCT CASE WHEN instr(r.value, ':') > 0 THEN substr(r.value, 1, instr(r.value, ':') - 1) ELSE r.value END)
+                                FROM json_each(c.value, '$.reprints') r
+                                WHERE instr(r.value, ':') = 0 OR r.value LIKE '%:front' OR r.value LIKE '%:two_sided'
+                            ) + (
+                                SELECT COUNT(DISTINCT CASE WHEN instr(r.value, ':') > 0 THEN substr(r.value, 1, instr(r.value, ':') - 1) ELSE r.value END)
+                                FROM json_each(c.value, '$.reprints') r
+                                WHERE instr(r.value, ':') = 0 OR r.value LIKE '%:back' OR r.value LIKE '%:two_sided'
+                            )
+                            ELSE (
+                                SELECT COUNT(DISTINCT CASE WHEN instr(r.value, ':') > 0 THEN substr(r.value, 1, instr(r.value, ':') - 1) ELSE r.value END)
+                                FROM json_each(c.value, '$.reprints') r
+                            )
+                        END
+                    )
+                    FROM json_each(p.doc, '$.cards') c
+                ), 0) AS reprints,
                 (SELECT json_object('name', json_extract(value, '$.name'), 'front', json(json_extract(value, '$.front')))
                  FROM json_each(p.doc, '$.cards') WHERE json_type(value, '$.front') = 'object' ORDER BY key LIMIT 1) AS cover,
                 (SELECT COUNT(*) FROM print_log l WHERE l.owner_id = p.owner_id AND l.project_id = p.id AND l.mode != 'alignment') AS printed,
@@ -497,7 +583,7 @@ pub async fn list(pool: &SqlitePool, owner: &str) -> AppResult<Vec<Value>> {
                 "id": r.id, "name": r.name, "copies": r.copies, "version": r.version, "visibility": r.visibility,
                 "share_token": r.share_token, "deck_id": r.deck_id, "status": r.status, "done_at": r.done_at,
                 "created_at": r.created_at, "updated_at": r.updated_at,
-                "lines": r.lines, "cover": r.cover.and_then(|c| serde_json::from_str::<Value>(&c).ok()).unwrap_or(Value::Null),
+                "lines": r.lines, "reprints": r.reprints, "cover": r.cover.and_then(|c| serde_json::from_str::<Value>(&c).ok()).unwrap_or(Value::Null),
                 "printed": r.printed, "last_printed": r.last_printed,
             })
         })
@@ -852,6 +938,13 @@ pub async fn shared(pool: &SqlitePool, token: &str) -> AppResult<Value> {
     };
     if let Some(cards) = doc["cards"].as_array_mut() {
         for c in cards {
+            // Private reprint progress belongs only to the owner and never leaks on shared links.
+            if let Some(o) = c.as_object_mut() {
+                o.remove("reprints");
+                o.remove("reprint");
+                o.remove("reprintPart");
+                o.remove("besideFace");
+            }
             // A card named after an uploaded file, or a standalone custom card with no official
             // oracleId, may hold private text that should not leak through a shared project.
             let has_custom = c["front"]["src"] == "custom" || c["back"]["src"] == "custom";

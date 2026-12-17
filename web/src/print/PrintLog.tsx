@@ -118,10 +118,17 @@ function Entry({ e }: { e: LogEntry }) {
   });
   const cuts = e.cuts ?? [];
   const remove = useMutation({ mutationFn: () => deleteLog(e.id), onSuccess: () => void qc.invalidateQueries({ queryKey: ["print-log"] }) });
+  const pagesLabel = !e.pages
+    ? null
+    : e.pages === "reprint"
+      ? "reprint"
+      : e.pages.startsWith("reprint ")
+        ? `reprint (sheets ${e.pages.slice(8)})`
+        : `sheets ${e.pages}`;
   const facts = [
     `${e.sheets} ${e.sheets === 1 ? "sheet" : "sheets"}`,
     e.cards ? `${e.cards} cards` : null,
-    e.pages ? `sheets ${e.pages}` : null,
+    pagesLabel,
     e.dpi ? `${e.dpi} dpi` : null,
     e.profile_name ? `profile ${e.profile_name}` : null,
     e.printer || null,

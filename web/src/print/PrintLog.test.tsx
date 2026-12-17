@@ -86,4 +86,19 @@ describe("the print log's cuts", () => {
     expect(cutTryWords({ material: "Cardstock", depth: 4, force: 25, speed: 3, passes: 1 })).toBe("Cardstock, blade 4, force 25, speed 3, 1 pass");
     expect(cutTryWords({ material: "", depth: null, force: null, speed: null, passes: null })).toBe("settings not noted");
   });
+
+  it("formats selective reprint log entries cleanly", async () => {
+    const reprintEntry = { ...entry, id: "log-reprint-1", pages: "reprint", cards: 8 };
+    const rangedReprint = { ...entry, id: "log-reprint-2", pages: "reprint 2", cards: 2 };
+    mock.api.mockImplementation(async (path: string) => {
+      if (path.startsWith("/api/print/log")) return { entries: [reprintEntry, rangedReprint], next: null, printed: 2, last_printed: entry.printed_at };
+      throw new Error(`unexpected ${path}`);
+    });
+    const router = createMemoryRouter([{ path: "/print/log", element: <PrintLog /> }], { initialEntries: ["/print/log"] });
+    await act(async () => root.render(<QueryClientProvider client={client}>{<RouterProvider router={router} />}</QueryClientProvider>));
+    await settle();
+    expect(host.textContent).toContain("1 sheet, 8 cards, reprint, 1200 dpi.");
+    expect(host.textContent).toContain("1 sheet, 2 cards, reprint (sheets 2), 1200 dpi.");
+    expect(host.textContent).not.toContain("sheets reprint");
+  });
 });

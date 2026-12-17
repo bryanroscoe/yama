@@ -62,8 +62,14 @@ function Row({ p, onDelete }: { p: ProjectRow; onDelete: () => void }) {
         <span className="pp-row-text">
           <b>{p.name}</b>
           <span className="small dim">
-            <StatusPill tone={p.status === "done" ? "good" : "neutral"}>{p.status === "done" ? "Done" : "In progress"}</StatusPill> {p.copies} {p.copies === 1 ? "card" : "cards"},{" "}
-            {VISIBILITY[p.visibility] ?? p.visibility}. {p.printed ? `Printed ${p.printed} ${p.printed === 1 ? "time" : "times"}, last ${fmtDate(p.last_printed!)}.` : "Not printed yet."} Changed {fmtDate(p.updated_at)}.
+            <StatusPill tone={p.status === "done" ? "good" : "neutral"}>{p.status === "done" ? "Done" : "In progress"}</StatusPill>
+            {(p.reprints ?? 0) > 0 && (
+              <>
+                {" "}
+                <StatusPill tone="warn">{p.reprints} to reprint</StatusPill>
+              </>
+            )}{" "}
+            {p.copies} {p.copies === 1 ? "card" : "cards"}, {VISIBILITY[p.visibility] ?? p.visibility}. {p.printed ? `Printed ${p.printed} ${p.printed === 1 ? "time" : "times"}, last ${fmtDate(p.last_printed!)}.` : "Not printed yet."} Changed {fmtDate(p.updated_at)}.
           </span>
         </span>
       </Link>

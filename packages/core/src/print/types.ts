@@ -121,6 +121,10 @@ export type UploadRef = Extract<ImageRef, { src: "upload" }>;
 export type YamaRef = Extract<ImageRef, { src: "yama" }>;
 export type CustomRef = Extract<ImageRef, { src: "custom" }>;
 
+/** Optional part of a double-faced card to reprint in `"both"` (Sleeve + two-sided) or `"beside"` (Split faces) mode. */
+export const REPRINT_PARTS = ["front", "back", "two_sided"] as const;
+export type ReprintPart = (typeof REPRINT_PARTS)[number];
+
 /** One card line of a project: a card, how many copies, and the image for each face. */
 export interface PrintCard {
   /** The line's own id (made by the client), so edits and the picker find it. */
@@ -146,6 +150,18 @@ export interface PrintCard {
   type?: string;
   mv?: number;
   colors?: string;
+  /**
+   * Exact slots marked to reprint on this line, persisted privately on the owner's project:
+   * `"<copy>"` for single-faced cards (`0..MAX_COPIES-1`), or `"<copy>:front"`, `"<copy>:back"`,
+   * `"<copy>:two_sided"` for double-faced cards. Omitted when empty.
+   */
+  reprints?: string[];
+  /**
+   * Runtime-only hint set by `buildReprint` for partial `"beside"` (split) double-faced reprints
+   * so `paginate` places only the requested face while keeping `backName`, `front` and `back`
+   * intact for dedicated-sheet placement and one-time opposite-face back pairing. Never persisted.
+   */
+  besideFace?: "front" | "back";
 }
 
 export const PAGE_SIZES = {
@@ -656,6 +672,37 @@ export function cleanSettings(v: unknown): PrintSettings {
   };
 }
 
+const REPRINT_PART_ORDER: Record<ReprintPart, number> = { front: 0, two_sided: 1, back: 2 };
+
+/** Parse and validate one canonical reprint slot key (`"<copy>"` or `"<copy>:<part>"`). */
+export function parseReprintKey(raw: unknown): { copy: number; part?: ReprintPart } | null {
+  if (typeof raw !== "string") return null;
+  const m = /^(0|[1-9]\d*)(?::(front|back|two_sided))?$/.exec(raw);
+  if (!m) return null;
+  const copy = Number(m[1]);
+  if (!Number.isInteger(copy) || copy < 0 || copy >= MAX_COPIES) return null;
+  const part = m[2] as ReprintPart | undefined;
+  return part ? { copy, part } : { copy };
+}
+
+/** Canonical, deduplicated, sorted list of reprint slot keys for a card line. */
+export function cleanReprintKeys(v: unknown, isDfc: boolean, maxCount = MAX_COPIES): string[] {
+  if (!Array.isArray(v)) return [];
+  const cap = Math.min(MAX_COPIES, Math.max(1, Math.floor(maxCount)));
+  const seen = new Map<string, { copy: number; part?: ReprintPart }>();
+  for (const item of v) {
+    const parsed = parseReprintKey(item);
+    if (!parsed || parsed.copy >= cap) continue;
+    if (isDfc ? !parsed.part : !!parsed.part) continue;
+    const key = parsed.part ? `${parsed.copy}:${parsed.part}` : String(parsed.copy);
+    if (!seen.has(key)) seen.set(key, parsed);
+    if (seen.size >= cap * 2) break;
+  }
+  return [...seen.entries()]
+    .sort(([, a], [, b]) => a.copy - b.copy || (a.part ? REPRINT_PART_ORDER[a.part] : -1) - (b.part ? REPRINT_PART_ORDER[b.part] : -1))
+    .map(([k]) => k);
+}
+
 /** A card line as stored, or null when it isn't one. */
 export function cleanCard(v: unknown): PrintCard | null {
   if (!v || typeof v !== "object") return null;
@@ -674,6 +721,8 @@ export function cleanCard(v: unknown): PrintCard | null {
   if (typeof o.type === "string") card.type = o.type.slice(0, 200);
   if (typeof o.mv === "number" && Number.isFinite(o.mv)) card.mv = o.mv;
   if (typeof o.colors === "string") card.colors = o.colors.replace(/[^WUBRGC]/g, "").slice(0, 6);
+  const reprints = cleanReprintKeys(o.reprints, !!card.backName, count);
+  if (reprints.length) card.reprints = reprints;
   return card;
 }
 
