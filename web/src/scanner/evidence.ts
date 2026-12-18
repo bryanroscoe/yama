@@ -318,11 +318,40 @@ export function finishMarks(reads: readonly string[], sets: readonly string[]): 
   return out;
 }
 
+/**
+ * Whether any read took in the line with one of `sets`' codes beside a language, the line a proxy's
+ * stamp is printed on: what a read for the mark alone must have read before it stops on the mark's
+ * shape (mark.ts), whatever the text made of the mark.
+ */
+export function lineSeen(reads: readonly string[], sets: readonly string[]): boolean {
+  return reads.some((read) =>
+    read
+      .toUpperCase()
+      .split(/\n+/)
+      .some((line) => {
+        // Spaces read doubled count as one; the code must be as long as the set's, so a word in the
+        // rules ("WHENEVER": "WH" before "EN") isn't taken for a set code a letter off.
+        const m = MARKED.exec(line.replace(/[ \t]+/g, " "));
+        return !!m && sets.some((s) => m[1]!.length === s.length && tokenMatch(m[1]!, s) > 0);
+      }),
+  );
+}
+
 /** Reads of a card's finish mark: stars, dots, and lines read cleanly with neither (`bare`). */
 export interface MarkVotes {
   star: number;
   dot: number;
   bare: number;
+  /** Of the stars and dots, those read by the mark's shape (mark.ts) rather than as text. */
+  shapeStar?: number;
+  shapeDot?: number;
+}
+
+/** What read the mark that decided (`markOf`): its shape (mark.ts), the text reader, or both. */
+export function markBy(v: MarkVotes, mark: FinishMark): "shape" | "text" | "both" {
+  const shape = mark === "foil" ? (v.shapeStar ?? 0) : (v.shapeDot ?? 0);
+  const all = mark === "foil" ? v.star : v.dot;
+  return shape === 0 ? "text" : shape === all ? "shape" : "both";
 }
 
 /** What the votes say: one kind read and not the other, or one read at least twice as often. */
@@ -549,7 +578,7 @@ export class Evidence {
   /** The candidates' set codes a finish mark is read beside (`finishMarks`). */
   private readonly markSets: string[];
   /** Reads of the finish mark so far: stars (foil), dots (regular), and lines read with neither. */
-  private readonly marks: MarkVotes = { star: 0, dot: 0, bare: 0 };
+  private readonly marks: Required<MarkVotes> = { star: 0, dot: 0, bare: 0, shapeStar: 0, shapeDot: 0 };
 
   /** What the collector line's mark said about the finish, over every frame read: null when unread or mixed. */
   finishMark(): FinishMark | null {
@@ -561,8 +590,21 @@ export class Evidence {
     return { ...this.marks };
   }
 
-  /** Add one frame: the text read from each of its crops. */
-  add(reads: readonly string[]) {
+  /**
+   * Add one frame: the text read from each of its crops, and what the mark's shape said on its strip
+   * (mark.ts `readMarkGlyph`, read even when the strip was too blurred for the text reader). A shape
+   * counts for the mark only where a candidate prints the mark (2015 on).
+   */
+  add(reads: readonly string[], glyph?: FinishMark | null) {
+    if (glyph && this.markSets.length > 0) {
+      if (glyph === "foil") {
+        this.marks.star += 1;
+        this.marks.shapeStar += 1;
+      } else {
+        this.marks.dot += 1;
+        this.marks.shapeDot += 1;
+      }
+    }
     if (!reads.some((r) => r.trim())) return;
     this.frames += 1;
     if (this.frames === 1) for (const resolve of this.readWaiters.splice(0)) resolve();

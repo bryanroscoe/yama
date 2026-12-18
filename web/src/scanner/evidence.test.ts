@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { NameIndex } from "./fuzzy";
 import { decide } from "./pipeline";
-import { Evidence, expectedOf, finishMarks, hasTwin, lineFinish, looksLikeNumber, markOf, progressLine, proofOf, SETTLE, tokenMatch, tokens, unpadded, withoutSplitYears, withoutTotals } from "./evidence";
+import { Evidence, expectedOf, finishMarks, hasTwin, lineFinish, lineSeen, looksLikeNumber, markOf, progressLine, proofOf, SETTLE, tokenMatch, tokens, unpadded, withoutSplitYears, withoutTotals } from "./evidence";
 
 const p = (id: string, set: string, number: string, over: { rarity?: string; lang?: string; released_at?: string } = {}) => ({
   scryfall_id: id,
@@ -619,5 +619,17 @@ describe("the finish mark", () => {
     expect(lineFinish({ star: 0, dot: 0, bare: 3 }, null)).toBeNull();
     // A star read once, against any number of plain reads: foil.
     expect(lineFinish({ star: 1, dot: 0, bare: 4 }, weak)).toBe("foil");
+  });
+});
+
+describe("lineSeen", () => {
+  it("is the set code's line, however its mark was read, and not a word of the rules", () => {
+    expect(lineSeen(["0227 C\nFDN • EN NOT FOR SALE"], ["FDN"])).toBe(true);
+    expect(lineSeen(["FDN  •  EN"], ["FDN"])).toBe(true);
+    expect(lineSeen(["F0N EN"], ["FDN"])).toBe(true);
+    expect(lineSeen(["0227 C"], ["FDN"])).toBe(false);
+    expect(lineSeen([""], ["FDN"])).toBe(false);
+    // "WH" before "EN" is two letters, not WHO a letter off (Codex re-check of #318).
+    expect(lineSeen(["WHENEVER YOU"], ["WHO"])).toBe(false);
   });
 });

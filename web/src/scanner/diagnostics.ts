@@ -102,6 +102,8 @@ export interface FrameNote {
   /** A "mark" read: the finish its line's mark said (null: not read either way), and the stars and dots read. */
   mark?: "foil" | "nonfoil" | null;
   votes?: { star: number; dot: number };
+  /** The finish mark by its shape on the frame's strip (mark.ts), where it showed one. */
+  glyph?: "foil" | "nonfoil";
   /** The first read: ms from the card being named to its first crop going to the reader. */
   wait?: number;
   /** Each crop's read, ms from being handed to the reader to its answer, in `reads`' order. */

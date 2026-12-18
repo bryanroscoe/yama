@@ -8,12 +8,13 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Printing } from "../api";
 import type { ArtRecognizer, BundleInfo } from "./artClient";
+import type { Provisional } from "./later";
 import type { Quad, ScanCandidate } from "./types";
 
 const V = "gallery-20261106T183001884398Z";
 const printing = (id: string, set: string, number: string): Printing => ({
   scryfall_id: id, oracle_id: "o", name: "Arcane Signet", set_code: set, set_name: `Set ${set.toUpperCase()}`, collector_number: number, lang: "en",
-  rarity: "common", finishes: ["nonfoil", "foil"], released_at: "2024-01-01", image_normal: null, image_small: null, back_image_normal: null, artist: null,
+  rarity: "common", finishes: ["nonfoil", "foil"], released_at: cam.released, image_normal: null, image_small: null, back_image_normal: null, artist: null,
   price_date: "2026-11-20", usd: 1, usd_foil: 3, full_art: cam.fullArt, promo_types: cam.promoTypes, usd_etched: null, eur: null, eur_foil: null,
 });
 const bundle = (): BundleInfo => ({
@@ -32,7 +33,7 @@ const bundle = (): BundleInfo => ({
 });
 
 /** What lies in view (Arcane Signet, or nothing), and its text box's sheen (foil.ts). */
-const cam = vi.hoisted(() => ({ card: "signet" as "signet" | "weak" | "lookalike" | "titled" | "other" | "none", printings: 1, ill: 0, title: "", line: "", lineHangs: false, lineReads: 0, sheen: { spread: 2, hues: 0 } as { spread: number; hues: number; diagExcess?: number; diagAniso?: number }, fullArt: false, promoTypes: [] as string[] }));
+const cam = vi.hoisted(() => ({ card: "signet" as "signet" | "weak" | "lookalike" | "titled" | "other" | "none", printings: 1, ill: 0, title: "", line: "", lineHangs: false, lineReads: 0, sheen: { spread: 2, hues: 0 } as { spread: number; hues: number; diagExcess?: number; diagAniso?: number }, fullArt: false, promoTypes: [] as string[], glyph: null as "foil" | "nonfoil" | null, released: "2024-01-01" }));
 
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
@@ -98,6 +99,8 @@ vi.mock("./ocrEngine", async (original) => ({
     terminate: async () => undefined,
   }),
 }));
+// The mark's shape on the strip (mark.ts): what `cam.glyph` says (the canvas here draws nothing).
+vi.mock("./mark", async (original) => ({ ...(await original<typeof import("./mark")>()), readMarkGlyph: () => ({ mark: cam.glyph }) }));
 // Every view of the collector line is sharp enough to read: the canvas here draws nothing, so every
 // strip would be turned away otherwise (quality.ts).
 vi.mock("./quality", async (original) => ({ ...(await original<typeof import("./quality")>()), worthReading: () => true }));
@@ -142,7 +145,7 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  Object.assign(cam, { card: "signet", printings: 1, ill: cam.ill + 1, title: "", line: "", lineHangs: false, lineReads: 0, sheen: { spread: 2, hues: 0 }, fullArt: false, promoTypes: [] });
+  Object.assign(cam, { card: "signet", printings: 1, ill: cam.ill + 1, title: "", line: "", lineHangs: false, lineReads: 0, sheen: { spread: 2, hues: 0 }, fullArt: false, promoTypes: [], glyph: null, released: "2024-01-01" });
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -164,7 +167,7 @@ const chip = () => document.querySelector(".scan-chip")?.textContent ?? "";
 const button = (name: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === name);
 const click = (el: Element) => act(async () => void (el as HTMLElement).click());
 
-function scan(o: { bySheen?: boolean; accepted: ScanCandidate[]; flipped: [ScanCandidate, string][] }) {
+function scan(o: { bySheen?: boolean; accepted: ScanCandidate[]; flipped: [ScanCandidate, string][]; rows?: Provisional[] }) {
   act(() =>
     root.render(
       <ScannerView
@@ -175,6 +178,7 @@ function scan(o: { bySheen?: boolean; accepted: ScanCandidate[]; flipped: [ScanC
           return true;
         }}
         onUndo={async () => undefined}
+        {...(o.rows ? { onProvisional: (row: Provisional) => void o.rows!.push(row) } : {})}
         onFinish={async (c, to) => {
           o.flipped.push([c, to]);
         }}
@@ -318,7 +322,7 @@ describe("the star on the collector line", { timeout: 20_000 }, () => {
     await until(() => (accepted.length === 1 ? true : null), "the card filed");
     expect(accepted[0]!.finish).toBe("foil");
     expect(accepted[0]!.foil).toMatchObject({ foil: true, sure: true, line: "foil" });
-    await until(() => (chip().includes("Added Arcane Signet (EOC 101), foil, $3.00") ? true : null), "the foil said, sure");
+    await until(() => (chip().includes("Added Arcane Signet (EOC 101), foil by its star, $3.00") ? true : null), "the foil said, sure, and by what");
   });
 
   it("reads the star glued to the artist's name, and a star read as a dot-less line on another crop doesn't undo it", async () => {
@@ -337,7 +341,7 @@ describe("the star on the collector line", { timeout: 20_000 }, () => {
     await until(() => (accepted.length === 1 ? true : null), "the card filed");
     expect(accepted[0]!.finish).toBe("nonfoil");
     expect(accepted[0]!.foil).toMatchObject({ foil: false, line: "nonfoil" });
-    await until(() => (chip().includes("Added Arcane Signet (EOC 101), $1.00") ? true : null), "the plain add");
+    await until(() => (chip().includes("Added Arcane Signet (EOC 101), regular, no star, $1.00") ? true : null), "the regular add, and by what");
   });
 
   it("files a full-art printing, whose sheen isn't judged, by its line's star", async () => {
@@ -347,6 +351,63 @@ describe("the star on the collector line", { timeout: 20_000 }, () => {
     scan({ accepted, flipped: [] });
     await until(() => (accepted.length === 1 ? true : null), "the card filed");
     expect(accepted[0]!.finish).toBe("foil");
+  });
+
+  // The mark by its shape (mark.ts; 17 Dec 2026: ML Kit read the line without the star on four foils
+  // of a collector booster, each plain on its strip).
+  it("files a card as foil by its star's shape when the text reader drops the star", async () => {
+    cam.glyph = "foil";
+    cam.line = "C 0101\nEOC EN JANE DOE";
+    const accepted: ScanCandidate[] = [];
+    scan({ accepted, flipped: [] });
+    await until(() => (accepted.length === 1 ? true : null), "the card filed");
+    expect(accepted[0]!.finish).toBe("foil");
+    expect(accepted[0]!.foil).toMatchObject({ foil: true, sure: true, line: "foil" });
+    await until(() => (chip().includes("foil by its star") ? true : null), "the star named as what decided");
+  });
+
+  it("reads the mark's shape even when the text reader never answers", async () => {
+    cam.glyph = "foil";
+    cam.lineHangs = true;
+    const accepted: ScanCandidate[] = [];
+    scan({ accepted, flipped: [] });
+    await until(() => (accepted.length === 1 ? true : null), "the card filed", 250);
+    expect(accepted[0]!.finish).toBe("foil");
+  });
+
+  it("files a sure several-hue sheen as regular when the dot's shape shows", async () => {
+    cam.sheen = { spread: 30, hues: 4 };
+    cam.glyph = "nonfoil";
+    cam.line = "C 0101\nEOC EN JANE DOE";
+    const accepted: ScanCandidate[] = [];
+    scan({ accepted, flipped: [] });
+    await until(() => (accepted.length === 1 ? true : null), "the card filed");
+    expect(accepted[0]!.finish).toBe("nonfoil");
+    await until(() => (chip().includes("regular, no star") ? true : null), "the line named as what decided");
+  });
+
+  it("counts the star's shape in Card first when two printings share the art (Codex review of #318)", async () => {
+    localStorage.setItem("yama.scan.cardFirst", "1");
+    cam.printings = 2;
+    cam.glyph = "foil";
+    cam.line = "C 0101\nEOC EN JANE DOE";
+    const accepted: ScanCandidate[] = [];
+    const rows: Provisional[] = [];
+    scan({ accepted, flipped: [], rows });
+    const row = await until(() => rows[0], "the Card first row");
+    await until(() => (row.state.phase === "settled" ? true : null), "the row to settle", 250);
+    expect(row.state.chosen?.scryfall_id).toBe("p1");
+    expect(row.state.filed?.finish).toBe("foil");
+  });
+
+  it("ignores a mark's shape on a printing from before 2015, whose line prints none", async () => {
+    cam.released = "2010-07-16";
+    cam.glyph = "foil";
+    cam.line = "C 0101";
+    const accepted: ScanCandidate[] = [];
+    scan({ accepted, flipped: [] });
+    await until(() => (accepted.length === 1 ? true : null), "the card filed");
+    expect(accepted[0]!.finish).toBe("nonfoil");
   });
 
   it("leaves the sheen to decide when the line is read without its mark, or the mark is the card's below", async () => {
