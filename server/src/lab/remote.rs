@@ -19,6 +19,8 @@ use yama_play::lab::{End, GameResult, GameSpec};
 
 const LEASE_SECONDS: i64 = 180;
 const ONLINE_SECONDS: i64 = 45;
+/// An idle worker's `seen` is rewritten once it is this old, well inside `ONLINE_SECONDS`.
+const SEEN_REFRESH_SECONDS: i64 = 15;
 const TARGETS: [&str; 3] = ["saget", "laptop", "github"];
 /// A worker that asked for work this recently is online for routing a new run to it (`Route::Auto`).
 const ROUTE_ONLINE_SECONDS: i64 = 120;
@@ -587,6 +589,38 @@ async fn claim_handler(
     Ok(Json(claim(&st.pool, &worker, body, build.as_ref()).await?))
 }
 
+/// Whether this poll would change nothing: the same build, readiness and execution, `seen` still
+/// fresh, and no job it could take. Workers poll every few seconds; such polls skip the write so
+/// they don't queue for SQLite's single write lock each time.
+async fn unchanged_idle_poll(pool: &SqlitePool, worker: &Worker, body: &Claim, build: &str, clock: i64) -> AppResult<bool> {
+    let stored: Option<(String, String, bool, i64, Option<String>)> =
+        sqlx::query_as("SELECT token_id,build,ready,seen,execution_id FROM lab_worker_instances WHERE id=?")
+            .bind(&body.worker_id).fetch_optional(pool).await?;
+    let Some((token, stored_build, stored_ready, seen, execution)) = stored else {
+        return Ok(false);
+    };
+    if token != worker.token || stored_build != build || execution != body.execution_id || clock - seen >= SEEN_REFRESH_SECONDS {
+        return Ok(false);
+    }
+    let held: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM lab_worker_jobs WHERE worker_id=? AND expires>? AND result IS NULL)")
+        .bind(&body.worker_id).bind(clock).fetch_one(pool).await?;
+    let ready = body.ready && !held;
+    if stored_ready != ready {
+        return Ok(false);
+    }
+    if !ready {
+        return Ok(true);
+    }
+    // The same rows the lease loop in `claim` starts from, before its per-job checks.
+    let claimable: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM lab_worker_jobs j JOIN lab_execution_runs r ON r.id=j.run_id JOIN lab_experiments e ON e.id=r.experiment_id
+         WHERE r.owner_id=? AND r.cancelled_at IS NULL AND j.result IS NULL AND (j.expires IS NULL OR j.expires<=?)
+           AND e.status!='cancelled' AND (r.comparison=1 OR e.status IN ('queued','running'))
+           AND (j.target=? OR j.target='auto') AND (? IS NULL OR r.id=?))")
+        .bind(&worker.owner).bind(clock).bind(&worker.target).bind(&body.execution_id).bind(&body.execution_id).fetch_one(pool).await?;
+    Ok(!claimable)
+}
+
 async fn claim(
     pool: &SqlitePool,
     worker: &Worker,
@@ -609,10 +643,13 @@ async fn claim(
         return Ok(None);
     };
     let clock = chrono::Utc::now().timestamp();
+    let build = serde_json::to_string(&body.build).map_err(anyhow::Error::from)?;
+    if unchanged_idle_poll(pool, worker, &body, &build, clock).await? {
+        return Ok(None);
+    }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let held: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM lab_worker_jobs WHERE worker_id=? AND expires>? AND result IS NULL)")
         .bind(&body.worker_id).bind(clock).fetch_one(&mut *tx).await?;
-    let build = serde_json::to_string(&body.build).map_err(anyhow::Error::from)?;
     // The pace of this key's target on this build, over its 50 latest healthy pods: a long run
     // stores thousands of results, and every claim asks.
     let historical: Option<f64> = sqlx::query_scalar(
