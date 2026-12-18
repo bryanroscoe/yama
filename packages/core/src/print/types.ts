@@ -348,6 +348,8 @@ export interface PrintSettings {
   skip: number[];
   /** Rounded corners on the cut template, as a real card has. */
   roundCorners: boolean;
+  /** Explicit rounded-corner cut radius override in mm (preserved when converting an SCM layout to custom Silhouette), or null for custom Silhouette's default radius. */
+  cornerRadius: number | null;
   /** The project's name and "sheet 2 of 5, fronts" small in the bottom margin. */
   pageLabels: boolean;
   /** How to turn the sheet over for its backs, printed in the front's margin whenever backs follow. */
@@ -518,6 +520,7 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   sort: "added",
   skip: [],
   roundCorners: true,
+  cornerRadius: null,
   pageLabels: true,
   feedNotes: true,
   cardBack: null,
@@ -664,6 +667,7 @@ export function cleanSettings(v: unknown): PrintSettings {
     sort: oneOf(o.sort, SORTS, d.sort),
     skip: Array.isArray(o.skip) ? [...new Set(o.skip.filter((x): x is number => typeof x === "number" && Number.isInteger(x) && x >= 0 && x < 400))].sort((a, b) => a - b) : [],
     roundCorners: typeof o.roundCorners === "boolean" ? o.roundCorners : d.roundCorners,
+    cornerRadius: typeof o.cornerRadius === "number" && Number.isFinite(o.cornerRadius) && o.cornerRadius > 0 && o.cornerRadius <= 20 ? o.cornerRadius : null,
     pageLabels: typeof o.pageLabels === "boolean" ? o.pageLabels : d.pageLabels,
     feedNotes: typeof o.feedNotes === "boolean" ? o.feedNotes : d.feedNotes,
     cardBack:

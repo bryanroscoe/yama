@@ -742,24 +742,25 @@ export function LayoutPanel({
   const trailingMm = frontMargins ? frontMargins[feedEdges.trailing] : null;
   const trailingIn = trailingMm !== null ? (trailingMm / 25.4).toFixed(2) : null;
   const insideTailMm = trailingMm !== null ? Math.round((TRAILING_EDGE_ZONE_MM - trailingMm) * 10) / 10 : null;
-  const awayAndDown = trailingShortEdge && feedEdges.known ? trailingEdgeShift(s, { awayFrom: trailingShortEdge, down: true }) : null;
-  const awayOnly = trailingShortEdge && feedEdges.known && feedEdges.leading !== "top" ? leadingEdgeShift(s, feedEdges.leading) : null;
-  const rightAndDown = trailingShortEdge && !feedEdges.known ? trailingEdgeShift(s, { awayFrom: "left", down: true }) : null;
-  const leftAndDown = trailingShortEdge && !feedEdges.known ? trailingEdgeShift(s, { awayFrom: "right", down: true }) : null;
-  const topShift = !trailingShortEdge ? leadingEdgeShift(s, "top") : null;
+  const noteCtx = project?.cards.length ? { cards: project.cards } : undefined;
+  const awayAndDown = trailingShortEdge && feedEdges.known ? trailingEdgeShift(s, { awayFrom: trailingShortEdge, down: true, ...noteCtx }) : null;
+  const awayOnly = trailingShortEdge && feedEdges.known && feedEdges.leading !== "top" ? leadingEdgeShift(s, feedEdges.leading, noteCtx) : null;
+  const rightAndDown = trailingShortEdge && !feedEdges.known ? trailingEdgeShift(s, { awayFrom: "left", down: true, ...noteCtx }) : null;
+  const leftAndDown = trailingShortEdge && !feedEdges.known ? trailingEdgeShift(s, { awayFrom: "right", down: true, ...noteCtx }) : null;
+  const topShift = !trailingShortEdge ? leadingEdgeShift(s, "top", noteCtx) : null;
   const knownLandscapePreset =
     trailingShortEdge && feedEdges.known && frontMargins && frontMargins[trailingShortEdge] < TRAILING_EDGE_ZONE_MM
-      ? trailingClearLandscapePreset(s, trailingShortEdge)
+      ? trailingClearLandscapePreset(s, trailingShortEdge, noteCtx)
       : null;
   const clearLeftPreset =
     trailingShortEdge && !feedEdges.known && frontMargins && frontMargins.left < TRAILING_EDGE_ZONE_MM
-      ? trailingClearLandscapePreset(s, "left")
+      ? trailingClearLandscapePreset(s, "left", noteCtx)
       : null;
   const clearRightPreset =
     trailingShortEdge && !feedEdges.known && frontMargins && frontMargins.right < TRAILING_EDGE_ZONE_MM
-      ? trailingClearLandscapePreset(s, "right")
+      ? trailingClearLandscapePreset(s, "right", noteCtx)
       : null;
-  const portraitPreset = isWidePage && frontMargins && Math.max(frontMargins.left, frontMargins.right) < 25 ? leadingEdgePortraitPreset(s) : null;
+  const portraitPreset = isWidePage && frontMargins && Math.max(frontMargins.left, frontMargins.right) < 25 ? leadingEdgePortraitPreset(s, noteCtx) : null;
   const sameShift = (cand: PrintSettings | null) => !cand || (cand.offsetX === s.offsetX && cand.offsetY === s.offsetY && cand.registration === s.registration);
   const sameGridAndShift = (cand: PrintSettings | null) => !cand || (cand.columns === g.cols && cand.rows === g.rows && sameShift(cand));
   const scmNote = s.registration === "scm" ? " (switches to custom Silhouette .studio3 / .dxf)" : "";
@@ -880,7 +881,7 @@ export function LayoutPanel({
                 onChange={(e) => {
                   const card = e.target.value as CardSize;
                   set((x) => {
-                    const next = card === "custom" ? { ...x, card } : { ...x, card, cardW: CARD_SIZES[card].w, cardH: CARD_SIZES[card].h };
+                    const next = card === "custom" ? { ...x, card, cornerRadius: null } : { ...x, card, cardW: CARD_SIZES[card].w, cardH: CARD_SIZES[card].h, cornerRadius: null };
                     return next.registration === "scm" ? scmSettings(next) : next;
                   });
                 }}
@@ -949,7 +950,7 @@ export function LayoutPanel({
                             variant="quiet"
                             disabled={sameShift(awayAndDown)}
                             title={`Shift cards away from the trailing edge and down away from the top registration marks toward the mark-free bottom corner${scmNote}`}
-                            onClick={() => set((x) => trailingEdgeShift(x, { awayFrom: trailingShortEdge, down: true }) ?? x, "trailingShift")}
+                            onClick={() => set((x) => trailingEdgeShift(x, { awayFrom: trailingShortEdge, down: true, ...noteCtx }) ?? x, "trailingShift")}
                           >
                             Shift away from trailing &amp; down
                           </Button>
@@ -959,7 +960,7 @@ export function LayoutPanel({
                               variant="quiet"
                               disabled={sameShift(awayOnly)}
                               title={`Shift cards horizontally away from the trailing edge${scmNote}`}
-                              onClick={() => set((x) => (feedEdges.leading !== "top" ? leadingEdgeShift(x, feedEdges.leading) : null) ?? x, "offsetX")}
+                              onClick={() => set((x) => (feedEdges.leading !== "top" ? leadingEdgeShift(x, feedEdges.leading, noteCtx) : null) ?? x, "offsetX")}
                             >
                               Shift away from trailing
                             </Button>
@@ -969,7 +970,7 @@ export function LayoutPanel({
                               size="small"
                               variant="quiet"
                               title={`Keep landscape orientation and flip mode while switching to ${knownLandscapePreset.columns} × ${knownLandscapePreset.rows} shifted completely clear of the trailing 1.5 inches and top registration marks${scmNote}`}
-                              onClick={() => set((x) => trailingClearLandscapePreset(x, trailingShortEdge) ?? x, "trailingLandscapePreset")}
+                              onClick={() => set((x) => trailingClearLandscapePreset(x, trailingShortEdge, noteCtx) ?? x, "trailingLandscapePreset")}
                             >
                               {`Landscape ${knownLandscapePreset.columns} × ${knownLandscapePreset.rows} clear of trailing 1.5 in`}
                             </Button>
@@ -982,7 +983,7 @@ export function LayoutPanel({
                             variant="quiet"
                             disabled={sameShift(rightAndDown)}
                             title={`Shift cards right (away from the left short edge) and down away from the top registration marks${scmNote}`}
-                            onClick={() => set((x) => trailingEdgeShift(x, { awayFrom: "left", down: true }) ?? x, "trailingShift")}
+                            onClick={() => set((x) => trailingEdgeShift(x, { awayFrom: "left", down: true, ...noteCtx }) ?? x, "trailingShift")}
                           >
                             Shift right &amp; down
                           </Button>
@@ -991,7 +992,7 @@ export function LayoutPanel({
                             variant="quiet"
                             disabled={sameShift(leftAndDown)}
                             title={`Shift cards left (away from the right short edge) and down away from the top registration marks${scmNote}`}
-                            onClick={() => set((x) => trailingEdgeShift(x, { awayFrom: "right", down: true }) ?? x, "trailingShift")}
+                            onClick={() => set((x) => trailingEdgeShift(x, { awayFrom: "right", down: true, ...noteCtx }) ?? x, "trailingShift")}
                           >
                             Shift left &amp; down
                           </Button>
@@ -1000,7 +1001,7 @@ export function LayoutPanel({
                               size="small"
                               variant="quiet"
                               title={`Switch to Landscape ${clearLeftPreset.columns} × ${clearLeftPreset.rows} shifted right and down so the left short edge clears 1.5 inches${scmNote}`}
-                              onClick={() => set((x) => trailingClearLandscapePreset(x, "left") ?? x, "trailingLandscapePreset")}
+                              onClick={() => set((x) => trailingClearLandscapePreset(x, "left", noteCtx) ?? x, "trailingLandscapePreset")}
                             >
                               {`Landscape ${clearLeftPreset.columns} × ${clearLeftPreset.rows} (clear left 1.5 in)`}
                             </Button>
@@ -1010,7 +1011,7 @@ export function LayoutPanel({
                               size="small"
                               variant="quiet"
                               title={`Switch to Landscape ${clearRightPreset.columns} × ${clearRightPreset.rows} shifted left and down so the right short edge clears 1.5 inches${scmNote}`}
-                              onClick={() => set((x) => trailingClearLandscapePreset(x, "right") ?? x, "trailingLandscapePreset")}
+                              onClick={() => set((x) => trailingClearLandscapePreset(x, "right", noteCtx) ?? x, "trailingLandscapePreset")}
                             >
                               {`Landscape ${clearRightPreset.columns} × ${clearRightPreset.rows} (clear right 1.5 in)`}
                             </Button>
@@ -1022,7 +1023,7 @@ export function LayoutPanel({
                           size="small"
                           variant="quiet"
                           title={`Switch to Portrait ${portraitPreset.columns} × ${portraitPreset.rows} shifted to the top leading edge so cards stay clear of the trailing end of the sheet${scmNote}`}
-                          onClick={() => set((x) => leadingEdgePortraitPreset(x) ?? x, "leadingPreset")}
+                          onClick={() => set((x) => leadingEdgePortraitPreset(x, noteCtx) ?? x, "leadingPreset")}
                         >
                           {`Portrait ${portraitPreset.columns} × ${portraitPreset.rows} at leading edge`}
                         </Button>
@@ -1034,7 +1035,7 @@ export function LayoutPanel({
                       variant="quiet"
                       disabled={sameShift(topShift)}
                       title={`Shift cards toward the top leading edge, away from the trailing bottom 1.5 inches${scmNote}`}
-                      onClick={() => set((x) => leadingEdgeShift(x, "top") ?? x, "offsetY")}
+                      onClick={() => set((x) => leadingEdgeShift(x, "top", noteCtx) ?? x, "offsetY")}
                     >
                       Move to top edge
                     </Button>
@@ -1217,7 +1218,7 @@ export function LayoutPanel({
                 ["scm", "Silhouette Card Maker"],
                 ["silhouette", "Silhouette, my own layout"],
               ]}
-              onChange={(v) => set((x) => (v === "scm" ? scmSettings(x) : { ...x, registration: v }), "registration")}
+              onChange={(v) => set((x) => (v === "scm" ? scmSettings(x) : { ...x, registration: v, cornerRadius: null }), "registration")}
             />
             {s.registration === "scm" && <ScmPanel settings={s} set={set} slots={cutSlots} />}
             {s.registration === "silhouette" && (

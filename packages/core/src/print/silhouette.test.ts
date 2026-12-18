@@ -1450,5 +1450,67 @@ describe("a sheet turned over by hand", () => {
         expect((op.x * 25.4) / 72).toBeGreaterThan(TRAILING_EDGE_ZONE_MM);
       }
     }
+
+    // Multi-sheet projects preserve multi-digit PAGE 2N / PAGE 2N-1 turn-over instructions across all generated sheetPages.
+    const twentyCards = [{ id: "a", name: "A", count: 20, front: null }];
+    const multiSheetSettings: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      page: "custom",
+      pageW: 163,
+      pageH: 270,
+      landscape: true,
+      columns: 4,
+      rows: 1,
+      registration: "none",
+      flip: "hand",
+      backOuterBleed: 0,
+      backOffsetX: 1.5,
+    };
+    const multiShifted2d = trailingEdgeShift(multiSheetSettings, { cards: twentyCards })!;
+    expect(multiShifted2d).not.toBeNull();
+    expect(multiShifted2d.offsetX).toBeCloseTo(1.0, 1);
+    expect(multiShifted2d.offsetY).toBeCloseTo(33.0, 1);
+    const multiShifted1d = leadingEdgeShift(multiSheetSettings, "right", { cards: twentyCards })!;
+    expect(multiShifted1d).not.toBeNull();
+    expect(multiShifted1d.offsetX).toBeCloseTo(1.0, 1);
+    for (const candidate of [multiShifted2d, multiShifted1d]) {
+      const pages = sheetPages(
+        { v: 1, name: "Twenty", cards: twentyCards, back: { src: "mpc", id: "x".repeat(33), dpi: 1200 }, settings: candidate },
+        "duplex",
+        () => null,
+        undefined,
+        "2026-12-17",
+      );
+      expect(pages).toHaveLength(10);
+      expect(pages[8]!.ops.some((o) => o.op === "text" && o.text.startsWith("PAGE 10:"))).toBe(true);
+      expect(pages[9]!.ops.some((o) => o.op === "text" && o.text.startsWith("PAGE 9:"))).toBe(true);
+    }
+
+    // Existing non-SCM custom Silhouette Japanese layouts retain their 3.2 mm geometry (zero false mark collisions),
+    // while SCM conversions preserve 1 mm (Japanese) and 3 mm (standard) via cornerRadius.
+    expect(cutRadius(customSilhouetteFromScm(on("letter", "standard")))).toBe(3);
+    expect(cutRadius(customSilhouetteFromScm(on("letter", "japanese")))).toBe(1);
+    const existingCustomJapanese: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      page: "letter",
+      pageW: PAGE_SIZES.letter.w,
+      pageH: PAGE_SIZES.letter.h,
+      landscape: true,
+      card: "japanese",
+      cardW: CARD_SIZES.japanese.w,
+      cardH: CARD_SIZES.japanese.h,
+      columns: 4,
+      rows: 2,
+      bleed: 0.625,
+      registration: "silhouette",
+      registrationInset: 10,
+      registrationLength: 10.08,
+      scmClearCorners: true,
+      roundCorners: true,
+      offsetX: -9.8,
+      offsetY: -0.7,
+    };
+    expect(cutRadius(existingCustomJapanese)).toBeCloseTo(3.2, 5);
+    expect(layoutWarnings(grid(existingCustomJapanese), existingCustomJapanese)).toEqual([]);
   });
 });

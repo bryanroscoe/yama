@@ -1029,6 +1029,7 @@ export function customSilhouetteFromScm(s: PrintSettings): PrintSettings {
     registrationInset: SCM_INSET,
     registrationLength: activeRegistrationLength(s),
     roundCorners: true,
+    cornerRadius: scmRadius(s.card),
     scmClearCorners: s.scmClearCorners,
     guides: "none",
     marginMarks: false,
@@ -1059,12 +1060,31 @@ export function validCustomSilhouetteFromScm(s: PrintSettings): PrintSettings | 
 
 const roundTenth = (v: number) => Math.round(v * 10) / 10;
 
-function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[]) {
+export interface ShiftNoteContext {
+  /** Sheet count on this grid (>= 1), so multi-sheet duplex `PAGE 2N` / `PAGE 2N-1` notes are preserved. */
+  sheets?: number;
+  /** Project cards; when given, sheet count is computed for the candidate grid via `paginate`. */
+  cards?: readonly PrintCard[];
+  /** Explicit note text to preserve on fronts and backs in addition to sheet page notes. */
+  noteText?: string;
+}
+
+function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteCtx?: ShiftNoteContext) {
   const minEdge = 3.5;
   const baseF = rawSheetMargins(g0, base, used, "front");
   const baseB = rawSheetMargins(g0, base, used, "back");
-  const hadFrontNote = base.feedNotes && !!feedNote(g0, base, undefined, "front");
-  const hadBackNote = base.feedNotes && !!feedNote(g0, base, undefined, "back");
+  const sheets = Math.max(1, noteCtx?.sheets ?? (noteCtx?.cards?.length ? paginate(noteCtx.cards as PrintCard[], base, g0).length : 1));
+  const words = feedWords(base);
+  const frontNoteTexts = base.feedNotes
+    ? [...new Set([`PAGE 2: ${words}`, `PAGE ${2 * sheets}: ${words}`, ...(noteCtx?.noteText ? [noteCtx.noteText] : [])])].filter(
+        (t) => !!feedNote(g0, base, t, "front"),
+      )
+    : [];
+  const backNoteTexts = base.feedNotes
+    ? [...new Set([`PAGE 1: ${words}`, `PAGE ${Math.max(1, 2 * sheets - 1)}: ${words}`, ...(noteCtx?.noteText ? [noteCtx.noteText] : [])])].filter(
+        (t) => !!feedNote(g0, base, t, "back"),
+      )
+    : [];
 
   // Unshifted (offsetX = 0, offsetY = 0) ink and trim bounds for O(1) exact linear pruning across
   // 0.1 mm grids before running full mark/guide/feed-note checks.
@@ -1167,8 +1187,8 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[]) {
     const { pageW, pageH, trims } = sheetTrims(cand, used);
     if (cutBorderProblem(pageW, pageH, cutTrims(trims, cand), cand)) return false;
     if (movedX || movedY) {
-      if (hadFrontNote && !feedNote(cg, cand, undefined, "front")) return false;
-      if (hadBackNote && !feedNote(cg, cand, undefined, "back")) return false;
+      if (frontNoteTexts.some((t) => !feedNote(cg, cand, t, "front"))) return false;
+      if (backNoteTexts.some((t) => !feedNote(cg, cand, t, "back"))) return false;
     }
     return true;
   };
@@ -1184,7 +1204,7 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[]) {
  * (bordered or borderless) is converted to validated custom Silhouette marks at 10 mm inset so
  * moving off-centre never invalidates an SCM template. Returns `null` if no safe shift exists.
  */
-export function leadingEdgeShift(s: PrintSettings, edge: "top" | "left" | "right"): PrintSettings | null {
+export function leadingEdgeShift(s: PrintSettings, edge: "top" | "left" | "right", noteCtx?: ShiftNoteContext): PrintSettings | null {
   const fromScm = s.registration === "scm";
   const base = customSilhouetteFromScm(s);
   const g0 = grid(base);
@@ -1194,7 +1214,7 @@ export function leadingEdgeShift(s: PrintSettings, edge: "top" | "left" | "right
   if (!used.length) return null;
   const axis: "offsetX" | "offsetY" = edge === "top" ? "offsetY" : "offsetX";
   const dir = edge === "right" ? 1 : -1;
-  const { safe } = makeShiftEvaluator(base, g0, used);
+  const { safe } = makeShiftEvaluator(base, g0, used, noteCtx);
   const minSteps = Math.min(0, Math.round(roundTenth(dir * base[axis]) * 10));
   let bestVal: number | null = null;
   for (let step = minSteps; step <= 800; step++) {
@@ -1221,16 +1241,16 @@ export function leadingEdgeShift(s: PrintSettings, edge: "top" | "left" | "right
  */
 export function trailingEdgeShift(
   s: PrintSettings,
-  opts?: { awayFrom?: "left" | "right" | "bottom"; down?: boolean },
+  opts?: { awayFrom?: "left" | "right" | "bottom"; down?: boolean } & ShiftNoteContext,
 ): PrintSettings | null {
   const fromScm = s.registration === "scm";
   const base = customSilhouetteFromScm(s);
   const g0 = grid(base);
   if (g0.problem || !g0.perPage) return null;
   const awayFrom = opts?.awayFrom ?? frontFeedEdges(g0, base).trailing;
-  if (awayFrom === "bottom") return leadingEdgeShift(s, "top");
+  if (awayFrom === "bottom") return leadingEdgeShift(s, "top", opts);
   const leadEdge = awayFrom === "left" ? "right" : "left";
-  if (opts?.down === false) return leadingEdgeShift(s, leadEdge);
+  if (opts?.down === false) return leadingEdgeShift(s, leadEdge, opts);
 
   const skip = new Set(base.skip);
   const used = Array.from({ length: g0.perPage }, (_, i) => i).filter((i) => !skip.has(i));
@@ -1242,7 +1262,7 @@ export function trailingEdgeShift(
   const maxMagXSteps = Math.min(800, Math.max(0, Math.ceil(((g0.pageW - (gridW - 2 * base.bleed)) / 2 + 2) * 10)));
   const minDySteps = base.offsetY < 0 ? Math.round(roundTenth(base.offsetY) * 10) : 0;
   const maxDySteps = Math.min(800, Math.max(0, Math.ceil(((g0.pageH - (gridH - 2 * base.bleed)) / 2 + 2) * 10)));
-  const { safe } = makeShiftEvaluator(base, g0, used);
+  const { safe } = makeShiftEvaluator(base, g0, used, opts);
 
   const validAt = (magX: number, dy: number): PrintSettings | null => {
     const ox = magX === 0 ? 0 : roundTenth(dirX * magX);
@@ -1285,6 +1305,7 @@ export function trailingEdgeShift(
 export function trailingClearLandscapePreset(
   s: PrintSettings,
   awayFrom?: "left" | "right",
+  noteCtx?: ShiftNoteContext,
 ): PrintSettings | null {
   const fromScm = s.registration === "scm";
   const bleed = fromScm ? SCM_BLEED : Math.min(s.bleed, 1);
@@ -1313,6 +1334,7 @@ export function trailingClearLandscapePreset(
     }
   }
   candidates.sort((a, b) => b[0] * b[1] - a[0] * a[1] || b[0] - a[0]);
+  const presetNotes: ShiftNoteContext | undefined = noteCtx?.cards ? { cards: noteCtx.cards, noteText: noteCtx.noteText } : noteCtx;
   for (const [columns, rows] of candidates) {
     const base: PrintSettings = {
       ...customSilhouetteFromScm(probe),
@@ -1320,7 +1342,7 @@ export function trailingClearLandscapePreset(
       rows,
       guides: s.registration === "none" ? s.guides : "none",
     };
-    const shifted = trailingEdgeShift(base, { awayFrom: trailing, down: true });
+    const shifted = trailingEdgeShift(base, { awayFrom: trailing, down: true, ...presetNotes });
     if (!shifted) continue;
     const sg = grid(shifted);
     const fm = rawSheetMargins(sg, shifted, undefined, "front");
@@ -1338,7 +1360,7 @@ export function trailingClearLandscapePreset(
  * cut borders, and both sides' printable margins valid. Returns `null` when no portrait grid
  * fits with at least 40 mm of trailing clearance.
  */
-export function leadingEdgePortraitPreset(s: PrintSettings): PrintSettings | null {
+export function leadingEdgePortraitPreset(s: PrintSettings, noteCtx?: ShiftNoteContext): PrintSettings | null {
   const fromScm = s.registration === "scm";
   const bleed = fromScm ? SCM_BLEED : Math.min(s.bleed, 1);
   const probe: PrintSettings = {
@@ -1364,6 +1386,7 @@ export function leadingEdgePortraitPreset(s: PrintSettings): PrintSettings | nul
     }
   }
   candidates.sort((a, b) => b[0] * b[1] - a[0] * a[1] || b[0] - a[0]);
+  const presetNotes: ShiftNoteContext | undefined = noteCtx?.cards ? { cards: noteCtx.cards, noteText: noteCtx.noteText } : noteCtx;
   for (const [columns, rows] of candidates) {
     const base: PrintSettings = {
       ...customSilhouetteFromScm(probe),
@@ -1371,7 +1394,7 @@ export function leadingEdgePortraitPreset(s: PrintSettings): PrintSettings | nul
       rows,
       guides: s.registration === "none" ? s.guides : "none",
     };
-    const shifted = leadingEdgeShift(base, "top");
+    const shifted = leadingEdgeShift(base, "top", presetNotes);
     if (!shifted) continue;
     const sg = grid(shifted);
     const fm = rawSheetMargins(sg, shifted, undefined, "front");

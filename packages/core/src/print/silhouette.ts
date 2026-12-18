@@ -50,13 +50,18 @@ export interface Point2D {
 
 /**
  * The corner radius a cutting machine cuts, mm: Silhouette Card Maker's own (3 mm, 1 for Japanese
- * cards) whatever `roundCorners` says, else about a real card's when `roundCorners` is on (1 mm
- * for Japanese cards, up to 3.2 mm otherwise), or 0 for square corners.
+ * cards) whatever `roundCorners` says, else `cornerRadius` when preserved from an SCM conversion,
+ * else about a real card's when `roundCorners` is on, or 0 for square corners.
  */
-export function cutRadius(s: Pick<PrintSettings, "registration" | "card" | "cardW" | "cardH" | "roundCorners">): number {
+export function cutRadius(
+  s: Pick<PrintSettings, "registration" | "card" | "cardW" | "cardH" | "roundCorners"> & { cornerRadius?: number | null },
+): number {
   if (s.registration === "scm") return scmRadius(s.card);
   if (!s.roundCorners) return 0;
-  return s.card === "japanese" ? 1 : Math.min(3.2, s.cardW / 10, s.cardH / 2);
+  if (typeof s.cornerRadius === "number" && s.cornerRadius > 0) {
+    return Math.min(s.cornerRadius, s.cardW / 2, s.cardH / 2);
+  }
+  return Math.min(3.2, s.cardW / 10, s.cardH / 2);
 }
 
 /** Registration mark arm length in mm for the active Silhouette mode (clamped 5 to 20 mm). */
@@ -239,7 +244,7 @@ export function scmSettings(given: PrintSettings): PrintSettings {
   // Borderless asked for on paper SCM has no borderless template for: its ordinary layout.
   const s = given.scmBorderless && !scmHasBorderless(given) && isPaper(given.page) && isCard(given.card) ? { ...given, scmBorderless: false } : given;
   const found = scmFor(s);
-  if ("problem" in found) return { ...s, registration: "scm" };
+  if ("problem" in found) return { ...s, registration: "scm", cornerRadius: null };
   const { layout } = found;
   return {
     ...s,
@@ -257,6 +262,7 @@ export function scmSettings(given: PrintSettings): PrintSettings {
     guidesOnBacks: false,
     backMarginGuides: true,
     registration: "scm",
+    cornerRadius: null,
     flip: given.registration === "scm" ? s.flip : "hand",
   };
 }
