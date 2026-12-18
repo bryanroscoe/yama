@@ -616,6 +616,70 @@ describe("the print builder", () => {
     expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(2);
     expect(button("Move to own sheet")).toBeUndefined();
   });
+
+  it("shifts sheets toward the leading edge, toggles outer-margin back guides, and prints offsets on the sheet preview", async () => {
+    const scmDoc = {
+      cards: [{ id: "a", name: "Sol Ring", count: 6, front: { src: "mpc", id: SOL, source: "Chilli", dpi: 1200 } }],
+      back: { src: "mpc", id: BACK },
+      settings: { page: "letter", card: "standard", landscape: true, columns: 4, rows: 2, bleed: 0.625, registration: "scm", flip: "long" },
+    };
+    const base = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { version?: number } }) =>
+      path === "/api/print/projects/p1" && !init?.method ? { ...project, doc: scmDoc } : base(path, init),
+    );
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+
+    // Sheet tab shows live full-grid margins and the Portrait 3 x 2 leading-edge preset.
+    expect(host.textContent).toContain("Full-grid margins (front): left 11.2 mm, right 11.2 mm");
+    await act(async () => button("Portrait 3 × 2 at leading edge").click());
+    expect(host.textContent).toMatch(/Full-grid margins \(front\): top \d+\.\d mm, bottom (7[89]|8\d)\.\d mm/);
+    // Sheet preview margin label immediately shows the active grid offset!
+    expect(host.querySelector(".pp-guides")?.textContent).toContain("Grid right 0.00 mm, down -");
+    // Fronts stay guide-free even with outer-margin back guides enabled.
+    expect(host.querySelectorAll(".pp-guides line")).toHaveLength(0);
+
+    // Switching to Layout → Backs exposes the one-click outer-margin back guides toggle.
+    const layoutBacks = [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent?.trim() === "Backs")!;
+    await act(async () => layoutBacks.click());
+    const guidesCheck = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Print cut guides outside the black border on backs"),
+    )!;
+    expect(guidesCheck).toBeDefined();
+    expect(guidesCheck.checked).toBe(true);
+
+    // Sheet preview on Backs renders the margin guide lines outside the black border.
+    const sheetBacks = [...host.querySelectorAll<HTMLButtonElement>(".pp-sheet-bar button")].find((b) => b.textContent?.trim() === "Backs")!;
+    await act(async () => sheetBacks.click());
+    expect(host.querySelectorAll(".pp-guides line").length).toBeGreaterThan(0);
+
+    // Turning the back guides checkbox off clears lines from the back preview without altering fronts.
+    await act(async () => guidesCheck.click());
+    expect(host.querySelectorAll(".pp-guides line")).toHaveLength(0);
+
+    // Switching flip to By hand surfaces honest back margins on the Sheet tab.
+    await act(async () => button("By hand").click());
+    const layoutSheet = [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent?.trim() === "Sheet")!;
+    await act(async () => layoutSheet.click());
+    expect(host.textContent).toContain("Back margins:");
+    expect(host.textContent).toContain("Switch flip to long edge under Backs");
+
+    // Enabling Sheet -> Marks in the margin + Guides on backs too marks the Backs outer-margin checkbox as inherited/disabled.
+    const marginCheck = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Marks in the margin"),
+    )!;
+    const guidesOnBacksCheck = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Guides on backs too"),
+    )!;
+    await act(async () => marginCheck.click());
+    await act(async () => guidesOnBacksCheck.click());
+    await act(async () => layoutBacks.click());
+    const inheritedCheck = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Print cut guides outside the black border on backs"),
+    )!;
+    expect(inheritedCheck.checked).toBe(true);
+    expect(inheritedCheck.disabled).toBe(true);
+  });
 });
 
 describe("the other print pages", () => {

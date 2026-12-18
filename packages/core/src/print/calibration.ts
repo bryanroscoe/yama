@@ -14,7 +14,7 @@
 // (Bryan: "We'll have to somehow adjust the entire piece of paper. I think adjusting it per card
 // is probably wrong."). readCalibration fits one move and one turn of the whole back page to
 // every reading; on Card Maker's sheet that explained all 8 real readings to about 0.13 mm.
-import { backCell, backSettingsWords, feedNote, feedWords, frontCell, grid, helveticaWidth, trimOf, turnedToPortrait, type Grid, type Rect } from "./layout";
+import { backCell, backSettingsWords, feedNote, feedWords, frontCell, grid, helveticaWidth, sheetOffsetsCompact, sheetOffsetsWords, trimOf, turnedToPortrait, type Grid, type Rect } from "./layout";
 import { pt, type PdfOp, type PdfPage } from "./pdf";
 import { labelOps, noteOps, sheetChrome } from "./sheet";
 import type { BackFit, CalibrationRecord, PrintSettings } from "./types";
@@ -473,11 +473,26 @@ export function calibrationPages(project: PrintSettings, made?: string): PdfPage
   const backNote = backFn ? noteOps(g, labelled, backNoteText, "back") : [];
   const backNoteBox = backNote.length ? backFn!.box : undefined;
   // The settings lead, so a label cut short on a narrow page loses the date and name first.
+  const extraOffsets = sheetOffsetsWords({ ...s, backRotate: 0, backOffsetX: 0, backOffsetY: 0 }, "front");
+  const compactExtra = extraOffsets ? sheetOffsetsCompact({ ...s, backRotate: 0, backOffsetX: 0, backOffsetY: 0 }, "front") : "";
   const printedWith = s.calibrationCorrected ? `Back printed with corrections on: ${backSettingsWords(s)}` : `Back printed raw, corrections off (${backSettingsWords(s)})`;
-  const backLabel = labelOps(g, labelled, `${printedWith}, calibration sheet${made ? `, ${made}` : ""}`, "back", backNote.length ? backFn!.edge : undefined, backNoteBox);
+  const printedAll = extraOffsets ? `${printedWith}, ${extraOffsets}` : printedWith;
+  const compactPrintedWith = s.calibrationCorrected
+    ? `Corrections on: ${sheetOffsetsCompact({ ...s, offsetX: 0, offsetY: 0, cutShiftX: 0, cutShiftY: 0 }, "back") || "Back 0.00° R0.00 D0.00 mm"}`
+    : "Corrections off (Back 0.00° R0.00 D0.00 mm)";
+  const compactAll = compactExtra ? `${compactPrintedWith}, ${compactExtra}` : compactPrintedWith;
+  const backLabel = labelOps(
+    g,
+    labelled,
+    `${printedAll}, calibration sheet${made ? `, ${made}` : ""}`,
+    "back",
+    backNote.length ? backFn!.edge : undefined,
+    backNoteBox,
+    { mustFit: printedAll, compactText: `${compactAll}, calibration sheet${made ? `, ${made}` : ""}`, compactMustFit: compactAll },
+  );
   // With no margin for the label, or one too short for all the settings, they go with the words: the sheet must say what it was printed with.
-  const labelHasAll = backLabel.some((o) => o.op === "text" && o.text.includes(backSettingsWords(s)));
-  const words: Flow[] = [{ text: `Card ${slots.indexOf(wordsSlot) + 1}` }, ...backWords, ...(labelHasAll ? [] : [{ text: `${printedWith}.` }])];
+  const labelHasAll = backLabel.some((o) => o.op === "text" && o.text.includes(backSettingsWords(s)) && (!extraOffsets || o.text.includes(extraOffsets)));
+  const words: Flow[] = [{ text: `Card ${slots.indexOf(wordsSlot) + 1}` }, ...backWords, ...(labelHasAll ? [] : [{ text: `${printedAll}.` }])];
   // On a small card, the words that matter most (how to read it before where to type it); on a tiny one, none.
   const shorter = [words, [0, 1, 2, 3, 6], [0, 2, 3, 6], [0, 2, 6], [0, 2]].map((pick) => (Array.isArray(pick) && typeof pick[0] === "number" ? (pick as number[]).flatMap((i) => (words[i] ? [words[i]!] : [])) : (pick as Flow[])));
   back.push(...(shorter.reduce<PdfOp[] | null>((done, w) => done ?? flowOps(g, w, wordsBox, keepOutOn(wordsSlot, "back")), null) ?? []));

@@ -3,7 +3,6 @@
 // guides and registration marks on top.
 import {
   backFaceBeside,
-  backSettingsWords,
   cellOf,
   clipLines,
   cornerClearing,
@@ -17,6 +16,8 @@ import {
   printedArea,
   printedAreasOnPaper,
   registrationMarks,
+  sheetOffsetsCompact,
+  sheetOffsetsWords,
   sheetTrims,
   trimOf,
   turnedBox,
@@ -294,10 +295,10 @@ function cardOps(g: Grid, s: PrintSettings, placed: Placed[], side: "front" | "b
   return ops;
 }
 
-function guideOps(g: Grid, s: PrintSettings, slots: number[], side: "front" | "back", note?: Rect): PdfOp[] {
+function guideOps(g: Grid, s: PrintSettings, slots: number[], side: "front" | "back", avoid?: Rect | Rect[]): PdfOp[] {
   const color = rgb(s.guideColor);
   const dash = s.guideStyle === "dashed" ? [3, 2] : undefined;
-  return guideLines(g, s, slots, side, note).map((l) => ({
+  return guideLines(g, s, slots, side, avoid).map((l) => ({
     op: "line" as const,
     x1: pt(l.x1),
     y1: pt(g.pageH - l.y1),
@@ -334,15 +335,91 @@ function fitLabel(text: string, size: number, room: number): string | null {
   return head.length >= 4 ? `${head}${ellipsis}` : null;
 }
 
+export interface LabelFitOptions {
+  /** Prefix (such as active print offsets) that should stay untruncated by preferring wider margins, smaller text, or compact wording. */
+  mustFit?: string;
+  /** Compact full label used if `mustFit` cannot fit even on the widest available margin at 5.5 pt. */
+  compactText?: string;
+  /** Compact prefix corresponding to `compactText`. */
+  compactMustFit?: string;
+}
+
+interface LabelCandidate {
+  span: number;
+  make: (fitted: string, size: number) => PdfOp;
+}
+
+function pickLabelOp(candidates: LabelCandidate[], text: string, opts?: LabelFitOptions): PdfOp[] {
+  if (!candidates.length) return [];
+  const tryAt = (c: LabelCandidate, full: string, size: number, must?: string): PdfOp[] | null => {
+    const fitted = fitLabel(full, size, c.span);
+    if (!fitted) return null;
+    if (must && !fitted.startsWith(must)) return null;
+    return [c.make(fitted, size)];
+  };
+  if (!opts?.mustFit) {
+    for (const c of candidates) {
+      const hit = tryAt(c, text, 7);
+      if (hit) return hit;
+    }
+    return [];
+  }
+  const must = opts.mustFit;
+  // 1. Prefer the first margin where the entire label fits untruncated at 7 pt.
+  for (const c of candidates) {
+    if (helveticaWidth(text, 7) <= c.span) {
+      const hit = tryAt(c, text, 7, must);
+      if (hit) return hit;
+    }
+  }
+  // 2. Next, prefer the first margin where the fitted label preserves `must` completely at 7 pt.
+  for (const c of candidates) {
+    const hit = tryAt(c, text, 7, must);
+    if (hit) return hit;
+  }
+  // 3. Otherwise try the widest eligible margin at slightly smaller sizes down to 5.5 pt.
+  const widest = candidates.reduce((best, c) => (c.span > best.span ? c : best));
+  for (const sz of [6.5, 6, 5.5]) {
+    const hit = tryAt(widest, text, sz, must);
+    if (hit) return hit;
+  }
+  // 4. Fall back to compact offset wording before ever truncating active offsets.
+  if (opts.compactText && opts.compactMustFit) {
+    for (const c of candidates) {
+      if (helveticaWidth(opts.compactText, 7) <= c.span) {
+        const hit = tryAt(c, opts.compactText, 7, opts.compactMustFit);
+        if (hit) return hit;
+      }
+    }
+    for (const c of candidates) {
+      const hit = tryAt(c, opts.compactText, 7, opts.compactMustFit);
+      if (hit) return hit;
+    }
+    for (const sz of [6.5, 6, 5.5]) {
+      const hit = tryAt(widest, opts.compactText, sz, opts.compactMustFit);
+      if (hit) return hit;
+    }
+  }
+  return tryAt(widest, opts.compactText ?? text, 5.5) ?? tryAt(widest, text, 7) ?? [];
+}
+
 /**
  * The page's label: the project's name, which sheet and which side, small in the bottom margin,
  * or reading up the left one when the bottom is too tight (Letter's 3 × 3 leaves 4.7 mm there and
  * 10 mm at the sides), then top or right if needed. Left off when none has room. `avoid`: a margin
  * the feed note holds; `noteBox`: the feed note's box on SCM fronts.
  */
-export function labelOps(g: Grid, s: PrintSettings, text: string, side: "front" | "back", avoid?: FeedEdge, noteBox?: Rect): PdfOp[] {
+export function labelOps(
+  g: Grid,
+  s: PrintSettings,
+  text: string,
+  side: "front" | "back",
+  avoid?: FeedEdge,
+  noteBox?: Rect,
+  fitOpts?: LabelFitOptions,
+): PdfOp[] {
   if (!s.pageLabels || !g.perPage) return [];
-  if (side === "front" && s.registration === "scm") return scmLabelOps(g, s, text, noteBox);
+  if (side === "front" && s.registration === "scm") return scmLabelOps(g, s, text, noteBox, fitOpts);
   // Margin bounds in physical paper coordinates: on backs, account for backOuterBleed AND backRotate.
   const cells = printedAreasOnPaper(g, s, side);
   const bottom = g.pageH - Math.max(...cells.map((c) => c.y + c.h));
@@ -350,26 +427,58 @@ export function labelOps(g: Grid, s: PrintSettings, text: string, side: "front" 
   const top = Math.min(...cells.map((c) => c.y));
   const right = g.pageW - Math.max(...cells.map((c) => c.x + c.w));
   const color: [number, number, number] = [0.45, 0.45, 0.45];
-  const size = 7;
   // Clear of the registration marks' corners.
   const from = s.registration === "none" ? 8 : s.registration === "scm" ? scmReach(s) + 3 : s.registrationInset + activeRegistrationLength(s) + 3;
-  const h = (size * 25.4) / 72;
+  const hOf = (sz: number) => (sz * 25.4) / 72;
   // Halfway across the margin, pushed inward past PRINTER_EDGE so bordered printers never clip the label.
-  const at = (depth: number) => Math.max(depth / 2, PRINTER_EDGE + h / 2);
+  const at = (depth: number, sz: number) => Math.max(depth / 2, PRINTER_EDGE + hOf(sz) / 2);
   // Keep back margin labels square to the physical paper even when `backRotate` turns the card backs.
   const fixed = side === "back" && s.backRotate !== 0 ? { unrotated: true as const } : {};
-  const trySide = (depth: number, span: number, make: (fitted: string) => PdfOp): PdfOp[] | null => {
-    if (depth < LABEL_ROOM || at(depth) + h / 2 > depth - 0.5 || span <= 20) return null;
-    const fitted = fitLabel(text, size, span);
-    return fitted ? [make(fitted)] : null;
-  };
-  return (
-    (avoid !== "bottom" ? trySide(bottom, g.pageW - 2 * from, (t) => ({ op: "text", x: pt(from), y: pt(at(bottom)) - size / 3, size, text: t, color, ...fixed })) : null) ??
-    (avoid !== "left" ? trySide(left, g.pageH - 2 * from, (t) => ({ op: "text", x: pt(at(left)) + size / 3, y: pt(from), size, text: t, color, up: true, ...fixed })) : null) ??
-    (avoid !== "top" ? trySide(top, g.pageW - 2 * from, (t) => ({ op: "text", x: pt(from), y: pt(g.pageH - at(top)) - size / 3, size, text: t, color, ...fixed })) : null) ??
-    trySide(right, g.pageH - 2 * from, (t) => ({ op: "text", x: pt(g.pageW - at(right)) + size / 3, y: pt(from), size, text: t, color, up: true, ...fixed })) ??
-    []
-  );
+  const eligible = (depth: number, span: number) => depth >= LABEL_ROOM && at(depth, 7) + hOf(7) / 2 <= depth - 0.5 && span > 20;
+  const candidates: LabelCandidate[] = [];
+  if (avoid !== "bottom" && eligible(bottom, g.pageW - 2 * from)) {
+    candidates.push({ span: g.pageW - 2 * from, make: (t, sz) => ({ op: "text", x: pt(from), y: pt(at(bottom, sz)) - sz / 3, size: sz, text: t, color, ...fixed }) });
+  }
+  if (avoid !== "left" && eligible(left, g.pageH - 2 * from)) {
+    candidates.push({ span: g.pageH - 2 * from, make: (t, sz) => ({ op: "text", x: pt(at(left, sz)) + sz / 3, y: pt(from), size: sz, text: t, color, up: true, ...fixed }) });
+  }
+  if (avoid !== "top" && eligible(top, g.pageW - 2 * from)) {
+    candidates.push({ span: g.pageW - 2 * from, make: (t, sz) => ({ op: "text", x: pt(from), y: pt(g.pageH - at(top, sz)) - sz / 3, size: sz, text: t, color, ...fixed }) });
+  }
+  if (eligible(right, g.pageH - 2 * from)) {
+    candidates.push({ span: g.pageH - 2 * from, make: (t, sz) => ({ op: "text", x: pt(g.pageW - at(right, sz)) + sz / 3, y: pt(from), size: sz, text: t, color, up: true, ...fixed }) });
+  }
+  // If the feed note occupies a deep margin (e.g. a shifted sheet whose only deep margin is the
+  // bottom) and has clean space between the cards and `noteBox`, offer it as a fallback band so
+  // sheet labels and active offsets are never dropped while staying clear of both cards and note.
+  if (avoid && noteBox) {
+    const h7 = hOf(7);
+    const minBand = h7 + 2.5;
+    if (avoid === "bottom" && g.pageW - 2 * from > 20) {
+      const cardsBottom = g.pageH - bottom;
+      const hi = Math.min(noteBox.y - 1.2, g.pageH - PRINTER_EDGE - h7 / 2);
+      const lo = cardsBottom + 1.2;
+      if (hi - lo >= minBand) {
+        const midY = (lo + hi) / 2;
+        candidates.push({ span: g.pageW - 2 * from, make: (t, sz) => ({ op: "text", x: pt(from), y: pt(g.pageH - midY) - sz / 3, size: sz, text: t, color, ...fixed }) });
+      }
+    } else if (avoid === "top" && g.pageW - 2 * from > 20) {
+      const lo = Math.max(noteBox.y + noteBox.h + 1.2, PRINTER_EDGE + h7 / 2);
+      const hi = top - 1.2;
+      if (hi - lo >= minBand) {
+        const midY = (lo + hi) / 2;
+        candidates.push({ span: g.pageW - 2 * from, make: (t, sz) => ({ op: "text", x: pt(from), y: pt(g.pageH - midY) - sz / 3, size: sz, text: t, color, ...fixed }) });
+      }
+    } else if (avoid === "left" && g.pageH - 2 * from > 20) {
+      const lo = Math.max(noteBox.x + noteBox.w + 1.2, PRINTER_EDGE + h7 / 2);
+      const hi = left - 1.2;
+      if (hi - lo >= minBand) {
+        const midX = (lo + hi) / 2;
+        candidates.push({ span: g.pageH - 2 * from, make: (t, sz) => ({ op: "text", x: pt(midX) + sz / 3, y: pt(from), size: sz, text: t, color, up: true, ...fixed }) });
+      }
+    }
+  }
+  return pickLabelOp(candidates, text, fitOpts);
 }
 
 function markOps(g: Grid, s: PrintSettings): PdfOp[] {
@@ -385,7 +494,7 @@ const overlapsRect = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w &&
  * note: along the top first, then the bottom, then up the right or left side. Left off when no
  * margin is clear.
  */
-function scmLabelOps(g: Grid, s: PrintSettings, text: string, note?: Rect): PdfOp[] {
+function scmLabelOps(g: Grid, s: PrintSettings, text: string, note?: Rect, fitOpts?: LabelFitOptions): PdfOp[] {
   const cells = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, "front", s.bleed));
   const top = Math.min(...cells.map((c) => c.y));
   const bottom = g.pageH - Math.max(...cells.map((c) => c.y + c.h));
@@ -395,23 +504,23 @@ function scmLabelOps(g: Grid, s: PrintSettings, text: string, note?: Rect): PdfO
   const bands = s.scmMarks === 4 && "layout" in found ? scmAlphaBands(g.pageW, g.pageH, s, found.layout.length) : [];
   const run = SCM_CLEAR_ZONE + 2;
   const color: [number, number, number] = [0.45, 0.45, 0.45];
-  const size = 7;
+  const hOf = (sz: number) => (sz * 25.4) / 72;
+  const h7 = hOf(7);
   // Each margin: its depth, and the strip the label would take (pushed inward past PRINTER_EDGE).
-  const h = (size * 25.4) / 72;
-  const at = (depth: number) => Math.max(depth / 2, PRINTER_EDGE + h / 2);
+  const at = (depth: number, sz: number) => Math.max(depth / 2, PRINTER_EDGE + hOf(sz) / 2);
   const sides = [
-    { room: top, span: g.pageW - 2 * run, strip: { x: run, y: at(top) - h, w: g.pageW - 2 * run, h: 2 * h }, op: (t: string): PdfOp => ({ op: "text", x: pt(run), y: pt(g.pageH - at(top)) - size / 3, size, text: t, color }) },
-    { room: bottom, span: g.pageW - 2 * run, strip: { x: run, y: g.pageH - at(bottom) - h, w: g.pageW - 2 * run, h: 2 * h }, op: (t: string): PdfOp => ({ op: "text", x: pt(run), y: pt(at(bottom)) - size / 3, size, text: t, color }) },
-    { room: right, span: g.pageH - 2 * run, strip: { x: g.pageW - at(right) - h, y: run, w: 2 * h, h: g.pageH - 2 * run }, op: (t: string): PdfOp => ({ op: "text", x: pt(g.pageW - at(right)) + size / 3, y: pt(run), size, text: t, color, up: true }) },
-    { room: left, span: g.pageH - 2 * run, strip: { x: at(left) - h, y: run, w: 2 * h, h: g.pageH - 2 * run }, op: (t: string): PdfOp => ({ op: "text", x: pt(at(left)) + size / 3, y: pt(run), size, text: t, color, up: true }) },
+    { room: top, span: g.pageW - 2 * run, strip: { x: run, y: at(top, 7) - h7, w: g.pageW - 2 * run, h: 2 * h7 }, make: (t: string, sz: number): PdfOp => ({ op: "text", x: pt(run), y: pt(g.pageH - at(top, sz)) - sz / 3, size: sz, text: t, color }) },
+    { room: bottom, span: g.pageW - 2 * run, strip: { x: run, y: g.pageH - at(bottom, 7) - h7, w: g.pageW - 2 * run, h: 2 * h7 }, make: (t: string, sz: number): PdfOp => ({ op: "text", x: pt(run), y: pt(at(bottom, sz)) - sz / 3, size: sz, text: t, color }) },
+    { room: right, span: g.pageH - 2 * run, strip: { x: g.pageW - at(right, 7) - h7, y: run, w: 2 * h7, h: g.pageH - 2 * run }, make: (t: string, sz: number): PdfOp => ({ op: "text", x: pt(g.pageW - at(right, sz)) + sz / 3, y: pt(run), size: sz, text: t, color, up: true }) },
+    { room: left, span: g.pageH - 2 * run, strip: { x: at(left, 7) - h7, y: run, w: 2 * h7, h: g.pageH - 2 * run }, make: (t: string, sz: number): PdfOp => ({ op: "text", x: pt(at(left, sz)) + sz / 3, y: pt(run), size: sz, text: t, color, up: true }) },
   ];
+  const candidates: LabelCandidate[] = [];
   for (const m of sides) {
-    if (m.room < LABEL_ROOM || at(m.room) + h / 2 > m.room - 0.5 || m.span <= 20) continue;
+    if (m.room < LABEL_ROOM || at(m.room, 7) + h7 / 2 > m.room - 0.5 || m.span <= 20) continue;
     if (bands.some((b) => overlapsRect(m.strip, b)) || (note && overlapsRect(m.strip, note))) continue;
-    const fitted = fitLabel(text, size, m.span);
-    if (fitted) return [m.op(fitted)];
+    candidates.push({ span: m.span, make: m.make });
   }
-  return [];
+  return pickLabelOp(candidates, text, fitOpts);
 }
 
 /** The fronts' corners left white around Silhouette Card Maker's marks (cornerClearing), over the cards and under the marks. */
@@ -462,6 +571,18 @@ export function noteOps(g: Grid, s: PrintSettings, text: string, side: "front" |
   return t ? [said, arrow(mid - w / 2 - gap), arrow(mid + w / 2 + gap)] : [said];
 }
 
+/** Bounding box (mm from page top-left, padded 1 mm) of a placed margin label text op. */
+function labelTextBox(g: Grid, op: Extract<PdfOp, { op: "text" }>): Rect {
+  const w = helveticaWidth(op.text, op.size);
+  const h = (op.size * 25.4) / 72;
+  const x = (op.x * 25.4) / 72;
+  const y = g.pageH - (op.y * 25.4) / 72;
+  const pad = 1;
+  if (op.up) return { x: x - h - pad, y: y - w - pad, w: h + 2 * pad, h: w + 2 * pad };
+  if (op.down) return { x: x - pad, y: y - pad, w: h + 2 * pad, h: w + 2 * pad };
+  return { x: x - pad, y: y - h - pad, w: w + 2 * pad, h: h + 2 * pad };
+}
+
 /**
  * The margin text and arrows drawn on one side of a sheet (label + turn-over feed note), in the
  * PDF's pre-wrap coordinates. Shared by `sheetPages` and the on-screen `SheetPreview`, so the
@@ -472,7 +593,7 @@ export function sheetChrome(
   placed: Placed[],
   side: "front" | "back",
   opts: { sheet: number; total: number; mode: PrintMode; backPage?: number; frontPage?: number; made?: string; pairSplitBacks?: SplitBackPairing },
-): { label: PdfOp[]; note: PdfOp[]; noteBox?: Rect } {
+): { label: PdfOp[]; labelBox?: Rect; note: PdfOp[]; noteBox?: Rect } {
   const s = p.settings;
   const g = grid(s);
   const found = s.registration === "scm" ? scmFor(s) : null;
@@ -480,16 +601,19 @@ export function sheetChrome(
   const sheetWords = `sheet ${opts.sheet + 1} of ${Math.max(1, opts.total)}`;
   const twoSidedTag = s.dfcOwnSheet && placed.length > 0 && placed.every((pl) => isTwoSidedDfc(pl, s));
   const sideLabel = side === "front" ? (twoSidedTag ? "fronts (two-sided)" : "fronts") : twoSidedTag ? "backs (two-sided)" : "backs";
-  const hasBackAdjust = side === "back" && (s.backRotate !== 0 || s.backOffsetX !== 0 || s.backOffsetY !== 0);
-  // When back alignment settings are active, lead the back label with them so a long project title
-  // truncates before the settings and any cut sheet can be matched to what printed it.
+  const offsets = sheetOffsetsWords(s, side);
+  const compactOffsets = offsets ? sheetOffsetsCompact(s, side) : "";
+  // When any offset (grid shift, cut offset, or back alignment) is active, lead the sheet's label
+  // with it so a long project title truncates before the offsets and any printed sheet records
+  // exactly what produced it.
   const labelText = (
-    hasBackAdjust
-      ? [backSettingsWords(s), sheetWords, sideLabel, opts.made, p.name]
+    offsets
+      ? [offsets, sheetWords, sideLabel, opts.made, p.name]
       : [p.name, opts.made, sheetWords, sideLabel, layout]
   )
     .filter(Boolean)
     .join(", ");
+  const compactLabelText = compactOffsets ? [compactOffsets, sheetWords, sideLabel, opts.made, p.name].filter(Boolean).join(", ") : undefined;
   // Both sides carry turn-over directions so whichever side prints first says how to feed the other.
   const target =
     side === "back"
@@ -505,8 +629,11 @@ export function sheetChrome(
   const fn = noteText ? feedNote(g, s, noteText, side) : null;
   const note = fn && noteText ? noteOps(g, s, noteText, side) : [];
   const noteBox = note.length ? fn!.box : undefined;
-  const label = labelOps(g, s, labelText, side, note.length ? fn!.edge : undefined, noteBox);
-  return { label, note, noteBox };
+  const fitOpts: LabelFitOptions | undefined = offsets ? { mustFit: offsets, compactText: compactLabelText, compactMustFit: compactOffsets } : undefined;
+  const label = labelOps(g, s, labelText, side, note.length ? fn!.edge : undefined, noteBox, fitOpts);
+  const firstLabel = label.find((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text");
+  const labelBox = firstLabel ? labelTextBox(g, firstLabel) : undefined;
+  return { label, labelBox, note, noteBox };
 }
 
 /**
@@ -535,12 +662,13 @@ export function sheetPages(
     const sheet = numbers[n] ?? n;
     if (mode !== "backs") {
       const chrome = sheetChrome(p, placed, "front", { sheet, total: all.length, mode, backPage: out.length + 2, made, pairSplitBacks: opts?.pairSplitBacks });
+      const frontAvoid = [chrome.noteBox, chrome.labelBox].filter((r): r is Rect => !!r);
       out.push({
         ...size,
         ops: [
           ...cardOps(g, s, placed, "front", (pl) => pictureAt(p, pl, "front", opts), prepared),
           ...clearOps(g, s),
-          ...guideOps(g, s, slots, "front", chrome.noteBox),
+          ...guideOps(g, s, slots, "front", frontAvoid),
           ...markOps(g, s),
           ...chrome.label,
           ...chrome.note,
@@ -549,12 +677,13 @@ export function sheetPages(
     }
     if (mode !== "fronts") {
       const chrome = sheetChrome(p, placed, "back", { sheet, total: all.length, mode, frontPage: out.length, made, pairSplitBacks: opts?.pairSplitBacks });
-      const backNoteClip = chrome.noteBox && s.backRotate ? turnedBox(chrome.noteBox, { x: g.pageW / 2, y: g.pageH / 2 }, -s.backRotate) : chrome.noteBox;
+      const rawAvoid = [chrome.noteBox, chrome.labelBox].filter((r): r is Rect => !!r);
+      const backAvoid = s.backRotate ? rawAvoid.map((r) => turnedBox(r, { x: g.pageW / 2, y: g.pageH / 2 }, -s.backRotate)) : rawAvoid;
       out.push({
         ...size,
         ops: [
           ...cardOps(g, s, placed, "back", (pl) => pictureAt(p, pl, "back", opts), prepared),
-          ...guideOps(g, s, slots, "back", backNoteClip),
+          ...guideOps(g, s, slots, "back", backAvoid),
           ...chrome.label,
           ...chrome.note,
         ],
@@ -712,14 +841,25 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string):
   }
 
   ops.push(...markOps(g, s));
-  const labelText = [
-    "Cut test sheet",
-    s.cutShiftX || s.cutShiftY ? `saved offset ${s.cutShiftX >= 0 ? "+" : ""}${s.cutShiftX}R ${s.cutShiftY >= 0 ? "+" : ""}${s.cutShiftY}D mm (add remaining shift)` : null,
-    made,
-  ]
-    .filter(Boolean)
-    .join(", ");
-  ops.push(...labelOps(g, { ...s, pageLabels: true }, labelText, "front"));
+  const gridOffset = sheetOffsetsWords({ ...s, cutShiftX: 0, cutShiftY: 0 }, "front");
+  const cutSummary = s.cutShiftX || s.cutShiftY ? `saved offset ${s.cutShiftX >= 0 ? "+" : ""}${s.cutShiftX}R ${s.cutShiftY >= 0 ? "+" : ""}${s.cutShiftY}D mm (add remaining shift)` : null;
+  const mustParts = ["Cut test sheet", cutSummary, gridOffset].filter(Boolean).join(", ");
+  const compactGrid = gridOffset ? sheetOffsetsCompact({ ...s, cutShiftX: 0, cutShiftY: 0 }, "front") : "";
+  const compactCut = s.cutShiftX || s.cutShiftY ? `Cut R${s.cutShiftX} D${s.cutShiftY} mm` : null;
+  const compactMust = ["Cut test", compactCut, compactGrid].filter(Boolean).join(", ");
+  const labelText = [mustParts, made].filter(Boolean).join(", ");
+  const compactLabelText = [compactMust, made].filter(Boolean).join(", ");
+  ops.push(
+    ...labelOps(
+      g,
+      { ...s, pageLabels: true },
+      labelText,
+      "front",
+      undefined,
+      undefined,
+      cutSummary || gridOffset ? { mustFit: mustParts, compactText: compactLabelText, compactMustFit: compactMust } : undefined,
+    ),
+  );
 
   return [{ width: pt(g.pageW), height: pt(g.pageH), ...(turnedToPortrait(g, s) ? { portrait: true } : {}), ops }];
 }

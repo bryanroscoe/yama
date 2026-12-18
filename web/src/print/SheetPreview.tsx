@@ -160,8 +160,9 @@ export function SheetPreview({
     made: made ?? todayIso(),
     pairSplitBacks,
   });
-  const backNoteClip = side === "back" && chrome.noteBox && s.backRotate ? turnedBox(chrome.noteBox, { x: W / 2, y: H / 2 }, -s.backRotate) : chrome.noteBox;
-  const lines = guideLines(g, s, placed.map((p) => p.slot), side, backNoteClip);
+  const rawAvoid = [chrome.noteBox, chrome.labelBox].filter((r) => r !== undefined);
+  const backAvoid = side === "back" && s.backRotate ? rawAvoid.map((r) => turnedBox(r, { x: W / 2, y: H / 2 }, -s.backRotate)) : rawAvoid;
+  const lines = guideLines(g, s, placed.map((p) => p.slot), side, backAvoid);
   const rotatedChrome = [...chrome.label, ...chrome.note].filter((op) => !op.unrotated);
   const fixedChrome = [...chrome.label, ...chrome.note].filter((op) => op.unrotated);
   const marks = side === "front" ? registrationMarks(g, s).marks : [];

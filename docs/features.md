@@ -598,7 +598,17 @@ said instead of a switch that changed nothing.
   Silhouette registration marks in any orientation, shows an upright crosshair preview, optionally
   subtracts a saved straight-front baseline to cancel scanner glass margin and normal front drift,
   and fills temporary Turn / Right / Down values for that print alone (or you can type one-off
-  values by hand) without changing the project's saved settings, profile or calibration log. When
+  values by hand) without changing the project's saved settings, profile or calibration log. Since
+  17 Dec 2026, active grid offsets (`offsetX`, `offsetY`), cut offsets (`cutShiftX`, `cutShiftY`),
+  and back alignment (`Turn`, `Backs right`, `Backs down`) print at the front of the sheet's margin
+  label on fronts, backs, calibration, and cut-test sheets (picking wider margins or compacting
+  before truncating any offset), **Layout → Backs** includes an independent **Print cut guides
+  outside the black border on backs** toggle (`backMarginGuides`: cut-line ticks in the white margin
+  outside the black outer bleed, clipped clear of the feed note and offset label without touching
+  front guides), and **Layout → Sheet** shows full-grid front and back margins with validated
+  **Move to top/left/right edge**, **Center**, and portrait leading-edge preset controls (Portrait
+  3 × 2 with ~83 mm clear tail and native `.studio3` support on US Letter, Portrait 2 × 2 on A4) to
+  keep cards out of trailing-edge printer smudge zones. When
   a project with split double-faced cards (`Beside front`) already had fronts printed, `Backs only`
   also offers **Print opposite face behind split double-faced cards (this print only)** (with
   per-slot checkboxes and a live single-sheet back preview) to print each split slot's opposite

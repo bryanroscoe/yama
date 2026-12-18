@@ -6,9 +6,12 @@ import {
   backsTurned,
   CARD_SIZES,
   cornerClearing,
+  cutBorderProblem,
   cutSlotsFor,
+  cutTemplateStudio3,
   cutTemplateSvg,
   cutTestPages,
+  cutTrims,
   cleanSettings,
   DEFAULT_SETTINGS,
   FILL_PAST,
@@ -21,6 +24,8 @@ import {
   guideLines,
   helveticaWidth,
   layoutWarnings,
+  leadingEdgePortraitPreset,
+  leadingEdgeShift,
   MARGIN,
   PAGE_SIZES,
   paginate,
@@ -32,11 +37,17 @@ import {
   scmAlphaBands,
   scmSettings,
   sheetChrome,
+  sheetMargins,
+  sheetOffsetsWords,
   sheetPages,
   sheetSizes,
+  sheetTrims,
   slotsInAlphaBands,
   slotsOutsideCutBorder,
   slotsUnderMarks,
+  studio3CornerRadius,
+  studio3MarkLength,
+  studio3Problem,
   printedArea,
   trimOf,
   turnedToPortrait,
@@ -919,5 +930,276 @@ describe("a sheet turned over by hand", () => {
     expect(cutSlotsFor(s, project)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
     expect(cutSlotsFor(s, project, [1])).toEqual([0]);
     expect(cutSlotsFor(s, { cards: [] })).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+  });
+
+  it("prints active grid, cut, and back offsets untruncated across front, back, calibration, and narrow-margin sheets", () => {
+    const s = { ...on("letter", "standard", { flip: "long" }), offsetX: 0, offsetY: -30.5, cutShiftX: 0.25, cutShiftY: -0.5, backOffsetY: 2 };
+    expect(sheetOffsetsWords(s, "front")).toBe("Grid right 0.00 mm, down -30.50 mm, Cut offset right 0.25 mm, down -0.50 mm");
+    expect(sheetOffsetsWords(s, "back")).toBe("Turn the backs 0.00°, Backs right 0.00 mm, Backs down 2.00 mm, Grid right 0.00 mm, down -30.50 mm, Cut offset right 0.25 mm, down -0.50 mm");
+
+    const portrait = leadingEdgePortraitPreset({ ...on("letter", "standard", { flip: "long" }), backOffsetY: 2, cutShiftX: 0.5, cutShiftY: -0.25 })!;
+    const project = { v: 1 as const, name: "Very Long Deck Name That Would Normally Truncate Everything", cards: [{ id: "a", name: "A", count: 6, front: null }], back: { src: "yama" as const, id: "arcane-filigree-tile" as const }, settings: portrait };
+    const [front, back] = sheetPages(project, "duplex", () => null, undefined, "2026-12-17");
+    const frontTexts = front!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((t) => t.text);
+    const backTexts = back!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((t) => t.text);
+    expect(frontTexts.some((t) => t.includes(`Grid right 0.00 mm, down ${portrait.offsetY.toFixed(2)} mm`) && t.includes("Cut offset right 0.50 mm, down -0.25 mm"))).toBe(true);
+    expect(backTexts.some((t) => t.includes("Backs down 2.00 mm") && t.includes(`Grid right 0.00 mm, down ${portrait.offsetY.toFixed(2)} mm`) && t.includes("Cut offset right 0.50 mm, down -0.25 mm"))).toBe(true);
+
+    // Wide margin preference prevents truncating long multi-offset labels (e.g. Letter landscape 3x2 with 20 mm marks).
+    const longArm: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      landscape: true,
+      columns: 3,
+      rows: 2,
+      registration: "silhouette",
+      registrationInset: 10,
+      registrationLength: 20,
+      flip: "long",
+      backRotate: 1,
+      backOffsetX: 0.5,
+      backOffsetY: 2,
+      offsetX: 1,
+      offsetY: -5,
+      cutShiftX: 0.5,
+      cutShiftY: -0.25,
+    };
+    const [, longArmBack] = sheetPages(
+      { v: 1, name: "Deck", cards: [{ id: "a", name: "A", count: 6, front: null }], back: { src: "mpc", id: "x".repeat(33), dpi: 1200 }, settings: longArm },
+      "duplex",
+      () => null,
+      undefined,
+      "2026-12-17",
+    );
+    const longArmLabel = longArmBack!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((t) => t.text).join(" ");
+    expect(longArmLabel).toContain("-0.25");
+    expect(longArmLabel).toContain("1.00°");
+    expect(longArmLabel).toContain("-5.00");
+
+    // Ellipsis reservation never chops the end of required offsets on A4 landscape 3x2 (and preserves sheet info on the wider margin).
+    const a4Land3x2: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      page: "a4",
+      pageW: PAGE_SIZES.a4.w,
+      pageH: PAGE_SIZES.a4.h,
+      landscape: true,
+      columns: 3,
+      rows: 2,
+      registration: "silhouette",
+      registrationInset: 10,
+      registrationLength: 10,
+      flip: "long",
+      backRotate: 1,
+      backOffsetX: 0.5,
+      backOffsetY: 2,
+      offsetX: 1,
+      offsetY: -5,
+      cutShiftX: 0.5,
+      cutShiftY: -0.25,
+    };
+    const [, a4LandBack] = sheetPages(
+      { v: 1, name: "Deck", cards: [{ id: "a", name: "A", count: 6, front: null }], back: { src: "mpc", id: "x".repeat(33), dpi: 1200 }, settings: a4Land3x2 },
+      "duplex",
+      () => null,
+      undefined,
+      "2026-12-17",
+    );
+    const a4LandLabel = a4LandBack!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((t) => t.text).join(" ");
+    expect(a4LandLabel).toContain(sheetOffsetsWords(a4Land3x2, "back"));
+    expect(a4LandLabel).toContain("sheet 1 of 1");
+
+    // Ordinary A4 moved to top edge shares the deep bottom margin with the feed note without dropping offsets or overlapping.
+    const a4DefaultTop = leadingEdgeShift({ ...DEFAULT_SETTINGS, page: "a4", pageW: PAGE_SIZES.a4.w, pageH: PAGE_SIZES.a4.h, flip: "long" }, "top")!;
+    expect(a4DefaultTop).not.toBeNull();
+    const a4Proj = { v: 1 as const, name: "A4 Deck", cards: [{ id: "a", name: "A", count: 9, front: null }], back: { src: "mpc" as const, id: "x".repeat(33), dpi: 1200 }, settings: a4DefaultTop };
+    const [, a4Back] = sheetPages(a4Proj, "duplex", () => null, undefined, "2026-12-17");
+    const a4Chrome = sheetChrome(a4Proj, paginate(a4Proj.cards, a4DefaultTop)[0]!, "back", { sheet: 0, total: 1, mode: "duplex", frontPage: 1, made: "2026-12-17" });
+    expect(a4Chrome.labelBox).toBeDefined();
+    expect(a4Chrome.noteBox).toBeDefined();
+    expect(a4Chrome.labelBox!.y + a4Chrome.labelBox!.h).toBeLessThanOrEqual(a4Chrome.noteBox!.y + 1.05);
+    const a4BackTexts = a4Back!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((t) => t.text);
+    expect(a4BackTexts.some((t) => t.includes(sheetOffsetsWords(a4DefaultTop, "back")))).toBe(true);
+
+    // Calibration back sheet records both grid and cut offsets alongside back alignment.
+    const [, calBack] = calibrationPages(portrait, "2026-12-17");
+    const calBackTexts = calBack!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((t) => t.text).join(" ");
+    expect(calBackTexts).toContain(`Grid right 0.00 mm, down ${portrait.offsetY.toFixed(2)} mm`);
+    expect(calBackTexts).toContain("Cut offset right 0.50 mm, down -0.25 mm");
+  });
+
+  it("prints outer-margin back guides independently of front guides, keeping fronts clean and label-clear", () => {
+    const s = on("letter", "standard", { flip: "long", backOuterBleed: 2 });
+    expect(s.guides).toBe("none");
+    expect(s.marginMarks).toBe(false);
+    expect(s.guidesOnBacks).toBe(false);
+    expect(s.backMarginGuides).toBe(true);
+    const project = { v: 1 as const, name: "Reprint Deck", cards: [{ id: "a", name: "A", count: 5, front: null }], back: { src: "mpc" as const, id: "x".repeat(33), dpi: 1200 }, settings: s };
+    const [front, back] = sheetPages(project, "duplex", () => null, undefined, "2026-12-17");
+    // Front stays completely guide-free for Silhouette scanning.
+    expect(front!.ops.filter((o) => o.op === "line")).toEqual([]);
+    // Back carries margin ticks outside the black outer bleed of the 5 occupied slots, and none cross the margin label.
+    const backLines = back!.ops.filter((o): o is Extract<PdfOp, { op: "line" }> => o.op === "line");
+    expect(backLines.length).toBeGreaterThan(0);
+    const g = grid(s);
+    const placed = paginate(project.cards, s, g)[0]!;
+    const slots = placed.map((pl) => pl.slot);
+    const filled = new Set(slots);
+    const areas = slots.map((i) => printedArea(g, s, i, "back", s.bleed, filled));
+    const chrome = sheetChrome(project, placed, "back", { sheet: 0, total: 1, mode: "duplex", frontPage: 1, made: "2026-12-17" });
+    expect(chrome.labelBox).toBeDefined();
+    for (const l of backLines) {
+      const x0 = Math.min(l.x1, l.x2) * 25.4 / 72;
+      const x1 = Math.max(l.x1, l.x2) * 25.4 / 72;
+      const y0 = g.pageH - Math.max(l.y1, l.y2) * 25.4 / 72;
+      const y1 = g.pageH - Math.min(l.y1, l.y2) * 25.4 / 72;
+      for (const area of areas) {
+        const hitsInk = x0 < area.x + area.w - 0.05 && x1 > area.x + 0.05 && y0 < area.y + area.h - 0.05 && y1 > area.y + 0.05;
+        expect(hitsInk).toBe(false);
+      }
+      const lb = chrome.labelBox!;
+      const hitsLabel = x0 < lb.x + lb.w - 0.1 && x1 > lb.x + 0.1 && y0 < lb.y + lb.h - 0.1 && y1 > lb.y + 0.1;
+      expect(hitsLabel).toBe(false);
+    }
+
+    // Enabling backMarginGuides on custom Silhouette (corner clearing off, guides none) never adds front lines.
+    const customSil: PrintSettings = { ...DEFAULT_SETTINGS, registration: "silhouette", scmClearCorners: false, guides: "none", marginMarks: false, guidesOnBacks: false, backMarginGuides: true };
+    expect(guideLines(grid(customSil), customSil, [0, 1, 2, 3, 4, 5], "front")).toEqual([]);
+    expect(guideLines(grid(customSil), customSil, [0, 1, 2, 3, 4, 5], "back").length).toBeGreaterThan(0);
+
+    // With guides: "lines" on fronts and guidesOnBacks: false, backMarginGuides draws ONLY outer-margin ticks (never crossing back bleed).
+    const linesFront: PrintSettings = { ...DEFAULT_SETTINGS, columns: 2, rows: 2, guides: "lines", marginMarks: false, guidesOnBacks: false, backMarginGuides: true, backOuterBleed: 2 };
+    const lg = grid(linesFront);
+    const lSlots = [0, 1, 2, 3];
+    const lFilled = new Set(lSlots);
+    const lAreas = lSlots.map((i) => printedArea(lg, linesFront, i, "back", linesFront.bleed, lFilled));
+    const lBackLines = guideLines(lg, linesFront, lSlots, "back");
+    expect(lBackLines.length).toBeGreaterThan(0);
+    for (const l of lBackLines) {
+      const x0 = Math.min(l.x1, l.x2);
+      const x1 = Math.max(l.x1, l.x2);
+      const y0 = Math.min(l.y1, l.y2);
+      const y1 = Math.max(l.y1, l.y2);
+      for (const a of lAreas) {
+        expect(x0 < a.x + a.w - 0.05 && x1 > a.x + 0.05 && y0 < a.y + a.h - 0.05 && y1 > a.y + 0.05).toBe(false);
+      }
+    }
+  });
+
+  it("shifts layouts cleanly toward the leading edge while protecting backs, borderless SCM, A4 cut borders, and .studio3 files", () => {
+    // Widened offset bounds preserve up to ±80 mm.
+    expect(cleanSettings({ offsetX: -75, offsetY: 120 })).toMatchObject({ offsetX: -75, offsetY: 80 });
+
+    const start = on("letter", "standard", { flip: "long", backOffsetY: 2, backOuterBleed: 2 });
+    const preset = leadingEdgePortraitPreset(start)!;
+    expect(preset).not.toBeNull();
+    expect(preset.landscape).toBe(false);
+    expect(preset.columns).toBe(3);
+    expect(preset.rows).toBe(2);
+    expect(preset.registration).toBe("silhouette");
+    expect(preset.offsetY).toBeLessThan(-25);
+    const pg = grid(preset);
+    expect(pg.problem).toBeNull();
+    expect(pg.backProblem).toBeNull();
+    expect(layoutWarnings(pg, preset)).toEqual([]);
+    expect(studio3Problem(preset)).toBeNull();
+    const m = sheetMargins(pg, preset)!;
+    expect(m.top).toBeGreaterThanOrEqual(16);
+    expect(m.top).toBeLessThanOrEqual(22);
+    expect(m.bottom).toBeGreaterThanOrEqual(80);
+    const { pageW, pageH, trims } = sheetTrims(preset);
+    expect(cutBorderProblem(pageW, pageH, cutTrims(trims, preset), preset)).toBeNull();
+    // Produces valid Sticky and Electrostatic .studio3 files with all 6 shifted cards.
+    for (const mat of ["sticky", "electrostatic"] as const) {
+      const bytes = cutTemplateStudio3(pageW, pageH, trims, studio3CornerRadius(preset), studio3MarkLength(preset), mat);
+      expect(bytes.length).toBeGreaterThan(20_000);
+    }
+    // Fronts remain guide-free for Cameo 5 scanning while backs carry outer-margin cut guides.
+    expect(guideLines(pg, preset, [0, 1, 2, 3, 4, 5], "front")).toEqual([]);
+    expect(guideLines(pg, preset, [0, 1, 2, 3, 4, 5], "back").length).toBeGreaterThan(0);
+
+    // Back ink bounds (including outer bleed and flip direction) never clip past the 3.5 mm printable margin.
+    const noMarksLong: PrintSettings = { ...DEFAULT_SETTINGS, landscape: false, columns: 3, rows: 2, registration: "none", flip: "long", backOffsetY: -4, backOuterBleed: 2 };
+    const shiftedLong = leadingEdgeShift(noMarksLong, "top")!;
+    expect(shiftedLong).not.toBeNull();
+    const bmLong = sheetMargins(grid(shiftedLong), shiftedLong, undefined, "back")!;
+    expect(bmLong.top).toBeGreaterThanOrEqual(3.5);
+    expect(bmLong.bottom).toBeGreaterThanOrEqual(3.5);
+
+    for (const flip of ["hand", "short"] as const) {
+      const noMarksFlipped: PrintSettings = { ...DEFAULT_SETTINGS, landscape: false, columns: 3, rows: 2, registration: "none", flip, backOffsetY: 4, backOuterBleed: 2 };
+      const shiftedFlipped = leadingEdgeShift(noMarksFlipped, "top")!;
+      expect(shiftedFlipped).not.toBeNull();
+      const bmFlipped = sheetMargins(grid(shiftedFlipped), shiftedFlipped, undefined, "back")!;
+      expect(bmFlipped.top).toBeGreaterThanOrEqual(3.5);
+      expect(bmFlipped.bottom).toBeGreaterThanOrEqual(3.5);
+    }
+
+    // Borderless SCM never returns a shifted invalid SCM template; its portrait preset converts to valid bordered custom Silhouette.
+    const borderless = on("letter", "standard", { scmBorderless: true, flip: "long" });
+    const borderlessShift = leadingEdgeShift(borderless, "top");
+    if (borderlessShift) {
+      expect(borderlessShift.registration).toBe("silhouette");
+      expect(borderlessShift.scmBorderless).toBe(false);
+      expect(layoutWarnings(grid(borderlessShift), borderlessShift)).toEqual([]);
+    }
+    const borderlessPreset = leadingEdgePortraitPreset(borderless)!;
+    expect(borderlessPreset).not.toBeNull();
+    expect(borderlessPreset.registration).toBe("silhouette");
+    expect(borderlessPreset.scmBorderless).toBe(false);
+    expect(studio3Problem(borderlessPreset)).toBeNull();
+    expect(layoutWarnings(grid(borderlessPreset), borderlessPreset)).toEqual([]);
+
+    // Perpendicular back clearance is validated against the original layout (never degraded by comparing against offset 0).
+    const rotatedExisting: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      landscape: false,
+      columns: 3,
+      rows: 2,
+      registration: "none",
+      flip: "long",
+      offsetY: 40,
+      backRotate: 2,
+      backOffsetX: 3,
+      backOuterBleed: 2,
+    };
+    const origBackRight = sheetMargins(grid(rotatedExisting), rotatedExisting, undefined, "back")!.right;
+    expect(origBackRight).toBeGreaterThanOrEqual(3.5);
+    const rotatedShifted = leadingEdgeShift(rotatedExisting, "top");
+    if (rotatedShifted) {
+      const shiftedBack = sheetMargins(grid(rotatedShifted), rotatedShifted, undefined, "back")!;
+      expect(shiftedBack.right).toBeGreaterThanOrEqual(3.5);
+      expect(shiftedBack.left).toBeGreaterThanOrEqual(3.5);
+      expect(shiftedBack.top).toBeGreaterThanOrEqual(3.5);
+      expect(shiftedBack.bottom).toBeGreaterThanOrEqual(3.5);
+    }
+
+    // Portrait preset enforces >= 3.5 mm clearance on ALL four front & back edges (rejecting e.g. A4 3x2/2x2 with huge backOffsetX clipping right edge).
+    const a4HugeBackX = leadingEdgePortraitPreset({ ...DEFAULT_SETTINGS, page: "a4", pageW: PAGE_SIZES.a4.w, pageH: PAGE_SIZES.a4.h, landscape: true, registration: "none", backOffsetX: 5.5, backOuterBleed: 2 });
+    if (a4HugeBackX) {
+      const bm = sheetMargins(grid(a4HugeBackX), a4HugeBackX, undefined, "back")!;
+      expect(bm.left).toBeGreaterThanOrEqual(3.5);
+      expect(bm.right).toBeGreaterThanOrEqual(3.5);
+      expect(bm.top).toBeGreaterThanOrEqual(3.5);
+      expect(bm.bottom).toBeGreaterThanOrEqual(3.5);
+    }
+
+    // Standard A4 SCM skips uncuttable 3x2 (cards outside 10 mm cut border) and picks validated Portrait 2x2.
+    const a4Scm = on("a4", "standard", { flip: "long" });
+    const a4Preset = leadingEdgePortraitPreset(a4Scm)!;
+    expect(a4Preset).not.toBeNull();
+    expect(a4Preset.columns).toBe(2);
+    expect(a4Preset.rows).toBe(2);
+    expect(layoutWarnings(grid(a4Preset), a4Preset)).toEqual([]);
+    const a4Trims = sheetTrims(a4Preset);
+    expect(cutBorderProblem(a4Trims.pageW, a4Trims.pageH, cutTrims(a4Trims.trims, a4Preset), a4Preset)).toBeNull();
+    expect(sheetMargins(grid(a4Preset), a4Preset)!.bottom).toBeGreaterThanOrEqual(95);
+
+    // Landscape 3x2 shifts cleanly to left or right short edge without warnings.
+    const land3x2 = { ...start, registration: "silhouette" as const, registrationInset: 10, registrationLength: 8.04, columns: 3, rows: 2 };
+    const leftShifted = leadingEdgeShift(land3x2, "left")!;
+    const rightShifted = leadingEdgeShift(land3x2, "right")!;
+    expect(leftShifted.offsetX).toBeLessThan(-25);
+    expect(rightShifted.offsetX).toBeGreaterThan(25);
+    expect(layoutWarnings(grid(leftShifted), leftShifted)).toEqual([]);
+    expect(layoutWarnings(grid(rightShifted), rightShifted)).toEqual([]);
   });
 });

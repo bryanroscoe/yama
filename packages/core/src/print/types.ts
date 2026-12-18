@@ -246,6 +246,8 @@ export interface PrintSettings {
   guideLength: number;
   /** Guides on the back pages too. */
   guidesOnBacks: boolean;
+  /** Cut-line ticks in the white margin outside the black border on back pages only, independent of front guides. */
+  backMarginGuides: boolean;
   /**
    * Registration marks for a cutting machine: Silhouette Card Maker's (its layout, so its
    * ready-made Silhouette Studio templates cut the sheet; silhouette.ts), or Silhouette's type 1
@@ -480,6 +482,7 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   guideWidth: 0.5,
   guideLength: 4,
   guidesOnBacks: false,
+  backMarginGuides: false,
   registration: "none",
   scmMarks: 3,
   scmBorderless: false,
@@ -605,8 +608,8 @@ export function cleanSettings(v: unknown): PrintSettings {
     rows: grid(o.rows),
     gapX: num(o.gapX, 0, 50, d.gapX),
     gapY: num(o.gapY, 0, 50, d.gapY),
-    offsetX: num(o.offsetX, -50, 50, d.offsetX),
-    offsetY: num(o.offsetY, -50, 50, d.offsetY),
+    offsetX: num(o.offsetX, -80, 80, d.offsetX),
+    offsetY: num(o.offsetY, -80, 80, d.offsetY),
     backOffsetX: num(o.backOffsetX, -50, 50, d.backOffsetX),
     backOffsetY: num(o.backOffsetY, -50, 50, d.backOffsetY),
     bleed: num(o.bleed, 0, 5, d.bleed),
@@ -618,6 +621,7 @@ export function cleanSettings(v: unknown): PrintSettings {
     guideWidth: num(o.guideWidth, 0.1, 4, d.guideWidth),
     guideLength: num(o.guideLength, 1, 20, d.guideLength),
     guidesOnBacks: o.guidesOnBacks === true,
+    backMarginGuides: o.backMarginGuides === true,
     registration: oneOf(o.registration, ["none", "silhouette", "scm"] as const, d.registration),
     scmMarks: o.scmMarks === 4 ? 4 : 3,
     scmBorderless: o.scmBorderless === true,
