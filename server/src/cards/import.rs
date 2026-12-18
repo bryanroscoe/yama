@@ -1135,27 +1135,28 @@ async fn import_tags_inner(pool: &SqlitePool, path: &Path, min: usize) -> anyhow
     if rows.len() < min {
         bail!("only {} role taggings in {}; kept the ones stored", rows.len(), path.display());
     }
-    // Write only what changed, a chunk per transaction: replacing all ~240k rows in one
-    // transaction held SQLite's write lock past every other writer's busy timeout.
+    // Only the difference, in short transactions: ~240k rows in one would hold the write lock
+    // past other writers' busy timeout. Inserts go first, so a reader or a run that fails partway
+    // sees extra old tags rather than missing ones; OR IGNORE lets an overlapping run finish.
     let stored: HashSet<(String, String)> = sqlx::query_as("SELECT slug, oracle_id FROM card_tags").fetch_all(pool).await?.into_iter().collect();
     let wanted: HashSet<&(String, String)> = rows.iter().collect();
-    let gone: Vec<&(String, String)> = stored.iter().filter(|r| !wanted.contains(r)).collect();
     let added: Vec<&(String, String)> = rows.iter().filter(|r| !stored.contains(*r)).collect();
+    let gone: Vec<&(String, String)> = stored.iter().filter(|r| !wanted.contains(r)).collect();
+    for chunk in added.chunks(5_000) {
+        let mut q = sqlx::QueryBuilder::<sqlx::Sqlite>::new("INSERT OR IGNORE INTO card_tags (slug, oracle_id) ");
+        q.push_values(chunk, |mut b, (slug, oracle_id)| {
+            b.push_bind(slug).push_bind(oracle_id);
+        });
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        q.build().execute(&mut *tx).await?;
+        tx.commit().await?;
+    }
     for chunk in gone.chunks(5_000) {
         let mut q = sqlx::QueryBuilder::<sqlx::Sqlite>::new("DELETE FROM card_tags WHERE (slug, oracle_id) IN (");
         q.push_values(chunk, |mut b, (slug, oracle_id)| {
             b.push_bind(slug).push_bind(oracle_id);
         });
         q.push(")");
-        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        q.build().execute(&mut *tx).await?;
-        tx.commit().await?;
-    }
-    for chunk in added.chunks(5_000) {
-        let mut q = sqlx::QueryBuilder::<sqlx::Sqlite>::new("INSERT INTO card_tags (slug, oracle_id) ");
-        q.push_values(chunk, |mut b, (slug, oracle_id)| {
-            b.push_bind(slug).push_bind(oracle_id);
-        });
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         q.build().execute(&mut *tx).await?;
         tx.commit().await?;
@@ -1174,8 +1175,7 @@ pub async fn import_rulings(pool: &SqlitePool, path: &Path, meta: Option<&BulkIt
 /// Replace every ruling in one transaction, so a failed import leaves the old set in place
 /// and running it twice gives the same table.
 async fn import_rulings_inner(pool: &SqlitePool, path: &Path) -> anyhow::Result<usize> {
-    // Read the whole file before taking the write lock, then insert in batches: one row per
-    // statement while parsing held the lock for the whole file.
+    // Parse before taking the write lock so it covers only the batched inserts.
     let mut rx = stream_cards::<ScryRuling>(path.to_path_buf());
     let mut rows = Vec::new();
     while let Some(batch) = rx.recv().await {
