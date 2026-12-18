@@ -53,7 +53,7 @@ import {
   type Upscaler,
 } from "@yama/core/print";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { HelpPopover } from "../components/HelpPopover";
 import { canLocalMacPreview, openPdf, saveFile } from "../download";
 import { CalibrationReader } from "./CalibrationReader";
@@ -742,25 +742,53 @@ export function LayoutPanel({
   const trailingMm = frontMargins ? frontMargins[feedEdges.trailing] : null;
   const trailingIn = trailingMm !== null ? (trailingMm / 25.4).toFixed(2) : null;
   const insideTailMm = trailingMm !== null ? Math.round((TRAILING_EDGE_ZONE_MM - trailingMm) * 10) / 10 : null;
-  const noteCtx = project?.cards.length ? { cards: project.cards } : undefined;
-  const awayAndDown = trailingShortEdge && feedEdges.known ? trailingEdgeShift(s, { awayFrom: trailingShortEdge, down: true, ...noteCtx }) : null;
-  const awayOnly = trailingShortEdge && feedEdges.known && feedEdges.leading !== "top" ? leadingEdgeShift(s, feedEdges.leading, noteCtx) : null;
-  const rightAndDown = trailingShortEdge && !feedEdges.known ? trailingEdgeShift(s, { awayFrom: "left", down: true, ...noteCtx }) : null;
-  const leftAndDown = trailingShortEdge && !feedEdges.known ? trailingEdgeShift(s, { awayFrom: "right", down: true, ...noteCtx }) : null;
-  const topShift = !trailingShortEdge ? leadingEdgeShift(s, "top", noteCtx) : null;
-  const knownLandscapePreset =
-    trailingShortEdge && feedEdges.known && frontMargins && frontMargins[trailingShortEdge] < TRAILING_EDGE_ZONE_MM
-      ? trailingClearLandscapePreset(s, trailingShortEdge, noteCtx)
-      : null;
-  const clearLeftPreset =
-    trailingShortEdge && !feedEdges.known && frontMargins && frontMargins.left < TRAILING_EDGE_ZONE_MM
-      ? trailingClearLandscapePreset(s, "left", noteCtx)
-      : null;
-  const clearRightPreset =
-    trailingShortEdge && !feedEdges.known && frontMargins && frontMargins.right < TRAILING_EDGE_ZONE_MM
-      ? trailingClearLandscapePreset(s, "right", noteCtx)
-      : null;
-  const portraitPreset = isWidePage && frontMargins && Math.max(frontMargins.left, frontMargins.right) < 25 ? leadingEdgePortraitPreset(s, noteCtx) : null;
+  const noteCtx = useMemo(() => (project?.cards.length ? { cards: project.cards } : undefined), [project?.cards]);
+  const sheetActions = useMemo(() => {
+    if (tab !== "sheet" || !frontMargins) {
+      return {
+        awayAndDown: null,
+        awayOnly: null,
+        rightAndDown: null,
+        leftAndDown: null,
+        topShift: null,
+        knownLandscapePreset: null,
+        clearLeftPreset: null,
+        clearRightPreset: null,
+        portraitPreset: null,
+      };
+    }
+    return {
+      awayAndDown: trailingShortEdge && feedEdges.known ? trailingEdgeShift(s, { awayFrom: trailingShortEdge, down: true, ...noteCtx }) : null,
+      awayOnly: trailingShortEdge && feedEdges.known && feedEdges.leading !== "top" ? leadingEdgeShift(s, feedEdges.leading, noteCtx) : null,
+      rightAndDown: trailingShortEdge && !feedEdges.known ? trailingEdgeShift(s, { awayFrom: "left", down: true, ...noteCtx }) : null,
+      leftAndDown: trailingShortEdge && !feedEdges.known ? trailingEdgeShift(s, { awayFrom: "right", down: true, ...noteCtx }) : null,
+      topShift: !trailingShortEdge ? leadingEdgeShift(s, "top", noteCtx) : null,
+      knownLandscapePreset:
+        trailingShortEdge && feedEdges.known && frontMargins[trailingShortEdge] < TRAILING_EDGE_ZONE_MM
+          ? trailingClearLandscapePreset(s, trailingShortEdge, noteCtx)
+          : null,
+      clearLeftPreset:
+        trailingShortEdge && !feedEdges.known && frontMargins.left < TRAILING_EDGE_ZONE_MM
+          ? trailingClearLandscapePreset(s, "left", noteCtx)
+          : null,
+      clearRightPreset:
+        trailingShortEdge && !feedEdges.known && frontMargins.right < TRAILING_EDGE_ZONE_MM
+          ? trailingClearLandscapePreset(s, "right", noteCtx)
+          : null,
+      portraitPreset: isWidePage && Math.max(frontMargins.left, frontMargins.right) < 25 ? leadingEdgePortraitPreset(s, noteCtx) : null,
+    };
+  }, [tab, s, frontMargins, isWidePage, trailingShortEdge, feedEdges.known, feedEdges.leading, noteCtx]);
+  const {
+    awayAndDown,
+    awayOnly,
+    rightAndDown,
+    leftAndDown,
+    topShift,
+    knownLandscapePreset,
+    clearLeftPreset,
+    clearRightPreset,
+    portraitPreset,
+  } = sheetActions;
   const sameShift = (cand: PrintSettings | null) => !cand || (cand.offsetX === s.offsetX && cand.offsetY === s.offsetY && cand.registration === s.registration);
   const sameGridAndShift = (cand: PrintSettings | null) => !cand || (cand.columns === g.cols && cand.rows === g.rows && sameShift(cand));
   const scmNote = s.registration === "scm" ? " (switches to custom Silhouette .studio3 / .dxf)" : "";

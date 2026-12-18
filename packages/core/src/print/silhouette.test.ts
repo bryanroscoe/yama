@@ -1485,9 +1485,32 @@ describe("a sheet turned over by hand", () => {
       expect(pages[8]!.ops.some((o) => o.op === "text" && o.text.startsWith("PAGE 10:"))).toBe(true);
       expect(pages[9]!.ops.some((o) => o.op === "text" && o.text.startsWith("PAGE 9:"))).toBe(true);
     }
-    // Presets carry the original layout's feed-note guarantees into candidate validation, rejecting presets that would lose existing notes.
+    // Presets carry the original layout's feed-note guarantees into candidate validation, rejecting presets that would lose existing notes via zero-allocation O(1) note-margin pruning.
+    const t0 = performance.now();
     expect(trailingClearLandscapePreset(multiSheetSettings, undefined, { cards: twentyCards })).toBeNull();
     expect(leadingEdgePortraitPreset(multiSheetSettings, { cards: twentyCards })).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(200);
+
+    // Presets that repaginate a project onto FEWER sheets (e.g. Letter 4 × 1 = 5 sheets -> 3 × 2 = 4 sheets for 20 cards)
+    // select 3 × 2 rather than degrading to 2 × 2, printing all 8 required notes across the 4 sheets.
+    const letter4x1: PrintSettings = { ...DEFAULT_SETTINGS, page: "letter", landscape: true, columns: 4, rows: 1, flip: "hand" };
+    const landFrom4x1 = trailingClearLandscapePreset(letter4x1, undefined, { cards: twentyCards })!;
+    const portFrom4x1 = leadingEdgePortraitPreset(letter4x1, { cards: twentyCards })!;
+    expect(landFrom4x1.columns).toBe(3);
+    expect(landFrom4x1.rows).toBe(2);
+    expect(portFrom4x1.columns).toBe(3);
+    expect(portFrom4x1.rows).toBe(2);
+    for (const preset of [landFrom4x1, portFrom4x1]) {
+      const pages = sheetPages(
+        { v: 1, name: "Repaginated", cards: twentyCards, back: { src: "mpc", id: "x".repeat(33), dpi: 1200 }, settings: preset },
+        "duplex",
+        () => null,
+        undefined,
+        "2026-12-17",
+      );
+      expect(pages).toHaveLength(8);
+      expect(pages.filter((page) => page.ops.some((o) => o.op === "text" && o.text.startsWith("PAGE "))).length).toBe(8);
+    }
 
     // Intermediate page-number digit widths (e.g. 200 cards = 50 sheets on 161 × 270 mm, where PAGE 100 misses at origin
     // while 2-digit PAGE 10..98 fit) protect all 49 existing notes instead of dropping down to the 4 single-digit sheets.

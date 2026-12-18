@@ -1115,8 +1115,67 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteC
   );
   const originFront = countFittingFeedNotes(originG, originS, originSheets, "front");
   const originBack = countFittingFeedNotes(originG, originS, originSheets, "back");
+  const minRequiredFront = Math.min(candSheets, originFront.fitting);
+  const minRequiredBack = Math.min(candSheets, originBack.fitting);
   const hadExplicitFront = !!(originS.feedNotes && noteCtx?.noteText && feedNote(originG, originS, noteCtx.noteText, "front"));
   const hadExplicitBack = !!(originS.feedNotes && noteCtx?.noteText && feedNote(originG, originS, noteCtx.noteText, "back"));
+
+  const requiredNoteWidth = (
+    sheets: number,
+    minFitting: number,
+    maxMissing: number,
+    explicit: boolean,
+    side: "front" | "back",
+  ): number => {
+    const req = explicit && noteCtx?.noteText ? helveticaWidth(noteCtx.noteText, MIN_NOTE_PT) : 0;
+    if (minFitting <= 0) return req;
+    const maxPage = side === "front" ? 2 * sheets : 2 * sheets - 1;
+    const wantEven = side === "front";
+    const words = feedWords(base);
+    let cum = 0;
+    let bucketReq = 0;
+    for (let d = 1; ; d++) {
+      const lo = d === 1 ? 1 : 10 ** (d - 1);
+      if (lo > maxPage) break;
+      const hi = Math.min(maxPage, 10 ** d - 1);
+      const first = (lo % 2 === 0) === wantEven ? lo : lo + 1;
+      const last = (hi % 2 === 0) === wantEven ? hi : hi - 1;
+      if (first > last) continue;
+      cum += (last - first) / 2 + 1;
+      const w = helveticaWidth(`PAGE ${first}: ${words}`, MIN_NOTE_PT);
+      if (cum >= minFitting && sheets - cum <= maxMissing) {
+        bucketReq = w;
+        break;
+      }
+    }
+    return Math.max(req, bucketReq);
+  };
+
+  const frontReqW = base.feedNotes ? requiredNoteWidth(candSheets, minRequiredFront, originFront.missing, hadExplicitFront, "front") : 0;
+  const backReqW = base.feedNotes ? requiredNoteWidth(candSheets, minRequiredBack, originBack.missing, hadExplicitBack, "back") : 0;
+  const noteEdges: FeedEdge[] = base.flip === "hand" ? [turnedToPortrait(g0, base) ? "left" : "bottom"] : ["bottom", "left", "top"];
+  const buildEdgeBounds = (reqW: number): { edge: FeedEdge; min: number; max: number }[] | null => {
+    if (reqW <= 0) return null;
+    const eps = 1e-4;
+    const minM = MARGIN + 1.6 - eps;
+    const out: { edge: FeedEdge; min: number; max: number }[] = [];
+    for (const edge of noteEdges) {
+      const along = edge === "left" ? g0.pageH : g0.pageW;
+      const span = Math.min(140, along - 80);
+      if (span < 40) continue;
+      if (base.flip !== "hand") {
+        if (reqW <= span - 12 + eps) out.push({ edge, min: minM, max: Infinity });
+      } else {
+        const avail4Arrow = span - 12 - reqW;
+        if (avail4Arrow < 3.2 - eps) continue;
+        if (avail4Arrow >= 8.8 - eps) out.push({ edge, min: minM, max: Infinity });
+        else out.push({ edge, min: minM, max: MARGIN + avail4Arrow / 2 + eps });
+      }
+    }
+    return out;
+  };
+  const frontNoteBounds = buildEdgeBounds(frontReqW);
+  const backNoteBounds = buildEdgeBounds(backReqW);
 
   // Unshifted (offsetX = 0, offsetY = 0) ink and trim bounds for O(1) exact linear pruning across
   // 0.1 mm grids before running full mark/guide/feed-note checks.
@@ -1125,6 +1184,22 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteC
   const c = { x: g0.pageW / 2, y: g0.pageH / 2 };
   const fAreas0 = used.map((i) => printedArea(g0, zBase, i, "front", zBase.bleed));
   const bAreas0 = used.map((i) => turnedBox(printedArea(g0, zBase, i, "back", zBase.bleed, filled), c, zBase.backRotate));
+  const fNoteAreas0 = frontNoteBounds ? printedAreasOnPaper(g0, zBase, "front") : [];
+  const bNoteAreas0 = backNoteBounds ? printedAreasOnPaper(g0, zBase, "back") : [];
+  const fnm0 = frontNoteBounds
+    ? {
+        left: Math.min(...fNoteAreas0.map((a) => a.x)),
+        top: Math.min(...fNoteAreas0.map((a) => a.y)),
+        bottom: g0.pageH - Math.max(...fNoteAreas0.map((a) => a.y + a.h)),
+      }
+    : { left: 0, top: 0, bottom: 0 };
+  const bnm0 = backNoteBounds
+    ? {
+        left: Math.min(...bNoteAreas0.map((a) => a.x)),
+        top: Math.min(...bNoteAreas0.map((a) => a.y)),
+        bottom: g0.pageH - Math.max(...bNoteAreas0.map((a) => a.y + a.h)),
+      }
+    : { left: 0, top: 0, bottom: 0 };
   const fm0 = {
     left: Math.min(...fAreas0.map((a) => a.x)),
     right: g0.pageW - Math.max(...fAreas0.map((a) => a.x + a.w)),
@@ -1194,6 +1269,33 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteC
     const bty = (movedY ? fFloorMoved : bFloorKept.top) - pruneEps;
     const bby = (movedY ? fFloorMoved : bFloorKept.bottom) - pruneEps;
     if (bm0.left + rdx < blx || bm0.right - rdx < brx || bm0.top + rdy < bty || bm0.bottom - rdy < bby) return false;
+
+    if (movedX || movedY || originS !== base) {
+      if (frontNoteBounds) {
+        if (!frontNoteBounds.length) return false;
+        let ok = false;
+        for (const b of frontNoteBounds) {
+          const m = b.edge === "left" ? fnm0.left + ox : b.edge === "top" ? fnm0.top + oy : fnm0.bottom - oy;
+          if (m >= b.min && m <= b.max) {
+            ok = true;
+            break;
+          }
+        }
+        if (!ok) return false;
+      }
+      if (backNoteBounds) {
+        if (!backNoteBounds.length) return false;
+        let ok = false;
+        for (const b of backNoteBounds) {
+          const m = b.edge === "left" ? bnm0.left + rdx : b.edge === "top" ? bnm0.top + rdy : bnm0.bottom - rdy;
+          if (m >= b.min && m <= b.max) {
+            ok = true;
+            break;
+          }
+        }
+        if (!ok) return false;
+      }
+    }
     return true;
   };
 
@@ -1219,13 +1321,13 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteC
     const { pageW, pageH, trims } = sheetTrims(cand, used);
     if (cutBorderProblem(pageW, pageH, cutTrims(trims, cand), cand)) return false;
     if (movedX || movedY || originS !== base) {
-      if (originFront.fitting > 0) {
+      if (minRequiredFront > 0) {
         const cf = countFittingFeedNotes(cg, cand, candSheets, "front");
-        if (cf.missing > originFront.missing || cf.fitting < originFront.fitting) return false;
+        if (cf.missing > originFront.missing || cf.fitting < minRequiredFront) return false;
       }
-      if (originBack.fitting > 0) {
+      if (minRequiredBack > 0) {
         const cb = countFittingFeedNotes(cg, cand, candSheets, "back");
-        if (cb.missing > originBack.missing || cb.fitting < originBack.fitting) return false;
+        if (cb.missing > originBack.missing || cb.fitting < minRequiredBack) return false;
       }
       if (hadExplicitFront && noteCtx?.noteText && !feedNote(cg, cand, noteCtx.noteText, "front")) return false;
       if (hadExplicitBack && noteCtx?.noteText && !feedNote(cg, cand, noteCtx.noteText, "back")) return false;
@@ -1233,7 +1335,9 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteC
     return true;
   };
 
-  return { safe };
+  const impossible =
+    originS !== base && ((frontNoteBounds !== null && !frontNoteBounds.length) || (backNoteBounds !== null && !backNoteBounds.length));
+  return { quickPass, safe, impossible };
 }
 
 /**
@@ -1254,14 +1358,18 @@ export function leadingEdgeShift(s: PrintSettings, edge: "top" | "left" | "right
   if (!used.length) return null;
   const axis: "offsetX" | "offsetY" = edge === "top" ? "offsetY" : "offsetX";
   const dir = edge === "right" ? 1 : -1;
-  const { safe } = makeShiftEvaluator(base, g0, used, { ...noteCtx, origin: noteCtx?.origin ?? s });
+  const { quickPass, safe, impossible } = makeShiftEvaluator(base, g0, used, { ...noteCtx, origin: noteCtx?.origin ?? s });
+  if (impossible) return null;
   const minSteps = Math.min(0, Math.round(roundTenth(dir * base[axis]) * 10));
   let bestVal: number | null = null;
   for (let step = minSteps; step <= 800; step++) {
     const mag = step / 10;
     const val = step === 0 ? 0 : roundTenth(dir * mag);
+    const ox = axis === "offsetX" ? val : base.offsetX;
+    const oy = axis === "offsetY" ? val : base.offsetY;
     const movedX = axis === "offsetX" && Math.abs(val - base.offsetX) > 1e-6;
     const movedY = axis === "offsetY" && Math.abs(val - base.offsetY) > 1e-6;
+    if (!quickPass(ox, oy, movedX, movedY)) continue;
     if (safe({ ...base, [axis]: val }, movedX, movedY)) {
       bestVal = val;
     }
@@ -1302,14 +1410,16 @@ export function trailingEdgeShift(
   const maxMagXSteps = Math.min(800, Math.max(0, Math.ceil(((g0.pageW - (gridW - 2 * base.bleed)) / 2 + 2) * 10)));
   const minDySteps = base.offsetY < 0 ? Math.round(roundTenth(base.offsetY) * 10) : 0;
   const maxDySteps = Math.min(800, Math.max(0, Math.ceil(((g0.pageH - (gridH - 2 * base.bleed)) / 2 + 2) * 10)));
-  const { safe } = makeShiftEvaluator(base, g0, used, { ...opts, origin: opts?.origin ?? s });
+  const { quickPass, safe, impossible } = makeShiftEvaluator(base, g0, used, { ...opts, origin: opts?.origin ?? s });
+  if (impossible) return null;
 
   const validAt = (magX: number, dy: number): PrintSettings | null => {
     const ox = magX === 0 ? 0 : roundTenth(dirX * magX);
     const oy = dy === 0 ? 0 : roundTenth(dy);
-    const cand: PrintSettings = { ...base, offsetX: ox, offsetY: oy };
     const movedX = Math.abs(ox - base.offsetX) > 1e-6;
     const movedY = Math.abs(oy - base.offsetY) > 1e-6;
+    if (!quickPass(ox, oy, movedX, movedY)) return null;
+    const cand: PrintSettings = { ...base, offsetX: ox, offsetY: oy };
     return safe(cand, movedX, movedY) ? cand : null;
   };
 
