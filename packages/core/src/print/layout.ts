@@ -1058,7 +1058,30 @@ export function validCustomSilhouetteFromScm(s: PrintSettings): PrintSettings | 
   return cand;
 }
 
-const roundTenth = (v: number) => Math.round(v * 10) / 10;
+type Pt2 = [number, number];
+
+function clipPolyHalfPlane(poly: Pt2[], ax: number, ay: number, rhs: number): Pt2[] {
+  const n = poly.length;
+  if (!n) return [];
+  const out: Pt2[] = [];
+  let prev = poly[n - 1]!;
+  let prevVal = ax * prev[0] + ay * prev[1] - rhs;
+  for (let i = 0; i < n; i++) {
+    const curr = poly[i]!;
+    const currVal = ax * curr[0] + ay * curr[1] - rhs;
+    const prevIn = prevVal >= -1e-9;
+    const currIn = currVal >= -1e-9;
+    if (prevIn !== currIn) {
+      const denom = prevVal - currVal;
+      const t = Math.abs(denom) > 1e-15 ? prevVal / denom : 0.5;
+      out.push([prev[0] + t * (curr[0] - prev[0]), prev[1] + t * (curr[1] - prev[1])]);
+    }
+    if (currIn) out.push(curr);
+    prev = curr;
+    prevVal = currVal;
+  }
+  return out;
+}
 
 export interface ShiftNoteContext {
   /** Sheet count on this grid (>= 1), so multi-sheet duplex `PAGE 2N` / `PAGE 2N-1` notes are preserved. */
@@ -1069,6 +1092,8 @@ export interface ShiftNoteContext {
   noteText?: string;
   /** Original layout before a preset re-grids or changes orientation, so existing note guarantees carry into candidate grids. */
   origin?: PrintSettings;
+  /** Minimum movement magnitude (mm) toward the leading edge required by a clearance preset before enumeration. */
+  minAdvanceMm?: number;
 }
 
 function countFittingFeedNotes(
@@ -1094,6 +1119,8 @@ function countFittingFeedNotes(
   }
   return { fitting, missing: sheets - fitting };
 }
+
+const roundTenth = (v: number) => Math.round(v * 10) / 10;
 
 function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteCtx?: ShiftNoteContext) {
   const minEdge = 3.5;
@@ -1358,125 +1385,89 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteC
     oyHi = Math.min(oyHi, fm0.bottom - (Math.min(fFloorMoved, fFloorKept.bottom) - pruneEps));
     if (oxLo > oxHi + pruneEps || oyLo > oyHi + pruneEps) return null;
 
-    if (base.backRotate === 0) {
-      const blFloor = Math.min(fFloorMoved, bFloorKept.left) - pruneEps;
-      const brFloor = Math.min(fFloorMoved, bFloorKept.right) - pruneEps;
-      const btFloor = Math.min(fFloorMoved, bFloorKept.top) - pruneEps;
-      const bbFloor = Math.min(fFloorMoved, bFloorKept.bottom) - pruneEps;
-      if (g0.mirrorColumns) {
-        oxLo = Math.max(oxLo, brFloor - bm0.right);
-        oxHi = Math.min(oxHi, bm0.left - blFloor);
-        oyLo = Math.max(oyLo, btFloor - bm0.top);
-        oyHi = Math.min(oyHi, bm0.bottom - bbFloor);
-      } else {
-        oxLo = Math.max(oxLo, blFloor - bm0.left);
-        oxHi = Math.min(oxHi, bm0.right - brFloor);
-        oyLo = Math.max(oyLo, bbFloor - bm0.bottom);
-        oyHi = Math.min(oyHi, bm0.top - btFloor);
-      }
-      if (oxLo > oxHi + pruneEps || oyLo > oyHi + pruneEps) return null;
-    }
+    // Intersect exact 2D half-planes for rotated (or unrotated) back printable margins and feed-note bounds.
+    const sx = g0.mirrorColumns ? -1 : 1;
+    const sy = g0.mirrorColumns ? 1 : -1;
+    const rxx = sx * cosB;
+    const rxy = -sy * sinB;
+    const ryx = sx * sinB;
+    const ryy = sy * cosB;
+    const blFloor = Math.min(fFloorMoved, bFloorKept.left) - pruneEps;
+    const brFloor = Math.min(fFloorMoved, bFloorKept.right) - pruneEps;
+    const btFloor = Math.min(fFloorMoved, bFloorKept.top) - pruneEps;
+    const bbFloor = Math.min(fFloorMoved, bFloorKept.bottom) - pruneEps;
+
+    let basePoly: Pt2[] = [
+      [oxLo, oyLo],
+      [oxHi, oyLo],
+      [oxHi, oyHi],
+      [oxLo, oyHi],
+    ];
+    basePoly = clipPolyHalfPlane(basePoly, rxx, rxy, blFloor - bm0.left);
+    basePoly = clipPolyHalfPlane(basePoly, -rxx, -rxy, brFloor - bm0.right);
+    basePoly = clipPolyHalfPlane(basePoly, ryx, ryy, btFloor - bm0.top);
+    basePoly = clipPolyHalfPlane(basePoly, -ryx, -ryy, bbFloor - bm0.bottom);
+    if (!basePoly.length) return null;
+
+    let polys: Pt2[][] = [basePoly];
 
     if (frontNoteBounds !== null) {
       if (!frontNoteBounds.length) return null;
-      let uOxLo = Infinity;
-      let uOxHi = -Infinity;
-      let uOyLo = Infinity;
-      let uOyHi = -Infinity;
-      for (const b of frontNoteBounds) {
-        const bOxLo = b.edge === "left" ? Math.max(oxLo, b.min - fnm0.left) : oxLo;
-        const bOxHi = b.edge === "left" ? Math.min(oxHi, b.max - fnm0.left) : oxHi;
-        const bOyLo = b.edge === "top" ? Math.max(oyLo, b.min - fnm0.top) : b.edge === "bottom" ? Math.max(oyLo, fnm0.bottom - b.max) : oyLo;
-        const bOyHi = b.edge === "top" ? Math.min(oyHi, b.max - fnm0.top) : b.edge === "bottom" ? Math.min(oyHi, fnm0.bottom - b.min) : oyHi;
-        if (bOxLo <= bOxHi + pruneEps && bOyLo <= bOyHi + pruneEps) {
-          uOxLo = Math.min(uOxLo, bOxLo);
-          uOxHi = Math.max(uOxHi, bOxHi);
-          uOyLo = Math.min(uOyLo, bOyLo);
-          uOyHi = Math.max(uOyHi, bOyHi);
+      const next: Pt2[][] = [];
+      for (const p of polys) {
+        for (const b of frontNoteBounds) {
+          const ax = b.edge === "left" ? 1 : 0;
+          const ay = b.edge === "top" ? 1 : b.edge === "bottom" ? -1 : 0;
+          const c0 = b.edge === "left" ? fnm0.left : b.edge === "top" ? fnm0.top : fnm0.bottom;
+          let q = clipPolyHalfPlane(p, ax, ay, b.min - c0 - pruneEps);
+          if (q.length && Number.isFinite(b.max)) {
+            q = clipPolyHalfPlane(q, -ax, -ay, c0 - b.max - pruneEps);
+          }
+          if (q.length) next.push(q);
         }
       }
-      if (uOxLo > uOxHi + pruneEps || uOyLo > uOyHi + pruneEps) return null;
-      oxLo = uOxLo;
-      oxHi = uOxHi;
-      oyLo = uOyLo;
-      oyHi = uOyHi;
+      if (!next.length) return null;
+      polys = next;
     }
 
     if (backNoteBounds !== null) {
       if (!backNoteBounds.length) return null;
-      if (base.backRotate === 0) {
-        let uOxLo = Infinity;
-        let uOxHi = -Infinity;
-        let uOyLo = Infinity;
-        let uOyHi = -Infinity;
+      const next: Pt2[][] = [];
+      for (const p of polys) {
         for (const b of backNoteBounds) {
-          let bOxLo = oxLo;
-          let bOxHi = oxHi;
-          let bOyLo = oyLo;
-          let bOyHi = oyHi;
-          if (b.edge === "left") {
-            if (g0.mirrorColumns) {
-              bOxLo = Math.max(oxLo, bnm0.left - b.max);
-              bOxHi = Math.min(oxHi, bnm0.left - b.min);
-            } else {
-              bOxLo = Math.max(oxLo, b.min - bnm0.left);
-              bOxHi = Math.min(oxHi, b.max - bnm0.left);
-            }
-          } else if (b.edge === "top") {
-            if (g0.mirrorColumns) {
-              bOyLo = Math.max(oyLo, b.min - bnm0.top);
-              bOyHi = Math.min(oyHi, b.max - bnm0.top);
-            } else {
-              bOyLo = Math.max(oyLo, bnm0.top - b.max);
-              bOyHi = Math.min(oyHi, bnm0.top - b.min);
-            }
-          } else {
-            if (g0.mirrorColumns) {
-              bOyLo = Math.max(oyLo, bnm0.bottom - b.max);
-              bOyHi = Math.min(oyHi, bnm0.bottom - b.min);
-            } else {
-              bOyLo = Math.max(oyLo, b.min - bnm0.bottom);
-              bOyHi = Math.min(oyHi, b.max - bnm0.bottom);
-            }
+          const ax = b.edge === "left" ? rxx : b.edge === "top" ? ryx : -ryx;
+          const ay = b.edge === "left" ? rxy : b.edge === "top" ? ryy : -ryy;
+          const c0 = b.edge === "left" ? bnm0.left : b.edge === "top" ? bnm0.top : bnm0.bottom;
+          let q = clipPolyHalfPlane(p, ax, ay, b.min - c0 - pruneEps);
+          if (q.length && Number.isFinite(b.max)) {
+            q = clipPolyHalfPlane(q, -ax, -ay, c0 - b.max - pruneEps);
           }
-          if (bOxLo <= bOxHi + pruneEps && bOyLo <= bOyHi + pruneEps) {
-            uOxLo = Math.min(uOxLo, bOxLo);
-            uOxHi = Math.max(uOxHi, bOxHi);
-            uOyLo = Math.min(uOyLo, bOyLo);
-            uOyHi = Math.max(uOyHi, bOyHi);
-          }
+          if (q.length) next.push(q);
         }
-        if (uOxLo > uOxHi + pruneEps || uOyLo > uOyHi + pruneEps) return null;
-        oxLo = uOxLo;
-        oxHi = uOxHi;
-        oyLo = uOyLo;
-        oyHi = uOyHi;
-      } else {
-        const corners: [number, number][] = [
-          [oxLo, oyLo],
-          [oxLo, oyHi],
-          [oxHi, oyLo],
-          [oxHi, oyHi],
-        ];
-        const anyBackFits = backNoteBounds.some((b) => {
-          let lo = Infinity;
-          let hi = -Infinity;
-          for (const [cx, cy] of corners) {
-            const dbx = g0.mirrorColumns ? -cx : cx;
-            const dby = g0.mirrorColumns ? cy : -cy;
-            const rdx = dbx * cosB - dby * sinB;
-            const rdy = dbx * sinB + dby * cosB;
-            const m = b.edge === "left" ? bnm0.left + rdx : b.edge === "top" ? bnm0.top + rdy : bnm0.bottom - rdy;
-            if (m < lo) lo = m;
-            if (m > hi) hi = m;
-          }
-          return hi >= b.min - pruneEps && lo <= b.max + pruneEps;
-        });
-        if (!anyBackFits) return null;
       }
+      if (!next.length) return null;
+      polys = next;
     }
 
-    return { oxLo, oxHi, oyLo, oyHi };
+    let cOxLo = Infinity;
+    let cOxHi = -Infinity;
+    let cOyLo = Infinity;
+    let cOyHi = -Infinity;
+    for (const p of polys) {
+      for (const [px, py] of p) {
+        if (px < cOxLo) cOxLo = px;
+        if (px > cOxHi) cOxHi = px;
+        if (py < cOyLo) cOyLo = py;
+        if (py > cOyHi) cOyHi = py;
+      }
+    }
+    if (cOxLo > cOxHi + pruneEps || cOyLo > cOyHi + pruneEps) return null;
+    return {
+      oxLo: Math.max(oxLo0, cOxLo),
+      oxHi: Math.min(oxHi0, cOxHi),
+      oyLo: Math.max(oyLo0, cOyLo),
+      oyHi: Math.min(oyHi0, cOyHi),
+    };
   };
 
   return { quickPass, safe, clampMovedBox };
@@ -1502,8 +1493,10 @@ export function leadingEdgeShift(s: PrintSettings, edge: "top" | "left" | "right
   const dir = edge === "right" ? 1 : -1;
   const origin = noteCtx?.origin ?? s;
   const { quickPass, safe, clampMovedBox } = makeShiftEvaluator(base, g0, used, { ...noteCtx, origin });
-  const minSteps = Math.min(0, Math.round(roundTenth(dir * base[axis]) * 10));
-  let bestVal: number | null = origin === s && !fromScm && safe(base, false, false) ? base[axis] : null;
+  const minAdvanceSteps = noteCtx?.minAdvanceMm !== undefined ? Math.floor((noteCtx.minAdvanceMm - 1e-4) * 10) : -Infinity;
+  const minSteps = Math.max(minAdvanceSteps, Math.min(0, Math.round(roundTenth(dir * base[axis]) * 10)));
+  let bestVal: number | null =
+    origin === s && !fromScm && dir * base[axis] >= (noteCtx?.minAdvanceMm ?? -Infinity) - 1e-4 && safe(base, false, false) ? base[axis] : null;
   const rawLo = dir === 1 ? minSteps / 10 : -80;
   const rawHi = dir === 1 ? 80 : -minSteps / 10;
   const box =
@@ -1560,7 +1553,8 @@ export function trailingEdgeShift(
   const dirX = awayFrom === "left" ? 1 : -1;
   const gridW = g0.cols * g0.cellW + Math.max(0, g0.cols - 1) * base.gapX;
   const gridH = g0.rows * g0.cellH + Math.max(0, g0.rows - 1) * base.gapY;
-  const minMagXSteps = Math.min(0, Math.round(roundTenth(dirX * base.offsetX) * 10));
+  const minAdvanceSteps = opts?.minAdvanceMm !== undefined ? Math.floor((opts.minAdvanceMm - 1e-4) * 10) : -Infinity;
+  const minMagXSteps = Math.max(minAdvanceSteps, Math.min(0, Math.round(roundTenth(dirX * base.offsetX) * 10)));
   const maxMagXSteps = Math.min(800, Math.max(0, Math.ceil(((g0.pageW - (gridW - 2 * base.bleed)) / 2 + 2) * 10)));
   const minDySteps = base.offsetY < 0 ? Math.round(roundTenth(base.offsetY) * 10) : 0;
   const maxDySteps = Math.min(800, Math.max(0, Math.ceil(((g0.pageH - (gridH - 2 * base.bleed)) / 2 + 2) * 10)));
@@ -1578,7 +1572,7 @@ export function trailingEdgeShift(
   };
 
   let best: { magX: number; dy: number; settings: PrintSettings } | null = null;
-  if (origin === s && !fromScm && safe(base, false, false)) {
+  if (origin === s && !fromScm && dirX * base.offsetX >= (opts?.minAdvanceMm ?? -Infinity) - 1e-4 && safe(base, false, false)) {
     best = { magX: base.offsetX === 0 ? 0 : dirX * base.offsetX, dy: base.offsetY, settings: base };
   }
   const rawOxLo = dirX === 1 ? minMagXSteps / 10 : -maxMagXSteps / 10;
@@ -1653,13 +1647,16 @@ export function trailingClearLandscapePreset(
   const origin = noteCtx?.origin ?? s;
   const presetNotes: ShiftNoteContext = noteCtx?.cards ? { cards: noteCtx.cards, noteText: noteCtx.noteText, origin } : { ...noteCtx, origin };
   for (const [columns, rows] of candidates) {
+    const totalH = fit.pageW - columns * fit.cellW;
+    if (totalH < TRAILING_EDGE_ZONE_MM - 0.05 + 3.49 - 1e-4) continue;
+    const minAdvanceMm = Math.max(5.01, TRAILING_EDGE_ZONE_MM - 0.05 - totalH / 2);
     const base: PrintSettings = {
       ...customSilhouetteFromScm(probe),
       columns,
       rows,
       guides: s.registration === "none" ? s.guides : "none",
     };
-    const shifted = trailingEdgeShift(base, { awayFrom: trailing, down: true, ...presetNotes });
+    const shifted = trailingEdgeShift(base, { awayFrom: trailing, down: true, minAdvanceMm, ...presetNotes });
     if (!shifted) continue;
     const sg = grid(shifted);
     const fm = rawSheetMargins(sg, shifted, undefined, "front");
@@ -1706,13 +1703,16 @@ export function leadingEdgePortraitPreset(s: PrintSettings, noteCtx?: ShiftNoteC
   const origin = noteCtx?.origin ?? s;
   const presetNotes: ShiftNoteContext = noteCtx?.cards ? { cards: noteCtx.cards, noteText: noteCtx.noteText, origin } : { ...noteCtx, origin };
   for (const [columns, rows] of candidates) {
+    const totalV = fit.pageH - rows * fit.cellH;
+    if (totalV < 40 + 3.49 - 1e-4) continue;
+    const minAdvanceMm = Math.max(5.01, 40 - totalV / 2);
     const base: PrintSettings = {
       ...customSilhouetteFromScm(probe),
       columns,
       rows,
       guides: s.registration === "none" ? s.guides : "none",
     };
-    const shifted = leadingEdgeShift(base, "top", presetNotes);
+    const shifted = leadingEdgeShift(base, "top", { minAdvanceMm, ...presetNotes });
     if (!shifted) continue;
     const sg = grid(shifted);
     const fm = rawSheetMargins(sg, shifted, undefined, "front");

@@ -1485,10 +1485,23 @@ describe("a sheet turned over by hand", () => {
       expect(pages[8]!.ops.some((o) => o.op === "text" && o.text.startsWith("PAGE 10:"))).toBe(true);
       expect(pages[9]!.ops.some((o) => o.op === "text" && o.text.startsWith("PAGE 9:"))).toBe(true);
     }
-    // Presets carry the original layout's feed-note guarantees into candidate validation, rejecting presets that would lose existing notes via zero-allocation O(1) note-margin pruning.
+    // Presets carry the original layout's feed-note guarantees into candidate validation, rejecting presets that would lose existing notes
+    // or rotated-back printable margins in O(1) via 2D half-plane polygon clipping and pre-enumeration clearance checks.
+    const rotatedUnreachable: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      page: "custom",
+      pageW: 255,
+      pageH: 279.4,
+      landscape: true,
+      offsetX: -60,
+      backOffsetX: -44,
+      backRotate: 0.05,
+      feedNotes: false,
+    };
     const t0 = performance.now();
     expect(trailingClearLandscapePreset(multiSheetSettings, undefined, { cards: twentyCards })).toBeNull();
     expect(leadingEdgePortraitPreset(multiSheetSettings, { cards: twentyCards })).toBeNull();
+    expect(trailingClearLandscapePreset(rotatedUnreachable)).not.toBeUndefined();
     expect(performance.now() - t0).toBeLessThan(200);
 
     // Presets that repaginate a project onto FEWER sheets (e.g. Letter 4 × 1 = 5 sheets -> 3 × 2 = 4 sheets for 20 cards)
