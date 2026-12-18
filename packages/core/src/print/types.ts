@@ -348,6 +348,8 @@ export interface PrintSettings {
   skip: number[];
   /** Rounded corners on the cut template, as a real card has. */
   roundCorners: boolean;
+  /** Explicit rounded-corner cut radius override in mm (preserved when converting an SCM layout to custom Silhouette), or null for custom Silhouette's default radius. */
+  cornerRadius: number | null;
   /** The project's name and "sheet 2 of 5, fronts" small in the bottom margin. */
   pageLabels: boolean;
   /** How to turn the sheet over for its backs, printed in the front's margin whenever backs follow. */
@@ -518,6 +520,7 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   sort: "added",
   skip: [],
   roundCorners: true,
+  cornerRadius: null,
   pageLabels: true,
   feedNotes: true,
   cardBack: null,
@@ -596,6 +599,7 @@ export function cleanSettings(v: unknown): PrintSettings {
   const cardPreset = card === "custom" ? null : CARD_SIZES[card];
   const grid = (x: unknown) => (typeof x === "number" && Number.isInteger(x) && x >= 1 && x <= 20 ? x : null);
   const color = typeof o.guideColor === "string" && /^#[0-9a-fA-F]{6}$/.test(o.guideColor) ? o.guideColor.toLowerCase() : d.guideColor;
+  const registration = oneOf(o.registration, ["none", "silhouette", "scm"] as const, d.registration);
   return {
     page,
     pageW: preset ? preset.w : num(o.pageW, 50, 1500, d.pageW),
@@ -621,8 +625,8 @@ export function cleanSettings(v: unknown): PrintSettings {
     guideWidth: num(o.guideWidth, 0.1, 4, d.guideWidth),
     guideLength: num(o.guideLength, 1, 20, d.guideLength),
     guidesOnBacks: o.guidesOnBacks === true,
-    backMarginGuides: o.backMarginGuides === true,
-    registration: oneOf(o.registration, ["none", "silhouette", "scm"] as const, d.registration),
+    backMarginGuides: typeof o.backMarginGuides === "boolean" ? o.backMarginGuides : registration === "scm",
+    registration,
     scmMarks: o.scmMarks === 4 ? 4 : 3,
     scmBorderless: o.scmBorderless === true,
     scmClearCorners: typeof o.scmClearCorners === "boolean" ? o.scmClearCorners : d.scmClearCorners,
@@ -663,6 +667,7 @@ export function cleanSettings(v: unknown): PrintSettings {
     sort: oneOf(o.sort, SORTS, d.sort),
     skip: Array.isArray(o.skip) ? [...new Set(o.skip.filter((x): x is number => typeof x === "number" && Number.isInteger(x) && x >= 0 && x < 400))].sort((a, b) => a - b) : [],
     roundCorners: typeof o.roundCorners === "boolean" ? o.roundCorners : d.roundCorners,
+    cornerRadius: typeof o.cornerRadius === "number" && Number.isFinite(o.cornerRadius) && o.cornerRadius > 0 && o.cornerRadius <= 20 ? o.cornerRadius : null,
     pageLabels: typeof o.pageLabels === "boolean" ? o.pageLabels : d.pageLabels,
     feedNotes: typeof o.feedNotes === "boolean" ? o.feedNotes : d.feedNotes,
     cardBack:

@@ -183,7 +183,9 @@ export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
       </li>
       <li>
         Thin lines at a regular spacing across the sheet, square to the way it feeds, are the printer's paper advance (banding), not the file: run its Horizontal Alignment.
-        Blurry or doubled text calls for its Vertical Alignment.
+        Blurry or doubled text across the whole page calls for its Vertical Alignment. If text blurs or shifts only in the final 1.5 inches (38 mm) of heavy card stock — after the
+        trailing edge releases from the main feed pinch roller — printer calibration cannot cancel that variable tail kick: keep High Speed off, turn on Thick Paper (wider platen
+        gap) if your driver offers it, and shift the grid away from the trailing edge under Layout → Sheet (or leave the affected trailing slot empty).
       </li>
       {byHand ? (
         <li>

@@ -680,6 +680,84 @@ describe("the print builder", () => {
     expect(inheritedCheck.checked).toBe(true);
     expect(inheritedCheck.disabled).toBe(true);
   });
+
+  it("shows trailing-edge 1.5-inch clearance, shifts away from trailing and down, and offers validated SCM-to-custom conversion and auto-duplex presets", async () => {
+    const handDoc = {
+      cards: [{ id: "a", name: "Sol Ring", count: 8, front: { src: "mpc", id: SOL, source: "Chilli", dpi: 1200 } }],
+      back: { src: "mpc", id: BACK },
+      settings: { page: "letter", card: "standard", landscape: true, columns: 4, rows: 2, bleed: 0.625, registration: "scm", flip: "hand" },
+    };
+    const base = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { version?: number } }) =>
+      path === "/api/print/projects/p1" && !init?.method ? { ...project, doc: handDoc } : base(path, init),
+    );
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+
+    // Reports exact trailing-edge margin and how far it sits inside the last 1.5 inches (38.1 mm).
+    expect(host.textContent).toContain("Trailing edge (left): 11.2 mm (0.44 in) — 26.9 mm inside the last 1.5 in.");
+
+    // Typing manual right + down offsets on 3-mark SCM discloses the SCM mismatch and offers a validated one-click conversion rather than mutating registration silently.
+    const moveRightInput = [...host.querySelectorAll<HTMLInputElement>('input[type="number"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Move right"),
+    )!;
+    const moveDownInput = [...host.querySelectorAll<HTMLInputElement>('input[type="number"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Move down"),
+    )!;
+    const setNum = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setNum.call(moveRightInput, "1.5");
+      moveRightInput.dispatchEvent(new Event("input", { bubbles: true }));
+      moveRightInput.dispatchEvent(new Event("change", { bubbles: true }));
+      setNum.call(moveDownInput, "4");
+      moveDownInput.dispatchEvent(new Event("input", { bubbles: true }));
+      moveDownInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(host.textContent).toContain("Its template has the grid centred");
+    await act(async () => button("Keep layout (custom Silhouette)").click());
+    expect(host.textContent).not.toContain("Its template has");
+    expect(host.querySelector(".pp-guides")?.textContent).toContain("Grid right 1.50 mm, down 4.00 mm");
+
+    // One-click 2D Shift away from trailing & down moves both right and down without warnings.
+    await act(async () => button("Shift away from trailing & down").click());
+    expect(host.querySelector(".pp-guides")?.textContent).toMatch(/Grid right 1\.80 mm, down 6\.[5-9]0 mm/);
+
+    // Landscape 3 x 2 trailing-clear preset keeps landscape + hand flip while clearing the last 1.5 in.
+    await act(async () => button("Landscape 3 × 2 clear of trailing 1.5 in").click());
+    expect(host.textContent).toContain("clears the last 1.5 in (38.1 mm).");
+    expect(host.textContent).toContain("3 × 2: 6 cards a sheet");
+
+    // Switching flip to auto-duplex (unknown driver feed direction) offers explicit left/right clearance presets.
+    const layoutBacks = [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent?.trim() === "Backs")!;
+    await act(async () => layoutBacks.click());
+    await act(async () => button("By the printer, long edge").click());
+    const layoutSheet = [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent?.trim() === "Sheet")!;
+    await act(async () => layoutSheet.click());
+    expect(button("Landscape 3 × 2 (clear right 1.5 in)")).toBeDefined();
+    await act(async () => button("Landscape 3 × 2 (clear right 1.5 in)").click());
+    expect(host.textContent).toMatch(/Short-edge margins: left 10\.\d mm .*, right 7[5-9]\.\d mm/);
+
+    // Square custom paper with Landscape toggled still reports bottom trailing edge and Move to top edge (never shifting toward bottom).
+    await act(async () => button("Center").click());
+    const pageSelect = [...host.querySelectorAll<HTMLSelectElement>("select")].find((el) => el.closest("label")?.textContent?.startsWith("Page"))!;
+    await act(async () => {
+      pageSelect.value = "custom";
+      pageSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const widthInput = [...host.querySelectorAll<HTMLInputElement>('input[type="number"]')].find((el) => el.closest("label")?.textContent?.includes("Width (mm)"))!;
+    const heightInput = [...host.querySelectorAll<HTMLInputElement>('input[type="number"]')].find((el) => el.closest("label")?.textContent?.includes("Height (mm)"))!;
+    await act(async () => {
+      setNum.call(widthInput, "220");
+      widthInput.dispatchEvent(new Event("input", { bubbles: true }));
+      widthInput.dispatchEvent(new Event("change", { bubbles: true }));
+      setNum.call(heightInput, "220");
+      heightInput.dispatchEvent(new Event("input", { bubbles: true }));
+      heightInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(host.textContent).toContain("Trailing edge (bottom):");
+    expect(button("Move to top edge")).toBeDefined();
+    expect(button("Shift right & down")).toBeUndefined();
+  });
 });
 
 describe("the other print pages", () => {

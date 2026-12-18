@@ -13,6 +13,7 @@ import {
   DPIS,
   feedNoteProblem,
   feedWords,
+  frontFeedEdges,
   grid,
   IMAGE_ORDERS,
   imagesNeeded,
@@ -35,8 +36,12 @@ import {
   slotsInAlphaBands,
   slotsUnderMarks,
   studio3Problem,
+  TRAILING_EDGE_ZONE_MM,
+  trailingClearLandscapePreset,
+  trailingEdgeShift,
   UPSCALE_WORDS,
   upscaleFor,
+  validCustomSilhouetteFromScm,
   type CalibrationRecord,
   type CardSize,
   type CutMat,
@@ -48,7 +53,7 @@ import {
   type Upscaler,
 } from "@yama/core/print";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { HelpPopover } from "../components/HelpPopover";
 import { canLocalMacPreview, openPdf, saveFile } from "../download";
 import { CalibrationReader } from "./CalibrationReader";
@@ -715,9 +720,9 @@ export function LayoutPanel({
   const [ownTab, setOwnTab] = useState<LayoutTab>(initialTab);
   const tab = tabProp ?? ownTab;
   const setTab = onTabChange ?? setOwnTab;
-  const g = grid(s);
-  const frontMargins = sheetMargins(g, s, undefined, "front");
-  const backMargins = sheetMargins(g, s, undefined, "back");
+  const g = useMemo(() => grid(s), [s]);
+  const frontMargins = useMemo(() => sheetMargins(g, s, undefined, "front"), [g, s]);
+  const backMargins = useMemo(() => sheetMargins(g, s, undefined, "back"), [g, s]);
   const marginsDiffer =
     !!frontMargins &&
     !!backMargins &&
@@ -725,16 +730,68 @@ export function LayoutPanel({
       Math.abs(frontMargins.bottom - backMargins.bottom) >= 0.5 ||
       Math.abs(frontMargins.left - backMargins.left) >= 0.5 ||
       Math.abs(frontMargins.right - backMargins.right) >= 0.5);
+  const isWidePage = g.pageW > g.pageH;
   const backsOppositeEdge =
     !!frontMargins &&
     !!backMargins &&
     s.flip !== "long" &&
-    ((!s.landscape && frontMargins.bottom - frontMargins.top >= 15 && backMargins.top - backMargins.bottom >= 15) ||
-      (s.landscape && Math.abs(frontMargins.left - frontMargins.right) >= 15 && (frontMargins.left - frontMargins.right) * (backMargins.left - backMargins.right) < 0));
-  const leftShift = s.landscape ? leadingEdgeShift(s, "left") : null;
-  const rightShift = s.landscape ? leadingEdgeShift(s, "right") : null;
-  const topShift = !s.landscape ? leadingEdgeShift(s, "top") : null;
-  const portraitPreset = s.landscape && frontMargins && Math.max(frontMargins.left, frontMargins.right) < 25 ? leadingEdgePortraitPreset(s) : null;
+    ((!isWidePage && frontMargins.bottom - frontMargins.top >= 15 && backMargins.top - backMargins.bottom >= 15) ||
+      (isWidePage && Math.abs(frontMargins.left - frontMargins.right) >= 15 && (frontMargins.left - frontMargins.right) * (backMargins.left - backMargins.right) < 0));
+  const feedEdges = frontFeedEdges(g, s);
+  const trailingShortEdge: "left" | "right" | null = feedEdges.trailing === "bottom" ? null : feedEdges.trailing;
+  const trailingMm = frontMargins ? frontMargins[feedEdges.trailing] : null;
+  const trailingIn = trailingMm !== null ? (trailingMm / 25.4).toFixed(2) : null;
+  const insideTailMm = trailingMm !== null ? Math.round((TRAILING_EDGE_ZONE_MM - trailingMm) * 10) / 10 : null;
+  const noteCtx = useMemo(() => (project?.cards.length ? { cards: project.cards } : undefined), [project?.cards]);
+  const sheetActions = useMemo(() => {
+    if (tab !== "sheet" || !frontMargins) {
+      return {
+        awayAndDown: null,
+        awayOnly: null,
+        rightAndDown: null,
+        leftAndDown: null,
+        topShift: null,
+        knownLandscapePreset: null,
+        clearLeftPreset: null,
+        clearRightPreset: null,
+        portraitPreset: null,
+      };
+    }
+    return {
+      awayAndDown: trailingShortEdge && feedEdges.known ? trailingEdgeShift(s, { awayFrom: trailingShortEdge, down: true, ...noteCtx }) : null,
+      awayOnly: trailingShortEdge && feedEdges.known && feedEdges.leading !== "top" ? leadingEdgeShift(s, feedEdges.leading, noteCtx) : null,
+      rightAndDown: trailingShortEdge && !feedEdges.known ? trailingEdgeShift(s, { awayFrom: "left", down: true, ...noteCtx }) : null,
+      leftAndDown: trailingShortEdge && !feedEdges.known ? trailingEdgeShift(s, { awayFrom: "right", down: true, ...noteCtx }) : null,
+      topShift: !trailingShortEdge ? leadingEdgeShift(s, "top", noteCtx) : null,
+      knownLandscapePreset:
+        trailingShortEdge && feedEdges.known && frontMargins[trailingShortEdge] < TRAILING_EDGE_ZONE_MM
+          ? trailingClearLandscapePreset(s, trailingShortEdge, noteCtx)
+          : null,
+      clearLeftPreset:
+        trailingShortEdge && !feedEdges.known && frontMargins.left < TRAILING_EDGE_ZONE_MM
+          ? trailingClearLandscapePreset(s, "left", noteCtx)
+          : null,
+      clearRightPreset:
+        trailingShortEdge && !feedEdges.known && frontMargins.right < TRAILING_EDGE_ZONE_MM
+          ? trailingClearLandscapePreset(s, "right", noteCtx)
+          : null,
+      portraitPreset: isWidePage && Math.max(frontMargins.left, frontMargins.right) < 25 ? leadingEdgePortraitPreset(s, noteCtx) : null,
+    };
+  }, [tab, s, frontMargins, isWidePage, trailingShortEdge, feedEdges.known, feedEdges.leading, noteCtx]);
+  const {
+    awayAndDown,
+    awayOnly,
+    rightAndDown,
+    leftAndDown,
+    topShift,
+    knownLandscapePreset,
+    clearLeftPreset,
+    clearRightPreset,
+    portraitPreset,
+  } = sheetActions;
+  const sameShift = (cand: PrintSettings | null) => !cand || (cand.offsetX === s.offsetX && cand.offsetY === s.offsetY && cand.registration === s.registration);
+  const sameGridAndShift = (cand: PrintSettings | null) => !cand || (cand.columns === g.cols && cand.rows === g.rows && sameShift(cand));
+  const scmNote = s.registration === "scm" ? " (switches to custom Silhouette .studio3 / .dxf)" : "";
   const inheritedBackMarginGuides = s.guidesOnBacks && s.marginMarks && s.guides !== "lines";
   const cutSlots = cutSlotsFor(s, project);
   const sheets = project ? Math.max(1, paginate(project.cards, s, g).length) : 1;
@@ -742,6 +799,7 @@ export function LayoutPanel({
   const warnings = layoutWarnings(g, s);
   const scm = s.registration === "scm" ? scmFor(s) : null;
   const scmIssue = s.registration === "scm" ? scmProblem(s) : null;
+  const customFromScm = scmIssue ? validCustomSilhouetteFromScm(s) : null;
   const feedIssue = feedNoteProblem(g, s, widestNote);
   const field = <K extends keyof PrintSettings>(key: K) => (v: PrintSettings[K]) => set((x) => ({ ...x, [key]: v }), key);
   const skip = new Set(s.skip);
@@ -779,9 +837,21 @@ export function LayoutPanel({
           <p className="small pp-layout-warn">
             <StatusPill tone="warn">Check</StatusPill> Silhouette Card Maker: {scmIssue}{" "}
             {scm && "layout" in scm && (
-              <Button size="small" variant="quiet" onClick={() => set((x) => scmSettings(x), "scm")}>
-                Lay it out again
-              </Button>
+              <>
+                <Button size="small" variant="quiet" onClick={() => set((x) => scmSettings(x), "scm")}>
+                  Lay it out again
+                </Button>{" "}
+                {customFromScm && (
+                  <Button
+                    size="small"
+                    variant="quiet"
+                    title="Switch from Alan Cha's centered Silhouette Card Maker template to Yama's custom Silhouette layout (.studio3 / .dxf) so your custom offset or grid cuts accurately"
+                    onClick={() => set((x) => validCustomSilhouetteFromScm(x) ?? x, "silhouette")}
+                  >
+                    Keep layout (custom Silhouette)
+                  </Button>
+                )}
+              </>
             )}
           </p>
         )}
@@ -839,7 +909,7 @@ export function LayoutPanel({
                 onChange={(e) => {
                   const card = e.target.value as CardSize;
                   set((x) => {
-                    const next = card === "custom" ? { ...x, card } : { ...x, card, cardW: CARD_SIZES[card].w, cardH: CARD_SIZES[card].h };
+                    const next = card === "custom" ? { ...x, card, cornerRadius: null } : { ...x, card, cardW: CARD_SIZES[card].w, cardH: CARD_SIZES[card].h, cornerRadius: null };
                     return next.registration === "scm" ? scmSettings(next) : next;
                   });
                 }}
@@ -873,43 +943,115 @@ export function LayoutPanel({
             {frontMargins && (
               <>
                 <p className="small dim">
-                  {s.landscape
+                  {isWidePage
                     ? `Full-grid margins (front): left ${frontMargins.left} mm, right ${frontMargins.right} mm (top ${frontMargins.top} mm, bottom ${frontMargins.bottom} mm)`
                     : `Full-grid margins (front): top ${frontMargins.top} mm, bottom ${frontMargins.bottom} mm (left ${frontMargins.left} mm, right ${frontMargins.right} mm)`}
                 </p>
+                {feedEdges.known && trailingMm !== null && trailingIn !== null && insideTailMm !== null ? (
+                  <p className="small dim">
+                    {insideTailMm <= 0
+                      ? `Trailing edge (${feedEdges.trailing}): ${trailingMm} mm (${trailingIn} in) — clears the last 1.5 in (38.1 mm).`
+                      : `Trailing edge (${feedEdges.trailing}): ${trailingMm} mm (${trailingIn} in) — ${insideTailMm} mm inside the last 1.5 in.`}
+                  </p>
+                ) : (
+                  isWidePage && (
+                    <p className="small dim">
+                      {`Short-edge margins: left ${frontMargins.left} mm (${(frontMargins.left / 25.4).toFixed(2)} in), right ${frontMargins.right} mm (${(frontMargins.right / 25.4).toFixed(2)} in) — shift away from whichever short edge exits your printer last.`}
+                    </p>
+                  )
+                )}
                 {marginsDiffer && backMargins && (
                   <p className="small dim">
-                    {s.landscape
+                    {isWidePage
                       ? `Back margins: left ${backMargins.left} mm, right ${backMargins.right} mm (top ${backMargins.top} mm, bottom ${backMargins.bottom} mm)`
                       : `Back margins: top ${backMargins.top} mm, bottom ${backMargins.bottom} mm (left ${backMargins.left} mm, right ${backMargins.right} mm)`}
                     {backsOppositeEdge ? ". Switch flip to long edge under Backs to keep both sides at the leading edge." : ""}
                   </p>
                 )}
                 <ActionBar>
-                  {s.landscape ? (
+                  {trailingShortEdge ? (
                     <>
-                      <Button
-                        size="small"
-                        variant="quiet"
-                        disabled={!leftShift || (leftShift.offsetX === s.offsetX && leftShift.registration === s.registration)}
-                        onClick={() => set((x) => leadingEdgeShift(x, "left") ?? x, "offsetX")}
-                      >
-                        Move to left edge
-                      </Button>
-                      <Button
-                        size="small"
-                        variant="quiet"
-                        disabled={!rightShift || (rightShift.offsetX === s.offsetX && rightShift.registration === s.registration)}
-                        onClick={() => set((x) => leadingEdgeShift(x, "right") ?? x, "offsetX")}
-                      >
-                        Move to right edge
-                      </Button>
+                      {feedEdges.known ? (
+                        <>
+                          <Button
+                            size="small"
+                            variant="quiet"
+                            disabled={sameShift(awayAndDown)}
+                            title={`Shift cards away from the trailing edge and down away from the top registration marks toward the mark-free bottom corner${scmNote}`}
+                            onClick={() => set((x) => trailingEdgeShift(x, { awayFrom: trailingShortEdge, down: true, ...noteCtx }) ?? x, "trailingShift")}
+                          >
+                            Shift away from trailing &amp; down
+                          </Button>
+                          {awayOnly && (!awayAndDown || Math.abs(awayOnly.offsetY - awayAndDown.offsetY) >= 0.2) && (
+                            <Button
+                              size="small"
+                              variant="quiet"
+                              disabled={sameShift(awayOnly)}
+                              title={`Shift cards horizontally away from the trailing edge${scmNote}`}
+                              onClick={() => set((x) => (feedEdges.leading !== "top" ? leadingEdgeShift(x, feedEdges.leading, noteCtx) : null) ?? x, "offsetX")}
+                            >
+                              Shift away from trailing
+                            </Button>
+                          )}
+                          {knownLandscapePreset && !sameGridAndShift(knownLandscapePreset) && (
+                            <Button
+                              size="small"
+                              variant="quiet"
+                              title={`Keep landscape orientation and flip mode while switching to ${knownLandscapePreset.columns} × ${knownLandscapePreset.rows} shifted completely clear of the trailing 1.5 inches and top registration marks${scmNote}`}
+                              onClick={() => set((x) => trailingClearLandscapePreset(x, trailingShortEdge, noteCtx) ?? x, "trailingLandscapePreset")}
+                            >
+                              {`Landscape ${knownLandscapePreset.columns} × ${knownLandscapePreset.rows} clear of trailing 1.5 in`}
+                            </Button>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <Button
+                            size="small"
+                            variant="quiet"
+                            disabled={sameShift(rightAndDown)}
+                            title={`Shift cards right (away from the left short edge) and down away from the top registration marks${scmNote}`}
+                            onClick={() => set((x) => trailingEdgeShift(x, { awayFrom: "left", down: true, ...noteCtx }) ?? x, "trailingShift")}
+                          >
+                            Shift right &amp; down
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="quiet"
+                            disabled={sameShift(leftAndDown)}
+                            title={`Shift cards left (away from the right short edge) and down away from the top registration marks${scmNote}`}
+                            onClick={() => set((x) => trailingEdgeShift(x, { awayFrom: "right", down: true, ...noteCtx }) ?? x, "trailingShift")}
+                          >
+                            Shift left &amp; down
+                          </Button>
+                          {clearLeftPreset && !sameGridAndShift(clearLeftPreset) && (
+                            <Button
+                              size="small"
+                              variant="quiet"
+                              title={`Switch to Landscape ${clearLeftPreset.columns} × ${clearLeftPreset.rows} shifted right and down so the left short edge clears 1.5 inches${scmNote}`}
+                              onClick={() => set((x) => trailingClearLandscapePreset(x, "left", noteCtx) ?? x, "trailingLandscapePreset")}
+                            >
+                              {`Landscape ${clearLeftPreset.columns} × ${clearLeftPreset.rows} (clear left 1.5 in)`}
+                            </Button>
+                          )}
+                          {clearRightPreset && !sameGridAndShift(clearRightPreset) && (
+                            <Button
+                              size="small"
+                              variant="quiet"
+                              title={`Switch to Landscape ${clearRightPreset.columns} × ${clearRightPreset.rows} shifted left and down so the right short edge clears 1.5 inches${scmNote}`}
+                              onClick={() => set((x) => trailingClearLandscapePreset(x, "right", noteCtx) ?? x, "trailingLandscapePreset")}
+                            >
+                              {`Landscape ${clearRightPreset.columns} × ${clearRightPreset.rows} (clear right 1.5 in)`}
+                            </Button>
+                          )}
+                        </>
+                      )}
                       {portraitPreset && (
                         <Button
                           size="small"
                           variant="quiet"
-                          title={`Switch to Portrait ${portraitPreset.columns} × ${portraitPreset.rows} shifted to the top leading edge so cards stay clear of the trailing end of the sheet`}
-                          onClick={() => set((x) => leadingEdgePortraitPreset(x) ?? x, "leadingPreset")}
+                          title={`Switch to Portrait ${portraitPreset.columns} × ${portraitPreset.rows} shifted to the top leading edge so cards stay clear of the trailing end of the sheet${scmNote}`}
+                          onClick={() => set((x) => leadingEdgePortraitPreset(x, noteCtx) ?? x, "leadingPreset")}
                         >
                           {`Portrait ${portraitPreset.columns} × ${portraitPreset.rows} at leading edge`}
                         </Button>
@@ -919,8 +1061,9 @@ export function LayoutPanel({
                     <Button
                       size="small"
                       variant="quiet"
-                      disabled={!topShift || (topShift.offsetY === s.offsetY && topShift.registration === s.registration)}
-                      onClick={() => set((x) => leadingEdgeShift(x, "top") ?? x, "offsetY")}
+                      disabled={sameShift(topShift)}
+                      title={`Shift cards toward the top leading edge, away from the trailing bottom 1.5 inches${scmNote}`}
+                      onClick={() => set((x) => leadingEdgeShift(x, "top", noteCtx) ?? x, "offsetY")}
                     >
                       Move to top edge
                     </Button>
@@ -1103,7 +1246,7 @@ export function LayoutPanel({
                 ["scm", "Silhouette Card Maker"],
                 ["silhouette", "Silhouette, my own layout"],
               ]}
-              onChange={(v) => set((x) => (v === "scm" ? scmSettings(x) : { ...x, registration: v }), "registration")}
+              onChange={(v) => set((x) => (v === "scm" ? scmSettings(x) : { ...x, registration: v, cornerRadius: null }), "registration")}
             />
             {s.registration === "scm" && <ScmPanel settings={s} set={set} slots={cutSlots} />}
             {s.registration === "silhouette" && (

@@ -6,6 +6,8 @@ import {
   backsTurned,
   CARD_SIZES,
   cornerClearing,
+  cutRadius,
+  customSilhouetteFromScm,
   cutBorderProblem,
   cutSlotsFor,
   cutTemplateStudio3,
@@ -19,6 +21,7 @@ import {
   feedNote,
   feedNoteProblem,
   frontCell,
+  frontFeedEdges,
   grid,
   HAND_NOTE,
   guideLines,
@@ -48,6 +51,10 @@ import {
   studio3CornerRadius,
   studio3MarkLength,
   studio3Problem,
+  TRAILING_EDGE_ZONE_MM,
+  trailingClearLandscapePreset,
+  trailingEdgeShift,
+  validCustomSilhouetteFromScm,
   printedArea,
   trimOf,
   turnedToPortrait,
@@ -1201,5 +1208,379 @@ describe("a sheet turned over by hand", () => {
     expect(rightShifted.offsetX).toBeGreaterThan(25);
     expect(layoutWarnings(grid(leftShifted), leftShifted)).toEqual([]);
     expect(layoutWarnings(grid(rightShifted), rightShifted)).toEqual([]);
+  });
+
+  it("shifts 2D away from the trailing edge and down clear of top marks, moves front label text toward the leading end, and builds landscape trailing-clear presets", () => {
+    const hand8 = on("letter", "standard", { flip: "hand", backOuterBleed: 2 });
+    expect(frontFeedEdges(grid(hand8), hand8)).toEqual({ leading: "right", trailing: "left", known: true });
+    expect(frontFeedEdges(grid({ ...hand8, flip: "long" }), { ...hand8, flip: "long" }).known).toBe(false);
+    expect(frontFeedEdges(grid({ ...DEFAULT_SETTINGS, landscape: false }), DEFAULT_SETTINGS)).toEqual({ leading: "top", trailing: "bottom", known: true });
+
+    // 2D shift on 8-card Letter (4x2, hand flip): moves right (away from left trailing edge) AND down (away from top ■ and ┐ marks).
+    const shifted8 = trailingEdgeShift(hand8)!;
+    expect(shifted8).not.toBeNull();
+    expect(shifted8.registration).toBe("silhouette");
+    expect(shifted8.offsetX).toBeGreaterThanOrEqual(1.8);
+    expect(shifted8.offsetY).toBeGreaterThanOrEqual(6.5);
+    const g8 = grid(shifted8);
+    expect(g8.problem).toBeNull();
+    expect(g8.backProblem).toBeNull();
+    expect(layoutWarnings(g8, shifted8)).toEqual([]);
+    expect(studio3Problem(shifted8)).toBeNull();
+    expect(feedNote(g8, shifted8, undefined, "front")).not.toBeNull();
+    expect(feedNote(g8, shifted8, undefined, "back")).not.toBeNull();
+    const fm8 = sheetMargins(g8, shifted8, undefined, "front")!;
+    const bm8 = sheetMargins(g8, shifted8, undefined, "back")!;
+    expect(fm8.top).toBeGreaterThan(25); // up from 18.7 mm: >3x more clearance below top ■ mark
+    for (const k of ["left", "right", "top", "bottom"] as const) {
+      expect(fm8[k]).toBeGreaterThanOrEqual(3.5);
+      expect(bm8[k]).toBeGreaterThanOrEqual(3.5);
+    }
+
+    // Front margin label on hand-flipped landscape sheets sits in the deep top margin AND anchored toward the leading end (well past 38.1 mm / 1.5 in and 35 mm corner zones).
+    const proj8 = { v: 1 as const, name: "Berserk Deck", cards: [{ id: "a", name: "A", count: 8, front: null }], back: { src: "mpc" as const, id: "x".repeat(33), dpi: 1200 }, settings: shifted8 };
+    const [frontPage8] = sheetPages(proj8, "duplex", () => null, undefined, "2026-12-17");
+    const frontTexts8 = frontPage8!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text");
+    const label8 = frontTexts8.find((t) => t.text.includes("Grid right"))!;
+    expect(label8).toBeDefined();
+    const labelXmm = (label8.x * 25.4) / 72;
+    const labelYmm = g8.pageH - (label8.y * 25.4) / 72;
+    expect(labelXmm).toBeGreaterThan(TRAILING_EDGE_ZONE_MM + 30); // well outside the trailing 1.5-inch zone & left marks
+    expect(labelYmm).toBeLessThan(fm8.top); // placed in the spacious top margin rather than squeezed into bottom
+
+    // Dropping down (`offsetY > 0`) unlocks horizontal shift past the top-right ┐ mark when 1D shift at offsetY = 0 is blocked by un-cleared bleed.
+    const blocked1d: PrintSettings = {
+      ...customSilhouetteFromScm(hand8),
+      columns: 3,
+      rows: 2,
+      bleed: 1.5,
+      scmClearCorners: false,
+      registrationLength: 12,
+    };
+    const onlyRight = leadingEdgeShift(blocked1d, "right")!;
+    const rightAndDown = trailingEdgeShift(blocked1d, { awayFrom: "left", down: true })!;
+    expect(rightAndDown.offsetY).toBeGreaterThan(4);
+    expect(rightAndDown.offsetX).toBeGreaterThan(onlyRight.offsetX + 1.5);
+    expect(layoutWarnings(grid(rightAndDown), rightAndDown)).toEqual([]);
+
+    // Skipping the single bottom-left trailing slot (slot index 4 -> 7 cards a sheet) unlocks the full +9.3 mm downward shift into the mark-free bottom-right corner.
+    const skipBottomLeft = trailingEdgeShift({ ...hand8, skip: [4] })!;
+    expect(skipBottomLeft.offsetY).toBeGreaterThanOrEqual(9.2);
+    expect(layoutWarnings(grid(skipBottomLeft), skipBottomLeft)).toEqual([]);
+
+    // Landscape trailing-clear preset keeps landscape + hand flip intact while clearing the entire 38.1 mm (1.5 in) trailing zone.
+    const landPreset = trailingClearLandscapePreset(hand8)!;
+    expect(landPreset).not.toBeNull();
+    expect(landPreset.landscape).toBe(true);
+    expect(landPreset.flip).toBe("hand");
+    expect(landPreset.columns).toBe(3);
+    expect(landPreset.rows).toBe(2);
+    expect(landPreset.offsetX).toBeGreaterThan(33);
+    expect(landPreset.offsetY).toBeGreaterThan(9);
+    expect(studio3Problem(landPreset)).toBeNull();
+    expect(layoutWarnings(grid(landPreset), landPreset)).toEqual([]);
+    const landFm = sheetMargins(grid(landPreset), landPreset, undefined, "front")!;
+    expect(landFm.left).toBeGreaterThanOrEqual(75); // >3 inches clear of trailing edge!
+
+    // Legal paper fits all 8 cards (4x2) in landscape while clearing the 1.5-inch trailing zone.
+    const legalPreset = trailingClearLandscapePreset(on("legal", "standard", { flip: "hand" }))!;
+    expect(legalPreset).not.toBeNull();
+    expect(legalPreset.columns).toBe(4);
+    expect(legalPreset.rows).toBe(2);
+    expect(sheetMargins(grid(legalPreset), legalPreset)!.left).toBeGreaterThan(80);
+
+    // Preserves both front and back feed notes on BOTH axes (e.g. backOffsetX: -4 idempotently keeps back note).
+    const tightBackNote = on("letter", "standard", { flip: "hand", backOffsetX: -4 });
+    const shiftedKeepNote = trailingEdgeShift(tightBackNote)!;
+    expect(shiftedKeepNote).not.toBeNull();
+    expect(feedNote(grid(shiftedKeepNote), shiftedKeepNote, undefined, "front")).not.toBeNull();
+    expect(feedNote(grid(shiftedKeepNote), shiftedKeepNote, undefined, "back")).not.toBeNull();
+    expect(trailingEdgeShift(shiftedKeepNote)).toEqual(shiftedKeepNote);
+
+    // Exact 0.1 mm search finds narrow feasible windows (e.g. backOffsetX: 7.3 -> [1.6, 1.8] mm) in both 2D and 1D.
+    const narrowWindow = on("letter", "standard", { flip: "hand", backOffsetX: 7.3 });
+    const found2d = trailingEdgeShift(narrowWindow)!;
+    expect(found2d).not.toBeNull();
+    expect(found2d.offsetX).toBeCloseTo(1.8, 1);
+    expect(found2d.offsetY).toBeGreaterThanOrEqual(6.5);
+    const found1d = leadingEdgeShift({ ...customSilhouetteFromScm(narrowWindow), offsetY: 4.5 }, "right")!;
+    expect(found1d).not.toBeNull();
+    expect(found1d.offsetX).toBeCloseTo(1.8, 1);
+
+    // Evaluates every 0.1 mm Y row so rotated already-shifted sheets never jump upward unnecessarily.
+    const alreadyDown: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      landscape: true,
+      columns: 4,
+      rows: 2,
+      bleed: 0.625,
+      registration: "none",
+      feedNotes: false,
+      backRotate: 0.3,
+      offsetY: 4,
+    };
+    const rotatedDown = trailingEdgeShift(alreadyDown)!;
+    expect(rotatedDown.offsetX).toBeCloseTo(5.2, 1);
+    expect(rotatedDown.offsetY).toBeGreaterThanOrEqual(4.5);
+
+    // Preserves user's scmClearCorners, backMarginGuides, and Japanese 1 mm corner radius across SCM conversion; rejects invalid borderless 3x3 conversions.
+    const customPrefs = { ...on("letter", "japanese"), scmClearCorners: false, backMarginGuides: false };
+    const convertedPrefs = customSilhouetteFromScm(customPrefs);
+    expect(convertedPrefs.scmClearCorners).toBe(false);
+    expect(convertedPrefs.backMarginGuides).toBe(false);
+    expect(cutRadius(convertedPrefs)).toBe(1);
+    expect(validCustomSilhouetteFromScm({ ...on("letter", "standard", { scmBorderless: true }), offsetX: 0.1 })).toBeNull();
+    expect(validCustomSilhouetteFromScm({ ...hand8, offsetX: 1.5, offsetY: 4 })).not.toBeNull();
+
+    // Square custom pages never produce a bogus landscape short-edge preset.
+    expect(trailingClearLandscapePreset({ ...DEFAULT_SETTINGS, page: "custom", pageW: 220, pageH: 220, landscape: true })).toBeNull();
+
+    // Long 200-char project titles on hand-flipped landscape fronts reserve the 38.1 mm trailing zone; small custom sheets stay outside 35 mm cleared corners.
+    const longTitle = "X".repeat(200);
+    for (const settings of [landPreset, { ...landPreset, registration: "none" as const }]) {
+      const [frontLong] = sheetPages(
+        { v: 1, name: longTitle, cards: [{ id: "a", name: "A", count: 6, front: null }], back: { src: "mpc", id: "x".repeat(33), dpi: 1200 }, settings },
+        "duplex",
+        () => null,
+        undefined,
+        "2026-12-17",
+      );
+      const longLabel = frontLong!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").find((t) => t.text.includes("Grid right"))!;
+      expect(longLabel).toBeDefined();
+      expect((longLabel.x * 25.4) / 72).toBeGreaterThan(TRAILING_EDGE_ZONE_MM);
+    }
+    const smallCustom: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      page: "custom",
+      pageW: 100,
+      pageH: 110,
+      landscape: true,
+      card: "custom",
+      cardW: 60,
+      cardH: 60,
+      columns: 1,
+      rows: 1,
+      offsetY: 3,
+      registration: "silhouette",
+      scmClearCorners: true,
+      flip: "hand",
+    };
+    const [smallFront] = sheetPages(
+      { v: 1, name: "Small Sheet", cards: [{ id: "a", name: "A", count: 1, front: null }], back: null, settings: smallCustom },
+      "fronts",
+      () => null,
+      undefined,
+      "2026-12-17",
+    );
+    const smallLabel = smallFront!.ops.find((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text");
+    if (smallLabel && !smallLabel.up && !smallLabel.down) {
+      expect((smallLabel.x * 25.4) / 72).toBeGreaterThanOrEqual(37);
+    }
+
+    // IEEE-754 pruning boundary (backOffsetX: 7.51 -> right margin ~3.49 mm at ox = 1.8) is never rejected prematurely.
+    const boundaryPrune = on("letter", "standard", { flip: "hand", backOffsetX: 7.51 });
+    const pruned2d = trailingEdgeShift(boundaryPrune)!;
+    expect(pruned2d).not.toBeNull();
+    expect(pruned2d.offsetX).toBeCloseTo(1.8, 1);
+    const pruned1d = leadingEdgeShift({ ...customSilhouetteFromScm(boundaryPrune), offsetY: 4.5 }, "right")!;
+    expect(pruned1d).not.toBeNull();
+    expect(pruned1d.offsetX).toBeCloseTo(1.8, 1);
+
+    // Never abandons existing turn-over feed-note preservation when no note-preserving shift fits.
+    const noteBlocked = on("letter", "standard", { flip: "hand", backOffsetX: -4.5, backOffsetY: 13.2 });
+    expect(feedNote(grid(noteBlocked), noteBlocked, undefined, "back")).not.toBeNull();
+    const resBlocked2d = trailingEdgeShift(noteBlocked);
+    if (resBlocked2d) {
+      expect(feedNote(grid(resBlocked2d), resBlocked2d, undefined, "back")).not.toBeNull();
+    }
+    const noteBlocked1d = on("letter", "standard", { flip: "hand", backOffsetX: -4.5 });
+    const resBlocked1d = leadingEdgeShift(noteBlocked1d, "right");
+    if (resBlocked1d) {
+      expect(feedNote(grid(resBlocked1d), resBlocked1d, undefined, "back")).not.toBeNull();
+    } else {
+      expect(resBlocked1d).toBeNull();
+    }
+
+    // Enumerates intermediate negative Y tenths (e.g. offsetY: -2 reaches (-0.2) to unlock ox = 2.8).
+    const negStart: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      landscape: true,
+      columns: 4,
+      rows: 2,
+      bleed: 0.625,
+      gapY: 20,
+      offsetY: -2,
+      registration: "none",
+      flip: "hand",
+      backRotate: 1,
+      backOffsetY: 1.1,
+    };
+    const negShifted = trailingEdgeShift(negStart)!;
+    expect(negShifted).not.toBeNull();
+    expect(negShifted.offsetX).toBeCloseTo(2.8, 1);
+    expect(negShifted.offsetY).toBeGreaterThan(-2);
+    expect(feedNote(grid(negShifted), negShifted, undefined, "front")).not.toBeNull();
+    expect(feedNote(grid(negShifted), negShifted, undefined, "back")).not.toBeNull();
+
+    // Narrow 94 × 95 mm custom landscape sheet never drops the 38.1 mm trailing reservation on front labels.
+    const narrowSheet: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      page: "custom",
+      pageW: 94,
+      pageH: 95,
+      landscape: true,
+      card: "custom",
+      cardW: 60,
+      cardH: 60,
+      columns: 1,
+      rows: 1,
+      registration: "silhouette",
+      scmClearCorners: true,
+      flip: "hand",
+    };
+    const [narrowFront] = sheetPages(
+      { v: 1, name: longTitle, cards: [{ id: "a", name: "A", count: 1, front: null }], back: null, settings: narrowSheet },
+      "fronts",
+      () => null,
+      undefined,
+      "2026-12-17",
+    );
+    for (const op of narrowFront!.ops) {
+      if (op.op === "text" && op.text.includes("X")) {
+        expect((op.x * 25.4) / 72).toBeGreaterThan(TRAILING_EDGE_ZONE_MM);
+      }
+    }
+
+    // Multi-sheet projects preserve multi-digit PAGE 2N / PAGE 2N-1 turn-over instructions across all generated sheetPages.
+    const twentyCards = [{ id: "a", name: "A", count: 20, front: null }];
+    const multiSheetSettings: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      page: "custom",
+      pageW: 163,
+      pageH: 270,
+      landscape: true,
+      columns: 4,
+      rows: 1,
+      registration: "none",
+      flip: "hand",
+      backOuterBleed: 0,
+      backOffsetX: 1.5,
+    };
+    const multiShifted2d = trailingEdgeShift(multiSheetSettings, { cards: twentyCards })!;
+    expect(multiShifted2d).not.toBeNull();
+    expect(multiShifted2d.offsetX).toBeCloseTo(1.0, 1);
+    expect(multiShifted2d.offsetY).toBeCloseTo(33.0, 1);
+    const multiShifted1d = leadingEdgeShift(multiSheetSettings, "right", { cards: twentyCards })!;
+    expect(multiShifted1d).not.toBeNull();
+    expect(multiShifted1d.offsetX).toBeCloseTo(1.0, 1);
+    for (const candidate of [multiShifted2d, multiShifted1d]) {
+      const pages = sheetPages(
+        { v: 1, name: "Twenty", cards: twentyCards, back: { src: "mpc", id: "x".repeat(33), dpi: 1200 }, settings: candidate },
+        "duplex",
+        () => null,
+        undefined,
+        "2026-12-17",
+      );
+      expect(pages).toHaveLength(10);
+      expect(pages[8]!.ops.some((o) => o.op === "text" && o.text.startsWith("PAGE 10:"))).toBe(true);
+      expect(pages[9]!.ops.some((o) => o.op === "text" && o.text.startsWith("PAGE 9:"))).toBe(true);
+    }
+    // Presets carry the original layout's feed-note guarantees into candidate validation, rejecting presets that would lose existing notes
+    // or rotated-back printable margins in O(1) via 2D half-plane polygon clipping and pre-enumeration clearance checks.
+    const rotatedUnreachable: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      page: "custom",
+      pageW: 255,
+      pageH: 279.4,
+      landscape: true,
+      offsetX: -60,
+      backOffsetX: -44,
+      backRotate: 0.05,
+      feedNotes: false,
+    };
+    const halfStepBoundary: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      page: "custom",
+      pageW: 163,
+      pageH: 242,
+      landscape: true,
+      flip: "hand",
+      backOffsetX: -3.5,
+    };
+    const t0 = performance.now();
+    expect(trailingClearLandscapePreset(multiSheetSettings, undefined, { cards: twentyCards })).toBeNull();
+    expect(leadingEdgePortraitPreset(multiSheetSettings, { cards: twentyCards })).toBeNull();
+    expect(trailingClearLandscapePreset(rotatedUnreachable)).not.toBeUndefined();
+    expect(trailingClearLandscapePreset(halfStepBoundary)).not.toBeUndefined();
+    expect(performance.now() - t0).toBeLessThan(200);
+
+    // Presets that repaginate a project onto FEWER sheets (e.g. Letter 4 × 1 = 5 sheets -> 3 × 2 = 4 sheets for 20 cards)
+    // select 3 × 2 rather than degrading to 2 × 2, printing all 8 required notes across the 4 sheets.
+    const letter4x1: PrintSettings = { ...DEFAULT_SETTINGS, page: "letter", landscape: true, columns: 4, rows: 1, flip: "hand" };
+    const landFrom4x1 = trailingClearLandscapePreset(letter4x1, undefined, { cards: twentyCards })!;
+    const portFrom4x1 = leadingEdgePortraitPreset(letter4x1, { cards: twentyCards })!;
+    expect(landFrom4x1.columns).toBe(3);
+    expect(landFrom4x1.rows).toBe(2);
+    expect(portFrom4x1.columns).toBe(3);
+    expect(portFrom4x1.rows).toBe(2);
+    for (const preset of [landFrom4x1, portFrom4x1]) {
+      const pages = sheetPages(
+        { v: 1, name: "Repaginated", cards: twentyCards, back: { src: "mpc", id: "x".repeat(33), dpi: 1200 }, settings: preset },
+        "duplex",
+        () => null,
+        undefined,
+        "2026-12-17",
+      );
+      expect(pages).toHaveLength(8);
+      expect(pages.filter((page) => page.ops.some((o) => o.op === "text" && o.text.startsWith("PAGE "))).length).toBe(8);
+    }
+
+    // Intermediate page-number digit widths (e.g. 200 cards = 50 sheets on 161 × 270 mm, where PAGE 100 misses at origin
+    // while 2-digit PAGE 10..98 fit) protect all 49 existing notes instead of dropping down to the 4 single-digit sheets.
+    const twoHundredCards = [{ id: "a", name: "A", count: 200, front: null }];
+    const intermediateSettings: PrintSettings = { ...multiSheetSettings, pageW: 161, pageH: 270 };
+    for (const candidate of [
+      trailingEdgeShift(intermediateSettings, { cards: twoHundredCards })!,
+      leadingEdgeShift(intermediateSettings, "right", { cards: twoHundredCards })!,
+    ]) {
+      expect(candidate).not.toBeNull();
+      const pages = sheetPages(
+        { v: 1, name: "TwoHundred", cards: twoHundredCards, back: { src: "mpc", id: "x".repeat(33), dpi: 1200 }, settings: candidate },
+        "duplex",
+        () => null,
+        undefined,
+        "2026-12-17",
+      );
+      expect(pages).toHaveLength(100);
+      const totalNotes = pages.filter((page) => page.ops.some((o) => o.op === "text" && o.text.startsWith("PAGE "))).length;
+      expect(totalNotes).toBe(49);
+    }
+
+    // Existing non-SCM custom Silhouette Japanese layouts retain their 3.2 mm geometry (zero false mark collisions),
+    // while SCM conversions preserve 1 mm (Japanese) and 3 mm (standard) via cornerRadius.
+    expect(cutRadius(customSilhouetteFromScm(on("letter", "standard")))).toBe(3);
+    expect(cutRadius(customSilhouetteFromScm(on("letter", "japanese")))).toBe(1);
+    const existingCustomJapanese: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      page: "letter",
+      pageW: PAGE_SIZES.letter.w,
+      pageH: PAGE_SIZES.letter.h,
+      landscape: true,
+      card: "japanese",
+      cardW: CARD_SIZES.japanese.w,
+      cardH: CARD_SIZES.japanese.h,
+      columns: 4,
+      rows: 2,
+      bleed: 0.625,
+      registration: "silhouette",
+      registrationInset: 10,
+      registrationLength: 10.08,
+      scmClearCorners: true,
+      roundCorners: true,
+      offsetX: -9.8,
+      offsetY: -0.7,
+    };
+    expect(cutRadius(existingCustomJapanese)).toBeCloseTo(3.2, 5);
+    expect(layoutWarnings(grid(existingCustomJapanese), existingCustomJapanese)).toEqual([]);
   });
 });

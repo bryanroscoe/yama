@@ -97,8 +97,9 @@ const CUSTOM_PAPER_DELTA = CUSTOM_PAPER.length - LETTER_PAPER.length; // -9 byte
  */
 export const STUDIO_SQUARE_CORNER = 0.2;
 
-export const studio3CornerRadius = (s: Pick<PrintSettings, "registration" | "card" | "cardW" | "cardH" | "roundCorners">) =>
-  cutRadius(s) || STUDIO_SQUARE_CORNER;
+export const studio3CornerRadius = (
+  s: Pick<PrintSettings, "registration" | "card" | "cardW" | "cardH" | "roundCorners"> & { cornerRadius?: number | null },
+) => cutRadius(s) || STUDIO_SQUARE_CORNER;
 
 /** Why these settings can't produce a ready-to-open .studio3 file, or null when they can. */
 export function studio3Problem(

@@ -990,44 +990,344 @@ export function sheetMargins(
 }
 
 /**
- * Shift the card grid as close to a leading paper edge (`"top"`, `"left"`, or `"right"`) as safely
- * fits without crossing Silhouette registration marks, cut borders, or the printer's unprintable
- * 3.5 mm margin on either fronts or rotated backs (including outer back bleed). Any SCM layout
- * (bordered or borderless) is converted to validated custom Silhouette marks at 10 mm inset so
- * moving off-centre never invalidates an SCM template. Returns `null` if no safe shift exists.
+ * The final 1.5 inches (38.1 mm) of a sheet exiting an inkjet printer, where stiff card stock
+ * releases from the main rear feed pinch roller and can kick or micro-slip on fine card text.
  */
-export function leadingEdgeShift(s: PrintSettings, edge: "top" | "left" | "right"): PrintSettings | null {
-  const fromScm = s.registration === "scm";
-  const base: PrintSettings = fromScm
-    ? {
-        ...s,
-        registration: "silhouette",
-        scmBorderless: false,
-        registrationInset: SCM_INSET,
-        registrationLength: activeRegistrationLength(s),
-        roundCorners: true,
-        scmClearCorners: true,
-        guides: "none",
-        marginMarks: false,
-        guidesOnBacks: false,
-        backMarginGuides: true,
-      }
-    : { ...s };
-  const g0 = grid(base);
-  if (g0.problem || !g0.perPage) return null;
-  const skip = new Set(base.skip);
-  const used = Array.from({ length: g0.perPage }, (_, i) => i).filter((i) => !skip.has(i));
+export const TRAILING_EDGE_ZONE_MM = 38.1;
+
+export interface FrontFeedEdges {
+  /** Which edge of the layout enters the printer first on Page 1 (fronts). */
+  leading: "top" | "left" | "right";
+  /** Which edge of the layout exits the printer last on Page 1 (the trailing 1.5-inch zone). */
+  trailing: "bottom" | "left" | "right";
+  /** True when Yama emits a portrait PDF page so physical leading/trailing edges are fixed. */
+  known: boolean;
+}
+
+/** Which edges of the layout enter first (leading) and exit last (trailing) when printing fronts. */
+export function frontFeedEdges(g: Pick<Grid, "pageW" | "pageH">, s: Pick<PrintSettings, "flip">): FrontFeedEdges {
+  if (g.pageW <= g.pageH) return { leading: "top", trailing: "bottom", known: true };
+  // Turned over by hand, a landscape layout rotates 90° CCW onto portrait PDF pages: its right
+  // edge sits at the top of Page 1 (feeds first) and its left edge (with the ■ mark and ▼ arrows)
+  // sits at the bottom of Page 1 (the trailing tail end).
+  if (turnedToPortrait(g, s)) return { leading: "right", trailing: "left", known: true };
+  return { leading: "right", trailing: "left", known: false };
+}
+
+/**
+ * Convert a Silhouette Card Maker layout (bordered or borderless) to an equivalent custom
+ * Silhouette layout at 10 mm inset while preserving the user's `scmClearCorners` and
+ * `backMarginGuides` preferences, so shifting `offsetX` / `offsetY` keeps `.studio3` / `.dxf` cut
+ * files aligned without SCM template-mismatch warnings. Non-SCM layouts return a shallow copy.
+ */
+export function customSilhouetteFromScm(s: PrintSettings): PrintSettings {
+  if (s.registration !== "scm") return { ...s };
+  return {
+    ...s,
+    registration: "silhouette",
+    scmBorderless: false,
+    registrationInset: SCM_INSET,
+    registrationLength: activeRegistrationLength(s),
+    roundCorners: true,
+    cornerRadius: scmRadius(s.card),
+    scmClearCorners: s.scmClearCorners,
+    guides: "none",
+    marginMarks: false,
+    guidesOnBacks: false,
+    backMarginGuides: s.backMarginGuides,
+  };
+}
+
+/**
+ * Validated conversion from a 3-mark Silhouette Card Maker layout to custom Silhouette at 10 mm
+ * inset: returns the converted settings only when every card fits on fronts and backs with zero
+ * mark-collision or cut-border warnings (rejecting e.g. borderless 3 × 3 Letter sheets that do not
+ * fit inside a 10 mm Studio cut border).
+ */
+export function validCustomSilhouetteFromScm(s: PrintSettings): PrintSettings | null {
+  if (s.registration !== "scm" || s.scmMarks !== 3) return null;
+  const cand = customSilhouetteFromScm(s);
+  const cg = grid(cand);
+  if (cg.problem || cg.backProblem || !cg.perPage) return null;
+  if (layoutWarnings(cg, cand).length > 0) return null;
+  const skip = new Set(cand.skip);
+  const used = Array.from({ length: cg.perPage }, (_, i) => i).filter((i) => !skip.has(i));
   if (!used.length) return null;
+  const { pageW, pageH, trims } = sheetTrims(cand, used);
+  if (cutBorderProblem(pageW, pageH, cutTrims(trims, cand), cand)) return null;
+  return cand;
+}
+
+type Pt2 = [number, number];
+
+function clipPolyHalfPlane(poly: Pt2[], ax: number, ay: number, rhs: number): Pt2[] {
+  const n = poly.length;
+  if (!n) return [];
+  const out: Pt2[] = [];
+  let prev = poly[n - 1]!;
+  let prevVal = ax * prev[0] + ay * prev[1] - rhs;
+  for (let i = 0; i < n; i++) {
+    const curr = poly[i]!;
+    const currVal = ax * curr[0] + ay * curr[1] - rhs;
+    const prevIn = prevVal >= -1e-9;
+    const currIn = currVal >= -1e-9;
+    if (prevIn !== currIn) {
+      const denom = prevVal - currVal;
+      const t = Math.abs(denom) > 1e-15 ? prevVal / denom : 0.5;
+      out.push([prev[0] + t * (curr[0] - prev[0]), prev[1] + t * (curr[1] - prev[1])]);
+    }
+    if (currIn) out.push(curr);
+    prev = curr;
+    prevVal = currVal;
+  }
+  return out;
+}
+
+export interface ShiftNoteContext {
+  /** Sheet count on this grid (>= 1), so multi-sheet duplex `PAGE 2N` / `PAGE 2N-1` notes are preserved. */
+  sheets?: number;
+  /** Project cards; when given, sheet count is computed for each grid via `paginate`. */
+  cards?: readonly PrintCard[];
+  /** Explicit note text to preserve on fronts and backs in addition to sheet page notes. */
+  noteText?: string;
+  /** Original layout before a preset re-grids or changes orientation, so existing note guarantees carry into candidate grids. */
+  origin?: PrintSettings;
+  /** Minimum movement magnitude (mm) toward the leading edge required by a clearance preset before enumeration. */
+  minAdvanceMm?: number;
+}
+
+function countFittingFeedNotes(
+  g: Grid,
+  s: PrintSettings,
+  sheets: number,
+  side: "front" | "back",
+): { fitting: number; missing: number } {
+  if (!s.feedNotes || g.problem || !g.perPage || sheets < 1) return { fitting: 0, missing: Math.max(0, sheets) };
+  const maxPage = side === "front" ? 2 * sheets : 2 * sheets - 1;
+  const wantEven = side === "front";
+  const words = feedWords(s);
+  let fitting = 0;
+  for (let d = 1; ; d++) {
+    const lo = d === 1 ? 1 : 10 ** (d - 1);
+    if (lo > maxPage) break;
+    const hi = Math.min(maxPage, 10 ** d - 1);
+    const first = (lo % 2 === 0) === wantEven ? lo : lo + 1;
+    const last = (hi % 2 === 0) === wantEven ? hi : hi - 1;
+    if (first > last) continue;
+    const count = (last - first) / 2 + 1;
+    if (feedNote(g, s, `PAGE ${first}: ${words}`, side)) fitting += count;
+  }
+  return { fitting, missing: sheets - fitting };
+}
+
+const roundTenth = (v: number) => Math.round(v * 10) / 10;
+
+function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteCtx?: ShiftNoteContext) {
   const minEdge = 3.5;
-  const axis: "offsetX" | "offsetY" = edge === "top" ? "offsetY" : "offsetX";
-  const dir = edge === "right" ? 1 : -1;
-  const axisEdges: ("top" | "bottom" | "left" | "right")[] = edge === "top" ? ["top", "bottom"] : ["left", "right"];
-  const perpEdges: ("top" | "bottom" | "left" | "right")[] = edge === "top" ? ["left", "right"] : ["top", "bottom"];
-  // Measure perpendicular-edge floors from the original layout (before moving `axis`) so shifting
-  // never degrades perpendicular clearance below the lesser of 3.5 mm and what the user already had.
   const baseF = rawSheetMargins(g0, base, used, "front");
   const baseB = rawSheetMargins(g0, base, used, "back");
-  const safe = (cand: PrintSettings): boolean => {
+  const originS = noteCtx?.origin ?? base;
+  const originG = originS === base ? g0 : grid(originS);
+  const originSheets = Math.max(
+    1,
+    noteCtx?.cards?.length
+      ? paginate(noteCtx.cards as PrintCard[], originS, originG).length
+      : (noteCtx?.sheets ?? 1),
+  );
+  const candSheets = Math.max(
+    1,
+    noteCtx?.cards?.length
+      ? paginate(noteCtx.cards as PrintCard[], base, g0).length
+      : (noteCtx?.sheets ?? 1),
+  );
+  const originFront = countFittingFeedNotes(originG, originS, originSheets, "front");
+  const originBack = countFittingFeedNotes(originG, originS, originSheets, "back");
+  const minRequiredFront = Math.min(candSheets, originFront.fitting);
+  const minRequiredBack = Math.min(candSheets, originBack.fitting);
+  const hadExplicitFront = !!(originS.feedNotes && noteCtx?.noteText && feedNote(originG, originS, noteCtx.noteText, "front"));
+  const hadExplicitBack = !!(originS.feedNotes && noteCtx?.noteText && feedNote(originG, originS, noteCtx.noteText, "back"));
+
+  const requiredNoteWidth = (
+    sheets: number,
+    minFitting: number,
+    maxMissing: number,
+    explicit: boolean,
+    side: "front" | "back",
+  ): number => {
+    const req = explicit && noteCtx?.noteText ? helveticaWidth(noteCtx.noteText, MIN_NOTE_PT) : 0;
+    if (minFitting <= 0) return req;
+    const maxPage = side === "front" ? 2 * sheets : 2 * sheets - 1;
+    const wantEven = side === "front";
+    const words = feedWords(base);
+    let cum = 0;
+    let bucketReq = 0;
+    for (let d = 1; ; d++) {
+      const lo = d === 1 ? 1 : 10 ** (d - 1);
+      if (lo > maxPage) break;
+      const hi = Math.min(maxPage, 10 ** d - 1);
+      const first = (lo % 2 === 0) === wantEven ? lo : lo + 1;
+      const last = (hi % 2 === 0) === wantEven ? hi : hi - 1;
+      if (first > last) continue;
+      cum += (last - first) / 2 + 1;
+      const w = helveticaWidth(`PAGE ${first}: ${words}`, MIN_NOTE_PT);
+      if (cum >= minFitting && sheets - cum <= maxMissing) {
+        bucketReq = w;
+        break;
+      }
+    }
+    return Math.max(req, bucketReq);
+  };
+
+  const frontReqW = base.feedNotes ? requiredNoteWidth(candSheets, minRequiredFront, originFront.missing, hadExplicitFront, "front") : 0;
+  const backReqW = base.feedNotes ? requiredNoteWidth(candSheets, minRequiredBack, originBack.missing, hadExplicitBack, "back") : 0;
+  const noteEdges: FeedEdge[] = base.flip === "hand" ? [turnedToPortrait(g0, base) ? "left" : "bottom"] : ["bottom", "left", "top"];
+  const buildEdgeBounds = (reqW: number): { edge: FeedEdge; min: number; max: number }[] | null => {
+    if (reqW <= 0) return null;
+    const eps = 1e-4;
+    const minM = MARGIN + 1.6 - eps;
+    const out: { edge: FeedEdge; min: number; max: number }[] = [];
+    for (const edge of noteEdges) {
+      const along = edge === "left" ? g0.pageH : g0.pageW;
+      const span = Math.min(140, along - 80);
+      if (span < 40) continue;
+      if (base.flip !== "hand") {
+        if (reqW <= span - 12 + eps) out.push({ edge, min: minM, max: Infinity });
+      } else {
+        const avail4Arrow = span - 12 - reqW;
+        if (avail4Arrow < 3.2 - eps) continue;
+        if (avail4Arrow >= 8.8 - eps) out.push({ edge, min: minM, max: Infinity });
+        else out.push({ edge, min: minM, max: MARGIN + avail4Arrow / 2 + eps });
+      }
+    }
+    return out;
+  };
+  const frontNoteBounds = buildEdgeBounds(frontReqW);
+  const backNoteBounds = buildEdgeBounds(backReqW);
+
+  // Unshifted (offsetX = 0, offsetY = 0) ink and trim bounds for O(1) exact linear pruning across
+  // 0.1 mm grids before running full mark/guide/feed-note checks.
+  const zBase: PrintSettings = { ...base, offsetX: 0, offsetY: 0 };
+  const filled = new Set(used);
+  const c = { x: g0.pageW / 2, y: g0.pageH / 2 };
+  const fAreas0 = used.map((i) => printedArea(g0, zBase, i, "front", zBase.bleed));
+  const bAreas0 = used.map((i) => turnedBox(printedArea(g0, zBase, i, "back", zBase.bleed, filled), c, zBase.backRotate));
+  const fNoteAreas0 = frontNoteBounds ? printedAreasOnPaper(g0, zBase, "front") : [];
+  const bNoteAreas0 = backNoteBounds ? printedAreasOnPaper(g0, zBase, "back") : [];
+  const fnm0 = frontNoteBounds
+    ? {
+        left: Math.min(...fNoteAreas0.map((a) => a.x)),
+        top: Math.min(...fNoteAreas0.map((a) => a.y)),
+        bottom: g0.pageH - Math.max(...fNoteAreas0.map((a) => a.y + a.h)),
+      }
+    : { left: 0, top: 0, bottom: 0 };
+  const bnm0 = backNoteBounds
+    ? {
+        left: Math.min(...bNoteAreas0.map((a) => a.x)),
+        top: Math.min(...bNoteAreas0.map((a) => a.y)),
+        bottom: g0.pageH - Math.max(...bNoteAreas0.map((a) => a.y + a.h)),
+      }
+    : { left: 0, top: 0, bottom: 0 };
+  const fm0 = {
+    left: Math.min(...fAreas0.map((a) => a.x)),
+    right: g0.pageW - Math.max(...fAreas0.map((a) => a.x + a.w)),
+    top: Math.min(...fAreas0.map((a) => a.y)),
+    bottom: g0.pageH - Math.max(...fAreas0.map((a) => a.y + a.h)),
+  };
+  const bm0 = {
+    left: Math.min(...bAreas0.map((a) => a.x)),
+    right: g0.pageW - Math.max(...bAreas0.map((a) => a.x + a.w)),
+    top: Math.min(...bAreas0.map((a) => a.y)),
+    bottom: g0.pageH - Math.max(...bAreas0.map((a) => a.y + a.h)),
+  };
+  const trims0 = used.map((i) => trimOf(frontCell(g0, zBase, i), zBase));
+  const trimBox0 = {
+    x0: Math.min(...trims0.map((t) => t.x)),
+    x1: Math.max(...trims0.map((t) => t.x + t.w)),
+    y0: Math.min(...trims0.map((t) => t.y)),
+    y1: Math.max(...trims0.map((t) => t.y + t.h)),
+  };
+  const cutInset =
+    base.registration === "none" || (base.registration === "scm" && base.scmBorderless)
+      ? 0
+      : base.registration === "scm"
+        ? SCM_INSET
+        : base.registrationInset;
+  const rad = (base.backRotate * Math.PI) / 180;
+  const cosB = Math.cos(rad);
+  const sinB = Math.sin(rad);
+
+  const fFloorMoved = minEdge - 0.01;
+  const fFloorKept = {
+    left: (baseF ? Math.min(minEdge, baseF.left) : minEdge) - 0.01,
+    right: (baseF ? Math.min(minEdge, baseF.right) : minEdge) - 0.01,
+    top: (baseF ? Math.min(minEdge, baseF.top) : minEdge) - 0.01,
+    bottom: (baseF ? Math.min(minEdge, baseF.bottom) : minEdge) - 0.01,
+  };
+  const bFloorKept = {
+    left: (baseB ? Math.min(minEdge, baseB.left) : minEdge) - 0.01,
+    right: (baseB ? Math.min(minEdge, baseB.right) : minEdge) - 0.01,
+    top: (baseB ? Math.min(minEdge, baseB.top) : minEdge) - 0.01,
+    bottom: (baseB ? Math.min(minEdge, baseB.bottom) : minEdge) - 0.01,
+  };
+
+  // Conservative floating-point slack on O(1) linear pruning so IEEE-754 rounding never rejects a
+  // boundary point that full `rawSheetMargins` / `cutBorderProblem` accepts.
+  const pruneEps = 1e-5;
+  const quickPass = (ox: number, oy: number, movedX: boolean, movedY: boolean): boolean => {
+    if (cutInset > 0) {
+      const lim = cutInset - 0.02 - pruneEps;
+      if (trimBox0.x0 + ox < lim || trimBox0.x1 + ox > g0.pageW - lim) return false;
+      if (trimBox0.y0 + oy < lim || trimBox0.y1 + oy > g0.pageH - lim) return false;
+      if (trimBox0.x0 + ox - base.cutShiftX < lim || trimBox0.x1 + ox - base.cutShiftX > g0.pageW - lim) return false;
+      if (trimBox0.y0 + oy - base.cutShiftY < lim || trimBox0.y1 + oy - base.cutShiftY > g0.pageH - lim) return false;
+    }
+    const flx = (movedX ? fFloorMoved : fFloorKept.left) - pruneEps;
+    const frx = (movedX ? fFloorMoved : fFloorKept.right) - pruneEps;
+    const fty = (movedY ? fFloorMoved : fFloorKept.top) - pruneEps;
+    const fby = (movedY ? fFloorMoved : fFloorKept.bottom) - pruneEps;
+    if (fm0.left + ox < flx || fm0.right - ox < frx || fm0.top + oy < fty || fm0.bottom - oy < fby) return false;
+
+    const dbx = g0.mirrorColumns ? -ox : ox;
+    const dby = g0.mirrorColumns ? oy : -oy;
+    const rdx = dbx * cosB - dby * sinB;
+    const rdy = dbx * sinB + dby * cosB;
+    const blx = (movedX ? fFloorMoved : bFloorKept.left) - pruneEps;
+    const brx = (movedX ? fFloorMoved : bFloorKept.right) - pruneEps;
+    const bty = (movedY ? fFloorMoved : bFloorKept.top) - pruneEps;
+    const bby = (movedY ? fFloorMoved : bFloorKept.bottom) - pruneEps;
+    if (bm0.left + rdx < blx || bm0.right - rdx < brx || bm0.top + rdy < bty || bm0.bottom - rdy < bby) return false;
+
+    if (movedX || movedY || originS !== base) {
+      if (frontNoteBounds) {
+        if (!frontNoteBounds.length) return false;
+        let ok = false;
+        for (const b of frontNoteBounds) {
+          const m = b.edge === "left" ? fnm0.left + ox : b.edge === "top" ? fnm0.top + oy : fnm0.bottom - oy;
+          if (m >= b.min && m <= b.max) {
+            ok = true;
+            break;
+          }
+        }
+        if (!ok) return false;
+      }
+      if (backNoteBounds) {
+        if (!backNoteBounds.length) return false;
+        let ok = false;
+        for (const b of backNoteBounds) {
+          const m = b.edge === "left" ? bnm0.left + rdx : b.edge === "top" ? bnm0.top + rdy : bnm0.bottom - rdy;
+          if (m >= b.min && m <= b.max) {
+            ok = true;
+            break;
+          }
+        }
+        if (!ok) return false;
+      }
+    }
+    return true;
+  };
+
+  const safe = (cand: PrintSettings, movedX: boolean, movedY: boolean): boolean => {
+    if (!quickPass(cand.offsetX, cand.offsetY, movedX, movedY)) return false;
     const cg = grid(cand);
     if (cg.problem || cg.backProblem) return false;
     if (cand.registration === "scm" && scmProblem(cand)) return false;
@@ -1037,30 +1337,335 @@ export function leadingEdgeShift(s: PrintSettings, edge: "top" | "left" | "right
     for (const k of ["left", "right", "top", "bottom"] as const) {
       if (fm[k] < -0.01 || bm[k] < -0.01) return false;
     }
-    for (const k of axisEdges) {
-      if (fm[k] < minEdge - 0.01 || bm[k] < minEdge - 0.01) return false;
-    }
-    for (const k of perpEdges) {
-      const fFloor = baseF ? Math.min(minEdge, baseF[k]) : minEdge;
-      const bFloor = baseB ? Math.min(minEdge, baseB[k]) : minEdge;
-      if (fm[k] < fFloor - 0.01 || bm[k] < bFloor - 0.01) return false;
-    }
+    const checkEdge = (k: "left" | "right" | "top" | "bottom", moved: boolean) => {
+      const fFloor = moved ? minEdge : baseF ? Math.min(minEdge, baseF[k]) : minEdge;
+      const bFloor = moved ? minEdge : baseB ? Math.min(minEdge, baseB[k]) : minEdge;
+      return fm[k] >= fFloor - 0.01 && bm[k] >= bFloor - 0.01;
+    };
+    if (!checkEdge("left", movedX) || !checkEdge("right", movedX)) return false;
+    if (!checkEdge("top", movedY) || !checkEdge("bottom", movedY)) return false;
     if (layoutWarnings(cg, cand).length > 0) return false;
     const { pageW, pageH, trims } = sheetTrims(cand, used);
     if (cutBorderProblem(pageW, pageH, cutTrims(trims, cand), cand)) return false;
+    if (movedX || movedY || originS !== base) {
+      if (minRequiredFront > 0) {
+        const cf = countFittingFeedNotes(cg, cand, candSheets, "front");
+        if (cf.missing > originFront.missing || cf.fitting < minRequiredFront) return false;
+      }
+      if (minRequiredBack > 0) {
+        const cb = countFittingFeedNotes(cg, cand, candSheets, "back");
+        if (cb.missing > originBack.missing || cb.fitting < minRequiredBack) return false;
+      }
+      if (hadExplicitFront && noteCtx?.noteText && !feedNote(cg, cand, noteCtx.noteText, "front")) return false;
+      if (hadExplicitBack && noteCtx?.noteText && !feedNote(cg, cand, noteCtx.noteText, "back")) return false;
+    }
     return true;
   };
-  let best: PrintSettings | null = null;
-  for (let mag = 0; mag <= 80; mag += 0.5) {
-    const val = mag === 0 ? 0 : dir * mag;
-    const cand: PrintSettings = { ...base, [axis]: val };
-    if (safe(cand)) best = cand;
-    else if (best) break;
+
+  const clampMovedBox = (
+    oxLo0: number,
+    oxHi0: number,
+    oyLo0: number,
+    oyHi0: number,
+  ): { oxLo: number; oxHi: number; oyLo: number; oyHi: number } | null => {
+    let oxLo = oxLo0;
+    let oxHi = oxHi0;
+    let oyLo = oyLo0;
+    let oyHi = oyHi0;
+    if (cutInset > 0) {
+      const lim = cutInset - 0.02 - pruneEps;
+      oxLo = Math.max(oxLo, lim - trimBox0.x0, lim + base.cutShiftX - trimBox0.x0);
+      oxHi = Math.min(oxHi, g0.pageW - lim - trimBox0.x1, g0.pageW - lim + base.cutShiftX - trimBox0.x1);
+      oyLo = Math.max(oyLo, lim - trimBox0.y0, lim + base.cutShiftY - trimBox0.y0);
+      oyHi = Math.min(oyHi, g0.pageH - lim - trimBox0.y1, g0.pageH - lim + base.cutShiftY - trimBox0.y1);
+    }
+    oxLo = Math.max(oxLo, Math.min(fFloorMoved, fFloorKept.left) - pruneEps - fm0.left);
+    oxHi = Math.min(oxHi, fm0.right - (Math.min(fFloorMoved, fFloorKept.right) - pruneEps));
+    oyLo = Math.max(oyLo, Math.min(fFloorMoved, fFloorKept.top) - pruneEps - fm0.top);
+    oyHi = Math.min(oyHi, fm0.bottom - (Math.min(fFloorMoved, fFloorKept.bottom) - pruneEps));
+    if (oxLo > oxHi + pruneEps || oyLo > oyHi + pruneEps) return null;
+
+    // Intersect exact 2D half-planes for rotated (or unrotated) back printable margins and feed-note bounds.
+    const sx = g0.mirrorColumns ? -1 : 1;
+    const sy = g0.mirrorColumns ? 1 : -1;
+    const rxx = sx * cosB;
+    const rxy = -sy * sinB;
+    const ryx = sx * sinB;
+    const ryy = sy * cosB;
+    const blFloor = Math.min(fFloorMoved, bFloorKept.left) - pruneEps;
+    const brFloor = Math.min(fFloorMoved, bFloorKept.right) - pruneEps;
+    const btFloor = Math.min(fFloorMoved, bFloorKept.top) - pruneEps;
+    const bbFloor = Math.min(fFloorMoved, bFloorKept.bottom) - pruneEps;
+
+    let basePoly: Pt2[] = [
+      [oxLo, oyLo],
+      [oxHi, oyLo],
+      [oxHi, oyHi],
+      [oxLo, oyHi],
+    ];
+    basePoly = clipPolyHalfPlane(basePoly, rxx, rxy, blFloor - bm0.left);
+    basePoly = clipPolyHalfPlane(basePoly, -rxx, -rxy, brFloor - bm0.right);
+    basePoly = clipPolyHalfPlane(basePoly, ryx, ryy, btFloor - bm0.top);
+    basePoly = clipPolyHalfPlane(basePoly, -ryx, -ryy, bbFloor - bm0.bottom);
+    if (!basePoly.length) return null;
+
+    let polys: Pt2[][] = [basePoly];
+
+    if (frontNoteBounds !== null) {
+      if (!frontNoteBounds.length) return null;
+      const next: Pt2[][] = [];
+      for (const p of polys) {
+        for (const b of frontNoteBounds) {
+          const ax = b.edge === "left" ? 1 : 0;
+          const ay = b.edge === "top" ? 1 : b.edge === "bottom" ? -1 : 0;
+          const c0 = b.edge === "left" ? fnm0.left : b.edge === "top" ? fnm0.top : fnm0.bottom;
+          let q = clipPolyHalfPlane(p, ax, ay, b.min - c0 - pruneEps);
+          if (q.length && Number.isFinite(b.max)) {
+            q = clipPolyHalfPlane(q, -ax, -ay, c0 - b.max - pruneEps);
+          }
+          if (q.length) next.push(q);
+        }
+      }
+      if (!next.length) return null;
+      polys = next;
+    }
+
+    if (backNoteBounds !== null) {
+      if (!backNoteBounds.length) return null;
+      const next: Pt2[][] = [];
+      for (const p of polys) {
+        for (const b of backNoteBounds) {
+          const ax = b.edge === "left" ? rxx : b.edge === "top" ? ryx : -ryx;
+          const ay = b.edge === "left" ? rxy : b.edge === "top" ? ryy : -ryy;
+          const c0 = b.edge === "left" ? bnm0.left : b.edge === "top" ? bnm0.top : bnm0.bottom;
+          let q = clipPolyHalfPlane(p, ax, ay, b.min - c0 - pruneEps);
+          if (q.length && Number.isFinite(b.max)) {
+            q = clipPolyHalfPlane(q, -ax, -ay, c0 - b.max - pruneEps);
+          }
+          if (q.length) next.push(q);
+        }
+      }
+      if (!next.length) return null;
+      polys = next;
+    }
+
+    let cOxLo = Infinity;
+    let cOxHi = -Infinity;
+    let cOyLo = Infinity;
+    let cOyHi = -Infinity;
+    for (const p of polys) {
+      for (const [px, py] of p) {
+        if (px < cOxLo) cOxLo = px;
+        if (px > cOxHi) cOxHi = px;
+        if (py < cOyLo) cOyLo = py;
+        if (py > cOyHi) cOyHi = py;
+      }
+    }
+    if (cOxLo > cOxHi + pruneEps || cOyLo > cOyHi + pruneEps) return null;
+    return {
+      oxLo: Math.max(oxLo0, cOxLo),
+      oxHi: Math.min(oxHi0, cOxHi),
+      oyLo: Math.max(oyLo0, cOyLo),
+      oyHi: Math.min(oyHi0, cOyHi),
+    };
+  };
+
+  return { quickPass, safe, clampMovedBox };
+}
+
+/**
+ * Shift the card grid as close to a leading paper edge (`"top"`, `"left"`, or `"right"`) as safely
+ * fits (evaluated at exact 0.1 mm steps across the full range) without crossing Silhouette
+ * registration marks, cut borders, existing turn-over feed notes, or the printer's unprintable
+ * 3.5 mm margin on either fronts or rotated backs (including outer back bleed). Any SCM layout
+ * (bordered or borderless) is converted to validated custom Silhouette marks at 10 mm inset so
+ * moving off-centre never invalidates an SCM template. Returns `null` if no safe shift exists.
+ */
+export function leadingEdgeShift(s: PrintSettings, edge: "top" | "left" | "right", noteCtx?: ShiftNoteContext): PrintSettings | null {
+  const fromScm = s.registration === "scm";
+  const base = customSilhouetteFromScm(s);
+  const g0 = grid(base);
+  if (g0.problem || !g0.perPage) return null;
+  const skip = new Set(base.skip);
+  const used = Array.from({ length: g0.perPage }, (_, i) => i).filter((i) => !skip.has(i));
+  if (!used.length) return null;
+  const axis: "offsetX" | "offsetY" = edge === "top" ? "offsetY" : "offsetX";
+  const dir = edge === "right" ? 1 : -1;
+  const origin = noteCtx?.origin ?? s;
+  const { quickPass, safe, clampMovedBox } = makeShiftEvaluator(base, g0, used, { ...noteCtx, origin });
+  const minAdvanceSteps = noteCtx?.minAdvanceMm !== undefined ? Math.ceil((noteCtx.minAdvanceMm - 1e-6) * 10) : -Infinity;
+  const minSteps = Math.max(minAdvanceSteps, Math.min(0, Math.round(roundTenth(dir * base[axis]) * 10)));
+  let bestVal: number | null =
+    origin === s && !fromScm && dir * base[axis] >= (noteCtx?.minAdvanceMm ?? -Infinity) - 1e-4 && safe(base, false, false) ? base[axis] : null;
+  const rawLo = dir === 1 ? minSteps / 10 : -80;
+  const rawHi = dir === 1 ? 80 : -minSteps / 10;
+  const box =
+    axis === "offsetX"
+      ? clampMovedBox(rawLo, rawHi, base.offsetY, base.offsetY)
+      : clampMovedBox(base.offsetX, base.offsetX, rawLo, rawHi);
+  if (box) {
+    const cLo = axis === "offsetX" ? box.oxLo : box.oyLo;
+    const cHi = axis === "offsetX" ? box.oxHi : box.oyHi;
+    const stepLo = Math.max(minSteps, Math.floor(((dir === 1 ? cLo : -cHi) - 1e-4) * 10));
+    const stepHi = Math.min(800, Math.ceil(((dir === 1 ? cHi : -cLo) + 1e-4) * 10));
+    for (let step = stepLo; step <= stepHi; step++) {
+      const mag = step / 10;
+      const val = step === 0 ? 0 : roundTenth(dir * mag);
+      const ox = axis === "offsetX" ? val : base.offsetX;
+      const oy = axis === "offsetY" ? val : base.offsetY;
+      const movedX = axis === "offsetX" && Math.abs(val - base.offsetX) > 1e-6;
+      const movedY = axis === "offsetY" && Math.abs(val - base.offsetY) > 1e-6;
+      if (!quickPass(ox, oy, movedX, movedY)) continue;
+      if (safe({ ...base, [axis]: val }, movedX, movedY)) {
+        if (bestVal === null || dir * val > dir * bestVal + 1e-6) bestVal = val;
+      }
+    }
   }
+  if (bestVal === null) return null;
+  // Don't convert an SCM layout to custom Silhouette if no actual shift was possible.
+  if (fromScm && Math.abs(bestVal - base[axis]) <= 1e-6) return null;
+  return { ...base, [axis]: bestVal };
+}
+
+/**
+ * Shift the card grid away from the sheet's trailing edge and (on landscape layouts when
+ * `opts.down` is true, the default) downward on the page away from the two top registration marks
+ * (`■` top-left and `┐` top-right) toward the mark-free bottom-right corner. Evaluates the exact
+ * 0.1 mm 2D grid (pruned in O(1) by closed-form front/back/cut bounds) so narrow feasible windows
+ * and top-mark clearances are never missed and existing turn-over feed notes are preserved on both axes.
+ */
+export function trailingEdgeShift(
+  s: PrintSettings,
+  opts?: { awayFrom?: "left" | "right" | "bottom"; down?: boolean } & ShiftNoteContext,
+): PrintSettings | null {
+  const fromScm = s.registration === "scm";
+  const base = customSilhouetteFromScm(s);
+  const g0 = grid(base);
+  if (g0.problem || !g0.perPage) return null;
+  const awayFrom = opts?.awayFrom ?? frontFeedEdges(g0, base).trailing;
+  if (awayFrom === "bottom") return leadingEdgeShift(s, "top", opts);
+  const leadEdge = awayFrom === "left" ? "right" : "left";
+  if (opts?.down === false) return leadingEdgeShift(s, leadEdge, opts);
+
+  const skip = new Set(base.skip);
+  const used = Array.from({ length: g0.perPage }, (_, i) => i).filter((i) => !skip.has(i));
+  if (!used.length) return null;
+  const dirX = awayFrom === "left" ? 1 : -1;
+  const gridW = g0.cols * g0.cellW + Math.max(0, g0.cols - 1) * base.gapX;
+  const gridH = g0.rows * g0.cellH + Math.max(0, g0.rows - 1) * base.gapY;
+  const minAdvanceSteps = opts?.minAdvanceMm !== undefined ? Math.ceil((opts.minAdvanceMm - 1e-6) * 10) : -Infinity;
+  const minMagXSteps = Math.max(minAdvanceSteps, Math.min(0, Math.round(roundTenth(dirX * base.offsetX) * 10)));
+  const maxMagXSteps = Math.min(800, Math.max(0, Math.ceil(((g0.pageW - (gridW - 2 * base.bleed)) / 2 + 2) * 10)));
+  const minDySteps = base.offsetY < 0 ? Math.round(roundTenth(base.offsetY) * 10) : 0;
+  const maxDySteps = Math.min(800, Math.max(0, Math.ceil(((g0.pageH - (gridH - 2 * base.bleed)) / 2 + 2) * 10)));
+  const origin = opts?.origin ?? s;
+  const { quickPass, safe, clampMovedBox } = makeShiftEvaluator(base, g0, used, { ...opts, origin });
+
+  const validAt = (magX: number, dy: number): PrintSettings | null => {
+    const ox = magX === 0 ? 0 : roundTenth(dirX * magX);
+    const oy = dy === 0 ? 0 : roundTenth(dy);
+    const movedX = Math.abs(ox - base.offsetX) > 1e-6;
+    const movedY = Math.abs(oy - base.offsetY) > 1e-6;
+    if (!quickPass(ox, oy, movedX, movedY)) return null;
+    const cand: PrintSettings = { ...base, offsetX: ox, offsetY: oy };
+    return safe(cand, movedX, movedY) ? cand : null;
+  };
+
+  let best: { magX: number; dy: number; settings: PrintSettings } | null = null;
+  if (origin === s && !fromScm && dirX * base.offsetX >= (opts?.minAdvanceMm ?? -Infinity) - 1e-4 && safe(base, false, false)) {
+    best = { magX: base.offsetX === 0 ? 0 : dirX * base.offsetX, dy: base.offsetY, settings: base };
+  }
+  const rawOxLo = dirX === 1 ? minMagXSteps / 10 : -maxMagXSteps / 10;
+  const rawOxHi = dirX === 1 ? maxMagXSteps / 10 : -minMagXSteps / 10;
+  const box = clampMovedBox(rawOxLo, rawOxHi, minDySteps / 10, maxDySteps / 10);
+  if (box) {
+    const xStepLo = Math.max(minMagXSteps, Math.floor(((dirX === 1 ? box.oxLo : -box.oxHi) - 1e-4) * 10));
+    const xStepHi = Math.min(maxMagXSteps, Math.ceil(((dirX === 1 ? box.oxHi : -box.oxLo) + 1e-4) * 10));
+    const yStepLo = Math.max(minDySteps, Math.floor((box.oyLo - 1e-4) * 10));
+    const yStepHi = Math.min(maxDySteps, Math.ceil((box.oyHi + 1e-4) * 10));
+    for (let yStep = yStepLo; yStep <= yStepHi; yStep++) {
+      const dy = yStep === 0 ? 0 : roundTenth(yStep / 10);
+      for (let xStep = xStepHi; xStep >= xStepLo; xStep--) {
+        const magX = xStep / 10;
+        if (best && magX < best.magX - 1e-6) break;
+        const hit = validAt(magX, dy);
+        if (!hit) continue;
+        if (!best || magX > best.magX + 1e-6 || (Math.abs(magX - best.magX) <= 1e-6 && dy > best.dy + 1e-6)) {
+          best = { magX, dy, settings: hit };
+        }
+        break;
+      }
+    }
+  }
+
   if (!best) return null;
-  // Don't convert a centered SCM layout to custom Silhouette if no actual shift was possible.
-  if (fromScm && best[axis] === 0) return null;
-  return best;
+  if (fromScm && Math.abs(best.settings.offsetX - base.offsetX) <= 1e-6 && Math.abs(best.settings.offsetY - base.offsetY) <= 1e-6) {
+    return null;
+  }
+  return best.settings;
+}
+
+/**
+ * Validated landscape trailing-clear preset (e.g. Landscape 3 × 2 on US Letter or A4, 4 × 2 on
+ * Legal) that keeps the sheet's landscape orientation and flip workflow intact while shifting all
+ * cards clear of the trailing 1.5-inch (38.1 mm) roller-dropoff zone and down clear of the top
+ * registration marks. Returns `null` on square/portrait pages or when no landscape grid fits with
+ * >= 38.1 mm trailing clearance.
+ */
+export function trailingClearLandscapePreset(
+  s: PrintSettings,
+  awayFrom?: "left" | "right",
+  noteCtx?: ShiftNoteContext,
+): PrintSettings | null {
+  const fromScm = s.registration === "scm";
+  const bleed = fromScm ? SCM_BLEED : Math.min(s.bleed, 1);
+  const probe: PrintSettings = {
+    ...s,
+    landscape: true,
+    columns: null,
+    rows: null,
+    bleed,
+    gapX: 0,
+    gapY: 0,
+    offsetX: 0,
+    offsetY: 0,
+    skip: [],
+  };
+  const fit = grid(probe);
+  if (fit.problem || fit.pageW <= fit.pageH || fit.cols < 1 || fit.rows < 1) return null;
+  const trailing = awayFrom ?? (frontFeedEdges(fit, probe).trailing === "right" ? "right" : "left");
+  const leading = trailing === "left" ? "right" : "left";
+  const maxCols = Math.min(4, fit.cols);
+  const maxRows = Math.min(2, fit.rows);
+  const candidates: [number, number][] = [];
+  for (let cols = maxCols; cols >= 1; cols--) {
+    for (let rows = maxRows; rows >= 1; rows--) {
+      candidates.push([cols, rows]);
+    }
+  }
+  candidates.sort((a, b) => b[0] * b[1] - a[0] * a[1] || b[0] - a[0]);
+  const origin = noteCtx?.origin ?? s;
+  const presetNotes: ShiftNoteContext = noteCtx?.cards ? { cards: noteCtx.cards, noteText: noteCtx.noteText, origin } : { ...noteCtx, origin };
+  for (const [columns, rows] of candidates) {
+    const totalH = fit.pageW - columns * fit.cellW;
+    if (totalH < TRAILING_EDGE_ZONE_MM - 0.05 + 3.49 - 1e-4) continue;
+    const minAdvanceMm = Math.max(5.01, TRAILING_EDGE_ZONE_MM - 0.05 - totalH / 2);
+    const base: PrintSettings = {
+      ...customSilhouetteFromScm(probe),
+      columns,
+      rows,
+      guides: s.registration === "none" ? s.guides : "none",
+    };
+    const shifted = trailingEdgeShift(base, { awayFrom: trailing, down: true, minAdvanceMm, ...presetNotes });
+    if (!shifted) continue;
+    const sg = grid(shifted);
+    const fm = rawSheetMargins(sg, shifted, undefined, "front");
+    const bm = rawSheetMargins(sg, shifted, undefined, "back");
+    if (!fm || !bm) continue;
+    const allClear = (["left", "right", "top", "bottom"] as const).every((k) => fm[k] >= 3.5 - 0.01 && bm[k] >= 3.5 - 0.01);
+    if (allClear && fm[trailing] >= TRAILING_EDGE_ZONE_MM - 0.05 && fm[trailing] > fm[leading] + 10) return shifted;
+  }
+  return null;
 }
 
 /**
@@ -1069,7 +1674,7 @@ export function leadingEdgeShift(s: PrintSettings, edge: "top" | "left" | "right
  * cut borders, and both sides' printable margins valid. Returns `null` when no portrait grid
  * fits with at least 40 mm of trailing clearance.
  */
-export function leadingEdgePortraitPreset(s: PrintSettings): PrintSettings | null {
+export function leadingEdgePortraitPreset(s: PrintSettings, noteCtx?: ShiftNoteContext): PrintSettings | null {
   const fromScm = s.registration === "scm";
   const bleed = fromScm ? SCM_BLEED : Math.min(s.bleed, 1);
   const probe: PrintSettings = {
@@ -1095,27 +1700,19 @@ export function leadingEdgePortraitPreset(s: PrintSettings): PrintSettings | nul
     }
   }
   candidates.sort((a, b) => b[0] * b[1] - a[0] * a[1] || b[0] - a[0]);
+  const origin = noteCtx?.origin ?? s;
+  const presetNotes: ShiftNoteContext = noteCtx?.cards ? { cards: noteCtx.cards, noteText: noteCtx.noteText, origin } : { ...noteCtx, origin };
   for (const [columns, rows] of candidates) {
+    const totalV = fit.pageH - rows * fit.cellH;
+    if (totalV < 40 + 3.49 - 1e-4) continue;
+    const minAdvanceMm = Math.max(5.01, 40 - totalV / 2);
     const base: PrintSettings = {
-      ...probe,
+      ...customSilhouetteFromScm(probe),
       columns,
       rows,
       guides: s.registration === "none" ? s.guides : "none",
-      backMarginGuides: true,
-      ...(fromScm
-        ? {
-            registration: "silhouette" as const,
-            scmBorderless: false,
-            registrationInset: SCM_INSET,
-            registrationLength: activeRegistrationLength(s),
-            roundCorners: true,
-            scmClearCorners: true,
-            marginMarks: false,
-            guidesOnBacks: false,
-          }
-        : {}),
     };
-    const shifted = leadingEdgeShift(base, "top");
+    const shifted = leadingEdgeShift(base, "top", { minAdvanceMm, ...presetNotes });
     if (!shifted) continue;
     const sg = grid(shifted);
     const fm = rawSheetMargins(sg, shifted, undefined, "front");
