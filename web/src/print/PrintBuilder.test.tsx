@@ -630,12 +630,14 @@ describe("the print builder", () => {
     await show("/print/p1");
     await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
 
-    // Sheet tab shows live margins and the Portrait 3 x 2 leading-edge preset.
-    expect(host.textContent).toContain("Margins: left 11.2 mm, right 11.2 mm");
+    // Sheet tab shows live full-grid margins and the Portrait 3 x 2 leading-edge preset.
+    expect(host.textContent).toContain("Full-grid margins (front): left 11.2 mm, right 11.2 mm");
     await act(async () => button("Portrait 3 × 2 at leading edge").click());
-    expect(host.textContent).toMatch(/Margins: top \d+\.\d mm, bottom (7[89]|8\d)\.\d mm/);
+    expect(host.textContent).toMatch(/Full-grid margins \(front\): top \d+\.\d mm, bottom (7[89]|8\d)\.\d mm/);
     // Sheet preview margin label immediately shows the active grid offset!
     expect(host.querySelector(".pp-guides")?.textContent).toContain("Grid right 0.00 mm, down -");
+    // Fronts stay guide-free even with outer-margin back guides enabled.
+    expect(host.querySelectorAll(".pp-guides line")).toHaveLength(0);
 
     // Switching to Layout → Backs exposes the one-click outer-margin back guides toggle.
     const layoutBacks = [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent?.trim() === "Backs")!;
@@ -651,9 +653,16 @@ describe("the print builder", () => {
     await act(async () => sheetBacks.click());
     expect(host.querySelectorAll(".pp-guides line").length).toBeGreaterThan(0);
 
-    // Turning the back guides checkbox off clears lines from the back preview.
+    // Turning the back guides checkbox off clears lines from the back preview without altering fronts.
     await act(async () => guidesCheck.click());
     expect(host.querySelectorAll(".pp-guides line")).toHaveLength(0);
+
+    // Switching flip to By hand surfaces honest back margins on the Sheet tab.
+    await act(async () => button("By hand").click());
+    const layoutSheet = [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent?.trim() === "Sheet")!;
+    await act(async () => layoutSheet.click());
+    expect(host.textContent).toContain("Back margins:");
+    expect(host.textContent).toContain("Switch flip to long edge under Backs");
   });
 });
 

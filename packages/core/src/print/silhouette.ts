@@ -252,8 +252,9 @@ export function scmSettings(given: PrintSettings): PrintSettings {
     offsetY: 0,
     skip: [],
     guides: "none",
-    marginMarks: true,
-    guidesOnBacks: true,
+    marginMarks: false,
+    guidesOnBacks: false,
+    backMarginGuides: true,
     registration: "scm",
     flip: given.registration === "scm" ? s.flip : "hand",
   };

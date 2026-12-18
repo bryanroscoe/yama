@@ -540,8 +540,8 @@ fn yamas_built_in_card_backs_are_kept_and_no_other_yama_picture() {
     assert_eq!(clean_image(&json!({"src": "yama", "id": "../etc/passwd"})), None);
     assert_eq!(clean_image(&json!({"src": "yama"})), None);
     assert_eq!(clean_settings(Some(&json!({"cardBack": "magic-scan"}))).unwrap()["cardBack"], "magic-scan");
-    let cutter = clean_settings(Some(&json!({"cutMat": "electrostatic", "cutShiftX": 0.5, "cutShiftY": -0.25, "registrationLength": 12}))).unwrap();
-    assert_eq!((cutter["cutMat"].as_str(), cutter["cutShiftX"].as_f64(), cutter["cutShiftY"].as_f64(), cutter["registrationLength"].as_f64()), (Some("electrostatic"), Some(0.5), Some(-0.25), Some(12.0)));
+    let cutter = clean_settings(Some(&json!({"cutMat": "electrostatic", "cutShiftX": 0.5, "cutShiftY": -0.25, "registrationLength": 12, "backMarginGuides": true}))).unwrap();
+    assert_eq!((cutter["cutMat"].as_str(), cutter["cutShiftX"].as_f64(), cutter["cutShiftY"].as_f64(), cutter["registrationLength"].as_f64(), cutter["backMarginGuides"].as_bool()), (Some("electrostatic"), Some(0.5), Some(-0.25), Some(12.0), Some(true)));
     // Legacy backGauges setting is silently dropped so saved projects stop printing in-bleed bars.
     let legacy = clean_settings(Some(&json!({"backGauges": true, "flip": "hand"}))).unwrap();
     assert_eq!(legacy.get("backGauges"), None);

@@ -716,7 +716,25 @@ export function LayoutPanel({
   const tab = tabProp ?? ownTab;
   const setTab = onTabChange ?? setOwnTab;
   const g = grid(s);
-  const margins = sheetMargins(g, s);
+  const frontMargins = sheetMargins(g, s, undefined, "front");
+  const backMargins = sheetMargins(g, s, undefined, "back");
+  const marginsDiffer =
+    !!frontMargins &&
+    !!backMargins &&
+    (Math.abs(frontMargins.top - backMargins.top) >= 0.5 ||
+      Math.abs(frontMargins.bottom - backMargins.bottom) >= 0.5 ||
+      Math.abs(frontMargins.left - backMargins.left) >= 0.5 ||
+      Math.abs(frontMargins.right - backMargins.right) >= 0.5);
+  const backsOppositeEdge =
+    !!frontMargins &&
+    !!backMargins &&
+    s.flip !== "long" &&
+    ((!s.landscape && frontMargins.bottom - frontMargins.top >= 15 && backMargins.top - backMargins.bottom >= 15) ||
+      (s.landscape && Math.abs(frontMargins.left - frontMargins.right) >= 15 && (frontMargins.left - frontMargins.right) * (backMargins.left - backMargins.right) < 0));
+  const leftShift = s.landscape ? leadingEdgeShift(s, "left") : null;
+  const rightShift = s.landscape ? leadingEdgeShift(s, "right") : null;
+  const topShift = !s.landscape ? leadingEdgeShift(s, "top") : null;
+  const portraitPreset = s.landscape && frontMargins && Math.max(frontMargins.left, frontMargins.right) < 25 ? leadingEdgePortraitPreset(s) : null;
   const cutSlots = cutSlotsFor(s, project);
   const sheets = project ? Math.max(1, paginate(project.cards, s, g).length) : 1;
   const widestNote = `PAGE ${2 * sheets}: ${feedWords(s)}`;
@@ -851,35 +869,58 @@ export function LayoutPanel({
               <Num label="Move right" value={s.offsetX} onChange={field("offsetX")} min={-80} max={80} step={0.1} />
               <Num label="Move down" value={s.offsetY} onChange={field("offsetY")} min={-80} max={80} step={0.1} />
             </div>
-            {margins && (
+            {frontMargins && (
               <>
                 <p className="small dim">
                   {s.landscape
-                    ? `Margins: left ${margins.left} mm, right ${margins.right} mm (top ${margins.top} mm, bottom ${margins.bottom} mm)`
-                    : `Margins: top ${margins.top} mm, bottom ${margins.bottom} mm (left ${margins.left} mm, right ${margins.right} mm)`}
+                    ? `Full-grid margins (front): left ${frontMargins.left} mm, right ${frontMargins.right} mm (top ${frontMargins.top} mm, bottom ${frontMargins.bottom} mm)`
+                    : `Full-grid margins (front): top ${frontMargins.top} mm, bottom ${frontMargins.bottom} mm (left ${frontMargins.left} mm, right ${frontMargins.right} mm)`}
                 </p>
+                {marginsDiffer && backMargins && (
+                  <p className="small dim">
+                    {s.landscape
+                      ? `Back margins: left ${backMargins.left} mm, right ${backMargins.right} mm (top ${backMargins.top} mm, bottom ${backMargins.bottom} mm)`
+                      : `Back margins: top ${backMargins.top} mm, bottom ${backMargins.bottom} mm (left ${backMargins.left} mm, right ${backMargins.right} mm)`}
+                    {backsOppositeEdge ? ". Switch flip to long edge under Backs to keep both sides at the leading edge." : ""}
+                  </p>
+                )}
                 <ActionBar>
                   {s.landscape ? (
                     <>
-                      <Button size="small" variant="quiet" onClick={() => set((x) => leadingEdgeShift(x, "left"), "offsetX")}>
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        disabled={!leftShift || (leftShift.offsetX === s.offsetX && leftShift.registration === s.registration)}
+                        onClick={() => set((x) => leadingEdgeShift(x, "left") ?? x, "offsetX")}
+                      >
                         Move to left edge
                       </Button>
-                      <Button size="small" variant="quiet" onClick={() => set((x) => leadingEdgeShift(x, "right"), "offsetX")}>
+                      <Button
+                        size="small"
+                        variant="quiet"
+                        disabled={!rightShift || (rightShift.offsetX === s.offsetX && rightShift.registration === s.registration)}
+                        onClick={() => set((x) => leadingEdgeShift(x, "right") ?? x, "offsetX")}
+                      >
                         Move to right edge
                       </Button>
-                      {Math.max(margins.left, margins.right) < 25 && (
+                      {portraitPreset && (
                         <Button
                           size="small"
                           variant="quiet"
-                          title="Switch to Portrait 3 × 2 shifted to the top leading edge so cards stay well clear of the trailing end of the sheet"
-                          onClick={() => set((x) => leadingEdgePortraitPreset(x), "leadingPreset")}
+                          title={`Switch to Portrait ${portraitPreset.columns} × ${portraitPreset.rows} shifted to the top leading edge so cards stay clear of the trailing end of the sheet`}
+                          onClick={() => set((x) => leadingEdgePortraitPreset(x) ?? x, "leadingPreset")}
                         >
-                          Portrait 3 × 2 at leading edge
+                          {`Portrait ${portraitPreset.columns} × ${portraitPreset.rows} at leading edge`}
                         </Button>
                       )}
                     </>
                   ) : (
-                    <Button size="small" variant="quiet" onClick={() => set((x) => leadingEdgeShift(x, "top"), "offsetY")}>
+                    <Button
+                      size="small"
+                      variant="quiet"
+                      disabled={!topShift || (topShift.offsetY === s.offsetY && topShift.registration === s.registration)}
+                      onClick={() => set((x) => leadingEdgeShift(x, "top") ?? x, "offsetY")}
+                    >
                       Move to top edge
                     </Button>
                   )}
@@ -1000,14 +1041,9 @@ export function LayoutPanel({
             </div>
             <Num label="Turn the backs (clockwise)" value={s.backRotate} onChange={field("backRotate")} min={-3} max={3} step={0.05} unit="°" />
             <CheckRow
-              checked={s.guidesOnBacks && (s.marginMarks || s.guides !== "none")}
-              onChange={(e) =>
-                set(
-                  (x) => (e.target.checked ? { ...x, guidesOnBacks: true, marginMarks: true } : { ...x, guidesOnBacks: false }),
-                  "guidesOnBacks",
-                )
-              }
-              hint="Draws cut-line ticks in the white margin outside the black border on every back sheet."
+              checked={s.backMarginGuides}
+              onChange={(e) => field("backMarginGuides")(e.target.checked)}
+              hint="Draws cut-line ticks in the white margin outside the black border on every back sheet without changing front guides."
             >
               Print cut guides outside the black border on backs
             </CheckRow>
