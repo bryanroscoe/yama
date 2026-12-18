@@ -50,12 +50,13 @@ export interface Point2D {
 
 /**
  * The corner radius a cutting machine cuts, mm: Silhouette Card Maker's own (3 mm, 1 for Japanese
- * cards) whatever `roundCorners` says, else about a real card's when `roundCorners` is on, or 0
- * for square corners.
+ * cards) whatever `roundCorners` says, else about a real card's when `roundCorners` is on (1 mm
+ * for Japanese cards, up to 3.2 mm otherwise), or 0 for square corners.
  */
 export function cutRadius(s: Pick<PrintSettings, "registration" | "card" | "cardW" | "cardH" | "roundCorners">): number {
   if (s.registration === "scm") return scmRadius(s.card);
-  return s.roundCorners ? Math.min(3.2, s.cardW / 10, s.cardH / 2) : 0;
+  if (!s.roundCorners) return 0;
+  return s.card === "japanese" ? 1 : Math.min(3.2, s.cardW / 10, s.cardH / 2);
 }
 
 /** Registration mark arm length in mm for the active Silhouette mode (clamped 5 to 20 mm). */

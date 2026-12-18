@@ -607,14 +607,16 @@ said instead of a switch that changed nothing.
   outside the black outer bleed, clipped clear of the feed note and offset label without touching
   front guides), and **Layout → Sheet** shows full-grid front and back margins plus live
   trailing-edge clearance (`mm` and `in` relative to the final `1.5 in` / `38.1 mm` inkjet
-  pinch-roller handoff zone), seamlessly converting 3-mark Silhouette Card Maker sheets to custom
-  Silhouette `.studio3` layouts when `Move right` / `Move down` are adjusted, anchoring hand-flipped
-  landscape front margin labels toward the leading end clear of the corner marks and trailing 1.5
-  inches, and offering one-click **Shift away from trailing & down** (2D shift away from the
-  trailing edge and down below the top registration marks toward the mark-free bottom-right corner),
-  **Landscape 3 × 2 clear of trailing 1.5 in** (~77 mm / 3.0 in clear trailing margin on US Letter
-  while keeping landscape orientation and hand-flip settings intact), **Move to top edge**,
-  **Center**, and portrait leading-edge presets (Portrait 3 × 2 on US Letter, Portrait 2 × 2 on A4). When
+  pinch-roller handoff zone), offering a validated **Keep layout (custom Silhouette)** switch when
+  `Move right` / `Move down` or grid counts diverge from a static Silhouette Card Maker template,
+  anchoring hand-flipped landscape front margin labels toward the leading end with the trailing 1.5
+  inches reserved out of the label span, and offering one-click **Shift away from trailing & down**
+  (exact `0.1 mm` 2D shift away from the trailing edge and down below the top registration marks
+  toward the mark-free bottom-right corner), **Landscape 3 × 2 clear of trailing 1.5 in** (~77 mm /
+  3.0 in clear trailing margin on US Letter while keeping landscape orientation and hand-flip
+  settings intact, or explicit left/right clearance presets on auto-duplex landscape sheets), **Move
+  to top edge**, **Center**, and portrait leading-edge presets (Portrait 3 × 2 on US Letter,
+  Portrait 2 × 2 on A4). When
   a project with split double-faced cards (`Beside front`) already had fronts printed, `Backs only`
   also offers **Print opposite face behind split double-faced cards (this print only)** (with
   per-slot checkboxes and a live single-sheet back preview) to print each split slot's opposite

@@ -6,6 +6,7 @@ import {
   backsTurned,
   CARD_SIZES,
   cornerClearing,
+  cutRadius,
   customSilhouetteFromScm,
   cutBorderProblem,
   cutSlotsFor,
@@ -53,6 +54,7 @@ import {
   TRAILING_EDGE_ZONE_MM,
   trailingClearLandscapePreset,
   trailingEdgeShift,
+  validCustomSilhouetteFromScm,
   printedArea,
   trimOf,
   turnedToPortrait,
@@ -1286,5 +1288,93 @@ describe("a sheet turned over by hand", () => {
     expect(legalPreset.columns).toBe(4);
     expect(legalPreset.rows).toBe(2);
     expect(sheetMargins(grid(legalPreset), legalPreset)!.left).toBeGreaterThan(80);
+
+    // Preserves both front and back feed notes on BOTH axes (e.g. backOffsetX: -4 idempotently keeps back note).
+    const tightBackNote = on("letter", "standard", { flip: "hand", backOffsetX: -4 });
+    const shiftedKeepNote = trailingEdgeShift(tightBackNote)!;
+    expect(shiftedKeepNote).not.toBeNull();
+    expect(feedNote(grid(shiftedKeepNote), shiftedKeepNote, undefined, "front")).not.toBeNull();
+    expect(feedNote(grid(shiftedKeepNote), shiftedKeepNote, undefined, "back")).not.toBeNull();
+    expect(trailingEdgeShift(shiftedKeepNote)).toEqual(shiftedKeepNote);
+
+    // Exact 0.1 mm search finds narrow feasible windows (e.g. backOffsetX: 7.3 -> [1.6, 1.8] mm) in both 2D and 1D.
+    const narrowWindow = on("letter", "standard", { flip: "hand", backOffsetX: 7.3 });
+    const found2d = trailingEdgeShift(narrowWindow)!;
+    expect(found2d).not.toBeNull();
+    expect(found2d.offsetX).toBeCloseTo(1.8, 1);
+    expect(found2d.offsetY).toBeGreaterThanOrEqual(6.5);
+    const found1d = leadingEdgeShift({ ...customSilhouetteFromScm(narrowWindow), offsetY: 4.5 }, "right")!;
+    expect(found1d).not.toBeNull();
+    expect(found1d.offsetX).toBeCloseTo(1.8, 1);
+
+    // Evaluates every 0.1 mm Y row so rotated already-shifted sheets never jump upward unnecessarily.
+    const alreadyDown: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      landscape: true,
+      columns: 4,
+      rows: 2,
+      bleed: 0.625,
+      registration: "none",
+      feedNotes: false,
+      backRotate: 0.3,
+      offsetY: 4,
+    };
+    const rotatedDown = trailingEdgeShift(alreadyDown)!;
+    expect(rotatedDown.offsetX).toBeCloseTo(5.2, 1);
+    expect(rotatedDown.offsetY).toBeGreaterThanOrEqual(4.5);
+
+    // Preserves user's scmClearCorners, backMarginGuides, and Japanese 1 mm corner radius across SCM conversion; rejects invalid borderless 3x3 conversions.
+    const customPrefs = { ...on("letter", "japanese"), scmClearCorners: false, backMarginGuides: false };
+    const convertedPrefs = customSilhouetteFromScm(customPrefs);
+    expect(convertedPrefs.scmClearCorners).toBe(false);
+    expect(convertedPrefs.backMarginGuides).toBe(false);
+    expect(cutRadius(convertedPrefs)).toBe(1);
+    expect(validCustomSilhouetteFromScm({ ...on("letter", "standard", { scmBorderless: true }), offsetX: 0.1 })).toBeNull();
+    expect(validCustomSilhouetteFromScm({ ...hand8, offsetX: 1.5, offsetY: 4 })).not.toBeNull();
+
+    // Square custom pages never produce a bogus landscape short-edge preset.
+    expect(trailingClearLandscapePreset({ ...DEFAULT_SETTINGS, page: "custom", pageW: 220, pageH: 220, landscape: true })).toBeNull();
+
+    // Long 200-char project titles on hand-flipped landscape fronts reserve the 38.1 mm trailing zone; small custom sheets stay outside 35 mm cleared corners.
+    const longTitle = "X".repeat(200);
+    for (const settings of [landPreset, { ...landPreset, registration: "none" as const }]) {
+      const [frontLong] = sheetPages(
+        { v: 1, name: longTitle, cards: [{ id: "a", name: "A", count: 6, front: null }], back: { src: "mpc", id: "x".repeat(33), dpi: 1200 }, settings },
+        "duplex",
+        () => null,
+        undefined,
+        "2026-12-17",
+      );
+      const longLabel = frontLong!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").find((t) => t.text.includes("Grid right"))!;
+      expect(longLabel).toBeDefined();
+      expect((longLabel.x * 25.4) / 72).toBeGreaterThan(TRAILING_EDGE_ZONE_MM);
+    }
+    const smallCustom: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      page: "custom",
+      pageW: 100,
+      pageH: 110,
+      landscape: true,
+      card: "custom",
+      cardW: 60,
+      cardH: 60,
+      columns: 1,
+      rows: 1,
+      offsetY: 3,
+      registration: "silhouette",
+      scmClearCorners: true,
+      flip: "hand",
+    };
+    const [smallFront] = sheetPages(
+      { v: 1, name: "Small Sheet", cards: [{ id: "a", name: "A", count: 1, front: null }], back: null, settings: smallCustom },
+      "fronts",
+      () => null,
+      undefined,
+      "2026-12-17",
+    );
+    const smallLabel = smallFront!.ops.find((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text");
+    if (smallLabel && !smallLabel.up && !smallLabel.down) {
+      expect((smallLabel.x * 25.4) / 72).toBeGreaterThanOrEqual(37);
+    }
   });
 });
