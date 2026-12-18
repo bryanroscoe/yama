@@ -1063,28 +1063,60 @@ const roundTenth = (v: number) => Math.round(v * 10) / 10;
 export interface ShiftNoteContext {
   /** Sheet count on this grid (>= 1), so multi-sheet duplex `PAGE 2N` / `PAGE 2N-1` notes are preserved. */
   sheets?: number;
-  /** Project cards; when given, sheet count is computed for the candidate grid via `paginate`. */
+  /** Project cards; when given, sheet count is computed for each grid via `paginate`. */
   cards?: readonly PrintCard[];
   /** Explicit note text to preserve on fronts and backs in addition to sheet page notes. */
   noteText?: string;
+  /** Original layout before a preset re-grids or changes orientation, so existing note guarantees carry into candidate grids. */
+  origin?: PrintSettings;
+}
+
+function countFittingFeedNotes(
+  g: Grid,
+  s: PrintSettings,
+  sheets: number,
+  side: "front" | "back",
+): { fitting: number; missing: number } {
+  if (!s.feedNotes || g.problem || !g.perPage || sheets < 1) return { fitting: 0, missing: Math.max(0, sheets) };
+  const maxPage = side === "front" ? 2 * sheets : 2 * sheets - 1;
+  const wantEven = side === "front";
+  const words = feedWords(s);
+  let fitting = 0;
+  for (let d = 1; ; d++) {
+    const lo = d === 1 ? 1 : 10 ** (d - 1);
+    if (lo > maxPage) break;
+    const hi = Math.min(maxPage, 10 ** d - 1);
+    const first = (lo % 2 === 0) === wantEven ? lo : lo + 1;
+    const last = (hi % 2 === 0) === wantEven ? hi : hi - 1;
+    if (first > last) continue;
+    const count = (last - first) / 2 + 1;
+    if (feedNote(g, s, `PAGE ${first}: ${words}`, side)) fitting += count;
+  }
+  return { fitting, missing: sheets - fitting };
 }
 
 function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteCtx?: ShiftNoteContext) {
   const minEdge = 3.5;
   const baseF = rawSheetMargins(g0, base, used, "front");
   const baseB = rawSheetMargins(g0, base, used, "back");
-  const sheets = Math.max(1, noteCtx?.sheets ?? (noteCtx?.cards?.length ? paginate(noteCtx.cards as PrintCard[], base, g0).length : 1));
-  const words = feedWords(base);
-  const frontNoteTexts = base.feedNotes
-    ? [...new Set([`PAGE 2: ${words}`, `PAGE ${2 * sheets}: ${words}`, ...(noteCtx?.noteText ? [noteCtx.noteText] : [])])].filter(
-        (t) => !!feedNote(g0, base, t, "front"),
-      )
-    : [];
-  const backNoteTexts = base.feedNotes
-    ? [...new Set([`PAGE 1: ${words}`, `PAGE ${Math.max(1, 2 * sheets - 1)}: ${words}`, ...(noteCtx?.noteText ? [noteCtx.noteText] : [])])].filter(
-        (t) => !!feedNote(g0, base, t, "back"),
-      )
-    : [];
+  const originS = noteCtx?.origin ?? base;
+  const originG = originS === base ? g0 : grid(originS);
+  const originSheets = Math.max(
+    1,
+    noteCtx?.cards?.length
+      ? paginate(noteCtx.cards as PrintCard[], originS, originG).length
+      : (noteCtx?.sheets ?? 1),
+  );
+  const candSheets = Math.max(
+    1,
+    noteCtx?.cards?.length
+      ? paginate(noteCtx.cards as PrintCard[], base, g0).length
+      : (noteCtx?.sheets ?? 1),
+  );
+  const originFront = countFittingFeedNotes(originG, originS, originSheets, "front");
+  const originBack = countFittingFeedNotes(originG, originS, originSheets, "back");
+  const hadExplicitFront = !!(originS.feedNotes && noteCtx?.noteText && feedNote(originG, originS, noteCtx.noteText, "front"));
+  const hadExplicitBack = !!(originS.feedNotes && noteCtx?.noteText && feedNote(originG, originS, noteCtx.noteText, "back"));
 
   // Unshifted (offsetX = 0, offsetY = 0) ink and trim bounds for O(1) exact linear pruning across
   // 0.1 mm grids before running full mark/guide/feed-note checks.
@@ -1186,9 +1218,17 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteC
     if (layoutWarnings(cg, cand).length > 0) return false;
     const { pageW, pageH, trims } = sheetTrims(cand, used);
     if (cutBorderProblem(pageW, pageH, cutTrims(trims, cand), cand)) return false;
-    if (movedX || movedY) {
-      if (frontNoteTexts.some((t) => !feedNote(cg, cand, t, "front"))) return false;
-      if (backNoteTexts.some((t) => !feedNote(cg, cand, t, "back"))) return false;
+    if (movedX || movedY || originS !== base) {
+      if (originFront.fitting > 0) {
+        const cf = countFittingFeedNotes(cg, cand, candSheets, "front");
+        if (cf.missing > originFront.missing || cf.fitting < originFront.fitting) return false;
+      }
+      if (originBack.fitting > 0) {
+        const cb = countFittingFeedNotes(cg, cand, candSheets, "back");
+        if (cb.missing > originBack.missing || cb.fitting < originBack.fitting) return false;
+      }
+      if (hadExplicitFront && noteCtx?.noteText && !feedNote(cg, cand, noteCtx.noteText, "front")) return false;
+      if (hadExplicitBack && noteCtx?.noteText && !feedNote(cg, cand, noteCtx.noteText, "back")) return false;
     }
     return true;
   };
@@ -1214,7 +1254,7 @@ export function leadingEdgeShift(s: PrintSettings, edge: "top" | "left" | "right
   if (!used.length) return null;
   const axis: "offsetX" | "offsetY" = edge === "top" ? "offsetY" : "offsetX";
   const dir = edge === "right" ? 1 : -1;
-  const { safe } = makeShiftEvaluator(base, g0, used, noteCtx);
+  const { safe } = makeShiftEvaluator(base, g0, used, { ...noteCtx, origin: noteCtx?.origin ?? s });
   const minSteps = Math.min(0, Math.round(roundTenth(dir * base[axis]) * 10));
   let bestVal: number | null = null;
   for (let step = minSteps; step <= 800; step++) {
@@ -1262,7 +1302,7 @@ export function trailingEdgeShift(
   const maxMagXSteps = Math.min(800, Math.max(0, Math.ceil(((g0.pageW - (gridW - 2 * base.bleed)) / 2 + 2) * 10)));
   const minDySteps = base.offsetY < 0 ? Math.round(roundTenth(base.offsetY) * 10) : 0;
   const maxDySteps = Math.min(800, Math.max(0, Math.ceil(((g0.pageH - (gridH - 2 * base.bleed)) / 2 + 2) * 10)));
-  const { safe } = makeShiftEvaluator(base, g0, used, opts);
+  const { safe } = makeShiftEvaluator(base, g0, used, { ...opts, origin: opts?.origin ?? s });
 
   const validAt = (magX: number, dy: number): PrintSettings | null => {
     const ox = magX === 0 ? 0 : roundTenth(dirX * magX);
@@ -1334,7 +1374,8 @@ export function trailingClearLandscapePreset(
     }
   }
   candidates.sort((a, b) => b[0] * b[1] - a[0] * a[1] || b[0] - a[0]);
-  const presetNotes: ShiftNoteContext | undefined = noteCtx?.cards ? { cards: noteCtx.cards, noteText: noteCtx.noteText } : noteCtx;
+  const origin = noteCtx?.origin ?? s;
+  const presetNotes: ShiftNoteContext = noteCtx?.cards ? { cards: noteCtx.cards, noteText: noteCtx.noteText, origin } : { ...noteCtx, origin };
   for (const [columns, rows] of candidates) {
     const base: PrintSettings = {
       ...customSilhouetteFromScm(probe),
@@ -1386,7 +1427,8 @@ export function leadingEdgePortraitPreset(s: PrintSettings, noteCtx?: ShiftNoteC
     }
   }
   candidates.sort((a, b) => b[0] * b[1] - a[0] * a[1] || b[0] - a[0]);
-  const presetNotes: ShiftNoteContext | undefined = noteCtx?.cards ? { cards: noteCtx.cards, noteText: noteCtx.noteText } : noteCtx;
+  const origin = noteCtx?.origin ?? s;
+  const presetNotes: ShiftNoteContext = noteCtx?.cards ? { cards: noteCtx.cards, noteText: noteCtx.noteText, origin } : { ...noteCtx, origin };
   for (const [columns, rows] of candidates) {
     const base: PrintSettings = {
       ...customSilhouetteFromScm(probe),

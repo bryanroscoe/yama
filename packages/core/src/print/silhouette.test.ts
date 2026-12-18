@@ -1485,6 +1485,30 @@ describe("a sheet turned over by hand", () => {
       expect(pages[8]!.ops.some((o) => o.op === "text" && o.text.startsWith("PAGE 10:"))).toBe(true);
       expect(pages[9]!.ops.some((o) => o.op === "text" && o.text.startsWith("PAGE 9:"))).toBe(true);
     }
+    // Presets carry the original layout's feed-note guarantees into candidate validation, rejecting presets that would lose existing notes.
+    expect(trailingClearLandscapePreset(multiSheetSettings, undefined, { cards: twentyCards })).toBeNull();
+    expect(leadingEdgePortraitPreset(multiSheetSettings, { cards: twentyCards })).toBeNull();
+
+    // Intermediate page-number digit widths (e.g. 200 cards = 50 sheets on 161 × 270 mm, where PAGE 100 misses at origin
+    // while 2-digit PAGE 10..98 fit) protect all 49 existing notes instead of dropping down to the 4 single-digit sheets.
+    const twoHundredCards = [{ id: "a", name: "A", count: 200, front: null }];
+    const intermediateSettings: PrintSettings = { ...multiSheetSettings, pageW: 161, pageH: 270 };
+    for (const candidate of [
+      trailingEdgeShift(intermediateSettings, { cards: twoHundredCards })!,
+      leadingEdgeShift(intermediateSettings, "right", { cards: twoHundredCards })!,
+    ]) {
+      expect(candidate).not.toBeNull();
+      const pages = sheetPages(
+        { v: 1, name: "TwoHundred", cards: twoHundredCards, back: { src: "mpc", id: "x".repeat(33), dpi: 1200 }, settings: candidate },
+        "duplex",
+        () => null,
+        undefined,
+        "2026-12-17",
+      );
+      expect(pages).toHaveLength(100);
+      const totalNotes = pages.filter((page) => page.ops.some((o) => o.op === "text" && o.text.startsWith("PAGE "))).length;
+      expect(totalNotes).toBe(49);
+    }
 
     // Existing non-SCM custom Silhouette Japanese layouts retain their 3.2 mm geometry (zero false mark collisions),
     // while SCM conversions preserve 1 mm (Japanese) and 3 mm (standard) via cornerRadius.
