@@ -711,8 +711,8 @@ export const MARK_WAIT_MS = 1500;
 
 /**
  * A read of the collector line for its finish mark alone: what it read, stopped after MARK_WAIT_MS,
- * or, when the reader hasn't answered half a second after that, the mark's shape alone (null
- * without one).
+ * or, when the reader hasn't answered half a second after that, what it had read by then and the
+ * mark's shape (null with neither): a crop already read keeps its proxy stamp (Codex re-check of #318).
  */
 async function readForMark(marker: ReturnType<typeof startFirstRead>): Promise<FirstRead | null> {
   const timer = setTimeout(() => marker.stop(), MARK_WAIT_MS);
@@ -720,9 +720,10 @@ async function readForMark(marker: ReturnType<typeof startFirstRead>): Promise<F
   const lateBy = new Promise<null>((resolve) => (late = setTimeout(() => resolve(null), MARK_WAIT_MS + 500)));
   try {
     const got = await Promise.race([marker.done, lateBy]);
-    // A reader that hasn't answered: the mark's shape, read before any crop, still counts.
-    const glyph = marker.glyph();
-    return got ?? (glyph ? { reads: [], quality: null, times: [], glyph } : null);
+    if (got) return got;
+    // A reader that hasn't answered: the crops it read before, and the mark's shape, still count.
+    const sofar = marker.sofar();
+    return sofar.reads.length > 0 || sofar.glyph ? sofar : null;
   } finally {
     clearTimeout(timer);
     clearTimeout(late);
@@ -742,7 +743,7 @@ const markDone = (m: MarkVotes, bare: number) => m.star + m.dot > 0 || m.bare >=
  */
 export const wantsMark = (p: Printing): boolean => p.finishes.includes("foil") && p.finishes.includes("nonfoil") && expectedOf(p).printsSet && !expectedOf(p).unknownLine;
 
-function startFirstRead(read: Shot, ocr: () => Promise<OcrEngine>, live: () => boolean): { done: Promise<FirstRead>; stop(): void; judge(by: Judge): void; glyph(): FinishMark | null | undefined } {
+function startFirstRead(read: Shot, ocr: () => Promise<OcrEngine>, live: () => boolean): { done: Promise<FirstRead>; stop(): void; judge(by: Judge): void; glyph(): FinishMark | null | undefined; sofar(): FirstRead } {
   let stopped = false;
   let ev: Judge | null = null;
   const out: FirstRead = { reads: [], quality: null, times: [] };
@@ -779,6 +780,7 @@ function startFirstRead(read: Shot, ocr: () => Promise<OcrEngine>, live: () => b
       ev = by;
     },
     glyph: () => out.glyph,
+    sofar: () => ({ ...out, reads: [...out.reads], times: [...out.times] }),
   };
 }
 

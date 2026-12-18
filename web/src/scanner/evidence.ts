@@ -329,8 +329,10 @@ export function lineSeen(reads: readonly string[], sets: readonly string[]): boo
       .toUpperCase()
       .split(/\n+/)
       .some((line) => {
-        const m = MARKED.exec(line);
-        return !!m && sets.some((s) => tokenMatch(m[1]!, s) > 0);
+        // Spaces read doubled count as one; the code must be as long as the set's, so a word in the
+        // rules ("WHENEVER": "WH" before "EN") isn't taken for a set code a letter off.
+        const m = MARKED.exec(line.replace(/[ \t]+/g, " "));
+        return !!m && sets.some((s) => m[1]!.length === s.length && tokenMatch(m[1]!, s) > 0);
       }),
   );
 }

@@ -96,9 +96,9 @@ export function readMarkGlyph(img: RgbaImage | Gray, opts: { setLength?: number 
     }
   }
   // Two rows (a card's line and one under it, or the other polarity's) that disagree: neither is said.
-  // A card's line beneath counts only with its own rarity and number above it (`lineAbove`), which a
-  // card on top hides; one under a cleared line whose own mark is unread isn't caught (the strip would
-  // have to run a whole collector block past the card's edge).
+  // A row counts only with a letter-sized blob above where it starts (`lineAbove`), which a card on
+  // top usually hides of the one beneath; but a mark under this card's own line, whose mark is unread,
+  // isn't caught: that line can stand for the one above it (docs/scanner.md, "Not done").
   if (seen.size > 1) return { ...best, mark: null, rows };
   return { ...best, rows };
 }

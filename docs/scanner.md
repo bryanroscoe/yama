@@ -278,7 +278,7 @@ The five where they disagree were each checked by eye: a dot every time, the tex
 
 **The collection.** Six copies whose strip shows a mark against the finish held, and one unsure (glare), were sent to Bryan to check; nothing was changed in his collection.
 
-Not done: how often the shape reads on a phone's live frames (`mark_by` in the timing records will say), strips with glare over the mark, and pre-2015 or promo lines without a mark. A strip cut so far past the card that it takes in a whole collector block of the card beneath, rarity line included, while this card's own mark is unreadable, would be read by the card beneath's mark; ruling out any mark below another collector-shaped row dropped 11 reads of the saved strips' own lines (rules text above the block can look like one), so it isn't done.
+Not done: how often the shape reads on a phone's live frames (`mark_by` in the timing records will say), strips with glare over the mark, and pre-2015 or promo lines without a mark. A strip cut past the card's edge far enough to take in the set code line of a card beneath, while this card's own mark is unreadable, would be read by the card beneath's mark (this card's line can pass for the line above it); ruling out any mark below another collector-shaped row dropped 11 reads of the saved strips' own lines (rules text above the block can look like one), so it isn't done.
 
 ## Scanner v2 (2026-12-10)
 
