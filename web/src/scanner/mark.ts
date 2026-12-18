@@ -26,6 +26,11 @@ export const MARK_SEARCH_WIDTH = 0.55;
 export const MARK_STRIP_MAX = 1600;
 /** The widest a star's top fifth runs, over its own width: a capital runs across its top. */
 export const STAR_TOP_SPAN = 0.65;
+/**
+ * A star's top fifth never runs its whole width in one row (blurred, at most 0.95 on the strips);
+ * a capital's top bar does, however thin.
+ */
+export const STAR_TOP_BAR = 0.98;
 /** Letters of the collector line, as shares of the strip's width (about 0.014 of it on a modern card). */
 const LETTER_MIN = 0.0055;
 const LETTER_MAX = 0.03;
@@ -58,6 +63,8 @@ export interface GlyphRead {
   /** Ink over its box, and its top fifth's width over its own (`topSpan`). */
   fill?: number;
   span?: number;
+  /** Its top fifth's widest row over its own width (`topSpan`): 1 for a capital's bar. */
+  bar?: number;
   /** Letters before and after it on the row. */
   before?: number;
   after?: number;
@@ -89,6 +96,9 @@ export function readMarkGlyph(img: RgbaImage | Gray, opts: { setLength?: number 
     }
   }
   // Two rows (a card's line and one under it, or the other polarity's) that disagree: neither is said.
+  // A card's line beneath counts only with its own rarity and number above it (`lineAbove`), which a
+  // card on top hides; one under a cleared line whose own mark is unread isn't caught (the strip would
+  // have to run a whole collector block past the card's edge).
   if (seen.size > 1) return { ...best, mark: null, rows };
   return { ...best, rows };
 }
@@ -346,12 +356,13 @@ function pickBetter(a: GlyphRead | null, b: GlyphRead, setLength: number): Glyph
 }
 
 /**
- * How wide its top fifth is, over its own width: a star comes to one point at the top, where a
- * capital (E, N, T, D, F, P, R, Z) runs across.
+ * How wide its top fifth is, over its own width, on average and at its widest row: a star comes to
+ * one point at the top, where a capital (E, N, T, D, F, P, R, Z) runs across, a thin bar included.
  */
-function topSpan(m: Blob, ink: Ink): number {
+function topSpan(m: Blob, ink: Ink): { mean: number; widest: number } {
   const rows = Math.max(1, Math.round(bh(m) / 5));
   let sum = 0;
+  let widest = 0;
   for (let y = m.y0; y < m.y0 + rows; y += 1) {
     let lo = Infinity;
     let hi = -Infinity;
@@ -360,9 +371,12 @@ function topSpan(m: Blob, ink: Ink): number {
       if (x < lo) lo = x;
       hi = x;
     }
-    if (hi >= lo) sum += hi - lo + 1;
+    if (hi >= lo) {
+      sum += hi - lo + 1;
+      widest = Math.max(widest, hi - lo + 1);
+    }
   }
-  return sum / rows / bw(m);
+  return { mean: sum / rows / bw(m), widest: widest / bw(m) };
 }
 
 /** A blob's shape against the letters either side of it: a star, a dot, or neither. */
@@ -374,8 +388,9 @@ function judge(m: Blob, prev: Blob, next: Blob, before: number, after: number, i
   const w = bw(m) / lineH;
   const cy = (cyOf(m) - top) / lineH;
   const fill = m.area / (bw(m) * bh(m));
-  const span = topSpan(m, ink);
-  const out = { h: round(h), w: round(w), cy: round(cy), fill: round(fill), span: round(span), before, after };
+  const tops = topSpan(m, ink);
+  const span = tops.mean;
+  const out = { h: round(h), w: round(w), cy: round(cy), fill: round(fill), span: round(span), bar: round(tops.widest), before, after };
   // Measured on 1,659 of Bryan's scan photos against the text reader's star and dot (scanner-lab/mark):
   // the dot stands 0.41 to 0.58 of the letters' height (median 0.47), filling 0.65 to 0.85 of its box;
   // the star 0.76 to 0.89 (median 0.84), filling 0.51 to 0.73. Between the two, neither is said.
@@ -388,7 +403,7 @@ function judge(m: Blob, prev: Blob, next: Blob, before: number, after: number, i
   // is a little wider than tall; a blurred dot smeared upright is narrower. Its top fifth spans at
   // most 0.61 of its width on the strips (median 0.21); every read there over 0.65 was a capital
   // (an E's top bar, the copyright line of an older card) or a promo's dot read with its neighbour.
-  if (h >= 0.66 && h <= 0.89 && w >= 0.62 && w <= 1.2 && w >= 0.95 * h && fill <= 0.8 && span <= STAR_TOP_SPAN && cy >= 0.4 && cy <= 0.6 && m.y1 < base + 0.02 * lineH) return { mark: "foil", ...out };
+  if (h >= 0.66 && h <= 0.89 && w >= 0.62 && w <= 1.2 && w >= 0.95 * h && fill <= 0.8 && span <= STAR_TOP_SPAN && tops.widest < STAR_TOP_BAR && cy >= 0.4 && cy <= 0.6 && m.y1 < base + 0.02 * lineH) return { mark: "foil", ...out };
   return { mark: null, ...out };
 }
 

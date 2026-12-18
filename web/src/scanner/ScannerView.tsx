@@ -69,7 +69,7 @@ import { cardHeight, distanceHint, tooCloseToFocus, tooFar, type FocusLens } fro
 import { createServerCatalog } from "./serverCatalog";
 import { availableEngines, createScannerOcr, ENGINE_LABEL, engineOrder, plannedEngine, type OcrChoice, type ScannerOcr } from "./ocrEngine";
 import { HeldRead, type HeldVerdict } from "./heldRead";
-import { BARE_AGAINST_WEAK, Evidence, expectedOf, finishMarks, lineFinish, markBy, markOf, progressLine, proofOf, weakOnly, type FinishMark, type MarkVotes } from "./evidence";
+import { BARE_AGAINST_WEAK, Evidence, expectedOf, finishMarks, lineFinish, lineSeen, markBy, markOf, progressLine, proofOf, weakOnly, type FinishMark, type MarkVotes } from "./evidence";
 import type { GlyphRead } from "./mark";
 import { artDecides, artHas, artLead, fuseTitle, LEAD_FLOOR, LEAD_FRAMES, LEAD_MARGIN, LeadRun, leads, needsTitle, PROXY_LEAD_FLOOR, titleRead, type Fused, type LockRule } from "./fuse";
 import { worthReading } from "./quality";
@@ -3292,9 +3292,9 @@ function ScannerScreen({
           // Done once a crop reads the mark either way, or reads the line cleanly without one as often
           // as can count (evidence.ts `lineFinish`): its number isn't needed, the printing is settled.
           const bare = weakOnly(f.foil) ? BARE_AGAINST_WEAK : 1;
-          // Or once the mark's shape was read on the strip (mark.ts) and one crop's text, which a
-          // proxy's stamp on the line is read from (cueOf below; Codex review of #318).
-          marker.judge({ frameDone: (reads, glyph) => (!!glyph?.mark && reads.length > 0) || markDone(finishMarks(reads, sets), bare), skipRight: true, maxLeft: weakOnly(f.foil) ? 3 : 2 });
+          // Or once the mark's shape was read on the strip (mark.ts) and the line it's on was read as
+          // text, which a proxy's stamp there is read from (cueOf below; Codex reviews of #318).
+          marker.judge({ frameDone: (reads, glyph) => (!!glyph?.mark && lineSeen(reads, sets)) || markDone(finishMarks(reads, sets), bare), skipRight: true, maxLeft: weakOnly(f.foil) ? 3 : 2 });
           const began = performance.now();
           const got = await readForMark(marker);
           if (!current()) return;
@@ -5251,9 +5251,9 @@ function ScannerScreen({
           const bare = weakOnly(f.foil) ? BARE_AGAINST_WEAK : 1;
           const checkProxy = allowProxyCheck && pathAt === "exact" && !proxyCueSeen;
           onlyCheck.judge({
-            // The mark's shape on the strip (mark.ts) and one crop's text (its proxy cues), unless the
-            // line is read for a stamp too.
-            frameDone: (reads, glyph) => (marker ? (!checkProxy && !!glyph?.mark && reads.length > 0) || markDone(finishMarks(reads, sets), bare) : proxyStamp(reads) !== null),
+            // The mark's shape on the strip (mark.ts) once its line was read as text (its proxy cues),
+            // unless the line is read for a stamp too.
+            frameDone: (reads, glyph) => (marker ? (!checkProxy && !!glyph?.mark && lineSeen(reads, sets)) || markDone(finishMarks(reads, sets), bare) : proxyStamp(reads) !== null),
             skipRight: marker ? (checkProxy ? (leftReads) => leftReads > 0 : true) : false,
             maxLeft: marker ? (weakOnly(f.foil) ? 3 : 2) : Infinity,
           });

@@ -318,6 +318,23 @@ export function finishMarks(reads: readonly string[], sets: readonly string[]): 
   return out;
 }
 
+/**
+ * Whether any read took in the line with one of `sets`' codes beside a language, the line a proxy's
+ * stamp is printed on: what a read for the mark alone must have read before it stops on the mark's
+ * shape (mark.ts), whatever the text made of the mark.
+ */
+export function lineSeen(reads: readonly string[], sets: readonly string[]): boolean {
+  return reads.some((read) =>
+    read
+      .toUpperCase()
+      .split(/\n+/)
+      .some((line) => {
+        const m = MARKED.exec(line);
+        return !!m && sets.some((s) => tokenMatch(m[1]!, s) > 0);
+      }),
+  );
+}
+
 /** Reads of a card's finish mark: stars, dots, and lines read cleanly with neither (`bare`). */
 export interface MarkVotes {
   star: number;

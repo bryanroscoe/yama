@@ -77,17 +77,17 @@ function block(s: Strip, mark: "star" | "dot" | "none" | "glued" | "E", opts: { 
   if (mark === "glued") star(s, afterSet + 10, mid);
   // No mark, and the language's E read short (16 px against 20), centred on the row: its top bar runs across.
   if (mark === "E") capitalE(s, afterSet + 8, mid - 8, 16);
-  else letter(s, lang, top2);
+  if (mark !== "E") letter(s, lang, top2);
   letter(s, lang + 18, top2);
   for (let i = 0; i < (opts.artist ?? 8); i += 1) letter(s, lang + 60 + i * 18, top2);
 }
 
-/** An E, `size` square, 3 px strokes. */
-function capitalE(s: Strip, x: number, top: number, size: number) {
+/** An E, `size` square, `stroke` px strokes. */
+function capitalE(s: Strip, x: number, top: number, size: number, stroke = 3) {
   for (let y = top; y < top + size; y += 1)
     for (let dx = 0; dx < size; dx += 1) {
-      const bar = y < top + 3 || y >= top + size - 3 || Math.abs(y - (top + size / 2)) < 1.5;
-      if (dx < 3 || bar) put(s, x + dx, y);
+      const bar = y < top + stroke || y >= top + size - stroke || Math.abs(y - (top + size / 2)) < stroke / 2;
+      if (dx < stroke || bar) put(s, x + dx, y);
     }
 }
 
@@ -155,6 +155,24 @@ describe("the finish mark by its shape", () => {
     const s = strip();
     block(s, "E");
     expect(readMarkGlyph(s.img).mark).toBeNull();
+    // Its top bar runs the whole width however thin: averaged over the top fifth, a 2 px bar didn't
+    // show (an 18 px E with 2 px strokes among 22 px capitals; Codex re-check of #318).
+    const W2 = W;
+    const thin = { img: { width: W2, height: H, data: new Uint8ClampedArray(W2 * H).fill(28) }, ink: 220, slant: 0 };
+    const cap = 22;
+    const lw = 15;
+    const step = lw + 4;
+    const box = (x: number, top: number) => letter(thin, x, top, cap, lw);
+    box(100, 160);
+    for (let i = 0; i < 4; i += 1) box(100 + lw + 2 + i * step, 160);
+    const top2 = 197;
+    for (let i = 0; i < 3; i += 1) box(100 + i * step, top2);
+    const after = 100 + 3 * step - 4;
+    capitalE(thin, after + 8, top2 + 2, 18, 2);
+    box(after + 34, top2);
+    for (let i = 0; i < 8; i += 1) box(after + 74 + i * step, top2);
+    const r = readMarkGlyph(thin.img);
+    expect(r.mark).toBeNull();
   });
 
   it("says nothing where two collector blocks disagree (a card's line and one under it)", () => {

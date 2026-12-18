@@ -30,6 +30,8 @@ const signet = (score: number) => ({ index: 4, id: "p-new", name: "Arcane Signet
 const state = vi.hoisted(() => ({
   printings: [] as unknown[],
   line: "",
+  /** Collector-line reads given before `line`, one per read (a crop that missed the line). */
+  lineSeq: [] as string[],
   /** The finish mark the shape reader (mark.ts) sees on every strip. */
   glyph: null as "foil" | "nonfoil" | null,
   /** Holds the text reader's reads back while set. */
@@ -176,7 +178,8 @@ vi.mock("./ocrEngine", async (original) => ({
     read: async (_img: unknown, o?: { mode?: string }) => {
       await state.ocrGate;
       if (o?.mode === "line" && state.title != null) return { text: state.title, confidence: 95 };
-      return { text: state.line, confidence: state.line ? 0.9 : 0 };
+      const text = state.lineSeq.length ? state.lineSeq.shift()! : state.line;
+      return { text, confidence: text ? 0.9 : 0 };
     },
     terminate: async () => undefined,
   }),
@@ -235,6 +238,7 @@ beforeEach(() => {
   state.printings = [printing("p-new", "eoc", "101", "2025-08-01"), printing("p-mid", "woc", "145", "2023-09-08"), printing("p-old", "c19", "236", "2019-08-23")];
   state.line = "";
   state.glyph = null;
+  state.lineSeq = [];
   state.ocrGate = null;
   state.timings.length = 0;
   state.samples.length = 0;
@@ -471,6 +475,12 @@ describe("single-printing proxy stamps on both sheet finish-mark and Card first 
 
   it("still reads the line for a NOT FOR SALE stamp when the mark's shape was read first (Codex review of #318)", async () => {
     state.glyph = "nonfoil";
+    await notForSaleOnSheet();
+  });
+
+  it("reads on to the stamp's line after a crop that read only the number, with the mark's shape read (Codex re-check of #318)", async () => {
+    state.glyph = "nonfoil";
+    state.lineSeq = ["C 0227"];
     await notForSaleOnSheet();
   });
 
