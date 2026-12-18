@@ -1498,10 +1498,20 @@ describe("a sheet turned over by hand", () => {
       backRotate: 0.05,
       feedNotes: false,
     };
+    const halfStepBoundary: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      page: "custom",
+      pageW: 163,
+      pageH: 242,
+      landscape: true,
+      flip: "hand",
+      backOffsetX: -3.5,
+    };
     const t0 = performance.now();
     expect(trailingClearLandscapePreset(multiSheetSettings, undefined, { cards: twentyCards })).toBeNull();
     expect(leadingEdgePortraitPreset(multiSheetSettings, { cards: twentyCards })).toBeNull();
     expect(trailingClearLandscapePreset(rotatedUnreachable)).not.toBeUndefined();
+    expect(trailingClearLandscapePreset(halfStepBoundary)).not.toBeUndefined();
     expect(performance.now() - t0).toBeLessThan(200);
 
     // Presets that repaginate a project onto FEWER sheets (e.g. Letter 4 × 1 = 5 sheets -> 3 × 2 = 4 sheets for 20 cards)

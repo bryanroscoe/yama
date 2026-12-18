@@ -1493,7 +1493,7 @@ export function leadingEdgeShift(s: PrintSettings, edge: "top" | "left" | "right
   const dir = edge === "right" ? 1 : -1;
   const origin = noteCtx?.origin ?? s;
   const { quickPass, safe, clampMovedBox } = makeShiftEvaluator(base, g0, used, { ...noteCtx, origin });
-  const minAdvanceSteps = noteCtx?.minAdvanceMm !== undefined ? Math.floor((noteCtx.minAdvanceMm - 1e-4) * 10) : -Infinity;
+  const minAdvanceSteps = noteCtx?.minAdvanceMm !== undefined ? Math.ceil((noteCtx.minAdvanceMm - 1e-6) * 10) : -Infinity;
   const minSteps = Math.max(minAdvanceSteps, Math.min(0, Math.round(roundTenth(dir * base[axis]) * 10)));
   let bestVal: number | null =
     origin === s && !fromScm && dir * base[axis] >= (noteCtx?.minAdvanceMm ?? -Infinity) - 1e-4 && safe(base, false, false) ? base[axis] : null;
@@ -1553,7 +1553,7 @@ export function trailingEdgeShift(
   const dirX = awayFrom === "left" ? 1 : -1;
   const gridW = g0.cols * g0.cellW + Math.max(0, g0.cols - 1) * base.gapX;
   const gridH = g0.rows * g0.cellH + Math.max(0, g0.rows - 1) * base.gapY;
-  const minAdvanceSteps = opts?.minAdvanceMm !== undefined ? Math.floor((opts.minAdvanceMm - 1e-4) * 10) : -Infinity;
+  const minAdvanceSteps = opts?.minAdvanceMm !== undefined ? Math.ceil((opts.minAdvanceMm - 1e-6) * 10) : -Infinity;
   const minMagXSteps = Math.max(minAdvanceSteps, Math.min(0, Math.round(roundTenth(dirX * base.offsetX) * 10)));
   const maxMagXSteps = Math.min(800, Math.max(0, Math.ceil(((g0.pageW - (gridW - 2 * base.bleed)) / 2 + 2) * 10)));
   const minDySteps = base.offsetY < 0 ? Math.round(roundTenth(base.offsetY) * 10) : 0;
