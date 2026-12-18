@@ -735,6 +735,7 @@ export function LayoutPanel({
   const rightShift = s.landscape ? leadingEdgeShift(s, "right") : null;
   const topShift = !s.landscape ? leadingEdgeShift(s, "top") : null;
   const portraitPreset = s.landscape && frontMargins && Math.max(frontMargins.left, frontMargins.right) < 25 ? leadingEdgePortraitPreset(s) : null;
+  const inheritedBackMarginGuides = s.guidesOnBacks && s.marginMarks && s.guides !== "lines";
   const cutSlots = cutSlotsFor(s, project);
   const sheets = project ? Math.max(1, paginate(project.cards, s, g).length) : 1;
   const widestNote = `PAGE ${2 * sheets}: ${feedWords(s)}`;
@@ -1041,9 +1042,14 @@ export function LayoutPanel({
             </div>
             <Num label="Turn the backs (clockwise)" value={s.backRotate} onChange={field("backRotate")} min={-3} max={3} step={0.05} unit="°" />
             <CheckRow
-              checked={s.backMarginGuides}
+              checked={inheritedBackMarginGuides || s.backMarginGuides}
+              disabled={inheritedBackMarginGuides}
               onChange={(e) => field("backMarginGuides")(e.target.checked)}
-              hint="Draws cut-line ticks in the white margin outside the black border on every back sheet without changing front guides."
+              hint={
+                inheritedBackMarginGuides
+                  ? "Already on from Sheet → Guides on backs too and Marks in the margin."
+                  : "Draws cut-line ticks in the white margin outside the black border on every back sheet without changing front guides."
+              }
             >
               Print cut guides outside the black border on backs
             </CheckRow>

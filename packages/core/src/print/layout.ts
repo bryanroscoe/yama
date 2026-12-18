@@ -1023,10 +1023,10 @@ export function leadingEdgeShift(s: PrintSettings, edge: "top" | "left" | "right
   const dir = edge === "right" ? 1 : -1;
   const axisEdges: ("top" | "bottom" | "left" | "right")[] = edge === "top" ? ["top", "bottom"] : ["left", "right"];
   const perpEdges: ("top" | "bottom" | "left" | "right")[] = edge === "top" ? ["left", "right"] : ["top", "bottom"];
-  const zeroCand: PrintSettings = { ...base, [axis]: 0 };
-  const gZero = grid(zeroCand);
-  const baseF = rawSheetMargins(gZero, zeroCand, used, "front");
-  const baseB = rawSheetMargins(gZero, zeroCand, used, "back");
+  // Measure perpendicular-edge floors from the original layout (before moving `axis`) so shifting
+  // never degrades perpendicular clearance below the lesser of 3.5 mm and what the user already had.
+  const baseF = rawSheetMargins(g0, base, used, "front");
+  const baseB = rawSheetMargins(g0, base, used, "back");
   const safe = (cand: PrintSettings): boolean => {
     const cg = grid(cand);
     if (cg.problem || cg.backProblem) return false;
@@ -1117,8 +1117,12 @@ export function leadingEdgePortraitPreset(s: PrintSettings): PrintSettings | nul
     };
     const shifted = leadingEdgeShift(base, "top");
     if (!shifted) continue;
-    const fm = rawSheetMargins(grid(shifted), shifted, undefined, "front");
-    if (fm && fm.bottom >= 40 && fm.bottom > fm.top + 10) return shifted;
+    const sg = grid(shifted);
+    const fm = rawSheetMargins(sg, shifted, undefined, "front");
+    const bm = rawSheetMargins(sg, shifted, undefined, "back");
+    if (!fm || !bm) continue;
+    const allClear = (["left", "right", "top", "bottom"] as const).every((k) => fm[k] >= 3.5 - 0.01 && bm[k] >= 3.5 - 0.01);
+    if (allClear && fm.bottom >= 40 && fm.bottom > fm.top + 10) return shifted;
   }
   return null;
 }

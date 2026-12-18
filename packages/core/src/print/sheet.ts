@@ -351,9 +351,11 @@ interface LabelCandidate {
 
 function pickLabelOp(candidates: LabelCandidate[], text: string, opts?: LabelFitOptions): PdfOp[] {
   if (!candidates.length) return [];
-  const tryAt = (c: LabelCandidate, full: string, size: number): PdfOp[] | null => {
+  const tryAt = (c: LabelCandidate, full: string, size: number, must?: string): PdfOp[] | null => {
     const fitted = fitLabel(full, size, c.span);
-    return fitted ? [c.make(fitted, size)] : null;
+    if (!fitted) return null;
+    if (must && !fitted.startsWith(must)) return null;
+    return [c.make(fitted, size)];
   };
   if (!opts?.mustFit) {
     for (const c of candidates) {
@@ -363,34 +365,39 @@ function pickLabelOp(candidates: LabelCandidate[], text: string, opts?: LabelFit
     return [];
   }
   const must = opts.mustFit;
-  // 1. Prefer the first margin that fits the full offset prefix untruncated at 7 pt.
+  // 1. Prefer the first margin where the entire label fits untruncated at 7 pt.
   for (const c of candidates) {
-    if (helveticaWidth(must, 7) <= c.span) {
-      const hit = tryAt(c, text, 7);
+    if (helveticaWidth(text, 7) <= c.span) {
+      const hit = tryAt(c, text, 7, must);
       if (hit) return hit;
     }
   }
-  // 2. Otherwise try the widest eligible margin at slightly smaller sizes down to 5.5 pt.
+  // 2. Next, prefer the first margin where the fitted label preserves `must` completely at 7 pt.
+  for (const c of candidates) {
+    const hit = tryAt(c, text, 7, must);
+    if (hit) return hit;
+  }
+  // 3. Otherwise try the widest eligible margin at slightly smaller sizes down to 5.5 pt.
   const widest = candidates.reduce((best, c) => (c.span > best.span ? c : best));
   for (const sz of [6.5, 6, 5.5]) {
-    if (helveticaWidth(must, sz) <= widest.span) {
-      const hit = tryAt(widest, text, sz);
-      if (hit) return hit;
-    }
+    const hit = tryAt(widest, text, sz, must);
+    if (hit) return hit;
   }
-  // 3. Fall back to compact offset wording before ever truncating active offsets.
+  // 4. Fall back to compact offset wording before ever truncating active offsets.
   if (opts.compactText && opts.compactMustFit) {
     for (const c of candidates) {
-      if (helveticaWidth(opts.compactMustFit, 7) <= c.span) {
-        const hit = tryAt(c, opts.compactText, 7);
+      if (helveticaWidth(opts.compactText, 7) <= c.span) {
+        const hit = tryAt(c, opts.compactText, 7, opts.compactMustFit);
         if (hit) return hit;
       }
     }
+    for (const c of candidates) {
+      const hit = tryAt(c, opts.compactText, 7, opts.compactMustFit);
+      if (hit) return hit;
+    }
     for (const sz of [6.5, 6, 5.5]) {
-      if (helveticaWidth(opts.compactMustFit, sz) <= widest.span) {
-        const hit = tryAt(widest, opts.compactText, sz);
-        if (hit) return hit;
-      }
+      const hit = tryAt(widest, opts.compactText, sz, opts.compactMustFit);
+      if (hit) return hit;
     }
   }
   return tryAt(widest, opts.compactText ?? text, 5.5) ?? tryAt(widest, text, 7) ?? [];
@@ -440,6 +447,36 @@ export function labelOps(
   }
   if (eligible(right, g.pageH - 2 * from)) {
     candidates.push({ span: g.pageH - 2 * from, make: (t, sz) => ({ op: "text", x: pt(g.pageW - at(right, sz)) + sz / 3, y: pt(from), size: sz, text: t, color, up: true, ...fixed }) });
+  }
+  // If the feed note occupies a deep margin (e.g. a shifted sheet whose only deep margin is the
+  // bottom) and has clean space between the cards and `noteBox`, offer it as a fallback band so
+  // sheet labels and active offsets are never dropped while staying clear of both cards and note.
+  if (avoid && noteBox) {
+    const h7 = hOf(7);
+    const minBand = h7 + 2.5;
+    if (avoid === "bottom" && g.pageW - 2 * from > 20) {
+      const cardsBottom = g.pageH - bottom;
+      const hi = Math.min(noteBox.y - 1.2, g.pageH - PRINTER_EDGE - h7 / 2);
+      const lo = cardsBottom + 1.2;
+      if (hi - lo >= minBand) {
+        const midY = (lo + hi) / 2;
+        candidates.push({ span: g.pageW - 2 * from, make: (t, sz) => ({ op: "text", x: pt(from), y: pt(g.pageH - midY) - sz / 3, size: sz, text: t, color, ...fixed }) });
+      }
+    } else if (avoid === "top" && g.pageW - 2 * from > 20) {
+      const lo = Math.max(noteBox.y + noteBox.h + 1.2, PRINTER_EDGE + h7 / 2);
+      const hi = top - 1.2;
+      if (hi - lo >= minBand) {
+        const midY = (lo + hi) / 2;
+        candidates.push({ span: g.pageW - 2 * from, make: (t, sz) => ({ op: "text", x: pt(from), y: pt(g.pageH - midY) - sz / 3, size: sz, text: t, color, ...fixed }) });
+      }
+    } else if (avoid === "left" && g.pageH - 2 * from > 20) {
+      const lo = Math.max(noteBox.x + noteBox.w + 1.2, PRINTER_EDGE + h7 / 2);
+      const hi = left - 1.2;
+      if (hi - lo >= minBand) {
+        const midX = (lo + hi) / 2;
+        candidates.push({ span: g.pageH - 2 * from, make: (t, sz) => ({ op: "text", x: pt(midX) + sz / 3, y: pt(from), size: sz, text: t, color, up: true, ...fixed }) });
+      }
+    }
   }
   return pickLabelOp(candidates, text, fitOpts);
 }

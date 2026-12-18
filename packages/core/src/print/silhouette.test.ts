@@ -975,6 +975,50 @@ describe("a sheet turned over by hand", () => {
     expect(longArmLabel).toContain("1.00°");
     expect(longArmLabel).toContain("-5.00");
 
+    // Ellipsis reservation never chops the end of required offsets on A4 landscape 3x2 (and preserves sheet info on the wider margin).
+    const a4Land3x2: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      page: "a4",
+      pageW: PAGE_SIZES.a4.w,
+      pageH: PAGE_SIZES.a4.h,
+      landscape: true,
+      columns: 3,
+      rows: 2,
+      registration: "silhouette",
+      registrationInset: 10,
+      registrationLength: 10,
+      flip: "long",
+      backRotate: 1,
+      backOffsetX: 0.5,
+      backOffsetY: 2,
+      offsetX: 1,
+      offsetY: -5,
+      cutShiftX: 0.5,
+      cutShiftY: -0.25,
+    };
+    const [, a4LandBack] = sheetPages(
+      { v: 1, name: "Deck", cards: [{ id: "a", name: "A", count: 6, front: null }], back: { src: "mpc", id: "x".repeat(33), dpi: 1200 }, settings: a4Land3x2 },
+      "duplex",
+      () => null,
+      undefined,
+      "2026-12-17",
+    );
+    const a4LandLabel = a4LandBack!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((t) => t.text).join(" ");
+    expect(a4LandLabel).toContain(sheetOffsetsWords(a4Land3x2, "back"));
+    expect(a4LandLabel).toContain("sheet 1 of 1");
+
+    // Ordinary A4 moved to top edge shares the deep bottom margin with the feed note without dropping offsets or overlapping.
+    const a4DefaultTop = leadingEdgeShift({ ...DEFAULT_SETTINGS, page: "a4", pageW: PAGE_SIZES.a4.w, pageH: PAGE_SIZES.a4.h, flip: "long" }, "top")!;
+    expect(a4DefaultTop).not.toBeNull();
+    const a4Proj = { v: 1 as const, name: "A4 Deck", cards: [{ id: "a", name: "A", count: 9, front: null }], back: { src: "mpc" as const, id: "x".repeat(33), dpi: 1200 }, settings: a4DefaultTop };
+    const [, a4Back] = sheetPages(a4Proj, "duplex", () => null, undefined, "2026-12-17");
+    const a4Chrome = sheetChrome(a4Proj, paginate(a4Proj.cards, a4DefaultTop)[0]!, "back", { sheet: 0, total: 1, mode: "duplex", frontPage: 1, made: "2026-12-17" });
+    expect(a4Chrome.labelBox).toBeDefined();
+    expect(a4Chrome.noteBox).toBeDefined();
+    expect(a4Chrome.labelBox!.y + a4Chrome.labelBox!.h).toBeLessThanOrEqual(a4Chrome.noteBox!.y + 1.05);
+    const a4BackTexts = a4Back!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((t) => t.text);
+    expect(a4BackTexts.some((t) => t.includes(sheetOffsetsWords(a4DefaultTop, "back")))).toBe(true);
+
     // Calibration back sheet records both grid and cut offsets alongside back alignment.
     const [, calBack] = calibrationPages(portrait, "2026-12-17");
     const calBackTexts = calBack!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((t) => t.text).join(" ");
@@ -1103,6 +1147,40 @@ describe("a sheet turned over by hand", () => {
     expect(borderlessPreset.scmBorderless).toBe(false);
     expect(studio3Problem(borderlessPreset)).toBeNull();
     expect(layoutWarnings(grid(borderlessPreset), borderlessPreset)).toEqual([]);
+
+    // Perpendicular back clearance is validated against the original layout (never degraded by comparing against offset 0).
+    const rotatedExisting: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      landscape: false,
+      columns: 3,
+      rows: 2,
+      registration: "none",
+      flip: "long",
+      offsetY: 40,
+      backRotate: 2,
+      backOffsetX: 3,
+      backOuterBleed: 2,
+    };
+    const origBackRight = sheetMargins(grid(rotatedExisting), rotatedExisting, undefined, "back")!.right;
+    expect(origBackRight).toBeGreaterThanOrEqual(3.5);
+    const rotatedShifted = leadingEdgeShift(rotatedExisting, "top");
+    if (rotatedShifted) {
+      const shiftedBack = sheetMargins(grid(rotatedShifted), rotatedShifted, undefined, "back")!;
+      expect(shiftedBack.right).toBeGreaterThanOrEqual(3.5);
+      expect(shiftedBack.left).toBeGreaterThanOrEqual(3.5);
+      expect(shiftedBack.top).toBeGreaterThanOrEqual(3.5);
+      expect(shiftedBack.bottom).toBeGreaterThanOrEqual(3.5);
+    }
+
+    // Portrait preset enforces >= 3.5 mm clearance on ALL four front & back edges (rejecting e.g. A4 3x2/2x2 with huge backOffsetX clipping right edge).
+    const a4HugeBackX = leadingEdgePortraitPreset({ ...DEFAULT_SETTINGS, page: "a4", pageW: PAGE_SIZES.a4.w, pageH: PAGE_SIZES.a4.h, landscape: true, registration: "none", backOffsetX: 5.5, backOuterBleed: 2 });
+    if (a4HugeBackX) {
+      const bm = sheetMargins(grid(a4HugeBackX), a4HugeBackX, undefined, "back")!;
+      expect(bm.left).toBeGreaterThanOrEqual(3.5);
+      expect(bm.right).toBeGreaterThanOrEqual(3.5);
+      expect(bm.top).toBeGreaterThanOrEqual(3.5);
+      expect(bm.bottom).toBeGreaterThanOrEqual(3.5);
+    }
 
     // Standard A4 SCM skips uncuttable 3x2 (cards outside 10 mm cut border) and picks validated Portrait 2x2.
     const a4Scm = on("a4", "standard", { flip: "long" });

@@ -663,6 +663,22 @@ describe("the print builder", () => {
     await act(async () => layoutSheet.click());
     expect(host.textContent).toContain("Back margins:");
     expect(host.textContent).toContain("Switch flip to long edge under Backs");
+
+    // Enabling Sheet -> Marks in the margin + Guides on backs too marks the Backs outer-margin checkbox as inherited/disabled.
+    const marginCheck = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Marks in the margin"),
+    )!;
+    const guidesOnBacksCheck = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Guides on backs too"),
+    )!;
+    await act(async () => marginCheck.click());
+    await act(async () => guidesOnBacksCheck.click());
+    await act(async () => layoutBacks.click());
+    const inheritedCheck = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Print cut guides outside the black border on backs"),
+    )!;
+    expect(inheritedCheck.checked).toBe(true);
+    expect(inheritedCheck.disabled).toBe(true);
   });
 });
 
