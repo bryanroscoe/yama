@@ -449,10 +449,13 @@ export function labelOps(
   const leadAlign = side === "front" && turnedToPortrait(g, s);
   const tailClear = TRAILING_EDGE_ZONE_MM + 0.4;
   const hRight = g.pageW - from;
-  const hLeft = leadAlign && hRight - tailClear > 20 ? Math.max(from, tailClear) : from;
+  const hLeft = leadAlign ? Math.max(from, tailClear) : from;
   const hSpan = hRight - hLeft;
   const hx = (t: string, sz: number) => (leadAlign ? Math.max(hLeft, hRight - helveticaWidth(t, sz)) : hLeft);
+  const lx = (sz: number) => (leadAlign ? Math.max(at(left, sz), tailClear + hOf(sz)) : at(left, sz));
   const eligible = (depth: number, span: number) => depth >= LABEL_ROOM && at(depth, 7) + hOf(7) / 2 <= depth - 0.5 && span > 20;
+  const leftEligible = eligible(left, g.pageH - 2 * from) && (!leadAlign || lx(7) + hOf(7) / 2 <= left - 0.5);
+  const rightEligible = eligible(right, g.pageH - 2 * from) && (!leadAlign || g.pageW - at(right, 7) - hOf(7) >= tailClear);
   const candidates: LabelCandidate[] = [];
   const pushBottom = () => {
     if (avoid !== "bottom" && eligible(bottom, hSpan)) {
@@ -464,19 +467,27 @@ export function labelOps(
       candidates.push({ span: hSpan, make: (t, sz) => ({ op: "text", x: pt(hx(t, sz)), y: pt(g.pageH - at(top, sz)) - sz / 3, size: sz, text: t, color, ...fixed }) });
     }
   };
+  const pushLeft = () => {
+    if (avoid !== "left" && leftEligible) {
+      candidates.push({ span: g.pageH - 2 * from, make: (t, sz) => ({ op: "text", x: pt(lx(sz)) + sz / 3, y: pt(from), size: sz, text: t, color, up: true, ...fixed }) });
+    }
+  };
+  const pushRight = () => {
+    if (rightEligible) {
+      candidates.push({ span: g.pageH - 2 * from, make: (t, sz) => ({ op: "text", x: pt(g.pageW - at(right, sz)) + sz / 3, y: pt(from), size: sz, text: t, color, up: true, ...fixed }) });
+    }
+  };
   // When cards are shifted downward on the front (`top` noticeably deeper than `bottom`), prefer
   // the open top margin over squeezing text into the narrowed bottom margin near mark/cut-test lines.
   const preferTop = side === "front" && top > bottom + 2;
   if (preferTop) pushTop();
   else pushBottom();
-  if (avoid !== "left" && eligible(left, g.pageH - 2 * from)) {
-    candidates.push({ span: g.pageH - 2 * from, make: (t, sz) => ({ op: "text", x: pt(at(left, sz)) + sz / 3, y: pt(from), size: sz, text: t, color, up: true, ...fixed }) });
-  }
+  if (leadAlign) pushRight();
+  else pushLeft();
   if (preferTop) pushBottom();
   else pushTop();
-  if (eligible(right, g.pageH - 2 * from)) {
-    candidates.push({ span: g.pageH - 2 * from, make: (t, sz) => ({ op: "text", x: pt(g.pageW - at(right, sz)) + sz / 3, y: pt(from), size: sz, text: t, color, up: true, ...fixed }) });
-  }
+  if (leadAlign) pushLeft();
+  else pushRight();
   // If the feed note occupies a deep margin (e.g. a shifted sheet whose only deep margin is the
   // bottom) and has clean space between the cards and `noteBox`, offer it as a fallback band so
   // sheet labels and active offsets are never dropped while staying clear of both cards and note.
@@ -499,7 +510,7 @@ export function labelOps(
         candidates.push({ span: hSpan, make: (t, sz) => ({ op: "text", x: pt(hx(t, sz)), y: pt(g.pageH - midY) - sz / 3, size: sz, text: t, color, ...fixed }) });
       }
     } else if (avoid === "left" && g.pageH - 2 * from > 20) {
-      const lo = Math.max(noteBox.x + noteBox.w + 1.2, PRINTER_EDGE + h7 / 2);
+      const lo = Math.max(noteBox.x + noteBox.w + 1.2, PRINTER_EDGE + h7 / 2, leadAlign ? tailClear + h7 : 0);
       const hi = left - 1.2;
       if (hi - lo >= minBand) {
         const midX = (lo + hi) / 2;
@@ -540,18 +551,19 @@ function scmLabelOps(g: Grid, s: PrintSettings, text: string, note?: Rect, fitOp
   const leadAlign = turnedToPortrait(g, s);
   const tailClear = TRAILING_EDGE_ZONE_MM + 0.4;
   const hRight = g.pageW - run;
-  const hLeft = leadAlign && hRight - tailClear > 20 ? Math.max(run, tailClear) : run;
+  const hLeft = leadAlign ? Math.max(run, tailClear) : run;
   const hSpan = hRight - hLeft;
   const hx = (t: string, sz: number) => (leadAlign ? Math.max(hLeft, hRight - helveticaWidth(t, sz)) : hLeft);
+  const lx = (sz: number) => (leadAlign ? Math.max(at(left, sz), tailClear + hOf(sz)) : at(left, sz));
   const sides = [
-    { room: top, span: hSpan, strip: { x: hLeft, y: at(top, 7) - h7, w: hSpan, h: 2 * h7 }, make: (t: string, sz: number): PdfOp => ({ op: "text", x: pt(hx(t, sz)), y: pt(g.pageH - at(top, sz)) - sz / 3, size: sz, text: t, color }) },
-    { room: bottom, span: hSpan, strip: { x: hLeft, y: g.pageH - at(bottom, 7) - h7, w: hSpan, h: 2 * h7 }, make: (t: string, sz: number): PdfOp => ({ op: "text", x: pt(hx(t, sz)), y: pt(at(bottom, sz)) - sz / 3, size: sz, text: t, color }) },
-    { room: right, span: g.pageH - 2 * run, strip: { x: g.pageW - at(right, 7) - h7, y: run, w: 2 * h7, h: g.pageH - 2 * run }, make: (t: string, sz: number): PdfOp => ({ op: "text", x: pt(g.pageW - at(right, sz)) + sz / 3, y: pt(run), size: sz, text: t, color, up: true }) },
-    { room: left, span: g.pageH - 2 * run, strip: { x: at(left, 7) - h7, y: run, w: 2 * h7, h: g.pageH - 2 * run }, make: (t: string, sz: number): PdfOp => ({ op: "text", x: pt(at(left, sz)) + sz / 3, y: pt(run), size: sz, text: t, color, up: true }) },
+    { ok: true, room: top, atDepth: at(top, 7), span: hSpan, strip: { x: hLeft, y: at(top, 7) - h7, w: hSpan, h: 2 * h7 }, make: (t: string, sz: number): PdfOp => ({ op: "text", x: pt(hx(t, sz)), y: pt(g.pageH - at(top, sz)) - sz / 3, size: sz, text: t, color }) },
+    { ok: true, room: bottom, atDepth: at(bottom, 7), span: hSpan, strip: { x: hLeft, y: g.pageH - at(bottom, 7) - h7, w: hSpan, h: 2 * h7 }, make: (t: string, sz: number): PdfOp => ({ op: "text", x: pt(hx(t, sz)), y: pt(at(bottom, sz)) - sz / 3, size: sz, text: t, color }) },
+    { ok: !leadAlign || g.pageW - at(right, 7) - h7 >= tailClear, room: right, atDepth: at(right, 7), span: g.pageH - 2 * run, strip: { x: g.pageW - at(right, 7) - h7, y: run, w: 2 * h7, h: g.pageH - 2 * run }, make: (t: string, sz: number): PdfOp => ({ op: "text", x: pt(g.pageW - at(right, sz)) + sz / 3, y: pt(run), size: sz, text: t, color, up: true }) },
+    { ok: true, room: left, atDepth: lx(7), span: g.pageH - 2 * run, strip: { x: lx(7) - h7, y: run, w: 2 * h7, h: g.pageH - 2 * run }, make: (t: string, sz: number): PdfOp => ({ op: "text", x: pt(lx(sz)) + sz / 3, y: pt(run), size: sz, text: t, color, up: true }) },
   ];
   const candidates: LabelCandidate[] = [];
   for (const m of sides) {
-    if (m.room < LABEL_ROOM || at(m.room, 7) + h7 / 2 > m.room - 0.5 || m.span <= 20) continue;
+    if (!m.ok || m.room < LABEL_ROOM || m.atDepth + h7 / 2 > m.room - 0.5 || m.span <= 20) continue;
     if (bands.some((b) => overlapsRect(m.strip, b)) || (note && overlapsRect(m.strip, note))) continue;
     candidates.push({ span: m.span, make: m.make });
   }

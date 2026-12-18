@@ -1116,33 +1116,36 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[]) {
     bottom: (baseB ? Math.min(minEdge, baseB.bottom) : minEdge) - 0.01,
   };
 
+  // Conservative floating-point slack on O(1) linear pruning so IEEE-754 rounding never rejects a
+  // boundary point that full `rawSheetMargins` / `cutBorderProblem` accepts.
+  const pruneEps = 1e-5;
   const quickPass = (ox: number, oy: number, movedX: boolean, movedY: boolean): boolean => {
     if (cutInset > 0) {
-      const lim = cutInset - 0.02;
+      const lim = cutInset - 0.02 - pruneEps;
       if (trimBox0.x0 + ox < lim || trimBox0.x1 + ox > g0.pageW - lim) return false;
       if (trimBox0.y0 + oy < lim || trimBox0.y1 + oy > g0.pageH - lim) return false;
       if (trimBox0.x0 + ox - base.cutShiftX < lim || trimBox0.x1 + ox - base.cutShiftX > g0.pageW - lim) return false;
       if (trimBox0.y0 + oy - base.cutShiftY < lim || trimBox0.y1 + oy - base.cutShiftY > g0.pageH - lim) return false;
     }
-    const flx = movedX ? fFloorMoved : fFloorKept.left;
-    const frx = movedX ? fFloorMoved : fFloorKept.right;
-    const fty = movedY ? fFloorMoved : fFloorKept.top;
-    const fby = movedY ? fFloorMoved : fFloorKept.bottom;
+    const flx = (movedX ? fFloorMoved : fFloorKept.left) - pruneEps;
+    const frx = (movedX ? fFloorMoved : fFloorKept.right) - pruneEps;
+    const fty = (movedY ? fFloorMoved : fFloorKept.top) - pruneEps;
+    const fby = (movedY ? fFloorMoved : fFloorKept.bottom) - pruneEps;
     if (fm0.left + ox < flx || fm0.right - ox < frx || fm0.top + oy < fty || fm0.bottom - oy < fby) return false;
 
     const dbx = g0.mirrorColumns ? -ox : ox;
     const dby = g0.mirrorColumns ? oy : -oy;
     const rdx = dbx * cosB - dby * sinB;
     const rdy = dbx * sinB + dby * cosB;
-    const blx = movedX ? fFloorMoved : bFloorKept.left;
-    const brx = movedX ? fFloorMoved : bFloorKept.right;
-    const bty = movedY ? fFloorMoved : bFloorKept.top;
-    const bby = movedY ? fFloorMoved : bFloorKept.bottom;
+    const blx = (movedX ? fFloorMoved : bFloorKept.left) - pruneEps;
+    const brx = (movedX ? fFloorMoved : bFloorKept.right) - pruneEps;
+    const bty = (movedY ? fFloorMoved : bFloorKept.top) - pruneEps;
+    const bby = (movedY ? fFloorMoved : bFloorKept.bottom) - pruneEps;
     if (bm0.left + rdx < blx || bm0.right - rdx < brx || bm0.top + rdy < bty || bm0.bottom - rdy < bby) return false;
     return true;
   };
 
-  const safe = (cand: PrintSettings, movedX: boolean, movedY: boolean, preserveNote: boolean): boolean => {
+  const safe = (cand: PrintSettings, movedX: boolean, movedY: boolean): boolean => {
     if (!quickPass(cand.offsetX, cand.offsetY, movedX, movedY)) return false;
     const cg = grid(cand);
     if (cg.problem || cg.backProblem) return false;
@@ -1163,23 +1166,23 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[]) {
     if (layoutWarnings(cg, cand).length > 0) return false;
     const { pageW, pageH, trims } = sheetTrims(cand, used);
     if (cutBorderProblem(pageW, pageH, cutTrims(trims, cand), cand)) return false;
-    if (preserveNote && (movedX || movedY)) {
+    if (movedX || movedY) {
       if (hadFrontNote && !feedNote(cg, cand, undefined, "front")) return false;
       if (hadBackNote && !feedNote(cg, cand, undefined, "back")) return false;
     }
     return true;
   };
 
-  return { safe, hasNotes: hadFrontNote || hadBackNote };
+  return { safe };
 }
 
 /**
  * Shift the card grid as close to a leading paper edge (`"top"`, `"left"`, or `"right"`) as safely
  * fits (evaluated at exact 0.1 mm steps across the full range) without crossing Silhouette
- * registration marks, cut borders, or the printer's unprintable 3.5 mm margin on either fronts or
- * rotated backs (including outer back bleed). Any SCM layout (bordered or borderless) is converted
- * to validated custom Silhouette marks at 10 mm inset so moving off-centre never invalidates an
- * SCM template. Returns `null` if no safe shift exists.
+ * registration marks, cut borders, existing turn-over feed notes, or the printer's unprintable
+ * 3.5 mm margin on either fronts or rotated backs (including outer back bleed). Any SCM layout
+ * (bordered or borderless) is converted to validated custom Silhouette marks at 10 mm inset so
+ * moving off-centre never invalidates an SCM template. Returns `null` if no safe shift exists.
  */
 export function leadingEdgeShift(s: PrintSettings, edge: "top" | "left" | "right"): PrintSettings | null {
   const fromScm = s.registration === "scm";
@@ -1191,29 +1194,21 @@ export function leadingEdgeShift(s: PrintSettings, edge: "top" | "left" | "right
   if (!used.length) return null;
   const axis: "offsetX" | "offsetY" = edge === "top" ? "offsetY" : "offsetX";
   const dir = edge === "right" ? 1 : -1;
-  const { safe, hasNotes } = makeShiftEvaluator(base, g0, used);
-  const search1d = (preserveNote: boolean): number | null => {
-    let bestMag: number | null = null;
-    for (let step = 0; step <= 800; step++) {
-      const mag = step / 10;
-      const val = step === 0 ? 0 : roundTenth(dir * mag);
-      const movedX = axis === "offsetX" && Math.abs(val - base.offsetX) > 1e-6;
-      const movedY = axis === "offsetY" && Math.abs(val - base.offsetY) > 1e-6;
-      if (safe({ ...base, [axis]: val }, axis === "offsetX" || movedX, axis === "offsetY" || movedY, preserveNote)) {
-        bestMag = mag;
-      }
+  const { safe } = makeShiftEvaluator(base, g0, used);
+  const minSteps = Math.min(0, Math.round(roundTenth(dir * base[axis]) * 10));
+  let bestVal: number | null = null;
+  for (let step = minSteps; step <= 800; step++) {
+    const mag = step / 10;
+    const val = step === 0 ? 0 : roundTenth(dir * mag);
+    const movedX = axis === "offsetX" && Math.abs(val - base.offsetX) > 1e-6;
+    const movedY = axis === "offsetY" && Math.abs(val - base.offsetY) > 1e-6;
+    if (safe({ ...base, [axis]: val }, movedX, movedY)) {
+      bestVal = val;
     }
-    return bestMag;
-  };
-  let bestMag = hasNotes ? search1d(true) : null;
-  if (bestMag === null || (bestMag === 0 && base[axis] === 0)) {
-    const fallback = search1d(false);
-    if (bestMag === null || (fallback !== null && fallback > 0 && bestMag === 0)) bestMag = fallback;
   }
-  if (bestMag === null) return null;
-  const bestVal = bestMag === 0 ? 0 : roundTenth(dir * bestMag);
-  // Don't convert a centered SCM layout to custom Silhouette if no actual shift was possible.
-  if (fromScm && bestVal === 0) return null;
+  if (bestVal === null) return null;
+  // Don't convert an SCM layout to custom Silhouette if no actual shift was possible.
+  if (fromScm && Math.abs(bestVal - base[axis]) <= 1e-6) return null;
   return { ...base, [axis]: bestVal };
 }
 
@@ -1243,49 +1238,40 @@ export function trailingEdgeShift(
   const dirX = awayFrom === "left" ? 1 : -1;
   const gridW = g0.cols * g0.cellW + Math.max(0, g0.cols - 1) * base.gapX;
   const gridH = g0.rows * g0.cellH + Math.max(0, g0.rows - 1) * base.gapY;
+  const minMagXSteps = Math.min(0, Math.round(roundTenth(dirX * base.offsetX) * 10));
   const maxMagXSteps = Math.min(800, Math.max(0, Math.ceil(((g0.pageW - (gridW - 2 * base.bleed)) / 2 + 2) * 10)));
+  const minDySteps = base.offsetY < 0 ? Math.round(roundTenth(base.offsetY) * 10) : 0;
   const maxDySteps = Math.min(800, Math.max(0, Math.ceil(((g0.pageH - (gridH - 2 * base.bleed)) / 2 + 2) * 10)));
-  const { safe, hasNotes } = makeShiftEvaluator(base, g0, used);
+  const { safe } = makeShiftEvaluator(base, g0, used);
 
-  const validAt = (magX: number, dy: number, preserveNote: boolean): PrintSettings | null => {
+  const validAt = (magX: number, dy: number): PrintSettings | null => {
     const ox = magX === 0 ? 0 : roundTenth(dirX * magX);
-    const oy = roundTenth(dy);
+    const oy = dy === 0 ? 0 : roundTenth(dy);
     const cand: PrintSettings = { ...base, offsetX: ox, offsetY: oy };
     const movedX = Math.abs(ox - base.offsetX) > 1e-6;
     const movedY = Math.abs(oy - base.offsetY) > 1e-6;
-    return safe(cand, movedX, movedY, preserveNote) ? cand : null;
+    return safe(cand, movedX, movedY) ? cand : null;
   };
 
-  const yCandidates: number[] = [];
-  if (base.offsetY < 0) yCandidates.push(roundTenth(base.offsetY));
-  for (let yStep = 0; yStep <= maxDySteps; yStep++) yCandidates.push(yStep / 10);
-
-  const search = (preserveNote: boolean): { magX: number; dy: number; settings: PrintSettings } | null => {
-    let best: { magX: number; dy: number; settings: PrintSettings } | null = null;
-    for (const dy of yCandidates) {
-      for (let xStep = maxMagXSteps; xStep >= 0; xStep--) {
-        const magX = xStep / 10;
-        if (best && magX < best.magX - 1e-6) break;
-        const hit = validAt(magX, dy, preserveNote);
-        if (!hit) continue;
-        if (!best || magX > best.magX + 1e-6 || (Math.abs(magX - best.magX) <= 1e-6 && dy > best.dy + 1e-6)) {
-          best = { magX, dy, settings: hit };
-        }
-        break;
+  let best: { magX: number; dy: number; settings: PrintSettings } | null = null;
+  for (let yStep = minDySteps; yStep <= maxDySteps; yStep++) {
+    const dy = yStep === 0 ? 0 : roundTenth(yStep / 10);
+    for (let xStep = maxMagXSteps; xStep >= minMagXSteps; xStep--) {
+      const magX = xStep / 10;
+      if (best && magX < best.magX - 1e-6) break;
+      const hit = validAt(magX, dy);
+      if (!hit) continue;
+      if (!best || magX > best.magX + 1e-6 || (Math.abs(magX - best.magX) <= 1e-6 && dy > best.dy + 1e-6)) {
+        best = { magX, dy, settings: hit };
       }
-    }
-    return best;
-  };
-
-  let best = hasNotes ? search(true) : null;
-  if (!best || (best.settings.offsetX === base.offsetX && best.settings.offsetY === base.offsetY && best.magX === 0 && best.dy === 0)) {
-    const fallback = search(false);
-    if (!best || (fallback && (fallback.magX > 0 || fallback.dy > 0) && best.magX === 0 && best.dy === 0)) {
-      best = fallback;
+      break;
     }
   }
+
   if (!best) return null;
-  if (fromScm && best.settings.offsetX === 0 && best.settings.offsetY === 0) return null;
+  if (fromScm && Math.abs(best.settings.offsetX - base.offsetX) <= 1e-6 && Math.abs(best.settings.offsetY - base.offsetY) <= 1e-6) {
+    return null;
+  }
   return best.settings;
 }
 

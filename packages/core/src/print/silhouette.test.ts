@@ -1376,5 +1376,79 @@ describe("a sheet turned over by hand", () => {
     if (smallLabel && !smallLabel.up && !smallLabel.down) {
       expect((smallLabel.x * 25.4) / 72).toBeGreaterThanOrEqual(37);
     }
+
+    // IEEE-754 pruning boundary (backOffsetX: 7.51 -> right margin ~3.49 mm at ox = 1.8) is never rejected prematurely.
+    const boundaryPrune = on("letter", "standard", { flip: "hand", backOffsetX: 7.51 });
+    const pruned2d = trailingEdgeShift(boundaryPrune)!;
+    expect(pruned2d).not.toBeNull();
+    expect(pruned2d.offsetX).toBeCloseTo(1.8, 1);
+    const pruned1d = leadingEdgeShift({ ...customSilhouetteFromScm(boundaryPrune), offsetY: 4.5 }, "right")!;
+    expect(pruned1d).not.toBeNull();
+    expect(pruned1d.offsetX).toBeCloseTo(1.8, 1);
+
+    // Never abandons existing turn-over feed-note preservation when no note-preserving shift fits.
+    const noteBlocked = on("letter", "standard", { flip: "hand", backOffsetX: -4.5, backOffsetY: 13.2 });
+    expect(feedNote(grid(noteBlocked), noteBlocked, undefined, "back")).not.toBeNull();
+    const resBlocked2d = trailingEdgeShift(noteBlocked);
+    if (resBlocked2d) {
+      expect(feedNote(grid(resBlocked2d), resBlocked2d, undefined, "back")).not.toBeNull();
+    }
+    const noteBlocked1d = on("letter", "standard", { flip: "hand", backOffsetX: -4.5 });
+    const resBlocked1d = leadingEdgeShift(noteBlocked1d, "right");
+    if (resBlocked1d) {
+      expect(feedNote(grid(resBlocked1d), resBlocked1d, undefined, "back")).not.toBeNull();
+    } else {
+      expect(resBlocked1d).toBeNull();
+    }
+
+    // Enumerates intermediate negative Y tenths (e.g. offsetY: -2 reaches (-0.2) to unlock ox = 2.8).
+    const negStart: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      landscape: true,
+      columns: 4,
+      rows: 2,
+      bleed: 0.625,
+      gapY: 20,
+      offsetY: -2,
+      registration: "none",
+      flip: "hand",
+      backRotate: 1,
+      backOffsetY: 1.1,
+    };
+    const negShifted = trailingEdgeShift(negStart)!;
+    expect(negShifted).not.toBeNull();
+    expect(negShifted.offsetX).toBeCloseTo(2.8, 1);
+    expect(negShifted.offsetY).toBeGreaterThan(-2);
+    expect(feedNote(grid(negShifted), negShifted, undefined, "front")).not.toBeNull();
+    expect(feedNote(grid(negShifted), negShifted, undefined, "back")).not.toBeNull();
+
+    // Narrow 94 × 95 mm custom landscape sheet never drops the 38.1 mm trailing reservation on front labels.
+    const narrowSheet: PrintSettings = {
+      ...DEFAULT_SETTINGS,
+      page: "custom",
+      pageW: 94,
+      pageH: 95,
+      landscape: true,
+      card: "custom",
+      cardW: 60,
+      cardH: 60,
+      columns: 1,
+      rows: 1,
+      registration: "silhouette",
+      scmClearCorners: true,
+      flip: "hand",
+    };
+    const [narrowFront] = sheetPages(
+      { v: 1, name: longTitle, cards: [{ id: "a", name: "A", count: 1, front: null }], back: null, settings: narrowSheet },
+      "fronts",
+      () => null,
+      undefined,
+      "2026-12-17",
+    );
+    for (const op of narrowFront!.ops) {
+      if (op.op === "text" && op.text.includes("X")) {
+        expect((op.x * 25.4) / 72).toBeGreaterThan(TRAILING_EDGE_ZONE_MM);
+      }
+    }
   });
 });
