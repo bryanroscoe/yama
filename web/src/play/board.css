@@ -5726,6 +5726,7 @@ button.portrait:hover {
   padding: 0;
   list-style: none;
   display: grid;
+  grid-auto-rows: max-content;
   gap: 10px;
   max-height: 340px;
   overflow: auto;
@@ -5809,6 +5810,7 @@ button.portrait:hover {
   overflow: auto;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  grid-auto-rows: max-content;
   gap: 14px 16px;
   align-content: start;
   scrollbar-width: thin;

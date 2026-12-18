@@ -63,6 +63,7 @@
 
 .tt-deck-list {
   display: grid;
+  grid-auto-rows: max-content;
   gap: 0.4rem;
   max-height: 240px;
   overflow: auto;
@@ -601,6 +602,7 @@
   background: var(--surface, #15171a);
   padding: 0.45rem 0.65rem;
   display: grid;
+  grid-auto-rows: max-content;
   gap: 0.45rem;
   max-height: 36dvh;
   overflow-y: auto;
@@ -634,6 +636,7 @@
   overflow: auto;
   padding: 0.75rem;
   display: grid;
+  grid-auto-rows: max-content;
   gap: 0.85rem;
   align-content: start;
 }
@@ -703,6 +706,7 @@
 
 .tt-log-list {
   display: grid;
+  grid-auto-rows: max-content;
   gap: 0.3rem;
   max-height: 165px;
   overflow: auto;
