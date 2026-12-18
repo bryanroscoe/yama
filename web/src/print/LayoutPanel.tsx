@@ -720,9 +720,9 @@ export function LayoutPanel({
   const [ownTab, setOwnTab] = useState<LayoutTab>(initialTab);
   const tab = tabProp ?? ownTab;
   const setTab = onTabChange ?? setOwnTab;
-  const g = grid(s);
-  const frontMargins = sheetMargins(g, s, undefined, "front");
-  const backMargins = sheetMargins(g, s, undefined, "back");
+  const g = useMemo(() => grid(s), [s]);
+  const frontMargins = useMemo(() => sheetMargins(g, s, undefined, "front"), [g, s]);
+  const backMargins = useMemo(() => sheetMargins(g, s, undefined, "back"), [g, s]);
   const marginsDiffer =
     !!frontMargins &&
     !!backMargins &&

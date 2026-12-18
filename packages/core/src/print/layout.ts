@@ -1335,9 +1335,151 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteC
     return true;
   };
 
-  const impossible =
-    originS !== base && ((frontNoteBounds !== null && !frontNoteBounds.length) || (backNoteBounds !== null && !backNoteBounds.length));
-  return { quickPass, safe, impossible };
+  const clampMovedBox = (
+    oxLo0: number,
+    oxHi0: number,
+    oyLo0: number,
+    oyHi0: number,
+  ): { oxLo: number; oxHi: number; oyLo: number; oyHi: number } | null => {
+    let oxLo = oxLo0;
+    let oxHi = oxHi0;
+    let oyLo = oyLo0;
+    let oyHi = oyHi0;
+    if (cutInset > 0) {
+      const lim = cutInset - 0.02 - pruneEps;
+      oxLo = Math.max(oxLo, lim - trimBox0.x0, lim + base.cutShiftX - trimBox0.x0);
+      oxHi = Math.min(oxHi, g0.pageW - lim - trimBox0.x1, g0.pageW - lim + base.cutShiftX - trimBox0.x1);
+      oyLo = Math.max(oyLo, lim - trimBox0.y0, lim + base.cutShiftY - trimBox0.y0);
+      oyHi = Math.min(oyHi, g0.pageH - lim - trimBox0.y1, g0.pageH - lim + base.cutShiftY - trimBox0.y1);
+    }
+    oxLo = Math.max(oxLo, Math.min(fFloorMoved, fFloorKept.left) - pruneEps - fm0.left);
+    oxHi = Math.min(oxHi, fm0.right - (Math.min(fFloorMoved, fFloorKept.right) - pruneEps));
+    oyLo = Math.max(oyLo, Math.min(fFloorMoved, fFloorKept.top) - pruneEps - fm0.top);
+    oyHi = Math.min(oyHi, fm0.bottom - (Math.min(fFloorMoved, fFloorKept.bottom) - pruneEps));
+    if (oxLo > oxHi + pruneEps || oyLo > oyHi + pruneEps) return null;
+
+    if (base.backRotate === 0) {
+      const blFloor = Math.min(fFloorMoved, bFloorKept.left) - pruneEps;
+      const brFloor = Math.min(fFloorMoved, bFloorKept.right) - pruneEps;
+      const btFloor = Math.min(fFloorMoved, bFloorKept.top) - pruneEps;
+      const bbFloor = Math.min(fFloorMoved, bFloorKept.bottom) - pruneEps;
+      if (g0.mirrorColumns) {
+        oxLo = Math.max(oxLo, brFloor - bm0.right);
+        oxHi = Math.min(oxHi, bm0.left - blFloor);
+        oyLo = Math.max(oyLo, btFloor - bm0.top);
+        oyHi = Math.min(oyHi, bm0.bottom - bbFloor);
+      } else {
+        oxLo = Math.max(oxLo, blFloor - bm0.left);
+        oxHi = Math.min(oxHi, bm0.right - brFloor);
+        oyLo = Math.max(oyLo, bbFloor - bm0.bottom);
+        oyHi = Math.min(oyHi, bm0.top - btFloor);
+      }
+      if (oxLo > oxHi + pruneEps || oyLo > oyHi + pruneEps) return null;
+    }
+
+    if (frontNoteBounds !== null) {
+      if (!frontNoteBounds.length) return null;
+      let uOxLo = Infinity;
+      let uOxHi = -Infinity;
+      let uOyLo = Infinity;
+      let uOyHi = -Infinity;
+      for (const b of frontNoteBounds) {
+        const bOxLo = b.edge === "left" ? Math.max(oxLo, b.min - fnm0.left) : oxLo;
+        const bOxHi = b.edge === "left" ? Math.min(oxHi, b.max - fnm0.left) : oxHi;
+        const bOyLo = b.edge === "top" ? Math.max(oyLo, b.min - fnm0.top) : b.edge === "bottom" ? Math.max(oyLo, fnm0.bottom - b.max) : oyLo;
+        const bOyHi = b.edge === "top" ? Math.min(oyHi, b.max - fnm0.top) : b.edge === "bottom" ? Math.min(oyHi, fnm0.bottom - b.min) : oyHi;
+        if (bOxLo <= bOxHi + pruneEps && bOyLo <= bOyHi + pruneEps) {
+          uOxLo = Math.min(uOxLo, bOxLo);
+          uOxHi = Math.max(uOxHi, bOxHi);
+          uOyLo = Math.min(uOyLo, bOyLo);
+          uOyHi = Math.max(uOyHi, bOyHi);
+        }
+      }
+      if (uOxLo > uOxHi + pruneEps || uOyLo > uOyHi + pruneEps) return null;
+      oxLo = uOxLo;
+      oxHi = uOxHi;
+      oyLo = uOyLo;
+      oyHi = uOyHi;
+    }
+
+    if (backNoteBounds !== null) {
+      if (!backNoteBounds.length) return null;
+      if (base.backRotate === 0) {
+        let uOxLo = Infinity;
+        let uOxHi = -Infinity;
+        let uOyLo = Infinity;
+        let uOyHi = -Infinity;
+        for (const b of backNoteBounds) {
+          let bOxLo = oxLo;
+          let bOxHi = oxHi;
+          let bOyLo = oyLo;
+          let bOyHi = oyHi;
+          if (b.edge === "left") {
+            if (g0.mirrorColumns) {
+              bOxLo = Math.max(oxLo, bnm0.left - b.max);
+              bOxHi = Math.min(oxHi, bnm0.left - b.min);
+            } else {
+              bOxLo = Math.max(oxLo, b.min - bnm0.left);
+              bOxHi = Math.min(oxHi, b.max - bnm0.left);
+            }
+          } else if (b.edge === "top") {
+            if (g0.mirrorColumns) {
+              bOyLo = Math.max(oyLo, b.min - bnm0.top);
+              bOyHi = Math.min(oyHi, b.max - bnm0.top);
+            } else {
+              bOyLo = Math.max(oyLo, bnm0.top - b.max);
+              bOyHi = Math.min(oyHi, bnm0.top - b.min);
+            }
+          } else {
+            if (g0.mirrorColumns) {
+              bOyLo = Math.max(oyLo, bnm0.bottom - b.max);
+              bOyHi = Math.min(oyHi, bnm0.bottom - b.min);
+            } else {
+              bOyLo = Math.max(oyLo, b.min - bnm0.bottom);
+              bOyHi = Math.min(oyHi, b.max - bnm0.bottom);
+            }
+          }
+          if (bOxLo <= bOxHi + pruneEps && bOyLo <= bOyHi + pruneEps) {
+            uOxLo = Math.min(uOxLo, bOxLo);
+            uOxHi = Math.max(uOxHi, bOxHi);
+            uOyLo = Math.min(uOyLo, bOyLo);
+            uOyHi = Math.max(uOyHi, bOyHi);
+          }
+        }
+        if (uOxLo > uOxHi + pruneEps || uOyLo > uOyHi + pruneEps) return null;
+        oxLo = uOxLo;
+        oxHi = uOxHi;
+        oyLo = uOyLo;
+        oyHi = uOyHi;
+      } else {
+        const corners: [number, number][] = [
+          [oxLo, oyLo],
+          [oxLo, oyHi],
+          [oxHi, oyLo],
+          [oxHi, oyHi],
+        ];
+        const anyBackFits = backNoteBounds.some((b) => {
+          let lo = Infinity;
+          let hi = -Infinity;
+          for (const [cx, cy] of corners) {
+            const dbx = g0.mirrorColumns ? -cx : cx;
+            const dby = g0.mirrorColumns ? cy : -cy;
+            const rdx = dbx * cosB - dby * sinB;
+            const rdy = dbx * sinB + dby * cosB;
+            const m = b.edge === "left" ? bnm0.left + rdx : b.edge === "top" ? bnm0.top + rdy : bnm0.bottom - rdy;
+            if (m < lo) lo = m;
+            if (m > hi) hi = m;
+          }
+          return hi >= b.min - pruneEps && lo <= b.max + pruneEps;
+        });
+        if (!anyBackFits) return null;
+      }
+    }
+
+    return { oxLo, oxHi, oyLo, oyHi };
+  };
+
+  return { quickPass, safe, clampMovedBox };
 }
 
 /**
@@ -1358,20 +1500,32 @@ export function leadingEdgeShift(s: PrintSettings, edge: "top" | "left" | "right
   if (!used.length) return null;
   const axis: "offsetX" | "offsetY" = edge === "top" ? "offsetY" : "offsetX";
   const dir = edge === "right" ? 1 : -1;
-  const { quickPass, safe, impossible } = makeShiftEvaluator(base, g0, used, { ...noteCtx, origin: noteCtx?.origin ?? s });
-  if (impossible) return null;
+  const origin = noteCtx?.origin ?? s;
+  const { quickPass, safe, clampMovedBox } = makeShiftEvaluator(base, g0, used, { ...noteCtx, origin });
   const minSteps = Math.min(0, Math.round(roundTenth(dir * base[axis]) * 10));
-  let bestVal: number | null = null;
-  for (let step = minSteps; step <= 800; step++) {
-    const mag = step / 10;
-    const val = step === 0 ? 0 : roundTenth(dir * mag);
-    const ox = axis === "offsetX" ? val : base.offsetX;
-    const oy = axis === "offsetY" ? val : base.offsetY;
-    const movedX = axis === "offsetX" && Math.abs(val - base.offsetX) > 1e-6;
-    const movedY = axis === "offsetY" && Math.abs(val - base.offsetY) > 1e-6;
-    if (!quickPass(ox, oy, movedX, movedY)) continue;
-    if (safe({ ...base, [axis]: val }, movedX, movedY)) {
-      bestVal = val;
+  let bestVal: number | null = origin === s && !fromScm && safe(base, false, false) ? base[axis] : null;
+  const rawLo = dir === 1 ? minSteps / 10 : -80;
+  const rawHi = dir === 1 ? 80 : -minSteps / 10;
+  const box =
+    axis === "offsetX"
+      ? clampMovedBox(rawLo, rawHi, base.offsetY, base.offsetY)
+      : clampMovedBox(base.offsetX, base.offsetX, rawLo, rawHi);
+  if (box) {
+    const cLo = axis === "offsetX" ? box.oxLo : box.oyLo;
+    const cHi = axis === "offsetX" ? box.oxHi : box.oyHi;
+    const stepLo = Math.max(minSteps, Math.floor(((dir === 1 ? cLo : -cHi) - 1e-4) * 10));
+    const stepHi = Math.min(800, Math.ceil(((dir === 1 ? cHi : -cLo) + 1e-4) * 10));
+    for (let step = stepLo; step <= stepHi; step++) {
+      const mag = step / 10;
+      const val = step === 0 ? 0 : roundTenth(dir * mag);
+      const ox = axis === "offsetX" ? val : base.offsetX;
+      const oy = axis === "offsetY" ? val : base.offsetY;
+      const movedX = axis === "offsetX" && Math.abs(val - base.offsetX) > 1e-6;
+      const movedY = axis === "offsetY" && Math.abs(val - base.offsetY) > 1e-6;
+      if (!quickPass(ox, oy, movedX, movedY)) continue;
+      if (safe({ ...base, [axis]: val }, movedX, movedY)) {
+        if (bestVal === null || dir * val > dir * bestVal + 1e-6) bestVal = val;
+      }
     }
   }
   if (bestVal === null) return null;
@@ -1410,8 +1564,8 @@ export function trailingEdgeShift(
   const maxMagXSteps = Math.min(800, Math.max(0, Math.ceil(((g0.pageW - (gridW - 2 * base.bleed)) / 2 + 2) * 10)));
   const minDySteps = base.offsetY < 0 ? Math.round(roundTenth(base.offsetY) * 10) : 0;
   const maxDySteps = Math.min(800, Math.max(0, Math.ceil(((g0.pageH - (gridH - 2 * base.bleed)) / 2 + 2) * 10)));
-  const { quickPass, safe, impossible } = makeShiftEvaluator(base, g0, used, { ...opts, origin: opts?.origin ?? s });
-  if (impossible) return null;
+  const origin = opts?.origin ?? s;
+  const { quickPass, safe, clampMovedBox } = makeShiftEvaluator(base, g0, used, { ...opts, origin });
 
   const validAt = (magX: number, dy: number): PrintSettings | null => {
     const ox = magX === 0 ? 0 : roundTenth(dirX * magX);
@@ -1424,17 +1578,29 @@ export function trailingEdgeShift(
   };
 
   let best: { magX: number; dy: number; settings: PrintSettings } | null = null;
-  for (let yStep = minDySteps; yStep <= maxDySteps; yStep++) {
-    const dy = yStep === 0 ? 0 : roundTenth(yStep / 10);
-    for (let xStep = maxMagXSteps; xStep >= minMagXSteps; xStep--) {
-      const magX = xStep / 10;
-      if (best && magX < best.magX - 1e-6) break;
-      const hit = validAt(magX, dy);
-      if (!hit) continue;
-      if (!best || magX > best.magX + 1e-6 || (Math.abs(magX - best.magX) <= 1e-6 && dy > best.dy + 1e-6)) {
-        best = { magX, dy, settings: hit };
+  if (origin === s && !fromScm && safe(base, false, false)) {
+    best = { magX: base.offsetX === 0 ? 0 : dirX * base.offsetX, dy: base.offsetY, settings: base };
+  }
+  const rawOxLo = dirX === 1 ? minMagXSteps / 10 : -maxMagXSteps / 10;
+  const rawOxHi = dirX === 1 ? maxMagXSteps / 10 : -minMagXSteps / 10;
+  const box = clampMovedBox(rawOxLo, rawOxHi, minDySteps / 10, maxDySteps / 10);
+  if (box) {
+    const xStepLo = Math.max(minMagXSteps, Math.floor(((dirX === 1 ? box.oxLo : -box.oxHi) - 1e-4) * 10));
+    const xStepHi = Math.min(maxMagXSteps, Math.ceil(((dirX === 1 ? box.oxHi : -box.oxLo) + 1e-4) * 10));
+    const yStepLo = Math.max(minDySteps, Math.floor((box.oyLo - 1e-4) * 10));
+    const yStepHi = Math.min(maxDySteps, Math.ceil((box.oyHi + 1e-4) * 10));
+    for (let yStep = yStepLo; yStep <= yStepHi; yStep++) {
+      const dy = yStep === 0 ? 0 : roundTenth(yStep / 10);
+      for (let xStep = xStepHi; xStep >= xStepLo; xStep--) {
+        const magX = xStep / 10;
+        if (best && magX < best.magX - 1e-6) break;
+        const hit = validAt(magX, dy);
+        if (!hit) continue;
+        if (!best || magX > best.magX + 1e-6 || (Math.abs(magX - best.magX) <= 1e-6 && dy > best.dy + 1e-6)) {
+          best = { magX, dy, settings: hit };
+        }
+        break;
       }
-      break;
     }
   }
 
