@@ -922,3 +922,31 @@ async fn games_added_long_after_a_routed_run_finished_get_ten_minutes_too() {
     drop(conn);
     assert!(return_stalled(&pool).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn an_idle_poll_writes_only_when_seen_is_stale_or_work_appears() {
+    let (pool, worker, experiment) = fixture().await;
+    let id = new_id();
+    assert!(claim(&pool, &worker, offer(&id)).await.unwrap().is_none());
+    let seen = |pool: SqlitePool, id: String| async move {
+        sqlx::query_scalar::<_, i64>("SELECT seen FROM lab_worker_instances WHERE id=?").bind(id).fetch_one(&pool).await.unwrap()
+    };
+    let clock = chrono::Utc::now().timestamp();
+    sqlx::query("UPDATE lab_worker_instances SET seen=? WHERE id=?").bind(clock - 5).bind(&id).execute(&pool).await.unwrap();
+    assert!(claim(&pool, &worker, offer(&id)).await.unwrap().is_none());
+    assert_eq!(seen(pool.clone(), id.clone()).await, clock - 5, "a fresh, unchanged idle poll writes nothing");
+
+    sqlx::query("UPDATE lab_worker_instances SET seen=? WHERE id=?").bind(clock - SEEN_REFRESH_SECONDS).bind(&id).execute(&pool).await.unwrap();
+    assert!(claim(&pool, &worker, offer(&id)).await.unwrap().is_none());
+    assert!(seen(pool.clone(), id.clone()).await >= clock, "a stale seen is refreshed");
+
+    let mut not_ready = offer(&id);
+    not_ready.ready = false;
+    assert!(claim(&pool, &worker, not_ready).await.unwrap().is_none());
+    let ready: bool = sqlx::query_scalar("SELECT ready FROM lab_worker_instances WHERE id=?").bind(&id).fetch_one(&pool).await.unwrap();
+    assert!(!ready, "a change in readiness is written at once");
+
+    assert!(claim(&pool, &worker, offer(&id)).await.unwrap().is_none());
+    create(&pool, &worker.owner, &execution(&experiment)).await.unwrap();
+    assert!(claim(&pool, &worker, offer(&id)).await.unwrap().is_some(), "new work is leased on the next poll");
+}
