@@ -680,6 +680,45 @@ describe("the print builder", () => {
     expect(inheritedCheck.checked).toBe(true);
     expect(inheritedCheck.disabled).toBe(true);
   });
+
+  it("shows trailing-edge 1.5-inch clearance, shifts away from trailing and down, and converts 3-mark SCM cleanly on manual Move right/down", async () => {
+    const handDoc = {
+      cards: [{ id: "a", name: "Sol Ring", count: 8, front: { src: "mpc", id: SOL, source: "Chilli", dpi: 1200 } }],
+      back: { src: "mpc", id: BACK },
+      settings: { page: "letter", card: "standard", landscape: true, columns: 4, rows: 2, bleed: 0.625, registration: "scm", flip: "hand" },
+    };
+    const base = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string; json?: { version?: number } }) =>
+      path === "/api/print/projects/p1" && !init?.method ? { ...project, doc: handDoc } : base(path, init),
+    );
+    await show("/print/p1");
+    await settled(() => expect(host.querySelector(".pp-name")).not.toBeNull());
+
+    // Reports exact trailing-edge margin and how far it sits inside the last 1.5 inches (38.1 mm).
+    expect(host.textContent).toContain("Trailing edge (left): 11.2 mm (0.44 in) — 26.9 mm inside the last 1.5 in.");
+
+    // Typing a manual offset on 3-mark SCM converts cleanly to custom Silhouette with zero SCM template warning.
+    const moveDownInput = [...host.querySelectorAll<HTMLInputElement>('input[type="number"]')].find((el) =>
+      el.closest("label")?.textContent?.includes("Move down"),
+    )!;
+    const setNum = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    await act(async () => {
+      setNum.call(moveDownInput, "4");
+      moveDownInput.dispatchEvent(new Event("input", { bubbles: true }));
+      moveDownInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(host.textContent).not.toContain("Its template has");
+    expect(host.querySelector(".pp-guides")?.textContent).toContain("Grid right 0.00 mm, down 4.00 mm");
+
+    // One-click 2D Shift away from trailing & down moves both right and down without warnings.
+    await act(async () => button("Shift away from trailing & down").click());
+    expect(host.querySelector(".pp-guides")?.textContent).toMatch(/Grid right 1\.80 mm, down 6\.[5-9]0 mm/);
+
+    // Landscape 3 x 2 trailing-clear preset keeps landscape + hand flip while clearing the last 1.5 in.
+    await act(async () => button("Landscape 3 × 2 clear of trailing 1.5 in").click());
+    expect(host.textContent).toContain("clears the last 1.5 in (38.1 mm).");
+    expect(host.textContent).toContain("3 × 2: 6 cards a sheet");
+  });
 });
 
 describe("the other print pages", () => {

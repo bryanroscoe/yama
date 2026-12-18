@@ -427,24 +427,46 @@ export function labelOps(
   const top = Math.min(...cells.map((c) => c.y));
   const right = g.pageW - Math.max(...cells.map((c) => c.x + c.w));
   const color: [number, number, number] = [0.45, 0.45, 0.45];
-  // Clear of the registration marks' corners.
-  const from = s.registration === "none" ? 8 : s.registration === "scm" ? scmReach(s) + 3 : s.registrationInset + activeRegistrationLength(s) + 3;
+  // Clear of the registration marks' corners (and on custom Silhouette fronts with cleared corners,
+  // clear of the corner-clearing squares so label text never enters the optical scan zone).
+  const baseFrom = s.registration === "none" ? 8 : s.registration === "scm" ? scmReach(s) + 3 : s.registrationInset + activeRegistrationLength(s) + 3;
+  const clearZone =
+    side === "front" && s.registration === "silhouette" && s.scmClearCorners
+      ? Math.min(Math.max(SCM_CLEAR_ZONE, s.registrationInset + activeRegistrationLength(s) + 2), g.pageW / 2, g.pageH / 2) + 2
+      : 0;
+  const from = clearZone > baseFrom && Math.max(g.pageW, g.pageH) - 2 * clearZone > 40 ? clearZone : baseFrom;
   const hOf = (sz: number) => (sz * 25.4) / 72;
   // Halfway across the margin, pushed inward past PRINTER_EDGE so bordered printers never clip the label.
   const at = (depth: number, sz: number) => Math.max(depth / 2, PRINTER_EDGE + hOf(sz) / 2);
   // Keep back margin labels square to the physical paper even when `backRotate` turns the card backs.
   const fixed = side === "back" && s.backRotate !== 0 ? { unrotated: true as const } : {};
+  // On hand-flipped landscape fronts (`turnedToPortrait`), layout x = 0 is the physical trailing
+  // end of Page 1 (with the ■ and └ marks): anchor horizontal labels toward the leading end so
+  // margin text stays clear of both the trailing 1.5-inch roller zone and the left-side marks.
+  const leadAlign = side === "front" && turnedToPortrait(g, s);
+  const hx = (t: string, sz: number) => (leadAlign ? Math.max(from, g.pageW - from - helveticaWidth(t, sz)) : from);
   const eligible = (depth: number, span: number) => depth >= LABEL_ROOM && at(depth, 7) + hOf(7) / 2 <= depth - 0.5 && span > 20;
   const candidates: LabelCandidate[] = [];
-  if (avoid !== "bottom" && eligible(bottom, g.pageW - 2 * from)) {
-    candidates.push({ span: g.pageW - 2 * from, make: (t, sz) => ({ op: "text", x: pt(from), y: pt(at(bottom, sz)) - sz / 3, size: sz, text: t, color, ...fixed }) });
-  }
+  const pushBottom = () => {
+    if (avoid !== "bottom" && eligible(bottom, g.pageW - 2 * from)) {
+      candidates.push({ span: g.pageW - 2 * from, make: (t, sz) => ({ op: "text", x: pt(hx(t, sz)), y: pt(at(bottom, sz)) - sz / 3, size: sz, text: t, color, ...fixed }) });
+    }
+  };
+  const pushTop = () => {
+    if (avoid !== "top" && eligible(top, g.pageW - 2 * from)) {
+      candidates.push({ span: g.pageW - 2 * from, make: (t, sz) => ({ op: "text", x: pt(hx(t, sz)), y: pt(g.pageH - at(top, sz)) - sz / 3, size: sz, text: t, color, ...fixed }) });
+    }
+  };
+  // When cards are shifted downward on the front (`top` noticeably deeper than `bottom`), prefer
+  // the open top margin over squeezing text into the narrowed bottom margin near mark/cut-test lines.
+  const preferTop = side === "front" && top > bottom + 2;
+  if (preferTop) pushTop();
+  else pushBottom();
   if (avoid !== "left" && eligible(left, g.pageH - 2 * from)) {
     candidates.push({ span: g.pageH - 2 * from, make: (t, sz) => ({ op: "text", x: pt(at(left, sz)) + sz / 3, y: pt(from), size: sz, text: t, color, up: true, ...fixed }) });
   }
-  if (avoid !== "top" && eligible(top, g.pageW - 2 * from)) {
-    candidates.push({ span: g.pageW - 2 * from, make: (t, sz) => ({ op: "text", x: pt(from), y: pt(g.pageH - at(top, sz)) - sz / 3, size: sz, text: t, color, ...fixed }) });
-  }
+  if (preferTop) pushBottom();
+  else pushTop();
   if (eligible(right, g.pageH - 2 * from)) {
     candidates.push({ span: g.pageH - 2 * from, make: (t, sz) => ({ op: "text", x: pt(g.pageW - at(right, sz)) + sz / 3, y: pt(from), size: sz, text: t, color, up: true, ...fixed }) });
   }
@@ -508,9 +530,11 @@ function scmLabelOps(g: Grid, s: PrintSettings, text: string, note?: Rect, fitOp
   const h7 = hOf(7);
   // Each margin: its depth, and the strip the label would take (pushed inward past PRINTER_EDGE).
   const at = (depth: number, sz: number) => Math.max(depth / 2, PRINTER_EDGE + hOf(sz) / 2);
+  const leadAlign = turnedToPortrait(g, s);
+  const hx = (t: string, sz: number) => (leadAlign ? Math.max(run, g.pageW - run - helveticaWidth(t, sz)) : run);
   const sides = [
-    { room: top, span: g.pageW - 2 * run, strip: { x: run, y: at(top, 7) - h7, w: g.pageW - 2 * run, h: 2 * h7 }, make: (t: string, sz: number): PdfOp => ({ op: "text", x: pt(run), y: pt(g.pageH - at(top, sz)) - sz / 3, size: sz, text: t, color }) },
-    { room: bottom, span: g.pageW - 2 * run, strip: { x: run, y: g.pageH - at(bottom, 7) - h7, w: g.pageW - 2 * run, h: 2 * h7 }, make: (t: string, sz: number): PdfOp => ({ op: "text", x: pt(run), y: pt(at(bottom, sz)) - sz / 3, size: sz, text: t, color }) },
+    { room: top, span: g.pageW - 2 * run, strip: { x: run, y: at(top, 7) - h7, w: g.pageW - 2 * run, h: 2 * h7 }, make: (t: string, sz: number): PdfOp => ({ op: "text", x: pt(hx(t, sz)), y: pt(g.pageH - at(top, sz)) - sz / 3, size: sz, text: t, color }) },
+    { room: bottom, span: g.pageW - 2 * run, strip: { x: run, y: g.pageH - at(bottom, 7) - h7, w: g.pageW - 2 * run, h: 2 * h7 }, make: (t: string, sz: number): PdfOp => ({ op: "text", x: pt(hx(t, sz)), y: pt(at(bottom, sz)) - sz / 3, size: sz, text: t, color }) },
     { room: right, span: g.pageH - 2 * run, strip: { x: g.pageW - at(right, 7) - h7, y: run, w: 2 * h7, h: g.pageH - 2 * run }, make: (t: string, sz: number): PdfOp => ({ op: "text", x: pt(g.pageW - at(right, sz)) + sz / 3, y: pt(run), size: sz, text: t, color, up: true }) },
     { room: left, span: g.pageH - 2 * run, strip: { x: at(left, 7) - h7, y: run, w: 2 * h7, h: g.pageH - 2 * run }, make: (t: string, sz: number): PdfOp => ({ op: "text", x: pt(at(left, sz)) + sz / 3, y: pt(run), size: sz, text: t, color, up: true }) },
   ];

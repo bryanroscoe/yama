@@ -6,6 +6,7 @@ import {
   backsTurned,
   CARD_SIZES,
   cornerClearing,
+  customSilhouetteFromScm,
   cutBorderProblem,
   cutSlotsFor,
   cutTemplateStudio3,
@@ -19,6 +20,7 @@ import {
   feedNote,
   feedNoteProblem,
   frontCell,
+  frontFeedEdges,
   grid,
   HAND_NOTE,
   guideLines,
@@ -48,6 +50,9 @@ import {
   studio3CornerRadius,
   studio3MarkLength,
   studio3Problem,
+  TRAILING_EDGE_ZONE_MM,
+  trailingClearLandscapePreset,
+  trailingEdgeShift,
   printedArea,
   trimOf,
   turnedToPortrait,
@@ -1201,5 +1206,85 @@ describe("a sheet turned over by hand", () => {
     expect(rightShifted.offsetX).toBeGreaterThan(25);
     expect(layoutWarnings(grid(leftShifted), leftShifted)).toEqual([]);
     expect(layoutWarnings(grid(rightShifted), rightShifted)).toEqual([]);
+  });
+
+  it("shifts 2D away from the trailing edge and down clear of top marks, moves front label text toward the leading end, and builds landscape trailing-clear presets", () => {
+    const hand8 = on("letter", "standard", { flip: "hand", backOuterBleed: 2 });
+    expect(frontFeedEdges(grid(hand8), hand8)).toEqual({ leading: "right", trailing: "left", known: true });
+    expect(frontFeedEdges(grid({ ...hand8, flip: "long" }), { ...hand8, flip: "long" }).known).toBe(false);
+    expect(frontFeedEdges(grid({ ...DEFAULT_SETTINGS, landscape: false }), DEFAULT_SETTINGS)).toEqual({ leading: "top", trailing: "bottom", known: true });
+
+    // 2D shift on 8-card Letter (4x2, hand flip): moves right (away from left trailing edge) AND down (away from top ■ and ┐ marks).
+    const shifted8 = trailingEdgeShift(hand8)!;
+    expect(shifted8).not.toBeNull();
+    expect(shifted8.registration).toBe("silhouette");
+    expect(shifted8.offsetX).toBeGreaterThanOrEqual(1.8);
+    expect(shifted8.offsetY).toBeGreaterThanOrEqual(6.5);
+    const g8 = grid(shifted8);
+    expect(g8.problem).toBeNull();
+    expect(g8.backProblem).toBeNull();
+    expect(layoutWarnings(g8, shifted8)).toEqual([]);
+    expect(studio3Problem(shifted8)).toBeNull();
+    expect(feedNote(g8, shifted8, undefined, "front")).not.toBeNull();
+    expect(feedNote(g8, shifted8, undefined, "back")).not.toBeNull();
+    const fm8 = sheetMargins(g8, shifted8, undefined, "front")!;
+    const bm8 = sheetMargins(g8, shifted8, undefined, "back")!;
+    expect(fm8.top).toBeGreaterThan(25); // up from 18.7 mm: >3x more clearance below top ■ mark
+    for (const k of ["left", "right", "top", "bottom"] as const) {
+      expect(fm8[k]).toBeGreaterThanOrEqual(3.5);
+      expect(bm8[k]).toBeGreaterThanOrEqual(3.5);
+    }
+
+    // Front margin label on hand-flipped landscape sheets sits in the deep top margin AND anchored toward the leading end (well past 38.1 mm / 1.5 in and 35 mm corner zones).
+    const proj8 = { v: 1 as const, name: "Berserk Deck", cards: [{ id: "a", name: "A", count: 8, front: null }], back: { src: "mpc" as const, id: "x".repeat(33), dpi: 1200 }, settings: shifted8 };
+    const [frontPage8] = sheetPages(proj8, "duplex", () => null, undefined, "2026-12-17");
+    const frontTexts8 = frontPage8!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text");
+    const label8 = frontTexts8.find((t) => t.text.includes("Grid right"))!;
+    expect(label8).toBeDefined();
+    const labelXmm = (label8.x * 25.4) / 72;
+    const labelYmm = g8.pageH - (label8.y * 25.4) / 72;
+    expect(labelXmm).toBeGreaterThan(TRAILING_EDGE_ZONE_MM + 30); // well outside the trailing 1.5-inch zone & left marks
+    expect(labelYmm).toBeLessThan(fm8.top); // placed in the spacious top margin rather than squeezed into bottom
+
+    // Dropping down (`offsetY > 0`) unlocks horizontal shift past the top-right ┐ mark when 1D shift at offsetY = 0 is blocked by un-cleared bleed.
+    const blocked1d: PrintSettings = {
+      ...customSilhouetteFromScm(hand8),
+      columns: 3,
+      rows: 2,
+      bleed: 1.5,
+      scmClearCorners: false,
+      registrationLength: 12,
+    };
+    const onlyRight = leadingEdgeShift(blocked1d, "right")!;
+    const rightAndDown = trailingEdgeShift(blocked1d, { awayFrom: "left", down: true })!;
+    expect(rightAndDown.offsetY).toBeGreaterThan(4);
+    expect(rightAndDown.offsetX).toBeGreaterThan(onlyRight.offsetX + 1.5);
+    expect(layoutWarnings(grid(rightAndDown), rightAndDown)).toEqual([]);
+
+    // Skipping the single bottom-left trailing slot (slot index 4 -> 7 cards a sheet) unlocks the full +9.3 mm downward shift into the mark-free bottom-right corner.
+    const skipBottomLeft = trailingEdgeShift({ ...hand8, skip: [4] })!;
+    expect(skipBottomLeft.offsetY).toBeGreaterThanOrEqual(9.2);
+    expect(layoutWarnings(grid(skipBottomLeft), skipBottomLeft)).toEqual([]);
+
+    // Landscape trailing-clear preset keeps landscape + hand flip intact while clearing the entire 38.1 mm (1.5 in) trailing zone.
+    const landPreset = trailingClearLandscapePreset(hand8)!;
+    expect(landPreset).not.toBeNull();
+    expect(landPreset.landscape).toBe(true);
+    expect(landPreset.flip).toBe("hand");
+    expect(landPreset.columns).toBe(3);
+    expect(landPreset.rows).toBe(2);
+    expect(landPreset.offsetX).toBeGreaterThan(33);
+    expect(landPreset.offsetY).toBeGreaterThan(9);
+    expect(studio3Problem(landPreset)).toBeNull();
+    expect(layoutWarnings(grid(landPreset), landPreset)).toEqual([]);
+    const landFm = sheetMargins(grid(landPreset), landPreset, undefined, "front")!;
+    expect(landFm.left).toBeGreaterThanOrEqual(75); // >3 inches clear of trailing edge!
+
+    // Legal paper fits all 8 cards (4x2) in landscape while clearing the 1.5-inch trailing zone.
+    const legalPreset = trailingClearLandscapePreset(on("legal", "standard", { flip: "hand" }))!;
+    expect(legalPreset).not.toBeNull();
+    expect(legalPreset.columns).toBe(4);
+    expect(legalPreset.rows).toBe(2);
+    expect(sheetMargins(grid(legalPreset), legalPreset)!.left).toBeGreaterThan(80);
   });
 });
