@@ -430,6 +430,7 @@ span.pp-slot {
 
 .pp-cards-body {
   display: grid;
+  grid-auto-rows: max-content;
   gap: var(--s-2);
   align-content: start;
 }
@@ -455,7 +456,10 @@ span.pp-slot {
   margin: 0;
 }
 
+/* A grid child's definite min-height replaces min-height: auto, so scrolling panes size rows to
+   content instead of collapsing CheckRow and wrapping buttons to --target. */
 .pp-layout {
+  grid-auto-rows: max-content;
   align-content: start;
 }
 
@@ -1623,6 +1627,7 @@ button.pp-picker-current {
   margin: 0;
   padding: 0;
   display: grid;
+  grid-auto-rows: max-content;
   gap: var(--s-1);
   max-height: 220px;
   overflow: auto;
@@ -1681,6 +1686,12 @@ button.pp-picker-current {
 
 .pp-line:has(> .pp-line-check) > .pp-line-text {
   grid-column: 3;
+}
+
+@media (max-width: 599px) {
+  .pp-line:has(> .pp-line-check) {
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
 }
 
 .pp-line-check {
@@ -1793,6 +1804,7 @@ button.pp-picker-current {
   margin: 0;
   padding: 0;
   display: grid;
+  grid-auto-rows: max-content;
   gap: 4px;
   max-height: 260px;
   overflow: auto;

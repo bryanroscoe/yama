@@ -435,4 +435,86 @@ describe("styles come from the scales", () => {
     const inCode = uses(/\((min|max)-width:\s*\d+px\)/, (file, line) => BOARD.test(file) || [...line.matchAll(/\((min|max)-width:\s*(\d+)px\)/g)].every((m) => (m[1] === "min" ? ["600", "900", "1200"] : ["599", "899", "1199"]).includes(m[2] ?? "")));
     expect(inCode).toEqual([]);
   });
+
+  it("scrolling CSS grids size rows to their content", () => {
+    const allowed = new Set(["web/src/print/print.css: .pp-workspace-edit .pp-page-stage"]);
+    const splitSelectors = (raw: string): string[] => {
+      const out: string[] = [];
+      let depth = 0;
+      let start = 0;
+      for (let i = 0; i < raw.length; i++) {
+        const ch = raw[i];
+        if (ch === "(") depth++;
+        else if (ch === ")" && depth > 0) depth--;
+        else if (ch === "," && depth === 0) {
+          const s = raw.slice(start, i).replace(/\s+/g, " ").trim();
+          if (s) out.push(s);
+          start = i + 1;
+        }
+      }
+      const tail = raw.slice(start).replace(/\s+/g, " ").trim();
+      if (tail) out.push(tail);
+      return out;
+    };
+    const declarations = (body: string): [string, string][] =>
+      body
+        .split(";")
+        .map((part) => {
+          const idx = part.indexOf(":");
+          if (idx === -1) return null;
+          return [part.slice(0, idx).trim().toLowerCase(), part.slice(idx + 1).trim()] as [string, string];
+        })
+        .filter((d): d is [string, string] => d !== null);
+    const hasVerticalScroll = (decls: [string, string][]) =>
+      decls.some(
+        ([prop, val]) =>
+          (prop === "overflow-y" && /^(?:auto|scroll)\b/i.test(val)) ||
+          (prop === "overflow" && /^(?:auto|scroll)(?:\s*!important)?$/i.test(val)) ||
+          (prop === "overflow" && /^\S+\s+(?:auto|scroll)(?:\s*!important)?$/i.test(val)),
+      );
+    const rulesBySelector = new Map<string, [string, string][][]>();
+    for (const path of stylesheets(WEB)) {
+      const file = relative(ROOT, path);
+      const css = readFileSync(path, "utf8").replace(/\/\*[^]*?\*\//g, "");
+      for (const m of css.matchAll(/([^{}@]+)\{([^{}]+)\}/g)) {
+        const decls = declarations(m[2] ?? "");
+        for (const selector of splitSelectors(m[1] ?? "")) {
+          const key = `${file}: ${selector}`;
+          const list = rulesBySelector.get(key) ?? [];
+          list.push(decls);
+          rulesBySelector.set(key, list);
+        }
+      }
+    }
+    const found: string[] = [];
+    for (const [key, ruleDecls] of rulesBySelector) {
+      if (allowed.has(key)) continue;
+      const all = ruleDecls.flat();
+      const isGrid = all.some(([prop, val]) => prop === "display" && /^(?:inline-)?grid\b/i.test(val));
+      if (!isGrid || !hasVerticalScroll(all)) continue;
+      if (all.some(([prop, val]) => prop === "grid-auto-rows" && /^auto(?:\s*!important)?$/i.test(val))) {
+        found.push(`${key} (sets grid-auto-rows: auto)`);
+        continue;
+      }
+      const hasSizedRows = all.some(
+        ([prop, val]) =>
+          (prop === "grid-auto-rows" && !/^auto(?:\s*!important)?$/i.test(val)) || prop === "grid-template-rows",
+      );
+      if (!hasSizedRows) found.push(key);
+    }
+    const shared = [
+      "web/src/styles.css: .stack",
+      "web/src/print/print.css: .pp-cards-body",
+      "web/src/print/print.css: .pp-layout",
+    ];
+    for (const key of shared) {
+      const all = (rulesBySelector.get(key) ?? []).flat();
+      if (all.some(([prop, val]) => prop === "grid-auto-rows" && /^auto(?:\s*!important)?$/i.test(val))) {
+        found.push(`${key} (sets grid-auto-rows: auto)`);
+      } else if (!all.some(([prop, val]) => prop === "grid-auto-rows" && /^max-content(?:\s*!important)?$/i.test(val))) {
+        found.push(`${key} (missing grid-auto-rows: max-content)`);
+      }
+    }
+    expect(found).toEqual([]);
+  });
 });
