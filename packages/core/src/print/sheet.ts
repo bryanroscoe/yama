@@ -121,20 +121,28 @@ export interface SheetAbout {
 
 const signed2 = (v: number) => (v < 0 ? "-" : "") + Math.abs(v).toFixed(2);
 
+/** How a settings line fits: whole if it can, else the numbers alone (offsets first), never cut short mid-offset if avoidable. */
+const settingsFit = (s: PrintSettings, side: "front" | "back", about?: SheetAbout): LabelFitOptions => {
+  const compact = sheetSettingsWords(s, side, about, true);
+  const lead = compact.split("; ").slice(0, side === "back" ? 3 : 2).join("; ");
+  return { mustFit: sheetSettingsWords(s, side, about), compactText: compact, compactMustFit: lead };
+};
+
 /**
  * One sheet side's settings line: every setting that decides where its ink and its cut go, zeros
  * included, so a printed sheet can be checked against its project. Short words and semicolons so
  * it fits one margin (ASCII but the degree sign, for PDF Helvetica).
  */
-export function sheetSettingsWords(s: PrintSettings, side: "front" | "back", about?: SheetAbout): string {
+export function sheetSettingsWords(s: PrintSettings, side: "front" | "back", about?: SheetAbout, compact = false): string {
   const g = grid(s);
-  const profile = about
-    ? about.profile
-      ? `Profile ${about.profile}`
-      : about.changedFrom
-        ? `Profile ${about.changedFrom}, changed (not saved)`
-        : "No saved profile"
-    : null;
+  // Unknown (the preview, or profiles not loaded) says nothing rather than "No saved profile".
+  const profile = about?.profile
+    ? `Profile ${about.profile}`
+    : about?.changedFrom
+      ? `Profile ${about.changedFrom}, changed (not saved)`
+      : about?.profile === null
+        ? "No saved profile"
+        : null;
   const found = s.registration === "scm" ? scmFor(s) : null;
   const marks =
     s.registration === "scm"
@@ -142,16 +150,36 @@ export function sheetSettingsWords(s: PrintSettings, side: "front" | "back", abo
         ? `SCM ${found.template.replace(/\.studio3$/, "")}, ${s.scmMarks} marks${s.scmBorderless ? " borderless" : ""}`
         : `SCM, ${s.scmMarks} marks`
       : s.registration === "silhouette"
-        ? `Silhouette marks ${s.registrationInset} mm in`
+        ? `Silhouette 3 marks ${s.registrationInset} in, arms ${activeRegistrationLength(s)}`
         : "no marks";
-  const paper = `${s.page} ${g.pageW > g.pageH ? "landscape" : "portrait"} ${g.cols}x${g.rows}`;
+  // A custom page or card, or gaps between cards, named by their sizes: two custom layouts never read alike.
+  const sizes = [
+    s.page === "custom" ? `page ${s.pageW}x${s.pageH}` : null,
+    s.card === "custom" ? `card ${s.cardW}x${s.cardH}` : null,
+    s.gapX || s.gapY ? `gaps ${s.gapX}x${s.gapY}` : null,
+  ].filter(Boolean);
+  const paper = `${s.page} ${g.pageW > g.pageH ? "landscape" : "portrait"} ${g.cols}x${g.rows}${sizes.length ? ` (${sizes.join(", ")})` : ""}`;
+  if (compact) {
+    // The numbers alone, for a margin too short for the words.
+    const parts = [
+      side === "back" ? `Back ${signed2(s.backRotate)}° R${signed2(s.backOffsetX)} D${signed2(s.backOffsetY)}` : null,
+      `Grid R${signed2(s.offsetX)} D${signed2(s.offsetY)}`,
+      s.registration === "none" ? null : `Cut landed R${signed2(s.cutShiftX)} D${signed2(s.cutShiftY)} ${s.cutMat === "electrostatic" ? "ES" : "std"}`,
+      `bleed ${s.bleed}${side === "back" ? `+${s.backOuterBleed}` : ""}`,
+      `${s.dpi}dpi`,
+      profile,
+      about?.at,
+      about?.build,
+    ];
+    return parts.filter(Boolean).join("; ") + " (mm)";
+  }
   const grid0 = `grid R${signed2(s.offsetX)} D${signed2(s.offsetY)}`;
   const cut = s.registration === "none" ? null : `cut ${s.cutMat === "electrostatic" ? "electrostatic" : "standard"} mat, landed R${signed2(s.cutShiftX)} D${signed2(s.cutShiftY)}`;
   const turn = s.flip === "hand" ? "turned by hand, other end first" : `duplex ${s.flip} edge`;
   const parts =
     side === "front"
       ? [profile, paper, marks, `bleed ${s.bleed}`, `${s.dpi} dpi`, grid0, cut]
-      : [profile, `backs turn ${signed2(s.backRotate)}°, R${signed2(s.backOffsetX)} D${signed2(s.backOffsetY)}`, `outer bleed ${s.backOuterBleed}`, turn, paper, `${s.dpi} dpi`, grid0, cut];
+      : [profile, `backs turn ${signed2(s.backRotate)}°, R${signed2(s.backOffsetX)} D${signed2(s.backOffsetY)}`, `bleed ${s.bleed}, outer ${s.backOuterBleed}`, turn, paper, marks, `${s.dpi} dpi`, grid0, cut];
   return [...parts, about?.at ? `at ${about.at}` : null, about?.build ? `Yama ${about.build}` : null].filter(Boolean).join("; ") + " (mm)";
 }
 
@@ -756,7 +784,7 @@ export function sheetChrome(
   const labelBox = firstLabel ? labelTextBox(g, firstLabel) : undefined;
   // The second line: every setting the side was made with, in another margin.
   const settingsText = sheetSettingsWords(s, side, opts.about);
-  const settings = labelOps(g, s, settingsText, side, note.length ? fn!.edge : undefined, noteBox, { mustFit: settingsText }, {
+  const settings = labelOps(g, s, settingsText, side, note.length ? fn!.edge : undefined, noteBox, settingsFit(s, side, opts.about), {
     exclude: [labelBox, noteBox].filter((r): r is Rect => !!r),
     horizontalFirst: true,
   });
@@ -870,6 +898,8 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
   const half = 4;
   const steps = Math.round(CUT_TEST_REACH / CUT_TEST_STEP);
   const seen = new Set<string>();
+  // Where each scale is drawn, its numbers and letters included, so the labels keep off them.
+  const scaleBoxes: Rect[] = [];
   const scale = (vertical: boolean, at: number, mid: number) => {
     const key = `${vertical ? "v" : "h"}${at.toFixed(2)},${mid.toFixed(2)}`;
     if (seen.has(key)) return;
@@ -879,6 +909,7 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
       ? { x: at - far - 1.5, y: mid - half - 2.5, w: 2 * (far + 1.5), h: 2 * half + 4 }
       : { x: mid - half - 2.5, y: at - far - 1.5, w: 2 * half + 4, h: 2 * (far + 1.5) };
     if (scaleKeepOut.some((c) => overlapsRect(box, c))) return;
+    scaleBoxes.push(box);
     for (let i = -steps; i <= steps; i++) {
       const d = i * CUT_TEST_STEP;
       const whole = Math.abs(d - Math.round(d)) < 1e-9;
@@ -916,29 +947,22 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
     scale(false, t.y + t.h, t.x + t.w * 0.65);
   }
 
-  // Word-wrapped instructions inside the first card, clear of all four edge scales and Alpha scan bands.
-  const box = trims[0];
-  const topFloor = Math.max(box ? box.y + 6.5 : 0, ...alphaBands.filter((b) => b.y < g.pageH / 2).map((b) => b.y + b.h + 1));
-  const botCeil = Math.min(box ? box.y + box.h - 6.5 : 0, ...alphaBands.filter((b) => b.y >= g.pageH / 2).map((b) => b.y - 1));
-  if (box && box.w >= 30 && botCeil - topFloor >= 22) {
+  // Word-wrapped words inside a card, clear of all four edge scales and Alpha scan bands; null when they don't fit.
+  type Para = { text: string; color: [number, number, number] };
+  const wrapInto = (box: Rect | undefined, paras: Para[]): PdfOp[] | null => {
+    if (!box) return null;
+    const topFloor = Math.max(box.y + 6.5, ...alphaBands.filter((b) => b.y < g.pageH / 2).map((b) => b.y + b.h + 1));
+    const botCeil = Math.min(box.y + box.h - 6.5, ...alphaBands.filter((b) => b.y >= g.pageH / 2).map((b) => b.y - 1));
+    if (box.w < 30 || botCeil - topFloor < 22) return null;
     const pad = 6.5;
     const innerW = box.w - 2 * pad;
     const innerH = botCeil - topFloor;
-    const paras: { text: string; color: [number, number, number] }[] = [
-      { text: "CUT TEST SHEET", color: red },
-      { text: "Print at 100% (Scale to Fit off) on plain paper, then cut with this project's cut file (.studio3 or .dxf).", color: black },
-      { text: "Grey lines are the printed card edges; the red line on each scale is 0. Scale lines are 0.5 mm apart, numbered every 1 mm.", color: black },
-      {
-        text: "Read where the cut crosses each scale (L/R on sides, U/D on top/bottom; R and D are plus, L and U minus). If Cut offset is 0, enter the reading under Cutter -> Cut offset; if an offset is already saved, ADD this remaining reading to it, then download the cut file again.",
-        color: black,
-      },
-      { text: "Opposite edges disagreeing by over 0.5 mm means the print was scaled.", color: black },
-    ];
     for (let size = 6; size >= 4 - 1e-9; size -= 0.25) {
       const lead = (size * 25.4 * 1.35) / 72;
       const lines: { text: string; color: [number, number, number]; gap: number }[] = [];
       let ok = true;
       for (const p of paras) {
+        // Settings run "a; b; c": break after the semicolons too, never inside a long run.
         const words = p.text.split(/\s+/);
         let cur = "";
         for (const w of words) {
@@ -959,15 +983,45 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
       }
       const totalH = lines.reduce((sum, l, i) => sum + lead + (i < lines.length - 1 ? l.gap : 0), 0);
       if (ok && totalH <= innerH) {
+        const out: PdfOp[] = [];
         let y = topFloor + (innerH - totalH) / 2 + capH(size) / 2;
         for (const l of lines) {
-          ops.push(centred(l.text, box.x + box.w / 2, y, size, l.color));
+          out.push(centred(l.text, box.x + box.w / 2, y, size, l.color));
           y += lead + l.gap;
         }
-        break;
+        return out;
       }
     }
+    return null;
+  };
+  const instructions: Para[] = [
+    { text: "CUT TEST SHEET", color: red },
+    { text: "Print at 100% (Scale to Fit off) on plain paper, then cut with this project's cut file (.studio3 or .dxf).", color: black },
+    { text: "Grey lines are the printed card edges; the red line on each scale is 0. Scale lines are 0.5 mm apart, numbered every 1 mm.", color: black },
+    {
+      text: "Read where the cut crosses each scale (L/R on sides, U/D on top/bottom; R and D are plus, L and U minus). If Cut offset is 0, enter the reading under Cutter -> Cut offset; if an offset is already saved, ADD this remaining reading to it, then download the cut file again.",
+      color: black,
+    },
+    { text: "Opposite edges disagreeing by over 0.5 mm means the print was scaled.", color: black },
+  ];
+  // The settings this sheet was made with go inside the second card, where no scale is; with one
+  // card, under the instructions if they fit, else in a margin clear of the scales.
+  const settingsText = sheetSettingsWords(s, "front", about);
+  const settingsParas: Para[] = [
+    { text: "SETTINGS", color: red },
+    { text: settingsText, color: black },
+  ];
+  let settingsPlaced = false;
+  const inSecond = wrapInto(trims[1], settingsParas);
+  if (inSecond) {
+    ops.push(...inSecond);
+    settingsPlaced = true;
   }
+  const withSettings = settingsPlaced ? null : wrapInto(trims[0], [...instructions, ...settingsParas]);
+  if (withSettings) {
+    ops.push(...withSettings);
+    settingsPlaced = true;
+  } else ops.push(...(wrapInto(trims[0], instructions) ?? []));
 
   ops.push(...markOps(g, s));
   const gridOffset = sheetOffsetsWords({ ...s, cutShiftX: 0, cutShiftY: 0 }, "front");
@@ -979,18 +1033,15 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
   const labelText = [mustParts, made].filter(Boolean).join(", ");
   const compactLabelText = [compactMust, made].filter(Boolean).join(", ");
   const labelled = { ...s, pageLabels: true };
-  const first = labelOps(
-    g,
-    labelled,
-    labelText,
-    "front",
-    undefined,
-    undefined,
-    cutSummary || gridOffset ? { mustFit: mustParts, compactText: compactLabelText, compactMustFit: compactMust } : undefined,
-  );
-  const settingsText = sheetSettingsWords(s, "front", about);
-  const taken = first.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((o) => labelTextBox(g, o));
-  ops.push(...first, ...labelOps(g, labelled, settingsText, "front", undefined, undefined, { mustFit: settingsText }, { exclude: taken, horizontalFirst: true }));
+  const labelFit = cutSummary || gridOffset ? { mustFit: mustParts, compactText: compactLabelText, compactMustFit: compactMust } : undefined;
+  // Clear of the scales where a margin allows; where none does (Letter with 4 marks), where it went before.
+  const clearOfScales = labelOps(g, labelled, labelText, "front", undefined, undefined, labelFit, { exclude: scaleBoxes });
+  const first = clearOfScales.length ? clearOfScales : labelOps(g, labelled, labelText, "front", undefined, undefined, labelFit);
+  ops.push(...first);
+  if (!settingsPlaced) {
+    const taken = first.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((o) => labelTextBox(g, o));
+    ops.push(...labelOps(g, labelled, settingsText, "front", undefined, undefined, settingsFit(s, "front", about), { exclude: [...scaleBoxes, ...taken], horizontalFirst: true }));
+  }
 
   return [{ width: pt(g.pageW), height: pt(g.pageH), ...(turnedToPortrait(g, s) ? { portrait: true } : {}), ops }];
 }

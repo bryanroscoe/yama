@@ -708,10 +708,10 @@ export const sheetAbout = (now: Date, profile?: ProfileWords): SheetAbout => ({
 });
 
 /** The calibration sheet: two plain-paper pages to read how the backs land against the fronts, with a ruler to check the scale. */
-export function calibrationPdf(s: PrintSettings): Blob {
+export function calibrationPdf(s: PrintSettings, profile?: ProfileWords): Blob {
   // This browser's day, as every other sheet's label (it was UTC: the next day after 6 pm in Texas).
-  const made = localDay(new Date());
-  return new Blob(writePdf(calibrationPages(s, made), new Map(), { title: "Calibration sheet", duplex: s.flip === "hand" ? undefined : s.flip }) as BlobPart[], { type: "application/pdf" });
+  const now = new Date();
+  return new Blob(writePdf(calibrationPages(s, localDay(now), sheetAbout(now, profile)), new Map(), { title: "Calibration sheet", duplex: s.flip === "hand" ? undefined : s.flip }) as BlobPart[], { type: "application/pdf" });
 }
 
 const fileSafe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, "").trim() || "card";

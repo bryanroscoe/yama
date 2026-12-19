@@ -60,7 +60,7 @@ describe("a sheet's settings line", () => {
     );
     const back = sheetSettingsWords(hellsing, "back", about);
     expect(back).toBe(
-      "Profile ET-8550 Thin glossy; backs turn 0.10°, R0.40 D-0.40; outer bleed 2; turned by hand, other end first; letter landscape 4x2; 1200 dpi; grid R0.00 D0.00; cut electrostatic mat, landed R0.00 D-0.60; at 22:17; Yama b30a40c (mm)",
+      "Profile ET-8550 Thin glossy; backs turn 0.10°, R0.40 D-0.40; bleed 0.625, outer 2; turned by hand, other end first; letter landscape 4x2; SCM letter-standard-v6, 3 marks; 1200 dpi; grid R0.00 D0.00; cut electrostatic mat, landed R0.00 D-0.60; at 22:17; Yama b30a40c (mm)",
     );
     // Settings that are no saved profile's say so, and which they changed from.
     expect(sheetSettingsWords(hellsing, "front", { changedFrom: "Bryan Test" })).toMatch(/^Profile Bryan Test, changed \(not saved\); /);
@@ -111,10 +111,24 @@ describe("a sheet's settings line", () => {
     const said = pages.map((p) => p.ops.filter((o): o is Text => o.op === "text").map((t) => t.text));
     expect(said[0]).toContain(sheetSettingsWords(hellsing, "front", about));
     expect(said[1]).toContain(sheetSettingsWords(hellsing, "back", about));
+    // On the Cut Test Sheet, inside the second card, where no scale is.
     const [test] = cutTestPages(hellsing, undefined, "2026-12-18", about);
-    const testTexts = test!.ops.filter((o): o is Text => o.op === "text").map((t) => t.text);
-    expect(testTexts).toContain(sheetSettingsWords(hellsing, "front", about));
+    const testOps = test!.ops.filter((o): o is Text => o.op === "text");
+    const testTexts = testOps.map((t) => t.text);
     expect(testTexts.some((t) => t.startsWith("Cut test sheet, saved cut offset: landed right 0.00 mm, down -0.60 mm"))).toBe(true);
+    const g = grid(hellsing);
+    const second = trimOf(frontCell(g, hellsing, 1), hellsing);
+    const inside = testOps.filter((t) => {
+      const r = box(g, t);
+      // The scales' single numbers and letters aside.
+      return t.text.length > 1 && r.x >= second.x && r.x + r.w <= second.x + second.w && r.y >= second.y && r.y + r.h <= second.y + second.h;
+    });
+    expect(inside[0]?.text).toBe("SETTINGS");
+    expect(inside.slice(1).map((t) => t.text).join(" ")).toBe(sheetSettingsWords(hellsing, "front", about));
+    // A single card: under its instructions.
+    const [one] = cutTestPages(hellsing, [0], "2026-12-18", about);
+    const oneTexts = one!.ops.filter((o): o is Text => o.op === "text").map((t) => t.text);
+    expect(oneTexts).toContain("SETTINGS");
   });
 });
 
@@ -129,8 +143,11 @@ describe("Silhouette Card Maker's own template", () => {
     expect(scmTemplateCuts({ ...plain, cutShiftX: 0.25 })).toBe(false);
     // It cuts every slot.
     expect(scmTemplateCuts({ ...plain, skip: [3] })).toBe(false);
-    expect(scmTemplateCuts(plain, [0, 1, 2], 8)).toBe(false);
-    expect(scmTemplateCuts(plain, [0, 1, 2, 3, 4, 5, 6, 7], 8)).toBe(true);
+    expect(scmTemplateCuts(plain, [0, 1, 2])).toBe(false);
+    expect(scmTemplateCuts(plain, [0, 1, 2, 3, 4, 5, 6, 7])).toBe(true);
+    // Only Silhouette Card Maker's own marks.
+    expect(scmTemplateCuts({ ...plain, registration: "none" })).toBe(false);
+    expect(scmTemplateCuts({ ...plain, registration: "silhouette" })).toBe(false);
     // Not its layout.
     expect(scmTemplateCuts({ ...plain, offsetY: 0.65 })).toBe(false);
   });

@@ -60,7 +60,7 @@ import { canLocalMacPreview, openPdf, saveFile } from "../download";
 import { CalibrationReader } from "./CalibrationReader";
 import { ActionBar, Button, CheckRow, Details, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
 import { addCalibration, defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, removeCalibration, skipCalibration, type Profile } from "./api";
-import { matchingProfile } from "./ExportDialog";
+import { matchingProfile, profileWords } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
 import { newLineId } from "./fill";
 import { cutFileName, cutTemplateDxfFile, cutTemplateStudio3File, cutTestPdf, studio3FileName } from "./render";
@@ -366,7 +366,7 @@ function ScmPanel({ settings: s, set, slots }: { settings: PrintSettings; set: U
           {!problem && (
             <p className="small">
               <StatusPill tone="good">Lined up</StatusPill> {found.layout.cols} × {found.layout.rows} cards, {found.layout.landscape ? "landscape" : "portrait"}
-              {scmTemplateCuts(s, slots, found.layout.cols * found.layout.rows) ? (
+              {scmTemplateCuts(s, slots) ? (
                 <>
                   ,{" "}
                   <a href={found.url} rel="noreferrer" target="_blank">
@@ -468,6 +468,8 @@ function CutMatAndFiles({ settings: s, set, project, slots }: { settings: PrintS
   const borderIssue = g.problem ? null : cutBorderProblem(pageW, pageH, shifted, s);
   const cutScanBlocked = !g.problem && (slotsUnderMarks(g, s, slots).length > 0 || slotsInAlphaBands(g, s, slots).length > 0);
   const name = project?.name ?? "Proxies";
+  const profiles = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
+  const words = profileWords(s, profiles.data?.profiles);
   const hasOffset = s.cutShiftX !== 0 || s.cutShiftY !== 0;
   const field = <K extends keyof PrintSettings>(key: K) => (v: PrintSettings[K]) => set((x) => ({ ...x, [key]: v }), key);
   return (
@@ -491,10 +493,10 @@ function CutMatAndFiles({ settings: s, set, project, slots }: { settings: PrintS
         >
           Studio file (.studio3)
         </Button>
-        <Button size="small" disabled={!!g.problem || !trims.length || cutScanBlocked} onClick={() => void saveFile(cutTestPdf(s, project, slots), "Cut test sheet.pdf")}>
+        <Button size="small" disabled={!!g.problem || !trims.length || cutScanBlocked} onClick={() => void saveFile(cutTestPdf(s, project, slots, words), "Cut test sheet.pdf")}>
           Cut test sheet (PDF)
         </Button>
-        <Button size="small" variant="quiet" disabled={!!g.problem || !trims.length || cutScanBlocked} onClick={() => void openPdf(cutTestPdf(s, project, slots), "Cut test sheet.pdf")}>
+        <Button size="small" variant="quiet" disabled={!!g.problem || !trims.length || cutScanBlocked} onClick={() => void openPdf(cutTestPdf(s, project, slots, words), "Cut test sheet.pdf")}>
           {canLocalMacPreview() ? "Open in Preview" : "Open"}
         </Button>
         <Button
@@ -566,6 +568,7 @@ function ProfileCalibration({ settings: s, ...rest }: Omit<Parameters<typeof Cal
       <CalibrationReader
         settings={s}
         {...rest}
+        profile={profileWords(s, q.data?.profiles)}
         log={q.data ? (profile ? { profile: profile.name, paper: profile.paper, records: cleanCalibrationLog(profile.calibration_log) } : null) : undefined}
         // Loading, or failed to load (its error shows below): a sheet waits rather than going unlogged.
         logPending={!q.data}

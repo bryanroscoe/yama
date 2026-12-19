@@ -638,8 +638,10 @@ said instead of a switch that changed nothing.
   scan's id and each printing).
 - **Every setting on the sheet** (since 19 Dec 2026; Bryan: "make sure we're printing all the
   details and stuff that we can about settings onto the sheet"). Besides its label, each side of a
-  sheet, the Cut Test Sheet and the calibration sheet's front print a second line in another margin
-  with every setting that decides where the ink and the cut go, zeros included: the saved profile
+  sheet and the calibration sheet's front print a second line in another margin (the numbers alone
+  when the words don't fit; left off only when the label and feed note take every margin), and the
+  Cut Test Sheet prints it inside its second card, clear of the scales, listing every setting that
+  decides where the ink and the cut go, zeros included: the saved profile
   the settings are (or "changed (not saved)" and the one they came from, or "No saved profile"),
   paper, layout and marks, bleed, dpi, grid shift, the cut mat and cut offset, on backs their turn,
   right and down, outer bleed and how the sheet is turned, then the time and Yama's build. The cut

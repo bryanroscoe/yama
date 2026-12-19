@@ -86,6 +86,17 @@ export function matchingProfile(s: PrintSettings, profiles: Profile[]): Profile 
   return same.find((p) => p.id === s.profileId) ?? same[0] ?? null;
 }
 
+/**
+ * The profile a sheet's settings line names: the saved one the settings are, else the one they
+ * changed from; undefined while the profiles aren't known, so the sheet says nothing rather than
+ * "No saved profile".
+ */
+export function profileWords(settings: PrintSettings, profiles: Profile[] | undefined): ProfileWords | undefined {
+  if (!profiles) return undefined;
+  const same = matchingProfile(settings, profiles);
+  return { profile: same?.name ?? null, changedFrom: same ? null : (profiles.find((x) => x.id === settings.profileId)?.name ?? null) };
+}
+
 /** Megabytes a picture takes in the PDF at this resolution, roughly (MPC Autofill's JPEGs at quality 95). */
 const MB_PER_PICTURE: Record<number, number> = { 300: 0.2, 600: 0.7, 800: 1.2, 1200: 2.4 };
 
@@ -579,13 +590,8 @@ export function ExportDialog({
   const mine = !!projectId && !!me.data;
   const profiles = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), enabled: mine, staleTime: 60_000 });
   const matchedProfile = matchingProfile(project.settings, profiles.data?.profiles ?? []);
-  // The profile each sheet's settings line names: the saved one the settings are, else the one they changed from.
-  const profileWords = (settings: PrintSettings): ProfileWords | undefined => {
-    const list = profiles.data?.profiles;
-    if (!mine || !list) return undefined;
-    const same = matchingProfile(settings, list);
-    return { profile: same?.name ?? null, changedFrom: same ? null : (list.find((x) => x.id === settings.profileId)?.name ?? null) };
-  };
+  // The profile each sheet's settings line names (profileWords); unknown on someone else's project.
+  const wordsFor = (settings: PrintSettings) => (mine ? profileWords(settings, profiles.data?.profiles) : undefined);
   const problem = printProblem(effectiveGrid, mode);
   // Silhouette Card Maker's marks with no template for this paper and card: nothing would cut it (ScmNote says why).
   const noScmTemplate = s.registration === "scm" && "problem" in scmFor(s);
@@ -1137,7 +1143,7 @@ export function ExportDialog({
             onClick={() =>
               void run(
                 "Getting the pictures",
-                (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress, profile: profileWords(effectiveProject.settings) }),
+                (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress, profile: wordsFor(effectiveProject.settings) }),
                 fileName({ name: activeProject.name + suffix }, "pdf"),
                 mode,
               )
@@ -1151,7 +1157,7 @@ export function ExportDialog({
             onClick={() =>
               void run(
                 "Getting the pictures",
-                (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress, profile: profileWords(effectiveProject.settings) }),
+                (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress, profile: wordsFor(effectiveProject.settings) }),
                 fileName({ name: activeProject.name + suffix }, "pdf"),
                 mode,
                 "open",
@@ -1190,7 +1196,7 @@ export function ExportDialog({
                 {s.cutMat === "electrostatic" ? "Studio file (.studio3, Electrostatic)" : "Studio file (.studio3)"}
               </Button>
             )}
-            <Button size="small" variant="outline" disabled={!!busy || !pages || !sheets || !rawCutTrims.length || cutScanBlocked} onClick={() => void run("Drawing the cut test", () => cutTestPdf(s, activeProject, cutSlots, profileWords(s)), "Cut test sheet.pdf")}>
+            <Button size="small" variant="outline" disabled={!!busy || !pages || !sheets || !rawCutTrims.length || cutScanBlocked} onClick={() => void run("Drawing the cut test", () => cutTestPdf(s, activeProject, cutSlots, wordsFor(s)), "Cut test sheet.pdf")}>
               Cut test sheet (PDF)
             </Button>
             {studio3Issue && (
@@ -1278,7 +1284,7 @@ export function ExportDialog({
           <Button disabled={!!busy || !pages || !sheets || !!g.problem || !rawCutTrims.length} onClick={() => void run("Drawing the template", () => cutTemplate(activeProject, cutSlots), cutFileName(activeProject.name, s, "svg"))}>
             Cutting template (SVG)
           </Button>
-          <Button disabled={!!busy || !!grid(calibrationSheetSettings(s)).backProblem} onClick={() => void run("Drawing the sheet", () => calibrationPdf(s), "Calibration sheet.pdf", "alignment")}>
+          <Button disabled={!!busy || !!grid(calibrationSheetSettings(s)).backProblem} onClick={() => void run("Drawing the sheet", () => calibrationPdf(s, wordsFor(s)), "Calibration sheet.pdf", "alignment")}>
             Calibration sheet ({s.calibrationCorrected ? "corrections on" : "raw"})
           </Button>
         </ActionBar>

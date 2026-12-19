@@ -288,10 +288,13 @@ export function scmProblem(s: PrintSettings): string | null {
  * for. Yama offered it, "Lined up", with the Electrostatic mat and a cut offset saved, which would
  * have cut without the offset (the calibration council, 19 Dec 2026).
  */
-export function scmTemplateCuts(s: PrintSettings, slots?: number[], perPage?: number): boolean {
-  if (scmProblem(s) !== null) return false;
+export function scmTemplateCuts(s: PrintSettings, slots?: number[]): boolean {
+  if (s.registration !== "scm") return false;
+  const found = scmFor(s);
+  if (!("layout" in found) || scmProblem(s) !== null) return false;
   if (s.cutMat === "electrostatic" || s.cutShiftX !== 0 || s.cutShiftY !== 0 || s.skip.length > 0) return false;
-  return !slots || perPage === undefined || (slots.length === perPage && slots.every((v, i) => v === i));
+  const perPage = found.layout.cols * found.layout.rows;
+  return !slots || (slots.length === perPage && slots.every((v, i) => v === i));
 }
 
 /**
