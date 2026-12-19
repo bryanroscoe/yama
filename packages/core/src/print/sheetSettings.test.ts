@@ -65,6 +65,11 @@ describe("a sheet's settings line", () => {
     // Settings that are no saved profile's say so, and which they changed from.
     expect(sheetSettingsWords(hellsing, "front", { changedFrom: "Bryan Test" })).toMatch(/^Profile Bryan Test, changed \(not saved\); /);
     expect(sheetSettingsWords(hellsing, "front", { profile: null })).toMatch(/^No saved profile; /);
+    // The numbers alone, for a short margin: offsets first, the backs' feed too.
+    expect(sheetSettingsWords(hellsing, "back", about, true)).toBe(
+      "Back 0.10° R0.40 D-0.40; Grid R0.00 D0.00; Cut landed R0.00 D-0.60 ES; bleed 0.625+2; by hand; 1200dpi; Profile ET-8550 Thin glossy; 22:17; b30a40c (mm)",
+    );
+    expect(sheetSettingsWords({ ...hellsing, registration: "none" }, "front", undefined, true)).toBe("Grid R0.00 D0.00; bleed 0.625; 1200dpi (mm)");
     // Without a profile known (the on-screen preview), the rest still prints.
     expect(sheetSettingsWords({ ...hellsing, registration: "none" }, "front")).toBe("letter landscape 4x2; no marks; bleed 0.625; 1200 dpi; grid R0.00 D0.00 (mm)");
   });
@@ -129,6 +134,21 @@ describe("a sheet's settings line", () => {
     const [one] = cutTestPages(hellsing, [0], "2026-12-18", about);
     const oneTexts = one!.ops.filter((o): o is Text => o.op === "text").map((t) => t.text);
     expect(oneTexts).toContain("SETTINGS");
+    // A4 borderless poker with 4 marks: every margin is the Alpha's bands or the side scales, so the
+    // label goes in a card with the settings rather than across a scale.
+    const tight = scmSettings({ ...hellsing, page: "a4", pageW: PAGE_SIZES.a4.w, pageH: PAGE_SIZES.a4.h, card: "poker", cardW: CARD_SIZES.poker.w, cardH: CARD_SIZES.poker.h, scmMarks: 4, scmBorderless: true });
+    const tg = grid(tight);
+    const [tp] = cutTestPages(tight, undefined, "2026-12-19", about);
+    const tTexts = tp!.ops.filter((o): o is Text => o.op === "text");
+    const cards = Array.from({ length: tg.perPage }, (_, i) => trimOf(frontCell(tg, tight, i), tight));
+    const words = tTexts.filter((t) => t.text.length > 1);
+    // Every word the sheet prints (the scales' single numbers and letters aside) sits inside a card.
+    for (const t of words) {
+      const r = box(tg, t);
+      expect(cards.some((c) => r.x >= c.x - 0.01 && r.x + r.w <= c.x + c.w + 0.01 && r.y >= c.y - 0.01 && r.y + r.h <= c.y + c.h + 0.01), t.text).toBe(true);
+    }
+    expect(words.map((t) => t.text).join(" ")).toContain("Cut test sheet, saved cut offset: landed right 0.00 mm, down -0.60 mm");
+    expect(words.map((t) => t.text).join(" ")).toContain(sheetSettingsWords(tight, "front", about));
   });
 });
 

@@ -124,7 +124,9 @@ const signed2 = (v: number) => (v < 0 ? "-" : "") + Math.abs(v).toFixed(2);
 /** How a settings line fits: whole if it can, else the numbers alone (offsets first), never cut short mid-offset if avoidable. */
 const settingsFit = (s: PrintSettings, side: "front" | "back", about?: SheetAbout): LabelFitOptions => {
   const compact = sheetSettingsWords(s, side, about, true);
-  const lead = compact.split("; ").slice(0, side === "back" ? 3 : 2).join("; ");
+  // The offsets lead it: the backs', the grid's and the cut's (none without marks).
+  const offsets = (side === "back" ? 1 : 0) + 1 + (s.registration === "none" ? 0 : 1);
+  const lead = compact.split("; ").slice(0, offsets).join("; ");
   return { mustFit: sheetSettingsWords(s, side, about), compactText: compact, compactMustFit: lead };
 };
 
@@ -150,7 +152,7 @@ export function sheetSettingsWords(s: PrintSettings, side: "front" | "back", abo
         ? `SCM ${found.template.replace(/\.studio3$/, "")}, ${s.scmMarks} marks${s.scmBorderless ? " borderless" : ""}`
         : `SCM, ${s.scmMarks} marks`
       : s.registration === "silhouette"
-        ? `Silhouette 3 marks ${s.registrationInset} in, arms ${activeRegistrationLength(s)}`
+        ? `Silhouette 3 marks, inset ${s.registrationInset}, arms ${activeRegistrationLength(s)}`
         : "no marks";
   // A custom page or card, or gaps between cards, named by their sizes: two custom layouts never read alike.
   const sizes = [
@@ -166,6 +168,7 @@ export function sheetSettingsWords(s: PrintSettings, side: "front" | "back", abo
       `Grid R${signed2(s.offsetX)} D${signed2(s.offsetY)}`,
       s.registration === "none" ? null : `Cut landed R${signed2(s.cutShiftX)} D${signed2(s.cutShiftY)} ${s.cutMat === "electrostatic" ? "ES" : "std"}`,
       `bleed ${s.bleed}${side === "back" ? `+${s.backOuterBleed}` : ""}`,
+      side === "back" ? (s.flip === "hand" ? "by hand" : `duplex ${s.flip}`) : null,
       `${s.dpi}dpi`,
       profile,
       about?.at,
@@ -957,7 +960,8 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
     const pad = 6.5;
     const innerW = box.w - 2 * pad;
     const innerH = botCeil - topFloor;
-    for (let size = 6; size >= 4 - 1e-9; size -= 0.25) {
+    // Down to 3.5 pt, for small custom cards (the words grew on 19 Dec 2026).
+    for (let size = 6; size >= 3.5 - 1e-9; size -= 0.25) {
       const lead = (size * 25.4 * 1.35) / 72;
       const lines: { text: string; color: [number, number, number]; gap: number }[] = [];
       let ok = true;
@@ -970,7 +974,8 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
           if (helveticaWidth(next, size) <= innerW) {
             cur = next;
           } else {
-            if (!cur) {
+            // A word wider than the card at this size: try a smaller one.
+            if (!cur || helveticaWidth(w, size) > innerW) {
               ok = false;
               break;
             }
@@ -1011,18 +1016,6 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
     { text: "SETTINGS", color: red },
     { text: settingsText, color: black },
   ];
-  let settingsPlaced = false;
-  const inSecond = wrapInto(trims[1], settingsParas);
-  if (inSecond) {
-    ops.push(...inSecond);
-    settingsPlaced = true;
-  }
-  const withSettings = settingsPlaced ? null : wrapInto(trims[0], [...instructions, ...settingsParas]);
-  if (withSettings) {
-    ops.push(...withSettings);
-    settingsPlaced = true;
-  } else ops.push(...(wrapInto(trims[0], instructions) ?? []));
-
   ops.push(...markOps(g, s));
   const gridOffset = sheetOffsetsWords({ ...s, cutShiftX: 0, cutShiftY: 0 }, "front");
   const cutSummary = s.cutShiftX || s.cutShiftY ? `saved cut offset: landed right ${signed2(s.cutShiftX)} mm, down ${signed2(s.cutShiftY)} mm (add remaining shift)` : null;
@@ -1034,11 +1027,17 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
   const compactLabelText = [compactMust, made].filter(Boolean).join(", ");
   const labelled = { ...s, pageLabels: true };
   const labelFit = cutSummary || gridOffset ? { mustFit: mustParts, compactText: compactLabelText, compactMustFit: compactMust } : undefined;
-  // Clear of the scales where a margin allows; where none does (Letter with 4 marks), where it went before.
+  // The label in a margin clear of the scales; where none is (4 marks' bands and side scales), in a
+  // card with the settings; only where no card has room either, in a margin as before.
   const clearOfScales = labelOps(g, labelled, labelText, "front", undefined, undefined, labelFit, { exclude: scaleBoxes });
-  const first = clearOfScales.length ? clearOfScales : labelOps(g, labelled, labelText, "front", undefined, undefined, labelFit);
+  const inCard: Para[] = [...(clearOfScales.length ? [] : [{ text: labelText, color: black }]), ...settingsParas];
+  const inSecond = wrapInto(trims[1], inCard);
+  const inFirst = inSecond ? null : wrapInto(trims[0], [...instructions, ...inCard]);
+  ops.push(...(inSecond ?? []), ...(inFirst ?? wrapInto(trims[0], instructions) ?? []));
+  const cardHolds = !!(inSecond || inFirst);
+  const first = clearOfScales.length ? clearOfScales : cardHolds ? [] : labelOps(g, labelled, labelText, "front", undefined, undefined, labelFit);
   ops.push(...first);
-  if (!settingsPlaced) {
+  if (!cardHolds) {
     const taken = first.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((o) => labelTextBox(g, o));
     ops.push(...labelOps(g, labelled, settingsText, "front", undefined, undefined, settingsFit(s, "front", about), { exclude: [...scaleBoxes, ...taken], horizontalFirst: true }));
   }

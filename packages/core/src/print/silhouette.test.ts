@@ -825,7 +825,8 @@ describe("a sheet turned over by hand", () => {
       expect(texts).toContain("L");
       expect(texts).toContain("U");
       expect(texts.join(" ")).toContain("ADD this remaining reading to it");
-      expect(texts.some((t) => t.includes("saved cut offset: landed right 1.00 mm, down 0.25 mm (add remaining shift)"))).toBe(true);
+      // In a margin, or wrapped inside a card where every margin is taken by bands and scales.
+      expect(texts.join(" ")).toContain("saved cut offset: landed right 1.00 mm, down 0.25 mm (add remaining shift)");
     }
   });
 

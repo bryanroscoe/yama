@@ -590,8 +590,13 @@ export function ExportDialog({
   const mine = !!projectId && !!me.data;
   const profiles = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), enabled: mine, staleTime: 60_000 });
   const matchedProfile = matchingProfile(project.settings, profiles.data?.profiles ?? []);
-  // The profile each sheet's settings line names (profileWords); unknown on someone else's project.
-  const wordsFor = (settings: PrintSettings) => (mine ? profileWords(settings, profiles.data?.profiles) : undefined);
+  // The profile each sheet's settings line names (profileWords), from the project's own settings
+  // (a reprint changes how double-faced backs print, not the profile); unknown on someone else's
+  // project. A one-time back adjustment is the profile changed for this print alone.
+  const wordsFor = (oneTime: boolean): ProfileWords | undefined => {
+    const words = mine ? profileWords(project.settings, profiles.data?.profiles) : undefined;
+    return words && oneTime ? { profile: null, changedFrom: words.profile ?? words.changedFrom } : words;
+  };
   const problem = printProblem(effectiveGrid, mode);
   // Silhouette Card Maker's marks with no template for this paper and card: nothing would cut it (ScmNote says why).
   const noScmTemplate = s.registration === "scm" && "problem" in scmFor(s);
@@ -1143,7 +1148,7 @@ export function ExportDialog({
             onClick={() =>
               void run(
                 "Getting the pictures",
-                (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress, profile: wordsFor(effectiveProject.settings) }),
+                (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress, profile: wordsFor(!!activeOverride) }),
                 fileName({ name: activeProject.name + suffix }, "pdf"),
                 mode,
               )
@@ -1157,7 +1162,7 @@ export function ExportDialog({
             onClick={() =>
               void run(
                 "Getting the pictures",
-                (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress, profile: wordsFor(effectiveProject.settings) }),
+                (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress, profile: wordsFor(!!activeOverride) }),
                 fileName({ name: activeProject.name + suffix }, "pdf"),
                 mode,
                 "open",
@@ -1196,7 +1201,7 @@ export function ExportDialog({
                 {s.cutMat === "electrostatic" ? "Studio file (.studio3, Electrostatic)" : "Studio file (.studio3)"}
               </Button>
             )}
-            <Button size="small" variant="outline" disabled={!!busy || !pages || !sheets || !rawCutTrims.length || cutScanBlocked} onClick={() => void run("Drawing the cut test", () => cutTestPdf(s, activeProject, cutSlots, wordsFor(s)), "Cut test sheet.pdf")}>
+            <Button size="small" variant="outline" disabled={!!busy || !pages || !sheets || !rawCutTrims.length || cutScanBlocked} onClick={() => void run("Drawing the cut test", () => cutTestPdf(s, activeProject, cutSlots, wordsFor(false)), "Cut test sheet.pdf")}>
               Cut test sheet (PDF)
             </Button>
             {studio3Issue && (
@@ -1284,7 +1289,7 @@ export function ExportDialog({
           <Button disabled={!!busy || !pages || !sheets || !!g.problem || !rawCutTrims.length} onClick={() => void run("Drawing the template", () => cutTemplate(activeProject, cutSlots), cutFileName(activeProject.name, s, "svg"))}>
             Cutting template (SVG)
           </Button>
-          <Button disabled={!!busy || !!grid(calibrationSheetSettings(s)).backProblem} onClick={() => void run("Drawing the sheet", () => calibrationPdf(s, wordsFor(s)), "Calibration sheet.pdf", "alignment")}>
+          <Button disabled={!!busy || !!grid(calibrationSheetSettings(s)).backProblem} onClick={() => void run("Drawing the sheet", () => calibrationPdf(s, wordsFor(false)), "Calibration sheet.pdf", "alignment")}>
             Calibration sheet ({s.calibrationCorrected ? "corrections on" : "raw"})
           </Button>
         </ActionBar>
