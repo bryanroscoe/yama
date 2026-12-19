@@ -283,6 +283,18 @@ export function scmProblem(s: PrintSettings): string | null {
 }
 
 /**
+ * Whether Silhouette Card Maker's own template cuts this sheet just as Yama's cut file would: its
+ * layout, every slot, no cut offset (the template has none) and the standard sticky mat it is set
+ * for. Yama offered it, "Lined up", with the Electrostatic mat and a cut offset saved, which would
+ * have cut without the offset (the calibration council, 19 Dec 2026).
+ */
+export function scmTemplateCuts(s: PrintSettings, slots?: number[], perPage?: number): boolean {
+  if (scmProblem(s) !== null) return false;
+  if (s.cutMat === "electrostatic" || s.cutShiftX !== 0 || s.cutShiftY !== 0 || s.skip.length > 0) return false;
+  return !slots || perPage === undefined || (slots.length === perPage && slots.every((v, i) => v === i));
+}
+
+/**
  * Where a Cameo 5 Alpha reading 4 marks needs nothing printed: Silhouette Studio hatches the
  * page's whole width from the top edge down to the end of the top marks' arms, and the same at the
  * bottom (its screenshot shows no such band down the sides). Silhouette's print-and-cut

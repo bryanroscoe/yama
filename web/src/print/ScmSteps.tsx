@@ -15,6 +15,7 @@ import {
   SCM_BORDERLESS_INSET,
   SCM_BORDERLESS_MAT,
   scmFor,
+  scmTemplateCuts,
   sheetSizes,
   sheetTrims,
   studio3Problem,
@@ -64,13 +65,8 @@ export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
   );
   const markLen = activeRegistrationLength(s);
   const studioInset = isScm ? 10 : s.registrationInset;
-  // Upstream SCM templates only match an unmodified full sheet with zero cut offset; otherwise Yama's generated DXF carries the exact slots & shift.
-  const matchesUpstreamTemplate =
-    !!(found && "layout" in found) &&
-    s.cutShiftX === 0 &&
-    s.cutShiftY === 0 &&
-    s.skip.length === 0 &&
-    (!slots || (slots.length === g.perPage && slots.every((v, i) => v === i)));
+  // Upstream SCM templates only match an unmodified full sheet on the standard mat with zero cut offset; otherwise Yama's own files carry the exact slots, mat and shift.
+  const matchesUpstreamTemplate = !!(found && "layout" in found) && scmTemplateCuts(s, slots, g.perPage);
 
   return (
     <ol className="small pp-tips">

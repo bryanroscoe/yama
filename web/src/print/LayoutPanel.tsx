@@ -30,6 +30,7 @@ import {
   scmFor,
   scmHasBorderless,
   scmProblem,
+  scmTemplateCuts,
   scmSettings,
   sheetMargins,
   sheetTrims,
@@ -62,7 +63,7 @@ import { addCalibration, defaultsKey, deleteProfile, listProfiles, profilesKey, 
 import { matchingProfile } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
 import { newLineId } from "./fill";
-import { cutTemplateDxfFile, cutTemplateStudio3File, cutTestPdf, fileName, studio3FileName } from "./render";
+import { cutFileName, cutTemplateDxfFile, cutTemplateStudio3File, cutTestPdf, studio3FileName } from "./render";
 import { ScmSteps } from "./ScmSteps";
 
 /** Shared mutation key so ProfileBar and Profiles never send overlapping profile writes. */
@@ -364,11 +365,21 @@ function ScmPanel({ settings: s, set, slots }: { settings: PrintSettings; set: U
         <>
           {!problem && (
             <p className="small">
-              <StatusPill tone="good">Lined up</StatusPill> {found.layout.cols} × {found.layout.rows} cards, {found.layout.landscape ? "landscape" : "portrait"},{" "}
-              <a href={found.url} rel="noreferrer" target="_blank">
-                {found.template}
-              </a>
-              .
+              <StatusPill tone="good">Lined up</StatusPill> {found.layout.cols} × {found.layout.rows} cards, {found.layout.landscape ? "landscape" : "portrait"}
+              {scmTemplateCuts(s, slots, found.layout.cols * found.layout.rows) ? (
+                <>
+                  ,{" "}
+                  <a href={found.url} rel="noreferrer" target="_blank">
+                    {found.template}
+                  </a>
+                  .
+                </>
+              ) : (
+                <>
+                  . Cut it with Yama's own .studio3 or .dxf (Cutter): Silhouette Card Maker's {found.template} is set for the standard mat, with no cut offset, and cuts every
+                  slot.
+                </>
+              )}
             </p>
           )}
           <Details label="Printing and cutting steps">
@@ -490,7 +501,7 @@ function CutMatAndFiles({ settings: s, set, project, slots }: { settings: PrintS
           size="small"
           variant="outline"
           disabled={!!g.problem || !trims.length}
-          onClick={() => void saveFile(cutTemplateDxfFile(s, project, slots), fileName({ name: `${name} cut` }, "dxf"))}
+          onClick={() => void saveFile(cutTemplateDxfFile(s, project, slots), cutFileName(name, s, "dxf"))}
         >
           DXF (Studio Free)
         </Button>
@@ -509,13 +520,13 @@ function CutMatAndFiles({ settings: s, set, project, slots }: { settings: PrintS
       <fieldset className="pp-cut">
         <legend>Cut offset (from Cut Test Sheet)</legend>
         <div className="pp-pair">
-          <Num label="Landed right" value={s.cutShiftX} onChange={field("cutShiftX")} min={-3} max={3} step={0.25} />
-          <Num label="Landed down" value={s.cutShiftY} onChange={field("cutShiftY")} min={-3} max={3} step={0.25} />
+          <Num label="Landed right" value={s.cutShiftX} onChange={field("cutShiftX")} min={-3} max={3} step={0.05} />
+          <Num label="Landed down" value={s.cutShiftY} onChange={field("cutShiftY")} min={-3} max={3} step={0.05} />
         </div>
         <p className="small dim">
           {hasOffset
-            ? "Re-testing with an updated cut file? Add any remaining shift to these numbers (don't replace them), then download the cut file again."
-            : "Enter where the Cut Test Sheet cut crossed the red edge (positive = right or down). Cut files shift back to cancel it."}
+            ? `Cut files move the cut ${[s.cutShiftX && `${Math.abs(s.cutShiftX)} mm ${s.cutShiftX > 0 ? "left" : "right"}`, s.cutShiftY && `${Math.abs(s.cutShiftY)} mm ${s.cutShiftY > 0 ? "up" : "down"}`].filter(Boolean).join(" and ")} to cancel it. Re-testing with an updated cut file? Add any remaining shift to these numbers (don't replace them; R and D are plus, L and U minus), then download the cut file again.`
+            : "Enter where the Cut Test Sheet cut crossed each scale's red 0 (R and D are plus, L and U minus). Cut files shift back to cancel it."}
         </p>
         {hasOffset && (
           <ActionBar>

@@ -573,8 +573,8 @@ describe("a sheet turned over by hand", () => {
     const [front] = sheetPages(project, "duplex", () => null);
     const texts = front!.ops.filter((o) => o.op === "text") as Extract<PdfOp, { op: "text" }>[];
     expect(texts.map((t) => t.text)).toContain(`PAGE 2: ${HAND_NOTE}`);
-    // The label reads up the left side instead (or is left off), never along the bottom with the note.
-    expect(texts.filter((t) => !t.text.endsWith(HAND_NOTE)).every((t) => t.up)).toBe(true);
+    // The labels read up the left side or along the top instead (or are left off), never along the bottom with the note.
+    expect(texts.filter((t) => !t.text.endsWith(HAND_NOTE)).every((t) => t.up || t.y > (g.pageH / 2) * (72 / 25.4))).toBe(true);
     // The margin ticks stop short of it.
     const box = note!.box;
     for (const l of guideLines(g, s, Array.from({ length: g.perPage }, (_, i) => i), "front", box)) {
@@ -825,7 +825,7 @@ describe("a sheet turned over by hand", () => {
       expect(texts).toContain("L");
       expect(texts).toContain("U");
       expect(texts.join(" ")).toContain("ADD this remaining reading to it");
-      expect(texts.some((t) => t.includes("saved offset +1R +0.25D mm (add remaining shift)"))).toBe(true);
+      expect(texts.some((t) => t.includes("saved cut offset: landed right 1.00 mm, down 0.25 mm (add remaining shift)"))).toBe(true);
     }
   });
 
@@ -941,16 +941,16 @@ describe("a sheet turned over by hand", () => {
 
   it("prints active grid, cut, and back offsets untruncated across front, back, calibration, and narrow-margin sheets", () => {
     const s = { ...on("letter", "standard", { flip: "long" }), offsetX: 0, offsetY: -30.5, cutShiftX: 0.25, cutShiftY: -0.5, backOffsetY: 2 };
-    expect(sheetOffsetsWords(s, "front")).toBe("Grid right 0.00 mm, down -30.50 mm, Cut offset right 0.25 mm, down -0.50 mm");
-    expect(sheetOffsetsWords(s, "back")).toBe("Turn the backs 0.00°, Backs right 0.00 mm, Backs down 2.00 mm, Grid right 0.00 mm, down -30.50 mm, Cut offset right 0.25 mm, down -0.50 mm");
+    expect(sheetOffsetsWords(s, "front")).toBe("Grid right 0.00 mm, down -30.50 mm, Cut landed right 0.25 mm, down -0.50 mm");
+    expect(sheetOffsetsWords(s, "back")).toBe("Turn the backs 0.00°, Backs right 0.00 mm, Backs down 2.00 mm, Grid right 0.00 mm, down -30.50 mm, Cut landed right 0.25 mm, down -0.50 mm");
 
     const portrait = leadingEdgePortraitPreset({ ...on("letter", "standard", { flip: "long" }), backOffsetY: 2, cutShiftX: 0.5, cutShiftY: -0.25 })!;
     const project = { v: 1 as const, name: "Very Long Deck Name That Would Normally Truncate Everything", cards: [{ id: "a", name: "A", count: 6, front: null }], back: { src: "yama" as const, id: "arcane-filigree-tile" as const }, settings: portrait };
     const [front, back] = sheetPages(project, "duplex", () => null, undefined, "2026-12-17");
     const frontTexts = front!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((t) => t.text);
     const backTexts = back!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((t) => t.text);
-    expect(frontTexts.some((t) => t.includes(`Grid right 0.00 mm, down ${portrait.offsetY.toFixed(2)} mm`) && t.includes("Cut offset right 0.50 mm, down -0.25 mm"))).toBe(true);
-    expect(backTexts.some((t) => t.includes("Backs down 2.00 mm") && t.includes(`Grid right 0.00 mm, down ${portrait.offsetY.toFixed(2)} mm`) && t.includes("Cut offset right 0.50 mm, down -0.25 mm"))).toBe(true);
+    expect(frontTexts.some((t) => t.includes(`Grid right 0.00 mm, down ${portrait.offsetY.toFixed(2)} mm`) && t.includes("Cut landed right 0.50 mm, down -0.25 mm"))).toBe(true);
+    expect(backTexts.some((t) => t.includes("Backs down 2.00 mm") && t.includes(`Grid right 0.00 mm, down ${portrait.offsetY.toFixed(2)} mm`) && t.includes("Cut landed right 0.50 mm, down -0.25 mm"))).toBe(true);
 
     // Wide margin preference prevents truncating long multi-offset labels (e.g. Letter landscape 3x2 with 20 mm marks).
     const longArm: PrintSettings = {
@@ -1030,7 +1030,7 @@ describe("a sheet turned over by hand", () => {
     const [, calBack] = calibrationPages(portrait, "2026-12-17");
     const calBackTexts = calBack!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text").map((t) => t.text).join(" ");
     expect(calBackTexts).toContain(`Grid right 0.00 mm, down ${portrait.offsetY.toFixed(2)} mm`);
-    expect(calBackTexts).toContain("Cut offset right 0.50 mm, down -0.25 mm");
+    expect(calBackTexts).toContain("Cut landed right 0.50 mm, down -0.25 mm");
   });
 
   it("prints outer-margin back guides independently of front guides, keeping fronts clean and label-clear", () => {

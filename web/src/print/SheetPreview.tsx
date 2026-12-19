@@ -160,7 +160,7 @@ export function SheetPreview({
     made: made ?? todayIso(),
     pairSplitBacks,
   });
-  const rawAvoid = [chrome.noteBox, chrome.labelBox].filter((r) => r !== undefined);
+  const rawAvoid = [chrome.noteBox, ...chrome.labelBoxes].filter((r) => r !== undefined);
   const backAvoid = side === "back" && s.backRotate ? rawAvoid.map((r) => turnedBox(r, { x: W / 2, y: H / 2 }, -s.backRotate)) : rawAvoid;
   const lines = guideLines(g, s, placed.map((p) => p.slot), side, backAvoid);
   const rotatedChrome = [...chrome.label, ...chrome.note].filter((op) => !op.unrotated);

@@ -34,10 +34,12 @@ import {
   type PrintMode,
   type PrintProject,
   type PrintSettings,
+  type SheetAbout,
   type SplitBackPairing,
   type Upscale,
   type YamaPictureSpec,
 } from "@yama/core/print";
+import { BUILD_COMMIT } from "../clientBuild";
 import { getCustomCard } from "./customApi";
 import { renderCustomCardCanvas } from "./customRender";
 import { getUpload, mpcFull, scryfallImage, yamaImage } from "./images";
@@ -652,7 +654,7 @@ const summarise = (ready: { upscaled: Upscale; covered: boolean; engine: Ready["
 export async function buildPdf(
   p: PrintProject,
   mode: PrintMode,
-  opts: { pages?: number[]; signal?: AbortSignal; onProgress?: (p: Progress) => void; pairSplitBacks?: SplitBackPairing } = {},
+  opts: { pages?: number[]; signal?: AbortSignal; onProgress?: (p: Progress) => void; pairSplitBacks?: SplitBackPairing; profile?: ProfileWords } = {},
 ): Promise<{ blob: Blob; report: Report }> {
   const sheetOpts = opts.pairSplitBacks ? { pairSplitBacks: opts.pairSplitBacks } : undefined;
   const refs = imagesNeeded(p, mode, opts.pages, sheetOpts);
@@ -676,10 +678,10 @@ export async function buildPdf(
       opts.signal,
     );
     const byKey = new Map(ready.map((r) => [r.key, r]));
-    // The day it's made, in this browser's time, for each sheet's label.
+    // The day it's made, in this browser's time, for each sheet's label; the time, profile and build for its settings line.
     const now = new Date();
-    const made = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-    const pages = sheetPages(p, mode, (ref) => byKey.get(imageKey(ref)) ?? null, opts.pages, made, sheetOpts);
+    const made = localDay(now);
+    const pages = sheetPages(p, mode, (ref) => byKey.get(imageKey(ref)) ?? null, opts.pages, made, { ...sheetOpts, about: sheetAbout(now, opts.profile) });
     say("Putting the PDF together");
     const images = new Map(ready.map((r) => [r.key, { ...r.info, length: r.data.size, data: r.data }]));
     const parts = writePdf(pages, images, { title: p.name, duplex: mode === "duplex" && p.settings.flip !== "hand" ? p.settings.flip : undefined }) as BlobPart[];
@@ -689,9 +691,26 @@ export async function buildPdf(
   }
 }
 
+/** A day as YYYY-MM-DD in this browser's time (what every sheet's label prints). */
+const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** The profile a PDF is made with, for its sheets' settings line: the saved one its settings are, else the one they changed from. */
+export interface ProfileWords {
+  profile?: string | null;
+  changedFrom?: string | null;
+}
+
+/** What each sheet's settings line says about where it came from. */
+export const sheetAbout = (now: Date, profile?: ProfileWords): SheetAbout => ({
+  ...(profile ? { profile: profile.profile ?? null, changedFrom: profile.changedFrom ?? null } : {}),
+  at: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
+  ...(BUILD_COMMIT ? { build: BUILD_COMMIT.slice(0, 7) } : {}),
+});
+
 /** The calibration sheet: two plain-paper pages to read how the backs land against the fronts, with a ruler to check the scale. */
 export function calibrationPdf(s: PrintSettings): Blob {
-  const made = new Date().toISOString().slice(0, 10);
+  // This browser's day, as every other sheet's label (it was UTC: the next day after 6 pm in Texas).
+  const made = localDay(new Date());
   return new Blob(writePdf(calibrationPages(s, made), new Map(), { title: "Calibration sheet", duplex: s.flip === "hand" ? undefined : s.flip }) as BlobPart[], { type: "application/pdf" });
 }
 
@@ -769,16 +788,25 @@ export function cutTemplateStudio3File(s: PrintSettings, p?: PrintProject, slots
 }
 
 /** Plain-paper Cut Test Sheet PDF with registration marks and ±2.5 mm edge scales to measure Cut offset. */
-export function cutTestPdf(s: PrintSettings, p?: PrintProject, slots?: number[]): Blob {
+export function cutTestPdf(s: PrintSettings, p?: PrintProject, slots?: number[], profile?: ProfileWords): Blob {
   const now = new Date();
-  const made = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  const pages = cutTestPages(s, slots ?? cutSlotsFor(s, p), made);
+  const pages = cutTestPages(s, slots ?? cutSlotsFor(s, p), localDay(now), sheetAbout(now, profile));
   return new Blob(writePdf(pages, new Map(), { title: "Cut test sheet" }) as BlobPart[], { type: "application/pdf" });
 }
 
 /** A file name from the project's name. */
 export const fileName = (p: { name: string }, ext: string) => `${fileSafe(p.name)}.${ext}`;
 
-/** File name for a .studio3 cut file, labelling Electrostatic Mat files so they aren't mixed up with sticky mat files. */
-export const studio3FileName = (name: string, s: Pick<PrintSettings, "cutMat">) =>
-  `${fileSafe(name)} cut${s.cutMat === "electrostatic" ? " (electrostatic)" : ""}.studio3`;
+/**
+ * A cut file's name: Electrostatic Mat files labelled so they aren't mixed up with sticky mat
+ * files, and the cut offset baked into it, so a file made before an offset changed is plain to see.
+ */
+export const cutFileName = (name: string, s: Pick<PrintSettings, "cutMat" | "cutShiftX" | "cutShiftY">, ext: "studio3" | "dxf" | "svg") => {
+  const n = (v: number) => (v < 0 ? "-" : "+") + Math.abs(v).toFixed(2);
+  const mat = ext === "studio3" && s.cutMat === "electrostatic" ? " (electrostatic)" : "";
+  const offset = s.cutShiftX || s.cutShiftY ? ` landed R${n(s.cutShiftX)} D${n(s.cutShiftY)}` : "";
+  return `${fileSafe(name)} cut${mat}${offset}.${ext}`;
+};
+
+/** File name for a .studio3 cut file (cutFileName). */
+export const studio3FileName = (name: string, s: Pick<PrintSettings, "cutMat" | "cutShiftX" | "cutShiftY">) => cutFileName(name, s, "studio3");

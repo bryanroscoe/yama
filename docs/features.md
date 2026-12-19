@@ -636,6 +636,22 @@ said instead of a switch that changed nothing.
   cutting template (SVG, the first sheet's cuts with rounded corners and the registration marks),
   the two-page calibration sheet with a 50 mm ruler, printing tips, and the list (with each
   scan's id and each printing).
+- **Every setting on the sheet** (since 19 Dec 2026; Bryan: "make sure we're printing all the
+  details and stuff that we can about settings onto the sheet"). Besides its label, each side of a
+  sheet, the Cut Test Sheet and the calibration sheet's front print a second line in another margin
+  with every setting that decides where the ink and the cut go, zeros included: the saved profile
+  the settings are (or "changed (not saved)" and the one they came from, or "No saved profile"),
+  paper, layout and marks, bleed, dpi, grid shift, the cut mat and cut offset, on backs their turn,
+  right and down, outer bleed and how the sheet is turned, then the time and Yama's build. The cut
+  offset prints as the reading it is ("Cut landed right 0.00 mm, down -0.60 mm": the cut file
+  moves the cut the other way), the Cut offset fields step by 0.05 mm and say which way the files
+  move the cut, and cut files' names carry the offset baked into them. Silhouette Card Maker's own
+  template is offered only when it cuts the sheet as Yama's file would: every slot, no cut offset
+  and the standard mat it is set for (it was offered "Lined up" with the Electrostatic mat and an
+  offset saved, and would have cut without the offset). The calibration sheet's date is the
+  browser's day, as every other sheet's. A review of the print and cut geometry by Codex, Gemini
+  and Claude (19 Dec 2026) found the PDF and every cut file agree to within 0.035 mm, and the cut
+  offset's sign right in each format.
 - **Status.** A project is in progress or done: on its page, the list (filtered by it) and the
   More menu of the deck it was made from.
   The same cards can be ordered from MakePlayingCards instead (the Yama print helper or
