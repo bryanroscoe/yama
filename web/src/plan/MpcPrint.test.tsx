@@ -45,6 +45,7 @@ describe("Print with MakePlayingCards", () => {
     });
     expect(html).toContain(`src="${mpcThumb(ID("sol"))}"`);
     expect(html).toContain("Front, 2 copies. MrTeferi, 1200 dpi");
+    expect(html).toContain("Front, 2 copies (1 deck + 1 two-sided). MrTeferi, 1200 dpi");
     expect(html).toContain("Other images (1)");
     expect(html).toContain("Back face. MrTeferi, 1200 dpi");
     expect(html).toContain("Front in deck + two-sided in clear sleeve (2 cards)");
@@ -81,5 +82,21 @@ describe("Print with MakePlayingCards", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("shows expanded front and back copy counts for repeated double-faced cards in both mode", () => {
+    lines.value = [
+      { card: "Delver of Secrets", back: "Insectile Aberration" },
+      { card: "Delver of Secrets", back: "Insectile Aberration" },
+    ];
+    const html = page({
+      cards: { "Delver of Secrets": [img(ID("delver"))], "Insectile Aberration": [img(ID("insect"))] },
+      cardbacks: [img(ID("back"))],
+      source: "MPC Autofill (mpcfill.com)",
+      fetched_at: "2026-11-05T19:00:00Z",
+    });
+    expect(html).toContain("Front, 4 copies (2 deck + 2 two-sided). MrTeferi, 1200 dpi");
+    expect(html).toContain("Back face, 2 copies. MrTeferi, 1200 dpi");
+    expect(html).toContain("2 cards (4 printed — 2 double-faced as front in deck + two-sided in clear sleeve) in a 18-card project.");
   });
 });

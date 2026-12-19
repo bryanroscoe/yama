@@ -260,10 +260,25 @@ export function MpcPrint() {
                     .filter(({ c, i }) => cards.findIndex((d) => d.card === c.card && d.back === c.back) === i)
                     .map(({ c }) => {
                       const copies = cards.filter((d) => d.card === c.card && d.back === c.back).length;
+                      const frontCopies = c.back && saved.dfc === "both" ? copies * 2 : copies;
                       return (
                         <div key={`${c.card}|${c.back ?? ""}`} className="mpc-card">
-                          <Choice label={copies > 1 ? `Front, ${copies} copies` : "Front"} card={c.card} images={optionsFor(c.card)} chosen={pick(c.card, "front")} onPick={(id) => choose(c.card, "front", id)} />
-                          {c.back && <Choice label="Back face" card={c.back} images={optionsFor(c.back)} chosen={pick(c.back, "back")} onPick={(id) => choose(c.back!, "back", id)} />}
+                          <Choice
+                            label={frontCopies > 1 ? `Front, ${frontCopies} copies${c.back && saved.dfc === "both" ? ` (${copies} deck + ${copies} two-sided)` : ""}` : "Front"}
+                            card={c.card}
+                            images={optionsFor(c.card)}
+                            chosen={pick(c.card, "front")}
+                            onPick={(id) => choose(c.card, "front", id)}
+                          />
+                          {c.back && (
+                            <Choice
+                              label={copies > 1 ? `Back face, ${copies} copies` : "Back face"}
+                              card={c.back}
+                              images={optionsFor(c.back)}
+                              chosen={pick(c.back, "back")}
+                              onPick={(id) => choose(c.back!, "back", id)}
+                            />
+                          )}
                         </div>
                       );
                     })}
