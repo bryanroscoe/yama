@@ -3,6 +3,7 @@
 // in: the plan's cut, or the stand-in that holds the slot until then. Proxy cost comes from the
 // owner's settings and is kept apart from market prices.
 
+import type { MpcDfcMode } from "./mpc";
 import { rulesAt, type RuleSet } from "./rules";
 import type { Order, PlanBundle, PlanCard, PlanDeck, Review, Store, Swap } from "./types";
 
@@ -49,11 +50,15 @@ export interface Tier {
 export interface NextOrder {
   lines: PrintLine[];
   count: number;
+  /** Double-faced lines in `lines`. */
+  dfcCount: number;
+  /** Physical cards to print (`count + dfcCount` when `dfcMode === "both"`, else `count`). */
+  printedCount: number;
   tier: Tier;
   /** Per card, from your settings ("at least $0.30"); null when not set. */
   each: number | null;
   eachNote: string | null;
-  /** count × each; null when there's no proxy cost setting. */
+  /** printedCount × each; null when there's no proxy cost setting. */
   estimate: number | null;
 }
 
@@ -101,6 +106,8 @@ export interface PrintPlanOptions {
   answers: Map<string, Review>;
   /** YYYY-MM-DD, for the proxy cost rule in force. */
   today: string;
+  /** How MakePlayingCards prints double-faced cards ("both" counts 2 physical cards per DFC). */
+  dfcMode?: MpcDfcMode;
 }
 
 /**
@@ -167,6 +174,8 @@ export function printPlan(b: PrintData, opts: PrintPlanOptions): PrintPlan {
   const rules = rulesAt(b.settings as unknown as RuleSet[], opts.today)?.rules ?? {};
   next.sort(byCard);
   const each = rules.proxy_cost_usd ?? null;
+  const dfcCount = next.filter((l) => !!l.back).length;
+  const printedCount = opts.dfcMode === "both" ? next.length + dfcCount : next.length;
   const all = [...ordered.flatMap((o) => o.lines), ...next];
   return {
     printer,
@@ -175,10 +184,12 @@ export function printPlan(b: PrintData, opts: PrintPlanOptions): PrintPlan {
     next: {
       lines: next,
       count: next.length,
-      tier: pickTier(next.length, printer?.print_tiers),
+      dfcCount,
+      printedCount,
+      tier: pickTier(printedCount, printer?.print_tiers),
       each,
       eachNote: rules.proxy_cost_note ?? null,
-      estimate: each == null ? null : Math.round(each * next.length * 100) / 100,
+      estimate: each == null ? null : Math.round(each * printedCount * 100) / 100,
     },
     doubleFaced: all.filter((l) => l.back),
   };

@@ -210,16 +210,25 @@ describe("a MakePlayingCards order from a project", () => {
     return p;
   };
 
-  it("is the cards in print order, each picture once", () => {
+  it("is the cards in print order, each picture once (defaulting DFCs to deck front + two-sided)", () => {
     const { order, problem } = mpcOrderOf(base(), "(S30) Standard Smooth", false);
     expect(problem).toBeNull();
-    expect(order!.quantity).toBe(3);
+    expect(order!.quantity).toBe(4);
     expect(order!.fronts.map((f) => [f.id, f.slots])).toEqual([
+      ["s".repeat(25), [0, 1]],
+      ["d".repeat(25), [2, 3]],
+    ]);
+    expect(order!.backs).toEqual([expect.objectContaining({ id: "i".repeat(25), slots: [3] })]);
+    expect(order!.cardback).toBe("b".repeat(25));
+
+    const behind = { ...base(), settings: { ...base().settings, dfcBacks: "behind" as const, dfcOwnSheet: false } };
+    const { order: oneCard } = mpcOrderOf(behind, "(S30) Standard Smooth", false);
+    expect(oneCard!.quantity).toBe(3);
+    expect(oneCard!.fronts.map((f) => [f.id, f.slots])).toEqual([
       ["s".repeat(25), [0, 1]],
       ["d".repeat(25), [2]],
     ]);
-    expect(order!.backs).toEqual([expect.objectContaining({ id: "i".repeat(25), slots: [2] })]);
-    expect(order!.cardback).toBe("b".repeat(25));
+    expect(oneCard!.backs).toEqual([expect.objectContaining({ id: "i".repeat(25), slots: [2] })]);
   });
 
   it("says why it can't be one", () => {
@@ -235,6 +244,7 @@ describe("a MakePlayingCards order from a project", () => {
 
   it("keeps each line's own pictures: a second Sol Ring's art, a plain card's own back", () => {
     const p = base();
+    p.settings = { ...p.settings, dfcBacks: "behind", dfcOwnSheet: false };
     p.cards.push({ id: "c", name: "Sol Ring", count: 1, front: { src: "mpc", id: "z".repeat(25) }, back: { src: "mpc", id: "k".repeat(25) } });
     const { order, problem } = mpcOrderOf(p, "(S30) Standard Smooth", false);
     expect(problem).toBeNull();

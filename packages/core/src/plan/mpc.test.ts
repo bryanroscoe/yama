@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isDriveId, mpcBracket, mpcOrder, mpcXml, type MpcImage, type MpcSlotImage } from "./mpc";
+import { expandMpcCards, isDriveId, mpcBracket, mpcOrder, mpcXml, type MpcImage, type MpcSlotImage } from "./mpc";
 
 const img = (id: string, ext = "png"): MpcImage => ({ id, name: `${id}.${ext}`, source: "Test", dpi: 800, size: null, ext });
 const ID = (n: string) => `1${n.padEnd(32, "x")}`;
@@ -85,5 +85,28 @@ describe("MakePlayingCards order", () => {
     expect(asked).toEqual(["front:Sol Ring", "back:Sol Ring"]);
     expect(order!.fronts[0]!.id).toBe(ID("sol"));
     expect(order!.backs[0]!.id).toBe(ID("delver"));
+  });
+
+  it("expands double-faced cards into front-in-deck + two-sided clear-sleeve copies in both mode", () => {
+    const cards = [
+      { card: "Sol Ring", back: null },
+      { card: "Delver of Secrets", back: "Insectile Aberration" },
+      { card: "Sol Ring", back: null },
+    ];
+    expect(expandMpcCards(cards, "both")).toEqual([
+      { card: "Sol Ring", back: null },
+      { card: "Delver of Secrets", back: null },
+      { card: "Sol Ring", back: null },
+      { card: "Delver of Secrets", back: "Insectile Aberration" },
+    ]);
+    const { order, problem } = mpcOrder(cards, (c) => picks[c] ?? null, { ...opts, dfcMode: "both" });
+    expect(problem).toBeNull();
+    expect(order).toMatchObject({ quantity: 4, bracket: 18, cardback: back.id });
+    expect(order!.fronts).toEqual([
+      { id: ID("sol"), name: "Sol Ring.png", query: "sol ring", slots: [0, 2] },
+      { id: ID("delver"), name: "Delver of Secrets.jpg", query: "delver of secrets", slots: [1, 3] },
+    ]);
+    // Only the clear-sleeve copy at slot 3 gets the back face; slot 1 uses the common card back for the sleeved deck.
+    expect(order!.backs).toEqual([{ id: ID("insect"), name: "Insectile Aberration.png", query: "insectile aberration", slots: [3] }]);
   });
 });

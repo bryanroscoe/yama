@@ -238,12 +238,12 @@ export function SheetPreview({
             const slotTitle =
               side === "front"
                 ? pl.sleeveCopy
-                  ? `${name} (sleeve copy — regular back): change its picture`
+                  ? `${name} (deck front — regular back): change its picture`
                   : isTwoSidedDfc(pl, s)
                     ? `${name} (two-sided — back: ${pl.card.backName}): change its picture`
                     : `${name}: change its picture`
                 : pl.sleeveCopy
-                  ? `Card back behind ${pl.card.name} (sleeve copy): change its picture`
+                  ? `Card back behind ${pl.card.name} (deck front): change its picture`
                   : `${name}: change its picture`;
             const style = { left: pct(clip.x / W), top: pct(clip.y / H), width: pct(clip.w / W), height: pct(clip.h / H) };
             const patId = `${tileId}-${pl.slot}`;
@@ -277,7 +277,7 @@ export function SheetPreview({
               </span>
             ) : null;
             if (onToggleReprint) {
-              const partNote = pl.sleeveCopy ? " (sleeve copy)" : isTwoSidedDfc(pl, s) ? " (two-sided)" : "";
+              const partNote = pl.sleeveCopy ? " (deck front)" : isTwoSidedDfc(pl, s) ? " (two-sided)" : "";
               const toggleLabel = `${marked ? "Unmark" : "Mark"} ${name}${partNote} for reprint`;
               return (
                 <Button key={key} className={slotClass} style={style} aria-pressed={marked} onClick={() => onToggleReprint(pl)} title={toggleLabel} aria-label={toggleLabel}>
