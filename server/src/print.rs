@@ -456,8 +456,9 @@ pub fn sheet(settings: &Value) -> Sheet {
     let mut skipped: Vec<i64> = s.get("skip").and_then(Value::as_array).into_iter().flatten().filter_map(whole).filter(|i| (0..per).contains(i)).collect();
     skipped.sort_unstable();
     skipped.dedup();
-    // Double-faced cards print behind their front (two-sided) by default; "both" prints a normal-backed
-    // sleeve copy plus a two-sided copy (2 slots), and "beside" splits both faces into separate front slots.
+    // Existing saved projects/profiles that omitted `dfcBacks` or `dfcOwnSheet` keep the legacy
+    // fallbacks (`Behind`, `false`) so saved layouts never shift. New projects/profiles explicitly
+    // initialize `dfcBacks: "both"` and `dfcOwnSheet: true` on creation.
     let dfc_backs = match s.get("dfcBacks").and_then(Value::as_str) {
         Some("beside") => DfcBacks::Beside,
         Some("both") => DfcBacks::Both,

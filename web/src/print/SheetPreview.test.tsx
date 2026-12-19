@@ -264,8 +264,8 @@ describe("SheetPreview WYSIWYG parity with PDF", () => {
     );
     const slots = [...host.querySelectorAll<HTMLButtonElement>("button.pp-slot")];
     expect(slots).toHaveLength(2);
-    expect(slots[0]!.title).toContain("sleeve copy");
-    expect(slots[0]!.getAttribute("aria-label")).toContain("sleeve copy");
+    expect(slots[0]!.title).toContain("deck front");
+    expect(slots[0]!.getAttribute("aria-label")).toContain("deck front");
     expect(slots[1]!.title).toContain("Murkwater Pathway");
     expect(slots[1]!.getAttribute("aria-label")).toContain("Murkwater Pathway");
     await act(async () => {
@@ -312,7 +312,7 @@ describe("SheetPreview WYSIWYG parity with PDF", () => {
     expect(slots[0]!.classList.contains("is-reprint")).toBe(true);
     expect(slots[0]!.getAttribute("aria-pressed")).toBe("true");
     expect(slots[0]!.getAttribute("aria-label")).toContain("Unmark");
-    expect(slots[0]!.getAttribute("aria-label")).toContain("sleeve copy");
+    expect(slots[0]!.getAttribute("aria-label")).toContain("deck front");
     expect(slots[1]!.classList.contains("is-reprint")).toBe(false);
     expect(slots[1]!.getAttribute("aria-pressed")).toBe("false");
     expect(slots[1]!.getAttribute("aria-label")).toContain("Mark");

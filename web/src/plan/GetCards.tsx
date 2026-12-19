@@ -15,6 +15,7 @@ import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useScrollToHash } from "../components/useScrollToHash";
 import { InstalledTick, sendBought, unmarkBought } from "./marks";
+import { loadMpcDfcMode } from "./MpcPrint";
 import { PlansHead, usePlanOutlet } from "./PlanLayout";
 import { planHref } from "./Plans";
 import type { PlanView } from "./view";
@@ -41,7 +42,8 @@ export function GetCards() {
     () => planTrip({ ...gated, shopping_wants: deck ? [] : gated.shopping_wants, wishlist: [] }, { today: view.today, answers: view.answers, bought: (k) => !!view.markBy.get(k)?.bought?.value }),
     [gated, view, deck],
   );
-  const prints = useMemo(() => printPlan(gated, { answers: view.answers, today: view.today }), [gated, view]);
+  const mpcDfcMode = loadMpcDfcMode();
+  const prints = useMemo(() => printPlan(gated, { answers: view.answers, today: view.today, dfcMode: mpcDfcMode }), [gated, view, mpcDfcMode]);
   const spares = useMemo(() => sparesOf(gated, view.answers), [gated, view.answers]);
   const steps = useMemo(
     () => shown.flatMap((d) => inForceSwaps(d, view.planOf(d), view.b.swaps, view.answers).map((s) => ({ swap: s, deck: d, step: changeStep(s, view.markBy.get(s.key), view.ctx.orders) }))),
@@ -199,7 +201,12 @@ export function GetCards() {
             </div>
             <div className="plans-store">
               <span className="plans-list-main">
-                <b>{cardsWord(prints.next.count)}</b>
+                <b>
+                  {cardsWord(prints.next.count)}
+                  {prints.next.printedCount > prints.next.count
+                    ? ` (${prints.next.printedCount} printed — ${prints.next.dfcCount} double-faced as front in deck + two-sided)`
+                    : ""}
+                </b>
                 <span className="small dim">{[...byDeckPrints].map(([n, c]) => `${n} ${c}`).join(", ") || "Nothing for the next order yet."}</span>
                 {prints.printer && prints.next.tier.size != null && (
                   <span className="small dim">

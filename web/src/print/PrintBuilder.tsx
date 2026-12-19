@@ -575,7 +575,7 @@ function Builder({ id }: { id: string }) {
             <>
               <span>
                 <StatusPill>Two-sided</StatusPill> {currentTwoSided} of {activePlaced.length} {activePlaced.length === 1 ? "card prints" : "cards print"} a back face on the back
-                {currentSleeve > 0 ? ` (${currentSleeve} sleeve ${currentSleeve === 1 ? "copy uses" : "copies use"} regular back)` : ""}.
+                {currentSleeve > 0 ? ` (${currentSleeve} deck-front ${currentSleeve === 1 ? "copy uses" : "copies use"} regular back)` : ""}.
               </span>
               {!s.dfcOwnSheet && activeSheetView === "all" && (
                 <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...x, dfcOwnSheet: true }), "dfcOwnSheet")}>
@@ -586,7 +586,7 @@ function Builder({ id }: { id: string }) {
           ) : twoSidedSheetIndices.length > 0 ? (
             <>
               <span className="dim">
-                Regular backs only on this sheet{currentSleeve > 0 ? ` (includes ${currentSleeve} sleeve ${currentSleeve === 1 ? "copy" : "copies"})` : ""}.
+                Regular backs only on this sheet{currentSleeve > 0 ? ` (includes ${currentSleeve} deck-front ${currentSleeve === 1 ? "copy" : "copies"})` : ""}.
               </span>
               <Button size="small" variant="quiet" onClick={() => setActivePage(twoSidedSheetIndices[0]!)}>
                 Two-sided {twoSidedSheetIndices.length === 1 ? `sheet (${twoSidedSheetIndices[0]! + 1})` : `sheets (${formatPageRange(twoSidedSheetIndices)})`}
@@ -719,11 +719,11 @@ function Builder({ id }: { id: string }) {
               side). Already printed fronts? Print their backs under Print → Backs only first, then switch.
             </span>
             <ActionBar>
-              <Button size="small" variant="primary" onClick={() => set((x) => ({ ...x, dfcBacks: "behind" }), "dfcBacks")}>
-                Print two-sided (1 card)
+              <Button size="small" variant="primary" onClick={() => set((x) => ({ ...x, dfcBacks: "both", dfcOwnSheet: true }), "dfcBacks")}>
+                Front in deck + two-sided (own sheet)
               </Button>
-              <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...x, dfcBacks: "both", dfcOwnSheet: true }), "dfcBacks")}>
-                Sleeve + two-sided (own sheet)
+              <Button size="small" variant="quiet" onClick={() => set((x) => ({ ...x, dfcBacks: "behind" }), "dfcBacks")}>
+                Two-sided only (1 card)
               </Button>
             </ActionBar>
           </div>

@@ -478,15 +478,16 @@ said instead of a switch that changed nothing.
   duplex on the long or short edge, or turned over by hand (other end first; since 8 Dec 2026),
   with the backs' own offset and turn (backs printed upside down on the sheet where the turn
   mirrors rows, so they read upright on the cut card); a
-  double-faced card's back face behind its front as one two-sided card by default (since 16 Dec
-  2026), **Sleeve + two-sided (2 cards)** (`dfcBacks: "both"`, since 17 Dec 2026 — one regular-backed
-  front copy to stay in a sleeved deck plus one true two-sided copy for a clear sleeve), or beside
-  its front as two separate cards (with a split-faces banner and one-click switch in the builder
-  when a project has split double-faced cards); **Put double-faced cards on their own sheets**
-  (`dfcOwnSheet`, since 17 Dec 2026 — starts double-faced cards, or the two-sided copies in
-  Sleeve + two-sided mode, on fresh final sheet(s) with sheet-level badges, one-click jump/move
-  controls, printed `(two-sided)` sheet labels, and quick regular/two-sided sheet range picks in
-  the print dialog);
+  double-faced card printing **Front in deck + two-sided (2 cards)** by default (`dfcBacks: "both"`,
+  default since 18 Dec 2026 — one regular-backed front copy to stay in a sleeved deck plus one true
+  two-sided copy to keep outside the deck in a clear sleeve), with **Two-sided only (1 card)**
+  (`"behind"`) and **Separate faces (2 cards)** (`"beside"`, with a split-faces banner and one-click
+  switch in the builder) still selectable; **Put double-faced cards on their own sheets**
+  (`dfcOwnSheet`, default on since 18 Dec 2026 — keeps front-only deck copies on the regular deck
+  sheets and starts two-sided clear-sleeve copies on fresh final sheet(s) with sheet-level badges,
+  one-click jump/move controls, printed `(two-sided)` sheet labels, and quick regular/two-sided sheet
+  range picks in the print dialog; Plan → MakePlayingCards offers the same front-in-deck + two-sided
+  clear-sleeve default alongside two-sided only);
   resolution 300,
   600, 800 or 1200 dpi (1200 by default); pictures below it upscaled with AI (Real-ESRGAN, for those
   under 600 dpi), Lanczos, bicubic or not at all; holo stamps painted out if asked; brightness,
