@@ -16,7 +16,7 @@
 // every reading; on Card Maker's sheet that explained all 8 real readings to about 0.13 mm.
 import { backCell, backSettingsWords, feedNote, feedWords, frontCell, grid, helveticaWidth, sheetOffsetsCompact, sheetOffsetsWords, trimOf, turnedToPortrait, type Grid, type Rect } from "./layout";
 import { pt, type PdfOp, type PdfPage } from "./pdf";
-import { labelOps, noteOps, sheetChrome } from "./sheet";
+import { labelOps, noteOps, sheetChrome, type SheetAbout } from "./sheet";
 import type { BackFit, CalibrationRecord, PrintSettings } from "./types";
 
 export { backSettingsWords };
@@ -372,7 +372,7 @@ function flowOps(g: Grid, items: Flow[], box: Rect, keepOut: Rect[]): PdfOp[] | 
  * side, turned by Turn the backs like any back page. Only thin lines, small text and the feed
  * note's two small arrows: no cards, no fills, no registration marks (nothing is cut).
  */
-export function calibrationPages(project: PrintSettings, made?: string): PdfPage[] {
+export function calibrationPages(project: PrintSettings, made?: string, about?: SheetAbout): PdfPage[] {
   const s = calibrationSheetSettings(project);
   const g = grid(s);
   const kind = s.calibrationCorrected ? "corrections on" : "raw, corrections off";
@@ -399,7 +399,7 @@ export function calibrationPages(project: PrintSettings, made?: string): PdfPage
   // ---- Page 1, the front: card outlines, the pointers, the words, the feed note and the label.
   // Labelled whatever the cards' sheets do: the back's label is the record of what it was printed with.
   const labelled: PrintSettings = { ...s, pageLabels: true };
-  const chrome = sheetChrome({ v: 1, name: `Calibration sheet (${kind})`, cards: [], back: null, settings: labelled }, [], "front", { sheet: 0, total: 1, mode: "duplex", backPage: 2, made });
+  const chrome = sheetChrome({ v: 1, name: `Calibration sheet (${kind})`, cards: [], back: null, settings: labelled }, [], "front", { sheet: 0, total: 1, mode: "duplex", backPage: 2, made, about });
   const front: PdfOp[] = [];
   for (const slot of slots) front.push(...outline(trimOf(frontCell(g, s, slot), s), GREY));
   for (const k of scales) front.push(line(k.pointer[0], k.pointer[1], POINTER_WIDTH));

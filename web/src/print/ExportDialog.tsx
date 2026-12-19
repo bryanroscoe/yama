@@ -71,7 +71,7 @@ import { FeedGuide } from "./FeedGuide";
 import { FrontScanPanel } from "./FrontScanPanel";
 import { getUpload } from "./images";
 import { PrintImage } from "./PrintImage";
-import { buildPdf, calibrationPdf, buildZip, cutTemplate, cutTemplateDxfFile, cutTemplateStudio3File, cutTestPdf, fileName, studio3FileName, type Progress, type Report } from "./render";
+import { buildPdf, calibrationPdf, buildZip, cutFileName, cutTemplate, cutTemplateDxfFile, cutTemplateStudio3File, cutTestPdf, fileName, studio3FileName, type ProfileWords, type Progress, type Report } from "./render";
 import { cutWords, ScmSteps } from "./ScmSteps";
 import { SheetPreview } from "./SheetPreview";
 
@@ -84,6 +84,17 @@ export function matchingProfile(s: PrintSettings, profiles: Profile[]): Profile 
   const key = (x: PrintSettings) => JSON.stringify({ ...x, sort: "added", skip: [], profileId: null, calibrationCorrected: true });
   const same = profiles.filter((p) => key(cleanSettings(p.settings)) === key(s));
   return same.find((p) => p.id === s.profileId) ?? same[0] ?? null;
+}
+
+/**
+ * The profile a sheet's settings line names: the saved one the settings are, else the one they
+ * changed from; undefined while the profiles aren't known, so the sheet says nothing rather than
+ * "No saved profile".
+ */
+export function profileWords(settings: PrintSettings, profiles: Profile[] | undefined): ProfileWords | undefined {
+  if (!profiles) return undefined;
+  const same = matchingProfile(settings, profiles);
+  return { profile: same?.name ?? null, changedFrom: same ? null : (profiles.find((x) => x.id === settings.profileId)?.name ?? null) };
 }
 
 /** Megabytes a picture takes in the PDF at this resolution, roughly (MPC Autofill's JPEGs at quality 95). */
@@ -579,6 +590,13 @@ export function ExportDialog({
   const mine = !!projectId && !!me.data;
   const profiles = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), enabled: mine, staleTime: 60_000 });
   const matchedProfile = matchingProfile(project.settings, profiles.data?.profiles ?? []);
+  // The profile each sheet's settings line names (profileWords), from the project's own settings
+  // (a reprint changes how double-faced backs print, not the profile); unknown on someone else's
+  // project. A one-time back adjustment is the profile changed for this print alone.
+  const wordsFor = (oneTime: boolean): ProfileWords | undefined => {
+    const words = mine ? profileWords(project.settings, profiles.data?.profiles) : undefined;
+    return words && oneTime ? { profile: null, changedFrom: words.profile ?? words.changedFrom } : words;
+  };
   const problem = printProblem(effectiveGrid, mode);
   // Silhouette Card Maker's marks with no template for this paper and card: nothing would cut it (ScmNote says why).
   const noScmTemplate = s.registration === "scm" && "problem" in scmFor(s);
@@ -1131,7 +1149,7 @@ export function ExportDialog({
             onClick={() =>
               void run(
                 "Getting the pictures",
-                (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress }),
+                (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress, profile: wordsFor(!!activeOverride) }),
                 fileName({ name: activeProject.name + suffix }, "pdf"),
                 mode,
               )
@@ -1145,7 +1163,7 @@ export function ExportDialog({
             onClick={() =>
               void run(
                 "Getting the pictures",
-                (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress }),
+                (signal, onProgress) => buildPdf(effectiveProject, mode, { pages: pages ?? undefined, pairSplitBacks: activePairSplitBacks, signal, onProgress, profile: wordsFor(!!activeOverride) }),
                 fileName({ name: activeProject.name + suffix }, "pdf"),
                 mode,
                 "open",
@@ -1184,7 +1202,7 @@ export function ExportDialog({
                 {s.cutMat === "electrostatic" ? "Studio file (.studio3, Electrostatic)" : "Studio file (.studio3)"}
               </Button>
             )}
-            <Button size="small" variant="outline" disabled={!!busy || !pages || !sheets || !rawCutTrims.length || cutScanBlocked} onClick={() => void run("Drawing the cut test", () => cutTestPdf(s, activeProject, cutSlots), "Cut test sheet.pdf")}>
+            <Button size="small" variant="outline" disabled={!!busy || !pages || !sheets || !rawCutTrims.length || cutScanBlocked} onClick={() => void run("Drawing the cut test", () => cutTestPdf(s, activeProject, cutSlots, wordsFor(false)), "Cut test sheet.pdf")}>
               Cut test sheet (PDF)
             </Button>
             {studio3Issue && (
@@ -1192,7 +1210,7 @@ export function ExportDialog({
                 size="small"
                 variant="outline"
                 disabled={!!busy || !pages || !sheets || !rawCutTrims.length}
-                onClick={() => void run("Writing the DXF", () => cutTemplateDxfFile(s, activeProject, cutSlots), fileName({ name: `${activeProject.name} cut` }, "dxf"))}
+                onClick={() => void run("Writing the DXF", () => cutTemplateDxfFile(s, activeProject, cutSlots), cutFileName(activeProject.name, s, "dxf"))}
               >
                 Cutting template (DXF)
               </Button>
@@ -1266,13 +1284,13 @@ export function ExportDialog({
           >
             Card pictures (ZIP)
           </Button>
-          <Button disabled={!!busy || !pages || !sheets || !!g.problem || !rawCutTrims.length} onClick={() => void run("Writing the DXF", () => cutTemplateDxfFile(s, activeProject, cutSlots), fileName({ name: `${activeProject.name} cut` }, "dxf"))}>
+          <Button disabled={!!busy || !pages || !sheets || !!g.problem || !rawCutTrims.length} onClick={() => void run("Writing the DXF", () => cutTemplateDxfFile(s, activeProject, cutSlots), cutFileName(activeProject.name, s, "dxf"))}>
             Cutting template (DXF)
           </Button>
-          <Button disabled={!!busy || !pages || !sheets || !!g.problem || !rawCutTrims.length} onClick={() => void run("Drawing the template", () => cutTemplate(activeProject, cutSlots), fileName({ name: `${activeProject.name} cut template` }, "svg"))}>
+          <Button disabled={!!busy || !pages || !sheets || !!g.problem || !rawCutTrims.length} onClick={() => void run("Drawing the template", () => cutTemplate(activeProject, cutSlots), cutFileName(activeProject.name, s, "svg"))}>
             Cutting template (SVG)
           </Button>
-          <Button disabled={!!busy || !!grid(calibrationSheetSettings(s)).backProblem} onClick={() => void run("Drawing the sheet", () => calibrationPdf(s), "Calibration sheet.pdf", "alignment")}>
+          <Button disabled={!!busy || !!grid(calibrationSheetSettings(s)).backProblem} onClick={() => void run("Drawing the sheet", () => calibrationPdf(s, wordsFor(false)), "Calibration sheet.pdf", "alignment")}>
             Calibration sheet ({s.calibrationCorrected ? "corrections on" : "raw"})
           </Button>
         </ActionBar>

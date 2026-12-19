@@ -26,7 +26,7 @@ import {
 import { useState } from "react";
 import { ActionBar, Button, CheckRow, Details, Field, StatusPill } from "../components/ui";
 import { canLocalMacPreview, openPdf, saveFile } from "../download";
-import { calibrationPdf } from "./render";
+import { calibrationPdf, type ProfileWords } from "./render";
 
 const EDGE_WORDS: Record<CalibrationEdge, string> = { top: "Top", bottom: "Bottom", left: "Left side", right: "Right side" };
 const mm = (v: number) => `${Math.abs(v).toFixed(2)} mm`;
@@ -54,6 +54,7 @@ export function CalibrationReader({
   onSkip,
   onRemove,
   newId = () => crypto.randomUUID().replace(/-/g, ""),
+  profile,
 }: {
   settings: PrintSettings;
   onToggle: (corrected: boolean) => void;
@@ -71,6 +72,8 @@ export function CalibrationReader({
   /** Takes a sheet out of the log, by its id. */
   onRemove?: (id: string) => void;
   newId?: () => string;
+  /** The profile the sheet's settings line names (profileWords). */
+  profile?: ProfileWords;
 }) {
   // The sheet as printed: with the back corrections, or raw.
   const g = grid(calibrationSheetSettings(s));
@@ -141,10 +144,10 @@ export function CalibrationReader({
   return (
     <div className="pp-gauges">
       <ActionBar>
-        <Button size="small" disabled={!!g.backProblem || !scales.length} onClick={() => void saveFile(calibrationPdf(s), "Calibration sheet.pdf")}>
+        <Button size="small" disabled={!!g.backProblem || !scales.length} onClick={() => void saveFile(calibrationPdf(s, profile), "Calibration sheet.pdf")}>
           Calibration sheet (PDF)
         </Button>
-        <Button size="small" variant="outline" disabled={!!g.backProblem || !scales.length} onClick={() => void openPdf(calibrationPdf(s), "Calibration sheet.pdf")}>
+        <Button size="small" variant="outline" disabled={!!g.backProblem || !scales.length} onClick={() => void openPdf(calibrationPdf(s, profile), "Calibration sheet.pdf")}>
           {canLocalMacPreview() ? "Open in Preview" : "Open"}
         </Button>
       </ActionBar>

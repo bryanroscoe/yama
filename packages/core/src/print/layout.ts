@@ -409,7 +409,7 @@ export function sheetOffsetsWords(
     parts.push(`Grid right ${signedBack(s.offsetX, 2)} mm, down ${signedBack(s.offsetY, 2)} mm`);
   }
   if (s.cutShiftX !== 0 || s.cutShiftY !== 0) {
-    parts.push(`Cut offset right ${signedBack(s.cutShiftX, 2)} mm, down ${signedBack(s.cutShiftY, 2)} mm`);
+    parts.push(`Cut landed right ${signedBack(s.cutShiftX, 2)} mm, down ${signedBack(s.cutShiftY, 2)} mm`);
   }
   return parts.join(", ");
 }
@@ -427,7 +427,7 @@ export function sheetOffsetsCompact(
     parts.push(`Grid R${signedBack(s.offsetX, 2)} D${signedBack(s.offsetY, 2)}`);
   }
   if (s.cutShiftX !== 0 || s.cutShiftY !== 0) {
-    parts.push(`Cut R${signedBack(s.cutShiftX, 2)} D${signedBack(s.cutShiftY, 2)}`);
+    parts.push(`Cut landed R${signedBack(s.cutShiftX, 2)} D${signedBack(s.cutShiftY, 2)}`);
   }
   return parts.length ? `${parts.join(", ")} mm` : "";
 }
