@@ -358,7 +358,7 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
             {project.settings.dfcBacks === "beside"
               ? "prints as 2nd card"
               : project.settings.dfcBacks === "both"
-                ? "1 sleeve copy + 1 two-sided"
+                ? "1 deck front + 1 two-sided"
                 : "prints on back"}
             )
           </span>
@@ -420,7 +420,7 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
           )}
           {showMixedSummary && (
             <span className="dim">
-              Reprint: {rs.firstCount} {dfcBacks === "both" ? "sleeve" : "front"}, {rs.secondCount} {dfcBacks === "both" ? "two-sided" : "back"}
+              Reprint: {rs.firstCount} {dfcBacks === "both" ? "deck front" : "front"}, {rs.secondCount} {dfcBacks === "both" ? "two-sided" : "back"}
             </span>
           )}
           {showPartChoice && dfcBacks === "both" && (
@@ -428,9 +428,9 @@ function Line({ card, index, total, change, onPick, project }: { card: PrintCard
               label={`Which copy of ${card.name} to reprint`}
               value={rs.part && rs.part !== "mixed" ? rs.part : undefined}
               options={[
-                { value: "both", label: "Both", title: "Reprint both the sleeve copy and the two-sided copy" },
-                { value: "front", label: "Sleeve", title: "Reprint only the regular-backed sleeve copy" },
-                { value: "two_sided", label: "Two-sided", title: "Reprint only the two-sided copy" },
+                { value: "both", label: "Both", title: "Reprint both the deck-front copy and the two-sided clear-sleeve copy" },
+                { value: "front", label: "Deck front", title: "Reprint only the regular-backed front copy for the sleeved deck" },
+                { value: "two_sided", label: "Two-sided", title: "Reprint only the two-sided copy for a clear sleeve" },
               ]}
               onChange={(v) => edit((c) => setCardReprintPart(c, v, dfcBacks), `reprint-part-${card.id}`)}
               compact

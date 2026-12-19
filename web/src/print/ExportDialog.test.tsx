@@ -358,6 +358,7 @@ describe("ExportDialog one-time back adjustment", () => {
         card: "standard",
         flip: "hand",
         dfcBacks: "beside",
+        dfcOwnSheet: false,
         backRotate: 0.35,
         backOffsetX: 0.2,
         backOffsetY: -0.8,
@@ -535,7 +536,7 @@ describe("ExportDialog one-time back adjustment", () => {
     expect(order!.backs).toEqual([expect.objectContaining({ id: MURKWATER, slots: [3] })]);
 
     await show(bothOwn);
-    expect(document.body.textContent).toContain("3 cards (4 printed — 1 double-faced as sleeve + two-sided) on 2 sheets");
+    expect(document.body.textContent).toContain("3 cards (4 printed — 1 double-faced as front in deck + two-sided) on 2 sheets");
     expect(findButton("All (1–2)")).toBeDefined();
     expect(findButton("Regular backs (1)")).toBeDefined();
     expect(findButton("Two-sided (2)")).toBeDefined();

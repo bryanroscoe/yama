@@ -421,8 +421,8 @@ describe("the print builder", () => {
     expect(host.querySelectorAll(".pp-lines .pp-line")).toHaveLength(1);
     expect(host.querySelector(".pp-lines")?.textContent).toContain("Clearwater Pathway");
 
-    // One-click switch collapses Clearwater/Murkwater back to 1 two-sided card (2 slots total).
-    await act(async () => button("Print two-sided (1 card)").click());
+    // One-click secondary switch collapses Clearwater/Murkwater back to 1 two-sided card (2 slots total).
+    await act(async () => button("Two-sided only (1 card)").click());
     expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(2);
     expect(host.textContent).not.toContain("Split faces");
     expect(host.textContent).toContain("Back face: Murkwater Pathway (prints on back)");
@@ -491,16 +491,16 @@ describe("the print builder", () => {
     expect(host.textContent).toContain("Two-sided sheet");
     expect(host.textContent).toContain("1 card prints its back face on the back");
 
-    // Switch Layout → Backs to Sleeve + two-sided (2 cards): CardsPanel updates and Sheet 1 gets the sleeve copy too.
+    // Switch Layout → Backs to Front in deck + two-sided (2 cards): CardsPanel updates and Sheet 1 gets the deck-front copy too.
     const layoutBacks = [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent === "Backs")!;
     await act(async () => layoutBacks.click());
-    await act(async () => button("Sleeve + two-sided (2 cards)").click());
-    expect(host.textContent).toContain("Back face: Murkwater Pathway (1 sleeve copy + 1 two-sided)");
-    // Sheet 2 still has the 1 true two-sided copy; Sheet 1 now has 3 slots (2 Sol Ring + 1 sleeve copy).
+    await act(async () => button("Front in deck + two-sided (2 cards)").click());
+    expect(host.textContent).toContain("Back face: Murkwater Pathway (1 deck front + 1 two-sided)");
+    // Sheet 2 still has the 1 true two-sided copy; Sheet 1 now has 3 slots (2 Sol Ring + 1 deck-front copy).
     expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(1);
     await act(async () => button("Previous").click());
     expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(3);
-    expect(host.textContent).toContain("includes 1 sleeve copy");
+    expect(host.textContent).toContain("includes 1 deck-front copy");
   });
 
   it("checks cards to reprint in the list and on the sheet, previews repacked reprint sheets, saves, and clears", async () => {

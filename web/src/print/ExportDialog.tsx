@@ -364,7 +364,7 @@ function ReprintPicker({
                   {showMixed && (
                     <span className="small dim">
                       {" "}
-                      ({rs.firstCount} {dfcBacks === "both" ? "sleeve" : "front"}, {rs.secondCount} {dfcBacks === "both" ? "two-sided" : "back"})
+                      ({rs.firstCount} {dfcBacks === "both" ? "deck front" : "front"}, {rs.secondCount} {dfcBacks === "both" ? "two-sided" : "back"})
                     </span>
                   )}
                 </span>
@@ -398,7 +398,7 @@ function ReprintPicker({
                       value={rs.part && rs.part !== "mixed" ? rs.part : undefined}
                       options={[
                         ["both", "Both"],
-                        ["front", "Sleeve"],
+                        ["front", "Deck front"],
                         ["two_sided", "Two-sided"],
                       ]}
                       onChange={(v) => update(card.id, (c) => setCardReprintPart(c, v, dfcBacks), `reprint-part-${card.id}`)}
@@ -733,7 +733,7 @@ export function ExportDialog({
     .slice(0, 6)
     .map(({ card, rs }) => {
       if (rs.part === "mixed") {
-        return `${card.name} (${rs.firstCount} ${sourceProject.settings.dfcBacks === "both" ? "sleeve" : "front"}, ${rs.secondCount} ${sourceProject.settings.dfcBacks === "both" ? "two-sided" : "back"})`;
+        return `${card.name} (${rs.firstCount} ${sourceProject.settings.dfcBacks === "both" ? "deck front" : "front"}, ${rs.secondCount} ${sourceProject.settings.dfcBacks === "both" ? "two-sided" : "back"})`;
       }
       return rs.copies > 1 ? `${rs.copies}× ${card.name}` : card.name;
     })
@@ -833,7 +833,7 @@ export function ExportDialog({
               {s.dfcBacks === "beside" && extraSlots > 0
                 ? ` (${placedTotal} printed faces — ${extraSlots} double-faced split)`
                 : s.dfcBacks === "both" && extraSlots > 0
-                  ? ` (${placedTotal} printed — ${extraSlots} double-faced as sleeve + two-sided)`
+                  ? ` (${placedTotal} printed — ${extraSlots} double-faced as front in deck + two-sided)`
                   : twoSidedTotal > 0
                     ? ` (${twoSidedTotal} two-sided)`
                     : ""}{" "}
@@ -929,9 +929,9 @@ export function ExportDialog({
           <Details label="How to print double-faced cards">
             <ol className="pp-dfc-steps">
               <li>
-                In <b>Layout → Backs</b>, choose <b>Two-sided (1 card)</b> to flip inside an opaque sleeve, or <b>Sleeve + two-sided (2 cards)</b> to keep a regular-backed front
-                copy in your sleeved deck and a two-sided copy in a clear sleeve. Check <b>Put double-faced cards on their own sheets</b> to keep all two-sided cards on separate
-                final sheet(s).
+                In <b>Layout → Backs</b>, <b>Front in deck + two-sided (2 cards)</b> (default) prints a regular-backed front copy for your sleeved deck plus a two-sided copy to keep
+                outside the deck in a clear sleeve (or choose <b>Two-sided only (1 card)</b> to flip inside an opaque sleeve). Keep <b>Put double-faced cards on their own sheets</b>{" "}
+                checked so two-sided cards stay on separate final sheet(s).
               </li>
               {s.flip === "hand" ? (
                 <>

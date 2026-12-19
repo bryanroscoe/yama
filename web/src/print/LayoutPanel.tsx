@@ -1203,19 +1203,19 @@ export function LayoutPanel({
               className="is-list"
               value={s.dfcBacks}
               options={[
-                ["behind", "Two-sided (1 card)"],
-                ["both", "Sleeve + two-sided (2 cards)"],
+                ["both", "Front in deck + two-sided (2 cards)"],
+                ["behind", "Two-sided only (1 card)"],
                 ["beside", "Separate faces (2 cards)"],
               ]}
               onChange={field("dfcBacks")}
             />
             <p className="small dim">
-              {s.dfcBacks === "behind"
-                ? "1 two-sided card (back face behind its front). Flip it inside an opaque sleeve when it transforms."
-                : s.dfcBacks === "both"
-                  ? hasCommonBack
-                    ? "2 cards: 1 front copy with the regular card back for your sleeved deck, plus 1 two-sided copy to keep in a clear sleeve and swap in on the battlefield."
-                    : "2 cards: 1 front copy (back blank until you choose a card back) for your sleeved deck, plus 1 two-sided copy to keep in a clear sleeve."
+              {s.dfcBacks === "both"
+                ? hasCommonBack
+                  ? "2 cards: 1 front copy with the regular card back for your sleeved deck, plus 1 two-sided copy to keep outside the deck in a clear sleeve."
+                  : "2 cards: 1 front copy (back blank until you choose a card back) for your sleeved deck, plus 1 two-sided copy to keep outside the deck in a clear sleeve."
+                : s.dfcBacks === "behind"
+                  ? "1 two-sided card (back face behind its front). Flip it inside an opaque sleeve when it transforms."
                   : hasCommonBack
                     ? "Each double-faced card splits into two separate front cards (with the regular card back)."
                     : "Each double-faced card splits into two separate front cards (backs stay blank unless you choose a card back)."}
@@ -1225,7 +1225,7 @@ export function LayoutPanel({
               onChange={(e) => field("dfcOwnSheet")(e.target.checked)}
               hint={
                 s.dfcBacks === "both"
-                  ? "Keeps normal-backed sleeve copies on the regular deck sheets and moves true two-sided copies to their own sheet(s) at the end."
+                  ? "Keeps front-only deck copies on the regular deck sheets and moves two-sided clear-sleeve copies to their own sheet(s) at the end."
                   : "Starts double-faced cards on a fresh sheet at the end so regular-backed sheets stay separate."
               }
             >

@@ -311,15 +311,16 @@ export interface PrintSettings {
   cutPasses: number | null;
   /**
    * How double-faced cards print:
-   * - `"behind"`: one two-sided card (back face behind its front; default).
-   * - `"both"`: two cards per copy — one normal-backed front copy to keep sleeved in the deck plus
-   *   one true two-sided copy (front + back face) to keep in a clear sleeve outside the deck.
+   * - `"both"` (default): two cards per copy — one normal-backed front copy to keep sleeved in the
+   *   deck plus one true two-sided copy (front + back face) to keep outside the deck in a clear sleeve.
+   * - `"behind"`: one two-sided card (back face behind its front).
    * - `"beside"`: two separate regular-backed cards (front face and back face side by side).
    */
   dfcBacks: "beside" | "behind" | "both";
   /**
-   * Put double-faced cards on their own fresh sheet(s) at the end (in `"both"` mode, the normal-backed
-   * sleeve copies stay with the regular sheets while the true two-sided copies move to their own sheets).
+   * Put double-faced cards on their own fresh sheet(s) at the end (default `true`; in `"both"` mode,
+   * the normal-backed deck-front copies stay with the regular sheets while the true two-sided
+   * clear-sleeve copies move to their own sheets).
    */
   dfcOwnSheet: boolean;
   dpi: Dpi;
@@ -503,8 +504,8 @@ export const DEFAULT_SETTINGS: PrintSettings = {
   cutForce: null,
   cutSpeed: null,
   cutPasses: null,
-  dfcBacks: "behind",
-  dfcOwnSheet: false,
+  dfcBacks: "both",
+  dfcOwnSheet: true,
   dpi: 1200,
   upscale: "ai",
   prefer: "mpc",
@@ -600,6 +601,11 @@ export function cleanSettings(v: unknown): PrintSettings {
   const grid = (x: unknown) => (typeof x === "number" && Number.isInteger(x) && x >= 1 && x <= 20 ? x : null);
   const color = typeof o.guideColor === "string" && /^#[0-9a-fA-F]{6}$/.test(o.guideColor) ? o.guideColor.toLowerCase() : d.guideColor;
   const registration = oneOf(o.registration, ["none", "silhouette", "scm"] as const, d.registration);
+  const dfcBacks = oneOf(o.dfcBacks, ["beside", "behind", "both"] as const, d.dfcBacks);
+  // Existing saved projects and profiles that explicitly saved "behind" or "beside" before
+  // `dfcOwnSheet` existed keep `dfcOwnSheet: false` unless they explicitly opted in; new/empty
+  // settings and `"both"` default `dfcOwnSheet` to `d.dfcOwnSheet` (`true`).
+  const dfcOwnSheet = typeof o.dfcOwnSheet === "boolean" ? o.dfcOwnSheet : dfcBacks === "both" ? d.dfcOwnSheet : false;
   return {
     page,
     pageW: preset ? preset.w : num(o.pageW, 50, 1500, d.pageW),
@@ -648,10 +654,10 @@ export function cleanSettings(v: unknown): PrintSettings {
     cutForce: optNum(o.cutForce, 1, 50),
     cutSpeed: optNum(o.cutSpeed, 1, 30),
     cutPasses: optNum(o.cutPasses, 1, 10),
-    // Double-faced cards print behind their front (two-sided) by default; a project or profile
-    // that explicitly saved "beside" or "both" keeps it so already-printed front sheets stay aligned.
-    dfcBacks: oneOf(o.dfcBacks, ["beside", "behind", "both"] as const, d.dfcBacks),
-    dfcOwnSheet: o.dfcOwnSheet === true,
+    // Double-faced cards default to `"both"` (front in deck + two-sided in a clear sleeve) on their
+    // own sheets; saved projects and profiles that explicitly chose `"behind"` or `"beside"` keep it.
+    dfcBacks,
+    dfcOwnSheet,
     dpi: oneOf<Dpi>(o.dpi, DPIS, d.dpi),
     upscale: oneOf(o.upscale, UPSCALERS, d.upscale),
     prefer: oneOf(o.prefer, ["mpc", "scryfall"] as const, d.prefer),

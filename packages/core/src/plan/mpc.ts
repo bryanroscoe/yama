@@ -15,6 +15,15 @@ export const MPC_STOCKS = ["(S27) Smooth", "(S30) Standard Smooth", "(S33) Super
 export type MpcStock = (typeof MPC_STOCKS)[number];
 export const MPC_DEFAULT_STOCK: MpcStock = "(S30) Standard Smooth";
 
+/**
+ * How double-faced cards are included in a MakePlayingCards order:
+ * - `"both"` (default in UI): 1 front copy with the common card back for the sleeved deck + 1 two-sided copy for a clear sleeve outside the deck.
+ * - `"behind"`: 1 two-sided card (back face behind its front).
+ */
+export const MPC_DFC_MODES = ["both", "behind"] as const;
+export type MpcDfcMode = (typeof MPC_DFC_MODES)[number];
+export const MPC_DEFAULT_DFC_MODE: MpcDfcMode = "both";
+
 /** One image MPC Autofill indexes: a Google Drive file id and what its index says about it. */
 export interface MpcImage {
   id: string;
@@ -91,15 +100,37 @@ export interface MpcBuild {
 }
 
 /**
- * The order for `cards`, one slot each in the order given. `pick` names the image for a card name
- * on a face (a back face can share its front's name, as on a reversible card). A card without one is reported as missing, and there's no order until
- * every card has an image: a project with a blank slot would print blank.
+ * Expand `cards` according to `dfcMode`. In `"both"` mode, each double-faced card emits a
+ * regular-backed front copy in the deck's regular-backed group plus a true two-sided copy in a
+ * dedicated group at the end (matching `dfcOwnSheet` ordering for easy sorting).
+ */
+export function expandMpcCards(cards: readonly MpcCard[], dfcMode: MpcDfcMode): MpcCard[] {
+  if (dfcMode !== "both") return [...cards];
+  const regular: MpcCard[] = [];
+  const twoSided: MpcCard[] = [];
+  for (const c of cards) {
+    if (c.back) {
+      regular.push({ card: c.card, back: null });
+      twoSided.push({ card: c.card, back: c.back });
+    } else {
+      regular.push(c);
+    }
+  }
+  return [...regular, ...twoSided];
+}
+
+/**
+ * The order for `cards`, one slot each in the order given (expanded when `opts.dfcMode === "both"`).
+ * `pick` names the image for a card name on a face (a back face can share its front's name, as on a
+ * reversible card). A card without one is reported as missing, and there's no order until every card
+ * has an image: a project with a blank slot would print blank.
  */
 export function mpcOrder(
   cards: MpcCard[],
   pick: (card: string, face: "front" | "back") => MpcImage | null,
-  opts: { stock: MpcStock; foil: boolean; cardback: MpcImage | null; name: string },
+  opts: { stock: MpcStock; foil: boolean; cardback: MpcImage | null; name: string; dfcMode?: MpcDfcMode },
 ): MpcBuild {
+  const expanded = expandMpcCards(cards, opts.dfcMode ?? "behind");
   const missing = new Set<string>();
   const fronts = new Map<string, MpcSlotImage>();
   const backs = new Map<string, MpcSlotImage>();
@@ -113,15 +144,15 @@ export function mpcOrder(
     if (at) at.slots.push(slot);
     else into.set(img.id, { id: img.id, name: fileName(card, img), query: mpcQuery(card), slots: [slot] });
   };
-  cards.forEach((c, slot) => {
+  expanded.forEach((c, slot) => {
     add(fronts, c.card, slot, "front");
     if (c.back) add(backs, c.back, slot, "back");
   });
-  const bracket = mpcBracket(cards.length);
-  const problem = !cards.length
+  const bracket = mpcBracket(expanded.length);
+  const problem = !expanded.length
     ? "No cards to print."
     : bracket == null
-      ? `${cards.length} cards is more than MakePlayingCards takes in one project (${MPC_MAX}).`
+      ? `${expanded.length} cards is more than MakePlayingCards takes in one project (${MPC_MAX}).`
       : missing.size
         ? `No image chosen for ${[...missing].join(", ")}.`
         : !opts.cardback || !isDriveId(opts.cardback.id)
@@ -132,7 +163,7 @@ export function mpcOrder(
   const order: MpcOrder | null =
     problem || bracket == null || !opts.cardback
       ? null
-      : { v: 1, name: opts.name, stock: opts.stock, foil: opts.foil, quantity: cards.length, bracket, fronts: [...fronts.values()], backs: [...backs.values()], cardback: opts.cardback.id };
+      : { v: 1, name: opts.name, stock: opts.stock, foil: opts.foil, quantity: expanded.length, bracket, fronts: [...fronts.values()], backs: [...backs.values()], cardback: opts.cardback.id };
   return { order, missing: [...missing], problem };
 }
 

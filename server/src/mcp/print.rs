@@ -268,9 +268,9 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
     let back = card_back_words(&doc);
     let _ = writeln!(out, "Card back: {back}.");
     let dfc_backs = match s["dfcBacks"].as_str() {
-        Some("both") => "both",
+        Some("behind") => "behind",
         Some("beside") => "beside",
-        _ => "behind",
+        _ => "both",
     };
     let reprint_cards: Vec<(usize, String)> = cards
         .iter()
@@ -325,7 +325,7 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
             if slots == 0 {
                 return None;
             }
-            let (first_label, second_label) = if dfc_backs == "both" { ("sleeve", "two-sided") } else { ("front face", "back face") };
+            let (first_label, second_label) = if dfc_backs == "both" { ("deck front", "two-sided") } else { ("front face", "back face") };
             let desc = if first > 0 && second == 0 {
                 if first > 1 { format!("{first} {name} ({first_label} only)") } else { format!("{name} ({first_label} only)") }
             } else if second > 0 && first == 0 {
@@ -405,7 +405,7 @@ fn sheet_words(settings: &Value, cards: &[Value]) -> String {
     let two_faced: i64 = cards.iter().filter(|c| c["backName"].is_string()).map(|c| c["count"].as_i64().unwrap_or(1)).sum();
     let dfc = match sheet.dfc_backs {
         print::DfcBacks::Beside => "a double-faced card's back face prints beside its front, in a slot of its own",
-        print::DfcBacks::Both => "each double-faced card prints twice (1 normal-backed sleeve copy + 1 two-sided copy)",
+        print::DfcBacks::Both => "each double-faced card prints twice (1 front copy for the sleeved deck + 1 two-sided copy for a clear sleeve)",
         print::DfcBacks::Behind => "a double-faced card's back face prints behind its front (duplex), taking no slot of its own",
     };
     let own = if sheet.dfc_own_sheet {
@@ -1501,12 +1501,13 @@ fn profile_words(p: &Value, full: bool) -> String {
             let _ = write!(out, " Cutter: {mat}.");
         }
     }
-    let dfc_backs = match s["dfcBacks"].as_str() {
-        Some("beside") => "split into 2 cards (beside front)",
-        Some("both") => "sleeve copy + two-sided (2 cards)",
-        _ => "two-sided (behind front)",
+    let sheet = print::sheet(s);
+    let dfc_backs = match sheet.dfc_backs {
+        print::DfcBacks::Beside => "split into 2 cards (beside front)",
+        print::DfcBacks::Behind => "two-sided only (behind front)",
+        print::DfcBacks::Both => "front in deck + two-sided in clear sleeve (2 cards)",
     };
-    let own_sheet = if s["dfcOwnSheet"] == true { ", on their own sheets" } else { "" };
+    let own_sheet = if sheet.dfc_own_sheet { ", on their own sheets" } else { "" };
     let _ = write!(out, " Double-faced cards: {dfc_backs}{own_sheet}.");
     let log: Vec<Value> = p["calibration_log"].as_array().cloned().unwrap_or_default();
     if log.is_empty() {
@@ -2031,7 +2032,7 @@ mod tests {
         assert!(!err && list.contains("SECRET Epson") && list.contains("(default)") && list.contains("letter portrait, turned over by hand"), "{list}");
         assert!(list.contains("Turn the backs 0.2°, Backs right 0 mm, Backs down 0 mm") && list.contains("Calibration log: empty"), "{list}");
         assert!(list.contains("Cutter: Electrostatic 12×12 mat, cut offset right +0.25 mm, down -0.50 mm."), "{list}");
-        assert!(list.contains("Double-faced cards: two-sided (behind front)."), "{list}");
+        assert!(list.contains("Double-faced cards: front in deck + two-sided in clear sleeve (2 cards), on their own sheets."), "{list}");
 
         // Card Maker's four sheets: a retry with the same op_id adds a sheet once.
         let sheets = [sheet("2026-12-13", 0.35976888104623544, -0.25, -0.325), sheet("2026-12-14", 0.3429539901067711, 0.23253689282152962, -1.3625368928215296), sheet("2026-12-14", 0.222106696048238, 0.16450894332069094, -1.4375), sheet("2026-12-14", 0.40117886843235184, -0.15247226614262044, -0.6503531808775173)];
@@ -2103,7 +2104,7 @@ mod tests {
         assert!(one.contains("1 best (1200 dpi)") && one.contains("1 low") && one.contains("has a holo stamp"), "{one}");
         assert!(one.contains("No picture yet: Insectile Aberration"), "{one}");
         assert!(one.contains("Low resolution (upscaled when printed): Delver of Secrets (300 dpi)"), "{one}");
-        assert!(one.contains("a double-faced card's back face prints behind its front"), "{one}");
+        assert!(one.contains("each double-faced card prints twice (1 front copy for the sleeved deck + 1 two-sided copy for a clear sleeve); two-sided copies start on their own sheets"), "{one}");
         assert!(one.contains("Card back: none (only card-specific backs print)."), "{one}");
 
         let split_doc = json!({"cards": [
@@ -2117,11 +2118,17 @@ mod tests {
 
         let split_profile = crate::print::profiles::Profile::from_json(&json!({"name": "Split profile", "settings": {"page": "letter", "dfcBacks": "beside"}})).unwrap();
         crate::print::profiles::put(&pool, &a, "prof-split-1", &split_profile).await.unwrap();
+        let behind_profile = crate::print::profiles::Profile::from_json(&json!({"name": "Behind profile", "settings": {"page": "letter", "dfcBacks": "behind"}})).unwrap();
+        crate::print::profiles::put(&pool, &a, "prof-behind-1", &behind_profile).await.unwrap();
         let both_profile = crate::print::profiles::Profile::from_json(&json!({"name": "Sleeve + DFC", "settings": {"page": "letter", "dfcBacks": "both", "dfcOwnSheet": true}})).unwrap();
         crate::print::profiles::put(&pool, &a, "prof-both-1", &both_profile).await.unwrap();
+        let default_profile = crate::print::profiles::Profile::from_json(&json!({"name": "Default DFC profile", "settings": {"page": "letter"}})).unwrap();
+        crate::print::profiles::put(&pool, &a, "prof-default-1", &default_profile).await.unwrap();
         let (err, prof_list) = call(&app, &a_key, "get_print_profiles", json!({})).await;
         assert!(!err && prof_list.contains("Double-faced cards: split into 2 cards (beside front)."), "{prof_list}");
-        assert!(prof_list.contains("Double-faced cards: sleeve copy + two-sided (2 cards), on their own sheets."), "{prof_list}");
+        assert!(prof_list.contains("Double-faced cards: two-sided only (behind front)."), "{prof_list}");
+        assert!(prof_list.contains("Double-faced cards: front in deck + two-sided in clear sleeve (2 cards), on their own sheets."), "{prof_list}");
+        assert_eq!(prof_list.matches("Double-faced cards: front in deck + two-sided in clear sleeve (2 cards), on their own sheets.").count(), 2, "{prof_list}");
 
         let both_doc = json!({"cards": [
             {"id": "a", "name": "Sol Ring", "count": 2, "front": null},
@@ -2130,7 +2137,7 @@ mod tests {
         let (both_doc, both_copies) = crate::print::clean_doc(&both_doc).unwrap();
         crate::print::save(&pool, &a, "proj-both-1", "Own sheet pathway", &both_doc, both_copies, crate::print::Base::New, None).await.unwrap();
         let (err, both_one) = call(&app, &a_key, "get_print_projects", json!({"project": "Own sheet pathway"})).await;
-        assert!(!err && both_one.contains("each double-faced card prints twice (1 normal-backed sleeve copy + 1 two-sided copy); two-sided copies start on their own sheets"), "{both_one}");
+        assert!(!err && both_one.contains("each double-faced card prints twice (1 front copy for the sleeved deck + 1 two-sided copy for a clear sleeve); two-sided copies start on their own sheets"), "{both_one}");
         assert!(both_one.contains("2 sheets (1 regular-backed, 1 double-faced), 8 slots empty on the last"), "{both_one}");
         assert!(both_one.contains("Card back: none (only card-specific backs print)."), "{both_one}");
 
@@ -2656,7 +2663,7 @@ mod tests {
 
         let (err, detail_out) = call(&app, &key, "get_print_projects", json!({"project": "proj-reprint-01"})).await;
         assert!(!err, "{detail_out}");
-        assert!(detail_out.contains("Marked for reprint: 4 cards in 2 lines (2 Sol Ring, Clearwater Pathway // Murkwater Pathway (1 sleeve, 1 two-sided))."), "{detail_out}");
+        assert!(detail_out.contains("Marked for reprint: 4 cards in 2 lines (2 Sol Ring, Clearwater Pathway // Murkwater Pathway (1 deck front, 1 two-sided))."), "{detail_out}");
         assert!(detail_out.contains(", reprint, 1200 dpi"), "{detail_out}");
 
         // A partially-filled project with ONLY a reprint log is not deadlocked by the full-sheet watermark guard.

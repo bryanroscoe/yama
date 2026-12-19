@@ -108,11 +108,13 @@ describe("the grid", () => {
     expect(grid(settings({ offsetX: 4 })).problem).toBeNull();
     expect(grid(settings({ backOffsetY: -10 })).problem).toBeNull();
     expect(grid(settings({ backOffsetY: -10 })).backProblem).toMatch(/backs run off/);
-    // New and legacy projects default to two-sided double-faced cards ("behind"); explicit "beside", "both", and dfcOwnSheet survive.
-    expect(cleanProject({ settings: { page: "a4" } }).settings.dfcBacks).toBe("behind");
-    expect(cleanProject({}).settings.dfcBacks).toBe("behind");
-    expect(cleanProject({}).settings.dfcOwnSheet).toBe(false);
-    expect(cleanProject({ settings: { dfcBacks: "beside" } }).settings.dfcBacks).toBe("beside");
+    // New projects default to Front in deck + two-sided in clear sleeve ("both") on their own sheets;
+    // explicit "behind" / "beside" survive without implicitly enabling dfcOwnSheet on legacy rows.
+    expect(cleanProject({ settings: { page: "a4" } }).settings).toMatchObject({ dfcBacks: "both", dfcOwnSheet: true });
+    expect(cleanProject({}).settings).toMatchObject({ dfcBacks: "both", dfcOwnSheet: true });
+    expect(cleanProject({ settings: { dfcBacks: "beside" } }).settings).toMatchObject({ dfcBacks: "beside", dfcOwnSheet: false });
+    expect(cleanProject({ settings: { dfcBacks: "behind" } }).settings).toMatchObject({ dfcBacks: "behind", dfcOwnSheet: false });
+    expect(cleanProject({ settings: { dfcBacks: "both", dfcOwnSheet: false } }).settings).toMatchObject({ dfcBacks: "both", dfcOwnSheet: false });
     expect(cleanProject({ settings: { dfcBacks: "both", dfcOwnSheet: true } }).settings).toMatchObject({ dfcBacks: "both", dfcOwnSheet: true });
     // A profile's id (32 letters and digits) survives, so the print log names the profile used.
     expect(cleanProject({ settings: { profileId: "0123456789abcdef0123456789abcdef" } }).settings.profileId).toBe("0123456789abcdef0123456789abcdef");
@@ -144,12 +146,13 @@ describe("sheet slots", () => {
       const g = grid(s);
       return [g.cols, g.rows, g.perPage - s.skip.filter((i) => i < g.perPage).length, s.dfcBacks, s.dfcOwnSheet];
     };
-    expect(slots({})).toEqual([3, 3, 9, "behind", false]);
-    expect(slots({ page: "a4", bleed: 1.5, skip: [4, 4, 40] })).toEqual([3, 3, 8, "behind", false]);
+    expect(slots({})).toEqual([3, 3, 9, "both", true]);
+    expect(slots({ page: "a4", bleed: 1.5, skip: [4, 4, 40] })).toEqual([3, 3, 8, "both", true]);
     expect(slots({ page: "letter", landscape: true, bleed: 0, dfcBacks: "beside" })).toEqual([4, 2, 8, "beside", false]);
+    expect(slots({ page: "letter", landscape: true, bleed: 0, dfcBacks: "both", dfcOwnSheet: false })).toEqual([4, 2, 8, "both", false]);
     expect(slots({ page: "letter", landscape: true, bleed: 0, dfcBacks: "both", dfcOwnSheet: true })).toEqual([4, 2, 8, "both", true]);
     expect(slots({ columns: 2, rows: 5, dfcBacks: "behind", dfcOwnSheet: true })).toEqual([2, 5, 10, "behind", true]);
-    expect(slots({ page: "custom", pageW: 100, pageH: 100, dfcBacks: "nonsense" })).toEqual([1, 1, 1, "behind", false]);
+    expect(slots({ page: "custom", pageW: 100, pageH: 100, dfcBacks: "nonsense" })).toEqual([1, 1, 1, "both", true]);
   });
 });
 
@@ -242,8 +245,8 @@ describe("the PDF", () => {
     const proj = newProject("Ink & Paper");
     proj.cards = [card("Sol Ring", 2), card("Delver of Secrets", 1, { backName: "Insectile Aberration", back: { src: "mpc", id: "b".repeat(25) } })];
     proj.back = { src: "mpc", id: "c".repeat(25) };
-    // These print a double-faced card's back face behind it; "beside" is tested below.
-    proj.settings = { ...proj.settings, dfcBacks: "behind" };
+    // These print a double-faced card's back face behind it inline; "beside" and "both" are tested below.
+    proj.settings = { ...proj.settings, dfcBacks: "behind", dfcOwnSheet: false };
     return proj;
   })();
 

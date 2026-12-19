@@ -1,12 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import {
+  MPC_DEFAULT_DFC_MODE,
   MPC_DEFAULT_STOCK,
+  MPC_DFC_MODES,
   MPC_STOCKS,
   mpcOrder,
   mpcQuery,
   mpcXml,
   printPlan,
   type MpcCard,
+  type MpcDfcMode,
   type MpcImage,
   type MpcStock,
   inForceBundle,
@@ -36,9 +39,10 @@ interface Saved {
   cardback: string | null;
   stock: MpcStock;
   foil: boolean;
+  dfc: MpcDfcMode;
 }
 function loadSaved(): Saved {
-  const none: Saved = { picks: {}, cardback: null, stock: MPC_DEFAULT_STOCK, foil: false };
+  const none: Saved = { picks: {}, cardback: null, stock: MPC_DEFAULT_STOCK, foil: false, dfc: MPC_DEFAULT_DFC_MODE };
   try {
     const v = JSON.parse(localStorage.getItem(STORE) ?? "null") as Partial<Saved> | null;
     if (!v || typeof v !== "object") return none;
@@ -47,6 +51,7 @@ function loadSaved(): Saved {
       cardback: typeof v.cardback === "string" ? v.cardback : null,
       stock: MPC_STOCKS.includes(v.stock as MpcStock) ? (v.stock as MpcStock) : MPC_DEFAULT_STOCK,
       foil: v.foil === true,
+      dfc: MPC_DFC_MODES.includes(v.dfc as MpcDfcMode) ? (v.dfc as MpcDfcMode) : MPC_DEFAULT_DFC_MODE,
     };
   } catch {
     return none;
@@ -148,7 +153,9 @@ export function MpcPrint() {
   };
   const backs = images.data?.cardbacks ?? [];
   const cardback = backs.find((b) => b.id === saved.cardback) ?? backs[0] ?? null;
-  const build = mpcOrder(cards, pick, { stock: saved.stock, foil: saved.foil, cardback, name: `Yama prints ${view.today}` });
+  const dfcCount = useMemo(() => cards.filter((c) => !!c.back).length, [cards]);
+  const printedCount = saved.dfc === "both" ? cards.length + dfcCount : cards.length;
+  const build = mpcOrder(cards, pick, { stock: saved.stock, foil: saved.foil, cardback, name: `Yama prints ${view.today}`, dfcMode: saved.dfc });
   const helper = useHelper();
   const choose = (card: string, face: "front" | "back", id: string) => update({ picks: { ...saved.picks, [pickKey(card, face)]: id } });
 
@@ -172,9 +179,20 @@ export function MpcPrint() {
                 ))}
               </select>
             </Field>
+            <Field label="Double-faced cards">
+              <select value={saved.dfc} onChange={(e) => update({ dfc: e.target.value as MpcDfcMode })}>
+                <option value="both">Front in deck + two-sided in clear sleeve (2 cards)</option>
+                <option value="behind">Two-sided only (1 card)</option>
+              </select>
+            </Field>
             <CheckRow className="plan-check" checked={saved.foil} onChange={(e) => update({ foil: e.target.checked })}>Holographic foil</CheckRow>
             <span className="small dim">
               {cards.length} {cards.length === 1 ? "card" : "cards"}
+              {dfcCount > 0
+                ? saved.dfc === "both"
+                  ? ` (${printedCount} printed — ${dfcCount} double-faced as front in deck + two-sided in clear sleeve)`
+                  : ` (${dfcCount} two-sided)`
+                : ""}
               {build.order ? ` in a ${build.order.bracket}-card project` : ""}.
             </span>
           </section>
