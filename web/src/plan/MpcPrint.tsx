@@ -57,6 +57,11 @@ function loadSaved(): Saved {
     return none;
   }
 }
+/** The saved MakePlayingCards double-faced card mode (defaults to deck front + clear-sleeve two-sided). */
+export function loadMpcDfcMode(): MpcDfcMode {
+  return loadSaved().dfc;
+}
+
 function save(s: Saved) {
   try {
     localStorage.setItem(STORE, JSON.stringify(s));

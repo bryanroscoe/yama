@@ -441,6 +441,53 @@ describe("printPlan", () => {
     expect(printPlan({ ...bundle, orders: draft }, { answers, today: "2026-10-19" }).next.count).toBe(5);
     expect(deckCounts(alpha, swaps, answers, new Map(draft.map((o) => [o.key, o]))).printsNext).toBe(4);
   });
+
+  it("counts 2 physical cards per double-faced print for tier and estimate in MPC both mode", () => {
+    const dfcCard = {
+      id: "dfc-1",
+      name: "Delver of Secrets // Insectile Aberration",
+      type_line: "Creature — Human Wizard // Creature — Human Insect",
+      cmc: 1,
+      color_identity: "U",
+      image_small: null,
+      image_art_crop: null,
+      layout: "transform",
+      faces: [{ name: "Delver of Secrets" }, { name: "Insectile Aberration" }],
+    };
+    const eighteenSwaps = Array.from({ length: 18 }, (_, i) => ({
+      ...swaps[0]!,
+      key: `p-${i}`,
+      deck: alpha.key,
+      role: "swap" as const,
+      stage: "planned" as const,
+      src: "print" as const,
+      print_order: null,
+      in: i === 0 ? "Delver of Secrets" : `Card ${i}`,
+      out: `Cut ${i}`,
+    }));
+    const b18 = {
+      ...bundle,
+      swaps: eighteenSwaps,
+      orders: [],
+      cards: { ...bundle.cards, [dfcCard.id]: dfcCard },
+      names: { ...bundle.names, "Delver of Secrets": dfcCard.id },
+    };
+    const behind = printPlan(b18, { answers: new Map(), today: "2026-10-19", dfcMode: "behind" });
+    expect(behind.next.count).toBe(18);
+    expect(behind.next.dfcCount).toBe(1);
+    expect(behind.next.printedCount).toBe(18);
+    expect(behind.next.tier.size).toBe(18);
+    expect(behind.next.tier.free).toBe(0);
+    expect(behind.next.estimate).toBe(5.4);
+
+    const both = printPlan(b18, { answers: new Map(), today: "2026-10-19", dfcMode: "both" });
+    expect(both.next.count).toBe(18);
+    expect(both.next.dfcCount).toBe(1);
+    expect(both.next.printedCount).toBe(19);
+    expect(both.next.tier.size).toBe(36);
+    expect(both.next.tier.free).toBe(17);
+    expect(both.next.estimate).toBe(5.7);
+  });
 });
 
 // ── spares ─────────────────────────────────────────────────────────────────

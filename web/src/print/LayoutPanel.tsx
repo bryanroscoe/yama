@@ -1149,8 +1149,9 @@ export function LayoutPanel({
                     front to match just that sheet without changing your saved settings.
                   </p>
                   <p>
-                    Double-faced cards: Behind front prints each double-faced card as one two-sided card (back face behind its front); Beside front splits its faces into two separate
-                    cards for single-sided printing.
+                    Double-faced cards: Front in deck + two-sided (default) prints a regular-backed front copy for your sleeved deck plus a two-sided copy to keep outside the deck
+                    in a clear sleeve (on its own final sheets when checked); Two-sided only prints one two-sided card to flip inside an opaque sleeve; Separate faces splits both
+                    faces into two single-sided cards.
                   </p>
                 </>
               }

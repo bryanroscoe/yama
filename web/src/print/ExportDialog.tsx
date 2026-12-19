@@ -963,7 +963,8 @@ export function ExportDialog({
         <p className="small">
           <StatusPill tone="warn">Check</StatusPill> Double-faced cards on {selectedPages.length === 1 ? `sheet ${selectedPages[0]! + 1}` : "these sheets"} are split into 2
           separate cards ({splitNamesSummary}
-          {splitSlots.length > 4 ? "…" : ""}). Switch Layout → Backs → Double-faced cards to Two-sided (or Sleeve + two-sided) before printing fronts to print them two-sided.
+          {splitSlots.length > 4 ? "…" : ""}). Switch Layout → Backs → Double-faced cards to Front in deck + two-sided (2 cards) or Two-sided only (1 card) before printing fronts
+          to print them two-sided.
         </p>
       )}
       {mode === "backs" && splitSlots.length > 0 && (

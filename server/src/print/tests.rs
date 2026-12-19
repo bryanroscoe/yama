@@ -729,15 +729,15 @@ async fn custom_cards_crud_isolation_batch_seed_and_shared_redaction() {
 
 #[test]
 fn a_sheets_slots_are_worked_out_as_the_page_does() {
-    // The same cases as packages/core print.test.ts "sheet slots".
-    assert_eq!(sheet(&json!({})), Sheet { cols: 3, rows: 3, slots: 9, dfc_backs: DfcBacks::Both, dfc_own_sheet: true });
-    assert_eq!(sheet(&json!({"page": "a4", "bleed": 1.5, "skip": [4, 4, 40]})), Sheet { cols: 3, rows: 3, slots: 8, dfc_backs: DfcBacks::Both, dfc_own_sheet: true });
+    // The same cases as packages/core print.test.ts "sheet slots" (legacy omitted dfcBacks/dfcOwnSheet stay Behind/false).
+    assert_eq!(sheet(&json!({})), Sheet { cols: 3, rows: 3, slots: 9, dfc_backs: DfcBacks::Behind, dfc_own_sheet: false });
+    assert_eq!(sheet(&json!({"page": "a4", "bleed": 1.5, "skip": [4, 4, 40]})), Sheet { cols: 3, rows: 3, slots: 8, dfc_backs: DfcBacks::Behind, dfc_own_sheet: false });
     assert_eq!(sheet(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "beside"})), Sheet { cols: 4, rows: 2, slots: 8, dfc_backs: DfcBacks::Beside, dfc_own_sheet: false });
-    assert_eq!(sheet(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "both", "dfcOwnSheet": false})), Sheet { cols: 4, rows: 2, slots: 8, dfc_backs: DfcBacks::Both, dfc_own_sheet: false });
+    assert_eq!(sheet(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "both"})), Sheet { cols: 4, rows: 2, slots: 8, dfc_backs: DfcBacks::Both, dfc_own_sheet: false });
     assert_eq!(sheet(&json!({"page": "letter", "landscape": true, "bleed": 0, "dfcBacks": "both", "dfcOwnSheet": true})), Sheet { cols: 4, rows: 2, slots: 8, dfc_backs: DfcBacks::Both, dfc_own_sheet: true });
     assert_eq!(sheet(&json!({"columns": 2, "rows": 5, "dfcBacks": "behind", "dfcOwnSheet": true})), Sheet { cols: 2, rows: 5, slots: 10, dfc_backs: DfcBacks::Behind, dfc_own_sheet: true });
     assert_eq!(sheet(&json!({"columns": 4.0, "rows": 2.0, "dfcBacks": "behind"})), Sheet { cols: 4, rows: 2, slots: 8, dfc_backs: DfcBacks::Behind, dfc_own_sheet: false }, "4.0 is a whole number, as in JavaScript");
-    assert_eq!(sheet(&json!({"page": "custom", "pageW": 100, "pageH": 100, "dfcBacks": "nonsense"})), Sheet { cols: 1, rows: 1, slots: 1, dfc_backs: DfcBacks::Both, dfc_own_sheet: true });
+    assert_eq!(sheet(&json!({"page": "custom", "pageW": 100, "pageH": 100, "dfcBacks": "nonsense"})), Sheet { cols: 1, rows: 1, slots: 1, dfc_backs: DfcBacks::Behind, dfc_own_sheet: false });
 }
 
 const PRINT_DELVER: &str = "44444444-4444-4444-8444-444444444444";
@@ -946,12 +946,12 @@ async fn keeps_reprint_marks_privately_and_counts_them_in_list() {
     let (_, listed) = testutil::send(&app, Method::GET, "/api/print/projects", Some(&token), None).await;
     assert_eq!(listed["projects"][0]["reprints"], json!(3));
 
-    // Omitting dfcBacks defaults to "both": 0:front + 0:two_sided counts as 2 slots (+ 2 Sol Ring = 4)!
+    // Legacy project omitting dfcBacks keeps "behind" fallback: 0:front + 0:two_sided stays 1 slot (+ 2 Sol Ring = 3).
     d["settings"].as_object_mut().unwrap().remove("dfcBacks");
     let (s, _) = put(&app, &token, PID, json!({"name": "Reprint Deck", "doc": d, "version": 3})).await;
     assert_eq!(s, StatusCode::OK);
     let (_, listed) = testutil::send(&app, Method::GET, "/api/print/projects", Some(&token), None).await;
-    assert_eq!(listed["projects"][0]["reprints"], json!(4));
+    assert_eq!(listed["projects"][0]["reprints"], json!(3));
 
     // Shared link never leaks private reprint marks.
     let (_, shared) = share_req(&app, &token, json!({"visibility": "link"})).await;

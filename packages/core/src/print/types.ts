@@ -601,11 +601,11 @@ export function cleanSettings(v: unknown): PrintSettings {
   const grid = (x: unknown) => (typeof x === "number" && Number.isInteger(x) && x >= 1 && x <= 20 ? x : null);
   const color = typeof o.guideColor === "string" && /^#[0-9a-fA-F]{6}$/.test(o.guideColor) ? o.guideColor.toLowerCase() : d.guideColor;
   const registration = oneOf(o.registration, ["none", "silhouette", "scm"] as const, d.registration);
-  const dfcBacks = oneOf(o.dfcBacks, ["beside", "behind", "both"] as const, d.dfcBacks);
-  // Existing saved projects and profiles that explicitly saved "behind" or "beside" before
-  // `dfcOwnSheet` existed keep `dfcOwnSheet: false` unless they explicitly opted in; new/empty
-  // settings and `"both"` default `dfcOwnSheet` to `d.dfcOwnSheet` (`true`).
-  const dfcOwnSheet = typeof o.dfcOwnSheet === "boolean" ? o.dfcOwnSheet : dfcBacks === "both" ? d.dfcOwnSheet : false;
+  // Existing saved projects and profiles that omitted `dfcBacks` or `dfcOwnSheet` keep the
+  // historical fallbacks ("behind", false) so saved layouts and reprint counts never shift on load.
+  // New projects (`newProject`) and new MCP projects/profiles explicitly write `"both"` and `true`.
+  const dfcBacks = oneOf(o.dfcBacks, ["beside", "behind", "both"] as const, "behind");
+  const dfcOwnSheet = o.dfcOwnSheet === true;
   return {
     page,
     pageW: preset ? preset.w : num(o.pageW, 50, 1500, d.pageW),
@@ -654,8 +654,8 @@ export function cleanSettings(v: unknown): PrintSettings {
     cutForce: optNum(o.cutForce, 1, 50),
     cutSpeed: optNum(o.cutSpeed, 1, 30),
     cutPasses: optNum(o.cutPasses, 1, 10),
-    // Double-faced cards default to `"both"` (front in deck + two-sided in a clear sleeve) on their
-    // own sheets; saved projects and profiles that explicitly chose `"behind"` or `"beside"` keep it.
+    // New projects default to `"both"` + `dfcOwnSheet: true` via DEFAULT_SETTINGS; saved settings
+    // that omitted either field keep the legacy `"behind"` / `false` fallback above.
     dfcBacks,
     dfcOwnSheet,
     dpi: oneOf<Dpi>(o.dpi, DPIS, d.dpi),
