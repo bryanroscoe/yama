@@ -6,6 +6,7 @@ sharing one downloaded runtime (docs/lab-workers.md, "A machine of your own").""
 import argparse
 import fcntl
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -21,6 +22,22 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+
+# A dropped connection (RemoteDisconnected and the like) is an HTTPException or a bare OSError, not
+# always a URLError.
+NETWORK_ERRORS = (OSError, http.client.HTTPException)
+# A lease lasts 180 seconds from its last heartbeat: a game this long without one is stopped.
+HEARTBEAT_LOST = 150
+# How long a finished pod waits out a server restart before the slot gives up; its file stays, and
+# the restarted slot sends it first.
+UPLOAD_PATIENCE = 150
+# A slot that ran this long before it stopped starts its restart pause over.
+HEALTHY_SECONDS = 600
+
+
+def refused(error):
+    """The server answered no (revoked, cancelled, stale): trying again won't help."""
+    return isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -263,16 +280,18 @@ def play(api, binary, cards, request, lease, max_game_mb=2048):
                     if process_rss(child.pid) > max_game_mb * 1024**2:
                         raise TimeoutError("Worker RSS memory limit exceeded; game is unscored")
                     next_memory_check = tick + 2
-                if tick >= deadline or tick - renewed > 150:
-                    raise TimeoutError("Worker deadline or heartbeat safety limit")
+                if tick >= deadline:
+                    raise TimeoutError("Worker deadline")
+                if tick - renewed > HEARTBEAT_LOST:
+                    # The network's fault, not the game's: nothing is recorded, and the pod is
+                    # played again whole.
+                    raise ConnectionError("Lost contact with the server; the pod is given back")
                 if tick >= next_heartbeat:
                     try:
                         api.request("/api/lab/workers/leases/" + lease["id"] + "/heartbeat", {})
                         renewed = tick
-                    except (urllib.error.URLError, TimeoutError):
-                        # HTTP 401/409 means revoked/cancelled/stale; stop immediately.
-                        error = sys.exc_info()[1]
-                        if isinstance(error, urllib.error.HTTPError) and error.code < 500:
+                    except NETWORK_ERRORS as error:
+                        if refused(error):
                             raise
                     next_heartbeat = tick + lease["heartbeat_seconds"]
                 time.sleep(0.2)
@@ -311,23 +330,28 @@ def upload(api, path, state):
     path.unlink()
 
 
-def work(api, args):
-    # Stopping the worker (SIGTERM from a supervisor or service manager) unwinds like Ctrl-C, so
-    # a running game's process group is killed and its pod returns when the lease expires.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    root, runtime, build, setup, key = prepare(api, args)
-    binary, cards = runtime.binary, runtime.cards
-    sweep_spool(root)
-    identity = root / ("worker-id-" + hashlib.sha256(api.token.encode()).hexdigest()[:16])
-    if not identity.exists():
-        with private_file(identity) as output:
-            output.write(str(uuid.uuid4()).encode())
-    worker_id = identity.read_text().strip()
-    # Retry durable completed uploads before accepting more work. Partial pods are returned whole.
+def upload_patiently(api, path, state):
+    """`upload`, trying again while the server restarts for a deploy or the network is out."""
+    give_up = time.monotonic() + UPLOAD_PATIENCE
+    pause = 5
+    while True:
+        try:
+            return upload(api, path, state)
+        except NETWORK_ERRORS as error:
+            if refused(error) or time.monotonic() + pause > give_up:
+                raise
+            print(f"Upload failed, trying again in {pause} s: {described(error)}", file=sys.stderr, flush=True)
+        time.sleep(pause)
+        pause = min(30, pause * 2)
+
+
+def send_pending(api, root):
+    """Send what an earlier run finished before accepting more work, and before a new runtime is
+    needed. Partial pods are returned whole."""
     for path in sorted(root.glob("*.pending")):
         state = json.loads(path.read_text())
         if len(state["results"]) == len(state["lease"]["requests"]):
-            upload(api, path, state)
+            upload_patiently(api, path, state)
         else:
             try:
                 api.request("/api/lab/workers/leases/" + state["lease"]["id"] + "/release", {})
@@ -335,6 +359,26 @@ def work(api, args):
                 if error.code != 409:
                     raise
             path.rename(path.with_suffix(".partial"))
+
+
+def described(error):
+    return f"{type(error).__name__}: {error}"
+
+
+def work(api, args):
+    # Stopping the worker (SIGTERM from a supervisor or service manager) unwinds like Ctrl-C, so
+    # a running game's process group is killed and its pod returns when the lease expires.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    root = private_dir(args.work_dir)
+    send_pending(api, root)
+    _, runtime, build, setup, key = prepare(api, args)
+    binary, cards = runtime.binary, runtime.cards
+    sweep_spool(root)
+    identity = root / ("worker-id-" + hashlib.sha256(api.token.encode()).hexdigest()[:16])
+    if not identity.exists():
+        with private_file(identity) as output:
+            output.write(str(uuid.uuid4()).encode())
+    worker_id = identity.read_text().strip()
     completed, idle_since, pause = 0, time.monotonic(), 10.0
     checked = time.monotonic()
     while completed < args.max_jobs or args.continuous:
@@ -343,30 +387,35 @@ def work(api, args):
             checked = time.monotonic()
             try:
                 now_key = runtime_key(api.request("/api/lab/workers/runtime"))
-            except (urllib.error.URLError, TimeoutError, ValueError) as error:
-                print("Runtime check failed, trying again later:", type(error).__name__, file=sys.stderr, flush=True)
+            except (*NETWORK_ERRORS, ValueError) as error:
+                print("Runtime check failed, trying again later:", described(error), file=sys.stderr, flush=True)
                 now_key = key
             if now_key != key:
                 # Keep the old runtime (and its lock) until the new one is downloaded and checked;
                 # a failed download is tried again in a minute.
                 try:
                     _, fresh, fresh_build, setup, fresh_key = prepare(api, args)
-                except (urllib.error.URLError, TimeoutError, ValueError, OSError, subprocess.SubprocessError) as error:
-                    print("Runtime update failed, trying again in a minute:", type(error).__name__, file=sys.stderr, flush=True)
+                except (*NETWORK_ERRORS, ValueError, subprocess.SubprocessError) as error:
+                    print("Runtime update failed, trying again in a minute:", described(error), file=sys.stderr, flush=True)
                     checked = time.monotonic() - 240
                 else:
                     runtime.close()
                     runtime, build, key = fresh, fresh_build, fresh_key
                     binary, cards = runtime.binary, runtime.cards
+                    # The last slot to switch deletes the old runtime: `prepare` ran while this
+                    # one still held it. Its lock keeps this off a file another slot just downloaded.
+                    with open(binary.parent / ".lock", "a") as lock:
+                        fcntl.flock(lock, fcntl.LOCK_EX)
+                        sweep_runtimes(binary.parent, {binary.name, cards.name})
                     print("Server runtime changed; now playing on", build["runner"], flush=True)
             sweep_spool(root)
         try:
             lease = api.request("/api/lab/workers/claim", dict(worker_id=worker_id, build=build, ready=ready(args), execution_id=args.execution))
-        except (urllib.error.URLError, TimeoutError) as error:
+        except NETWORK_ERRORS as error:
             # The server restarting for a deploy, or the network: a long-running worker waits.
-            if not args.continuous or (isinstance(error, urllib.error.HTTPError) and error.code < 500):
+            if not args.continuous or refused(error):
                 raise
-            print("Claim failed, waiting:", type(error).__name__, file=sys.stderr, flush=True)
+            print("Claim failed, waiting:", described(error), file=sys.stderr, flush=True)
             time.sleep(30)
             continue
         if lease is None:
@@ -388,8 +437,8 @@ def work(api, args):
             state["wall_seconds"] += time.monotonic() - start
             state["peak_rss_bytes"] = max(rss, state["peak_rss_bytes"])
             save(path, state)
-        # A lost response leaves the file in place; the next invocation retries the exact upload.
-        upload(api, path, state)
+        # A lost response leaves the file in place; the same upload is sent again.
+        upload_patiently(api, path, state)
         completed += 1
         setup = 0
         idle_since = time.monotonic()
@@ -424,7 +473,7 @@ def supervise(args):
         stopping = True
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    running, failures, due = {}, {}, {}
+    running, failures, due, started = {}, {}, {}, {}
     for slot in range(args.slots):
         due[slot] = time.monotonic() + slot * 2  # Stagger the first claims a little.
     print(f"Supervising {args.slots} slots in {root}", flush=True)
@@ -436,12 +485,16 @@ def supervise(args):
                 if not args.continuous:
                     due.pop(slot, None)
                     continue
+                # Failures count towards a longer pause only while they follow one another.
+                if time.monotonic() - started[slot] >= HEALTHY_SECONDS:
+                    failures[slot] = 0
                 failures[slot] = failures.get(slot, 0) + 1 if code else 0
                 wait = min(600, 15 * 2 ** min(failures[slot], 6)) if code else 5
                 print(f"Slot {slot} stopped with code {code}; restarting in {wait} s", file=sys.stderr, flush=True)
                 due[slot] = time.monotonic() + wait
             if slot not in running and slot in due and time.monotonic() >= due[slot]:
                 running[slot] = subprocess.Popen(command(slot))
+                started[slot] = time.monotonic()
                 due.pop(slot)
         if not running and not due:
             return

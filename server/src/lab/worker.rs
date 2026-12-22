@@ -338,6 +338,9 @@ pub struct LabWorker {
     forge: Option<Arc<dyn ForgeClient>>,
     forge_live: Mutex<ForgeLive>,
     forge_wake: Notify,
+    /// What an owner's worker downloads (`remote::runtime_info`): hashing the binary and the card
+    /// export takes over a second, and neither changes while the server runs.
+    pub(super) runtime: tokio::sync::OnceCell<serde_json::Value>,
 }
 
 impl LabWorker {
@@ -356,6 +359,7 @@ impl LabWorker {
             forge,
             forge_live: Mutex::default(),
             forge_wake: Notify::new(),
+            runtime: tokio::sync::OnceCell::new(),
         })
     }
 
@@ -561,11 +565,13 @@ impl LabWorker {
     }
 
     pub async fn run(self: Arc<Self>) {
-        let mut returns_checked: Option<std::time::Instant> = None;
+        // Workers can't have reported while the server was down, so the first check waits as long
+        // as it would let a worker be quiet.
+        let mut next_return_check = Instant::now() + Duration::from_secs(super::remote::RETURN_AFTER_SECONDS as u64);
         loop {
             // Once a minute: routed runs whose workers went quiet come back to this worker.
-            if returns_checked.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
-                returns_checked = Some(std::time::Instant::now());
+            if Instant::now() >= next_return_check {
+                next_return_check = Instant::now() + Duration::from_secs(60);
                 match super::remote::return_stalled(&self.pool).await {
                     Ok(back) if !back.is_empty() => self.wake.notify_one(),
                     Ok(_) => {}

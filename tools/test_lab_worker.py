@@ -1,3 +1,5 @@
+import argparse
+import http.client
 import json
 import io
 import os
@@ -61,6 +63,94 @@ class WorkerTests(unittest.TestCase):
             worker.upload(API(), path, state)
             self.assertFalse(path.exists())
             self.assertTrue(path.with_suffix(".stale").exists())
+
+    def pending(self, directory, **state):
+        path = Path(directory) / "lease.pending"
+        state = dict(lease={"id": "lease", "requests": [{}]}, results=[{"game": "a"}], wall_seconds=2,
+            peak_rss_bytes=100, setup_seconds=1) | state
+        worker.save(path, state)
+        return path, state
+
+    def test_a_finished_pod_waits_out_a_server_restart(self):
+        errors = [urllib.error.HTTPError("https://test", 502, "Bad Gateway", {}, None),
+            http.client.RemoteDisconnected("closed without response"), ConnectionResetError("reset")]
+
+        class API:
+            def request(self, *args):
+                if errors:
+                    raise errors.pop(0)
+                return {"accepted": True}
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(worker.time, "sleep"):
+            path, state = self.pending(directory)
+            worker.upload_patiently(API(), path, state)
+            self.assertFalse(path.exists())
+        self.assertEqual(errors, [])
+
+    def test_a_revoked_key_stops_the_upload_at_once(self):
+        class API:
+            calls = 0
+
+            def request(self, *args):
+                self.calls += 1
+                raise urllib.error.HTTPError("https://test", 401, "revoked", {}, None)
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(worker.time, "sleep"):
+            path, state = self.pending(directory)
+            api = API()
+            with self.assertRaises(urllib.error.HTTPError):
+                worker.upload_patiently(api, path, state)
+            self.assertEqual(api.calls, 1)
+            self.assertTrue(path.exists())
+
+    def test_finished_results_are_sent_before_a_new_runtime_is_needed(self):
+        class API:
+            token = "key"
+            paths = []
+
+            def request(self, path, body=None):
+                self.paths.append(path)
+                if path.endswith("/runtime"):
+                    raise ValueError("Unsupported worker protocol")
+                return {"accepted": True}
+
+        with tempfile.TemporaryDirectory() as directory:
+            path, _ = self.pending(directory)
+            with self.assertRaises(ValueError):
+                worker.work(API(), argparse.Namespace(work_dir=directory))
+            self.assertEqual(API.paths, ["/api/lab/workers/leases/lease/results", "/api/lab/workers/runtime"])
+            self.assertFalse(path.exists())
+
+    def test_a_dropped_heartbeat_does_not_end_the_game(self):
+        class API:
+            calls = 0
+
+            def request(self, *args):
+                self.calls += 1
+                raise http.client.RemoteDisconnected("closed without response")
+
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / "fake-runner"
+            binary.write_text("#!/bin/sh\ncat >/dev/null\nsleep 0.5\nprintf '%s' '{\"game\":\"a\"}'\n")
+            binary.chmod(0o700)
+            api = API()
+            result, _ = worker.play(api, binary, Path("unused"), {"spec": {"game": "a", "max_seconds": 5}},
+                {"id": "lease", "heartbeat_seconds": 0, "build": {"runner": "fixture"}})
+            self.assertEqual(result["game"], "a")
+            self.assertGreater(api.calls, 0)
+
+    def test_a_game_out_of_contact_is_given_back_not_scored_as_an_error(self):
+        class API:
+            def request(self, *args):
+                raise http.client.RemoteDisconnected("closed without response")
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(worker, "HEARTBEAT_LOST", 0.3):
+            binary = Path(directory) / "fake-runner"
+            binary.write_text("#!/bin/sh\ncat >/dev/null\nexec sleep 30\n")
+            binary.chmod(0o700)
+            with self.assertRaises(ConnectionError):
+                worker.play(API(), binary, Path("unused"), {"spec": {"game": "a", "max_seconds": 5}},
+                    {"id": "lease", "heartbeat_seconds": 0, "build": {"runner": "fixture"}})
 
     def test_game_child_gets_no_worker_credentials_and_reports_its_own_rss(self):
         with tempfile.TemporaryDirectory() as directory:

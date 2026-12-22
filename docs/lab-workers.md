@@ -99,8 +99,8 @@ diagnostics. LLM pilots are excluded from this pilot.
 An explicitly routed Phase run requires an external worker even when the chosen target is
 saget. The built-in dispatcher excludes it, including a game selected just before routing.
 The Forge half of a both-engine experiment retains its normal dispatcher. Routing an already
-started Phase run is refused. More-games on routed runs is refused; rerun and route the new
-experiment. Ordinary built-in runs retain their existing behavior.
+started Phase run is refused. More games on a routed run get jobs on the same route. Ordinary
+built-in runs retain their existing behavior.
 Built-in queue position and ETA exclude externally routed Phase work; use the execution report
 for its progress rather than interpreting those jobs as FIFO work ahead of ordinary saget runs.
 
@@ -132,9 +132,10 @@ execution reports cancelled (`experiment_cancelled`). Completed results remain a
 A lease belongs to its worker key and worker UUID. Expiry/release fences late uploads even
 if another worker has already started the pod. Cancellation invalidates outstanding remote
 leases; cancelled or deleted experiments accept no new results. Workers stop their child on
-401/409 or after losing heartbeat contact for 150 seconds. Restarting the server does not lose
+401/409, or after losing heartbeat contact for 150 seconds; that game is not recorded. Restarting the server does not lose
 leases. Client work directories are mode 0700, files 0600. Completed uploads survive connection
-failures; a lost acknowledgment retries the exact payload. Stale or partial pods are retained
+failures and server restarts: the slot tries the exact payload again for 150 seconds, and a
+restarted slot sends it before anything else. Stale or partial pods are retained
 locally for diagnosis and the complete pod is reassigned. Protect/clean that private directory.
 
 ## Setup and commands
