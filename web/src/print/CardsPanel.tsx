@@ -291,7 +291,8 @@ function NameField({ card, edit }: { card: PrintCard; edit: (f: (c: PrintCard) =
         onChange={(e) => {
           setText(e.target.value);
           const name = e.target.value.trim();
-          if (name) edit((c) => ({ ...c, name, nameFromFile: undefined }), `name-${card.id}`);
+          // A name that was kept private becomes this one; the type line typed in the studio stays private.
+          if (name) edit((c) => ({ ...c, name, nameFromFile: undefined, ...(c.nameFromFile ? { type: undefined } : {}) }), `name-${card.id}`);
         }}
         onBlur={() => setText(null)}
       />
