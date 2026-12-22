@@ -26,7 +26,7 @@ const TARGETS: [&str; 3] = ["saget", "laptop", "github"];
 const ROUTE_ONLINE_SECONDS: i64 = 120;
 /// A routed run is given back to saget when none of its owner's routed jobs was leased, finished
 /// or held for this long (`return_stalled`).
-const RETURN_AFTER_SECONDS: i64 = 600;
+pub(super) const RETURN_AFTER_SECONDS: i64 = 600;
 
 /// Where a new experiment's Phase games are played (2026-12-09). Only an admin's runs can go to
 /// workers, since worker keys are admin-only and see only their owner's jobs.
@@ -1236,11 +1236,12 @@ async fn runtime_handler(State(st): State<AppState>, _worker: Worker) -> AppResu
         .engine_card_data
         .clone()
         .ok_or_else(|| AppError::Unavailable("Engine card data is unavailable".into()))?;
-    Ok(Json(
-        tokio::task::spawn_blocking(move || runtime_info(&path))
-            .await
-            .map_err(anyhow::Error::from)??,
-    ))
+    let info = st
+        .lab
+        .runtime
+        .get_or_try_init(|| async { tokio::task::spawn_blocking(move || runtime_info(&path)).await? })
+        .await?;
+    Ok(Json(info.clone()))
 }
 
 async fn download_handler(
