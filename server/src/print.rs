@@ -912,6 +912,12 @@ fn has_custom_face(card: &Value) -> bool {
     card["front"]["src"] == "custom" || card["back"]["src"] == "custom"
 }
 
+/// Whether a line's word is the card's own: its catalog name or type, whole or one part's
+/// ("Delver of Secrets" of "Delver of Secrets // Insectile Aberration").
+fn is_catalogs(word: &str, catalog: &str) -> bool {
+    word.eq_ignore_ascii_case(catalog) || catalog.split(" // ").any(|part| word.eq_ignore_ascii_case(part))
+}
+
 /// A real card's own words, for a line whose saved ones may be its owner's.
 struct CatalogWords {
     name: String,
@@ -919,9 +925,9 @@ struct CatalogWords {
     back_name: Option<String>,
 }
 
-/// The real card behind each line with a custom face, by oracle id.
+/// The real card behind each line, by oracle id.
 async fn catalog_words(pool: &SqlitePool, doc: &Value) -> AppResult<HashMap<String, CatalogWords>> {
-    let ids: Vec<&str> = doc["cards"].as_array().into_iter().flatten().filter(|c| has_custom_face(c)).filter_map(|c| c["oracleId"].as_str()).collect();
+    let ids: Vec<&str> = doc["cards"].as_array().into_iter().flatten().filter_map(|c| c["oracleId"].as_str()).collect();
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -984,16 +990,20 @@ pub async fn shared(pool: &SqlitePool, token: &str) -> AppResult<Value> {
                 o.remove("besideFace");
             }
             // A card named after an uploaded file, or a custom card, may hold private text that
-            // should not leak through a shared project: a reskin's line carries the title and type
-            // its owner typed. It shows as the real card it names, or, naming none, as "Custom card".
-            let real = has_custom_face(c).then(|| c["oracleId"].as_str().and_then(|id| catalog.get(id)));
-            if let Some(Some(real)) = real {
-                c["name"] = json!(real.name);
-                c["type"] = json!(real.type_line);
-                if c["backName"].is_string() {
+            // should not leak through a shared project. A reskin's line carries the title and type
+            // its owner typed, and keeps them when another picture replaces the custom one. Words
+            // that aren't the real card's show as the real card's; naming none, as "Custom card".
+            if let Some(real) = c["oracleId"].as_str().and_then(|id| catalog.get(id)) {
+                if !c["name"].as_str().is_some_and(|n| is_catalogs(n, &real.name)) {
+                    c["name"] = json!(real.name);
+                }
+                if c["type"].as_str().is_some_and(|t| !is_catalogs(t, &real.type_line)) {
+                    c["type"] = json!(real.type_line);
+                }
+                if c["backName"].as_str().is_some_and(|n| !is_catalogs(n, &real.name)) {
                     c["backName"] = json!(real.back_name);
                 }
-            } else if real.is_some() || c["nameFromFile"] == true {
+            } else if has_custom_face(c) || c["nameFromFile"] == true {
                 c["name"] = json!("Custom card");
                 if let Some(o) = c.as_object_mut() {
                     o.remove("backName");

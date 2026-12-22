@@ -676,7 +676,8 @@ art on it, specifically like Buster Sword should be Gut Sword, etc., etc."
 - **Privacy and sharing.** Custom card rows are strictly owner-only, and `server/src/print.rs`
   `shared()` strips `src: "custom"` faces into `ownPicture` just like `src: "upload"`, keeping
   unmoderated custom text and artwork off public/shared project pages. A reskin's line there shows
-  the real card's catalog name and type, not the ones its owner typed (22 Dec 2026).
+  the real card's catalog name and type, not the ones its owner typed, also once another picture
+  replaces the custom one (22 Dec 2026).
 - **Portable `.yama.zip` packs.** `packages/core/src/print/zip.ts` adds a bounded ZIP reader
   (`unzipEntries`) alongside `zipStore`, so `/print/custom` exports and imports `.yama.zip` packs
   (`manifest.json` + deduplicated `art/<sha256>.*` files) to move whole themed decks between
