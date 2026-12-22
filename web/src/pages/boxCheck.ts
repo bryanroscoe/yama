@@ -269,10 +269,14 @@ export type Op = Record<string, unknown> & { op_id: string; kind: string };
 /** The finish a copy keeps when it changes to printing `p`: its own if `p` comes in it, else `p`'s first. */
 const finishAs = (row: Row, p: ScannedPrinting): string | undefined => (!p.finishes?.length || p.finishes.includes(row.finish) ? undefined : p.finishes[0]);
 
-/** What changes on a copy filed as printing `p`: the printing, its language, and a finish it comes in. */
+/**
+ * What changes on a copy filed as printing `p`: the printing, a finish it comes in, and its language
+ * when it isn't English. Card data has a card in English wherever it was printed in it, so an English
+ * printing says nothing of the copy, whose own language stays.
+ */
 function reprint(row: Row, p: ScannedPrinting): { scryfall_id: string; lang?: string; finish?: string } {
   const finish = finishAs(row, p);
-  return { scryfall_id: p.scryfall_id, ...(p.lang && p.lang !== row.lang ? { lang: p.lang } : {}), ...(finish ? { finish } : {}) };
+  return { scryfall_id: p.scryfall_id, ...(p.lang && p.lang !== "en" && p.lang !== row.lang ? { lang: p.lang } : {}), ...(finish ? { finish } : {}) };
 }
 
 /** Move `take` copies of each source row into `to`, filed as the printing read where it differs. */

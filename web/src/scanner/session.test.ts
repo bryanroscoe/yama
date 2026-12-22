@@ -124,18 +124,30 @@ describe("rows a write touches", () => {
 
   it("Wrong printing files a foil as foil when the misread printing only came in regular", () => {
     const right = { scryfall_id: "cmm-410", set: "cmm", number: "410", name: "Sol Ring", finishes: ["nonfoil", "foil"] };
-    const forced: Added = { ...entry, copies: 1, finish: "nonfoil", finishes: ["nonfoil"] };
+    const forced: Added = { ...entry, copies: 1, finish: "nonfoil", finishes: ["nonfoil"], wanted: "nonfoil" };
     // The star was read, but the misread printing had no foil to file it in.
     expect(printingFix(forced, right, correctedFinish(forced, {}, { finish: "foil" })).finish).toBe("foil");
+    // So had Foil been chosen in the scanner.
+    expect(printingFix(forced, right, correctedFinish({ ...forced, wanted: "foil" }, {}, {})).finish).toBe("foil");
     // Nothing judged for the right printing: as it was.
     expect(correctedFinish(forced, {}, {})).toBe("nonfoil");
-    // Changed by the person since it was filed: theirs stays.
-    const both: Added = { ...forced, finishes: ["nonfoil", "foil"] };
-    expect(correctedFinish({ ...both, finish: "nonfoil" }, { finish: "foil" }, { finish: "foil" })).toBe("nonfoil");
-    expect(correctedFinish({ ...both, finish: "foil" }, { finish: "nonfoil" }, { finish: "nonfoil" })).toBe("foil");
-    // Filed as a proxy by the setting, or said to be one now.
-    expect(correctedFinish({ ...both, finish: "proxy" }, {}, { finish: "foil" })).toBe("proxy");
-    expect(correctedFinish(both, { finish: "nonfoil" }, { finish: "proxy" })).toBe("proxy");
+    expect(correctedFinish({ finish: "foil", wanted: "nonfoil" }, {}, {})).toBe("foil");
+  });
+
+  it("Wrong printing leaves a finish the person changed, even back to the one it was filed in", () => {
+    const both: Added = { ...entry, copies: 1, finish: "foil", finishes: ["nonfoil", "foil"], wanted: "nonfoil" };
+    const change = (a: Added, finish: "foil" | "nonfoil") => settled({ ...a, pending: { ops: [], fix: { ...removeFix(a), copies: 1, finish } } });
+    const back = change(change(both, "nonfoil"), "foil");
+    expect(correctedFinish(back, { finish: "foil" }, { finish: "nonfoil" })).toBe("foil");
+    // A change of copies or box alone isn't one.
+    expect(settled({ ...both, pending: { ops: [], fix: boxFix(both, null) } }).finishSet).toBeFalsy();
+  });
+
+  it("Wrong printing keeps a proxy a proxy, and makes one of a card the person says is one", () => {
+    expect(correctedFinish({ finish: "proxy", wanted: "proxy" }, {}, { finish: "foil" })).toBe("proxy");
+    expect(correctedFinish({ finish: "nonfoil" }, { finish: "nonfoil" }, { finish: "proxy" })).toBe("proxy");
+    // Taken for a proxy, then changed to a real copy by the person: that stays.
+    expect(correctedFinish({ finish: "foil", finishSet: true }, { finish: "proxy" }, { finish: "proxy" })).toBe("foil");
   });
 
   it("carries the new printing's prices through a correction, so Recent shows what is filed now", () => {

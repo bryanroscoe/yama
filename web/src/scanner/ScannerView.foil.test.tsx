@@ -514,6 +514,22 @@ describe("the star on the collector line", { timeout: 20_000 }, () => {
     expect(accepted[0]).toMatchObject({ scryfall_id: "p2", finish: "foil" });
   });
 
+  it("goes by a star read after Wrong printing over the dot read before it", async () => {
+    cam.printings = 2;
+    cam.line = "C 0101\nEOC • EN JANE DOE";
+    const accepted: ScanCandidate[] = [];
+    scan({ auto: false, accepted, flipped: [] });
+    await until(() => (document.body.textContent?.includes("Set EOC #101") ? true : null), "the printing its line names");
+    await click(await until(() => button("More"), "More"));
+    // The line misread: this is the other printing, a foil.
+    cam.line = "C 0145\nWOC * EN JANE DOE";
+    await click(await until(() => button("Wrong printing"), "Wrong printing"));
+    await until(() => (document.body.textContent?.includes("Set WOC #145") ? true : null), "the printing read again");
+    await click(await until(() => button("Add"), "Add"));
+    await until(() => (accepted.length === 1 ? true : null), "the card filed");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p2", finish: "foil" });
+  });
+
   it("carries the person's Foil into Wrong printing after filing", async () => {
     cam.printings = 2;
     cam.line = "C 0101\nEOC • EN JANE DOE";

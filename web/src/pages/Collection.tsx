@@ -1097,6 +1097,7 @@ export function ScanToCollection({
       number: c.number ?? "",
       image: c.thumb ?? c.image ?? null,
       finish: filed,
+      wanted: finish,
       finishes: c.finishes,
       treatment: c.treatment,
       container: box,

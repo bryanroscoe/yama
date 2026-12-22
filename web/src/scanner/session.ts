@@ -46,8 +46,10 @@ export interface Added {
    * the row settles the entry takes its printing and saves, and the field goes.
    */
   later?: Provisional;
-  /** The finish chosen when a provisional row was scanned: it's filed in that (or its printing's own). */
+  /** The finish chosen in the scanner when the card was scanned: it's filed in that (or its printing's own). */
   wanted?: Finish;
+  /** The person changed its finish since (Foil or Not foil, or in its own view): a correction leaves it. */
+  finishSet?: boolean;
   /** Filed as the dearest of printings the scanner couldn't tell apart (Tie by price), until its printing is changed. */
   byPrice?: boolean;
 }
@@ -123,7 +125,8 @@ export function settled(a: Added): Added {
   if (!fix) return rest;
   // Another printing than the one a tie by price chose: it's no longer "by price".
   const byPrice = fix.scryfall_id === a.scryfall_id ? a.byPrice : undefined;
-  return { ...rest, ...fix, container: boxOf(rest, fix), byPrice };
+  const finishSet = (fix.scryfall_id === a.scryfall_id && fix.finish !== a.finish) || a.finishSet;
+  return { ...rest, ...fix, container: boxOf(rest, fix), byPrice, finishSet };
 }
 
 /** The new state of an entry after a fix. 0 copies takes it back out. */
@@ -189,16 +192,17 @@ export const printingFix = (
 });
 
 /**
- * The finish an entry goes in when its printing is corrected (Wrong printing, after filing). `from`
- * and `to` are the scanner's cards, with the finish it judged for each. A misread printing that only
- * comes in regular forced a foil into regular, so the judgement for the right printing counts, as
- * long as the entry is still in the finish the scanner filed it in; one changed since stays. A card
- * the person just said is a proxy is one.
+ * The finish an entry goes in when its printing is corrected (Wrong printing, after filing), before
+ * what the new printing comes in is weighed (`printingFix`). A misread printing that only comes in
+ * regular forced a foil into regular, so it's decided again: the finish the person changed it to,
+ * else Foil or Etched chosen in the scanner when it was scanned, else what the scanner judged for the
+ * right printing (`to`), else as filed. A proxy stays one, and a card said to be one now becomes one.
  */
-export function correctedFinish(a: Pick<Added, "finish" | "finishes">, from: { finish?: Finish }, to: { finish?: Finish }): Finish {
-  if (to.finish === "proxy" && from.finish !== "proxy") return "proxy";
-  const filedIn = from.finish === "proxy" ? "proxy" : pickFinish({ finishes: a.finishes }, from.finish ?? "nonfoil");
-  return a.finish === filedIn && to.finish ? to.finish : a.finish;
+export function correctedFinish(a: Pick<Added, "finish" | "wanted" | "finishSet">, from: { finish?: Finish }, to: { finish?: Finish }): Finish {
+  if (a.finish === "proxy" || (to.finish === "proxy" && from.finish !== "proxy")) return "proxy";
+  if (a.finishSet || to.finish === "proxy") return a.finish;
+  if (a.wanted === "foil" || a.wanted === "etched") return a.wanted;
+  return to.finish ?? a.finish;
 }
 
 /** The op that adds `copies` of a printing the way the scanner does (Near Mint, English). */

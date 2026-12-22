@@ -152,8 +152,8 @@ describe("scanning a box with its printings read", () => {
     expect(fixOps(here.wrong, (a) => a)[0]).toMatchObject({ scryfall_id: "sol-cmm", lang: "ja" });
     const away = checkBox("big", true, read(JA), [sol(1, null, C21)], containers).lines[0]!;
     expect(moveOps(away.elsewhere, "big", (a) => a)[0]).toMatchObject({ scryfall_id: "sol-cmm", lang: "ja" });
-    // The same language isn't sent as a change.
-    const en = checkBox("big", true, read({ ...CMM, lang: "en" }), [sol(1, "big", C21)], containers).lines[0]!;
+    // An English printing leaves a copy marked Japanese as it is.
+    const en = checkBox("big", true, read({ ...CMM, lang: "en" }), [sol(1, "big", C21, { lang: "ja" })], containers).lines[0]!;
     expect(fixOps(en.wrong, (a) => a)[0]).not.toHaveProperty("lang");
   });
 
