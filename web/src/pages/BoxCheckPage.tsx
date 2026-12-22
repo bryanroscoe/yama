@@ -21,7 +21,7 @@ import { playVerdict, unlockSound } from "../decks/checkSound";
 import { deviceFlag, setDeviceFlag } from "../decks/deckScan";
 import { holdSound } from "../sound";
 import { finishName, finishesOf, plural, shortDate, usd } from "@yama/core";
-import { addCard, addQty, checkBox, copyShort, fixCard, fixOps, loadBoxCheck, moveOps, newBoxCheck, printingShort, removeCard, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type BoxLine, type Op } from "./boxCheck";
+import { addCard, addQty, checkBox, copyShort, fixCard, fixOps, loadBoxCheck, missingPrintedAs, moveOps, newBoxCheck, printingShort, removeCard, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type BoxLine, type Op } from "./boxCheck";
 import { PrintingChoice, postOps, readPrintingsOn, ReadPrintingsSetting, refreshCollection, scannedPrinting, setReadPrintings, useDraftFiling, WrongPrintings, type DraftFiling } from "./PrintingFixes";
 import { opIds, printingLabel } from "./collectionEdit";
 import { pathLabel } from "./containerTree";
@@ -279,7 +279,7 @@ export function BoxCheckPage() {
                 <li key={l.key}>
                   <span>
                     {l.missing > 1 ? `${l.missing} ${l.name}` : l.name}{" "}
-                    <span className="small dim">{l.missingRows.map((m) => pathLabel(all.find((c) => c.id === m.row.container_id) ?? box, all)).filter((v, i, a) => a.indexOf(v) === i).join(", ")}</span>
+                    <span className="small dim">{[missingPrintedAs(l), ...l.missingRows.map((m) => pathLabel(all.find((c) => c.id === m.row.container_id) ?? box, all))].filter((v, i, a) => v && a.indexOf(v) === i).join(", ")}</span>
                   </span>
                   {box.name !== MISSING && <Button size="small" variant="outline" disabled={send.isPending} onClick={() => void markMissing([l])}>Mark missing</Button>}
                 </li>

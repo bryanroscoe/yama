@@ -875,6 +875,10 @@ pub struct Item {
     // printing (NULL if the printing isn't in our card data yet)
     pub oracle_id: Option<String>,
     pub name: Option<String>,
+    /// The name on the card itself, when it isn't `name` (an alternate-name or non-English printing).
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub printed_name: Option<String>,
     pub set_code: Option<String>,
     pub set_name: Option<String>,
     pub collector_number: Option<String>,
@@ -915,7 +919,7 @@ pub struct ListedItem {
 const ITEM_SELECT: &str = "SELECT i.id, i.scryfall_id, i.qty, i.condition, i.finish, i.lang, i.altered, i.signed,
     i.misprint, i.proxy, i.container_id, ct.name AS container_name, ct.kind AS container_kind,
     sd.id AS spares_of_deck_id, sd.name AS spares_of_deck, i.purchase_price,
-    i.purchase_currency, i.note, i.updated_at, p.oracle_id, p.name, p.set_code, p.set_name, p.collector_number,
+    i.purchase_currency, i.note, i.updated_at, p.oracle_id, p.name, p.printed_name, p.set_code, p.set_name, p.collector_number,
     p.rarity, p.image_small, p.image_normal, p.image_art_crop, p.artist, c.type_line, c.color_identity, c.reserved,
     p.promo_types, p.frame_effects, p.border_color, p.full_art,
     CASE i.finish WHEN 'foil' THEN ps.usd_foil WHEN 'etched' THEN ps.usd_etched ELSE ps.usd END AS unit_price_usd,
@@ -4055,6 +4059,34 @@ mod tests {
         let kira = recent4.iter().find(|r| r.add_op_id == "scan-kira").expect("kira scan returned");
         assert_eq!(kira.name.as_deref(), Some("Drivnod, Carnage Dominus"));
         assert_eq!(kira.printed_name.as_deref(), Some("Intendant Kira Nerys"));
+    }
+
+    #[tokio::test]
+    async fn the_collection_says_the_name_printed_on_a_card_when_it_is_another() {
+        use crate::testutil::{app, send, user};
+        use axum::http::{Method, StatusCode};
+        let (app, pool) = app().await;
+        let (_, token) = user(&pool, "kira@example.com").await;
+        sqlx::query(
+            "INSERT INTO printings (scryfall_id, oracle_id, name, printed_name, set_code, set_name, collector_number, lang, finishes, updated_at)
+             VALUES ('p-kira','o-driv','Drivnod, Carnage Dominus','Intendant Kira Nerys','sld','Secret Lair','1900','en','[\"nonfoil\"]','now'),
+                    ('p-one','o-driv','Drivnod, Carnage Dominus',NULL,'one','Phyrexia','91','en','[\"nonfoil\"]','now')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let ops = serde_json::json!([
+            {"op_id":"add-kira","kind":"add","scryfall_id":"p-kira","qty":1},
+            {"op_id":"add-one","kind":"add","scryfall_id":"p-one","qty":1},
+        ]);
+        let (status, _) = send(&app, Method::POST, "/api/collection/ops", Some(&token), Some(ops)).await;
+        assert_eq!(status, StatusCode::OK);
+
+        let (_, items) = send(&app, Method::GET, "/api/collection", Some(&token), None).await;
+        let of = |id: &str| items.as_array().unwrap().iter().find(|i| i["scryfall_id"] == id).unwrap();
+        assert_eq!(of("p-kira")["name"], "Drivnod, Carnage Dominus");
+        assert_eq!(of("p-kira")["printed_name"], "Intendant Kira Nerys");
+        assert!(of("p-one").get("printed_name").is_none());
     }
 
     #[tokio::test]

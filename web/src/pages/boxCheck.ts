@@ -15,7 +15,7 @@ export { addCard, fixCard, removeCard, setPrinting, cardKey };
 export type { ScannedPrinting };
 
 /** What the check needs of a collection row. */
-export type Row = Pick<CollectionItem, "id" | "qty" | "name" | "proxy" | "container_id" | "container_kind" | "spares_of_deck" | "scryfall_id" | "set_code" | "collector_number" | "finish" | "lang">;
+export type Row = Pick<CollectionItem, "id" | "qty" | "name" | "printed_name" | "proxy" | "container_id" | "container_kind" | "spares_of_deck" | "scryfall_id" | "set_code" | "collector_number" | "finish" | "lang">;
 
 /** A check in progress for one container. `sections`: its sections count as inside it. */
 export interface BoxCheckDraft {
@@ -320,10 +320,31 @@ export function fixOps(wrong: WrongPrinting[], idFor: (action: string) => string
 export const printingShort = (p: { set?: string | null; number?: string | null; set_code?: string | null; collector_number?: string | null }): string =>
   `${(p.set ?? p.set_code ?? "?").toUpperCase()} #${p.number ?? p.collector_number ?? "?"}`;
 
-/** A filed copy, told from the same printing's other copies: "C21 #263 foil", "C21 #263 proxy". */
-export const copyShort = (r: Pick<Row, "set_code" | "collector_number" | "finish" | "proxy">): string => {
+/** The name on the card itself, when it isn't the card's own name: "Intendant Kira Nerys" for a Drivnod. */
+export const printedAs = (r: Pick<Row, "name" | "printed_name">): string | null => {
+  const printed = r.printed_name?.trim();
+  return printed && printed !== r.name ? printed : null;
+};
+
+/** The other names printed on copies not seen, with how many when it isn't all of them. */
+export function missingPrintedAs(line: Pick<BoxLine, "missing" | "missingRows">): string | null {
+  const copies = new Map<string, number>();
+  for (const { row, take } of line.missingRows) {
+    const printed = printedAs(row);
+    if (printed) copies.set(printed, (copies.get(printed) ?? 0) + take);
+  }
+  const names = [...copies].map(([printed, n]) => (n === line.missing ? printed : `${n} ${printed}`));
+  return names.length ? `printed as ${names.join(" and ")}` : null;
+}
+
+/**
+ * A filed copy, told from the same printing's other copies, by the name printed on it when that's
+ * another: "C21 #263 foil", "C21 #263 proxy", "Intendant Kira Nerys TRK #12".
+ */
+export const copyShort = (r: Pick<Row, "name" | "printed_name" | "set_code" | "collector_number" | "finish" | "proxy">): string => {
   const kind = r.proxy ? "proxy" : r.finish === "etched" ? "etched foil" : r.finish === "foil" ? "foil" : "";
-  return `${printingShort(r)}${kind ? ` ${kind}` : ""}`;
+  const printed = printedAs(r);
+  return `${printed ? `${printed} ` : ""}${printingShort(r)}${kind ? ` ${kind}` : ""}`;
 };
 
 export type VerdictKind = "ok" | "wrong" | "elsewhere" | "unknown";

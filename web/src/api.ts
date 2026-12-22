@@ -475,6 +475,8 @@ export interface CollectionItem {
   purchase_price: number | null;
   oracle_id: string | null;
   name: string | null;
+  /** The name on the card itself, when it isn't `name` (an alternate-name or non-English printing). */
+  printed_name?: string | null;
   set_code: string | null;
   set_name: string | null;
   collector_number: string | null;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Container } from "../api";
-import { addCard, addQty, checkBox, fixOps, loadBoxCheck, moveOps, newBoxCheck, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type Row, type ScannedPrinting } from "./boxCheck";
+import { addCard, addQty, checkBox, fixOps, loadBoxCheck, missingPrintedAs, moveOps, newBoxCheck, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type Row, type ScannedPrinting } from "./boxCheck";
 
 const box = (id: string, name: string, parent: string | null, kind = "box"): Container => ({ id, name, kind, copies: 0, parent_id: parent });
 const containers = [box("big", "Big box", null), box("bb", "Bulk Basic", "big"), box("red", "Bulk Red", null), box("deck", "Rohan", null, "deck")];
@@ -22,6 +22,25 @@ const row = (name: string, qty: number, container_id: string | null, extra: Part
 });
 
 const scan = (...names: string[]) => names.reduce((d, name, i) => addCard(d, name, { at: i + 1, key: `k${i}` }), newBoxCheck("big")).cards;
+
+describe("a copy printed under another name", () => {
+  const kira = { name: "Drivnod, Carnage Dominus", printed_name: "Intendant Kira Nerys", scryfall_id: "driv-sld", set_code: "sld", collector_number: "1900" };
+  const driv = { name: "Drivnod, Carnage Dominus", scryfall_id: "driv-one", set_code: "one", collector_number: "91" };
+
+  it("is called what the card says in a swap", () => {
+    const cards = addCard(newBoxCheck("big"), "Drivnod, Carnage Dominus", { at: 1, key: "k", printing: { scryfall_id: "driv-sld", set: "sld", number: "1900" } }).cards;
+    const r = checkBox("big", true, cards, [row(driv.name, 1, "big", driv), row(kira.name, 1, "red", kira)], containers);
+    expect(verdictFor(r.lines[0]).detail).toBe("It's SLD #1900; Yama has ONE #91 here and Intendant Kira Nerys SLD #1900 in Bulk Red. Swap them below.");
+  });
+
+  it("is named among the copies not seen, counted when only some are", () => {
+    const missing = (...rows: Row[]) => missingPrintedAs(checkBox("big", true, [], rows, containers).lines[0]!);
+    expect(missing(row(kira.name, 1, "big", kira))).toBe("printed as Intendant Kira Nerys");
+    expect(missing(row(kira.name, 1, "big", kira), row(driv.name, 2, "big", driv))).toBe("printed as 1 Intendant Kira Nerys");
+    expect(missing(row(driv.name, 2, "big", driv))).toBeNull();
+    expect(missing(row(driv.name, 1, "big", { ...driv, printed_name: driv.name }))).toBeNull();
+  });
+});
 
 describe("scanning a box", () => {
   const rows = [
