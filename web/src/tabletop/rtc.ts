@@ -5,6 +5,9 @@ export type SendSignal = (msg: { type: "rtc_sdp"; to: string; description: RTCSe
 
 /** Candidates arrive in bursts; one message per burst keeps a full table inside the server's limits. */
 const ICE_BATCH_MS = 100;
+/** An offer can reach the other side just before it hears this one has a camera; it drops the
+ *  connection then, and waits for an offer. So one nobody answered is sent again. */
+const OFFER_RETRY_MS = 5000;
 
 export interface RtcPeerHooks {
   onRemoteStream: (peerId: string, stream: MediaStream) => void;
@@ -21,6 +24,7 @@ interface ManagedPeer {
   pendingIce: RTCIceCandidateInit[];
   outgoingIce: RTCIceCandidateInit[];
   iceTimer: ReturnType<typeof setTimeout> | undefined;
+  offerTimer: ReturnType<typeof setTimeout> | undefined;
   videoTransceiver: RTCRtpTransceiver | null;
   audioTransceiver: RTCRtpTransceiver | null;
 }
@@ -157,6 +161,7 @@ export class TabletopRtc {
       pendingIce: [],
       outgoingIce: [],
       iceTimer: undefined,
+      offerTimer: undefined,
       videoTransceiver: null,
       audioTransceiver: null,
     };
@@ -228,14 +233,21 @@ export class TabletopRtc {
     try {
       entry.makingOffer = true;
       await entry.pc.setLocalDescription();
-      if (entry.pc.localDescription) {
-        this.sendSignal({ type: "rtc_sdp", to: remoteId, description: entry.pc.localDescription.toJSON() });
-      }
+      this.sendOffer(remoteId, entry);
     } catch {
       // Ignored during close/collision.
     } finally {
       entry.makingOffer = false;
     }
+  }
+
+  private sendOffer(remoteId: string, entry: ManagedPeer) {
+    clearTimeout(entry.offerTimer);
+    if (this.peers.get(remoteId) !== entry || !entry.pc.localDescription) return;
+    this.sendSignal({ type: "rtc_sdp", to: remoteId, description: entry.pc.localDescription.toJSON() });
+    entry.offerTimer = setTimeout(() => {
+      if (entry.pc.signalingState === "have-local-offer") this.sendOffer(remoteId, entry);
+    }, OFFER_RETRY_MS);
   }
 
   private async flushPendingIce(entry: ManagedPeer) {
@@ -254,6 +266,7 @@ export class TabletopRtc {
     if (!entry) return;
     this.peers.delete(remoteId);
     clearTimeout(entry.iceTimer);
+    clearTimeout(entry.offerTimer);
     try {
       entry.pc.ontrack = null;
       entry.pc.onicecandidate = null;

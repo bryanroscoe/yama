@@ -577,8 +577,8 @@ pub async fn run_socket(
                     continue;
                 };
                 let allowed = match &cmd {
-                    ClientMsg::RtcSdp { .. } | ClientMsg::RtcIce { .. } => room_budget.allow_signaling(),
-                    _ => commands.allow() && room_allows_command(&hub, &room_id, &peer_id),
+                    ClientMsg::RtcSdp { .. } | ClientMsg::RtcIce { .. } => room_budget.allow_signaling(has_seat(&hub, &room_id, &peer_id), raw.len()),
+                    _ => commands.allow() && room_budget.allow_command(has_seat(&hub, &room_id, &peer_id)),
                 };
                 if !allowed {
                     continue;
@@ -609,14 +609,8 @@ pub async fn run_socket(
     forward.abort();
 }
 
-fn room_allows_command(hub: &TabletopHub, room_id: &str, peer_id: &str) -> bool {
-    let rooms = hub.rooms.lock().unwrap();
-    let Some(room) = rooms.get(room_id) else { return false };
-    if actor_seat(room, peer_id).is_some() {
-        room.ws_budget.allow_command()
-    } else {
-        room.ws_budget.allow_spectator_command()
-    }
+fn has_seat(hub: &TabletopHub, room_id: &str, peer_id: &str) -> bool {
+    hub.rooms.lock().unwrap().get(room_id).is_some_and(|room| actor_seat(room, peer_id).is_some())
 }
 
 pub(super) async fn handle_text(

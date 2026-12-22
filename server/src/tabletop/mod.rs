@@ -463,12 +463,22 @@ async fn create_room(
 
     let mut rooms = st.tabletop.rooms.lock().unwrap();
     check_not_ended(&mut ended, uid.as_deref(), deck_owner_id.as_deref())?;
+    let creator_rooms = rooms.values().filter(|r| r.creator_key == creator_key).count();
+    if !user.as_ref().is_some_and(|u| u.is_admin) && creator_rooms >= MAX_ROOMS_PER_CREATOR {
+        // A room nobody is in makes way, the one left longest first.
+        let left = rooms
+            .iter()
+            .filter(|(_, r)| r.creator_key == creator_key && r.peers.is_empty())
+            .min_by_key(|(_, r)| r.last_active)
+            .map(|(id, _)| id.clone());
+        let Some(left) = left else {
+            return Err(AppError::Conflict(format!("You already have {creator_rooms} open tabletop rooms.")));
+        };
+        rooms.remove(&left);
+        let _ = st.tabletop.ended.send(room_end(&left));
+    }
     if rooms.len() >= MAX_ROOMS {
         return Err(AppError::Conflict("Too many active tabletop rooms right now. Try again shortly.".into()));
-    }
-    let creator_rooms = rooms.values().filter(|r| r.creator_key == creator_key && !r.peers.is_empty()).count();
-    if !user.as_ref().is_some_and(|u| u.is_admin) && creator_rooms >= MAX_ROOMS_PER_CREATOR {
-        return Err(AppError::Conflict(format!("You already have {creator_rooms} open tabletop rooms.")));
     }
     rooms.insert(id.clone(), room);
 

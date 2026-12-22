@@ -148,6 +148,30 @@ describe("tabletop WebRTC mesh", () => {
     vi.useRealTimers();
   });
 
+  it("sends an offer again until it is answered", async () => {
+    vi.useFakeTimers();
+    globalThis.RTCPeerConnection = FakePeerConnection as unknown as typeof RTCPeerConnection;
+    globalThis.MediaStream = FakeMediaStream as unknown as typeof MediaStream;
+    const sent: string[] = [];
+    const rtc = new TabletopRtc((msg) => msg.type === "rtc_sdp" && sent.push(msg.description.type), {
+      onRemoteStream: vi.fn(),
+      onRemoteEnded: vi.fn(),
+    });
+    rtc.configure("p2");
+    rtc.syncPeers(["p1"]);
+    await vi.advanceTimersByTimeAsync(0);
+    const pc = FakePeerConnection.instances[0]!;
+    pc.signalingState = "have-local-offer";
+    // The other side dropped the connection the offer went to, and waits for one.
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(sent).toEqual(["offer", "offer", "offer"]);
+    pc.signalingState = "stable";
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(sent).toHaveLength(3);
+    rtc.close();
+    vi.useRealTimers();
+  });
+
   it("leaves the first offer to one side, so two never cross", async () => {
     globalThis.RTCPeerConnection = FakePeerConnection as unknown as typeof RTCPeerConnection;
     globalThis.MediaStream = FakeMediaStream as unknown as typeof MediaStream;

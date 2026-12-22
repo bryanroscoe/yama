@@ -87,6 +87,8 @@ pub const ROOM_CMD_PER_SEC: f64 = 20.0;
 /// a phone, reconnecting together: 132 one-way links of about five messages.
 pub const ROOM_RTC_BURST: f64 = 1000.0;
 pub const ROOM_RTC_PER_SEC: f64 = 200.0;
+/// A signaling message counts once per this many bytes. An offer is under 16 KB.
+const RTC_BYTES_PER_TOKEN: usize = 16 * 1024;
 pub const ROOM_IDLE_TTL: Duration = Duration::from_secs(3 * 3600);
 /// How long a room with nobody connected waits for someone to come back.
 pub const EMPTY_ROOM_TTL: Duration = Duration::from_secs(10 * 60);
@@ -105,14 +107,18 @@ impl TokenBucket {
     }
 
     pub fn allow(&mut self) -> bool {
+        self.take(1.0)
+    }
+
+    fn take(&mut self, cost: f64) -> bool {
         let now = Instant::now();
         let elapsed = now.saturating_duration_since(self.at).as_secs_f64();
         self.at = now;
         self.tokens = (self.tokens + elapsed * self.per_sec).min(self.burst);
-        if self.tokens < 1.0 {
+        if self.tokens < cost {
             return false;
         }
-        self.tokens -= 1.0;
+        self.tokens -= cost;
         true
     }
 }
@@ -120,9 +126,10 @@ impl TokenBucket {
 /// Shared per-room WebSocket command and WebRTC signaling rate limiter across all room sockets.
 pub struct RoomWsBudget {
     commands: std::sync::Mutex<TokenBucket>,
-    /// People without a seat share their own budget, so they can't crowd out the players' commands.
-    spectator_commands: std::sync::Mutex<TokenBucket>,
     signaling: std::sync::Mutex<TokenBucket>,
+    /// People without a seat share their own budgets, so they can't crowd out the players.
+    spectator_commands: std::sync::Mutex<TokenBucket>,
+    spectator_signaling: std::sync::Mutex<TokenBucket>,
 }
 
 impl Default for RoomWsBudget {
@@ -131,21 +138,20 @@ impl Default for RoomWsBudget {
             commands: std::sync::Mutex::new(TokenBucket::new(ROOM_CMD_BURST, ROOM_CMD_PER_SEC)),
             spectator_commands: std::sync::Mutex::new(TokenBucket::new(ROOM_CMD_BURST, ROOM_CMD_PER_SEC)),
             signaling: std::sync::Mutex::new(TokenBucket::new(ROOM_RTC_BURST, ROOM_RTC_PER_SEC)),
+            spectator_signaling: std::sync::Mutex::new(TokenBucket::new(ROOM_RTC_BURST, ROOM_RTC_PER_SEC)),
         }
     }
 }
 
 impl RoomWsBudget {
-    pub fn allow_command(&self) -> bool {
-        self.commands.lock().unwrap().allow()
+    pub fn allow_command(&self, seated: bool) -> bool {
+        let budget = if seated { &self.commands } else { &self.spectator_commands };
+        budget.lock().unwrap().allow()
     }
 
-    pub fn allow_spectator_command(&self) -> bool {
-        self.spectator_commands.lock().unwrap().allow()
-    }
-
-    pub fn allow_signaling(&self) -> bool {
-        self.signaling.lock().unwrap().allow()
+    pub fn allow_signaling(&self, seated: bool, bytes: usize) -> bool {
+        let budget = if seated { &self.signaling } else { &self.spectator_signaling };
+        budget.lock().unwrap().take(bytes.div_ceil(RTC_BYTES_PER_TOKEN).max(1) as f64)
     }
 }
 

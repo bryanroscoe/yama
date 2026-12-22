@@ -2197,7 +2197,7 @@ async fn marker_fields_and_slow_peer_outbox_bytes_are_strictly_bounded() {
         let mut admitted_cmds = 0usize;
         for _ in 0..24 {
             for _ in 0..25 {
-                if room.ws_budget.allow_command() {
+                if room.ws_budget.allow_command(true) {
                     admitted_cmds += 1;
                 }
             }
@@ -2206,7 +2206,11 @@ async fn marker_fields_and_slow_peer_outbox_bytes_are_strictly_bounded() {
             admitted_cmds <= super::state::ROOM_CMD_BURST as usize + 1,
             "600 multi-socket command burst must be capped by shared room budget (got {admitted_cmds})"
         );
-        assert!(room.ws_budget.allow_signaling(), "WebRTC signaling budget stays independent of command flood");
+        assert!(room.ws_budget.allow_signaling(true, 100), "WebRTC signaling budget stays independent of command flood");
+        // Someone without a seat uses up their signaling, counted by size; the players' is untouched.
+        let large = (0..1000).filter(|_| room.ws_budget.allow_signaling(false, 64 * 1024)).count();
+        assert!((250..260).contains(&large), "{large}");
+        assert!(room.ws_budget.allow_signaling(true, 100));
     }
 
     // 4. Serialized byte-budget deficit defers broadcasts even past the 50 ms cadence until byte tokens refill.
@@ -2611,6 +2615,9 @@ async fn empty_rooms_do_not_lock_out_their_host_and_expire_after_ten_minutes() {
         assert_eq!(status, StatusCode::OK, "{created}");
         ids.push(created["id"].as_str().unwrap().to_string());
     }
+    // The fifth took the place of the one left longest.
+    assert!(!st.tabletop.rooms.lock().unwrap().contains_key(&ids.remove(0)));
+    assert_eq!(st.tabletop.rooms.lock().unwrap().len(), 4);
 
     let ago = |minutes: u64| tokio::time::Instant::now() - std::time::Duration::from_secs(minutes * 60);
     let occupy = |room: &mut Room| {
@@ -2640,10 +2647,10 @@ async fn empty_rooms_do_not_lock_out_their_host_and_expire_after_ten_minutes() {
         let mut rooms = st.tabletop.rooms.lock().unwrap();
         assert!(!rooms.contains_key(&ids[0]), "empty for 11 minutes");
         assert!(rooms.contains_key(&ids[1]) && rooms.contains_key(&ids[2]));
-        for id in [&ids[1], &ids[3], &ids[4]] {
-            occupy(rooms.get_mut(id).unwrap());
-        }
     }
+    let (status, _) = send(&app, Method::POST, "/api/tabletop", Some(&tok), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK);
+    st.tabletop.rooms.lock().unwrap().values_mut().for_each(occupy);
     let (status, _) = send(&app, Method::POST, "/api/tabletop", Some(&tok), Some(json!({}))).await;
     assert_eq!(status, StatusCode::CONFLICT, "four occupied rooms are still the limit");
 }
