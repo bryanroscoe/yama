@@ -1,4 +1,4 @@
-use super::write::{Observation, ScryfallRow, publish, stage};
+use super::write::{Observation, ScryfallRow, publish, stage, find_changes, scryfall_values};
 use super::*;
 use sqlx::SqlitePool;
 
@@ -51,10 +51,7 @@ async fn stage_file(pool: &SqlitePool, rows: &[(&str, Cents)]) -> String {
 
 async fn publish_file(pool: &SqlitePool, writer: &Writer, date: &str, rows: &[(&str, Cents)]) -> anyhow::Result<()> {
     let file = stage_file(pool, rows).await;
-    let mut tx = pool.begin().await?;
-    publish(&mut tx, writer, day_of(date).unwrap(), date, &Observation { file, file_updated_at: None, import_run: None, printings: rows.len() as i64 }).await?;
-    tx.commit().await?;
-    Ok(())
+    publish(pool, writer, day_of(date).unwrap(), date, &Observation { file, file_updated_at: None, import_run: None, printings: rows.len() as i64 }).await
 }
 
 /// Write one file: stage its printings, then publish it.
@@ -650,4 +647,20 @@ async fn nobody_else_commits_between_the_lease_check_and_the_writes() {
     tx.commit().await.unwrap();
     other.await.unwrap().unwrap();
     writer.release().await;
+}
+
+#[tokio::test]
+async fn a_publish_works_out_its_changes_before_it_takes_the_write_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = crate::db::connect(&format!("sqlite://{}", dir.path().join("t.db").display()), std::time::Duration::from_millis(crate::perf::SLOW_QUERY_MS)).await.unwrap();
+    file(&pool, "2026-10-30", &[("a", usd(100)), ("b", usd(200))]).await;
+    let next = stage_file(&pool, &[("a", usd(150)), ("c", usd(300))]).await;
+    // Someone else holds the write lock: the changes are still worked out.
+    let other = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    let day = day_of("2026-10-31").unwrap();
+    find_changes(&mut conn, &scryfall_values(), false, &next, day).await.unwrap();
+    let changes: Vec<(String, i64, Option<i64>)> = sqlx::query_as("SELECT scryfall_id, series, cents FROM temp.price_change ORDER BY scryfall_id").fetch_all(&mut *conn).await.unwrap();
+    assert_eq!(changes, [("a".to_string(), 1, Some(150)), ("b".to_string(), 1, None), ("c".to_string(), 1, Some(300))]);
+    other.rollback().await.unwrap();
 }

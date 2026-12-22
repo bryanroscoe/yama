@@ -1077,9 +1077,7 @@ async fn import_default_inner(pool: &SqlitePool, path: &Path, file: &HistoryFile
             import_run: Some(file.run.to_string()),
             printings: count as i64,
         };
-        let mut tx = file.writer.begin(pool).await?;
-        crate::prices::write::publish(&mut tx, file.writer, file.day, price_date, &observation).await?;
-        tx.commit().await?;
+        crate::prices::write::publish(pool, file.writer, file.day, price_date, &observation).await?;
     }
     Ok(count)
 }

@@ -21,7 +21,7 @@ pub mod write;
 #[cfg(test)]
 mod tests;
 
-use sqlx::{SqliteConnection, SqliteExecutor, SqlitePool};
+use sqlx::{Connection, SqliteConnection, SqliteExecutor, SqlitePool};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -91,8 +91,15 @@ impl Writer {
         Ok(tx)
     }
 
+    /// [`Writer::begin`] on a connection that holds temporary tables for the transaction.
+    async fn begin_on<'c>(&self, conn: &'c mut SqliteConnection) -> anyhow::Result<sqlx::Transaction<'c, sqlx::Sqlite>> {
+        let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
+        self.fence(&mut tx).await?;
+        Ok(tx)
+    }
+
     /// Inside a write transaction: an error unless the lease is still this writer's.
-    pub async fn fence(&self, conn: &mut SqliteConnection) -> anyhow::Result<()> {
+    async fn fence(&self, conn: &mut SqliteConnection) -> anyhow::Result<()> {
         let holder: Option<String> = sqlx::query_scalar("SELECT value ->> 'id' FROM price_meta WHERE key = 'writer'").fetch_optional(&mut *conn).await?.flatten();
         anyhow::ensure!(holder.as_deref() == Some(self.id.as_str()), "another process took the price writer's lease; nothing was published");
         Ok(())
