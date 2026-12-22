@@ -12,7 +12,7 @@ import type { Printing } from "../api";
 import type { ScannerViewProps } from "../scanner";
 import { Provisional } from "../scanner/later";
 
-const got = vi.hoisted(() => ({ props: null as ScannerViewProps | null, ops: [] as unknown[][] }));
+const got = vi.hoisted(() => ({ props: null as ScannerViewProps | null, ops: [] as unknown[][], rows: [] as unknown[] }));
 vi.mock("../scanner", async (original) => ({
   ...(await original<typeof import("../scanner")>()),
   ScannerView: (props: ScannerViewProps) => {
@@ -27,7 +27,7 @@ vi.mock("../api", async (original) => ({
       got.ops.push(init.json as unknown[]);
       return { applied: 1, skipped_duplicates: 0 };
     }
-    if (path.startsWith("/api/collection")) return [];
+    if (path.startsWith("/api/collection")) return got.rows;
     throw new Error(`offline: ${path}`);
   },
 }));
@@ -54,6 +54,7 @@ const closed = { count: 0 };
 beforeEach(() => {
   got.props = null;
   got.ops.length = 0;
+  got.rows = [];
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -126,6 +127,22 @@ describe("the collection scanner's host, card first", () => {
     const props = await until(() => got.props, "the scanner");
     await act(async () => void (await props.onAccept!({ name: "Arcane Signet", set: "woc", number: "145", scryfall_id: "p-a", finishes: ["nonfoil"], confidence: 0.93, method: "art", byPrice: true }, 1, true)));
     expect(got.props!.recentCards![0]).toMatchObject({ set: "woc", byPrice: true });
+  });
+
+  it("files a card the person says is a proxy during Wrong printing as a proxy, never a real copy", async () => {
+    const props = await until(() => got.props, "the scanner");
+    const signet = { name: "Arcane Signet", set: "woc", number: "145", scryfall_id: "p-a", finishes: ["nonfoil", "foil"], confidence: 0.93, method: "art" as const };
+    const filed = { ...signet, finish: "nonfoil" as const };
+    got.rows = [{ id: "r1", scryfall_id: "p-a", qty: 1, condition: "NM", finish: "nonfoil", lang: "en", proxy: false, container_id: null }];
+    await act(async () => void (await props.onAccept!(filed, 1, true)));
+    // The same printing, but a proxy of it.
+    const proxy = { ...signet, finish: "proxy" as const };
+    expect(await act(async () => got.props!.onCorrect!(filed, proxy))).toBe("changed");
+    expect(got.ops[1]).toEqual([
+      expect.objectContaining({ kind: "adjust", item_id: "r1", delta: -1 }),
+      expect.objectContaining({ kind: "add", scryfall_id: "p-a", qty: 1, proxy: true }),
+    ]);
+    expect(got.props!.recentCards![0]!.finish).toBe("proxy");
   });
 
   it("lets waiting rows go when the page goes, so none saves afterwards", async () => {

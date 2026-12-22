@@ -17,6 +17,7 @@ const row = (name: string, qty: number, container_id: string | null, extra: Part
   set_code: "tst",
   collector_number: "1",
   finish: "nonfoil",
+  lang: "en",
   ...extra,
 });
 
@@ -143,6 +144,17 @@ describe("scanning a box with its printings read", () => {
     expect(ops[0]).toMatchObject({ scryfall_id: "sol-etch", finish: "etched", split: 1 });
     // A foil copy changed to a printing that comes in foil keeps its finish.
     expect(fixOps(checkBox("big", true, read(CMM), [sol(1, "big", C21, { finish: "foil" })], containers).lines[0]!.wrong, (a) => a)[0]).not.toHaveProperty("finish");
+  });
+
+  it("files a copy in the language of the printing it changes to, here or moved in", () => {
+    const JA: ScannedPrinting = { ...CMM, lang: "ja" };
+    const here = checkBox("big", true, read(JA), [sol(1, "big", C21)], containers).lines[0]!;
+    expect(fixOps(here.wrong, (a) => a)[0]).toMatchObject({ scryfall_id: "sol-cmm", lang: "ja" });
+    const away = checkBox("big", true, read(JA), [sol(1, null, C21)], containers).lines[0]!;
+    expect(moveOps(away.elsewhere, "big", (a) => a)[0]).toMatchObject({ scryfall_id: "sol-cmm", lang: "ja" });
+    // The same language isn't sent as a change.
+    const en = checkBox("big", true, read({ ...CMM, lang: "en" }), [sol(1, "big", C21)], containers).lines[0]!;
+    expect(fixOps(en.wrong, (a) => a)[0]).not.toHaveProperty("lang");
   });
 
   it("counts a card whose printing wasn't read by name, never as wrong", () => {

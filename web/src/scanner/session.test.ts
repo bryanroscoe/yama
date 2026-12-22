@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addOp, afterClear, boxFix, changedElsewhere, findRow, identity, noteWrite, planFix, printingFix, removeFix, settled, toMove, touched, type Added, type Fix } from "./session";
+import { addOp, afterClear, boxFix, changedElsewhere, correctedFinish, findRow, identity, noteWrite, planFix, printingFix, removeFix, settled, toMove, touched, type Added, type Fix } from "./session";
 
 const entry: Added = { key: "k", name: "Sol Ring", scryfall_id: "ecc-57", set: "ecc", number: "57", image: null, finish: "nonfoil", container: "box", copies: 2, auto: true };
 const row = (over: Partial<Parameters<typeof findRow>[0][number]> = {}) => ({ id: "r1", scryfall_id: "ecc-57", qty: 5, condition: "NM", finish: "nonfoil", lang: "en", proxy: false, container_id: "box", ...over });
@@ -120,6 +120,22 @@ describe("rows a write touches", () => {
     expect(printingFix(filed, surge)).toMatchObject({ finish: "foil", finishes: ["foil"], treatment: { promo_types: ["surgefoil"] } });
     // A proxy stays a proxy.
     expect(printingFix({ ...filed, finish: "proxy" }, surge).finish).toBe("proxy");
+  });
+
+  it("Wrong printing files a foil as foil when the misread printing only came in regular", () => {
+    const right = { scryfall_id: "cmm-410", set: "cmm", number: "410", name: "Sol Ring", finishes: ["nonfoil", "foil"] };
+    const forced: Added = { ...entry, copies: 1, finish: "nonfoil", finishes: ["nonfoil"] };
+    // The star was read, but the misread printing had no foil to file it in.
+    expect(printingFix(forced, right, correctedFinish(forced, {}, { finish: "foil" })).finish).toBe("foil");
+    // Nothing judged for the right printing: as it was.
+    expect(correctedFinish(forced, {}, {})).toBe("nonfoil");
+    // Changed by the person since it was filed: theirs stays.
+    const both: Added = { ...forced, finishes: ["nonfoil", "foil"] };
+    expect(correctedFinish({ ...both, finish: "nonfoil" }, { finish: "foil" }, { finish: "foil" })).toBe("nonfoil");
+    expect(correctedFinish({ ...both, finish: "foil" }, { finish: "nonfoil" }, { finish: "nonfoil" })).toBe("foil");
+    // Filed as a proxy by the setting, or said to be one now.
+    expect(correctedFinish({ ...both, finish: "proxy" }, {}, { finish: "foil" })).toBe("proxy");
+    expect(correctedFinish(both, { finish: "nonfoil" }, { finish: "proxy" })).toBe("proxy");
   });
 
   it("carries the new printing's prices through a correction, so Recent shows what is filed now", () => {

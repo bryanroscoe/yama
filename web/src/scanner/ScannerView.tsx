@@ -912,10 +912,12 @@ const tieFinishOf = (f: Found, pool: readonly Printing[], base: ScanFinish, bySh
 const foilWord = (c: ScanCandidate) => {
   if (c.finish === "nonfoil" && c.foil?.line === "nonfoil" && c.foil.foilFrames > 0) return ", regular, no star";
   if (c.finish !== "foil") return "";
-  if (c.foil?.line === "foil") return c.foil.subtype === "surgefoil" && !!c.treatment?.promo_types?.includes("surgefoil") ? ", surge foil by its star" : ", foil by its star";
-  const isSurge = c.foil?.subtype === "surgefoil" && !!c.treatment?.promo_types?.includes("surgefoil");
+  // No reading beside it: the person's own Foil, which isn't a guess.
+  if (!c.foil) return ", foil";
+  if (c.foil.line === "foil") return c.foil.subtype === "surgefoil" && !!c.treatment?.promo_types?.includes("surgefoil") ? ", surge foil by its star" : ", foil by its star";
+  const isSurge = c.foil.subtype === "surgefoil" && !!c.treatment?.promo_types?.includes("surgefoil");
   const kind = isSurge ? "surge foil" : "foil";
-  return c.foil?.sure ? `, ${kind}` : `, ${kind}?`;
+  return c.foil.sure ? `, ${kind}` : `, ${kind}?`;
 };
 
 /**
@@ -5487,7 +5489,10 @@ function ScannerScreen({
   const wrongPrinting = (f: Found, misread: Printing, filed?: ScanCandidate) => {
     // After filing the card's timing record has gone: the correction gets one of its own, marked so.
     const timing = filed ? f.timing?.afterFiling() : f.timing?.printingRejected();
-    const base: Found = { ...f, guess: f.guess ?? guessOf(f), misread, correcting: filed, chosen: null, how: null, sure: false, picking: false, error: undefined, rec: withReason(f.rec, "wrong-printing"), timing };
+    // The finish its line's mark said stays with the card: the card is read afresh under a new `seq`,
+    // which holds none of the reads so far. Not read: left open, so a read from here on counts.
+    const lineMark = f.lineMark ?? (isFoundNow(f) ? lineMarkOf(foundSeq.current, f.foil) : null) ?? undefined;
+    const base: Found = { ...f, lineMark, guess: f.guess ?? guessOf(f), misread, correcting: filed, chosen: null, how: null, sure: false, picking: false, error: undefined, rec: withReason(f.rec, "wrong-printing"), timing };
     base.rec?.note("misread", { id: misread.scryfall_id, set: misread.set_code, number: misread.collector_number, how: f.how });
     setJustAdded(null);
     setWrongOpen(false);
@@ -5558,11 +5563,13 @@ function ScannerScreen({
         flipping.current = false;
         // "+1 copy" of it, while it lies there, goes in the finish chosen now.
         // (That very filing's: another copy of the printing filed meanwhile keeps its own finish.)
-        setDupe((d) => (d && j.found && d.source === j.found ? { ...d, found: { ...d.found, finishSet: to } } : d));
+        // So does a correction of it (Wrong printing), which starts from the chip's card.
+        const found: Found | undefined = j.found && { ...j.found, finishSet: to };
+        setDupe((d) => (d && j.found && d.source === j.found ? { ...d, found: { ...d.found, finishSet: to }, source: found! } : d));
         const at = identityOnly ? null : priceFor(j.card.prices, to);
         // (Still this flip's chip: a card filed meanwhile shows its own. The same card, so the host
         // still knows which copy it is, `entryOf`; the finish it's in now is the chip's.)
-        setJustAdded((cur) => (cur === changing ? { ...j, finish: to, busy: false, say: true, text: `${j.label}: ${word}${at != null ? `, ${usd(at)}` : ""}` } : cur));
+        setJustAdded((cur) => (cur === changing ? { ...j, found, finish: to, busy: false, say: true, text: `${j.label}: ${word}${at != null ? `, ${usd(at)}` : ""}` } : cur));
       },
       (e: unknown) => {
         flipping.current = false;

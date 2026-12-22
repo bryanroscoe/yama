@@ -1199,16 +1199,17 @@ export function ScanToCollection({
   /**
    * Wrong printing after filing: move that entry's copies to the right printing (a fix, as in the
    * Added list), and let `to` stand for them. Says what is filed now: "kept" when the entry was
-   * already that printing (it may have been changed in the Added list since).
+   * already that printing (it may have been changed in the Added list since), and not now a proxy.
    */
   const correct = async (from: ScanCandidate, to: ScanCandidate): Promise<"changed" | "kept"> => {
     const key = filedAs.current.get(from);
     const a = key ? listRef.current.find((x) => x.key === key) : undefined;
     if (!key || !a || !to.scryfall_id) throw new Error("It's no longer in the Added list");
     filedAs.current.set(to, key);
-    if (a.scryfall_id === to.scryfall_id && !a.pending) return "kept";
-    const { printingFix } = await scanner();
-    await fix(a, printingFix(a, { scryfall_id: to.scryfall_id, set: to.set, number: to.number, name: to.name, image: to.thumb ?? to.image ?? null, prices: to.prices, finishes: to.finishes, treatment: to.treatment }));
+    const { correctedFinish, printingFix } = await scanner();
+    const finish = correctedFinish(a, from, to);
+    if (a.scryfall_id === to.scryfall_id && !a.pending && (finish !== "proxy" || a.finish === "proxy")) return "kept";
+    await fix(a, printingFix(a, { scryfall_id: to.scryfall_id, set: to.set, number: to.number, name: to.name, image: to.thumb ?? to.image ?? null, prices: to.prices, finishes: to.finishes, treatment: to.treatment }, finish));
     return "changed";
   };
   /**
@@ -1433,7 +1434,7 @@ export function ScanToCollection({
           }}
         />
         <span>
-          <strong>Foil by its shine.</strong> With the finish at Regular, a card whose text box shows a foil's rainbow is added as Foil. Foil or Not foil beside Undo changes it. Full-art and borderless cards keep the finish chosen.
+          <strong>Foil by its shine.</strong> With the finish at Regular, a card with a star on its collector line, or a foil's rainbow on its text box, is added as Foil. Foil or Not foil beside Undo changes it.
         </span>
       </label>
       <label className="scan-keep">

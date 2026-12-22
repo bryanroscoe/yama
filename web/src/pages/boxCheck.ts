@@ -15,7 +15,7 @@ export { addCard, fixCard, removeCard, setPrinting, cardKey };
 export type { ScannedPrinting };
 
 /** What the check needs of a collection row. */
-export type Row = Pick<CollectionItem, "id" | "qty" | "name" | "proxy" | "container_id" | "container_kind" | "spares_of_deck" | "scryfall_id" | "set_code" | "collector_number" | "finish">;
+export type Row = Pick<CollectionItem, "id" | "qty" | "name" | "proxy" | "container_id" | "container_kind" | "spares_of_deck" | "scryfall_id" | "set_code" | "collector_number" | "finish" | "lang">;
 
 /** A check in progress for one container. `sections`: its sections count as inside it. */
 export interface BoxCheckDraft {
@@ -269,19 +269,23 @@ export type Op = Record<string, unknown> & { op_id: string; kind: string };
 /** The finish a copy keeps when it changes to printing `p`: its own if `p` comes in it, else `p`'s first. */
 const finishAs = (row: Row, p: ScannedPrinting): string | undefined => (!p.finishes?.length || p.finishes.includes(row.finish) ? undefined : p.finishes[0]);
 
+/** What changes on a copy filed as printing `p`: the printing, its language, and a finish it comes in. */
+function reprint(row: Row, p: ScannedPrinting): { scryfall_id: string; lang?: string; finish?: string } {
+  const finish = finishAs(row, p);
+  return { scryfall_id: p.scryfall_id, ...(p.lang && p.lang !== row.lang ? { lang: p.lang } : {}), ...(finish ? { finish } : {}) };
+}
+
 /** Move `take` copies of each source row into `to`, filed as the printing read where it differs. */
 export function moveOps(sources: { row: Row; take: number; as?: ScannedPrinting }[], to: string, idFor: (action: string) => string): Op[] {
   return sources.map(({ row, take, as }) => {
-    const reprint = as && as.scryfall_id !== row.scryfall_id ? as : undefined;
-    const finish = reprint ? finishAs(row, reprint) : undefined;
+    const other = as && as.scryfall_id !== row.scryfall_id ? as : undefined;
     return {
-      op_id: idFor(`move:${row.id}:${take}:${to}${reprint ? `:as:${reprint.scryfall_id}` : ""}`),
+      op_id: idFor(`move:${row.id}:${take}:${to}${other ? `:as:${other.scryfall_id}` : ""}`),
       kind: "update",
       item_id: row.id,
       container_id: to,
       split: take,
-      ...(reprint ? { scryfall_id: reprint.scryfall_id } : {}),
-      ...(finish ? { finish } : {}),
+      ...(other ? reprint(row, other) : {}),
     };
   });
 }
@@ -304,14 +308,19 @@ export function fixOps(wrong: WrongPrinting[], idFor: (action: string) => string
         { op_id: idFor(`swap-out:${tag}:${n}`), kind: "update", item_id: w.row.id, container_id: w.swap.row.container_id, split: 1 },
       ];
     }
-    const finish = finishAs(w.row, w.scanned);
-    return [{ op_id: idFor(`reprint:${tag}:${n}`), kind: "update", item_id: w.row.id, scryfall_id: w.scanned.scryfall_id, split: 1, ...(finish ? { finish } : {}) }];
+    return [{ op_id: idFor(`reprint:${tag}:${n}`), kind: "update", item_id: w.row.id, split: 1, ...reprint(w.row, w.scanned) }];
   });
 }
 
 /** "C21 #263": a printing in a few characters. */
 export const printingShort = (p: { set?: string | null; number?: string | null; set_code?: string | null; collector_number?: string | null }): string =>
   `${(p.set ?? p.set_code ?? "?").toUpperCase()} #${p.number ?? p.collector_number ?? "?"}`;
+
+/** A filed copy, told from the same printing's other copies: "C21 #263 foil", "C21 #263 proxy". */
+export const copyShort = (r: Pick<Row, "set_code" | "collector_number" | "finish" | "proxy">): string => {
+  const kind = r.proxy ? "proxy" : r.finish === "etched" ? "etched foil" : r.finish === "foil" ? "foil" : "";
+  return `${printingShort(r)}${kind ? ` ${kind}` : ""}`;
+};
 
 export type VerdictKind = "ok" | "wrong" | "elsewhere" | "unknown";
 
@@ -329,8 +338,8 @@ export function verdictFor(line: BoxLine | undefined): { kind: VerdictKind; titl
       kind: "wrong",
       title: "Wrong printing in Yama",
       detail: w.swap
-        ? `It's ${printingShort(w.scanned)}; Yama has ${printingShort(w.row)} here and ${printingShort(w.scanned)} in ${w.swap.from}. Swap them below.`
-        : `It's ${printingShort(w.scanned)}; Yama has it here as ${printingShort(w.row)}. Fix it below.`,
+        ? `It's ${printingShort(w.scanned)}; Yama has ${copyShort(w.row)} here and ${copyShort(w.swap.row)} in ${w.swap.from}. Swap them below.`
+        : `It's ${printingShort(w.scanned)}; Yama has it here as ${copyShort(w.row)}. Fix it below.`,
     };
   }
   if (line.elsewhere.length > 0) {

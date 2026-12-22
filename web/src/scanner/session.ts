@@ -167,24 +167,39 @@ export const boxFix = (a: Added, container: string | null): Fix => ({ ...removeF
 
 /**
  * The fix that moves an entry's copies to another printing (Wrong printing, after filing): the same
- * copies and box, so the copy filed is changed, never a second one added. The finish stays unless
- * the new printing doesn't come that way (a surge-foil-only printing: foil); a proxy stays a proxy.
+ * copies and box, so the copy filed is changed, never a second one added. The finish (`finish`, else
+ * the entry's) stays unless the new printing doesn't come that way (a surge-foil-only printing:
+ * foil); a proxy stays a proxy.
  */
 export const printingFix = (
   a: Added,
   to: { scryfall_id: string; set?: string; number?: string; name: string; image?: string | null; prices?: Prices | null; finishes?: string[]; treatment?: Treated },
+  finish: Finish = a.finish,
 ): Fix => ({
   scryfall_id: to.scryfall_id,
   set: to.set ?? "",
   number: to.number ?? "",
   name: to.name,
   image: to.image ?? null,
-  finish: a.finish === "proxy" ? "proxy" : (pickFinish({ finishes: to.finishes }, a.finish) as Finish),
+  finish: finish === "proxy" ? "proxy" : (pickFinish({ finishes: to.finishes }, finish) as Finish),
   finishes: to.finishes,
   treatment: to.treatment,
   copies: a.copies,
   prices: to.prices ?? null,
 });
+
+/**
+ * The finish an entry goes in when its printing is corrected (Wrong printing, after filing). `from`
+ * and `to` are the scanner's cards, with the finish it judged for each. A misread printing that only
+ * comes in regular forced a foil into regular, so the judgement for the right printing counts, as
+ * long as the entry is still in the finish the scanner filed it in; one changed since stays. A card
+ * the person just said is a proxy is one.
+ */
+export function correctedFinish(a: Pick<Added, "finish" | "finishes">, from: { finish?: Finish }, to: { finish?: Finish }): Finish {
+  if (to.finish === "proxy" && from.finish !== "proxy") return "proxy";
+  const filedIn = from.finish === "proxy" ? "proxy" : pickFinish({ finishes: a.finishes }, from.finish ?? "nonfoil");
+  return a.finish === filedIn && to.finish ? to.finish : a.finish;
+}
 
 /** The op that adds `copies` of a printing the way the scanner does (Near Mint, English). */
 export function addOp(scryfall_id: string, copies: number, finish: Finish, container: string | null, opId: string): CollectionOp {
