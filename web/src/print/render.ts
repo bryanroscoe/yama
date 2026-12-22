@@ -28,6 +28,7 @@ import {
   writePdf,
   YAMA_PICTURES,
   zipStore,
+  duplexEdge,
   type Extent,
   type ImageRef,
   type JpegInfo,
@@ -684,7 +685,7 @@ export async function buildPdf(
     const pages = sheetPages(p, mode, (ref) => byKey.get(imageKey(ref)) ?? null, opts.pages, made, { ...sheetOpts, about: sheetAbout(now, opts.profile) });
     say("Putting the PDF together");
     const images = new Map(ready.map((r) => [r.key, { ...r.info, length: r.data.size, data: r.data }]));
-    const parts = writePdf(pages, images, { title: p.name, duplex: mode === "duplex" && p.settings.flip !== "hand" ? p.settings.flip : undefined }) as BlobPart[];
+    const parts = writePdf(pages, images, { title: p.name, duplex: mode === "duplex" ? duplexEdge(p.settings) : undefined }) as BlobPart[];
     return { blob: new Blob(parts, { type: "application/pdf" }), report: summarise(ready) };
   } finally {
     live = false;
@@ -711,7 +712,7 @@ export const sheetAbout = (now: Date, profile?: ProfileWords): SheetAbout => ({
 export function calibrationPdf(s: PrintSettings, profile?: ProfileWords): Blob {
   // This browser's day, as every other sheet's label (it was UTC: the next day after 6 pm in Texas).
   const now = new Date();
-  return new Blob(writePdf(calibrationPages(s, localDay(now), sheetAbout(now, profile)), new Map(), { title: "Calibration sheet", duplex: s.flip === "hand" ? undefined : s.flip }) as BlobPart[], { type: "application/pdf" });
+  return new Blob(writePdf(calibrationPages(s, localDay(now), sheetAbout(now, profile)), new Map(), { title: "Calibration sheet", duplex: duplexEdge(s) }) as BlobPart[], { type: "application/pdf" });
 }
 
 const fileSafe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, "").trim() || "card";

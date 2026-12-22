@@ -10,6 +10,16 @@ export interface BackFit {
   backOffsetY: number;
 }
 
+/** How a sheet is turned over for its backs: by the printer on its long or short edge, or by hand, other end first ("hand") or same end first ("hand-same"). */
+export const SHEET_TURNS = ["long", "short", "hand", "hand-same"] as const;
+export type SheetTurn = (typeof SHEET_TURNS)[number];
+
+/** How a sheet goes through the printer: each way lands its backs differently, so their calibration never mixes. */
+export interface SheetFeed {
+  flip: SheetTurn;
+  landscape: boolean;
+}
+
 /**
  * One calibration sheet as read, kept in its print profile's calibration log (calibration belongs
  * to the printer, not a project). After Card Maker's log (14 Dec 2026): hand feeding lands each
@@ -20,6 +30,8 @@ export interface CalibrationRecord {
   id?: string;
   /** The day it was read, YYYY-MM-DD. */
   date: string;
+  /** How it was fed; missing on sheets read before 22 Dec 2026. */
+  fed?: SheetFeed;
   /** What its back was printed with (all 0 on a raw sheet), and whether the corrections were on. */
   printedWith: BackFit & { corrected: boolean };
   /** Its scale readings, mm (plus is R or D), by "<card>-<edge>" as the app's sheet numbers them. */
@@ -63,6 +75,7 @@ export function cleanCalibrationLog(v: unknown): CalibrationRecord[] {
       {
         ...(typeof o.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(o.id) ? { id: o.id } : {}),
         date: o.date.slice(0, 10),
+        ...(SHEET_TURNS.includes(o.fed?.flip as SheetTurn) && typeof o.fed?.landscape === "boolean" ? { fed: { flip: o.fed.flip, landscape: o.fed.landscape } } : {}),
         printedWith: { ...printed, corrected: o.printedWith?.corrected !== false },
         readings,
         says,
@@ -185,6 +198,12 @@ export interface CalibrationSummary {
   /** Within AGREE_DEG and AGREE_MM of each other on every setting. */
   agree: boolean;
 }
+
+/**
+ * Whether a sheet was fed the way `now` feeds, so its reading applies. One that doesn't say was
+ * read before same end first existed, so it counts for every other way.
+ */
+export const fedLike = (r: CalibrationRecord, now: SheetFeed) => (r.fed ? r.fed.flip === now.flip && r.fed.landscape === now.landscape : now.flip !== "hand-same");
 
 /** What a log's sheets say together: their average and how far apart they are; null with none to use. */
 export function calibrationSummary(log: CalibrationRecord[]): CalibrationSummary | null {

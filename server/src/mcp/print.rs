@@ -219,6 +219,7 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
     let _ = writeln!(out, "{}", sheet_words(s, &cards));
     let flip = match s["flip"].as_str().unwrap_or("long") {
         "hand" => "turned over by hand",
+        "hand-same" => "turned over by hand (fed same end first)",
         "short" => "duplex, short edge",
         _ => "duplex, long edge",
     };
@@ -1444,6 +1445,11 @@ fn round_to(v: f64, step: f64) -> f64 {
     if r == 0.0 { 0.0 } else { r }
 }
 
+/// A log's sheets fed the way `settings` feed: the only ones its average may use.
+fn fed_this_way(log: &[Value], settings: &Value) -> Vec<Value> {
+    log.iter().filter(|r| print::profiles::fed_like(r, settings)).cloned().collect()
+}
+
 /// Distinct named paper stocks among the non-skipped sheets in `log`, when more than one is present.
 fn mixed_calibration_papers(log: &[Value]) -> Option<Vec<String>> {
     let mut seen: Vec<(String, String)> = Vec::new();
@@ -1496,6 +1502,7 @@ fn profile_words(p: &Value, full: bool) -> String {
     let page = s["page"].as_str().unwrap_or("letter");
     let flip = match s["flip"].as_str().unwrap_or("long") {
         "hand" => "turned over by hand (fed other end first)",
+        "hand-same" => "turned over by hand (fed same end first)",
         "short" => "duplex, short edge",
         _ => "duplex, long edge",
     };
@@ -1535,9 +1542,13 @@ fn profile_words(p: &Value, full: bool) -> String {
         return out;
     }
     let _ = write!(out, " Calibration log: {} {}", log.len(), if log.len() == 1 { "sheet" } else { "sheets" });
-    match calibration_summary(&log) {
+    let applies = fed_this_way(&log, s);
+    if applies.len() < log.len() {
+        let _ = write!(out, " ({} fed another way, not used)", log.len() - applies.len());
+    }
+    match calibration_summary(&applies) {
         Some((n, avg, range, agree)) => {
-            let mixed = mixed_calibration_papers(&log);
+            let mixed = mixed_calibration_papers(&applies);
             let _ = write!(
                 out,
                 "; the {n} used average turn {}°, right {} mm, down {} mm (rounded as the settings are), differing by up to {:.2}°, {:.2} mm right and {:.2} mm down: {}{}.\n",
@@ -1554,6 +1565,7 @@ fn profile_words(p: &Value, full: bool) -> String {
                 },
             );
         }
+        None if applies.is_empty() => out.push_str("; none fed the way this profile feeds, so its back alignment is unmeasured.\n"),
         None => out.push_str("; every sheet is left out of the average.\n"),
     }
     if full {
@@ -1570,6 +1582,9 @@ fn profile_words(p: &Value, full: bool) -> String {
                 fit_words(&r["says"]),
                 r["spread"].as_f64().unwrap_or(0.0),
             );
+            if let Some(flip) = r["fed"]["flip"].as_str() {
+                let _ = write!(out, ", fed {flip} {}", if r["fed"]["landscape"] == true { "landscape" } else { "portrait" });
+            }
             if let Some(paper) = r["paper"].as_str() {
                 let _ = write!(out, ", paper \"{paper}\"");
             }
@@ -1682,8 +1697,8 @@ pub(super) async fn save_profile(c: Ctx<'_>, args: &Value) -> AppResult<String> 
         patch_settings.insert("cutMat".into(), json!(mat));
     }
     if let Some(flip) = arg::opt_text(args, "flip", 20)? {
-        if !matches!(flip, "long" | "short" | "hand") {
-            return Err(AppError::bad("flip: long, short or hand"));
+        if !print::profiles::SHEET_TURNS.contains(&flip) {
+            return Err(AppError::bad("flip: long, short, hand or hand-same"));
         }
         patch_settings.insert("flip".into(), json!(flip));
     }
@@ -1798,7 +1813,7 @@ pub(super) async fn record_calibration(c: Ctx<'_>, args: &Value) -> AppResult<St
     let sheet = args.get("sheet").filter(|v| !v.is_null()).ok_or_else(|| AppError::bad("sheet: the calibration sheet to add"))?;
     let given = json!({
         "date": sheet.get("date"), "printedWith": sheet.get("printed_with"), "says": sheet.get("says"), "spread": sheet.get("spread"),
-        "readings": sheet.get("readings"), "paper": sheet.get("paper"), "note": sheet.get("note"), "skip": sheet.get("skip"),
+        "readings": sheet.get("readings"), "fed": sheet.get("fed"), "paper": sheet.get("paper"), "note": sheet.get("note"), "skip": sheet.get("skip"),
         "id": match op {
             Some(op) => format!("mcp-{}", &crate::util::sha256_hex(&format!("{}\n{op}", user.id))[..32]),
             None => uuid::Uuid::new_v4().simple().to_string(),
@@ -1813,17 +1828,21 @@ pub(super) async fn record_calibration(c: Ctx<'_>, args: &Value) -> AppResult<St
     st.limits.print_saves.check_user(user)?;
     // The average is taken in the same transaction as the sheet goes in, so a sheet skipped or
     // removed on the page meanwhile can't slip into it.
-    let (saved, added, before) = print::profiles::add_calibration(pool, &user.id, &id, &record, |log| {
+    let (saved, added, before) = print::profiles::add_calibration(pool, &user.id, &id, &record, |log, settings| {
         if !use_average {
             return Ok(set_back.clone());
         }
-        if let Some(papers) = mixed_calibration_papers(log) {
+        let applies = fed_this_way(log, settings);
+        if applies.is_empty() {
+            return Err(AppError::bad("No sheet in the log was fed the way this profile feeds: give sheet.fed, or match the profile's flip and landscape to it."));
+        }
+        if let Some(papers) = mixed_calibration_papers(&applies) {
             return Err(AppError::bad(format!(
                 "Calibration log mixes different paper stocks ({}): skip mismatched sheets before setting the average.",
                 papers.join(", ")
             )));
         }
-        let (_, avg, _, _) = calibration_summary(log).ok_or_else(|| AppError::bad("Every sheet in the log is left out of the average: nothing to set."))?;
+        let (_, avg, _, _) = calibration_summary(&applies).ok_or_else(|| AppError::bad("Every sheet in the log is left out of the average: nothing to set."))?;
         Ok(Some(json!({"backRotate": avg[0], "backOffsetX": avg[1], "backOffsetY": avg[2]})))
     })
     .await?;
@@ -2100,6 +2119,35 @@ mod tests {
         assert!(err);
         let (err, _) = call(&app, &b_key, "get_print_profiles", json!({"profile": "profile-secret-1"})).await;
         assert!(err);
+    }
+
+    #[tokio::test]
+    async fn averages_only_the_sheets_fed_the_way_the_profile_feeds() {
+        let (app, pool) = app().await;
+        let (a, session) = power_user(&pool, "feeds@example.com").await;
+        let key = super::super::tests::key(&app, &session, Some("mcp")).await;
+        let profile = crate::print::profiles::Profile::from_json(&json!({"name": "Epson", "default": true, "settings": {"page": "letter", "flip": "hand"}})).unwrap();
+        crate::print::profiles::put(&pool, &a, "profile-feeds-1", &profile).await.unwrap();
+        let fed = |flip: &str, landscape: bool, y: f64| {
+            let mut s = sheet("2026-12-22", 0.1, 0.0, y);
+            s["fed"] = json!({"flip": flip, "landscape": landscape});
+            s
+        };
+        for s in [sheet("2026-12-14", 0.1, 0.0, -1.0), fed("hand", false, -2.0), fed("hand", true, 5.0)] {
+            let (err, said) = call(&app, &key, "record_print_calibration", json!({"sheet": s})).await;
+            assert!(!err, "{said}");
+        }
+        // Other end first, portrait: the sheet that says so and the one from before sheets said.
+        let (_, one) = call(&app, &key, "get_print_profiles", json!({"profile": "Epson"})).await;
+        assert!(one.contains("3 sheets (1 fed another way, not used); the 2 used average turn +0.10°, right 0.0 mm, down -1.5 mm"), "{one}");
+        assert!(one.contains("fed hand landscape"), "{one}");
+        // Same end first: none of them counts, even the one that doesn't say.
+        let (err, saved) = call(&app, &key, "save_print_profile", json!({"profile": "Epson", "flip": "hand-same"})).await;
+        assert!(!err && saved.contains("fed same end first") && saved.contains("none fed the way this profile feeds"), "{saved}");
+        let (err, refused) = call(&app, &key, "record_print_calibration", json!({"sheet": sheet("2026-12-22", 0.1, 0.0, 3.0), "use_average": true})).await;
+        assert!(err && refused.contains("give sheet.fed"), "{refused}");
+        let (err, said) = call(&app, &key, "record_print_calibration", json!({"sheet": fed("hand-same", false, 0.4), "use_average": true})).await;
+        assert!(!err && said.contains("to turn +0.10°, right 0.00 mm, down +0.40 mm"), "{said}");
     }
 
     fn sheet(date: &str, r: f64, x: f64, y: f64) -> Value {

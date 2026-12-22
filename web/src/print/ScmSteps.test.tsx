@@ -113,7 +113,7 @@ describe("cutting with Silhouette Card Maker", () => {
     };
     await show(<LayoutPanel settings={s} set={set} />);
     await tab("Backs");
-    const hand = [...host.querySelectorAll("button")].find((b) => b.textContent === "By hand")!;
+    const hand = [...host.querySelectorAll("button")].find((b) => b.textContent === "By hand, other end first")!;
     await act(async () => hand.click());
     expect(s.flip).toBe("hand");
     await show(<LayoutPanel settings={s} set={set} />);

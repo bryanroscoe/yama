@@ -19,6 +19,7 @@ import {
   sheetSizes,
   sheetTrims,
   studio3Problem,
+  turnedByHand,
   type PrintSettings,
 } from "@yama/core/print";
 
@@ -46,7 +47,8 @@ export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
   const size = sheetSizes(g, s);
   const paper = s.page === "custom" ? `${mm(g.pageW)} × ${mm(g.pageH)} mm` : PAGE_SIZES[s.page].label.replace(/ \(.*$/, "");
   const three = !isScm || s.scmMarks === 3;
-  const byHand = s.flip === "hand";
+  const byHand = turnedByHand(s);
+  const end = s.flip === "hand-same" ? "same" : "other";
   const note = feedNote(g, s);
   const cut = cutWords(s);
   const esMat = s.cutMat === "electrostatic";
@@ -181,14 +183,14 @@ export function ScmSteps({ s, slots }: { s: PrintSettings; slots?: number[] }) {
       </li>
       {byHand ? (
         <li>
-          For backs, print page 1 (the fronts), turn the sheet over, and put the other end into the printer first
+          For backs, print page 1 (the fronts), turn the sheet over, and put the {end} end into the printer first
           {note ? ", the end the note and arrows on the fronts point at," : ""} for page 2 (the backs). Don't use the printer's duplex. The backs land behind their fronts and come
           out upright. Both sides print turn-over arrows so either side can go first.
         </li>
       ) : (
         <li>
-          These backs are mirrored for a duplex printer turning the sheet on its {s.flip} edge. Turning it over by hand instead, other end first? Choose By hand under Backs, so
-          the backs land behind their fronts and come out upright.
+          These backs are mirrored for a duplex printer turning the sheet on its {s.flip} edge. Turning it over by hand instead? Choose By hand under Backs, for
+          the end you put in first, so the backs land behind their fronts and come out upright.
         </li>
       )}
       <li>

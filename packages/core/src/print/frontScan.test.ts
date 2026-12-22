@@ -456,6 +456,29 @@ describe("synthetic flatbed scan mark detection", () => {
     expect(res.frontPose.y).toBeCloseTo(0.7, 1);
   });
 
+  it("doesn't take a strip of blank scan for a shifted front", () => {
+    const strip = { dpi: 200, rot90: 90 as const, extraH: 1.27 };
+    const scan = renderSyntheticFrontScan(scmLetter, strip);
+    const read = (from: GrayScan, corner?: "tl" | "br") => {
+      const res = analyzeFrontScan(from, scmLetter, { manualDpi: 200, corner });
+      if (typeof res === "string") throw new Error(res);
+      return res;
+    };
+    // Ten blank rows below a perfect sheet: which side they're on can't be told, so the reading is flagged.
+    const unsure = read(scan);
+    expect([unsure.looseOrigin, unsure.originUncertain]).toEqual([true, true]);
+    const known = read(scan, "tl");
+    expect(known.originUncertain).toBe(false);
+    expect(Math.hypot(known.frontPose.x, known.frontPose.y)).toBeLessThan(0.05);
+    const far = read(renderSyntheticFrontScan(scmLetter, { ...strip, flushFar: true }), "br");
+    expect(Math.hypot(far.frontPose.x, far.frontPose.y)).toBeLessThan(0.05);
+    // A scan of the paper's own size needs no corner, and a much bigger one shows its edge by its marks whatever corner is remembered.
+    expect(read(renderSyntheticFrontScan(scmLetter, { dpi: 200, rot90: 90 })).originUncertain).toBe(false);
+    const bed = read(renderSyntheticFrontScan(scmLetter, { dpi: 200, rot90: 90, extraH: 17.6 }), "br");
+    expect(bed.originUncertain).toBe(false);
+    expect(Math.hypot(bed.frontPose.x, bed.frontPose.y)).toBeLessThan(0.05);
+  });
+
   it("infers 300 dpi flatbed-width DPI against original dimensions when a high-DPI full-bed scan was downscaled", () => {
     // Simulate a 300 dpi Letter-on-A4 scan (2550 × 3508 px) downscaled to ~291 dpi (2471 × 3400 px) with no DPI metadata.
     const origW = 2550;

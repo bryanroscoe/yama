@@ -605,7 +605,7 @@ pub(super) const TOOLS: &[Tool] = &[
                     "cutShiftX":{"type":"number","minimum":-3,"maximum":3},
                     "cutShiftY":{"type":"number","minimum":-3,"maximum":3}
                 },"additionalProperties":false},
-                "flip":{"type":"string","enum":["long","short","hand"],"description":"How backs turn over."},
+                "flip":{"type":"string","enum":["long","short","hand","hand-same"],"description":"How backs turn over; by hand, the other or same end first."},
                 "landscape":{"type":"boolean","description":"Landscape page orientation."},
                 "op_id":{"type":"string","minLength":8,"maxLength":64,"pattern":"^[A-Za-z0-9_-]+$","description":"Optional (create only): your own id, so a retry creates it once."}
             },"additionalProperties":false})
@@ -642,6 +642,10 @@ pub(super) const TOOLS: &[Tool] = &[
                     "says":fit("The back settings this sheet says are right, unrounded."),
                     "spread":{"type":"number","minimum":0,"description":"How far its readings miss one whole-page move (RMS, mm)."},
                     "readings":{"type":"object","description":"Optional: Yama scale readings only, mm (plus is R or D), by <card>-<edge> as Yama's sheet numbers them.","additionalProperties":{"type":"number"}},
+                    "fed":{"type":"object","description":"How it was turned over; only sheets fed as the profile feeds are averaged.","properties":{
+                        "flip":{"type":"string","enum":["long","short","hand","hand-same"]},
+                        "landscape":{"type":"boolean"}
+                    },"required":["flip","landscape"],"additionalProperties":false},
                     "paper":{"type":"string","maxLength":120},
                     "note":{"type":"string","maxLength":500},
                     "skip":{"type":"boolean","description":"Optional: leave it out of the average (misfed or misread)."}

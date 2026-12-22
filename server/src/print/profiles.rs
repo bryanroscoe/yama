@@ -321,6 +321,20 @@ const CALIBRATION_PAPER_MAX: usize = 120;
 /// Four scales a card, for the most cards a sheet lays out (a project's empty slots stop at 400).
 const READINGS_MAX: usize = 1600;
 
+/// How a sheet is turned over for its backs (packages/core backFit.ts `SHEET_TURNS`).
+pub const SHEET_TURNS: [&str; 4] = ["long", "short", "hand", "hand-same"];
+
+/// Whether a sheet was fed the way a profile's settings feed, so its reading applies (core
+/// `fedLike`). One that doesn't say was read before same end first existed, so it counts for every
+/// other way. A setting the profile doesn't hold is Yama's default.
+pub fn fed_like(record: &Value, settings: &Value) -> bool {
+    let flip = settings["flip"].as_str().unwrap_or("long");
+    match record.get("fed").filter(|f| !f.is_null()) {
+        Some(fed) => fed["flip"].as_str() == Some(flip) && fed["landscape"] == json!(settings["landscape"] == true),
+        None => flip != "hand-same",
+    }
+}
+
 /// A number in range, or a refusal naming the field.
 fn number(v: Option<&Value>, what: &str, limit: f64) -> AppResult<f64> {
     v.and_then(Value::as_f64).filter(|n| n.is_finite() && n.abs() <= limit).ok_or_else(|| bad(format!("{what}: a number from -{limit} to {limit}")))
@@ -376,6 +390,11 @@ pub fn clean_calibration_record(v: &Value) -> AppResult<Value> {
         return Err(bad("spread: a number from 0 to 100"));
     }
     let mut out = json!({"date": date, "printedWith": printed, "readings": readings, "says": back_fit(o.get("says"), "says")?, "spread": spread});
+    if let Some(fed) = o.get("fed").filter(|f| !f.is_null()) {
+        let flip = fed["flip"].as_str().filter(|f| SHEET_TURNS.contains(f)).ok_or_else(|| bad("fed.flip: long, short, hand or hand-same"))?;
+        let landscape = fed["landscape"].as_bool().ok_or_else(|| bad("fed.landscape: true or false"))?;
+        out["fed"] = json!({"flip": flip, "landscape": landscape});
+    }
     match o.get("id") {
         None | Some(Value::Null) => {}
         Some(Value::String(id)) if is_record_id(id) => out["id"] = json!(id),
@@ -420,9 +439,9 @@ fn keep_newest(log: &mut Vec<Value>) {
 }
 
 /// Adds a sheet to a profile's log (once: a record whose id is already there is left as it is) and
-/// sets the back alignment `back` picks from the log with the sheet in it, if any, in one
+/// sets the back alignment `back` picks from the log with the sheet in it and the settings, if any, in one
 /// transaction. Returns the profile, whether the sheet was new and the settings before.
-pub async fn add_calibration(pool: &SqlitePool, owner: &str, id: &str, record: &Value, back: impl FnOnce(&[Value]) -> AppResult<Option<Value>>) -> AppResult<(Value, bool, Value)> {
+pub async fn add_calibration(pool: &SqlitePool, owner: &str, id: &str, record: &Value, back: impl FnOnce(&[Value], &Value) -> AppResult<Option<Value>>) -> AppResult<(Value, bool, Value)> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let found: Option<(String, String)> = sqlx::query_as("SELECT calibration_log, settings FROM print_profiles WHERE id = ? AND owner_id = ?").bind(id).bind(owner).fetch_optional(&mut *tx).await?;
     let (log, settings) = found.ok_or(AppError::NotFound("print profile"))?;
@@ -434,7 +453,7 @@ pub async fn add_calibration(pool: &SqlitePool, owner: &str, id: &str, record: &
     }
     let mut settings: Value = serde_json::from_str(&settings).unwrap_or_else(|_| json!({}));
     let before = settings.clone();
-    if let (Some(back), Some(o)) = (back(&log)?, settings.as_object_mut()) {
+    if let (Some(back), Some(o)) = (back(&log, &before)?, settings.as_object_mut()) {
         for k in ["backRotate", "backOffsetX", "backOffsetY"] {
             o.insert(k.into(), back[k].clone());
         }
@@ -490,7 +509,7 @@ async fn add_calibration_route(State(st): State<AppState>, CurrentUser(user): Cu
         record["id"] = json!(uuid::Uuid::new_v4().simple().to_string());
     }
     let back = body.get("back").filter(|b| !b.is_null()).map(clean_back).transpose()?;
-    Ok(Json(add_calibration(&st.pool, &user.id, &id, &record, |_| Ok(back)).await?.0))
+    Ok(Json(add_calibration(&st.pool, &user.id, &id, &record, |_, _| Ok(back)).await?.0))
 }
 
 async fn skip_calibration_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path((id, record)): Path<(String, String)>, Json(body): Json<Value>) -> AppResult<Json<Value>> {

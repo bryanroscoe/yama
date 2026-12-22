@@ -14,6 +14,7 @@ import {
   calibrationScales,
   calibrationSheetSettings,
   calibrationSummary,
+  fedLike,
   grid,
   parseCalibrationReading,
   readCalibration,
@@ -22,6 +23,8 @@ import {
   type CalibrationEdge,
   type CalibrationRecord,
   type PrintSettings,
+  type SheetFeed,
+  type SheetTurn,
 } from "@yama/core/print";
 import { useState } from "react";
 import { ActionBar, Button, CheckRow, Details, Field, StatusPill } from "../components/ui";
@@ -33,6 +36,8 @@ const mm = (v: number) => `${Math.abs(v).toFixed(2)} mm`;
 const signed = (v: number, digits: number) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(digits)}`;
 /** A set of back settings in one short line: "+0.35°, right 0.00, down −0.90". */
 const fitText = (f: BackFit) => `${signed(f.backRotate, 2)}°, right ${signed(f.backOffsetX, 2)}, down ${signed(f.backOffsetY, 2)}`;
+const TURN_WORDS: Record<SheetTurn, string> = { long: "Long edge", short: "Short edge", hand: "Other end first", "hand-same": "Same end first" };
+const feedText = (f: SheetFeed | undefined) => (f ? `${TURN_WORDS[f.flip]}, ${f.landscape ? "landscape" : "portrait"}` : "Not recorded");
 const today = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -83,7 +88,7 @@ export function CalibrationReader({
   // Any change to those (a number typed in, an undo, a profile, another card size) clears them, so
   // a correction is never worked out from settings the sheet wasn't printed with.
   const at = (v: number) => Math.round(v * 1000) / 1000;
-  const layout = [g.pageW, g.pageH, corrected, ...(corrected ? [s.backRotate, s.backOffsetX, s.backOffsetY] : []), ...scales.map((k) => `${k.card}${k.edge}@${at(k.zero.x)},${at(k.zero.y)}`)].join(" ");
+  const layout = [g.pageW, g.pageH, s.flip, corrected, ...(corrected ? [s.backRotate, s.backOffsetX, s.backOffsetY] : []), ...scales.map((k) => `${k.card}${k.edge}@${at(k.zero.x)},${at(k.zero.y)}`)].join(" ");
   const [typed, setTyped] = useState<{ layout: string; values: Record<string, string> }>({ layout, values: {} });
   const values = typed.layout === layout ? typed.values : {};
   const key = (i: number) => `${scales[i]!.card}-${scales[i]!.edge}`;
@@ -96,9 +101,12 @@ export function CalibrationReader({
   const cards = [...new Set(scales.map((k) => k.card))];
   const works = fix && typeof fix !== "string" && corrected && fix.checked && fix.spread <= WORKS.spread && Math.abs(fix.turn) < WORKS.turn && Math.hypot(fix.x, fix.y) < WORKS.shift;
   const records = log?.records ?? [];
-  const summary = calibrationSummary(records);
+  const applies = records.filter((r) => fedLike(r, s));
+  const summary = calibrationSummary(applies);
+  const corrections = s.backRotate !== 0 || s.backOffsetX !== 0 || s.backOffsetY !== 0;
+  const fedAnotherWay = corrections && records.length > 0 && !applies.length;
   const usedPaperMap = new Map<string, string>();
-  for (const r of records) {
+  for (const r of applies) {
     if (r.skip) continue;
     const trimmed = r.paper?.trim();
     if (!trimmed) continue;
@@ -162,6 +170,18 @@ export function CalibrationReader({
       >
         Print the calibration sheet with these corrections
       </CheckRow>
+      {fedAnotherWay && (
+        <>
+          <p className="small pp-layout-warn">
+            <StatusPill tone="warn">Check</StatusPill> Every logged sheet was fed another way, so these corrections may not fit.
+          </p>
+          <ActionBar>
+            <Button size="small" variant="outline" disabled={saving} onClick={() => onApply({ backRotate: 0, backOffsetX: 0, backOffsetY: 0 })}>
+              Set the corrections to 0
+            </Button>
+          </ActionBar>
+        </>
+      )}
       <p className="small dim">
         Two low-ink pages. Test feed direction on plain paper first, then calibrate on the <b>same card stock</b> you print cards on (plain paper and heavy stock can feed in
         opposite vertical directions on rear-fed printers). Print page 1, then page 2 on its other side, and hold it against a window, bright lamp or phone flashlight with the
@@ -300,13 +320,14 @@ export function CalibrationReader({
       )}
       {log && records.length > 0 && (
         <Details label={`Calibration log (${records.length})`}>
-          <p className="small dim">The calibration log of "{log.profile}". Untick a sheet that was misfed or misread to leave it out of the average.</p>
+          <p className="small dim">The calibration log of "{log.profile}". Untick a sheet that was misfed or misread to leave it out of the average. Sheets fed another way than {feedText({ flip: s.flip, landscape: s.landscape }).toLowerCase()} are left out.</p>
           <div className="pp-cal-log">
             <table className="plain">
               <thead>
                 <tr>
                   <th>Use</th>
                   <th>Date</th>
+                  <th>Fed</th>
                   <th>Printed with</th>
                   <th>Says it should be</th>
                   <th className="r">Fit</th>
@@ -315,12 +336,12 @@ export function CalibrationReader({
               </thead>
               <tbody>
                 {records.map((r, i) => (
-                  <tr key={r.id ?? i} className={r.skip ? "few" : undefined}>
+                  <tr key={r.id ?? i} className={r.skip || !fedLike(r, s) ? "few" : undefined}>
                     <td>
                       <input
                         type="checkbox"
-                        checked={!r.skip}
-                        disabled={!r.id || logBusy}
+                        checked={!r.skip && fedLike(r, s)}
+                        disabled={!r.id || logBusy || !fedLike(r, s)}
                         aria-label={`Use sheet ${i + 1} in the average`}
                         onChange={(e) => r.id && onSkip?.(r.id, !e.target.checked)}
                       />
@@ -329,6 +350,7 @@ export function CalibrationReader({
                       {r.date}
                       {r.paper && <div className="small dim">{r.paper}</div>}
                     </td>
+                    <td>{feedText(r.fed)}</td>
                     <td>{r.printedWith.corrected ? fitText(r.printedWith) : "Raw"}</td>
                     <td>{fitText(r.says)}</td>
                     <td className="r">{mm(r.spread)}</td>
@@ -384,7 +406,7 @@ export function CalibrationReader({
               </ActionBar>
             </div>
           ) : (
-            <p className="small dim">Every sheet is left out of the average.</p>
+            <p className="small dim">{applies.length ? "Every sheet is left out of the average." : "No sheet fed this way yet."}</p>
           )}
         </Details>
       )}

@@ -15,6 +15,16 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-22-same-end-first",
+    date: "2026-12-22",
+    title: "Turn proxy sheets over with the same end first",
+    items: [
+      "By hand, same end first (Layout, Backs) prints both sides from one paper edge, so sheets that feed a little long or short still line up. It works on portrait and landscape sheets.",
+      "The calibration log records how each sheet was fed and averages only the ones fed the way you print now.",
+    ],
+    link: { to: "/print", label: "Open Print proxies" },
+  },
+  {
     id: "2026-12-16-tabletop",
     date: "2026-12-16",
     title: "Tabletop rooms with webcam click-to-read and phone cameras",

@@ -5,6 +5,7 @@ import {
   calibrationRecord,
   calibrationSummary,
   cleanCalibrationLog,
+  fedLike,
   calibrationPages,
   calibrationScales,
   calibrationSheetSettings,
@@ -480,5 +481,16 @@ describe("calibration log", () => {
     expect(raw.printedWith).toEqual({ backRotate: 0, backOffsetX: 0, backOffsetY: 0, corrected: false });
     expect(raw.paper).toBe("Koala DS Matte 250g");
     expect(cleanCalibrationLog([r, raw])).toEqual([r, raw]);
+    expect(r.fed).toEqual({ flip: "hand", landscape: false });
+  });
+
+  it("matches a sheet to the way the settings feed, and an old one to every way but same end first", () => {
+    const portrait = { ...rec(0, 0, 0), fed: { flip: "hand" as const, landscape: false } };
+    expect(fedLike(portrait, { flip: "hand", landscape: false })).toBe(true);
+    expect(fedLike(portrait, { flip: "hand", landscape: true })).toBe(false);
+    expect(fedLike(portrait, { flip: "hand-same", landscape: false })).toBe(false);
+    expect(fedLike(rec(0, 0, 0), { flip: "hand", landscape: true })).toBe(true);
+    expect(fedLike(rec(0, 0, 0), { flip: "hand-same", landscape: false })).toBe(false);
+    expect(cleanCalibrationLog([{ ...portrait, fed: { flip: "sideways", landscape: false } }])[0]!.fed).toBeUndefined();
   });
 });
