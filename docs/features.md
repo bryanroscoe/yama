@@ -751,10 +751,11 @@ Since 27 Nov 2026 the host phone can hand the game to another: a signed-in phone
 
 Play webcam, phone-camera, or digital Commander and Constructed games together at `/play/tabletop`:
 
-- **Instant link and QR invites.** Open a table for 1–6 players and share the room link or QR code; guests can join, take a seat, roll dice, track life, poison, and commander tax without a Yama account.
+- **Instant link and QR invites.** Open a table for 1–6 players and share the room link or QR code; guests can join, take a seat, roll dice, track life, poison, and commander tax without a Yama account. The room shows how many people are watching without a seat. People in a room connect to each other directly, so they can see each other's IP address.
+- **Rooms are temporary.** A room lives in the server's memory: it ends when the server restarts, after 10 minutes with nobody in it, or after 24 hours. A dropped connection keeps retrying for about two minutes with the camera and microphone still on, and a signed-in player who reopens the invite gets their own seat back.
 - **Phone rear-camera pairing.** Each seat generates a dedicated phone-camera QR code (`/play/tabletop/:id/cam#seat=...&cam=...`) so your phone streams your overhead playmat straight to that seat over peer-to-peer WebRTC (with 180° flip and token regeneration).
 - **Click-to-identify on video.** Click any card in any player's video feed to identify it locally with Yama's art recognizer, read its Oracle text and official rulings, highlight it on the mat, and spotlight it for the pod.
-- **Hybrid Yama decks.** Signed-in players can load any of their Yama decks, stock precons, or pasted decklists directly from Tabletop setup or a deck's page — either as a hidden decklist prior to help the scanner distinguish printings on physical video mats, or as an interactive digital battlefield, command zone, library, graveyard, exile, and private hand dock.
+- **Hybrid Yama decks.** Signed-in players can load any of their Yama decks, stock precons, or pasted decklists directly from Tabletop setup or a deck's page — either as a hidden decklist that helps pick the right card when you click your own video mat (it ranks different cards; it doesn't tell printings of one card apart), or as an interactive digital battlefield, command zone, library, graveyard, exile, and private hand dock.
 
 ### Playgroups
 

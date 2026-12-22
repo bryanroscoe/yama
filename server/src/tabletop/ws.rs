@@ -4,7 +4,7 @@ use super::{TabletopHub, WsAuth};
 use super::cards::{CardSnap, clean_short_text, lookup_card_snap};
 use super::state::{
     MAX_BATTLEFIELD_PER_SEAT, MAX_MARKERS_PER_SEAT, MAX_PEERS_PER_ROOM, MAX_SEATS, MAX_WS_BYTES, MatMarker, PEER_QUEUE,
-    PeerConn, PeerRole, Room, SeatState, SpotlightEntry, Zone, now_ms, short_token,
+    PeerConn, PeerRole, Room, SeatState, SpotlightEntry, TokenBucket, Zone, now_ms, short_token,
 };
 use crate::cards::rulings_for;
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
@@ -13,34 +13,20 @@ use serde::Deserialize;
 use sqlx::SqlitePool;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
+use std::time::Duration;
 use tokio::sync::{broadcast, mpsc, watch};
+use tokio::time::Instant;
 
 const WS_BURST: f64 = 40.0;
 const WS_PER_SEC: f64 = 15.0;
+/// Every message counts here before it is parsed. Commands then have the smaller budget above;
+/// the rest is for WebRTC signaling with each of the room's other 23 peers.
+const WS_MESSAGE_BURST: f64 = 200.0;
+const WS_MESSAGE_PER_SEC: f64 = 50.0;
 
-struct WsThrottle {
-    tokens: f64,
-    at: Instant,
-}
-
-impl WsThrottle {
-    fn new() -> Self {
-        Self { tokens: WS_BURST, at: Instant::now() }
-    }
-
-    fn allow(&mut self) -> bool {
-        let now = Instant::now();
-        let elapsed = now.saturating_duration_since(self.at).as_secs_f64();
-        self.at = now;
-        self.tokens = (self.tokens + elapsed * WS_PER_SEC).min(WS_BURST);
-        if self.tokens < 1.0 {
-            return false;
-        }
-        self.tokens -= 1.0;
-        true
-    }
-}
+/// Browsers answer pings on their own, so a socket silent through three of them is dead.
+const PING_EVERY: Duration = Duration::from_secs(25);
+const SILENT_AFTER: Duration = Duration::from_secs(80);
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -398,6 +384,8 @@ pub async fn run_socket(
                                         }
                                     })
                                 });
+                                let resolved_seat = resolved_seat
+                                    .or_else(|| user_id.as_deref().and_then(|uid| room.seat_of_account(uid)));
                                 if let Some(s) = resolved_seat {
                                     demote_unauthorized_seat_players(room, s);
                                 }
@@ -483,6 +471,7 @@ pub async fn run_socket(
     let forward_bytes = queued_bytes.clone();
     let mut forward = tokio::spawn(async move {
         let mut state_closed = false;
+        let mut ping = tokio::time::interval_at(Instant::now() + PING_EVERY, PING_EVERY);
         loop {
             tokio::select! {
                 biased;
@@ -509,6 +498,11 @@ pub async fn run_socket(
                         return;
                     }
                 }
+                _ = ping.tick() => {
+                    if sink.send(Message::Ping(Default::default())).await.is_err() {
+                        return;
+                    }
+                }
             }
         }
         if let Ok(reason) = close_rx.try_recv() {
@@ -521,7 +515,9 @@ pub async fn run_socket(
         }
     });
 
-    let mut throttle = WsThrottle::new();
+    let mut messages = TokenBucket::new(WS_MESSAGE_BURST, WS_MESSAGE_PER_SEC);
+    let mut commands = TokenBucket::new(WS_BURST, WS_PER_SEC);
+    let mut last_heard = Instant::now();
     let mut terminal_close: Option<&'static str> = None;
 
     loop {
@@ -536,6 +532,8 @@ pub async fn run_socket(
         }
         let msg = tokio::select! {
             msg = stream.next() => msg,
+            _ = &mut forward => break,
+            _ = tokio::time::sleep_until(last_heard + SILENT_AFTER) => break,
             _ = tokio::time::sleep(wait) => {
                 hub.sweep_expired();
                 if !hub.has_peer(&room_id, &peer_id) {
@@ -566,12 +564,13 @@ pub async fn run_socket(
             }
         };
         let Some(Ok(msg)) = msg else { break };
+        last_heard = Instant::now();
         match msg {
             Message::Text(raw) => {
                 if raw.len() > MAX_WS_BYTES {
                     break;
                 }
-                if !throttle.allow() {
+                if !messages.allow() {
                     continue;
                 }
                 let Ok(cmd) = serde_json::from_str::<ClientMsg>(&raw) else {
@@ -579,7 +578,7 @@ pub async fn run_socket(
                 };
                 let allowed = match &cmd {
                     ClientMsg::RtcSdp { .. } | ClientMsg::RtcIce { .. } => room_budget.allow_signaling(),
-                    _ => room_budget.allow_command(),
+                    _ => commands.allow() && room_allows_command(&hub, &room_id, &peer_id),
                 };
                 if !allowed {
                     continue;
@@ -608,6 +607,16 @@ pub async fn run_socket(
         let _ = tokio::time::timeout(std::time::Duration::from_millis(250), &mut forward).await;
     }
     forward.abort();
+}
+
+fn room_allows_command(hub: &TabletopHub, room_id: &str, peer_id: &str) -> bool {
+    let rooms = hub.rooms.lock().unwrap();
+    let Some(room) = rooms.get(room_id) else { return false };
+    if actor_seat(room, peer_id).is_some() {
+        room.ws_budget.allow_command()
+    } else {
+        room.ws_budget.allow_spectator_command()
+    }
 }
 
 pub(super) async fn handle_text(
@@ -1005,9 +1014,7 @@ async fn handle_command(
             }
         }
         ClientMsg::AssistScan { target_seat, req_id, norm_x, norm_y } => {
-            let cam = room.peers.iter().find(|p| matches!(p.role, PeerRole::Camera { seat } if seat == target_seat && p.has_video));
-            let player = room.peers.iter().find(|p| matches!(p.role, PeerRole::Player { seat: Some(s) } if s == target_seat && p.has_video));
-            if let Some(target) = cam.or(player) {
+            if let Some(target) = room.seats.get(target_seat).and_then(|s| s.active_video_peer(&room.peers)) {
                 let msg = serde_json::json!({
                     "type": "assist_scan",
                     "from": peer_id,

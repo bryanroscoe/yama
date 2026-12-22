@@ -466,7 +466,7 @@ async fn create_room(
     if rooms.len() >= MAX_ROOMS {
         return Err(AppError::Conflict("Too many active tabletop rooms right now. Try again shortly.".into()));
     }
-    let creator_rooms = rooms.values().filter(|r| r.creator_key == creator_key).count();
+    let creator_rooms = rooms.values().filter(|r| r.creator_key == creator_key && !r.peers.is_empty()).count();
     if !user.as_ref().is_some_and(|u| u.is_admin) && creator_rooms >= MAX_ROOMS_PER_CREATOR {
         return Err(AppError::Conflict(format!("You already have {creator_rooms} open tabletop rooms.")));
     }

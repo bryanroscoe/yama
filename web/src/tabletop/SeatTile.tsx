@@ -22,9 +22,27 @@ function MediaAudioPlayer({ stream, muted }: { stream: MediaStream | undefined; 
       el.srcObject = nextStream;
     }
     el.muted = muted;
-    if (nextStream && !muted && (streamChanged || el.paused)) {
-      void el.play?.()?.catch(() => {});
+    if (!nextStream || muted || !(streamChanged || el.paused)) return;
+    // Someone arriving by link hasn't touched the page yet, so the browser may refuse to play
+    // sound until they do.
+    let stale = false;
+    const forget = () => {
+      document.removeEventListener("click", play, true);
+      document.removeEventListener("keydown", play, true);
+    };
+    function play() {
+      forget();
+      void el!.play?.()?.catch(() => {
+        if (stale) return;
+        document.addEventListener("click", play, true);
+        document.addEventListener("keydown", play, true);
+      });
     }
+    play();
+    return () => {
+      stale = true;
+      forget();
+    };
   }, [stream, muted]);
   return <audio ref={ref} autoPlay playsInline />;
 }
@@ -284,7 +302,7 @@ export function SeatTile({
         </div>
 
         <div className="tt-row">
-          {seat.claimed && (
+          {seat.claimed && canEdit && (
             <div className="tt-row" role="group" aria-label={`${seat.name} counters`}>
               <Button size="small" aria-label={`Subtract 1 poison from ${seat.name}`} onClick={() => onCounterDelta("poison", -1)}>
                 P-
@@ -302,7 +320,7 @@ export function SeatTile({
                   </Button>
                 </>
               )}
-              {canEdit && onCommanderDamage && showCommanderDamage && (
+              {onCommanderDamage && showCommanderDamage && (
                 <Button
                   size="small"
                   variant={cmdDmgOpen ? "primary" : "secondary"}
@@ -316,7 +334,7 @@ export function SeatTile({
             </div>
           )}
           <div className="tt-life-box" role="group" aria-label={`${seat.name} life total`}>
-            {seat.claimed && (
+            {seat.claimed && canEdit && (
               <>
                 <Button size="small" aria-label={`Subtract 5 life from ${seat.name}`} onClick={() => onLifeDelta(-5)}>
                   -5
@@ -327,7 +345,7 @@ export function SeatTile({
               </>
             )}
             <span className="tt-life-num">{seat.life}</span>
-            {seat.claimed && (
+            {seat.claimed && canEdit && (
               <>
                 <Button size="small" aria-label={`Add 1 life to ${seat.name}`} onClick={() => onLifeDelta(1)}>
                   +1
@@ -681,7 +699,9 @@ export function SeatTile({
                 </ActionBar>
               </>
             ) : (
-              <p className="dim">{seat.name} has not turned on a camera yet.</p>
+              <p className="dim">
+                {seat.video_peer_id ? `Connecting to ${seat.name}'s camera…` : `${seat.name} has not turned on a camera yet.`}
+              </p>
             )}
           </div>
         )}

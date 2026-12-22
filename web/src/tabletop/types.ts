@@ -219,7 +219,7 @@ export type ServerWsMsg =
   | { type: "state"; state_seq?: number; room: RoomView }
   | { type: "mat_ping"; seat: number; x: number; y: number; from: string; name: string }
   | { type: "rtc_sdp"; from: string; description: RTCSessionDescriptionInit }
-  | { type: "rtc_ice"; from: string; candidate: RTCIceCandidateInit }
+  | { type: "rtc_ice"; from: string; candidate: RTCIceCandidateInit | RTCIceCandidateInit[] }
   | { type: "assist_scan"; from: string; target_seat: number; req_id: string; norm_x: number; norm_y: number }
   | { type: "assist_scan_result"; from: string; req_id: string; result: AssistScanPayload }
   | { type: "peek_result"; req_id?: number | null; cards: CardInstance[]; library_epoch?: number; library_rev?: number }

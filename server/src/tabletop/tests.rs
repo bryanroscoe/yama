@@ -2438,3 +2438,212 @@ async fn commander_damage_tracks_partners_independently_and_rejects_unknown_keys
         assert_eq!(alice.life, 40 - 11 - 4 - 5 - 6);
     }
 }
+
+async fn serve(st: &crate::routes::AppState) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = crate::routes::app(st.clone());
+    (addr, tokio::spawn(async move { axum::serve(listener, app).await.unwrap() }))
+}
+
+async fn send_ws_text(stream: &mut tokio::net::TcpStream, text: &str) {
+    use tokio::io::AsyncWriteExt;
+    let mut frame = vec![0x81];
+    match text.len() {
+        n if n < 126 => frame.push(0x80 | n as u8),
+        n => {
+            frame.push(0x80 | 126);
+            frame.extend_from_slice(&(n as u16).to_be_bytes());
+        }
+    }
+    // An all-zero mask leaves the payload as it is.
+    frame.extend_from_slice(&[0; 4]);
+    frame.extend_from_slice(text.as_bytes());
+    stream.write_all(&frame).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_full_table_reconnecting_together_loses_no_signaling() {
+    let st = crate::testutil::state().await;
+    let (addr, server) = serve(&st).await;
+    let app = crate::routes::app(st.clone());
+    let (_, created) = send(&app, Method::POST, "/api/tabletop", None, Some(json!({}))).await;
+    let path = format!(
+        "/api/tabletop/{}/ws?role=player&key={}",
+        created["id"].as_str().unwrap(),
+        created["share_key"].as_str().unwrap()
+    );
+
+    let mut sockets = Vec::new();
+    for _ in 0..8 {
+        let (stream, buf, welcome) = connect_ws_with_buf(addr, &path).await;
+        sockets.push((stream, buf, welcome["peer_id"].as_str().unwrap().to_string()));
+    }
+    let ids: Vec<String> = sockets.iter().map(|s| s.2.clone()).collect();
+    let sdp = "v".repeat(6000);
+    for (stream, _, me) in &mut sockets {
+        for to in ids.iter().filter(|id| *id != me) {
+            for kind in ["offer", "answer"] {
+                let msg = json!({ "type": "rtc_sdp", "to": to, "description": { "type": kind, "sdp": sdp } });
+                send_ws_text(stream, &msg.to_string()).await;
+            }
+            for n in 0..8 {
+                let msg = json!({ "type": "rtc_ice", "to": to, "candidate": { "candidate": format!("candidate:{n}") } });
+                send_ws_text(stream, &msg.to_string()).await;
+            }
+        }
+    }
+
+    for (stream, buf, me) in &mut sockets {
+        let (mut sdps, mut ice) = (0, 0);
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while (sdps, ice) != (14, 56) {
+                let (_, payload) = read_ws_frame(stream, buf).await.unwrap();
+                let msg: serde_json::Value = serde_json::from_slice(&payload).unwrap_or_default();
+                sdps += usize::from(msg["type"] == "rtc_sdp");
+                ice += usize::from(msg["type"] == "rtc_ice");
+            }
+        })
+        .await;
+        assert_eq!((sdps, ice), (14, 56), "signaling that reached {me}");
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn people_without_a_seat_cannot_use_up_the_players_commands() {
+    let st = crate::testutil::state().await;
+    let (addr, server) = serve(&st).await;
+    let app = crate::routes::app(st.clone());
+    let (_, created) = send(&app, Method::POST, "/api/tabletop", None, Some(json!({}))).await;
+    let id = created["id"].as_str().unwrap();
+    let path = format!("/api/tabletop/{id}/ws?role=player&key={}", created["share_key"].as_str().unwrap());
+    let seat_path = format!("{path}&seat=0&seat_token={}", created["seat_token"].as_str().unwrap());
+    let (mut player, _) = connect_ws_and_read_welcome(addr, &seat_path).await;
+
+    let mut watchers = Vec::new();
+    for _ in 0..4 {
+        let (mut stream, _) = connect_ws_and_read_welcome(addr, &path).await;
+        for _ in 0..40 {
+            send_ws_text(&mut stream, r#"{"type":"roll_die","sides":6}"#).await;
+        }
+        watchers.push(stream);
+    }
+    // The flood has been read once its share of the rolls is in the log.
+    let rolled = || {
+        let rooms = st.tabletop.rooms.lock().unwrap();
+        rooms[id].log.iter().filter(|l| l.text.contains("rolled")).count()
+    };
+    for _ in 0..100 {
+        if rolled() >= 40 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
+    for _ in 0..10 {
+        send_ws_text(&mut player, r#"{"type":"life_delta","target_seat":0,"delta":-1}"#).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(st.tabletop.rooms.lock().unwrap()[id].seats[0].life, 30);
+    server.abort();
+}
+
+#[tokio::test]
+async fn a_signed_in_player_without_a_seat_token_gets_only_their_own_seat_back() {
+    let st = crate::testutil::state().await;
+    let (_, host_tok) = user(&st.pool, "seat-host@example.com").await;
+    let (_, other_tok) = user(&st.pool, "seat-other@example.com").await;
+    let (addr, server) = serve(&st).await;
+    let app = crate::routes::app(st.clone());
+    let (_, created) = send(&app, Method::POST, "/api/tabletop", Some(&host_tok), Some(json!({ "seat_count": 2 }))).await;
+    let id = created["id"].as_str().unwrap();
+    // A guest holds the second seat.
+    st.tabletop.rooms.lock().unwrap().get_mut(id).unwrap().claim_seat(Some(1), Some("Guest"), None).unwrap();
+    let path = format!("/api/tabletop/{id}/ws?role=player&key={}", created["share_key"].as_str().unwrap());
+
+    let (_host, back) = connect_ws_and_read_welcome(addr, &format!("{path}&token={host_tok}")).await;
+    assert_eq!(back["seat"], 0);
+    assert_eq!(back["seat_token"], created["seat_token"]);
+
+    for who in ["".to_string(), format!("&token={other_tok}")] {
+        for seat in 0..2 {
+            let (_stream, welcome) = connect_ws_and_read_welcome(addr, &format!("{path}&seat={seat}{who}")).await;
+            assert!(welcome["seat"].is_null() && welcome["seat_token"].is_null(), "{welcome}");
+        }
+    }
+    server.abort();
+}
+
+#[test]
+fn the_newest_connection_carries_a_seats_video_and_audio() {
+    let mut room = Room::new("r-new".into(), None, "host".into(), "commander".into(), 40, 1, None);
+    let mut connect = |peer_id: &str, role: PeerRole| {
+        room.peers.push(PeerConn {
+            peer_id: peer_id.into(),
+            user_id: None,
+            display_name: String::new(),
+            role,
+            has_video: true,
+            has_audio: true,
+            video_seq: 1,
+            tx: mpsc::channel(1).0,
+            state_tx: None,
+            queued_bytes: Default::default(),
+        });
+        let seat = &room.view_for(None).seats[0];
+        (seat.video_peer_id.clone().unwrap(), seat.audio_peer_id.clone())
+    };
+    connect("old-laptop", PeerRole::Player { seat: Some(0) });
+    assert_eq!(connect("laptop", PeerRole::Player { seat: Some(0) }), ("laptop".into(), Some("laptop".into())));
+    connect("old-phone", PeerRole::Camera { seat: 0 });
+    assert_eq!(connect("phone", PeerRole::Camera { seat: 0 }), ("phone".into(), Some("laptop".into())));
+}
+
+#[tokio::test]
+async fn empty_rooms_do_not_lock_out_their_host_and_expire_after_ten_minutes() {
+    let st = crate::testutil::state().await;
+    let (_, tok) = user(&st.pool, "rooms-host@example.com").await;
+    let app = crate::routes::app(st.clone());
+    let mut ids = Vec::new();
+    for _ in 0..5 {
+        let (status, created) = send(&app, Method::POST, "/api/tabletop", Some(&tok), Some(json!({}))).await;
+        assert_eq!(status, StatusCode::OK, "{created}");
+        ids.push(created["id"].as_str().unwrap().to_string());
+    }
+
+    let ago = |minutes: u64| tokio::time::Instant::now() - std::time::Duration::from_secs(minutes * 60);
+    let occupy = |room: &mut Room| {
+        room.peers.push(PeerConn {
+            peer_id: "p1".into(),
+            user_id: None,
+            display_name: String::new(),
+            role: PeerRole::Player { seat: Some(0) },
+            has_video: false,
+            has_audio: false,
+            video_seq: 0,
+            tx: mpsc::channel(1).0,
+            state_tx: None,
+            queued_bytes: Default::default(),
+        });
+    };
+    {
+        let mut rooms = st.tabletop.rooms.lock().unwrap();
+        rooms.get_mut(&ids[0]).unwrap().last_active = ago(11);
+        rooms.get_mut(&ids[1]).unwrap().last_active = ago(9);
+        let quiet = rooms.get_mut(&ids[2]).unwrap();
+        quiet.last_active = ago(11);
+        occupy(quiet);
+    }
+    st.tabletop.sweep_expired();
+    {
+        let mut rooms = st.tabletop.rooms.lock().unwrap();
+        assert!(!rooms.contains_key(&ids[0]), "empty for 11 minutes");
+        assert!(rooms.contains_key(&ids[1]) && rooms.contains_key(&ids[2]));
+        for id in [&ids[1], &ids[3], &ids[4]] {
+            occupy(rooms.get_mut(id).unwrap());
+        }
+    }
+    let (status, _) = send(&app, Method::POST, "/api/tabletop", Some(&tok), Some(json!({}))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "four occupied rooms are still the limit");
+}

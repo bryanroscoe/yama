@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api, errorMessage, type DeckSummary } from "../api";
 import { useMe } from "../auth";
 import {
@@ -36,6 +36,7 @@ export function InviteDialog({
     <Dialog title="Invite players" onClose={onClose}>
       <div className="tt-qr-panel">
         <p className="small dim">Friends can join right from this link or scan the QR code — no account needed.</p>
+        <p className="small dim">People in the room connect directly, so they can see each other's IP address.</p>
         <QrCode url={inviteUrl} label="QR code to join this Tabletop room" />
         <ActionBar align="center">
           <CopyButton text={inviteUrl} label="Copy invite link" />
@@ -104,6 +105,11 @@ export function LoadDeckDialog({
   const [rawList, setRawList] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  // The dialog is mounted before a joiner has a seat, so it takes the seat's mode when it opens.
+  useEffect(() => {
+    if (open) setMode(currentMode);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const myDecks = useQuery({
     queryKey: ["decks"],

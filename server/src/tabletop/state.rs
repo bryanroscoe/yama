@@ -75,19 +75,24 @@ pub const MAX_BATTLEFIELD_PER_SEAT: usize = 250;
 pub const MAX_SPOTLIGHT: usize = 40;
 pub const MAX_LOG_ENTRIES: usize = 120;
 pub const MAX_WS_BYTES: usize = 64 * 1024;
-pub const PEER_QUEUE: usize = 16;
+/// Holds the offers and candidates of a full room arriving at once (`MAX_PEER_QUEUED_BYTES` bounds the memory).
+pub const PEER_QUEUE: usize = 128;
 pub const MAX_PEER_QUEUED_BYTES: usize = 256 * 1024;
 pub const MIN_BROADCAST_INTERVAL: Duration = Duration::from_millis(50);
 pub const ROOM_BROADCAST_BYTE_BURST: f64 = 2.0 * 1024.0 * 1024.0;
 pub const MAX_ROOM_BROADCAST_BYTES_PER_SEC: f64 = 2.0 * 1024.0 * 1024.0;
 pub const ROOM_CMD_BURST: f64 = 40.0;
 pub const ROOM_CMD_PER_SEC: f64 = 20.0;
-pub const ROOM_RTC_BURST: f64 = 120.0;
-pub const ROOM_RTC_PER_SEC: f64 = 50.0;
+/// A dropped offer or answer leaves a black video, so these fit six seats, each with a laptop and
+/// a phone, reconnecting together: 132 one-way links of about five messages.
+pub const ROOM_RTC_BURST: f64 = 1000.0;
+pub const ROOM_RTC_PER_SEC: f64 = 200.0;
 pub const ROOM_IDLE_TTL: Duration = Duration::from_secs(3 * 3600);
+/// How long a room with nobody connected waits for someone to come back.
+pub const EMPTY_ROOM_TTL: Duration = Duration::from_secs(10 * 60);
 pub const ROOM_MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 
-struct TokenBucket {
+pub struct TokenBucket {
     tokens: f64,
     burst: f64,
     per_sec: f64,
@@ -95,11 +100,11 @@ struct TokenBucket {
 }
 
 impl TokenBucket {
-    fn new(burst: f64, per_sec: f64) -> Self {
+    pub fn new(burst: f64, per_sec: f64) -> Self {
         Self { tokens: burst, burst, per_sec, at: Instant::now() }
     }
 
-    fn allow(&mut self) -> bool {
+    pub fn allow(&mut self) -> bool {
         let now = Instant::now();
         let elapsed = now.saturating_duration_since(self.at).as_secs_f64();
         self.at = now;
@@ -115,6 +120,8 @@ impl TokenBucket {
 /// Shared per-room WebSocket command and WebRTC signaling rate limiter across all room sockets.
 pub struct RoomWsBudget {
     commands: std::sync::Mutex<TokenBucket>,
+    /// People without a seat share their own budget, so they can't crowd out the players' commands.
+    spectator_commands: std::sync::Mutex<TokenBucket>,
     signaling: std::sync::Mutex<TokenBucket>,
 }
 
@@ -122,6 +129,7 @@ impl Default for RoomWsBudget {
     fn default() -> Self {
         Self {
             commands: std::sync::Mutex::new(TokenBucket::new(ROOM_CMD_BURST, ROOM_CMD_PER_SEC)),
+            spectator_commands: std::sync::Mutex::new(TokenBucket::new(ROOM_CMD_BURST, ROOM_CMD_PER_SEC)),
             signaling: std::sync::Mutex::new(TokenBucket::new(ROOM_RTC_BURST, ROOM_RTC_PER_SEC)),
         }
     }
@@ -130,6 +138,10 @@ impl Default for RoomWsBudget {
 impl RoomWsBudget {
     pub fn allow_command(&self) -> bool {
         self.commands.lock().unwrap().allow()
+    }
+
+    pub fn allow_spectator_command(&self) -> bool {
+        self.spectator_commands.lock().unwrap().allow()
     }
 
     pub fn allow_signaling(&self) -> bool {
@@ -656,9 +668,10 @@ impl SeatState {
         Ok((result_id, snap, result_face_down))
     }
 
+    /// The newest connection wins: after a reconnect, the old socket can linger until it times out.
     pub fn active_video_peer<'a>(&self, peers: &'a [PeerConn]) -> Option<&'a PeerConn> {
-        let phone_cam = peers.iter().find(|p| matches!(p.role, PeerRole::Camera { seat } if seat == self.seat && p.has_video));
-        let player_cam = peers.iter().find(|p| matches!(p.role, PeerRole::Player { seat: Some(s) } if s == self.seat && p.has_video));
+        let phone_cam = peers.iter().rev().find(|p| matches!(p.role, PeerRole::Camera { seat } if seat == self.seat && p.has_video));
+        let player_cam = peers.iter().rev().find(|p| matches!(p.role, PeerRole::Player { seat: Some(s) } if s == self.seat && p.has_video));
         phone_cam.or(player_cam)
     }
 
@@ -714,7 +727,7 @@ impl SeatState {
     pub fn view_for(&self, viewer_seat: Option<usize>, peers: &[PeerConn]) -> SeatView {
         let is_owner = viewer_seat == Some(self.seat);
         let hide_deck_meta = self.deck_is_private && !is_owner;
-        let audio_peer = peers.iter().find(|p| matches!(p.role, PeerRole::Player { seat: Some(s) } if s == self.seat && p.has_audio));
+        let audio_peer = peers.iter().rev().find(|p| matches!(p.role, PeerRole::Player { seat: Some(s) } if s == self.seat && p.has_audio));
         let phone_camera_connected = peers.iter().any(|p| matches!(p.role, PeerRole::Camera { seat } if seat == self.seat));
 
         let battlefield = self
@@ -969,12 +982,16 @@ impl Room {
     }
 
     pub fn is_expired(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.last_active) >= self.idle_ttl
+        now.saturating_duration_since(self.last_active) >= self.current_idle_ttl()
             || now.saturating_duration_since(self.created_at) >= ROOM_MAX_AGE
     }
 
+    fn current_idle_ttl(&self) -> Duration {
+        if self.peers.is_empty() { self.idle_ttl.min(EMPTY_ROOM_TTL) } else { self.idle_ttl }
+    }
+
     pub fn remaining_lifetime(&self, now: Instant) -> Duration {
-        let idle_rem = self.idle_ttl.saturating_sub(now.saturating_duration_since(self.last_active));
+        let idle_rem = self.current_idle_ttl().saturating_sub(now.saturating_duration_since(self.last_active));
         let age_rem = ROOM_MAX_AGE.saturating_sub(now.saturating_duration_since(self.created_at));
         idle_rem.min(age_rem)
     }
@@ -1055,6 +1072,13 @@ impl Room {
         if !self.seats.get(self.active_seat).is_some_and(|s| s.claimed) {
             self.active_seat = self.first_claimed_seat();
         }
+    }
+
+    /// The seat this account already holds, for a tab that lost its seat token.
+    pub fn seat_of_account(&self, user_id: &str) -> Option<usize> {
+        self.seats
+            .iter()
+            .position(|s| s.user_id.as_deref() == Some(user_id) && s.can_hold_player_seat(Some(user_id)))
     }
 
     pub fn can_claim_seat(&self, wanted: Option<usize>) -> bool {

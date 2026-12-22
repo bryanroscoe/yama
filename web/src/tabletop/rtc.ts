@@ -1,7 +1,10 @@
 // Peer-to-peer WebRTC media manager for Tabletop video mats and phone cameras.
 // Uses deterministic peer-id ordering + perfect negotiation rollback to stay glare-free.
 
-export type SendSignal = (msg: { type: "rtc_sdp"; to: string; description: RTCSessionDescriptionInit } | { type: "rtc_ice"; to: string; candidate: RTCIceCandidateInit }) => void;
+export type SendSignal = (msg: { type: "rtc_sdp"; to: string; description: RTCSessionDescriptionInit } | { type: "rtc_ice"; to: string; candidate: RTCIceCandidateInit[] }) => void;
+
+/** Candidates arrive in bursts; one message per burst keeps a full table inside the server's limits. */
+const ICE_BATCH_MS = 100;
 
 export interface RtcPeerHooks {
   onRemoteStream: (peerId: string, stream: MediaStream) => void;
@@ -16,6 +19,8 @@ interface ManagedPeer {
   settingRemote: boolean;
   remoteStream: MediaStream;
   pendingIce: RTCIceCandidateInit[];
+  outgoingIce: RTCIceCandidateInit[];
+  iceTimer: ReturnType<typeof setTimeout> | undefined;
   videoTransceiver: RTCRtpTransceiver | null;
   audioTransceiver: RTCRtpTransceiver | null;
 }
@@ -112,17 +117,19 @@ export class TabletopRtc {
     }
   }
 
-  async handleIce(fromPeerId: string, candidate: RTCIceCandidateInit) {
+  async handleIce(fromPeerId: string, candidates: RTCIceCandidateInit | RTCIceCandidateInit[]) {
     if (this.closed || !this.localPeerId || fromPeerId === this.localPeerId) return;
     const entry = this.ensurePeer(fromPeerId);
-    if (!entry.pc.remoteDescription) {
-      if (entry.pendingIce.length < 64) entry.pendingIce.push(candidate);
-      return;
-    }
-    try {
-      await entry.pc.addIceCandidate(candidate);
-    } catch {
-      // Ignore stale ICE from rolled-back offers.
+    for (const candidate of [candidates].flat()) {
+      if (!entry.pc.remoteDescription) {
+        if (entry.pendingIce.length < 64) entry.pendingIce.push(candidate);
+        continue;
+      }
+      try {
+        await entry.pc.addIceCandidate(candidate);
+      } catch {
+        // Ignore stale ICE from rolled-back offers.
+      }
     }
   }
 
@@ -148,6 +155,8 @@ export class TabletopRtc {
       settingRemote: false,
       remoteStream,
       pendingIce: [],
+      outgoingIce: [],
+      iceTimer: undefined,
       videoTransceiver: null,
       audioTransceiver: null,
     };
@@ -174,9 +183,17 @@ export class TabletopRtc {
     };
 
     pc.onicecandidate = (ev) => {
-      if (ev.candidate) {
-        this.sendSignal({ type: "rtc_ice", to: remoteId, candidate: ev.candidate.toJSON() });
-      }
+      if (!ev.candidate) return;
+      entry.outgoingIce.push(ev.candidate.toJSON());
+      entry.iceTimer ??= setTimeout(() => {
+        entry.iceTimer = undefined;
+        this.sendSignal({ type: "rtc_ice", to: remoteId, candidate: entry.outgoingIce.splice(0) });
+      }, ICE_BATCH_MS);
+    };
+
+    // Restarting raises negotiationneeded, which sends the new offer.
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "failed") pc.restartIce();
     };
 
     pc.onnegotiationneeded = () => {
@@ -233,9 +250,11 @@ export class TabletopRtc {
     const entry = this.peers.get(remoteId);
     if (!entry) return;
     this.peers.delete(remoteId);
+    clearTimeout(entry.iceTimer);
     try {
       entry.pc.ontrack = null;
       entry.pc.onicecandidate = null;
+      entry.pc.onconnectionstatechange = null;
       entry.pc.onnegotiationneeded = null;
       entry.pc.close();
     } catch {
