@@ -14,7 +14,7 @@ import { opIds, printingLabel } from "./collectionEdit";
 import { plural } from "@yama/core";
 import type { ScanCandidate } from "../scanner";
 import { addCard, deviceFlag, fixCard, newKey, removeCard, sameCard, setDeviceFlag, setPrinting, type ScanDraft, type ScannedPrinting } from "../decks/deckScan";
-import { checkBox, fixOps, printingShort, type BoxLine, type Op, type WrongPrinting } from "./boxCheck";
+import { checkBox, copyShort, fixOps, printingShort, type BoxLine, type Op, type WrongPrinting } from "./boxCheck";
 import "./printingFixes.css";
 
 /** Read printings, per device, on unless turned off: the same switch on every page that has it. */
@@ -41,7 +41,7 @@ export const refreshCollection = (qc: ReturnType<typeof useQueryClient>) =>
  */
 export function scannedPrinting(card: ScanCandidate): ScannedPrinting | undefined {
   if (!card.scryfall_id || !card.set || !card.number || card.byPrice || card.inferredPrinting) return undefined;
-  return { scryfall_id: card.scryfall_id, set: card.set, number: card.number, ...(card.finishes?.length ? { finishes: card.finishes } : {}) };
+  return { scryfall_id: card.scryfall_id, set: card.set, number: card.number, ...(card.finishes?.length ? { finishes: card.finishes } : {}), ...(card.lang ? { lang: card.lang } : {}) };
 }
 
 /**
@@ -118,7 +118,7 @@ export function PrintingChoice({ name, chosen, onPick }: { name: string; chosen:
               size="small"
               variant={p.scryfall_id === chosen ? "primary" : "quiet"}
               aria-pressed={p.scryfall_id === chosen}
-              onClick={() => onPick({ scryfall_id: p.scryfall_id, set: p.set_code, number: p.collector_number, ...(p.finishes.length ? { finishes: p.finishes } : {}) })}
+              onClick={() => onPick({ scryfall_id: p.scryfall_id, set: p.set_code, number: p.collector_number, ...(p.finishes.length ? { finishes: p.finishes } : {}), lang: p.lang })}
             >
               {printingLabel(p)}
               {p.released_at ? `, ${p.released_at.slice(0, 4)}` : ""}
@@ -145,7 +145,7 @@ export function ReadPrintingsSetting({ on, onChange, where }: { on: boolean; onC
 
 /** One wrong printing, in words. */
 function wrongText(name: string, w: WrongPrinting): string {
-  return `${name}: the card is ${printingShort(w.scanned)}; Yama has it here as ${printingShort(w.row)}${w.swap ? ` and ${printingShort(w.scanned)} in ${w.swap.from}` : ""}.`;
+  return `${name}: the card is ${printingShort(w.scanned)}; Yama has it here as ${copyShort(w.row)}${w.swap ? ` and ${copyShort(w.swap.row)} in ${w.swap.from}` : ""}.`;
 }
 
 /** The fix's button words. */
@@ -174,7 +174,7 @@ export function WrongPrintings({ lines, onFix, busy, heading = "Wrong printing i
           <li key={key}>
             <span>{wrongText(line.name, w)}</span>
             <ActionBar as="span">
-              <Button size="small" variant="outline" disabled={busy} onClick={() => onFix([w], w.swap ? `Swapped ${line.name}: ${printingShort(w.scanned)} is filed here now, ${printingShort(w.row)} in ${w.swap.from}.` : `${line.name} here is filed as ${printingShort(w.scanned)} now.`)}>
+              <Button size="small" variant="outline" disabled={busy} onClick={() => onFix([w], w.swap ? `Swapped ${line.name}: ${copyShort(w.swap.row)} is filed here now, ${copyShort(w.row)} in ${w.swap.from}.` : `${line.name} here is filed as ${printingShort(w.scanned)} now.`)}>
                 {fixLabel(w)}
               </Button>
               {w.swap && (

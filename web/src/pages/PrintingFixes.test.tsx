@@ -13,14 +13,14 @@ const containers: Container[] = [
 const C21: ScannedPrinting = { scryfall_id: "sol-c21", set: "c21", number: "263" };
 const CMM: ScannedPrinting = { scryfall_id: "sol-cmm", set: "cmm", number: "410" };
 const sol = (id: string, container: string, p: ScannedPrinting): Row => ({
-  id, name: "Sol Ring", qty: 1, container_id: container, container_kind: "box", proxy: false, scryfall_id: p.scryfall_id, set_code: p.set, collector_number: p.number, finish: "nonfoil",
+  id, name: "Sol Ring", qty: 1, container_id: container, container_kind: "box", proxy: false, scryfall_id: p.scryfall_id, set_code: p.set, collector_number: p.number, finish: "nonfoil", lang: "en",
 });
 
 describe("the printing a scan read", () => {
   const card = (extra: Partial<ScanCandidate>): ScanCandidate => ({ name: "Sol Ring", confidence: 1, method: "collector", ...extra });
 
   it("is the printing the scanner settled", () => {
-    expect(scannedPrinting(card({ scryfall_id: "sol-cmm", set: "cmm", number: "410", finishes: ["nonfoil", "foil"] }))).toEqual({ ...CMM, finishes: ["nonfoil", "foil"] });
+    expect(scannedPrinting(card({ scryfall_id: "sol-cmm", set: "cmm", number: "410", finishes: ["nonfoil", "foil"], lang: "en" }))).toEqual({ ...CMM, finishes: ["nonfoil", "foil"], lang: "en" });
   });
 
   it("is nothing for a card named only, filed as the dearest of printings alike, or an inferred proxy printing", () => {
@@ -49,5 +49,14 @@ describe("the wrong printings list", () => {
     expect(html).toContain("Just change it here");
     // The second copy: no other CMM copy filed elsewhere, so the copy here changes printing.
     expect(html).toContain("File as CMM #410");
+  });
+
+  it("says which copy to pull when the box has the same printing in foil or as a proxy", () => {
+    const html = renderToStaticMarkup(
+      <WrongPrintings lines={lines([{ ...sol("a", "big", C21), finish: "foil" }, { ...sol("c", "red", CMM), finish: "foil" }], CMM)} busy={false} onFix={() => undefined} />,
+    );
+    expect(html).toContain("Yama has it here as C21 #263 foil and CMM #410 foil in Bulk Red.");
+    const proxy = renderToStaticMarkup(<WrongPrintings lines={lines([{ ...sol("a", "big", C21), proxy: true }], CMM)} busy={false} onFix={() => undefined} />);
+    expect(proxy).toContain("Yama has it here as C21 #263 proxy.");
   });
 });

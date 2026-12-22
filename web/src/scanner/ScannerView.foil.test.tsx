@@ -167,17 +167,25 @@ const chip = () => document.querySelector(".scan-chip")?.textContent ?? "";
 const button = (name: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === name);
 const click = (el: Element) => act(async () => void (el as HTMLElement).click());
 
-function scan(o: { bySheen?: boolean; accepted: ScanCandidate[]; flipped: [ScanCandidate, string][]; rows?: Provisional[] }) {
+function scan(o: { bySheen?: boolean; auto?: boolean; accepted: ScanCandidate[]; flipped: [ScanCandidate, string][]; rows?: Provisional[]; corrected?: ScanCandidate[] }) {
   act(() =>
     root.render(
       <ScannerView
-        autoAdd
+        autoAdd={o.auto ?? true}
         foilBySheen={o.bySheen ?? true}
         onAccept={async (c) => {
           o.accepted.push(c);
           return true;
         }}
         onUndo={async () => undefined}
+        {...(o.corrected
+          ? {
+              onCorrect: async (_: ScanCandidate, to: ScanCandidate) => {
+                o.corrected!.push(to);
+                return "changed" as const;
+              },
+            }
+          : {})}
         {...(o.rows ? { onProvisional: (row: Provisional) => void o.rows!.push(row) } : {})}
         onFinish={async (c, to) => {
           o.flipped.push([c, to]);
@@ -284,6 +292,13 @@ describe("foil by its sheen", { timeout: 20_000 }, () => {
     await click(await until(() => button("+1 copy"), "+1 copy"));
     await until(() => (accepted.length === 2 ? true : null), "the second copy");
     expect(accepted[1]!.finish).toBe("nonfoil");
+    // Switched to Foil, the next copy is foil because the person said so: not "foil?".
+    await click(await until(() => button("Foil"), "Foil on the second copy"));
+    await until(() => button("Not foil"), "the second copy now foil");
+    await click(await until(() => button("+1 copy"), "+1 copy again"));
+    await until(() => (accepted.length === 3 ? true : null), "the third copy");
+    expect(accepted[2]!.finish).toBe("foil");
+    await until(() => (document.body.textContent?.includes("Added Arcane Signet (EOC 101), foil, $3.00") ? true : null), "foil, without a question mark");
   });
 
   it("identifies surge foil subtype internally and labels surge-capable printings as surge foil", async () => {
@@ -480,5 +495,55 @@ describe("the star on the collector line", { timeout: 20_000 }, () => {
     await until(() => (accepted.length === 1 ? true : null), "the tapped card filed");
     expect(accepted[0]!.finish).toBe("foil");
     expect(accepted[0]!.foil).toMatchObject({ line: "foil", sure: true });
+  });
+
+  it("keeps the star read when the printing it settled on is said to be wrong before filing", async () => {
+    cam.printings = 2;
+    cam.fullArt = true;
+    cam.line = "C 0101\nEOC * EN JANE DOE";
+    const accepted: ScanCandidate[] = [];
+    scan({ auto: false, accepted, flipped: [] });
+    await until(() => (document.body.textContent?.includes("Set EOC #101") ? true : null), "the printing its line names");
+    await click(await until(() => button("More"), "More"));
+    const wrong = await until(() => button("Wrong printing"), "Wrong printing");
+    // Its line isn't read again: the card has been put down.
+    cam.line = "";
+    await click(wrong);
+    await click(await until(() => [...document.querySelectorAll<HTMLElement>(".scan-printing")].find((b) => b.title.includes("#145")), "the other printing"));
+    await until(() => (accepted.length === 1 ? true : null), "the corrected card filed");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p2", finish: "foil" });
+  });
+
+  it("goes by a star read after Wrong printing over the dot read before it", async () => {
+    cam.printings = 2;
+    cam.line = "C 0101\nEOC • EN JANE DOE";
+    const accepted: ScanCandidate[] = [];
+    scan({ auto: false, accepted, flipped: [] });
+    await until(() => (document.body.textContent?.includes("Set EOC #101") ? true : null), "the printing its line names");
+    await click(await until(() => button("More"), "More"));
+    // The line misread: this is the other printing, a foil.
+    cam.line = "C 0145\nWOC * EN JANE DOE";
+    await click(await until(() => button("Wrong printing"), "Wrong printing"));
+    await until(() => (document.body.textContent?.includes("Set WOC #145") ? true : null), "the printing read again");
+    await click(await until(() => button("Add"), "Add"));
+    await until(() => (accepted.length === 1 ? true : null), "the card filed");
+    expect(accepted[0]).toMatchObject({ scryfall_id: "p2", finish: "foil" });
+  });
+
+  it("carries the person's Foil into Wrong printing after filing", async () => {
+    cam.printings = 2;
+    cam.line = "C 0101\nEOC • EN JANE DOE";
+    const accepted: ScanCandidate[] = [];
+    const corrected: ScanCandidate[] = [];
+    scan({ accepted, flipped: [], corrected });
+    await until(() => (accepted.length === 1 ? true : null), "the card filed");
+    expect(accepted[0]!.finish).toBe("nonfoil");
+    await click(await until(() => button("Foil"), "Foil"));
+    await until(() => (chip().includes("foil, $3.00") ? true : null), "now foil");
+    cam.line = "";
+    await click(await until(() => button("Wrong printing"), "Wrong printing"));
+    await click(await until(() => [...document.querySelectorAll<HTMLElement>(".scan-printing")].find((b) => b.title.includes("#145")), "the other printing"));
+    await until(() => (corrected.length === 1 ? true : null), "the correction");
+    expect(corrected[0]).toMatchObject({ scryfall_id: "p2", finish: "foil" });
   });
 });
