@@ -628,6 +628,17 @@ async fn a_second_writer_waits_for_the_lease() {
 }
 
 #[tokio::test]
+async fn a_writer_never_takes_a_lost_lease_back() {
+    let pool = crate::db::test_pool().await;
+    let writer = Writer::acquire(&pool).await.unwrap();
+    assert!(renew_lease(&pool, &writer.id).await.unwrap());
+    // It stalled past its lease; another process took it, published and released it.
+    sqlx::query("DELETE FROM price_meta WHERE key = 'writer'").execute(&pool).await.unwrap();
+    assert!(!renew_lease(&pool, &writer.id).await.unwrap());
+    assert!(writer.begin(&pool).await.is_err(), "what it worked out before is stale");
+}
+
+#[tokio::test]
 async fn nobody_else_commits_between_the_lease_check_and_the_writes() {
     // A file and two connections: the in-memory test pool has one, so it can't show this.
     let dir = tempfile::tempdir().unwrap();
