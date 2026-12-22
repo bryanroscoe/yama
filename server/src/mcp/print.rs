@@ -1320,16 +1320,25 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     {
         return Err(AppError::bad("print_outcome: good or reprint"));
     }
-    // The print noted on: the one named, else the project's newest (duplex test sheets aside).
+    let op = arg::opt_text(args, "op_id", 64)?;
+    if let Some(op) = op
+        && (op.len() < 8 || !op.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
+    {
+        return Err(AppError::bad("op_id: 8 to 64 letters, digits, - or _"));
+    }
+    let op_cut_id = op.map(|op| format!("mcp-{}", &crate::util::sha256_hex(&format!("{}\n{op}", user.id))[..32]));
+    // The print noted on: the one named, else the one this op_id's cut is already on (a retry, with
+    // another print made meanwhile), else the project's newest (duplex test sheets aside).
     let entry = if print_note.is_some() || print_outcome.is_some() || cut.is_some() {
         let wanted = arg::opt_text(args, "print", 64)?;
         let found: Option<(String, String, String)> = sqlx::query_as(
             "SELECT id, mode, printed_at FROM print_log WHERE owner_id = ?1 AND project_id = ?2 AND (?3 IS NULL OR id = ?3) AND (?3 IS NOT NULL OR mode != 'alignment')
-             ORDER BY printed_at DESC, id DESC LIMIT 1",
+             ORDER BY EXISTS (SELECT 1 FROM json_each(print_log.cuts) c WHERE json_extract(c.value, '$.id') = ?4) DESC, printed_at DESC, id DESC LIMIT 1",
         )
         .bind(&user.id)
         .bind(&id)
         .bind(wanted)
+        .bind(&op_cut_id)
         .fetch_optional(pool)
         .await?;
         Some(found.ok_or_else(|| match wanted {
@@ -1340,20 +1349,11 @@ pub(super) async fn update(c: Ctx<'_>, args: &Value) -> AppResult<String> {
         None
     };
     // The cut, checked now; a retry with the same op_id puts it in its own place.
-    let op = arg::opt_text(args, "op_id", 64)?;
-    if let Some(op) = op
-        && (op.len() < 8 || !op.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
-    {
-        return Err(AppError::bad("op_id: 8 to 64 letters, digits, - or _"));
-    }
     let cut = match cut {
         None => None,
         Some(c) => {
             let o = c.as_object().ok_or_else(|| AppError::bad("cut: an object"))?;
-            let cut_id = match op {
-                Some(op) => format!("mcp-{}", &crate::util::sha256_hex(&format!("{}\n{op}", user.id))[..32]),
-                None => uuid::Uuid::new_v4().simple().to_string(),
-            };
+            let cut_id = op_cut_id.unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
             let given = json!({
                 "id": cut_id, "result": o.get("result"), "material": o.get("material"), "depth": o.get("blade"), "force": o.get("force"),
                 "speed": o.get("speed"), "passes": o.get("passes"), "note": o.get("note"),
@@ -2231,11 +2231,21 @@ mod tests {
         let (err, said) = call(&app, &a_key, "update_print_project", cut.clone()).await;
         assert!(!err && said.contains("blade 4, force 25, speed 4, passes not noted; went through only in places"), "{said}");
         assert!(said.contains("print-new-0001"), "{said}");
-        call(&app, &a_key, "update_print_project", cut).await;
+        call(&app, &a_key, "update_print_project", cut.clone()).await;
         let (stored,): (String,) = sqlx::query_as("SELECT cuts FROM print_log WHERE id = 'print-new-0001'").fetch_one(&pool).await.unwrap();
         let cuts: Vec<Value> = serde_json::from_str(&stored).unwrap();
         assert_eq!(cuts.len(), 1, "{stored}");
         assert_eq!((cuts[0]["depth"].as_i64(), cuts[0]["passes"].as_i64(), cuts[0]["result"].as_str()), (Some(4), None, Some("partly")));
+        // Sent again after another PDF was made: still that one cut, on the print it was noted on.
+        sqlx::query("INSERT INTO print_log (id, owner_id, project_id, project_name, mode, printed_at) VALUES ('print-later-01', ?, 'proj-cut-0001', 'Cut test', 'duplex', '2026-12-09T10:00:00Z')")
+            .bind(&a)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let (err, said) = call(&app, &a_key, "update_print_project", cut).await;
+        assert!(!err && said.contains("print-new-0001"), "{said}");
+        let (later,): (String,) = sqlx::query_as("SELECT cuts FROM print_log WHERE id = 'print-later-01'").fetch_one(&pool).await.unwrap();
+        assert_eq!(later, "[]");
         // A second try on the older print, named, with the verdict and a note on it.
         let (err, said) = call(
             &app,

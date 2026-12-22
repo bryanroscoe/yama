@@ -39,7 +39,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::SqlitePool;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Card lines a project may hold.
 pub const MAX_CARDS: usize = 1000;
@@ -908,6 +908,37 @@ async fn record_batch_route(State(st): State<AppState>, CurrentUser(user): Curre
     Ok(Json(json!({"batch": receipt, "replayed": replayed})))
 }
 
+fn has_custom_face(card: &Value) -> bool {
+    card["front"]["src"] == "custom" || card["back"]["src"] == "custom"
+}
+
+/// Whether a line's word is the card's own: its catalog name or type, whole or one part's
+/// ("Delver of Secrets" of "Delver of Secrets // Insectile Aberration").
+fn is_catalogs(word: &str, catalog: &str) -> bool {
+    word.eq_ignore_ascii_case(catalog) || catalog.split(" // ").any(|part| word.eq_ignore_ascii_case(part))
+}
+
+/// A real card's own words, for a line whose saved ones may be its owner's.
+struct CatalogWords {
+    name: String,
+    type_line: String,
+    back_name: Option<String>,
+}
+
+/// The real card behind each line, by oracle id.
+async fn catalog_words(pool: &SqlitePool, doc: &Value) -> AppResult<HashMap<String, CatalogWords>> {
+    let ids: Vec<&str> = doc["cards"].as_array().into_iter().flatten().filter_map(|c| c["oracleId"].as_str()).collect();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(String, String, String, Option<String>)> =
+        sqlx::query_as("SELECT oracle_id, name, type_line, json_extract(faces, '$[1].name') FROM cards WHERE oracle_id IN (SELECT value FROM json_each(?))")
+            .bind(json!(ids).to_string())
+            .fetch_all(pool)
+            .await?;
+    Ok(rows.into_iter().map(|(id, name, type_line, back_name)| (id, CatalogWords { name, type_line, back_name })).collect())
+}
+
 /// A shared project as anyone may read it: names through the public text filter (links out of
 /// a public one), upload file names left out (they can say more than the owner meant), the
 /// owner by handle only. A private project, a disabled owner or an unknown token is a 404.
@@ -948,6 +979,7 @@ pub async fn shared(pool: &SqlitePool, token: &str) -> AppResult<Value> {
         }
         false
     };
+    let catalog = catalog_words(pool, &doc).await?;
     if let Some(cards) = doc["cards"].as_array_mut() {
         for c in cards {
             // Private reprint progress belongs only to the owner and never leaks on shared links.
@@ -957,12 +989,21 @@ pub async fn shared(pool: &SqlitePool, token: &str) -> AppResult<Value> {
                 o.remove("reprintPart");
                 o.remove("besideFace");
             }
-            // A card named after an uploaded file, or a standalone custom card with no official
-            // oracleId, may hold private text that should not leak through a shared project.
-            let has_custom = c["front"]["src"] == "custom" || c["back"]["src"] == "custom";
-            let private_line = c.get("nameFromFile").and_then(Value::as_bool) == Some(true)
-                || (has_custom && c.get("oracleId").and_then(Value::as_str).is_none());
-            if private_line {
+            // A card named after an uploaded file, or a custom card, may hold private text that
+            // should not leak through a shared project. A reskin's line carries the title and type
+            // its owner typed, and keeps them when another picture replaces the custom one. Words
+            // that aren't the real card's show as the real card's; naming none, as "Custom card".
+            if let Some(real) = c["oracleId"].as_str().and_then(|id| catalog.get(id)) {
+                if !c["name"].as_str().is_some_and(|n| is_catalogs(n, &real.name)) {
+                    c["name"] = json!(real.name);
+                }
+                if c["type"].as_str().is_some_and(|t| !is_catalogs(t, &real.type_line)) {
+                    c["type"] = json!(real.type_line);
+                }
+                if c["backName"].as_str().is_some_and(|n| !is_catalogs(n, &real.name)) {
+                    c["backName"] = json!(real.back_name);
+                }
+            } else if has_custom_face(c) || c["nameFromFile"] == true {
                 c["name"] = json!("Custom card");
                 if let Some(o) = c.as_object_mut() {
                     o.remove("backName");

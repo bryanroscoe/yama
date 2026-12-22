@@ -9,6 +9,7 @@ const mock = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), api: mock.api }));
 // Holo stamps are looked at on MPC Autofill's image service: here every picture has none.
 vi.mock("./stamps", () => ({ checkStamp: vi.fn(async () => false), knownStamp: () => undefined, useStamp: () => undefined }));
+import { cleanSettings } from "@yama/core/print";
 import { PrintBuilder } from "./PrintBuilder";
 import { PrintProjects } from "./PrintProjects";
 import { SharedPrint } from "./SharedPrint";
@@ -143,6 +144,33 @@ describe("the print builder", () => {
     expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(5);
   });
 
+  it("drops a custom card's private type line when its line is renamed, as the new name can be shared", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const custom = { id: "c", name: "Secret title", nameFromFile: true, type: "Private words", count: 1, front: { src: "custom", id: "custom-card-01", rev: 1 } };
+      const answer = mock.api.getMockImplementation()!;
+      mock.api.mockImplementation(async (path: string, init?: { method?: string }) =>
+        path === "/api/print/projects/p1" && !init?.method ? { ...project, doc: { ...doc, cards: [custom] } } : path.startsWith("/api/print/custom-cards") ? { cards: [], max: 1000 } : answer(path, init),
+      );
+      await show("/print/p1");
+      await settled(() => expect(host.querySelector(".pp-line-more")).not.toBeNull());
+      await act(async () => host.querySelector<HTMLElement>(".pp-line-more summary, .pp-line-more button")!.click());
+      const name = [...host.querySelectorAll<HTMLInputElement>(".pp-line-more input")].find((i) => i.value === "Secret title")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Dragon");
+        name.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      const put = () => mock.api.mock.calls.find(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT");
+      await settled(() => expect(put()).toBeDefined());
+      const line = put()![1].json.doc.cards[0];
+      expect(line.name).toBe("Dragon");
+      expect(line.type).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("starts afresh on another project", async () => {
     await show("/print/p1");
     await settled(() => expect(host.querySelector<HTMLInputElement>(".pp-name")?.value).toBe("Blue tricks"));
@@ -231,6 +259,8 @@ describe("the print builder", () => {
       await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/defaults" && i?.method === "PUT")).toBe(true));
       const put = mock.api.mock.calls.find(([p, i]) => p === "/api/print/defaults" && i?.method === "PUT")!;
       expect(put[1].json.settings.cardBack).toBe("magic");
+      // The profile this makes keeps double-faced cards as new projects have them.
+      expect(cleanSettings(put[1].json.settings)).toMatchObject({ dfcBacks: "both", dfcOwnSheet: true });
       await act(async () => vi.advanceTimersByTimeAsync(1500));
       await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")).toBe(true));
       const saved = mock.api.mock.calls.find(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")!;
