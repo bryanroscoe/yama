@@ -8,7 +8,8 @@
 // tests can verify synthetic rotated/shifted/noisy scans deterministically.
 import { grid, registrationMarks, type Grid, type Rect } from "./layout";
 import { activeRegistrationLength, SCM_BORDERLESS_INSET, SCM_INSET, SCM_SQUARE, scmFor } from "./silhouette";
-import type { BackFit, PrintSettings } from "./types";
+import type { BackFit } from "./shared/backFit";
+import type { PrintSettings } from "./types";
 
 /** Fastest scan resolution with sub-0.05 mm mark accuracy on a flatbed (1 px = 0.127 mm). */
 export const RECOMMENDED_SCAN_DPI = 200;
