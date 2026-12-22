@@ -107,7 +107,7 @@ Silhouette Card Maker layouts and template
 Print proxies' Silhouette Card Maker layouts (packages/core/src/print/silhouette.ts: the page
 turn, grid, spacing and registration marks for each paper and card size, from its
 assets/layouts.json and SPECIFICATION.md) and base Studio 5 template
-(packages/core/src/print/studio3Template.ts, from cutting_templates/letter-jumbo-v2.studio3) come
+(packages/core/src/print/shared/studio3Template.ts, from cutting_templates/letter-jumbo-v2.studio3) come
 from Silhouette Card Maker (https://github.com/Alan-Cha/silhouette-card-maker), under its MIT
 license:
 
