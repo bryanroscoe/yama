@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useParams } from "react-router";
 import { api, errorMessage, publicOrigin } from "../api";
 import { useMe } from "../auth";
+import { ask } from "../components/confirm";
 import {
   ActionBar,
   Button,
@@ -19,6 +20,7 @@ import { TabletopRtc } from "./rtc";
 import { SeatTile, type MatPingDot } from "./SeatTile";
 import {
   applyLibraryMutationToCache,
+  captureErrorText,
   emptyLibraryCache,
   formatDeckLoadNotice,
   issueLibraryRequest,
@@ -65,7 +67,8 @@ import {
 } from "./videoScan";
 import "./tabletop.css";
 
-export const MAX_ROOM_RECONNECT_ATTEMPTS = 3;
+/** About two minutes with the backoff below. */
+export const MAX_ROOM_RECONNECT_ATTEMPTS = 19;
 const SCANNING_PREVIEW_TEXT = "Looking at clicked card…";
 
 function formatLoadState(s: LoadState): string {
@@ -132,6 +135,8 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
   const [notice, setNotice] = useState(() =>
     navState?.initialNotice && (navState.noticeAccountId ?? null) === accountId ? navState.initialNotice : "",
   );
+  // The notice that is good news, so it isn't announced as an error.
+  const [loadedNotice, setLoadedNotice] = useState("");
 
   const [inviteOpen, setInviteOpen] = useState(false);
   const [phoneQrOpen, setPhoneQrOpen] = useState(false);
@@ -870,7 +875,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
       await syncLocalMedia({ videoChanged: true });
     } catch (e) {
       if (mountedRef.current && videoGenRef.current === gen && mySeatRef.current !== null) {
-        setNotice(errorMessage(e));
+        setNotice(captureErrorText(e, "camera"));
       }
     }
   }, [bumpSeatSourceEpoch, syncLocalMedia]);
@@ -903,7 +908,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
       await syncLocalMedia({ videoChanged: false });
     } catch (e) {
       if (mountedRef.current && audioGenRef.current === gen && mySeatRef.current !== null) {
-        setNotice(errorMessage(e));
+        setNotice(captureErrorText(e, "microphone"));
       }
     }
   }, [syncLocalMedia]);
@@ -1104,7 +1109,9 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
       },
     });
     invalidateLibraryView({ type: "reset" });
-    setNotice(formatDeckLoadNotice(res.deck_name, res.unknown));
+    const text = formatDeckLoadNotice(res.deck_name, res.unknown);
+    setNotice(text);
+    if (!res.unknown?.length) setLoadedNotice(text);
     return res;
   }
 
@@ -1147,6 +1154,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
   const origin = publicOrigin();
   const inviteUrl = roomInviteUrl(origin, id, shareKey);
   const mySeatView = mySeat !== null ? room.seats[mySeat] ?? null : null;
+  const watching = room.peers.filter((p) => p.kind === "player" && p.seat === null).length;
   const phoneCamUrl = mySeat !== null && camToken ? phoneCameraUrl(origin, id, mySeat, camToken, shareKey) : "";
 
   const activeSeatObj = zoneDialog ? room.seats[zoneDialog.seat] : null;
@@ -1170,6 +1178,8 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
           <StatusPill tone={wsStatus === "live" ? "good" : "warn"}>
             Turn {room.turn}, {room.format}
           </StatusPill>
+          {wsStatus === "reconnecting" && <StatusPill tone="warn">Reconnecting…</StatusPill>}
+          {watching > 0 && <StatusPill tone="neutral">Watching: {watching}</StatusPill>}
           {mySeatView && (
             <Button size="small" onClick={() => sendWs({ type: "pass_turn" })}>Pass turn</Button>
           )}
@@ -1206,7 +1216,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
 
       {notice && (
         <div className="tt-room-notice">
-          <ErrorText error={notice} />
+          {notice === loadedNotice ? <p className="small" role="status">{notice}</p> : <ErrorText error={notice} />}
         </div>
       )}
 
@@ -1453,6 +1463,7 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
             searchResults={searchResults}
             searching={searching}
             mySeat={mySeat}
+            pinnedLabels={mySeatView?.markers}
             onSearchQueryChange={setSearchQuery}
             onSearchSubmit={() => void runTextSearch()}
             onPickCard={(resolved) =>
@@ -1610,26 +1621,34 @@ function TabletopRoomSession({ accountId }: { accountId: string | null }) {
         />
       )}
 
-      <SettingsDialog
-        open={settingsOpen}
-        room={room}
-        mySeat={mySeatView}
-        onAddSeat={() => sendWs({ type: "add_seat" })}
-        onRenameSeat={(name) => sendWs({ type: "set_name", name })}
-        onResetGame={(life) => {
-          if (sendWs({ type: "reset_game", starting_life: life })) {
-            invalidateLibraryView({ type: "reset" });
-          }
-        }}
-        onLeaveSeat={() => {
-          pendingLeaveSeatRef.current = true;
-          stopAllLocalMedia();
-          clearPrivateSeatState();
-          sendWs({ type: "leave_seat" });
-        }}
-        onSaveFinishedGame={null}
-        onClose={() => setSettingsOpen(false)}
-      />
+      {settingsOpen && (
+        <SettingsDialog
+          open
+          room={room}
+          mySeat={mySeatView}
+          onAddSeat={() => sendWs({ type: "add_seat" })}
+          onRenameSeat={(name) => sendWs({ type: "set_name", name })}
+          onResetGame={async (life) => {
+            const sure = await ask({
+              title: "Reset the game for everyone?",
+              body: "Life, counters, labels and every digital board start over.",
+              confirm: "Reset game",
+              danger: true,
+            });
+            if (sure && sendWs({ type: "reset_game", starting_life: life })) {
+              invalidateLibraryView({ type: "reset" });
+            }
+          }}
+          onLeaveSeat={() => {
+            pendingLeaveSeatRef.current = true;
+            stopAllLocalMedia();
+            clearPrivateSeatState();
+            sendWs({ type: "leave_seat" });
+          }}
+          onSaveFinishedGame={null}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
     </div>
   );
 }

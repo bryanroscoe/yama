@@ -196,7 +196,7 @@ export function TabletopHome() {
 
           <div className="tt-stack">
             <span className="small dim" id="tt-deck-src-label">
-              Deck (optional — helps click-to-identify tell printings apart without showing unplayed cards)
+              Deck (optional — helps click-to-identify pick the right card on your own mat)
             </span>
             <Segmented
               labelledBy="tt-deck-src-label"

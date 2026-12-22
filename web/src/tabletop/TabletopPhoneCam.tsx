@@ -4,13 +4,14 @@ import { api, errorMessage } from "../api";
 import { ActionBar, Button, ButtonLink, ErrorText, StatusPill } from "../components/ui";
 import { useScreenAwake } from "../table/wakeLock";
 import { TabletopRtc } from "./rtc";
-import { parseHashParams, tabletopWsUrl } from "./session";
+import { captureErrorText, parseHashParams, tabletopWsUrl } from "./session";
 import type { RoomView, ServerWsMsg } from "./types";
 import { createRoomRecognizerLoader, identifyVideoClick } from "./videoScan";
 import "./tabletop.css";
 
 const DEFAULT_ICE: RTCIceServer[] = [{ urls: "stun:stun.l.google.com:19302" }];
-export const MAX_CAM_RECONNECT_ATTEMPTS = 3;
+/** About two minutes with the backoff below. */
+export const MAX_CAM_RECONNECT_ATTEMPTS = 19;
 
 export function TabletopPhoneCam() {
   const { id = "" } = useParams();
@@ -137,7 +138,7 @@ export function TabletopPhoneCam() {
     } catch (e) {
       if (!mountedRef.current || camGenRef.current !== gen) return;
       setCamActive(false);
-      setError(errorMessage(e));
+      setError(captureErrorText(e, "camera"));
     }
   }, []);
 

@@ -1,5 +1,5 @@
 // URL hash, invite parsing, library cache updates, and per-tab credential persistence for Tabletop rooms.
-import { API_BASE } from "../api";
+import { API_BASE, errorMessage } from "../api";
 import { isNative } from "../native";
 import type { CardInstance, ZoneName } from "./types";
 
@@ -174,6 +174,14 @@ export function terminalWsCloseError(code: number, reason?: string): string | nu
       : "This Tabletop room has ended.";
   }
   return null;
+}
+
+/** A refused camera or microphone says how to fix it, not the browser's "Permission denied". */
+export function captureErrorText(e: unknown, device: "camera" | "microphone"): string {
+  const refused = e instanceof Error && (e.name === "NotAllowedError" || e.name === "SecurityError");
+  return refused
+    ? `Yama can't use the ${device}. Allow it for this site in your browser's settings, then try again.`
+    : errorMessage(e);
 }
 
 export interface LibraryRevTag {

@@ -1,4 +1,3 @@
-import { useState } from "react";
 import {
   ActionBar,
   Button,
@@ -10,7 +9,7 @@ import {
   StatusPill,
   ZoomableCard,
 } from "../components/ui";
-import type { CardRuling, CardSnap, ResolvedCard, SpotlightEntry } from "./types";
+import type { CardRuling, CardSnap, MatMarker, ResolvedCard, SpotlightEntry } from "./types";
 import type { SpotlightVideoSource } from "./videoScan";
 
 export interface ActiveInspection {
@@ -34,6 +33,7 @@ export function CardReader({
   searchResults,
   searching,
   mySeat,
+  pinnedLabels = [],
   onSearchQueryChange,
   onSearchSubmit,
   onPickCard,
@@ -50,6 +50,7 @@ export function CardReader({
   searchResults: ResolvedCard[];
   searching: boolean;
   mySeat: number | null;
+  pinnedLabels?: readonly MatMarker[];
   onSearchQueryChange: (q: string) => void;
   onSearchSubmit: () => void;
   onPickCard: (resolved: ResolvedCard) => void;
@@ -62,7 +63,6 @@ export function CardReader({
   ) => void;
   onPlaceMarker: (card: CardSnap) => void;
 }) {
-  const [markerMode, setMarkerMode] = useState(false);
   const histSpot = spotlightHistory[0];
   const shownCard = inspection?.card ?? histSpot?.card ?? null;
   const shownRulings = inspection?.card ? inspection.rulings : histSpot?.rulings;
@@ -183,12 +183,9 @@ export function CardReader({
               {mySeat !== null && (
                 <Button
                   size="small"
-                  onClick={() => {
-                    onPlaceMarker(shownCard);
-                    setMarkerMode(true);
-                  }}
+                  onClick={() => onPlaceMarker(shownCard)}
                 >
-                  {markerMode ? "Added label" : "Pin to my mat"}
+                  {pinnedLabels.some((m) => m.oracle_id === shownCard.oracle_id) ? "Added label" : "Pin to my mat"}
                 </Button>
               )}
             </ActionBar>
