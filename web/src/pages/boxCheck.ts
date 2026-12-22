@@ -341,11 +341,13 @@ export const copyShort = (r: Pick<Row, "name" | "printed_name" | "set_code" | "c
  * so beside its own place, with how many when they aren't all like it.
  */
 export function missingPlaces(line: Pick<BoxLine, "missing" | "missingRows">, placeOf: (r: Row) => string): string {
-  const places = line.missingRows.map(({ row, take }) => {
-    if (!printedAs(row)) return placeOf(row);
-    return `${take < line.missing ? `${take} ` : ""}printed as ${copyShort(row)} in ${placeOf(row)}`;
-  });
-  return [...new Set(places)].join(", ");
+  const places = new Map<string, { copies: number; renamed: boolean }>();
+  for (const { row, take } of line.missingRows) {
+    const renamed = printedAs(row) != null;
+    const place = renamed ? `printed as ${copyShort(row)} in ${placeOf(row)}` : placeOf(row);
+    places.set(place, { copies: (places.get(place)?.copies ?? 0) + take, renamed });
+  }
+  return [...places].map(([place, { copies, renamed }]) => (renamed && copies < line.missing ? `${copies} ${place}` : place)).join(", ");
 }
 
 /** The name printed on a scanned card, when it's another and Yama has a copy of that printing. */

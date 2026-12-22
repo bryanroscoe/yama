@@ -38,6 +38,9 @@ describe("a copy printed under another name", () => {
     const missing = (...rows: Row[]) => missingPlaces(checkBox("big", true, [], rows, containers).lines[0]!, placeOf);
     expect(missing(row(kira.name, 1, "big", { ...kira, finish: "foil" }))).toBe("printed as Intendant Kira Nerys SLD #1900 foil in Big box");
     expect(missing(row(kira.name, 1, "bb", kira), row(driv.name, 2, "big", driv))).toBe("Big box, 1 printed as Intendant Kira Nerys SLD #1900 in Bulk Basic");
+    // Two rows of the same printing in one place (say, in different condition) are one count.
+    expect(missing(row(kira.name, 1, "big", kira), row(kira.name, 1, "big", kira))).toBe("printed as Intendant Kira Nerys SLD #1900 in Big box");
+    expect(missing(row(kira.name, 1, "bb", kira), row(kira.name, 1, "bb", kira), row(driv.name, 3, "big", driv))).toBe("Big box, 2 printed as Intendant Kira Nerys SLD #1900 in Bulk Basic");
     expect(missing(row(driv.name, 2, "big", driv), row(driv.name, 1, "big", { ...driv, printed_name: driv.name }))).toBe("Big box");
   });
 
