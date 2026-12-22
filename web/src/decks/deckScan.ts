@@ -12,6 +12,8 @@ export interface ScannedPrinting {
   number: string;
   /** The finishes it comes in, so a copy changed to it keeps a finish it has. */
   finishes?: string[];
+  /** The language it's printed in, so a copy changed to it is recorded in it. */
+  lang?: string;
 }
 
 /** One physical card scanned (or typed). */
