@@ -40,7 +40,8 @@ import { MythicSend, MythicSendButton } from "../bridges/mythic/MythicDeck";
 import { copiesWhere } from "../decks/checkTargets";
 import { groupConfigurations } from "../decks/configurations";
 import { arrangeDecks, folderOf, foldersOf, isFiltered, readFilter, SORTS, writeFilter, type DeckFilter } from "../decks/deckIndex";
-import { usePreconRates, type PreconRate } from "../decks/preconRates";
+import { sortRate, usePreconRates, type PreconRate } from "../decks/preconRates";
+import { confidenceMark } from "../lab/logic";
 import { CLEARED, DeckIndexTools } from "../decks/DeckIndexTools";
 import { DeckSettings } from "../decks/DeckSettings";
 import { DeckAbout, EditDescription } from "../decks/DeckDescription";
@@ -147,7 +148,7 @@ export function DecksPage() {
   const byPrecon = filter.sort === "precon";
   const rates = usePreconRates(byPrecon);
   const rateOf = (d: Pick<DeckSummary, "precon_id">): PreconRate | null => (d.precon_id ? rates.get(d.precon_id) ?? null : null);
-  const shown = useMemo(() => arrangeDecks(groups, filter, (d) => (d.precon_id ? rates.get(d.precon_id)?.rate ?? null : null)), [groups, filter, rates]);
+  const shown = useMemo(() => arrangeDecks(groups, filter, (d) => (d.precon_id ? sortRate(rates.get(d.precon_id)) : null)), [groups, filter, rates]);
   // Offered once a deck reads as started from a precon (or while the address asks for it).
   const sorts = useMemo(() => SORTS.filter((s) => s.value !== "precon" || byPrecon || mains.some((d) => d.precon_id)), [mains, byPrecon]);
   const { collects } = useCollects(!!decks.data?.some((d) => (d.owned ?? 0) + (d.proxies ?? 0) > 0));
@@ -199,7 +200,7 @@ export function DecksPage() {
       {byPrecon && shown.length > 0 && (
         <p className="small dim deck-tiles-note">
           By the model win rate of the stock precon each deck was started from, as the Precons table rates it, not of your own list. Decks not started from a rated
-          precon are last.
+          precon, or from one the simulator can't judge, are last.
         </p>
       )}
       {groups.length > 0 && shown.length === 0 && (
@@ -257,6 +258,7 @@ function DeckTile({ d, folder = null, collects, precon = null }: { d: DeckSummar
           {precon && (
             <span className="deck-precon-rate" title={`${precon.name}, stock list: ${pct(precon.rate, 1)} model win rate in 4-player pods, ${plural(precon.games, "simulated game")}`}>
               Precon {pct(precon.rate, 1)}
+              {confidenceMark(precon.confidence) && `, ${confidenceMark(precon.confidence)}`}
             </span>
           )}
           {folder && <span className="deck-folder">In {folder}</span>}

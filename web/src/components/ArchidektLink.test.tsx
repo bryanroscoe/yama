@@ -77,4 +77,31 @@ describe("Archidekt link", () => {
     expect(document.querySelector('input[name="archidekt-password"]')).not.toBeNull();
     expect(vi.mocked(api).mock.calls.map(([p]) => p)).toEqual(["/api/archidekt"]);
   });
+
+  it("says why it asks again when the Archidekt sign-in has expired", async () => {
+    let username: string | null = "bryan";
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path === "/api/archidekt") return { available: true, username };
+      username = null;
+      throw new Error("Sign in to Archidekt again: Yama's sign-in there has expired.");
+    });
+    render();
+    await flush();
+    expect(document.querySelector('input[name="archidekt-login"]')).not.toBeNull();
+    expect(document.body.textContent).toContain("Yama's sign-in there has expired.");
+  });
+
+  it("shows a failed disconnect", async () => {
+    vi.mocked(api).mockImplementation(async (path: string) => {
+      if (path === "/api/archidekt") return { available: true, username: "bryan" };
+      if (path === "/api/archidekt/account") throw new Error("The server is busy.");
+      return { url: "https://archidekt.com/decks/5001", result: "unchanged", missing: [] };
+    });
+    render();
+    await flush();
+    const button = [...document.querySelectorAll("button")].find((b) => b.textContent === "Disconnect")!;
+    act(() => button.click());
+    await flush();
+    expect(document.body.textContent).toContain("The server is busy.");
+  });
 });

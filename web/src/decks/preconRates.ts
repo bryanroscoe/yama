@@ -3,8 +3,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { api } from "../api";
-import type { PreconList } from "../lab/api";
-import { preconKey } from "../lab/logic";
+import type { Confidence, PreconList } from "../lab/api";
+import { cantJudge, preconKey } from "../lab/logic";
 
 export interface PreconRate {
   /** The precon's name, as the Precons table shows it. */
@@ -12,6 +12,7 @@ export interface PreconRate {
   /** The model's chance of winning a 4-player pod of the run's field. */
   rate: number;
   games: number;
+  confidence: Confidence | null;
 }
 
 /** Each rated precon's model win rate, by the id its list is filed under (what a deck's
@@ -23,9 +24,15 @@ export function preconRates(list: PreconList | undefined): Map<string, PreconRat
     if (rate == null) continue;
     const key = preconKey(p);
     if (out.has(key) && p.id !== key) continue;
-    out.set(key, { name: p.name, rate, games: p.rating!.games });
+    out.set(key, { name: p.name, rate, games: p.rating!.games, confidence: p.rating!.confidence ?? null });
   }
   return out;
+}
+
+/** What the sort reads: null for a precon the simulator can't judge, so it comes after the ones it
+ *  can, as in the Precons table. */
+export function sortRate(r: PreconRate | null | undefined): number | null {
+  return r && !cantJudge(r.confidence) ? r.rate : null;
 }
 
 /** The rates, read (the Precons page's own query, so either page fills the other's) only when
