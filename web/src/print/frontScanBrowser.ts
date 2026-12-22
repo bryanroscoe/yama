@@ -4,6 +4,7 @@
 import {
   analyzeFrontScan,
   readImageDpi,
+  type CornerId,
   type FrontScanBaseline,
   type FrontScanResult,
   type GrayScan,
@@ -105,7 +106,7 @@ export async function loadFrontScanFile(file: File): Promise<LoadedFrontScan> {
 export function runFrontScanAnalysis(
   loaded: LoadedFrontScan,
   settings: PrintSettings,
-  opts: { manualDpi?: number | null; baseline?: FrontScanBaseline | null; flip180?: boolean } = {},
+  opts: { manualDpi?: number | null; baseline?: FrontScanBaseline | null; flip180?: boolean; corner?: CornerId | null } = {},
 ): FrontScanResult | string {
   return analyzeFrontScan(loaded.scan, settings, {
     fileDpi: loaded.rawFileDpi,
@@ -114,6 +115,7 @@ export function runFrontScanAnalysis(
     origHeight: loaded.origHeight,
     baseline: opts.baseline,
     flip180: opts.flip180,
+    corner: opts.corner,
   });
 }
 
@@ -147,8 +149,8 @@ export function drawScanOverlay(target: HTMLCanvasElement, loaded: LoadedFrontSc
   }
   ctx.drawImage(src, 0, 0, src.width * s, src.height * s);
 
-  // Draw paper rectangle (dashed cyan) in scan pixel space when the scan was larger than the paper.
-  if (result.oversizedScan) {
+  // Draw paper rectangle (dashed cyan) in scan pixel space when the scan isn't the paper's size.
+  if (result.oversizedScan || result.looseOrigin) {
     const r = result.paperRectPx;
     ctx.strokeStyle = "#38bdf8";
     ctx.lineWidth = 1.5;
@@ -187,6 +189,28 @@ export function drawScanOverlay(target: HTMLCanvasElement, loaded: LoadedFrontSc
   ctx.restore();
 }
 
+const CORNER_KEY = "yama:print:scan-corner:v1";
+const isCorner = (v: unknown): v is CornerId => v === "tl" || v === "tr" || v === "bl" || v === "br";
+
+/** The scan corner sheets are pushed into: the scanner's, so one for the browser, not a profile's. */
+export function loadScanCorner(): CornerId | null {
+  try {
+    const v = localStorage.getItem(CORNER_KEY);
+    return isCorner(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveScanCorner(corner: CornerId | null): void {
+  try {
+    if (corner) localStorage.setItem(CORNER_KEY, corner);
+    else localStorage.removeItem(CORNER_KEY);
+  } catch {
+    // Private mode / quota exceeded: the choice lasts until the page closes.
+  }
+}
+
 const BASELINE_PREFIX = "yama:print:front-baseline:v1:";
 
 /** Storage key scoped to both profile (if any) and physical page/registration layout so mismatched baselines never apply. */
@@ -210,6 +234,7 @@ export function loadFrontBaseline(s: PrintSettings, profileId: string | null): F
       date: o.date,
       dpi: typeof o.dpi === "number" && Number.isFinite(o.dpi) ? o.dpi : 200,
       ...(rot90 !== undefined ? { rot90 } : {}),
+      ...(isCorner(o.corner) ? { corner: o.corner } : {}),
     };
   } catch {
     return null;

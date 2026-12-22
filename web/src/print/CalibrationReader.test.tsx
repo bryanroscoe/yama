@@ -327,4 +327,38 @@ describe("reading the calibration sheet", () => {
     expect(onRecord).toHaveBeenCalledTimes(1);
     expect(onRecord.mock.calls[0]![0]!.paper).toBe("Koala DS Matte 250g");
   });
+
+  it("averages only the sheets fed as the settings feed, and says when none were", async () => {
+    const sheet = (id: string, y: number, fed?: CalibrationRecord["fed"]): CalibrationRecord => ({
+      id,
+      date: "2026-12-22",
+      ...(fed ? { fed } : {}),
+      printedWith: { backRotate: 0, backOffsetX: 0, backOffsetY: 0, corrected: true },
+      readings: {},
+      says: { backRotate: 0, backOffsetX: 0, backOffsetY: y },
+      spread: 0.05,
+    });
+    const records = [sheet("old", -1), sheet("same", 0.4, { flip: "hand-same", landscape: false }), sheet("wide", 3, { flip: "hand-same", landscape: true })];
+    const uses = () => [...host.querySelectorAll<HTMLInputElement>('input[aria-label$="in the average"]')].map((b) => [b.checked, b.disabled]);
+    const onApply = vi.fn();
+    await show(<CalibrationReader onToggle={() => {}} settings={settings({ flip: "hand-same", backOffsetY: -0.9 })} onApply={onApply} log={{ profile: "Epson", records }} />);
+    expect(uses()).toEqual([[false, true], [true, false], [false, true]]);
+    expect(result()).toContain("One sheet says")
+    expect(result()).toContain("down +0.40");
+    expect(host.textContent).toContain("Not recorded");
+    expect(host.textContent).not.toContain("Every logged sheet was fed another way");
+
+    await show(<CalibrationReader onToggle={() => {}} settings={settings({ flip: "hand-same", backOffsetY: -0.9 })} onApply={onApply} log={{ profile: "Epson", records: [records[0]!] }} />);
+    expect(host.textContent).toContain("Every logged sheet was fed another way");
+    expect(host.textContent).toContain("No sheet fed this way yet.");
+    await press("Set the corrections to 0");
+    expect(onApply).toHaveBeenCalledWith({ backRotate: 0, backOffsetX: 0, backOffsetY: 0 });
+  });
+
+  it("clears the readings when the way the sheet is turned changes", async () => {
+    await show(<CalibrationReader onToggle={() => {}} settings={settings()} onApply={() => {}} />);
+    await type(1, "top", "R 0.5");
+    await show(<CalibrationReader onToggle={() => {}} settings={settings({ flip: "hand-same" })} onApply={() => {}} />);
+    expect(box(1, "top")!.value).toBe("");
+  });
 });

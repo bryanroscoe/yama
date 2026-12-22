@@ -1321,11 +1321,12 @@
             "type": "boolean"
           },
           "flip": {
-            "description": "How backs turn over.",
+            "description": "How backs turn over; by hand, the other or same end first.",
             "enum": [
               "long",
               "short",
-              "hand"
+              "hand",
+              "hand-same"
             ],
             "type": "string"
           },
@@ -1426,6 +1427,29 @@
                 "maxLength": 300,
                 "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
                 "type": "string"
+              },
+              "fed": {
+                "additionalProperties": false,
+                "description": "How it was turned over; only sheets fed as the profile feeds are averaged.",
+                "properties": {
+                  "flip": {
+                    "enum": [
+                      "long",
+                      "short",
+                      "hand",
+                      "hand-same"
+                    ],
+                    "type": "string"
+                  },
+                  "landscape": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "flip",
+                  "landscape"
+                ],
+                "type": "object"
               },
               "note": {
                 "maxLength": 500,

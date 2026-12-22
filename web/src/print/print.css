@@ -680,6 +680,11 @@ button.pp-zoom-button.quiet.is-small {
   font-variant-numeric: tabular-nums;
 }
 
+/* Scrolls sideways in the layout panel instead of breaking words letter by letter. */
+.pp-cal-log table {
+  min-width: 32rem;
+}
+
 .pp-slot-grid {
   display: grid;
   gap: 2px var(--s-2);

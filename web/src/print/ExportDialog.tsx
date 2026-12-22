@@ -46,6 +46,7 @@ import {
   backsTurned,
   upscaleFor,
   UPSCALE_WORDS,
+  turnedByHand,
   type BackFit,
   type ImageRef,
   type PrintCard,
@@ -863,9 +864,9 @@ export function ExportDialog({
           <p>The PDF is made in this browser: Yama fetches each picture from MPC Autofill or Scryfall, adds the bleed and puts the pages together.</p>
           {mode === "duplex" && (
             <p>
-              {s.flip === "hand" ? (
+              {turnedByHand(s) ? (
                 <>
-                  Each sheet's fronts, then its backs, mirrored to land behind them when you turn the sheet over by hand and put the other end into the printer first
+                  Each sheet's fronts, then its backs, mirrored to land behind them when you turn the sheet over by hand and put the {s.flip === "hand-same" ? "same" : "other"} end into the printer first
                   {backsTurned(g) ? " (on this sheet, upside down too, so they come out upright once a card is turned over)" : ""}. Don't use the printer's duplex.
                 </>
               ) : (
@@ -880,7 +881,7 @@ export function ExportDialog({
           {mode === "backs" && (
             <p>
               The backs alone, mirrored{backsTurned(g) ? " and upside down" : ""}, to print on the other side of sheets you've already printed:{" "}
-              {s.flip === "hand" ? "turn each sheet over and put the other end into the printer first." : `put them back turned over their ${s.flip} edge.`}
+              {turnedByHand(s) ? `turn each sheet over and put the ${s.flip === "hand-same" ? "same" : "other"} end into the printer first.` : `put them back turned over their ${s.flip} edge.`}
             </p>
           )}
         </HelpPopover>
@@ -951,7 +952,7 @@ export function ExportDialog({
                 outside the deck in a clear sleeve (or choose <b>Two-sided only (1 card)</b> to flip inside an opaque sleeve). Keep <b>Put double-faced cards on their own sheets</b>{" "}
                 checked so two-sided cards stay on separate final sheet(s).
               </li>
-              {s.flip === "hand" ? (
+              {turnedByHand(s) ? (
                 <>
                   <li>
                     Print <b>Fronts</b> first (every card's front face, including two-sided cards).
@@ -1246,15 +1247,14 @@ export function ExportDialog({
             Print one sheet first. With backs, test feed direction on plain paper, then print the calibration sheet on the <b>same card stock</b> you print cards on (plain paper
             and heavy stock feed differently), hold it to a bright light or phone flashlight, and type its readings in Layout, Backs.
           </li>
-          {s.flip === "hand" ? (
+          {turnedByHand(s) ? (
             <li>
-              Turning the sheet by hand: print the fronts, turn the sheet over and put the other end into the printer first, then print the backs. Try it first with the
+              Turning the sheet by hand: print the fronts, turn the sheet over and put the {s.flip === "hand-same" ? "same" : "other"} end into the printer first, then print the backs. Try it first with the
               calibration sheet on plain paper.
             </li>
           ) : (
             <li>
-              No duplex printer? Choose By hand under Layout, Backs, or print the fronts, let them dry, then put the sheets back turned over their {s.flip} edge and print the
-              backs only{s.flip === "long" ? " (on a printer that takes paper short edge first, the same edge goes in first again)" : ""}. Try it first with the calibration sheet
+              No duplex printer? Choose By hand, {s.flip === "long" ? "same" : "other"} end first under Layout, Backs. Try it first with the calibration sheet
               on plain paper, marking which edge went in first and which side printed.
             </li>
           )}

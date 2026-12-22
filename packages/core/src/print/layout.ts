@@ -64,9 +64,9 @@ export function grid(s: PrintSettings): Grid {
   const gridW = cols * cellW + Math.max(0, cols - 1) * s.gapX;
   const gridH = rows * cellH + Math.max(0, rows - 1) * s.gapY;
   const usable = cols * rows - s.skip.filter((i) => i < cols * rows).length;
-  // A duplex printer turning the sheet on its long edge mirrors a portrait page side to side.
+  // Turned on its long edge (the same short end first again), a portrait page mirrors side to side.
   const portrait = pageW <= pageH;
-  const mirrorColumns = (s.flip === "long") === portrait;
+  const mirrorColumns = sameEndFirst(s) === portrait;
   // Where the cards' cuts fall once the grid is moved, on the front and (mirrored, then moved by
   // the back offset) on the back: a card's face must stay on the paper; its bleed may run off.
   const x0 = (pageW - gridW) / 2 + s.offsetX;
@@ -381,14 +381,23 @@ export function guideLines(g: Grid, s: PrintSettings, slots: number[], side: "fr
   );
 }
 
+/** Whether the sheet is turned over by hand, not by a duplex printer. */
+export const turnedByHand = (s: Pick<PrintSettings, "flip">) => s.flip === "hand" || s.flip === "hand-same";
+
+/** The edge a duplex printer turns the sheet on, for the PDF's print dialog; none when it is turned by hand. */
+export const duplexEdge = (s: Pick<PrintSettings, "flip">) => (s.flip === "long" || s.flip === "short" ? s.flip : undefined);
+
+/** Whether the short end that went in first for the fronts goes in first again for the backs. */
+export const sameEndFirst = (s: Pick<PrintSettings, "flip">) => s.flip === "long" || s.flip === "hand-same";
+
 /** Whether a sheet turned over by hand prints its pages turned to portrait: a landscape layout, as the paper goes in short edge first. */
-export const turnedToPortrait = (g: Pick<Grid, "pageW" | "pageH">, s: Pick<PrintSettings, "flip">) => s.flip === "hand" && g.pageW > g.pageH;
+export const turnedToPortrait = (g: Pick<Grid, "pageW" | "pageH">, s: Pick<PrintSettings, "flip">) => turnedByHand(s) && g.pageW > g.pageH;
 
 /** The note on a front turned over by hand, after which page its backs are ("PAGE 2: ..."). */
 export const HAND_NOTE = "TURN THE SHEET OVER, PUT THIS END INTO THE PRINTER FIRST";
 
 /** How a front whose backs follow says to turn it, after which page its backs are. */
-export const feedWords = (s: Pick<PrintSettings, "flip">) => (s.flip === "hand" ? HAND_NOTE : `TURN THE SHEET OVER ITS ${s.flip.toUpperCase()} EDGE`);
+export const feedWords = (s: Pick<PrintSettings, "flip">) => (turnedByHand(s) ? HAND_NOTE : `TURN THE SHEET OVER ITS ${s.flip.toUpperCase()} EDGE`);
 
 const signedBack = (v: number, places: number) => (v < 0 ? "-" : "") + Math.abs(v).toFixed(places);
 
@@ -468,7 +477,33 @@ export const helveticaWidth = (text: string, size: number) => ([...text].reduce(
 const MIN_NOTE_PT = 5;
 
 /** Which margin the front's turn-over note sits in (on the layout, before any turn to portrait). */
-export type FeedEdge = "left" | "bottom" | "top";
+export type FeedEdge = "left" | "right" | "bottom" | "top";
+
+/**
+ * The margins the turn-over note may sit in, best first. By hand it is always the end that goes in
+ * first on the other side: other end first, the end that went in last (the bottom, or the left of
+ * a layout turned to portrait); same end first, the one that led (the top, or the right).
+ */
+function feedNoteEdges(g: Grid, s: PrintSettings): FeedEdge[] {
+  if (!turnedByHand(s)) return ["bottom", "left", "top"];
+  if (turnedToPortrait(g, s)) return [s.flip === "hand-same" ? "right" : "left"];
+  return [s.flip === "hand-same" ? "top" : "bottom"];
+}
+
+type EdgeMargins = Record<FeedEdge, number>;
+
+/** How far the paper's edges are from everything in `boxes`, mm. */
+const marginsAround = (g: Grid, boxes: Rect[]): EdgeMargins => ({
+  left: Math.min(...boxes.map((b) => b.x)),
+  right: g.pageW - Math.max(...boxes.map((b) => b.x + b.w)),
+  top: Math.min(...boxes.map((b) => b.y)),
+  bottom: g.pageH - Math.max(...boxes.map((b) => b.y + b.h)),
+});
+
+const upASide = (edge: FeedEdge) => edge === "left" || edge === "right";
+
+/** How a margin grows as the cards move 1 mm right and 1 mm down. */
+const MARGIN_GROWS: Record<FeedEdge, { x: number; y: number }> = { left: { x: 1, y: 0 }, right: { x: -1, y: 0 }, top: { x: 0, y: 1 }, bottom: { x: 0, y: -1 } };
 
 /** Placement of the front's turn-over note, mm. */
 export interface FeedNoteBox {
@@ -482,20 +517,22 @@ export interface FeedNoteBox {
 
 /** Try placing the turn-over note along one edge of the layout; null when it doesn't fit or hits a Cameo 5 Alpha scan band. */
 function tryFeedEdge(g: Grid, s: PrintSettings, edge: FeedEdge, printed: Rect[], text: string, side: "front" | "back"): FeedNoteBox | null {
-  const margin = edge === "left" ? Math.min(...printed.map((c) => c.x)) : edge === "top" ? Math.min(...printed.map((c) => c.y)) : g.pageH - Math.max(...printed.map((c) => c.y + c.h));
+  const margin = marginsAround(g, printed)[edge];
   if (margin < MARGIN + 1.6) return null;
   const centre = Math.min(6, (MARGIN + margin) / 2);
   const half = Math.min(centre - MARGIN, margin - centre);
-  const arrow = s.flip === "hand" ? Math.min(2.2, half) : 0;
+  const arrow = turnedByHand(s) ? Math.min(2.2, half) : 0;
   // Along the end, clear of the marks at its corners.
-  const along = edge === "left" ? g.pageH : g.pageW;
+  const along = upASide(edge) ? g.pageH : g.pageW;
   const span = Math.min(140, along - 80);
   if (span < 40) return null;
   const room = span - 4 * arrow - 12;
   if (helveticaWidth(text, MIN_NOTE_PT) > room) return null;
   const depth = centre + Math.max(arrow, Math.min(half, 1.5)) + 0.5;
   const from = (along - span) / 2;
-  const box = edge === "left" ? { x: 0, y: from, w: depth, h: span } : edge === "top" ? { x: from, y: 0, w: span, h: depth } : { x: from, y: g.pageH - depth, w: span, h: depth };
+  const box = upASide(edge)
+    ? { x: edge === "left" ? 0 : g.pageW - depth, y: from, w: depth, h: span }
+    : { x: from, y: edge === "top" ? 0 : g.pageH - depth, w: span, h: depth };
   if (side === "front" && inAlphaBands(g, s, box)) return null;
   return { edge, centre, half, arrow, room, box };
 }
@@ -503,8 +540,8 @@ function tryFeedEdge(g: Grid, s: PrintSettings, edge: FeedEdge, printed: Rect[],
 /**
  * Where a page's turn-over note sits (feedWords): on fronts it says how to feed the backs, and on
  * backs how to feed the fronts, so whichever side prints first carries the arrow end (Card Maker,
- * 13 Dec 2026). Turned by hand, that's the end that goes into the printer last, with an arrow
- * pointing at it on either side. For a duplex turn (no arrows), falls back to the left or top
+ * 13 Dec 2026). Turned by hand, that's the end feedNoteEdges gives, with arrows pointing at it on
+ * either side. For a duplex turn (no arrows), falls back to the left or top
  * margin when the bottom is too tight, too narrow for `text` at 5 pt, or inside a Cameo 5 Alpha's
  * 4-mark scan band. Null when turned off, when no candidate margin can hold `text` at 5 pt, or
  * when every candidate hits an Alpha band.
@@ -512,8 +549,7 @@ function tryFeedEdge(g: Grid, s: PrintSettings, edge: FeedEdge, printed: Rect[],
 export function feedNote(g: Grid, s: PrintSettings, text = `PAGE 2: ${feedWords(s)}`, side: "front" | "back" = "front"): FeedNoteBox | null {
   if (!s.feedNotes || g.problem || !g.perPage) return null;
   const printed = printedAreasOnPaper(g, s, side);
-  const edges: FeedEdge[] = s.flip === "hand" ? [turnedToPortrait(g, s) ? "left" : "bottom"] : ["bottom", "left", "top"];
-  for (const edge of edges) {
+  for (const edge of feedNoteEdges(g, s)) {
     const fit = tryFeedEdge(g, s, edge, printed, text, side);
     if (fit) return fit;
   }
@@ -524,24 +560,24 @@ export function feedNote(g: Grid, s: PrintSettings, text = `PAGE 2: ${feedWords(
 export function feedNoteProblem(g: Grid, s: PrintSettings, text = `PAGE 2: ${feedWords(s)}`): string | null {
   if (!s.feedNotes || g.problem || !g.perPage || feedNote(g, s, text)) return null;
   const printed = Array.from({ length: g.perPage }, (_, i) => printedArea(g, s, i, "front", s.bleed));
-  const edges: FeedEdge[] = s.flip === "hand" ? [turnedToPortrait(g, s) ? "left" : "bottom"] : ["bottom", "left", "top"];
-  const marginOf = (edge: FeedEdge) => (edge === "left" ? Math.min(...printed.map((c) => c.x)) : edge === "top" ? Math.min(...printed.map((c) => c.y)) : g.pageH - Math.max(...printed.map((c) => c.y + c.h)));
+  const edges = feedNoteEdges(g, s);
+  const margins = marginsAround(g, printed);
   const fitsSize = edges.some((edge) => {
-    const margin = marginOf(edge);
+    const margin = margins[edge];
     if (margin < MARGIN + 1.6) return false;
     const centre = Math.min(6, (MARGIN + margin) / 2);
     const half = Math.min(centre - MARGIN, margin - centre);
-    const arrow = s.flip === "hand" ? Math.min(2.2, half) : 0;
-    const along = edge === "left" ? g.pageH : g.pageW;
+    const arrow = turnedByHand(s) ? Math.min(2.2, half) : 0;
+    const along = upASide(edge) ? g.pageH : g.pageW;
     const span = Math.min(140, along - 80);
     return span >= 40 && helveticaWidth(text, MIN_NOTE_PT) <= span - 4 * arrow - 12;
   });
   if (fitsSize) {
     return "Cameo 5 Alpha's 4-mark scan bands cover the margin here, so the turn-over note won't print. Use 3 marks.";
   }
-  const bestMargin = Math.max(...edges.map(marginOf));
+  const bestMargin = Math.max(...edges.map((edge) => margins[edge]));
   if (bestMargin < MARGIN + 1.6) {
-    const where = edges.length === 1 ? (edges[0] === "left" ? "leading-end margin" : "bottom margin") : "margin";
+    const where = edges.length === 1 ? (upASide(edges[0]!) ? "leading-end margin" : `${edges[0]} margin`) : "margin";
     return `The ${where} is ${fmt(Math.max(0, bestMargin))} (needs ${fmt(MARGIN + 1.6)} for the turn-over note): lower the bleed or spacing to print it.`;
   }
   return "This page is too narrow for the turn-over note to print clear of the corners.";
@@ -573,9 +609,12 @@ export function feedGuide(g: Grid, s: PrintSettings, noteText?: string): FeedGui
   const landscapePdf = !portraitPdf && !portraitLayout;
   const hasDot = s.registration === "silhouette" || (s.registration === "scm" && s.scmMarks === 3 && "layout" in scmFor(s));
   const dotCorner: FeedGuide["dotCorner"] = !hasDot ? null : portraitPdf ? "bottom-left" : "top-left";
-  const flipAxis: FeedGuide["flipAxis"] = s.flip === "long" ? "long" : "short";
-  if (s.flip === "hand") {
-    const dotFirst = !hasDot ? null : portraitPdf;
+  const flipAxis: FeedGuide["flipAxis"] = sameEndFirst(s) ? "long" : "short";
+  if (turnedByHand(s)) {
+    const same = s.flip === "hand-same";
+    // The square is at page 1's top left, or its bottom left on a layout turned to portrait.
+    const dotFirst = !hasDot ? null : portraitPdf !== same;
+    const edge = same ? "top" : "bottom";
     const hasNote = !!feedNote(g, s, noteText);
     const headline =
       dotFirst === true
@@ -583,10 +622,10 @@ export function feedGuide(g: Grid, s: PrintSettings, noteText?: string): FeedGui
         : dotFirst === false
           ? hasNote
             ? "Square (■) end goes in last (arrow end first)"
-            : "Square (■) end goes in last (bottom edge first)"
+            : `Square (■) end goes in last (${edge} edge first)`
           : hasNote
             ? "Arrow end goes in first"
-            : "Bottom edge goes in first";
+            : `${same ? "Top" : "Bottom"} edge goes in first`;
     return {
       flip: s.flip,
       flipAxis,
@@ -596,7 +635,7 @@ export function feedGuide(g: Grid, s: PrintSettings, noteText?: string): FeedGui
       dotCorner,
       dotFirst,
       headline,
-      detail: "Hold Page 1 right-side up, turn it left-to-right so the blank side faces you, and drop the bottom edge straight down into the rear feed (duplex off).",
+      detail: `Hold Page 1 right-side up, ${same ? "flip it top-to-bottom" : "turn it left-to-right"} so the blank side faces you, and drop the ${edge} edge straight down into the rear feed (duplex off).`,
     };
   }
   if (s.flip === "long") {
@@ -1180,17 +1219,17 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteC
 
   const frontReqW = base.feedNotes ? requiredNoteWidth(candSheets, minRequiredFront, originFront.missing, hadExplicitFront, "front") : 0;
   const backReqW = base.feedNotes ? requiredNoteWidth(candSheets, minRequiredBack, originBack.missing, hadExplicitBack, "back") : 0;
-  const noteEdges: FeedEdge[] = base.flip === "hand" ? [turnedToPortrait(g0, base) ? "left" : "bottom"] : ["bottom", "left", "top"];
+  const noteEdges = feedNoteEdges(g0, base);
   const buildEdgeBounds = (reqW: number): { edge: FeedEdge; min: number; max: number }[] | null => {
     if (reqW <= 0) return null;
     const eps = 1e-4;
     const minM = MARGIN + 1.6 - eps;
     const out: { edge: FeedEdge; min: number; max: number }[] = [];
     for (const edge of noteEdges) {
-      const along = edge === "left" ? g0.pageH : g0.pageW;
+      const along = upASide(edge) ? g0.pageH : g0.pageW;
       const span = Math.min(140, along - 80);
       if (span < 40) continue;
-      if (base.flip !== "hand") {
+      if (!turnedByHand(base)) {
         if (reqW <= span - 12 + eps) out.push({ edge, min: minM, max: Infinity });
       } else {
         const avail4Arrow = span - 12 - reqW;
@@ -1213,20 +1252,8 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteC
   const bAreas0 = used.map((i) => turnedBox(printedArea(g0, zBase, i, "back", zBase.bleed, filled), c, zBase.backRotate));
   const fNoteAreas0 = frontNoteBounds ? printedAreasOnPaper(g0, zBase, "front") : [];
   const bNoteAreas0 = backNoteBounds ? printedAreasOnPaper(g0, zBase, "back") : [];
-  const fnm0 = frontNoteBounds
-    ? {
-        left: Math.min(...fNoteAreas0.map((a) => a.x)),
-        top: Math.min(...fNoteAreas0.map((a) => a.y)),
-        bottom: g0.pageH - Math.max(...fNoteAreas0.map((a) => a.y + a.h)),
-      }
-    : { left: 0, top: 0, bottom: 0 };
-  const bnm0 = backNoteBounds
-    ? {
-        left: Math.min(...bNoteAreas0.map((a) => a.x)),
-        top: Math.min(...bNoteAreas0.map((a) => a.y)),
-        bottom: g0.pageH - Math.max(...bNoteAreas0.map((a) => a.y + a.h)),
-      }
-    : { left: 0, top: 0, bottom: 0 };
+  const fnm0 = marginsAround(g0, fNoteAreas0);
+  const bnm0 = marginsAround(g0, bNoteAreas0);
   const fm0 = {
     left: Math.min(...fAreas0.map((a) => a.x)),
     right: g0.pageW - Math.max(...fAreas0.map((a) => a.x + a.w)),
@@ -1302,7 +1329,7 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteC
         if (!frontNoteBounds.length) return false;
         let ok = false;
         for (const b of frontNoteBounds) {
-          const m = b.edge === "left" ? fnm0.left + ox : b.edge === "top" ? fnm0.top + oy : fnm0.bottom - oy;
+          const m = fnm0[b.edge] + MARGIN_GROWS[b.edge].x * ox + MARGIN_GROWS[b.edge].y * oy;
           if (m >= b.min && m <= b.max) {
             ok = true;
             break;
@@ -1314,7 +1341,7 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteC
         if (!backNoteBounds.length) return false;
         let ok = false;
         for (const b of backNoteBounds) {
-          const m = b.edge === "left" ? bnm0.left + rdx : b.edge === "top" ? bnm0.top + rdy : bnm0.bottom - rdy;
+          const m = bnm0[b.edge] + MARGIN_GROWS[b.edge].x * rdx + MARGIN_GROWS[b.edge].y * rdy;
           if (m >= b.min && m <= b.max) {
             ok = true;
             break;
@@ -1416,9 +1443,8 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteC
       const next: Pt2[][] = [];
       for (const p of polys) {
         for (const b of frontNoteBounds) {
-          const ax = b.edge === "left" ? 1 : 0;
-          const ay = b.edge === "top" ? 1 : b.edge === "bottom" ? -1 : 0;
-          const c0 = b.edge === "left" ? fnm0.left : b.edge === "top" ? fnm0.top : fnm0.bottom;
+          const { x: ax, y: ay } = MARGIN_GROWS[b.edge];
+          const c0 = fnm0[b.edge];
           let q = clipPolyHalfPlane(p, ax, ay, b.min - c0 - pruneEps);
           if (q.length && Number.isFinite(b.max)) {
             q = clipPolyHalfPlane(q, -ax, -ay, c0 - b.max - pruneEps);
@@ -1435,9 +1461,10 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteC
       const next: Pt2[][] = [];
       for (const p of polys) {
         for (const b of backNoteBounds) {
-          const ax = b.edge === "left" ? rxx : b.edge === "top" ? ryx : -ryx;
-          const ay = b.edge === "left" ? rxy : b.edge === "top" ? ryy : -ryy;
-          const c0 = b.edge === "left" ? bnm0.left : b.edge === "top" ? bnm0.top : bnm0.bottom;
+          const grows = MARGIN_GROWS[b.edge];
+          const ax = grows.x * rxx + grows.y * ryx;
+          const ay = grows.x * rxy + grows.y * ryy;
+          const c0 = bnm0[b.edge];
           let q = clipPolyHalfPlane(p, ax, ay, b.min - c0 - pruneEps);
           if (q.length && Number.isFinite(b.max)) {
             q = clipPolyHalfPlane(q, -ax, -ay, c0 - b.max - pruneEps);

@@ -238,7 +238,8 @@ export function scmReach(s: Pick<PrintSettings, "page" | "card" | "scmBorderless
  * to misread; margin cut guides stay on for backs outside the black outer bleed, and the sheet's
  * label keeps between the marks, scmLabelOps). The page and card stay the project's. Coming to it
  * from another kind of marks, the sheet is turned over by hand for the backs (Bryan's way, 8 Dec
- * 2026: print the fronts, turn the sheet over, other end first); laid out again, the turn chosen stays.
+ * 2026: print the fronts, turn the sheet over, other end first), unless same end first was chosen;
+ * laid out again, the turn chosen stays.
  */
 export function scmSettings(given: PrintSettings): PrintSettings {
   // Borderless asked for on paper SCM has no borderless template for: its ordinary layout.
@@ -263,7 +264,7 @@ export function scmSettings(given: PrintSettings): PrintSettings {
     backMarginGuides: true,
     registration: "scm",
     cornerRadius: null,
-    flip: given.registration === "scm" ? s.flip : "hand",
+    flip: given.registration === "scm" || s.flip === "hand-same" ? s.flip : "hand",
   };
 }
 

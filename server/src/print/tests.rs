@@ -444,6 +444,14 @@ async fn keeps_a_calibration_log_on_the_profile_through_saves_and_out_of_shared_
     let (_, read) = testutil::send(&app, Method::GET, &format!("/api/print/projects/{PID}"), Some(&token), None).await;
     assert!(read["doc"]["settings"].get("calibrationLog").is_none(), "a project holds no log");
     // One sheet left out of the average, then put back; one taken away; an unknown one not found.
+    let mut fed = sheet("sheet-2");
+    fed["fed"] = json!({"flip": "hand-same", "landscape": true, "junk": 1});
+    let clean = crate::print::profiles::clean_calibration_record(&fed).unwrap();
+    assert_eq!(clean["fed"], json!({"flip": "hand-same", "landscape": true}));
+    for bad in [json!({"flip": "sideways", "landscape": true}), json!({"flip": "hand"}), json!("hand")] {
+        fed["fed"] = bad;
+        assert!(crate::print::profiles::clean_calibration_record(&fed).is_err());
+    }
     let sheet_url = |r: &str| format!("/api/print/profiles/profile-epson-1/calibration/{r}");
     let (s, p) = testutil::send(&app, Method::PUT, &sheet_url("sheet-1"), Some(&token), Some(json!({"skip": true}))).await;
     assert_eq!(s, StatusCode::OK, "{p}");

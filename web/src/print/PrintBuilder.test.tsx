@@ -688,11 +688,11 @@ describe("the print builder", () => {
     expect(host.querySelectorAll(".pp-guides line")).toHaveLength(0);
 
     // Switching flip to By hand surfaces honest back margins on the Sheet tab.
-    await act(async () => button("By hand").click());
+    await act(async () => button("By hand, other end first").click());
     const layoutSheet = [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent?.trim() === "Sheet")!;
     await act(async () => layoutSheet.click());
     expect(host.textContent).toContain("Back margins:");
-    expect(host.textContent).toContain("Switch flip to long edge under Backs");
+    expect(host.textContent).toContain("Switch flip to same end first under Backs");
 
     // Enabling Sheet -> Marks in the margin + Guides on backs too marks the Backs outer-margin checkbox as inherited/disabled.
     const marginCheck = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((el) =>

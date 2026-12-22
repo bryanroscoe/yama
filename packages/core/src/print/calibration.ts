@@ -14,7 +14,7 @@
 // (Bryan: "We'll have to somehow adjust the entire piece of paper. I think adjusting it per card
 // is probably wrong."). readCalibration fits one move and one turn of the whole back page to
 // every reading; on Card Maker's sheet that explained all 8 real readings to about 0.13 mm.
-import { backCell, backSettingsWords, feedNote, feedWords, frontCell, grid, helveticaWidth, sheetOffsetsCompact, sheetOffsetsWords, trimOf, turnedToPortrait, type Grid, type Rect } from "./layout";
+import { backCell, backSettingsWords, feedNote, feedWords, frontCell, grid, helveticaWidth, sheetOffsetsCompact, sheetOffsetsWords, trimOf, turnedByHand, turnedToPortrait, type Grid, type Rect } from "./layout";
 import { pt, type PdfOp, type PdfPage } from "./pdf";
 import { labelOps, noteOps, sheetChrome, type SheetAbout } from "./sheet";
 import { fitBackPage, type CalibrationFix, type CalibrationRecord } from "./shared/backFit";
@@ -410,7 +410,7 @@ export function calibrationPages(project: PrintSettings, made?: string, about?: 
     {
       text: chrome.note.length
         ? "Then print page 2 on its other side, fed exactly as you feed the cards: the note at the sheet's edge says how."
-        : `Then print page 2 on its other side, fed exactly as you feed the cards: ${s.flip === "hand" ? "turn the sheet over and put the other end into the printer first" : `turn the sheet over its ${s.flip} edge`}.`,
+        : `Then print page 2 on its other side, fed exactly as you feed the cards: ${turnedByHand(s) ? `turn the sheet over and put the ${s.flip === "hand-same" ? "same" : "other"} end into the printer first` : `turn the sheet over its ${s.flip} edge`}.`,
     },
     { text: "Read it from the back side against a window, lamp or flashlight: the instructions are there." },
     { ruler: 50 },
@@ -542,6 +542,7 @@ export function calibrationRecord(
   return {
     id,
     date,
+    fed: { flip: project.flip, landscape: project.landscape },
     printedWith: { ...base, corrected: project.calibrationCorrected },
     readings: Object.fromEntries(scales.flatMap((k, i) => (typeof readings[i] === "number" ? [[`${k.card}-${k.edge}`, readings[i]!] as const] : []))),
     says: fix.says,

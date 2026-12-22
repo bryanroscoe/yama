@@ -475,7 +475,8 @@ said instead of a switch that changed nothing.
   by stretching or mirroring the edge or black; cut guides at the corners or as lines across the
   page, ticks in the margin, solid or dashed, any colour and width, on the backs too if asked;
   Silhouette registration marks (type 1, at least 10 mm in) with a warning when a card covers one;
-  duplex on the long or short edge, or turned over by hand (other end first; since 8 Dec 2026),
+  duplex on the long or short edge, or turned over by hand, other end first (8 Dec 2026) or same
+  end first (22 Dec 2026: both sides measured from one paper edge),
   with the backs' own offset and turn (backs printed upside down on the sheet where the turn
   mirrors rows, so they read upright on the cut card); a
   double-faced card printing **Front in deck + two-sided (2 cards)** by default (`dfcBacks: "both"`,
@@ -535,7 +536,7 @@ said instead of a switch that changed nothing.
   launches macOS **Preview** directly under local `npm run local` dev on macOS).
 - **Backs.** The outer cards' backs reach 2 mm further past the sheet's outside edges (Layout,
   Sheet), so a back that shifts on the second pass through the printer shows no white there. Turned
-  over by hand (other end first), a landscape sheet prints turned to portrait so backs land behind
+  over by hand (either end first), a landscape sheet prints turned to portrait so backs land behind
   their fronts upright. Both fronts and backs (Fronts and backs, Backs only, and both pages of the
   calibration sheet, since 15 Dec 2026) print turn-over directions and hand-flip arrows in the
   margin (falling back to the left or top margin on tight duplex sheets or Cameo 5 Alpha 4-mark
@@ -587,7 +588,11 @@ said instead of a switch that changed nothing.
   ET-8550's rear slot), so the average of several sheets beats the last. Since 15 Dec 2026, each
   logged calibration sheet can record the paper/card stock used (API, MCP and `CalibrationReader`,
   with a `Mixed paper` warning when used sheets mix stocks, because plain paper and heavy card
-  stock feed in opposite vertical directions on rear-fed printers). The log is the profile's
+  stock feed in opposite vertical directions on rear-fed printers). Since 22 Dec 2026 each sheet
+  also records how it was fed (which turn, portrait or landscape), and the average uses only the
+  sheets fed as the current settings feed; older sheets show `Not recorded` and count for every
+  turn but same end first. When every logged sheet was fed another way, the reader warns and offers
+  to set the corrections to 0. The log is the profile's
   own: saving settings into the profile keeps it, and no project or shared project holds a copy.
 - **Print profiles.** Save the settings as a named profile with the printer, paper and the
   printer's own settings in your words; use one on a project, update it, or make it the default
@@ -597,7 +602,9 @@ said instead of a switch that changed nothing.
   **One-time back adjustment (crooked front)** lets you drop a flatbed scan (PNG or JPEG, 200 dpi
   recommended) of a front sheet that fed crooked — Yama reads the file's DPI, locks onto the
   Silhouette registration marks in any orientation, shows an upright crosshair preview, optionally
-  subtracts a saved straight-front baseline to cancel scanner glass margin and normal front drift,
+  subtracts a saved straight-front baseline to cancel scanner glass margin and normal front drift
+  (a scan 0.3 to 3 mm off the paper's size isn't applied until you choose the corner the sheet was
+  pushed into, since 22 Dec 2026),
   and fills temporary Turn / Right / Down values for that print alone (or you can type one-off
   values by hand) without changing the project's saved settings, profile or calibration log. Since
   17 Dec 2026, active grid offsets (`offsetX`, `offsetY`), cut offsets (`cutShiftX`, `cutShiftY`),

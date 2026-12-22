@@ -6,7 +6,7 @@
 // by its printing's id, and a person's own upload stays in their browser (keyed by its SHA-256).
 // The server keeps the project (server/src/print.rs); the browser builds the PDF.
 
-import type { BackFit, CalibrationRecord } from "./shared/backFit";
+import { SHEET_TURNS, type BackFit, type CalibrationRecord, type SheetTurn } from "./shared/backFit";
 import { CUT_MATS, type CutMat } from "./shared/studio3Writer";
 
 /** Where one face's picture comes from. */
@@ -277,11 +277,13 @@ export interface PrintSettings {
   cutShiftY: number;
   /**
    * How the sheet is turned over for the backs: by a duplex printer on its long or short edge, or
-   * by hand ("hand": fronts printed, the sheet turned over and fed other end first, as Bryan does
-   * on a rear-fed printer, 8 Dec 2026). By hand, the backs land as a short-edge turn of a sheet fed
-   * portrait would put them, and the PDF's pages are portrait, as the paper goes in.
+   * by hand, fed other end first ("hand", as Bryan does on a rear-fed printer, 8 Dec 2026) or same
+   * end first ("hand-same": both sides start from one paper edge, so how far each sheet feeds
+   * cancels instead of doubling). By hand, the backs land as a short-edge ("hand") or long-edge
+   * ("hand-same") turn of a sheet fed portrait would put them, and the PDF's pages are portrait,
+   * as the paper goes in.
    */
-  flip: "long" | "short" | "hand";
+  flip: SheetTurn;
   /** Turns the backs, degrees clockwise as you look at them, to match a printer that feeds the second side a little askew. */
   backRotate: number;
   /**
@@ -569,7 +571,7 @@ export function cleanSettings(v: unknown): PrintSettings {
     cutMat: oneOf(o.cutMat, CUT_MATS, d.cutMat),
     cutShiftX: num(o.cutShiftX, -3, 3, d.cutShiftX),
     cutShiftY: num(o.cutShiftY, -3, 3, d.cutShiftY),
-    flip: oneOf(o.flip, ["long", "short", "hand"] as const, d.flip),
+    flip: oneOf(o.flip, SHEET_TURNS, d.flip),
     backRotate: num(o.backRotate, -3, 3, d.backRotate),
     calibrationCorrected: typeof o.calibrationCorrected === "boolean" ? o.calibrationCorrected : d.calibrationCorrected,
     backOuterBleed: num(o.backOuterBleed, 0, 5, d.backOuterBleed),

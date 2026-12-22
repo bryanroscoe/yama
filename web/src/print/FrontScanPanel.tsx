@@ -8,6 +8,7 @@ import {
   FRONT_SCAN_SCALE_WARN,
   RECOMMENDED_SCAN_DPI,
   type BackFit,
+  type CornerId,
   type FrontScanBaseline,
   type FrontScanResult,
   type PrintSettings,
@@ -20,8 +21,10 @@ import {
   frontBaselineKey,
   loadFrontBaseline,
   loadFrontScanFile,
+  loadScanCorner,
   runFrontScanAnalysis,
   saveFrontBaseline,
+  saveScanCorner,
   type LoadedFrontScan,
 } from "./frontScanBrowser";
 
@@ -40,6 +43,11 @@ const DPI_SOURCE_WORDS: Record<FrontScanResult["dpiSource"], string> = {
   "paper-size": "matched to paper size",
   "flatbed-width": "matched to flatbed width",
 };
+
+const CORNER_WORDS: Record<CornerId, string> = { tl: "Top left", tr: "Top right", bl: "Bottom left", br: "Bottom right" };
+
+/** The baseline was measured from another corner (or none), so subtracting it would leave the difference in. */
+const baselineCornerDiffers = (result: FrontScanResult, baseline: FrontScanBaseline | null, corner: CornerId | null) => result.looseOrigin && !!baseline && (baseline.corner ?? null) !== corner;
 
 function OneTimeNum({
   label,
@@ -109,6 +117,7 @@ export function FrontScanPanel({
   const [manualDpiText, setManualDpiText] = useState("");
   const [showDpiInput, setShowDpiInput] = useState(false);
   const [flip180, setFlip180] = useState(false);
+  const [corner, setCorner] = useState<CornerId | null>(loadScanCorner);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [result, setResult] = useState<FrontScanResult | null>(null);
@@ -136,9 +145,18 @@ export function FrontScanPanel({
     };
   }, []);
 
-  // Reload saved baseline if the layout or profile changes.
+  const baselineRef = useRef(baseline);
   useEffect(() => {
-    setBaseline(loadFrontBaseline(s, profileId));
+    baselineRef.current = baseline;
+  }, [baseline]);
+
+  // Reload saved baseline if the layout or profile changes (the profiles may load after the scan),
+  // and read the scan against it, so the adjustment never comes from the baseline before.
+  useEffect(() => {
+    const saved = loadFrontBaseline(s, profileId);
+    setBaseline(saved);
+    baselineRef.current = saved;
+    if (loadedRef.current) analyze(loadedRef.current, { dpiText: manualDpiText, base: saved, flip: flip180, applyResult: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseKey]);
 
@@ -154,11 +172,12 @@ export function FrontScanPanel({
 
   const analyze = (
     scan: LoadedFrontScan,
-    opts: { dpiText: string; base: FrontScanBaseline | null; flip: boolean; applyResult: boolean },
+    opts: { dpiText: string; base: FrontScanBaseline | null; flip: boolean; applyResult: boolean; corner?: CornerId | null },
   ) => {
+    const from = opts.corner !== undefined ? opts.corner : corner;
     const parsedDpi = opts.dpiText.trim() ? Number(opts.dpiText.trim()) : null;
     const manualDpi = parsedDpi && Number.isFinite(parsedDpi) && parsedDpi >= 50 && parsedDpi <= 4800 ? parsedDpi : null;
-    const res = runFrontScanAnalysis(scan, s, { manualDpi, baseline: opts.base, flip180: opts.flip });
+    const res = runFrontScanAnalysis(scan, s, { manualDpi, baseline: opts.base, flip180: opts.flip, corner: from });
     if (typeof res === "string") {
       setResult(null);
       setScanError(res);
@@ -168,7 +187,7 @@ export function FrontScanPanel({
     }
     setScanError(null);
     setResult(res);
-    if (opts.applyResult) onChange(res.next);
+    if (opts.applyResult) onChange(res.originUncertain || baselineCornerDiffers(res, opts.base, from) ? null : res.next);
   };
 
   const handleFile = async (file: File | null | undefined) => {
@@ -190,7 +209,7 @@ export function FrontScanPanel({
       releaseScan(loadedRef.current);
       loadedRef.current = next;
       setLoaded(next);
-      analyze(next, { dpiText: manualDpiText, base: baseline, flip: false, applyResult: true });
+      analyze(next, { dpiText: manualDpiText, base: baselineRef.current, flip: false, applyResult: true });
     } catch (e) {
       if (loadToken.current !== token) return;
       releaseScan(loadedRef.current);
@@ -232,6 +251,7 @@ export function FrontScanPanel({
       date: today(),
       dpi: Math.round(result.dpi),
       rot90: result.rot90,
+      ...(corner ? { corner } : {}),
     };
     saveFrontBaseline(s, profileId, nextBase);
     setBaseline(nextBase);
@@ -250,6 +270,8 @@ export function FrontScanPanel({
 
   const scaleOff = result ? Math.abs(result.scale - 1) > FRONT_SCAN_SCALE_WARN : false;
   const baselineRotated = !!(result && result.usedBaseline && baseline?.rot90 !== undefined && baseline.rot90 !== result.rot90);
+
+  const cornerDiffers = !!result && baselineCornerDiffers(result, baseline, corner);
 
   return (
     <Details
@@ -319,6 +341,26 @@ export function FrontScanPanel({
                 </span>
               )}
             </div>
+
+            <Field label="Paper corner in the scan file">
+              <select
+                value={corner ?? ""}
+                disabled={disabled || scanning}
+                onChange={(e) => {
+                  const next = (e.target.value || null) as CornerId | null;
+                  setCorner(next);
+                  saveScanCorner(next);
+                  if (loaded) analyze(loaded, { dpiText: manualDpiText, base: baseline, flip: flip180, applyResult: true, corner: next });
+                }}
+              >
+                <option value="">Not set</option>
+                {(Object.keys(CORNER_WORDS) as CornerId[]).map((c) => (
+                  <option key={c} value={c}>
+                    {CORNER_WORDS[c]}
+                  </option>
+                ))}
+              </select>
+            </Field>
 
             {showDpiInput && (
               <div className="pp-scan-dpi-row">
@@ -406,6 +448,18 @@ export function FrontScanPanel({
                   </div>
                 </div>
 
+                {result.originUncertain && (
+                  <p className="small pp-layout-warn">
+                    <StatusPill tone="warn">Not applied</StatusPill> The scan isn't quite the paper's size. Choose the corner the sheet was pushed into, as the scan file opens
+                    {result.rot90 ? " (the preview above is turned)" : ""}.
+                  </p>
+                )}
+                {cornerDiffers && !result.originUncertain && (
+                  <p className="small pp-layout-warn">
+                    <StatusPill tone="warn">Not applied</StatusPill> The straight-front baseline was saved with {baseline?.corner ? "another" : "no"} corner chosen. Save it again from a
+                    straight front.
+                  </p>
+                )}
                 {result.spread > FRONT_SCAN_MISFIT && (
                   <p className="small pp-layout-warn">
                     <StatusPill tone="warn">Check</StatusPill> Marks miss a rigid rectangle by {mm(result.spread)} on average — check the green crosshairs above and make sure
@@ -431,7 +485,7 @@ export function FrontScanPanel({
                 )}
 
                 <ActionBar>
-                  <Button size="small" variant="outline" disabled={disabled} onClick={saveBaselineFromResult}>
+                  <Button size="small" variant="outline" disabled={disabled || result.originUncertain} onClick={saveBaselineFromResult}>
                     Save as straight-front baseline
                   </Button>
                   {expected.mode === 4 && (

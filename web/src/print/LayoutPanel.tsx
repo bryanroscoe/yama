@@ -14,6 +14,8 @@ import {
   feedNoteProblem,
   feedWords,
   frontFeedEdges,
+  sameEndFirst,
+  turnedByHand,
   grid,
   IMAGE_ORDERS,
   imagesNeeded,
@@ -748,7 +750,7 @@ export function LayoutPanel({
   const backsOppositeEdge =
     !!frontMargins &&
     !!backMargins &&
-    s.flip !== "long" &&
+    !sameEndFirst(s) &&
     ((!isWidePage && frontMargins.bottom - frontMargins.top >= 15 && backMargins.top - backMargins.bottom >= 15) ||
       (isWidePage && Math.abs(frontMargins.left - frontMargins.right) >= 15 && (frontMargins.left - frontMargins.right) * (backMargins.left - backMargins.right) < 0));
   const feedEdges = frontFeedEdges(g, s);
@@ -979,7 +981,7 @@ export function LayoutPanel({
                     {isWidePage
                       ? `Back margins: left ${backMargins.left} mm, right ${backMargins.right} mm (top ${backMargins.top} mm, bottom ${backMargins.bottom} mm)`
                       : `Back margins: top ${backMargins.top} mm, bottom ${backMargins.bottom} mm (left ${backMargins.left} mm, right ${backMargins.right} mm)`}
-                    {backsOppositeEdge ? ". Switch flip to long edge under Backs to keep both sides at the leading edge." : ""}
+                    {backsOppositeEdge ? `. Switch flip to ${turnedByHand(s) ? "same end first" : "long edge"} under Backs to keep both sides at the leading edge.` : ""}
                   </p>
                 )}
                 <ActionBar>
@@ -1151,8 +1153,8 @@ export function LayoutPanel({
               help={
                 <>
                   <p>
-                    By hand: print the fronts, hold Page 1 right-side up, turn it left-to-right so the blank side faces you, and drop the bottom (arrow) end straight into the rear
-                    feed first. A landscape layout prints on portrait pages, as the paper feeds.
+                    By hand: print the fronts, turn the sheet over as the diagram shows, and drop the arrow end straight into the rear feed first. Same end first keeps both sides
+                    measured from one paper edge, so sheets that feed a little long or short still line up. A landscape layout prints on portrait pages, as the paper feeds.
                   </p>
                   <p>
                     Print the calibration sheet on plain paper, fed as you feed the cards, and hold it to a light from the back: type where each dark line crosses its scale, and
@@ -1175,7 +1177,8 @@ export function LayoutPanel({
               className="is-list"
               value={s.flip}
               options={[
-                ["hand", "By hand"],
+                ["hand", "By hand, other end first"],
+                ["hand-same", "By hand, same end first"],
                 ["long", "By the printer, long edge"],
                 ["short", "By the printer, short edge"],
               ]}

@@ -22,6 +22,7 @@ import {
   TRAILING_EDGE_ZONE_MM,
   trimOf,
   turnedBox,
+  turnedByHand,
   turnedToPortrait,
   type FeedEdge,
   type Grid,
@@ -168,7 +169,7 @@ export function sheetSettingsWords(s: PrintSettings, side: "front" | "back", abo
       `Grid R${signed2(s.offsetX)} D${signed2(s.offsetY)}`,
       s.registration === "none" ? null : `Cut landed R${signed2(s.cutShiftX)} D${signed2(s.cutShiftY)} ${s.cutMat === "electrostatic" ? "ES" : "std"}`,
       `bleed ${s.bleed}${side === "back" ? `+${s.backOuterBleed}` : ""}`,
-      side === "back" ? (s.flip === "hand" ? "by hand" : `duplex ${s.flip}`) : null,
+      side === "back" ? (turnedByHand(s) ? `by hand${s.flip === "hand-same" ? ", same end" : ""}` : `duplex ${s.flip}`) : null,
       `${s.dpi}dpi`,
       profile,
       about?.at,
@@ -178,7 +179,7 @@ export function sheetSettingsWords(s: PrintSettings, side: "front" | "back", abo
   }
   const grid0 = `grid R${signed2(s.offsetX)} D${signed2(s.offsetY)}`;
   const cut = s.registration === "none" ? null : `cut ${s.cutMat === "electrostatic" ? "electrostatic" : "standard"} mat, landed R${signed2(s.cutShiftX)} D${signed2(s.cutShiftY)}`;
-  const turn = s.flip === "hand" ? "turned by hand, other end first" : `duplex ${s.flip} edge`;
+  const turn = turnedByHand(s) ? `turned by hand, ${s.flip === "hand-same" ? "same" : "other"} end first` : `duplex ${s.flip} edge`;
   const parts =
     side === "front"
       ? [profile, paper, marks, `bleed ${s.bleed}`, `${s.dpi} dpi`, grid0, cut]
@@ -577,7 +578,7 @@ export function labelOps(
     }
   };
   const pushRight = () => {
-    if (rightEligible) {
+    if (avoid !== "right" && rightEligible) {
       candidates.push({ span: g.pageH - 2 * from, make: (t, sz) => ({ op: "text", x: pt(g.pageW - at(right, sz)) + sz / 3, y: pt(from), size: sz, text: t, color, up: true, ...fixed }) });
     }
   };
@@ -616,6 +617,13 @@ export function labelOps(
     } else if (avoid === "left" && g.pageH - 2 * from > 20) {
       const lo = Math.max(noteBox.x + noteBox.w + 1.2, PRINTER_EDGE + h7 / 2, leadAlign ? tailClear + h7 : 0);
       const hi = left - 1.2;
+      if (hi - lo >= minBand) {
+        const midX = (lo + hi) / 2;
+        candidates.push({ span: g.pageH - 2 * from, make: (t, sz) => ({ op: "text", x: pt(midX) + sz / 3, y: pt(from), size: sz, text: t, color, up: true, ...fixed }) });
+      }
+    } else if (avoid === "right" && g.pageH - 2 * from > 20) {
+      const lo = Math.max(g.pageW - right + 1.2, leadAlign ? tailClear + h7 : 0);
+      const hi = Math.min(noteBox.x - 1.2, g.pageW - PRINTER_EDGE - h7 / 2);
       if (hi - lo >= minBand) {
         const midX = (lo + hi) / 2;
         candidates.push({ span: g.pageH - 2 * from, make: (t, sz) => ({ op: "text", x: pt(midX) + sz / 3, y: pt(from), size: sz, text: t, color, up: true, ...fixed }) });
@@ -702,12 +710,15 @@ export function noteOps(g: Grid, s: PrintSettings, text: string, side: "front" |
   const gap = 4 + t;
   // Back feed notes stay square to the physical paper even when `backRotate` turns the card backs.
   const fixed = side === "back" && s.backRotate !== 0 ? { unrotated: true as const } : {};
-  if (n.edge === "left") {
+  if (n.edge === "left" || n.edge === "right") {
     const mid = g.pageH / 2;
     if (turnedToPortrait(g, s)) {
-      // Reading down the left edge, so the page turned upright reads it left to right along its bottom.
-      const arrow = (y: number): PdfOp => ({ op: "poly", points: [[pt(n.centre + t), pt(g.pageH - (y - t))], [pt(n.centre + t), pt(g.pageH - (y + t))], [pt(n.centre - t), pt(g.pageH - y)]], color: black, ...fixed });
-      const said: PdfOp = { op: "text", x: pt(base), y: pt(g.pageH - (mid - w / 2)), size, text, color: black, down: true, ...fixed };
+      // Reading down the edge, so the page turned upright reads it left to right along its bottom
+      // (the left edge) or its top (the right one). The arrows point off the paper.
+      const x = n.edge === "left" ? n.centre : g.pageW - n.centre;
+      const off = n.edge === "left" ? -t : t;
+      const arrow = (y: number): PdfOp => ({ op: "poly", points: [[pt(x - off), pt(g.pageH - (y - t))], [pt(x - off), pt(g.pageH - (y + t))], [pt(x + off), pt(g.pageH - y)]], color: black, ...fixed });
+      const said: PdfOp = { op: "text", x: pt(x - shift), y: pt(g.pageH - (mid - w / 2)), size, text, color: black, down: true, ...fixed };
       return t ? [said, arrow(mid - w / 2 - gap), arrow(mid + w / 2 + gap)] : [said];
     }
     // Duplex fallback along the left margin when the bottom is too tight or inside an Alpha scan band.
@@ -715,7 +726,10 @@ export function noteOps(g: Grid, s: PrintSettings, text: string, side: "front" |
   }
   if (n.edge === "top") {
     const mid = g.pageW / 2;
-    return [{ op: "text", x: pt(mid - w / 2), y: pt(g.pageH - n.centre - shift), size, text, color: black, ...fixed }];
+    const y = g.pageH - n.centre;
+    const arrow = (x: number): PdfOp => ({ op: "poly", points: [[pt(x - t), pt(y - t)], [pt(x + t), pt(y - t)], [pt(x), pt(y + t)]], color: black, ...fixed });
+    const said: PdfOp = { op: "text", x: pt(mid - w / 2), y: pt(y - shift), size, text, color: black, ...fixed };
+    return t ? [said, arrow(mid - w / 2 - gap), arrow(mid + w / 2 + gap)] : [said];
   }
   const mid = g.pageW / 2;
   const arrow = (x: number): PdfOp => ({ op: "poly", points: [[pt(x - t), pt(n.centre + t)], [pt(x + t), pt(n.centre + t)], [pt(x), pt(n.centre - t)]], color: black, ...fixed });

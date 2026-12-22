@@ -1,7 +1,7 @@
 // Visual flip and feed guide for printing backs: a tiny diagram of Page 1's printed corner mark
 // (or leading short edge on landscape duplex sheets) and which way to turn and feed it for Page 2,
 // derived from the same `feedGuide` and `feedNote` math as the PDF.
-import { feedGuide, feedNote, grid, type PrintSettings } from "@yama/core/print";
+import { feedGuide, feedNote, grid, turnedByHand, type PrintSettings } from "@yama/core/print";
 
 function FlipDiagram({
   flipAxis,
@@ -21,9 +21,9 @@ function FlipDiagram({
   // the output tray rather than turned sideways, with the leading short edge marked at top).
   // Right = Page 2 standing in a rear-feed tray (blank side facing you, bottom edge feeding down
   // into the rollers first).
-  // - flipAxis === "short" (hand / short-edge): turn left-to-right so the bottom edge stays down
+  // - flipAxis === "short" (by hand other end first / short-edge): turn left-to-right so the bottom edge stays down
   //   into the rear slot (left ■ moves to right ■; top leading bar stays at top).
-  // - flipAxis === "long" (long-edge): flip top-to-bottom so the top edge moves down into the
+  // - flipAxis === "long" (by hand same end first / long-edge): flip top-to-bottom so the top edge moves down into the
   //   rear slot (top-left ■ moves to bottom-left ■; top leading bar moves to bottom).
   const showDot = !!dotCorner && dotFirst !== null;
   const p1DotY = dotCorner === "bottom-left" ? 39 : 11;
@@ -57,8 +57,8 @@ function FlipDiagram({
       {showDot && <rect x="8.5" y={p1DotY} width="4" height="4" fill="#0b0c0e" />}
       {hasArrows && (
         <>
-          <polygon points="15,43 18,43 16.5,45.5" fill="#0b0c0e" />
-          <polygon points="26,43 29,43 27.5,45.5" fill="#0b0c0e" />
+          <polygon points={flipAxis === "long" ? "15,11 18,11 16.5,8.5" : "15,43 18,43 16.5,45.5"} fill="#0b0c0e" />
+          <polygon points={flipAxis === "long" ? "26,11 29,11 27.5,8.5" : "26,43 29,43 27.5,45.5"} fill="#0b0c0e" />
         </>
       )}
 
@@ -96,7 +96,7 @@ export function FeedGuide({ settings: s, noteText }: { settings: PrintSettings; 
   const g = grid(s);
   if (g.problem) return null;
   const guide = feedGuide(g, s, noteText);
-  const printsArrows = s.flip === "hand" && !!feedNote(g, s, noteText);
+  const printsArrows = turnedByHand(s) && !!feedNote(g, s, noteText);
   return (
     <div className="pp-feed-guide">
       <div className="pp-feed-guide-top">

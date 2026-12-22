@@ -57,6 +57,8 @@ export interface FrontScanBaseline extends FrontPose {
   dpi: number;
   /** Quarter-turn orientation of the baseline scan, to warn if a later scan is placed rotated differently on the glass. */
   rot90?: 0 | 90 | 180 | 270;
+  /** The scan corner the sheet was set in when it was recorded, if one was given. */
+  corner?: CornerId;
 }
 
 export type CornerId = "tl" | "tr" | "bl" | "br";
@@ -108,6 +110,13 @@ export interface FrontScanResult {
   paperRectPx: Rect;
   /** Whether the scan was larger than the paper (e.g. A4 bed scanning Letter) and anchored to one edge. */
   oversizedScan: boolean;
+  /**
+   * The scan and the paper differ by a few tenths of a millimetre to 3 mm: enough to move the
+   * reading, too little to tell which side of the sheet it is on.
+   */
+  looseOrigin: boolean;
+  /** `looseOrigin` with no corner given: the pose may be off by half that difference, so don't apply it. */
+  originUncertain: boolean;
   marks: DetectedMark[];
   /** Absolute front pose measured against the paper box, in layout coordinates. */
   frontPose: FrontPose;
@@ -953,6 +962,11 @@ function refineLMark(scan: GrayScan, approx: Pt, pxPerMm: number, inX: 1 | -1, i
   return { x, y };
 }
 
+/** A scan this much bigger than the paper shows which edge the sheet is against by its marks alone, mm. */
+const OVERSIZED_MM = 3;
+/** A scan within this of the paper's size is the paper's, whichever edge it was against, mm. */
+const LOOSE_ORIGIN_MM = 0.3;
+
 /**
  * Analyzes a flatbed scan of a printed front sheet: finds all Silhouette registration marks,
  * fits the front sheet's pose, optionally subtracts a saved straight-front baseline, and computes
@@ -971,6 +985,8 @@ export function analyzeFrontScan(
     origHeight?: number;
     baseline?: Pick<FrontPose, "turn" | "x" | "y"> | null;
     flip180?: boolean;
+    /** The corner of the scan image the sheet was pushed into; its two edges there are the paper's. */
+    corner?: CornerId | null;
   } = {},
 ): FrontScanResult | string {
   const g = grid(s);
@@ -1087,10 +1103,19 @@ export function analyzeFrontScan(
   const minMY = Math.min(...markYsMm);
   const maxMY = Math.max(...markYsMm);
 
-  const oversizedX = scanW - paperWScan > 3;
-  const oversizedY = scanH - paperHScan > 3;
-  const oxMm = oversizedX ? (minMX <= scanW - maxMX ? 0 : scanW - paperWScan) : (scanW - paperWScan) / 2;
-  const oyMm = oversizedY ? (minMY <= scanH - maxMY ? 0 : scanH - paperHScan) : (scanH - paperHScan) / 2;
+  const [spareX, spareY] = [scanW - paperWScan, scanH - paperHScan];
+  const oversizedX = spareX > OVERSIZED_MM;
+  const oversizedY = spareY > OVERSIZED_MM;
+  const isLoose = (spare: number) => Math.abs(spare) > LOOSE_ORIGIN_MM && spare <= OVERSIZED_MM;
+  const looseOrigin = isLoose(spareX) || isLoose(spareY);
+  const corner = CORNERS.find((c) => c.id === opts.corner);
+  const originAlong = (spare: number, inward: 1 | -1 | undefined, marksNearStart: boolean) => {
+    if (spare > OVERSIZED_MM) return marksNearStart ? 0 : spare;
+    if (inward) return inward > 0 ? 0 : spare;
+    return spare / 2;
+  };
+  const oxMm = originAlong(spareX, corner?.inX, minMX <= scanW - maxMX);
+  const oyMm = originAlong(spareY, corner?.inY, minMY <= scanH - maxMY);
 
   // Map refined mark positions from scan pixels -> layout mm, then fit rigid front pose.
   const layoutPts = refined.map((r) => paperMmToLayout(r.scanPx.x * mmPerPx - oxMm, r.scanPx.y * mmPerPx - oyMm, g.pageW, g.pageH, rot90));
@@ -1116,6 +1141,8 @@ export function analyzeFrontScan(
     dpiSource,
     paperRectPx: { x: oxMm * pxPerMm, y: oyMm * pxPerMm, w: paperWScan * pxPerMm, h: paperHScan * pxPerMm },
     oversizedScan: oversizedX || oversizedY,
+    looseOrigin,
+    originUncertain: looseOrigin && !corner,
     marks,
     frontPose: fit.pose,
     delta,
