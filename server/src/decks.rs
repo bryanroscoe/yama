@@ -3181,6 +3181,7 @@ mod tests {
             updated_at: String::new(),
             oracle_id: Some("o".into()),
             name: Some("Sol Ring".into()),
+            printed_name: None,
             set_code: Some(set.into()),
             set_name: None,
             collector_number: Some(number.into()),

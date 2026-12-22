@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Container } from "../api";
-import { addCard, addQty, checkBox, fixOps, loadBoxCheck, moveOps, newBoxCheck, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type Row, type ScannedPrinting } from "./boxCheck";
+import { addCard, addQty, checkBox, fixOps, loadBoxCheck, missingPlaces, moveOps, newBoxCheck, scannedPrintedAs, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type Row, type ScannedPrinting } from "./boxCheck";
 
 const box = (id: string, name: string, parent: string | null, kind = "box"): Container => ({ id, name, kind, copies: 0, parent_id: parent });
 const containers = [box("big", "Big box", null), box("bb", "Bulk Basic", "big"), box("red", "Bulk Red", null), box("deck", "Rohan", null, "deck")];
@@ -22,6 +22,35 @@ const row = (name: string, qty: number, container_id: string | null, extra: Part
 });
 
 const scan = (...names: string[]) => names.reduce((d, name, i) => addCard(d, name, { at: i + 1, key: `k${i}` }), newBoxCheck("big")).cards;
+
+describe("a copy printed under another name", () => {
+  const kira = { name: "Drivnod, Carnage Dominus", printed_name: "Intendant Kira Nerys", scryfall_id: "driv-sld", set_code: "sld", collector_number: "1900" };
+  const driv = { name: "Drivnod, Carnage Dominus", scryfall_id: "driv-one", set_code: "one", collector_number: "91" };
+
+  it("is called what the card says in a swap", () => {
+    const cards = addCard(newBoxCheck("big"), "Drivnod, Carnage Dominus", { at: 1, key: "k", printing: { scryfall_id: "driv-sld", set: "sld", number: "1900" } }).cards;
+    const r = checkBox("big", true, cards, [row(driv.name, 1, "big", driv), row(kira.name, 1, "red", kira)], containers);
+    expect(verdictFor(r.lines[0]).detail).toBe("It's SLD #1900; Yama has ONE #91 here and Intendant Kira Nerys SLD #1900 in Bulk Red. Swap them below.");
+  });
+
+  it("is named beside its own place among the copies not seen", () => {
+    const placeOf = (r: Row) => containers.find((c) => c.id === r.container_id)!.name;
+    const missing = (...rows: Row[]) => missingPlaces(checkBox("big", true, [], rows, containers).lines[0]!, placeOf);
+    expect(missing(row(kira.name, 1, "big", { ...kira, finish: "foil" }))).toBe("printed as Intendant Kira Nerys SLD #1900 foil in Big box");
+    expect(missing(row(kira.name, 1, "bb", kira), row(driv.name, 2, "big", driv))).toBe("Big box, 1 printed as Intendant Kira Nerys SLD #1900 in Bulk Basic");
+    // Two rows of the same printing in one place (say, in different condition) are one count.
+    expect(missing(row(kira.name, 1, "big", kira), row(kira.name, 1, "big", kira))).toBe("printed as Intendant Kira Nerys SLD #1900 in Big box");
+    expect(missing(row(kira.name, 1, "bb", kira), row(kira.name, 1, "bb", kira), row(driv.name, 3, "big", driv))).toBe("Big box, 2 printed as Intendant Kira Nerys SLD #1900 in Bulk Basic");
+    expect(missing(row(driv.name, 2, "big", driv), row(driv.name, 1, "big", { ...driv, printed_name: driv.name }))).toBe("Big box");
+  });
+
+  it("is known for a scanned card once Yama has a copy of that printing", () => {
+    const scanned = { printing: { scryfall_id: "driv-sld", set: "sld", number: "1900" } };
+    expect(scannedPrintedAs(scanned, [row(driv.name, 1, "big", driv), row(kira.name, 1, "red", kira)])).toBe("Intendant Kira Nerys");
+    expect(scannedPrintedAs(scanned, [row(driv.name, 1, "big", driv)])).toBeNull();
+    expect(scannedPrintedAs({}, [row(kira.name, 1, "red", kira)])).toBeNull();
+  });
+});
 
 describe("scanning a box", () => {
   const rows = [

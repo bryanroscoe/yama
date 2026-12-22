@@ -15,7 +15,7 @@ export { addCard, fixCard, removeCard, setPrinting, cardKey };
 export type { ScannedPrinting };
 
 /** What the check needs of a collection row. */
-export type Row = Pick<CollectionItem, "id" | "qty" | "name" | "proxy" | "container_id" | "container_kind" | "spares_of_deck" | "scryfall_id" | "set_code" | "collector_number" | "finish" | "lang">;
+export type Row = Pick<CollectionItem, "id" | "qty" | "name" | "printed_name" | "proxy" | "container_id" | "container_kind" | "spares_of_deck" | "scryfall_id" | "set_code" | "collector_number" | "finish" | "lang">;
 
 /** A check in progress for one container. `sections`: its sections count as inside it. */
 export interface BoxCheckDraft {
@@ -320,11 +320,41 @@ export function fixOps(wrong: WrongPrinting[], idFor: (action: string) => string
 export const printingShort = (p: { set?: string | null; number?: string | null; set_code?: string | null; collector_number?: string | null }): string =>
   `${(p.set ?? p.set_code ?? "?").toUpperCase()} #${p.number ?? p.collector_number ?? "?"}`;
 
-/** A filed copy, told from the same printing's other copies: "C21 #263 foil", "C21 #263 proxy". */
-export const copyShort = (r: Pick<Row, "set_code" | "collector_number" | "finish" | "proxy">): string => {
-  const kind = r.proxy ? "proxy" : r.finish === "etched" ? "etched foil" : r.finish === "foil" ? "foil" : "";
-  return `${printingShort(r)}${kind ? ` ${kind}` : ""}`;
+/** The name on the card itself, when it isn't the card's own name: "Intendant Kira Nerys" for a Drivnod. */
+export const printedAs = (r: Pick<Row, "name" | "printed_name">): string | null => {
+  const printed = r.printed_name?.trim();
+  return printed && printed !== r.name ? printed : null;
 };
+
+/**
+ * A filed copy, told from the same printing's other copies, by the name printed on it when that's
+ * another: "C21 #263 foil", "C21 #263 proxy", "Intendant Kira Nerys TRK #12".
+ */
+export const copyShort = (r: Pick<Row, "name" | "printed_name" | "set_code" | "collector_number" | "finish" | "proxy">): string => {
+  const kind = r.proxy ? "proxy" : r.finish === "etched" ? "etched foil" : r.finish === "foil" ? "foil" : "";
+  const printed = printedAs(r);
+  return `${printed ? `${printed} ` : ""}${printingShort(r)}${kind ? ` ${kind}` : ""}`;
+};
+
+/**
+ * Where the copies not seen are filed, each place once. A copy with another name printed on it says
+ * so beside its own place, with how many when they aren't all like it.
+ */
+export function missingPlaces(line: Pick<BoxLine, "missing" | "missingRows">, placeOf: (r: Row) => string): string {
+  const places = new Map<string, { copies: number; renamed: boolean }>();
+  for (const { row, take } of line.missingRows) {
+    const renamed = printedAs(row) != null;
+    const place = renamed ? `printed as ${copyShort(row)} in ${placeOf(row)}` : placeOf(row);
+    places.set(place, { copies: (places.get(place)?.copies ?? 0) + take, renamed });
+  }
+  return [...places].map(([place, { copies, renamed }]) => (renamed && copies < line.missing ? `${copies} ${place}` : place)).join(", ");
+}
+
+/** The name printed on a scanned card, when it's another and Yama has a copy of that printing. */
+export function scannedPrintedAs(c: Pick<ScannedCard, "printing">, rows: Row[]): string | null {
+  const row = c.printing && rows.find((r) => r.scryfall_id === c.printing!.scryfall_id);
+  return row ? printedAs(row) : null;
+}
 
 export type VerdictKind = "ok" | "wrong" | "elsewhere" | "unknown";
 

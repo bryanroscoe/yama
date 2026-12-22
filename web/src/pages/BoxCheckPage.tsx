@@ -21,7 +21,7 @@ import { playVerdict, unlockSound } from "../decks/checkSound";
 import { deviceFlag, setDeviceFlag } from "../decks/deckScan";
 import { holdSound } from "../sound";
 import { finishName, finishesOf, plural, shortDate, usd } from "@yama/core";
-import { addCard, addQty, checkBox, copyShort, fixCard, fixOps, loadBoxCheck, moveOps, newBoxCheck, printingShort, removeCard, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type BoxLine, type Op } from "./boxCheck";
+import { addCard, addQty, checkBox, copyShort, fixCard, fixOps, loadBoxCheck, missingPlaces, moveOps, newBoxCheck, printingShort, removeCard, scannedPrintedAs, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type BoxLine, type Op } from "./boxCheck";
 import { PrintingChoice, postOps, readPrintingsOn, ReadPrintingsSetting, refreshCollection, scannedPrinting, setReadPrintings, useDraftFiling, WrongPrintings, type DraftFiling } from "./PrintingFixes";
 import { opIds, printingLabel } from "./collectionEdit";
 import { pathLabel } from "./containerTree";
@@ -279,7 +279,7 @@ export function BoxCheckPage() {
                 <li key={l.key}>
                   <span>
                     {l.missing > 1 ? `${l.missing} ${l.name}` : l.name}{" "}
-                    <span className="small dim">{l.missingRows.map((m) => pathLabel(all.find((c) => c.id === m.row.container_id) ?? box, all)).filter((v, i, a) => a.indexOf(v) === i).join(", ")}</span>
+                    <span className="small dim">{missingPlaces(l, (r) => pathLabel(all.find((c) => c.id === r.container_id) ?? box, all))}</span>
                   </span>
                   {box.name !== MISSING && <Button size="small" variant="outline" disabled={send.isPending} onClick={() => void markMissing([l])}>Mark missing</Button>}
                 </li>
@@ -292,7 +292,7 @@ export function BoxCheckPage() {
         {missing.length > 0 && <p className="small dim">Mark missing moves them to the box called {MISSING}. Or leave them: they stay filed here.</p>}
       </section>
 
-      <Scanned draft={draft} lines={result.lines} setDraft={setDraft} />
+      <Scanned draft={draft} lines={result.lines} items={items.data} setDraft={setDraft} />
       {wrongCount > 0 && <p className="small dim">{wrongCount === 1 ? "One copy is" : `${wrongCount} copies are`} filed as another printing: fix {wrongCount === 1 ? "it" : "them"} above before you finish.</p>}
       {draft.cards.length > 0 && (
         <div className="row">
@@ -358,7 +358,7 @@ function LastVerdict({ draft, lines }: { draft: BoxCheckDraft; lines: BoxLine[] 
 }
 
 /** Every card scanned, newest first, to fix a misread or remove one scanned twice. */
-function Scanned({ draft, lines, setDraft }: { draft: BoxCheckDraft; lines: BoxLine[]; setDraft: SetDraft }) {
+function Scanned({ draft, lines, items, setDraft }: { draft: BoxCheckDraft; lines: BoxLine[]; items: CollectionItem[]; setDraft: SetDraft }) {
   const [fixing, setFixing] = useState<string | null>(null);
   if (!draft.cards.length) return <p className="dim">No cards scanned yet.</p>;
   const list = [...draft.cards].sort((a, b) => b.at - a.at);
@@ -372,7 +372,7 @@ function Scanned({ draft, lines, setDraft }: { draft: BoxCheckDraft; lines: BoxL
               <div className="deck-scan-card">
                 <span>
                   {c.name}
-                  {c.printing && <span className="small dim"> {printingShort(c.printing)}</span>}
+                  {c.printing && <span className="small dim"> {[scannedPrintedAs(c, items), printingShort(c.printing)].filter(Boolean).join(" ")}</span>}
                   <span className={`deck-scan-tag deck-check-tag ${TONE[v.kind]}`}>{v.title}</span>
                 </span>
                 <span className="deck-scan-actions">
