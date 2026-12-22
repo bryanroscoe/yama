@@ -365,22 +365,20 @@ export async function importCustomPack(
 
   for (const item of manifest.cards) {
     let spec = cleanCustomCardSpec(item.spec);
-    if (item.artFile) {
-      const artBytes = byName.get(item.artFile);
-      if (artBytes) {
-        let key = uploadedByPath.get(item.artFile);
-        if (!key) {
-          const blob = new Blob([new Uint8Array(artBytes)], { type: mimeForExt(item.artFile) });
-          const fileName = spec.art.src === "upload" && spec.art.name ? spec.art.name : item.artFile.split("/").pop() ?? "art.png";
-          key = await putUpload(blob, fileName);
-          uploadedByPath.set(item.artFile, key);
-          artLoaded++;
-        }
-        const artName = spec.art.src === "upload" ? spec.art.name : item.artFile.split("/").pop();
-        spec = { ...spec, art: { src: "upload", key, ...(artName ? { name: artName } : {}) } };
-      } else if (spec.art.src === "upload") {
-        missingArt++;
+    const artBytes = item.artFile ? byName.get(item.artFile) : undefined;
+    if (item.artFile && artBytes) {
+      let key = uploadedByPath.get(item.artFile);
+      if (!key) {
+        const blob = new Blob([new Uint8Array(artBytes)], { type: mimeForExt(item.artFile) });
+        const fileName = spec.art.src === "upload" && spec.art.name ? spec.art.name : item.artFile.split("/").pop() ?? "art.png";
+        key = await putUpload(blob, fileName);
+        uploadedByPath.set(item.artFile, key);
+        artLoaded++;
       }
+      const artName = spec.art.src === "upload" ? spec.art.name : item.artFile.split("/").pop();
+      spec = { ...spec, art: { src: "upload", key, ...(artName ? { name: artName } : {}) } };
+    } else if (spec.art.src === "upload" && !(await getUpload(spec.art.key))) {
+      missingArt++;
     }
     batchItems.push({ id: item.id, spec, ...(item.version !== undefined ? { version: item.version } : {}) });
   }

@@ -397,3 +397,107 @@ describe("unsaved edits to a custom card", () => {
     expect(el.textContent).toContain("Elsewhere");
   });
 });
+
+describe("a custom card started from a Magic card", () => {
+  const seed = {
+    oracle_id: "5e060d58-4d6e-425c-b7d4-727669fcce5b",
+    name: "Buster Sword",
+    mana_cost: "{3}",
+    type_line: "Artifact — Equipment",
+    oracle_text: "Equip {2}",
+    power: null,
+    toughness: null,
+    loyalty: null,
+    colors: "",
+    rarity: "mythic",
+    artist: "Scryfall Artist",
+    printing_id: "374d7383-a1a7-4eea-91f7-290180e14cc9",
+    faces: [],
+  };
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  const input = (find: (i: HTMLInputElement) => boolean) => [...document.querySelectorAll("input")].find(find)!;
+  const type = (i: HTMLInputElement, value: string) =>
+    act(async () => {
+      setter.call(i, value);
+      i.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const click = (words: string) =>
+    act(async () => [...document.querySelectorAll<HTMLElement>("button, [role=tab]")].find((b) => b.textContent?.trim() === words)!.click());
+  const title = () => input((i) => i.placeholder === "Dragonslayer");
+  const nickname = () => input((i) => i.placeholder.startsWith("Optional:"));
+  let sent: { spec: { artist?: string } } | null = null;
+
+  const mountEditor = async (spec = defaultCustomSpec(), seedStatus = 200, version = 0) => {
+    sent = null;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (String(url).includes("/card-seed/")) return seedStatus === 200 ? okJson(seed) : new Response("no answer", { status: seedStatus });
+      if (init?.method === "PUT") sent = JSON.parse(String(init.body));
+      return okJson({ id: "card-seed-01", spec: sent?.spec, version: 1 });
+    });
+    const el = await mount(createElement(CustomCardEditor, { cardId: "card-seed-01", initialSpec: spec, initialVersion: version, seedOracleId: seed.oracle_id }));
+    if (seedStatus === 200 && version === 0) await waitFor(() => title().value === "Buster Sword");
+    return el;
+  };
+
+  it("drops the nickname bar when the title goes back to the card's own name", async () => {
+    await mountEditor();
+    await type(title(), "Buster Swordd");
+    expect(nickname().value).toBe("Buster Sword");
+    await type(title(), "Buster Sword");
+    expect(nickname().value).toBe("");
+    await type(title(), "Dragonslayer");
+    expect(nickname().value).toBe("Buster Sword");
+  });
+
+  it("drops the Scryfall artist's credit with their art", async () => {
+    await mountEditor();
+    await click("Art");
+    await click("Use Scryfall art");
+    await click("Save");
+    await waitFor(() => !!sent);
+    expect(sent!.spec.artist).toBe("Scryfall Artist");
+    sent = null;
+    await click("Clear art");
+    await click("Save");
+    await waitFor(() => !!sent);
+    expect(sent!.spec.artist).toBeUndefined();
+  });
+
+  it("keeps an artist typed on a saved card when its Scryfall art goes", async () => {
+    await mountEditor(defaultCustomSpec({ artist: "Typed", art: { src: "scryfall", id: seed.printing_id, face: "front" } }), 200, 3);
+    await click("Art");
+    await click("Clear art");
+    await click("Save");
+    await waitFor(() => !!sent);
+    expect(sent!.spec.artist).toBe("Typed");
+  });
+
+  it("says when the uploaded art isn't in this browser, until it's chosen again", async () => {
+    const file = new File(["guts"], "guts.png", { type: "image/png" });
+    const key = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("guts")))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 744, height: 1039, close: () => undefined }));
+    const el = await mountEditor(defaultCustomSpec({ art: { src: "upload", key, name: "guts.png" } }));
+    await click("Art");
+    const missing = () => el.textContent?.includes("This artwork isn't in this browser.") ?? false;
+    await waitFor(missing);
+    expect(missing()).toBe(true);
+    const picker = input((i) => i.getAttribute("aria-label") === "Choose custom artwork");
+    Object.defineProperty(picker, "files", { value: [file] });
+    await act(async () => void picker.dispatchEvent(new Event("change", { bubbles: true })));
+    await waitFor(() => el.textContent?.includes("Uploaded art: guts.png") ?? false);
+    expect(missing()).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
+  it("says when the card couldn't be loaded, but not when there's no such card", async () => {
+    const error = (el: HTMLElement) => el.querySelector(".error, [role=alert]");
+    const el = await mountEditor(defaultCustomSpec(), 502);
+    await waitFor(() => !!error(el));
+    expect(error(el)).toBeTruthy();
+    act(() => root!.unmount());
+    host!.remove();
+    const other = await mountEditor(defaultCustomSpec(), 404);
+    await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+    expect(error(other)).toBeNull();
+  });
+});

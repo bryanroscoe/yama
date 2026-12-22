@@ -563,6 +563,31 @@ pub async fn delete(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<bool>
     Ok(affected > 0)
 }
 
+/// Layouts with a picture on each side. Every other multi-part card (adventure, split, flip, rooms)
+/// prints all its parts on one side.
+const TWO_SIDED: [&str; 4] = ["transform", "modal_dfc", "reversible_card", "double_faced_token"];
+
+/// The rules of a card whose parts share one side: the first part's, then each other part under a
+/// line with its name, cost, type and size.
+fn one_sided_rules(faces: &[Value]) -> String {
+    let text = |f: &Value, k: &str| f[k].as_str().unwrap_or("").to_string();
+    let mut lines = vec![text(&faces[0], "oracle_text")];
+    for f in &faces[1..] {
+        let mut title = text(f, "name");
+        if !text(f, "mana_cost").is_empty() {
+            title = format!("{title} {}", text(f, "mana_cost"));
+        }
+        title = format!("{title} ({})", text(f, "type_line"));
+        if !text(f, "power").is_empty() {
+            title = format!("{title} {}/{}", text(f, "power"), text(f, "toughness"));
+        }
+        lines.push(title);
+        lines.push(text(f, "oracle_text"));
+    }
+    lines.retain(|l| !l.is_empty());
+    lines.join("\n")
+}
+
 /// Seed data from Yama's Scryfall catalog so the studio can prefill a reskin of any real card.
 pub async fn card_seed(pool: &SqlitePool, oracle_id: &str) -> AppResult<Value> {
     type SeedRow = (
@@ -579,15 +604,16 @@ pub async fn card_seed(pool: &SqlitePool, oracle_id: &str) -> AppResult<Value> {
         Option<String>,
         Option<String>,
         Option<String>,
+        String,
     );
     let found: Option<SeedRow> = sqlx::query_as(
-        "SELECT oracle_id, name, mana_cost, type_line, oracle_text, power, toughness, loyalty, colors, rarity, artist, default_printing, faces
+        "SELECT oracle_id, name, mana_cost, type_line, oracle_text, power, toughness, loyalty, colors, rarity, artist, default_printing, faces, IFNULL(layout, '')
          FROM cards WHERE oracle_id = ?",
     )
     .bind(oracle_id)
     .fetch_optional(pool)
     .await?;
-    let (oid, name, mana_cost, type_line, oracle_text, power, toughness, loyalty, colors, rarity, artist, default_printing, faces_raw) =
+    let (oid, name, mana_cost, type_line, oracle_text, power, toughness, loyalty, colors, rarity, artist, default_printing, faces_raw, layout) =
         found.ok_or(AppError::NotFound("card"))?;
     let faces = faces_raw
         .as_deref()
@@ -607,6 +633,16 @@ pub async fn card_seed(pool: &SqlitePool, oracle_id: &str) -> AppResult<Value> {
             })
         })
         .collect::<Vec<_>>();
+    if faces.len() > 1 && !layout.is_empty() && !TWO_SIDED.contains(&layout.as_str()) {
+        let mut seed = faces[0].clone();
+        seed["oracle_text"] = json!(one_sided_rules(&faces));
+        seed["oracle_id"] = json!(oid);
+        seed["rarity"] = json!(rarity);
+        seed["artist"] = json!(artist);
+        seed["printing_id"] = json!(default_printing);
+        seed["faces"] = json!([]);
+        return Ok(seed);
+    }
     Ok(json!({
         "oracle_id": oid,
         "name": name,

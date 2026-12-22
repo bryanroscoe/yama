@@ -587,6 +587,43 @@ async fn custom_cards_crud_isolation_batch_seed_and_shared_redaction() {
     assert_eq!(s, StatusCode::OK, "{by_name}");
     assert_eq!(by_name["oracle_id"], BUSTER_ID);
 
+    // A card whose parts share one side keeps them all; one with two sides offers each on its own.
+    for (id, name, layout, faces) in [
+        (
+            "aaaaaaaa-0000-4000-8000-000000000001",
+            "Bonecrusher Giant // Stomp",
+            "adventure",
+            json!([
+                {"name": "Bonecrusher Giant", "mana_cost": "{2}{R}", "type_line": "Creature — Giant", "oracle_text": "Deals 2 damage.", "power": "4", "toughness": "3"},
+                {"name": "Stomp", "mana_cost": "{1}{R}", "type_line": "Instant — Adventure", "oracle_text": "Stomp deals 2 damage to any target."},
+            ]),
+        ),
+        (
+            "aaaaaaaa-0000-4000-8000-000000000002",
+            "Delver of Secrets // Insectile Aberration",
+            "transform",
+            json!([
+                {"name": "Delver of Secrets", "mana_cost": "{U}", "type_line": "Creature — Human Wizard", "oracle_text": "Look at the top card.", "power": "1", "toughness": "1"},
+                {"name": "Insectile Aberration", "mana_cost": "", "type_line": "Creature — Human Insect", "oracle_text": "Flying", "power": "3", "toughness": "2"},
+            ]),
+        ),
+    ] {
+        sqlx::query("INSERT INTO cards (oracle_id, name, cmc, type_line, oracle_text, colors, color_identity, layout, faces, updated_at) VALUES (?, ?, 1.0, '', '', '', '', ?, ?, 'now')")
+            .bind(id)
+            .bind(name)
+            .bind(layout)
+            .bind(faces.to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let (_, giant) = testutil::send(&app, Method::GET, "/api/print/card-seed/aaaaaaaa-0000-4000-8000-000000000001", Some(&token), None).await;
+    assert_eq!((&giant["name"], &giant["mana_cost"], &giant["power"]), (&json!("Bonecrusher Giant"), &json!("{2}{R}"), &json!("4")));
+    assert_eq!(giant["oracle_text"], "Deals 2 damage.\nStomp {1}{R} (Instant — Adventure)\nStomp deals 2 damage to any target.");
+    assert_eq!(giant["faces"], json!([]));
+    let (_, delver) = testutil::send(&app, Method::GET, "/api/print/card-seed/aaaaaaaa-0000-4000-8000-000000000002", Some(&token), None).await;
+    assert_eq!(delver["faces"][1]["name"], "Insectile Aberration");
+
     // Create a custom card; retried identical creation is idempotent, conflicting payload returns 409.
     let spec = json!({
         "name": "Dragonslayer",
