@@ -1103,7 +1103,8 @@ fn is_bulk_source(op_id: &str, device_id: Option<&str>) -> bool {
     op_id.starts_with("import:")
         || op_id.starts_with("mythic:")
         || op_id.starts_with("deckbox:")
-        || matches!(device_id, Some("mythic-import" | "import" | "deck-box"))
+        || op_id.starts_with("printbatch:")
+        || matches!(device_id, Some("mythic-import" | "import" | "deck-box" | "print-batch"))
 }
 
 pub(crate) async fn recent_adds_for(pool: &SqlitePool, owner: &str, limit: usize) -> AppResult<Vec<RecentAdd>> {
@@ -3230,6 +3231,9 @@ mod tests {
 
         // 1. Bulk import add must be ignored by recent_adds_for even though it lives in collection_items.
         record(&pool, "u1", "import:t1:0", serde_json::json!({"kind":"add","scryfall_id":"p2","qty":1,"container_id":"b1"}), "2026-12-14T10:00:00Z").await;
+
+        // So must the proxies a recorded print batch adds (print/batch.rs), one op per card.
+        record(&pool, "u1", "printbatch:pb1:0", serde_json::json!({"kind":"add","scryfall_id":"p2","qty":4,"proxy":true,"container_id":"b1"}), "2026-12-14T10:05:30Z").await;
 
         // 2. Scan p1 (2 copies) into None (merges into 'old-p1' -> qty 3), then undo 1 copy -> qty 2 (1 older, 1 scanned).
         record(&pool, "u1", "scan-1", serde_json::json!({"kind":"add","scryfall_id":"p1","qty":2,"container_id":null}), "2026-12-14T10:01:00Z").await;
