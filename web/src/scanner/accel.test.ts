@@ -7,6 +7,7 @@ import {
   ENGINE_WASM,
   ENGINE_WEBGPU,
   ENGINE_WEBGPU_PART,
+  GPU_COMPILE_MS,
   GPU_KEY,
   GPU_OFF_REASON,
   GPU_RUN_MS,
@@ -532,7 +533,7 @@ describe("a GPU that never answers", () => {
     await vi.advanceTimersByTimeAsync(GPU_RUN_MS);
     expect(Array.from((await running).a!.data as Float32Array)).toEqual([1, 2, 3, 4]);
     expect(report.active).toBe("cpu");
-    expect(report.tried.at(-1)!.reason).toBe("failed while running: gave no answer in 10 s");
+    expect(report.tried.at(-1)!.reason).toBe("the GPU gave no answer in 10 s");
     const before = cpu.runs;
     await s.run(warm2);
     expect(cpu.runs).toBe(before + 1);
@@ -545,6 +546,70 @@ describe("a GPU that never answers", () => {
     const { session: s, report } = await starting;
     expect(s).toBe(cpu);
     expect(report.tried[0]!.reason).toBe("didn't start: gave no answer in 10 s");
+  });
+
+  it("is given nothing more: its other sessions and later models go to the CPU", async () => {
+    // One build, as in the worker, whose compiles never end beside a stuck run.
+    const graphs = [gpuSession(three), gpuSession(three, { hangAt: 3 })];
+    const build = gpuBuild(graphs[0]!);
+    let compiles = 0;
+    build.create = () => (compiles < 2 ? Promise.resolve(graphs[compiles++]!) : new Promise(() => (compiles += 1)));
+    const start = () => accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: build, graph: new Uint8Array(), warm: warm2 });
+    const good = await start();
+    const stuck = await start();
+    expect([good.report.active, stuck.report.active]).toEqual(["gpu", "gpu"]);
+    const running = stuck.session.run(warm2);
+    await vi.advanceTimersByTimeAsync(GPU_RUN_MS);
+    await running;
+    expect(good.report.active).toBe("cpu");
+    expect(good.report.tried.at(-1)!.reason).toBe("the GPU gave no answer in 10 s");
+    const next = await start();
+    expect(next.report.tried[0]!.reason).toBe("the GPU gave no answer in 10 s");
+    expect(compiles).toBe(2);
+  });
+
+  it("isn't waited for past GPU_COMPILE_MS when it's the compile that never ends", async () => {
+    const cpu = cpuSession(three);
+    const build = gpuBuild(gpuSession(three));
+    build.create = () => new Promise(() => undefined);
+    const starting = accelerate({ cpu, cpuTensor: FakeTensor as never, gpu: build, graph: new Uint8Array(), warm: warm2 });
+    await vi.advanceTimersByTimeAsync(GPU_COMPILE_MS);
+    const { session: s, report } = await starting;
+    expect(s).toBe(cpu);
+    expect(report.tried[0]!.reason).toBe("didn't start: gave no answer in 30 s");
+  });
+
+  it("releases its session once a warm-up given up on answers after all", async () => {
+    const g = Object.assign(gpuSession(three), { release: vi.fn(async () => undefined) });
+    const run = g.run.bind(g);
+    g.run = async (f) => {
+      await new Promise((r) => setTimeout(r, GPU_RUN_MS + 2000));
+      return run(f);
+    };
+    const starting = accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: gpuBuild(g), graph: new Uint8Array(), warm: warm2 });
+    await vi.advanceTimersByTimeAsync(GPU_RUN_MS);
+    expect((await starting).report.active).toBe("cpu");
+    expect(g.release).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(g.release).toHaveBeenCalledOnce();
+  });
+
+  it("isn't given up on by a timer that came due while the page was frozen", async () => {
+    const g = gpuSession(three);
+    const { session: s, report } = await accelerate({ cpu: cpuSession(three), cpuTensor: FakeTensor as never, gpu: gpuBuild(g), graph: new Uint8Array(), warm: warm2 });
+    const run = g.run.bind(g);
+    let answer!: () => void;
+    g.run = async (f) => {
+      await new Promise<void>((r) => (answer = r));
+      return run(f);
+    };
+    const running = s.run(warm2);
+    await vi.advanceTimersByTimeAsync(0);
+    vi.setSystemTime(Date.now() + 60_000);
+    await vi.advanceTimersByTimeAsync(GPU_RUN_MS);
+    answer();
+    await running;
+    expect(report.active).toBe("gpu");
   });
 });
 

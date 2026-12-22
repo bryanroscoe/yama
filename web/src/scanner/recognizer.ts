@@ -278,7 +278,7 @@ function near(a: Quad, b: Quad): boolean {
 /** The models a GPU tier may run (accel.ts): the card finder and the art model's query side. */
 export type AccelRole = "detector" | "embed" | "escalate";
 /** Gives a model's WASM session a GPU tier, or hands it back (createRecognizer's `extras.accelerate`). */
-export type Accelerate = (role: AccelRole, cpu: Session, graph: Uint8Array, warm: Record<string, unknown>, checks?: Record<string, unknown>[]) => Promise<Session>;
+export type Accelerate = (role: AccelRole, cpu: Session, graph: Uint8Array, warm: Record<string, unknown>, checks?: () => Record<string, unknown>[]) => Promise<Session>;
 
 /** The parts of onnxruntime-web this uses. */
 export interface OrtLike {
@@ -563,7 +563,7 @@ export async function createRecognizer(
     const cpu = await ort.InferenceSession.create(graph, options);
     if (!extras.accelerate) return cpu;
     try {
-      return await extras.accelerate(role, cpu, graph, warmFor(role, cpu), checksFor(role, cpu));
+      return await extras.accelerate(role, cpu, graph, warmFor(role, cpu), () => checksFor(role, cpu));
     } catch (e) {
       // The GPU's check couldn't even run the CPU's warm-up: the CPU's session, as without one.
       console.warn(`The ${role}'s GPU check didn't run`, e);

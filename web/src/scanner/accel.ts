@@ -296,35 +296,73 @@ class GpuLost extends Error {}
 
 /** A GPU run that hasn't answered in this long never will: well past the slowest first run at a new input size. */
 export const GPU_RUN_MS = 10_000;
+/** The same for a compile, which a slow phone takes longer over. */
+export const GPU_COMPILE_MS = 30_000;
+/** A timer this late fired in a page that had been frozen, maybe before an answer already waiting. */
+const FROZEN_MS = 1000;
 class GpuSilent extends Error {
-  constructor() {
-    super(`gave no answer in ${GPU_RUN_MS / 1000} s`);
+  constructor(ms: number) {
+    super(`gave no answer in ${ms / 1000} s`);
   }
 }
 
-/** `run`, or GpuSilent once GPU_RUN_MS has gone by without it. */
-function answered<T>(run: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout>;
-  const silent = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new GpuSilent()), GPU_RUN_MS);
-  });
-  return Promise.race([run, silent]).finally(() => clearTimeout(timer));
+/**
+ * The call each GPU build never answered, and who else to tell. A second call beside a stuck one can
+ * wait for ever too (the build suspends one call at a time), so it's given nothing more: every session
+ * on it goes to the CPU, and none is released before the stuck call ends, if it ever does.
+ */
+const silences = new WeakMap<GpuOrt, { stuck: { why: GpuSilent; ended: Promise<unknown> } | null; listeners: Set<(why: GpuSilent) => void> }>();
+function silenceOf(gpu: GpuOrt) {
+  let s = silences.get(gpu);
+  if (!s) silences.set(gpu, (s = { stuck: null, listeners: new Set() }));
+  return s;
 }
 
-/** The device's loss, as a promise that rejects with GpuLost (and is never left unhandled), and why once it has come. */
-function lostSignal(gpu: GpuOrt): { signal: Promise<never>; why: () => string | null } {
-  let why: string | null = null;
-  const signal = new Promise<never>((_, reject) =>
-    gpu.onLost((w) => {
-      why = w;
-      reject(new GpuLost(w));
-    }),
-  );
+/** `call`'s answer, until the device is lost, or GpuSilent once `ms` has gone by without one. */
+function answered<T>(gpu: GpuOrt, call: Promise<T>, lost: Promise<never>, ms = GPU_RUN_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const silent = new Promise<never>((_, reject) => {
+    const wait = () => {
+      const due = Date.now() + ms;
+      timer = setTimeout(() => {
+        if (Date.now() - due > FROZEN_MS) return wait();
+        const why = new GpuSilent(ms);
+        const s = silenceOf(gpu);
+        s.stuck ??= { why, ended: call.catch(() => undefined) };
+        reject(why);
+        for (const tell of s.listeners) tell(why);
+        s.listeners.clear();
+      }, ms);
+    };
+    wait();
+  });
+  return Promise.race([call, lost, silent]).finally(() => clearTimeout(timer));
+}
+
+/** Release a GPU session: now, or once the call its build is stuck in ends (not waited for). */
+async function letGo(gpu: GpuOrt, session: SessionLike) {
+  const release = () => session.release?.().catch(() => undefined);
+  const { stuck } = silenceOf(gpu);
+  if (stuck) void stuck.ended.then(release);
+  else await release();
+}
+
+/** The device's loss, or its build going silent, as a promise that rejects with why (and is never left unhandled), and why once it has come. */
+function lostSignal(gpu: GpuOrt): { signal: Promise<never>; why: () => Error | null } {
+  let why: Error | null = null;
+  const signal = new Promise<never>((_, reject) => {
+    const tell = (w: Error) => {
+      why ??= w;
+      reject(w);
+    };
+    gpu.onLost((w) => tell(new GpuLost(w)));
+    silenceOf(gpu).listeners.add(tell);
+  });
   signal.catch(() => undefined);
   return { signal, why: () => why };
 }
 
-const lostWords = (why: string) => `the GPU device was lost (${why})`;
+const lostWords = (e: unknown) => (e instanceof GpuLost ? `the GPU device was lost (${e.message})` : `the GPU ${messageOf(e)}`);
 
 const isNumbers = (d: unknown): d is Float32Array | Float64Array | Int32Array | Uint8Array | Int8Array | Uint16Array | Int16Array | Uint32Array =>
   ArrayBuffer.isView(d) && !(d instanceof DataView) && !(d instanceof BigInt64Array) && !(d instanceof BigUint64Array);
@@ -380,14 +418,14 @@ class Accelerated implements SessionLike {
     this.inputNames = cpu.inputNames;
     this.outputNames = cpu.outputNames;
     // Lost before now (between the check and here) or later: the CPU from then on.
-    lost.catch((e: unknown) => this.demote(lostWords(messageOf(e))));
+    lost.catch((e: unknown) => this.demote(lostWords(e)));
   }
 
   private finishFlight(g: SessionLike) {
     this.inFlight = Math.max(0, this.inFlight - 1);
     if (this.inFlight === 0 && this.pendingRelease === g) {
       this.pendingRelease = null;
-      void g.release?.().catch(() => undefined);
+      void letGo(this.gpuOrt, g);
     }
   }
 
@@ -407,7 +445,7 @@ class Accelerated implements SessionLike {
         handed = toGpu(feeds, this.gpuOrt.Tensor);
         running = g.run(handed);
         // A device lost mid-run may never answer: the loss, or the time, ends the wait.
-        race = answered(Promise.race([running, this.lost]));
+        race = answered(this.gpuOrt, running, this.lost);
         gpuRuns.add(race);
         out = await race;
         const back: Record<string, TensorLike> = {};
@@ -420,7 +458,7 @@ class Accelerated implements SessionLike {
         if (!bad) return back;
         why = `gave ${bad} while running`;
       } catch (e) {
-        why = e instanceof GpuLost ? lostWords(e.message) : `failed while running: ${messageOf(e)}`;
+        why = e instanceof GpuLost ? lostWords(e) : `failed while running: ${messageOf(e)}`;
         // What a run cut short hands back later still goes, and release waits until it settles.
         if ((e instanceof GpuLost || e instanceof GpuSilent) && running) {
           detached = true;
@@ -445,7 +483,7 @@ class Accelerated implements SessionLike {
     this.report.tried.push({ tier: "gpu", engine: this.report.engine, ok: false, reason: why });
     this.report.active = "cpu";
     this.report.engine = ENGINE_WASM;
-    if (this.inFlight === 0) void g.release?.().catch(() => undefined);
+    if (this.inFlight === 0) void letGo(this.gpuOrt, g);
     else this.pendingRelease = g;
     try {
       this.onChange?.(this.report);
@@ -458,7 +496,7 @@ class Accelerated implements SessionLike {
     const g = this.gpu;
     this.gpu = null;
     if (g) {
-      if (this.inFlight === 0) await g.release?.().catch(() => undefined);
+      if (this.inFlight === 0) await letGo(this.gpuOrt, g);
       else this.pendingRelease = g;
     }
     await this.cpu.release?.();
@@ -551,7 +589,7 @@ export function slowerThanCpu(cpuMs: number, accMs: number, partOnCpu = false): 
  * the CPU's session as it is, at no cost. With one, the graph compiled for the GPU too, both
  * warmed on `warm`, and the GPU's kept only if it agrees with the CPU (within `floor` or `geometry`)
  * and isn't slower than the CPU. `checks`: the other inputs frames run it with (an art model's other
- * frame cuts), each of which has to agree too. `onChange` hears the report each time it changes later.
+ * frame cuts, made only when it gets that far), each of which has to agree too. `onChange` hears the report each time it changes later.
  */
 export async function accelerate(opts: {
   cpu: SessionLike;
@@ -560,7 +598,7 @@ export async function accelerate(opts: {
   skipped?: string;
   graph: Uint8Array;
   warm: Record<string, unknown>;
-  checks?: readonly Record<string, unknown>[];
+  checks?: () => readonly Record<string, unknown>[];
   floor?: number;
   geometry?: boolean;
   clock?: () => number;
@@ -569,15 +607,16 @@ export async function accelerate(opts: {
   const { cpu, gpu } = opts;
   const clock = opts.clock ?? now;
   const report: AccelReport = { active: "cpu", engine: ENGINE_WASM, vendor: gpu?.vendor ?? null, tried: [] };
-  if (!gpu) {
-    report.tried.push({ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: opts.skipped ?? GPU_OFF_REASON }, { tier: "cpu", engine: ENGINE_WASM, ok: true });
+  const stuck = gpu && silenceOf(gpu).stuck;
+  if (!gpu || stuck) {
+    report.tried.push({ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: stuck ? lostWords(stuck.why) : (opts.skipped ?? GPU_OFF_REASON) }, { tier: "cpu", engine: ENGINE_WASM, ok: true });
     return { session: cpu, report };
   }
   const want = await warmRun(cpu, opts.warm, clock);
   const cpuTry: AccelTry = { tier: "cpu", engine: ENGINE_WASM, ok: true, ms: round1(want.ms) };
   const lost = lostSignal(gpu);
   const wait = <T>(p: Promise<T>): Promise<T> => Promise.race([p, lost.signal]);
-  const waitRun = <T>(p: Promise<T>): Promise<T> => answered(wait(p));
+  const waitRun = <T>(p: Promise<T>): Promise<T> => answered(gpu, p, lost.signal);
   const floor = opts.floor ?? PARITY_FLOAT;
   const differs = (a: { values: ArrayLike<number>[]; dims: (readonly number[])[] }, b: { values: ArrayLike<number>[] }) => disagreement(a.values, b.values, floor, opts.geometry === true, a.dims);
   let g: GpuSession | null = null;
@@ -585,7 +624,7 @@ export async function accelerate(opts: {
   let creating: Promise<GpuSession> | null = null;
   try {
     creating = gpu.create(opts.graph);
-    g = await wait(creating);
+    g = await answered(gpu, creating, lost.signal, GPU_COMPILE_MS);
     const engine = g.partOnCpu ? ENGINE_WEBGPU_PART : ENGINE_WEBGPU;
     warmFeeds = toGpu(opts.warm, gpu.Tensor);
     const feeds = warmFeeds;
@@ -605,21 +644,21 @@ export async function accelerate(opts: {
     const passes = given.passes;
     // A device already lost (before anything listened) can still finish a run: it isn't used.
     const gone = lost.why();
-    if (gone != null) throw new GpuLost(gone);
+    if (gone) throw gone;
     let why =
       g.partOnCpu && passes == null
         ? UNCHECKED_PART
         : g.partOnCpu && passes === 0
           ? NONE_ON_GPU
           : (differs(want, got) ?? slowerThanCpu(want.ms, got.ms, !!g.partOnCpu));
-    for (const feed of opts.checks ?? []) {
-      if (why) break;
+    for (const feed of why ? [] : (opts.checks?.() ?? [])) {
       const handed = toGpu(feed, gpu.Tensor);
       try {
         why = differs(await oneRun(cpu, feed), await oneRun(g, handed, waitRun));
       } finally {
         disposeAll(handed);
       }
+      if (why) break;
     }
     if (why) {
       report.tried.push({ tier: "gpu", engine, ok: false, ms: round1(got.ms), reason: why });
@@ -631,15 +670,13 @@ export async function accelerate(opts: {
       return { session: s, report };
     }
   } catch (e) {
-    report.tried.push({ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: e instanceof GpuLost ? lostWords(e.message) : `didn't start: ${messageOf(e)}` });
-    // A compile the loss cut short: its session goes when it comes.
-    if (!g && e instanceof GpuLost) creating?.then((late) => late.release?.().catch(() => undefined), () => undefined);
-    // One with a run still stuck in it isn't released: that could wait for ever too.
-    if (e instanceof GpuSilent) g = null;
+    report.tried.push({ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: e instanceof GpuLost ? lostWords(e) : `didn't start: ${messageOf(e)}` });
+    // A compile cut short: its session goes when it comes.
+    if (!g) creating?.then((late) => letGo(gpu, late), () => undefined);
   } finally {
     disposeAll(warmFeeds);
   }
-  await g?.release?.().catch(() => undefined);
+  if (g) await letGo(gpu, g);
   report.tried.push(cpuTry);
   return { session: cpu, report };
 }

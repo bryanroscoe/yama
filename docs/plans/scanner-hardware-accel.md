@@ -50,12 +50,16 @@ The app and the web view report the same shape:
   can't judge (corners scaled up, or a size of 100 against 10, point the same way): each value must
   be within 0.05 plus 2% of that output's largest CPU value (5% for INT8). The inputs are:
   - in the app, `CardWarp.pattern`, the same scene as the parity fixture;
-  - in the web view, `accel.textured`, a fixed pseudo-random texture, so no output is all zeros.
+  - in the web view, `accel.textured`, a fixed pseudo-random texture, so no output is all zeros. An
+    art model that takes `cuts` is also run on its other cuts, and on all of them at once. Outputs with
+    rows are compared row by row.
 
   The checks are `AcceleratorChain.choose` and `accel.accelerate`.
 - **Demotion is for good.** Several things hand that run to the CPU:
   - a run that throws;
-  - an output with NaN or infinity;
+  - an output with NaN or infinity, or outputs that are all zeros;
+  - in the web view, a run with no answer in 10 s or a compile with none in 30 s: every model on that
+    worker's GPU goes to the CPU, since a second call beside a stuck one can wait for ever;
   - the web GPU device being lost, which is how iOS Safari's WebKit reports running out of memory.
     A loss mid-run ends that run's wait at once, and a loss before the session was handed over
     still counts.
