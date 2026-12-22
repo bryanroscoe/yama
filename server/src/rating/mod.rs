@@ -984,6 +984,9 @@ const WRITE_CHUNK: usize = 500;
 /// Replace the table in one transaction, so a reader sees one rebuild or the other. Many rows
 /// to a statement, so the write lock is held briefly.
 pub async fn write(pool: &SqlitePool, rows: &[Row]) -> sqlx::Result<()> {
+    // Reads the table's pages into memory first: with them on a busy disk, the DELETE alone has
+    // held the lock for 15 seconds, past every other writer's timeout.
+    sqlx::query("SELECT COUNT(*) FROM card_ratings").execute(pool).await?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query("DELETE FROM card_ratings").execute(&mut *tx).await?;
     for chunk in rows.chunks(WRITE_CHUNK) {

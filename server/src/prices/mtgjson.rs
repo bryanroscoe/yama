@@ -264,58 +264,46 @@ async fn newest_days(pool: &SqlitePool) -> anyhow::Result<HashMap<&'static str, 
     Ok(out)
 }
 
-/// Publish one feed's prices for a day newer than any it has, in one transaction: a row for each
+/// Publish one feed's prices for a day newer than any it has, whole or not at all: a row for each
 /// value that changed, no price from the day for every printing it priced before and doesn't list
 /// now, then the observation. `rows`: (Scryfall id, series, cents).
 async fn publish_day(pool: &SqlitePool, writer: &Writer, feed: (&str, i64, i64), day: i64, rows: &[(String, i64, i64)], run: &str) -> anyhow::Result<()> {
     let (name, lo, hi) = feed;
-    let mut tx = writer.begin(pool).await?;
+    let mut conn = pool.acquire().await?;
+    let mut tx = writer.begin_on(&mut conn).await?;
     clear_unpublished(&mut tx, feed).await?;
+    tx.commit().await?;
+    // The rest is worked out before the write lock is taken for the day's changes.
     sqlx::query(
         "CREATE TEMP TABLE IF NOT EXISTS mtgjson_stage (scryfall_id TEXT NOT NULL, series INTEGER NOT NULL, cents INTEGER NOT NULL,
             PRIMARY KEY (scryfall_id, series)) WITHOUT ROWID",
     )
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
-    sqlx::query("DELETE FROM temp.mtgjson_stage").execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM temp.mtgjson_stage").execute(&mut *conn).await?;
     for chunk in rows.chunks(5000) {
         let json = serde_json::to_string(chunk)?;
         sqlx::query("INSERT INTO temp.mtgjson_stage SELECT j.value ->> 0, j.value ->> 1, j.value ->> 2 FROM json_each(?) j")
             .bind(json)
-            .execute(&mut *tx)
+            .execute(&mut *conn)
             .await?;
     }
-    sqlx::query("INSERT OR IGNORE INTO price_printing (scryfall_id) SELECT DISTINCT scryfall_id FROM temp.mtgjson_stage").execute(&mut *tx).await?;
-    // A row where the value isn't the one before the day.
-    sqlx::query(
-        "INSERT INTO price_point (printing, series, day, cents)
-         SELECT k.id, st.series, ?1, st.cents FROM temp.mtgjson_stage st JOIN price_printing k ON k.scryfall_id = st.scryfall_id
-          WHERE st.cents IS NOT (SELECT pp.cents FROM price_point pp WHERE pp.printing = k.id AND pp.series = st.series AND pp.day < ?1
-                                 ORDER BY pp.day DESC LIMIT 1)
-         ON CONFLICT (printing, series, day) DO UPDATE SET cents = excluded.cents",
-    )
-    .bind(day)
-    .execute(&mut *tx)
-    .await?;
-    // A printing the feed priced before and doesn't list today has no price from today.
-    sqlx::query(
-        "INSERT INTO price_point (printing, series, day, cents)
-         SELECT l.printing, l.series, ?1, NULL
-           FROM (SELECT printing, series, MAX(day) AS day FROM price_point WHERE series BETWEEN ?2 AND ?3 AND day < ?1 GROUP BY printing, series) l
-           JOIN price_point p ON p.printing = l.printing AND p.series = l.series AND p.day = l.day
-          WHERE p.cents IS NOT NULL
-            AND NOT EXISTS (SELECT 1 FROM price_printing k JOIN temp.mtgjson_stage st ON st.scryfall_id = k.scryfall_id AND st.series = l.series
-                             WHERE k.id = l.printing)
-         ON CONFLICT (printing, series, day) DO UPDATE SET cents = NULL",
-    )
-    .bind(day)
-    .bind(lo)
-    .bind(hi)
-    .execute(&mut *tx)
-    .await?;
-    let printings: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT scryfall_id) FROM temp.mtgjson_stage").fetch_one(&mut *tx).await?;
+    // Today's values, and no price for a printing the feed priced before and doesn't list today.
+    let values = format!(
+        "SELECT scryfall_id, series, cents FROM temp.mtgjson_stage
+         UNION ALL
+         SELECT k.scryfall_id, l.series, NULL
+           FROM (SELECT DISTINCT printing, series FROM price_point WHERE series BETWEEN {lo} AND {hi} AND day < ?2) l
+           JOIN price_printing k ON k.id = l.printing
+          WHERE NOT EXISTS (SELECT 1 FROM temp.mtgjson_stage st WHERE st.scryfall_id = k.scryfall_id AND st.series = l.series)"
+    );
+    super::write::find_changes(&mut conn, &values, false, run, day).await?;
+    let printings: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT scryfall_id) FROM temp.mtgjson_stage").fetch_one(&mut *conn).await?;
+    sqlx::query("DELETE FROM temp.mtgjson_stage").execute(&mut *conn).await?;
+
+    let mut tx = writer.begin_on(&mut conn).await?;
+    super::write::write_changes(&mut tx, day).await?;
     observe(&mut tx, name, day, run, printings).await?;
-    sqlx::query("DELETE FROM temp.mtgjson_stage").execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(())
 }

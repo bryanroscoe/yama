@@ -21,7 +21,7 @@ pub mod write;
 #[cfg(test)]
 mod tests;
 
-use sqlx::{SqliteConnection, SqliteExecutor, SqlitePool};
+use sqlx::{Connection, SqliteConnection, SqliteExecutor, SqlitePool};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -67,7 +67,7 @@ impl Writer {
             async move {
                 loop {
                     tokio::time::sleep(RENEW).await;
-                    match take_lease(&pool, &id).await {
+                    match renew_lease(&pool, &id).await {
                         Ok(true) => {}
                         Ok(false) => return tracing::error!("another process took the price writer's lease"),
                         Err(e) => tracing::warn!(error = %e, "couldn't renew the price writer's lease"),
@@ -76,8 +76,11 @@ impl Writer {
             }
         });
         let writer = Writer { id, pool: pool.clone(), heartbeat, _local: local };
-        // What a writer that stopped part way staged is abandoned.
-        sqlx::query("DELETE FROM price_stage").execute(pool).await?;
+        // What a writer that stopped part way staged is abandoned. Checked against the lease like
+        // any other write: by now another writer may be staging.
+        let mut tx = writer.begin(pool).await?;
+        sqlx::query("DELETE FROM price_stage").execute(&mut *tx).await?;
+        tx.commit().await?;
         Ok(writer)
     }
 
@@ -91,8 +94,15 @@ impl Writer {
         Ok(tx)
     }
 
+    /// [`Writer::begin`] on a connection that holds temporary tables for the transaction.
+    async fn begin_on<'c>(&self, conn: &'c mut SqliteConnection) -> anyhow::Result<sqlx::Transaction<'c, sqlx::Sqlite>> {
+        let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
+        self.fence(&mut tx).await?;
+        Ok(tx)
+    }
+
     /// Inside a write transaction: an error unless the lease is still this writer's.
-    pub async fn fence(&self, conn: &mut SqliteConnection) -> anyhow::Result<()> {
+    async fn fence(&self, conn: &mut SqliteConnection) -> anyhow::Result<()> {
         let holder: Option<String> = sqlx::query_scalar("SELECT value ->> 'id' FROM price_meta WHERE key = 'writer'").fetch_optional(&mut *conn).await?.flatten();
         anyhow::ensure!(holder.as_deref() == Some(self.id.as_str()), "another process took the price writer's lease; nothing was published");
         Ok(())
@@ -113,19 +123,30 @@ impl Drop for Writer {
     }
 }
 
-/// Take or renew the lease: free, lapsed, or already this writer's.
+/// Take the lease: free or lapsed.
 async fn take_lease(pool: &SqlitePool, id: &str) -> sqlx::Result<bool> {
     let now = chrono::Utc::now().timestamp();
     let done = sqlx::query(
         "INSERT INTO price_meta (key, value) VALUES ('writer', json_object('id', ?1, 'until', ?2))
          ON CONFLICT (key) DO UPDATE SET value = excluded.value
-          WHERE price_meta.value ->> 'id' = ?1 OR price_meta.value ->> 'until' < ?3",
+          WHERE price_meta.value ->> 'until' < ?3",
     )
     .bind(id)
     .bind(now + LEASE_SECS)
     .bind(now)
     .execute(pool)
     .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Renew this writer's lease. Never taken again once lost, even if it is free: another writer may
+/// have published since, and what this one worked out would be stale.
+async fn renew_lease(pool: &SqlitePool, id: &str) -> sqlx::Result<bool> {
+    let done = sqlx::query("UPDATE price_meta SET value = json_object('id', ?1, 'until', ?2) WHERE key = 'writer' AND value ->> 'id' = ?1")
+        .bind(id)
+        .bind(chrono::Utc::now().timestamp() + LEASE_SECS)
+        .execute(pool)
+        .await?;
     Ok(done.rows_affected() == 1)
 }
 
