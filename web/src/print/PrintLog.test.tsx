@@ -82,6 +82,31 @@ describe("the print log's cuts", () => {
     expect(put[1].json.cut.id).toMatch(/^[0-9a-f]{32}$/);
   });
 
+  it("sends the same cut again when a save's answer is lost", async () => {
+    const answer = mock.api.getMockImplementation()!;
+    let lost = true;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string }) => {
+      if (init?.method === "PUT" && lost) {
+        lost = false;
+        throw new Error("connection lost");
+      }
+      return answer(path, init);
+    });
+    const router = createMemoryRouter([{ path: "/print/log", element: <PrintLog /> }], { initialEntries: ["/print/log"] });
+    await act(async () => root.render(<QueryClientProvider client={client}>{<RouterProvider router={router} />}</QueryClientProvider>));
+    await settle();
+    await act(async () => button("Note a cut").click());
+    await act(async () => button("Went through").click());
+    await act(async () => button("Save the cut").click());
+    await settle();
+    expect(host.textContent).toContain("connection lost");
+    await act(async () => button("Save the cut").click());
+    await settle();
+    const ids = mock.api.mock.calls.filter(([, init]) => init?.method === "PUT").map(([, init]) => init.json.cut.id);
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
+  });
+
   it("names a cut's settings as Silhouette Studio does", () => {
     expect(cutTryWords({ material: "Cardstock", depth: 4, force: 25, speed: 3, passes: 1 })).toBe("Cardstock, blade 4, force 25, speed 3, 1 pass");
     expect(cutTryWords({ material: "", depth: null, force: null, speed: null, passes: null })).toBe("settings not noted");
