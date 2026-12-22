@@ -7,6 +7,7 @@ import {
   backsTurned,
   buildReprint,
   cleanSettings,
+  DEFAULT_SETTINGS,
   clearReprints,
   feedGuide,
   feedWords,
@@ -402,7 +403,10 @@ function Builder({ id }: { id: string }) {
   const makeDefaultBack = async (cardBack: string | null) => {
     try {
       const d = await getDefaults();
-      await putDefaults({ ...((d.settings as object | null) ?? {}), cardBack });
+      // With no profile yet this makes one: the double-faced settings are named, as leaving them
+      // out means a saved profile's older ones.
+      const { dfcBacks, dfcOwnSheet } = DEFAULT_SETTINGS;
+      await putDefaults({ ...((d.settings as object | null) ?? { dfcBacks, dfcOwnSheet }), cardBack });
       void qc.invalidateQueries({ queryKey: profilesKey });
       void qc.invalidateQueries({ queryKey: defaultsKey });
       setBackNote(cardBack ? "New projects will start with this card back." : "New projects will start with MPC Autofill's first card back.");

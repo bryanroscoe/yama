@@ -9,6 +9,7 @@ const mock = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), api: mock.api }));
 // Holo stamps are looked at on MPC Autofill's image service: here every picture has none.
 vi.mock("./stamps", () => ({ checkStamp: vi.fn(async () => false), knownStamp: () => undefined, useStamp: () => undefined }));
+import { cleanSettings } from "@yama/core/print";
 import { PrintBuilder } from "./PrintBuilder";
 import { PrintProjects } from "./PrintProjects";
 import { SharedPrint } from "./SharedPrint";
@@ -231,6 +232,8 @@ describe("the print builder", () => {
       await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/defaults" && i?.method === "PUT")).toBe(true));
       const put = mock.api.mock.calls.find(([p, i]) => p === "/api/print/defaults" && i?.method === "PUT")!;
       expect(put[1].json.settings.cardBack).toBe("magic");
+      // The profile this makes keeps double-faced cards as new projects have them.
+      expect(cleanSettings(put[1].json.settings)).toMatchObject({ dfcBacks: "both", dfcOwnSheet: true });
       await act(async () => vi.advanceTimersByTimeAsync(1500));
       await settled(() => expect(mock.api.mock.calls.some(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")).toBe(true));
       const saved = mock.api.mock.calls.find(([p, i]) => p === "/api/print/projects/p1" && i?.method === "PUT")!;

@@ -38,6 +38,8 @@ const SETTINGS = [
 
 /** A cut tried on this print: the settings (started from the last try's), whether it went through, a note. */
 function CutForm({ last, onSave, onCancel, busy }: { last: CutTry | undefined; onSave: (c: Omit<CutTry, "at">) => void; onCancel: () => void; busy: boolean }) {
+  // One id for this try, so saving again after a lost answer changes the cut instead of adding a second.
+  const [id] = useState(() => crypto.randomUUID().replace(/-/g, ""));
   const [material, setMaterial] = useState(last?.material ?? "");
   const [nums, setNums] = useState<Record<(typeof SETTINGS)[number][0], string>>({
     depth: last?.depth?.toString() ?? "",
@@ -84,7 +86,7 @@ function CutForm({ last, onSave, onCancel, busy }: { last: CutTry | undefined; o
           onClick={() =>
             result &&
             onSave({
-              id: crypto.randomUUID().replace(/-/g, ""),
+              id,
               material: material.trim(),
               depth: value("depth", 10),
               force: value("force", 50),
