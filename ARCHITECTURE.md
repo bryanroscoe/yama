@@ -4843,9 +4843,10 @@ Decided:
   LiteRT's own silent CPU fallback is off.
 - **The card's warp stays outside the graph.** `CardWarp.java` does it, matched to the released
   `front.onnx` by a JUnit parity fixture, so an NPU or GPU only ever runs the network.
-- **The web view tries its GPU tier by default**, with "CPU only" in Scan settings to turn it off
-  on a device (review of #286: Bryan asked to "attempt to do all and let us know which one it's
-  working on"). It reuses the print upscaler's pinned WebGPU runtime, which the service worker
+- **The web view tries its GPU tier by default** (superseded 14 Dec 2026: it's opt-in, "Try the GPU
+  in the browser" in Scan settings, since it ran slower than the CPU on Bryan's phone), with "CPU
+  only" in Scan settings to turn it off on a device (review of #286: Bryan asked to "attempt to do
+  all and let us know which one it's working on"). It reuses the print upscaler's pinned WebGPU runtime, which the service worker
   doesn't save up front, and it accepts only a hardware adapter, whose own device onnxruntime-web
   is handed in each session's options. A graph WebGPU can run only in part is reported as
   `onnxruntime-web-webgpu+cpu`, and only when its warm-up gave the GPU work; one it runs none of

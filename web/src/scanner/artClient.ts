@@ -52,7 +52,7 @@ export function embedFileOf(option: ModelOption & { file: string }, info: Pick<B
 }
 
 export type ArtWorkerRequest =
-  /** `gpu`: try the GPU tier (accel.ts): unless this device chose "CPU only" in Scan settings; off when left out. */
+  /** `gpu`: try the GPU tier (accel.ts): this device chose "Try the GPU in the browser" in Scan settings; off when left out. */
   | { type: "load"; info: BundleInfo; base: string; embed: EmbedFile; detector: EmbedFile; gpu?: boolean }
   /** Where the card finder and the art model run now (accel.ts). */
   | { type: "accel"; id: number }
@@ -233,7 +233,7 @@ export async function scanBundleInfo(): Promise<BundleInfo | null> {
  * it lists only the model options this device runs everything of:
  * - `cuts`: this build feeds an art model's `cuts` input (recognizer.ts, the embed cascade);
  * - `settle`: it runs the rule of a look option that settles when sure (look.ts, `lookSettles`);
- * - `webgpu`: this device hasn't chosen "CPU only" (Scan settings) and the browser has a hardware adapter (accel.ts);
+ * - `webgpu`: this device chose "Try the GPU in the browser" (Scan settings) and the browser has a hardware adapter (accel.ts);
  * - `whole224`: this build feeds a v2 art model the whole card at 224 × 224 and searches its own gallery
  *   (warp.ts, galleryV2.ts; docs/scanner.md, "Scanner v2");
  * - `tflite`: the Android app's LiteRT runs a `.tflite` model. A v2 option's `.tflite` twin is then
@@ -327,7 +327,7 @@ export async function oneLoadAtATime<T>(load: () => Promise<T>, wait = LOAD_LOCK
  */
 export async function loadArtRecognizer(
   onState?: (s: LoadState) => void,
-  /** `gpu`: try the GPU tier (accel.ts); unless this device chose "CPU only" in Scan settings when not given. */
+  /** `gpu`: try the GPU tier (accel.ts); when not given, as this device chose in Scan settings (off unless it did). */
   opts: { info?: BundleInfo | null; art?: ModelOption | null; detector?: ModelOption | null; fallback?: boolean; signal?: AbortSignal; gpu?: boolean } = {},
 ): Promise<ArtRecognizer | null> {
   if (typeof Worker === "undefined" || typeof WebAssembly === "undefined") return null;

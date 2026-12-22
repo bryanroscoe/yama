@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { accelerate, type AccelReport, type SessionLike, type TensorLike } from "./accel";
 import { createRecognizer, parseArts, type OrtLike } from "./recognizer";
 import type { RgbaImage } from "./types";
 
@@ -154,6 +155,34 @@ describe("the embed cascade", () => {
     const { r, cutsFed } = await scan([[0, 0.9], [1, 0.5]], [[0, 0.9], [1, 0.5]], { pool: [2] });
     expect(cutsFed).toEqual([[0, 1, 2]]);
     expect(r.pool?.map((m) => m.name)).toEqual(["Forest"]);
+  });
+
+  it("keeps the CPU when a GPU is right for the first cuts and wrong for a later one, or for all at once", async () => {
+    const gpuThat = async (wrong: (cuts: number[]) => boolean) => {
+      const fake = fakeOrt([[0, 0.7], [1, 0.65]], [[2, 0.95], [0, 0.7]]);
+      let report: AccelReport | null = null;
+      await createRecognizer(fake.ort, graphs, constants, arts, null, {
+        accelerate: async (role, cpu, graph, warm, checks) => {
+          const gpu = {
+            inputNames: cpu.inputNames,
+            async run(feeds: Record<string, unknown>) {
+              const out = (await cpu.run(feeds)) as Record<string, TensorLike>;
+              const cuts = feeds.cuts ? Array.from((feeds.cuts as Tensor).data as BigInt64Array, Number) : [];
+              // The third cut's row, turned to another card's.
+              if (role === "embed" && cuts.includes(2) && wrong(cuts)) (out.embeddings!.data as Float32Array).set([0, 0, 0, 1], 2 * D);
+              return out;
+            },
+          };
+          const r = await accelerate({ cpu: cpu as unknown as SessionLike, cpuTensor: Tensor as never, graph, warm, checks, geometry: role === "detector", gpu: { vendor: null, Tensor: Tensor as never, create: async () => gpu, onLost: () => undefined } });
+          if (role === "embed") report = r.report;
+          return r.session as never;
+        },
+      });
+      return report!;
+    };
+    expect(await gpuThat(() => false)).toMatchObject({ active: "gpu" });
+    expect(await gpuThat((cuts) => cuts.length === 1)).toMatchObject({ active: "cpu" });
+    expect(await gpuThat((cuts) => cuts.length === 3)).toMatchObject({ active: "cpu" });
   });
 
   it("runs an art model without `cuts` as before, every cut at once", async () => {

@@ -176,8 +176,8 @@ accelerator.
     names a software renderer: SwiftShader, llvmpipe, lavapipe, Microsoft Basic Render.
   - It then loads onnxruntime-web 1.31.1's WebGPU build. That runtime is the print upscaler's pinned
     copy (`ortWebgpu.ts`): 28.7 MB, fetched once from jsDelivr, checked by SHA-256 on download, and
-    kept in `yama-upscale-v1` with its verified `x-yama-sha256` header so later opens check header +
-    byte length instead of re-hashing 28.7 MB. The build's own JavaScript chunk is kept by the service
+    kept in `yama-upscale-v1`. Each worker checks its size and SHA-256 again the first time it loads
+    it from there. The build's own JavaScript chunk is kept by the service
     worker once fetched but not saved up front, so a browser without WebGPU never downloads it.
   - The GPU device is made from that checked adapter and handed to onnxruntime-web
     (`env.webgpu.adapter`, and the device in every session's WebGPU execution provider options,
@@ -227,10 +227,9 @@ An option declares what it needs (`needs`). It is listed only to a device that n
 (`runs_on`). The response echoes the names it understood (`can`), deduplicated, in a fixed order.
 Unknown names are ignored, so an old server and a new app still agree.
 
-Today the web side sends `cuts`, `settle`, and `webgpu` and `litert-*` where they're true. It does
-not send `tflite` or `whole224` yet: if the app's copy of a `.tflite` model failed, the web view
-couldn't run it. A v2 rollout would need a web fallback for such an option, or would mark it
-app-only (open decision 4). Tests: `capabilities_are_known_names_once_each_in_order` and
+The web side always sends `cuts`, `settle` and `whole224`, and `webgpu`, `tflite` and `litert-*`
+where they're true. A v2 option's `.tflite` file has an `.onnx` twin, which the web view runs if the
+app's copy fails. Tests: `capabilities_are_known_names_once_each_in_order` and
 `a_multi_tier_option_is_listed_only_to_apps_that_run_everything_it_needs`.
 
 ## Pixel TPU audit (updates scanner-models.md, 21 Nov 2026)

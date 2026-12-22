@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   accelerate,
   accelLine,
@@ -9,6 +9,7 @@ import {
   ENGINE_WEBGPU_PART,
   GPU_KEY,
   GPU_OFF_REASON,
+  GPU_RUN_MS,
   NONE_ON_GPU,
   UNCHECKED_PART,
   hardwareAdapter,
@@ -169,6 +170,16 @@ describe("accelerate", () => {
     expect(gpu.released).toBe(true);
   });
 
+  it("goes to the CPU when a run gives only zeros: a GPU that did nothing", async () => {
+    let answer = cpuAnswer;
+    const { session: s, report } = await accelerate({ cpu: session(cpuAnswer), cpuTensor: FakeTensor as never, gpu: gpuOf(session(() => answer())), graph: new Uint8Array(), warm });
+    expect(report.active).toBe("gpu");
+    answer = () => [0, 0, 0, 0];
+    expect(Array.from((await s.run(warm)).y!.data as Float32Array)).toEqual([1, 2, 3, 4]);
+    expect(report.active).toBe("cpu");
+    expect(report.tried.at(-1)!.reason).toBe("gave only zeros while running");
+  });
+
   it("goes to the CPU when the GPU device is lost", async () => {
     const cpu = session(cpuAnswer);
     const gpu = session(cpuAnswer);
@@ -205,6 +216,17 @@ describe("the parity helpers", () => {
     expect(disagreement([[1, 2]], [[1, 2], [3]], 0.99)).toBe("gave 2 outputs, not 1");
     expect(disagreement([[1, 2]], [[1, 2, 3]], 0.99)).toBe("output 0 has 3 values, not 2");
     expect(disagreement([[1, 2]], [[1, 2]], 0.99)).toBeNull();
+  });
+
+  it("judges an art embedding row by row: sixteen right rows don't hide a wrong one", () => {
+    const rows = 17;
+    const want: number[] = Array.from({ length: rows * 2 }, (_, i) => (i % 2 ? 0 : 1));
+    const got = [...want];
+    got[10] = 0.84;
+    got[11] = Math.sqrt(1 - 0.84 ** 2);
+    expect(cosine(want, got)).toBeGreaterThan(PARITY_FLOAT);
+    expect(disagreement([want], [got], PARITY_FLOAT, false, [[rows, 2]])).toBe("output 0's cosine with the CPU's is 0.8400, under 0.99");
+    expect(disagreement([want], [want], PARITY_FLOAT, false, [[rows, 2]])).toBeNull();
   });
 
   it("makes the same textured warm-up every time", () => {
@@ -495,6 +517,34 @@ describe("a lost GPU device", () => {
     expect(report.active).toBe("cpu");
     await s.run(warm2);
     expect(g.runs).toBe(2);
+  });
+});
+
+describe("a GPU that never answers", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  it("hands the run to the CPU after GPU_RUN_MS, and every later one", async () => {
+    const cpu = cpuSession(three);
+    const { session: s, report } = await accelerate({ cpu, cpuTensor: FakeTensor as never, gpu: gpuBuild(gpuSession(three, { hangAt: 3 })), graph: new Uint8Array(), warm: warm2 });
+    expect(report.active).toBe("gpu");
+    const running = s.run(warm2);
+    await vi.advanceTimersByTimeAsync(GPU_RUN_MS);
+    expect(Array.from((await running).a!.data as Float32Array)).toEqual([1, 2, 3, 4]);
+    expect(report.active).toBe("cpu");
+    expect(report.tried.at(-1)!.reason).toBe("failed while running: gave no answer in 10 s");
+    const before = cpu.runs;
+    await s.run(warm2);
+    expect(cpu.runs).toBe(before + 1);
+  });
+
+  it("isn't used when it's the warm-up that never ends", async () => {
+    const cpu = cpuSession(three);
+    const starting = accelerate({ cpu, cpuTensor: FakeTensor as never, gpu: gpuBuild(gpuSession(three, { hangAt: 1 })), graph: new Uint8Array(), warm: warm2 });
+    await vi.advanceTimersByTimeAsync(GPU_RUN_MS);
+    const { session: s, report } = await starting;
+    expect(s).toBe(cpu);
+    expect(report.tried[0]!.reason).toBe("didn't start: gave no answer in 10 s");
   });
 });
 

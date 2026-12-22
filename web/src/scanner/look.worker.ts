@@ -131,7 +131,9 @@ async function load(url: string, bytes: number, keepCache = false, gpu = false) 
   if (model?.key === key) return;
   ort.env.wasm.wasmBinary ??= await cachedFile(new URL(wasmUrl, self.location.href).href, 15_000_000, () => undefined);
   const graph = await cachedFile(url, bytes, () => undefined);
-  const { session, accel } = await sessionOf(graph, gpu);
+  // In turn with the looks under way: a compile or its warm-up beside a look's run is two GPU calls at
+  // once, which onnxruntime-web's WebGPU build can leave waiting for ever.
+  const { session, accel } = await runEmbed(() => sessionOf(graph, gpu));
   const old = model;
   model = { session, key, accel };
   // A look already under way may still be running the old one: let it finish first.

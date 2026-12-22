@@ -129,8 +129,8 @@ final class AcceleratorChain implements AutoCloseable {
     }
 
     /**
-     * Run on the tier chosen. An accelerated tier that throws or gives anything but numbers is let go
-     * for good: this run, and every one after, runs on the CPU, and the status says why.
+     * Run on the tier chosen. An accelerated tier that throws, gives anything but numbers, or gives
+     * only zeros (it did no work: no model here ever answers so) is let go for good: this run, and every one after, runs on the CPU, and the status says why.
      */
     float[][] run(Object[] inputs) throws Exception {
         Runner a = accelerated;
@@ -138,7 +138,7 @@ final class AcceleratorChain implements AutoCloseable {
             String why;
             try {
                 float[][] out = a.run(inputs);
-                why = notNumbers(out);
+                why = onlyZeros(out) ? "only zeros" : notNumbers(out);
                 if (why == null) return out;
                 why = "gave " + why + " while running";
             } catch (Exception | Error e) {
@@ -206,6 +206,12 @@ final class AcceleratorChain implements AutoCloseable {
             if (!(d <= tol)) return String.format(Locale.ROOT, "output %d's value %d is %.4f, the CPU's %.4f: more than %.4f apart", i, j, got[j], want[j], tol);
         }
         return null;
+    }
+
+    /** Whether every value of every output is 0. The web view's accel.ts checks the same. */
+    static boolean onlyZeros(float[][] outs) {
+        for (float[] o : outs) for (float v : o) if (v != 0) return false;
+        return outs.length > 0;
     }
 
     /** "NaN" or "infinity" when an output has one, else null. */

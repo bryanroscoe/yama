@@ -278,7 +278,7 @@ function near(a: Quad, b: Quad): boolean {
 /** The models a GPU tier may run (accel.ts): the card finder and the art model's query side. */
 export type AccelRole = "detector" | "embed" | "escalate";
 /** Gives a model's WASM session a GPU tier, or hands it back (createRecognizer's `extras.accelerate`). */
-export type Accelerate = (role: AccelRole, cpu: Session, graph: Uint8Array, warm: Record<string, unknown>) => Promise<Session>;
+export type Accelerate = (role: AccelRole, cpu: Session, graph: Uint8Array, warm: Record<string, unknown>, checks?: Record<string, unknown>[]) => Promise<Session>;
 
 /** The parts of onnxruntime-web this uses. */
 export interface OrtLike {
@@ -540,7 +540,7 @@ export async function createRecognizer(
   const firstCuts = allCuts.filter((i) => FIRST_STAGE.includes(frameNames[i]!));
   const otherCuts = allCuts.filter((i) => !FIRST_STAGE.includes(frameNames[i]!));
   /** A made-up input for each model, to warm its GPU session and check it against the CPU's. */
-  const warmFor = (role: AccelRole, session: Session): Record<string, unknown> => {
+  const warmFor = (role: AccelRole, session: Session, cuts: number[] = firstCuts.length ? firstCuts : allCuts.length ? [allCuts[0]!] : [0]): Record<string, unknown> => {
     if (role === "detector") return { window: new ort.Tensor("uint8", textured(size * size * 4), [size, size, 4]) };
     if (session.inputNames.includes("card")) {
       const img: RgbaImage = { width: 260, height: 360, data: new Uint8ClampedArray(textured(260 * 360 * 4, 7)) };
@@ -552,18 +552,18 @@ export async function createRecognizer(
       scene: new ort.Tensor("uint8", textured(w * h * 4, 7), [h, w, 4]),
       quad: new ort.Tensor("float32", Float32Array.from([5, 5, 255, 5, 255, 355, 5, 355]), [4, 2]),
     };
-    if (session.inputNames.includes("cuts")) {
-      const c = firstCuts.length ? firstCuts : allCuts.length ? [allCuts[0]!] : [0];
-      feeds.cuts = new ort.Tensor("int64", BigInt64Array.from(c, (i) => BigInt(i)), [c.length]);
-    }
+    if (session.inputNames.includes("cuts")) feeds.cuts = new ort.Tensor("int64", BigInt64Array.from(cuts, (i) => BigInt(i)), [cuts.length]);
     return feeds;
   };
+  /** The other cuts frames run (the second stage's, and all at once under a set lock): a GPU right for the first few can be wrong for these. */
+  const checksFor = (role: AccelRole, session: Session): Record<string, unknown>[] =>
+    role === "embed" && session.inputNames.includes("cuts") && otherCuts.length ? [otherCuts, allCuts].map((c) => warmFor(role, session, c)) : [];
   /** The WASM session for a graph, given its GPU tier where `accelerate` gives one. */
   const sessionFor = async (role: AccelRole, graph: Uint8Array): Promise<Session> => {
     const cpu = await ort.InferenceSession.create(graph, options);
     if (!extras.accelerate) return cpu;
     try {
-      return await extras.accelerate(role, cpu, graph, warmFor(role, cpu));
+      return await extras.accelerate(role, cpu, graph, warmFor(role, cpu), checksFor(role, cpu));
     } catch (e) {
       // The GPU's check couldn't even run the CPU's warm-up: the CPU's session, as without one.
       console.warn(`The ${role}'s GPU check didn't run`, e);

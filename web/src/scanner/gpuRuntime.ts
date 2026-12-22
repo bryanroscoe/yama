@@ -1,5 +1,5 @@
 // The scanner's GPU tier in a worker (accel.ts, docs/plans/scanner-hardware-accel.md): onnxruntime-web's
-// WebGPU build, loaded only on a device that hasn't chosen "CPU only" and has a hardware adapter. Its
+// WebGPU build, loaded only on a device that chose "Try the GPU in the browser" and has a hardware adapter. Its
 // runtime isn't in Yama's build: it's the print upscaler's pinned copy (ortWebgpu.ts), fetched once
 // and checked by SHA-256. The WASM build the scanner always runs stays the fallback, so a failure
 // here only means the CPU runs, as it does without a GPU.
