@@ -21,7 +21,7 @@ import { playVerdict, unlockSound } from "../decks/checkSound";
 import { deviceFlag, setDeviceFlag } from "../decks/deckScan";
 import { holdSound } from "../sound";
 import { finishName, finishesOf, plural, shortDate, usd } from "@yama/core";
-import { addCard, addQty, checkBox, fixCard, fixOps, loadBoxCheck, moveOps, newBoxCheck, printingShort, removeCard, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type BoxLine, type Op } from "./boxCheck";
+import { addCard, addQty, checkBox, copyShort, fixCard, fixOps, loadBoxCheck, moveOps, newBoxCheck, printingShort, removeCard, setPrinting, storeBoxCheck, verdictFor, type BoxCheckDraft, type BoxLine, type Op } from "./boxCheck";
 import { PrintingChoice, postOps, readPrintingsOn, ReadPrintingsSetting, refreshCollection, scannedPrinting, setReadPrintings, useDraftFiling, WrongPrintings, type DraftFiling } from "./PrintingFixes";
 import { opIds, printingLabel } from "./collectionEdit";
 import { pathLabel } from "./containerTree";
@@ -235,7 +235,7 @@ export function BoxCheckPage() {
                 <span>
                   {l.name}{" "}
                   <span className="small dim">
-                    {l.elsewhere.map((s) => `${s.take > 1 ? `${s.take} from` : "From"} ${s.from} (${printingShort(s.row)}${s.row.proxy ? ", proxy" : ""}${s.as ? `, filed as ${printingShort(s.as)} once moved` : ""})`).join("; ")}
+                    {l.elsewhere.map((s) => `${s.take > 1 ? `${s.take} from` : "From"} ${s.from} (${copyShort(s.row)}${s.as ? `, filed as ${printingShort(s.as)} once moved` : ""})`).join("; ")}
                   </span>
                 </span>
                 <Button size="small" variant="outline" disabled={send.isPending} onClick={() => moveHere([l])}>Move here</Button>

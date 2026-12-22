@@ -46,8 +46,10 @@ export interface Added {
    * the row settles the entry takes its printing and saves, and the field goes.
    */
   later?: Provisional;
-  /** The finish chosen when a provisional row was scanned: it's filed in that (or its printing's own). */
+  /** The finish chosen in the scanner when the card was scanned: it's filed in that (or its printing's own). */
   wanted?: Finish;
+  /** The person changed its finish since (Foil or Not foil, or in its own view): a correction leaves it. */
+  finishSet?: boolean;
   /** Filed as the dearest of printings the scanner couldn't tell apart (Tie by price), until its printing is changed. */
   byPrice?: boolean;
 }
@@ -123,7 +125,8 @@ export function settled(a: Added): Added {
   if (!fix) return rest;
   // Another printing than the one a tie by price chose: it's no longer "by price".
   const byPrice = fix.scryfall_id === a.scryfall_id ? a.byPrice : undefined;
-  return { ...rest, ...fix, container: boxOf(rest, fix), byPrice };
+  const finishSet = (fix.scryfall_id === a.scryfall_id && fix.finish !== a.finish) || a.finishSet;
+  return { ...rest, ...fix, container: boxOf(rest, fix), byPrice, finishSet };
 }
 
 /** The new state of an entry after a fix. 0 copies takes it back out. */
@@ -167,24 +170,40 @@ export const boxFix = (a: Added, container: string | null): Fix => ({ ...removeF
 
 /**
  * The fix that moves an entry's copies to another printing (Wrong printing, after filing): the same
- * copies and box, so the copy filed is changed, never a second one added. The finish stays unless
- * the new printing doesn't come that way (a surge-foil-only printing: foil); a proxy stays a proxy.
+ * copies and box, so the copy filed is changed, never a second one added. The finish (`finish`, else
+ * the entry's) stays unless the new printing doesn't come that way (a surge-foil-only printing:
+ * foil); a proxy stays a proxy.
  */
 export const printingFix = (
   a: Added,
   to: { scryfall_id: string; set?: string; number?: string; name: string; image?: string | null; prices?: Prices | null; finishes?: string[]; treatment?: Treated },
+  finish: Finish = a.finish,
 ): Fix => ({
   scryfall_id: to.scryfall_id,
   set: to.set ?? "",
   number: to.number ?? "",
   name: to.name,
   image: to.image ?? null,
-  finish: a.finish === "proxy" ? "proxy" : (pickFinish({ finishes: to.finishes }, a.finish) as Finish),
+  finish: finish === "proxy" ? "proxy" : (pickFinish({ finishes: to.finishes }, finish) as Finish),
   finishes: to.finishes,
   treatment: to.treatment,
   copies: a.copies,
   prices: to.prices ?? null,
 });
+
+/**
+ * The finish an entry goes in when its printing is corrected (Wrong printing, after filing), before
+ * what the new printing comes in is weighed (`printingFix`). A misread printing that only comes in
+ * regular forced a foil into regular, so it's decided again: the finish the person changed it to,
+ * else Foil or Etched chosen in the scanner when it was scanned, else what the scanner judged for the
+ * right printing (`to`), else as filed. A proxy stays one, and a card said to be one now becomes one.
+ */
+export function correctedFinish(a: Pick<Added, "finish" | "wanted" | "finishSet">, from: { finish?: Finish }, to: { finish?: Finish }): Finish {
+  if (a.finish === "proxy" || (to.finish === "proxy" && from.finish !== "proxy")) return "proxy";
+  if (a.finishSet || to.finish === "proxy") return a.finish;
+  if (a.wanted === "foil" || a.wanted === "etched") return a.wanted;
+  return to.finish ?? a.finish;
+}
 
 /** The op that adds `copies` of a printing the way the scanner does (Near Mint, English). */
 export function addOp(scryfall_id: string, copies: number, finish: Finish, container: string | null, opId: string): CollectionOp {

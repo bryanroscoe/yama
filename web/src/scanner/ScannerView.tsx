@@ -275,6 +275,8 @@ interface Found {
   finishSet?: "foil" | "nonfoil";
   /** The finish its collector line's mark said when it was filed (evidence.ts `finishMarks`): "+1 copy" goes in it too. */
   lineMark?: FinishMark | null;
+  /** What it said before the card was read afresh (Wrong printing): the finish goes by it only until a read since says. */
+  markBefore?: FinishMark;
   /** Reading its collector line for the finish mark alone (its printing settled without it): Keep adding waits. */
   marking?: boolean;
   method: ScanCandidate["method"];
@@ -912,10 +914,12 @@ const tieFinishOf = (f: Found, pool: readonly Printing[], base: ScanFinish, bySh
 const foilWord = (c: ScanCandidate) => {
   if (c.finish === "nonfoil" && c.foil?.line === "nonfoil" && c.foil.foilFrames > 0) return ", regular, no star";
   if (c.finish !== "foil") return "";
-  if (c.foil?.line === "foil") return c.foil.subtype === "surgefoil" && !!c.treatment?.promo_types?.includes("surgefoil") ? ", surge foil by its star" : ", foil by its star";
-  const isSurge = c.foil?.subtype === "surgefoil" && !!c.treatment?.promo_types?.includes("surgefoil");
+  // No reading beside it: the person's own Foil, which isn't a guess.
+  if (!c.foil) return ", foil";
+  if (c.foil.line === "foil") return c.foil.subtype === "surgefoil" && !!c.treatment?.promo_types?.includes("surgefoil") ? ", surge foil by its star" : ", foil by its star";
+  const isSurge = c.foil.subtype === "surgefoil" && !!c.treatment?.promo_types?.includes("surgefoil");
   const kind = isSurge ? "surge foil" : "foil";
-  return c.foil?.sure ? `, ${kind}` : `, ${kind}?`;
+  return c.foil.sure ? `, ${kind}` : `, ${kind}?`;
 };
 
 /**
@@ -1226,6 +1230,11 @@ function ScannerScreen({
   const isFoundNow = (f: Found) => {
     const cur = foundRef.current;
     return !!cur && (f === cur || (!!f.shot && f.shot === cur.shot));
+  };
+  /** The finish `f`'s collector line says: settled when it was filed, else what it reads now, else before it was read afresh. */
+  const markSaid = (f: Found): FinishMark | null => {
+    if (f.lineMark !== undefined) return f.lineMark;
+    return (isFoundNow(f) ? lineMarkOf(foundSeq.current, f.foil) : null) ?? f.markBefore ?? null;
   };
   /** Whether the collector line has read, for this card, something that points to a printing other than `id`. */
   const readsOther = (seq: number, id: string) => cardReads.current?.seq === seq && cardReads.current.evs.some((ev) => ev.pointsAway(id));
@@ -3001,7 +3010,7 @@ function ScannerScreen({
     const pool = f.options.filter((p) => !readsOther(seq, p.scryfall_id));
     // A read naming a printing outside the list (the set lock's or the border's): it may be that one.
     // (In the finish it would be filed in: a foil by its sheen is weighed at foil prices.)
-    const tf = tieFinishOf(f, pool, finish, foilBySheen, f.lineMark !== undefined ? f.lineMark : lineMarkOf(seq, f.foil));
+    const tf = tieFinishOf(f, pool, finish, foilBySheen, markSaid(f));
     const tie = tf == null || readsOutside(seq) ? null : priceTie(pool, tf);
     f.rec?.note("priceTie", tie ? { id: tie.printing.scryfall_id, low: tie.low, high: tie.high } : { tied: false, pool: pool.length });
     if (!tie || tf == null) return;
@@ -3019,7 +3028,7 @@ function ScannerScreen({
     if (!f || f.how !== "price" || !f.chosen || !f.options || f.tieFinish === undefined) return;
     const seq = foundSeq.current;
     const pool = f.options.filter((p) => !readsOther(seq, p.scryfall_id));
-    const tf = tieFinishOf(f, pool, finish, foilBySheen, f.lineMark !== undefined ? f.lineMark : lineMarkOf(seq, f.foil));
+    const tf = tieFinishOf(f, pool, finish, foilBySheen, markSaid(f));
     if (f.tieFinish === tf) return;
     const tie = tf == null || readsOutside(seq) || unreadOnly(seq) ? null : priceTie(pool, tf);
     f.rec?.note("priceTie", tie ? { id: tie.printing.scryfall_id, low: tie.low, high: tie.high, refinish: tf } : { tied: false, refinish: tf });
@@ -4457,7 +4466,7 @@ function ScannerScreen({
   /** Not in the locked sets, but the person says it's this card from another set. */
   const fromAnotherSet = () => {
     if (!found) return;
-    const f: Found = { ...found, outside: false, unlocked: true, options: null };
+    const f: Found = { ...found, outside: false, unlocked: true, options: null, markBefore: markSaid(found) ?? undefined };
     const seq = ++foundSeq.current;
     setFound(f);
     setGaveUp(false);
@@ -4962,7 +4971,7 @@ function ScannerScreen({
     if (!onAccept) return;
     const label = c ? `${c.name} (${c.set_code.toUpperCase()} ${c.collector_number})` : f.name;
     // The finish its collector line's mark said (once filed, "+1 copy" of it carries that), else its read so far.
-    const mark = f.lineMark !== undefined ? f.lineMark : isFoundNow(f) ? lineMarkOf(foundSeq.current, f.foil) : null;
+    const mark = markSaid(f);
     // (With the finish its line's mark or sheen says, where the scanner judges it: foil.ts.)
     const card: ScanCandidate = { ...candidateOf(f, c), ...(identityOnly ? {} : sheenFinish(f, c, finish, foilBySheen, mark)) };
     // What "+1 copy" and a correction of it start from: the mark read for this filing.
@@ -5067,7 +5076,7 @@ function ScannerScreen({
     const settingsAt = fileSettings;
     // The finish its collector line's mark said (foil.ts): what working out its printing reads
     // (`workOut`'s evidence) once it settles, else what was read before it was filed.
-    const markAt = f.lineMark !== undefined ? f.lineMark : isFoundNow(f) ? lineMarkOf(foundSeq.current, f.foil) : null;
+    const markAt = markSaid(f);
     const marks: LaterMarks = { ev: null };
     const markNow = () => (marks.ev ? lineFinish(marks.ev.markVotes, f.foil) : null) ?? markAt;
     const row = new Provisional(candidateOf(f, null), n, auto, (p, how, asProxy) => ({
@@ -5487,7 +5496,9 @@ function ScannerScreen({
   const wrongPrinting = (f: Found, misread: Printing, filed?: ScanCandidate) => {
     // After filing the card's timing record has gone: the correction gets one of its own, marked so.
     const timing = filed ? f.timing?.afterFiling() : f.timing?.printingRejected();
-    const base: Found = { ...f, guess: f.guess ?? guessOf(f), misread, correcting: filed, chosen: null, how: null, sure: false, picking: false, error: undefined, rec: withReason(f.rec, "wrong-printing"), timing };
+    // The card is read afresh under a new `seq`, which holds none of the reads so far: the finish its
+    // mark said is kept for when no read from here on says.
+    const base: Found = { ...f, lineMark: undefined, markBefore: markSaid(f) ?? undefined, guess: f.guess ?? guessOf(f), misread, correcting: filed, chosen: null, how: null, sure: false, picking: false, error: undefined, rec: withReason(f.rec, "wrong-printing"), timing };
     base.rec?.note("misread", { id: misread.scryfall_id, set: misread.set_code, number: misread.collector_number, how: f.how });
     setJustAdded(null);
     setWrongOpen(false);
@@ -5558,11 +5569,13 @@ function ScannerScreen({
         flipping.current = false;
         // "+1 copy" of it, while it lies there, goes in the finish chosen now.
         // (That very filing's: another copy of the printing filed meanwhile keeps its own finish.)
-        setDupe((d) => (d && j.found && d.source === j.found ? { ...d, found: { ...d.found, finishSet: to } } : d));
+        // So does a correction of it (Wrong printing), which starts from the chip's card.
+        const found: Found | undefined = j.found && { ...j.found, finishSet: to };
+        setDupe((d) => (d && j.found && d.source === j.found ? { ...d, found: { ...d.found, finishSet: to }, source: found! } : d));
         const at = identityOnly ? null : priceFor(j.card.prices, to);
         // (Still this flip's chip: a card filed meanwhile shows its own. The same card, so the host
         // still knows which copy it is, `entryOf`; the finish it's in now is the chip's.)
-        setJustAdded((cur) => (cur === changing ? { ...j, finish: to, busy: false, say: true, text: `${j.label}: ${word}${at != null ? `, ${usd(at)}` : ""}` } : cur));
+        setJustAdded((cur) => (cur === changing ? { ...j, found, finish: to, busy: false, say: true, text: `${j.label}: ${word}${at != null ? `, ${usd(at)}` : ""}` } : cur));
       },
       (e: unknown) => {
         flipping.current = false;
@@ -5793,7 +5806,7 @@ function ScannerScreen({
     </Button>
   ) : null;
   /** The finish a printing of the found card would be filed in: the host's, or its sheen's (foil.ts). */
-  const finishOf = (p: Printing): ScanFinish => (found && !identityOnly ? sheenFinish(found, p, finish, foilBySheen, found.lineMark !== undefined ? found.lineMark : lineMarkOf(foundSeq.current, found.foil)).finish : undefined) ?? filedFinish(p.finishes, finish);
+  const finishOf = (p: Printing): ScanFinish => (found && !identityOnly ? sheenFinish(found, p, finish, foilBySheen, markSaid(found)).finish : undefined) ?? filedFinish(p.finishes, finish);
   const chosenFinish = chosen ? finishOf(chosen) : finish;
   const price = chosen ? priceFor(pricesOf(chosen), chosenFinish) : null;
   const isFound = phase === "found" && !!found;
