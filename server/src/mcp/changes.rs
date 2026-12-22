@@ -2050,7 +2050,6 @@ struct CopyRow {
     signed: bool,
     misprint: bool,
     proxy: bool,
-    purchase_price: Option<f64>,
     set_code: Option<String>,
     collector_number: Option<String>,
     /// The language of the printing it's filed under (not the copy's own, `lang`).
@@ -2091,7 +2090,7 @@ impl CopyRow {
 /// the one card they were staged for ([`same_name`]).
 async fn copies_in(conn: &mut sqlx::SqliteConnection, owner: &str, oracle_id: &str, container_id: &str, same_name: bool) -> AppResult<Vec<CopyRow>> {
     Ok(sqlx::query_as(
-        "SELECT i.id, i.qty, i.scryfall_id, i.condition, i.finish, i.lang, i.altered, i.signed, i.misprint, i.proxy, i.purchase_price,
+        "SELECT i.id, i.qty, i.scryfall_id, i.condition, i.finish, i.lang, i.altered, i.signed, i.misprint, i.proxy,
                 p.set_code, p.collector_number, p.lang AS printing_lang
          FROM collection_items i JOIN printings p ON p.scryfall_id = i.scryfall_id
          WHERE i.owner_id = ?1
@@ -2375,7 +2374,7 @@ async fn apply_move(
     n: &mut usize,
     change: &str,
 ) -> AppResult<()> {
-    use crate::collection::{CopyKind, Op, OpKind, apply_op};
+    use crate::collection::{Op, OpKind, apply_op};
     let op = |n: usize, op: OpKind| Op { op_id: format!("{DEVICE}-{change}-{n}"), device_id: Some(DEVICE.into()), op };
     let oracle_id = m["oracle_id"].as_str().unwrap_or_default();
     // Into a deck's swappable spares: its container as it is now, linked or made.
@@ -2412,31 +2411,24 @@ async fn apply_move(
         }
         let take = left.min(r.qty);
         left -= take;
-        if take == r.qty {
-            let update = OpKind::Update {
-                item_id: r.id.clone(),
-                condition: None,
-                finish: None,
-                lang: None,
-                container_id: Some(stored(to)),
-                purchase_price: None,
-                note: None,
-                proxy: None,
-                altered: None,
-                signed: None,
-                scryfall_id: None,
-                split: None,
-                for_ops: vec![],
-            };
-            apply_op(tx, owner, &op(*n, update)).await?;
-            *n += 1;
-        } else {
-            apply_op(tx, owner, &op(*n, OpKind::Adjust { item_id: r.id.clone(), delta: -take })).await?;
-            let copy = CopyKind { condition: r.condition, finish: r.finish, lang: r.lang, altered: r.altered, signed: r.signed, misprint: r.misprint, proxy: r.proxy };
-            let add = OpKind::Add { scryfall_id: r.scryfall_id, qty: take, copy, container_id: stored(to), purchase_price: r.purchase_price, purchase_currency: None };
-            apply_op(tx, owner, &op(*n + 1, add)).await?;
-            *n += 2;
-        }
+        // Part of a row splits off as the same copies: their currency, note and date added go along.
+        let update = OpKind::Update {
+            item_id: r.id.clone(),
+            condition: None,
+            finish: None,
+            lang: None,
+            container_id: Some(stored(to)),
+            purchase_price: None,
+            note: None,
+            proxy: None,
+            altered: None,
+            signed: None,
+            scryfall_id: None,
+            split: (take < r.qty).then_some(take),
+            for_ops: vec![],
+        };
+        apply_op(tx, owner, &op(*n, update)).await?;
+        *n += 1;
     }
     if let Some(deck) = to_deck.filter(|_| !m["swaps_for"].is_null() || !m["bracket"].is_null()) {
         let (main, _) = crate::decks::spares::main_deck(tx, owner, deck).await?;

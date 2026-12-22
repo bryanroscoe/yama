@@ -66,7 +66,13 @@ export function ArchidektLink({ deck, onClose }: { deck: DeckView; onClose: () =
         {status.isPending && <Loading>Checking…</Loading>}
         <ErrorText error={status.error} />
         {status.data && !status.data.available && <p className="dim">This Yama server can't send decks to Archidekt.</p>}
-        {status.data?.available && !status.data.username && <ArchidektSignIn onDone={() => { started.current = false; }} />}
+        {status.data?.available && !status.data.username && (
+          <>
+            {/* An expired sign-in: why it asks again. */}
+            <ErrorText error={send.error} />
+            <ArchidektSignIn onDone={() => { started.current = false; }} />
+          </>
+        )}
         {status.data?.available && status.data.username && (
           <>
             {send.isPending && <Loading>Sending {deck.name} to Archidekt…</Loading>}
@@ -115,10 +121,13 @@ function ArchidektAccount({ username }: { username: string }) {
     onSuccess: () => void qc.invalidateQueries({ queryKey: archidektKey }),
   });
   return (
-    <p className="small dim">
-      Signed in to Archidekt as {username}.{" "}
-      <Button variant="quiet" size="small" disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>Disconnect</Button>
-    </p>
+    <>
+      <p className="small dim">
+        Signed in to Archidekt as {username}.{" "}
+        <Button variant="quiet" size="small" disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>Disconnect</Button>
+      </p>
+      <ErrorText error={disconnect.error} />
+    </>
   );
 }
 

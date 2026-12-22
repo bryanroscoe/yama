@@ -3,7 +3,7 @@
 Research lives under **Decks, Research**. It is separate from installed decks, collection cards,
 the legacy upgrade planner and pending executable changes. Saving a document or preferring a
 build approves none of those actions. Bracket alternatives are complete, mutually exclusive
-lists. Gameplay profiles explain setup, pressure, finishers, interaction, consistency, recovery and weaknesses. They are editorial judgments, never inferred win rates. Official Commander brackets run from 1 to 5; 5 is cEDH.
+lists. Gameplay profiles explain setup, pressure, finishers, interaction, consistency, recovery and weaknesses. They are editorial judgments, never inferred win rates. Official Commander brackets run from 1 to 5; 5 is Unlimited, which includes cEDH.
 
 MCP `save_research({document})` and session `POST /api/research` store a private
 `yama-research/1` report. Through the MCP, a document that drops a deck or build one of your plans

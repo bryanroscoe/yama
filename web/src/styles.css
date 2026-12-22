@@ -451,7 +451,7 @@ textarea {
   font-size: var(--t-sm);
   line-height: 1.4;
 }
-textarea:not([rows]) {
+textarea:where(:not([rows])) {
   min-height: 10rem;
 }
 /* Labels sit above their field, 14 px bold. */

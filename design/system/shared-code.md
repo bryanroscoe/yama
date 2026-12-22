@@ -90,7 +90,7 @@ A pill track for choosing one of two to five views or values of the same thing
 <Segmented label="View" value={view} onChange={setView} options={[["pictures", "Pictures"], ["list", "List"]]} />
 <Segmented labelledBy="own-label" value={ownership} onChange={setOwnership} options={OWNERSHIP} />  // { value, label }[]
 <Segmented label="Bracket" value={bracket} disabled={saving} onChange={save}
-  options={[{ value: null, label: "None", title: "Not declared" }, { value: 3, label: "3", title: "3, Upgraded" }]} />
+  options={[{ value: null, label: "None", title: "Not declared" }, { value: 3, label: "3", title: "3, Clash" }]} />
 <Segmented as="span" compact label="Sort" value={sort} onChange={setSort} options={SORTS} />
 ```
 

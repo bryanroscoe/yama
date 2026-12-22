@@ -1991,6 +1991,30 @@ async fn proxies_move_on_their_own_and_tokens_that_share_a_name_are_found() {
     apply(staged_any).await;
     assert_eq!(held("Sol Ring").await, [(Some("deck-box".to_string()), false, 1), (Some("deck-box".to_string()), true, 1)]);
 
+    // Part of a row moves as the same copies: what was paid, its currency, note and date added.
+    sqlx::query(
+        "INSERT INTO collection_items (id, owner_id, scryfall_id, qty, condition, purchase_price, purchase_currency, note, created_at, updated_at)
+         SELECT 'item-paid', owner_id, scryfall_id, 3, 'LP', 2.5, 'EUR', 'from Ann', '2026-10-18T20:00:00Z', 't' FROM collection_items
+          WHERE owner_id = ? AND proxy = 1",
+    )
+    .bind(&a)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (err, text) = call(&app, &mcp, "move_cards", json!({"card": "Sol Ring", "from": "Loose", "to": "Deck Box"})).await;
+    assert!(!err, "{text}");
+    apply(text).await;
+    let paid: Vec<(Option<String>, i64, f64, String, String, String)> = sqlx::query_as(
+        "SELECT container_id, qty, purchase_price, purchase_currency, note, created_at FROM collection_items WHERE owner_id = ? AND condition = 'LP' AND purchase_price IS NOT NULL ORDER BY 1",
+    )
+    .bind(&a)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let same = |container: Option<&str>, qty| (container.map(String::from), qty, 2.5, "EUR".to_string(), "from Ann".to_string(), "2026-10-18T20:00:00Z".to_string());
+    assert_eq!(paid, [same(None, 2), same(Some("deck-box"), 1)]);
+    sqlx::query("DELETE FROM collection_items WHERE purchase_price IS NOT NULL").execute(&pool).await.unwrap();
+
     // A move staged before same-named cards counted together still moves only its own card,
     // though the box holds more of another Soldier.
     // (The box already holds one near-mint vanilla Soldier; these ten are played.)

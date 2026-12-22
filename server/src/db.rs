@@ -141,6 +141,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn migration_0129_rechecks_live_decks_answered_before_the_december_rules() {
+        let pool = SqlitePoolOptions::new().max_connections(1).connect("sqlite::memory:").await.unwrap();
+        let migrator = sqlx::migrate!("./migrations");
+        let before = sqlx::migrate::Migrator {
+            migrations: std::borrow::Cow::Owned(migrator.migrations.iter().filter(|m| m.version < 129).cloned().collect()),
+            ..migrator
+        };
+        before.run(&pool).await.unwrap();
+        sqlx::query("PRAGMA foreign_keys = OFF").execute(&pool).await.unwrap();
+        let old = "2026-11-10T00:00:00.000Z";
+        for (deck, archived, checked) in [("old", 0, old), ("archived", 1, old), ("new", 0, "2026-12-20T00:00:00.000Z")] {
+            sqlx::query("INSERT INTO decks (id, owner_id, name, archived, current_version_id, created_at, updated_at) VALUES (?1, 'u', ?1, ?2, ?1 || '-v2', '', '')")
+                .bind(deck)
+                .bind(archived)
+                .execute(&pool)
+                .await
+                .unwrap();
+            for version in ["v1", "v2"] {
+                sqlx::query("INSERT INTO deck_version_checks (version_id, source, requested_at, checked_at, attempts) VALUES (?, 'commander_spellbook', ?, ?, 2)")
+                    .bind(format!("{deck}-{version}"))
+                    .bind(old)
+                    .bind(checked)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        }
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let queued: Vec<(String, i64)> =
+            sqlx::query_as("SELECT version_id, attempts FROM deck_version_checks WHERE requested_at > checked_at AND requested_at > '2026-12-15'").fetch_all(&pool).await.unwrap();
+        assert_eq!(queued, [("old-v2".to_string(), 0)]);
+    }
+
+    #[tokio::test]
     async fn migration_0116_refuses_to_drop_unreplayed_legacy_price_days() {
         let dir = tempfile::tempdir().unwrap();
         let url = format!("sqlite://{}", dir.path().join("legacy.db").display());

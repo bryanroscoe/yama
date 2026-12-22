@@ -2323,6 +2323,8 @@
   background: rgb(11 12 14 / 0.24);
   color: var(--on-art);
   display: grid;
+  /* The chip's max-width is a share of the panel, not of its own text. */
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   cursor: grab;
   touch-action: none;

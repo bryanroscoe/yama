@@ -699,6 +699,7 @@
 /* The three formats share the row on a phone; the track sits on the ground, not the sheet's surface. */
 .sell-sheet .sell-formats {
   display: flex;
+  width: 100%;
   background: var(--ground);
 }
 .sell-sheet .sell-formats > button {
