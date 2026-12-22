@@ -304,6 +304,8 @@ function stripReprint(card: PrintCard, count: number): PrintCard {
 /**
  * Build a derived `PrintProject` containing only the slots marked for reprint, packed cleanly onto
  * fresh sheet(s) with the exact same artwork, backs, bleed, sorting, skip slots and cutter settings.
+ * Double-faced cards share those sheets even when the project keeps them on their own, so a few
+ * reprints never cost an extra sheet.
  * `sources` maps each derived card id back to its original card id in `project`.
  */
 export function buildReprint(project: PrintProject): { project: PrintProject; sources: Map<string, ReprintSource> } {
@@ -347,7 +349,7 @@ export function buildReprint(project: PrintProject): { project: PrintProject; so
     }
     // `dfcBacks === "beside"`: group matching copy indices that have both faces marked first so
     // full-copy reprints stay paired for MPC orders, and emit any unmatched single-face slots with
-    // `besideFace` so `dfcOwnSheet`, `pairSplitBacks`, `missingFaces`, ZIP and text lists stay exact.
+    // `besideFace` so `pairSplitBacks`, `missingFaces`, ZIP and text lists stay exact.
     const keys = normalizedReprintKeys(c, "beside");
     const frontSet = new Set<number>();
     const backSet = new Set<number>();
@@ -382,7 +384,7 @@ export function buildReprint(project: PrintProject): { project: PrintProject; so
     emitBeside(backOnlyCount, "back");
   }
 
-  const settings: PrintSettings = s.dfcBacks === "both" ? { ...s, dfcBacks: "behind" } : { ...s };
+  const settings: PrintSettings = { ...s, dfcBacks: s.dfcBacks === "both" ? "behind" : s.dfcBacks, dfcOwnSheet: false };
   return {
     project: {
       v: 1,

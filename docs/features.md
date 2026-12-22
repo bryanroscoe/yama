@@ -671,8 +671,9 @@ said instead of a switch that changed nothing.
   show a `to reprint` badge on `/print` and in MCP `get_print_projects`, pack the checked cards onto
   fresh `(reprint)` sheets with matching PDFs, `.studio3` / `.dxf` / `.svg` cut files covering only
   the occupied reprint slots, live **Reprints** sheet previews, and `reprint` entries in the print
-  log. Marks stay checked until you uncheck cards as you inspect them or press **Clear** / **Clear
-  reprint marks** (undoable).
+  log. Reprints share sheets: since 22 Dec 2026 double-faced cards print beside the others here,
+  even when the project keeps them on their own sheets. Marks stay checked until you uncheck cards
+  as you inspect them or press **Clear** / **Clear reprint marks** (undoable).
 - **Custom cards.** Since 14 Dec 2026, **Custom cards** (`/print/custom`, from Print proxies' header,
   or right inside a print project's Add cards panel, each card line's More menu, and the picture
   picker's Custom card tab) lets you reskin real Magic cards or create new custom cards and tokens

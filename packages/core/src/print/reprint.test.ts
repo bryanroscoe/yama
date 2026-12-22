@@ -110,7 +110,7 @@ describe("buildReprint and reprint pagination", () => {
     expect(labelOp?.op === "text" && labelOp.text).toContain("sheet 1 of 2");
   });
 
-  it("handles Sleeve + two-sided (both) with whole, sleeve-only, two-sided-only, and asymmetric multi-copy reprints plus dfcOwnSheet", () => {
+  it("handles Sleeve + two-sided (both) with whole, sleeve-only, two-sided-only, and asymmetric multi-copy reprints on one shared sheet", () => {
     const f1 = img("a");
     const b1 = img("x");
     const f2 = img("c");
@@ -154,30 +154,20 @@ describe("buildReprint and reprint pagination", () => {
     expect(reprintCounts(project)).toEqual({ lines: 4, copies: 5, slots: 6 });
     const { project: rp, sources } = buildReprint(project);
     expect(rp.settings.dfcBacks).toBe("behind");
-    expect(rp.settings.dfcOwnSheet).toBe(true);
+    expect(rp.settings.dfcOwnSheet).toBe(false);
 
     const pages = paginate(rp.cards, rp.settings);
-    // Sheet 1 (regular backs): Sol Ring + Clearwater sleeve + Delver sleeve + Bala Ged sleeve (4 cards).
-    // Sheet 2 (two-sided): Clearwater two-sided + Bala Ged two-sided (2 cards).
-    expect(pages).toHaveLength(2);
-    expect(pages[0]!.map((pl) => pl.card.name)).toEqual([
-      "Sol Ring",
-      "Clearwater Pathway // Murkwater Pathway",
-      "Delver of Secrets // Insectile Aberration",
-      "Bala Ged Recovery // Bala Ged Sanctuary",
+    // The project keeps double-faced cards on their own sheets; its reprints share one, each with its own back.
+    expect(pages).toHaveLength(1);
+    expect(pages[0]!.map((pl) => [pl.card.name, isTwoSidedDfc(pl, rp.settings), pictureAt(rp, pl, "back")])).toEqual([
+      ["Sol Ring", false, BACK],
+      ["Clearwater Pathway // Murkwater Pathway", false, BACK],
+      ["Clearwater Pathway // Murkwater Pathway", true, b1],
+      ["Delver of Secrets // Insectile Aberration", false, BACK],
+      ["Bala Ged Recovery // Bala Ged Sanctuary", false, BACK],
+      ["Bala Ged Recovery // Bala Ged Sanctuary", true, b3],
     ]);
-    for (const pl of pages[0]!) {
-      expect(isTwoSidedDfc(pl, rp.settings)).toBe(false);
-      expect(pictureAt(rp, pl, "back")).toEqual(BACK);
-    }
-
-    expect(pages[1]!.map((pl) => pl.card.name)).toEqual([
-      "Clearwater Pathway // Murkwater Pathway",
-      "Bala Ged Recovery // Bala Ged Sanctuary",
-    ]);
-    expect(pages[1]!.every((pl) => isTwoSidedDfc(pl, rp.settings))).toBe(true);
-    expect(pictureAt(rp, pages[1]![0]!, "back")).toEqual(b1);
-    expect(pictureAt(rp, pages[1]![1]!, "back")).toEqual(b3);
+    expect(project.settings.dfcOwnSheet).toBe(true);
 
     // Every derived card maps cleanly back to its source card id.
     for (const pl of pages.flat()) {
@@ -191,7 +181,7 @@ describe("buildReprint and reprint pagination", () => {
     expect(needed.some((r) => r.src === "mpc" && r.id === b3.id)).toBe(true);
   });
 
-  it("handles dfcOwnSheet with only two-sided reprints without creating a blank regular sheet", () => {
+  it("prints a lone two-sided reprint on one sheet", () => {
     const project = makeProject(
       [
         makeCard("reg", "Sol Ring"),
@@ -211,7 +201,7 @@ describe("buildReprint and reprint pagination", () => {
     expect(isTwoSidedDfc(pages[0]![0]!, rp.settings)).toBe(true);
   });
 
-  it("preserves split-face provenance for single-face beside reprints (dfcOwnSheet, pairSplitBacks, missingFaces)", () => {
+  it("preserves split-face provenance for single-face beside reprints (pairSplitBacks, missingFaces)", () => {
     const frontImg = img("a");
     const backImg = img("c");
     const project = makeProject(
@@ -234,13 +224,11 @@ describe("buildReprint and reprint pagination", () => {
     );
     const { project: rp, sources } = buildReprint(project);
     const pages = paginate(rp.cards, rp.settings);
-    // With dfcOwnSheet, single-face split DFC reprints stay on the dedicated DFC sheet (Sheet 2).
-    expect(pages).toHaveLength(2);
-    expect(pages[0]!.map((pl) => pl.card.name)).toEqual(["Sol Ring"]);
-    expect(pages[1]).toHaveLength(2);
+    expect(pages).toHaveLength(1);
+    expect(pages[0]).toHaveLength(3);
 
-    const backOnlySlot = pages[1]![0]!;
-    const frontOnlySlot = pages[1]![1]!;
+    const backOnlySlot = pages[0]![1]!;
+    const frontOnlySlot = pages[0]![2]!;
     expect(backFaceBeside(backOnlySlot.card, rp.settings)).toBe(true);
     expect(backOnlySlot.face).toBe("back");
     expect(nameAt(rp, backOnlySlot, "front")).toBe("Insectile Aberration");

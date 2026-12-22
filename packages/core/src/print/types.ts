@@ -162,7 +162,7 @@ export interface PrintCard {
   /**
    * Runtime-only hint set by `buildReprint` for partial `"beside"` (split) double-faced reprints
    * so `paginate` places only the requested face while keeping `backName`, `front` and `back`
-   * intact for dedicated-sheet placement and one-time opposite-face back pairing. Never persisted.
+   * intact for one-time opposite-face back pairing. Never persisted.
    */
   besideFace?: "front" | "back";
 }
