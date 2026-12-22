@@ -145,9 +145,18 @@ export function FrontScanPanel({
     };
   }, []);
 
-  // Reload saved baseline if the layout or profile changes.
+  const baselineRef = useRef(baseline);
   useEffect(() => {
-    setBaseline(loadFrontBaseline(s, profileId));
+    baselineRef.current = baseline;
+  }, [baseline]);
+
+  // Reload saved baseline if the layout or profile changes (the profiles may load after the scan),
+  // and read the scan against it, so the adjustment never comes from the baseline before.
+  useEffect(() => {
+    const saved = loadFrontBaseline(s, profileId);
+    setBaseline(saved);
+    baselineRef.current = saved;
+    if (loadedRef.current) analyze(loadedRef.current, { dpiText: manualDpiText, base: saved, flip: flip180, applyResult: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseKey]);
 
@@ -200,7 +209,7 @@ export function FrontScanPanel({
       releaseScan(loadedRef.current);
       loadedRef.current = next;
       setLoaded(next);
-      analyze(next, { dpiText: manualDpiText, base: baseline, flip: false, applyResult: true });
+      analyze(next, { dpiText: manualDpiText, base: baselineRef.current, flip: false, applyResult: true });
     } catch (e) {
       if (loadToken.current !== token) return;
       releaseScan(loadedRef.current);
@@ -333,7 +342,7 @@ export function FrontScanPanel({
               )}
             </div>
 
-            <Field label="Paper corner in the scan">
+            <Field label="Paper corner in the scan file">
               <select
                 value={corner ?? ""}
                 disabled={disabled || scanning}
@@ -441,7 +450,8 @@ export function FrontScanPanel({
 
                 {result.originUncertain && (
                   <p className="small pp-layout-warn">
-                    <StatusPill tone="warn">Not applied</StatusPill> The scan isn't quite the paper's size. Choose the corner the sheet was pushed into, as it shows in the scan.
+                    <StatusPill tone="warn">Not applied</StatusPill> The scan isn't quite the paper's size. Choose the corner the sheet was pushed into, as the scan file opens
+                    {result.rot90 ? " (the preview above is turned)" : ""}.
                   </p>
                 )}
                 {cornerDiffers && !result.originUncertain && (

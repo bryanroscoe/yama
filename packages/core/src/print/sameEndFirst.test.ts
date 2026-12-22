@@ -89,6 +89,11 @@ describe("turned over by hand, same end first", () => {
     }
   });
 
+  it("stays chosen when Silhouette Card Maker's marks are turned on", () => {
+    expect(scmSettings(same()).flip).toBe("hand-same");
+    expect(scmSettings(cleanSettings({ ...DEFAULT_SETTINGS, flip: "short" })).flip).toBe("hand");
+  });
+
   it("says which end goes in first in the guide and on the sheet", () => {
     const portrait = scmSettings({ ...DEFAULT_SETTINGS, registration: "scm", scmBorderless: true, flip: "hand-same" });
     const g = grid(portrait);

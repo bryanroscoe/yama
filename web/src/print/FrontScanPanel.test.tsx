@@ -94,4 +94,16 @@ describe("a front scan that isn't quite the paper's size", () => {
     expect(onChange.mock.lastCall).toEqual([null]);
     expect(host.textContent).toContain("saved with no corner chosen");
   });
+
+  it("is read again when the profile's baseline arrives after it", async () => {
+    saveFrontBaseline(s, "late", { ...zero, date: "2026-12-20", dpi: 200 });
+    store.set("yama:print:scan-corner:v1", "tl");
+    const onChange = vi.fn();
+    const show = (profileId: string | null) => act(async () => root.render(<FrontScanPanel settings={s} profileId={profileId} override={null} onChange={onChange} selectedSheets={1} />));
+    await show(null);
+    await drop();
+    expect(onChange.mock.lastCall).toEqual([next]);
+    await show("late");
+    expect(onChange.mock.lastCall).toEqual([null]);
+  });
 });
