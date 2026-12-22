@@ -32,6 +32,8 @@ vi.mock("../api", async (original) => ({
   },
 }));
 
+// The lazy scanner loaded first, so the first test's 2 s wait doesn't race a cold load on a busy machine.
+await import("../scanner");
 const { ScanToCollection } = await import("./Collection");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
