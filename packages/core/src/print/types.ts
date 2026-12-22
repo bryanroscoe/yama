@@ -6,6 +6,9 @@
 // by its printing's id, and a person's own upload stays in their browser (keyed by its SHA-256).
 // The server keeps the project (server/src/print.rs); the browser builds the PDF.
 
+import type { BackFit, CalibrationRecord } from "./shared/backFit";
+import { CUT_MATS, type CutMat } from "./shared/studio3Writer";
+
 /** Where one face's picture comes from. */
 export type ImageRef =
   /** A community-made image MPC Autofill indexes (most are cards rebuilt from clean frames and art), by its Google Drive file id. */
@@ -205,10 +208,6 @@ export type BleedFill = (typeof BLEED_FILLS)[number];
 export const SORTS = ["added", "name", "type", "color", "mv"] as const;
 export type Sort = (typeof SORTS)[number];
 
-/** The cutting mat Silhouette Studio is set to: standard sticky 12 × 12 in or the Cameo 5 Electrostatic Mat (12 × 12 in). */
-export const CUT_MATS = ["sticky", "electrostatic"] as const;
-export type CutMat = (typeof CUT_MATS)[number];
-
 export interface PrintSettings {
   page: PageSize;
   /** The page's size in mm, portrait; used as is for "custom". */
@@ -365,51 +364,6 @@ export interface PrintSettings {
   cardBack: string | null;
 }
 
-/** Back settings as a calibration sheet reads them: Turn the backs, Backs right and Backs down. */
-export interface BackFit {
-  backRotate: number;
-  backOffsetX: number;
-  backOffsetY: number;
-}
-
-/**
- * One calibration sheet as read, kept in its print profile's calibration log (calibration belongs
- * to the printer, not a project). After Card Maker's log (14 Dec 2026): hand feeding lands each
- * sheet a little differently, so the settings to use are the average of several sheets, not the last.
- */
-export interface CalibrationRecord {
-  /** The record's own id (made by the client, or from an assistant's op_id), so a retry adds it once. */
-  id?: string;
-  /** The day it was read, YYYY-MM-DD. */
-  date: string;
-  /** What its back was printed with (all 0 on a raw sheet), and whether the corrections were on. */
-  printedWith: BackFit & { corrected: boolean };
-  /** Its scale readings, mm (plus is R or D), by "<card>-<edge>" as Yama's sheet numbers them. */
-  readings: Record<string, number>;
-  /** The back settings this sheet says are right, unrounded. */
-  says: BackFit;
-  /** How far its readings miss one whole-page move (root mean square, mm). */
-  spread: number;
-  /** Left out of the average (a misfed or misread sheet). */
-  skip?: boolean;
-  /** Paper or card stock this sheet was printed on (plain paper and heavy card stock feed differently). */
-  paper?: string;
-  note?: string;
-}
-
-/** Sheets one profile's log keeps: the newest. */
-export const MAX_CALIBRATION_LOG = 100;
-export const MAX_CALIBRATION_NOTE = 500;
-export const MAX_CALIBRATION_PAPER = 120;
-
-const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-const fitOf = (v: unknown): BackFit | null => {
-  const o = v as Partial<BackFit> | null;
-  return o && typeof o === "object" && finite(o.backRotate) && finite(o.backOffsetX) && finite(o.backOffsetY)
-    ? { backRotate: o.backRotate, backOffsetX: o.backOffsetX, backOffsetY: o.backOffsetY }
-    : null;
-};
-
 /**
  * Whether the server keeps a sheet (print/profiles.rs `clean_calibration_record`): readings and
  * offsets within ±100 mm, turns within ±10°, a fit from 0 to 100 mm. Past those it was misread.
@@ -417,33 +371,6 @@ const fitOf = (v: unknown): BackFit | null => {
 export function calibrationRecordFits(r: CalibrationRecord): boolean {
   const fit = (f: BackFit) => Math.abs(f.backRotate) <= 10 && Math.abs(f.backOffsetX) <= 100 && Math.abs(f.backOffsetY) <= 100;
   return fit(r.says) && fit(r.printedWith) && r.spread >= 0 && r.spread <= 100 && Object.values(r.readings).every((v) => Math.abs(v) <= 100);
-}
-
-/** A calibration log as stored: broken records dropped, the newest MAX_CALIBRATION_LOG kept. */
-export function cleanCalibrationLog(v: unknown): CalibrationRecord[] {
-  if (!Array.isArray(v)) return [];
-  return v.slice(-MAX_CALIBRATION_LOG).flatMap((raw): CalibrationRecord[] => {
-    const o = (raw && typeof raw === "object" ? raw : null) as Partial<CalibrationRecord> | null;
-    const printed = fitOf(o?.printedWith);
-    const says = fitOf(o?.says);
-    if (!o || typeof o.date !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(o.date) || !printed || !says || !finite(o.spread)) return [];
-    const readings = Object.fromEntries(
-      Object.entries(o.readings && typeof o.readings === "object" ? o.readings : {}).filter(([k, r]) => /^\d+-(top|bottom|left|right)$/.test(k) && finite(r)),
-    );
-    return [
-      {
-        ...(typeof o.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(o.id) ? { id: o.id } : {}),
-        date: o.date.slice(0, 10),
-        printedWith: { ...printed, corrected: o.printedWith?.corrected !== false },
-        readings,
-        says,
-        spread: o.spread,
-        ...(o.skip === true ? { skip: true } : {}),
-        ...(typeof o.paper === "string" && o.paper.trim() ? { paper: o.paper.trim().slice(0, MAX_CALIBRATION_PAPER) } : {}),
-        ...(typeof o.note === "string" && o.note.trim() ? { note: o.note.trim().slice(0, MAX_CALIBRATION_NOTE) } : {}),
-      },
-    ];
-  });
 }
 
 export interface PrintProject {

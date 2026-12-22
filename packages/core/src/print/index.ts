@@ -14,6 +14,7 @@ export * from "./silhouette";
 export * from "./dxf";
 export * from "./studio3";
 export * from "./calibration";
+export * from "./shared/backFit";
 export * from "./frontScan";
 export * from "./custom";
 export * from "./reprint";

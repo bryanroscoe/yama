@@ -647,6 +647,14 @@ calibrate card stock on plain paper (which feeds in the opposite vertical direct
   same-origin localhost Vite middleware (`/__local/open-preview`, validated `%PDF-` header, never
   bundled in production) hands the PDF straight to macOS `Preview.app`.
 
+**One copy of what both apps use (22 December 2026).** Bryan: "make sure that any changes we do to
+like printing and calibration stuff stays synced between this repo and the yama card printing repo".
+The two apps' copies had drifted: fixes made here never reached Card Maker. What doesn't depend on
+either app's layout (fitting a calibration sheet's readings, the calibration log and its summary,
+parsing a reading, and writing the `.studio3` file) now lives in `packages/core/src/print/shared/`,
+which imports nothing outside itself. It is changed here only; Card Maker copies the folder with
+`npm run sync:print`. Layout, sheet drawing and which settings a Studio file supports stay per app.
+
 ## Custom proxy cards (14 December 2026)
 
 Bryan: "I want to create a way to make custom cards too, especially for printing and proxies. For
