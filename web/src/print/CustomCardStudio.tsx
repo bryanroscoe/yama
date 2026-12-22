@@ -891,10 +891,14 @@ export function CustomCardDialog({
   // Once the editor is up, no refetch replaces it and what's typed in it.
   const opened = useRef(false);
 
+  // Asked even before the editor is up: this guard answers for the page under it too.
+  const prompt = <UnsavedPrompt guard={guard} what="your changes" />;
+
   if (needsFetch && loaded.isPending && !opened.current) {
     return (
       <Dialog title={title} onClose={onClose} className="cc-dialog">
         <Loading>Loading the custom card…</Loading>
+        {prompt}
       </Dialog>
     );
   }
@@ -902,6 +906,7 @@ export function CustomCardDialog({
     return (
       <Dialog title={title} onClose={onClose} className="cc-dialog">
         <ErrorText error={loaded.error} retry={() => void loaded.refetch()} />
+        {prompt}
       </Dialog>
     );
   }

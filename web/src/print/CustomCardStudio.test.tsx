@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, createElement, type ReactElement } from "react";
+import { act, createElement, useState, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createMemoryRouter, Link, Route, RouterProvider, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultCustomSpec, type CustomCard } from "@yama/core/print";
+import { UnsavedPrompt, useUnsavedChanges } from "../unsaved";
 import { CustomCards } from "./CustomCards";
 import { customCardKey } from "./customApi";
 import { CustomCardDialog, CustomCardEditor, CustomCardPage } from "./CustomCardStudio";
@@ -295,6 +296,41 @@ describe("unsaved edits to a custom card", () => {
     });
     await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
     expect(nameInput(document.body)?.value).toBe("Typed a lot");
+  });
+
+  it("asks for the page under the dialog while the card is loading or failed to", async () => {
+    let answer = (_: Response) => {};
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => new Promise((r) => (answer = r)));
+    const UnsavedProject = () => {
+      const guard = useUnsavedChanges(true);
+      const [open, setOpen] = useState(false);
+      return createElement(
+        "div",
+        null,
+        createElement(UnsavedPrompt, { guard }),
+        createElement(Link, { to: "/elsewhere" }, "Go"),
+        createElement("button", { onClick: () => setOpen(true) }, "Edit card"),
+        open && createElement(CustomCardDialog, { title: "Edit", existingId: saved.id, onSaveAndUse: vi.fn(), onClose: vi.fn() }),
+      );
+    };
+    await mount(
+      createElement(Routes, null, createElement(Route, { path: "/print/p1", element: createElement(UnsavedProject) }), createElement(Route, { path: "*", element: createElement("p", null, "Elsewhere") })),
+      "/print/p1",
+    );
+    const go = () => click([...document.querySelectorAll("a")].find((a) => a.textContent === "Go")!);
+    await click(button("Edit card")!);
+    expect(document.body.textContent).toContain("Loading the custom card");
+    await go();
+    expect(asked()).toBe(true);
+    await click(button("Keep editing")!);
+    await act(async () => {
+      answer(new Response("bad gateway", { status: 502 }));
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    await go();
+    expect(asked()).toBe(true);
+    await click(button("Leave without saving")!);
+    expect(document.body.textContent).toContain("Elsewhere");
   });
 
   it("says a card was deleted elsewhere and saves it anew", async () => {
