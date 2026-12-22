@@ -1192,6 +1192,9 @@ export async function renderCustomCardCanvas(rawSpec: CustomCardSpec, opts: Cust
 
     // ── 8. Rules & Flavor Text Box ─────────────────────────────────────────
     const boxH = Math.max(0, boxBottomY - boxTopY);
+    // Modern and Extended pin the type bar, so a short custom card size can leave no text box at all.
+    const noTextBox = hasText && boxH <= u(2);
+    if (noTextBox) overflowed = true;
     if (boxH > u(2)) {
       ctx.save();
       if (isShowcase) chamferRectPath(ctx, barX, boxTopY, barW, boxH, u(1.4));
@@ -1292,6 +1295,7 @@ export async function renderCustomCardCanvas(rawSpec: CustomCardSpec, opts: Cust
     if (opts.strictText && overflowed) {
       canvas.width = 0;
       canvas.height = 0;
+      if (noTextBox) throw new Error(`"${spec.name}" has no room for its text at this card size. Use the Borderless frame or a taller card.`);
       throw new Error(`Rules or flavor text on "${spec.name}" overflows the text box. Shorten the text or lower Text size in Custom cards before exporting.`);
     }
 

@@ -677,8 +677,8 @@ said instead of a switch that changed nothing.
   or right inside a print project's Add cards panel, each card line's More menu, and the picture
   picker's Custom card tab) lets you reskin real Magic cards or create new custom cards and tokens
   for printing. Start from any Magic card in Yama's catalog to prefill its mana cost, type line,
-  rules text and stats; renaming it fills the Godzilla-style official-name nickname bar beneath the
-  title automatically. Drop in custom artwork (or use Scryfall's art crop), drag on the live preview
+  rules text and stats (an adventure, split or flip card brings all its parts' rules); renaming it
+  fills the Godzilla-style official-name nickname bar beneath the title automatically. Drop in custom artwork (or use Scryfall's art crop), drag on the live preview
   to frame and zoom, choose from five frames (Borderless full-art, Dark showcase, Classic modern,
   Extended art, Full-art land), adjust color scheme, legendary crown, rarity gem, text box opacity,
   font style, and set/collector footer, preview the 3 mm bleed cut line, or download standalone

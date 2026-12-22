@@ -31,7 +31,7 @@ import { customCardKey, customCardsKey, getCardSeed, getCardSeedByName, getCusto
 import { renderCustomCardBlob, renderCustomCardCanvas } from "./customRender";
 import { syncOneCustomCard } from "./customScanSync";
 import { newLineId } from "./fill";
-import { putUpload } from "./images";
+import { getUpload, putUpload } from "./images";
 import "./print.css";
 
 type EditorTab = "card" | "art" | "frame";
@@ -273,12 +273,32 @@ export function CustomCardEditor({
         // The card's own words, nothing typed yet: closing now loses nothing.
         setUnsaved(false);
       })
-      .catch(() => undefined);
+      .catch((e: unknown) => {
+        if (!ctrl.signal.aborted) setLookupError(e);
+      });
     return () => ctrl.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seedOracleId, seedCardName, seedFace, initialVersion]);
 
   const fileInput = useRef<HTMLInputElement>(null);
+
+  const uploadKey = spec.art.src === "upload" ? spec.art.key : null;
+  const [artMissing, setArtMissing] = useState(false);
+  useEffect(() => {
+    setArtMissing(false);
+    if (!uploadKey) return;
+    let live = true;
+    void getUpload(uploadKey).then((blob) => {
+      if (live) setArtMissing(!blob);
+    });
+    return () => {
+      live = false;
+    };
+  }, [uploadKey]);
+
+  /** The artist to keep once the card's art is replaced: the credit for Scryfall's art goes with it. */
+  const artistWithoutScryfallArt = (s: CustomCardSpec) =>
+    s.art.src === "scryfall" && (seededArtist === null || s.artist === seededArtist) ? undefined : s.artist;
 
   const handleArtFile = async (file: File) => {
     setArtError(null);
@@ -291,6 +311,7 @@ export function CustomCardEditor({
       setSpec((s) => ({
         ...s,
         art: { src: "upload", key, name: file.name },
+        artist: artistWithoutScryfallArt(s),
         artTransform: { ...DEFAULT_ART_TRANSFORM },
       }));
       setStatusNote(`Loaded ${file.name} (${dims.w} × ${dims.h} px). Drag the preview to reposition.`);
@@ -356,7 +377,9 @@ export function CustomCardEditor({
       const official = seededOfficialName.current;
       const shouldSetReal =
         !!official && !realNameCleared.current && !cur.realName && nextName.trim().toLowerCase() !== official.toLowerCase();
-      return { ...cur, name: nextName, ...(shouldSetReal ? { realName: official } : {}) };
+      // Back to the card's own name: the nickname bar would only repeat the title.
+      const repeatsTitle = !!official && cur.realName === official && nextName.trim().toLowerCase() === official.toLowerCase();
+      return { ...cur, name: nextName, ...(shouldSetReal ? { realName: official } : repeatsTitle ? { realName: undefined } : {}) };
     });
   };
 
@@ -604,17 +627,19 @@ export function CustomCardEditor({
                     </Button>
                   )}
                   {spec.art.src !== "none" && (
-                    <Button size="small" variant="quiet" onClick={() => setSpec((s) => ({ ...s, art: { src: "none" } }))}>
+                    <Button size="small" variant="quiet" onClick={() => setSpec((s) => ({ ...s, art: { src: "none" }, artist: artistWithoutScryfallArt(s) }))}>
                       Clear art
                     </Button>
                   )}
                 </ActionBar>
                 <p className="small dim">
-                  {spec.art.src === "upload"
-                    ? `Uploaded art${spec.art.name ? `: ${spec.art.name}` : ""}${effectiveArtDpi ? ` (${effectiveArtDpi} dpi on card)` : ""}. Stays in this browser.`
-                    : spec.art.src === "scryfall"
-                      ? "Using Scryfall's art crop."
-                      : "Drop a PNG, JPEG or WebP here, or choose one. Drag the preview to reframe."}
+                  {artMissing
+                    ? "This artwork isn't in this browser. Choose it again, or import the pack it came in."
+                    : spec.art.src === "upload"
+                      ? `Uploaded art${spec.art.name ? `: ${spec.art.name}` : ""}${effectiveArtDpi ? ` (${effectiveArtDpi} dpi on card)` : ""}. Stays in this browser.`
+                      : spec.art.src === "scryfall"
+                        ? "Using Scryfall's art crop."
+                        : "Drop a PNG, JPEG or WebP here, or choose one. Drag the preview to reframe."}
                 </p>
               </div>
               {!!artError && <ErrorText error={artError} small />}
