@@ -2,16 +2,18 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { createMemoryRouter, Link, Route, RouterProvider, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultCustomSpec, type CustomCard } from "@yama/core/print";
 import { CustomCards } from "./CustomCards";
-import { CustomCardEditor } from "./CustomCardStudio";
+import { customCardKey } from "./customApi";
+import { CustomCardDialog, CustomCardEditor, CustomCardPage } from "./CustomCardStudio";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let root: Root | null = null;
 let host: HTMLDivElement | null = null;
+let qc: QueryClient;
 
 afterEach(() => {
   if (root) act(() => root!.unmount());
@@ -22,7 +24,7 @@ afterEach(() => {
 });
 
 async function mount(el: ReactElement, route = "/print/custom") {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -31,7 +33,8 @@ async function mount(el: ReactElement, route = "/print/custom") {
       createElement(
         QueryClientProvider,
         { client: qc },
-        createElement(MemoryRouter, { initialEntries: [route] }, el),
+        // A data router: the studio's unsaved-changes guard blocks navigation through it.
+        createElement(RouterProvider, { router: createMemoryRouter([{ path: "*", element: el }], { initialEntries: [route] }) }),
       ),
     );
   });
@@ -194,5 +197,86 @@ describe("CustomCards library and CustomCardEditor", () => {
     expect(onSaved).toHaveBeenCalledTimes(1);
     expect(captured.body?.spec?.name).toBe("Dragonslayer");
     expect(captured.body?.spec?.realName).toBe("Buster Sword");
+  });
+});
+
+describe("unsaved edits to a custom card", () => {
+  const saved: CustomCard = {
+    id: "card-kept-01",
+    name: "Saved name",
+    real_name: null,
+    oracle_id: null,
+    group_name: "",
+    spec: defaultCustomSpec({ name: "Saved name" }),
+    version: 3,
+    created_at: "2026-12-14T12:00:00Z",
+    updated_at: "2026-12-14T12:00:00Z",
+  };
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  const nameInput = (el: HTMLElement) => [...el.querySelectorAll("input")].find((i) => i.placeholder === "Dragonslayer");
+  const typeName = (el: HTMLElement, value: string) =>
+    act(async () => {
+      setter.call(nameInput(el), value);
+      nameInput(el)!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const button = (words: string) => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === words);
+  const click = (el: HTMLElement) => act(async () => el.click());
+  const asked = () => document.body.textContent?.includes("Leave without saving?") ?? false;
+  let failing = false;
+
+  const mountPage = async () => {
+    failing = false;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => (failing ? new Response("bad gateway", { status: 502 }) : okJson(saved)));
+    const el = await mount(
+      createElement(
+        Routes,
+        null,
+        createElement(Route, { path: "/print/custom/:id", element: createElement("div", null, createElement(CustomCardPage), createElement(Link, { to: "/elsewhere" }, "Go")) }),
+        createElement(Route, { path: "*", element: createElement("p", null, "Elsewhere") }),
+      ),
+      `/print/custom/${saved.id}`,
+    );
+    await waitFor(() => !!nameInput(el));
+    return el;
+  };
+
+  it("keeps the editor when a background refetch fails", async () => {
+    const el = await mountPage();
+    await typeName(el, "Typed for twenty minutes");
+    failing = true;
+    await act(async () => void (await qc.refetchQueries({ queryKey: customCardKey(saved.id) })));
+    expect(qc.getQueryState(customCardKey(saved.id))?.status).toBe("error");
+    await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+    expect(nameInput(el)?.value).toBe("Typed for twenty minutes");
+  });
+
+  it("asks before a link leaves typed edits, and not when nothing changed", async () => {
+    const el = await mountPage();
+    const link = [...el.querySelectorAll("a")].find((a) => a.textContent === "Go")!;
+    await typeName(el, "Renamed");
+    await click(link);
+    expect(asked()).toBe(true);
+    await click(button("Keep editing")!);
+    expect(nameInput(el)?.value).toBe("Renamed");
+    // Saved: leaves without a question.
+    await click(button("Save custom card")!);
+    await waitFor(() => el.textContent?.includes("Saved.") ?? false);
+    await click(link);
+    expect(asked()).toBe(false);
+    expect(el.textContent).toContain("Elsewhere");
+  });
+
+  it("asks before the dialog closes over typed edits", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => okJson([]));
+    const onClose = vi.fn();
+    await mount(createElement(CustomCardDialog, { title: "Edit", existing: saved, onSaveAndUse: vi.fn(), onClose }));
+    await click(button("Cancel")!);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await typeName(document.body, "Renamed");
+    await click(button("Cancel")!);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(asked()).toBe(true);
+    await click(button("Leave without saving")!);
+    expect(onClose).toHaveBeenCalledTimes(2);
   });
 });

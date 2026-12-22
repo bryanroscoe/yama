@@ -26,6 +26,7 @@ import { api, ApiError } from "../api";
 import { HelpPopover } from "../components/HelpPopover";
 import { ActionBar, BackLink, Button, Dialog, EmptyState, ErrorText, Field, Loading, PageHeader, Segmented, StatusPill } from "../components/ui";
 import { saveFile } from "../download";
+import { UnsavedPrompt, useUnsavedChanges } from "../unsaved";
 import { customCardKey, customCardsKey, getCardSeed, getCardSeedByName, getCustomCard, invalidateCustomPreview, saveCustomCard } from "./customApi";
 import { renderCustomCardBlob, renderCustomCardCanvas } from "./customRender";
 import { syncOneCustomCard } from "./customScanSync";
@@ -175,6 +176,7 @@ export function CustomCardEditor({
   saveLabel = "Save",
   onSaved,
   onCancel,
+  onUnsaved,
 }: {
   cardId: string;
   initialSpec: CustomCardSpec;
@@ -185,12 +187,17 @@ export function CustomCardEditor({
   saveLabel?: string;
   onSaved?: (saved: CustomCard) => void;
   onCancel?: () => void;
+  /** Told whether closing now would lose edits, for the page's or dialog's own guard. */
+  onUnsaved?: (unsaved: boolean) => void;
 }) {
   const qc = useQueryClient();
   const [spec, setRawSpec] = useState<CustomCardSpec>(() => cleanCustomCardSpec(initialSpec));
   const editGen = useRef(0);
+  const [unsaved, setUnsaved] = useState(false);
+  useEffect(() => onUnsaved?.(unsaved), [unsaved, onUnsaved]);
   const setSpec = (next: CustomCardSpec | ((cur: CustomCardSpec) => CustomCardSpec)) => {
     editGen.current += 1;
+    setUnsaved(true);
     setRawSpec(next);
   };
   const [version, setVersion] = useState(initialVersion);
@@ -258,6 +265,8 @@ export function CustomCardEditor({
         if (ctrl.signal.aborted || editGen.current > 0) return;
         didSeed.current = true;
         applySeed(seed, seedFace, true);
+        // The card's own words, nothing typed yet: closing now loses nothing.
+        setUnsaved(false);
       })
       .catch(() => undefined);
     return () => ctrl.abort();
@@ -295,6 +304,7 @@ export function CustomCardEditor({
       void syncOneCustomCard(saved);
       if (editGen.current === vars.gen) {
         setRawSpec(cleanCustomCardSpec(saved.spec));
+        setUnsaved(false);
         setStatusNote("Saved.");
         onSaved?.(saved);
       } else {
@@ -822,6 +832,9 @@ export function CustomCardDialog({
   const missingExisting = needsFetch && loaded.error instanceof ApiError && loaded.error.status === 404;
   const idRef = useRef(existing?.id ?? existingId ?? newLineId());
   if (resolved) idRef.current = resolved.id;
+  const [unsaved, setUnsaved] = useState(false);
+  const guard = useUnsavedChanges(unsaved, { onLeave: onClose });
+  const close = () => guard.close(onClose);
 
   if (needsFetch && loaded.isPending) {
     return (
@@ -830,7 +843,8 @@ export function CustomCardDialog({
       </Dialog>
     );
   }
-  if (needsFetch && loaded.error && !missingExisting) {
+  // Only when it never loaded: a failed refetch mustn't replace the editor and what's typed in it.
+  if (needsFetch && loaded.error && !loaded.data && !missingExisting) {
     return (
       <Dialog title={title} onClose={onClose} className="cc-dialog">
         <ErrorText error={loaded.error} retry={() => void loaded.refetch()} />
@@ -845,7 +859,7 @@ export function CustomCardDialog({
         ...(defaultGroup ? { group: defaultGroup } : {}),
       });
   return (
-    <Dialog title={title} onClose={onClose} className="cc-dialog">
+    <Dialog title={title} onClose={close} className="cc-dialog">
       <div className="stack">
       {missingExisting && (
         <p className="small">
@@ -865,8 +879,10 @@ export function CustomCardDialog({
           onSaveAndUse(saved);
           onClose();
         }}
-        onCancel={onClose}
+        onCancel={close}
+        onUnsaved={setUnsaved}
       />
+      <UnsavedPrompt guard={guard} what="your changes to this card" />
       </div>
     </Dialog>
   );
@@ -890,9 +906,12 @@ export function CustomCardPage() {
   const seedName = search.get("card");
   const seedOracle = search.get("oracle");
   const group = search.get("group") ?? undefined;
+  const [unsaved, setUnsaved] = useState(false);
+  const guard = useUnsavedChanges(unsaved);
 
   if (!isNew && q.isPending) return <Loading page>Loading the custom card…</Loading>;
-  if (!isNew && q.error) {
+  // Only when it never loaded: a failed refetch mustn't replace the editor and what's typed in it.
+  if (!isNew && q.error && !q.data) {
     const missing = q.error instanceof ApiError && q.error.status === 404;
     return (
       <main className="page">
@@ -931,9 +950,12 @@ export function CustomCardPage() {
         seedCardName={isNew ? seedName : null}
         saveLabel="Save custom card"
         onSaved={(saved) => {
+          guard.allow();
           if (isNew) navigate(`/print/custom/${encodeURIComponent(saved.id)}`, { replace: true });
         }}
+        onUnsaved={setUnsaved}
       />
+      <UnsavedPrompt guard={guard} what="your changes to this card" />
     </main>
   );
 }

@@ -205,20 +205,24 @@ async function hex(bytes: ArrayBuffer): Promise<string> {
   return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** Keep an uploaded picture in this browser; its key is the SHA-256 of its bytes. */
+/** Keep an uploaded picture in this browser; its key is the SHA-256 of its bytes. Fails when the browser can't store it. */
 export async function putUpload(file: Blob, name: string): Promise<string> {
   const key = await hex(await file.arrayBuffer());
-  memory.set(key, { blob: file, name });
   const db = await open();
   if (db) {
-    await new Promise<void>((resolve) => {
-      const tx = db.transaction(STORE, "readwrite");
-      tx.objectStore(STORE).put({ blob: file, name, added: Date.now() }, key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    });
-    db.close();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE, "readwrite");
+        tx.objectStore(STORE).put({ blob: file, name, added: Date.now() }, key);
+        tx.oncomplete = () => resolve();
+        // Out of space, a commit aborts without an error event of its own.
+        tx.onabort = tx.onerror = () => reject(new Error(`This browser couldn't store "${name}". It may be out of space.`));
+      });
+    } finally {
+      db.close();
+    }
   }
+  memory.set(key, { blob: file, name });
   return key;
 }
 
