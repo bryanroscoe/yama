@@ -279,4 +279,65 @@ describe("unsaved edits to a custom card", () => {
     await click(button("Leave without saving")!);
     expect(onClose).toHaveBeenCalledTimes(2);
   });
+
+  it("keeps the dialog's editor when a deleted card is looked up again", async () => {
+    let reply = async () => new Response("gone", { status: 404 });
+    vi.spyOn(globalThis, "fetch").mockImplementation(() => reply());
+    await mount(createElement(CustomCardDialog, { title: "Edit", existingId: saved.id, onSaveAndUse: vi.fn(), onClose: vi.fn() }));
+    await waitFor(() => !!nameInput(document.body));
+    await typeName(document.body, "Typed a lot");
+    reply = () => new Promise((r) => setTimeout(() => r(new Response("bad gateway", { status: 502 })), 50));
+    await act(async () => {
+      const again = qc.refetchQueries({ queryKey: customCardKey(saved.id) });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(qc.getQueryState(customCardKey(saved.id))?.status).toBe("pending");
+      await again;
+    });
+    await act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+    expect(nameInput(document.body)?.value).toBe("Typed a lot");
+  });
+
+  it("says a card was deleted elsewhere and saves it anew", async () => {
+    const el = await mountPage();
+    await typeName(el, "Kept");
+    let sent: { version?: number } | null = null;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      if (init?.method !== "PUT") return new Response("gone", { status: 404 });
+      sent = JSON.parse(String(init.body));
+      return okJson({ ...saved, version: 1 });
+    });
+    await act(async () => void (await qc.refetchQueries({ queryKey: customCardKey(saved.id) })));
+    await waitFor(() => el.textContent?.includes("was deleted") ?? false);
+    expect(el.textContent).toContain("was deleted");
+    await click(button("Save custom card")!);
+    await waitFor(() => !!sent);
+    expect(sent!.version).toBe(0);
+  });
+
+  it("doesn't pull you back to a new card left while it saved", async () => {
+    let finish = () => {};
+    vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) =>
+      init?.method === "PUT" ? new Promise((r) => (finish = () => r(okJson(saved)))) : Promise.resolve(okJson([])),
+    );
+    const el = await mount(
+      createElement(
+        Routes,
+        null,
+        createElement(Route, { path: "/print/custom/new", element: createElement("div", null, createElement(CustomCardPage), createElement(Link, { to: "/elsewhere" }, "Go")) }),
+        createElement(Route, { path: "/print/custom/:id", element: createElement("p", null, "Pulled back") }),
+        createElement(Route, { path: "*", element: createElement("p", null, "Elsewhere") }),
+      ),
+      "/print/custom/new",
+    );
+    await typeName(el, "New card");
+    await click(button("Save custom card")!);
+    await click([...el.querySelectorAll("a")].find((a) => a.textContent === "Go")!);
+    await click(button("Leave without saving")!);
+    expect(el.textContent).toContain("Elsewhere");
+    await act(async () => {
+      finish();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+    expect(el.textContent).toContain("Elsewhere");
+  });
 });

@@ -170,6 +170,7 @@ export function CustomCardEditor({
   cardId,
   initialSpec,
   initialVersion,
+  deleted = false,
   seedOracleId,
   seedCardName,
   seedFace = "front",
@@ -181,6 +182,8 @@ export function CustomCardEditor({
   cardId: string;
   initialSpec: CustomCardSpec;
   initialVersion: number;
+  /** The saved card is gone, so a save makes it anew. */
+  deleted?: boolean;
   seedOracleId?: string | null;
   seedCardName?: string | null;
   seedFace?: "front" | "back";
@@ -294,6 +297,12 @@ export function CustomCardEditor({
     }
   };
 
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
+
   const save = useMutation({
     mutationFn: (vars: { spec: CustomCardSpec; version: number; gen: number }) => saveCustomCard(cardId, vars.spec, vars.version),
     onSuccess: (saved, vars) => {
@@ -306,7 +315,8 @@ export function CustomCardEditor({
         setRawSpec(cleanCustomCardSpec(saved.spec));
         setUnsaved(false);
         setStatusNote("Saved.");
-        onSaved?.(saved);
+        // Left while it saved: don't pull them back or change the card they left.
+        if (mounted.current) onSaved?.(saved);
       } else {
         setStatusNote("Saved earlier version — you have newer unsaved edits.");
       }
@@ -789,7 +799,7 @@ export function CustomCardEditor({
             <Button
               variant="primary"
               disabled={save.isPending || !spec.name.trim()}
-              onClick={() => save.mutate({ spec, version, gen: editGen.current })}
+              onClick={() => save.mutate({ spec, version: deleted ? 0 : version, gen: editGen.current })}
             >
               {save.isPending ? "Saving…" : saveLabel}
             </Button>
@@ -797,6 +807,14 @@ export function CustomCardEditor({
         </div>
       </div>
     </div>
+  );
+}
+
+function DeletedNote() {
+  return (
+    <p className="small">
+      <StatusPill tone="warn">Deleted</StatusPill> That saved custom card was deleted — saving will create a fresh copy.
+    </p>
   );
 }
 
@@ -835,16 +853,17 @@ export function CustomCardDialog({
   const [unsaved, setUnsaved] = useState(false);
   const guard = useUnsavedChanges(unsaved, { onLeave: onClose });
   const close = () => guard.close(onClose);
+  // Once the editor is up, no refetch replaces it and what's typed in it.
+  const opened = useRef(false);
 
-  if (needsFetch && loaded.isPending) {
+  if (needsFetch && loaded.isPending && !opened.current) {
     return (
       <Dialog title={title} onClose={onClose} className="cc-dialog">
         <Loading>Loading the custom card…</Loading>
       </Dialog>
     );
   }
-  // Only when it never loaded: a failed refetch mustn't replace the editor and what's typed in it.
-  if (needsFetch && loaded.error && !loaded.data && !missingExisting) {
+  if (needsFetch && loaded.error && !loaded.data && !missingExisting && !opened.current) {
     return (
       <Dialog title={title} onClose={onClose} className="cc-dialog">
         <ErrorText error={loaded.error} retry={() => void loaded.refetch()} />
@@ -858,19 +877,17 @@ export function CustomCardDialog({
         name: seedCardName || "Untitled card",
         ...(defaultGroup ? { group: defaultGroup } : {}),
       });
+  opened.current = true;
   return (
     <Dialog title={title} onClose={close} className="cc-dialog">
       <div className="stack">
-      {missingExisting && (
-        <p className="small">
-          <StatusPill tone="warn">Deleted</StatusPill> That saved custom card was deleted — saving will create a fresh copy.
-        </p>
-      )}
+      {missingExisting && <DeletedNote />}
       <CustomCardEditor
         key={resolved ? resolved.id : idRef.current}
         cardId={idRef.current}
         initialSpec={initialSpec}
         initialVersion={resolved?.version ?? 0}
+        deleted={missingExisting}
         seedOracleId={resolved ? null : seedOracleId}
         seedCardName={resolved ? null : seedCardName}
         seedFace={seedFace}
@@ -921,6 +938,7 @@ export function CustomCardPage() {
     );
   }
 
+  const deleted = !isNew && q.error instanceof ApiError && q.error.status === 404;
   const initialSpec = q.data
     ? cleanCustomCardSpec(q.data.spec)
     : defaultCustomSpec({
@@ -941,11 +959,13 @@ export function CustomCardPage() {
           ) : undefined
         }
       />
+      {deleted && <DeletedNote />}
       <CustomCardEditor
         key={cardId}
         cardId={cardId}
         initialSpec={initialSpec}
         initialVersion={q.data?.version ?? 0}
+        deleted={deleted}
         seedOracleId={isNew ? seedOracle : null}
         seedCardName={isNew ? seedName : null}
         saveLabel="Save custom card"
