@@ -326,17 +326,6 @@ export const printedAs = (r: Pick<Row, "name" | "printed_name">): string | null 
   return printed && printed !== r.name ? printed : null;
 };
 
-/** The other names printed on copies not seen, with how many when it isn't all of them. */
-export function missingPrintedAs(line: Pick<BoxLine, "missing" | "missingRows">): string | null {
-  const copies = new Map<string, number>();
-  for (const { row, take } of line.missingRows) {
-    const printed = printedAs(row);
-    if (printed) copies.set(printed, (copies.get(printed) ?? 0) + take);
-  }
-  const names = [...copies].map(([printed, n]) => (n === line.missing ? printed : `${n} ${printed}`));
-  return names.length ? `printed as ${names.join(" and ")}` : null;
-}
-
 /**
  * A filed copy, told from the same printing's other copies, by the name printed on it when that's
  * another: "C21 #263 foil", "C21 #263 proxy", "Intendant Kira Nerys TRK #12".
@@ -346,6 +335,24 @@ export const copyShort = (r: Pick<Row, "name" | "printed_name" | "set_code" | "c
   const printed = printedAs(r);
   return `${printed ? `${printed} ` : ""}${printingShort(r)}${kind ? ` ${kind}` : ""}`;
 };
+
+/**
+ * Where the copies not seen are filed, each place once. A copy with another name printed on it says
+ * so beside its own place, with how many when they aren't all like it.
+ */
+export function missingPlaces(line: Pick<BoxLine, "missing" | "missingRows">, placeOf: (r: Row) => string): string {
+  const places = line.missingRows.map(({ row, take }) => {
+    if (!printedAs(row)) return placeOf(row);
+    return `${take < line.missing ? `${take} ` : ""}printed as ${copyShort(row)} in ${placeOf(row)}`;
+  });
+  return [...new Set(places)].join(", ");
+}
+
+/** The name printed on a scanned card, when it's another and Yama has a copy of that printing. */
+export function scannedPrintedAs(c: Pick<ScannedCard, "printing">, rows: Row[]): string | null {
+  const row = c.printing && rows.find((r) => r.scryfall_id === c.printing!.scryfall_id);
+  return row ? printedAs(row) : null;
+}
 
 export type VerdictKind = "ok" | "wrong" | "elsewhere" | "unknown";
 
