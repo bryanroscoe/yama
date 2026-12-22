@@ -197,6 +197,9 @@ export class TabletopRtc {
     };
 
     pc.onnegotiationneeded = () => {
+      // The other side makes the first offer. Two at once can leave Chromium without ICE candidates
+      // after the rollback; this fires again once the first exchange is done.
+      if (entry.polite && !pc.remoteDescription) return;
       void this.renegotiate(remoteId, entry);
     };
 

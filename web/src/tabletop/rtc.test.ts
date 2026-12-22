@@ -147,4 +147,26 @@ describe("tabletop WebRTC mesh", () => {
     rtc.close();
     vi.useRealTimers();
   });
+
+  it("leaves the first offer to one side, so two never cross", async () => {
+    globalThis.RTCPeerConnection = FakePeerConnection as unknown as typeof RTCPeerConnection;
+    globalThis.MediaStream = FakeMediaStream as unknown as typeof MediaStream;
+    const sent: string[] = [];
+    const rtc = new TabletopRtc((msg) => msg.type === "rtc_sdp" && sent.push(`${msg.description.type} to ${msg.to}`), {
+      onRemoteStream: vi.fn(),
+      onRemoteEnded: vi.fn(),
+    });
+    rtc.configure("p2");
+    rtc.syncPeers(["p1", "p3"]);
+    // Adding the camera and microphone slots raises this on both sides.
+    for (const pc of FakePeerConnection.instances) pc.onnegotiationneeded?.();
+    await vi.waitFor(() => expect(sent).toEqual(["offer to p1"]));
+
+    // Once p3 has offered, a change here is this side's to send.
+    await rtc.handleSdp("p3", { type: "offer", sdp: "v=0\r\n" });
+    const before = sent.length;
+    FakePeerConnection.instances[1]!.onnegotiationneeded?.();
+    await vi.waitFor(() => expect(sent.length).toBe(before + 1));
+    rtc.close();
+  });
 });
