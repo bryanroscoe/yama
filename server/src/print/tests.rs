@@ -683,11 +683,14 @@ async fn custom_cards_crud_isolation_batch_seed_and_shared_redaction() {
     assert_eq!(owner_still["spec"]["frame"], "showcase");
 
     // Print project accepts {src:"custom"}; shared projection strips custom images AND redacts
-    // private title/type on standalone custom cards (no oracleId), while preserving official names
-    // on reskins that have an oracleId.
+    // private title/type on standalone custom cards (no oracleId) and on renamed reskins, which show
+    // as the real card they name.
     let pdoc = json!({"cards": [
         {"id": "c1", "name": "Buster Sword", "oracleId": BUSTER_ID, "type": "Artifact — Equipment", "count": 1, "front": {"src": "custom", "id": "berserk-sword-01", "rev": 3, "name": "Dragonslayer"}},
-        {"id": "c2", "name": "Secret OC Card", "type": "Legendary Secret Creature", "count": 1, "front": {"src": "custom", "id": "berserk-eclipse-1", "rev": 1, "name": "Secret OC Card"}}
+        {"id": "c2", "name": "Secret OC Card", "type": "Legendary Secret Creature", "count": 1, "front": {"src": "custom", "id": "berserk-eclipse-1", "rev": 1, "name": "Secret OC Card"}},
+        {"id": "c3", "name": "Private joke", "oracleId": BUSTER_ID, "type": "Artifact — Private words", "count": 1, "front": {"src": "custom", "id": "berserk-sword-01", "rev": 3, "name": "Private joke"}},
+        {"id": "c4", "name": "Unknown joke", "oracleId": "00000000-0000-4000-8000-000000000000", "type": "Private words", "count": 1, "front": {"src": "custom", "id": "berserk-sword-01", "rev": 3, "name": "Unknown joke"}},
+        {"id": "c5", "name": "Swapped joke", "oracleId": BUSTER_ID, "type": "Private words", "count": 1, "front": {"src": "scryfall", "id": "374d7383-a1a7-4eea-91f7-290180e14cc9", "face": "front"}}
     ]});
     let (s, proj) = testutil::send(&app, Method::PUT, &format!("/api/print/projects/{PID}"), Some(&token), Some(json!({"name": "Berserk", "doc": pdoc, "version": 0}))).await;
     assert_eq!(s, StatusCode::OK, "{proj}");
@@ -703,6 +706,13 @@ async fn custom_cards_crud_isolation_batch_seed_and_shared_redaction() {
     assert_eq!(pub_view["doc"]["cards"][1]["name"], "Custom card");
     assert!(pub_view["doc"]["cards"][1].get("type").is_none());
     assert_eq!(pub_view["doc"]["cards"][1]["ownPicture"], json!(["front"]));
+    assert_eq!(pub_view["doc"]["cards"][2]["name"], "Buster Sword");
+    assert_eq!(pub_view["doc"]["cards"][2]["type"], "Artifact — Equipment");
+    assert_eq!(pub_view["doc"]["cards"][3]["name"], "Custom card");
+    // The custom picture replaced by the card's own: the typed words still don't go out.
+    assert_eq!(pub_view["doc"]["cards"][4]["name"], "Buster Sword");
+    assert_eq!(pub_view["doc"]["cards"][4]["type"], "Artifact — Equipment");
+    assert!(!pub_view.to_string().to_lowercase().contains("joke") && !pub_view.to_string().contains("Private words"), "{pub_view}");
 
     // Atomic batch rollback: duplicate ids in a batch reject cleanly with zero writes committed.
     let (s, _) = testutil::send(
