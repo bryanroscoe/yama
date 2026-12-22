@@ -391,15 +391,15 @@ describe("a custom card started from a Magic card", () => {
   const nickname = () => input((i) => i.placeholder.startsWith("Optional:"));
   let sent: { spec: { artist?: string } } | null = null;
 
-  const mountEditor = async (spec = defaultCustomSpec(), seedFound = true) => {
+  const mountEditor = async (spec = defaultCustomSpec(), seedStatus = 200, version = 0) => {
     sent = null;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
-      if (String(url).includes("/card-seed/")) return seedFound ? okJson(seed) : new Response("bad gateway", { status: 502 });
+      if (String(url).includes("/card-seed/")) return seedStatus === 200 ? okJson(seed) : new Response("no answer", { status: seedStatus });
       if (init?.method === "PUT") sent = JSON.parse(String(init.body));
       return okJson({ id: "card-seed-01", spec: sent?.spec, version: 1 });
     });
-    const el = await mount(createElement(CustomCardEditor, { cardId: "card-seed-01", initialSpec: spec, initialVersion: 0, seedOracleId: seed.oracle_id }));
-    if (seedFound) await waitFor(() => title().value === "Buster Sword");
+    const el = await mount(createElement(CustomCardEditor, { cardId: "card-seed-01", initialSpec: spec, initialVersion: version, seedOracleId: seed.oracle_id }));
+    if (seedStatus === 200 && version === 0) await waitFor(() => title().value === "Buster Sword");
     return el;
   };
 
@@ -427,16 +427,41 @@ describe("a custom card started from a Magic card", () => {
     expect(sent!.spec.artist).toBeUndefined();
   });
 
-  it("says when the uploaded art isn't in this browser", async () => {
-    const el = await mountEditor(defaultCustomSpec({ art: { src: "upload", key: "b".repeat(64), name: "guts.png" } }));
+  it("keeps an artist typed on a saved card when its Scryfall art goes", async () => {
+    await mountEditor(defaultCustomSpec({ artist: "Typed", art: { src: "scryfall", id: seed.printing_id, face: "front" } }), 200, 3);
     await click("Art");
-    await waitFor(() => el.textContent?.includes("isn't in this browser") ?? false);
-    expect(el.textContent).toContain("This artwork isn't in this browser.");
+    await click("Clear art");
+    await click("Save");
+    await waitFor(() => !!sent);
+    expect(sent!.spec.artist).toBe("Typed");
   });
 
-  it("says when the card couldn't be loaded", async () => {
-    const el = await mountEditor(defaultCustomSpec(), false);
-    await waitFor(() => !!el.querySelector(".error, [role=alert]"));
-    expect(el.querySelector(".error, [role=alert]")).toBeTruthy();
+  it("says when the uploaded art isn't in this browser, until it's chosen again", async () => {
+    const file = new File(["guts"], "guts.png", { type: "image/png" });
+    const key = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("guts")))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 744, height: 1039, close: () => undefined }));
+    const el = await mountEditor(defaultCustomSpec({ art: { src: "upload", key, name: "guts.png" } }));
+    await click("Art");
+    const missing = () => el.textContent?.includes("This artwork isn't in this browser.") ?? false;
+    await waitFor(missing);
+    expect(missing()).toBe(true);
+    const picker = input((i) => i.getAttribute("aria-label") === "Choose custom artwork");
+    Object.defineProperty(picker, "files", { value: [file] });
+    await act(async () => void picker.dispatchEvent(new Event("change", { bubbles: true })));
+    await waitFor(() => el.textContent?.includes("Uploaded art: guts.png") ?? false);
+    expect(missing()).toBe(false);
+    vi.unstubAllGlobals();
+  });
+
+  it("says when the card couldn't be loaded, but not when there's no such card", async () => {
+    const error = (el: HTMLElement) => el.querySelector(".error, [role=alert]");
+    const el = await mountEditor(defaultCustomSpec(), 502);
+    await waitFor(() => !!error(el));
+    expect(error(el)).toBeTruthy();
+    act(() => root!.unmount());
+    host!.remove();
+    const other = await mountEditor(defaultCustomSpec(), 404);
+    await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+    expect(error(other)).toBeNull();
   });
 });

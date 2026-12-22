@@ -274,7 +274,8 @@ export function CustomCardEditor({
         setUnsaved(false);
       })
       .catch((e: unknown) => {
-        if (!ctrl.signal.aborted) setLookupError(e);
+        // A line may be named after an uploaded picture: no such card is no error then.
+        if (!ctrl.signal.aborted && !isMissing(e)) setLookupError(e);
       });
     return () => ctrl.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -296,9 +297,10 @@ export function CustomCardEditor({
     };
   }, [uploadKey]);
 
-  /** The artist to keep once the card's art is replaced: the credit for Scryfall's art goes with it. */
+  // The credit "Use Scryfall art" filled in goes when that art does; one typed by hand stays.
+  const filledArtist = useRef<string | null>(null);
   const artistWithoutScryfallArt = (s: CustomCardSpec) =>
-    s.art.src === "scryfall" && (seededArtist === null || s.artist === seededArtist) ? undefined : s.artist;
+    s.art.src === "scryfall" && s.artist === filledArtist.current ? undefined : s.artist;
 
   const handleArtFile = async (file: File) => {
     setArtError(null);
@@ -308,6 +310,7 @@ export function CustomCardEditor({
       bmp.close();
       const key = await putUpload(file, file.name);
       setArtDims(dims);
+      setArtMissing(false);
       setSpec((s) => ({
         ...s,
         art: { src: "upload", key, name: file.name },
@@ -614,14 +617,15 @@ export function CustomCardEditor({
                     <Button
                       size="small"
                       variant="outline"
-                      onClick={() =>
+                      onClick={() => {
+                        filledArtist.current = seededArtist;
                         setSpec((s) => ({
                           ...s,
                           art: { src: "scryfall", id: seededPrinting, face: seededArtFace },
                           artTransform: { ...DEFAULT_ART_TRANSFORM },
                           ...(seededArtist ? { artist: seededArtist } : {}),
-                        }))
-                      }
+                        }));
+                      }}
                     >
                       Use Scryfall art
                     </Button>
