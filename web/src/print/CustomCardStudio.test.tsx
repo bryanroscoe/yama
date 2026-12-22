@@ -314,6 +314,26 @@ describe("unsaved edits to a custom card", () => {
     expect(sent!.version).toBe(0);
   });
 
+  it("saves a card anew once a save finds it deleted", async () => {
+    const onSaveAndUse = vi.fn();
+    const versions: number[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      if (init?.method !== "PUT") return okJson([]);
+      const { version } = JSON.parse(String(init.body));
+      versions.push(version);
+      return version === 0 ? okJson({ ...saved, version: 1 }) : new Response("custom card not found", { status: 404 });
+    });
+    await mount(createElement(CustomCardDialog, { title: "Edit", existing: saved, onSaveAndUse, onClose: vi.fn() }));
+    await typeName(document.body, "Kept");
+    await click(button("Save and use on card")!);
+    await waitFor(() => document.body.textContent?.includes("was deleted") ?? false);
+    expect(document.body.textContent).toContain("was deleted");
+    await click(button("Save and use on card")!);
+    await waitFor(() => onSaveAndUse.mock.calls.length > 0);
+    expect(versions).toEqual([3, 0]);
+    expect(onSaveAndUse).toHaveBeenCalledTimes(1);
+  });
+
   it("doesn't pull you back to a new card left while it saved", async () => {
     let finish = () => {};
     vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) =>

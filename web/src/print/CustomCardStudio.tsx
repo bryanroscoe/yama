@@ -74,6 +74,8 @@ const FONT_LABELS: Record<CustomFontStyle, string> = {
 
 const QUICK_MANA = ["{W}", "{U}", "{B}", "{R}", "{G}", "{C}", "{1}", "{2}", "{X}", "{T}"] as const;
 
+const isMissing = (e: unknown) => e instanceof ApiError && e.status === 404;
+
 const safeFile = (name: string) => name.replace(/[\\/:*?"<>|]+/g, "").trim() || "custom-card";
 
 /** Interactive live canvas stage with drag-to-pan artwork and optional 3 mm bleed / trim guides. */
@@ -320,6 +322,10 @@ export function CustomCardEditor({
       } else {
         setStatusNote("Saved earlier version — you have newer unsaved edits.");
       }
+    },
+    onError: (e) => {
+      // Deleted elsewhere since it opened: the next save makes it anew.
+      if (isMissing(e)) setVersion(0);
     },
   });
 
@@ -789,7 +795,7 @@ export function CustomCardEditor({
               {statusNote}
             </p>
           )}
-          {!!save.error && <ErrorText error={save.error} small />}
+          {!!save.error && (isMissing(save.error) ? <DeletedNote /> : <ErrorText error={save.error} small />)}
           <ActionBar align="end">
             {onCancel && (
               <Button variant="quiet" onClick={onCancel}>
@@ -847,7 +853,7 @@ export function CustomCardDialog({
     enabled: needsFetch,
   });
   const resolved = existing ?? loaded.data ?? null;
-  const missingExisting = needsFetch && loaded.error instanceof ApiError && loaded.error.status === 404;
+  const missingExisting = needsFetch && isMissing(loaded.error);
   const idRef = useRef(existing?.id ?? existingId ?? newLineId());
   if (resolved) idRef.current = resolved.id;
   const [unsaved, setUnsaved] = useState(false);
@@ -929,16 +935,15 @@ export function CustomCardPage() {
   if (!isNew && q.isPending) return <Loading page>Loading the custom card…</Loading>;
   // Only when it never loaded: a failed refetch mustn't replace the editor and what's typed in it.
   if (!isNew && q.error && !q.data) {
-    const missing = q.error instanceof ApiError && q.error.status === 404;
     return (
       <main className="page">
         <BackLink to="/print/custom" label="Back to custom cards" text="Custom cards" />
-        {missing ? <EmptyState variant="panel" title="No such custom card">It may have been deleted.</EmptyState> : <ErrorText error={q.error} retry={() => void q.refetch()} />}
+        {isMissing(q.error) ? <EmptyState variant="panel" title="No such custom card">It may have been deleted.</EmptyState> : <ErrorText error={q.error} retry={() => void q.refetch()} />}
       </main>
     );
   }
 
-  const deleted = !isNew && q.error instanceof ApiError && q.error.status === 404;
+  const deleted = !isNew && isMissing(q.error);
   const initialSpec = q.data
     ? cleanCustomCardSpec(q.data.spec)
     : defaultCustomSpec({
