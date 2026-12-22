@@ -26,6 +26,8 @@ import uuid
 # A dropped connection (RemoteDisconnected and the like) is an HTTPException or a bare OSError, not
 # always a URLError.
 NETWORK_ERRORS = (OSError, http.client.HTTPException)
+# A lease lasts 180 seconds from its last heartbeat: a game this long without one is stopped.
+HEARTBEAT_LOST = 150
 # How long a finished pod waits out a server restart before the slot gives up; its file stays, and
 # the restarted slot sends it first.
 UPLOAD_PATIENCE = 150
@@ -278,8 +280,12 @@ def play(api, binary, cards, request, lease, max_game_mb=2048):
                     if process_rss(child.pid) > max_game_mb * 1024**2:
                         raise TimeoutError("Worker RSS memory limit exceeded; game is unscored")
                     next_memory_check = tick + 2
-                if tick >= deadline or tick - renewed > 150:
-                    raise TimeoutError("Worker deadline or heartbeat safety limit")
+                if tick >= deadline:
+                    raise TimeoutError("Worker deadline")
+                if tick - renewed > HEARTBEAT_LOST:
+                    # The network's fault, not the game's: nothing is recorded, and the pod is
+                    # played again whole.
+                    raise ConnectionError("Lost contact with the server; the pod is given back")
                 if tick >= next_heartbeat:
                     try:
                         api.request("/api/lab/workers/leases/" + lease["id"] + "/heartbeat", {})

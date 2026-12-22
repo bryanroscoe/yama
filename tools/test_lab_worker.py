@@ -139,6 +139,19 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(result["game"], "a")
             self.assertGreater(api.calls, 0)
 
+    def test_a_game_out_of_contact_is_given_back_not_scored_as_an_error(self):
+        class API:
+            def request(self, *args):
+                raise http.client.RemoteDisconnected("closed without response")
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(worker, "HEARTBEAT_LOST", 0.3):
+            binary = Path(directory) / "fake-runner"
+            binary.write_text("#!/bin/sh\ncat >/dev/null\nexec sleep 30\n")
+            binary.chmod(0o700)
+            with self.assertRaises(ConnectionError):
+                worker.play(API(), binary, Path("unused"), {"spec": {"game": "a", "max_seconds": 5}},
+                    {"id": "lease", "heartbeat_seconds": 0, "build": {"runner": "fixture"}})
+
     def test_game_child_gets_no_worker_credentials_and_reports_its_own_rss(self):
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / "fake-runner"
