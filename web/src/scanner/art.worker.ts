@@ -120,7 +120,7 @@ let gpuWanted = false;
 let gpuOrt: Promise<{ ort: GpuOrt } | { skipped: string }> | null = null;
 
 /** Gives a model's WASM session a GPU tier when this device opted in (recognizer.ts, `extras.accelerate`). */
-const accelerateHook: Accelerate = async (role, cpu, graph, warm) => {
+const accelerateHook: Accelerate = async (role, cpu, graph, warm, checks) => {
   if (!gpuWanted) {
     stageOrCommit(role, { active: "cpu", engine: ENGINE_WASM, vendor: null, tried: [{ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: GPU_OFF_REASON }, { tier: "cpu", engine: ENGINE_WASM, ok: true }] });
     return cpu;
@@ -138,6 +138,7 @@ const accelerateHook: Accelerate = async (role, cpu, graph, warm) => {
       skipped: "skipped" in g ? g.skipped : undefined,
       graph,
       warm,
+      checks,
       // The card finder's outputs are corners, a direction, a centre and a size: each value checked, not a cosine.
       geometry: role === "detector",
       // A session that hands back to the CPU later: the page hears at once, for Scan settings and timing records.

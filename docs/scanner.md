@@ -1066,7 +1066,12 @@ The plan, the research and the open decisions are in
   art model and the look model get a WebGPU session. Each is checked for parity and speed
   (`slowerThanCpu`, rejecting slower WebGPU and marginal `webgpu+cpu` sessions), and WASM takes
   over on any failure, a lost device included, which Scan settings and the next timing record say at
-  once.
+  once. Since 22 Dec 2026 the art model is checked on every cut a frame can use (the first two, the
+  other fifteen, and all at once as under a set lock), each cut's row on its own; before, only the
+  first two were, and a wrong later cut could name another card. A run that gives only zeros (in the
+  app too) or no answer in 10 s (30 s for a compile) also goes to the CPU, and after no answer so does
+  every other model of that worker, since a second call beside a stuck one can wait for ever. A GPU that keeps giving a plausible wrong
+  answer after its check isn't caught.
 - **What's recorded.** Scan settings say where each model runs and why not elsewhere. So do the speed
   test (`accel`; `runtime` `webgpu`) and the timing records (`accel_detector`, `accel_art` and
   `accel_look`, as `tier:engine`).

@@ -139,6 +139,23 @@ export function cosine(a: ArrayLike<number>, b: ArrayLike<number>): number {
   return dot / Math.sqrt(na * nb);
 }
 
+/**
+ * The worst cosine between the rows of two outputs shaped `dims`. An art embedding is a row per frame
+ * cut, each searched on its own: over all of it at once, sixteen right rows hide a wrong one.
+ */
+function worstRow(want: ArrayLike<number>, got: ArrayLike<number>, dims?: readonly number[]): number {
+  const width = dims?.length === 2 && dims[0]! > 1 ? dims[1]! : want.length;
+  let worst = 1;
+  for (let at = 0; at < want.length; at += width) {
+    const row = (v: ArrayLike<number>) => Array.prototype.slice.call(v, at, at + width) as number[];
+    worst = Math.min(worst, cosine(row(want), row(got)));
+  }
+  return worst;
+}
+
+/** Whether every value of every output is 0: what a GPU that did no work gives, and no model here ever does. */
+export const onlyZeros = (outs: readonly ArrayLike<number>[]): boolean => outs.length > 0 && outs.every((o) => Array.prototype.every.call(o, (v: number) => v === 0));
+
 /** "NaN" or "infinity" when a value is one, else null. */
 export function notNumbers(outs: readonly ArrayLike<number>[]): string | null {
   for (const o of outs) {
@@ -176,10 +193,10 @@ const round4 = (v: number) => Math.round(v * 1e4) / 1e4;
 
 /**
  * Why `got` isn't `want` within `floor` (null when it is): outputs, values, numbers, then each
- * output's cosine, or, with `geometry` (the card finder's outputs), each value within the geometry
- * tolerances of the CPU's.
+ * output's cosine, row by row where `dims` say it has rows, or, with `geometry` (the card finder's
+ * outputs), each value within the geometry tolerances of the CPU's.
  */
-export function disagreement(want: readonly ArrayLike<number>[], got: readonly ArrayLike<number>[], floor: number, geometry = false): string | null {
+export function disagreement(want: readonly ArrayLike<number>[], got: readonly ArrayLike<number>[], floor: number, geometry = false, dims: readonly (readonly number[])[] = []): string | null {
   if (got.length !== want.length) return `gave ${got.length} outputs, not ${want.length}`;
   const bad = notNumbers(got);
   if (bad) return `gave ${bad}`;
@@ -190,7 +207,7 @@ export function disagreement(want: readonly ArrayLike<number>[], got: readonly A
       if (off) return off;
       continue;
     }
-    const c = cosine(want[i]!, got[i]!);
+    const c = worstRow(want[i]!, got[i]!, dims[i]);
     if (!(c >= floor)) return `output ${i}'s cosine with the CPU's is ${c.toFixed(4)}, under ${floor}`;
   }
   return null;
@@ -277,20 +294,75 @@ async function alone<T>(fn: () => Promise<T>, wait: <U>(p: Promise<U>) => Promis
 /** The GPU device was lost (gpuRuntime.ts says when). */
 class GpuLost extends Error {}
 
-/** The device's loss, as a promise that rejects with GpuLost (and is never left unhandled), and why once it has come. */
-function lostSignal(gpu: GpuOrt): { signal: Promise<never>; why: () => string | null } {
-  let why: string | null = null;
-  const signal = new Promise<never>((_, reject) =>
-    gpu.onLost((w) => {
-      why = w;
-      reject(new GpuLost(w));
-    }),
-  );
+/** A GPU run that hasn't answered in this long never will: well past the slowest first run at a new input size. */
+export const GPU_RUN_MS = 10_000;
+/** The same for a compile, which a slow phone takes longer over. */
+export const GPU_COMPILE_MS = 30_000;
+/** A timer this late fired in a page that had been frozen, maybe before an answer already waiting. */
+const FROZEN_MS = 1000;
+class GpuSilent extends Error {
+  constructor(ms: number) {
+    super(`gave no answer in ${ms / 1000} s`);
+  }
+}
+
+/**
+ * The call each GPU build never answered, and who else to tell. A second call beside a stuck one can
+ * wait for ever too (the build suspends one call at a time), so it's given nothing more: every session
+ * on it goes to the CPU, and none is released before the stuck call ends, if it ever does.
+ */
+const silences = new WeakMap<GpuOrt, { stuck: { why: GpuSilent; ended: Promise<unknown> } | null; listeners: Set<(why: GpuSilent) => void> }>();
+function silenceOf(gpu: GpuOrt) {
+  let s = silences.get(gpu);
+  if (!s) silences.set(gpu, (s = { stuck: null, listeners: new Set() }));
+  return s;
+}
+
+/** `call`'s answer, until the device is lost, or GpuSilent once `ms` has gone by without one. */
+function answered<T>(gpu: GpuOrt, call: Promise<T>, lost: Promise<never>, ms = GPU_RUN_MS): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const silent = new Promise<never>((_, reject) => {
+    const wait = () => {
+      const due = Date.now() + ms;
+      timer = setTimeout(() => {
+        if (Date.now() - due > FROZEN_MS) return wait();
+        const why = new GpuSilent(ms);
+        const s = silenceOf(gpu);
+        s.stuck ??= { why, ended: call.catch(() => undefined) };
+        reject(why);
+        for (const tell of s.listeners) tell(why);
+        s.listeners.clear();
+      }, ms);
+    };
+    wait();
+  });
+  return Promise.race([call, lost, silent]).finally(() => clearTimeout(timer));
+}
+
+/** Release a GPU session: now, or once the call its build is stuck in ends (not waited for). */
+async function letGo(gpu: GpuOrt, session: SessionLike) {
+  const release = () => session.release?.().catch(() => undefined);
+  const { stuck } = silenceOf(gpu);
+  if (stuck) void stuck.ended.then(release);
+  else await release();
+}
+
+/** The device's loss, or its build going silent, as a promise that rejects with why (and is never left unhandled), and why once it has come. */
+function lostSignal(gpu: GpuOrt): { signal: Promise<never>; why: () => Error | null } {
+  let why: Error | null = null;
+  const signal = new Promise<never>((_, reject) => {
+    const tell = (w: Error) => {
+      why ??= w;
+      reject(w);
+    };
+    gpu.onLost((w) => tell(new GpuLost(w)));
+    silenceOf(gpu).listeners.add(tell);
+  });
   signal.catch(() => undefined);
   return { signal, why: () => why };
 }
 
-const lostWords = (why: string) => `the GPU device was lost (${why})`;
+const lostWords = (e: unknown) => (e instanceof GpuLost ? `the GPU device was lost (${e.message})` : `the GPU ${messageOf(e)}`);
 
 const isNumbers = (d: unknown): d is Float32Array | Float64Array | Int32Array | Uint8Array | Int8Array | Uint16Array | Int16Array | Uint32Array =>
   ArrayBuffer.isView(d) && !(d instanceof DataView) && !(d instanceof BigInt64Array) && !(d instanceof BigUint64Array);
@@ -346,14 +418,14 @@ class Accelerated implements SessionLike {
     this.inputNames = cpu.inputNames;
     this.outputNames = cpu.outputNames;
     // Lost before now (between the check and here) or later: the CPU from then on.
-    lost.catch((e: unknown) => this.demote(lostWords(messageOf(e))));
+    lost.catch((e: unknown) => this.demote(lostWords(e)));
   }
 
   private finishFlight(g: SessionLike) {
     this.inFlight = Math.max(0, this.inFlight - 1);
     if (this.inFlight === 0 && this.pendingRelease === g) {
       this.pendingRelease = null;
-      void g.release?.().catch(() => undefined);
+      void letGo(this.gpuOrt, g);
     }
   }
 
@@ -372,12 +444,12 @@ class Accelerated implements SessionLike {
         while (gpuAlone) await Promise.race([gpuAlone, this.lost]);
         handed = toGpu(feeds, this.gpuOrt.Tensor);
         running = g.run(handed);
-        // A device lost mid-run may never answer: the loss ends the wait.
-        race = Promise.race([running, this.lost]);
+        // A device lost mid-run may never answer: the loss, or the time, ends the wait.
+        race = answered(this.gpuOrt, running, this.lost);
         gpuRuns.add(race);
         out = await race;
         const back: Record<string, TensorLike> = {};
-        let bad: string | null = null;
+        let bad: string | null = onlyZeros(Object.values(out).map(valuesOf)) ? "only zeros" : null;
         for (const [name, t] of Object.entries(out)) {
           const data = copyOf(t.data);
           if (!bad && (data instanceof Float32Array || data instanceof Float64Array)) bad = notNumbers([data]);
@@ -386,9 +458,9 @@ class Accelerated implements SessionLike {
         if (!bad) return back;
         why = `gave ${bad} while running`;
       } catch (e) {
-        why = e instanceof GpuLost ? lostWords(e.message) : `failed while running: ${messageOf(e)}`;
-        // What a run cut short by the loss hands back later still goes, and release waits until it settles.
-        if (e instanceof GpuLost && running) {
+        why = e instanceof GpuLost ? lostWords(e) : `failed while running: ${messageOf(e)}`;
+        // What a run cut short hands back later still goes, and release waits until it settles.
+        if ((e instanceof GpuLost || e instanceof GpuSilent) && running) {
           detached = true;
           running.then(disposeAll, () => undefined).finally(() => this.finishFlight(g));
         }
@@ -411,7 +483,7 @@ class Accelerated implements SessionLike {
     this.report.tried.push({ tier: "gpu", engine: this.report.engine, ok: false, reason: why });
     this.report.active = "cpu";
     this.report.engine = ENGINE_WASM;
-    if (this.inFlight === 0) void g.release?.().catch(() => undefined);
+    if (this.inFlight === 0) void letGo(this.gpuOrt, g);
     else this.pendingRelease = g;
     try {
       this.onChange?.(this.report);
@@ -424,7 +496,7 @@ class Accelerated implements SessionLike {
     const g = this.gpu;
     this.gpu = null;
     if (g) {
-      if (this.inFlight === 0) await g.release?.().catch(() => undefined);
+      if (this.inFlight === 0) await letGo(this.gpuOrt, g);
       else this.pendingRelease = g;
     }
     await this.cpu.release?.();
@@ -458,7 +530,7 @@ async function warmRun(
   feeds: Record<string, unknown>,
   clock: () => number,
   wait: <T>(p: Promise<T>) => Promise<T> = (p) => p,
-): Promise<{ values: ArrayLike<number>[]; ms: number }> {
+): Promise<{ values: ArrayLike<number>[]; dims: (readonly number[])[]; ms: number }> {
   let first: Record<string, TensorLike> | null = null;
   let out: Record<string, TensorLike> | null = null;
   /** The run being waited for, until its outputs are here. */
@@ -474,12 +546,23 @@ async function warmRun(
     out = await wait(pending);
     pending = null;
     const ms = clock() - t0;
-    const values = ordered(out, session.outputNames).map((t) => Array.from(valuesOf(t)));
-    return { values, ms };
+    const tensors = ordered(out, session.outputNames);
+    return { values: tensors.map((t) => Array.from(valuesOf(t))), dims: tensors.map((t) => t.dims), ms };
   } finally {
     pending?.then(disposeAll, () => undefined);
     disposeAll(first);
     disposeAll(out);
+  }
+}
+
+/** One run's values, copied, and its outputs let go (those of a run cut short when they come). */
+async function oneRun(session: SessionLike, feeds: Record<string, unknown>, wait: <T>(p: Promise<T>) => Promise<T> = (p) => p): Promise<{ values: ArrayLike<number>[]; dims: (readonly number[])[] }> {
+  const running = session.run(feeds);
+  try {
+    const tensors = ordered(await wait(running), session.outputNames);
+    return { values: tensors.map((t) => Array.from(valuesOf(t))), dims: tensors.map((t) => t.dims) };
+  } finally {
+    running.then(disposeAll, () => undefined);
   }
 }
 
@@ -505,7 +588,8 @@ export function slowerThanCpu(cpuMs: number, accMs: number, partOnCpu = false): 
  * off in Scan settings, or no hardware adapter, or its runtime didn't load: `skipped` says which)
  * the CPU's session as it is, at no cost. With one, the graph compiled for the GPU too, both
  * warmed on `warm`, and the GPU's kept only if it agrees with the CPU (within `floor` or `geometry`)
- * and isn't slower than the CPU. `onChange` hears the report each time it changes later.
+ * and isn't slower than the CPU. `checks`: the other inputs frames run it with (an art model's other
+ * frame cuts, made only when it gets that far), each of which has to agree too. `onChange` hears the report each time it changes later.
  */
 export async function accelerate(opts: {
   cpu: SessionLike;
@@ -514,6 +598,7 @@ export async function accelerate(opts: {
   skipped?: string;
   graph: Uint8Array;
   warm: Record<string, unknown>;
+  checks?: () => readonly Record<string, unknown>[];
   floor?: number;
   geometry?: boolean;
   clock?: () => number;
@@ -522,20 +607,24 @@ export async function accelerate(opts: {
   const { cpu, gpu } = opts;
   const clock = opts.clock ?? now;
   const report: AccelReport = { active: "cpu", engine: ENGINE_WASM, vendor: gpu?.vendor ?? null, tried: [] };
-  if (!gpu) {
-    report.tried.push({ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: opts.skipped ?? GPU_OFF_REASON }, { tier: "cpu", engine: ENGINE_WASM, ok: true });
+  const stuck = gpu && silenceOf(gpu).stuck;
+  if (!gpu || stuck) {
+    report.tried.push({ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: stuck ? lostWords(stuck.why) : (opts.skipped ?? GPU_OFF_REASON) }, { tier: "cpu", engine: ENGINE_WASM, ok: true });
     return { session: cpu, report };
   }
   const want = await warmRun(cpu, opts.warm, clock);
   const cpuTry: AccelTry = { tier: "cpu", engine: ENGINE_WASM, ok: true, ms: round1(want.ms) };
   const lost = lostSignal(gpu);
   const wait = <T>(p: Promise<T>): Promise<T> => Promise.race([p, lost.signal]);
+  const waitRun = <T>(p: Promise<T>): Promise<T> => answered(gpu, p, lost.signal);
+  const floor = opts.floor ?? PARITY_FLOAT;
+  const differs = (a: { values: ArrayLike<number>[]; dims: (readonly number[])[] }, b: { values: ArrayLike<number>[] }) => disagreement(a.values, b.values, floor, opts.geometry === true, a.dims);
   let g: GpuSession | null = null;
   let warmFeeds: Record<string, TensorLike> | null = null;
   let creating: Promise<GpuSession> | null = null;
   try {
     creating = gpu.create(opts.graph);
-    g = await wait(creating);
+    g = await answered(gpu, creating, lost.signal, GPU_COMPILE_MS);
     const engine = g.partOnCpu ? ENGINE_WEBGPU_PART : ENGINE_WEBGPU;
     warmFeeds = toGpu(opts.warm, gpu.Tensor);
     const feeds = warmFeeds;
@@ -546,22 +635,31 @@ export async function accelerate(opts: {
     const got = g.partOnCpu
       ? await alone(async () => {
           const before = gpu.computePasses?.();
-          const r = await warmRun(session, feeds, clock, wait);
+          const r = await warmRun(session, feeds, clock, waitRun);
           const after = gpu.computePasses?.();
           given.passes = before == null || after == null ? null : after - before;
           return r;
         }, wait)
-      : await warmRun(g, warmFeeds, clock, wait);
+      : await warmRun(g, warmFeeds, clock, waitRun);
     const passes = given.passes;
     // A device already lost (before anything listened) can still finish a run: it isn't used.
     const gone = lost.why();
-    if (gone != null) throw new GpuLost(gone);
-    const why =
+    if (gone) throw gone;
+    let why =
       g.partOnCpu && passes == null
         ? UNCHECKED_PART
         : g.partOnCpu && passes === 0
           ? NONE_ON_GPU
-          : (disagreement(want.values, got.values, opts.floor ?? PARITY_FLOAT, opts.geometry === true) ?? slowerThanCpu(want.ms, got.ms, !!g.partOnCpu));
+          : (differs(want, got) ?? slowerThanCpu(want.ms, got.ms, !!g.partOnCpu));
+    for (const feed of why ? [] : (opts.checks?.() ?? [])) {
+      const handed = toGpu(feed, gpu.Tensor);
+      try {
+        why = differs(await oneRun(cpu, feed), await oneRun(g, handed, waitRun));
+      } finally {
+        disposeAll(handed);
+      }
+      if (why) break;
+    }
     if (why) {
       report.tried.push({ tier: "gpu", engine, ok: false, ms: round1(got.ms), reason: why });
     } else {
@@ -572,13 +670,13 @@ export async function accelerate(opts: {
       return { session: s, report };
     }
   } catch (e) {
-    report.tried.push({ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: e instanceof GpuLost ? lostWords(e.message) : `didn't start: ${messageOf(e)}` });
-    // A compile the loss cut short: its session goes when it comes.
-    if (!g && e instanceof GpuLost) creating?.then((late) => late.release?.().catch(() => undefined), () => undefined);
+    report.tried.push({ tier: "gpu", engine: ENGINE_WEBGPU, ok: false, reason: e instanceof GpuLost ? lostWords(e) : `didn't start: ${messageOf(e)}` });
+    // A compile cut short: its session goes when it comes.
+    if (!g) creating?.then((late) => letGo(gpu, late), () => undefined);
   } finally {
     disposeAll(warmFeeds);
   }
-  await g?.release?.().catch(() => undefined);
+  if (g) await letGo(gpu, g);
   report.tried.push(cpuTry);
   return { session: cpu, report };
 }

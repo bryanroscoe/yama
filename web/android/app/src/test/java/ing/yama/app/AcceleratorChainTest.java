@@ -155,6 +155,20 @@ public class AcceleratorChainTest {
     }
 
     @Test
+    public void aTierThatGivesOnlyZerosWhileRunningHandsOverToTheCpu() throws Exception {
+        AcceleratorStatus s = new AcceleratorStatus(null);
+        Fake npu = new Fake("npu", "litert-npu", null, WANT.clone(), 0);
+        try (AcceleratorChain c = choose(s, Arrays.asList(npu), cpu(), AcceleratorChain.PARITY_FLOAT)) {
+            assertEquals("npu", s.active());
+            Arrays.fill(npu.out, 0f);
+            assertEquals(WANT[3], c.run(WARM)[0][3], 0f);
+            assertEquals("cpu", s.active());
+            assertTrue(npu.closed);
+            assertEquals("gave only zeros while running", s.tried().get(s.tried().size() - 1).reason);
+        }
+    }
+
+    @Test
     public void aModelTheCpuCantRunIsRefused() {
         AcceleratorStatus s = new AcceleratorStatus(null);
         try {

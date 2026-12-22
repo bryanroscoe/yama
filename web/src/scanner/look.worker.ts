@@ -103,7 +103,7 @@ async function sessionOf(graph: Uint8Array, gpu: boolean): Promise<{ session: Lo
     }
   }
   try {
-    const { session, report } = await accelerate({
+    const start = () => accelerate({
       cpu: cpu as unknown as SessionLike,
       cpuTensor: ort.Tensor as never,
       gpu: g,
@@ -115,6 +115,9 @@ async function sessionOf(graph: Uint8Array, gpu: boolean): Promise<{ session: Lo
         if (model?.accel === r) reply({ type: "accel-changed", accel: structuredClone(r) });
       },
     });
+    // In turn with the looks under way: a compile or its warm-up beside a look's run is two GPU calls at
+    // once, which onnxruntime-web's WebGPU build can leave waiting for ever.
+    const { session, report } = await (g ? runEmbed(start) : start());
     return { session: session as unknown as LookSession, accel: report };
   } catch (e) {
     // The CPU's own warm-up didn't run: the CPU runs, the GPU unused.
@@ -134,8 +137,8 @@ async function load(url: string, bytes: number, keepCache = false, gpu = false) 
   const { session, accel } = await sessionOf(graph, gpu);
   const old = model;
   model = { session, key, accel };
-  // A look already under way may still be running the old one: let it finish first.
-  if (old) setTimeout(() => void old.session.release?.().catch(() => undefined), 10_000);
+  // A look already under way may still be running the old one: let it finish first, its last run included.
+  if (old) setTimeout(() => void runEmbed(async () => old.session.release?.()).catch(() => undefined), 10_000);
   for (const k of keys.keys()) if (!k.startsWith(`${key}|`)) keys.delete(k);
   if (keepCache) return;
   const cache = await caches.open(LOOK_CACHE).catch(() => null);

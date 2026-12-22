@@ -290,9 +290,8 @@ describe("a model switched in Scan settings", () => {
     expect((lastMpc as { global?: unknown } | null)?.global).toBeUndefined();
 
     await send({ type: "global-mpc", on: true });
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => expect(lastMpc).toMatchObject({ global: { count: 1, model: "v/embed" } }));
     expect(seenSha.get("https://yama.test/b/mpc-gallery-0123456789abcdef.ympc")).toBe("f".repeat(64));
-    expect(lastMpc).toMatchObject({ global: { count: 1, model: "v/embed" } });
 
     await send({ type: "global-mpc", on: false });
     expect(lastMpc).toEqual({ global: null });

@@ -550,7 +550,7 @@ async function appVersion(): Promise<SpeedEnv["app"]> {
 
 /**
  * The look timer's model request: `option` loaded without touching the printings' cache, and on
- * the GPU as this device's scanner would run it (`gpu`, unless it chose "CPU only"; accel.ts).
+ * the GPU as this device's scanner would run it (`gpu`, when it chose that in Scan settings; accel.ts).
  */
 export function lookTimerModel(option: ModelOption, id: number, base: string, gpu = savedGpu()): Extract<LookWorkerRequest, { type: "model" }> {
   return { type: "model", id, url: new URL(option.file!, base).href, bytes: option.bytes ?? 0, cache: false, gpu };

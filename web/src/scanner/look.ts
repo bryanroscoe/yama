@@ -609,7 +609,7 @@ export const lookTimingDetail = (done: LookDone) => ({
 
 export type LookWorkerRequest =
   /** `cache: false` (the speed test): load the model and leave the printings' cache as it is. */
-  /** `gpu`: try the GPU tier (accel.ts): this device hasn't chosen "CPU only" in Scan settings. */
+  /** `gpu`: try the GPU tier (accel.ts): this device chose it in Scan settings. */
   | { type: "model"; id: number; url: string; bytes: number; cache?: boolean; gpu?: boolean }
   | { type: "look"; id: number; frames: WireFrame[]; candidates: LookCandidate[] }
   /** The server's answer for a look's `need` (null when it couldn't be had), and how long it took. */
