@@ -327,7 +327,6 @@ export function CalibrationReader({
                 <tr>
                   <th>Use</th>
                   <th>Date</th>
-                  <th>Fed</th>
                   <th>Printed with</th>
                   <th>Says it should be</th>
                   <th className="r">Fit</th>
@@ -348,9 +347,9 @@ export function CalibrationReader({
                     </td>
                     <td title={[r.paper, r.note].filter(Boolean).join(" — ") || undefined}>
                       {r.date}
+                      <div className="small dim">{feedText(r.fed)}</div>
                       {r.paper && <div className="small dim">{r.paper}</div>}
                     </td>
-                    <td>{feedText(r.fed)}</td>
                     <td>{r.printedWith.corrected ? fitText(r.printedWith) : "Raw"}</td>
                     <td>{fitText(r.says)}</td>
                     <td className="r">{mm(r.spread)}</td>
