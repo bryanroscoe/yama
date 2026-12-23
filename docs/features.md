@@ -209,7 +209,7 @@ The Collection's filters offer Reserve List only, or Not on the Reserve List, on
 
 Since 8 Dec 2026 ([card-rating.md](card-rating.md)): every Commander card has a rating from 0 to
 100, how much players want it in the decks that can run it, from Scryfall's EDHREC rank and market
-prices, Commander Spellbook's two-card combos and the commander records' games by color; Top is
+prices, the combos decks really run (Commander Spellbook) and the commander records' games by color; Top is
 80 and up, Strong 68 and Playable 55, with Game Changer still its own mark. A small mark beside
 each card in search results, collection rows and pictures, and deck lists shows three bars filled
 to its tier, its rating and its EDHREC rank. The card page and the scanned card's sheet spell the

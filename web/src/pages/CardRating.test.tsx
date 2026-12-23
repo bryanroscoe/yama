@@ -35,7 +35,7 @@ const detail = {
   looks_playable: false,
   provisional: true,
   why: mark.why,
-  method: "card-rating-v3",
+  method: "card-rating-v4",
   computed_at: "2026-12-08T10:00:00Z",
   estimate: 49.6,
   looks_like: [{ oracle_id: "armory", name: "Open the Armory", closeness: 0.62, rating: 70.2 }],
@@ -51,6 +51,11 @@ describe("a rated card under six months out (8 Dec 2026)", () => {
 
   it("says in its inputs that the estimate isn't part of the rating", () => {
     expect(ratingInputs(detail)).toContain("Estimate from what it plays like, beside its rating and not part of it: 49. Closest established cards: Open the Armory (62% alike, rated 70).");
+  });
+
+  it("counts the combos decks really run", () => {
+    expect(ratingInputs({ ...detail, combos: 5 })).toContain("5 popular combos of two or three cards on Commander Spellbook; 0 printings in Commander precons.");
+    expect(ratingInputs({ ...detail, combos: 1 })).toContain("1 popular combo of two or three cards on Commander Spellbook; 0 printings in Commander precons.");
   });
 
   it("doesn't say a new card's estimate is apart from its rating: it is read into it", () => {

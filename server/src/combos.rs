@@ -299,7 +299,7 @@ pub fn spawn_scheduler(pool: SqlitePool, data_dir: PathBuf) {
                 match &result {
                     Ok(n) => {
                         tracing::info!(combos = *n, "imported Commander Spellbook's combos");
-                        // A card's two-card combos are a term of its rating (rating/).
+                        // A card's popular combos are a term of its rating (rating/).
                         crate::rating::refresh_or_warn(&pool).await;
                     }
                     Err(e) => tracing::warn!(error = %format!("{e:#}"), "couldn't import Commander Spellbook's combos"),

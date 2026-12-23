@@ -15,6 +15,12 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-23-popular-combos",
+    date: "2026-12-23",
+    title: "Card ratings count combos decks really run",
+    items: ["A card's rating now counts its combos of two or three cards that many decks run, so Viscera Seer and Gravecrawler move up. Combos few decks run no longer count."],
+  },
+  {
     id: "2026-12-22-same-end-first",
     date: "2026-12-22",
     title: "Turn proxy sheets over with the same end first",

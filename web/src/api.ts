@@ -353,6 +353,7 @@ export interface RatingDetail {
   /** The cheapest paper printing's market price in any finish, and its date; null is none. */
   price_usd: number | null;
   price_date: string | null;
+  /** Combos of two or three cards it is part of that enough decks run (Commander Spellbook). */
   combos: number;
   precon_printings: number;
   land: boolean;

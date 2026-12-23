@@ -17,7 +17,7 @@ the deck in front of you.
 play share = decks(rank) / (7.8 million × color share × age share), held between 0.000001 and 1
 index      = log10(play share)
            + 0.75 × log10(price + 0.25)        price held between $0.50 and $60
-           + 0.2  × log10(1 + two-card combos)
+           + 0.3  × log10(1 + popular combos)
            − 0.2  × log10(1 + precon printings)
            − 0.25 for a land
 rating     = 94 + 20 × index, held to 0–100
@@ -35,8 +35,10 @@ rating     = 94 + 20 × index, held to 0–100
 - **Price** is the cheapest paper printing's market price in any finish (Scryfall's, from
   TCGplayer), leaving out gold-bordered, token and minigame printings. A missing price stays
   missing: the card is read at the $0.50 floor and its reason says "no price".
-- **Combos** are Commander Spellbook's two-card combos the card is half of, as Yama keeps them
-  (OK, legal in Commander, named cards only, none needing a card as the commander).
+- **Popular combos** are Commander Spellbook's combos of two or three cards the card is part of
+  that 1,000 or more decks run (Spellbook's own count), as Yama keeps them (OK, legal in Commander,
+  named cards only, none needing a card as the commander). A card under 18 months old needs 1,000 ×
+  its age share, so 250 at the least ("Checked again, 23 December 2026").
 - **Precon printings** count printings in sets Scryfall types `commander`.
 
 Tiers (Bryan's decision 2): **Top** 80 and up, **Strong** 68, **Playable** 55. Game Changer stays a
@@ -159,7 +161,7 @@ appears. One row per card it rates:
 | `edhrec_rank`, `read_rank` | Scryfall's rank, and the rank the play share was read from (the same, or a new card's predicted final rank). |
 | `play_share`, `color_share`, `age_share` | The play share (0–1) and the two shares under it. |
 | `price_usd`, `price_date` | The price read and its day; NULL is no price, never 0. |
-| `combos`, `precon_printings`, `land` | The other inputs. |
+| `combos`, `precon_printings`, `land` | The other inputs. `combos` counts popular combos since `card-rating-v4`, two-card combos before. |
 | `play_term`, `price_term`, `combo_term`, `precon_term`, `land_term` | The index's terms; their sum is the index. |
 | `first_printed`, `weeks_out` | First paper printing and weeks since, as of `computed_at`. |
 | `set_name`, `set_place`, `set_size` | A new card's place in its release. |
@@ -167,7 +169,7 @@ appears. One row per card it rates:
 | `why` | The one sentence. |
 | `mark` | What lists show, as JSON. |
 | `estimate`, `looks_like` | For a card with a row under six months out, or not out yet: the look-alike estimate (0–100), and its three closest established cards as JSON (`oracle_id`, `name`, `closeness`, `rating`). Past 16 weeks it stands beside the rating and doesn't feed it. |
-| `method`, `computed_at` | The formula (`card-rating-v2` with the estimate; `card-rating-v3` since it covers six months) and when the row was written. |
+| `method`, `computed_at` | The formula (`card-rating-v2` with the estimate; `card-rating-v3` since it covers six months; `card-rating-v4` since it counts popular combos) and when the row was written. |
 
 Bump `rating::METHOD` whenever a number changes, and run the checks before and after.
 
@@ -227,3 +229,58 @@ With the estimate in the new-card lines, Federation Resupply (3.6 weeks out, #15
 reads as about #6,400 (the plan had #6,649 on 6 Dec at #15,961) and is 41st of Star Trek's 462;
 Deep Space 9 reads as about #2,300 and Looks playable; 36 new cards Look playable. Of the 17 cards
 not out yet, Abyssal Lotus is estimated 64 from Lion's Eye Diamond.
+
+### Checked again, 23 December 2026
+
+Bryan: "Let's double check all of our card power rankings and ensure the power system is legit. It
+did do a good job of identifying cards like squirrel girl, being part of a combo is also probably
+good sognal". Read from production's card tables that day; the figures above this heading are the
+8 December ones.
+
+- **The arithmetic is right.** All 32,586 ratings, worked out again from the raw cards, printings,
+  prices and combos outside Yama's code, came within 0.05 (the rounding).
+- **Combos are a signal, but the count was the wrong one.** Until `card-rating-v4` the term was 0.2 ×
+  log10(1 + every two-card combo on file). Its biggest winner was Mirror-Mad Phantasm: 87 two-card
+  combos, none in 1,000 decks, worth 7.8 points. Ashnod's Altar got 2.8 for its four, and nothing
+  for the 184 popular combos of three cards it is in. Fitted beside a count of combos 1,000 decks
+  run, the old count's weight was zero or less on every check. Any bar from 300 to 3,000 decks does
+  about as well, and so does a weight of 0.4.
+
+| Check | Cards | EDHREC rank | v3 | v4 |
+|---|---|---|---|---|
+| Cards the plans add against the cards they cut | 386 / 608 | 0.761 | 0.876 | 0.881 |
+| Added in the Bracket 4 list and not the Bracket 2, against the reverse | 104 / 84 | 0.694 | 0.872 | 0.889 |
+| Stock cards kept against stock cards cut, nonland | 336 / 267 | 0.587 | 0.641 | 0.647 |
+| Game Changers against the rest of the top 5,000 | 59 / 4,934 | 0.796 | 0.904 | 0.903 |
+| cEDH 10% or more against under 1% or not listed (EDHTop16's staples page, read 23 Dec, not stored) | 230 / 6,210 | 0.897 | 0.923 | 0.924 |
+| cEDH 3% or more against under 1% or not listed | 512 / 6,210 | 0.806 | 0.834 | 0.837 |
+
+  These compare the score before it is rounded and capped at 100. The gains are small, and the same
+  checks chose the bar and the weight. A weak outside hint: in all 11 archived Scryfall files from
+  October 2022 to January 2026, established cards in more combos of two or three cards went on to
+  climb a little more than others of their rank, price and age (partial rank correlation 0.02 to
+  0.05). That count took combos of any popularity whose cards were all out by the file's date. It
+  isn't the count v4 uses: how many decks run a combo is only known as of today, so a card that rose
+  would have earned its popular combos by rising. It is still today's list of combos, and people
+  write up combos for cards that caught on, so it doesn't prove combos predict a climb. The popular
+  count also overlaps with play share, since both come from EDHREC decks.
+
+| Card | v3 | v4 | Popular combos |
+|---|---|---|---|
+| Ashnod's Altar | 90.4 | 100.0 | 184 |
+| Viscera Seer | 68.9 | 79.3 | 54 |
+| Gravecrawler | 66.4 | 75.6 | 54 |
+| The Unbeatable Squirrel Girl | 69.3 | 75.8 | 35 |
+| Thassa's Oracle | 93.2 | 95.0 | 11 |
+| Mirror-Mad Phantasm | 38.4 | 30.6 | 0 |
+
+- **The age share holds.** On those files, cards in the top 10,000 went on to gain about what it
+  allows, against older cards of their rank: 9 to 10 points against its 12 at 4 to 5½ months, 7
+  against 8 at 5½ to 8, 4 to 5 against 5 at 8 to 12. It runs two to three points high until about
+  5½ months. Left as it is.
+- **Left alone.** A heavier precon term (0.4) lifts the plans' checks by up to 0.014, but the cards
+  they cut are precon cards, so that is circular; on cEDH it adds 0.002. A lighter price term helps
+  cEDH and hurts Game Changers.
+- **Still demand, not strength.** Playgroup.gg's staples and role pages give a win-rate lift for
+  350 cards, but they list cards because their lift is high, so they can't check a rating.
+  An unbiased win rate per card is still the missing test.

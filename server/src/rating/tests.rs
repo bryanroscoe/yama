@@ -7,11 +7,13 @@ fn day(s: &str) -> NaiveDate {
 
 /// The prototype's inputs for the plan's familiar cards (Scryfall's bulk files of 23 Nov 2026,
 /// `~/Developer/.agent-tasks/yama-card-power-20261123/work/final.py`), and the rating it gave.
-/// (name, rank, cheapest price, identity, first printing, two-card combos, precon printings, land, rating)
-const FAMILIAR: [(&str, i64, f64, &str, &str, i64, i64, bool, f64); 12] = [
+/// Sol Ring's one combo counts as a popular one here; the prototype gave it 0.2 where v4 gives
+/// 0.3, so its rating is the prototype's 88.547 plus 2 × log10(2).
+/// (name, rank, cheapest price, identity, first printing, popular combos, precon printings, land, rating)
+const FAMILIAR: [(&str, i64, f64, &str, &str, usize, i64, bool, f64); 12] = [
     ("Rhystic Study", 46, 63.18, "U", "2000-06-05", 0, 0, false, 100.0),
     ("Eladamri's Call", 788, 10.45, "GW", "2001-02-05", 0, 0, false, 88.584),
-    ("Sol Ring", 1, 1.16, "", "1993-08-05", 1, 72, false, 88.547),
+    ("Sol Ring", 1, 1.16, "", "1993-08-05", 1, 72, false, 89.149),
     ("Assassin's Trophy", 121, 1.17, "BG", "2018-10-05", 0, 2, false, 84.744),
     ("Culling the Weak", 489, 8.03, "B", "1998-06-15", 0, 0, false, 82.89),
     ("Cultivate", 20, 0.32, "G", "2010-07-16", 0, 32, false, 77.775),
@@ -38,7 +40,7 @@ fn familiar(i: usize) -> Facts {
         usd: Some(usd),
         usd_date: Some("2026-11-23".into()),
         precon_printings: precon,
-        combos,
+        combo_decks: vec![1_000; combos],
         ..Facts::default()
     }
 }
@@ -68,6 +70,22 @@ fn the_deck_curve_passes_through_its_anchors() {
     }
     assert!(decks(40_000) == 10f64.powf(1.5));
     assert!(decks(100) > decks(101));
+}
+
+#[test]
+fn only_combos_decks_really_run_count() {
+    // Mirror-Mad Phantasm on 23 Dec 2026: 87 two-card combos, the most played in 915 decks.
+    let mirror_mad: Vec<i64> = (0..87).map(|i| 915 - i * 10).collect();
+    assert_eq!(popular_combos(&mirror_mad, Some(180.0)), 0);
+    // Demonic Consultation with Thassa's Oracle, Laboratory Maniac, Jace, Approach; then two not.
+    assert_eq!(popular_combos(&[156_058, 15_268, 9_792, 2_202, 999, 686], Some(300.0)), 4);
+    // A card out four months has had a quarter of the time to get into decks; at nine, half.
+    let combos = [1_000, 600, 250, 249];
+    assert_eq!(popular_combos(&combos, Some(4.0)), 3);
+    assert_eq!(popular_combos(&combos, Some(9.0)), 2);
+    assert_eq!(popular_combos(&combos, Some(18.0)), 1);
+    // Undated counts as long out, as it does for the age share.
+    assert_eq!(popular_combos(&combos, None), 1);
 }
 
 #[test]
@@ -275,6 +293,8 @@ fn the_reasons_read_as_people_say_them() {
     assert_eq!(rows[0].why, "In about a quarter of blue decks.");
     assert_eq!(rows[1].why, "In about 22% of all decks; 33 precon printings count against it.");
     assert_eq!(rows[2].why, "In under 1% of all decks; its price counts as $60.");
+    let combos = compute(&[Facts { combo_decks: vec![1_000; 5], ..familiar(0) }], &ColorShares::fallback(), &HashMap::new(), day("2026-11-23"), "now");
+    assert_eq!(combos[0].why, "In about a quarter of blue decks; in 5 popular combos.");
 }
 
 #[tokio::test]
@@ -317,6 +337,17 @@ async fn rebuilds_the_table_and_lists_carry_the_mark() {
         .unwrap();
         sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd, usd_foil) VALUES (?, '2026-12-07', ?, ?)").bind(sid).bind(usd).bind(foil).execute(&pool).await.unwrap();
     }
+    // Rhystic Study's combos: only those of two or three cards that 1,000 decks run count. The new
+    // card in the third and the sixth, three weeks out, needs 250.
+    sqlx::query("INSERT INTO spellbook_cards (n, oracle_id) VALUES (1, 'rs'), (2, 'fed')").execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO spellbook_combos (n, id, cards, popularity, run) VALUES
+         (1, 'two', 2, 1000, 'r'), (2, 'three', 3, 5000, 'r'), (3, 'new', 2, 250, 'r'), (4, 'four', 4, 9000, 'r'), (5, 'uncounted', 2, NULL, 'r'), (6, 'under', 2, 249, 'r')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO spellbook_combo_cards (card, combo) VALUES (1, 1), (1, 2), (1, 3), (2, 3), (1, 4), (1, 5), (1, 6), (2, 6)").execute(&pool).await.unwrap();
     let s = refresh(&pool).await.unwrap();
     assert_eq!(s.rows, 3, "Rhystic Study, Federation Resupply and the card not out yet; no basic");
     assert_eq!(s.prerelease, 1);
@@ -325,8 +356,11 @@ async fn rebuilds_the_table_and_lists_carry_the_mark() {
     // The cheapest paper printing in any finish: the masters foil, never the Arena one.
     assert_eq!(rs.price_usd, Some(62.0));
     assert_eq!(rs.tier.as_deref(), Some("top"));
+    assert_eq!(rs.combos, 2);
+    assert!((rs.combo_term.unwrap() - 0.3 * 3f64.log10()).abs() < 1e-9);
     let fed = row_for(&pool, "fed").await.unwrap().unwrap();
     assert_eq!(fed.status, "new");
+    assert_eq!(fed.combos, 1);
     assert_eq!(fed.set_name.as_deref(), Some("Star Trek"));
     assert_eq!((fed.set_place, fed.set_size), (Some(1), Some(1)));
 
@@ -456,7 +490,7 @@ fn a_rated_card_keeps_its_estimate_beside_its_rating_for_six_months() {
     assert_eq!(near.name, "Open the Armory");
     // The rating is its own rank's with the age share, as without the estimate.
     let f = cards.iter().find(|f| f.oracle_id == "kang").unwrap();
-    let alone = terms(9000, shares.share(f.identity), age_share(164.0 / 365.25 * 12.0), f.usd, f.combos, f.precon_printings, false);
+    let alone = terms(9000, shares.share(f.identity), age_share(164.0 / 365.25 * 12.0), f.usd, 0, f.precon_printings, false);
     assert_eq!(kang.rating, Some(round1(alone.rating())));
     assert_eq!(kang.read_rank, Some(9000));
     assert!(!kang.looks_playable);

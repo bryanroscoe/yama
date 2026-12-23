@@ -18,7 +18,7 @@ export function ratingInputs(d: RatingDetail): string[] {
   }
   if (d.status !== "prerelease") {
     out.push(d.price_usd != null ? `Price read: ${usd(d.price_usd)}, its cheapest paper printing's market price on ${shortDate(d.price_date) ?? "an unknown date"} (TCGplayer, through Scryfall).` : "No market price recorded, so it's read as $0.50.");
-    out.push(`${d.combos === 1 ? "1 two-card combo" : `${count(d.combos)} two-card combos`} on Commander Spellbook; ${d.precon_printings === 1 ? "1 printing" : `${count(d.precon_printings)} printings`} in Commander precons.`);
+    out.push(`${d.combos === 1 ? "1 popular combo" : `${count(d.combos)} popular combos`} of two or three cards on Commander Spellbook; ${d.precon_printings === 1 ? "1 printing" : `${count(d.precon_printings)} printings`} in Commander precons.`);
   }
   if (d.estimate != null) {
     const near = (d.looks_like ?? []).map((l) => `${l.name} (${Math.round(l.closeness * 100)}% alike, rated ${Math.floor(l.rating)})`);
@@ -39,7 +39,7 @@ export function CardRating({ mark, rank, detail }: { mark: Mark | null | undefin
         <HelpPopover label="how cards are rated">
           <p>
             Yama's rating says how much players want a card in the decks that can run it, from 0 to 100. Its EDHREC rank is turned into a share of the decks whose
-            commanders' colors allow it, then the price people pay counts, a little for two-card combos and a little off for reprints in precons. Top is 80 and up,
+            commanders' colors allow it, then the price people pay counts, a little for combos of two or three cards that many decks run and a little off for reprints in precons. Top is 80 and up,
             Strong 68, Playable 55.
           </p>
           <p>

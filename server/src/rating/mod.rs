@@ -5,7 +5,7 @@
 //! play share = decks(rank) / (7.8 million × color share × age share), held between 0.000001 and 1
 //! index      = log10(play share)
 //!            + 0.75 × log10(price + 0.25)        price held between $0.50 and $60, missing = $0.50
-//!            + 0.2  × log10(1 + two-card combos)
+//!            + 0.3  × log10(1 + popular combos)
 //!            − 0.2  × log10(1 + precon printings)
 //!            − 0.25 for a land
 //! rating     = 94 + 20 × index, held to 0–100
@@ -18,6 +18,8 @@
 //! - Age share: months since the first paper printing over 18, between 25% and 100%.
 //! - Price: the cheapest paper printing's market price in any finish (Scryfall's, from
 //!   TCGplayer). A missing price stays missing: rated at the $0.50 floor and shown as no price.
+//! - Popular combos: Commander Spellbook's combos of two or three cards the card is part of that
+//!   enough decks run ([`popular_combos`]).
 //!
 //! New cards (Bryan's decision 6, 8 Dec 2026): for its first 16 weeks a card's rank is read for its
 //! age, not against cards that have had years. The final rank cards of its rank and weeks out
@@ -43,8 +45,9 @@ use std::collections::HashMap;
 /// The formula that wrote a row. Bump on any change to a number below. v2 (8 Dec 2026): the
 /// look-alike estimate, and the new-card lines that read it. v3 (8 Dec 2026): the estimate for
 /// every card under six months out ([`ESTIMATE_MONTHS`]), not only under 16 weeks; ratings
-/// unchanged.
-pub const METHOD: &str = "card-rating-v3";
+/// unchanged. v4 (23 Dec 2026): the combo term counts combos of two or three cards that decks
+/// really run ([`popular_combos`]), not every two-card combo on file.
+pub const METHOD: &str = "card-rating-v4";
 
 /// Sol Ring's EDHREC page on 23 Nov 2026: 6.54 million decks, 83.8% of the decks that could.
 pub const TOTAL_DECKS: f64 = 7.8e6;
@@ -56,7 +59,11 @@ pub const ANCHORS: [(f64, f64); 8] = [(1.0, 6.82), (11.0, 6.30), (121.0, 5.77), 
 const PRICE_W: f64 = 0.75;
 const PRICE_FLOOR: f64 = 0.5;
 const PRICE_CAP: f64 = 60.0;
-const COMBO_W: f64 = 0.2;
+const COMBO_W: f64 = 0.3;
+/// A combo counts once this many decks run it (Commander Spellbook's `popularity`).
+const COMBO_DECKS: f64 = 1000.0;
+/// The most cards a counted combo is made of.
+const COMBO_CARDS: i64 = 3;
 const PRECON_W: f64 = 0.2;
 const LAND_OFF: f64 = 0.25;
 
@@ -95,9 +102,22 @@ pub fn decks(rank: i64) -> f64 {
     10f64.powf(ANCHORS[ANCHORS.len() - 1].1)
 }
 
+/// The shortest the age allowance gets.
+const MIN_AGE_SHARE: f64 = 0.25;
+
 /// The age allowance: a card out under 18 months has had fewer decks to be in.
 pub fn age_share(months: f64) -> f64 {
-    (months / 18.0).clamp(0.25, 1.0)
+    (months / 18.0).clamp(MIN_AGE_SHARE, 1.0)
+}
+
+/// How many of a card's combos enough decks run, given how many decks run each. A young card's
+/// combos have had fewer decks to be in too, so the bar comes down with [`age_share`]. Counting
+/// every combo on file rewarded cards that technically combine with dozens of others in decks
+/// nobody plays (Mirror-Mad Phantasm, 87 two-card combos, none in 1,000 decks) over the ones
+/// people build around (docs/card-rating.md, "Measured").
+pub fn popular_combos(combo_decks: &[i64], months: Option<f64>) -> i64 {
+    let enough = COMBO_DECKS * months.map_or(1.0, age_share);
+    combo_decks.iter().filter(|d| **d as f64 >= enough).count() as i64
 }
 
 /// For a new card, the final EDHREC rank cards of its rank and weeks out reached, from lines
@@ -238,7 +258,8 @@ pub struct Facts {
     pub usd: Option<f64>,
     pub usd_date: Option<String>,
     pub precon_printings: i64,
-    pub combos: i64,
+    /// How many decks run each of its combos of two or three cards ([`popular_combos`]).
+    pub combo_decks: Vec<i64>,
     /// What the look-alike estimate reads: Oracle text, mana value, and the rarest paper
     /// printing (common 0, uncommon 1, rare and special 2, mythic 3; 1 when unknown).
     pub text: String,
@@ -549,7 +570,7 @@ fn blank_row(f: &Facts, status: Status, today: NaiveDate, at: &str) -> Row {
         age_share: None,
         price_usd: f.usd,
         price_date: f.usd.and(f.usd_date.clone()),
-        combos: f.combos,
+        combos: popular_combos(&f.combo_decks, months_out(f, today)),
         precon_printings: f.precon_printings,
         land: f.is_land(),
         play_term: None,
@@ -587,7 +608,7 @@ fn rate(row: &mut Row, f: &Facts, shares: &ColorShares, rank: i64, today: NaiveD
         // An undated card (no paper printing on file) counts as long out.
         _ => (rank, months.map_or(1.0, age_share)),
     };
-    let t = terms(read_rank, color, age, f.usd, f.combos, f.precon_printings, row.land);
+    let t = terms(read_rank, color, age, f.usd, row.combos, f.precon_printings, row.land);
     // Kept to one decimal, and the tier read from that, so a mark that shows the whole
     // number (rounded down) never shows 80 beside Strong.
     let rating = round1(t.rating());
@@ -787,7 +808,7 @@ pub fn why(row: &Row, identity: u8) -> String {
             } else if row.precon_printings >= 10 {
                 s.push_str(&format!("; {} precon printings count against it", row.precon_printings));
             } else if row.combos >= 5 {
-                s.push_str(&format!("; half of {} two-card combos", row.combos));
+                s.push_str(&format!("; in {} popular combos", row.combos));
             }
             // Under six months out it keeps its estimate, said as one: it isn't what the rating
             // above reads.
@@ -831,14 +852,20 @@ pub async fn load_facts(pool: &SqlitePool) -> sqlx::Result<Vec<Facts>> {
     )))
     .fetch_all(pool)
     .await?;
+    // Combos under the youngest card's bar count for no card, so they aren't read.
     let combos: Vec<(String, i64)> = sqlx::query_as(
-        "SELECT sc.oracle_id, COUNT(*) FROM spellbook_combo_cards cc
+        "SELECT sc.oracle_id, s.popularity FROM spellbook_combo_cards cc
            JOIN spellbook_combos s ON s.n = cc.combo JOIN spellbook_cards sc ON sc.n = cc.card
-          WHERE s.cards = 2 GROUP BY sc.oracle_id",
+          WHERE s.cards BETWEEN 2 AND ? AND s.popularity >= ?",
     )
+    .bind(COMBO_CARDS)
+    .bind(COMBO_DECKS * MIN_AGE_SHARE)
     .fetch_all(pool)
     .await?;
-    let combos: HashMap<String, i64> = combos.into_iter().collect();
+    let mut combo_decks: HashMap<String, Vec<i64>> = HashMap::new();
+    for (oracle_id, decks) in combos {
+        combo_decks.entry(oracle_id).or_default().push(decks);
+    }
 
     #[derive(Default)]
     struct Agg {
@@ -881,7 +908,7 @@ pub async fn load_facts(pool: &SqlitePool) -> sqlx::Result<Vec<Facts>> {
             // A deck set over a promo of the same day; then the first by name, so it's stable.
             sets.sort_by(|x, y| x.1.cmp(&y.1).then(x.0.cmp(&y.0)));
             Facts {
-                combos: combos.get(&oracle_id).copied().unwrap_or(0),
+                combo_decks: combo_decks.remove(&oracle_id).unwrap_or_default(),
                 oracle_id,
                 name,
                 type_line,
