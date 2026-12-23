@@ -4,7 +4,8 @@ Status: stages 1 and 2 approved and built, 8 Dec 2026 (Bryan: "Every card that w
 should have the EDHrex in there probably too. I think that those news rules you said are probably
 pretty good. Can you go ahead?"). What was built, and how it measured on production's data, is in
 [docs/card-rating.md](../card-rating.md); ARCHITECTURE.md, "A rating for every card (8 December
-2026)", records the decision. This page stays as the research and the history. The look-alike
+2026)", records the decision. The combo term changed on 23 Dec 2026 to combos decks really run
+(card-rating.md, "Checked again"); the formula on this page is the 8 Dec one. This page stays as the research and the history. The look-alike
 estimate ("The estimate") was built the same day in a second PR, for cards not out yet or not
 ranked yet and inside the new-card lines; a third the same day kept it for every rated card under six
 months old, as stage 1 below says, beside the rating once a card is past 16 weeks (the second PR
