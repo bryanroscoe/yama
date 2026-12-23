@@ -293,6 +293,8 @@ fn the_reasons_read_as_people_say_them() {
     assert_eq!(rows[0].why, "In about a quarter of blue decks.");
     assert_eq!(rows[1].why, "In about 22% of all decks; 33 precon printings count against it.");
     assert_eq!(rows[2].why, "In under 1% of all decks; its price counts as $60.");
+    let combos = compute(&[Facts { combo_decks: vec![1_000; 5], ..familiar(0) }], &ColorShares::fallback(), &HashMap::new(), day("2026-11-23"), "now");
+    assert_eq!(combos[0].why, "In about a quarter of blue decks; in 5 popular combos.");
 }
 
 #[tokio::test]
@@ -336,16 +338,16 @@ async fn rebuilds_the_table_and_lists_carry_the_mark() {
         sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd, usd_foil) VALUES (?, '2026-12-07', ?, ?)").bind(sid).bind(usd).bind(foil).execute(&pool).await.unwrap();
     }
     // Rhystic Study's combos: only those of two or three cards that 1,000 decks run count. The new
-    // card in the third, three weeks out, needs 250.
+    // card in the third and the sixth, three weeks out, needs 250.
     sqlx::query("INSERT INTO spellbook_cards (n, oracle_id) VALUES (1, 'rs'), (2, 'fed')").execute(&pool).await.unwrap();
     sqlx::query(
         "INSERT INTO spellbook_combos (n, id, cards, popularity, run) VALUES
-         (1, 'two', 2, 1000, 'r'), (2, 'three', 3, 5000, 'r'), (3, 'new', 2, 300, 'r'), (4, 'four', 4, 9000, 'r'), (5, 'uncounted', 2, NULL, 'r')",
+         (1, 'two', 2, 1000, 'r'), (2, 'three', 3, 5000, 'r'), (3, 'new', 2, 250, 'r'), (4, 'four', 4, 9000, 'r'), (5, 'uncounted', 2, NULL, 'r'), (6, 'under', 2, 249, 'r')",
     )
     .execute(&pool)
     .await
     .unwrap();
-    sqlx::query("INSERT INTO spellbook_combo_cards (card, combo) VALUES (1, 1), (1, 2), (1, 3), (2, 3), (1, 4), (1, 5)").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO spellbook_combo_cards (card, combo) VALUES (1, 1), (1, 2), (1, 3), (2, 3), (1, 4), (1, 5), (1, 6), (2, 6)").execute(&pool).await.unwrap();
     let s = refresh(&pool).await.unwrap();
     assert_eq!(s.rows, 3, "Rhystic Study, Federation Resupply and the card not out yet; no basic");
     assert_eq!(s.prerelease, 1);
@@ -355,6 +357,7 @@ async fn rebuilds_the_table_and_lists_carry_the_mark() {
     assert_eq!(rs.price_usd, Some(62.0));
     assert_eq!(rs.tier.as_deref(), Some("top"));
     assert_eq!(rs.combos, 2);
+    assert!((rs.combo_term.unwrap() - 0.3 * 3f64.log10()).abs() < 1e-9);
     let fed = row_for(&pool, "fed").await.unwrap().unwrap();
     assert_eq!(fed.status, "new");
     assert_eq!(fed.combos, 1);

@@ -225,6 +225,11 @@ isn't, against the plan's.
 In A each card's kind's average leaves the card out, as its look-alikes do (the prototype let it
 count in its own kind, which flattered its kind column by 0.02 and moved the estimate under 0.01).
 
+With the estimate in the new-card lines, Federation Resupply (3.6 weeks out, #15,762, estimate 49)
+reads as about #6,400 (the plan had #6,649 on 6 Dec at #15,961) and is 41st of Star Trek's 462;
+Deep Space 9 reads as about #2,300 and Looks playable; 36 new cards Look playable. Of the 17 cards
+not out yet, Abyssal Lotus is estimated 64 from Lion's Eye Diamond.
+
 ### Checked again, 23 December 2026
 
 Bryan: "Let's double check all of our card power rankings and ensure the power system is legit. It
@@ -244,16 +249,21 @@ good sognal". Read from production's card tables that day; the figures above thi
 | Check | Cards | EDHREC rank | v3 | v4 |
 |---|---|---|---|---|
 | Cards the plans add against the cards they cut | 386 / 608 | 0.761 | 0.876 | 0.881 |
-| Added only for Bracket 4 against only for Bracket 2 | 104 / 84 | 0.694 | 0.872 | 0.889 |
+| Added in the Bracket 4 list and not the Bracket 2, against the reverse | 104 / 84 | 0.694 | 0.872 | 0.889 |
 | Stock cards kept against stock cards cut, nonland | 336 / 267 | 0.587 | 0.641 | 0.647 |
 | Game Changers against the rest of the top 5,000 | 59 / 4,934 | 0.796 | 0.904 | 0.903 |
-| cEDH 10% or more against under 1% (EDHTop16's staples page, read 23 Dec, not stored) | 230 / 6,210 | 0.897 | 0.923 | 0.924 |
-| cEDH 3% or more against under 1% | 512 / 6,210 | 0.806 | 0.834 | 0.837 |
+| cEDH 10% or more against under 1% or not listed (EDHTop16's staples page, read 23 Dec, not stored) | 230 / 6,210 | 0.897 | 0.923 | 0.924 |
+| cEDH 3% or more against under 1% or not listed | 512 / 6,210 | 0.806 | 0.834 | 0.837 |
 
-  The gains are small, and the same checks chose the bar and the weight. One check they didn't
-  choose: in all 11 archived Scryfall files from October 2022 to January 2026, established cards
-  in more combos of two or three cards (as listed today) went on to climb a little more than
-  others of their rank, price and age (partial rank correlation 0.02 to 0.05).
+  These compare the score before it is rounded and capped at 100. The gains are small, and the same
+  checks chose the bar and the weight. A weak outside hint: in all 11 archived Scryfall files from
+  October 2022 to January 2026, established cards in more combos of two or three cards went on to
+  climb a little more than others of their rank, price and age (partial rank correlation 0.02 to
+  0.05). That count took combos of any popularity whose cards were all out by the file's date. It
+  isn't the count v4 uses: how many decks run a combo is only known as of today, so a card that rose
+  would have earned its popular combos by rising. It is still today's list of combos, and people
+  write up combos for cards that caught on, so it doesn't prove combos predict a climb. The popular
+  count also overlaps with play share, since both come from EDHREC decks.
 
 | Card | v3 | v4 | Popular combos |
 |---|---|---|---|
@@ -274,8 +284,3 @@ good sognal". Read from production's card tables that day; the figures above thi
 - **Still demand, not strength.** Playgroup.gg's staples and role pages give a win-rate lift for
   350 cards, but they list cards because their lift is high, so they can't check a rating.
   An unbiased win rate per card is still the missing test.
-
-With the estimate in the new-card lines, Federation Resupply (3.6 weeks out, #15,762, estimate 49)
-reads as about #6,400 (the plan had #6,649 on 6 Dec at #15,961) and is 41st of Star Trek's 462;
-Deep Space 9 reads as about #2,300 and Looks playable; 36 new cards Look playable. Of the 17 cards
-not out yet, Abyssal Lotus is estimated 64 from Lion's Eye Diamond.
