@@ -24,6 +24,7 @@ FILES = (
     "skills/yama-deck-building/agents/openai.yaml",
     "skills/yama-deck-building/assets/yama-logo-512.png",
     "skills/yama-deck-building/assets/yama-icon-120.png",
+    "skills/yama-deck-building/references/game-changer-alternatives.md",
     "skills/yama-collection-planning/SKILL.md",
     "skills/yama-collection-planning/agents/openai.yaml",
     "skills/yama-collection-planning/assets/yama-logo-512.png",
