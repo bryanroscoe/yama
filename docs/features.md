@@ -900,7 +900,10 @@ number (2026-11-15). `move_cards` with `to_deck_spares` puts copies in a deck's 
 [MCP feature and setup guide](https://yama.ing/docs/mcp/), [capabilities and use](mcp-parity.md)
 and [connection design](mcp-design.md). The private [Codex and ChatGPT plugin](codex-plugin.md)
 packages this connection with deck-building, collection-planning and research skills; it is not a
-public listing.
+public listing. Since 0.1.8 (25 Dec 2026) the deck-building skill carries a reference for replacing Game
+Changers to reach a bracket: candidates for each of the 59 from Draftsim's list, checked against
+the card data, with the checks a replacement still needs (two-card combos, side effects, the
+current flag).
 
 ### Correcting past games and playgroup assignment
 

@@ -33,6 +33,10 @@ and needed cards. A missing price is unknown, never zero; show price source,
 currency and date, and don't claim a budget is met while costs are unknown.
 Market prices are not store quotes or proof of stock.
 
+When a deck must drop Game Changers to reach a bracket, read
+`references/game-changer-alternatives.md` for candidates and the checks they still
+need (combos, side effects, the current Game Changer flag).
+
 Use `compare_decks` for complete alternatives. Treat simulated games as engine
 evidence with sample sizes, paired differences, intervals and limitations; never
 as a real-table win forecast. Do not start a Lab run merely to finish a review.
