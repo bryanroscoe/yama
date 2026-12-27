@@ -932,12 +932,12 @@ export function slotsUnderMarks(g: Grid, s: PrintSettings, slots: number[]): num
 
 /**
  * Slots whose card trim runs outside Silhouette Studio's cut border (the marks' inset in from
- * every page edge; borderless SCM templates use an enlarged page). Studio leaves edges outside
- * the cut border uncut.
+ * every page edge; on borderless SCM templates' enlarged page, the borderless marks' 3.5 mm).
+ * Studio leaves edges outside the cut border uncut.
  */
 export function slotsOutsideCutBorder(g: Grid, s: PrintSettings, slots: number[]): number[] {
-  if (s.registration === "none" || (s.registration === "scm" && s.scmBorderless)) return [];
-  const i = s.registration === "scm" ? SCM_INSET : s.registrationInset;
+  if (s.registration === "none") return [];
+  const i = s.registration === "scm" ? (s.scmBorderless ? SCM_BORDERLESS_INSET : SCM_INSET) : s.registrationInset;
   const e = 0.001;
   return slots.filter((slot) => {
     const t = trimOf(frontCell(g, s, slot), s);

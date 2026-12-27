@@ -1551,6 +1551,171 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Add a cut test sheet they cut and read (where the cut crossed each card's scales) to a print profile's cut log (default: their default profile); optionally set its Cut offset to the log's average. Saves directly.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "op_id": {
+            "description": "Optional: your own id for the sheet, so a retry adds it once.",
+            "maxLength": 64,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "profile": {
+            "description": "Optional: the profile's id or name. Default: their default profile.",
+            "maxLength": 200,
+            "type": "string"
+          },
+          "set_cut_shift": {
+            "additionalProperties": false,
+            "description": "Optional: instead, the Cut offset to set (±3 mm).",
+            "properties": {
+              "cutShiftX": {
+                "description": "mm, plus is the cut landed right.",
+                "type": "number"
+              },
+              "cutShiftY": {
+                "description": "mm, plus is the cut landed down.",
+                "type": "number"
+              }
+            },
+            "required": [
+              "cutShiftX",
+              "cutShiftY"
+            ],
+            "type": "object"
+          },
+          "sheet": {
+            "additionalProperties": false,
+            "properties": {
+              "cut_with": {
+                "additionalProperties": false,
+                "description": "Optional: the Cut offset its cut file had. Default: the profile's.",
+                "properties": {
+                  "cutShiftX": {
+                    "description": "mm, plus is the cut landed right.",
+                    "type": "number"
+                  },
+                  "cutShiftY": {
+                    "description": "mm, plus is the cut landed down.",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "cutShiftX",
+                  "cutShiftY"
+                ],
+                "type": "object"
+              },
+              "date": {
+                "description": "The day it was cut.",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "type": "string"
+              },
+              "gauges": {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "description": "Optional: its lettered paper gauges read before cutting, mm from the paper's edge, like {\"A\": 4.2}.",
+                "type": "object"
+              },
+              "mat": {
+                "description": "Optional: the mat it was cut on. Default: the profile's.",
+                "enum": [
+                  "sticky",
+                  "electrostatic"
+                ],
+                "type": "string"
+              },
+              "note": {
+                "maxLength": 500,
+                "type": "string"
+              },
+              "paper": {
+                "maxLength": 120,
+                "type": "string"
+              },
+              "readings": {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "description": "Where the cut crossed each scale, mm (plus is R or D), by <card>-<edge> as the sheet numbers its cards, like 1-left. Sides read R/L, top and bottom D/U.",
+                "type": "object"
+              },
+              "says": {
+                "additionalProperties": false,
+                "description": "Optional: the Cut offset it says is right, unrounded. Default: cut_with plus the average readings.",
+                "properties": {
+                  "cutShiftX": {
+                    "description": "mm, plus is the cut landed right.",
+                    "type": "number"
+                  },
+                  "cutShiftY": {
+                    "description": "mm, plus is the cut landed down.",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "cutShiftX",
+                  "cutShiftY"
+                ],
+                "type": "object"
+              },
+              "skip": {
+                "description": "Optional: leave it out of the average (moved on the mat or misread).",
+                "type": "boolean"
+              },
+              "spread": {
+                "description": "Optional: how far its readings miss the fit (RMS, mm).",
+                "minimum": 0,
+                "type": "number"
+              },
+              "stretch_x": {
+                "description": "Optional: mm per 100 mm the cut is longer across.",
+                "maximum": 10,
+                "minimum": -10,
+                "type": "number"
+              },
+              "stretch_y": {
+                "description": "Optional: mm per 100 mm the cut is longer down.",
+                "maximum": 10,
+                "minimum": -10,
+                "type": "number"
+              },
+              "turn": {
+                "description": "Optional: the cut's turn against the print, degrees clockwise.",
+                "maximum": 10,
+                "minimum": -10,
+                "type": "number"
+              }
+            },
+            "required": [
+              "date",
+              "readings"
+            ],
+            "type": "object"
+          },
+          "use_average": {
+            "description": "Optional: then set the Cut offset to the average of sheets cut on the profile's mat.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sheet"
+        ],
+        "type": "object"
+      },
+      "name": "record_cut_check",
+      "title": "Add a cut test sheet to a print profile"
+    },
+    {
+      "annotations": {
         "openWorldHint": false,
         "readOnlyHint": true
       },

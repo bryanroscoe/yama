@@ -1,0 +1,418 @@
+// Reading the cut test sheet (core cutTestPages) back, in Layout, Cutter. One sheet, two looks:
+// its lettered paper-edge gauges before cutting (where the printer put the page, and whether at
+// 100%), then every card's scales on the mat after cutting (where the cutter put the cut). The cut
+// readings fit one shift, which Cut offset cancels, and a turn and stretch, which it can't (core
+// shared/cutFit.ts). Each sheet goes in the cut log of the print profile the project uses, kept by
+// mat, so the offset to use is the average of several sheets, not the last.
+import {
+  CUT_AGREE_MM,
+  CUT_BEND,
+  CUT_MISFIT,
+  CUT_ON_LINE,
+  cutRecordFits,
+  cutScaleKey,
+  cutSummary,
+  cutTestGauges,
+  cutTestRecord,
+  cutTestScales,
+  grid,
+  parseCalibrationReading,
+  readCutTest,
+  readCutTestGauges,
+  type CutFit,
+  type CutMat,
+  type CutRecord,
+  type CutTestScale,
+  type PrintSettings,
+} from "@yama/core/print";
+import { useState } from "react";
+import { ActionBar, Button, Details, Field, StatusPill } from "../components/ui";
+
+const EDGE_WORDS: Record<CutTestScale["edge"], string> = { top: "Top", bottom: "Bottom", left: "Left side", right: "Right side" };
+const MAT_WORDS: Record<CutMat, string> = { sticky: "Standard mat", electrostatic: "Electrostatic mat" };
+const mm = (v: number) => `${Math.abs(v).toFixed(2)} mm`;
+const signed = (v: number, digits = 2) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(digits)}`;
+const offsetText = (f: CutFit) => `right ${signed(f.cutShiftX)}, down ${signed(f.cutShiftY)}`;
+const way = (v: number, plus: string, minus: string) => `${mm(v)} ${v < 0 ? minus : plus}`;
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+/** A print this far from 100% (mm per 100 mm) is scaled, not just paper cut a little off size. */
+const SCALED = 0.4;
+/** Gauge readings: mm from the paper's edge, like 4.2. */
+const gaugeValue = (text: string): number | null => {
+  const t = text.trim().replace(/\s*mm$/i, "").replace(",", ".");
+  if (!t) return null;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 && n <= 20 ? n : NaN;
+};
+
+export function CutReader({
+  settings: s,
+  slots,
+  onApply,
+  log,
+  logPending = false,
+  logBusy = false,
+  onRecord,
+  onSkip,
+  onRemove,
+  newId = () => crypto.randomUUID().replace(/-/g, ""),
+}: {
+  settings: PrintSettings;
+  /** The slots the cut test sheet prints (cutSlotsFor), so the card numbers match the sheet. */
+  slots: number[];
+  onApply: (next: CutFit) => void;
+  /** The cut log of the profile this project uses; null when it uses none, so there's nowhere to keep one. */
+  log?: { profile: string; paper?: string; records: CutRecord[] } | null;
+  /** The profile's log hasn't loaded: a sheet waits for it rather than going unlogged. */
+  logPending?: boolean;
+  /** A change to the log is being saved: the average waits for it. */
+  logBusy?: boolean;
+  onRecord?: (record: CutRecord) => Promise<unknown>;
+  onSkip?: (id: string, skip: boolean) => void;
+  onRemove?: (id: string) => void;
+  newId?: () => string;
+}) {
+  const g = grid(s);
+  const scales = cutTestScales(s, slots);
+  const gauges = cutTestGauges(s, slots);
+  // Readings belong to the sheet they were read off: these cards, this mat, this offset. Any change
+  // clears them, so an offset is never worked out from a cut file the sheet wasn't cut with.
+  const at = (v: number) => Math.round(v * 1000) / 1000;
+  const layout = [g.pageW, g.pageH, s.cutMat, s.cutShiftX, s.cutShiftY, ...scales.map((k) => `${cutScaleKey(k)}@${at(k.at.x)},${at(k.at.y)}`), ...gauges.map((x) => `${x.label}${x.edge}@${at(x.at.x)},${at(x.at.y)}`)].join(" ");
+  const [typed, setTyped] = useState<{ layout: string; values: Record<string, string> }>({ layout, values: {} });
+  const values = typed.layout === layout ? typed.values : {};
+  const setValue = (k: string, v: string) => {
+    setTyped({ layout, values: { ...values, [k]: v } });
+    setSheetId(newId());
+    setUnlogged(false);
+  };
+  const name = (i: number) => `card ${scales[i]!.card} ${EDGE_WORDS[scales[i]!.edge].toLowerCase()}`;
+  const parsed = scales.map((k) => parseCalibrationReading(values[cutScaleKey(k)] ?? ""));
+  // On the cut test sheet a card's sides read R or L and its top and bottom D or U.
+  const fits = (k: CutTestScale, r: { dir: string | null }) => !r.dir || (k.reads === "x" ? r.dir === "R" || r.dir === "L" : r.dir === "D" || r.dir === "U");
+  const unreadable = scales.flatMap((k, i) => ((values[cutScaleKey(k)] ?? "").trim() && !parsed[i] ? [name(i)] : []));
+  const wrongWay = scales.flatMap((k, i) => (parsed[i] && !fits(k, parsed[i]!) ? [name(i)] : []));
+  const readings = scales.map((k, i) => (parsed[i] && fits(k, parsed[i]!) ? parsed[i]!.value : null));
+  const fit = readings.some((v) => v !== null) ? readCutTest(s, readings, scales) : null;
+  const gaugeReads = gauges.map((x) => gaugeValue(values[`gauge-${x.label}`] ?? ""));
+  const badGauges = gauges.flatMap((x, i) => (Number.isNaN(gaugeReads[i]) ? [x.label] : []));
+  const paperRead = readCutTestGauges(
+    s,
+    gauges,
+    gaugeReads.map((v) => (v === null || Number.isNaN(v) ? null : v)),
+  );
+  const cards = [...new Set(scales.map((k) => k.card))];
+
+  const records = log?.records ?? [];
+  const summary = cutSummary(records, s.cutMat);
+  const otherMat = records.filter((r) => !r.skip && r.mat !== s.cutMat).length;
+  const [paper, setPaper] = useState(log?.paper ?? "");
+  const [paperTouched, setPaperTouched] = useState(false);
+  const activePaper = paperTouched ? paper : (log?.paper ?? paper);
+  const [saving, setSaving] = useState(false);
+  const [sheetId, setSheetId] = useState(newId);
+  const [unlogged, setUnlogged] = useState(false);
+
+  const keep = async (next?: CutFit) => {
+    const gaugeMap = Object.fromEntries(gauges.flatMap((x, i) => (typeof gaugeReads[i] === "number" && !Number.isNaN(gaugeReads[i]) ? [[x.label, gaugeReads[i] as number]] : [])));
+    const record = fit && typeof fit !== "string" ? cutTestRecord(s, scales, readings, fit, today(), sheetId, { paper: activePaper, gauges: gaugeMap }) : null;
+    setUnlogged(!!record && !!log && !cutRecordFits(record));
+    if (record && log && onRecord && cutRecordFits(record)) {
+      setSaving(true);
+      try {
+        await onRecord(record);
+      } catch {
+        return; // the caller shows the error
+      } finally {
+        setSaving(false);
+      }
+    }
+    if (next) onApply(next);
+    setTyped({ layout, values: {} });
+    setSheetId(newId());
+  };
+
+  const reading = fit && typeof fit !== "string" ? fit : null;
+  const misread = !!reading && reading.checked && reading.spread > CUT_MISFIT;
+  const bent = !!reading && !misread && reading.bend > CUT_BEND;
+  const onLine = !!reading && !misread && !bent && reading.checked && Math.hypot(reading.shift.x, reading.shift.y) <= CUT_ON_LINE;
+  // Which of the turn and stretch does more of what an offset can't, to say where to look.
+  const turnPart = reading ? (Math.abs(reading.turn) * Math.PI * Math.max(g.pageW, g.pageH)) / 360 : 0;
+  const stretchPart = reading ? (Math.max(Math.abs(reading.stretch.x), Math.abs(reading.stretch.y)) * Math.max(g.pageW, g.pageH)) / 200 : 0;
+
+  if (!scales.length) return null;
+  return (
+    <Details label="Read the cut test sheet">
+      <p className="small dim">
+        One sheet, read twice. <b>Before cutting</b>, photograph it or read the lettered edge gauges: the printer. <b>After cutting</b>, with the sheet still on the mat, read
+        every scale by its card's number: the cutter. Type where the line sits on each, like R 0.3 or U 0.5 (0 on the red line, or a signed number: plus is R or D). Leave a box
+        empty if you can't read it.
+      </p>
+      {gauges.length > 0 && (
+        <fieldset className="pp-gauge-card">
+          <legend>Before cutting: edge gauges</legend>
+          <p className="small dim">The gap from the paper's edge to each blue line, in mm (4 if the print sits right).</p>
+          <div className="pp-pair">
+            {gauges.map((x) => (
+              <Field key={x.label} className="pp-num" label={`${x.label} ${x.edge === "top" ? "top" : x.edge === "bottom" ? "bottom" : x.edge === "left" ? "left side" : "right side"}`}>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="4.0"
+                  autoComplete="off"
+                  aria-label={`Gauge ${x.label}, gap from the paper's edge in mm`}
+                  value={values[`gauge-${x.label}`] ?? ""}
+                  disabled={saving}
+                  onChange={(e) => setValue(`gauge-${x.label}`, e.target.value)}
+                />
+              </Field>
+            ))}
+          </div>
+          {badGauges.length > 0 && <p className="small pp-layout-warn">Not a gap in mm: gauge {list(badGauges)}.</p>}
+          {paperRead && <PaperResult read={paperRead} />}
+        </fieldset>
+      )}
+      {log && (
+        <Field label="Paper or card stock used (optional)">
+          <input
+            type="text"
+            maxLength={120}
+            placeholder="e.g. plain copy paper"
+            value={activePaper}
+            disabled={saving}
+            onChange={(e) => {
+              setPaperTouched(true);
+              setPaper(e.target.value);
+            }}
+          />
+        </Field>
+      )}
+      <p className="small dim">
+        After cutting on the {MAT_WORDS[s.cutMat].toLowerCase()}, with Cut offset {offsetText({ cutShiftX: s.cutShiftX, cutShiftY: s.cutShiftY })} mm in its cut file:
+      </p>
+      {cards.map((card) => (
+        <fieldset key={card} className="pp-gauge-card">
+          <legend>Card {card}</legend>
+          <div className="pp-pair">
+            {scales.map((k) =>
+              k.card === card ? (
+                <Field
+                  key={cutScaleKey(k)}
+                  className="pp-num"
+                  label={
+                    <>
+                      {EDGE_WORDS[k.edge]} <span className="dim">{k.reads === "x" ? "R/L" : "D/U"}</span>
+                    </>
+                  }
+                >
+                  <input
+                    type="text"
+                    placeholder={k.reads === "x" ? "R 0.5" : "D 0.5"}
+                    autoComplete="off"
+                    aria-label={`Card ${card}, ${EDGE_WORDS[k.edge].toLowerCase()} scale, where the cut crosses it in mm`}
+                    value={values[cutScaleKey(k)] ?? ""}
+                    disabled={saving}
+                    onChange={(e) => setValue(cutScaleKey(k), e.target.value)}
+                  />
+                </Field>
+              ) : null,
+            )}
+          </div>
+        </fieldset>
+      ))}
+      {unreadable.length > 0 && <p className="small pp-layout-warn">Not a reading: {list(unreadable)}. Type R, L, D or U and a number, like R 0.5.</p>}
+      {wrongWay.length > 0 && <p className="small pp-layout-warn">Side scales read R or L, top and bottom scales D or U: check {list(wrongWay)}.</p>}
+      <p className="small visually-hidden" aria-live="polite">
+        {reading ? `Cut offset right ${reading.next.cutShiftX}, down ${reading.next.cutShiftY}.` : typeof fit === "string" ? fit : ""}
+      </p>
+      {typeof fit === "string" && <p className="small dim">{fit}</p>}
+      {reading && (
+        <div className="pp-gauge-result">
+          <p className="small">
+            The cut landed <strong>{way(reading.shift.x, "right", "left")}</strong> and <strong>{way(reading.shift.y, "down", "up")}</strong> of the print, on average (
+            {reading.used} {reading.used === 1 ? "reading" : "readings"}).
+          </p>
+          {misread ? (
+            <p className="small pp-layout-warn">
+              <StatusPill tone="warn">Check</StatusPill> The readings miss one shift, turn and stretch of the whole cut by {mm(reading.spread)} on average (most at {name(reading.worst.index)}, by{" "}
+              {mm(reading.worst.by)}): look for a misread or an L typed as R, or the sheet moved on the mat while it cut.
+            </p>
+          ) : bent ? (
+            <p className="small pp-layout-warn">
+              <StatusPill tone="warn">Not only a shift</StatusPill> The cut is also turned {Math.abs(reading.turn).toFixed(2)}° {reading.turn >= 0 ? "clockwise" : "anticlockwise"} and{" "}
+              {reading.stretch.x >= 0 ? "longer" : "shorter"} by {Math.abs(reading.stretch.x).toFixed(2)} mm per 100 mm across, {reading.stretch.y >= 0 ? "longer" : "shorter"} by{" "}
+              {Math.abs(reading.stretch.y).toFixed(2)} down: that moves the cut up to {mm(reading.bend)} at some edges, which no Cut offset cancels.{" "}
+              {turnPart >= stretchPart
+                ? "A turn is the sheet sitting crooked on the mat or a mark read wrong: push the sheet square into the mat's corner, keep the marks clean and well lit, and cut it again."
+                : "A stretch is the print not at 100% (check Scale to Fit is off and the gauges above), or the cutter's own distance setting (Silhouette's Cut Line Distance calibration: only if every sheet shows the same stretch)."}
+            </p>
+          ) : (
+            <p className="small dim">
+              {reading.checked
+                ? reading.model === "full"
+                  ? `The readings fit one shift within ${mm(reading.left)}: no turn or stretch worth fixing.`
+                  : `The readings fit within ${mm(reading.spread)}. Read a card on each side of the sheet to check for a turn or stretch too.`
+                : "Read more scales to check for a misread."}
+            </p>
+          )}
+          {onLine && (
+            <p className="small">
+              <StatusPill tone="good">On the line</StatusPill> The cut lands within what the sheet can read: Cut offset is right as it is.
+            </p>
+          )}
+          {reading.clamped && (
+            <p className="small pp-layout-warn">
+              <StatusPill tone="warn">Check</StatusPill> That's further than Cut offset goes (±3 mm), so it is held at the limit: check the readings and the mat.
+            </p>
+          )}
+          <p className="small">
+            Landed right {s.cutShiftX} → <strong>{reading.next.cutShiftX}</strong> mm, Landed down {s.cutShiftY} → <strong>{reading.next.cutShiftY}</strong> mm.
+          </p>
+          <ActionBar>
+            <Button size="small" disabled={logPending || saving} onClick={() => void keep(reading.next)}>
+              Use these numbers
+            </Button>
+            {log && (
+              <Button size="small" variant="outline" disabled={saving} onClick={() => void keep()}>
+                Only add this sheet to the log
+              </Button>
+            )}
+          </ActionBar>
+          {log ? (
+            <p className="small dim">Either way the sheet goes in the cut log of "{log.profile}".</p>
+          ) : (
+            log === null && <p className="small dim">Save these settings as a profile to keep a cut log.</p>
+          )}
+        </div>
+      )}
+      {unlogged && (
+        <p className="small pp-layout-warn">
+          <StatusPill tone="warn">Check</StatusPill> The last sheet wasn't added to the log: a reading is past the end of its scale, or the turn or stretch is more than a cutter makes, so it was misread.
+        </p>
+      )}
+      <p className="small dim">
+        Fix a shift in one place: Cut offset here (kept per profile and mat) or Silhouette Studio's own Print &amp; Cut calibration on the machine, never both. If both mats read the
+        same shift, it's the machine: calibrate it in Studio and set Cut offset to 0 here.
+      </p>
+      {log && records.length > 0 && (
+        <Details label={`Cut log (${records.length})`}>
+          <p className="small dim">
+            The cut log of "{log.profile}". Untick a sheet that moved on the mat or was misread to leave it out of the average. Only sheets cut on the {MAT_WORDS[s.cutMat].toLowerCase()} count
+            for it{otherMat ? ` (${otherMat} on the other mat)` : ""}.
+          </p>
+          <div className="pp-cal-log">
+            <table className="plain">
+              <thead>
+                <tr>
+                  <th>Use</th>
+                  <th>Date</th>
+                  <th>Cut with</th>
+                  <th>Says it should be</th>
+                  <th className="r">Turn, stretch</th>
+                  <th className="r">Fit</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {records.map((r, i) => (
+                  <tr key={r.id ?? i} className={r.skip || r.mat !== s.cutMat ? "few" : undefined}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        checked={!r.skip && r.mat === s.cutMat}
+                        disabled={!r.id || logBusy || r.mat !== s.cutMat}
+                        aria-label={`Use cut sheet ${i + 1} in the average`}
+                        onChange={(e) => r.id && onSkip?.(r.id, !e.target.checked)}
+                      />
+                    </td>
+                    <td title={[r.paper, r.note].filter(Boolean).join(" — ") || undefined}>
+                      {r.date}
+                      <div className="small dim">{MAT_WORDS[r.mat]}</div>
+                      {r.paper && <div className="small dim">{r.paper}</div>}
+                    </td>
+                    <td>{offsetText(r.cutWith)}</td>
+                    <td>{offsetText(r.says)}</td>
+                    <td className="r">
+                      {signed(r.turn)}°, {signed(r.stretchX)} / {signed(r.stretchY)}
+                    </td>
+                    <td className="r">{mm(r.spread)}</td>
+                    <td>
+                      <Button size="small" variant="quiet" danger disabled={!r.id || logBusy} aria-label={`Remove cut sheet ${i + 1} from the log`} onClick={() => r.id && onRemove?.(r.id)}>
+                        Remove
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {summary ? (
+            <div className="pp-gauge-result">
+              <p className="small">
+                {summary.sheets === 1 ? "One sheet says" : `${summary.sheets} sheets average`} <strong>{offsetText(summary.average)}</strong>.
+                {summary.sheets > 1 && ` They differ by up to ${summary.range.cutShiftX.toFixed(2)} mm right and ${summary.range.cutShiftY.toFixed(2)} mm down.`}
+              </p>
+              {summary.sheets < 2 ? (
+                <p className="small dim">Cut another sheet to see whether the cutter lands the same way twice.</p>
+              ) : summary.agree ? (
+                <p className="small dim">They agree within {CUT_AGREE_MM} mm: the average is as close as this cutter cuts.</p>
+              ) : (
+                <p className="small pp-layout-warn">
+                  <StatusPill tone="warn">Varies</StatusPill> They don't agree: each sheet lands a little differently. Use the average, and load the mat the same way every time.
+                </p>
+              )}
+              <p className="small">
+                Landed right {s.cutShiftX} → <strong>{summary.average.cutShiftX}</strong> mm, Landed down {s.cutShiftY} → <strong>{summary.average.cutShiftY}</strong> mm.
+              </p>
+              <ActionBar>
+                <Button
+                  size="small"
+                  disabled={logBusy || (summary.average.cutShiftX === s.cutShiftX && summary.average.cutShiftY === s.cutShiftY)}
+                  onClick={() => onApply({ ...summary.average })}
+                >
+                  Use the average
+                </Button>
+              </ActionBar>
+            </div>
+          ) : (
+            <p className="small dim">No sheet cut on the {MAT_WORDS[s.cutMat].toLowerCase()} yet.</p>
+          )}
+        </Details>
+      )}
+    </Details>
+  );
+}
+
+/** What the edge gauges say about the print on the paper. */
+function PaperResult({ read }: { read: NonNullable<ReturnType<typeof readCutTestGauges>> }) {
+  const scaled = [read.scaleX, read.scaleY].some((v) => v !== null && Math.abs(v) > SCALED);
+  const parts = [
+    read.x !== null && `${way(read.x, "right", "left")}`,
+    read.y !== null && `${way(read.y, "down", "up")}`,
+  ].filter(Boolean) as string[];
+  const sizes = [read.scaleX !== null && `${signed(read.scaleX)} mm per 100 mm across`, read.scaleY !== null && `${signed(read.scaleY)} down`].filter(Boolean) as string[];
+  // Plus is bigger than it should be.
+  return (
+    <>
+      <p className="small">
+        {parts.length ? <>The print sits {list(parts)} on the paper. </> : "Read gauges on opposite edges to see where the print sits. "}
+        {sizes.length > 0 && <>Its size is off by {list(sizes)} (plus is bigger). </>}
+        {read.turn !== null && <>It is turned {Math.abs(read.turn).toFixed(2)}° {read.turn >= 0 ? "clockwise" : "anticlockwise"} on the paper.</>}
+      </p>
+      {scaled ? (
+        <p className="small pp-layout-warn">
+          <StatusPill tone="warn">Scaled</StatusPill> That's more than paper cut a little off size: the printer didn't print at 100%. Turn Scale to Fit off (and borderless expansion, if
+          any) before cutting, or the cut can't match.
+        </p>
+      ) : (
+        <p className="small dim">
+          Where the print sits on the paper doesn't move the cut: the cutter finds the marks. It matters for how near the cards come to the paper's edge.
+        </p>
+      )}
+    </>
+  );
+}

@@ -162,6 +162,21 @@ describe("calibration sheet", () => {
     expect(fix.next.backRotate).toBe(0.35);
   });
 
+  it("carries the old offsets round by the correction's turn, not the shift with them (issue #325, item 3)", () => {
+    // A big turn with big offsets is where the order matters. Turning the old offsets and the new shift
+    // together, R(-a)·(o0 + t), leaves about 0.2 mm here; the right order re-prints to the fit's own 1 − cos bend.
+    for (const [set, error] of [
+      [{ backRotate: 2.5, backOffsetX: 5, backOffsetY: -4 }, { turn: -0.4, x: 0.8, y: -0.6 }],
+      [{ backRotate: 0, backOffsetX: 5, backOffsetY: 4 }, { turn: 2.5, x: 0.5, y: 0.5 }],
+      [{ backRotate: -2, backOffsetX: -5, backOffsetY: 4.5 }, { turn: -0.5, x: 0, y: 0 }],
+    ] as const) {
+      const s = hand(set);
+      const fix = readCalibration(s, readingsFor(s, error));
+      if (typeof fix === "string") throw new Error(fix);
+      for (const v of readingsFor(hand(fix.says), error)) expect(Math.abs(v)).toBeLessThan(0.02);
+    }
+  });
+
   it("fits one whole-page move by least squares, with its misfit", () => {
     const s = hand();
     const g = grid(s);

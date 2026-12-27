@@ -5,6 +5,7 @@ import {
   alphaBandWords,
   CARD_SIZES,
   cleanCalibrationLog,
+  cleanCutLog,
   cleanSettings,
   cutBorderProblem,
   cutSlotsFor,
@@ -46,6 +47,7 @@ import {
   upscaleFor,
   validCustomSilhouetteFromScm,
   type CalibrationRecord,
+  type CutRecord,
   type CardSize,
   type CutMat,
   type ImageOrder,
@@ -60,8 +62,9 @@ import { useMemo, useState, type ReactNode } from "react";
 import { HelpPopover } from "../components/HelpPopover";
 import { canLocalMacPreview, openPdf, saveFile } from "../download";
 import { CalibrationReader } from "./CalibrationReader";
+import { CutReader } from "./CutReader";
 import { ActionBar, Button, CheckRow, Details, ErrorText, Field, Segmented, StatusPill } from "../components/ui";
-import { addCalibration, defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, removeCalibration, skipCalibration, type Profile } from "./api";
+import { addCalibration, addCut, defaultsKey, deleteProfile, listProfiles, profilesKey, putProfile, removeCalibration, removeCut, skipCalibration, skipCut, type Profile } from "./api";
 import { matchingProfile, profileWords } from "./ExportDialog";
 import { FeedGuide } from "./FeedGuide";
 import { newLineId } from "./fill";
@@ -530,7 +533,7 @@ function CutMatAndFiles({ settings: s, set, project, slots }: { settings: PrintS
         <p className="small dim">
           {hasOffset
             ? `Cut files move the cut ${[s.cutShiftX && `${Math.abs(s.cutShiftX)} mm ${s.cutShiftX > 0 ? "left" : "right"}`, s.cutShiftY && `${Math.abs(s.cutShiftY)} mm ${s.cutShiftY > 0 ? "up" : "down"}`].filter(Boolean).join(" and ")} to cancel it. Re-testing with an updated cut file? Add any remaining shift to these numbers (don't replace them; R and D are plus, L and U minus), then download the cut file again.`
-            : "Enter where the Cut Test Sheet cut crossed each scale's red 0 (R and D are plus, L and U minus). Cut files shift back to cancel it."}
+            : "Read the cut sheet below to work these out, or enter where the Cut Test Sheet cut crossed each scale's red 0 (R and D are plus, L and U minus). Cut files shift back to cancel it."}
         </p>
         {hasOffset && (
           <ActionBar>
@@ -545,7 +548,42 @@ function CutMatAndFiles({ settings: s, set, project, slots }: { settings: PrintS
           </p>
         )}
       </fieldset>
+      {!g.problem && trims.length > 0 && !cutScanBlocked && <ProfileCutCheck settings={s} slots={slots} onApply={(next) => set((x) => ({ ...x, ...next }), "cutShift")} />}
     </div>
+  );
+}
+
+/**
+ * The cut test sheet's reader with the cut log of the profile this project uses (the one it last
+ * applied, else the default): the cutter's habits belong to the printer profile it cuts for, so the
+ * log is the profile's, written straight to it, never kept in the project.
+ */
+function ProfileCutCheck(props: Omit<Parameters<typeof CutReader>[0], "log" | "logPending" | "logBusy" | "onRecord" | "onSkip" | "onRemove">) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: profilesKey, queryFn: ({ signal }) => listProfiles(signal), staleTime: 60_000 });
+  const profiles = q.data?.profiles ?? [];
+  const profile = profiles.find((p) => p.id === props.settings.profileId) ?? profiles.find((p) => p.default) ?? null;
+  const saved = (p: Profile) => qc.setQueryData<{ profiles: Profile[]; max: number }>(profilesKey, (old) => old && { ...old, profiles: old.profiles.map((x) => (x.id === p.id ? p : x)) });
+  // Each change is to one sheet, by id, so none overwrites a sheet added meanwhile.
+  const add = useMutation({ mutationFn: (r: CutRecord) => addCut(profile!.id, r), onSuccess: saved });
+  const skip = useMutation({ mutationFn: ({ id, on }: { id: string; on: boolean }) => skipCut(profile!.id, id, on), onSuccess: saved });
+  const remove = useMutation({ mutationFn: (id: string) => removeCut(profile!.id, id), onSuccess: saved });
+  const error = q.error ?? add.error ?? skip.error ?? remove.error;
+  return (
+    <>
+      <CutReader
+        {...props}
+        log={q.data ? (profile ? { profile: profile.name, paper: profile.paper, records: cleanCutLog(profile.cut_log) } : null) : undefined}
+        // Loading, or failed to load (its error shows below): a sheet waits rather than going unlogged.
+        logPending={!q.data}
+        logBusy={add.isPending || skip.isPending || remove.isPending}
+        onRecord={(r) => add.mutateAsync(r)}
+        onSkip={(id, on) => skip.mutate({ id, on })}
+        onRemove={(id) => remove.mutate(id)}
+        newId={newProfileId}
+      />
+      {!!error && <ErrorText error={error} small />}
+    </>
   );
 }
 

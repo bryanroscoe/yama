@@ -492,6 +492,7 @@ fn isolation_cases(f: &Fixture) -> Vec<(&'static str, Value, ForOwner)> {
         ("save_print_profile", json!({"profile": f.profile, "notes": "Updated"}), Works),
         ("save_print_profile", json!({"copy_from": f.profile, "name": "Copied profile"}), Works),
         ("record_print_calibration", json!({"profile": f.profile, "sheet": {"date": "2026-12-14", "printed_with": {"backRotate": 0, "backOffsetX": 0, "backOffsetY": 0}, "says": {"backRotate": 0.3, "backOffsetX": 0, "backOffsetY": -1}, "spread": 0.1}}), Works),
+        ("record_cut_check", json!({"profile": f.profile, "sheet": {"date": "2026-12-27", "readings": {"1-left": 0.1, "1-top": -0.6}}}), Works),
         ("save_custom_card", json!({"id": f.custom_card, "name": "Renamed blade"}), Works),
         // It asks MPC Autofill: the owner's call is in print.rs's own tests, offline.
         ("make_print_project", json!({"deck": deck}), Unchecked),
@@ -785,8 +786,10 @@ fn descriptions_are_short_and_written_for_anyone() {
     // 2026, Bryan: finished proxy projects into the collection, unfinished ones filled out) about
     // 900, to about 34,600; save_print_profile (16 Dec 2026, Bryan: save per-paper printer profiles
     // over MCP) about 260, to about 34,860; set_print_project_art (17 Dec 2026, pick/replace card
-    // artwork on an in-progress print project) about 315, to about 35,175.
-    assert!(total <= 35_300, "the descriptions are {total} characters in all");
+    // artwork on an in-progress print project) about 315, to about 35,175; record_cut_check (27 Dec
+    // 2026, Bryan: "Then we should know by how much it's off on the cutter") about 250, to
+    // about 35,425.
+    assert!(total <= 35_500, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {

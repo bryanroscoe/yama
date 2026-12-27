@@ -324,6 +324,30 @@ describe("front-to-back rigid transform math", () => {
     }
   });
 
+  it("adds the front's shift after the new turn, so a big turn with big offsets still lands (issue #325, item 3)", () => {
+    // 2° saved plus 0.5° more lands exactly on a turn step, so only the offsets' 0.1 mm rounding is left.
+    const scm = scmSettings({ ...DEFAULT_SETTINGS, page: "letter", card: "standard", flip: "hand", backRotate: 2, backOffsetX: 5, backOffsetY: -4.5 });
+    const g = grid(scm);
+    const delta = { turn: -0.5, x: 1.5, y: 2 };
+    const { next } = backSettingsForFrontDelta(scm, g, delta);
+    expect(next.backRotate).toBe(2.5);
+    const [cx, cy] = [g.pageW / 2, g.pageH / 2];
+    const rot = (x: number, y: number, deg: number) => {
+      const t = (deg * Math.PI) / 180;
+      return { x: cx + (x - cx) * Math.cos(t) - (y - cy) * Math.sin(t), y: cy + (x - cx) * Math.sin(t) + (y - cy) * Math.cos(t) };
+    };
+    for (const fNom of [{ x: 15, y: 15 }, { x: g.pageW - 15, y: g.pageH - 15 }, { x: g.pageW - 15, y: 15 }, { x: cx, y: cy }]) {
+      const bNom = throughSheet(g, fNom);
+      const bCal = rot(bNom.x + scm.backOffsetX, bNom.y + scm.backOffsetY, scm.backRotate);
+      const bTarget = rot(bCal.x, bCal.y, -delta.turn);
+      bTarget.x += -delta.x;
+      bTarget.y += delta.y;
+      const bNew = rot(bNom.x + next.backOffsetX, bNom.y + next.backOffsetY, next.backRotate);
+      // Turning the old offsets with the shift, R(-dTurn)·(o0 + dt), misses by about 0.2 mm here.
+      expect(Math.hypot(bNew.x - bTarget.x, bNew.y - bTarget.y)).toBeLessThan(0.08);
+    }
+  });
+
   it("handles mirrorColumns = false (portrait hand-flip) with Y mirrored and turn reversed", () => {
     const port: PrintSettings = {
       ...DEFAULT_SETTINGS,

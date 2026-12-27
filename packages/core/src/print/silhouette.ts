@@ -107,8 +107,10 @@ export function cutTrims(trims: Rect[], s: Pick<PrintSettings, "cutShiftX" | "cu
 }
 
 /**
- * Silhouette Studio only cuts inside its cut border (the marks' inset from each page edge;
- * borderless SCM templates use an enlarged page). Returns a warning if any cut line crosses it.
+ * Silhouette Studio only cuts inside its cut border (the marks' inset from each page edge).
+ * Borderless SCM templates use a page 13 mm larger, so there the border falls at the borderless
+ * marks' own inset from the paper's edge (3.5 mm): a cut offset can still push a cut past it
+ * (issue #325, item 2). Returns a warning if any cut line crosses it.
  */
 export function cutBorderProblem(
   pageW: number,
@@ -116,8 +118,8 @@ export function cutBorderProblem(
   trims: Rect[],
   s: Pick<PrintSettings, "registration" | "registrationInset" | "scmBorderless">,
 ): string | null {
-  if (s.registration === "none" || (s.registration === "scm" && s.scmBorderless)) return null;
-  const inset = s.registration === "scm" ? SCM_INSET : s.registrationInset;
+  if (s.registration === "none") return null;
+  const inset = s.registration === "scm" ? (s.scmBorderless ? SCM_BORDERLESS_INSET : SCM_INSET) : s.registrationInset;
   const i = inset + 0.01;
   const out = trims.some((t) => t.x < i || t.y < i || t.x + t.w > pageW - i || t.y + t.h > pageH - i);
   return out

@@ -27,6 +27,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/print/profiles/{id}", axum::routing::put(put_route).delete(delete_route))
         .route("/api/print/profiles/{id}/calibration", axum::routing::post(add_calibration_route))
         .route("/api/print/profiles/{id}/calibration/{record}", axum::routing::put(skip_calibration_route).delete(remove_calibration_route))
+        .route("/api/print/profiles/{id}/cuts", axum::routing::post(add_cut_route))
+        .route("/api/print/profiles/{id}/cuts/{record}", axum::routing::put(skip_cut_route).delete(remove_cut_route))
 }
 
 #[derive(sqlx::FromRow)]
@@ -39,6 +41,7 @@ struct Row {
     notes: String,
     is_default: bool,
     calibration_log: String,
+    cut_log: String,
     created_at: String,
     updated_at: String,
 }
@@ -50,11 +53,12 @@ impl Row {
             "default": self.is_default, "created_at": self.created_at, "updated_at": self.updated_at,
             "settings": serde_json::from_str::<Value>(&self.settings).unwrap_or_else(|_| json!({})),
             "calibration_log": serde_json::from_str::<Value>(&self.calibration_log).unwrap_or_else(|_| json!([])),
+            "cut_log": serde_json::from_str::<Value>(&self.cut_log).unwrap_or_else(|_| json!([])),
         })
     }
 }
 
-const COLUMNS: &str = "id, name, settings, printer, paper, notes, is_default, calibration_log, created_at, updated_at";
+const COLUMNS: &str = "id, name, settings, printer, paper, notes, is_default, calibration_log, cut_log, created_at, updated_at";
 
 /// The account's profiles, the default first, then by name.
 pub async fn list(pool: &SqlitePool, owner: &str) -> AppResult<Vec<Value>> {
@@ -500,6 +504,231 @@ pub async fn change_calibration(pool: &SqlitePool, owner: &str, id: &str, record
     let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
     tx.commit().await?;
     Ok(row.to_json())
+}
+
+// ── the cut log: every cut test sheet cut for this profile, on whichever mat ──
+
+/// The mats a cut sheet may say it was cut on (packages/core studio3Writer.ts `CUT_MATS`).
+pub const CUT_MATS: [&str; 2] = ["sticky", "electrostatic"];
+/// Gauges one sheet may list: two along each edge, with room to spare.
+const GAUGES_MAX: usize = 64;
+
+/// Cut offset as a record holds it. A sheet's own reading may say more than the setting allows (±3 mm).
+fn cut_fit(v: Option<&Value>, what: &str) -> AppResult<Value> {
+    let o = v.and_then(Value::as_object).ok_or_else(|| bad(format!("{what}: an object with cutShiftX and cutShiftY")))?;
+    Ok(json!({
+        "cutShiftX": number(o.get("cutShiftX"), &format!("{what}.cutShiftX"), 100.0)?,
+        "cutShiftY": number(o.get("cutShiftY"), &format!("{what}.cutShiftY"), 100.0)?,
+    }))
+}
+
+/// A number that may be left out (then 0), else in range.
+fn number_or_zero(v: Option<&Value>, what: &str, limit: f64) -> AppResult<f64> {
+    match v {
+        None | Some(Value::Null) => Ok(0.0),
+        some => number(some, what, limit),
+    }
+}
+
+/// Whether a key names a scale on Yama's sheets: `<card>-<edge>`, like 1-top.
+fn is_scale_key(k: &str) -> bool {
+    k.split_once('-').is_some_and(|(card, edge)| (1..=3).contains(&card.len()) && card.bytes().all(|c| c.is_ascii_digit()) && ["top", "bottom", "left", "right"].contains(&edge))
+}
+
+/// One cut test sheet's record as stored (packages/core shared/cutFit.ts `CutRecord`). `says`
+/// and `spread` may be left out: then they are worked out from the readings as one shift of the
+/// whole cut (the average side and top-and-bottom readings), with no turn or stretch, so an
+/// assistant reading a photo needs nothing but the readings. Refuses anything malformed.
+pub fn clean_cut_record(v: &Value) -> AppResult<Value> {
+    let o = v.as_object().ok_or_else(|| bad("a cut record is an object"))?;
+    let date = o.get("date").and_then(Value::as_str).unwrap_or("");
+    let b = date.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' || !b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit()) {
+        return Err(bad("date: YYYY-MM-DD"));
+    }
+    let mat = o.get("mat").and_then(Value::as_str).filter(|m| CUT_MATS.contains(m)).ok_or_else(|| bad("mat: sticky or electrostatic, the mat it was cut on"))?;
+    let cut_with = cut_fit(o.get("cutWith"), "cutWith")?;
+    let mut readings = Map::new();
+    match o.get("readings") {
+        Some(Value::Object(r)) if r.len() <= READINGS_MAX => {
+            for (k, val) in r {
+                if !is_scale_key(k) {
+                    return Err(bad(format!("readings.{k}: Yama's scales are named <card>-<edge>, like 1-left")));
+                }
+                readings.insert(k.clone(), json!(number(Some(val), &format!("readings.{k}"), 100.0)?));
+            }
+        }
+        _ => return Err(bad(format!("readings: an object of at most {READINGS_MAX} scale readings, like {{\"1-left\": 0.3}}"))),
+    }
+    // A card's sides read R or L (across), its top and bottom D or U (down).
+    let across: Vec<f64> = readings.iter().filter(|(k, _)| k.ends_with("-left") || k.ends_with("-right")).filter_map(|(_, v)| v.as_f64()).collect();
+    let down: Vec<f64> = readings.iter().filter(|(k, _)| k.ends_with("-top") || k.ends_with("-bottom")).filter_map(|(_, v)| v.as_f64()).collect();
+    let says = match o.get("says") {
+        None | Some(Value::Null) => {
+            if across.is_empty() || down.is_empty() {
+                return Err(bad("readings: at least one on a card's side (left or right) and one on its top or bottom, to say where the cut landed"));
+            }
+            let mean = |xs: &[f64]| xs.iter().sum::<f64>() / xs.len() as f64;
+            json!({"cutShiftX": cut_with["cutShiftX"].as_f64().unwrap_or(0.0) + mean(&across), "cutShiftY": cut_with["cutShiftY"].as_f64().unwrap_or(0.0) + mean(&down)})
+        }
+        some => cut_fit(some, "says")?,
+    };
+    let spread = match o.get("spread") {
+        None | Some(Value::Null) => {
+            let shift = |xs: &[f64]| if xs.is_empty() { 0.0 } else { xs.iter().sum::<f64>() / xs.len() as f64 };
+            let (sx, sy) = (shift(&across), shift(&down));
+            let misses: Vec<f64> = across.iter().map(|v| v - sx).chain(down.iter().map(|v| v - sy)).collect();
+            if misses.is_empty() { 0.0 } else { (misses.iter().map(|m| m * m).sum::<f64>() / misses.len() as f64).sqrt() }
+        }
+        some => {
+            let spread = number(some, "spread", 100.0)?;
+            if spread < 0.0 {
+                return Err(bad("spread: a number from 0 to 100"));
+            }
+            spread
+        }
+    };
+    let mut out = json!({
+        "date": date, "mat": mat, "cutWith": cut_with, "readings": readings, "says": says,
+        "turn": number_or_zero(o.get("turn"), "turn", 10.0)?,
+        "stretchX": number_or_zero(o.get("stretchX"), "stretchX", 10.0)?,
+        "stretchY": number_or_zero(o.get("stretchY"), "stretchY", 10.0)?,
+        "spread": spread,
+    });
+    match o.get("gauges") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(g)) if g.len() <= GAUGES_MAX => {
+            let mut gauges = Map::new();
+            for (k, val) in g {
+                if !(1..=2).contains(&k.len()) || !k.bytes().all(|c| c.is_ascii_uppercase()) {
+                    return Err(bad(format!("gauges.{k}: the cut test sheet letters its paper gauges A, B, C ...")));
+                }
+                gauges.insert(k.clone(), json!(number(Some(val), &format!("gauges.{k}"), 100.0)?));
+            }
+            if !gauges.is_empty() {
+                out["gauges"] = Value::Object(gauges);
+            }
+        }
+        Some(_) => return Err(bad(format!("gauges: an object of at most {GAUGES_MAX} gauge readings, like {{\"A\": 4.2}}"))),
+    }
+    match o.get("id") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(id)) if is_record_id(id) => out["id"] = json!(id),
+        Some(_) => return Err(bad("id: 1 to 64 letters, digits, - or _")),
+    }
+    match o.get("skip") {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => {}
+        Some(Value::Bool(true)) => out["skip"] = json!(true),
+        Some(_) => return Err(bad("skip: true or false")),
+    }
+    if let Some(paper) = o.get("paper").filter(|p| !p.is_null()) {
+        let paper = paper.as_str().ok_or_else(|| bad("paper: text"))?;
+        let paper: String = paper.chars().filter(|c| !c.is_control()).take(CALIBRATION_PAPER_MAX).collect();
+        if !paper.trim().is_empty() {
+            out["paper"] = json!(paper.trim());
+        }
+    }
+    if let Some(note) = o.get("note").filter(|n| !n.is_null()) {
+        let note = note.as_str().ok_or_else(|| bad("note: text"))?;
+        let note: String = note.chars().filter(|c| *c == '\n' || !c.is_control()).take(CALIBRATION_NOTE_MAX).collect();
+        if !note.trim().is_empty() {
+            out["note"] = json!(note.trim());
+        }
+    }
+    Ok(out)
+}
+
+/// The Cut offset to set with a sheet, checked as the settings are (±3 mm).
+pub fn clean_cut_shift(v: &Value) -> AppResult<Value> {
+    let o = v.as_object().ok_or_else(|| bad("shift: an object with cutShiftX and cutShiftY"))?;
+    Ok(json!({
+        "cutShiftX": number(o.get("cutShiftX"), "shift.cutShiftX", 3.0)?,
+        "cutShiftY": number(o.get("cutShiftY"), "shift.cutShiftY", 3.0)?,
+    }))
+}
+
+/// Adds a cut sheet to a profile's cut log (once: a record whose id is already there is left as it
+/// is) and sets the Cut offset `shift` picks from the log with the sheet in it and the settings, if
+/// any, in one transaction. Returns the profile, whether the sheet was new and the settings before.
+pub async fn add_cut(pool: &SqlitePool, owner: &str, id: &str, record: &Value, shift: impl FnOnce(&[Value], &Value) -> AppResult<Option<Value>>) -> AppResult<(Value, bool, Value)> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let found: Option<(String, String)> = sqlx::query_as("SELECT cut_log, settings FROM print_profiles WHERE id = ? AND owner_id = ?").bind(id).bind(owner).fetch_optional(&mut *tx).await?;
+    let (log, settings) = found.ok_or(AppError::NotFound("print profile"))?;
+    let mut log: Vec<Value> = serde_json::from_str(&log).unwrap_or_default();
+    let added = !record["id"].as_str().is_some_and(|rid| log.iter().any(|r| r["id"].as_str() == Some(rid)));
+    if added {
+        log.push(record.clone());
+        keep_newest(&mut log);
+    }
+    let mut settings: Value = serde_json::from_str(&settings).unwrap_or_else(|_| json!({}));
+    let before = settings.clone();
+    if let (Some(shift), Some(o)) = (shift(&log, &before)?, settings.as_object_mut()) {
+        for k in ["cutShiftX", "cutShiftY"] {
+            o.insert(k.into(), shift[k].clone());
+        }
+    }
+    sqlx::query("UPDATE print_profiles SET cut_log = ?, settings = ?, updated_at = ? WHERE id = ? AND owner_id = ?")
+        .bind(Value::Array(log).to_string())
+        .bind(settings.to_string())
+        .bind(now())
+        .bind(id)
+        .bind(owner)
+        .execute(&mut *tx)
+        .await?;
+    let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
+    Ok((row.to_json(), added, before))
+}
+
+/// Leaves one cut sheet out of the average (or puts it back), or takes it away, by its id.
+pub async fn change_cut(pool: &SqlitePool, owner: &str, id: &str, record: &str, skip: Option<bool>) -> AppResult<Value> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let found: Option<(String,)> = sqlx::query_as("SELECT cut_log FROM print_profiles WHERE id = ? AND owner_id = ?").bind(id).bind(owner).fetch_optional(&mut *tx).await?;
+    let (log,) = found.ok_or(AppError::NotFound("print profile"))?;
+    let mut log: Vec<Value> = serde_json::from_str(&log).unwrap_or_default();
+    let at = log.iter().position(|r| r["id"].as_str() == Some(record)).ok_or(AppError::NotFound("cut sheet"))?;
+    match skip {
+        Some(true) => log[at]["skip"] = json!(true),
+        Some(false) => {
+            if let Some(o) = log[at].as_object_mut() {
+                o.remove("skip");
+            }
+        }
+        None => {
+            log.remove(at);
+        }
+    }
+    sqlx::query("UPDATE print_profiles SET cut_log = ?, updated_at = ? WHERE id = ? AND owner_id = ?")
+        .bind(Value::Array(log).to_string())
+        .bind(now())
+        .bind(id)
+        .bind(owner)
+        .execute(&mut *tx)
+        .await?;
+    let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(row.to_json())
+}
+
+async fn add_cut_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(body): Json<Value>) -> AppResult<Json<Value>> {
+    st.limits.print_saves.check_user(&user)?;
+    let mut record = clean_cut_record(body.get("record").ok_or_else(|| bad("record: the cut sheet to add"))?)?;
+    if record.get("id").is_none() {
+        record["id"] = json!(uuid::Uuid::new_v4().simple().to_string());
+    }
+    let shift = body.get("shift").filter(|b| !b.is_null()).map(clean_cut_shift).transpose()?;
+    Ok(Json(add_cut(&st.pool, &user.id, &id, &record, |_, _| Ok(shift)).await?.0))
+}
+
+async fn skip_cut_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path((id, record)): Path<(String, String)>, Json(body): Json<Value>) -> AppResult<Json<Value>> {
+    st.limits.print_saves.check_user(&user)?;
+    let skip = body.get("skip").and_then(Value::as_bool).ok_or_else(|| bad("skip: true or false"))?;
+    Ok(Json(change_cut(&st.pool, &user.id, &id, &record, Some(skip)).await?))
+}
+
+async fn remove_cut_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path((id, record)): Path<(String, String)>) -> AppResult<Json<Value>> {
+    st.limits.print_saves.check_user(&user)?;
+    Ok(Json(change_cut(&st.pool, &user.id, &id, &record, None).await?))
 }
 
 async fn add_calibration_route(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(body): Json<Value>) -> AppResult<Json<Value>> {

@@ -1,0 +1,205 @@
+import { describe, expect, it } from "vitest";
+import {
+  CUT_BEND,
+  cleanCutLog,
+  cutRecordFits,
+  cutScaleKey,
+  cutSummary,
+  cutTestGauges,
+  cutTestPages,
+  cutTestRecord,
+  cutTestScales,
+  DEFAULT_SETTINGS,
+  fitCut,
+  grid,
+  PAPER_GAP,
+  readCutTest,
+  readCutTestGauges,
+  readPaperGauges,
+  scmSettings,
+  type CutRecord,
+  type CutTestScale,
+  type PdfOp,
+  type PrintSettings,
+} from "./index";
+
+// Bryan's Thin glossy layout: SCM Letter landscape, 4 × 2, hand-flipped, Electrostatic mat.
+const hellsing: PrintSettings = scmSettings({ ...DEFAULT_SETTINGS, registration: "scm", landscape: true, flip: "hand", cutMat: "electrostatic", cutShiftY: -0.6 });
+
+/** What a cut moved (tx, ty), turned `deg` clockwise about the page's middle and stretched (kx, ky, fractions) reads on each scale. */
+function cutReads(s: PrintSettings, scales: CutTestScale[], t: { x: number; y: number }, deg = 0, k = { x: 0, y: 0 }) {
+  const g = grid(s);
+  const a = (deg * Math.PI) / 180;
+  return scales.map((sc) => {
+    const [rx, ry] = [sc.at.x - g.pageW / 2, sc.at.y - g.pageH / 2];
+    return sc.reads === "x" ? t.x - a * ry + k.x * rx : t.y + a * rx + k.y * ry;
+  });
+}
+
+describe("the cut test sheet's scales", () => {
+  it("puts four numbered scales on every card, each where the sheet draws its red 0", () => {
+    const scales = cutTestScales(hellsing);
+    const g = grid(hellsing);
+    expect(scales).toHaveLength(g.perPage * 4);
+    expect(new Set(scales.map(cutScaleKey)).size).toBe(scales.length);
+    expect(scales.slice(0, 4).map(cutScaleKey)).toEqual(["1-top", "1-bottom", "1-left", "1-right"]);
+    const [page] = cutTestPages(hellsing, undefined, "2026-12-27");
+    const reds = page!.ops.filter((o): o is Extract<PdfOp, { op: "line" }> => o.op === "line" && o.color[0] > 0.8 && o.color[1] < 0.2);
+    const mm = (v: number) => (v * 25.4) / 72;
+    for (const k of scales) {
+      const drawn = reds.some((l) =>
+        k.reads === "x"
+          ? Math.abs(mm(l.x1) - k.at.x) < 1e-6 && Math.abs(mm(l.x2) - k.at.x) < 1e-6 && Math.abs(g.pageH - (mm(l.y1) + mm(l.y2)) / 2 - k.at.y) < 1e-6
+          : Math.abs(g.pageH - mm(l.y1) - k.at.y) < 1e-6 && Math.abs((mm(l.x1) + mm(l.x2)) / 2 - k.at.x) < 1e-6,
+      );
+      expect(drawn, cutScaleKey(k)).toBe(true);
+    }
+    // Each card's number, in grey, and the lettered paper gauges.
+    const texts = page!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text");
+    for (let n = 1; n <= g.perPage; n++) expect(texts.some((t) => t.text === String(n) && t.size > 6)).toBe(true);
+    const gauges = cutTestGauges(hellsing);
+    expect(gauges.length).toBeGreaterThanOrEqual(4);
+    expect(gauges.map((x) => x.label)).toEqual(gauges.map((_, i) => String.fromCharCode(65 + i)));
+    for (const x of gauges) expect(texts.some((t) => t.text === x.label && t.size === 6)).toBe(true);
+  });
+
+  it("numbers only the cards the sheet cuts, and keeps the gauges off the cards and marks", () => {
+    const scales = cutTestScales(hellsing, [2, 5]);
+    expect([...new Set(scales.map((k) => `${k.card}:${k.slot}`))]).toEqual(["1:2", "2:5"]);
+    const plain: PrintSettings = { ...DEFAULT_SETTINGS, registration: "silhouette" };
+    // A tight Letter 3 × 3 has no room at the top and bottom, but its sides take gauges.
+    const gauges = cutTestGauges(plain);
+    expect(gauges.length).toBeGreaterThan(0);
+    expect(gauges.every((x) => x.edge === "left" || x.edge === "right")).toBe(true);
+  });
+});
+
+describe("reading a cut", () => {
+  const scales = cutTestScales(hellsing);
+
+  it("reads a plain shift as the Cut offset to add, with nothing an offset can't cancel", () => {
+    const fit = readCutTest(hellsing, cutReads(hellsing, scales, { x: 0.3, y: -0.05 }), scales);
+    if (typeof fit === "string") throw new Error(fit);
+    expect(fit.model).toBe("full");
+    expect(fit.shift.x).toBeCloseTo(0.3, 9);
+    expect(fit.shift.y).toBeCloseTo(-0.05, 9);
+    expect(fit.turn).toBeCloseTo(0, 9);
+    expect(fit.bend).toBeCloseTo(0, 9);
+    expect(fit.spread).toBeCloseTo(0, 9);
+    // Added to the offset the sheet was cut with (−0.6 down already in its file).
+    expect(fit.next).toEqual({ cutShiftX: 0.3, cutShiftY: -0.65 });
+    expect(fit.says.cutShiftY).toBeCloseTo(-0.65, 9);
+  });
+
+  it("tells a turn and a stretch from a shift", () => {
+    const turned = readCutTest(hellsing, cutReads(hellsing, scales, { x: 0, y: 0 }, 0.25), scales);
+    if (typeof turned === "string") throw new Error(turned);
+    expect(turned.turn).toBeCloseTo(0.25, 6);
+    expect(turned.bend).toBeGreaterThan(CUT_BEND);
+    expect(Math.hypot(turned.shift.x, turned.shift.y)).toBeLessThan(0.01);
+    const stretched = readCutTest(hellsing, cutReads(hellsing, scales, { x: 0.1, y: 0 }, 0, { x: 0.004, y: -0.003 }), scales);
+    if (typeof stretched === "string") throw new Error(stretched);
+    expect(stretched.stretch.x).toBeCloseTo(0.4, 6);
+    expect(stretched.stretch.y).toBeCloseTo(-0.3, 6);
+    expect(stretched.turn).toBeCloseTo(0, 6);
+    // What's left after the offset is the stretch's, not a misread.
+    expect(stretched.spread).toBeCloseTo(0, 6);
+    expect(stretched.left).toBeGreaterThan(0.1);
+  });
+
+  it("points at a misread and falls back when the readings can't pin a turn down", () => {
+    const reads: (number | null)[] = cutReads(hellsing, scales, { x: 0.2, y: 0.2 });
+    reads[5] = -0.8; // an L typed for an R
+    const fit = readCutTest(hellsing, reads, scales);
+    if (typeof fit === "string") throw new Error(fit);
+    expect(fit.worst.index).toBe(5);
+    // Two readings: a shift alone, unchecked.
+    const two = scales.map((k, i) => (i === 0 || i === 2 ? 0.4 : null));
+    const shift = readCutTest(hellsing, two, scales);
+    if (typeof shift === "string") throw new Error(shift);
+    expect(shift.model).toBe("shift");
+    expect(shift.checked).toBe(false);
+    expect(shift.next).toEqual({ cutShiftX: 0.4, cutShiftY: -0.2 });
+    // Only side readings can't say where the cut landed down.
+    expect(typeof readCutTest(hellsing, scales.map((k) => (k.reads === "x" ? 0.1 : null)), scales)).toBe("string");
+  });
+
+  it("holds the offset to what the setting allows", () => {
+    const fit = fitCut({ cutShiftX: 2.9, cutShiftY: 0 }, { w: 279.4, h: 215.9 }, scales, cutReads(hellsing, scales, { x: 0.5, y: 0 }));
+    if (typeof fit === "string") throw new Error(fit);
+    expect(fit.clamped).toBe(true);
+    expect(fit.next.cutShiftX).toBe(3);
+    expect(fit.says.cutShiftX).toBeCloseTo(3.4, 9);
+  });
+});
+
+describe("the paper gauges", () => {
+  it("read where the print sits on the paper, its size and its turn", () => {
+    const g = grid(hellsing);
+    const gauges = cutTestGauges(hellsing);
+    // A print 0.5 mm right, 0.3 mm up and 1% too big: every line 1% further from the middle.
+    const reads = gauges.map((x) => {
+      const p = { x: (x.at.x - g.pageW / 2) * 1.01 + g.pageW / 2 + 0.5, y: (x.at.y - g.pageH / 2) * 1.01 + g.pageH / 2 - 0.3 };
+      return x.edge === "left" ? p.x : x.edge === "right" ? g.pageW - p.x : x.edge === "top" ? p.y : g.pageH - p.y;
+    });
+    const read = readCutTestGauges(hellsing, gauges, reads)!;
+    const sides = gauges.some((x) => x.edge === "left") && gauges.some((x) => x.edge === "right");
+    const ends = gauges.some((x) => x.edge === "top") && gauges.some((x) => x.edge === "bottom");
+    expect(sides || ends).toBe(true);
+    if (sides) {
+      expect(read.x).toBeCloseTo(0.5, 9);
+      expect(read.scaleX).toBeCloseTo(1, 9);
+    }
+    if (ends) {
+      expect(read.y).toBeCloseTo(-0.3, 9);
+      expect(read.scaleY).toBeCloseTo(1, 9);
+    }
+    // Turned: the top edge's right-hand gauge reads more, the left side's lower gauge less.
+    const turned = readPaperGauges(
+      { w: 279.4, h: 215.9 },
+      PAPER_GAP,
+      [
+        { edge: "top", along: 40 },
+        { edge: "top", along: 240 },
+      ],
+      [4, 4 + 200 * Math.tan((0.3 * Math.PI) / 180)],
+    )!;
+    expect(turned.turn).toBeCloseTo(0.3, 9);
+    expect(turned.x).toBeNull();
+    expect(readPaperGauges({ w: 279.4, h: 215.9 }, PAPER_GAP, [{ edge: "left", along: 50 }], [null])).toBeNull();
+  });
+});
+
+describe("the cut log", () => {
+  const scales = cutTestScales(hellsing);
+  const record = (id: string, shift: { x: number; y: number }, mat: PrintSettings["cutMat"] = "electrostatic"): CutRecord => {
+    const s = { ...hellsing, cutMat: mat };
+    const fit = readCutTest(s, cutReads(s, scales, shift), scales);
+    if (typeof fit === "string") throw new Error(fit);
+    return cutTestRecord(s, scales, cutReads(s, scales, shift), fit, "2026-12-27", id, { paper: " Plain paper ", gauges: { A: 4.1 } });
+  };
+
+  it("keeps what a sheet said, by mat, and averages only that mat's sheets", () => {
+    const a = record("a", { x: 0.1, y: 0 });
+    expect(a.mat).toBe("electrostatic");
+    expect(a.cutWith).toEqual({ cutShiftX: 0, cutShiftY: -0.6 });
+    expect(a.readings["1-left"]).toBeCloseTo(0.1, 9);
+    expect(a.paper).toBe("Plain paper");
+    expect(cutRecordFits(a)).toBe(true);
+    const log = cleanCutLog(JSON.parse(JSON.stringify([a, record("b", { x: 0.3, y: -0.1 }), record("c", { x: 2, y: 2 }, "sticky"), { date: "nope" }])));
+    expect(log).toHaveLength(3);
+    expect(log[0]).toEqual(a);
+    const summary = cutSummary(log, "electrostatic")!;
+    expect(summary.sheets).toBe(2);
+    expect(summary.average).toEqual({ cutShiftX: 0.2, cutShiftY: -0.65 });
+    expect(summary.agree).toBe(true);
+    expect(cutSummary(log, "sticky")!.average).toEqual({ cutShiftX: 2, cutShiftY: 1.4 });
+    expect(cutSummary([{ ...a, skip: true }], "electrostatic")).toBeNull();
+  });
+
+  it("keeps a misread sheet out", () => {
+    const far = { ...record("d", { x: 0, y: 0 }), readings: { "1-left": 4 } };
+    expect(cutRecordFits(far)).toBe(false);
+    expect(cutRecordFits({ ...record("e", { x: 0, y: 0 }), turn: 5 })).toBe(false);
+  });
+});

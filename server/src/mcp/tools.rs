@@ -666,6 +666,49 @@ pub(super) const TOOLS: &[Tool] = &[
         needs: Needs::Nothing,
     },
     Tool {
+        name: "record_cut_check",
+        aliases: &[],
+        title: "Add a cut test sheet to a print profile",
+        description: "Add a cut test sheet they cut and read (where the cut crossed each card's scales) to a print profile's cut log \
+                      (default: their default profile); optionally set its Cut offset to the log's average. Saves directly.",
+        schema: || {
+            let shift = |what: &str| json!({"type":"object","description":what,"properties":{
+                "cutShiftX":{"type":"number","description":"mm, plus is the cut landed right."},
+                "cutShiftY":{"type":"number","description":"mm, plus is the cut landed down."}
+            },"required":["cutShiftX","cutShiftY"],"additionalProperties":false});
+            json!({"type":"object","properties":{
+                "profile":{"type":"string","maxLength":200,"description":"Optional: the profile's id or name. Default: their default profile."},
+                "sheet":{"type":"object","properties":{
+                    "date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$","description":"The day it was cut."},
+                    "readings":{"type":"object","description":"Where the cut crossed each scale, mm (plus is R or D), by <card>-<edge> as the sheet numbers its cards, like 1-left. Sides read R/L, top and bottom D/U.","additionalProperties":{"type":"number"}},
+                    "mat":{"type":"string","enum":["sticky","electrostatic"],"description":"Optional: the mat it was cut on. Default: the profile's."},
+                    "cut_with":shift("Optional: the Cut offset its cut file had. Default: the profile's."),
+                    "says":shift("Optional: the Cut offset it says is right, unrounded. Default: cut_with plus the average readings."),
+                    "spread":{"type":"number","minimum":0,"description":"Optional: how far its readings miss the fit (RMS, mm)."},
+                    "turn":{"type":"number","minimum":-10,"maximum":10,"description":"Optional: the cut's turn against the print, degrees clockwise."},
+                    "stretch_x":{"type":"number","minimum":-10,"maximum":10,"description":"Optional: mm per 100 mm the cut is longer across."},
+                    "stretch_y":{"type":"number","minimum":-10,"maximum":10,"description":"Optional: mm per 100 mm the cut is longer down."},
+                    "gauges":{"type":"object","description":"Optional: its lettered paper gauges read before cutting, mm from the paper's edge, like {\"A\": 4.2}.","additionalProperties":{"type":"number"}},
+                    "paper":{"type":"string","maxLength":120},
+                    "note":{"type":"string","maxLength":500},
+                    "skip":{"type":"boolean","description":"Optional: leave it out of the average (moved on the mat or misread)."}
+                },"required":["date","readings"],"additionalProperties":false},
+                "use_average":{"type":"boolean","description":"Optional: then set the Cut offset to the average of sheets cut on the profile's mat."},
+                "set_cut_shift":shift("Optional: instead, the Cut offset to set (±3 mm)."),
+                "op_id":{"type":"string","minLength":8,"maxLength":64,"pattern":"^[A-Za-z0-9_-]+$","description":"Optional: your own id for the sheet, so a retry adds it once."}
+            },"required":["sheet"],"additionalProperties":false})
+        },
+        kind: Kind::Write { destroys: false },
+        offer: Offer::Everyone,
+        search: false,
+        handler: run!(super::print::record_cut),
+        stages: None,
+        output: None,
+        untrusted: Some("profile, printer and paper names and cut notes they typed"),
+        renamed: &[],
+        needs: Needs::Nothing,
+    },
+    Tool {
         name: "list_custom_cards",
         aliases: &[],
         title: "Their custom proxy cards",

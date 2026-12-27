@@ -42,4 +42,15 @@ describe("DXF R12 cut template and cut placement", () => {
     // Borderless SCM uses an enlarged Studio page, so no 10 mm border error.
     expect(cutBorderProblem(pageW, pageH, shifted, { ...s, scmBorderless: true })).toBeNull();
   });
+
+  it("flags a cut offset that pushes a borderless sheet's cut past its 3.5 mm border (issue #325, item 2)", () => {
+    const s = scmSettings({ ...DEFAULT_SETTINGS, page: "letter", pageW: PAGE_SIZES.letter.w, pageH: PAGE_SIZES.letter.h, scmBorderless: true });
+    const { pageW, pageH, trims } = sheetTrims(s);
+    expect(cutBorderProblem(pageW, pageH, trims, s)).toBeNull();
+    const top = Math.min(...trims.map((t) => t.y));
+    // A cut that landed 3 mm down moves the cut file's lines 3 mm up, past the border.
+    const shifted = cutTrims(trims, { cutShiftX: 0, cutShiftY: 3 });
+    expect(top - 3).toBeLessThan(3.5);
+    expect(cutBorderProblem(pageW, pageH, shifted, s)).toMatch(/cut border \(3.5 mm/);
+  });
 });

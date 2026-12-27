@@ -1017,3 +1017,68 @@ async fn keeps_reprint_marks_privately_and_counts_them_in_list() {
         assert!(c.get("reprints").is_none(), "shared project leaked reprints: {c}");
     }
 }
+
+#[tokio::test]
+async fn keeps_a_cut_log_on_the_profile_by_mat() {
+    let (app, pool) = testutil::app().await;
+    let (_, token) = testutil::user(&pool, "cuts@example.com").await;
+    let (_, other) = testutil::user(&pool, "cuts-other@example.com").await;
+    let (_, made) = profile_req(&app, &token, "profile-cameo-1", json!({"name": "Cameo", "settings": {"page": "letter", "cutMat": "electrostatic"}, "default": true})).await;
+    assert_eq!(made["cut_log"], json!([]));
+    let sheet = |id: &str| {
+        json!({"id": id, "date": "2026-12-27", "mat": "electrostatic", "cutWith": {"cutShiftX": 0, "cutShiftY": -0.6},
+               "readings": {"1-left": 0.1, "1-top": -0.05}, "says": {"cutShiftX": 0.1, "cutShiftY": -0.65}, "turn": 0.02, "stretchX": 0.1, "stretchY": -0.05, "spread": 0.06,
+               "gauges": {"A": 4.1}, "paper": "Plain paper"})
+    };
+    let add = |body: Value| testutil::send(&app, Method::POST, "/api/print/profiles/profile-cameo-1/cuts", Some(&token), Some(body));
+    let (s, p) = add(json!({"record": sheet("cut-1")})).await;
+    assert_eq!(s, StatusCode::OK, "{p}");
+    assert_eq!(p["cut_log"][0]["says"]["cutShiftY"], -0.65);
+    assert_eq!(p["cut_log"][0]["gauges"], json!({"A": 4.1}));
+    assert_eq!(p["settings"], json!({"page": "letter", "cutMat": "electrostatic"}), "a sheet alone leaves the offset as it is");
+    // A retry stays one sheet; with shift, the offset is set too; the calibration log is untouched.
+    add(json!({"record": sheet("cut-1")})).await;
+    let (_, p) = add(json!({"record": sheet("cut-2"), "shift": {"cutShiftX": 0.1, "cutShiftY": -0.65}})).await;
+    assert_eq!(p["cut_log"].as_array().unwrap().len(), 2);
+    assert_eq!((p["settings"]["cutShiftX"].as_f64(), p["settings"]["cutShiftY"].as_f64()), (Some(0.1), Some(-0.65)));
+    assert_eq!(p["calibration_log"], json!([]));
+    // Saving the profile's settings keeps its cut log.
+    profile_req(&app, &token, "profile-cameo-1", json!({"name": "Cameo", "settings": {"page": "letter"}, "default": true})).await;
+    let (_, list) = testutil::send(&app, Method::GET, "/api/print/profiles", Some(&token), None).await;
+    assert_eq!(list["profiles"][0]["cut_log"].as_array().unwrap().len(), 2);
+    // Readings alone: says and spread are worked out as one shift.
+    let worked = crate::print::profiles::clean_cut_record(&json!({"date": "2026-12-27", "mat": "sticky", "cutWith": {"cutShiftX": 0.5, "cutShiftY": 0}, "readings": {"1-left": 0.2, "1-right": 0.4, "2-top": -0.3}})).unwrap();
+    assert!((worked["says"]["cutShiftX"].as_f64().unwrap() - 0.8).abs() < 1e-9 && (worked["says"]["cutShiftY"].as_f64().unwrap() + 0.3).abs() < 1e-9, "{worked}");
+    assert!((worked["spread"].as_f64().unwrap() - (0.02f64 / 3.0).sqrt()).abs() < 1e-9, "{worked}");
+    assert_eq!((worked["turn"].as_f64(), worked["stretchX"].as_f64()), (Some(0.0), Some(0.0)));
+    // Skip, put back, remove; an unknown sheet not found.
+    let cut_url = |r: &str| format!("/api/print/profiles/profile-cameo-1/cuts/{r}");
+    let (_, p) = testutil::send(&app, Method::PUT, &cut_url("cut-1"), Some(&token), Some(json!({"skip": true}))).await;
+    assert_eq!(p["cut_log"][0]["skip"], true);
+    let (_, p) = testutil::send(&app, Method::PUT, &cut_url("cut-1"), Some(&token), Some(json!({"skip": false}))).await;
+    assert!(p["cut_log"][0].get("skip").is_none(), "{p}");
+    let (_, p) = testutil::send(&app, Method::DELETE, &cut_url("cut-2"), Some(&token), None).await;
+    assert_eq!(p["cut_log"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect::<Vec<_>>(), ["cut-1"]);
+    let (s, _) = testutil::send(&app, Method::DELETE, &cut_url("cut-9"), Some(&token), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // Malformed sheets are refused.
+    let mut no_mat = sheet("cut-3");
+    no_mat["mat"] = json!("cork");
+    let mut far = sheet("cut-3");
+    far["turn"] = json!(45);
+    let mut bad_key = sheet("cut-3");
+    bad_key["readings"] = json!({"top-1": 0.1});
+    let mut bad_gauge = sheet("cut-3");
+    bad_gauge["gauges"] = json!({"a": 4.0});
+    for bad in [json!({"record": no_mat}), json!({"record": far}), json!({"record": bad_key}), json!({"record": bad_gauge}), json!({"record": sheet("cut-3"), "shift": {"cutShiftX": 3.5, "cutShiftY": 0}})] {
+        let (s, said) = add(bad).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{said}");
+    }
+    // Someone else's profile is not found.
+    let (s, _) = testutil::send(&app, Method::POST, "/api/print/profiles/profile-cameo-1/cuts", Some(&other), Some(json!({"record": sheet("cut-4")}))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = testutil::send(&app, Method::PUT, &cut_url("cut-1"), Some(&other), Some(json!({"skip": true}))).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = testutil::send(&app, Method::DELETE, &cut_url("cut-1"), Some(&other), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

@@ -1539,6 +1539,7 @@ fn profile_words(p: &Value, full: bool) -> String {
     let log: Vec<Value> = p["calibration_log"].as_array().cloned().unwrap_or_default();
     if log.is_empty() {
         out.push_str(" Calibration log: empty.\n");
+        out.push_str(&cut_log_words(p, full));
         return out;
     }
     let _ = write!(out, " Calibration log: {} {}", log.len(), if log.len() == 1 { "sheet" } else { "sheets" });
@@ -1594,6 +1595,96 @@ fn profile_words(p: &Value, full: bool) -> String {
             out.push('\n');
         }
     }
+    out.push_str(&cut_log_words(p, full));
+    out
+}
+
+const CUT_KEYS: [&str; 2] = ["cutShiftX", "cutShiftY"];
+
+fn mat_words(mat: &str) -> &'static str {
+    if mat == "electrostatic" { "Electrostatic mat" } else { "Standard mat" }
+}
+
+fn offset_words(f: &Value) -> String {
+    let n = |k: &str| f[k].as_f64().unwrap_or(0.0);
+    format!("right {} mm, down {} mm", signed(n("cutShiftX"), 2), signed(n("cutShiftY"), 2))
+}
+
+/// What a cut log's sheets cut on `mat` say together (core `cutSummary`): sheets used, their
+/// average Cut offset (rounded to 0.05 mm, held to ±3), their range, whether they agree (within
+/// 0.3 mm), and their average turn and stretch.
+fn cut_summary(log: &[Value], mat: &str) -> Option<(usize, [f64; 2], [f64; 2], bool, [f64; 3])> {
+    let used: Vec<&Value> = log.iter().filter(|r| r["skip"] != true && r["mat"].as_str() == Some(mat)).collect();
+    if used.is_empty() {
+        return None;
+    }
+    let mut average = [0.0; 2];
+    let mut range = [0.0; 2];
+    for (i, k) in CUT_KEYS.iter().enumerate() {
+        let vals: Vec<f64> = used.iter().map(|r| r["says"][k].as_f64().unwrap_or(0.0)).collect();
+        average[i] = round_to(vals.iter().sum::<f64>() / vals.len() as f64, 0.05).clamp(-3.0, 3.0);
+        range[i] = vals.iter().cloned().fold(f64::MIN, f64::max) - vals.iter().cloned().fold(f64::MAX, f64::min);
+    }
+    let mean = |k: &str| used.iter().map(|r| r[k].as_f64().unwrap_or(0.0)).sum::<f64>() / used.len() as f64;
+    let agree = range[0] <= 0.3 + 1e-9 && range[1] <= 0.3 + 1e-9;
+    Some((used.len(), average, range, agree, [mean("turn"), mean("stretchX"), mean("stretchY")]))
+}
+
+/// A profile's cut log, in words: one line, then (with `full`) a line per sheet.
+fn cut_log_words(p: &Value, full: bool) -> String {
+    let log: Vec<Value> = p["cut_log"].as_array().cloned().unwrap_or_default();
+    if log.is_empty() {
+        return "  Cut log: empty.\n".into();
+    }
+    let mut out = format!("  Cut log: {} {}", log.len(), if log.len() == 1 { "sheet" } else { "sheets" });
+    for mat in print::profiles::CUT_MATS {
+        let Some((n, avg, range, agree, [turn, sx, sy])) = cut_summary(&log, mat) else {
+            continue;
+        };
+        let _ = write!(
+            out,
+            "; on the {}, the {n} used average Cut offset right {} mm, down {} mm (rounded as the setting is), differing by up to {:.2} mm right and {:.2} mm down ({}), with turn {}° and stretch {} / {} mm per 100 mm across / down",
+            mat_words(mat).to_lowercase(),
+            signed(avg[0], 2),
+            signed(avg[1], 2),
+            range[0],
+            range[1],
+            if n < 2 { "one sheet" } else if agree { "they agree" } else { "they don't agree" },
+            signed(turn, 2),
+            signed(sx, 2),
+            signed(sy, 2),
+        );
+    }
+    out.push_str(".\n");
+    if full {
+        for (i, r) in log.iter().enumerate() {
+            let _ = write!(
+                out,
+                "  Cut {}. {}{} (id {}): {}, cut with {}; says {}; turn {}°, stretch {} / {} mm per 100 mm; fit {:.2} mm",
+                i + 1,
+                r["date"].as_str().unwrap_or(""),
+                if r["skip"] == true { ", left out of the average" } else { "" },
+                r["id"].as_str().unwrap_or("none"),
+                mat_words(r["mat"].as_str().unwrap_or("sticky")),
+                offset_words(&r["cutWith"]),
+                offset_words(&r["says"]),
+                signed(r["turn"].as_f64().unwrap_or(0.0), 2),
+                signed(r["stretchX"].as_f64().unwrap_or(0.0), 2),
+                signed(r["stretchY"].as_f64().unwrap_or(0.0), 2),
+                r["spread"].as_f64().unwrap_or(0.0),
+            );
+            if let Some(g) = r["gauges"].as_object() {
+                let _ = write!(out, ", paper gauges {}", g.iter().map(|(k, v)| format!("{k} {}", v.as_f64().unwrap_or(0.0))).collect::<Vec<_>>().join(", "));
+            }
+            if let Some(paper) = r["paper"].as_str() {
+                let _ = write!(out, ", paper \"{paper}\"");
+            }
+            if let Some(n) = r["note"].as_str() {
+                let _ = write!(out, ". Note: {n}");
+            }
+            out.push('\n');
+        }
+    }
     out
 }
 
@@ -1615,7 +1706,7 @@ pub(super) async fn profiles(c: Ctx<'_>, args: &Value) -> AppResult<String> {
     for p in &all {
         out.push_str(&profile_words(p, false));
     }
-    out.push_str("Give profile for each calibration sheet in its log and their notes.");
+    out.push_str("Give profile for each calibration and cut sheet in its logs and their notes.");
     Ok(out)
 }
 
@@ -1850,6 +1941,81 @@ pub(super) async fn record_calibration(c: Ctx<'_>, args: &Value) -> AppResult<St
     if use_average || set_back.is_some() {
         let was = BACK_KEYS.map(|k| before[k].as_f64().unwrap_or(0.0));
         said.push(format!("set its back alignment from turn {}°, right {} mm, down {} mm to {}", was[0], was[1], was[2], fit_words(&saved["settings"])));
+    }
+    Ok(format!(
+        "Print profile \"{}\": {}. A project keeps its own copy of the settings until the profile is applied to it in Yama's print page.\n{}",
+        saved["name"].as_str().unwrap_or(""),
+        said.join(" and "),
+        profile_words(&saved, false).trim_start_matches("- ")
+    ))
+}
+
+/// `record_cut_check`: adds a cut test sheet to a profile's cut log and, when asked, sets its Cut
+/// offset (to the log's average for the profile's mat, or numbers given). The sheet's mat and the
+/// offset its cut file had default to the profile's own; `says` and `spread`, left out, are worked
+/// out from the readings as one shift (profiles.rs `clean_cut_record`).
+pub(super) async fn record_cut(c: Ctx<'_>, args: &Value) -> AppResult<String> {
+    let Ctx { st, user, .. } = c;
+    let pool = &st.pool;
+    let id = profile_id(pool, &user.id, arg::opt_text(args, "profile", 200)?).await?;
+    let op = arg::opt_text(args, "op_id", 64)?;
+    if let Some(op) = op
+        && (op.len() < 8 || !op.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
+    {
+        return Err(AppError::bad("op_id: 8 to 64 letters, digits, - or _"));
+    }
+    let sheet = args.get("sheet").filter(|v| !v.is_null()).ok_or_else(|| AppError::bad("sheet: the cut test sheet to add"))?;
+    let profiles = print::profiles::list(pool, &user.id).await?;
+    let current = profiles.iter().find(|p| p["id"].as_str() == Some(id.as_str())).ok_or(AppError::NotFound("print profile"))?;
+    let settings = &current["settings"];
+    let profile_mat = if settings["cutMat"].as_str() == Some("electrostatic") { "electrostatic" } else { "sticky" };
+    let cut_with = match sheet.get("cut_with").filter(|v| !v.is_null()) {
+        Some(v) => v.clone(),
+        None => json!({"cutShiftX": settings["cutShiftX"].as_f64().unwrap_or(0.0), "cutShiftY": settings["cutShiftY"].as_f64().unwrap_or(0.0)}),
+    };
+    let given = json!({
+        "date": sheet.get("date"), "mat": sheet.get("mat").filter(|v| !v.is_null()).cloned().unwrap_or(json!(profile_mat)), "cutWith": cut_with,
+        "readings": sheet.get("readings"), "says": sheet.get("says"), "spread": sheet.get("spread"),
+        "turn": sheet.get("turn"), "stretchX": sheet.get("stretch_x"), "stretchY": sheet.get("stretch_y"), "gauges": sheet.get("gauges"),
+        "paper": sheet.get("paper"), "note": sheet.get("note"), "skip": sheet.get("skip"),
+        "id": match op {
+            Some(op) => format!("mcp-{}", &crate::util::sha256_hex(&format!("{}\ncut\n{op}", user.id))[..32]),
+            None => uuid::Uuid::new_v4().simple().to_string(),
+        },
+    });
+    let record = print::profiles::clean_cut_record(&given)?;
+    let use_average = arg::flag(args, "use_average", false)?;
+    let set_shift = args.get("set_cut_shift").filter(|v| !v.is_null()).map(print::profiles::clean_cut_shift).transpose()?;
+    if use_average && set_shift.is_some() {
+        return Err(AppError::bad("Give use_average or set_cut_shift, not both."));
+    }
+    st.limits.print_saves.check_user(user)?;
+    // The average is taken in the same transaction as the sheet goes in, so a sheet skipped or
+    // removed on the page meanwhile can't slip into it.
+    let (saved, added, before) = print::profiles::add_cut(pool, &user.id, &id, &record, |log, settings| {
+        if !use_average {
+            return Ok(set_shift.clone());
+        }
+        let mat = if settings["cutMat"].as_str() == Some("electrostatic") { "electrostatic" } else { "sticky" };
+        let (_, avg, _, _, _) = cut_summary(log, mat).ok_or_else(|| AppError::bad(format!("No sheet in the cut log was cut on the {} this profile cuts on (or every one is left out): nothing to average.", mat_words(mat).to_lowercase())))?;
+        Ok(Some(json!({"cutShiftX": avg[0], "cutShiftY": avg[1]})))
+    })
+    .await?;
+    let says = &record["says"];
+    let mut said = vec![if added {
+        format!(
+            "added the sheet of {} ({}, cut with {}) to its cut log: it says Cut offset {}",
+            record["date"].as_str().unwrap_or(""),
+            mat_words(record["mat"].as_str().unwrap_or("sticky")),
+            offset_words(&record["cutWith"]),
+            offset_words(says)
+        )
+    } else {
+        "already had that sheet (same op_id), so left the log as it was".into()
+    }];
+    if use_average || set_shift.is_some() {
+        let was = CUT_KEYS.map(|k| before[k].as_f64().unwrap_or(0.0));
+        said.push(format!("set its Cut offset from right {} mm, down {} mm to {}", was[0], was[1], offset_words(&saved["settings"])));
     }
     Ok(format!(
         "Print profile \"{}\": {}. A project keeps its own copy of the settings until the profile is applied to it in Yama's print page.\n{}",
@@ -2119,6 +2285,57 @@ mod tests {
         assert!(err);
         let (err, _) = call(&app, &b_key, "get_print_profiles", json!({"profile": "profile-secret-1"})).await;
         assert!(err);
+    }
+
+    #[tokio::test]
+    async fn records_cut_test_sheets_by_mat_and_sets_the_cut_offset() {
+        let (app, pool) = app().await;
+        let (a, a_session) = power_user(&pool, "cutter@example.com").await;
+        let (_, b_session) = power_user(&pool, "cutter-other@example.com").await;
+        let a_key = super::super::tests::key(&app, &a_session, Some("mcp")).await;
+        let b_key = super::super::tests::key(&app, &b_session, Some("mcp")).await;
+        let profile = crate::print::profiles::Profile::from_json(&json!({"name": "Thin glossy", "default": true, "settings": {"page": "letter", "registration": "scm", "cutMat": "electrostatic", "cutShiftX": 0, "cutShiftY": -0.6}})).unwrap();
+        crate::print::profiles::put(&pool, &a, "profile-cut-1", &profile).await.unwrap();
+        let (_, list) = call(&app, &a_key, "get_print_profiles", json!({})).await;
+        assert!(list.contains("Cut log: empty"), "{list}");
+
+        // Readings alone: the mat and the offset cut with come from the profile, and the offset it
+        // says is that plus the average side and top-and-bottom readings.
+        let sheet = json!({"date": "2026-12-27", "readings": {"1-left": 0.1, "1-right": 0.3, "1-top": -0.1, "2-bottom": 0.1}, "gauges": {"A": 4.2, "B": 3.8}, "paper": "Plain paper"});
+        let (err, said) = call(&app, &a_key, "record_cut_check", json!({"sheet": sheet, "op_id": "cut-sheet-0001"})).await;
+        assert!(!err && said.contains("added the sheet of 2026-12-27 (Electrostatic mat, cut with right 0.00 mm, down -0.60 mm) to its cut log: it says Cut offset right +0.20 mm, down -0.60 mm"), "{said}");
+        let (err, again) = call(&app, &a_key, "record_cut_check", json!({"sheet": sheet, "op_id": "cut-sheet-0001"})).await;
+        assert!(!err && again.contains("already had that sheet"), "{again}");
+        // One cut on the other mat never counts for this one.
+        let other_mat = json!({"date": "2026-12-27", "mat": "sticky", "cut_with": {"cutShiftX": 0, "cutShiftY": 0}, "readings": {"1-left": 2.0, "1-top": 2.0}});
+        let (err, _) = call(&app, &a_key, "record_cut_check", json!({"sheet": other_mat, "op_id": "cut-sheet-0002"})).await;
+        assert!(!err);
+        let (err, said) = call(&app, &a_key, "record_cut_check", json!({"sheet": {"date": "2026-12-28", "readings": {"1-left": 0.0, "1-top": 0.0}, "turn": 0.1, "stretch_x": -0.2}, "use_average": true, "op_id": "cut-sheet-0003"})).await;
+        // The two electrostatic sheets: +0.20 / -0.60 and 0.00 / -0.60, so +0.10 / -0.60.
+        assert!(!err && said.contains("set its Cut offset from right 0 mm, down -0.6 mm to right +0.10 mm, down -0.60 mm"), "{said}");
+        let (_, one) = call(&app, &a_key, "get_print_profiles", json!({"profile": "thin glossy"})).await;
+        assert!(one.contains("Cut log: 3 sheets; on the standard mat, the 1 used average Cut offset right +2.00 mm") && one.contains("on the electrostatic mat, the 2 used"), "{one}");
+        assert!(one.contains("paper gauges A 4.2, B 3.8") && one.contains("paper \"Plain paper\""), "{one}");
+
+        // Refused: both ways of setting at once, an offset out of range, a sheet read on one axis only, bad names.
+        let fine = json!({"date": "2026-12-28", "readings": {"1-left": 0.0, "1-top": 0.0}});
+        let (err, _) = call(&app, &a_key, "record_cut_check", json!({"sheet": fine, "use_average": true, "set_cut_shift": {"cutShiftX": 0, "cutShiftY": 0}})).await;
+        assert!(err);
+        let (err, _) = call(&app, &a_key, "record_cut_check", json!({"sheet": fine, "set_cut_shift": {"cutShiftX": 4, "cutShiftY": 0}})).await;
+        assert!(err);
+        let (err, msg) = call(&app, &a_key, "record_cut_check", json!({"sheet": {"date": "2026-12-28", "readings": {"1-left": 0.2}}})).await;
+        assert!(err && msg.contains("top or bottom"), "{msg}");
+        let (err, _) = call(&app, &a_key, "record_cut_check", json!({"sheet": {"date": "2026-12-28", "readings": {"left-1": 0.2, "1-top": 0.0}}})).await;
+        assert!(err);
+        let (err, _) = call(&app, &a_key, "record_cut_check", json!({"sheet": {"date": "2026-12-28", "readings": {"1-left": 0.2, "1-top": 0.0}, "gauges": {"1": 4.0}}})).await;
+        assert!(err);
+
+        // Someone else sees none of it and can't add to it.
+        let (err, _) = call(&app, &b_key, "record_cut_check", json!({"profile": "profile-cut-1", "sheet": fine})).await;
+        assert!(err);
+        let (settings,): (String,) = sqlx::query_as("SELECT settings FROM print_profiles WHERE id = 'profile-cut-1'").fetch_one(&pool).await.unwrap();
+        let settings: Value = serde_json::from_str(&settings).unwrap();
+        assert_eq!((settings["cutShiftX"].as_f64(), settings["cutShiftY"].as_f64()), (Some(0.1), Some(-0.6)));
     }
 
     #[tokio::test]
