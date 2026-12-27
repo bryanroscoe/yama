@@ -1276,12 +1276,7 @@ function makeShiftEvaluator(base: PrintSettings, g0: Grid, used: number[], noteC
     y0: Math.min(...trims0.map((t) => t.y)),
     y1: Math.max(...trims0.map((t) => t.y + t.h)),
   };
-  const cutInset =
-    base.registration === "none" || (base.registration === "scm" && base.scmBorderless)
-      ? 0
-      : base.registration === "scm"
-        ? SCM_INSET
-        : base.registrationInset;
+  const cutInset = base.registration === "none" ? 0 : cutBorderInset(base);
   const rad = (base.backRotate * Math.PI) / 180;
   const cosB = Math.cos(rad);
   const sinB = Math.sin(rad);

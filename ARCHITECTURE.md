@@ -5055,11 +5055,13 @@ one, he chose one sheet photographed twice: before cutting (the printer) and aft
   so the reader and a sheet exported for one page always agree on them.
 - **The reading (`shared/cutFit.ts`, `cutCheck.ts`).** Every card's four scales are fitted by least
   squares to a shift, a small turn about the page's middle and a stretch on each axis (falling back
-  to turn-and-shift, then shift alone, when the readings can't pin more down). Cut offset gets the
+  to turn-and-shift, then shift alone, unless the readings still pin it down with any one left
+  out, so a misread always shows). Cut offset gets the
   mean shift, the best single move; what the turn and stretch move beyond it is the `bend`, and over
   0.3 mm the page says no offset cancels it and where to look: a turn is the sheet crooked on the mat
   or a mark misread, a stretch the print not at 100% or the cutter's distance setting. A misfit over
-  0.35 mm points at the worst reading. The gauges give where the print sits on the paper, its scale
+  0.35 mm, or one reading 0.75 mm out, points at the worst reading, and reading only part of the
+  sheet says so, since a turn there looks like a shift. The gauges give where the print sits on the paper, its scale
   from opposite edges, and its turn from two gauges on one edge, taken off the rest first so an
   unread gauge can't pass a turn off as scaling; over 0.4 mm per 100 mm is a scaled
   print, the one paper fault that does move the cut, since the cutter finds the marks, not the paper.
@@ -5080,11 +5082,13 @@ one, he chose one sheet photographed twice: before cutting (the printer) and aft
   So the shift belongs in one place: Yama's Cut offset, kept per profile and mat, or Studio's
   machine calibration, never both. If both mats read the same shift, it is the machine's.
 - **Issue #325.** Item 2: a cut offset on a borderless Card Maker sheet is now checked against its
-  3.5 mm border. Item 3, the suggested reorder of turn and shift, was checked against a simulated
-  printer and turned out to be wrong: at a 2–2.5° turn with 4–5 mm offsets the current order
-  re-prints within 0.01 mm and the suggested `R(-a)·(o0 + t)` misses by about 0.2 mm (the
-  front-scan form by about 0.1 mm). The code stays as it is, with tests that fail under the
-  suggested order. Item 4 needs a Studio-saved electrostatic landscape file from Bryan.
+  3.5 mm border. Item 3, the order of turn and shift: `fitBackPage` was already right
+  (`R(-a)·o0 + t` re-prints within 0.01 mm on a simulated printer; the suggested `R(-a)·(o0 + t)`
+  misses by about 0.2 mm at a 2–2.5° turn with 4–5 mm offsets), and a test keeps it. The front scan
+  was wrong, as the issue said: its crookedness is measured on the paper, after the printer's own
+  error, so the new offset is `R(-dθ)·(o0 + dt)`. The old order missed by 0.145 mm at 2° with a
+  5 mm offset, next to nothing at small ones. Item 4 needs a Studio-saved electrostatic landscape
+  file from Bryan.
 
 ### Front in deck + two-sided in clear sleeve as the default for double-faced prints (18 December 2026)
 

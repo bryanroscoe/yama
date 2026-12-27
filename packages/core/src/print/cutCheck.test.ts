@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   CUT_BEND,
+  CUT_MISFIT,
+  CUT_OUTLIER,
   cleanCutLog,
   cutRecordFits,
   cutScaleKey,
@@ -136,6 +138,41 @@ describe("reading a cut", () => {
     expect(shift.next).toEqual({ cutShiftX: 0.4, cutShiftY: -0.2 });
     // Only side readings can't say where the cut landed down.
     expect(typeof readCutTest(hellsing, scales.map((k) => (k.reads === "x" ? 0.1 : null)), scales)).toBe("string");
+  });
+
+  it("never counts as checked a reading nothing else could contradict", () => {
+    const read = (on: Record<string, number>) => {
+      const fit = readCutTest(hellsing, scales.map((k) => on[cutScaleKey(k)] ?? null), scales);
+      if (typeof fit === "string") throw new Error(fit);
+      return fit;
+    };
+    // Card 1's left misread, with one other side reading: they'd make a stretch that fits exactly.
+    const pair = read({ "1-left": 1.5, "1-right": 0, "1-top": 0, "1-bottom": 0, "8-top": 0, "8-bottom": 0 });
+    expect(pair.model).toBe("rigid");
+    expect(pair.stretch).toEqual({ x: 0, y: 0 });
+    expect(pair.spread).toBeGreaterThan(CUT_MISFIT);
+    // Alone on its axis, nothing can say it is wrong.
+    const alone = read({ "1-left": 2, "1-top": 0, "1-bottom": 0, "8-bottom": 0 });
+    expect([alone.model, alone.checked]).toEqual(["shift", false]);
+    // One 2 mm typo among a whole sheet's readings barely moves their average miss, but stands out itself.
+    const typo = read(Object.fromEntries(scales.map((k) => [cutScaleKey(k), cutScaleKey(k) === "4-left" ? 2 : 0])));
+    expect(typo.spread).toBeLessThan(CUT_MISFIT);
+    expect(typo.worst.by).toBeGreaterThan(CUT_OUTLIER);
+  });
+
+  it("says when only part of the sheet was read, where a turn looks like a shift", () => {
+    const reads = cutReads(hellsing, scales, { x: 0, y: 0 }, 0.3, { x: 0.002, y: -0.002 });
+    const of = (cards: number[]) => {
+      const fit = readCutTest(hellsing, reads.map((v, i) => (cards.includes(scales[i]!.card) ? v : null)), scales);
+      if (typeof fit === "string") throw new Error(fit);
+      return fit;
+    };
+    const corner = of([1, 2]);
+    expect(corner.bend).toBeLessThan(CUT_BEND);
+    expect(corner.covers).toBe(false);
+    const across = of([1, 8]);
+    expect(across.covers).toBe(true);
+    expect(across.bend).toBeGreaterThan(CUT_BEND);
   });
 
   it("holds the offset to what the setting allows", () => {

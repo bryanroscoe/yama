@@ -278,6 +278,38 @@ describe("image DPI header parsing", () => {
 });
 
 describe("front-to-back rigid transform math", () => {
+  /**
+   * The most a back lands off its crooked front on the paper, mm. `s` is calibrated: its settings
+   * undo the printer, which therefore turns a drawn point p into R(-θ0)p - o0. The front's extra
+   * error is measured on the paper, so it is where the back must land, not where it is drawn.
+   */
+  const missOnPaper = (s: PrintSettings, next: Pick<PrintSettings, "backRotate" | "backOffsetX" | "backOffsetY">, front: { turn: number; x: number; y: number }) => {
+    const g = grid(s);
+    const c = { x: g.pageW / 2, y: g.pageH / 2 };
+    const rot = (p: { x: number; y: number }, deg: number) => {
+      const t = (deg * Math.PI) / 180;
+      return { x: c.x + (p.x - c.x) * Math.cos(t) - (p.y - c.y) * Math.sin(t), y: c.y + (p.x - c.x) * Math.sin(t) + (p.y - c.y) * Math.cos(t) };
+    };
+    const printed = (q: { x: number; y: number }, b: typeof next) => {
+      const drawn = rot({ x: q.x + b.backOffsetX, y: q.y + b.backOffsetY }, b.backRotate);
+      const p = rot(drawn, -s.backRotate);
+      return { x: p.x - s.backOffsetX, y: p.y - s.backOffsetY };
+    };
+    const corners = [15, g.pageW - 15].flatMap((x) => [15, g.pageH - 15].map((y) => ({ x, y })));
+    return Math.max(
+      ...[...corners, c].map((f) => {
+        const turned = rot(f, front.turn);
+        const target = throughSheet(g, { x: turned.x + front.x, y: turned.y + front.y });
+        const q = throughSheet(g, f);
+        // Calibrated, the saved settings land a back exactly behind a straight front.
+        const straight = printed(q, s);
+        expect(Math.hypot(straight.x - q.x, straight.y - q.y)).toBeLessThan(1e-9);
+        const back = printed(q, next);
+        return Math.hypot(back.x - target.x, back.y - target.y);
+      }),
+    );
+  };
+
   it("mirrors front error through the sheet and composes cleanly with existing back calibration", () => {
     const scm = scmSettings({
       ...DEFAULT_SETTINGS,
@@ -295,57 +327,22 @@ describe("front-to-back rigid transform math", () => {
     const delta = { turn: 0.75, x: 1.6, y: -0.8 };
     const { next } = backSettingsForFrontDelta(scm, g, delta);
 
-    // Verify physically on every card corner:
-    // Taking a nominal back point (already calibrated with `scm`'s saved settings), applying the extra
-    // mirrored front crookedness should match Yama's back drawing with `next` settings!
-    const cx = g.pageW / 2;
-    const cy = g.pageH / 2;
-    const rot = (x: number, y: number, deg: number) => {
-      const t = (deg * Math.PI) / 180;
-      return { x: cx + (x - cx) * Math.cos(t) - (y - cy) * Math.sin(t), y: cy + (x - cx) * Math.sin(t) + (y - cy) * Math.cos(t) };
-    };
-    const pts = [
-      { x: 40, y: 30 },
-      { x: 240, y: 185 },
-      { x: 140, y: 108 },
-    ];
-    for (const fNom of pts) {
-      // Where the normal calibrated back lands on the back page:
-      const bNom = throughSheet(g, fNom);
-      const bCal = rot(bNom.x + scm.backOffsetX, bNom.y + scm.backOffsetY, scm.backRotate);
-      // Apply extra mirrored front error (M0 * R(delta.turn) * M0 = R(-delta.turn), shift = (-dx, +dy)):
-      const bTarget = rot(bCal.x, bCal.y, -delta.turn);
-      bTarget.x += -delta.x;
-      bTarget.y += delta.y;
-
-      // Where Yama draws the back with `next` settings:
-      const bNew = rot(bNom.x + next.backOffsetX, bNom.y + next.backOffsetY, next.backRotate);
-      expect(Math.hypot(bNew.x - bTarget.x, bNew.y - bTarget.y)).toBeLessThan(0.12);
-    }
+    // Printed through the same printer, every back lands on the crooked front it belongs to.
+    expect(missOnPaper(scm, next, delta)).toBeLessThan(0.12);
   });
 
-  it("adds the front's shift after the new turn, so a big turn with big offsets still lands (issue #325, item 3)", () => {
+  it("adds the front's shift on the paper, after the printer's own error (issue #325, item 3)", () => {
     // 2° saved plus 0.5° more lands exactly on a turn step, so only the offsets' 0.1 mm rounding is left.
     const scm = scmSettings({ ...DEFAULT_SETTINGS, page: "letter", card: "standard", flip: "hand", backRotate: 2, backOffsetX: 5, backOffsetY: -4.5 });
-    const g = grid(scm);
     const delta = { turn: -0.5, x: 1.5, y: 2 };
-    const { next } = backSettingsForFrontDelta(scm, g, delta);
+    const { next } = backSettingsForFrontDelta(scm, grid(scm), delta);
     expect(next.backRotate).toBe(2.5);
-    const [cx, cy] = [g.pageW / 2, g.pageH / 2];
-    const rot = (x: number, y: number, deg: number) => {
-      const t = (deg * Math.PI) / 180;
-      return { x: cx + (x - cx) * Math.cos(t) - (y - cy) * Math.sin(t), y: cy + (x - cx) * Math.sin(t) + (y - cy) * Math.cos(t) };
-    };
-    for (const fNom of [{ x: 15, y: 15 }, { x: g.pageW - 15, y: g.pageH - 15 }, { x: g.pageW - 15, y: 15 }, { x: cx, y: cy }]) {
-      const bNom = throughSheet(g, fNom);
-      const bCal = rot(bNom.x + scm.backOffsetX, bNom.y + scm.backOffsetY, scm.backRotate);
-      const bTarget = rot(bCal.x, bCal.y, -delta.turn);
-      bTarget.x += -delta.x;
-      bTarget.y += delta.y;
-      const bNew = rot(bNom.x + next.backOffsetX, bNom.y + next.backOffsetY, next.backRotate);
-      // Turning the old offsets with the shift, R(-dTurn)·(o0 + dt), misses by about 0.2 mm here.
-      expect(Math.hypot(bNew.x - bTarget.x, bNew.y - bTarget.y)).toBeLessThan(0.08);
-    }
+    expect(next.backOffsetX).toBeCloseTo(3.5, 9);
+    expect(next.backOffsetY).toBeCloseTo(-2.5, 9);
+    // o0 + R(-θ_new)·dt, which takes the shift as made before the printer, misses by 0.145 mm.
+    expect(missOnPaper(scm, next, delta)).toBeLessThan(0.08);
+    // A straight front changes nothing.
+    expect(backSettingsForFrontDelta(scm, grid(scm), { turn: 0, x: 0, y: 0 }).next).toEqual({ backRotate: 2, backOffsetX: 5, backOffsetY: -4.5 });
   });
 
   it("handles mirrorColumns = false (portrait hand-flip) with Y mirrored and turn reversed", () => {

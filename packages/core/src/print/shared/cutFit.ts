@@ -26,6 +26,8 @@ export interface CutSpot {
 
 /** A reading set this far (root mean square, mm) from one shift, turn and stretch is a misread, or the sheet moved on the mat. */
 export const CUT_MISFIT = 0.35;
+/** One reading this far (mm) from the fit is a misread, however well the rest fit: among 32 readings it hardly moves their average miss. */
+export const CUT_OUTLIER = 0.75;
 /** A turn and stretch moving some read edge this far (mm) are more than Cut offset can cancel. */
 export const CUT_BEND = 0.3;
 /** A shift this small (mm) is within what the sheet can read: the cut is on the line. */
@@ -51,8 +53,10 @@ export interface CutReading {
   used: number;
   /** What the readings could pin down: a shift, turn and stretch; a shift and turn; or only a shift. */
   model: "full" | "rigid" | "shift";
-  /** Whether there were more readings than unknowns, so a misread could show at all. */
+  /** Whether a misread in any one reading would show: without it, the others still pin everything down. */
   checked: boolean;
+  /** Whether the readings span at least half the sheet's scales both ways: over less, a turn or stretch looks like a shift. */
+  covers: boolean;
   /** Whether the new offset was held to what the settings allow (±3 mm): the cut is far off, or misread. */
   clamped: boolean;
   /** The Cut offset that cancels the shift, from the one the sheet was cut with, rounded as the settings are (0.05 mm). */
@@ -72,7 +76,8 @@ export const CUT_SHIFT_MAX = 3;
  * middle and stretched by kx across and ky down crosses a side scale at rx, ry from the middle at
  * tx − a·ry + kx·rx, and a top or bottom scale at ty + a·rx + ky·ry; that is fitted to every
  * reading by least squares, falling back to a shift and turn, then a shift alone, when the
- * readings can't pin more down.
+ * readings can't pin more down with any one of them left out (else that one could be misread and
+ * still fit, its error passed off as a stretch).
  *
  * Cut offset can only move the cut, so the offset it gets is the best single move: the average of
  * the side readings and of the top and bottom ones. The turn and stretch are what's left: `bend`
@@ -100,12 +105,18 @@ export function fitCut(base: CutFit, page: { w: number; h: number }, scales: Cut
   // The most the readings support: shift, turn and stretch; then shift and turn; then shift alone.
   let model: CutReading["model"] = "shift";
   let solved: number[] = [shift.x, shift.y, 0, 0, 0];
-  const five = used.length > 5 ? leastSquares(full, values) : null;
+  const fitTo = (n: number) => {
+    const rows = full.map((r) => r.slice(0, n));
+    const without = (list: unknown[], q: number) => list.filter((_, i) => i !== q);
+    const pinned = rows.length > n && rows.every((_, q) => leastSquares(without(rows, q) as number[][], without(values, q) as number[]));
+    return pinned ? leastSquares(rows, values) : null;
+  };
+  const five = fitTo(5);
   if (five) {
     model = "full";
     solved = five;
   } else {
-    const three = used.length > 3 ? leastSquares(full.map((r) => r.slice(0, 3)), values) : null;
+    const three = fitTo(3);
     if (three) {
       model = "rigid";
       solved = [...three, 0, 0];
@@ -119,7 +130,10 @@ export function fitCut(base: CutFit, page: { w: number; h: number }, scales: Cut
   // What the turn and stretch do at each read edge, beyond the shift the offset makes.
   const bend = model === "shift" ? 0 : Math.max(...full.map((r, q) => Math.abs(predict(r) - (used[q]!.k.reads === "x" ? shift.x : shift.y))));
   const most = misses.indexOf(Math.max(...misses));
-  const unknowns = model === "full" ? 5 : model === "rigid" ? 3 : 2;
+  const spans = (axis: "x" | "y") => {
+    const span = (list: CutSpot[]) => Math.max(...list.map((k) => k.at[axis])) - Math.min(...list.map((k) => k.at[axis]));
+    return span(used.map((u) => u.k)) >= span(scales) / 2;
+  };
   const says = { cutShiftX: base.cutShiftX + shift.x, cutShiftY: base.cutShiftY + shift.y };
   return {
     shift,
@@ -131,7 +145,8 @@ export function fitCut(base: CutFit, page: { w: number; h: number }, scales: Cut
     worst: { index: used[most]!.i, by: misses[most]! },
     used: used.length,
     model,
-    checked: used.length > unknowns,
+    checked: model !== "shift" || (xs.length > 1 && ys.length > 1),
+    covers: spans("x") && spans("y"),
     clamped: Math.abs(says.cutShiftX) > CUT_SHIFT_MAX + 0.025 || Math.abs(says.cutShiftY) > CUT_SHIFT_MAX + 0.025,
     next: { cutShiftX: clamp(round(says.cutShiftX, 0.05), -CUT_SHIFT_MAX, CUT_SHIFT_MAX), cutShiftY: clamp(round(says.cutShiftY, 0.05), -CUT_SHIFT_MAX, CUT_SHIFT_MAX) },
     says,

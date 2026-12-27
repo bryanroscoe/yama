@@ -9,6 +9,7 @@ import {
   CUT_BEND,
   CUT_MISFIT,
   CUT_ON_LINE,
+  CUT_OUTLIER,
   cutRecordFits,
   cutScaleKey,
   cutSummary,
@@ -149,9 +150,9 @@ export function CutReader({
   };
 
   const reading = fit && typeof fit !== "string" ? fit : null;
-  const misread = !!reading && reading.checked && reading.spread > CUT_MISFIT;
+  const misread = !!reading && reading.checked && (reading.spread > CUT_MISFIT || reading.worst.by > CUT_OUTLIER);
   const bent = !!reading && !misread && reading.bend > CUT_BEND;
-  const onLine = !!reading && !misread && !bent && reading.checked && Math.hypot(reading.shift.x, reading.shift.y) <= CUT_ON_LINE;
+  const onLine = !!reading && !misread && !bent && reading.checked && reading.covers && Math.hypot(reading.shift.x, reading.shift.y) <= CUT_ON_LINE;
   // Which of the turn and stretch does more of what an offset can't, to say where to look.
   const turnPart = reading ? (Math.abs(reading.turn) * Math.PI * Math.max(g.pageW, g.pageH)) / 360 : 0;
   const stretchPart = reading ? (Math.max(Math.abs(reading.stretch.x), Math.abs(reading.stretch.y)) * Math.max(g.pageW, g.pageH)) / 200 : 0;
@@ -265,9 +266,9 @@ export function CutReader({
           ) : (
             <p className="small dim">
               {reading.checked
-                ? reading.model === "full"
+                ? reading.model === "full" && reading.covers
                   ? `The readings fit one shift within ${mm(reading.left)}: no turn or stretch worth fixing.`
-                  : `The readings fit within ${mm(reading.spread)}. Read a card on each side of the sheet to check for a turn or stretch too.`
+                  : `The readings fit within ${mm(reading.spread)}. Read cards in opposite corners of the sheet to check for a turn or stretch too: from one part of it, either looks like a shift.`
                 : "Read more scales to check for a misread."}
             </p>
           )}
