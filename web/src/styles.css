@@ -689,6 +689,13 @@ span.action-bar {
   background: var(--text);
   color: var(--ground);
 }
+/* "Recommended" after a segment's label (Segmented's `recommended`): the segment's own colour,
+   so it reads on the track and on the chosen pill. */
+.segment-tag {
+  margin-left: 8px;
+  font-size: var(--t-xs);
+  font-weight: 500;
+}
 /* The smaller track for a toolbar (Segmented's `compact`). */
 .segmented.is-compact > button,
 .segmented.is-compact > a {

@@ -167,6 +167,8 @@ export interface Segment<T> {
   disabled?: boolean;
   /** A longer name for a short label ("3" is "3, Clash"): the tooltip and the accessible name. */
   title?: string;
+  /** The choice to make when you have no reason for another: a small "Recommended" after its label. */
+  recommended?: boolean;
 }
 
 /**
@@ -209,6 +211,7 @@ export function Segmented<T extends string | number | boolean | null>({
           // The type is part of the key: null and a value spelled "null" are different segments.
           <Button key={`${typeof s.value}:${s.value}`} {...segmentProps} title={s.title} aria-label={s.title} aria-pressed={s.value === value} disabled={disabled || s.disabled} onClick={() => onChange(s.value)}>
             {s.label}
+            {s.recommended && <span className="segment-tag"> Recommended</span>}
           </Button>
         );
       })}

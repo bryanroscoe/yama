@@ -15,6 +15,16 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-27-print-recommended",
+    date: "2026-12-27",
+    title: "Recommended print settings are marked",
+    items: [
+      "Print proxies marks the recommended choice for turning the sheet, double-faced cards, corner marks and picture quality.",
+      "The ? in the Sheet, Backs, Cutter and Quality tabs now starts with the recommended way to do it, then covers the other cases.",
+    ],
+    link: { to: "/print", label: "Open Print proxies" },
+  },
+  {
     id: "2026-12-23-popular-combos",
     date: "2026-12-23",
     title: "Card ratings count combos decks really run",

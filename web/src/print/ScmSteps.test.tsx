@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mock = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), api: mock.api }));
 import { ExportDialog } from "./ExportDialog";
-import { LayoutPanel } from "./LayoutPanel";
+import { LayoutPanel, RECOMMENDED } from "./LayoutPanel";
 import { cutWords, ScmSteps } from "./ScmSteps";
 
 const letter = (over: Partial<PrintSettings> = {}): PrintSettings =>
@@ -128,6 +128,45 @@ describe("cutting with Silhouette Card Maker", () => {
     expect(clear.checked).toBe(true);
     await act(async () => clear.click());
     expect(s.scmClearCorners).toBe(false);
+  });
+
+  it("marks one recommended choice in each setting, whichever is chosen, and changes nothing by marking", async () => {
+    const set = vi.fn();
+    const tagged = () => [...host.querySelectorAll(".segment-tag")].map((t) => t.closest("button")!.textContent);
+    await show(<LayoutPanel settings={letter({ flip: "hand" })} set={set} initialTab="backs" />);
+    expect(tagged()).toEqual(["By hand, same end first Recommended", "Front in deck + two-sided (2 cards) Recommended"]);
+    const pressed = [...host.querySelectorAll("button")].find((b) => b.textContent === "By hand, other end first")!;
+    expect(pressed.getAttribute("aria-pressed")).toBe("true");
+    const tab = async (name: string) => act(async () => [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent === name)!.click());
+    await tab("Cutter");
+    expect(tagged()).toEqual(["3 corners (any machine) Recommended"]);
+    await tab("Quality");
+    expect(tagged()).toEqual(["1200 Recommended", "AI Recommended", "Best quality Recommended", "MPC Autofill first Recommended"]);
+    expect(host.textContent).toContain("Best quality (recommended)");
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it("recommends what a new project starts with, but for the turn", () => {
+    const { flip, ...rest } = RECOMMENDED;
+    expect(DEFAULT_SETTINGS).toMatchObject(rest);
+    // Same end first is recommended; the default waits for sheets printed both ways (ARCHITECTURE.md, 22 Dec 2026).
+    expect(flip).toBe("hand-same");
+  });
+
+  it("opens each tab's help with the recommended way, a sheet with no cutter included", async () => {
+    await show(<LayoutPanel settings={cleanSettings({ ...DEFAULT_SETTINGS })} set={vi.fn()} />);
+    for (const [name, says] of [
+      ["Sheet", "Bleed 1 mm"],
+      ["Backs", "Only add this sheet to the log"],
+      ["Cutter", "Cutting by hand: None"],
+      ["Quality", "600 dpi and Smaller file"],
+    ] as const) {
+      await act(async () => [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent === name)!.click());
+      await act(async () => host.querySelector<HTMLButtonElement>(".pp-tab-head .help-pop-button")!.click());
+      const help = host.querySelector(".pp-tab-head .help-pop-body")!;
+      expect(help.querySelector("p")!.textContent).toBe("Recommended");
+      expect(help.textContent).toContain(says);
+    }
   });
 
   it("warns in Backs when turn-over directions cannot fit on the sheet", async () => {
