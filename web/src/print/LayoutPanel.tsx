@@ -1203,7 +1203,7 @@ export function LayoutPanel({
                       Cutting on a Silhouette? Set up Cutter first: choosing Silhouette Card Maker can change how the sheet is turned. Then choose By hand, same end first: both sides
                       are measured from one paper edge, so sheets that feed a little long or short still line up.
                     </li>
-                    <li>Save these settings as a print profile, or use one you have. It keeps the calibration log.</li>
+                    <li>Save these settings as a print profile, or update the one this project uses. The profile keeps the calibration log.</li>
                     <li>
                       Print two or three calibration sheets on the card stock you use, fed as you feed the cards: print the front, turn the sheet as the diagram shows, and drop the
                       arrow end straight into the rear feed first.
