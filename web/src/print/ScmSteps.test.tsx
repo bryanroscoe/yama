@@ -157,7 +157,7 @@ describe("cutting with Silhouette Card Maker", () => {
     await show(<LayoutPanel settings={cleanSettings({ ...DEFAULT_SETTINGS })} set={vi.fn()} />);
     for (const [name, says] of [
       ["Sheet", "Bleed 1 mm"],
-      ["Backs", "calibration sheets on the card stock you use"],
+      ["Backs", "Only add this sheet to the log"],
       ["Cutter", "Cutting by hand: None"],
       ["Quality", "600 dpi and Smaller file"],
     ] as const) {

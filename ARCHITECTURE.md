@@ -5013,7 +5013,8 @@ of options. We should probably have 'recommended' somewhere, right?" One list, `
 depends on the printer, paper or cutter is said at the top of the tab's "?" instead. The marked
 choices are the defaults, checked by a test, but for one: By hand, same end first is recommended
 while the defaults keep their turn until it has been measured on Bryan's printer (the 22 December
-entry below). Marking never changes a project, profile or default: a changed turn needs a new
+entry below: steadier is expected, not yet measured). The turn is marked though a printer that turns
+card stock itself is better left to it, which its "?" says. Marking never changes a project, profile or default: a changed turn needs a new
 calibration.
 
 ### Same end first by hand, and calibration kept by how a sheet feeds (22 December 2026)

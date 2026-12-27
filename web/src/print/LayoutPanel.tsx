@@ -90,7 +90,8 @@ const LAYOUT_TABS: [LayoutTab, string][] = [
  * 'recommended' somewhere, right?"). They're also what a new project starts with, except the turn:
  * same end first is what other proxy guides use, and the defaults wait until it's been measured on
  * a real printer (ARCHITECTURE.md, 22 Dec 2026). A setting that depends on the printer, paper or
- * how you cut is in its tab's "?" instead, never marked.
+ * how you cut is in its tab's "?" instead, not marked; the turn is marked all the same, since most
+ * home printers can't turn card stock themselves, and its "?" says what to do with one that can.
  */
 export const RECOMMENDED = {
   bleedFill: "edge",
@@ -927,7 +928,7 @@ export function LayoutPanel({
                   </p>
                   <ul>
                     <li>Cutting by hand: Bleed 1 mm, Outer back bleed 2 mm, Corners for cut guides, and Marks in the margin.</li>
-                    <li>Cutting on a Silhouette: choose Silhouette Card Maker under Cutter first. It sets the grid, bleed and guides to match its cutting template.</li>
+                    <li>Cutting on a Silhouette: choose Silhouette Card Maker under Cutter first. It sets the grid, bleed and guides to match its cutting template, and can change how the sheet is turned: check Backs after.</li>
                   </ul>
                   <p>Bleed prints extra image past the cut, so a cut a little off shows no white. Use 0 if you cut on the card's edge.</p>
                   <p>Extra bleed on outer backs hides white slivers along the sheet's edges if the back shifts on its second pass.</p>
@@ -1199,14 +1200,19 @@ export function LayoutPanel({
                   </p>
                   <ol>
                     <li>
-                      Choose By hand, same end first. Print the fronts, turn the sheet over as the diagram shows, and drop the arrow end straight into the rear feed first. Both
-                      sides are then measured from one paper edge, so sheets that feed a little long or short still line up.
+                      Cutting on a Silhouette? Set up Cutter first: choosing Silhouette Card Maker can change how the sheet is turned. Then choose By hand, same end first: both sides
+                      are measured from one paper edge, so sheets that feed a little long or short still line up.
+                    </li>
+                    <li>Save these settings as a print profile, or use one you have. It keeps the calibration log.</li>
+                    <li>
+                      Print two or three calibration sheets on the card stock you use, fed as you feed the cards: print the front, turn the sheet as the diagram shows, and drop the
+                      arrow end straight into the rear feed first.
                     </li>
                     <li>
-                      Print two or three calibration sheets on the card stock you use, fed as you feed the cards. Hold each to a light from the back and type where each dark line
-                      crosses its scale. Yama works out Turn the backs, Backs right and Backs down; use the average of the sheets.
+                      Hold each sheet to a light from the back, type where each dark line crosses its scale, and press Only add this sheet to the log. Don't change the back settings
+                      until every sheet is in: Yama reads each one against the settings as they are now.
                     </li>
-                    <li>Save the result to your print profile. Calibrate again after changing the printer, the paper or how you turn the sheet.</li>
+                    <li>Press Use the average, then update your profile. Calibrate again after changing the printer, the paper or how you turn the sheet.</li>
                   </ol>
                   <p>
                     If your printer turns your card stock over itself, choose By the printer with the edge set in its own print dialog, and calibrate the same way.
