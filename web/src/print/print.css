@@ -1245,6 +1245,21 @@ button.pp-picker-current {
   text-align: left;
 }
 
+/* "Recommended" at the row's end; under the label where a cell is too narrow for both. */
+.pp-layout-shell .segmented.is-list .segment-tag {
+  margin-left: auto;
+  padding: 0 8px;
+}
+
+.pp-layout-shell .segmented:not(.is-list) > button {
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
+
+.pp-layout-shell .segmented:not(.is-list) .segment-tag {
+  margin-left: 0;
+}
+
 /* On a laptop the picker and the close look open wide, so pictures can be compared. */
 @media (min-width: 900px) {
   .sheet.pp-picker {
@@ -1266,7 +1281,7 @@ button.pp-picker-current {
   overflow-wrap: anywhere;
 }
 
-/* The upscalers' four choices: two by two. */
+/* The resolutions and the upscalers, four choices each: two by two, with room for "Recommended". */
 .pp-layout-shell .segmented.is-grid2 {
   grid-auto-flow: row;
   grid-template-columns: repeat(2, minmax(0, 1fr));

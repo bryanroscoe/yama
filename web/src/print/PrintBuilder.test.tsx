@@ -524,7 +524,7 @@ describe("the print builder", () => {
     // Switch Layout → Backs to Front in deck + two-sided (2 cards): CardsPanel updates and Sheet 1 gets the deck-front copy too.
     const layoutBacks = [...host.querySelectorAll<HTMLButtonElement>(".pp-layout-tabs button")].find((b) => b.textContent === "Backs")!;
     await act(async () => layoutBacks.click());
-    await act(async () => button("Front in deck + two-sided (2 cards)").click());
+    await act(async () => button("Front in deck + two-sided (2 cards) Recommended").click());
     expect(host.textContent).toContain("Back face: Murkwater Pathway (1 deck front + 1 two-sided)");
     // Sheet 2 still has the 1 true two-sided copy; Sheet 1 now has 3 slots (2 Sol Ring + 1 deck-front copy).
     expect(host.querySelectorAll(".pp-page .pp-slot")).toHaveLength(1);
