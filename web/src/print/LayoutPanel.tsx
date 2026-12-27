@@ -84,6 +84,30 @@ const LAYOUT_TABS: [LayoutTab, string][] = [
   ["profiles", "Profiles"],
 ];
 
+/**
+ * The choice marked "Recommended" for each setting with a best answer for nearly everyone (Bryan,
+ * 27 Dec 2026: "On all these things I have a bunch of options. We should probably have
+ * 'recommended' somewhere, right?"). They're also what a new project starts with, except the turn:
+ * same end first is what other proxy guides use, and the defaults wait until it's been measured on
+ * a real printer (ARCHITECTURE.md, 22 Dec 2026). A setting that depends on the printer, paper or
+ * how you cut is in its tab's "?" instead, never marked.
+ */
+export const RECOMMENDED = {
+  bleedFill: "edge",
+  flip: "hand-same",
+  dfcBacks: "both",
+  scmMarks: 3,
+  dpi: 1200,
+  upscale: "ai",
+  pictureQuality: "best",
+  prefer: "mpc",
+  imageOrder: "quality",
+} as const satisfies Partial<PrintSettings>;
+
+/** A setting's options for Segmented, the recommended one marked. */
+const marked = <K extends keyof typeof RECOMMENDED>(key: K, options: readonly (readonly [PrintSettings[K], string])[]) =>
+  options.map(([value, label]) => ({ value, label, recommended: value === RECOMMENDED[key] }));
+
 type Update = (f: (s: PrintSettings) => PrintSettings, group?: string) => void;
 
 function TabHead({ title, help }: { title: string; help?: ReactNode }) {
@@ -351,10 +375,10 @@ function ScmPanel({ settings: s, set, slots }: { settings: PrintSettings; set: U
         label="Marks"
         className="is-list"
         value={s.scmMarks}
-        options={[
+        options={marked("scmMarks", [
           [3, "3 corners (any machine)"],
           [4, "4 corners (Cameo 5 Alpha only)"],
-        ]}
+        ])}
         onChange={(v) => set((x) => ({ ...x, scmMarks: v }), "scmMarks")}
       />
       <CheckRow checked={s.scmBorderless && borderless} disabled={!borderless} onChange={(e) => set((x) => scmSettings({ ...x, scmBorderless: e.target.checked }), "scmBorderless")}>
@@ -679,11 +703,18 @@ export function ProfileBar({ settings: s, set, onOpenProfiles }: { settings: Pri
 function CuttingHelp({ settings: s }: { settings: PrintSettings }) {
   return (
     <>
+      <p>
+        <b>Recommended</b>
+      </p>
+      <ul>
+        <li>Cutting by hand: None.</li>
+        <li>Cutting on a Silhouette: Silhouette Card Maker with 3 corners, borderless off and the fronts left white around the marks. Choose the mat you load.</li>
+      </ul>
       {s.registration === "scm" && (
         <>
           <p>
             {s.scmMarks === 3
-              ? "3 corners: works on every Silhouette, a Cameo 5 Alpha too (choose CAMEO 5 in Studio). Recommended."
+              ? "3 corners: works on every Silhouette, a Cameo 5 Alpha too (choose CAMEO 5 in Studio)."
               : "4 corners: Cameo 5 Alpha only (choose CAMEO 5α in Studio). It needs empty bands at the sheet's top and bottom, so fewer layouts fit."}
           </p>
           <p>Leave the fronts white around the marks so the machine can't take a card's black border for a mark. Only what the cut removes is left white.</p>
@@ -706,14 +737,18 @@ function CuttingHelp({ settings: s }: { settings: PrintSettings }) {
           Silhouette Studio Free Edition. Other paper sizes export as R12 DXF (also supported by Studio Free Edition; open As-is in Studio Preferences).
         </p>
       )}
-      <p>
-        Electrostatic 12 × 12 in Mat: shifts the page height by 3.9 mm and sets the Electrostatic Mat feed command in .studio3 — choose the mat you physically load so cuts stay
-        aligned.
-      </p>
-      <p>
-        Cut offset &amp; settings: use the plain-paper Cut Test Sheet to dial in Landed right / Landed down first. Start from Studio's setting for your paper, run Test Cut on a
-        scrap, and raise Force (up to 50 on Cameo 5) or add a pass until it cuts cleanly. Saved with your print profile; log each try in the print log.
-      </p>
+      {s.registration !== "none" && (
+        <>
+          <p>
+            Electrostatic 12 × 12 in Mat: shifts the page height by 3.9 mm and sets the Electrostatic Mat feed command in .studio3 — choose the mat you physically load so cuts stay
+            aligned.
+          </p>
+          <p>
+            Cut offset &amp; settings: use the plain-paper Cut Test Sheet to dial in Landed right / Landed down first. Start from Studio's setting for your paper, run Test Cut on a
+            scrap, and raise Force (up to 50 on Cameo 5) or add a pass until it cuts cleanly. Saved with your print profile; log each try in the print log.
+          </p>
+        </>
+      )}
     </>
   );
 }
@@ -887,7 +922,14 @@ export function LayoutPanel({
               title="Sheet, bleed and guides"
               help={
                 <>
-                  <p>Bleed prints extra image past the cut, so a cut a little off shows no white. 1 mm suits a paper trimmer; 0 if you cut on the card's edge.</p>
+                  <p>
+                    <b>Recommended</b>
+                  </p>
+                  <ul>
+                    <li>Cutting by hand: Bleed 1 mm, Outer back bleed 2 mm, Corners for cut guides, and Marks in the margin.</li>
+                    <li>Cutting on a Silhouette: choose Silhouette Card Maker under Cutter first. It sets the grid, bleed and guides to match its cutting template.</li>
+                  </ul>
+                  <p>Bleed prints extra image past the cut, so a cut a little off shows no white. Use 0 if you cut on the card's edge.</p>
                   <p>Extra bleed on outer backs hides white slivers along the sheet's edges if the back shifts on its second pass.</p>
                   <p>Page labels print the project name, date, sheet number, side and layout in a clear margin.</p>
                 </>
@@ -1108,7 +1150,7 @@ export function LayoutPanel({
               <Num label="Bleed" value={s.bleed} onChange={field("bleed")} min={0} max={5} step={0.125} />
               <Num label="Outer back bleed" value={s.backOuterBleed} onChange={field("backOuterBleed")} min={0} max={5} step={0.5} />
             </div>
-            <Segmented label="Missing bleed" className="is-list" value={s.bleedFill} options={[["edge", "Stretch the edge"], ["mirror", "Mirror the edge"], ["black", "Black"]]} onChange={field("bleedFill")} />
+            <Segmented label="Missing bleed" className="is-list" value={s.bleedFill} options={marked("bleedFill", [["edge", "Stretch the edge"], ["mirror", "Mirror the edge"], ["black", "Black"]])} onChange={field("bleedFill")} />
 
             <hr className="pp-rule" />
             {s.registration === "scm" && <p className="small dim">Silhouette Card Maker's fronts print no guides: the machine could take one for a mark. Backs still can.</p>}
@@ -1153,21 +1195,30 @@ export function LayoutPanel({
               help={
                 <>
                   <p>
-                    By hand: print the fronts, turn the sheet over as the diagram shows, and drop the arrow end straight into the rear feed first. Same end first keeps both sides
-                    measured from one paper edge, so sheets that feed a little long or short still line up. A landscape layout prints on portrait pages, as the paper feeds.
+                    <b>Recommended</b>
+                  </p>
+                  <ol>
+                    <li>
+                      Choose By hand, same end first. Print the fronts, turn the sheet over as the diagram shows, and drop the arrow end straight into the rear feed first. Both
+                      sides are then measured from one paper edge, so sheets that feed a little long or short still line up.
+                    </li>
+                    <li>
+                      Print two or three calibration sheets on the card stock you use, fed as you feed the cards. Hold each to a light from the back and type where each dark line
+                      crosses its scale. Yama works out Turn the backs, Backs right and Backs down; use the average of the sheets.
+                    </li>
+                    <li>Save the result to your print profile. Calibrate again after changing the printer, the paper or how you turn the sheet.</li>
+                  </ol>
+                  <p>
+                    If your printer turns your card stock over itself, choose By the printer with the edge set in its own print dialog, and calibrate the same way.
                   </p>
                   <p>
-                    Print the calibration sheet on plain paper, fed as you feed the cards, and hold it to a light from the back: type where each dark line crosses its scale, and
-                    Yama works out one turn and one move of the whole back page for Turn the backs, Backs right and Backs down.
+                    One front sheet fed crooked? Open Print → Backs only → One-time back adjustment (crooked front) and drop in a 200 dpi flatbed scan of it. Your saved settings
+                    don't change.
                   </p>
+                  <p>A landscape layout prints on portrait pages when you turn it by hand, as the paper feeds.</p>
                   <p>
-                    For a single front sheet that fed crooked, open Print → Backs only → One-time back adjustment (crooked front) and drop a 200 dpi flatbed scan of that printed
-                    front to match just that sheet without changing your saved settings.
-                  </p>
-                  <p>
-                    Double-faced cards: Front in deck + two-sided (default) prints a regular-backed front copy for your sleeved deck plus a two-sided copy to keep outside the deck
-                    in a clear sleeve (on its own final sheets when checked); Two-sided only prints one two-sided card to flip inside an opaque sleeve; Separate faces splits both
-                    faces into two single-sided cards.
+                    Double-faced cards: Front in deck + two-sided gives you a regular-backed copy for the sleeved deck and a two-sided one to keep outside the deck in a clear sleeve. Choose
+                    Two-sided only to flip one card inside an opaque sleeve, or Separate faces for two single-sided cards.
                   </p>
                 </>
               }
@@ -1176,12 +1227,12 @@ export function LayoutPanel({
               label="The sheet is turned over for the backs"
               className="is-list"
               value={s.flip}
-              options={[
-                ["hand", "By hand, other end first"],
+              options={marked("flip", [
                 ["hand-same", "By hand, same end first"],
+                ["hand", "By hand, other end first"],
                 ["long", "By the printer, long edge"],
                 ["short", "By the printer, short edge"],
-              ]}
+              ])}
               onChange={field("flip")}
             />
             <FeedGuide settings={s} noteText={widestNote} />
@@ -1220,11 +1271,11 @@ export function LayoutPanel({
               label="Double-faced cards"
               className="is-list"
               value={s.dfcBacks}
-              options={[
+              options={marked("dfcBacks", [
                 ["both", "Front in deck + two-sided (2 cards)"],
                 ["behind", "Two-sided only (1 card)"],
                 ["beside", "Separate faces (2 cards)"],
-              ]}
+              ])}
               onChange={field("dfcBacks")}
             />
             <p className="small dim">
@@ -1254,7 +1305,7 @@ export function LayoutPanel({
 
         {tab === "cutter" && (
           <>
-            <TabHead title="Cutting machine" help={s.registration !== "none" ? <CuttingHelp settings={s} /> : undefined} />
+            <TabHead title="Cutting machine" help={<CuttingHelp settings={s} />} />
             <Segmented
               label="Registration marks"
               className="is-list"
@@ -1292,7 +1343,14 @@ export function LayoutPanel({
               title="Pictures and colour"
               help={
                 <>
-                  <p>1200 is MPC Autofill's sharpest; 600 or 800 prints the same on most home printers and makes a much smaller file.</p>
+                  <p>
+                    <b>Recommended</b>
+                  </p>
+                  <ul>
+                    <li>The marked choices, for the sharpest print.</li>
+                    <li>If the PDF is too big for your phone or printer: 600 dpi and Smaller file. Most home printers print 600 or 800 the same as 1200.</li>
+                    <li>Colour at 0 (gamma 1) until a test print comes out dark or dull.</li>
+                  </ul>
                   <dl className="pp-upscalers">
                     {UPSCALE_OPTIONS.map(([k, label]) => (
                       <div key={k} className={k === s.upscale ? "is-chosen" : undefined}>
@@ -1310,24 +1368,25 @@ export function LayoutPanel({
                 </>
               }
             />
-            <Segmented label="Resolution (dpi)" value={s.dpi} options={DPIS.map((d) => [d, String(d)] as const)} onChange={field("dpi")} />
-            <Segmented label="Upscale below target" className="is-grid2" value={s.upscale} options={UPSCALE_OPTIONS} onChange={field("upscale")} />
+            <Segmented label="Resolution (dpi)" className="is-grid2" value={s.dpi} options={marked("dpi", DPIS.map((d) => [d, String(d)] as const))} onChange={field("dpi")} />
+            <Segmented label="Upscale below target" className="is-grid2" value={s.upscale} options={marked("upscale", UPSCALE_OPTIONS)} onChange={field("upscale")} />
             {project && upscaleSummary(project) && <p className="small dim">{upscaleSummary(project)}</p>}
             <Segmented
               label="PDF size"
               value={s.pictureQuality}
-              options={[
+              options={marked("pictureQuality", [
                 ["best", "Best quality"],
                 ["smaller", "Smaller file"],
-              ]}
+              ])}
               onChange={field("pictureQuality")}
             />
-            <Segmented label="New cards' source" className="is-list" value={s.prefer} options={[["mpc", "MPC Autofill first"], ["scryfall", "Scryfall first"]]} onChange={field("prefer")} />
+            <Segmented label="New cards' source" className="is-list" value={s.prefer} options={marked("prefer", [["mpc", "MPC Autofill first"], ["scryfall", "Scryfall first"]])} onChange={field("prefer")} />
             <Field label="MPC Autofill image ranking">
               <select value={s.imageOrder} onChange={(e) => field("imageOrder")(e.target.value as ImageOrder)}>
                 {IMAGE_ORDERS.map((o) => (
                   <option key={o} value={o}>
                     {ORDER_WORDS[o]}
+                    {o === RECOMMENDED.imageOrder ? " (recommended)" : ""}
                   </option>
                 ))}
               </select>

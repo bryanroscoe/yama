@@ -62,6 +62,13 @@
 }
 .help-pop-body p,
 .help-pop-body dl,
-.help-pop-body ul {
+.help-pop-body ul,
+.help-pop-body ol {
   margin: 0;
+}
+.help-pop-body :is(ul, ol) {
+  padding-left: 1.25rem;
+}
+.help-pop-body li + li {
+  margin-top: 4px;
 }

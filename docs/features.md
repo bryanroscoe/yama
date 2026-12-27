@@ -450,6 +450,13 @@ upscalers are described side by side, with what this project's pictures get. The
 cut line with the corners the cutter cuts; with Silhouette Card Maker its template's corners are
 said instead of a switch that changed nothing.
 
+Since 27 Dec 2026 the layout says what to pick (Bryan: "On all these things I have a bunch of
+options. We should probably have 'recommended' somewhere, right?"): "Recommended" sits on the choice
+that suits nearly everyone (same end first by hand, front in deck + two-sided, 3 corners, 1200 dpi,
+AI upscaling, best quality, MPC Autofill first, stretched edges), and the "?" of the Sheet, Backs,
+Cutter and Quality tabs opens with the recommended way, the settings that depend on how you cut
+included. Marking changes no setting.
+
 - **Cards in.** Paste a list (Moxfield, Archidekt and Arena lines, `Sol Ring x2`, a bare name,
   headings and comments skipped, Maybeboard and Considering left out), add one of your decks
   (its commanders and main deck), import an MPC Autofill `order.xml`, or upload your own pictures.
