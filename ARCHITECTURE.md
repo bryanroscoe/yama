@@ -5051,7 +5051,8 @@ one, he chose one sheet photographed twice: before cutting (the printer) and aft
   left corner, matching `cutSlotsFor`) and prints lettered paper gauges (`paperGauges.ts`, moved out
   of `calibration.ts` so the cut sheet can use it without an import cycle): a blue line 4 mm in from
   the paper's edge with a 0.5 mm scale, placed clear of cards, marks, the cut border and the scales,
-  before any label is placed so the reader and the PDF always agree on where they are.
+  before any label is placed. Numbers and letters go by the full sheet's slots, whichever are cut,
+  so the reader and a sheet exported for one page always agree on them.
 - **The reading (`shared/cutFit.ts`, `cutCheck.ts`).** Every card's four scales are fitted by least
   squares to a shift, a small turn about the page's middle and a stretch on each axis (falling back
   to turn-and-shift, then shift alone, when the readings can't pin more down). Cut offset gets the
@@ -5059,14 +5060,17 @@ one, he chose one sheet photographed twice: before cutting (the printer) and aft
   0.3 mm the page says no offset cancels it and where to look: a turn is the sheet crooked on the mat
   or a mark misread, a stretch the print not at 100% or the cutter's distance setting. A misfit over
   0.35 mm points at the worst reading. The gauges give where the print sits on the paper, its scale
-  from opposite edges, and its turn from two gauges on one edge; over 0.4 mm per 100 mm is a scaled
+  from opposite edges, and its turn from two gauges on one edge, taken off the rest first so an
+  unread gauge can't pass a turn off as scaling; over 0.4 mm per 100 mm is a scaled
   print, the one paper fault that does move the cut, since the cutter finds the marks, not the paper.
 - **The cut log.** Like the calibration log, it is the print profile's (`cut_log`, migration 0130),
   written one sheet at a time (`POST /api/print/profiles/{id}/cuts`, `PUT`/`DELETE .../cuts/{record}`)
   and read and added to by the MCP (`get_print_profiles`, `record_cut_check`). Sheets are kept by
   mat, since each mat holds the sheet differently, and only sheets cut on the profile's mat are
   averaged. A sheet whose readings run off its scales, or whose turn or stretch is more than a
-  cutter makes, is shown but not logged.
+  cutter makes, is shown but not logged, and the server refuses it. The server works out what a
+  sheet says from its readings, never taking a caller's word, and a retried add changes nothing, so
+  it can't put back an offset corrected since. The calibration log's retry now does the same.
 - **How other cutters do it.** Silhouette Studio's Print & Cut calibration (Send, right-click the
   machine, Calibration) fixes an offset that is the same distance all round the image, and
   Silhouette says needing it should be rare; its Cut Line Distance calibration is a different

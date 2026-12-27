@@ -935,9 +935,12 @@ export function slotsUnderMarks(g: Grid, s: PrintSettings, slots: number[]): num
  * every page edge; on borderless SCM templates' enlarged page, the borderless marks' 3.5 mm).
  * Studio leaves edges outside the cut border uncut.
  */
+const cutBorderInset = (s: Pick<PrintSettings, "registration" | "registrationInset" | "scmBorderless">) =>
+  s.registration === "scm" ? (s.scmBorderless ? SCM_BORDERLESS_INSET : SCM_INSET) : s.registrationInset;
+
 export function slotsOutsideCutBorder(g: Grid, s: PrintSettings, slots: number[]): number[] {
   if (s.registration === "none") return [];
-  const i = s.registration === "scm" ? (s.scmBorderless ? SCM_BORDERLESS_INSET : SCM_INSET) : s.registrationInset;
+  const i = cutBorderInset(s);
   const e = 0.001;
   return slots.filter((slot) => {
     const t = trimOf(frontCell(g, s, slot), s);
@@ -985,7 +988,7 @@ export function layoutWarnings(g: Grid, s: PrintSettings): string[] {
     );
   const outside = slotsOutsideCutBorder(g, s, used);
   if (outside.length) {
-    const inset = s.registration === "scm" ? SCM_INSET : s.registrationInset;
+    const inset = cutBorderInset(s);
     out.push(
       `The cards in ${slotList(outside)} run past Silhouette Studio's cut border (${inset} mm in from the page edges once marks are on), so that edge won't be cut. Use less bleed, a smaller gap, or fewer columns or rows.`,
     );

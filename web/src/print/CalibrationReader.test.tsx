@@ -70,6 +70,24 @@ describe("reading the calibration sheet", () => {
     expect(box(1, "top")!.value).toBe("");
   });
 
+  it("doesn't put a sheet's numbers on settings that changed while it was saving", async () => {
+    let done = () => {};
+    const onRecord = vi.fn(() => new Promise<void>((resolve) => (done = resolve)));
+    const onApply = vi.fn();
+    const log = { profile: "Epson", records: [] };
+    await show(<CalibrationReader onToggle={() => {}} settings={settings()} onApply={onApply} log={log} onRecord={onRecord} />);
+    for (let card = 1; card <= 3; card++) {
+      await type(card, "top", "L 0.5");
+      await type(card, "left side", "D 0.3");
+    }
+    await press("Use these numbers");
+    expect(onRecord).toHaveBeenCalledTimes(1);
+    await show(<CalibrationReader onToggle={() => {}} settings={settings({ backOffsetX: 2 })} onApply={onApply} log={log} onRecord={onRecord} />);
+    await act(async () => done());
+    expect(onApply).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("the back alignment was left as it is");
+  });
+
   it("finds the turn from cards that disagree, and warns of a misread", async () => {
     const s = settings();
     const g = grid(s);

@@ -1578,10 +1578,14 @@
             "properties": {
               "cutShiftX": {
                 "description": "mm, plus is the cut landed right.",
+                "maximum": 3,
+                "minimum": -3,
                 "type": "number"
               },
               "cutShiftY": {
                 "description": "mm, plus is the cut landed down.",
+                "maximum": 3,
+                "minimum": -3,
                 "type": "number"
               }
             },
@@ -1600,10 +1604,14 @@
                 "properties": {
                   "cutShiftX": {
                     "description": "mm, plus is the cut landed right.",
+                    "maximum": 3,
+                    "minimum": -3,
                     "type": "number"
                   },
                   "cutShiftY": {
                     "description": "mm, plus is the cut landed down.",
+                    "maximum": 3,
+                    "minimum": -3,
                     "type": "number"
                   }
                 },
@@ -1620,6 +1628,8 @@
               },
               "gauges": {
                 "additionalProperties": {
+                  "maximum": 20,
+                  "minimum": 0,
                   "type": "number"
                 },
                 "description": "Optional: its lettered paper gauges read before cutting, mm from the paper's edge, like {\"A\": 4.2}.",
@@ -1643,28 +1653,11 @@
               },
               "readings": {
                 "additionalProperties": {
+                  "maximum": 2.75,
+                  "minimum": -2.75,
                   "type": "number"
                 },
-                "description": "Where the cut crossed each scale, mm (plus is R or D), by <card>-<edge> as the sheet numbers its cards, like 1-left. Sides read R/L, top and bottom D/U.",
-                "type": "object"
-              },
-              "says": {
-                "additionalProperties": false,
-                "description": "Optional: the Cut offset it says is right, unrounded. Default: cut_with plus the average readings.",
-                "properties": {
-                  "cutShiftX": {
-                    "description": "mm, plus is the cut landed right.",
-                    "type": "number"
-                  },
-                  "cutShiftY": {
-                    "description": "mm, plus is the cut landed down.",
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "cutShiftX",
-                  "cutShiftY"
-                ],
+                "description": "Where the cut crossed each scale, mm (plus is R or D), by <card>-<edge> as the sheet numbers its cards, like 1-left. Sides read R/L, top and bottom D/U; at least one of each.",
                 "type": "object"
               },
               "skip": {
@@ -1678,20 +1671,20 @@
               },
               "stretch_x": {
                 "description": "Optional: mm per 100 mm the cut is longer across.",
-                "maximum": 10,
-                "minimum": -10,
+                "maximum": 3,
+                "minimum": -3,
                 "type": "number"
               },
               "stretch_y": {
                 "description": "Optional: mm per 100 mm the cut is longer down.",
-                "maximum": 10,
-                "minimum": -10,
+                "maximum": 3,
+                "minimum": -3,
                 "type": "number"
               },
               "turn": {
                 "description": "Optional: the cut's turn against the print, degrees clockwise.",
-                "maximum": 10,
-                "minimum": -10,
+                "maximum": 2,
+                "minimum": -2,
                 "type": "number"
               }
             },

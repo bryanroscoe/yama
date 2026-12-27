@@ -1033,7 +1033,7 @@ async fn keeps_a_cut_log_on_the_profile_by_mat() {
     let add = |body: Value| testutil::send(&app, Method::POST, "/api/print/profiles/profile-cameo-1/cuts", Some(&token), Some(body));
     let (s, p) = add(json!({"record": sheet("cut-1")})).await;
     assert_eq!(s, StatusCode::OK, "{p}");
-    assert_eq!(p["cut_log"][0]["says"]["cutShiftY"], -0.65);
+    assert!((p["cut_log"][0]["says"]["cutShiftY"].as_f64().unwrap() + 0.65).abs() < 1e-9, "{p}");
     assert_eq!(p["cut_log"][0]["gauges"], json!({"A": 4.1}));
     assert_eq!(p["settings"], json!({"page": "letter", "cutMat": "electrostatic"}), "a sheet alone leaves the offset as it is");
     // A retry stays one sheet; with shift, the offset is set too; the calibration log is untouched.
@@ -1051,6 +1051,14 @@ async fn keeps_a_cut_log_on_the_profile_by_mat() {
     assert!((worked["says"]["cutShiftX"].as_f64().unwrap() - 0.8).abs() < 1e-9 && (worked["says"]["cutShiftY"].as_f64().unwrap() + 0.3).abs() < 1e-9, "{worked}");
     assert!((worked["spread"].as_f64().unwrap() - (0.02f64 / 3.0).sqrt()).abs() < 1e-9, "{worked}");
     assert_eq!((worked["turn"].as_f64(), worked["stretchX"].as_f64()), (Some(0.0), Some(0.0)));
+    // The sheet says what its readings do, whatever a caller claims, and a retry sets nothing.
+    let mut claims = sheet("cut-1");
+    claims["says"] = json!({"cutShiftX": 3, "cutShiftY": 3});
+    let (_, p) = add(json!({"record": claims, "shift": {"cutShiftX": 2, "cutShiftY": 2}})).await;
+    assert_eq!(p["cut_log"].as_array().unwrap().len(), 2);
+    assert!(p["settings"].get("cutShiftX").is_none(), "{p}");
+    let claimed = crate::print::profiles::clean_cut_record(&claims).unwrap();
+    assert!((claimed["says"]["cutShiftX"].as_f64().unwrap() - 0.1).abs() < 1e-9 && (claimed["says"]["cutShiftY"].as_f64().unwrap() + 0.65).abs() < 1e-9, "{claimed}");
     // Skip, put back, remove; an unknown sheet not found.
     let cut_url = |r: &str| format!("/api/print/profiles/profile-cameo-1/cuts/{r}");
     let (_, p) = testutil::send(&app, Method::PUT, &cut_url("cut-1"), Some(&token), Some(json!({"skip": true}))).await;
@@ -1065,12 +1073,18 @@ async fn keeps_a_cut_log_on_the_profile_by_mat() {
     let mut no_mat = sheet("cut-3");
     no_mat["mat"] = json!("cork");
     let mut far = sheet("cut-3");
-    far["turn"] = json!(45);
+    far["turn"] = json!(2.5);
+    let mut off_scale = sheet("cut-3");
+    off_scale["readings"]["1-left"] = json!(3);
+    let mut one_axis = sheet("cut-3");
+    one_axis["readings"] = json!({"1-left": 0.1});
+    let mut wide = sheet("cut-3");
+    wide["cutWith"]["cutShiftX"] = json!(3.5);
     let mut bad_key = sheet("cut-3");
     bad_key["readings"] = json!({"top-1": 0.1});
     let mut bad_gauge = sheet("cut-3");
     bad_gauge["gauges"] = json!({"a": 4.0});
-    for bad in [json!({"record": no_mat}), json!({"record": far}), json!({"record": bad_key}), json!({"record": bad_gauge}), json!({"record": sheet("cut-3"), "shift": {"cutShiftX": 3.5, "cutShiftY": 0}})] {
+    for bad in [json!({"record": no_mat}), json!({"record": far}), json!({"record": off_scale}), json!({"record": one_axis}), json!({"record": wide}), json!({"record": bad_key}), json!({"record": bad_gauge}), json!({"record": sheet("cut-3"), "shift": {"cutShiftX": 3.5, "cutShiftY": 0}})] {
         let (s, said) = add(bad).await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{said}");
     }

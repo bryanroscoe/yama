@@ -877,7 +877,7 @@ const CUT_TEST_HALF = 4;
 
 /** One scale on the cut test sheet: across a card's edge, where the cut should cross its red 0. */
 export interface CutTestScale {
-  /** The card's number as printed in its top left corner: the cards cut, row by row from 1. */
+  /** The card's number as printed in its top left corner: its slot's place on the full sheet, from 1, whichever slots are cut. */
   card: number;
   /** Its front slot (0-based, row by row). */
   slot: number;
@@ -930,7 +930,7 @@ export function cutTestScales(s: PrintSettings, slots?: number[]): CutTestScale[
         reads === "x" ? { x: x - far - 1.5, y: y - CUT_TEST_HALF - 2.5, w: 2 * (far + 1.5), h: 2 * CUT_TEST_HALF + 4 } : { x: x - CUT_TEST_HALF - 2.5, y: y - far - 1.5, w: 2 * CUT_TEST_HALF + 4, h: 2 * (far + 1.5) };
       if (keepOut.some((c) => overlapsRect(box, c))) continue;
       seen.add(key);
-      out.push({ card: i + 1, slot: active[i]!, edge, reads, at: { x, y }, box });
+      out.push({ card: active[i]! + 1, slot: active[i]!, edge, reads, at: { x, y }, box });
     }
   });
   return out;
@@ -950,6 +950,7 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
   if (g.problem || !g.perPage) return [];
   const { trims } = sheetTrims(s, slots);
   if (!trims.length) return [];
+  const unskipped = Array.from({ length: g.perPage }, (_, i) => i).filter((i) => !s.skip.includes(i));
   const ops: PdfOp[] = [];
   const black: [number, number, number] = [0, 0, 0];
   const grey: [number, number, number] = [0.55, 0.55, 0.55];
@@ -979,7 +980,7 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
   const steps = Math.round(CUT_TEST_REACH / CUT_TEST_STEP);
   const far = CUT_TEST_REACH + 1.2;
   const scales = cutTestScales(s, slots);
-  const gauges = cutTestGauges(s, slots);
+  const gauges = cutTestGauges(s);
   // Where each scale and gauge is drawn, numbers and letters included, so the labels keep off them.
   const scaleBoxes: Rect[] = [...scales.map((k) => k.box), ...gauges.map((x) => paperGaugeBox(g, x))];
   for (const k of scales) {
@@ -1015,11 +1016,13 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
     ops.push(line(seg.x1, seg.y1, seg.x2, seg.y2, 0.08, grey));
   }
   // Each card's number in its top left corner, so a photo of one scale says whose it is.
+  // By slot, so a sheet of only some slots numbers them as the reader does.
   trims.forEach((t, i) => {
+    const number = String((slots ?? unskipped)[i]! + 1);
     const size = Math.min(11, t.w / 6, t.h / 6);
-    const [x, y] = [t.x + Math.min(5, t.w / 8) + helveticaWidth(String(i + 1), size) / 2, t.y + Math.min(4.2, t.h / 10)];
-    const box = { x: x - 3, y: y - 2, w: 6 + helveticaWidth(String(i + 1), size), h: 4 };
-    if (!scaleKeepOut.some((c) => overlapsRect(box, c))) ops.push(centred(String(i + 1), x, y, size, grey));
+    const [x, y] = [t.x + Math.min(5, t.w / 8) + helveticaWidth(number, size) / 2, t.y + Math.min(4.2, t.h / 10)];
+    const box = { x: x - 3, y: y - 2, w: 6 + helveticaWidth(number, size), h: 4 };
+    if (!scaleKeepOut.some((c) => overlapsRect(box, c))) ops.push(centred(number, x, y, size, grey));
   });
 
   // Word-wrapped words inside a card, clear of all four edge scales and Alpha scan bands; null when they don't fit.
@@ -1120,14 +1123,16 @@ export function cutTestPages(s: PrintSettings, slots?: number[], made?: string, 
 /**
  * The cut test sheet's paper-edge gauges, lettered A, B, C ... round the sheet (so they're never
  * taken for a card's number), where the margins have room clear of the cards, the scales, the
- * marks and the Alpha's scan bands. They are placed before the labels, which keep off them, so
- * they depend on nothing but the layout and the reader finds them where the sheet drew them.
+ * marks and the Alpha's scan bands. They keep clear of every slot, cut or not, and are placed
+ * before the labels, which keep off them: they depend on nothing but the layout, so a sheet of
+ * only some slots letters them as the reader does.
  */
-export function cutTestGauges(s: PrintSettings, slots?: number[]): PaperGauge[] {
+export function cutTestGauges(s: PrintSettings): PaperGauge[] {
   const g = grid(s);
   if (g.problem || !g.perPage) return [];
-  const { trims } = sheetTrims(s, slots);
+  const every = Array.from({ length: g.perPage }, (_, i) => i);
+  const { trims } = sheetTrims(s, every);
   const { marks, bands } = cutTestKeepOut(g, s);
   const grow = (r: Rect) => ({ x: r.x - 1, y: r.y - 1, w: r.w + 2, h: r.h + 2 });
-  return paperGauges(g, "back", [...trims.map(grow), ...marks, ...bands, ...cutTestScales(s, slots).map((k) => k.box)]);
+  return paperGauges(g, "back", [...trims.map(grow), ...marks, ...bands, ...cutTestScales(s, every).map((k) => k.box)]);
 }

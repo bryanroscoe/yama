@@ -673,22 +673,21 @@ pub(super) const TOOLS: &[Tool] = &[
                       (default: their default profile); optionally set its Cut offset to the log's average. Saves directly.",
         schema: || {
             let shift = |what: &str| json!({"type":"object","description":what,"properties":{
-                "cutShiftX":{"type":"number","description":"mm, plus is the cut landed right."},
-                "cutShiftY":{"type":"number","description":"mm, plus is the cut landed down."}
+                "cutShiftX":{"type":"number","minimum":-3,"maximum":3,"description":"mm, plus is the cut landed right."},
+                "cutShiftY":{"type":"number","minimum":-3,"maximum":3,"description":"mm, plus is the cut landed down."}
             },"required":["cutShiftX","cutShiftY"],"additionalProperties":false});
             json!({"type":"object","properties":{
                 "profile":{"type":"string","maxLength":200,"description":"Optional: the profile's id or name. Default: their default profile."},
                 "sheet":{"type":"object","properties":{
                     "date":{"type":"string","pattern":"^\\d{4}-\\d{2}-\\d{2}$","description":"The day it was cut."},
-                    "readings":{"type":"object","description":"Where the cut crossed each scale, mm (plus is R or D), by <card>-<edge> as the sheet numbers its cards, like 1-left. Sides read R/L, top and bottom D/U.","additionalProperties":{"type":"number"}},
+                    "readings":{"type":"object","description":"Where the cut crossed each scale, mm (plus is R or D), by <card>-<edge> as the sheet numbers its cards, like 1-left. Sides read R/L, top and bottom D/U; at least one of each.","additionalProperties":{"type":"number","minimum":-2.75,"maximum":2.75}},
                     "mat":{"type":"string","enum":["sticky","electrostatic"],"description":"Optional: the mat it was cut on. Default: the profile's."},
                     "cut_with":shift("Optional: the Cut offset its cut file had. Default: the profile's."),
-                    "says":shift("Optional: the Cut offset it says is right, unrounded. Default: cut_with plus the average readings."),
                     "spread":{"type":"number","minimum":0,"description":"Optional: how far its readings miss the fit (RMS, mm)."},
-                    "turn":{"type":"number","minimum":-10,"maximum":10,"description":"Optional: the cut's turn against the print, degrees clockwise."},
-                    "stretch_x":{"type":"number","minimum":-10,"maximum":10,"description":"Optional: mm per 100 mm the cut is longer across."},
-                    "stretch_y":{"type":"number","minimum":-10,"maximum":10,"description":"Optional: mm per 100 mm the cut is longer down."},
-                    "gauges":{"type":"object","description":"Optional: its lettered paper gauges read before cutting, mm from the paper's edge, like {\"A\": 4.2}.","additionalProperties":{"type":"number"}},
+                    "turn":{"type":"number","minimum":-2,"maximum":2,"description":"Optional: the cut's turn against the print, degrees clockwise."},
+                    "stretch_x":{"type":"number","minimum":-3,"maximum":3,"description":"Optional: mm per 100 mm the cut is longer across."},
+                    "stretch_y":{"type":"number","minimum":-3,"maximum":3,"description":"Optional: mm per 100 mm the cut is longer down."},
+                    "gauges":{"type":"object","description":"Optional: its lettered paper gauges read before cutting, mm from the paper's edge, like {\"A\": 4.2}.","additionalProperties":{"type":"number","minimum":0,"maximum":20}},
                     "paper":{"type":"string","maxLength":120},
                     "note":{"type":"string","maxLength":500},
                     "skip":{"type":"boolean","description":"Optional: leave it out of the average (moved on the mat or misread)."}

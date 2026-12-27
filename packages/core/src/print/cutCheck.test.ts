@@ -63,9 +63,23 @@ describe("the cut test sheet's scales", () => {
     for (const x of gauges) expect(texts.some((t) => t.text === x.label && t.size === 6)).toBe(true);
   });
 
-  it("numbers only the cards the sheet cuts, and keeps the gauges off the cards and marks", () => {
+  it("numbers a card by its place on the full sheet, whichever slots are cut, and letters the gauges the same", () => {
     const scales = cutTestScales(hellsing, [2, 5]);
-    expect([...new Set(scales.map((k) => `${k.card}:${k.slot}`))]).toEqual(["1:2", "2:5"]);
+    expect([...new Set(scales.map((k) => `${k.card}:${k.slot}`))]).toEqual(["3:2", "6:5"]);
+    // Ten cards on a borderless SCM Letter sheet: page two holds one or two of them, and its
+    // numbers and letters are the full sheet's, so the reader finds them where they were drawn.
+    const borderless = scmSettings({ ...DEFAULT_SETTINGS, registration: "scm", scmBorderless: true });
+    for (const s of [hellsing, borderless]) {
+      const wordsOf = (slots?: number[]) => cutTestPages(s, slots, "2026-12-27")[0]!.ops.filter((o): o is Extract<PdfOp, { op: "text" }> => o.op === "text");
+      const part = wordsOf([1]);
+      expect(part.some((t) => t.text === "2" && t.size > 6)).toBe(true);
+      expect(part.some((t) => t.text === "1" && t.size > 6)).toBe(false);
+      const letters = (ops: typeof part) => ops.filter((t) => /^[A-Z]$/.test(t.text) && t.size === 6).map((t) => `${t.text}@${t.x.toFixed(3)},${t.y.toFixed(3)}`);
+      expect(letters(part)).toEqual(letters(wordsOf()));
+      expect(letters(part)).toHaveLength(cutTestGauges(s).length);
+      expect(letters(wordsOf([0])).length).toBeGreaterThan(0);
+      expect(cutTestGauges({ ...s, skip: [0] })).toEqual(cutTestGauges(s));
+    }
     const plain: PrintSettings = { ...DEFAULT_SETTINGS, registration: "silhouette" };
     // A tight Letter 3 × 3 has no room at the top and bottom, but its sides take gauges.
     const gauges = cutTestGauges(plain);
@@ -167,6 +181,27 @@ describe("the paper gauges", () => {
     expect(turned.turn).toBeCloseTo(0.3, 9);
     expect(turned.x).toBeNull();
     expect(readPaperGauges({ w: 279.4, h: 215.9 }, PAPER_GAP, [{ edge: "left", along: 50 }], [null])).toBeNull();
+  });
+
+  it("doesn't take a turn for a shift or a scaling when a gauge is unread", () => {
+    const g = grid(hellsing);
+    const gauges = cutTestGauges(hellsing);
+    const t = Math.tan((0.5 * Math.PI) / 180);
+    // Turned 0.5° clockwise and nothing else.
+    const reads = gauges.map((x) => {
+      const [rx, ry] = [x.at.x - g.pageW / 2, x.at.y - g.pageH / 2];
+      return PAPER_GAP + (x.edge === "top" ? t * rx : x.edge === "bottom" ? -t * rx : x.edge === "left" ? -t * ry : t * ry);
+    });
+    for (let missing = -1; missing < gauges.length; missing++) {
+      const read = readCutTestGauges(hellsing, gauges, reads.map((v, i) => (i === missing ? null : v)))!;
+      expect(read.turn).toBeCloseTo(0.5, 6);
+      for (const v of [read.x, read.y, read.scaleX, read.scaleY]) expect(v ?? 0).toBeCloseTo(0, 6);
+    }
+    // One gauge on each side, not across from each other: no turn to take off, so no size either.
+    const spots = [{ edge: "left" as const, along: 30 }, { edge: "right" as const, along: 180 }];
+    const corner = readPaperGauges({ w: 279.4, h: 215.9 }, PAPER_GAP, spots, [4.7, 4.6])!;
+    expect([corner.turn, corner.scaleX]).toEqual([null, null]);
+    expect(corner.x).toBeCloseTo(0.05, 9);
   });
 });
 

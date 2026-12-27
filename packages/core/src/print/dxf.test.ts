@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cutBorderProblem, cutPlacement, cutRadius, cutTemplateDxf, cutTrims, DEFAULT_SETTINGS, PAGE_SIZES, scmSettings, sheetTrims } from "./index";
+import { cutBorderProblem, cutPlacement, cutRadius, cutTemplateDxf, cutTrims, DEFAULT_SETTINGS, grid, layoutWarnings, PAGE_SIZES, scmSettings, sheetTrims } from "./index";
 
 describe("DXF R12 cut template and cut placement", () => {
   it("writes an AC1009 millimetre DXF with CUT layer, inverted Y, and zero registration marks", () => {
@@ -52,5 +52,8 @@ describe("DXF R12 cut template and cut placement", () => {
     const shifted = cutTrims(trims, { cutShiftX: 0, cutShiftY: 3 });
     expect(top - 3).toBeLessThan(3.5);
     expect(cutBorderProblem(pageW, pageH, shifted, s)).toMatch(/cut border \(3.5 mm/);
+    // Cards moved past the border themselves: the layout's own warning names the same 3.5 mm.
+    const moved = { ...s, offsetY: -3 };
+    expect(layoutWarnings(grid(moved), moved).join(" ")).toMatch(/cut border \(3.5 mm/);
   });
 });

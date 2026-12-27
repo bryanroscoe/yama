@@ -25,7 +25,7 @@ import {
   type CutTestScale,
   type PrintSettings,
 } from "@yama/core/print";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ActionBar, Button, Details, Field, StatusPill } from "../components/ui";
 
 const EDGE_WORDS: Record<CutTestScale["edge"], string> = { top: "Top", bottom: "Bottom", left: "Left side", right: "Right side" };
@@ -78,7 +78,7 @@ export function CutReader({
 }) {
   const g = grid(s);
   const scales = cutTestScales(s, slots);
-  const gauges = cutTestGauges(s, slots);
+  const gauges = cutTestGauges(s);
   // Readings belong to the sheet they were read off: these cards, this mat, this offset. Any change
   // clears them, so an offset is never worked out from a cut file the sheet wasn't cut with.
   const at = (v: number) => Math.round(v * 1000) / 1000;
@@ -89,6 +89,7 @@ export function CutReader({
     setTyped({ layout, values: { ...values, [k]: v } });
     setSheetId(newId());
     setUnlogged(false);
+    setMoved(false);
   };
   const name = (i: number) => `card ${scales[i]!.card} ${EDGE_WORDS[scales[i]!.edge].toLowerCase()}`;
   const parsed = scales.map((k) => parseCalibrationReading(values[cutScaleKey(k)] ?? ""));
@@ -116,11 +117,18 @@ export function CutReader({
   const [saving, setSaving] = useState(false);
   const [sheetId, setSheetId] = useState(newId);
   const [unlogged, setUnlogged] = useState(false);
+  // What a sheet's numbers are for: these can change while it is being saved, and then its offset
+  // (worked out from the old mat, offset or profile) must not land on the new ones.
+  const target = `${layout} ${s.profileId ?? ""} ${log?.profile ?? ""}`;
+  const latest = useRef(target);
+  latest.current = target;
+  const [moved, setMoved] = useState(false);
 
   const keep = async (next?: CutFit) => {
     const gaugeMap = Object.fromEntries(gauges.flatMap((x, i) => (typeof gaugeReads[i] === "number" && !Number.isNaN(gaugeReads[i]) ? [[x.label, gaugeReads[i] as number]] : [])));
     const record = fit && typeof fit !== "string" ? cutTestRecord(s, scales, readings, fit, today(), sheetId, { paper: activePaper, gauges: gaugeMap }) : null;
     setUnlogged(!!record && !!log && !cutRecordFits(record));
+    setMoved(false);
     if (record && log && onRecord && cutRecordFits(record)) {
       setSaving(true);
       try {
@@ -129,6 +137,10 @@ export function CutReader({
         return; // the caller shows the error
       } finally {
         setSaving(false);
+      }
+      if (latest.current !== target) {
+        setMoved(!!next);
+        return;
       }
     }
     if (next) onApply(next);
@@ -289,6 +301,11 @@ export function CutReader({
           )}
         </div>
       )}
+      {moved && (
+        <p className="small pp-layout-warn">
+          <StatusPill tone="warn">Check</StatusPill> The sheet is in the log, but the settings changed while it was saving, so Cut offset was left as it is.
+        </p>
+      )}
       {unlogged && (
         <p className="small pp-layout-warn">
           <StatusPill tone="warn">Check</StatusPill> The last sheet wasn't added to the log: a reading is past the end of its scale, or the turn or stretch is more than a cutter makes, so it was misread.
@@ -401,6 +418,7 @@ function PaperResult({ read }: { read: NonNullable<ReturnType<typeof readCutTest
       <p className="small">
         {parts.length ? <>The print sits {list(parts)} on the paper. </> : "Read gauges on opposite edges to see where the print sits. "}
         {sizes.length > 0 && <>Its size is off by {list(sizes)} (plus is bigger). </>}
+        {read.turn === null && parts.length > 0 && <>Read both gauges on one edge to tell a turn from a shift.</>}
         {read.turn !== null && <>It is turned {Math.abs(read.turn).toFixed(2)}° {read.turn >= 0 ? "clockwise" : "anticlockwise"} on the paper.</>}
       </p>
       {scaled ? (

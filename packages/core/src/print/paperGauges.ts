@@ -59,12 +59,6 @@ export interface PaperGauge {
 
 const letterOf = (i: number) => (i < 26 ? String.fromCharCode(65 + i) : `${String.fromCharCode(65 + Math.floor(i / 26) - 1)}${String.fromCharCode(65 + (i % 26))}`);
 
-/**
- * Paper-edge gauges for one side: two along each paper edge where both fit clear of everything in
- * `avoid` (the cards, the label, the feed note: mm on the paper as it prints), at least a third of
- * the edge apart, read as the gap from the paper's edge to the blue line. The front's are
- * numbered, the back's lettered, so the two can't be mixed up.
- */
 /** Along the edge, the unit direction the lines' "side" runs (see paperGaugeOps). */
 const ACROSS_SIGN: Record<Edge, 1 | -1> = { top: 1, bottom: -1, left: -1, right: 1 };
 
@@ -86,6 +80,12 @@ export const gaugeAlong = (gauge: Pick<PaperGauge, "edge" | "at">) => (gauge.edg
 /** The paper a gauge takes, so nothing else prints there. */
 export const paperGaugeBox = (g: Grid, gauge: PaperGauge): Rect => footprint(g, gauge.edge, gaugeAlong(gauge), gauge.labelSide);
 
+/**
+ * Paper-edge gauges for one side: two along each paper edge where both fit clear of everything in
+ * `avoid` (the cards, the label, the feed note: mm on the paper as it prints), at least a third of
+ * the edge apart, read as the gap from the paper's edge to the blue line. The front's are
+ * numbered, the back's lettered, so the two can't be mixed up.
+ */
 export function paperGauges(g: Grid, side: "front" | "back", avoid: Rect[]): PaperGauge[] {
   const [W, H] = [g.pageW, g.pageH];
   const acrossSign = ACROSS_SIGN;

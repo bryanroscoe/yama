@@ -150,10 +150,13 @@ export interface PaperSpot {
 
 /** What the paper gauges say about the print against the paper. */
 export interface PaperReading {
-  /** How far the print sits right and down of where it should on the paper, mm; null where an edge pair wasn't read. */
+  /**
+   * How far the print sits right and down of where it should on the paper, mm, at the page's
+   * middle; null where an edge pair wasn't read. With `turn` null it is as if the print weren't turned.
+   */
   x: number | null;
   y: number | null;
-  /** How much bigger the print is than it should be, mm per 100 mm, across and down; null where an edge pair wasn't read. */
+  /** How much bigger the print is than it should be, mm per 100 mm, across and down; null where an edge pair wasn't read, or a turn could pass for it. */
   scaleX: number | null;
   scaleY: number | null;
   /** How far the print is turned on the paper, degrees clockwise, from two gauges along one edge; null with none. */
@@ -165,6 +168,11 @@ export interface PaperReading {
  * line, which should be `gap` (mm). A print moved right by d reads gap + d on the left and gap − d
  * on the right; one printed bigger than it should be reads less on both. Paper is cut to about
  * ±0.5 mm, so the size only catches real scaling, like Scale to Fit's few per cent.
+ *
+ * A turn moves each line by how far along its edge it is, so it is worked out first (from two
+ * gauges on one edge) and taken off every reading: with a gauge unread, what's left on an edge
+ * isn't balanced about its middle and the turn would pass for a shift and a scaling. With no turn
+ * to take off, the size is given only from gauges straight across from each other, where a turn cancels.
  */
 export function readPaperGauges(page: { w: number; h: number }, gap: number, gauges: PaperSpot[], readings: (number | null | undefined)[]): PaperReading | null {
   const read = gauges.flatMap((g, i) => {
@@ -172,16 +180,10 @@ export function readPaperGauges(page: { w: number; h: number }, gap: number, gau
     return typeof v === "number" && Number.isFinite(v) ? [{ g, v }] : [];
   });
   if (!read.length) return null;
-  const avg = (edge: PaperEdge) => {
-    const on = read.filter((r) => r.g.edge === edge);
-    return on.length ? on.reduce((sum, r) => sum + r.v, 0) / on.length : null;
-  };
-  const [top, bottom, left, right] = [avg("top"), avg("bottom"), avg("left"), avg("right")];
-  const both = (a: number | null, b: number | null) => a !== null && b !== null;
-  // The print's span between the two gauges' lines, against what it should be.
-  const scaleOf = (a: number | null, b: number | null, length: number) => (both(a, b) ? ((2 * gap - a! - b!) / (length - 2 * gap)) * 100 : null);
   // Two gauges along one edge, far enough apart to tell a turn: the print turned clockwise moves
   // the top edge's right-hand gauge down (reads more) and the left side's lower gauge left (reads less).
+  // Plus where a clockwise turn makes the far gauge read more.
+  const signOf = (edge: PaperEdge) => (edge === "top" || edge === "right" ? 1 : -1);
   const turns = (["top", "bottom", "left", "right"] as PaperEdge[]).flatMap((edge) => {
     const on = read.filter((r) => r.g.edge === edge).sort((a, b) => a.g.along - b.g.along);
     if (on.length < 2) return [];
@@ -190,15 +192,27 @@ export function readPaperGauges(page: { w: number; h: number }, gap: number, gau
     if (span < 20) return [];
     // How far the far gauge's line moved away from (+) the paper's edge against the near one.
     const away = b.v - a.v;
-    const sign = edge === "top" || edge === "right" ? 1 : -1;
-    return [((Math.atan2(away, span) * 180) / Math.PI) * sign];
+    return [((Math.atan2(away, span) * 180) / Math.PI) * signOf(edge)];
   });
+  const turn = turns.length ? turns.reduce((s, t) => s + t, 0) / turns.length : null;
+  const slope = Math.tan(((turn ?? 0) * Math.PI) / 180);
+  const fromMiddle = (r: (typeof read)[number]) => r.g.along - (r.g.edge === "left" || r.g.edge === "right" ? page.h : page.w) / 2;
+  const mean = (edge: PaperEdge, f: (r: (typeof read)[number]) => number) => {
+    const on = read.filter((r) => r.g.edge === edge);
+    return on.length ? on.reduce((sum, r) => sum + f(r), 0) / on.length : null;
+  };
+  const avg = (edge: PaperEdge) => mean(edge, (r) => r.v - signOf(edge) * slope * fromMiddle(r));
+  const [top, bottom, left, right] = [avg("top"), avg("bottom"), avg("left"), avg("right")];
+  const both = (a: number | null, b: number | null) => a !== null && b !== null;
+  const across = (a: PaperEdge, b: PaperEdge) => turn !== null || Math.abs((mean(a, fromMiddle) ?? 0) - (mean(b, fromMiddle) ?? 0)) < 1;
+  // The print's span between the two gauges' lines, against what it should be.
+  const scaleOf = (a: number | null, b: number | null, length: number) => (both(a, b) ? ((2 * gap - a! - b!) / (length - 2 * gap)) * 100 : null);
   return {
     x: both(left, right) ? (left! - right!) / 2 : null,
     y: both(top, bottom) ? (top! - bottom!) / 2 : null,
-    scaleX: scaleOf(left, right, page.w),
-    scaleY: scaleOf(top, bottom, page.h),
-    turn: turns.length ? turns.reduce((s, t) => s + t, 0) / turns.length : null,
+    scaleX: across("left", "right") ? scaleOf(left, right, page.w) : null,
+    scaleY: across("top", "bottom") ? scaleOf(top, bottom, page.h) : null,
+    turn,
   };
 }
 

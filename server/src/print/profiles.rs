@@ -442,7 +442,7 @@ fn keep_newest(log: &mut Vec<Value>) {
     }
 }
 
-/// Adds a sheet to a profile's log (once: a record whose id is already there is left as it is) and
+/// Adds a sheet to a profile's log (once: with a record whose id is already there, nothing at all changes) and
 /// sets the back alignment `back` picks from the log with the sheet in it and the settings, if any, in one
 /// transaction. Returns the profile, whether the sheet was new and the settings before.
 pub async fn add_calibration(pool: &SqlitePool, owner: &str, id: &str, record: &Value, back: impl FnOnce(&[Value], &Value) -> AppResult<Option<Value>>) -> AppResult<(Value, bool, Value)> {
@@ -451,10 +451,15 @@ pub async fn add_calibration(pool: &SqlitePool, owner: &str, id: &str, record: &
     let (log, settings) = found.ok_or(AppError::NotFound("print profile"))?;
     let mut log: Vec<Value> = serde_json::from_str(&log).unwrap_or_default();
     let added = !record["id"].as_str().is_some_and(|rid| log.iter().any(|r| r["id"].as_str() == Some(rid)));
-    if added {
-        log.push(record.clone());
-        keep_newest(&mut log);
+    if !added {
+        // A retry: whatever it set the first time may have been changed since, so nothing is set again.
+        let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
+        let profile = row.to_json();
+        let before = profile["settings"].clone();
+        return Ok((profile, false, before));
     }
+    log.push(record.clone());
+    keep_newest(&mut log);
     let mut settings: Value = serde_json::from_str(&settings).unwrap_or_else(|_| json!({}));
     let before = settings.clone();
     if let (Some(back), Some(o)) = (back(&log, &before)?, settings.as_object_mut()) {
@@ -472,7 +477,7 @@ pub async fn add_calibration(pool: &SqlitePool, owner: &str, id: &str, record: &
         .await?;
     let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
     tx.commit().await?;
-    Ok((row.to_json(), added, before))
+    Ok((row.to_json(), true, before))
 }
 
 /// Leaves one sheet out of the average (or puts it back), or takes it away, by its id: one sheet at
@@ -513,12 +518,21 @@ pub const CUT_MATS: [&str; 2] = ["sticky", "electrostatic"];
 /// Gauges one sheet may list: two along each edge, with room to spare.
 const GAUGES_MAX: usize = 64;
 
-/// Cut offset as a record holds it. A sheet's own reading may say more than the setting allows (±3 mm).
+/// The furthest a cut can be read, mm: the sheet's scales reach 2.5 (packages/core sheet.ts `CUT_TEST_REACH`), and a
+/// little past the end can be judged. With the turn and stretch below, the bounds of core's `cutRecordFits`: a sheet
+/// beyond them was misread, and would drag the average.
+const CUT_READING_MAX: f64 = 2.75;
+const CUT_TURN_MAX: f64 = 2.0;
+const CUT_STRETCH_MAX: f64 = 3.0;
+/// The furthest a paper gauge can be read from the paper's edge, mm.
+const GAUGE_MAX: f64 = 20.0;
+
+/// The Cut offset a sheet's cut file had, within what the setting allows (±3 mm).
 fn cut_fit(v: Option<&Value>, what: &str) -> AppResult<Value> {
     let o = v.and_then(Value::as_object).ok_or_else(|| bad(format!("{what}: an object with cutShiftX and cutShiftY")))?;
     Ok(json!({
-        "cutShiftX": number(o.get("cutShiftX"), &format!("{what}.cutShiftX"), 100.0)?,
-        "cutShiftY": number(o.get("cutShiftY"), &format!("{what}.cutShiftY"), 100.0)?,
+        "cutShiftX": number(o.get("cutShiftX"), &format!("{what}.cutShiftX"), 3.0)?,
+        "cutShiftY": number(o.get("cutShiftY"), &format!("{what}.cutShiftY"), 3.0)?,
     }))
 }
 
@@ -535,10 +549,11 @@ fn is_scale_key(k: &str) -> bool {
     k.split_once('-').is_some_and(|(card, edge)| (1..=3).contains(&card.len()) && card.bytes().all(|c| c.is_ascii_digit()) && ["top", "bottom", "left", "right"].contains(&edge))
 }
 
-/// One cut test sheet's record as stored (packages/core shared/cutFit.ts `CutRecord`). `says`
-/// and `spread` may be left out: then they are worked out from the readings as one shift of the
-/// whole cut (the average side and top-and-bottom readings), with no turn or stretch, so an
-/// assistant reading a photo needs nothing but the readings. Refuses anything malformed.
+/// One cut test sheet's record as stored (packages/core shared/cutFit.ts `CutRecord`). `says` is
+/// always worked out here, as core's fitCut does (the offset it was cut with plus the average side
+/// and top-and-bottom readings), so the log's average can only come from readings. `spread` may be
+/// left out: then it is how far they miss that one shift, so an assistant reading a photo needs
+/// nothing but the readings. Refuses anything malformed or past what the sheet can read.
 pub fn clean_cut_record(v: &Value) -> AppResult<Value> {
     let o = v.as_object().ok_or_else(|| bad("a cut record is an object"))?;
     let date = o.get("date").and_then(Value::as_str).unwrap_or("");
@@ -555,7 +570,7 @@ pub fn clean_cut_record(v: &Value) -> AppResult<Value> {
                 if !is_scale_key(k) {
                     return Err(bad(format!("readings.{k}: Yama's scales are named <card>-<edge>, like 1-left")));
                 }
-                readings.insert(k.clone(), json!(number(Some(val), &format!("readings.{k}"), 100.0)?));
+                readings.insert(k.clone(), json!(number(Some(val), &format!("readings.{k}"), CUT_READING_MAX)?));
             }
         }
         _ => return Err(bad(format!("readings: an object of at most {READINGS_MAX} scale readings, like {{\"1-left\": 0.3}}"))),
@@ -563,22 +578,16 @@ pub fn clean_cut_record(v: &Value) -> AppResult<Value> {
     // A card's sides read R or L (across), its top and bottom D or U (down).
     let across: Vec<f64> = readings.iter().filter(|(k, _)| k.ends_with("-left") || k.ends_with("-right")).filter_map(|(_, v)| v.as_f64()).collect();
     let down: Vec<f64> = readings.iter().filter(|(k, _)| k.ends_with("-top") || k.ends_with("-bottom")).filter_map(|(_, v)| v.as_f64()).collect();
-    let says = match o.get("says") {
-        None | Some(Value::Null) => {
-            if across.is_empty() || down.is_empty() {
-                return Err(bad("readings: at least one on a card's side (left or right) and one on its top or bottom, to say where the cut landed"));
-            }
-            let mean = |xs: &[f64]| xs.iter().sum::<f64>() / xs.len() as f64;
-            json!({"cutShiftX": cut_with["cutShiftX"].as_f64().unwrap_or(0.0) + mean(&across), "cutShiftY": cut_with["cutShiftY"].as_f64().unwrap_or(0.0) + mean(&down)})
-        }
-        some => cut_fit(some, "says")?,
-    };
+    if across.is_empty() || down.is_empty() {
+        return Err(bad("readings: at least one on a card's side (left or right) and one on its top or bottom, to say where the cut landed"));
+    }
+    let mean = |xs: &[f64]| xs.iter().sum::<f64>() / xs.len() as f64;
+    let (sx, sy) = (mean(&across), mean(&down));
+    let says = json!({"cutShiftX": cut_with["cutShiftX"].as_f64().unwrap_or(0.0) + sx, "cutShiftY": cut_with["cutShiftY"].as_f64().unwrap_or(0.0) + sy});
     let spread = match o.get("spread") {
         None | Some(Value::Null) => {
-            let shift = |xs: &[f64]| if xs.is_empty() { 0.0 } else { xs.iter().sum::<f64>() / xs.len() as f64 };
-            let (sx, sy) = (shift(&across), shift(&down));
             let misses: Vec<f64> = across.iter().map(|v| v - sx).chain(down.iter().map(|v| v - sy)).collect();
-            if misses.is_empty() { 0.0 } else { (misses.iter().map(|m| m * m).sum::<f64>() / misses.len() as f64).sqrt() }
+            (misses.iter().map(|m| m * m).sum::<f64>() / misses.len() as f64).sqrt()
         }
         some => {
             let spread = number(some, "spread", 100.0)?;
@@ -590,9 +599,9 @@ pub fn clean_cut_record(v: &Value) -> AppResult<Value> {
     };
     let mut out = json!({
         "date": date, "mat": mat, "cutWith": cut_with, "readings": readings, "says": says,
-        "turn": number_or_zero(o.get("turn"), "turn", 10.0)?,
-        "stretchX": number_or_zero(o.get("stretchX"), "stretchX", 10.0)?,
-        "stretchY": number_or_zero(o.get("stretchY"), "stretchY", 10.0)?,
+        "turn": number_or_zero(o.get("turn"), "turn", CUT_TURN_MAX)?,
+        "stretchX": number_or_zero(o.get("stretchX"), "stretchX", CUT_STRETCH_MAX)?,
+        "stretchY": number_or_zero(o.get("stretchY"), "stretchY", CUT_STRETCH_MAX)?,
         "spread": spread,
     });
     match o.get("gauges") {
@@ -603,7 +612,7 @@ pub fn clean_cut_record(v: &Value) -> AppResult<Value> {
                 if !(1..=2).contains(&k.len()) || !k.bytes().all(|c| c.is_ascii_uppercase()) {
                     return Err(bad(format!("gauges.{k}: the cut test sheet letters its paper gauges A, B, C ...")));
                 }
-                gauges.insert(k.clone(), json!(number(Some(val), &format!("gauges.{k}"), 100.0)?));
+                gauges.insert(k.clone(), json!(number(Some(val), &format!("gauges.{k}"), GAUGE_MAX)?));
             }
             if !gauges.is_empty() {
                 out["gauges"] = Value::Object(gauges);
@@ -647,8 +656,7 @@ pub fn clean_cut_shift(v: &Value) -> AppResult<Value> {
     }))
 }
 
-/// Adds a cut sheet to a profile's cut log (once: a record whose id is already there is left as it
-/// is) and sets the Cut offset `shift` picks from the log with the sheet in it and the settings, if
+/// Adds a cut sheet to a profile's cut log (once: with a record whose id is already there, nothing at all changes) and sets the Cut offset `shift` picks from the log with the sheet in it and the settings, if
 /// any, in one transaction. Returns the profile, whether the sheet was new and the settings before.
 pub async fn add_cut(pool: &SqlitePool, owner: &str, id: &str, record: &Value, shift: impl FnOnce(&[Value], &Value) -> AppResult<Option<Value>>) -> AppResult<(Value, bool, Value)> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -656,10 +664,15 @@ pub async fn add_cut(pool: &SqlitePool, owner: &str, id: &str, record: &Value, s
     let (log, settings) = found.ok_or(AppError::NotFound("print profile"))?;
     let mut log: Vec<Value> = serde_json::from_str(&log).unwrap_or_default();
     let added = !record["id"].as_str().is_some_and(|rid| log.iter().any(|r| r["id"].as_str() == Some(rid)));
-    if added {
-        log.push(record.clone());
-        keep_newest(&mut log);
+    if !added {
+        // A retry: whatever it set the first time may have been changed since, so nothing is set again.
+        let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
+        let profile = row.to_json();
+        let before = profile["settings"].clone();
+        return Ok((profile, false, before));
     }
+    log.push(record.clone());
+    keep_newest(&mut log);
     let mut settings: Value = serde_json::from_str(&settings).unwrap_or_else(|_| json!({}));
     let before = settings.clone();
     if let (Some(shift), Some(o)) = (shift(&log, &before)?, settings.as_object_mut()) {
@@ -677,7 +690,7 @@ pub async fn add_cut(pool: &SqlitePool, owner: &str, id: &str, record: &Value, s
         .await?;
     let row: Row = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT {COLUMNS} FROM print_profiles WHERE id = ? AND owner_id = ?"))).bind(id).bind(owner).fetch_one(&mut *tx).await?;
     tx.commit().await?;
-    Ok((row.to_json(), added, before))
+    Ok((row.to_json(), true, before))
 }
 
 /// Leaves one cut sheet out of the average (or puts it back), or takes it away, by its id.

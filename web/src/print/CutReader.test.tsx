@@ -52,7 +52,7 @@ describe("reading the cut test sheet", () => {
   it("has a box for every card's four scales and each lettered gauge", async () => {
     await show(<CutReader settings={s} slots={slots} onApply={() => {}} />);
     expect(host.querySelectorAll("input[aria-label^='Card ']")).toHaveLength(cutTestScales(s, slots).length);
-    for (const x of cutTestGauges(s, slots)) expect(gaugeBox(x.label)).not.toBeNull();
+    for (const x of cutTestGauges(s)) expect(gaugeBox(x.label)).not.toBeNull();
   });
 
   it("works out the Cut offset from a shift and changes nothing until asked", async () => {
@@ -86,7 +86,7 @@ describe("reading the cut test sheet", () => {
 
   it("reads the gauges as where the printer put the page, and warns of a scaled print", async () => {
     await show(<CutReader settings={s} slots={slots} onApply={() => {}} />);
-    const gauges = cutTestGauges(s, slots);
+    const gauges = cutTestGauges(s);
     const left = gauges.find((x) => x.edge === "left");
     const right = gauges.find((x) => x.edge === "right");
     if (!left || !right) throw new Error("this layout should have side gauges");
@@ -134,5 +134,20 @@ describe("reading the cut test sheet", () => {
     expect(record.readings["1-left"]).toBeCloseTo(0.3, 9);
     expect(record.readings["8-top"]).toBeCloseTo(-0.2, 9);
     expect(onApply).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't put a sheet's offset on settings that changed while it was saving", async () => {
+    let done = () => {};
+    const onRecord = vi.fn(() => new Promise<void>((resolve) => (done = resolve)));
+    const onApply = vi.fn();
+    const log = { profile: "Thin glossy", records: [] };
+    await show(<CutReader settings={s} slots={slots} onApply={onApply} log={log} onRecord={onRecord} />);
+    await readShift([1, 8]);
+    await press("Use these numbers");
+    expect(onRecord).toHaveBeenCalledTimes(1);
+    await show(<CutReader settings={{ ...s, cutMat: "sticky" }} slots={slots} onApply={onApply} log={log} onRecord={onRecord} />);
+    await act(async () => done());
+    expect(onApply).not.toHaveBeenCalled();
+    expect(text()).toContain("Cut offset was left as it is");
   });
 });
