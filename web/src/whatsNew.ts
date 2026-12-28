@@ -24,6 +24,16 @@ export const NEWS: NewsEntry[] = [
     ],
   },
   {
+    id: "2026-12-27-print-profiles-list",
+    date: "2026-12-27",
+    title: "Print profiles are easier to compare",
+    items: [
+      "Every profile now lists its printer, paper, page and how the backs turn, in the same order, with its notes folded away.",
+      "Use is one press. Edit, Update from this project, Make default and Delete are under More, and Delete asks first.",
+    ],
+    link: { to: "/print", label: "Open Print proxies" },
+  },
+  {
     id: "2026-12-27-cut-test-reader",
     date: "2026-12-27",
     title: "Read the cut test sheet for your Cut offset",

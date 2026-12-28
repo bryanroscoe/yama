@@ -421,6 +421,12 @@ Cutter, Quality, Profiles) with one "?" help button per tab instead of long acco
 sheet preview renders the exact PDF page orientation, sheet labels, registration marks and turn-over
 feed directions from the same code that writes the PDF.
 
+Since 27 Dec 2026 the Profiles tab shows the same four facts for every profile (Printer, Paper, Page,
+Backs; "Not set" when one is missing), with its notes folded and one row of actions: Use (or "In
+use") and a More menu with Edit, Update from this project, Make default and Delete; Update and Delete ask first.
+Editing opens in the profile's own place in the list, and a new profile starts with the
+printer of the profile the project follows, else the default's.
+
 Since 8 Dec 2026, from Bryan's feedback on picking cards: every picture has a magnifier (in the
 picker, on each card line, on the card back) that opens a close look with + and −, the sharper copy
 from 2× (MPC Autofill's image at 600 dpi, Scryfall's PNG); the sheet zooms to 1.5×, 2× or 3× and
