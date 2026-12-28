@@ -48,23 +48,26 @@ final class LiteRtRuntime {
     private static volatile boolean checked;
     private static volatile Set<Accelerator> available;
 
-    /** The tiers that stopped answering in the middle of a run since the app started. */
-    static final Set<String> HUNG = ConcurrentHashMap.newKeySet();
+    /** Runs nobody waits for any more that still haven't ended, and the tier each is inside. */
+    private static final Map<Object, String> STUCK = new ConcurrentHashMap<>();
 
     /**
-     * The model at `where` was given up on in the middle of a run (NativeFinder): its GPU or NPU
-     * isn't tried again until the app restarts, for any model. The thread that asked is still
-     * waiting inside it, and compiling another model there could wait too, on the one thread every
-     * model is loaded on. The CPU is never ruled out: nothing else could run the model.
+     * `run`, on `tier`, was given up on (NativeFinder). Until it ends ({@link #ended}) no model is
+     * loaded on that GPU or NPU: a driver that hangs in one call may hang in the next, and models are
+     * loaded on one thread. A run that never ends rules its tier out until the app restarts. The CPU
+     * is never ruled out: nothing else could run the model.
      */
-    static void hung(AcceleratorStatus where) {
-        String tier = where.active();
-        if (!AcceleratorStatus.CPU.equals(tier)) HUNG.add(tier);
+    static void stuck(Object run, String tier) {
+        if (!AcceleratorStatus.CPU.equals(tier)) STUCK.put(run, tier);
     }
 
-    /** Why `tier` is passed over: it hung ({@link #hung}), or else `otherwise` (null: try it). */
+    static void ended(Object run) {
+        STUCK.remove(run);
+    }
+
+    /** Why `tier` is passed over: a run is stuck in it, or else `otherwise` (null: try it). */
     static String skip(String tier, String otherwise) {
-        return HUNG.contains(tier) ? "it stopped answering in the middle of a run, so it isn't used until the app restarts" : otherwise;
+        return STUCK.containsValue(tier) ? "an earlier run on it never answered" : otherwise;
     }
 
     /** Why LiteRT can't run here (null when it can): its library isn't in the APK for this processor, or didn't load. Checked once. */
@@ -166,8 +169,11 @@ final class LiteRtRuntime {
         }
     }
 
-    /** One tier of the chain: compiles `file` for `accelerator` alone (no quiet fallback to the CPU). */
-    private static AcceleratorChain.Tier tier(String tier, String engine, Accelerator accelerator, File file, String nativeLibDir, String[] in, String[] out, String skip) {
+    /**
+     * One tier of the chain: compiles `file` for `accelerator` alone (no quiet fallback to the CPU),
+     * unless `skip` says why not, or a run is stuck in it by the time its turn comes.
+     */
+    static AcceleratorChain.Tier tier(String tier, String engine, Accelerator accelerator, File file, String nativeLibDir, String[] in, String[] out, String skip) {
         return new AcceleratorChain.Tier() {
             @Override
             public String tier() {
@@ -181,7 +187,8 @@ final class LiteRtRuntime {
 
             @Override
             public AcceleratorChain.Runner open() throws Exception {
-                if (skip != null) throw new IllegalStateException(skip);
+                String why = skip(tier, skip);
+                if (why != null) throw new IllegalStateException(why);
                 CompiledModel.Options options = new CompiledModel.Options(accelerator);
                 if (accelerator == Accelerator.CPU) options.setCpuOptions(new CompiledModel.CpuOptions(THREADS, null, null));
                 else options.disableAutoFallbackToCpu();
@@ -217,8 +224,8 @@ final class LiteRtRuntime {
                 : null;
         String gpuSkip = have == null || !have.contains(Accelerator.GPU) ? "LiteRT found no GPU accelerator (no OpenCL or OpenGL ES 3.1 it can use)" : null;
         List<AcceleratorChain.Tier> tiers = new ArrayList<>();
-        tiers.add(tier(AcceleratorStatus.NPU, ENGINE_NPU, Accelerator.NPU, file, nativeLibDir, in, out, skip(AcceleratorStatus.NPU, npuSkip)));
-        tiers.add(tier(AcceleratorStatus.GPU, ENGINE_GPU, Accelerator.GPU, file, nativeLibDir, in, out, skip(AcceleratorStatus.GPU, gpuSkip)));
+        tiers.add(tier(AcceleratorStatus.NPU, ENGINE_NPU, Accelerator.NPU, file, nativeLibDir, in, out, npuSkip));
+        tiers.add(tier(AcceleratorStatus.GPU, ENGINE_GPU, Accelerator.GPU, file, nativeLibDir, in, out, gpuSkip));
         AcceleratorChain.Tier cpu = tier(AcceleratorStatus.CPU, ENGINE_CPU, Accelerator.CPU, file, nativeLibDir, in, out, null);
         AcceleratorChain chain = AcceleratorChain.choose(status, tiers, cpu, warm, int8 ? AcceleratorChain.PARITY_INT8 : AcceleratorChain.PARITY_FLOAT, geometry, System::nanoTime);
         android.util.Log.i("YamaAccel", file.getName() + ": " + status.line());
