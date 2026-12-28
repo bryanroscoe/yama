@@ -366,6 +366,8 @@ pub struct ReadList {
     pub copies: Vec<ReadCopies>,
     /// Lines that matched no card, as written.
     pub unknown: Vec<String>,
+    /// Those of them outside a sideboard or maybeboard.
+    pub unknown_in_deck: Vec<String>,
 }
 
 /// Copies of one card in one printing, as a list names them.
@@ -374,6 +376,8 @@ pub struct ReadCopies {
     pub name: String,
     pub qty: i64,
     pub board: Board,
+    /// From a maybeboard: only being considered, and filed in the sideboard.
+    pub maybe: bool,
     /// Lower-case set code and the number, when the line names a printing.
     pub set_code: Option<String>,
     pub collector_number: Option<String>,
@@ -415,6 +419,10 @@ pub async fn read_list(pool: &SqlitePool, text: &str, file_name: Option<&str>) -
             if prints.iter().any(|p| p.oracle_id == c.card.oracle_id) {
                 continue;
             }
+            // A line that is only being considered doesn't say which printing the deck plays.
+            if c.maybe && deck.cards.iter().any(|x| !x.maybe && x.card.oracle_id == c.card.oracle_id) {
+                continue;
+            }
             let named = c.set_code.is_some() && c.print_found != Some(false);
             if !named && !c.proxy {
                 continue;
@@ -435,6 +443,7 @@ pub async fn read_list(pool: &SqlitePool, text: &str, file_name: Option<&str>) -
                 name: c.card.name,
                 qty: c.qty,
                 board: c.board,
+                maybe: c.maybe,
                 set_code: c.set_code,
                 collector_number: c.collector_number,
                 finish: c.finish,
@@ -442,7 +451,8 @@ pub async fn read_list(pool: &SqlitePool, text: &str, file_name: Option<&str>) -
                 print_missing: c.print_found == Some(false),
             })
             .collect();
-        out.push(ReadList { cards, prints, copies, unknown: deck.unknown.into_iter().map(|u| u.name).collect() });
+        let unknown_in_deck = deck.unknown.iter().filter(|u| u.board != Board::Side).map(|u| u.name.clone()).collect();
+        out.push(ReadList { cards, prints, copies, unknown: deck.unknown.into_iter().map(|u| u.name).collect(), unknown_in_deck });
     }
     Ok(out)
 }

@@ -190,6 +190,18 @@ async fn save_deck_keeps_the_printings_the_list_names_as_the_web_import_does() {
     assert!(err && said.contains("changed after this list was staged"), "{said}");
     assert!(w.prints(&deck).await.is_empty());
 
+    // A maybeboard's printing isn't the one the deck plays, wherever the line is.
+    for (name, list) in [
+        ("Maybe after", "Commander\n1 Test Commander\nDeck\n1 Sol Ring\n98 Forest\nMaybeboard\n1 Forest (FDN) 279"),
+        ("Maybe first", "Maybeboard\n1 Forest (FDN) 279\n1 Forest (FDN) 280\nCommander\n1 Test Commander\nDeck\n1 Sol Ring\n98 Forest (FDN) 278"),
+    ] {
+        let text = w.stage("save_deck", json!({"name": name, "list": list})).await;
+        assert!(!text.contains("one printing per card") && !text.contains("no such printing"), "{text}");
+        w.applied(&text).await;
+        let kept: Vec<_> = w.prints(&w.deck_named(name).await.unwrap()).await;
+        assert_eq!(kept, if name == "Maybe first" { vec![print("o-forest", "fdn", "278", "nonfoil")] } else { vec![] });
+    }
+
     // A list that names no printing says nothing of them, and one staged before they were kept
     // still applies.
     let text = w.stage("save_deck", json!({"name": "Plain", "list": "Commander\n1 Test Commander\nDeck\n1 Sol Ring\n98 Forest"})).await;
@@ -306,7 +318,7 @@ async fn collect_deck_stages_the_box_and_every_copy_then_applies_once() {
     let before = w.held().await;
 
     let text = w.stage("collect_deck", json!({"deck": "Elf Ball", "op_id": "collect-elf-ball"})).await;
-    assert!(text.contains("Add Elf Ball to the collection in a new deck box, Elf Ball: 4 new copies, 1 moved from elsewhere"), "{text}");
+    assert!(text.contains("Add Elf Ball to the collection in a new deck box, Elf Ball: 4 new copies, 1 moved from elsewhere (1 in box: Bulk)"), "{text}");
     assert!(text.contains("5 cards, 0 in the box already") && text.contains("1 in box: Bulk") && text.contains("Test Commander (FDC 7 foil, the deck's printing) from box: Bulk"), "{text}");
     assert!(!text.contains("Old deck"), "{text}");
     assert_eq!((w.held().await, w.box_of(&deck).await), (before, None), "staged, not applied");
@@ -362,7 +374,29 @@ async fn collect_deck_moves_leaves_or_skips_copies_held_elsewhere() {
     sqlx::query("DELETE FROM collection_items").execute(&w.pool).await.unwrap();
     sqlx::query("DELETE FROM printings WHERE oracle_id = 'o-sol'").execute(&w.pool).await.unwrap();
     let text = w.stage("collect_deck", json!({"deck": "Elf Ball"})).await;
-    assert!(text.contains("2 new copies, 1 left out") && text.contains("No printing in Yama's card data (left out): Sol Ring"), "{text}");
+    assert!(text.contains("2 new copies, 1 left out; Yama has no printing of Sol Ring") && text.contains("No printing in Yama's card data (left out): Sol Ring"), "{text}");
+}
+
+#[tokio::test]
+async fn collect_deck_names_sections_by_their_path_and_moves_only_the_copies_reviewed() {
+    let w = World::new().await;
+    let deck = w.deck(&w.me, "Elf Ball", 2).await;
+    crate::deck_import::save_prints(&w.pool, &deck, &[crate::deck_import::DeckPrint { oracle_id: "o-forest".into(), set_code: "fdn".into(), collector_number: Some("278".into()), finish: "nonfoil".into(), proxy: false }]).await.unwrap();
+    for (id, name) in [("a", "Binder A"), ("b", "Binder B")] {
+        w.container(&w.me, id, "binder", name).await;
+        w.container(&w.me, &format!("{id}-green"), "binder", "Green").await;
+        sqlx::query("UPDATE containers SET parent_id = ?1 WHERE id = ?1 || '-green'").bind(id).execute(&w.pool).await.unwrap();
+        w.copies(&format!("i-{id}"), "p-forest-278", 1, "nonfoil", Some(&format!("{id}-green"))).await;
+    }
+    let text = w.stage("collect_deck", json!({"deck": "Elf Ball"})).await;
+    assert!(text.contains("2 moved from elsewhere (1 in binder: Binder A › Green, 1 in binder: Binder B › Green)"), "{text}");
+    // A copy was sold and another put in its place: not the one that was reviewed.
+    sqlx::query("DELETE FROM collection_items WHERE id = 'i-a'").execute(&w.pool).await.unwrap();
+    w.copies("i-signed", "p-forest-278", 1, "nonfoil", Some("a-green")).await;
+    let before = w.held().await;
+    let (err, said) = w.apply(&text).await;
+    assert!(err && said.contains("would add or move other copies now"), "{said}");
+    assert_eq!(w.held().await, before);
 }
 
 #[tokio::test]
@@ -400,11 +434,33 @@ async fn collect_deck_records_one_land_in_two_arts() {
         (list("32 Forest (FDN) 278\n1 Arcane Signet"), "Arcane Signet (not in the deck)"),
         (list("32 Forest (FDN) 280"), "no such printing: Forest (FDN #280)"),
         (list("32 Forest (FDN) 279 *F*"), "Forest FDN #279 doesn't come in foil"),
+        (list("16 Forest (FDN)\n16 Forest (FDN) 279"), "FDN has 2 printings of Forest: copies must give the collector number"),
         (list("32 Forrestal (FDN) 279"), "copies names cards Yama doesn't know"),
     ] {
         let text = w.refused("collect_deck", json!({"deck": "Reign", "copies": copies})).await;
         assert!(text.contains(why) && text.contains("Nothing was staged"), "{why}: {text}");
     }
+    // A sideboard isn't collected, so a name Yama doesn't know there is no matter.
+    sqlx::query("DELETE FROM collection_items").execute(&w.pool).await.unwrap();
+    let text = w.stage("collect_deck", json!({"deck": "Reign", "copies": format!("{}\nSideboard\n1 Forrestal", list("16 Forest (FDN) #278\n16 Forest (FDN) #279"))})).await;
+    assert!(text.contains("+ 16 Forest (FDN 278,") && text.contains("+ 16 Forest (FDN 279,"), "{text}");
+}
+
+#[tokio::test]
+async fn collect_deck_keeps_real_copies_and_proxies_of_one_card_apart() {
+    let w = World::new().await;
+    let list = "Commander\n1 Test Commander (FDC) 7\nDeck\n1 Sol Ring (CMM) 410 [Proxy]\n49 Forest (FDN) 278 [Proxy]\n49 Forest (FDN) 279";
+    let text = w.stage("save_deck", json!({"name": "Reign", "list": list})).await;
+    w.applied(&text).await;
+    // The deck marks Sol Ring and Forest as proxies, a mark per card. The copies say which are.
+    let copies = list.replace("410 [Proxy]", "410");
+    let text = w.stage("collect_deck", json!({"deck": "Reign", "copies": copies})).await;
+    assert!(text.contains("Adds 100 copies (50 of them proxies)"), "{text}");
+    w.applied(&text).await;
+    let proxies: Vec<(String, i64, bool)> = sqlx::query_as("SELECT scryfall_id, qty, proxy FROM collection_items WHERE owner_id = ? ORDER BY scryfall_id").bind(&w.me).fetch_all(&w.pool).await.unwrap();
+    // None of Sol Ring's copies is said to be one, so the deck's mark counts.
+    let row = |id: &str, qty, proxy| (id.to_string(), qty, proxy);
+    assert_eq!(proxies, [row("p-cmd-7", 1, false), row("p-forest-278", 49, true), row("p-forest-279", 49, false), row("p-sol-410", 1, true)]);
 }
 
 #[tokio::test]
@@ -502,9 +558,43 @@ async fn edit_copies_says_and_changes_the_printing_it_means() {
     w.copies("i-3", "p-o-forest", 1, "nonfoil", Some("bulk")).await;
     sqlx::query("DELETE FROM collection_items WHERE id = 'i-1'").execute(&w.pool).await.unwrap();
     let (err, said) = w.apply(&unsaid).await;
-    assert!(err && said.contains("another printing than it named"), "{said}");
+    assert!(err && said.contains("would change others than it named"), "{said}");
     // A change staged before it could name one applies as it did then.
     sqlx::query("UPDATE assistant_changes SET payload = json_remove(payload, '$.only', '$.takes') WHERE id = ?").bind(change_id(&unsaid)).execute(&w.pool).await.unwrap();
     w.applied(&unsaid).await;
     assert_eq!(w.held().await, held(&[("Bulk White", "p-forest-278", "foil", 1), ("Bulk White", "p-o-forest", "foil", 1)]));
+}
+
+#[tokio::test]
+async fn edit_copies_changes_only_the_copies_it_was_staged_for() {
+    let w = World::new().await;
+    w.container(&w.me, "bulk", "box", "Bulk").await;
+    // Copies of one printing: the change takes a nonfoil one, and never the foil one instead.
+    w.copies("i-1", "p-forest-278", 2, "nonfoil", Some("bulk")).await;
+    w.copies("i-2", "p-forest-278", 1, "foil", Some("bulk")).await;
+    let text = w.stage("edit_copies", json!({"card": "Forest", "container": "Bulk", "qty": 1, "proxy": true})).await;
+    assert!(text.contains("It takes 1 × FDN #278, nonfoil, NM, of the 3 it could"), "{text}");
+    sqlx::query("UPDATE collection_items SET container_id = NULL WHERE id = 'i-1'").execute(&w.pool).await.unwrap();
+    let (err, said) = w.apply(&text).await;
+    assert!(err && said.contains("would change others than it named"), "{said}");
+    let proxies: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM collection_items WHERE proxy = 1").fetch_one(&w.pool).await.unwrap();
+    assert_eq!(proxies, 0);
+
+    // A note or price with a finish that makes the copies the same as ones left out would be put
+    // on those too: refused, and refused when such copies turn up later.
+    let edit = json!({"card": "Forest", "container": "Bulk", "current_finish": "nonfoil", "finish": "foil", "note": "gift", "price_paid": 5});
+    sqlx::query("UPDATE collection_items SET container_id = 'bulk' WHERE id = 'i-1'").execute(&w.pool).await.unwrap();
+    let text = w.refused("edit_copies", edit.clone()).await;
+    assert!(text.contains("the same as other Forest in Bulk"), "{text}");
+    sqlx::query("UPDATE collection_items SET container_id = NULL WHERE id = 'i-2'").execute(&w.pool).await.unwrap();
+    let text = w.stage("edit_copies", edit).await;
+    sqlx::query("UPDATE collection_items SET container_id = 'bulk' WHERE id = 'i-2'").execute(&w.pool).await.unwrap();
+    let (err, said) = w.apply(&text).await;
+    assert!(err && said.contains("would change others than it named"), "{said}");
+    let noted: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM collection_items WHERE note IS NOT NULL OR purchase_price IS NOT NULL").fetch_one(&w.pool).await.unwrap();
+    assert_eq!(noted, 0);
+    sqlx::query("UPDATE collection_items SET container_id = NULL WHERE id = 'i-2'").execute(&w.pool).await.unwrap();
+    w.applied(&text).await;
+    let row: (String, i64, Option<String>) = sqlx::query_as("SELECT finish, qty, note FROM collection_items WHERE id = 'i-1'").fetch_one(&w.pool).await.unwrap();
+    assert_eq!(row, ("foil".into(), 2, Some("gift".into())));
 }

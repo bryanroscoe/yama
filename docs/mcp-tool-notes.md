@@ -34,7 +34,9 @@ For a deck the person has in hand, such as a precon they bought:
   whether the deck came with its own copies. Copies in deck boxes never move.
 - `copies` says the exact copies when the deck has one card in several printings: every card of
   the commander and main deck, as many as the deck has, with sets, numbers and finishes ("16
-  Mountain (FDN) 278" and "16 Mountain (FDN) 279"). A line with no set takes the deck's printing.
+  Mountain (FDN) 278" and "16 Mountain (FDN) 279"). A line with no set takes the deck's printing;
+  a set with several printings of the card needs the number. "[Proxy]" at the end of a line marks
+  proxies; when none of a card's lines has it, the deck's own mark counts.
   Copies the box already has count by card, so it is never overfilled; the answer names those in
   another printing, which `change_printing` files where they belong.
 
@@ -42,7 +44,9 @@ For a deck the person has in hand, such as a precon they bought:
 
 `finish` and `proxy` are what the copies become. When a container holds a card in more than one
 printing or finish, say which copies with `set`, `number` and `current_finish`. The change names the
-printing it takes; without a filter it lists the copies it takes when they aren't all alike.
+printing it takes; without a filter it lists the copies it takes when they aren't all alike. A note
+or price can't go with a finish or proxy mark that makes the copies the same as ones left out:
+identical copies share one note and one price, so change the mark first.
 
 ## Games (`list_games`, `get_game`)
 

@@ -3,9 +3,9 @@
 //! dry run writes the summary, and the apply runs it again in one transaction.
 //!
 //! - **What was reviewed is what happens.** The change keeps the dry run's plan: the deck's
-//!   version, the box, and each printing with the copies it adds, moves (from where) and leaves
-//!   out. The apply works the plan out again first; when the deck or the collection changed so
-//!   that it would do something else, it refuses and the change stays pending.
+//!   version, the box, and each printing with the copies it adds, moves (which, and from where)
+//!   and leaves out. The apply works the plan out again first; when the deck or the collection
+//!   changed so that it would do something else, it refuses and the change stays pending.
 //! - **Exact copies.** `copies` is a pasted list of the deck's copies printing by printing, for a
 //!   card held in several (a precon with one basic land in two arts); see
 //!   [`deck_box::ExactCopies`].
@@ -28,7 +28,7 @@ async fn read_copies(pool: &SqlitePool, text: &str) -> AppResult<Vec<ExactCopies
     }
     let (mut out, mut unknown, mut missing) = (Vec::new(), Vec::new(), Vec::new());
     for list in crate::deck_import::read_list(pool, &lines.join("\n"), None).await? {
-        unknown.extend(list.unknown);
+        unknown.extend(list.unknown_in_deck);
         for c in list.copies.into_iter().filter(|c| c.board != Board::Side) {
             if !(1..=1000).contains(&c.qty) {
                 return Err(AppError::bad(format!("copies: {} of {} isn't a number of copies from 1 to 1000", c.qty, c.name)));
@@ -57,13 +57,11 @@ fn plan(p: &Preview) -> Value {
         .lines
         .iter()
         .map(|l| {
-            let mut from: BTreeMap<Option<&str>, i64> = BTreeMap::new();
-            for e in l.elsewhere.iter().filter(|e| e.moves > 0) {
-                *from.entry(e.container_id.as_deref()).or_default() += e.moves;
-            }
+            // By collection row: another copy in the same place isn't the one that was reviewed.
+            let from: Vec<_> = l.elsewhere.iter().filter(|e| e.moves > 0).map(|e| json!([e.item_id, e.container_id, e.moves])).collect();
             json!({
                 "card": l.oracle_id, "printing": l.printing.as_ref().map(|pr| &pr.scryfall_id), "finish": l.printing.as_ref().map(|pr| &pr.finish), "proxy": l.proxy,
-                "added": l.outcome.added, "left_out": l.outcome.left_out, "from": from.into_iter().collect::<Vec<_>>(),
+                "added": l.outcome.added, "left_out": l.outcome.left_out, "from": from,
             })
         })
         .collect();
@@ -74,13 +72,33 @@ fn copies(n: i64) -> String {
     if n == 1 { "1 copy".into() } else { format!("{n} copies") }
 }
 
-/// "2 from box: Bulk, 1 unfiled": the places of copies of the same printings, with how many in each.
-fn places(p: &Preview, count: fn(&deck_box::Elsewhere) -> i64) -> String {
+/// Says each place by its path ("box: Big box › White"): two sections may have one name.
+fn name_places(p: &mut Preview, tree: &Tree) {
+    let said = |id: &str| tree.get(id).map(|n| (n.kind.clone(), tree.shown(id)));
+    if let Some((_, path)) = p.box_id.as_deref().and_then(said) {
+        p.box_name = path;
+    }
+    for e in p.lines.iter_mut().flat_map(|l| &mut l.elsewhere) {
+        if let Some((kind, path)) = e.container_id.as_deref().and_then(said) {
+            e.place = format!("{kind}: {path}");
+        }
+    }
+}
+
+/// "2 in box: Bulk, 1 unfiled": the places of copies of the same printings, with how many in each.
+fn places(p: &Preview, count: fn(&deck_box::Elsewhere) -> i64) -> Vec<String> {
     let mut by_place: BTreeMap<&str, i64> = BTreeMap::new();
     for e in p.lines.iter().flat_map(|l| &l.elsewhere).filter(|e| count(e) > 0) {
         *by_place.entry(e.place.as_str()).or_default() += count(e);
     }
-    by_place.into_iter().map(|(place, n)| format!("{n} in {place}").replace(" in unfiled", " unfiled")).collect::<Vec<_>>().join(", ")
+    by_place.into_iter().map(|(place, n)| if place == "unfiled" { format!("{n} unfiled") } else { format!("{n} in {place}") }).collect()
+}
+
+/// The first three, for the summary; the detail has them all.
+fn few(all: &[String]) -> String {
+    let more = all.len().saturating_sub(3);
+    let first = all[..all.len() - more].join(", ");
+    if more > 0 { format!("{first} and {more} more") } else { first }
 }
 
 fn detail(p: &Preview) -> String {
@@ -94,9 +112,9 @@ fn detail(p: &Preview) -> String {
     let proxies = if p.proxies > 0 { format!(" ({} of them proxies)", p.proxies) } else { String::new() };
     let _ = writeln!(out, "Adds {}{proxies}, near mint and English.", copies(p.outcome.added));
     let _ = match p.same_printing {
-        SamePrinting::Move if p.outcome.moved > 0 => writeln!(out, "Moves {} they have in the same printing: {}.", copies(p.outcome.moved), places(p, |e| e.moves)),
-        SamePrinting::Add if p.same_elsewhere > 0 => writeln!(out, "Moves none: copies of the same printings stay where they are ({}), and new ones are added.", places(p, |e| e.qty)),
-        SamePrinting::Skip if p.same_elsewhere > 0 => writeln!(out, "Moves none, and doesn't add {} they have elsewhere in the same printing ({}).", copies(p.same_elsewhere), places(p, |e| e.qty)),
+        SamePrinting::Move if p.outcome.moved > 0 => writeln!(out, "Moves {} they have in the same printing: {}.", copies(p.outcome.moved), places(p, |e| e.moves).join(", ")),
+        SamePrinting::Add if p.same_elsewhere > 0 => writeln!(out, "Moves none: copies of the same printings stay where they are ({}), and new ones are added.", places(p, |e| e.qty).join(", ")),
+        SamePrinting::Skip if p.same_elsewhere > 0 => writeln!(out, "Moves none, and doesn't add {} they have elsewhere in the same printing ({}).", copies(p.same_elsewhere), places(p, |e| e.qty).join(", ")),
         _ if p.missing == 0 => writeln!(out, "Moves none."),
         _ => writeln!(out, "Moves none: they have no copies of these printings outside deck boxes."),
     };
@@ -128,7 +146,8 @@ pub(in crate::mcp) async fn collect_deck(st: &AppState, user: &User, via: &Via, 
         None => None,
         Some(text) => Some(read_copies(pool, text).await.map_err(unstaged)?),
     };
-    let p = deck_box::add_deck_as(pool, &user.id, &id, &Ask { same, proxies: None, exact: exact.as_deref() }, true).await.map_err(unstaged)?;
+    let mut p = deck_box::add_deck_as(pool, &user.id, &id, &Ask { same, proxies: None, exact: exact.as_deref() }, true).await.map_err(unstaged)?;
+    name_places(&mut p, &Tree::load(&mut *pool.acquire().await?, &user.id).await?);
     let (added, moved) = (p.outcome.added, p.outcome.moved);
     // A box to link is worth staging for by itself; an empty new one isn't.
     if added + moved == 0 && !(p.links && p.box_exists) {
@@ -137,10 +156,13 @@ pub(in crate::mcp) async fn collect_deck(st: &AppState, user: &User, via: &Via, 
     let place = if p.box_exists { format!("its box, {}", p.box_name) } else { format!("a new deck box, {}", p.box_name) };
     let mut summary = format!("Add {} to the collection in {place}: {added} new {}", p.deck_name, if added == 1 { "copy" } else { "copies" });
     if moved > 0 {
-        let _ = write!(summary, ", {moved} moved from elsewhere");
+        let _ = write!(summary, ", {moved} moved from elsewhere ({})", few(&places(&p, |e| e.moves)));
     }
     if p.outcome.left_out > 0 {
         let _ = write!(summary, ", {} left out", p.outcome.left_out);
+    }
+    if !p.no_printing.is_empty() {
+        let _ = write!(summary, "; Yama has no printing of {}", few(&p.no_printing));
     }
     let payload = json!({"deck_id": id, "deck": p.deck_name, "same": same, "copies": exact, "plan": plan(&p)});
     stage(st, user, via, args, Staged { kind: "collect_deck", summary, detail: detail(&p), payload }).await

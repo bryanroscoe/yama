@@ -739,7 +739,7 @@ async fn named_prints(pool: &SqlitePool, text: &str, cards: &[DeckCard]) -> AppR
     let (mut missing, mut several) = (Vec::new(), Vec::new());
     for list in crate::deck_import::read_list(pool, text, None).await? {
         for c in cards {
-            let named: Vec<_> = list.copies.iter().filter(|r| r.oracle_id == c.oracle_id && r.printing().is_some()).collect();
+            let named: Vec<_> = list.copies.iter().filter(|r| r.oracle_id == c.oracle_id && !r.maybe && r.printing().is_some()).collect();
             missing.extend(named.iter().filter(|r| r.print_missing).filter_map(|r| Some(format!("{} ({})", r.name, r.printing()?))));
             let mut found: Vec<String> = Vec::new();
             for r in named.iter().filter(|r| !r.print_missing) {
@@ -2126,15 +2126,20 @@ impl CopyRow {
         format!("{} #{}", self.set_code.as_deref().unwrap_or("?").to_uppercase(), self.collector_number.as_deref().unwrap_or("?"))
     }
 
-    /// "TST #12, foil, LP, proxy": what tells this row's copies from the card's other copies.
+    /// "TST #12, foil, LP, signed, proxy": what tells this row's copies from the card's other copies.
     fn kind(&self) -> String {
         let mut said = self.printing();
         for part in [self.finish.as_str(), self.condition.as_str()] {
             said.push_str(", ");
             said.push_str(part);
         }
-        if self.proxy {
-            said.push_str(", proxy");
+        if self.lang != "en" {
+            let _ = write!(said, ", {}", self.lang);
+        }
+        for (so, part) in [(self.altered, "altered"), (self.signed, "signed"), (self.misprint, "misprint"), (self.proxy, "proxy")] {
+            if so {
+                let _ = write!(said, ", {part}");
+            }
         }
         said
     }
@@ -3482,11 +3487,20 @@ fn taken(rows: &[CopyRow], qty: i64, said: fn(&CopyRow) -> String) -> Vec<(Strin
     out
 }
 
-/// [`taken`] by printing, in printing order: what the change names and the apply checks.
-fn printings_taken(rows: &[CopyRow], qty: i64) -> Vec<(String, i64)> {
-    let mut out = taken(rows, qty, CopyRow::printing);
+/// [`taken`] by kind, in one order: the copies the change was staged for, which the apply checks.
+fn kinds_taken(rows: &[CopyRow], qty: i64) -> Vec<(String, i64)> {
+    let mut out = taken(rows, qty, CopyRow::kind);
     out.sort();
     out
+}
+
+/// Whether the edit makes some of `rows` the same as copies in `others`, which it leaves alone. A
+/// place keeps identical copies as one row, so a note or price given with it would be theirs too.
+fn joins_others(rows: &[CopyRow], others: &[CopyRow], finish: Option<&str>, proxy: Option<bool>) -> bool {
+    rows.iter().any(|r| {
+        let edited = CopyRow { finish: finish.unwrap_or(&r.finish).to_string(), proxy: proxy.unwrap_or(r.proxy), ..r.clone() };
+        others.iter().any(|o| o.same_copy(&edited))
+    })
 }
 
 /// `edit_copies`: the finish or proxy mark of some or all copies of a card in one place, or a
@@ -3546,7 +3560,7 @@ pub async fn edit_copies(st: &AppState, user: &User, via: &Via, args: &Value) ->
     }
     // Which copies: `finish` is what they become, so the finish they have now is `current_finish`.
     let only = MoveFilter::printing(args, "current_finish")?;
-    let mut rows = copies_in(&mut *pool.acquire().await?, &user.id, &oracle_id, &place.0, true).await?;
+    let rows = copies_in(&mut *pool.acquire().await?, &user.id, &oracle_id, &place.0, true).await?;
     let all: i64 = rows.iter().map(|r| r.qty).sum();
     if all == 0 {
         return Err(AppError::bad(format!("{} holds no {name}. Nothing was staged.", place.1)));
@@ -3556,7 +3570,7 @@ pub async fn edit_copies(st: &AppState, user: &User, via: &Via, args: &Value) ->
         let there = rows.iter().map(|r| format!("{} × {}", r.qty, r.kind())).collect::<Vec<_>>().join("; ");
         return Err(AppError::bad(format!("{} holds no {name}{like}. It holds: {there}. Nothing was staged.", place.1)));
     }
-    rows.retain(|r| only.keeps(r));
+    let (mut rows, others): (Vec<CopyRow>, Vec<CopyRow>) = rows.into_iter().partition(|r| only.keeps(r));
     let have: i64 = rows.iter().map(|r| r.qty).sum();
     // A note or a price is for every copy there; a finish or proxy edit takes copies it changes.
     let whole = note.is_some() || price.is_some();
@@ -3580,10 +3594,16 @@ pub async fn edit_copies(st: &AppState, user: &User, via: &Via, args: &Value) ->
     if qty > able {
         return Err(AppError::bad(format!("{} holds {able} {name}{like} that this would change, not {qty}. Nothing was staged.", place.1)));
     }
+    if whole && joins_others(&rows, &others, finish, proxy) {
+        return Err(AppError::bad(format!(
+            "Changed so, these copies would be the same as other {name} in {}, and identical copies keep one note and one price together. Change the finish or proxy mark first, then set the note or price on all of them. Nothing was staged.",
+            place.1
+        )));
+    }
     // The change names its printing: the one its copies are, or, taking copies that aren't all
     // alike without being told which, each of those it takes.
-    let takes = printings_taken(&rows, qty);
-    let which = match (takes.as_slice(), &only.finish) {
+    let printings = taken(&rows, qty, CopyRow::printing);
+    let which = match (printings.as_slice(), &only.finish) {
         ([(printing, _)], None) => format!(" ({printing})"),
         ([(printing, _)], Some(f)) => format!(" ({printing}, {f})"),
         _ => only.words(qty),
@@ -3608,7 +3628,7 @@ pub async fn edit_copies(st: &AppState, user: &User, via: &Via, args: &Value) ->
     only.payload(&mut which);
     let payload = json!({
         "oracle_id": oracle_id, "same_name": true, "name": name, "qty": qty, "container_id": place.0, "container": place.1,
-        "only": which, "takes": takes,
+        "only": which, "takes": kinds_taken(&rows, qty),
         "finish": finish, "proxy": proxy, "set_note": note.is_some(), "note": note.flatten(), "set_price": price.is_some(), "price_paid": price.flatten(),
     });
     stage(st, user, via, args, Staged { kind: "edit_copies", summary, detail, payload }).await
@@ -3646,15 +3666,18 @@ async fn apply_edit_copies(st: &AppState, user: &User, id: &str, p: &Value) -> A
     if !first_apply(&mut tx, &user.id, id, "edit_copies").await? {
         return Ok(json!({"label": label, "link": "/collection"}));
     }
-    let mut rows = copies_in(&mut tx, &user.id, p["oracle_id"].as_str().unwrap_or_default(), p["container_id"].as_str().unwrap_or_default(), same_name(p)).await?;
-    rows.retain(|r| only.keeps(r) && (whole || edit_changes(r, finish, proxy)));
+    let rows = copies_in(&mut tx, &user.id, p["oracle_id"].as_str().unwrap_or_default(), p["container_id"].as_str().unwrap_or_default(), same_name(p)).await?;
+    let (mut rows, others): (Vec<CopyRow>, Vec<CopyRow>) = rows.into_iter().partition(|r| only.keeps(r));
+    if !whole {
+        rows.retain(|r| edit_changes(r, finish, proxy));
+    }
     let there: i64 = rows.iter().map(|r| r.qty).sum();
     if there < left || (whole && there != left) {
         return Err(AppError::Conflict(format!("{place}'s {name} changed after this was suggested ({there} to change now, not {left}), so it wasn't applied. Discard it and ask again.")));
     }
-    // The printings it named are the ones it changes.
-    if p.get("takes").is_some_and(|named| *named != json!(printings_taken(&rows, left))) {
-        return Err(AppError::Conflict(format!("The copies of {name} in {place} changed after this was suggested, and it would change another printing than it named, so it wasn't applied. Discard it and ask again.")));
+    // The copies it was staged for are the ones it changes.
+    if p.get("takes").is_some_and(|named| *named != json!(kinds_taken(&rows, left))) || (whole && joins_others(&rows, &others, finish, proxy)) {
+        return Err(AppError::Conflict(format!("The copies of {name} in {place} changed after this was suggested, and it would change others than it named, so it wasn't applied. Discard it and ask again.")));
     }
     for (n, r) in rows.into_iter().enumerate() {
         if left == 0 {

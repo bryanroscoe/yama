@@ -99,7 +99,7 @@ pub struct ExactCopies {
     pub collector_number: Option<String>,
     /// foil | etched; none: nonfoil, or the printing's only finish.
     pub finish: Option<String>,
-    /// A proxy; so is a card the deck marks as one.
+    /// A proxy. When none of a card's copies is said to be one, the deck's own mark counts.
     pub proxy: bool,
 }
 
@@ -486,11 +486,19 @@ struct Want {
     missing: i64,
 }
 
-/// A card's exact copies as the printings they are. A printing Yama doesn't have, or a finish it
-/// doesn't come in, is refused: exact copies are never swapped for others.
+/// A card's exact copies as the printings they are. A printing Yama doesn't have, a set with
+/// several printings of the card and no number, or a finish the printing doesn't come in is
+/// refused: exact copies are never swapped for others.
 async fn exact_wants(tx: &mut Transaction<'_, Sqlite>, exact: &[ExactCopies], card: &DeckCard, chosen: Option<&DeckPrint>, proxy: bool) -> AppResult<Vec<Want>> {
     let mut wants: Vec<Want> = Vec::new();
+    let proxies_said = exact.iter().any(|e| e.oracle_id == card.oracle_id && e.proxy);
     for e in exact.iter().filter(|e| e.oracle_id == card.oracle_id) {
+        if let (Some(set), None) = (&e.set_code, &e.collector_number) {
+            let printings: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT collector_number) FROM printings WHERE oracle_id = ? AND set_code = ?").bind(&e.oracle_id).bind(set).fetch_one(&mut **tx).await?;
+            if printings > 1 {
+                return Err(AppError::bad(format!("{} has {printings} printings of {}: copies must give the collector number, as in \"{} {} ({}) 123\".", set.to_uppercase(), card.name, e.qty, card.name, set.to_uppercase())));
+            }
+        }
         let named = match (&e.set_code, chosen) {
             (None, Some(p)) => DeckPrint { finish: e.finish.clone().unwrap_or_else(|| p.finish.clone()), ..p.clone() },
             (set, _) => DeckPrint {
@@ -510,7 +518,7 @@ async fn exact_wants(tx: &mut Transaction<'_, Sqlite>, exact: &[ExactCopies], ca
                 return Err(AppError::bad(format!("{} {} #{} doesn't come in {}.", card.name, p.set_code.to_uppercase(), p.collector_number, e.finish.as_deref().unwrap_or_default())));
             }
         }
-        let proxy = proxy || e.proxy;
+        let proxy = if proxies_said { e.proxy } else { proxy };
         let id = |p: &Option<Printing>| p.as_ref().map(|p| (p.scryfall_id.clone(), p.finish.clone()));
         match wants.iter_mut().find(|w| w.proxy == proxy && id(&w.printing) == id(&printing)) {
             Some(w) => w.qty += e.qty,
