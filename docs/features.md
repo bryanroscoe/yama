@@ -670,7 +670,7 @@ included. Marking changes no setting.
   upscaled and how, and the PDF's rough size, and stops a print that would put a registration mark
   on a card or needs an upload this browser doesn't have; the PDF asks the print dialog for actual
   size. A redrawn picture is saved as JPEG at 100 (since 7 Dec 2026), or at 92 for a smaller file
-  (Layout, Pictures). A card printed many times is stored once. Each PDF goes in the print log (`/print/log`)
+  (Layout, Quality). A card printed many times is stored once. Each PDF goes in the print log (`/print/log`)
   with what it printed and the profile it used, and afterwards a note and "came out well" or
   "needs a reprint", and each cut tried on it with the machine's settings and whether it went
   through (since 8 Dec 2026). More files: every card's picture (and its back) with its bleed as a ZIP, a

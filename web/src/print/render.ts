@@ -132,7 +132,7 @@ const release = (c: HTMLCanvasElement) => {
 
 function toJpeg(c: HTMLCanvasElement, quality: number): Promise<Blob> {
   return new Promise((resolve, reject) =>
-    c.toBlob((b) => (b ? resolve(b) : reject(new Error("The browser couldn't make a picture: it may be out of memory. Try fewer sheets at once, a lower resolution, or smaller files (Layout, Pictures)."))), "image/jpeg", quality),
+    c.toBlob((b) => (b ? resolve(b) : reject(new Error("The browser couldn't make a picture: it may be out of memory. Try fewer sheets at once, a lower resolution, or smaller files (Layout, Quality)."))), "image/jpeg", quality),
   );
 }
 
