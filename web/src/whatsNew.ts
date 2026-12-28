@@ -50,6 +50,7 @@ export const NEWS: NewsEntry[] = [
     items: [
       "The calibration sheet (Layout, Backs) now has your Silhouette marks and a ruler across every card's edges, front and back. Read it against a light, then cut it and read where the cut landed.",
       "Read the cut test sheet (Layout, Cutter) takes the backs' edges too and sets the back alignment, handy for card stock too thick or shiny to see through.",
+      "The cards' corners are curved as they're cut, with lines round each curve, so you can see if the cutter rounds a corner wrong. Download the sheet again to get them.",
     ],
     link: { to: "/print", label: "Open Print proxies" },
   },
