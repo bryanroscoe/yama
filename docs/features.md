@@ -197,7 +197,7 @@ Scryfall bulk import: ~36.5k cards, ~116k printings, daily prices kept by date, 
 
 ### Card search
 
-Subset of Scryfall syntax (`t:` `o:` `c:` `id<=` `mv` `pow` `f:` `kw:` `is:commander` `is:gamechanger`, `-`, `or`, parentheses; `set:` `a:` `year` `usd<` `is:reserved` and more `is:` values such as `is:partner` and `is:mdfc`; a card with no price never matches a price comparison). The search box suggests card names as you type, and picking one opens the card. Sorts by name, popularity, rating, mana value, color, price or first release. Works offline from a 5 MB card bundle kept on the device, which has no printings or prices: there, searches by set, artist, year and price say they need a connection. The bundle carries the Reserve List since 8 Dec 2026, so `is:reserved` works offline too once a device has the new copy (one saved before is checked again at once).
+Subset of Scryfall syntax (`t:` `o:` `c:` `id<=` `mv` `pow` `f:` `kw:` `is:commander` `is:gamechanger`, `-`, `or`, parentheses; `set:` `a:` `year` `usd<` `is:reserved` and more `is:` values such as `is:partner` and `is:mdfc`; a card with no price never matches a price comparison). The search box suggests card names as you type, and picking one opens the card. Sorts by name, popularity, rating, mana value, color, price or first release. Works offline from a 5 MB card bundle kept on the device, which has no printings or prices: there, searches by set, artist, year and price say they need a connection. A card's price is its default printing's market price; when that printing has none (a set not out yet, or one only on Magic Online), it's the lowest among the card's other real printings, never a gold-bordered or other memorabilia copy no format allows (since 27 Dec 2026; City of Traitors had shown $51.93 for a World Championship copy instead of $556.89). The bundle carries the Reserve List since 8 Dec 2026, so `is:reserved` works offline too once a device has the new copy (one saved before is checked again at once).
 
 Since 21 Nov 2026: no results offers "Did you mean" names and the search syntax; a query the server can't read is explained in a sentence; signed-out typing suggests names (from the public search, after three letters); the sort stays on screen on a phone; and Next opens the new page at its top.
 
@@ -222,7 +222,7 @@ prices, the combos decks really run (Commander Spellbook) and the commander reco
 80 and up, Strong 68 and Playable 55, with Game Changer still its own mark. A small mark beside
 each card in search results, collection rows and pictures, and deck lists shows three bars filled
 to its tier, its rating and its EDHREC rank. The card page and the scanned card's sheet spell the
-tier out and say why in one sentence ("In about a quarter of blue decks."), crediting Scryfall,
+tier out and say why in a sentence ("In about a quarter of blue decks."), crediting Scryfall,
 Commander Spellbook and the commander records; the card page's "?" lists the card's own inputs.
 For its first 16 weeks a card's rank is read for its age (where cards of its rank and weeks out
 ended in a four-year backtest), with its place in its own release ("41st of Star Trek's 462") and
@@ -233,7 +233,9 @@ cards of its kind: "Not released yet (Feb 5, 2027); plays like Lion's Eye Diamon
 estimate of 64" (since 8 Dec 2026; the role tags are read daily). A rated card keeps that estimate
 until it is six months out: past 16 weeks it stands beside the rating without changing it, and its
 reason says it as one ("In under 1% of white decks; estimate 49 from what it plays like, Open the
-Armory (Strong)."). Search
+Armory (Strong)."). Since 27 Dec 2026 the reason of a card under six months out also says when Card
+Kingdom is buying it, with its best nonfoil offer and the day ("Card Kingdom is buying it, for up to
+$2.30 (Dec 27, 2026)."): a store's bet on demand, beside the rating and never in it. Search
 and the collection sort by rating, and the MCP card and collection tools return it and sort by it.
 
 ### Release calendar
@@ -248,7 +250,7 @@ Since 8 Dec 2026 a deck's singles have two totals wherever Yama prices a deck, e
 
 | Where | At its printings | At the cheapest printings |
 |---|---|---|
-| Your deck's page (Value tile, Stats tab, the Cards tab's Table view per card), the Decks list tiles, MCP `get_deck`, `get_deck_analysis` and `compare_decks` for a saved deck | Your real copies one by one, each at its own printing and finish (the deck's box first; a copy counts once in the deck), then the printing the imported list named for the rest | Each card's cheapest eligible nonfoil paper printing |
+| Your deck's page (Value tile, Stats tab, the Cards tab's Table view per card), the Decks list tiles, MCP `get_deck`, `get_deck_analysis` and `compare_decks` for a saved deck | Your real copies one by one, each at its own printing and finish (the deck's box first; a copy counts once in the deck), then the printing the imported list named for the rest | Each card's cheapest eligible nonfoil paper printing (no gold-bordered or other memorabilia copy) |
 | A shared deck's page (`/d/...`) | The printing the list names, else the owner's real copies when their collection is shared (as the page shows them) | The same |
 | Precons: the Lab's Precons table and page, the public `/precons` page, MCP `get_precon`, the shopping list's sealed products | The box's printings: each card's English printing in the precon's own set with the lowest collector number, in its usual finish (a foil-only face commander as foil) | The same, beside the sealed deck's market price |
 | Check a deck (`/check`) and a pasted list in the MCP tools | None: a pasted list is read by name, so it has no printings of its own, and says so | The same |

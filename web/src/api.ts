@@ -309,7 +309,7 @@ export interface Card {
   rating?: RatingMark | null;
 }
 
-/** What every card list shows beside a card: its rating, tier and the one sentence why. */
+/** What every card list shows beside a card: its rating, tier and the sentence or two saying why. */
 export interface RatingMark {
   /** rated: out 16 weeks or more; new: under 16 weeks, its rank read for its age; unranked:
    *  new and not ranked on EDHREC yet; prerelease: not out yet. */
@@ -370,6 +370,12 @@ export interface RatingDetail {
   /** The look-alike estimate (0–100), for a card under six months out or not out yet. */
   estimate?: number | null;
   looks_like?: LookAlike[] | null;
+  /**
+   * Card Kingdom's best buylist offer for a nonfoil copy and its day, for a card under six months
+   * out or not out yet: beside the rating, not part of it. Null is no offer on file, never 0.
+   */
+  ck_offer_usd?: number | null;
+  ck_offer_date?: string | null;
 }
 
 /** One printing's set and the day it came out (YYYY-MM-DD). */

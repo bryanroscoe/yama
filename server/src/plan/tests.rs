@@ -1089,27 +1089,28 @@ async fn the_market_price_counts_only_real_paper_cards() {
             .unwrap();
         sqlx::query("INSERT INTO card_names (name, oracle_id) VALUES (?, ?)").bind(name).bind(oid).execute(&pool).await.unwrap();
     }
-    for (sid, oid, set, set_name, num, usd) in [
-        ("p-cs-fdc", "o-cs", "fdc", "Foundations Commander", "61", 2.15),
-        ("p-cs-wc", "o-cs", "wc00", "World Championship Decks 2000", "tvdl61b", 1.34),
-        ("p-cs-ptc", "o-cs", "ptc", "Pro Tour Collector Set", "bl61", 1.2),
-        ("p-cs-ced", "o-cs", "ced", "Collectors' Edition", "55", 1.0),
-        ("p-cs-cei", "o-cs", "cei", "Intl. Collectors' Edition", "55", 0.95),
-        ("p-cs-30a", "o-cs", "30a", "30th Anniversary Edition", "55", 0.9),
-        ("p-cs-big", "o-cs", "oc13", "Commander 2013 Oversized", "5", 0.5),
-        ("p-cs-disp", "o-cs", "oc21", "Commander 2021 Display Commanders", "2", 0.4),
-        ("p-cs-vnt", "o-cs", "ovnt", "Vintage Championship", "2003", 0.3),
-        ("p-gold", "o-gold", "wc99", "World Championship Decks 1999", "kb1", 3.0),
+    for (sid, oid, set, set_type, set_name, num, usd) in [
+        ("p-cs-fdc", "o-cs", "fdc", "commander", "Foundations Commander", "61", 2.15),
+        ("p-cs-wc", "o-cs", "wc00", "memorabilia", "World Championship Decks 2000", "tvdl61b", 1.34),
+        ("p-cs-ptc", "o-cs", "ptc", "memorabilia", "Pro Tour Collector Set", "bl61", 1.2),
+        ("p-cs-ced", "o-cs", "ced", "memorabilia", "Collectors' Edition", "55", 1.0),
+        ("p-cs-cei", "o-cs", "cei", "memorabilia", "Intl. Collectors' Edition", "55", 0.95),
+        ("p-cs-30a", "o-cs", "30a", "memorabilia", "30th Anniversary Edition", "55", 0.9),
+        ("p-cs-big", "o-cs", "oc13", "memorabilia", "Commander 2013 Oversized", "5", 0.5),
+        ("p-cs-disp", "o-cs", "oc21", "memorabilia", "Commander 2021 Display Commanders", "2", 0.4),
+        ("p-cs-vnt", "o-cs", "ovnt", "memorabilia", "Vintage Championship", "2003", 0.3),
+        ("p-gold", "o-gold", "wc99", "memorabilia", "World Championship Decks 1999", "kb1", 3.0),
     ] {
         sqlx::query(
-            "INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, updated_at)
-             VALUES (?, ?, 'x', ?, ?, ?, 'en', 'now')",
+            "INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, set_type, updated_at)
+             VALUES (?, ?, 'x', ?, ?, ?, 'en', ?, 'now')",
         )
         .bind(sid)
         .bind(oid)
         .bind(set)
         .bind(set_name)
         .bind(num)
+        .bind(set_type)
         .execute(&pool)
         .await
         .unwrap();

@@ -57,26 +57,37 @@ function today(): string {
 }
 
 /**
+ * A copy some format allows: not from Scryfall's memorabilia sets (World Championship decks,
+ * Collectors' Edition) or any other gold border. The server's rule, `cards::search::REAL_CARD_SQL`.
+ */
+const isRealCopy = (p: Printing) => p.set_type !== "memorabilia" && p.border_color !== "gold";
+
+/**
  * The printing "Add to collection" adds: Scryfall's default when it is out and has a market price,
  * else the first printing that is out with a price, else one that is out. Scryfall makes a coming
  * set's printing the default months before it is on sale, with no price, and a card someone holds
- * can't be that one. The price is the one for the finish the button adds.
+ * can't be that one. A copy no format allows comes after every real one that is out. The price is
+ * the one for the finish the button adds.
  */
 export function addPrinting(printings: Printing[], defaultId: string | null | undefined, day: string = today()): Printing | undefined {
   const rank = (p: Printing) => {
     const price = p.finishes.includes("nonfoil") || p.finishes.length === 0 ? p.usd : p.finishes[0] === "etched" ? p.usd_etched : p.usd_foil;
     // A digital printing (Arena, MTGO) is never a card someone holds: it comes after every paper one.
-    return (p.digital ? 8 : 0) + (p.released_at != null && p.released_at > day ? 4 : 0) + (price == null ? 2 : 0) + (p.scryfall_id === defaultId ? 0 : 1);
+    return (p.digital ? 16 : 0) + (p.released_at != null && p.released_at > day ? 8 : 0) + (isRealCopy(p) ? 0 : 4) + (price == null ? 2 : 0) + (p.scryfall_id === defaultId ? 0 : 1);
   };
   let best: Printing | undefined;
   for (const p of printings) if (!best || rank(p) < rank(best)) best = p;
   return best;
 }
 
-/** The cheapest market price across printings and finishes, with where it's from. */
+/**
+ * The cheapest market price across the real printings and their finishes, with where it's from. A
+ * card printed only as memorabilia keeps that printing's price.
+ */
 export function cheapest(printings: Printing[]): { p: Printing; finish: Finish; value: number } | null {
   let best: { p: Printing; finish: Finish; value: number } | null = null;
-  for (const p of printings) {
+  const real = printings.filter(isRealCopy);
+  for (const p of real.length ? real : printings) {
     const options: [Finish, number | null][] = [
       ["nonfoil", p.finishes.includes("nonfoil") ? p.usd : null],
       ["foil", p.finishes.includes("foil") ? p.usd_foil : null],
@@ -351,7 +362,7 @@ export function CardView({ oracleId, onBack, backLabel, readOnly = false, close 
                 {low ? (
                   <Sparkline scryfallId={low.p.scryfall_id} finish={low.finish} fallbackDate={low.p.price_date} />
                 ) : (
-                  <span className="cp-fact-note">{printings.length ? `No printing has a market price on ${shortDate(priceDate) ?? "the latest date"}` : "No printings saved on this device"}</span>
+                  <span className="cp-fact-note">{printings.length ? `No ${printings.every(isRealCopy) ? "printing" : "printing you can play"} has a market price on ${shortDate(priceDate) ?? "the latest date"}` : "No printings saved on this device"}</span>
                 )}
               </div>
               {/* Whether it will be printed again, and when it was: the first, the last and one announced. */}
