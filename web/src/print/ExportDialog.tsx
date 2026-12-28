@@ -682,7 +682,7 @@ export function ExportDialog({
       const did = report
         ? [
             ...Object.entries(report.upscaled).map(([how, n]) => `${n} upscaled (${UPSCALE_WORDS[how as Upscale]}${how === "ai" && report.engine ? `, on the ${report.engine === "webgpu" ? "GPU" : "CPU"}` : ""})`),
-            report.covered ? `${report.covered} holo ${report.covered === 1 ? "stamp" : "stamps"} painted out` : null,
+            report.covered ? `${report.covered} holo ${report.covered === 1 ? "stamp" : "stamps"} ${s.coverStamp === "spot" ? "left empty for a sticker" : "painted out"}` : null,
           ].filter(Boolean)
         : [];
       const verb = opened === "preview-app" ? "opened in Preview" : opened === "tab" ? "opened in a new tab" : "is ready";
@@ -1120,7 +1120,7 @@ export function ExportDialog({
         {ahead.by.ai
           ? ` AI upscaling downloads ${gpu ? "11" : "5"} MB the first time, then takes ${gpu ? "a few seconds" : "about a minute (this browser can't use the graphics card)"} a picture.`
           : ""}
-        {ahead.stamps ? (s.coverStamp ? ` ${ahead.stamps} with a holo stamp: painted out.` : ` ${ahead.stamps} still ${ahead.stamps === 1 ? "has" : "have"} a holo stamp (Layout, Pictures: paint them out).`) : ""}
+        {ahead.stamps ? (s.coverStamp ? ` ${ahead.stamps} with a holo stamp: ${s.coverStamp === "spot" ? "left empty for a sticker" : "painted out"}.` : ` ${ahead.stamps} still ${ahead.stamps === 1 ? "has" : "have"} a holo stamp (Layout, Pictures: paint them out, or leave a spot for a sticker).`) : ""}
       </p>
       {missing.length > 0 && (
         <p className="small">

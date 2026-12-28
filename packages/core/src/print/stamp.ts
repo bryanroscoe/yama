@@ -447,7 +447,11 @@ export function bestCandidate(pixels: Uint8ClampedArray, w: number, h: number, o
 export interface CoverOptions {
   /** Grow the painted area by this many times the default margin (about 0.3 mm). Default 1. */
   margin?: number;
-  /** Also paint out the notch the stamp sits in (the frame's bracket or arch around it), where the frame beside it shows what's under it. Default true. */
+  /**
+   * Also paint out the notch the stamp sits in (the frame's bracket or arch around it), where the
+   * frame beside it shows what's under it. Default true. False leaves the notch and the break in the
+   * frame line as they are and empties only the stamp, a place for a real holo sticker.
+   */
   notch?: boolean;
 }
 
@@ -462,6 +466,8 @@ export interface CoverOptions {
  * How it's filled: each row's gap from the pixels either side of it, each side mirrored inwards
  * and the two blended across, so frame stays frame, black stays black and the edge between them
  * runs straight.
+ *
+ * With `notch: false` the stamp alone goes, filled from the notch around it (emptyStamp).
  */
 export function coverStamp(pixels: Uint8ClampedArray, w: number, h: number, stamp: Stamp, opts: CoverOptions = {}): void {
   const cx = stamp.cx * w;
@@ -471,7 +477,7 @@ export function coverStamp(pixels: Uint8ClampedArray, w: number, h: number, stam
   if (!(rx > 0 && ry > 0) || pixels.length < w * h * 4) return;
   // About 0.3 mm: the stamp is near 5.5 mm across.
   const pad = (opts.margin ?? 1) * Math.max(1, rx * 0.11);
-  const doNotch = opts.notch ?? true;
+  if (opts.notch === false) return emptyStamp(pixels, w, h, { cx, cy, rx, ry }, stamp.kind ?? "oval", pad);
 
   // The window worked in, and the side bands that say what a clean row looks like.
   const wx0 = Math.max(0, Math.floor(cx - 3.2 * rx));
@@ -546,7 +552,7 @@ export function coverStamp(pixels: Uint8ClampedArray, w: number, h: number, stam
         stack.push(m);
       }
     }
-  if (doNotch) {
+  {
     // The notch never reaches past the side bands, nor far above the stamp.
     const nx0 = Math.max(wx0, Math.floor(cx - bandIn + pad));
     const nx1 = Math.min(wx1, Math.ceil(cx + bandIn - pad));
@@ -666,4 +672,114 @@ export function coverStamp(pixels: Uint8ClampedArray, w: number, h: number, stam
       x = e + 1;
     }
   }
+}
+
+/** Points round a stamp's outline that emptyStamp looks at. */
+const RING = 72;
+/** A sample this far from the notch's usual colour is something else: the stamp, the frame line's end, a bracket. */
+const RING_OFF = 36;
+
+interface Outline {
+  cx: number;
+  cy: number;
+  /** Half its width and height, pixels. */
+  hw: number;
+  hh: number;
+  triangle: boolean;
+}
+
+/** Points `out` pixels outside the outline (inside it when negative), and how far a point is outside it. */
+function outlinePoints(o: Outline, out: number): { x: number; y: number }[] {
+  if (!o.triangle) {
+    return Array.from({ length: RING }, (_, i) => {
+      const a = (2 * Math.PI * i) / RING;
+      return { x: o.cx + (o.hw + out) * Math.cos(a), y: o.cy + (o.hh + out) * Math.sin(a) };
+    });
+  }
+  // Point down: along each side but not right at the corners, which are rounded.
+  const [A, B, C] = [{ x: o.cx - o.hw, y: o.cy - o.hh }, { x: o.cx + o.hw, y: o.cy - o.hh }, { x: o.cx, y: o.cy + o.hh }];
+  return [[A, B], [B, C], [C, A]].flatMap(([p, q]) => {
+    const [dx, dy] = [q!.x - p!.x, q!.y - p!.y];
+    const len = Math.hypot(dx, dy) || 1;
+    return Array.from({ length: RING / 3 }, (_, i) => {
+      const f = 0.12 + (0.76 * i) / (RING / 3 - 1);
+      return { x: p!.x + dx * f + (dy / len) * out, y: p!.y + dy * f - (dx / len) * out };
+    });
+  });
+}
+
+function inOutline(o: Outline, x: number, y: number, out: number): boolean {
+  if (!o.triangle) return ((x - o.cx) / (o.hw + out)) ** 2 + ((y - o.cy) / (o.hh + out)) ** 2 < 1;
+  if (y < o.cy - o.hh - out) return false;
+  const len = Math.hypot(o.hw, 2 * o.hh);
+  return (Math.abs(x - o.cx) * 2 * o.hh + (y - o.cy - o.hh) * o.hw) / len < out;
+}
+
+/**
+ * Empty the stamp and leave its notch as it is. What findStamp encloses can take in the notch, or
+ * a light arch around it, so the stamp's own outline is found first: the oval (twice as wide as
+ * high) or triangle inside it with the most of its rim unlike what lies just outside, and that
+ * outside all one colour (the notch). Then it is filled from the notch: the few samples that land
+ * on the frame line's ends are left out, so the line can't bleed in; where nothing round it is one
+ * colour (a stamp straight on the art) every sample counts. Each pixel is the samples' mean by
+ * nearness, so shading carries across.
+ */
+function emptyStamp(pixels: Uint8ClampedArray, w: number, h: number, found: { cx: number; cy: number; rx: number; ry: number }, kind: NonNullable<Stamp["kind"]>, pad: number): void {
+  const at = (p: { x: number; y: number }): [number, number, number] | null => {
+    const [x, y] = [Math.floor(p.x), Math.floor(p.y)];
+    if (x < 0 || y < 0 || x >= w || y >= h) return null;
+    const o = (y * w + x) * 4;
+    return [pixels[o]!, pixels[o + 1]!, pixels[o + 2]!];
+  };
+  type Colour = [number, number, number];
+  const median = (cs: Colour[]): Colour => [0, 1, 2].map((k) => cs.map((c) => c[k]!).sort((p, q) => p - q)[cs.length >> 1]!) as Colour;
+  const like = (c: Colour, u: Colour) => c.every((v, k) => Math.abs(v - u[k]!) <= RING_OFF);
+  const edge = Math.max(1.2, found.rx * 0.045);
+
+  const triangle = kind === "triangle";
+  const flat = triangle ? 0.56 : 0.5;
+  let shape: Outline = { cx: found.cx, cy: found.cy, hw: found.rx + pad, hh: found.ry + pad, triangle: false };
+  let best = 0.6;
+  for (let size = 1.04; size >= 0.6; size -= 0.03) {
+    const hw = found.rx * size;
+    const hh = hw * flat;
+    for (let dy = -0.3; dy <= 0.51; dy += 0.05)
+      for (let dx = -0.09; dx <= 0.091; dx += 0.03) {
+        const o: Outline = { cx: found.cx + dx * found.rx, cy: found.cy + dy * found.ry, hw, hh, triangle };
+        const outer = outlinePoints(o, edge).map(at);
+        const inner = outlinePoints(o, -edge * 1.5).map(at);
+        const seen = outer.filter((c): c is Colour => !!c);
+        if (seen.length < RING / 2) continue;
+        const notch = median(seen);
+        let n = 0;
+        for (let i = 0; i < RING; i++) if (outer[i] && inner[i] && like(outer[i]!, notch) && !like(inner[i]!, notch)) n++;
+        const score = n / RING;
+        if (score > best) {
+          best = score;
+          shape = o;
+        }
+      }
+  }
+  const grow = best > 0.6 ? edge : 0;
+  const ring = outlinePoints(shape, grow + Math.max(1, edge * 0.5)).flatMap((p) => {
+    const c = at(p);
+    return c ? [{ ...p, c }] : [];
+  });
+  if (!ring.length) return;
+  const notch = median(ring.map((r) => r.c));
+  const same = ring.filter((r) => like(r.c, notch));
+  const from = same.length * 2 >= ring.length ? same : ring;
+  for (let y = Math.max(0, Math.floor(shape.cy - shape.hh - 2 * grow)); y <= Math.min(h - 1, Math.ceil(shape.cy + shape.hh + 3 * grow)); y++)
+    for (let x = Math.max(0, Math.floor(shape.cx - shape.hw - 3 * grow)); x <= Math.min(w - 1, Math.ceil(shape.cx + shape.hw + 3 * grow)); x++) {
+      if (!inOutline(shape, x + 0.5, y + 0.5, grow)) continue;
+      let sum = 0;
+      const c = [0, 0, 0];
+      for (const r of from) {
+        const near = 1 / ((x + 0.5 - r.x) ** 2 + (y + 0.5 - r.y) ** 2 + 0.25);
+        sum += near;
+        for (let k = 0; k < 3; k++) c[k]! += near * r.c[k]!;
+      }
+      const o = (y * w + x) * 4;
+      for (let k = 0; k < 3; k++) pixels[o + k] = Math.round(c[k]! / sum);
+    }
 }

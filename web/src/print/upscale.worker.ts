@@ -160,7 +160,7 @@ async function process(job: ProcessJob, gpu: boolean, say: (label: string) => vo
   if (job.cover) {
     const stamp = findStamp(px.data, px.width, px.height, { cardW: job.cardW, cardH: job.cardH });
     if (stamp) {
-      coverStamp(px.data, px.width, px.height, stamp);
+      coverStamp(px.data, px.width, px.height, stamp, { notch: job.cover !== "spot" });
       covered = true;
     }
   }

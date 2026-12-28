@@ -18,6 +18,7 @@ import {
   imageKey,
   imagesNeeded,
   jpegInfo,
+  mendEdges,
   paginate,
   sheetPages,
   sheetTrims,
@@ -159,6 +160,23 @@ function edgeColor(img: ImageBitmap): string {
   return n ? `rgb(${Math.round(r / n)} ${Math.round(g / n)} ${Math.round(b / n)})` : "#000";
 }
 
+/** The picture with any stray line at its edge replaced (core mendEdges); the same one when it has none. */
+async function mended(img: ImageBitmap): Promise<ImageBitmap> {
+  const c = canvasOf(img.width, img.height);
+  try {
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return img;
+    ctx.drawImage(img, 0, 0);
+    const px = ctx.getImageData(0, 0, c.width, c.height);
+    if (!mendEdges(px)) return img;
+    const next = await createImageBitmap(px);
+    img.close();
+    return next;
+  } finally {
+    release(c);
+  }
+}
+
 /** The card a picture shows and the bleed it already has, in its own pixels. */
 function ownCard(img: { width: number; height: number }, source: ImageRef["src"], s: PrintSettings, knownBleedMm = 0) {
   // Scryfall's and 0-bleed Yama scans are the card exactly; bleed-tolerant Yama backs carry known real bleed around a 63 × 88 mm Magic card;
@@ -182,8 +200,8 @@ export interface RedrawOptions {
   source: ImageRef["src"];
   /** Known real bleed already baked into a built-in Yama picture (mm around a 63 × 88 mm card). */
   knownBleedMm?: number;
-  /** Paint out a holo stamp if the picture has one. */
-  cover?: boolean;
+  /** Paint out a holo stamp if the picture has one, or empty it for a sticker ("spot"). */
+  cover?: boolean | "spot";
   signal?: AbortSignal;
   onProgress?: (label: string) => void;
 }
@@ -239,6 +257,8 @@ export async function redraw(blob: Blob, s: PrintSettings, bleed: number, opts: 
   }
   try {
     const own = ownCard(img, opts.source, s, opts.knownBleedMm ?? 0);
+    // A stray line at the edge of a picture without bleed would be stretched into the bleed.
+    if (own.b === 0 && opts.source !== "yama" && img.width * img.height <= AI_MAX_PIXELS) img = await mended(img);
     const fill = s.bleedFill === "black" ? "#000" : edgeColor(img);
     const upscaled = upscaleMethod(own.dpi, img.width * img.height, s);
     const colour = changesColour(s) ? { brightness: s.brightness, contrast: s.contrast, saturation: s.saturation, gamma: s.gamma } : null;
@@ -256,7 +276,7 @@ export async function redraw(blob: Blob, s: PrintSettings, bleed: number, opts: 
       // Never past MAX_PIXELS, however small the picture began.
       const k = upscaled === "none" ? 1 : Math.min(s.dpi / own.dpi, Math.sqrt(MAX_PIXELS / (img.width * img.height)));
       const done = await processPicture(
-        { pixels, width: img.width, height: img.height, cover: !!opts.cover, cardW: own.card.w, cardH: own.card.h, method: upscaled, target: upscaled === "none" ? null : { width: Math.round(img.width * k), height: Math.round(img.height * k) }, colour },
+        { pixels, width: img.width, height: img.height, cover: opts.cover ?? false, cardW: own.card.w, cardH: own.card.h, method: upscaled, target: upscaled === "none" ? null : { width: Math.round(img.width * k), height: Math.round(img.height * k) }, colour },
         opts.onProgress,
         opts.signal,
       );
@@ -524,9 +544,10 @@ async function redrawYamaTileCard(
   }
 }
 
-// Painted out when asked, unless the picture is known to have none: Yama's scanned card back and
+// Painted out (or emptied for a sticker) when asked, unless the picture is known to have none: Yama's scanned card back and
 // custom cards have no holo stamp, and scanning 12 megapixels wastes memory.
-export const coversStamp = (ref: ImageRef, s: Pick<PrintSettings, "coverStamp">) => !!s.coverStamp && ref.src !== "yama" && ref.src !== "custom" && !(ref.src === "mpc" && ref.stamp === false);
+export const coversStamp = (ref: ImageRef, s: Pick<PrintSettings, "coverStamp">): PrintSettings["coverStamp"] =>
+  ref.src !== "yama" && ref.src !== "custom" && !(ref.src === "mpc" && ref.stamp === false) && s.coverStamp;
 
 /** Render a custom card directly at the sheet's exact DPI and requested bleed mm, preserving exact geometry through optional colour adjustments. */
 async function prepareCustom(ref: Extract<ImageRef, { src: "custom" }>, s: PrintSettings, bleed: number, opts: { signal?: AbortSignal; onProgress?: (label: string) => void }): Promise<Ready> {

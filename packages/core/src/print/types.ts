@@ -333,8 +333,12 @@ export interface PrintSettings {
   imageOrder: ImageOrder;
   /** Prefer images without a holo stamp (looked at in the browser; stamp.ts). */
   avoidStamp: boolean;
-  /** Paint out the holo stamp of any picture that still has one, when the PDF is made. */
-  coverStamp: boolean;
+  /**
+   * The holo stamp of any picture that still has one, when the PDF is made: left (false), painted
+   * out so the frame runs straight through (true), or emptied with its notch kept, a spot for a
+   * real holo sticker ("spot", 27 Dec 2026).
+   */
+  coverStamp: boolean | "spot";
   /** Colour, for a printer that prints darker or duller than the screen: each 0 (or gamma 1) leaves the pictures as they are. Percent. */
   brightness: number;
   contrast: number;
@@ -592,7 +596,7 @@ export function cleanSettings(v: unknown): PrintSettings {
     prefer: oneOf(o.prefer, ["mpc", "scryfall"] as const, d.prefer),
     imageOrder: oneOf(o.imageOrder, IMAGE_ORDERS, d.imageOrder),
     avoidStamp: typeof o.avoidStamp === "boolean" ? o.avoidStamp : d.avoidStamp,
-    coverStamp: o.coverStamp === true,
+    coverStamp: o.coverStamp === "spot" ? "spot" : o.coverStamp === true,
     brightness: Math.round(num(o.brightness, -40, 40, d.brightness)),
     contrast: Math.round(num(o.contrast, -40, 40, d.contrast)),
     saturation: Math.round(num(o.saturation, -60, 60, d.saturation)),

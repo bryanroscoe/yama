@@ -210,10 +210,12 @@ async fn detail(pool: &SqlitePool, owner: &str, id: &str) -> AppResult<String> {
             "lanczos" => "upscaled (Lanczos)",
             _ => "upscaled (AI below 600 dpi, Lanczos above)",
         },
-        match (s["avoidStamp"].as_bool().unwrap_or(true), s["coverStamp"].as_bool().unwrap_or(false)) {
-            (_, true) => "painted out when printed",
-            (true, false) => "avoided where another picture has none",
-            (false, false) => "left alone",
+        match (s["avoidStamp"].as_bool().unwrap_or(true), &s["coverStamp"]) {
+            // The frame's notch stays, for a real holo sticker.
+            (_, Value::String(v)) if v == "spot" => "emptied when printed, keeping the notch as a spot for a sticker",
+            (_, Value::Bool(true)) => "painted out when printed",
+            (true, _) => "avoided where another picture has none",
+            (false, _) => "left alone",
         }
     );
     let _ = writeln!(out, "{}", sheet_words(s, &cards));

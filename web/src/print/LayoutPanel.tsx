@@ -1441,9 +1441,19 @@ export function LayoutPanel({
             <CheckRow checked={s.avoidStamp} onChange={(e) => field("avoidStamp")(e.target.checked)}>
               Prefer pictures without a holo stamp
             </CheckRow>
-            <CheckRow checked={s.coverStamp} onChange={(e) => field("coverStamp")(e.target.checked)}>
-              Paint out remaining holo stamps
-            </CheckRow>
+            <Field label="Holo stamps still on a picture">
+              <select value={s.coverStamp === "spot" ? "spot" : s.coverStamp ? "out" : "leave"} onChange={(e) => field("coverStamp")(e.target.value === "spot" ? "spot" : e.target.value === "out")}>
+                <option value="leave">Print them</option>
+                <option value="out">Paint them out</option>
+                <option value="spot">Leave a spot for a sticker</option>
+              </select>
+            </Field>
+            {s.coverStamp === "spot" && (
+              <p className="small dim">
+                The printed stamp goes and the frame keeps its notch, so a real holo sticker fits there (about 5.4 × 2.7 mm).
+                {s.avoidStamp ? " Pictures without a stamp often have no notch either: turn off Prefer pictures without a holo stamp to keep the ones that do." : ""}
+              </p>
+            )}
             <Field label="Order on the sheets">
               <select value={s.sort} onChange={(e) => field("sort")(e.target.value as PrintSettings["sort"])}>
                 <option value="added">As added</option>
