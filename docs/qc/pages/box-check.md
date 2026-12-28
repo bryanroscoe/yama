@@ -5,8 +5,8 @@ routes:
 files:
   - web/src/pages/BoxCheckPage.tsx
   - web/src/pages/boxCheck.ts
-looked: never
-worked: never
+looked: 2026-12-27 7c92771e4d01 laptop, mobile; a stand-in account and a made-up camera in Chromium
+worked: 2026-12-27 7c92771e4d01 laptop, mobile; a stand-in account and a made-up camera in Chromium
 ---
 
 Scanning what is really in a box and sorting out what belongs elsewhere.

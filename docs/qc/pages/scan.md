@@ -6,7 +6,7 @@ files:
   - web/src/scanner/
   - web/src/pages/RecentScans.tsx
   - web/src/pages/scanClose.ts
-looked: never
+looked: 2026-12-27 78f4c73cf357 laptop, mobile; a stand-in account and a made-up camera in Chromium
 worked: never
 ---
 
@@ -27,3 +27,5 @@ Scanning cards into the collection with a camera. docs/scanner.md is its own ref
 ## Open
 
 - The first question, Exact or fast printings, has two primary buttons and no recommended one (27 Dec 2026).
+- On a phone, Add and scan next wraps to four lines beside Copies, Skip and More, and so does Finding the printing (27 Dec 2026).
+- The Works list hasn't been done on a phone since text is read at corners found again in the picture (27 Dec 2026; docs/scanner.md, "Left for a real phone test", 15).
