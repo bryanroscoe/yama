@@ -116,8 +116,9 @@ export function PrintProjects() {
                 your browser.
               </p>
             </HelpPopover>
-            <ButtonLink to="/print/custom" variant="outline">Custom cards</ButtonLink>
-            <ButtonLink to="/print/log" variant="outline">Print log</ButtonLink>
+            {/* Phones only: a laptop lists both beside Projects (nav.tsx). */}
+            <ButtonLink to="/print/custom" variant="outline" className="pp-phone-link">Custom cards</ButtonLink>
+            <ButtonLink to="/print/log" variant="outline" className="pp-phone-link">Print log</ButtonLink>
             <Button variant="primary" disabled={make.isPending} onClick={() => make.mutate()}>
               New project
             </Button>

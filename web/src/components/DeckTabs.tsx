@@ -5,7 +5,7 @@ import "./deck-area.css";
 import { BackLink } from "./BackLink";
 
 /** An underlined row of an area's pages (the admin area's). A tab's own pages are listed by the
- *  frame instead (TabSections, from nav.tsx). */
+ *  frame instead (TabSections.tsx, from nav.tsx). */
 export function SubNav({ label, pages, also }: { label: string; pages: { to: string; label: string; end?: boolean; also?: string }[]; also?: string }) {
   return (
     <nav className="area-subnav" aria-label={label}>
@@ -27,8 +27,8 @@ export function SubNav({ label, pages, also }: { label: string; pages: { to: str
 }
 
 /**
- * The head of a page in the Decks, Workshop or You tabs. The tab's pages are listed by the frame
- * above it (TabSections), so the head is the title and the page's own action.
+ * The head of a page in the Decks, Workshop or You tabs. The tab's pages are listed by the frame,
+ * in the laptop rail or in a strip above the head (TabSections.tsx), so the head is the title and the page's own action.
  *
  * - Laptop: the page title on the left, the page's action on the right.
  * - Phone, a section's front page (`index`): its name and the action. Phone, any other page: a

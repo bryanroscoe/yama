@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Link, Navigate, Outlet, Route, Routes, useLocation, useMatch, useNavigate, useNavigationType } from "react-router";
 import { chooseGuest, useGuestChosen } from "./guest";
 import { advancedOf, afterSignIn, Login, useMe } from "./auth";
@@ -6,7 +6,7 @@ import { useGuestSession } from "./guestPlay";
 import { useCacheSweeps, useLapsedAccount } from "./session";
 import { RequireAccount } from "./components/RequireAccount";
 import { RailMe, TopBarMe } from "./components/RailMe";
-import { TabSections } from "./components/TabSections";
+import { RailPages, TabSections } from "./components/TabSections";
 import { InstallBanner } from "./components/InstallBanner";
 import { AppUpdate } from "./components/AppUpdate";
 import { SITE_FOOT } from "./components/siteFrame";
@@ -19,7 +19,7 @@ import { Wordmark, YamaMark } from "./components/Wordmark";
 import { ViewBanner } from "./components/ViewBanner";
 import { VIEWING_KEY } from "./viewingFlag";
 import { area, Framed, Paged } from "./lazyPages";
-import { FRAME_TABS, tab, tabOf, titleOf } from "./nav";
+import { FRAME_TABS, tab, tabOf, titleOf, WORKSHOP_TABS, type NavTab } from "./nav";
 import { useFrameTitle, usePageTitle } from "./pageTitle";
 import { chooseRail, isWorkspace, railFor, useRailChoice } from "./rail";
 import { CardsPage } from "./pages/Cards";
@@ -169,7 +169,8 @@ function useOpenAtTop() {
 /**
  * The app's frame (nav.tsx has the tabs): on a laptop a left rail with the wordmark, the tabs and
  * you at its foot; on a phone a top bar with the wordmark, search and you, and five tabs along
- * the bottom. Under it, the strip of the current tab's pages, then the page.
+ * the bottom. The full rail lists the open tab's pages under the tab; on a phone and beside the
+ * slim rail they are a strip above the page (components/TabSections.tsx).
  *
  * The laptop rail is full or slim (rail.ts): slim, a column of icons named on hover, so a
  * workspace page such as the print builder has the window. Its toggle sits beside the wordmark.
@@ -182,13 +183,25 @@ export function Shell({ pending = false }: { pending?: boolean }) {
   const me = useMe();
   const { pathname } = useLocation();
   const here = tabOf(pathname);
-  // Workshop shows with Advanced on (Settings): a tab in the laptop rail, and a row on the You
-  // page on a phone (five tabs there).
+  // The Workshop shows with Advanced on (Settings): its tabs under a heading in the laptop rail,
+  // and a row on the You page on a phone (five tabs there).
+  const workshop = !pending && advancedOf(me.data) ? WORKSHOP_TABS.map(tab) : [];
   // Both bars' tabs in one list (FRAME_TABS): the stylesheet hides Scan on a laptop and Cards on a phone.
-  const tabs = [...FRAME_TABS.map(tab), ...(!pending && advancedOf(me.data) ? [tab("workshop")] : [])];
+  const tabs = FRAME_TABS.map(tab);
   const rail = railFor(useRailChoice(), pathname);
   const slim = rail === "slim";
   const navInner = useRef<HTMLDivElement>(null);
+  const railTab = (t: NavTab, className?: string) => (
+    <Fragment key={t.id}>
+      {/* Lit on every page that belongs to the tab; only the tab's own address is "the page".
+          Slim, the name is for a screen reader and the tooltip (styles.css hides it from view). */}
+      <Link to={t.to} onClick={t.id === "scan" ? () => void unlockSound() : undefined} className={[t.id === here?.id && "active", `nav-${t.id}`, className].filter(Boolean).join(" ")} aria-current={t.id === here?.id ? (pathname === t.to ? "page" : "true") : undefined} data-tip={slim ? t.label : undefined}>
+        {t.icon}
+        <span>{t.label}</span>
+      </Link>
+      {!pending && !slim && t.id === here?.id && <RailPages t={t} />}
+    </Fragment>
+  );
   return (
     <div className="shell" data-rail={rail} data-workspace={isWorkspace(pathname) || undefined}>
       <header className="topbar">
@@ -213,14 +226,12 @@ export function Shell({ pending = false }: { pending?: boolean }) {
               <SidebarIcon open={!slim} />
             </Button>
           </div>
-          {tabs.map((t) => (
-            // Lit on every page that belongs to the tab; only the tab's own address is "the page".
-            // Slim, the name is for a screen reader and the tooltip (styles.css hides it from view).
-            <Link key={t.id} to={t.to} onClick={t.id === "scan" ? () => void unlockSound() : undefined} className={[t.id === here?.id && "active", `nav-${t.id}`].filter(Boolean).join(" ")} aria-current={t.id === here?.id ? (pathname === t.to ? "page" : "true") : undefined} data-tip={slim ? t.label : undefined}>
-              {t.icon}
-              <span>{t.label}</span>
-            </Link>
-          ))}
+          {/* In a short window this scrolls between the wordmark and you. */}
+          <div className="nav-list">
+            {tabs.map((t) => railTab(t))}
+            {workshop.length > 0 && <p className="nav-heading"><span>Workshop</span></p>}
+            {workshop.map((t) => railTab(t, "nav-workshop"))}
+          </div>
           {!pending && <RailMe current={here?.id === "you"} slim={slim} />}
         </div>
       </nav>
@@ -230,7 +241,7 @@ export function Shell({ pending = false }: { pending?: boolean }) {
       {me.data && <NewsNotice />}
       <AppUpdate />
       {!pending && <InstallBanner />}
-      {!pending && <TabSections />}
+      {!pending && <TabSections inRail={[...tabs, ...workshop].some((t) => t.id === here?.id)} />}
       {pending ? <StandIn /> : <Outlet />}
       {/* The public pages' footer links (About, Help, Privacy, Terms): Home is a public site's
           front door too. Plain links: the server draws those pages. */}

@@ -1,7 +1,7 @@
 /* Shared pieces of the Decks, Workshop and You pages (components/DeckTabs.tsx): the page head,
    the admin area's row of pages, round back buttons, and the art-crop rows the deck, plan and lab
-   pages share. The frame lists a tab's pages above the head (styles.css, .tab-sections). Night
-   table tokens only (styles.css); sentence case; no middle dots. */
+   pages share. The frame lists a tab's pages, in the rail or above the head (styles.css,
+   .nav-pages and .tab-sections). Night table tokens only (styles.css); sentence case; no middle dots. */
 
 /* ── page head ──────────────────────────────────────────────────────────── */
 
