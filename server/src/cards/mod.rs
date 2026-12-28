@@ -123,8 +123,8 @@ pub struct SearchCard {
     pub card: Card,
     /// Market price of the default printing from the latest snapshot: regular, else foil, else
     /// etched; when that printing has none (a set not out yet), the lowest among the card's other
-    /// printings, with that printing's date (`search::PRICE_SQL`, which a search compares and
-    /// sorts by). `None` means no printing had a price; it is never 0 for "unknown".
+    /// real printings, with that printing's date (`search::PRICE_SQL`, which a search compares and
+    /// sorts by). `None` means none of them had a price; it is never 0 for "unknown".
     pub usd: Option<f64>,
     pub price_date: Option<String>,
     /// Copies of this card (any printing) in the caller's collection.
@@ -265,17 +265,18 @@ async fn with_price_and_ownership(pool: &SqlitePool, owner: &str, cards: Vec<Car
             prices.insert(id, (usd, date));
         }
     }
-    // A default printing with no price (a set that isn't out yet): the lowest price among the
-    // card's other printings, as the search compares and sorts by.
+    // A default printing with no price (a set that isn't out yet, or one only on Magic Online):
+    // the lowest price among the card's other real printings, as the search compares and sorts by.
     let unpriced: Vec<&str> =
         cards.iter().filter(|c| c.default_printing.as_deref().and_then(|id| prices.get(id)).is_none_or(|(usd, _)| usd.is_none())).map(|c| c.oracle_id.as_str()).collect();
     let mut lowest: HashMap<String, (f64, String)> = HashMap::new();
     if !unpriced.is_empty() {
-        let rows: Vec<(String, Option<f64>, String)> = sqlx::query_as(
+        let rows: Vec<(String, Option<f64>, String)> = sqlx::query_as(AssertSqlSafe(format!(
             "SELECT p.oracle_id, MIN(COALESCE(ps.usd, ps.usd_foil, ps.usd_etched)), ps.date FROM printings p
              JOIN price_latest ps ON ps.scryfall_id = p.scryfall_id
-             WHERE p.oracle_id IN (SELECT value FROM json_each(?)) GROUP BY p.oracle_id",
-        )
+             WHERE p.oracle_id IN (SELECT value FROM json_each(?)) AND {} GROUP BY p.oracle_id",
+            search::REAL_CARD_SQL
+        )))
         .bind(serde_json::to_string(&unpriced).map_err(anyhow::Error::from)?)
         .fetch_all(pool)
         .await?;
@@ -1132,6 +1133,76 @@ mod tests {
             .unwrap();
         let (_, body) = send(&app, Method::GET, "/api/cards/search?q=sol", Some(&token), None).await;
         assert_eq!((body["cards"][0]["owned"].as_i64(), body["cards"][0]["owned_in"].clone()), (Some(4), serde_json::Value::Null));
+    }
+
+    /// Issue #344: City of Traitors' default printing is Magic Online only, with no dollar price,
+    /// and it was priced at its cheapest other printing: a gold-bordered World Championship copy.
+    /// The price shown, compared and sorted by is a real copy's; with none, it's unknown.
+    #[tokio::test]
+    async fn a_price_never_comes_from_a_gold_bordered_or_memorabilia_printing() {
+        let pool = crate::db::test_pool().await;
+        for (oid, name, default) in [
+            ("o-city", "City of Traitors", "p-city-tpr"),
+            ("o-mox", "Mox Emerald", "p-mox-vma"),
+            ("o-land", "Plain Land", "p-land"),
+            ("o-hero", "Hero Card", "p-hero"),
+        ] {
+            sqlx::query("INSERT INTO cards (oracle_id, name, type_line, default_printing, updated_at) VALUES (?, ?, 'Land', ?, 'now')")
+                .bind(oid)
+                .bind(name)
+                .bind(default)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        for (id, oid, set, set_type, border, usd, foil) in [
+            ("p-city-tpr", "o-city", "tpr", "masters", "black", None, None),
+            ("p-city-wc", "o-city", "wc99", "memorabilia", "gold", Some(51.93), None),
+            // Gold borders outside a memorabilia set, and memorabilia with an ordinary border.
+            ("p-city-odd", "o-city", "ounk", "funny", "gold", Some(20.0), None),
+            ("p-city-big", "o-city", "phel", "memorabilia", "black", Some(9.0), None),
+            ("p-city-exo", "o-city", "exo", "expansion", "black", Some(556.89), None),
+            ("p-city-foil", "o-city", "pexo", "promo", "black", None, Some(900.0)),
+            ("p-mox-vma", "o-mox", "vma", "masters", "black", None, None),
+            ("p-mox-ced", "o-mox", "ced", "memorabilia", "black", Some(600.0), None),
+            ("p-land", "o-land", "fdn", "core", "black", Some(100.0), None),
+            // A card that only exists as memorabilia keeps its own printing's price.
+            ("p-hero", "o-hero", "tbth", "memorabilia", "black", Some(3.0), None),
+        ] {
+            sqlx::query(
+                "INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, set_type, border_color, collector_number, lang, updated_at)
+                 VALUES (?, ?, 'x', ?, 'Set', ?, ?, '1', 'en', 'now')",
+            )
+            .bind(id)
+            .bind(oid)
+            .bind(set)
+            .bind(set_type)
+            .bind(border)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd, usd_foil) VALUES (?, '2026-12-22', ?, ?)")
+                .bind(id)
+                .bind(usd)
+                .bind(foil)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let found = |query: &'static str, order: Option<&'static str>| {
+            let pool = pool.clone();
+            async move { search(&pool, "", query, order, 1).await.unwrap().cards.into_iter().map(|c| (c.card.name, c.usd)).collect::<Vec<_>>() }
+        };
+        let (city, mox, land, hero) =
+            (("City of Traitors".to_string(), Some(556.89)), ("Mox Emerald".to_string(), None), ("Plain Land".to_string(), Some(100.0)), ("Hero Card".to_string(), Some(3.0)));
+        assert_eq!(found("t:land", Some("usd")).await, [city.clone(), land.clone(), hero.clone(), mox.clone()]);
+        assert_eq!(found("t:land", Some("usd_asc")).await, [hero.clone(), land, city.clone(), mox]);
+        assert_eq!(found("usd<60", None).await, [hero]);
+        assert_eq!(found("usd>500", None).await, [city]);
+        // The cheapest printing a deck is priced at follows the same rule.
+        let cheapest = crate::deck_prices::cheapest_for(&pool, &["o-city", "o-mox"]).await.unwrap();
+        assert_eq!(cheapest.get("o-city").map(|c| (c.usd, c.set_code.as_str())), Some((556.89, "exo")));
+        assert!(!cheapest.contains_key("o-mox"));
     }
 
     #[tokio::test]

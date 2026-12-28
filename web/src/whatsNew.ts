@@ -15,6 +15,16 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-27-real-printing-prices",
+    date: "2026-12-27",
+    title: "Prices skip copies you can't play",
+    items: [
+      "About 60 old cards showed the price of a gold-bordered or Collectors' Edition copy. City of Traitors said $51.93; it now shows its cheapest playable printing, about $557.",
+      "On those cards' pages, Add to collection picks a playable printing too. You can still add any other from the list of printings.",
+    ],
+    link: { to: "/cards", label: "Search cards" },
+  },
+  {
     id: "2026-12-27-colour-test-sheet",
     date: "2026-12-27",
     title: "A colour test sheet for foil and other paper",
