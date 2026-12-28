@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CutReader } from "./CutReader";
+import { rememberSheet } from "./sheetMade";
 
 // SCM Letter landscape 4 × 2, cut on the Electrostatic mat with −0.6 down already in its cut file.
 const s: PrintSettings = scmSettings({ ...DEFAULT_SETTINGS, registration: "scm", landscape: true, flip: "hand", cutMat: "electrostatic", cutShiftY: -0.6 });
@@ -16,6 +17,7 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   host = document.createElement("div");
   document.body.append(host);
+  localStorage.clear();
   root = createRoot(host);
 });
 
@@ -36,16 +38,22 @@ const press = async (words: string) =>
   act(async () => {
     [...host.querySelectorAll("button")].find((b) => b.textContent === words)!.click();
   });
+const pickSheet = async (sheet: "cut" | "calibration") =>
+  act(async () => {
+    const select = [...host.querySelectorAll("select")].find((x) => [...x.options].some((o) => o.value === "calibration"))!;
+    select.value = sheet;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
 const text = () => host.textContent ?? "";
 
 /** Every card read as a cut that landed 0.3 mm right and 0.2 mm up of the print. */
 const readShift = async (cards: number[]) => {
-  for (const card of cards) {
-    await set(scaleBox(card, "left side"), "R 0.3");
-    await set(scaleBox(card, "right side"), "r0.3");
-    await set(scaleBox(card, "top"), "U 0.2");
-    await set(scaleBox(card, "bottom"), "-0.2");
-  }
+  for (const card of cards)
+    for (const [edge, v] of [["left side", "R 0.3"], ["right side", "r0.3"], ["top", "U 0.2"], ["bottom", "-0.2"]] as const) {
+      // The calibration sheet leaves off a scale its turn-over note needs the room of.
+      const box = scaleBox(card, edge);
+      if (box) await set(box, v);
+    }
 };
 
 describe("reading the cut test sheet", () => {
@@ -90,11 +98,7 @@ describe("reading the cut test sheet", () => {
     expect(numbered.length).toBeGreaterThan(0);
     await set(scaleBox(1, "top"), "D 0.5");
     expect(gaugeBox("1")).toBeNull();
-    const select = [...host.querySelectorAll("select")].find((x) => [...x.options].some((o) => o.value === "calibration"))!;
-    await act(async () => {
-      select.value = "calibration";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await pickSheet("calibration");
     for (const x of numbered) expect(gaugeBox(x.label)).not.toBeNull();
     for (const x of cutTestGauges(s)) expect(gaugeBox(x.label)).toBeNull();
     expect(scaleBox(1, "top").value).toBe("D 0.5");
@@ -160,6 +164,7 @@ describe("reading the cut test sheet", () => {
     await show(<CutReader settings={hand} slots={slots} onApply={onApply} />);
     expect(host.querySelector("input[aria-label^='Back of card']")).toBeNull();
     await show(<CutReader settings={hand} slots={slots} onApply={onApply} onApplyBacks={onApplyBacks} />);
+    await pickSheet("calibration");
     // The cut landed 0.3 mm right and 0.2 mm up of the front, so from the back 0.3 mm left; the backs need 0.5 mm right.
     const backs = backEdgeScales(hand);
     const { mirrorColumns } = grid(hand);
@@ -173,6 +178,54 @@ describe("reading the cut test sheet", () => {
     await press("Use these numbers");
     expect(onApply).toHaveBeenCalledWith({ cutShiftX: 0.3, cutShiftY: -0.8 });
     expect(onApplyBacks).toHaveBeenCalledWith({ backRotate: 0, backOffsetX: 0.6, backOffsetY: 0 });
+  });
+
+  it("works a calibration sheet out from what it was printed with, so using its numbers twice changes nothing", async () => {
+    const onApply = vi.fn();
+    const onApplyBacks = vi.fn();
+    const onRecord = vi.fn(async (_: CutRecord) => {});
+    let ids = 0;
+    const printed: PrintSettings = { ...s, flip: "hand-same", backOffsetX: 0.1, backOffsetY: 0, backRotate: 0 };
+    rememberSheet(printed);
+    // Read against a light first: the project's backs have moved since the sheet was printed.
+    const now: PrintSettings = { ...printed, backOffsetX: 0.6 };
+    const log = { profile: "Thin glossy", records: [] };
+    // One card in the project: a calibration sheet still has every card's scales.
+    const node = (settings: PrintSettings) => <CutReader settings={settings} slots={[0]} onApply={onApply} onApplyBacks={onApplyBacks} log={log} onRecord={onRecord} newId={() => `sheet${++ids}`} />;
+    await show(node(now));
+    await pickSheet("calibration");
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Printed with: Backs right"]')!.value).toBe("0.1");
+    await readShift([1, 4, 5, 8]);
+    await press("Use these numbers");
+    expect(onApply).toHaveBeenLastCalledWith({ cutShiftX: 0.3, cutShiftY: -0.8 });
+    // The project has them now; the backs are read after.
+    await show(node({ ...now, cutShiftX: 0.3, cutShiftY: -0.8 }));
+    const { mirrorColumns } = grid(printed);
+    const words = { left: "left side", right: "right side", top: "top", bottom: "bottom" };
+    for (const k of backEdgeScales(printed).filter((x) => [1, 4, 5, 8].includes(x.card))) {
+      const v = k.reads === "x" ? 0.5 + (mirrorColumns ? -0.3 : 0.3) : mirrorColumns ? -0.2 : 0.2;
+      await set(host.querySelector<HTMLInputElement>(`input[aria-label="Back of card ${k.card}, ${words[k.edge]} scale, where the cut crosses it in mm"]`)!, v.toFixed(2));
+    }
+    expect(text()).toContain("This project has these numbers");
+    await press("Use these numbers");
+    expect(onApply).toHaveBeenLastCalledWith({ cutShiftX: 0.3, cutShiftY: -0.8 });
+    expect(onApplyBacks).toHaveBeenLastCalledWith({ backRotate: 0, backOffsetX: 0.6, backOffsetY: 0 });
+    // Logged as one sheet, cut with what it was cut with.
+    const records = onRecord.mock.calls.map(([x]) => x);
+    expect(new Set(records.map((x) => x.id)).size).toBe(1);
+    for (const x of records) expect(x.cutWith).toEqual({ cutShiftX: 0, cutShiftY: -0.6 });
+    // The label says otherwise: the sheet's own numbers win.
+    await set(host.querySelector<HTMLInputElement>('input[aria-label="Printed with: Backs right"]')!, "0.4");
+    expect(text()).toContain("Backs right 0.6 → 0.9 mm");
+  });
+
+  it("asks for more fronts before it reads the backs from one card's", async () => {
+    await show(<CutReader settings={{ ...s, flip: "hand-same" }} slots={[0]} onApply={() => {}} onApplyBacks={() => {}} />);
+    await pickSheet("calibration");
+    await readShift([1]);
+    await set(host.querySelector<HTMLInputElement>('input[aria-label^="Back of card 1"]')!, "0.5");
+    expect(text()).toContain("cards in opposite corners");
+    expect(text()).not.toContain("Turn the backs 0°");
   });
 
   it("doesn't put a sheet's offset on settings that changed while it was saving", async () => {

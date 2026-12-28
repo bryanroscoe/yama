@@ -470,12 +470,42 @@ describe("the cut test on the calibration sheet", () => {
       expect(Math.abs(fix.says.backOffsetY - light.says.backOffsetY)).toBeLessThan(0.02);
       expect(fix.spread).toBeLessThan(0.02);
       // From a few cards' fronts, off to one side of the page, the turn is still taken off at the right places.
-      const some = frontReads.map((v, i) => (fronts[i]!.slot < 3 ? v : null));
+      const inPart = (slot: number) => slot % g.cols < g.cols - 1 && Math.floor(slot / g.cols) < Math.max(2, g.rows - 1);
+      const some = frontReads.map((v, i) => (inPart(fronts[i]!.slot) ? v : null));
       const partFit = readCutTest(s, some, fronts);
       if (typeof partFit === "string") throw new Error(partFit);
       const part = readBackEdges(s, { fit: partFit, readings: some, scales: fronts }, backReads, backs);
       if (typeof part === "string") throw new Error(part);
       expect(Math.hypot(part.says.backOffsetX - light.says.backOffsetX, part.says.backOffsetY - light.says.backOffsetY)).toBeLessThan(0.05);
+      // One card's fronts can't say how the whole cut is turned: 0.1 mm misread there is most of one across the page.
+      const one = frontReads.map((v, i) => (fronts[i]!.slot === 0 ? v : null));
+      const oneFit = readCutTest(s, one, fronts);
+      if (typeof oneFit === "string") throw new Error(oneFit);
+      expect(readBackEdges(s, { fit: oneFit, readings: one, scales: fronts }, backReads, backs)).toContain("opposite corners");
+    }
+  });
+
+  it("always says what both sides were printed with, on small cards and nearly empty sheets too", () => {
+    const base = { ...DEFAULT_SETTINGS, flip: "hand" as const, backRotate: 0.2, backOffsetX: 0.4, backOffsetY: -0.3 };
+    const made: [string, PrintSettings][] = [
+      ["30 x 45 on A4", settings({ ...base, page: "a4", pageW: 210, pageH: 297, card: "custom", cardW: 30, cardH: 45 })],
+      ["30 x 45 raw", settings({ ...base, page: "a4", pageW: 210, pageH: 297, card: "custom", cardW: 30, cardH: 45, calibrationCorrected: false })],
+      ["35 x 50 landscape", settings({ ...base, landscape: true, card: "custom", cardW: 35, cardH: 50 })],
+      ...[1, 2].flatMap((n): [string, PrintSettings][] =>
+        (["none", "silhouette", "scm"] as const).map((registration) => {
+          const s = registration === "scm" ? scmSettings({ ...base, registration, scmMarks: 4 }) : settings({ ...base, registration });
+          return [`${n} left, ${registration}`, { ...s, cutShiftY: -0.6, skip: Array.from({ length: grid(s).perPage - n }, (_, i) => i + n) }];
+        }),
+      ),
+    ];
+    for (const [name, s] of made) {
+      const [front, back] = calibrationPages(s, "2026-12-27").map((p) => texts(p.ops).map((t) => t.text).join(" ")) as [string, string];
+      expect(front, name).toContain("Calibration sheet (");
+      if (s.registration !== "none") expect(front, name).toMatch(/Cut landed (right 0.00 mm, down -0.60|R\+?0.00 D-0.60)/);
+      if (s.calibrationCorrected) expect(back, name).toMatch(/0\.20?°/);
+      else expect(back, name).toMatch(/orrections off/);
+      // Nothing prints over a scale that is there.
+      if (s.registration === "none") expect(front + back, name).not.toContain("Layout -> Cutter");
     }
   });
 });
