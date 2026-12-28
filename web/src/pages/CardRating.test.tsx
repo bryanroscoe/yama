@@ -35,7 +35,7 @@ const detail = {
   looks_playable: false,
   provisional: true,
   why: mark.why,
-  method: "card-rating-v5",
+  method: "card-rating-v6",
   computed_at: "2026-12-08T10:00:00Z",
   estimate: 49.6,
   looks_like: [{ oracle_id: "armory", name: "Open the Armory", closeness: 0.62, rating: 70.2 }],
@@ -74,6 +74,13 @@ describe("a rated card under six months out (8 Dec 2026)", () => {
     );
     // No offer on file is silence, never $0.
     expect(ratingInputs({ ...detail, ck_offer_usd: null, ck_offer_date: null }).some((l) => l.includes("Card Kingdom"))).toBe(false);
+  });
+
+  it("says what it rates in its theme's decks, and that it isn't part of the rating (28 Dec 2026)", () => {
+    expect(ratingInputs({ ...detail, theme: "typal-elf", theme_rating: 68.9 })).toContain(
+      "Read against the decks built for its theme (typal-elf, Scryfall's tag), it rates 68, beside its rating and not part of it.",
+    );
+    expect(ratingInputs({ ...detail, theme: null, theme_rating: null }).some((l) => l.includes("theme"))).toBe(false);
   });
 
   it("doesn't say a new card's estimate is apart from its rating: it is read into it", () => {

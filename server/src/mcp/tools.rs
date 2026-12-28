@@ -3233,7 +3233,7 @@ pub(super) fn rating_fields(row: &mut Value, mark: Option<&crate::rating::Mark>)
 }
 
 /// The rating note every answer that carries ratings ends with.
-pub(super) const RATING_NOTE: &str = "rating (0-100) is Yama's card rating: how much players want the card in the decks that can run it, from Scryfall's EDHREC rank, color identity and market price, Commander Spellbook's combos of two or three cards that decks really run and the public commander records (tiers: top 80, strong 68, playable 55). A card under 16 weeks out (rating_status new) has its rank read for its age; looks_playable marks one whose rank points into the top 5,000. A card not out yet or not ranked yet has no rating but an estimate from the established cards it plays most like (looks_playable at 55 or more); a new card's estimate is read into its rating, and a rated card under six months out has it beside its rating, which it doesn't change. For a card under six months out, rating_why also says when Card Kingdom is buying it: its best nonfoil buylist offer that day, read through MTGJSON, a sign of demand that isn't part of the rating or a quote; saying nothing means no offer on file, not that it won't buy. It is demand, not a test of strength, and it doesn't know the deck.";
+pub(super) const RATING_NOTE: &str = "rating (0-100) is Yama's card rating: how much players want the card in the decks that can run it, from Scryfall's EDHREC rank, color identity and market price, Commander Spellbook's combos of two or three cards that decks really run and the public commander records (tiers: top 80, strong 68, playable 55). A card under 16 weeks out (rating_status new) has its rank read for its age; looks_playable marks one whose rank points into the top 5,000. A card not out yet or not ranked yet has no rating but an estimate from the established cards it plays most like (looks_playable at 55 or more); a new card's estimate is read into its rating, and a rated card under six months out has it beside its rating, which it doesn't change. For a card under six months out, rating_why also says when Card Kingdom is buying it: its best nonfoil buylist offer that day, read through MTGJSON, a sign of demand that isn't part of the rating or a quote; saying nothing means no offer on file, not that it won't buy. A card made for one kind of deck (Elves, equipment) may say in rating_why what it rates in those decks: read partly against how often they are played, and beside the rating too. It is demand, not a test of strength, and it doesn't know the deck.";
 
 async fn find_cards(pool: &SqlitePool, user: &User, args: &Value) -> AppResult<String> {
     let query = arg::text_max(args, "query", 1000)?;
@@ -3282,6 +3282,14 @@ fn rating_line(r: &crate::rating::Row) -> String {
     if let Some(e) = r.estimate {
         let near: Vec<String> = r.looks_like.iter().flatten().map(|l| format!("{} ({:.2} close, rated {:.1})", l.name, l.closeness, l.rating)).collect();
         line.push_str(&format!(" Look-alike estimate {e:.1}{}.", if near.is_empty() { String::new() } else { format!("; closest established cards: {}", near.join(", ")) }));
+    }
+    // The reason says it when it is clearly more than the rating.
+    if let (Some(theme), Some(inside)) = (&r.theme, r.theme_rating) {
+        line.push_str(&if r.theme_words().is_some() {
+            format!(" That theme is Scryfall's role tag {theme}, and its number is beside the rating, not part of it.")
+        } else {
+            format!(" In {} (Scryfall's role tag {theme}) it rates {inside:.1}: beside the rating, not part of it.", crate::rating::theme::decks_words(theme))
+        });
     }
     if let (Some(share), Some(read)) = (r.play_share, r.read_rank) {
         let price = match (r.price_usd, &r.price_date) {

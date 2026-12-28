@@ -32,12 +32,17 @@
 //! cards, the reason says so, with its best nonfoil offer and the day ([`load_offers`]); that never
 //! feeds the rating either.
 //!
+//! A card for one kind of deck also gets a rating read against that theme's decks ([`theme`]),
+//! beside its rating and never in it. How alike two cards play is [`alike`]'s.
+//!
 //! The table is derived: [`refresh`] rebuilds it whole after each card import and price update,
 //! and at startup when [`METHOD`] changed. Bump [`METHOD`] whenever a number in here changes;
 //! `yama-server card-rating-eval` prints the plan's checks to compare before and after.
 
+pub mod alike;
 pub mod estimate;
 pub mod eval;
+pub mod theme;
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -50,7 +55,10 @@ use std::collections::HashMap;
 /// unchanged. v4 (23 Dec 2026): the combo term counts combos of two or three cards that decks
 /// really run ([`popular_combos`]), not every two-card combo on file. v5 (27 Dec 2026): a card
 /// under six months out has Card Kingdom's offer in its reason ([`load_offers`]); ratings unchanged.
-pub const METHOD: &str = "card-rating-v5";
+/// v6 (28 Dec 2026): a better measure of how alike two cards play ([`alike`]), which moves the
+/// estimate and with it a new card's rating a little; and the rating in a card's theme ([`theme`]).
+/// The rating of a card 16 weeks out or more is unchanged.
+pub const METHOD: &str = "card-rating-v6";
 
 /// Sol Ring's EDHREC page on 23 Nov 2026: 6.54 million decks, 83.8% of the decks that could.
 pub const TOTAL_DECKS: f64 = 7.8e6;
@@ -95,6 +103,9 @@ pub const LOOKS_PLAYABLE_RANK: i64 = 5000;
 /// Looks playable before a card has a rank: an estimate this high. In the plan's check on cards
 /// first printed 6 to 18 months before, 82% of those estimated 55 or more became Playable.
 pub const LOOKS_PLAYABLE_ESTIMATE: f64 = 55.0;
+/// A theme rating is said in a card's reason from here up, when it is this far over its own.
+const THEME_SAID: f64 = 50.0;
+const THEME_CLEAR: f64 = 5.0;
 
 /// Decks running the card at this EDHREC rank: straight between [`ANCHORS`] on log scales.
 pub fn decks(rank: i64) -> f64 {
@@ -201,6 +212,9 @@ pub struct ColorShares {
     total: u64,
     /// "commander records" (the server's own, live) or "commander records of 23 Nov 2026".
     pub source: String,
+    /// The same records commander by commander, for the themes they play ([`theme::Themes`]).
+    /// Empty with the 23 Nov 2026 figures: no card gets a theme rating then.
+    pub commanders: Vec<theme::Commander>,
 }
 
 impl ColorShares {
@@ -209,7 +223,7 @@ impl ColorShares {
         for (identity, g) in rows {
             games[identity_bits(identity) as usize] += g;
         }
-        Self { total: games.iter().sum(), games, source: source.to_string() }
+        Self { total: games.iter().sum(), games, source: source.to_string(), commanders: Vec::new() }
     }
 
     pub fn fallback() -> Self {
@@ -236,7 +250,8 @@ impl ColorShares {
 pub async fn color_shares(pool: &SqlitePool) -> ColorShares {
     match crate::public_commanders::derive(pool).await {
         Ok(r) => {
-            let live = ColorShares::from_games(r.commanders.iter().map(|c| (c.color_identity.as_str(), c.win_rate_games)), "commander records");
+            let mut live = ColorShares::from_games(r.commanders.iter().map(|c| (c.color_identity.as_str(), c.win_rate_games)), "commander records");
+            live.commanders = r.commanders.iter().map(|c| theme::commander(&c.key, &c.color_identity, c.win_rate_games)).collect();
             if live.total >= MIN_RECORD_GAMES { live } else { ColorShares::fallback() }
         }
         Err(e) => {
@@ -445,6 +460,13 @@ pub struct Row {
     pub ck_offer_usd: Option<f64>,
     #[sqlx(default)]
     pub ck_offer_date: Option<String>,
+    /// The kind of deck the card is for, as its role tag ("typal-elf"), and what it rates read
+    /// against how often those decks are played ([`theme`]). `None` for a card with no such theme
+    /// or one that doesn't raise it. Beside the rating, never in it.
+    #[sqlx(default)]
+    pub theme: Option<String>,
+    #[sqlx(default)]
+    pub theme_rating: Option<f64>,
 }
 
 /// One of a card's closest established cards.
@@ -504,6 +526,7 @@ impl Row {
 /// look-alike estimate. `at` is the computed-at stamp.
 pub fn compute(cards: &[Facts], shares: &ColorShares, tags: &HashMap<String, Vec<String>>, today: NaiveDate, at: &str) -> Vec<Row> {
     let mut rows: Vec<(Row, u8)> = Vec::new();
+    let themes = theme::Themes::new(&shares.commanders, tags);
     // Which rows wait for the estimate, by their card: every card not rated from its own rank
     // yet, and rated ones still under six months out, which keep theirs beside the rating.
     let mut waiting: Vec<(usize, &Facts, Status)> = Vec::new();
@@ -528,11 +551,11 @@ pub fn compute(cards: &[Facts], shares: &ColorShares, tags: &HashMap<String, Vec
     let established: Vec<Option<f64>> = pool.iter().map(|f| f.first.filter(|d| *d <= established_by).and(index_of.get(f.oracle_id.as_str()).copied())).collect();
     let kinds = estimate::Kinds::new(pool.iter().zip(&established).filter_map(|(f, ix)| Some((f, (*ix)?))));
     let at_pool: HashMap<&str, usize> = pool.iter().enumerate().map(|(i, f)| (f.oracle_id.as_str(), i)).collect();
-    let estimator = (!waiting.is_empty() && kinds.is_some()).then(|| estimate::Estimator::new(&pool, tags));
+    let near = (!waiting.is_empty() && kinds.is_some()).then(|| alike::Alike::new(&pool, tags));
     for (at_row, f, status) in waiting {
         let mut est = None;
-        if let (Some(e), Some(kinds), Some(&i)) = (&estimator, &kinds, at_pool.get(f.oracle_id.as_str())) {
-            let nb = e.neighbours(i, &|o| established[o].is_some());
+        if let (Some(near), Some(kinds), Some(&i)) = (&near, &kinds, at_pool.get(f.oracle_id.as_str())) {
+            let nb = near.closest(i, estimate::NEIGHBOURS, &|o| established[o].is_some());
             let ix = |o: usize| established[o].unwrap_or(0.0);
             let value = estimate::estimate(&nb, &ix, kinds.of(f));
             est = Some(value);
@@ -552,6 +575,18 @@ pub fn compute(cards: &[Facts], shares: &ColorShares, tags: &HashMap<String, Vec
             (Status::Rated, _) => {}
             // No rank to read: the estimate stands alone, and marks a card that looks playable.
             _ => row.looks_playable = row.estimate.is_some_and(|e| e >= LOOKS_PLAYABLE_ESTIMATE),
+        }
+    }
+
+    let at_card: HashMap<&str, &Facts> = cards.iter().map(|f| (f.oracle_id.as_str(), f)).collect();
+    for (row, identity) in &mut rows {
+        let (Some(own), Some(tags)) = (row.terms(), tags.get(&row.oracle_id)) else { continue };
+        let color = at_card.get(row.oracle_id.as_str()).map_or(1.0, |f| shares.share(f.identity));
+        if let Some((theme, lift)) = themes.lift(tags, *identity, color, &own) {
+            let rating = round1(rating_of(own.index() + lift));
+            if Some(rating) > row.rating {
+                (row.theme, row.theme_rating) = (Some(theme), Some(rating));
+            }
         }
     }
 
@@ -611,6 +646,8 @@ fn blank_row(f: &Facts, status: Status, today: NaiveDate, at: &str) -> Row {
         looks_like: None,
         ck_offer_usd: f.offer.as_ref().map(|(usd, _)| *usd),
         ck_offer_date: f.offer.as_ref().map(|(_, day)| day.clone()),
+        theme: None,
+        theme_rating: None,
     }
 }
 
@@ -661,9 +698,21 @@ pub fn new_card_looks_playable(weeks_out: f64, rank: i64, read_rank: i64) -> boo
 }
 
 impl Row {
+    /// The terms its rating was made from, for a rated card.
+    fn terms(&self) -> Option<Terms> {
+        Some(Terms { play_share: self.play_share?, play: self.play_term?, price: self.price_term?, combo: self.combo_term?, precon: self.precon_term?, land: self.land_term? })
+    }
+
     /// The rating's index (the sum of its terms), for a rated card.
     pub fn index(&self) -> Option<f64> {
-        Some(self.play_term? + self.price_term? + self.combo_term? + self.precon_term? + self.land_term?)
+        Some(self.terms()?.index())
+    }
+
+    /// " Rates 62 in Elf decks.": said when the theme is worth knowing, a rating of at least
+    /// [`THEME_SAID`] that stands clear of the card's own.
+    pub fn theme_words(&self) -> Option<String> {
+        let (theme, inside, own) = (self.theme.as_deref()?, self.theme_rating?, self.rating?);
+        (inside >= THEME_SAID && inside.floor() >= own.floor() + THEME_CLEAR).then(|| format!(" Rates {} in {}.", inside.floor(), theme::decks_words(theme)))
     }
 
     /// "Open the Armory (Strong)": the closest look-alike, when it's close enough to name.
@@ -788,10 +837,13 @@ fn weeks_words(w: f64) -> String {
     }
 }
 
-/// Why a card rates as it does, in one sentence. A card under six months out that Card Kingdom is
-/// buying gets a second one saying so.
+/// Why a card rates as it does, in one sentence. A card its theme's decks want more gets a second
+/// one, and so does a card under six months out that Card Kingdom is buying.
 pub fn why(row: &Row, identity: u8) -> String {
     let mut said = rated_why(row, identity);
+    if let Some(theme) = row.theme_words() {
+        said.push_str(&theme);
+    }
     if let (Some(usd), Some(day)) = (row.ck_offer_usd, &row.ck_offer_date) {
         said.push_str(&format!(" Card Kingdom is buying it, for up to ${usd:.2} ({}).", day_words(day)));
     }
@@ -1005,14 +1057,47 @@ pub fn rarity_rank(r: &str) -> u8 {
     }
 }
 
-/// Each card's Scryfall role tags (`card_tags`, migration 0114), by oracle id.
+/// Each card's Scryfall role tags that say what it does, by oracle id: its own (`card_tags`) and
+/// the broader ones above them (`card_tag_parents`).
 pub async fn load_tags(pool: &SqlitePool) -> sqlx::Result<HashMap<String, Vec<String>>> {
     let rows: Vec<(String, String)> = sqlx::query_as("SELECT oracle_id, slug FROM card_tags").fetch_all(pool).await?;
-    let mut out: HashMap<String, Vec<String>> = HashMap::new();
-    for (oracle_id, slug) in rows {
-        out.entry(oracle_id).or_default().push(slug);
+    let mut parents: HashMap<String, Vec<String>> = HashMap::new();
+    for (slug, parent) in sqlx::query_as::<_, (String, String)>("SELECT slug, parent FROM card_tag_parents").fetch_all(pool).await? {
+        parents.entry(slug).or_default().push(parent);
     }
-    Ok(out)
+    Ok(with_broader_tags(rows, &parents))
+}
+
+fn with_broader_tags(rows: Vec<(String, String)>, parents: &HashMap<String, Vec<String>>) -> HashMap<String, Vec<String>> {
+    // A tag, then every tag above it. A loop in the file ends at the tag already seen.
+    let line = |slug: &str| {
+        let mut out = vec![slug.to_string()];
+        let mut i = 0;
+        while i < out.len() {
+            for p in parents.get(&out[i]).into_iter().flatten() {
+                if !out.contains(p) {
+                    out.push(p.clone());
+                }
+            }
+            i += 1;
+        }
+        out
+    };
+    // A tag under a family that says nothing of what the card does goes with it.
+    let mut lines: HashMap<String, Vec<String>> = HashMap::new();
+    let mut useful = |slug: &str| -> Vec<String> {
+        if let Some(l) = lines.get(slug) {
+            return l.clone();
+        }
+        let l: Vec<String> = line(slug).into_iter().filter(|t| line(t).iter().all(|a| alike::says_what_it_does(a))).collect();
+        lines.insert(slug.to_string(), l.clone());
+        l
+    };
+    let mut out: HashMap<String, std::collections::BTreeSet<String>> = HashMap::new();
+    for (oracle_id, slug) in rows {
+        out.entry(oracle_id).or_default().extend(useful(&slug));
+    }
+    out.into_iter().map(|(id, tags)| (id, tags.into_iter().collect())).collect()
 }
 
 /// What a rebuild did.
@@ -1071,7 +1156,7 @@ async fn rebuild(pool: &SqlitePool, today: NaiveDate) -> anyhow::Result<Summary>
     })
 }
 
-/// Rows per INSERT: 34 values each, well under SQLite's 32,766 bound parameters.
+/// Rows per INSERT: 36 values each, well under SQLite's 32,766 bound parameters.
 const WRITE_CHUNK: usize = 500;
 
 /// Replace the table in one transaction, so a reader sees one rebuild or the other. Many rows
@@ -1087,7 +1172,7 @@ pub async fn write(pool: &SqlitePool, rows: &[Row]) -> sqlx::Result<()> {
             "INSERT INTO card_ratings (oracle_id, status, rating, tier, edhrec_rank, read_rank, play_share, color_share, age_share,
                 price_usd, price_date, combos, precon_printings, land, play_term, price_term, combo_term, precon_term, land_term,
                 first_printed, weeks_out, set_name, set_place, set_size, looks_playable, provisional, why, mark, method, computed_at,
-                estimate, looks_like, ck_offer_usd, ck_offer_date) ",
+                estimate, looks_like, ck_offer_usd, ck_offer_date, theme, theme_rating) ",
         );
         q.push_values(chunk, |mut b, r| {
             b.push_bind(&r.oracle_id)
@@ -1123,7 +1208,9 @@ pub async fn write(pool: &SqlitePool, rows: &[Row]) -> sqlx::Result<()> {
                 .push_bind(r.estimate)
                 .push_bind(r.looks_like.as_ref().and_then(|l| serde_json::to_string(l).ok()))
                 .push_bind(r.ck_offer_usd)
-                .push_bind(&r.ck_offer_date);
+                .push_bind(&r.ck_offer_date)
+                .push_bind(&r.theme)
+                .push_bind(r.theme_rating);
         });
         q.build().execute(&mut *tx).await?;
     }

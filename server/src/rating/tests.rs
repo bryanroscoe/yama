@@ -624,3 +624,45 @@ async fn a_new_cards_reason_says_card_kingdom_is_buying_it() {
     rebuild(&pool, day("2027-01-05")).await.unwrap();
     assert_eq!(row("settling").await.ck_offer_usd, None);
 }
+
+#[test]
+fn a_tag_brings_the_broader_ones_above_it_and_a_cycle_goes_with_all_under_it() {
+    let pairs = |of: &[(&str, &str)]| of.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+    let mut parents: HashMap<String, Vec<String>> = HashMap::new();
+    for (slug, parent) in pairs(&[("tutor-equipment", "tutor-artifact"), ("tutor-artifact", "tutor"), ("spellbombs", "cycle"), ("spellbombs", "card-advantage"), ("loop-a", "loop-b"), ("loop-b", "loop-a")]) {
+        parents.entry(slug).or_default().push(parent);
+    }
+    let tags = with_broader_tags(pairs(&[("armory", "tutor-equipment"), ("armory", "tutor"), ("bomb", "spellbombs"), ("odd", "loop-a"), ("named", "single-english-word-name")]), &parents);
+    assert_eq!(tags["armory"], ["tutor", "tutor-artifact", "tutor-equipment"]);
+    assert_eq!(tags["bomb"], ["card-advantage"], "the cycle goes, what it also is stays");
+    assert_eq!(tags["odd"], ["loop-a", "loop-b"]);
+    assert!(tags["named"].is_empty());
+}
+
+#[test]
+fn a_card_for_one_kind_of_deck_is_also_rated_in_it() {
+    let tags: HashMap<String, Vec<String>> = [("o3", vec!["typal-elf"]), ("o10", vec!["typal-elf"]), ("lord", vec!["typal-elf"]), ("other", vec![])].into_iter().map(|(id, t)| (id.to_string(), t.into_iter().map(str::to_string).collect())).collect();
+    let mut shares = ColorShares::from_games([("BG", 50_000), ("WUBRG", 950_000)], "commander records");
+    shares.commanders = vec![theme::commander("lord", "BG", 50_000), theme::commander("other", "WUBRG", 950_000)];
+    let facts = vec![familiar(3), familiar(10), familiar(0)];
+    let rows = compute(&facts, &shares, &tags, day("2026-11-23"), "now");
+    // The rating itself is what it is without the theme.
+    let plain = compute(&facts, &shares, &HashMap::new(), day("2026-11-23"), "now");
+    for (r, p) in rows.iter().zip(&plain) {
+        assert_eq!((r.rating, &r.tier, r.index()), (p.rating, &p.tier, p.index()));
+        assert_eq!((p.theme.as_deref(), p.theme_rating), (None, None));
+    }
+    let trophy = &rows[0];
+    assert_eq!(trophy.theme.as_deref(), Some("typal-elf"));
+    // 0.3 × log10(1 ÷ (0.05 + 0.004)) on the index, or as far as every Elf deck running it.
+    let lift = 0.3 * (1.0f64 / 0.054).log10().min(-trophy.play_term.unwrap());
+    assert_eq!(trophy.theme_rating, Some(round1(rating_of(trophy.index().unwrap() + lift))));
+    assert!(trophy.theme_rating > trophy.rating);
+    let said = format!(" Rates {} in Elf decks.", trophy.theme_rating.unwrap().floor());
+    assert!(trophy.why.ends_with(&said), "{}", trophy.why);
+    let mark: Mark = serde_json::from_str(&trophy.mark).unwrap();
+    assert_eq!(mark.why, trophy.why);
+    // A card with no tags has no theme.
+    assert_eq!((rows[2].theme.as_deref(), rows[2].theme_rating), (None, None));
+    assert!(!rows[2].why.contains(" in Elf decks"));
+}

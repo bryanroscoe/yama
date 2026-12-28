@@ -23,7 +23,7 @@ use anyhow::{Context, bail};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, SeqAccess, Visitor};
 use sqlx::SqlitePool;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -130,6 +130,8 @@ pub fn importer_version(kind: &str) -> i64 {
         // price and the price history (0060), so the current file is read again once; 5: promo
         // types, frame effects, border color and full art (0093); 6: printed_name (0125).
         "default_cards" => 6,
+        // 2: each tag's broader tags (card_tag_parents, 0132).
+        "oracle_tags" => 2,
         _ => 1,
     }
 }
@@ -1096,7 +1098,12 @@ struct ScryRuling {
 /// One of Scryfall's role tags, as its `oracle_tags` bulk file has it.
 #[derive(Deserialize)]
 struct ScryTag {
+    #[serde(default)]
+    id: String,
     slug: String,
+    /// The broader tags it sits under, by id.
+    #[serde(default)]
+    parent_ids: Vec<String>,
     #[serde(default)]
     taggings: Vec<Tagging>,
 }
@@ -1110,8 +1117,9 @@ struct Tagging {
 /// (241,478 on 23 Nov 2026).
 const MIN_TAGGINGS: usize = 50_000;
 
-/// Replace `card_tags` with Scryfall's role tags (migration 0114), for the card rating's
-/// look-alike estimate (rating/estimate.rs). Returns how many card–tag rows were stored.
+/// Replace `card_tags` with Scryfall's role tags (migration 0114) and `card_tag_parents` with the
+/// broader tags above each (0132), for how alike cards play and their themes (rating/alike.rs,
+/// rating/theme.rs). Returns how many card–tag rows were stored.
 pub async fn import_oracle_tags(pool: &SqlitePool, path: &Path, meta: Option<&BulkItem>) -> anyhow::Result<usize> {
     let job = crate::perf::Job::start("Scryfall import", SLOW_IMPORT);
     let run = start_run(pool, "oracle_tags", meta).await?;
@@ -1123,8 +1131,12 @@ pub async fn import_oracle_tags(pool: &SqlitePool, path: &Path, meta: Option<&Bu
 async fn import_tags_inner(pool: &SqlitePool, path: &Path, min: usize) -> anyhow::Result<usize> {
     let mut rx = stream_cards::<ScryTag>(path.to_path_buf());
     let mut rows: Vec<(String, String)> = Vec::new();
+    let mut slugs: HashMap<String, String> = HashMap::new();
+    let mut under: Vec<(String, String)> = Vec::new();
     while let Some(batch) = rx.recv().await {
         for t in batch? {
+            under.extend(t.parent_ids.into_iter().map(|p| (t.slug.clone(), p)));
+            slugs.insert(t.id, t.slug.clone());
             rows.extend(t.taggings.into_iter().map(|g| (t.slug.clone(), g.oracle_id)));
         }
     }
@@ -1159,6 +1171,18 @@ async fn import_tags_inner(pool: &SqlitePool, path: &Path, min: usize) -> anyhow
         q.build().execute(&mut *tx).await?;
         tx.commit().await?;
     }
+    // A few thousand short rows: replaced whole, in one transaction.
+    let parents: BTreeSet<(&str, &str)> = under.iter().filter_map(|(slug, id)| Some((slug.as_str(), slugs.get(id)?.as_str()))).collect();
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query("DELETE FROM card_tag_parents").execute(&mut *tx).await?;
+    for chunk in parents.into_iter().collect::<Vec<_>>().chunks(5_000) {
+        let mut q = sqlx::QueryBuilder::<sqlx::Sqlite>::new("INSERT INTO card_tag_parents (slug, parent) ");
+        q.push_values(chunk, |mut b, (slug, parent)| {
+            b.push_bind(*slug).push_bind(*parent);
+        });
+        q.build().execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
     Ok(rows.len())
 }
 
@@ -1306,11 +1330,11 @@ mod tests {
         std::fs::write(
             &path,
             concat!(
-                r#"{"object":"tag","slug":"tutor-equipment","type":"oracle","taggings":[{"oracle_id":"o1","weight":"median"},{"oracle_id":"o2"}]}"#,
+                r#"{"object":"tag","id":"t1","parent_ids":["t2","gone"],"slug":"tutor-equipment","type":"oracle","taggings":[{"oracle_id":"o1","weight":"median"},{"oracle_id":"o2"}]}"#,
                 "\n",
                 r#"{"object":"tag","slug":"ramp","type":"oracle","taggings":[{"oracle_id":"o3"},{"oracle_id":"o3"}]}"#,
                 "\n",
-                r#"{"object":"tag","slug":"restock","type":"oracle","taggings":[]}"#,
+                r#"{"object":"tag","id":"t2","parent_ids":[],"slug":"tutor","type":"oracle","taggings":[]}"#,
                 "\n"
             ),
         )
@@ -1319,6 +1343,9 @@ mod tests {
         assert_eq!(import_tags_inner(&pool, &path, 1).await.unwrap(), 3, "a repeat counts once");
         let rows: Vec<(String, String)> = sqlx::query_as("SELECT slug, oracle_id FROM card_tags ORDER BY slug, oracle_id").fetch_all(&pool).await.unwrap();
         assert_eq!(rows, [("ramp".to_string(), "o3".to_string()), ("tutor-equipment".into(), "o1".into()), ("tutor-equipment".into(), "o2".into())]);
+        // The tag above another by its slug, though no card has it itself; one not in the file is dropped.
+        let parents: Vec<(String, String)> = sqlx::query_as("SELECT slug, parent FROM card_tag_parents").fetch_all(&pool).await.unwrap();
+        assert_eq!(parents, [("tutor-equipment".to_string(), "tutor".to_string())]);
         // A file with too few taggings is taken for a broken one: what is stored stays.
         assert!(import_tags_inner(&pool, &path, 4).await.is_err());
         let n: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM card_tags").fetch_one(&pool).await.unwrap();

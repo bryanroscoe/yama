@@ -25,6 +25,9 @@ export function ratingInputs(d: RatingDetail): string[] {
     const beside = d.status === "rated" ? ", beside its rating and not part of it" : "";
     out.push(`Estimate from what it plays like${beside}: ${Math.floor(d.estimate)}${near.length ? `. Closest established cards: ${near.join(", ")}` : ""}.`);
   }
+  if (d.theme != null && d.theme_rating != null) {
+    out.push(`Read against the decks built for its theme (${d.theme}, Scryfall's tag), it rates ${Math.floor(d.theme_rating)}, beside its rating and not part of it.`);
+  }
   if (d.ck_offer_usd != null) {
     out.push(`Card Kingdom's best offer for a nonfoil copy: ${usd(d.ck_offer_usd)} on ${shortDate(d.ck_offer_date) ?? "an unknown date"} (its buylist, through MTGJSON), beside the rating and not part of it.`);
   }
@@ -49,7 +52,8 @@ export function CardRating({ mark, rank, detail }: { mark: Mark | null | undefin
             For its first 16 weeks a card's rank is read for its age: where cards of that rank and age ended up. Looks playable marks a new card whose rank points into
             the top 5,000. Before a card has a rank, it gets an estimate instead: what the established cards it plays most like (Scryfall's role tags and its rules
             text) and cards of its kind rate. A card keeps that estimate beside its rating until it is six months out. Until then its reason also says when Card
-            Kingdom is buying it: a store betting on demand, which doesn't change the rating. It's demand, not a test of strength, and it doesn't know your deck.
+            Kingdom is buying it: a store betting on demand, which doesn't change the rating. A card made for one kind of deck, such as Elves, can say what it rates in
+            those decks. It's demand, not a test of strength, and it doesn't know your deck.
           </p>
           {detail && (
             <ul>
