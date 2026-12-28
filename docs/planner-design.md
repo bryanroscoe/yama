@@ -566,8 +566,8 @@ The new module is `server/src/plan/`, with `mod.rs` (router), `import.rs`, `bund
 ```
 
 - **Market prices** are read-only from Yama's price tables (`price_latest` since 2026-11-02; `price_snapshots` before).
-  - Selection uses `json_each(?)` over a bound JSON array of ids, plus `ROW_NUMBER()` to get the latest snapshot per printing. No SQL is built at runtime, so no `AssertSqlSafe` is needed.
-  - `market` is the cheapest non-foil `usd` across real, tournament-legal paper printings: World Championship Decks, Pro Tour Collector Set, Collectors' Edition, 30th Anniversary Edition and oversized sets are excluded by a constant set list in the static SQL (review of slices 0-2, 2026-10-19).
+  - Selection uses `json_each(?)` over a bound JSON array of ids, plus `ROW_NUMBER()` to get the latest snapshot per printing. The only SQL put together at runtime is the shared constant below.
+  - `market` is the cheapest non-foil `usd` across real, tournament-legal paper printings: World Championship Decks, Pro Tour Collector Set, Collectors' Edition, 30th Anniversary Edition and oversized sets are excluded (review of slices 0-2, 2026-10-19), since 2026-12-27 by the rule every card price shares, `cards::search::REAL_CARD_SQL`.
   - `market_by_printing` covers the printings named by quotes and order items.
   - A missing price is `null`, every price carries its date and source, and nothing is written to `price_snapshots`.
 - **Size.** About 0.6 to 1 MB raw for Bryan, roughly 100 to 150 KB gzipped. The `CompressionLayer` is already on.

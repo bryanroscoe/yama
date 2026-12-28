@@ -1102,8 +1102,8 @@ async fn the_market_price_counts_only_real_paper_cards() {
         ("p-gold", "o-gold", "wc99", "World Championship Decks 1999", "kb1", 3.0),
     ] {
         sqlx::query(
-            "INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, updated_at)
-             VALUES (?, ?, 'x', ?, ?, ?, 'en', 'now')",
+            "INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, set_type, updated_at)
+             VALUES (?, ?, 'x', ?, ?, ?, 'en', IIF(?3 = 'fdc', 'commander', 'memorabilia'), 'now')",
         )
         .bind(sid)
         .bind(oid)

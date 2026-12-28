@@ -36,14 +36,32 @@ pub struct Compiled {
     pub uses_reserved: bool,
 }
 
+macro_rules! real_card_sql {
+    () => {
+        "(IFNULL(p.set_type, '') <> 'memorabilia' AND IFNULL(p.border_color, '') <> 'gold')"
+    };
+}
+
+/// SQL for a printing (`p`) that is a real copy of its card, for a price that stands for the card:
+/// not one Scryfall files as memorabilia (World Championship decks and the other gold borders,
+/// Collectors' Edition, 30th Anniversary Edition, oversized and display cards) and not gold-bordered
+/// in any other set. No format allows those, and they sell for a fraction of the card: City of
+/// Traitors was $51.93 for a World Championship copy when the cheapest legal one was $556.89.
+pub const REAL_CARD_SQL: &str = real_card_sql!();
+
 /// The price a search compares, sorts by and shows (`cards::with_price_and_ownership` shows the
 /// same): the default printing's latest market price, regular, else foil, else etched; when that
-/// printing has none (a set not out yet), the lowest price among the card's other printings.
-/// NULL when no printing has one, so a comparison with it is never true (and neither is its
-/// negation): a missing price is unknown, not 0.
-pub const PRICE_SQL: &str = "COALESCE(\
-    (SELECT COALESCE(ps.usd, ps.usd_foil, ps.usd_etched) FROM price_latest ps WHERE ps.scryfall_id = cards.default_printing), \
-    (SELECT MIN(COALESCE(ps.usd, ps.usd_foil, ps.usd_etched)) FROM printings p JOIN price_latest ps ON ps.scryfall_id = p.scryfall_id WHERE p.oracle_id = cards.oracle_id))";
+/// printing has none (a set not out yet, or one only on Magic Online), the lowest price among the
+/// card's other real printings ([`REAL_CARD_SQL`]). NULL when none has one, so a comparison with
+/// it is never true (and neither is its negation): a missing price is unknown, not 0.
+pub const PRICE_SQL: &str = concat!(
+    "COALESCE(\
+     (SELECT COALESCE(ps.usd, ps.usd_foil, ps.usd_etched) FROM price_latest ps WHERE ps.scryfall_id = cards.default_printing), \
+     (SELECT MIN(COALESCE(ps.usd, ps.usd_foil, ps.usd_etched)) FROM printings p JOIN price_latest ps ON ps.scryfall_id = p.scryfall_id \
+      WHERE p.oracle_id = cards.oracle_id AND ",
+    real_card_sql!(),
+    "))"
+);
 
 /// When a card first came out: its earliest dated printing (YYYY-MM-DD), for sorting. Read from
 /// the `printings_oracle_released` index.

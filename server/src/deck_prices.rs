@@ -12,6 +12,7 @@
 //! Both are TCGplayer market prices via Scryfall, dated, with unpriced copies counted (a missing
 //! price stays missing, never $0). Neither is a store quote or a buylist offer (AGENTS.md, deck
 //! valuation).
+use crate::cards::search::REAL_CARD_SQL;
 use crate::decks::{Board, PrintRef};
 use crate::error::AppResult;
 use serde::{Deserialize, Serialize};
@@ -92,8 +93,7 @@ async fn query_cheapest(pool: &SqlitePool, only: Option<String>) -> AppResult<Ha
         "WITH cur AS MATERIALIZED (
            SELECT p.oracle_id, ps.usd, ps.date, p.scryfall_id, p.set_code, p.set_name, p.collector_number FROM printings p
            JOIN price_latest ps ON ps.scryfall_id = p.scryfall_id
-           WHERE p.set_code NOT IN ('wc97','wc98','wc99','wc00','wc01','wc02','wc03','wc04','ptc','ced','cei','30a','olgc','ovnt')
-            AND p.set_name NOT LIKE '%Oversized%' AND p.set_name NOT LIKE '%Display Commanders%' {filter}
+           WHERE {REAL_CARD_SQL} {filter}
          ), fresh AS (SELECT oracle_id, MAX(date) AS newest FROM cur GROUP BY oracle_id),
          ranked AS (
            SELECT cur.*, ROW_NUMBER() OVER (PARTITION BY cur.oracle_id ORDER BY usd, date DESC, scryfall_id) AS rn
@@ -1033,15 +1033,17 @@ mod tests {
     async fn market_uses_eligible_recent_printing_and_its_own_date() {
         let pool = crate::db::test_pool().await;
         sqlx::query("INSERT INTO cards (oracle_id, name, layout, color_identity, colors, cmc, updated_at) VALUES ('a','A','normal','','',0,'2026-10-27')").execute(&pool).await.unwrap();
-        for (id, set, date, usd) in [
-            ("gold", "wc99", "2026-10-27", Some(0.01)),
-            ("stale", "cmd", "2026-09-01", Some(0.02)),
-            ("valid", "cmd", "2026-10-25", Some(1.25)),
-            ("newest", "cmd", "2026-10-27", Some(2.0)),
-            ("missing", "cmd", "2026-10-27", None),
+        // The oversized promo's set is in no list of names: Scryfall files it as memorabilia.
+        for (id, set, set_type, date, usd) in [
+            ("gold", "wc99", "memorabilia", "2026-10-27", Some(0.01)),
+            ("oversized", "phel", "memorabilia", "2026-10-27", Some(0.015)),
+            ("stale", "cmd", "commander", "2026-09-01", Some(0.02)),
+            ("valid", "cmd", "commander", "2026-10-25", Some(1.25)),
+            ("newest", "cmd", "commander", "2026-10-27", Some(2.0)),
+            ("missing", "cmd", "commander", "2026-10-27", None),
         ] {
-            sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, collector_number, lang, updated_at) VALUES (?, 'a', 'A', ?, 'Set', '1', 'en', '2026-10-27')")
-                .bind(id).bind(set).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO printings (scryfall_id, oracle_id, name, set_code, set_name, set_type, collector_number, lang, updated_at) VALUES (?, 'a', 'A', ?, 'Set', ?, '1', 'en', '2026-10-27')")
+                .bind(id).bind(set).bind(set_type).execute(&pool).await.unwrap();
             sqlx::query("INSERT INTO price_latest (scryfall_id, date, usd) VALUES (?, ?, ?)")
                 .bind(id)
                 .bind(date)
