@@ -15,6 +15,40 @@ once. `list_changes` with an `id` shows one change whole; check it before `apply
 
 A configuration is another build of a deck ("Bracket 2", "Bracket 4", "stock"), kept with it. `new_configuration` names it "<deck> (<configuration>)", in the deck's folder, with the deck's chosen printings. It is shared as the deck is, and never more visible than when it was staged. It starts as a copy of the deck's list as it was when staged, or with `list`, a complete Commander-legal 100-card list of its own. Name a configuration as `deck` to start from its list; the new one still belongs to the main deck. `bracket` declares a bracket for it. A label the deck already has (its main list's own included) is refused. To change an existing configuration's list, use `save_deck` with that configuration's own deck.
 
+## A deck's cards in the collection (`save_deck`, `update_deck`, `collect_deck`)
+
+For a deck the person has in hand, such as a precon they bought:
+
+- **Save it with its printings.** `save_deck` keeps the printing each line names ("1 Lathliss,
+  Dragon Queen (FDC) 7 *F*"). A deck keeps one printing per card, the first the list names, and
+  only one Yama has; the staged change says which it leaves out. A replacement keeps the deck's own
+  printing for a card the new list names none for.
+- **Is it in the collection already?** If its cards are in a box Yama knows, link that box with
+  `update_deck` and `box` (a name, path or id; null unlinks). Only the link changes. A box is one
+  deck's: another deck's box and a deck's swappable spares are refused.
+- **If not, `collect_deck`.** The deck's box gets every copy of the commander and main deck it is
+  short of. The box is the one linked, else a deck box with the deck's exact name that no other
+  deck uses, else a new one. So link a box that has another name first, or a second one is made.
+  A linked box that is another deck's too is refused.
+- `same_printing` is for copies of the same printing in another binder, box or loose: `move` them
+  in (the default), `add` new ones and leave them, or `skip` those cards. Ask when it isn't clear
+  whether the deck came with its own copies. Copies in deck boxes never move.
+- `copies` says the exact copies when the deck has one card in several printings: every card of
+  the commander and main deck, as many as the deck has, with sets, numbers and finishes ("16
+  Mountain (FDN) 278" and "16 Mountain (FDN) 279"). A line with no set takes the deck's printing;
+  a set with several printings of the card needs the number. "[Proxy]" at the end of a line marks
+  proxies; when none of a card's lines has it, the deck's own mark counts.
+  Copies the box already has count by card, so it is never overfilled; the answer names those in
+  another printing, which `change_printing` files where they belong.
+
+## Correcting copies (`edit_copies`)
+
+`finish` and `proxy` are what the copies become. When a container holds a card in more than one
+printing or finish, say which copies with `set`, `number` and `current_finish`. The change names the
+printing it takes; without a filter it lists the copies it takes when they aren't all alike. A note
+or price can't go with a finish or proxy mark that makes the copies the same as ones left out:
+identical copies share one note and one price, so change the mark first.
+
 ## Games (`list_games`, `get_game`)
 
 Each game has a `format`: `commander`, `standard` (Constructed), `limited` or `other`. A game

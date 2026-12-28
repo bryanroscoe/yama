@@ -311,6 +311,7 @@ export function toolActivity(name: string): string {
     case "rerun_lab_run":
     case "cancel_lab_run":
     case "add_to_collection":
+    case "collect_deck":
     case "move_cards":
     case "set_condition":
     case "add_wish":

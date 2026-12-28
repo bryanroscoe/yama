@@ -289,7 +289,7 @@ async fn every_tool_answers_empty_and_wrong_arguments_cleanly() {
 /// `deck`.) A tool with one of these must be in
 /// `isolation_cases` (or `ISOLATION_ELSEWHERE`), so a new tool that takes an id can't ship
 /// without its two-account check.
-const OWNED: [&str; 20] = ["id", "run_id", "deck", "plan", "key", "store", "stores", "container", "from", "to", "other", "entrants", "left", "right", "wish", "playgroup", "checklist", "project", "profile", "copy_from"];
+const OWNED: [&str; 21] = ["id", "run_id", "deck", "plan", "key", "store", "stores", "container", "box", "from", "to", "other", "entrants", "left", "right", "wish", "playgroup", "checklist", "project", "profile", "copy_from"];
 
 /// Tools with an owned argument whose isolation is tested where their fixtures live.
 const ISOLATION_ELSEWHERE: [(&str, &str); 1] = [("dataset", "datasets/tests.rs, mcp_reads_are_owner_scoped_and_never_offer_dataset_import_permissions")];
@@ -467,6 +467,8 @@ fn isolation_cases(f: &Fixture) -> Vec<(&'static str, Value, ForOwner)> {
         ("collection_cards", json!({"container": "Box A"}), Works),
         ("set_condition", json!({"container": "Box A", "condition": "LP"}), Works),
         ("update_deck", json!({"deck": deck, "bracket": 3}), Works),
+        ("update_deck", json!({"deck": deck, "box": "Empty box"}), Works),
+        ("collect_deck", json!({"deck": deck}), Works),
         // The owner's side, with a real wish, is in tests.rs (wishes_containers_and_copies_change_only_when_applied).
         ("remove_wish", json!({"wish": "want-a"}), Unchecked),
         ("edit_copies", json!({"card": "Sol Ring", "container": "Box A", "proxy": true}), Works),
@@ -788,8 +790,10 @@ fn descriptions_are_short_and_written_for_anyone() {
     // over MCP) about 260, to about 34,860; set_print_project_art (17 Dec 2026, pick/replace card
     // artwork on an in-progress print project) about 315, to about 35,175; record_cut_check (27 Dec
     // 2026, Bryan: "Then we should know by how much it's off on the cutter") about 250, to
-    // about 35,425.
-    assert!(total <= 35_500, "the descriptions are {total} characters in all");
+    // about 35,425; collect_deck (27 Dec 2026, a precon in hand couldn't be put in the collection),
+    // update_deck's box, save_deck's printings and which copies edit_copies means (the same day)
+    // about 520, to about 35,945.
+    assert!(total <= 36_000, "the descriptions are {total} characters in all");
     let instructions = super::SERVER_INSTRUCTIONS;
     assert!(instructions.chars().count() <= 2_600, "the instructions are {} characters", instructions.chars().count());
     for word in his {

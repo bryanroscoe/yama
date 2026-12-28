@@ -180,6 +180,21 @@ fn a_count_may_follow_the_name() {
     assert!(p.skipped.is_empty());
 }
 
+/// "(FDN) #278" is the collector number, as Yama writes one; any other "#" starts a tag.
+#[test]
+fn a_number_sign_straight_after_the_set_is_the_collector_number() {
+    let p = parse_text("16 Forest (FDN) #278 *F*\n1 Opt (DOM) #60a #draw\n1 Negate (MOM) #counter\n1 Sol Ring (C21) #2 drops\n1 Island (FDN) 275 #5 lands");
+    let read = |name: &str| {
+        let l = board_of(&p, name).unwrap();
+        (l.qty, l.set_code.as_deref(), l.collector_number.as_deref(), l.finish.as_deref())
+    };
+    assert_eq!(read("Forest"), (16, Some("fdn"), Some("278"), Some("foil")));
+    assert_eq!(read("Opt"), (1, Some("dom"), Some("60a"), None));
+    assert_eq!(read("Negate"), (1, Some("mom"), None, None));
+    assert_eq!(read("Sol Ring"), (1, Some("c21"), None, None));
+    assert_eq!(read("Island"), (1, Some("fdn"), Some("275"), None));
+}
+
 /// The count sits straight after the name, as `decks::parse_list` and the web's list reader have
 /// it. After a printing or a marker an "x2" is no count: the line is one copy.
 #[test]

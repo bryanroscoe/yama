@@ -317,6 +317,18 @@ fn take_markers(s: &str) -> (String, Markers) {
             s.truncate(open);
         }
     }
+    // "(FDN) #278 *F*": the collector number as Yama and stores write it, not a tag. Only a number
+    // straight after the set code, with nothing after it but markers or tags.
+    if let Some(close) = s.find(") #")
+        && s[..close].rfind('(').is_some_and(|open| is_set_code(&s[open + 1..close]))
+    {
+        let after = &s[close + 3..];
+        let (num, rest) = after.split_at(after.find([' ', '*']).unwrap_or(after.len()));
+        let letters = num.trim_start_matches(|c: char| c.is_ascii_digit());
+        if letters.len() < num.len() && letters.chars().count() <= 1 && (rest.trim().is_empty() || rest.trim_start().starts_with(['*', '#'])) {
+            s.remove(close + 2);
+        }
+    }
     // Deckstats / tag comments: "#!Commander", "# !Commander", "#Card Advantage".
     if let Some(i) = s.find(" #") {
         let tags = s[i..].to_lowercase();

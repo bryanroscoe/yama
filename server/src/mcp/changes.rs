@@ -20,6 +20,7 @@ use super::registry::{Pending, Staging};
 use super::tools::{card_info, checks, deck_id, near_names, precon_id};
 use crate::auth::{CurrentUser, User};
 use crate::collection::sections::{self, Tree};
+use crate::deck_import::DeckPrint;
 use crate::decks::{Board, DeckCard};
 use crate::error::{AppError, AppResult};
 use crate::routes::AppState;
@@ -37,6 +38,8 @@ use std::fmt::Write as _;
 mod preview;
 mod playgroups;
 mod assign_games;
+mod collect;
+pub(super) use collect::collect_deck;
 pub(super) use assign_games::prepare as assign_games_to_playgroup;
 pub(super) use playgroups::split as split_playgroup;
 use preview::ChangePreview;
@@ -728,6 +731,45 @@ async fn apply_new_configuration(st: &AppState, user: &User, change: &str, p: &V
 
 // ── complete deck lists ─────────────────────────────────────────────────────
 
+/// The printings a pasted list names for the cards in it, kept by the web import's rules
+/// (`deck_import::read_list`: one printing per card, the first named, and only one Yama has),
+/// and what to say about the ones that aren't kept.
+async fn named_prints(pool: &SqlitePool, text: &str, cards: &[DeckCard]) -> AppResult<(Vec<DeckPrint>, String)> {
+    let mut prints: Vec<DeckPrint> = Vec::new();
+    let (mut missing, mut several) = (Vec::new(), Vec::new());
+    for list in crate::deck_import::read_list(pool, text, None).await? {
+        for c in cards {
+            let named: Vec<_> = list.copies.iter().filter(|r| r.oracle_id == c.oracle_id && !r.maybe && r.printing().is_some()).collect();
+            missing.extend(named.iter().filter(|r| r.print_missing).filter_map(|r| Some(format!("{} ({})", r.name, r.printing()?))));
+            let mut found: Vec<String> = Vec::new();
+            for r in named.iter().filter(|r| !r.print_missing) {
+                let said = format!("{}{}", r.printing().unwrap_or_default(), r.finish.as_deref().map(|f| format!(" {f}")).unwrap_or_default());
+                if !found.contains(&said) {
+                    found.push(said);
+                }
+            }
+            if found.len() > 1 {
+                several.push(format!("{} ({}, not {})", c.name, found[0], found[1..].join(" or ")));
+            }
+        }
+        for p in list.prints {
+            if cards.iter().any(|c| c.oracle_id == p.oracle_id) && !prints.iter().any(|q| q.oracle_id == p.oracle_id) {
+                prints.push(p);
+            }
+        }
+    }
+    let mut said = String::new();
+    several.dedup();
+    missing.dedup();
+    if !several.is_empty() {
+        let _ = writeln!(said, "A deck keeps one printing per card, the first the list names: {}. collect_deck can record the exact copies in the collection.", several.join("; "));
+    }
+    if !missing.is_empty() {
+        let _ = writeln!(said, "Yama has no such printing, so it isn't kept: {}.", missing.join(", "));
+    }
+    Ok((prints, said))
+}
+
 /// Complete-list construction/import/restore uses the existing edit_deck change kind. The
 /// payload distinguishes it from add/remove edits, so no migration or second review queue is
 /// needed. The list is pinned at staging, never fetched again during Apply.
@@ -774,6 +816,10 @@ pub async fn save_deck(st: &AppState, user: &User, via: &Via, args: &Value) -> A
     let source = arg::opt_text(args, "source_url", 1000)?
         .map(|raw| super::research::deck_url(raw).map(|(_, _, url)| url))
         .transpose()?;
+    let (prints, mut print_notes) = named_prints(&st.pool, text, &list.cards).await?;
+    if target.is_some() && !prints.is_empty() {
+        print_notes.insert_str(0, "The printings the list names are kept with the deck; a card it names none for keeps the deck's.\n");
+    }
     let summary = format!(
         "{} {name} with a complete validated list",
         if target.is_some() {
@@ -790,7 +836,7 @@ pub async fn save_deck(st: &AppState, user: &User, via: &Via, args: &Value) -> A
         None => Some(crate::sharing::new_deck_visibility(&st.pool, &user.id).await?),
     };
     let detail = format!(
-        "Why: {note}\n{}{}\n{}\n{}",
+        "Why: {note}\n{}{}\n{}\n{print_notes}{}",
         starts_as
             .as_ref()
             .map(|(v, listed, handle)| format!("Who can see it: {} That is your setting for new decks now; if you make the setting less visible before applying, the deck follows it. The deck's Share button changes it afterwards.\n", crate::sharing::who_can_see(v, *listed, *handle)))
@@ -800,14 +846,14 @@ pub async fn save_deck(st: &AppState, user: &User, via: &Via, args: &Value) -> A
             .map(|s| format!("Source: {s}"))
             .unwrap_or_default(),
         checks(&list.cards, &info),
-        analysis::exported(&list.cards)
+        analysis::exported_with(&list.cards, &prints)
     );
     let visibility = starts_as.map(|(v, _, _)| v);
     let summary = match &visibility {
         Some(v) => format!("{summary}; it starts {}", crate::sharing::visibility_words(v)),
         None => summary,
     };
-    stage(st, user, via, args, Staged {kind:"edit_deck",summary,detail,payload:json!({"complete_list":true,"deck_id":target,"base_version":base,"name":name,"cards":list.cards,"note":note,"source_url":source,"visibility":visibility})}).await
+    stage(st, user, via, args, Staged {kind:"edit_deck",summary,detail,payload:json!({"complete_list":true,"deck_id":target,"base_version":base,"name":name,"cards":list.cards,"prints":prints,"note":note,"source_url":source,"visibility":visibility})}).await
 }
 
 async fn apply_complete_deck(
@@ -818,6 +864,11 @@ async fn apply_complete_deck(
 ) -> AppResult<Value> {
     let cards: Vec<DeckCard> =
         serde_json::from_value(p["cards"].clone()).map_err(anyhow::Error::from)?;
+    // Staged before printings were kept (27 Dec 2026): none.
+    let prints: Vec<DeckPrint> = match p.get("prints") {
+        None => vec![],
+        Some(kept) => serde_json::from_value(kept.clone()).map_err(anyhow::Error::from)?,
+    };
     let info = card_info(&st.pool, &cards).await?;
     let v = crate::decks::validate(&cards, &info);
     if !v.errors.is_empty() || !v.warnings.is_empty() {
@@ -877,6 +928,7 @@ async fn apply_complete_deck(
         made = true;
         id
     };
+    crate::deck_import::save_prints_in(&mut tx, &id, &prints).await?;
     // A new deck's label says who can see it, as it was made.
     let label = if made {
         let seen: String = sqlx::query_scalar("SELECT visibility FROM decks WHERE id = ? AND owner_id = ?").bind(&id).bind(&user.id).fetch_one(&mut *tx).await?;
@@ -2069,15 +2121,25 @@ impl CopyRow {
             == (&o.scryfall_id, &o.condition, &o.finish, &o.lang, o.altered, o.signed, o.misprint, o.proxy)
     }
 
-    /// "TST #12, foil, LP, proxy": what tells this row's copies from the card's other copies.
+    /// "TST #12".
+    fn printing(&self) -> String {
+        format!("{} #{}", self.set_code.as_deref().unwrap_or("?").to_uppercase(), self.collector_number.as_deref().unwrap_or("?"))
+    }
+
+    /// "TST #12, foil, LP, signed, proxy": what tells this row's copies from the card's other copies.
     fn kind(&self) -> String {
-        let mut said = format!("{} #{}", self.set_code.as_deref().unwrap_or("?").to_uppercase(), self.collector_number.as_deref().unwrap_or("?"));
+        let mut said = self.printing();
         for part in [self.finish.as_str(), self.condition.as_str()] {
             said.push_str(", ");
             said.push_str(part);
         }
-        if self.proxy {
-            said.push_str(", proxy");
+        if self.lang != "en" {
+            let _ = write!(said, ", {}", self.lang);
+        }
+        for (so, part) in [(self.altered, "altered"), (self.signed, "signed"), (self.misprint, "misprint"), (self.proxy, "proxy")] {
+            if so {
+                let _ = write!(said, ", {part}");
+            }
         }
         said
     }
@@ -2128,16 +2190,22 @@ impl MoveFilter {
             Some(Value::Bool(b)) => Some(*b),
             Some(_) => return Err(AppError::bad("proxy must be true (only proxies) or false (only real copies)")),
         };
+        Ok(MoveFilter { proxy, ..MoveFilter::printing(m, "finish")? })
+    }
+
+    /// The printing and the finish alone, the finish given as `finish_arg`: to `edit_copies`,
+    /// `finish` and `proxy` are what the copies become.
+    fn printing(m: &Value, finish_arg: &str) -> AppResult<MoveFilter> {
         let set = arg::opt_string(m, "set", 10)?;
         let number = arg::opt_string(m, "number", 20)?;
         if number.is_some() && set.is_none() {
             return Err(AppError::bad("number needs its set"));
         }
-        let finish = arg::opt_string(m, "finish", 10)?;
+        let finish = arg::opt_string(m, finish_arg, 10)?;
         if finish.as_deref().is_some_and(|f| !crate::collection::FINISHES.contains(&f)) {
-            return Err(AppError::bad("finish must be nonfoil, foil or etched"));
+            return Err(AppError::bad(format!("{finish_arg} must be nonfoil, foil or etched")));
         }
-        Ok(MoveFilter { proxy, set, number, finish })
+        Ok(MoveFilter { proxy: None, set, number, finish })
     }
 
     fn from_payload(p: &Value) -> MoveFilter {
@@ -2918,11 +2986,28 @@ async fn apply_add_wish(st: &AppState, user: &User, change: &str, p: &Value) -> 
 
 // ── what the app does that had no tool (2026-11-11) ─────────────────────────
 
-/// `update_deck`: a deck's name, its declared bracket, or both.
+/// Why a container can't be the box for a deck's own cards, if it can't: another live deck's
+/// cards are in it, or a live deck's swappable spares (as the deck's settings page refuses).
+async fn box_taken(conn: &mut sqlx::SqliteConnection, owner: &str, deck: &str, container_id: &str) -> AppResult<Option<String>> {
+    let holder: Option<(String, bool)> = sqlx::query_as(
+        "SELECT name, spares_container_id IS ?3 FROM decks
+         WHERE owner_id = ?1 AND archived = 0 AND ((container_id = ?3 AND id != ?2) OR spares_container_id = ?3)
+         ORDER BY spares_container_id IS ?3, name LIMIT 1",
+    )
+    .bind(owner)
+    .bind(deck)
+    .bind(container_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(holder.map(|(name, spares)| if spares { format!("it holds {name}'s swappable spares") } else { format!("it is {name}'s box") }))
+}
+
+/// `update_deck`: a deck's name, its declared bracket, the box its cards are in, or several.
 pub async fn update_deck(st: &AppState, user: &User, via: &Via, args: &Value) -> AppResult<String> {
     let pool = &st.pool;
     let id = deck_id(pool, &user.id, arg::text(args, "deck")?).await?;
-    let (name, bracket): (String, Option<i64>) = sqlx::query_as("SELECT name, bracket FROM decks WHERE id = ? AND owner_id = ?").bind(&id).bind(&user.id).fetch_one(pool).await?;
+    let (name, bracket, linked): (String, Option<i64>, Option<String>) =
+        sqlx::query_as("SELECT name, bracket, container_id FROM decks WHERE id = ? AND owner_id = ?").bind(&id).bind(&user.id).fetch_one(pool).await?;
     let new_name = match arg::opt_text(args, "name", arg::TEXT)? {
         Some(wanted) => Some(crate::decks::deck_name(wanted)?).filter(|wanted| *wanted != name),
         None => None,
@@ -2933,6 +3018,21 @@ pub async fn update_deck(st: &AppState, user: &User, via: &Via, args: &Value) ->
         Some(b) => Some(Some(b.as_i64().filter(|b| (1..=5).contains(b)).ok_or_else(|| AppError::bad("bracket is a whole number from 1 to 5, or null to clear it"))?)),
     }
     .filter(|wanted| *wanted != bracket);
+    // (id, its name as shown, what it is and holds), or none to unlink.
+    let mut conn = pool.acquire().await?;
+    let tree = Tree::load(&mut conn, &user.id).await?;
+    let new_box = match args.get("box") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(_) => {
+            let (box_id, shown) = container_in(&tree, arg::text_max(args, "box", 300)?)?;
+            if box_id == LOOSE {
+                return Err(AppError::bad("Loose copies aren't in a box. Name a binder, box or list, or give null to unlink the deck from its box. Nothing was staged."));
+            }
+            Some(Some((box_id, shown)))
+        }
+    }
+    .filter(|wanted| wanted.as_ref().map(|(box_id, _)| box_id.as_str()) != linked.as_deref());
     let mut parts = Vec::new();
     if let Some(wanted) = &new_name {
         parts.push(format!("Rename {name} to {wanted}"));
@@ -2942,15 +3042,43 @@ pub async fn update_deck(st: &AppState, user: &User, via: &Via, args: &Value) ->
         Some(None) => parts.push(if parts.is_empty() { format!("Clear {name}'s declared bracket") } else { "clear its declared bracket".into() }),
         None => {}
     }
+    let mut box_detail = String::new();
+    if let Some(wanted) = &new_box {
+        let was = linked.as_deref().map(|b| if tree.get(b).is_some() { tree.shown(b) } else { "a box that is gone".to_string() });
+        let whose = if parts.is_empty() { name.as_str() } else { "it" };
+        let now = was.as_ref().map_or_else(|| "The deck is linked to no box now.".to_string(), |b| format!("The deck is linked to {b} now; that stays in the collection as it is."));
+        match wanted {
+            Some((box_id, shown)) => {
+                if let Some(why) = box_taken(&mut conn, &user.id, &id, box_id).await? {
+                    return Err(AppError::bad(format!("{shown} can't be {name}'s box: {why}. Nothing was staged.")));
+                }
+                let copies: i64 = sqlx::query_scalar("SELECT COALESCE(SUM(qty), 0) FROM collection_items WHERE owner_id = ? AND container_id = ?").bind(&user.id).bind(box_id).fetch_one(&mut *conn).await?;
+                let kind = tree.get(box_id).and_then(|n| CONTAINER_KINDS.iter().find(|(k, _)| *k == n.kind)).map_or("container", |(_, said)| *said);
+                parts.push(format!("{} {whose} to its box, {shown}", if parts.is_empty() { "Link" } else { "link" }));
+                box_detail = format!("{shown} is a {kind} with {}. {now} ", if copies == 1 { "1 copy".to_string() } else { format!("{copies} copies") });
+            }
+            None => {
+                parts.push(format!("{} {whose} from its box, {}", if parts.is_empty() { "Unlink" } else { "unlink" }, was.unwrap_or_default()));
+            }
+        }
+        box_detail.push_str("Only the link changes: the box keeps its cards and the deck keeps its list.");
+    }
+    drop(conn);
     if parts.is_empty() {
-        return Err(AppError::bad(format!("Give a new name, a bracket (1 to 5, or null to clear it), or both. {name} already has what was sent. Nothing was staged.")));
+        return Err(AppError::bad(format!("Give a new name, a bracket (1 to 5, or null to clear it), a box (or null to unlink it), or several. {name} already has what was sent. Nothing was staged.")));
     }
     let detail = match bracket {
         Some(b) if new_bracket.is_some() => format!("It is declared Bracket {b} now. The declared bracket is their own call; Yama's estimate from the list is separate."),
         None if new_bracket.is_some() => "No bracket is declared now. The declared bracket is their own call; Yama's estimate from the list is separate.".to_string(),
         _ => String::new(),
     };
-    let payload = json!({"deck_id": id, "deck": name, "name": new_name, "set_bracket": new_bracket.is_some(), "bracket": new_bracket.flatten()});
+    let detail = [detail, box_detail].into_iter().filter(|d| !d.is_empty()).collect::<Vec<_>>().join("\n");
+    let set_box = new_box.is_some();
+    let (box_id, shown) = new_box.flatten().unzip();
+    let payload = json!({
+        "deck_id": id, "deck": name, "name": new_name, "set_bracket": new_bracket.is_some(), "bracket": new_bracket.flatten(),
+        "set_box": set_box, "box_id": box_id, "box": shown, "box_was": linked,
+    });
     stage(st, user, via, args, Staged { kind: "update_deck", summary: parts.join(" and "), detail, payload }).await
 }
 
@@ -2958,20 +3086,41 @@ async fn apply_update_deck(st: &AppState, user: &User, p: &Value) -> AppResult<V
     let deck_id = p["deck_id"].as_str().unwrap_or_default();
     let deck = p["deck"].as_str().unwrap_or("the deck");
     st.limits.deck_writes.check_user(user)?;
-    // The fields this change leaves alone are read inside the write, so it can't put back a name
-    // or a bracket they changed in Yama meanwhile.
+    // The fields this change leaves alone are read inside the write, so it can't put back a name,
+    // a bracket or a box they changed in Yama meanwhile.
     let mut tx = st.pool.begin_with("BEGIN IMMEDIATE").await?;
-    let live: Option<(String, Option<i64>)> =
-        sqlx::query_as("SELECT name, bracket FROM decks WHERE id = ? AND owner_id = ? AND archived = 0").bind(deck_id).bind(&user.id).fetch_optional(&mut *tx).await?;
-    let Some((name, bracket)) = live else {
+    let live: Option<(String, Option<i64>, Option<String>)> =
+        sqlx::query_as("SELECT name, bracket, container_id FROM decks WHERE id = ? AND owner_id = ? AND archived = 0").bind(deck_id).bind(&user.id).fetch_optional(&mut *tx).await?;
+    let Some((name, bracket, linked)) = live else {
         return Err(AppError::Conflict(format!("{deck} isn't in your decks any more.")));
+    };
+    let linked = if p["set_box"] == true {
+        let (wanted, was) = (p["box_id"].as_str(), p["box_was"].as_str());
+        let stale = |why: String| AppError::Conflict(format!("{why}, so it wasn't applied. Discard it and ask again."));
+        // Already as asked is fine: an earlier attempt that lost its answer did it.
+        if linked.as_deref() != was && linked.as_deref() != wanted {
+            return Err(stale(format!("{name}'s box changed after this was suggested")));
+        }
+        if let Some(box_id) = wanted {
+            let shown = p["box"].as_str().unwrap_or("That box");
+            let mine: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM containers WHERE id = ? AND owner_id = ?)").bind(box_id).bind(&user.id).fetch_one(&mut *tx).await?;
+            if !mine {
+                return Err(stale(format!("{shown} isn't there any more")));
+            }
+            if let Some(why) = box_taken(&mut tx, &user.id, deck_id, box_id).await? {
+                return Err(stale(format!("{shown} can't be {name}'s box now ({why})")));
+            }
+        }
+        wanted.map(String::from)
+    } else {
+        linked
     };
     let name = match p["name"].as_str() {
         Some(wanted) => crate::decks::deck_name(wanted)?,
         None => name,
     };
     let bracket = if p["set_bracket"] == true { p["bracket"].as_i64().filter(|b| (1..=5).contains(b)) } else { bracket };
-    sqlx::query("UPDATE decks SET name = ?, bracket = ?, updated_at = ? WHERE id = ? AND owner_id = ?").bind(&name).bind(bracket).bind(now()).bind(deck_id).bind(&user.id).execute(&mut *tx).await?;
+    sqlx::query("UPDATE decks SET name = ?, bracket = ?, container_id = ?, updated_at = ? WHERE id = ? AND owner_id = ?").bind(&name).bind(bracket).bind(linked).bind(now()).bind(deck_id).bind(&user.id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(json!({"label": format!("Updated {name}"), "link": format!("/decks/{deck_id}")}))
 }
@@ -3318,9 +3467,48 @@ fn edit_changes(row: &CopyRow, finish: Option<&str>, proxy: Option<bool>) -> boo
     finish.is_some_and(|f| f != row.finish) || proxy.is_some_and(|p| p != row.proxy)
 }
 
+/// The copies `qty` takes from rows in the order given, counted under `said`: what an edit to
+/// some of a place's copies changes.
+fn taken(rows: &[CopyRow], qty: i64, said: fn(&CopyRow) -> String) -> Vec<(String, i64)> {
+    let mut left = qty;
+    let mut out: Vec<(String, i64)> = Vec::new();
+    for r in rows {
+        let take = left.min(r.qty);
+        if take == 0 {
+            break;
+        }
+        left -= take;
+        let words = said(r);
+        match out.iter_mut().find(|(w, _)| *w == words) {
+            Some((_, n)) => *n += take,
+            None => out.push((words, take)),
+        }
+    }
+    out
+}
+
+/// [`taken`] by printing (its id: two can share a set and number) and kind, in one order: the
+/// copies the change was staged for, which the apply checks.
+fn copies_taken(rows: &[CopyRow], qty: i64) -> Vec<(String, i64)> {
+    let mut out = taken(rows, qty, |r| format!("{} {}", r.scryfall_id, r.kind()));
+    out.sort();
+    out
+}
+
+/// Whether the edit makes some of `rows` the same as copies in `others`, which it leaves alone. A
+/// place keeps identical copies as one row, so a note or price given with it would be theirs too.
+fn joins_others(rows: &[CopyRow], others: &[CopyRow], finish: Option<&str>, proxy: Option<bool>) -> bool {
+    rows.iter().any(|r| {
+        let edited = CopyRow { finish: finish.unwrap_or(&r.finish).to_string(), proxy: proxy.unwrap_or(r.proxy), ..r.clone() };
+        others.iter().any(|o| o.same_copy(&edited))
+    })
+}
+
 /// `edit_copies`: the finish or proxy mark of some or all copies of a card in one place, or a
 /// note or price paid for all of them. The collection keeps one note and one price for a row of
-/// identical copies, so those two can't be set on only some.
+/// identical copies, so those two can't be set on only some. `set`, `number` and `current_finish`
+/// say which copies, as `move_cards` does (27 Dec 2026: two printings of a card in one box, one
+/// of them foil); without them the change names the copies it takes.
 pub async fn edit_copies(st: &AppState, user: &User, via: &Via, args: &Value) -> AppResult<String> {
     let pool = &st.pool;
     let wanted = arg::text(args, "card")?.to_string();
@@ -3371,16 +3559,28 @@ pub async fn edit_copies(st: &AppState, user: &User, via: &Via, args: &Value) ->
     if parts.is_empty() {
         return Err(AppError::bad("Give what to change: finish, proxy, note or price_paid. For condition use set_condition; to move copies use move_cards. Nothing was staged."));
     }
+    // Which copies: `finish` is what they become, so the finish they have now is `current_finish`.
+    let only = MoveFilter::printing(args, "current_finish")?;
     let rows = copies_in(&mut *pool.acquire().await?, &user.id, &oracle_id, &place.0, true).await?;
-    let have: i64 = rows.iter().map(|r| r.qty).sum();
-    if have == 0 {
+    let all: i64 = rows.iter().map(|r| r.qty).sum();
+    if all == 0 {
         return Err(AppError::bad(format!("{} holds no {name}. Nothing was staged.", place.1)));
     }
+    let like = only.words(2);
+    if !rows.iter().any(|r| only.keeps(r)) {
+        let there = rows.iter().map(|r| format!("{} × {}", r.qty, r.kind())).collect::<Vec<_>>().join("; ");
+        return Err(AppError::bad(format!("{} holds no {name}{like}. It holds: {there}. Nothing was staged.", place.1)));
+    }
+    let (mut rows, others): (Vec<CopyRow>, Vec<CopyRow>) = rows.into_iter().partition(|r| only.keeps(r));
+    let have: i64 = rows.iter().map(|r| r.qty).sum();
     // A note or a price is for every copy there; a finish or proxy edit takes copies it changes.
     let whole = note.is_some() || price.is_some();
-    let able: i64 = if whole { have } else { rows.iter().filter(|r| edit_changes(r, finish, proxy)).map(|r| r.qty).sum() };
+    if !whole {
+        rows.retain(|r| edit_changes(r, finish, proxy));
+    }
+    let able: i64 = rows.iter().map(|r| r.qty).sum();
     if able == 0 {
-        return Err(AppError::bad(format!("Every {name} in {} is already {}. Nothing was staged.", place.1, parts.join(", "))));
+        return Err(AppError::bad(format!("Every {name}{like} in {} is already {}. Nothing was staged.", place.1, parts.join(", "))));
     }
     let qty = match args.get("qty").filter(|q| !q.is_null()) {
         None => able,
@@ -3388,17 +3588,48 @@ pub async fn edit_copies(st: &AppState, user: &User, via: &Via, args: &Value) ->
     };
     if whole && qty != have {
         return Err(AppError::bad(format!(
-            "A note and the price paid are kept for a card's identical copies together, so they can't be set on only some of them. Leave qty out to set them on all {have} {name} in {}, or change only finish or proxy on some. Nothing was staged.",
+            "A note and the price paid are kept for a card's identical copies together, so they can't be set on only some of them. Leave qty out to set them on all {have} {name}{like} in {}, or change only finish or proxy on some. Nothing was staged.",
             place.1
         )));
     }
     if qty > able {
-        return Err(AppError::bad(format!("{} holds {able} {name} that this would change, not {qty}. Nothing was staged.", place.1)));
+        return Err(AppError::bad(format!("{} holds {able} {name}{like} that this would change, not {qty}. Nothing was staged.", place.1)));
     }
-    let summary = format!("Mark {qty} {name} in {}: {}", place.1, parts.join(", "));
-    let detail = if qty < have { format!("{} holds {have}; the other {} stay as they are.", place.1, have - qty) } else { String::new() };
+    if whole && joins_others(&rows, &others, finish, proxy) {
+        return Err(AppError::bad(format!(
+            "Changed so, these copies would be the same as other {name} in {}, and identical copies keep one note and one price together. Change the finish or proxy mark first, then set the note or price on all of them. Nothing was staged.",
+            place.1
+        )));
+    }
+    // The change names its printing: the one its copies are, or, taking copies that aren't all
+    // alike without being told which, each of those it takes.
+    let printings = taken(&rows, qty, CopyRow::printing);
+    let which = match (printings.as_slice(), &only.finish) {
+        ([(printing, _)], None) => format!(" ({printing})"),
+        ([(printing, _)], Some(f)) => format!(" ({printing}, {f})"),
+        _ => only.words(qty),
+    };
+    let summary = format!("Mark {qty} {name}{which} in {}: {}", place.1, parts.join(", "));
+    let mut detail = Vec::new();
+    let kinds = taken(&rows, able, CopyRow::kind);
+    if kinds.len() > 1 {
+        let named = taken(&rows, qty, CopyRow::kind).into_iter().map(|(kind, n)| format!("{n} × {kind}")).collect::<Vec<_>>().join("; ");
+        detail.push(if qty < able {
+            let others = kinds.into_iter().map(|(kind, n)| format!("{n} × {kind}")).collect::<Vec<_>>().join("; ");
+            format!("It takes {named}, of the {able} it could: {others}. For others, give their set, number or current_finish.")
+        } else {
+            format!("It takes {named}.")
+        });
+    }
+    if qty < all {
+        detail.push(format!("{} holds {all}; the other {} as {}.", place.1, if all - qty == 1 { "one stays".to_string() } else { format!("{} stay", all - qty) }, if all - qty == 1 { "it is" } else { "they are" }));
+    }
+    let detail = detail.join(" ");
+    let mut which = json!({});
+    only.payload(&mut which);
     let payload = json!({
         "oracle_id": oracle_id, "same_name": true, "name": name, "qty": qty, "container_id": place.0, "container": place.1,
+        "only": which, "takes": copies_taken(&rows, qty),
         "finish": finish, "proxy": proxy, "set_note": note.is_some(), "note": note.flatten(), "set_price": price.is_some(), "price_paid": price.flatten(),
     });
     stage(st, user, via, args, Staged { kind: "edit_copies", summary, detail, payload }).await
@@ -3428,19 +3659,26 @@ async fn apply_edit_copies(st: &AppState, user: &User, id: &str, p: &Value) -> A
     let label = format!("Done: {name} in {place} updated");
     let (finish, proxy) = (p["finish"].as_str(), p["proxy"].as_bool());
     let whole = p["set_note"] == true || p["set_price"] == true;
+    // Which copies; a change staged before 27 Dec 2026 names none and takes them as it did then.
+    let only = MoveFilter::from_payload(&p["only"]);
     let mut left = p["qty"].as_i64().unwrap_or(1);
     st.limits.collection_writes.check_user(user)?;
     let mut tx = st.pool.begin_with("BEGIN IMMEDIATE").await?;
     if !first_apply(&mut tx, &user.id, id, "edit_copies").await? {
         return Ok(json!({"label": label, "link": "/collection"}));
     }
-    let mut rows = copies_in(&mut tx, &user.id, p["oracle_id"].as_str().unwrap_or_default(), p["container_id"].as_str().unwrap_or_default(), same_name(p)).await?;
+    let rows = copies_in(&mut tx, &user.id, p["oracle_id"].as_str().unwrap_or_default(), p["container_id"].as_str().unwrap_or_default(), same_name(p)).await?;
+    let (mut rows, others): (Vec<CopyRow>, Vec<CopyRow>) = rows.into_iter().partition(|r| only.keeps(r));
     if !whole {
         rows.retain(|r| edit_changes(r, finish, proxy));
     }
     let there: i64 = rows.iter().map(|r| r.qty).sum();
     if there < left || (whole && there != left) {
         return Err(AppError::Conflict(format!("{place}'s {name} changed after this was suggested ({there} to change now, not {left}), so it wasn't applied. Discard it and ask again.")));
+    }
+    // The copies it was staged for are the ones it changes.
+    if p.get("takes").is_some_and(|named| *named != json!(copies_taken(&rows, left))) || (whole && joins_others(&rows, &others, finish, proxy)) {
+        return Err(AppError::Conflict(format!("The copies of {name} in {place} changed after this was suggested, and it would change others than it named, so it wasn't applied. Discard it and ask again.")));
     }
     for (n, r) in rows.into_iter().enumerate() {
         if left == 0 {
@@ -3917,6 +4155,7 @@ pub(super) mod staging {
     pub const RUN_LAB_AGAIN: Staging = Staging { kind: "run_lab_again", apply: |st, user, change, p| Box::pin(apply_again(st, user, change.id, p)) };
     pub const CANCEL_LAB_RUN: Staging = Staging { kind: "cancel_lab_run", apply: |st, user, _, p| Box::pin(apply_cancel(st, user, p)) };
     pub const ADD_TO_COLLECTION: Staging = Staging { kind: "add_to_collection", apply: |st, user, change, p| Box::pin(apply_collection(st, user, "add_to_collection", change.id, p)) };
+    pub const COLLECT_DECK: Staging = Staging { kind: "collect_deck", apply: |st, user, change, p| Box::pin(collect::apply(st, user, change.id, p)) };
     pub const MOVE_CARDS: Staging = Staging { kind: "move_cards", apply: |st, user, change, p| Box::pin(apply_collection(st, user, "move_cards", change.id, p)) };
     pub const RECORD_PRINT_BATCH: Staging = Staging { kind: "print_batch", apply: |st, user, change, p| Box::pin(apply_print_batch(st, user, change.id, p)) };
     pub const SET_CONDITION: Staging = Staging { kind: "set_condition", apply: |st, user, change, p| Box::pin(apply_collection(st, user, "set_condition", change.id, p)) };

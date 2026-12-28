@@ -299,10 +299,10 @@ async fn proxy_choices_reconcile_plain_lists_without_reclassifying_existing_copi
     give(&pool, &owner, "commander", "p-omo", 1, "nonfoil", Some(&box_id)).await;
     give(&pool, &owner, "loose-sol", "p-sol-cmm", 1, "nonfoil", None).await;
     let proxies = vec!["o-omo".into(), "o-sol".into(), "o-forest".into()];
-    let preview = add_deck_with_proxies(&pool, &owner, &id, SamePrinting::Move, Some(&proxies), true).await.unwrap();
+    let preview = add_deck_as(&pool, &owner, &id, &Ask { proxies: Some(&proxies), ..Ask::default() }, true).await.unwrap();
     assert_eq!((preview.proxies, preview.outcome.added, preview.outcome.moved), (3, 5, 0));
     assert_eq!(inside(&pool, &box_id).await, vec![row("p-omo", "nonfoil", false, 1)]);
-    let applied = add_deck_with_proxies(&pool, &owner, &id, SamePrinting::Move, Some(&proxies), false).await.unwrap();
+    let applied = add_deck_as(&pool, &owner, &id, &Ask { proxies: Some(&proxies), ..Ask::default() }, false).await.unwrap();
     assert_eq!(applied.proxies, 3);
     assert_eq!(
         inside(&pool, &box_id).await,
@@ -316,7 +316,7 @@ async fn proxy_choices_reconcile_plain_lists_without_reclassifying_existing_copi
     );
     let loose: i64 = sqlx::query_scalar("SELECT SUM(qty) FROM collection_items WHERE container_id IS NULL AND proxy = 0").fetch_one(&pool).await.unwrap();
     assert_eq!(loose, 1);
-    let repeat = add_deck_with_proxies(&pool, &owner, &id, SamePrinting::Move, Some(&proxies), false).await.unwrap();
+    let repeat = add_deck_as(&pool, &owner, &id, &Ask { proxies: Some(&proxies), ..Ask::default() }, false).await.unwrap();
     assert_eq!((repeat.missing, repeat.outcome.added, repeat.outcome.moved, repeat.applied), (0, 0, 0, false));
 }
 

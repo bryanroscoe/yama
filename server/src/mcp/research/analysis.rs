@@ -5,6 +5,7 @@ use super::super::tools::{card_info, deck_id};
 use super::super::args as arg;
 use crate::auth::User;
 use crate::cards::Card;
+use crate::deck_import::DeckPrint;
 use crate::decks::{Board, DeckCard};
 use crate::error::{AppError, AppResult};
 use crate::routes::AppState;
@@ -93,6 +94,31 @@ pub async fn load(st: &AppState, user: &User, args: &Value) -> AppResult<List> {
 }
 
 pub fn exported(cards: &[DeckCard]) -> String {
+    exported_with(cards, &[])
+}
+
+/// [`exported`], each card with the printing in `prints` as an import writes it: "1 Sol Ring
+/// (CMM) 410 *F*".
+pub fn exported_with(cards: &[DeckCard], prints: &[DeckPrint]) -> String {
+    let printing = |c: &DeckCard| {
+        let Some(p) = prints.iter().find(|p| p.oracle_id == c.oracle_id) else { return String::new() };
+        let mut said = String::new();
+        if !p.set_code.is_empty() {
+            said = format!(" ({})", p.set_code.to_uppercase());
+            if let Some(n) = &p.collector_number {
+                said = format!("{said} {n}");
+            }
+        }
+        match p.finish.as_str() {
+            "foil" => said.push_str(" *F*"),
+            "etched" => said.push_str(" *E*"),
+            _ => {}
+        }
+        if p.proxy {
+            said.push_str(" [Proxy]");
+        }
+        said
+    };
     let mut lines = Vec::new();
     for (board, heading) in [
         (Board::Commander, "Commander"),
@@ -104,7 +130,7 @@ pub fn exported(cards: &[DeckCard]) -> String {
             continue;
         }
         lines.push(heading.into());
-        lines.extend(entries.into_iter().map(|c| format!("{} {}", c.qty, c.name)));
+        lines.extend(entries.into_iter().map(|c| format!("{} {}{}", c.qty, c.name, printing(c))));
         lines.push(String::new());
     }
     lines.join("\n")

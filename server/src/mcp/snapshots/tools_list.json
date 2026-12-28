@@ -3907,6 +3907,52 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
+      "description": "Put a deck they have in hand into their collection, as the deck page's Add to my collection does. Its deck box (made and linked if it has none) gets every copy it is short of, in the printings the deck names; copies outside deck boxes can move in instead. The deck's list never changes. Stage it only when they asked for it or agreed to it: the change waits in Yama for them to apply or discard, and nothing changes until then.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "copies": {
+            "description": "Optional: the deck's exact copies as a pasted list with sets, numbers and finishes, when it holds a card in several printings: \"16 Mountain (FDN) 278\" and \"16 Mountain (FDN) 279\". Every card, as many as the deck has.",
+            "maxLength": 30000,
+            "type": "string"
+          },
+          "deck": {
+            "description": "Their deck, by name or id.",
+            "maxLength": 300,
+            "type": "string"
+          },
+          "op_id": {
+            "description": "Optional: your own id for this call, a new UUID each time you stage something. Calling again with the same op_id and the same arguments answers with the change already staged instead of staging another, so a retry after a lost reply is safe. Never reuse one for a different change: that is refused.",
+            "maxLength": 64,
+            "minLength": 8,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
+          "same_printing": {
+            "description": "For copies of the same printing they have outside deck boxes: move them in (default), leave them and add new ones, or leave them and add none.",
+            "enum": [
+              "move",
+              "add",
+              "skip"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "deck"
+        ],
+        "type": "object"
+      },
+      "name": "collect_deck",
+      "title": "Add a deck to the collection"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
       "description": "Move copies of a card between their containers; moves (up to 500) stages many as one all-or-nothing change. A deck's swappable spares are cards kept in its box outside the 100: to_deck_spares puts copies there (swaps_for and bracket say what each comes in for), from_deck_spares takes them out. Stage it only when they asked for it or agreed to it: the change waits in Yama for them to apply or discard, and nothing changes until then.",
       "inputSchema": {
         "additionalProperties": false,
@@ -4120,10 +4166,18 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Rename one of their decks, set the bracket they declare for it (1 to 5), or both. The declared bracket is their own call, separate from Yama's estimate. Stage it only when they asked for it or agreed to it: the change waits in Yama for them to apply or discard, and nothing changes until then.",
+      "description": "Rename one of their decks, set the bracket they declare for it (1 to 5), say which box its cards are in, or several. The declared bracket is their own call, separate from Yama's estimate. Linking a box moves no card and changes no list. Stage it only when they asked for it or agreed to it: the change waits in Yama for them to apply or discard, and nothing changes until then.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "box": {
+            "description": "The container its cards are in, by name, path or id; null unlinks it. Not another deck's box or swappable spares.",
+            "maxLength": 300,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "bracket": {
             "description": "The bracket they declare; null clears it.",
             "maximum": 5,
@@ -4157,7 +4211,7 @@
         "type": "object"
       },
       "name": "update_deck",
-      "title": "Rename a deck or declare its bracket"
+      "title": "Rename a deck, declare its bracket or link its box"
     },
     {
       "annotations": {
@@ -4388,7 +4442,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Correct the copies of a card in one of their binders, deck boxes or lists: finish or proxy mark for some or all of them, a note or the price paid each for all of them. Give only what changes. Stage it only when they asked for it or agreed to it: the change waits in Yama for them to apply or discard, and nothing changes until then.",
+      "description": "Correct the copies of a card in one of their binders, deck boxes or lists: finish or proxy mark for some or all of them, a note or the price paid each for all of them. Give only what changes; set, number or current_finish say which copies. Stage it only when they asked for it or agreed to it: the change waits in Yama for them to apply or discard, and nothing changes until then.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -4401,7 +4455,17 @@
             "maxLength": 300,
             "type": "string"
           },
+          "current_finish": {
+            "description": "Only copies with this finish now.",
+            "enum": [
+              "nonfoil",
+              "foil",
+              "etched"
+            ],
+            "type": "string"
+          },
           "finish": {
+            "description": "The finish they get.",
             "enum": [
               "nonfoil",
               "foil",
@@ -4416,6 +4480,11 @@
               "string",
               "null"
             ]
+          },
+          "number": {
+            "description": "Collector number in that set.",
+            "maxLength": 20,
+            "type": "string"
           },
           "op_id": {
             "description": "Optional: your own id for this call, a new UUID each time you stage something. Calling again with the same op_id and the same arguments answers with the change already staged instead of staging another, so a retry after a lost reply is safe. Never reuse one for a different change: that is refused.",
@@ -4441,6 +4510,11 @@
             "maximum": 100,
             "minimum": 1,
             "type": "integer"
+          },
+          "set": {
+            "description": "Only copies of this printing: its set code.",
+            "maxLength": 10,
+            "type": "string"
           }
         },
         "required": [
@@ -5665,7 +5739,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Stage creating a deck or replacing one of your own decks with a complete proposed list. Nothing changes until reviewed and applied. Requires a resolvable Commander-legal 100-card list. Replacement records the current version and refuses stale application. New decks and version saves are atomic with the change record. Use this after construction, get_public_deck, or restoring a historical list.",
+      "description": "Stage creating a deck or replacing one of your own decks with a complete proposed list. Nothing changes until reviewed and applied. Requires a resolvable Commander-legal 100-card list. Printings the list names (\"1 Sol Ring (CMM) 410 *F*\") are kept, one per card. Replacement records the current version and refuses stale application. New decks and version saves are atomic with the change record. Use this after construction, get_public_deck, or restoring a historical list.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
