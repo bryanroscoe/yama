@@ -57,7 +57,7 @@ import {
   type Upscale,
   type Upscaler,
 } from "@yama/core/print";
-import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ask } from "../components/confirm";
 import { HelpPopover } from "../components/HelpPopover";
@@ -75,6 +75,17 @@ import { ScmSteps } from "./ScmSteps";
 
 /** Shared mutation key so ProfileBar and Profiles never send overlapping profile writes. */
 const PROFILE_SAVE_KEY = ["print-profile-save"] as const;
+
+/** Puts a profile as the server saved it in the list at once: a second press before the list is read again mustn't send the old one back. */
+const keepProfile = (qc: QueryClient, saved: Profile) => {
+  qc.setQueryData<{ profiles: Profile[]; max: number }>(profilesKey, (old) => {
+    if (!old) return old;
+    const rest = old.profiles.map((x) => (x.id === saved.id ? saved : saved.default && x.default ? { ...x, default: false } : x));
+    return { ...old, profiles: rest.some((x) => x.id === saved.id) ? rest : [...rest, saved] };
+  });
+  void qc.invalidateQueries({ queryKey: profilesKey });
+  void qc.invalidateQueries({ queryKey: defaultsKey });
+};
 
 /** A new profile's id: 32 letters and digits, so a project can name it in its settings (at most 32 characters a value). */
 const newProfileId = () => newLineId().replace(/-/g, "").slice(0, 32);
@@ -219,6 +230,8 @@ interface Draft {
   default: boolean;
   /** Take the sheet's settings now (a new profile, or "update it"), or keep the profile's. */
   settings: unknown;
+  /** Sent from the menu, not a form: only its settings, or only the default, change on the profile as it is now (Claude or another device may have changed the rest). */
+  only?: "settings" | "default";
 }
 
 function ProfileForm({
@@ -284,7 +297,8 @@ function ProfileForm({
 function profileFacts(p: Profile): [string, string | null][] {
   const s = cleanSettings(p.settings);
   const { pageW, pageH } = grid(s);
-  const page = s.page === "custom" ? `${s.pageW} × ${s.pageH} mm` : PAGE_SIZES[s.page].label.replace(/ \(.*/, "");
+  const mm = (v: number) => Math.round(v * 10) / 10;
+  const page = s.page === "custom" ? `${mm(pageW)} × ${mm(pageH)} mm` : PAGE_SIZES[s.page].label.replace(/ \(.*/, "");
   return [
     ["Printer", p.printer || null],
     ["Paper", p.paper || null],
@@ -302,19 +316,25 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
   const save = useMutation({
     mutationKey: PROFILE_SAVE_KEY,
     scope: { id: "print-profile-save" },
-    mutationFn: (snap: Draft) =>
-      putProfile(snap.id, {
-        name: snap.name.trim(),
-        printer: snap.printer.trim(),
-        paper: snap.paper.trim(),
-        notes: snap.notes,
-        default: snap.default,
+    mutationFn: async (snap: Draft) => {
+      let d: Omit<Draft, "nonce"> = snap;
+      if (snap.only) {
+        const now = (await listProfiles()).profiles.find((p) => p.id === snap.id);
+        if (!now) throw new Error("That profile was deleted.");
+        d = snap.only === "default" ? { ...now, default: true } : { ...now, settings: snap.settings };
+      }
+      return putProfile(d.id, {
+        name: d.name.trim(),
+        printer: d.printer.trim(),
+        paper: d.paper.trim(),
+        notes: d.notes,
+        default: d.default,
         // Sheet order, empty slots, profile link and the calibration-sheet toggle belong to the project, not the printer.
-        settings: { ...(snap.settings as object), sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null, calibrationCorrected: DEFAULT_SETTINGS.calibrationCorrected },
-      }),
-    onSuccess: (_, snap) => {
-      void qc.invalidateQueries({ queryKey: profilesKey });
-      void qc.invalidateQueries({ queryKey: defaultsKey });
+        settings: { ...(d.settings as object), sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null, calibrationCorrected: DEFAULT_SETTINGS.calibrationCorrected },
+      });
+    },
+    onSuccess: (saved, snap) => {
+      keepProfile(qc, saved);
       setDraft((cur) => (cur?.nonce === snap.nonce ? null : cur));
       // Saved from this sheet's settings: the project now follows that profile.
       if (snap.settings === s) set((x) => ({ ...x, profileId: snap.id }), "profile");
@@ -333,13 +353,23 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
   const base = using ?? profiles.find((p) => p.id === s.profileId) ?? profiles.find((p) => p.default);
   const edit = (p: Profile, settings: unknown = p.settings): Draft => ({ nonce: Date.now(), id: p.id, name: p.name, printer: p.printer, paper: p.paper, notes: p.notes, default: p.default, settings });
   const list = useRef<HTMLUListElement>(null);
+  const add = useRef<HTMLButtonElement>(null);
+  // The form closed under the keyboard: on to the profile it was for, not the top of the page.
+  const was = useRef<string | null>(null);
+  useEffect(() => {
+    const id = was.current;
+    was.current = draft?.id ?? null;
+    if (!id || draft || (document.activeElement && document.activeElement !== document.body)) return;
+    const row = [...(list.current?.children ?? [])].find((li): li is HTMLElement => li instanceof HTMLElement && li.dataset.profile === id);
+    (row ?? add.current)?.focus();
+  }, [draft]);
   const send = (d: Draft) => {
     if (qc.isMutating({ mutationKey: PROFILE_SAVE_KEY }) > 0) return;
     save.mutate(d);
   };
   const open = (d: Draft) => (save.reset(), setDraft(d));
   const update = async (p: Profile) => {
-    if (await ask({ title: `Update "${p.name}"?`, body: "This project's settings replace the ones it has.", confirm: "Update profile" })) send(edit(p, s));
+    if (await ask({ title: `Update "${p.name}"?`, body: "This project's settings replace the ones it has.", confirm: "Update profile" })) send({ ...edit(p, s), only: "settings" });
   };
   const drop = async (p: Profile) => {
     const logged = cleanCalibrationLog(p.calibration_log).length + cleanCutLog(p.cut_log).length > 0;
@@ -354,12 +384,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
       error={save.error}
       onChange={setDraft}
       onSave={() => send(draft)}
-      onCancel={() => {
-        save.reset();
-        setDraft(null);
-        // Back to the profile it was opened from, not the top of the page.
-        [...(list.current?.children ?? [])].find((li): li is HTMLElement => li instanceof HTMLElement && li.dataset.profile === draft.id)?.focus();
-      }}
+      onCancel={() => (save.reset(), setDraft(null))}
     />
   );
   return (
@@ -391,7 +416,8 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
                     </Details>
                   )}
                   <ActionBar align="between">
-                    {using?.id === p.id ? (
+                    {/* Settings like another profile's aren't in use until the project follows it: its calibration and cuts are logged there. */}
+                    {using?.id === p.id && s.profileId === p.id ? (
                       <StatusPill tone="good">In use</StatusPill>
                     ) : (
                       <Button
@@ -417,12 +443,12 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
                         Edit
                       </Button>
                       {using?.id !== p.id && (
-                        <Button disabled={anySaving} onClick={() => void update(p)}>
+                        <Button disabled={anySaving || !!draft} onClick={() => void update(p)}>
                           Update from this project
                         </Button>
                       )}
                       {!p.default && (
-                        <Button disabled={anySaving} onClick={() => send({ ...edit(p), default: true })}>
+                        <Button disabled={anySaving || !!draft} onClick={() => send({ ...edit(p), only: "default" })}>
                           Make default
                         </Button>
                       )}
@@ -443,6 +469,7 @@ function Profiles({ settings: s, set }: { settings: PrintSettings; set: Update }
       {!draft && (
         <ActionBar>
           <Button
+            ref={add}
             size="small"
             disabled={anySaving}
             onClick={() => open({ nonce: Date.now(), id: newProfileId(), name: "", printer: base?.printer ?? "", paper: "", notes: "", default: !profiles.length, settings: s })}
@@ -764,9 +791,8 @@ export function ProfileBar({ settings: s, set, onOpenProfiles }: { settings: Pri
     scope: { id: "print-profile-save" },
     // A profile holds the printer's settings: the project's own order and empty slots stay the project's.
     mutationFn: (p: Profile) => putProfile(p.id, { name: p.name, printer: p.printer, paper: p.paper, notes: p.notes, default: p.default, settings: { ...s, sort: DEFAULT_SETTINGS.sort, skip: [], profileId: null, calibrationCorrected: DEFAULT_SETTINGS.calibrationCorrected } }),
-    onSuccess: (_, p) => {
-      void qc.invalidateQueries({ queryKey: profilesKey });
-      void qc.invalidateQueries({ queryKey: defaultsKey });
+    onSuccess: (saved, p) => {
+      keepProfile(qc, saved);
       set((x) => ({ ...x, profileId: p.id }), "profile");
     },
   });

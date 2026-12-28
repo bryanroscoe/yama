@@ -420,9 +420,9 @@ feed directions from the same code that writes the PDF.
 
 Since 27 Dec 2026 the Profiles tab shows the same four facts for every profile (Printer, Paper, Page,
 Backs; "Not set" when one is missing), with its notes folded and one row of actions: Use (or "In
-use") and a More menu with Edit, Update from this project, Make default and Delete, which asks first.
-Editing opens in the profile's own place in the list, and a new profile starts with the printer of
-the one in use.
+use") and a More menu with Edit, Update from this project, Make default and Delete; Update and Delete ask first.
+Editing opens in the profile's own place in the list, and a new profile starts with the
+printer of the profile the project follows, else the default's.
 
 Since 8 Dec 2026, from Bryan's feedback on picking cards: every picture has a magnifier (in the
 picker, on each card line, on the card back) that opens a close look with + and −, the sharper copy
