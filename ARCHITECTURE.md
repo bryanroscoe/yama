@@ -5143,3 +5143,25 @@ Bryan, 18 Dec 2026: "When we print duial sided cards we need just the fron of th
 
 - **Default in Print proxies (`dfcBacks: "both"`, `dfcOwnSheet: true`) without shifting saved projects or profiles.** `DEFAULT_SETTINGS` (`packages/core/src/print/types.ts`, used by `newProject`) and MCP creation paths (`make_print_project` when the account has no default profile and `save_print_profile` when not cloning from an existing profile in `server/src/mcp/print.rs`) explicitly initialize new projects and profiles with `dfcBacks: "both"` and `dfcOwnSheet: true`, so each double-faced card prints 1 regular-backed front copy on the regular deck sheets plus 1 true two-sided copy on its own final sheet(s) for a clear sleeve. When reading existing saved settings (`cleanSettings`, `server/src/print.rs` `sheet()` and `list()`, and MCP readers), omitted `dfcBacks` / `dfcOwnSheet` keep their historical fallbacks (`"behind"`, `false`) so existing saved projects and profiles never shift pagination or reprint counts. `add_to_print_project` (`server/src/mcp/print.rs`) allows safe appends on printed `dfcOwnSheet` projects whenever the printed watermark falls strictly within full regular-backed sheets, while still refusing appends that could shift printed partial or dedicated double-faced sheets.
 - **Clearer UI options and Plan → MakePlayingCards support.** `Layout → Backs` puts **Front in deck + two-sided (2 cards)** first alongside **Two-sided only (1 card)** and **Separate faces (2 cards)**, `PrintBuilder` promotes **Front in deck + two-sided (own sheet)** as the primary switch on the split-faces banner, and `CardsPanel` / `SheetPreview` / `ExportDialog` / MCP labels use consistent deck-front + two-sided clear-sleeve wording. `packages/core/src/plan/mpc.ts` (`expandMpcCards`, `MpcDfcMode`, optional `dfcMode` on `mpcOrder`), `packages/core/src/plan/prints.ts` (`printPlan` physical-card `printedCount`, tier, and estimate), `web/src/plan/MpcPrint.tsx`, and `web/src/plan/GetCards.tsx` add the same **Front in deck + two-sided in clear sleeve (2 cards)** default (grouping regular-backed deck copies ahead of two-sided clear-sleeve copies) alongside **Two-sided only (1 card)**, remembered in `localStorage` (`yama.mpc`).
+
+### Checking every page, and a design that keeps up (27 December 2026)
+
+Bryan, 27 Dec 2026: "Design a way and project memory for how to QC the look and working of every
+page, lots of small mistakes over time compound. Also we probably need a consistent design over time
+that will get updated as features are added." The method is [docs/qc/README.md](docs/qc/README.md).
+
+- **The memory is in the repository, one file a page** (`docs/qc/pages`): what the page is for, how to
+  tell it works, what is wrong with it, what looks wrong but is meant, and when it was last looked at
+  and worked. Every agent and tool reads the same notes, and they change in the same commit as the
+  page. `npm test` fails when an address or component belongs to no file.
+- **A check is a fingerprint of the page's own files, not a commit.** `npm run qc -- due` compares it
+  with the code now, so a rebase or squash changes nothing and any edit makes the page due. Checks
+  also go stale after 90 days, since data, browsers and shared pieces move.
+- **Due pages don't fail CI.** Two branches that touch one page would each record a fingerprint the
+  merge makes wrong, turning main red and stopping releases. What is owed stays listed instead.
+- **The design is drawn by the app.** `/admin/design` renders the real components, so it can't fall
+  behind them as a picture or a canvas does. Tests hold the component list, that page and
+  `tokens.json` to the code.
+- **Drift only goes down.** 57 stylesheets hold 715 spacing values, 235 corners and 170 solid colors off the
+  scales. (Washes and shadows, which have an opacity, and spacing in em aren't counted.) Rewriting them at once would risk every page, so each file's count is a ceiling
+  (`design/system/drift.json`) that is lowered as pages are touched.

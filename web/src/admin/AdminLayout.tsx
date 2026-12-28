@@ -13,6 +13,7 @@ const ADMIN_PAGES = [
   { to: "/admin/bugs", label: "Bug reports" },
   { to: "/admin/scan-photos", label: "Scan photos" },
   { to: "/admin/moderation", label: "Moderation" },
+  { to: "/admin/design", label: "Design" },
 ];
 
 /** The admin area (admins only; the server also refuses everyone else). */

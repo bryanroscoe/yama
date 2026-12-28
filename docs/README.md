@@ -105,6 +105,7 @@ Four kinds of page live in this folder, and it helps to know which you are readi
 | [../relay/README.md](../relay/README.md) | The shared table's Cloudflare relay and how it deploys. |
 | [mobile.md](mobile.md) | The Android app and the plan for Google Play. |
 | [play-release-guide.html](play-release-guide.html) | The Google Play release walkthrough (open it in a browser). |
+| [qc/README.md](qc/README.md) | How every page's look and working is checked, one file of notes a page, and the mistakes that came back. |
 | [polish.md](polish.md) | Screenshots of every page at every size, with layout and copy checks. |
 
 ## Design
@@ -112,6 +113,7 @@ Four kinds of page live in this folder, and it helps to know which you are readi
 | Page | What it covers |
 |---|---|
 | [../design/tokens.md](../design/tokens.md) | The "Night table" design system: colour, type, spacing and copy rules. |
+| [../design/system/components.md](../design/system/components.md) | Every shared component and what it's for. **Admin, Design** in the app draws them. |
 | [../design/README.md](../design/README.md) | The design handoff: screens, components and the logo. |
 | [redesign/](redesign/) | The site plan, the plans redesign and the deck page spec. |
 | [research/](research/) | Surveys of other Magic apps and of Arena's interface, from 18 October 2026. |

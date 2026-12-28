@@ -102,4 +102,4 @@ The wordmark is YAMA in caps (an acronym: Yet Another Magic App); its two A's ha
 
 Load the two Google families in `<helmet>`:
 `https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@500;700;800&family=Atkinson+Hyperlegible+Next:wght@400;700&display=swap`.
-Use the tokens as CSS variables (`var(--ground)` …) or their hex values. There is no component bundle: the components here are markup patterns with guidelines; copy their markup. The app's own shared components and formatting functions are listed in [shared-code.md](shared-code.md).
+Use the tokens as CSS variables (`var(--ground)` …) or their hex values. There is no component bundle: the components here are markup patterns with guidelines; copy their markup. The app's own shared components and formatting functions are listed in [components.md](components.md), with how to use the main ones in [shared-code.md](shared-code.md).

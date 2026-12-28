@@ -177,6 +177,12 @@ window size, the build and the browser. No screenshot is taken. Admins read, res
 reports in Admin, Bug reports. Reports are limited to 20 per account a day and go with the
 account when it is deleted.
 
+### The design page
+
+Admin, Design (`/admin/design`) draws the colors, type, spacing, corners and every general component with
+the app's own code. A new component is added there with the feature that needs it, and it is where a
+change to a shared one is checked ([qc/README.md](qc/README.md)).
+
 ### What's new
 
 A page listing what has shipped, in plain sentences, with a notice on each device about what shipped since its first visit, until the page is opened (Account settings links to it too).
