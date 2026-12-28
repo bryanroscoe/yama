@@ -177,7 +177,7 @@ describe("cutting with Silhouette Card Maker", () => {
 
   it("keeps an unsaved profile draft across layout tab switches", async () => {
     await show(<LayoutPanel settings={letter()} set={vi.fn()} initialTab="profiles" />);
-    const saveBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Save these settings as a profile"))!;
+    const saveBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "New profile")!;
     await act(async () => saveBtn.click());
     const nameInput = [...host.querySelectorAll("label")].find((l) => l.textContent?.includes("Profile name"))!.querySelector("input")!;
     await act(async () => {
