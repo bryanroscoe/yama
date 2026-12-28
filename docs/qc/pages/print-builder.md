@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/print/
   - packages/core/src/print/
-looked: never
+looked: 2026-12-27 b5209f5e209f 1440, 1100, 900, phone; made-up project, the cut reader and every tab
 worked: never
 ---
 
@@ -28,6 +28,10 @@ One project: its cards, the sheet and the layout, down to the PDF and the cut fi
 ## Open
 
 - The project's name is cut, with no way to see all of it (phone, 27 Dec 2026).
+- The buttons beside the name don't share a middle line: Print sits higher than Share, Undo lower (laptop, 27 Dec 2026).
+- Columns and Rows cut "As many as fit" short in the side pane (laptop, 27 Dec 2026).
+- The picture picker says "Filter 1 images" (27 Dec 2026).
+- The Works steps were done on 27 Dec 2026 in the real page with made-up server answers, and passed. Saving to a real server wasn't, so `worked` isn't recorded.
 
 ## Leave alone
 

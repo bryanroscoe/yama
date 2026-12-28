@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/pages/WhatsNew.tsx
   - web/src/whatsNew.ts
-looked: 2026-12-27 cd8443507812 laptop, mobile
+looked: 2026-12-27 7999da856595 laptop and phone, the calibration entry
 worked: never
 ---
 
