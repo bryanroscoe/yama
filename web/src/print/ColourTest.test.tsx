@@ -126,6 +126,33 @@ describe("the colour test in the layout", () => {
     expect(host.textContent).toContain("It's used when you pick that profile.");
   });
 
+  it("saves one new profile when the answer to the first save is lost", async () => {
+    await show();
+    const answer = mock.api.getMockImplementation()!;
+    mock.api.mockImplementation(async (path: string, init?: { method?: string }) => {
+      const saved = await answer(path, init);
+      if (init?.method && writes.length === 1) throw new Error("offline");
+      return saved;
+    });
+    await pick("Best on this paper", "C");
+    await type("Profile name", "Holo");
+    await press("Save new profile");
+    expect(host.textContent).toContain("offline");
+    await press("Save new profile");
+    expect(writes).toHaveLength(2);
+    expect(writes[1]!.path).toBe(writes[0]!.path);
+    expect(host.textContent).toContain('in "Holo"');
+  });
+
+  it("doesn't name a profile the sheet wasn't printed with", async () => {
+    s = cleanSettings({ brightness: 12 });
+    profiles = [{ ...FOIL, name: "Bright", settings: s }];
+    mock.pdf.mockResolvedValue(new Blob(["%PDF"]));
+    await show();
+    await press("Colour test sheet (PDF)");
+    expect(mock.pdf.mock.calls[0]![2].profile).toMatchObject({ profile: null });
+  });
+
   it("makes a new profile for the paper from this project's settings", async () => {
     s = cleanSettings({ ...s, landscape: true });
     await show();

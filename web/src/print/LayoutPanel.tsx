@@ -1586,9 +1586,12 @@ export function LayoutPanel({
               </Button>
             </ActionBar>
             <p className="small dim">Using an ICC ColorSync profile in your printer dialog? Leave brightness, contrast and saturation at 0 and gamma at 1.</p>
-            <ColourTest settings={s} set={set} project={project} />
           </>
         )}
+        {/* Kept mounted like the profiles below: switching tabs mustn't stop a sheet being made or lose what's typed. */}
+        <div hidden={tab !== "quality"}>
+          <ColourTest settings={s} set={set} project={project} />
+        </div>
 
         {/* Kept mounted when hidden so an unsaved profile draft or in-flight save never resets on tab switch. */}
         <div className="pp-layout" hidden={tab !== "profiles"}>

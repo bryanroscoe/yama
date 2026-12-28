@@ -9,7 +9,7 @@ import { canLocalMacPreview, openPdf, openPendingPdfTab, saveFile } from "../dow
 import { listProfiles, profilesKey, putProfile } from "./api";
 import { profileWords } from "./ExportDialog";
 import { keepProfile, newProfileId, PROFILE_SAVE_KEY } from "./profileCache";
-import { colourTestPdf } from "./render";
+import { colourTestPdf, colourTestSettings } from "./render";
 
 const FILE = "Colour test sheet.pdf";
 
@@ -34,7 +34,7 @@ export function ColourTest({ settings: s, set, project }: { settings: PrintSetti
     setError(null);
     setBusy("Getting the picture");
     try {
-      const blob = await colourTestPdf(s, card, { stock, signal: ctl.signal, onProgress: (label) => !ctl.signal.aborted && setBusy(label), profile: profileWords(s, profiles.data?.profiles) });
+      const blob = await colourTestPdf(s, card, { stock, signal: ctl.signal, onProgress: (label) => !ctl.signal.aborted && setBusy(label), profile: profileWords(colourTestSettings(s), profiles.data?.profiles) });
       if (ctl.signal.aborted) return void tab?.close();
       if (open) await openPdf(blob, FILE, tab);
       else await saveFile(blob, FILE);
@@ -54,12 +54,14 @@ export function ColourTest({ settings: s, set, project }: { settings: PrintSetti
   const [into, setInto] = useState("");
   const target = list.find((p) => p.id === into);
   const [name, setName] = useState("");
+  // One id until it's saved: a save the server took whose answer was lost is then the same profile, not a second one.
+  const [draftId, setDraftId] = useState(newProfileId);
   const anySaving = useIsMutating({ mutationKey: PROFILE_SAVE_KEY }) > 0;
   const [saved, setSaved] = useState<string | null>(null);
   const save = useMutation({
     mutationKey: PROFILE_SAVE_KEY,
     scope: { id: "print-profile-save" },
-    mutationFn: async (job: { id: string | null; name: string; paper: string; letter: string }) => {
+    mutationFn: async (job: { id: string | null; draftId: string; name: string; paper: string; letter: string }) => {
       const colour = COLOUR_TRIES.find((t) => t.letter === job.letter)!.colour;
       if (job.id) {
         // As it is now, with only its colour changed: it may have been edited since the list was read.
@@ -69,7 +71,7 @@ export function ColourTest({ settings: s, set, project }: { settings: PrintSetti
         return putProfile(now.id, { name, printer, paper, notes, default: now.default, settings: withColour(cleanSettings(now.settings), colour) });
       }
       const base = list.find((p) => p.id === s.profileId) ?? list.find((p) => p.default);
-      return putProfile(newProfileId(), {
+      return putProfile(job.draftId, {
         name: job.name.trim(),
         printer: base?.printer ?? "",
         paper: job.paper.trim(),
@@ -80,6 +82,7 @@ export function ColourTest({ settings: s, set, project }: { settings: PrintSetti
     },
     onSuccess: (p, job) => {
       keepProfile(qc, p);
+      if (job.id === null) setDraftId(newProfileId());
       const colour = COLOUR_TRIES.find((t) => t.letter === job.letter)!.colour;
       // A project already on that profile stays on it; any other keeps its own colour.
       const here = job.id !== null && s.profileId === p.id;
@@ -90,7 +93,7 @@ export function ColourTest({ settings: s, set, project }: { settings: PrintSetti
   });
   const send = () => {
     if (!pick || qc.isMutating({ mutationKey: PROFILE_SAVE_KEY }) > 0) return;
-    save.mutate({ id: target?.id ?? null, name, paper: stock, letter: pick.letter });
+    save.mutate({ id: target?.id ?? null, draftId, name, paper: stock, letter: pick.letter });
   };
 
   return (

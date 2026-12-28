@@ -45,6 +45,7 @@ import {
   type SplitBackPairing,
   type Upscale,
   type YamaPictureSpec,
+  withColour,
 } from "@yama/core/print";
 import { BUILD_COMMIT } from "../clientBuild";
 import { getCustomCard } from "./customApi";
@@ -746,6 +747,13 @@ export function calibrationPdf(s: PrintSettings, profile?: ProfileWords): Blob {
 /** The colour test's sharpest: its colour is what's judged, and eight pictures at 1200 dpi would take long and weigh much. */
 const COLOUR_TEST_DPI = 600;
 
+/** The settings the sheet prints with: the project's, less its own colour, which each card sets, and no sharper than the test needs. */
+export const colourTestSettings = (s: PrintSettings): PrintSettings => ({
+  ...withColour(s, COLOUR_TRIES[0]!.colour),
+  dpi: Math.min(s.dpi, COLOUR_TEST_DPI) as PrintSettings["dpi"],
+  upscale: s.upscale === "ai" ? "lanczos" : s.upscale,
+});
+
 /** One card at each of the colour test's settings, named on the cards. The picture is got and upscaled once, then coloured for each. */
 export async function colourTestPdf(
   s: PrintSettings,
@@ -753,7 +761,7 @@ export async function colourTestPdf(
   opts: { stock?: string; signal?: AbortSignal; onProgress?: (label: string) => void; profile?: ProfileWords } = {},
 ): Promise<Blob> {
   if (!card.front) throw new Error(`${card.name} has no picture yet.`);
-  const p = colourTestProject({ ...s, dpi: Math.min(s.dpi, COLOUR_TEST_DPI) as PrintSettings["dpi"], upscale: s.upscale === "ai" ? "lanczos" : s.upscale }, card, opts.stock);
+  const p = colourTestProject(colourTestSettings(s), card, opts.stock);
   const plain = await prepare(card.front, p.settings, opts);
   const ready = new Map<string, Ready>();
   const img = await createImageBitmap(plain.data);
