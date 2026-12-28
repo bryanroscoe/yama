@@ -1850,6 +1850,37 @@ pub(super) const TOOLS: &[Tool] = &[
         needs: Needs::Nothing,
     },
     Tool {
+        name: "collect_deck",
+        aliases: &[],
+        title: "Add a deck to the collection",
+        description: staged!(
+            "Put a deck they have in hand into their collection, as the deck page's Add to my collection does. Its deck box \
+             (made and linked if it has none) gets every copy it is short of, in the printings the deck names; copies outside \
+             deck boxes can move in instead. The deck's list never changes."
+        ),
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "deck": {"type": "string", "description": "Their deck, by name or id."},
+                    "same_printing": {"type": "string", "enum": ["move", "add", "skip"], "description": "For copies of the same printing they have outside deck boxes: move them in (default), leave them and add new ones, or leave them and add none."},
+                    "copies": {"type": "string", "maxLength": 30000, "description": "Optional: the deck's exact copies as a pasted list with sets, numbers and finishes, when it holds a card in several printings: \"16 Mountain (FDN) 278\" and \"16 Mountain (FDN) 279\". Every card, as many as the deck has."},
+                },
+                "required": ["deck"],
+                "additionalProperties": false,
+            })
+        },
+        kind: Kind::Stage,
+        offer: Offer::Everyone,
+        search: false,
+        handler: stage!(changes::collect_deck),
+        stages: Some(changes::staging::COLLECT_DECK),
+        output: None,
+        untrusted: None,
+        renamed: &[],
+        needs: Needs::Nothing,
+    },
+    Tool {
         name: "move_cards",
         aliases: &[],
         title: "Move cards between binders and boxes",
@@ -1928,8 +1959,8 @@ pub(super) const TOOLS: &[Tool] = &[
     Tool {
         name: "update_deck",
         aliases: &[],
-        title: "Rename a deck or declare its bracket",
-        description: staged!("Rename one of their decks, set the bracket they declare for it (1 to 5), or both. The declared bracket is their own call, separate from Yama's estimate."),
+        title: "Rename a deck, declare its bracket or link its box",
+        description: staged!("Rename one of their decks, set the bracket they declare for it (1 to 5), say which box its cards are in, or several. The declared bracket is their own call, separate from Yama's estimate. Linking a box moves no card and changes no list."),
         schema: || {
             json!({
                 "type": "object",
@@ -1937,6 +1968,7 @@ pub(super) const TOOLS: &[Tool] = &[
                     "deck": {"type": "string", "description": "Their deck, by name or id."},
                     "name": {"type": "string", "maxLength": 120, "description": "The deck's new name."},
                     "bracket": {"type": ["integer", "null"], "minimum": 1, "maximum": 5, "description": "The bracket they declare; null clears it."},
+                    "box": {"type": ["string", "null"], "maxLength": 300, "description": "The container its cards are in, by name, path or id; null unlinks it. Not another deck's box or swappable spares."},
                 },
                 "required": ["deck"],
                 "additionalProperties": false,
@@ -2096,7 +2128,7 @@ pub(super) const TOOLS: &[Tool] = &[
         name: "edit_copies",
         aliases: &[],
         title: "Correct copies in their collection",
-        description: staged!("Correct the copies of a card in one of their binders, deck boxes or lists: finish or proxy mark for some or all of them, a note or the price paid each for all of them. Give only what changes."),
+        description: staged!("Correct the copies of a card in one of their binders, deck boxes or lists: finish or proxy mark for some or all of them, a note or the price paid each for all of them. Give only what changes; set, number or current_finish say which copies."),
         schema: || {
             json!({
                 "type": "object",
@@ -2104,7 +2136,10 @@ pub(super) const TOOLS: &[Tool] = &[
                     "card": {"type": "string"},
                     "container": {"type": "string", "description": "Their binder, deck box, box or section, by name or path (\"Big box/Bulk Basic\"), or \"Loose\" for copies in none."},
                     "qty": {"type": "integer", "minimum": 1, "maximum": 100, "description": "How many copies get a new finish or proxy mark; every copy that would change if left out. A note or price is for all of them: leave it out."},
-                    "finish": {"type": "string", "enum": ["nonfoil", "foil", "etched"]},
+                    "set": {"type": "string", "maxLength": 10, "description": "Only copies of this printing: its set code."},
+                    "number": {"type": "string", "maxLength": 20, "description": "Collector number in that set."},
+                    "current_finish": {"type": "string", "enum": ["nonfoil", "foil", "etched"], "description": "Only copies with this finish now."},
+                    "finish": {"type": "string", "enum": ["nonfoil", "foil", "etched"], "description": "The finish they get."},
                     "proxy": {"type": "boolean"},
                     "note": {"type": ["string", "null"], "maxLength": 500, "description": "A note on the copies; null clears it."},
                     "price_paid": {"type": ["number", "null"], "minimum": 0, "maximum": 1000000, "description": "What each copy cost; null clears it."},

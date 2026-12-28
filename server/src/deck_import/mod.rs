@@ -362,8 +362,39 @@ async fn build_deck(pool: &SqlitePool, index: &mut Option<names::NameIndex>, d: 
 pub struct ReadList {
     pub cards: Vec<crate::decks::DeckCard>,
     pub prints: Vec<DeckPrint>,
+    /// The matched lines, one per printing: `prints` keeps one printing per card, these keep all.
+    pub copies: Vec<ReadCopies>,
     /// Lines that matched no card, as written.
     pub unknown: Vec<String>,
+}
+
+/// Copies of one card in one printing, as a list names them.
+pub struct ReadCopies {
+    pub oracle_id: String,
+    pub name: String,
+    pub qty: i64,
+    pub board: Board,
+    /// Lower-case set code and the number, when the line names a printing.
+    pub set_code: Option<String>,
+    pub collector_number: Option<String>,
+    /// "foil" or "etched"; `None` for nonfoil or not said.
+    pub finish: Option<String>,
+    pub proxy: bool,
+    /// The line names a printing Yama's card data doesn't have.
+    pub print_missing: bool,
+}
+
+impl ReadCopies {
+    /// "FDN #278", "FDN", or nothing when the line names no printing.
+    pub fn printing(&self) -> Option<String> {
+        printing_words(self.set_code.as_deref()?, self.collector_number.as_deref())
+    }
+}
+
+/// "FDN #278", or "FDN" without a number; `None` when no set is named.
+pub fn printing_words(set: &str, number: Option<&str>) -> Option<String> {
+    let set = Some(set.to_uppercase()).filter(|s| !s.is_empty())?;
+    Some(number.map_or_else(|| set.clone(), |n| format!("{set} #{n}")))
 }
 
 /// Read a list (any format the import screen reads) and match its names. Unknown lines are left
@@ -396,7 +427,22 @@ pub async fn read_list(pool: &SqlitePool, text: &str, file_name: Option<&str>) -
                 proxy: c.proxy,
             });
         }
-        out.push(ReadList { cards, prints, unknown: deck.unknown.into_iter().map(|u| u.name).collect() });
+        let copies = deck
+            .cards
+            .into_iter()
+            .map(|c| ReadCopies {
+                oracle_id: c.card.oracle_id,
+                name: c.card.name,
+                qty: c.qty,
+                board: c.board,
+                set_code: c.set_code,
+                collector_number: c.collector_number,
+                finish: c.finish,
+                proxy: c.proxy,
+                print_missing: c.print_found == Some(false),
+            })
+            .collect();
+        out.push(ReadList { cards, prints, copies, unknown: deck.unknown.into_iter().map(|u| u.name).collect() });
     }
     Ok(out)
 }

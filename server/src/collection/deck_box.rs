@@ -15,6 +15,11 @@
 //!   default), leave them and add new copies, or leave them and don't add those. Copies in
 //!   another deck's box (a `deck` container, or any container a live deck is linked to) are never
 //!   moved. Basic lands work the same way, by exact printing.
+//! - **Exact copies:** a deck names one printing per card, and a precon can hold a basic land in
+//!   two arts. A caller may give the deck's copies printing by printing ([`ExactCopies`]; the
+//!   `collect_deck` tool, mcp/changes/collect.rs): the same cards and counts as the list, each
+//!   printing one Yama has. What's missing is still counted by card, so a box is never overfilled;
+//!   the missing copies come from the printings the box is short of.
 //! - **Idempotent:** the target is a state, so a second run finds nothing missing. The ops carry
 //!   ids made from the deck and [`super::op_stamp`], so a retried request applies once.
 //!
@@ -78,6 +83,42 @@ pub struct Elsewhere {
     /// "box: Bulk", or "unfiled".
     pub place: String,
     pub qty: i64,
+    /// Of those, copies the chosen option moves into the box.
+    #[serde(skip)]
+    pub moves: i64,
+}
+
+/// Copies of one card in one printing, for a caller that says exactly what a deck is made of.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ExactCopies {
+    pub oracle_id: String,
+    pub name: String,
+    pub qty: i64,
+    /// No set: the printing the deck names, or Yama's default.
+    pub set_code: Option<String>,
+    pub collector_number: Option<String>,
+    /// foil | etched; none: nonfoil, or the printing's only finish.
+    pub finish: Option<String>,
+    /// A proxy; so is a card the deck marks as one.
+    pub proxy: bool,
+}
+
+impl ExactCopies {
+    /// "FDN #278 foil", or "no printing named".
+    fn said(&self) -> String {
+        let printing = self.set_code.as_deref().and_then(|s| crate::deck_import::printing_words(s, self.collector_number.as_deref()));
+        [printing, self.finish.clone()].into_iter().flatten().reduce(|a, b| format!("{a} {b}")).unwrap_or_else(|| "no printing named".into())
+    }
+}
+
+/// What to do for a deck besides making its box hold its list.
+#[derive(Default, Clone, Copy)]
+pub struct Ask<'a> {
+    pub same: SamePrinting,
+    /// The complete selection of missing cards to record as proxies; none: the deck's own marks.
+    pub proxies: Option<&'a [String]>,
+    /// The deck's copies printing by printing; none: one printing per card.
+    pub exact: Option<&'a [ExactCopies]>,
 }
 
 /// What one option does.
@@ -150,8 +191,15 @@ pub struct Preview {
     pub proxies: i64,
     /// Cards Yama has no printing of (left out).
     pub no_printing: Vec<String>,
-    /// Cards the box is short of; cards it already holds aren't listed.
+    /// Cards the box is short of; cards it already holds aren't listed. One line per card, or per
+    /// printing of it with exact copies.
     pub lines: Vec<Line>,
+    /// The deck isn't linked to the box yet: this links it.
+    #[serde(skip)]
+    pub links: bool,
+    /// With exact copies: cards the box holds in other printings than those named. They stay.
+    #[serde(skip)]
+    pub other_printings: Vec<String>,
     /// Copies were added or moved (false for a preview, or when there was nothing to add).
     pub applied: bool,
 }
@@ -180,12 +228,12 @@ async fn preview(
     Query(c): Query<PreviewQuery>,
 ) -> AppResult<Json<Preview>> {
     let proxies = c.proxies.map(|s| if s.is_empty() { vec![] } else { s.split(',').map(str::to_string).collect() });
-    Ok(Json(add_deck_with_proxies(&st.pool, &user.id, &id, c.same, proxies.as_deref(), true).await?))
+    Ok(Json(add_deck_as(&st.pool, &user.id, &id, &Ask { same: c.same, proxies: proxies.as_deref(), exact: None }, true).await?))
 }
 
 async fn apply(State(st): State<AppState>, CurrentUser(user): CurrentUser, Path(id): Path<String>, Json(c): Json<Choice>) -> AppResult<Json<Preview>> {
     st.limits.imports.check_user(&user)?;
-    Ok(Json(add_deck_with_proxies(&st.pool, &user.id, &id, c.same, c.proxies.as_deref(), false).await?))
+    Ok(Json(add_deck_as(&st.pool, &user.id, &id, &Ask { same: c.same, proxies: c.proxies.as_deref(), exact: None }, false).await?))
 }
 
 /// The deck box, as it is or as it would be made.
@@ -200,29 +248,31 @@ struct DeckBox {
 /// Preview (`dry_run`) or make the deck's box hold its list. Everything is read and written in one
 /// transaction, so what's applied is what was planned.
 pub async fn add_deck(pool: &SqlitePool, owner: &str, deck_id: &str, same: SamePrinting, dry_run: bool) -> AppResult<Preview> {
-    add_deck_with_proxies(pool, owner, deck_id, same, None, dry_run).await
+    add_deck_as(pool, owner, deck_id, &Ask { same, ..Ask::default() }, dry_run).await
 }
 
-async fn add_deck_with_proxies(
-    pool: &SqlitePool,
-    owner: &str,
-    deck_id: &str,
-    same: SamePrinting,
-    proxies: Option<&[String]>,
-    dry_run: bool,
-) -> AppResult<Preview> {
+/// [`add_deck`] with the caller's proxy marks or exact copies.
+pub async fn add_deck_as(pool: &SqlitePool, owner: &str, deck_id: &str, ask: &Ask<'_>, dry_run: bool) -> AppResult<Preview> {
     // It reads the deck and the collection, then writes: immediate, so a commit landing in
     // between can't fail it. A preview only reads, and mustn't hold the write lock.
     let mut tx = if dry_run { pool.begin().await? } else { pool.begin_with("BEGIN IMMEDIATE").await? };
+    let done = add_deck_in(&mut tx, owner, deck_id, ask, dry_run).await?;
+    tx.commit().await?;
+    Ok(done)
+}
+
+/// [`add_deck_as`] inside the caller's transaction, which must be immediate unless it's a dry run.
+pub async fn add_deck_in(tx: &mut Transaction<'_, Sqlite>, owner: &str, deck_id: &str, ask: &Ask<'_>, dry_run: bool) -> AppResult<Preview> {
+    let Ask { same, proxies, exact } = *ask;
     let (deck_name, version_id, linked): (String, Option<String>, Option<String>) =
         sqlx::query_as("SELECT name, current_version_id, container_id FROM decks WHERE id = ? AND owner_id = ?")
             .bind(deck_id)
             .bind(owner)
-            .fetch_optional(&mut *tx)
+            .fetch_optional(&mut **tx)
             .await?
             .ok_or(AppError::NotFound("deck"))?;
     let Some(version) = version_id.clone() else { return Err(AppError::bad("the deck has no cards yet")) };
-    let cards: String = sqlx::query_scalar("SELECT cards FROM deck_versions WHERE id = ?").bind(&version).fetch_one(&mut *tx).await?;
+    let cards: String = sqlx::query_scalar("SELECT cards FROM deck_versions WHERE id = ?").bind(&version).fetch_one(&mut **tx).await?;
     let cards: Vec<DeckCard> = serde_json::from_str(&cards).map_err(anyhow::Error::from)?;
     if let Some(proxies) = proxies {
         let allowed: HashSet<&str> = cards.iter().filter(|c| c.board != Board::Side).map(|c| c.oracle_id.as_str()).collect();
@@ -230,8 +280,11 @@ async fn add_deck_with_proxies(
             return Err(AppError::bad("proxy choices must name cards in this deck's commander or main list"));
         }
     }
-    let mut target = find_box(&mut tx, owner, deck_id, &deck_name, linked.as_deref()).await?;
-    let box_existed = target.id.is_some();
+    if let Some(exact) = exact {
+        same_cards(&merged(&cards), exact)?;
+    }
+    let mut target = find_box(tx, owner, deck_id, &deck_name, linked.as_deref()).await?;
+    let (box_existed, links) = (target.id.is_some(), target.link);
     if !dry_run {
         if target.id.is_none() {
             let id = new_id();
@@ -240,30 +293,30 @@ async fn add_deck_with_proxies(
                 .bind(owner)
                 .bind(&target.name)
                 .bind(now())
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
             target.id = Some(id);
         }
         if target.link {
-            sqlx::query("UPDATE decks SET container_id = ? WHERE id = ? AND owner_id = ?").bind(&target.id).bind(deck_id).bind(owner).execute(&mut *tx).await?;
+            sqlx::query("UPDATE decks SET container_id = ? WHERE id = ? AND owner_id = ?").bind(&target.id).bind(deck_id).bind(owner).execute(&mut **tx).await?;
         }
     }
     let prints: HashMap<String, DeckPrint> =
         sqlx::query_as::<_, DeckPrint>("SELECT oracle_id, set_code, collector_number, finish, proxy FROM deck_prints WHERE deck_id = ?")
             .bind(deck_id)
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut **tx)
             .await?
             .into_iter()
             .map(|p| (p.oracle_id.clone(), p))
             .collect();
-    let copies = owned_copies(&mut tx, owner).await?;
+    let copies = owned_copies(tx, owner).await?;
     let deck_boxes: HashSet<String> = sqlx::query_scalar(
         "SELECT id FROM containers WHERE owner_id = ?1 AND kind = 'deck'
          UNION SELECT container_id FROM decks WHERE owner_id = ?1 AND archived = 0 AND container_id IS NOT NULL
          UNION SELECT spares_container_id FROM decks WHERE owner_id = ?1 AND archived = 0 AND spares_container_id IS NOT NULL",
     )
     .bind(owner)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?
     .into_iter()
     .collect();
@@ -287,57 +340,85 @@ async fn add_deck_with_proxies(
         proxies: 0,
         no_printing: vec![],
         lines: vec![],
+        links,
+        other_printings: vec![],
         applied: false,
     };
     for card in merged(&cards) {
-        let in_box: i64 = copies
-            .iter()
-            .filter(|c| target.id.is_some() && c.container_id == target.id && c.oracle_id.as_deref() == Some(card.oracle_id.as_str()))
-            .map(|c| c.qty)
-            .sum();
+        let held = || copies.iter().filter(|c| target.id.is_some() && c.container_id == target.id && c.oracle_id.as_deref() == Some(card.oracle_id.as_str()));
+        let in_box: i64 = held().map(|c| c.qty).sum();
         preview.cards += card.qty;
         preview.in_box += in_box.min(card.qty);
         let missing = (card.qty - in_box).max(0);
-        if missing == 0 {
+        if missing == 0 && exact.is_none() {
             continue;
         }
         preview.missing += missing;
         let chosen = prints.get(&card.oracle_id);
         let proxy = proxies.map_or_else(|| chosen.is_some_and(|p| p.proxy), |ids| ids.contains(&card.oracle_id));
-        let printing = printing_for(&mut tx, &card.oracle_id, chosen).await?;
-        let elsewhere: Vec<Elsewhere> = match &printing {
-            Some(p) => copies
-                .iter()
-                .filter(|c| c.scryfall_id == p.scryfall_id && c.finish == p.finish && c.proxy == proxy)
-                .filter(|c| c.container_id.is_none() || (c.container_id != target.id && !c.container_id.as_ref().is_some_and(|id| deck_boxes.contains(id))))
-                .map(|c| Elsewhere { item_id: c.id.clone(), container_id: c.container_id.clone(), place: c.place(), qty: c.qty })
-                .collect(),
-            None => vec![],
-        };
-        let available: i64 = elsewhere.iter().map(|e| e.qty).sum();
-        let cover = missing.min(available);
-        let options = if printing.is_some() {
-            Options {
-                move_: Outcome { moved: cover, added: missing - cover, left_out: 0 },
-                add: Outcome { moved: 0, added: missing, left_out: 0 },
-                skip: Outcome { moved: 0, added: missing - cover, left_out: cover },
+        let wants = match exact {
+            None => vec![Want { printing: printing_for(tx, &card.oracle_id, chosen).await?, proxy, qty: card.qty, in_box, missing }],
+            Some(exact) => {
+                let mut wants = exact_wants(tx, exact, &card, chosen, proxy).await?;
+                // Short of a printing: what the list has of it and the box doesn't, until the box
+                // has as many copies of the card as the list.
+                let mut left = missing;
+                for w in &mut wants {
+                    w.in_box = held().filter(|c| w.printing.as_ref().is_some_and(|p| p.scryfall_id == c.scryfall_id && p.finish == c.finish) && w.proxy == c.proxy).map(|c| c.qty).sum();
+                    w.missing = (w.qty - w.in_box).clamp(0, left);
+                    left -= w.missing;
+                }
+                let as_named: i64 = wants.iter().map(|w| w.in_box.min(w.qty)).sum();
+                let other = in_box.min(card.qty) - as_named;
+                if other > 0 && wants.iter().all(|w| w.printing.is_some()) {
+                    preview.other_printings.push(format!("{other} {}", card.name));
+                }
+                wants.retain(|w| w.missing > 0);
+                wants
             }
-        } else {
-            preview.no_printing.push(card.name.clone());
-            let none = Outcome { moved: 0, added: 0, left_out: missing };
-            Options { move_: none, add: none, skip: none }
         };
-        let outcome = pick(&options, same);
-        preview.same_elsewhere += cover;
-        for (total, o) in [(&mut preview.options.move_, options.move_), (&mut preview.options.add, options.add), (&mut preview.options.skip, options.skip)] {
-            total.moved += o.moved;
-            total.added += o.added;
-            total.left_out += o.left_out;
+        for Want { printing, proxy, qty, in_box, missing } in wants {
+            let mut elsewhere: Vec<Elsewhere> = match &printing {
+                Some(p) => copies
+                    .iter()
+                    .filter(|c| c.scryfall_id == p.scryfall_id && c.finish == p.finish && c.proxy == proxy)
+                    .filter(|c| c.container_id.is_none() || (c.container_id != target.id && !c.container_id.as_ref().is_some_and(|id| deck_boxes.contains(id))))
+                    .map(|c| Elsewhere { item_id: c.id.clone(), container_id: c.container_id.clone(), place: c.place(), qty: c.qty, moves: 0 })
+                    .collect(),
+                None => vec![],
+            };
+            let available: i64 = elsewhere.iter().map(|e| e.qty).sum();
+            let cover = missing.min(available);
+            let options = if printing.is_some() {
+                Options {
+                    move_: Outcome { moved: cover, added: missing - cover, left_out: 0 },
+                    add: Outcome { moved: 0, added: missing, left_out: 0 },
+                    skip: Outcome { moved: 0, added: missing - cover, left_out: cover },
+                }
+            } else {
+                if !preview.no_printing.contains(&card.name) {
+                    preview.no_printing.push(card.name.clone());
+                }
+                let none = Outcome { moved: 0, added: 0, left_out: missing };
+                Options { move_: none, add: none, skip: none }
+            };
+            let outcome = pick(&options, same);
+            let mut to_move = outcome.moved;
+            for e in &mut elsewhere {
+                e.moves = to_move.min(e.qty);
+                to_move -= e.moves;
+            }
+            preview.same_elsewhere += cover;
+            for (total, o) in [(&mut preview.options.move_, options.move_), (&mut preview.options.add, options.add), (&mut preview.options.skip, options.skip)] {
+                total.moved += o.moved;
+                total.added += o.added;
+                total.left_out += o.left_out;
+            }
+            if proxy {
+                preview.proxies += outcome.added;
+            }
+            preview.lines.push(Line { oracle_id: card.oracle_id.clone(), name: card.name.clone(), qty, in_box, missing, printing, proxy, elsewhere, outcome });
         }
-        if proxy {
-            preview.proxies += outcome.added;
-        }
-        preview.lines.push(Line { oracle_id: card.oracle_id.clone(), name: card.name.clone(), qty: card.qty, in_box, missing, printing, proxy, elsewhere, outcome });
     }
     preview.outcome = pick(&preview.options, same);
     if let Some(box_id) = &target.id {
@@ -354,36 +435,27 @@ async fn add_deck_with_proxies(
     }
 
     let box_id = target.id.clone().expect("made above");
-    let stamp = op_stamp(&mut tx, owner).await?;
+    let stamp = op_stamp(tx, owner).await?;
     let mut ops = Vec::new();
     for line in &preview.lines {
         let Some(p) = &line.printing else { continue };
-        let mut to_move = line.outcome.moved;
-        for e in &line.elsewhere {
-            if to_move == 0 {
-                break;
-            }
-            let take = to_move.min(e.qty);
-            to_move -= take;
-            let source = copies.iter().find(|c| c.id == e.item_id).expect("listed from copies");
-            if take > 0 {
-                // Keep provenance in one update (splitting when partial; keeping row id when whole).
-                ops.push(OpKind::Update {
-                    item_id: source.id.clone(),
-                    condition: None,
-                    finish: None,
-                    lang: None,
-                    container_id: Some(Some(box_id.clone())),
-                    purchase_price: None,
-                    note: None,
-                    proxy: None,
-                    altered: None,
-                    signed: None,
-                    scryfall_id: None,
-                    split: (take < source.qty).then_some(take),
-                    for_ops: vec![],
-                });
-            }
+        for e in line.elsewhere.iter().filter(|e| e.moves > 0) {
+            // Keep provenance in one update (splitting when partial; keeping row id when whole).
+            ops.push(OpKind::Update {
+                item_id: e.item_id.clone(),
+                condition: None,
+                finish: None,
+                lang: None,
+                container_id: Some(Some(box_id.clone())),
+                purchase_price: None,
+                note: None,
+                proxy: None,
+                altered: None,
+                signed: None,
+                scryfall_id: None,
+                split: (e.moves < e.qty).then_some(e.moves),
+                for_ops: vec![],
+            });
         }
         if line.outcome.added > 0 {
             ops.push(OpKind::Add {
@@ -398,12 +470,78 @@ async fn add_deck_with_proxies(
     }
     for (n, op) in ops.into_iter().enumerate() {
         let op = Op { op_id: format!("deckbox:{deck_id}:{stamp}:{n}"), device_id: Some("deck-box".into()), op };
-        apply_op(&mut tx, owner, &op).await?;
+        apply_op(tx, owner, &op).await?;
     }
-    tx.commit().await?;
     preview.box_id = Some(box_id);
     preview.applied = preview.outcome.added + preview.outcome.moved > 0;
     Ok(preview)
+}
+
+/// Copies of one card in one printing that the box should hold.
+struct Want {
+    printing: Option<Printing>,
+    proxy: bool,
+    qty: i64,
+    in_box: i64,
+    missing: i64,
+}
+
+/// A card's exact copies as the printings they are. A printing Yama doesn't have, or a finish it
+/// doesn't come in, is refused: exact copies are never swapped for others.
+async fn exact_wants(tx: &mut Transaction<'_, Sqlite>, exact: &[ExactCopies], card: &DeckCard, chosen: Option<&DeckPrint>, proxy: bool) -> AppResult<Vec<Want>> {
+    let mut wants: Vec<Want> = Vec::new();
+    for e in exact.iter().filter(|e| e.oracle_id == card.oracle_id) {
+        let named = match (&e.set_code, chosen) {
+            (None, Some(p)) => DeckPrint { finish: e.finish.clone().unwrap_or_else(|| p.finish.clone()), ..p.clone() },
+            (set, _) => DeckPrint {
+                oracle_id: e.oracle_id.clone(),
+                set_code: set.clone().unwrap_or_default(),
+                collector_number: e.collector_number.clone(),
+                finish: e.finish.clone().unwrap_or_else(|| "nonfoil".into()),
+                proxy: e.proxy,
+            },
+        };
+        let printing = printing_for(tx, &e.oracle_id, Some(&named)).await?;
+        if let Some(p) = &printing {
+            if e.set_code.is_some() && p.from != "deck" {
+                return Err(AppError::bad(format!("Yama has no printing {} of {}.", e.said(), card.name)));
+            }
+            if e.finish.as_ref().is_some_and(|f| *f != p.finish) {
+                return Err(AppError::bad(format!("{} {} #{} doesn't come in {}.", card.name, p.set_code.to_uppercase(), p.collector_number, e.finish.as_deref().unwrap_or_default())));
+            }
+        }
+        let proxy = proxy || e.proxy;
+        let id = |p: &Option<Printing>| p.as_ref().map(|p| (p.scryfall_id.clone(), p.finish.clone()));
+        match wants.iter_mut().find(|w| w.proxy == proxy && id(&w.printing) == id(&printing)) {
+            Some(w) => w.qty += e.qty,
+            None => wants.push(Want { printing, proxy, qty: e.qty, in_box: 0, missing: 0 }),
+        }
+    }
+    Ok(wants)
+}
+
+/// Exact copies are the deck's: the same cards, each as many times as its commander and main deck.
+fn same_cards(list: &[DeckCard], exact: &[ExactCopies]) -> AppResult<()> {
+    let mut wrong = Vec::new();
+    for c in list {
+        let given: i64 = exact.iter().filter(|e| e.oracle_id == c.oracle_id).map(|e| e.qty).sum();
+        if given != c.qty {
+            wrong.push(format!("{} (the deck has {}, copies {given})", c.name, c.qty));
+        }
+    }
+    let mut extra: Vec<&str> = exact.iter().filter(|e| !list.iter().any(|c| c.oracle_id == e.oracle_id)).map(|e| e.name.as_str()).collect();
+    extra.dedup();
+    wrong.extend(extra.into_iter().map(|name| format!("{name} (not in the deck)")));
+    if wrong.is_empty() {
+        return Ok(());
+    }
+    let (count, more) = (wrong.len(), wrong.len().saturating_sub(20));
+    wrong.truncate(20);
+    Err(AppError::bad(format!(
+        "copies must be the deck's commander and main deck exactly, card for card; {count} differ: {}{}.",
+        wrong.join("; "),
+        if more > 0 { format!("; and {more} more") } else { String::new() }
+    )))
 }
 
 fn pick(o: &Options, same: SamePrinting) -> Outcome {
@@ -575,6 +713,16 @@ pub fn text(p: &Preview, dry_run: bool) -> String {
     } else {
         writeln!(out, "Added {}{proxies}, moved {moved}, left out {left}", new_copies(added))
     };
+    out.push_str(&lines_text(p));
+    let _ = writeln!(out, "{}", if dry_run { "Dry run: nothing changed." } else if p.applied { "Done." } else { "Nothing to do." });
+    out
+}
+
+/// What happens to each card the box is short of, a line each: added, moved and from where, or
+/// left out and why.
+pub(crate) fn lines_text(p: &Preview) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
     for l in &p.lines {
         let Some(pr) = &l.printing else { continue };
         let print = format!(
@@ -589,7 +737,7 @@ pub fn text(p: &Preview, dry_run: bool) -> String {
             let _ = writeln!(out, "  + {} {} ({print})", l.outcome.added, l.name);
         }
         if l.outcome.moved > 0 {
-            let from: Vec<&str> = l.elsewhere.iter().map(|e| e.place.as_str()).collect();
+            let from: Vec<String> = l.elsewhere.iter().filter(|e| e.moves > 0).map(|e| if e.moves == l.outcome.moved { e.place.clone() } else { format!("{} ({})", e.place, e.moves) }).collect();
             let _ = writeln!(out, "  > {} {} ({print}) from {}", l.outcome.moved, l.name, from.join(", "));
         }
         if l.outcome.left_out > 0 {
@@ -599,7 +747,6 @@ pub fn text(p: &Preview, dry_run: bool) -> String {
     if !p.no_printing.is_empty() {
         let _ = writeln!(out, "No printing in Yama's card data (left out): {}", p.no_printing.join(", "));
     }
-    let _ = writeln!(out, "{}", if dry_run { "Dry run: nothing changed." } else if p.applied { "Done." } else { "Nothing to do." });
     out
 }
 
