@@ -6,7 +6,7 @@ files:
   - web/src/scanner/
   - web/src/pages/RecentScans.tsx
   - web/src/pages/scanClose.ts
-looked: 2026-12-27 78f4c73cf357 laptop, mobile; a stand-in account and a made-up camera in Chromium
+looked: 2026-12-27 1a9f617a105d laptop, mobile; a stand-in account and a made-up camera in Chromium
 worked: never
 ---
 

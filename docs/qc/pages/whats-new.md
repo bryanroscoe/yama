@@ -5,7 +5,7 @@ routes:
 files:
   - web/src/pages/WhatsNew.tsx
   - web/src/whatsNew.ts
-looked: 2026-12-27 871eb47a1716 laptop and phone, first screen
+looked: 2026-12-27 cd8443507812 laptop, mobile
 worked: never
 ---
 
