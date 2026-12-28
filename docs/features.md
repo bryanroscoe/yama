@@ -176,8 +176,8 @@ account when it is deleted.
 
 ### The design page
 
-Admin, Design (`/admin/design`) draws every token and general component with the app's own code, in
-each of its looks. A new component is added there with the feature that needs it, and it is where a
+Admin, Design (`/admin/design`) draws the colors, type, spacing, corners and every general component with
+the app's own code. A new component is added there with the feature that needs it, and it is where a
 change to a shared one is checked ([qc/README.md](qc/README.md)).
 
 ### What's new

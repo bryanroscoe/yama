@@ -26,3 +26,7 @@ Your page: the way to sharing, settings, assistants, what's new, help and the ad
 ## Look for
 
 - The build line at the foot is right for the web and for the app.
+
+## Open
+
+- Connect your assistant opens a list cut off at its right side, on Plans as well (phone, 27 Dec 2026).

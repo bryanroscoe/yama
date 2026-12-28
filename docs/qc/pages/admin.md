@@ -25,3 +25,7 @@ Running Yama: people, usage, the server, reports. Admins only, and the server re
 ## Look for
 
 - Its screenshots hold other people's names and emails: never attach them anywhere.
+
+## Open
+
+- The section tabs run off the right edge with nothing to say Scan photos, Moderation and Design are there (phone, 27 Dec 2026).

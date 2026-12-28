@@ -25,6 +25,10 @@ One project: its cards, the sheet and the layout, down to the PDF and the cut fi
 - Every option that suits nearly everyone says Recommended, and only one per choice.
 - Card rows keep their height while a long list scrolls (they once squashed: conventions.test.ts, "scrolling CSS grids").
 
+## Open
+
+- The project's name is cut, with no way to see all of it (phone, 27 Dec 2026).
+
 ## Leave alone
 
 - `middle-dot` `pp-pdf-text`: the project's name, as typed, on the sheet.

@@ -43,14 +43,15 @@ A feature that needs a new color, size, component or rule adds it here (or in [s
 
 - `--paper-faint` is retired for text, because it fails 4.5:1. Use `--dim` for text and `--line` for decoration.
 - The mana fills in `packages/core/src/mana.ts` stay as they are, for pips, identity dots and curve bars.
-- Text on top of art is white (`#fff`), or `#d5d7db` for secondary lines.
-- Status tints: `rgb(143 211 168 / 0.14)` behind `--good` text for legality pills.
+- Text on top of art is white (`--on-art`), or `--on-art-dim` for secondary lines. Small text there sits on `--art-chip`; big text has `--art-shadow`.
+- Status tints: `--good-tint`, `--warn-tint` and `--bad-tint`, behind text of the same status.
+- Old names kept as aliases, not for new code: `--felt`, `--felt-2`, `--felt-3`, `--paper`, `--paper-dim`, `--paper-faint`, `--text-dim`, `--accent`, and `--radius` for `--r-input`.
 
 ## Type
 
-- Display: **Big Shoulders** (the Google family with an optical-size axis; `@fontsource/big-shoulders-display` is the same design) at weights 500, 700 and 800. Use it for page titles, big numbers (life, prices, win rates), names on art, and section headings.
-- Body: **Atkinson Hyperlegible Next** at 400 and 700, for everything else. Use tabular figures for numbers in tables.
-- Mono: **Atkinson Hyperlegible Mono**, only for the search box.
+- Display (`--display`): **Big Shoulders** (the Google family with an optical-size axis; `@fontsource/big-shoulders-display` is the same design) at weights 500, 700 and 800. Use it for page titles, big numbers (life, prices, win rates), names on art, and section headings.
+- Body (`--body`): **Atkinson Hyperlegible Next** at 400 and 700, for everything else. Use tabular figures for numbers in tables.
+- Mono (`--mono`): **Atkinson Hyperlegible Mono**, only for the search box.
 - Sizes:
 
   | Use | Phone | Laptop |
@@ -80,17 +81,18 @@ A feature that needs a new color, size, component or rule adds it here (or in [s
 
   | Element | Radius |
   |---|---|
-  | Inputs | 10–12 px |
-  | Nav items | 12 px |
-  | Lists and small cards | 14–16 px |
-  | Panels and art tiles | 18–24 px |
-  | Sheets | 24–26 px, top corners only |
-  | Primary button, chips, segmented controls, status pills | 999 px (pills) |
-  | Secondary buttons and menus | 10 px on a laptop; pills on phones |
-  | Card images | 4.75% / 3.4% |
+  | Inputs | 12 px, `--r-input` |
+  | Nav items | 12 px, `--r-nav` |
+  | Lists and small cards | 16 px, `--r-list` |
+  | Panels and art tiles | 20 px, `--r-panel` |
+  | Sheets | 24 px, top corners only, `--r-sheet` |
+  | Primary button, chips, segmented controls, status pills | 999 px (pills), `--r-pill` |
+  | Secondary buttons and menus | 10 px on a laptop; pills on phones, `--r-button` |
+  | Small art tiles | 10 px, `--r-tile` |
+  | Card images | 4.75% / 3.4%, `--card-radius` |
   | Battlefield tiles | 8–12 px |
 
-- **Spacing:** gaps of 8 / 12 / 16 / 24 / 32 px. Page padding is 16 px on phones and clamp(20px, 4vw, 56px) on laptops. Content max-width is 1120 px.
+- **Spacing:** gaps of 8 / 12 / 16 / 24 / 32 px (`--s-1`, `--s-2`, `--s-3`, `--s-4`, `--s-5`; `--gap` is the usual 16). Page padding (`--page-pad`) is 16 px on phones and clamp(20px, 4vw, 56px) on laptops. Content max-width (`--content-w`) is 1120 px. The phone's bottom tabs are `--nav-h` tall and the laptop's rail `--rail-w` wide.
 - **Breakpoints:** layouts change at three widths and nowhere else: under 600 px is a phone
   (`max-width: 599px`), 600 to 899 px a tablet, from 900 px a laptop (`min-width: 900px`: the
   rail replaces the tab bar), and from 1200 px there is room for another column
@@ -99,10 +101,10 @@ A feature that needs a new color, size, component or rule adds it here (or in [s
 - **Layers:** what sits over the page takes a named layer, lowest first: `--z-switch`,
   `--z-page-over`, `--z-bar` (tab bar, sticky tabs), `--z-status`, `--z-popover`, `--z-scrim`,
   `--z-sheet` (a dialog), `--z-overlay`, `--z-layer` (full-screen layers, menus opened from a
-  dialog), `--z-banner`, `--z-frame`, `--z-picker`, `--z-question` (confirm and unsaved
+  dialog), `--z-banner`, `--z-frame`, `--z-picker`, `--z-report` (the bug report), `--z-question` (confirm and unsaved
   prompts) and `--z-preview` (the card preview that follows the pointer). Inside one component,
   a small number (-2 to 6) orders its own parts.
-- **Touch targets:** at least 44 px on phones and touch screens; primary buttons 48–56 px there. On a laptop controls are 36 px, the primary 40 px (see Density, actions and page structure).
+- **Touch targets:** at least 44 px on phones and touch screens; primary buttons 48–56 px there (`--target`, `--target-primary`, and `--target-compact` for row actions). On a laptop controls are 36 px, the primary 40 px (see Density, actions and page structure).
 - **Chevrons:** single-select controls reserve 44 px at the end, with a 16 px arrow inset
   14 px from the edge. Disclosures leave 12 px between their chevron and label. Keep their
   full target in the layout; negative margins must not overlap adjacent controls.

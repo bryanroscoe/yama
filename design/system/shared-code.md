@@ -2,7 +2,7 @@
 
 What the web app has one of, so a page doesn't grow its own. `web/src/conventions.test.ts` fails
 when a page goes round one of these. Every component is
-listed in [components.md](components.md) and drawn at Admin, Design; add a section here for one that
+listed in [components.md](components.md), the general ones are drawn at Admin, Design; add a section here for one that
 needs explaining.
 
 ## Formatting: `@yama/core` (`packages/core/src/format.ts`)

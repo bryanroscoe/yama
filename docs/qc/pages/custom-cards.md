@@ -29,3 +29,4 @@ Making a card of your own to print.
 ## Open
 
 - The empty page says New custom card and Import pack twice (27 Dec 2026).
+- The ? and the bug button wrap to lines of their own under the title (phone, 27 Dec 2026).

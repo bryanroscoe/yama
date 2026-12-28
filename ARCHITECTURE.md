@@ -5138,6 +5138,6 @@ that will get updated as features are added." The method is [docs/qc/README.md](
 - **The design is drawn by the app.** `/admin/design` renders the real components, so it can't fall
   behind them as a picture or a canvas does. Tests hold the component list, that page and
   `tokens.json` to the code.
-- **Drift only goes down.** 52 stylesheets hold 470 spacing values, 235 corners and 171 colors off the
-  scales. Rewriting them at once would risk every page, so each file's count is a ceiling
+- **Drift only goes down.** 57 stylesheets hold 712 spacing values, 235 corners and 170 solid colors off the
+  scales. (Washes and shadows, which have an opacity, and spacing in em aren't counted.) Rewriting them at once would risk every page, so each file's count is a ceiling
   (`design/system/drift.json`) that is lowered as pages are touched.

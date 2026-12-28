@@ -46,3 +46,5 @@ Everything the plans still need: buy, print, pick up from a store, and swap in.
 
 - The trip page's store rows on a phone (#61).
 - Store trip shows a failed stock read as its raw address and HTTP code (27 Dec 2026).
+- The printing page's title breaks inside the word MakePlayingCards (phone, 27 Dec 2026).
+- Get the cards' deck filter fills a screen before the first card (phone, 27 Dec 2026).

@@ -34,8 +34,10 @@ A set of swaps for a deck, usually made by an assistant: what changes, why, and 
 ## Open
 
 - An old note's text is one unbroken paragraph, screens long when it lists cards (27 Dec 2026).
+- A build's header prints the artist's credit over the commander's name (phone, 27 Dec 2026).
+- A build's note links are 28 px tall (phone, 27 Dec 2026).
 
 ## Leave alone
 
 - `middle-dot` `plans-list-main`: note names people and assistants typed.
-- `middle-dot` `Bracket `: build names inside saved notes.
+- `middle-dot` `note-`: build names inside saved notes.

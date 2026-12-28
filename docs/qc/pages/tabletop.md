@@ -28,3 +28,4 @@ A room for playing real cards over webcams, or a deck from Yama. No account need
 ## Open
 
 - Hints under the deck and room fields, and dashes in them, against the no micro copy rule (27 Dec 2026).
+- The game type and deck switches run past their box, cut mid-word (Limited, Paste) (phone, 27 Dec 2026).

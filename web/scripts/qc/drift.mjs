@@ -12,6 +12,9 @@ export const KINDS = { spacing: "spacing off the scale", corners: "corners witho
  *  track's) and the large ones between regions, as `npm run polish` measures (SPACING_SCALE there). */
 const SCALE = new Set([0, 1, 2, 3, 4, 6, 8, 12, 16, 20, 24, 32, 40, 48, 56, 64]);
 
+/** A solid color written out: #hex, rgb(1 2 3), hsl(…) without an opacity, or a common name. */
+const COLOR = /#[0-9a-f]{3,8}\b|\b(?:rgb|hsl)a?\((?![^)]*(?:\/|,[^,)]*,[^,)]*,))[^)]*\)|(?<![\w-])(?:white|black|gray|grey|red|green|blue|orange|yellow|gold|silver)(?![\w-])/gi;
+
 /** Each value off the scales in a stylesheet, as {kind, line, text}. */
 export function offScale(css) {
   // Comments blanked, line breaks kept, so a line number is the file's own.
@@ -23,7 +26,7 @@ export function offScale(css) {
     // A custom property is where a value gets its name.
     if (prop.startsWith("--")) continue;
     if (/^(padding|margin|gap|row-gap|column-gap)(-|$)/.test(prop)) {
-      const off = [...value.matchAll(/(?<![\w.])(\d*\.?\d+)px\b/g)].filter((v) => Number(v[1]) < 64 && !SCALE.has(Number(v[1])));
+      const off = [...value.matchAll(/(?<![\w.])(\d*\.?\d+)(px|rem)\b/g)].map((v) => Number(v[1]) * (v[2] === "rem" ? 16 : 1)).filter((v) => v < 64 && !SCALE.has(v));
       off.forEach(() => add("spacing", m.index, all));
     }
     // 4 px and under is a bar or a check mark's own shape.
@@ -31,7 +34,8 @@ export function offScale(css) {
       const off = [...value.matchAll(/(?<![\w.])(\d*\.?\d+)(px|rem)\b/g)].filter((v) => Number(v[1]) * (v[2] === "rem" ? 16 : 1) > 4);
       if (off.length) add("corners", m.index, all);
     }
-    [...value.matchAll(/#[0-9a-f]{3,8}\b/gi)].forEach(() => add("colors", m.index, all));
+    // A mask's color is never seen, and one with an opacity is a wash or a shadow over something.
+    if (!prop.includes("mask")) [...value.replace(/url\([^)]*\)/g, "").matchAll(COLOR)].forEach(() => add("colors", m.index, all));
   }
   return found;
 }

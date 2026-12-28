@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { allowed, drift, offScale, tooMuch } from "./drift.mjs";
-import { REPO, allRoutes, fingerprint, loadPages, newFindings, pageFiles, pageFinder, parsePage, record, whyDue } from "./pages.mjs";
+import { REPO, allRoutes, fingerprint, loadPages, newFindings, pageChanges, pageFiles, pageFinder, parsePage, record, whyDue } from "./pages.mjs";
 
 const read = (path) => readFileSync(join(REPO, path), "utf8");
 const under = (dir) => readdirSync(join(REPO, dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? under(`${dir}/${e.name}`) : [`${dir}/${e.name}`]));
@@ -36,6 +36,13 @@ describe("every page has its file in docs/qc/pages", () => {
     expect(app.filter((f) => !owned.has(f) && !none.has(f))).toEqual([]);
   });
 
+  it("the design page is due when any general piece changes, whoever else names it", () => {
+    const files = pageFiles(pages);
+    const inventory = read("design/system/components.md");
+    const general = inventory.slice(inventory.indexOf("\n## General pieces"), inventory.indexOf("\n## Pieces for one job"));
+    expect([...general.matchAll(/`([\w-]+\.tsx)`/g)].map((m) => `web/src/components/${m[1]}`).filter((f) => !files.design.includes(f))).toEqual([]);
+  });
+
   it("each says what the page is for and how to tell it works", () => {
     expect(pages.filter((p) => !p.title || !/^\n?\S/.test(p.body) || !/^## Works\n\n- /m.test(p.body)).map((p) => p.name)).toEqual([]);
   });
@@ -51,6 +58,10 @@ describe("the design is written down as it is built", () => {
     const listed = new Set([...inventory.matchAll(/`([\w-]+\.tsx)`/g)].map((m) => m[1]));
     expect(files.filter((f) => !listed.has(f))).toEqual([]);
     expect([...listed].filter((f) => !files.includes(f) && f !== "DesignPage.tsx")).toEqual([]);
+    // Each component a file exports is named in that file's row.
+    const row = (f) => inventory.split("\n").filter((l) => l.startsWith("|") && l.includes(`\`${f}\``)).join(" ");
+    const exported = (f) => [...read(`web/src/components/${f}`).matchAll(/export (?:function|const|class) ([A-Z]\w*[a-z]\w*)/g)].map((m) => m[1]);
+    expect(files.filter((f) => f !== "icons.tsx").flatMap((f) => exported(f).filter((n) => !new RegExp(`\\b${n}\\b`).test(row(f))).map((n) => `${f}: ${n}`))).toEqual([]);
   });
 
   it("the design page draws every general piece", () => {
@@ -58,7 +69,7 @@ describe("the design is written down as it is built", () => {
     const general = inventory.slice(inventory.indexOf("\n## General pieces"), inventory.indexOf("\n## Pieces for one job"));
     const names = general.split("\n").filter((l) => l.startsWith("| `")).flatMap((l) => [...(l.split("|")[1] ?? "").matchAll(/`(\w+)`/g)].map((m) => m[1]));
     expect(names.length).toBeGreaterThan(20);
-    expect(names.filter((n) => !page.includes(`<${n}`) && !page.includes(`${n}({`))).toEqual([]);
+    expect(names.filter((n) => !new RegExp(`<${n}\\b|\\b${n}\\(\\{`).test(page))).toEqual([]);
   });
 
   it("design/tokens.md and tokens.json give the colors and type steps the stylesheet has", () => {
@@ -67,10 +78,15 @@ describe("the design is written down as it is built", () => {
     const colors = [...spec.slice(0, spec.indexOf("\n}")).matchAll(/^\s*--([\w-]+):\s*(#[0-9a-f]+);/gm)];
     expect(colors.length).toBeGreaterThan(10);
     expect(colors.filter((m) => css.get(m[1]) !== m[2]).map((m) => `--${m[1]}: ${m[2]} there, ${css.get(m[1])} in styles.css`)).toEqual([]);
-    const mirror = JSON.parse(read("design/system/tokens.json")).color.tokens.filter((t) => /^#/.test(t.value) && css.has(t.name));
+    const system = JSON.parse(read("design/system/tokens.json"));
+    const mirror = [system.color, system.spacing, system.radius].flatMap((g) => g.tokens).filter((t) => /^(#[0-9a-f]+|\d+px)$/.test(css.get(t.name) ?? ""));
+    expect(mirror.length).toBeGreaterThan(20);
     expect(mirror.filter((t) => css.get(t.name) !== t.value).map((t) => t.name)).toEqual([]);
+    // A new token in styles.css is named in tokens.md, where it says what it's for.
+    expect([...css.keys()].filter((name) => !name.startsWith("t-") && !new RegExp(`--${name}(?![\\w-])`).test(spec))).toEqual([]);
     const cells = (start) => spec.split("\n").find((l) => l.trim().startsWith(start)).split("|").slice(2, -1).map((c) => c.trim().replace(/`/g, ""));
     const steps = cells("| `--t-…` |").map((name, i) => [name, Number(cells("| px |")[i])]);
+    expect([...css.keys()].filter((name) => name.startsWith("t-") && !steps.some(([s]) => `t-${s}` === name) && !spec.includes(`\`--${name}\``))).toEqual([]);
     expect(steps.filter(([name, px]) => parseFloat(css.get(`t-${name}`) ?? "") * 16 !== px)).toEqual([]);
   });
 
@@ -149,6 +165,20 @@ describe("a page's code", () => {
     expect(pageFiles(pages, root)).toEqual({ all: ["web/a/One.tsx"], two: ["web/a/Two.tsx"] });
   });
 
+  it("has the stylesheets its components load, whoever names them", () => {
+    make({ "web/src/a/One.tsx": 'import "../b/b.css";\nimport "../styles.css";', "web/src/b/b.css": "" });
+    const pages = [{ name: "one", files: ["web/src/a/"] }, { name: "two", files: ["web/src/b/b.css"] }];
+    expect(pageFiles(pages, root)).toEqual({ one: ["web/src/a/One.tsx", "web/src/b/b.css"], two: ["web/src/b/b.css"] });
+    expect(pageChanges(pages, ["web/src/b/b.css"], root)).toEqual({ one: ["web/src/b/b.css"], two: ["web/src/b/b.css"] });
+  });
+
+  it("counts a deleted file as a change, and never the machine's own files", () => {
+    make({ "web/a/One.tsx": "1", "web/a/.DS_Store": "x" });
+    const pages = [{ name: "all", files: ["web/a/"] }, { name: "two", files: ["web/a/Two.tsx"] }];
+    expect(pageFiles(pages, root).all).toEqual(["web/a/One.tsx"]);
+    expect(pageChanges(pages, ["web/a/Two.tsx", "web/a/Gone.tsx", "web/a/Gone.test.tsx", "web/b/x.ts"], root)).toEqual({ all: ["web/a/Gone.tsx"], two: ["web/a/Two.tsx"] });
+  });
+
   it("has a new fingerprint when a file changes or goes, and records it once checked", () => {
     make({ "web/a/One.tsx": "1", "docs/qc/pages/decks.md": PAGE });
     const before = fingerprint(["web/a/One.tsx"], root);
@@ -159,6 +189,7 @@ describe("a page's code", () => {
     const p = parsePage("decks", readFileSync(join(root, "docs/qc/pages/decks.md"), "utf8"));
     expect(p.worked).toEqual({ date: "2026-12-27", print: before, note: "local, $& kept" });
     expect(p.looked.date).toBe("2026-12-01");
+    expect(() => record("decks", "worked", before, "laptop\nmobile", root)).toThrow(/one line/);
   });
 });
 
@@ -181,7 +212,7 @@ describe("a polish run's findings", () => {
     const run = { pages: ["/decks", "/a", "/b"].map((u, i) => at(u, [find("footer", { message: `${i}px from "${u}"` })])) };
     const { shared, own } = newFindings(run, pages);
     expect(shared).toHaveLength(1);
-    expect(shared[0].at.map((a) => a.url)).toEqual(["/decks", "/a", "/b"]);
+    expect(shared[0].urls).toEqual(["/decks", "/a", "/b"]);
     expect(own).toEqual({});
   });
 
@@ -192,8 +223,22 @@ describe("a polish run's findings", () => {
   });
 
   it("finds an address's page by its route, the most exact one first", () => {
-    const pageAt = pageFinder([{ name: "deck", routes: ["/decks/:id", "/r/:token/:deck"] }, { name: "add", routes: ["/decks/import"] }, { name: "home", routes: ["/"] }]);
-    expect(["/decks/import?shared=1", "/decks/ab-1", "/decks/:id", "/r/x/y", "/", "/decks/ab-1/old", "/gone"].map((a) => pageAt(a)?.name)).toEqual(["add", "deck", "deck", "deck", "home", "deck", undefined]);
+    const pageAt = pageFinder([{ name: "deck", routes: ["/decks/:id", "/decks/:id/:tab", "/r/:token/:deck"] }, { name: "notes", routes: ["/decks/research"] }, { name: "add", routes: ["/decks/import"] }, { name: "home", routes: ["/"] }]);
+    expect(["/decks/import?shared=1", "/decks/ab-1", "/decks/:id", "/r/x/y", "/", "/decks/ab-1/stats/old", "/decks/research/x", "/gone"].map((a) => pageAt(a)?.name)).toEqual(["add", "deck", "deck", "deck", "home", "deck", "notes", undefined]);
+  });
+
+  it("keeps a whole page's fault, and each fault of one page, apart", () => {
+    const wide = ["/decks", "/a", "/b"].map((u) => at(u, [find("", { kind: "page-overflow-x", message: "The page is 391px wide" })]));
+    expect(newFindings({ pages: wide }, pages).shared).toEqual([]);
+    const two = newFindings({ pages: [at("/decks", [find("button.small", { message: 'On "Save"' }), find("button.small", { message: 'On "Price"' })])] }, pages);
+    expect(two.own.decks.map((f) => f.message)).toEqual(['On "Save"', 'On "Price"']);
+  });
+
+  it("says which pages didn't draw", () => {
+    const run = { pages: [{ ...at("/decks", []), views: { mobile: { errors: ["blank page", "console: x"] } } }] };
+    expect(newFindings(run, pages).broken).toEqual([{ url: "/decks", viewport: "mobile", message: "blank page" }]);
+    const down = { pages: [{ ...at("/decks", [find("h3.cf-error")]), views: { mobile: { errors: ["502 https://yama.ing/decks", "502 https://yama.ing/api/decks"] } } }] };
+    expect(newFindings(down, pages)).toMatchObject({ own: {}, broken: [{ url: "/decks", viewport: "mobile", message: "502 https://yama.ing/decks" }] });
   });
 
   it("counts an address once when two shots of it found the same thing", () => {
@@ -214,6 +259,11 @@ describe("values off the scales", () => {
 
   it("aren't tokens, steps, small marks or a token's own definition", () => {
     expect(offScale(".a { --x: #fff; margin: 0 -8px; gap: var(--s-1); border-radius: var(--r-list); border-radius: 50%; border-top-left-radius: 3px; width: 10px; scroll-margin-top: 10px }")).toEqual([]);
+  });
+
+  it("count rem as px and any way to write a solid color, but not a wash or a mask", () => {
+    expect(offScale(".a{gap:.5rem;padding:.7rem;color:rgb(1 2 3);background:white}").map((f) => f.kind)).toEqual(["spacing", "colors", "colors"]);
+    expect(offScale(".a{background:rgb(1 2 3 / .5);box-shadow:0 1px rgba(0,0,0,.4);mask-image:linear-gradient(#000,transparent);color:var(--white);background:url(a.svg#fff)}")).toEqual([]);
   });
 
   it("only go down, a new stylesheet starting at none", () => {

@@ -50,3 +50,4 @@ One deck: Cards, Stats, Plan and History under its art. The page people open mos
 ## Open
 
 - The status pill in the header touches the deck's name (27 Dec 2026).
+- The numbers, five buttons and Save a copy fill the first screen and more before the first card, and the value's note runs to six small lines (phone, 27 Dec 2026).

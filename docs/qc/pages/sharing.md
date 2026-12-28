@@ -16,7 +16,7 @@ What of yours others can see, in one place, with the links.
 
 ## Works
 
-- A taken or refused handle says so beside the field as it's typed.
+- A handle of the wrong shape says so as it's typed; a taken or refused one says so on Save, beside the field.
 - Turn a switch off and its public link stops working signed out.
 
 ## Look for

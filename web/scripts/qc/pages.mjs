@@ -79,22 +79,41 @@ function filesUnder(root, path) {
   const full = join(root, path);
   if (!existsSync(full)) return [];
   if (!statSync(full).isDirectory()) return [path];
-  return readdirSync(full, { withFileTypes: true }).flatMap((e) => filesUnder(root, `${path.replace(/\/$/, "")}/${e.name}`));
+  // Not .DS_Store and the like: they are this machine's, and would make its fingerprints its own.
+  return readdirSync(full, { withFileTypes: true }).filter((e) => !e.name.startsWith(".")).flatMap((e) => filesUnder(root, `${path.replace(/\/$/, "")}/${e.name}`));
+}
+
+/** The stylesheets a component loads, less the two that are on every page (the frame's). */
+function stylesOf(root, file) {
+  if (!file.endsWith(".tsx") || !existsSync(join(root, file))) return [];
+  return [...readFileSync(join(root, file), "utf8").matchAll(/^import "(\.[^"]+\.css)";/gm)]
+    .map((m) => join(dirname(file), m[1]))
+    .filter((css) => css.startsWith("web/src/") && !/^web\/src\/(styles|controls)\.css$/.test(css));
 }
 
 /**
  * The files each page is made of, tests and fixtures left out, as {page name: [path]}. A folder
  * (`web/src/print/`) means everything in it that no other page names outright, so a page can take
- * one file out of a folder without the folder's page going due with it.
+ * one file out of a folder without the folder's page going due with it. A stylesheet belongs to
+ * every page with a component that loads it, whoever names it.
  */
 export function pageFiles(pages, root = REPO) {
   const named = new Set(pages.flatMap((p) => p.files.filter((f) => !f.endsWith("/"))));
   return Object.fromEntries(
     pages.map((p) => {
       const own = p.files.flatMap((f) => (f.endsWith("/") ? filesUnder(root, f).filter((x) => !named.has(x)) : [f]));
-      return [p.name, [...new Set(own)].filter((f) => !TEST_FILE.test(f)).sort()];
+      const code = own.filter((f) => !TEST_FILE.test(f));
+      return [p.name, [...new Set([...code, ...code.flatMap((f) => stylesOf(root, f))])].sort()];
     }),
   );
+}
+
+/** The paths among `paths` that are each page's, whether or not the file is still there. */
+export function pageChanges(pages, paths, root = REPO) {
+  const files = pageFiles(pages, root);
+  const named = new Set(pages.flatMap((p) => p.files.filter((f) => !f.endsWith("/"))));
+  const code = [...paths].filter((f) => !TEST_FILE.test(f));
+  return Object.fromEntries(pages.map((p) => [p.name, code.filter((f) => files[p.name].includes(f) || p.files.includes(f) || (!named.has(f) && p.files.some((d) => d.endsWith("/") && f.startsWith(d))))]));
 }
 
 /**
@@ -132,6 +151,7 @@ export function status(pages, root = REPO, today = localDay()) {
 
 /** Writes a check into a page file. */
 export function record(name, field, print, note, root = REPO, today = localDay()) {
+  if (/[\r\n]/.test(note)) throw new Error("A note is one line");
   const path = join(root, PAGES_DIR, `${name}.md`);
   const text = readFileSync(path, "utf8");
   const line = `${field}: ${today} ${print}${note ? ` ${note}` : ""}`;
@@ -147,56 +167,81 @@ export function allRoutes(root = REPO) {
   return [...new Set([...routesFromApp(readFileSync(join(root, "web/src/App.tsx"), "utf8")), ...SERVER_ROUTES])];
 }
 
-/** Which page an address belongs to: "/decks/:id" itself, any address it matches, the most exact
- *  first, or else the page it sits under (an old address that redirects). */
+/**
+ * Which page an address belongs to: "/decks/:id" itself, or any address it matches or sits over
+ * (an old address that redirects). The route with the most words of its own wins, so
+ * /decks/research/x is under /decks/research and not /decks/:id/:tab.
+ */
 export function pageFinder(pages) {
-  const known = pages
-    .flatMap((page) => page.routes.map((route) => ({ page, route, at: new RegExp(`^${route.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/:\w+/g, "[^/]+").replace(/\*/g, ".*")}/?$`) })))
-    .sort((a, b) => a.route.split(/[:*]/).length - b.route.split(/[:*]/).length || b.route.length - a.route.length);
+  const known = pages.flatMap((page) =>
+    page.routes.map((route) => {
+      const parts = route.split("/").filter(Boolean);
+      return { page, route, parts, words: parts.filter((p) => !p.startsWith(":")).length };
+    }),
+  );
   return (address) => {
-    for (let path = address?.split("?")[0].replace(/(.)\/$/, "$1"); path; path = path.slice(0, path.lastIndexOf("/"))) {
-      const found = known.find((k) => k.route === path) ?? known.find((k) => k.at.test(path));
-      if (found) return found.page;
-    }
-    return null;
+    if (!address) return null;
+    const path = address.split("?")[0].replace(/(.)\/$/, "$1");
+    const parts = path.split("/").filter(Boolean);
+    const fits = known.filter(
+      (k) => k.route === path || (k.parts.length <= parts.length && (k.words > 0 || !parts.length) && k.parts.every((p, i) => p.startsWith(":") || p === parts[i])),
+    );
+    const rank = (k) => [Number(k.route === path), k.words, k.parts.length];
+    fits.sort((a, b) => rank(b).map((n, i) => n - rank(a)[i]).find((d) => d) ?? 0);
+    return fits[0]?.page ?? null;
   };
 }
 
 /**
  * What a polish run found, less what the page files say to leave alone. The same thing on three
  * or more pages is one finding of a shared piece, listed first: fixing it once clears them all.
+ * `broken` is the pages that drew nothing, where nothing else was found because nothing was there.
  */
 export function newFindings(report, pages) {
   const pageAt = pageFinder(pages);
   // The frame's and the design page's exceptions hold everywhere: their pieces are on every page.
   const everywhere = pages.filter((p) => p.name === "frame" || p.name === "design").flatMap((p) => p.leaveAlone);
-  const spread = new Map();
+  const alike = new Map();
+  const broken = [];
   let left = 0;
   for (const shot of report.pages) {
+    const blank = new Set();
+    for (const [viewport, view] of Object.entries(shot.views ?? {}))
+      for (const e of new Set(view.errors)) {
+        // The page's own address answering 5xx is an error page (a deploy, say), not Yama's.
+        const address = /^5\d\d (https?:\S+)$/.exec(e)?.[1];
+        const down = !!address && address.slice(new URL(address).origin.length) === shot.url;
+        if (down) blank.add(viewport);
+        if (down || /^(blank page|no route|visit failed|page error)/.test(e)) broken.push({ url: shot.url, viewport, message: e.split("\n")[0] });
+      }
     const page = pageAt(shot.pattern ?? shot.url) ?? pageAt(shot.url);
     const allowed = [...everywhere, ...(page?.leaveAlone ?? [])];
     for (const f of shot.findings) {
-      if (f.severity === "info") continue;
+      if (f.severity === "info" || (blank.size && f.viewports.every((v) => blank.has(v)))) continue;
       if (allowed.some((a) => a.kind === f.kind && `${f.selector} ${f.message}`.includes(a.match))) {
         left++;
         continue;
       }
       // Numbers, quoted words, a color and which one is selected differ from page to page; the
-      // element and the fault don't. An element with a class is that piece wherever it sits.
-      const selector = f.selector.replace(/\.(active|selected|current|open|on|color-[WUBRGC])(?![\w-])/g, "");
+      // element and the fault don't. An element with a class is that piece wherever it sits. A
+      // finding of the whole page has no element, so it is only ever that page's.
+      const selector = (f.selector ?? "").replace(/\.(active|selected|current|open|on|color-[WUBRGC])(?![\w-])/g, "");
       const last = selector.split(" > ").at(-1);
-      const key = `${f.kind}|${last.includes(".") ? last : selector}|${f.message.replace(/"[^"]*"/g, '""').replace(/-?\d+(\.\d+)?/g, "#")}`;
-      const g = spread.get(key) ?? { ...f, viewports: new Set(), at: new Map() };
-      f.viewports.forEach((v) => g.viewports.add(v));
-      if (!g.at.has(shot.url)) g.at.set(shot.url, { page: page?.name ?? "(no page file)", url: shot.url, shot: f.shots[0] ?? "" });
-      spread.set(key, g);
+      const key = `${f.kind}|${!selector ? shot.url : last.includes(".") ? last : selector}|${f.message.replace(/"[^"]*"/g, '""').replace(/-?\d+(\.\d+)?/g, "#")}`;
+      if (!alike.has(key)) alike.set(key, []);
+      alike.get(key).push({ ...f, page: page?.name ?? "(no page file)", url: shot.url, shot: f.shots[0] ?? "" });
     }
   }
-  const all = [...spread.values()].map((g) => ({ ...g, viewports: [...g.viewports], at: [...g.at.values()] }));
-  const shared = all.filter((g) => g.at.length >= 3).sort((a, b) => b.at.length - a.at.length);
+  const shared = [];
   const own = {};
-  for (const g of all.filter((x) => x.at.length < 3)) for (const at of g.at) (own[at.page] ??= []).push({ ...g, ...at });
-  return { shared, own, left };
+  for (const found of alike.values()) {
+    const urls = [...new Set(found.map((f) => f.url))];
+    // `count` more than its pages means some page has it several times.
+    if (urls.length >= 3) shared.push({ ...found[0], viewports: [...new Set(found.flatMap((f) => f.viewports))], urls, count: found.length });
+    else for (const f of found) (own[f.page] ??= []).push(f);
+  }
+  shared.sort((a, b) => b.urls.length - a.urls.length);
+  return { shared, own, left, broken };
 }
 
 export const rel = (path) => relative(REPO, path);

@@ -32,3 +32,5 @@ Simulations: start one, watch it, and read what it does and doesn't show.
 - The deck lists stop flush against the next step: the last row is cut and the heading under it touches (27 Dec 2026).
 - The deck source (My decks, Plan lists, Precons) and the engine use two different switches on one page (27 Dec 2026).
 - A run's name wraps to five lines beside its picture and status on a laptop (27 Dec 2026).
+- A run's deck names wrap to six narrow lines and are cut mid-word (phone, 27 Dec 2026).
+- A batch's page is titled with its raw internal name and shows the bug button twice (phone, 27 Dec 2026).

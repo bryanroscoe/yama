@@ -23,3 +23,7 @@ Starting or joining a game against the computer or friends on the rules engine. 
 ## Look for
 
 - Shoot it with no decks, with one, and with many.
+
+## Open
+
+- The credit on the game to continue is cut, so an artist's name is missing (phone, 27 Dec 2026).

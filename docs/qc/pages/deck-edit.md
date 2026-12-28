@@ -24,3 +24,7 @@ The list as text, with a card search beside it that adds or removes in one press
 ## Look for
 
 - The save bar stays in reach on a phone with the keyboard up.
+
+## Open
+
+- The check boxes in the list are smaller than 20 px (phone, 27 Dec 2026).

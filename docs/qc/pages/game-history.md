@@ -34,3 +34,4 @@ Every game played or logged, and one game's page: who won, how, and each turn.
 
 - Every finished game says "Finished"; only the others need a word (27 Dec 2026).
 - Each row has its own "Select game from" line, so half the list is check boxes (27 Dec 2026).
+- The filter buttons wrap into uneven rows (phone, 27 Dec 2026).

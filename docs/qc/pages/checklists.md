@@ -21,6 +21,10 @@ Working through a pile of physical cards one step at a time, on a laptop or on p
 
 - Each card has its name as printed, set, number and finish.
 
+## Open
+
+- A long title is squeezed into a narrow column beside Print, six lines or more, and the Pictures and To do switches run off the side (phone, 27 Dec 2026).
+
 ## Leave alone
 
 - `middle-dot` `cl-index-title`: checklist names people and assistants typed.

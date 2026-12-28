@@ -55,3 +55,13 @@ The laptop's rail, the phone's top bar and bottom tabs, a tab's list of pages, t
 - Views of one page are switched three ways: a white pill in a track, a grey outlined button (Lab, Playgroup) and an underlined tab. Pick by `SectionTabs` and `Segmented`'s rules in components.md (27 Dec 2026).
 - The space under a page's title differs: Tabletop and Play online sit tight against it, Plans and Lab don't. Many pages write their own `<h1>` row instead of `PageHeader` (27 Dec 2026).
 - Pages have two widths on a wide laptop, so the title and tabs move sideways between Print proxies' Custom cards and its neighbours (27 Dec 2026).
+- Help's round ? is 28 px on eleven pages and the share sheet's is too; a finger wants 44 px. Grow the target, not the drawing (phone, 27 Dec 2026).
+- A card's name that opens the card is 19 to 24 px tall in lists and running text on eleven pages (phone, 27 Dec 2026).
+- The public pages' tabs wrap Check a deck to a second line where the app's scroll sideways, and their bottom tabs show Cards where the app's show Scan (phone, 27 Dec 2026).
+- The way back is also a round chevron on phones, above the title on some pages and beside it on others (phone, 27 Dec 2026).
+
+## Leave alone
+
+- `edge-text` `nav-playgroup`: the last bottom tab's label sits near the edge, in line with the first's.
+- `edge-text` `nav > a > span`: the same tab on the public pages.
+- `edge-text` `tab-sections`: a tab's list of pages scrolls sideways and runs to the edge.

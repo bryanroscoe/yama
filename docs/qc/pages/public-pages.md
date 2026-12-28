@@ -49,3 +49,4 @@ The pages the server draws, for strangers and search engines. Often the first pa
 ## Open
 
 - On a profile, color dots touch the deck's name (27 Dec 2026).
+- The commander ranking's games filter cuts its own choice short (100 or more game) (phone, 27 Dec 2026).

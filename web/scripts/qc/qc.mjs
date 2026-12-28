@@ -12,7 +12,8 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { KINDS, drift, lower } from "./drift.mjs";
-import { CHECKS, PAGES_DIR, REPO, loadPages, newFindings, record, status } from "./pages.mjs";
+import { NEVER_VISIT } from "../polish/routes.mjs";
+import { CHECKS, PAGES_DIR, REPO, loadPages, newFindings, pageChanges, record, status } from "./pages.mjs";
 
 const USAGE = `Usage:
   qc due [--base REF] [--json]     pages due a check, and the commands to check them;
@@ -24,7 +25,7 @@ const USAGE = `Usage:
                                    stylesheet's line by line; --lower writes the counts down
   qc list                          every page, its addresses and its last checks`;
 
-const { values: args, positionals } = parseArgs({
+const OPTIONS = {
   allowPositionals: true,
   options: {
     base: { type: "string" },
@@ -36,8 +37,8 @@ const { values: args, positionals } = parseArgs({
     note: { type: "string", default: "" },
     help: { type: "boolean", short: "h" },
   },
-});
-const command = positionals.shift();
+};
+let args, positionals;
 
 const git = (...a) => execFileSync("git", a, { cwd: REPO, encoding: "utf8" }).split("\n").filter(Boolean);
 
@@ -50,8 +51,8 @@ function changedSince(base) {
 function due() {
   let rows = status(loadPages());
   if (args.base) {
-    const changed = changedSince(args.base);
-    rows = rows.map((r) => ({ ...r, changed: r.files.filter((f) => changed.has(f)) })).filter((r) => r.changed.length);
+    const changed = pageChanges(loadPages(), changedSince(args.base));
+    rows = rows.map((r) => ({ ...r, changed: changed[r.page.name] })).filter((r) => r.changed.length);
   }
   const waiting = rows.filter((r) => r.look || r.work);
   if (args.json) {
@@ -70,10 +71,13 @@ function due() {
   }
   console.log(`\n${waiting.length} of ${rows.length} pages. Read each one's ${PAGES_DIR}/<page>.md, then:`);
   const routes = waiting.filter((r) => r.look).flatMap((r) => r.page.routes);
-  const fixed = routes.filter((r) => !r.includes(":"));
-  const open = routes.filter((r) => r.includes(":"));
-  if (fixed.length) console.log(`  npm run polish -- shoot --base URL ${fixed.join(" ")}`);
+  // Polish passes these over without a word (it would act on them), so they're looked at by hand.
+  const byHand = routes.filter((r) => NEVER_VISIT.some((re) => re.test(r.replace(/:\w+/g, "x"))));
+  const fixed = routes.filter((r) => !byHand.includes(r) && !r.includes(":"));
+  const open = routes.filter((r) => !byHand.includes(r) && r.includes(":"));
+  if (fixed.length) console.log(`  npm run polish -- shoot --base URL --as EMAIL ${fixed.join(" ")}`);
   if (open.length) console.log(`  and one address of each of: ${open.join(" ")}`);
+  if (byHand.length) console.log(`  by hand, as polish never opens them: ${byHand.join(" ")}`);
   if (waiting.some((r) => r.page.name === "frame" || r.page.name === "design"))
     console.log("  Shared pieces changed: shoot /admin/design, and look at Home, Decks, a deck, Cards, Collection and Print proxies as well.");
 }
@@ -81,12 +85,16 @@ function due() {
 function findings() {
   if (!args.run) throw new Error("findings needs --run DIR (an output/polish/<time> folder)");
   const dir = resolve(process.env.INIT_CWD ?? process.cwd(), args.run);
-  const { shared, own, left } = newFindings(JSON.parse(readFileSync(join(dir, "report.json"), "utf8")), loadPages());
+  const { shared, own, left, broken } = newFindings(JSON.parse(readFileSync(join(dir, "report.json"), "utf8")), loadPages());
   const line = (f) => `[${f.severity}] ${f.kind} (${f.viewports.join(", ")}): ${f.message}${f.selector ? ` at ${f.selector}` : ""}`;
   console.log(`# New findings\n\n${left} left alone, as the page files say.`);
+  if (broken.length) {
+    console.log("\n## Pages that didn't draw: nothing else was checked there\n");
+    for (const b of broken) console.log(`- ${b.url} (${b.viewport}): ${b.message}`);
+  }
   if (shared.length) {
     console.log("\n## On three pages or more: fix the shared piece\n");
-    for (const f of shared) console.log(`- ${line(f)}\n  on ${f.at.length} pages, such as ${f.at[0].url}: ${f.at[0].shot}`);
+    for (const f of shared) console.log(`- ${line(f)}\n  ${f.count} times on ${f.urls.length} pages, first ${f.shot}\n  ${f.urls.join(" ")}`);
   }
   for (const [page, list] of Object.entries(own).sort()) {
     console.log(`\n## ${page}\n`);
@@ -129,6 +137,8 @@ function list() {
 }
 
 try {
+  ({ values: args, positionals } = parseArgs(OPTIONS));
+  const command = positionals.shift();
   if (args.help) console.log(USAGE);
   else if (command === "due") due();
   else if (command === "findings") findings();

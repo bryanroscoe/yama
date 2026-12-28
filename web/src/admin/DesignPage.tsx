@@ -45,7 +45,7 @@ import { useCardArt } from "../components/useCardArt";
 import { useCardPictures } from "../components/useCardPictures";
 import "./design.css";
 
-const COLORS = ["ground", "surface", "raised", "line", "text", "dim", "good", "warn", "bad", "pick", "seat-1", "seat-2", "seat-3", "seat-4", "seat-5", "seat-6"];
+const COLORS = ["ground", "surface", "raised", "line", "text", "dim", "good", "warn", "bad", "good-tint", "warn-tint", "bad-tint", "pick", "seat-1", "seat-2", "seat-3", "seat-4", "seat-5", "seat-6"];
 const TYPE = ["hero", "title", "big", "2xl", "36", "xl", "28", "lg", "22", "md", "18", "base", "15", "label", "sm", "12", "xs"];
 const SPACES = ["s-1", "s-2", "s-3", "s-4", "s-5"];
 const CORNERS = ["r-tile", "r-input", "r-list", "r-panel", "r-sheet", "r-pill"];

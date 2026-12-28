@@ -13,7 +13,7 @@ Imported real-game evidence, with where it came from.
 
 ## Works
 
-- Search, open an entry's history and change the months counted.
+- Search, open an entry's history, and change its recency half-life and the date it's worked out for.
 - The original file downloads.
 
 ## Open

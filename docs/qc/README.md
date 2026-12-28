@@ -24,10 +24,12 @@ npm run qc -- drift                        # odd spacing, corners and written-ou
 npm run qc -- list                         # every page file and its addresses
 ```
 
-A check is stored as a date and a fingerprint of the page's own files. Change any of them and the
-page is due again, whoever changed it and however the branch was merged. Shared pieces have page
-files of their own (`frame` for the rail, tabs and footer; `design` for the components), so a change
-to a shared button makes the design page due, not all forty pages.
+A check is stored as a date and a fingerprint of the page's own files and the stylesheets its
+components load. Change any of them and the page is due again, whoever changed it and however the
+branch was merged. Shared pieces have page files of their own (`frame` for the rail, tabs and footer;
+`design` for the components and `styles.css`), so a change to a shared button makes those two due, not
+all forty pages. Code no page names, such as `web/src/api.ts`, the formatting in `packages/core` and
+most of the server, makes nothing due: if you change what a page shows from there, check that page.
 
 ## When you change a page
 
@@ -35,10 +37,13 @@ to a shared button makes the design page due, not all forty pages.
    if you're in that code anyway.
 2. **Build from the design.** Look at components.md and the design page before writing markup or CSS.
    If nothing fits, see "When a feature needs something new" below.
-3. **Look at it**, with the list below: `npm run polish` on that page ([polish.md](../polish.md)), or
-   the app itself. Read the screenshots; the findings are only leads.
+3. **Look at it**, with the list below: `npm run polish -- shoot --base URL --as EMAIL /page`
+   ([polish.md](../polish.md); without a sign-in it shoots the sign-in screen), or the app itself.
+   Read the screenshots; the findings are only leads. `findings` lists first any page that didn't
+   draw, where nothing else was checked.
 4. **Work it**: do the page's Works list on the local copy (`npm run local`), never on production.
-5. **Record it** with `npm run qc -- record`, in the same change. Record only what you did: `--looked`
+5. **Record it last**, after review fixes, with `npm run qc -- record`, in the same change: any edit
+   after it makes the page due again. Record only what you did: `--looked`
    when you looked at laptop and phone, `--worked` when you did every step under Works. The note says
    which sizes and states, or what you couldn't reach.
 
@@ -82,12 +87,14 @@ has to look for the rest:
 
 The design is updated in the same change as the feature, never afterwards:
 
-- **A new address** (`<Route>`, or a page the server draws): add it to the page file it belongs to, or
-  write a new one. `npm test` names the ones missing.
-- **A new shared component:** a row in components.md; a general piece is also drawn on the design page
-  in each of its looks.
+- **A new address**: add it to the page file it belongs to, or write a new one. `npm test` names a
+  `<Route>` that is missing; a page the server draws goes in `SERVER_ROUTES`
+  (`web/scripts/polish/routes.mjs`) by hand first.
+- **A new shared component:** its name in components.md; a general piece is also drawn on the design
+  page in its main looks.
 - **A new color, size or corner:** a token in `web/src/styles.css`, with its use in tokens.md and
-  `design/system/tokens.json`. Not a number in one stylesheet.
+  `design/system/tokens.json`. `npm test` names one that tokens.md doesn't have. Not a number in one
+  stylesheet.
 - **A second page needs what one page built:** move it to `web/src/components` then, not at the third.
 - **A new rule, or a changed one:** design/tokens.md, dated, with Bryan's words when it's his. If code
   can check it, add the check to `web/src/conventions.test.ts` with today's exceptions listed.
