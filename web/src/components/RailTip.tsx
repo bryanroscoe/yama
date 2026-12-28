@@ -40,10 +40,11 @@ export function RailTip({ rail }: { rail: RefObject<HTMLElement | null> }) {
       ["click", hide],
       ["scroll", hide],
     ];
-    for (const [type, f] of on) el.addEventListener(type, f);
+    // Captured: the list inside the rail is what scrolls, and a scroll doesn't bubble.
+    for (const [type, f] of on) el.addEventListener(type, f, type === "scroll");
     window.addEventListener("keydown", escape);
     return () => {
-      for (const [type, f] of on) el.removeEventListener(type, f);
+      for (const [type, f] of on) el.removeEventListener(type, f, type === "scroll");
       window.removeEventListener("keydown", escape);
     };
   }, [rail]);

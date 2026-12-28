@@ -37,10 +37,13 @@ laptop has them in a left rail under the wordmark, which goes home, with you at 
 has a top bar (wordmark, search, you) and five tabs along the bottom, with Scan in Cards' place
 (since 22 Nov 2026: `/scan` opens the collection's scanner at once; card search is the top bar's
 magnifier). A tab with more than
-one page lists them in a strip above the page. You (your avatar) opens your public profile,
+one page lists them under it in the laptop's rail while you are in that tab (since 27 Dec 2026; a
+deck's page keeps them too), and in a strip above the page on a phone or beside the slim rail. You (your avatar) opens your public profile,
 Sharing settings, Settings, connecting an assistant, What's new, help and the admin area.
-Workshop holds plans, getting the cards, swap sheets, checklists, simulations, datasets and Mythic Tools: a
-rail tab on a laptop, a row on the You page on a phone. It shows with Advanced on (You,
+Workshop is a heading in the laptop's rail with three tabs of its own (since 27 Dec 2026): Plans
+(all plans, Get the cards, Swap cards, Checklists), Print (projects, custom cards, the print log)
+and Simulations (Lab runs, Try a change, Compare decks, datasets); Mythic Tools is under Playgroup
+there. On a phone Workshop is a row on the You page, with all of those pages in one strip. It shows with Advanced on (You,
 Settings): on by itself for admins, power users and an account that already has a plan, a lab
 run, a Mythic link or a wish, off for everyone else until they turn it on. It hides navigation
 only; the pages still open by link. Every older address still opens its page
@@ -546,7 +549,9 @@ included. Marking changes no setting.
   Cut offset cancels, plus a turn and a stretch, which no offset can, and says which to look at (a
   crooked sheet on the mat or a misread mark, or a scaled print or the cutter's distance setting).
   Each sheet goes in the print profile's **cut log**, kept by mat, with **Use the average**; fix a
-  shift there or in Studio's own Print & Cut calibration, never both.
+  shift there or in Studio's own Print & Cut calibration, never both. The calibration sheet carries
+  the same marks and scales on its front, and scales across the backs' edges, so with backs one
+  sheet checks both.
   Custom Silhouette layouts also gain configurable mark arm length (5–20 mm), adaptive corner
   clearing, and the full step-by-step guide; Cameo 5 cut force goes up to 50 across Layout, the
   print log and MCP. Cutting steps cover Electrostatic Mat bed power/protective sheet setup,
@@ -599,6 +604,13 @@ included. Marking changes no setting.
   shift under 0.15 mm); off, they print raw, as if every correction were 0, and the readings are
   the whole fix, from 0. The sheet's labels say which it was and the back settings used (the turn
   to 0.01°).
+  Since 27 Dec 2026 it is the cutter's test too: the front has the project's Silhouette marks and
+  the Cut test sheet's scale across every card edge (each front numbered), and the back a red-0
+  scale across every back's edges. After reading it against the light, cut it with `Its cut file`
+  beside the PDF (every card's place; the project's own cuts only the places its cards fill) and type where the cut crossed them in Layout → Cutter, `Read the cut test sheet`, with
+  `Sheet you printed` on Calibration sheet and `Printed and cut with` matching the sheet's label and cut file name; its
+  `Backs of a cut calibration sheet` takes off the cut's own error and sets the back alignment too,
+  for card stock light won't show through.
 - **Calibration log** (14 Dec 2026, after Card Maker's). Every sheet read goes in the calibration
   log of the print profile the project uses (the one it last applied, else the default): "Use these
   numbers" adds it, and "Only add this sheet to the log" adds it without changing the settings. The

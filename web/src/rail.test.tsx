@@ -50,6 +50,7 @@ async function show(path: string) {
         element: <Shell />,
         children: [
           { path: "decks", element: <main className="page"><Link to="/print/p1">A print project</Link></main> },
+          { path: "print", element: <main className="page">Print projects</main> },
           { path: "print/new", element: <main className="page">New project</main> },
           { path: "print/:id", element: <main className="page pp-builder"><Link to="/decks">Decks</Link></main> },
         ],
@@ -74,7 +75,7 @@ async function away() {
 
 const shell = () => host.querySelector<HTMLElement>(".shell")!;
 const toggle = () => host.querySelector<HTMLButtonElement>(".nav-fold")!;
-const tabs = () => [...host.querySelectorAll<HTMLAnchorElement>(".nav-inner > a")];
+const tabs = () => [...host.querySelectorAll<HTMLAnchorElement>(".nav-list > a")];
 const press = (el: HTMLElement) => act(async () => el.click());
 
 describe("the laptop rail", () => {
@@ -146,6 +147,47 @@ describe("the laptop rail", () => {
     expect(host.querySelector(".rail-credit")).toBeNull();
   });
 
+  it("lists the open tab's pages under it while full, and leaves them to the strip when slim", async () => {
+    await show("/decks");
+    const pages = () => [...host.querySelectorAll<HTMLAnchorElement>(".nav-pages a")].map((a) => a.textContent);
+    expect(host.querySelector(".nav a.nav-decks + .nav-pages")).not.toBeNull();
+    expect(pages()).toEqual(["My decks", "Browse", "Precons", "Commanders", "Check a deck"]);
+    expect(host.querySelector(".nav-pages a.active")?.textContent).toBe("My decks");
+    expect(host.querySelector(".tab-sections")?.className).toContain("in-rail");
+    await press(toggle());
+    expect(pages()).toEqual([]);
+    expect(host.querySelector(".tab-sections")).not.toBeNull();
+  });
+
+  it("scrolls the open tab's pages into view, where the browser answers with a promise too", async () => {
+    // Chrome's does; an effect that hands it back to React breaks the frame on the next page.
+    const scroll = vi.fn(async () => {});
+    Element.prototype.scrollIntoView = scroll as unknown as typeof Element.prototype.scrollIntoView;
+    try {
+      await show("/print/p1");
+      await press(toggle());
+      await press(host.querySelector<HTMLAnchorElement>("main a")!);
+      expect(scroll).toHaveBeenCalled();
+      await press(toggle());
+      expect(shell().dataset.rail).toBe("slim");
+    } finally {
+      delete (Element.prototype as Partial<Element>).scrollIntoView;
+    }
+  });
+
+  it("has the Workshop's tabs under their heading only with Advanced on", async () => {
+    await show("/print");
+    expect(host.querySelector(".nav-heading")).toBeNull();
+    // Without it the rail has no Print tab, so the strip stays to reach that tab's pages.
+    expect(host.querySelector(".nav-pages")).toBeNull();
+    expect(host.querySelector(".tab-sections.for-laptop")?.className).not.toContain("in-rail");
+    await act(async () => client.setQueryData(["me"], { id: "u1", email: "pat@example.com", display_name: "Pat Rivers", is_admin: false, advanced: true }));
+    expect(host.querySelector(".nav-heading")?.textContent).toBe("Workshop");
+    expect(tabs().map((a) => a.textContent)).toEqual(["Play", "Decks", "Cards", "Scan", "Collection", "Playgroup", "Plans", "Print", "Simulations"]);
+    expect([...host.querySelectorAll(".nav-pages a")].map((a) => a.textContent)).toEqual(["Projects", "Custom cards", "Print log"]);
+    expect(host.querySelector(".tab-sections.for-laptop")?.className).toContain("in-rail");
+  });
+
   it("starts slim on a workspace page until someone chooses", async () => {
     await show("/print/p1");
     expect(shell().dataset.rail).toBe("slim");
@@ -201,7 +243,7 @@ describe("which pages are workspaces", () => {
   it("is a print project, not the list, a new one, the log or a shared one", () => {
     expect(isWorkspace("/print/p1")).toBe(true);
     expect(isWorkspace("/print/p1/")).toBe(true);
-    for (const path of ["/print", "/print/new", "/print/log", "/print/s/tok", "/decks", "/", "/decks/print"]) expect(isWorkspace(path)).toBe(false);
+    for (const path of ["/print", "/print/new", "/print/log", "/print/custom", "/print/custom/", "/print/custom/new", "/print/s/tok", "/decks", "/", "/decks/print"]) expect(isWorkspace(path)).toBe(false);
   });
 
   it("decides the rail only while nobody has chosen", () => {
