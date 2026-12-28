@@ -317,11 +317,13 @@ async fn collect_deck_stages_the_box_and_every_copy_then_applies_once() {
     w.container(&w.me, "old", "deck", "Old deck").await;
     w.copies("i-1", "p-cmd-7", 2, "foil", Some("bulk")).await;
     w.copies("i-2", "p-cmd-7", 1, "foil", Some("old")).await;
+    // It has another name on it, and a frame to look for.
+    sqlx::query("UPDATE printings SET printed_name = 'Intendant Test', border_color = 'borderless' WHERE scryfall_id = 'p-cmd-7'").execute(&w.pool).await.unwrap();
     let before = w.held().await;
 
     let text = w.stage("collect_deck", json!({"deck": "Elf Ball", "op_id": "collect-elf-ball"})).await;
     assert!(text.contains("Add Elf Ball to the collection in a new deck box, Elf Ball: 4 new copies, 1 moved from elsewhere (1 in box: Bulk)"), "{text}");
-    assert!(text.contains("5 cards, 0 in the box already") && text.contains("1 in box: Bulk") && text.contains("Test Commander (FDC 7 foil, the deck's printing) from box: Bulk"), "{text}");
+    assert!(text.contains("5 cards, 0 in the box already") && text.contains("1 in box: Bulk") && text.contains("> 1 Test Commander, printed as Intendant Test (FDC 7 foil, Borderless, the deck's printing) from box: Bulk"), "{text}");
     assert!(!text.contains("Old deck"), "{text}");
     assert_eq!((w.held().await, w.box_of(&deck).await), (before, None), "staged, not applied");
     // Sent again with its op id, it is the same change.

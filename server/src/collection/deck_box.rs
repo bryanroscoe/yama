@@ -73,6 +73,9 @@ pub struct Printing {
     pub image_small: Option<String>,
     /// What makes the printing special for a copy in this finish, in words ("Surge foil").
     pub special: Option<String>,
+    /// The name on the card, when it isn't the card's own (Drivnod printed as Intendant Kira Nerys).
+    #[serde(skip)]
+    pub printed_name: Option<String>,
 }
 
 /// Copies of exactly the printing to add, outside deck boxes.
@@ -625,10 +628,11 @@ pub(crate) async fn printing_for(tx: &mut Transaction<'_, Sqlite>, oracle_id: &s
         collector_number: String,
         finishes: String,
         image_small: Option<String>,
+        printed_name: Option<String>,
         #[sqlx(flatten)]
         treatment: crate::cards::treatment::Treatment,
     }
-    const COLUMNS: &str = "scryfall_id, set_code, set_name, collector_number, finishes, image_small, promo_types, frame_effects, border_color, full_art";
+    const COLUMNS: &str = "NULLIF(NULLIF(printed_name, name), '') AS printed_name, scryfall_id, set_code, set_name, collector_number, finishes, image_small, promo_types, frame_effects, border_color, full_art";
     if let Some(p) = chosen.filter(|p| !p.set_code.is_empty()) {
         let row: Option<Row> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT {COLUMNS} FROM printings
@@ -648,7 +652,7 @@ pub(crate) async fn printing_for(tx: &mut Transaction<'_, Sqlite>, oracle_id: &s
                 ["nonfoil", "foil", "etched"].into_iter().find(|f| offered.iter().any(|o| o == f)).unwrap_or("nonfoil").to_string()
             };
             let special = r.treatment.label(Some(&finish));
-            return Ok(Some(Printing { scryfall_id: r.scryfall_id, set_code: r.set_code, set_name: r.set_name, collector_number: r.collector_number, finish, from: "deck", image_small: r.image_small, special }));
+            return Ok(Some(Printing { scryfall_id: r.scryfall_id, set_code: r.set_code, set_name: r.set_name, collector_number: r.collector_number, finish, from: "deck", image_small: r.image_small, special, printed_name: r.printed_name }));
         }
     }
     let choices = printing_choices(&mut **tx, oracle_id).await?;
@@ -667,6 +671,7 @@ pub(crate) async fn printing_for(tx: &mut Transaction<'_, Sqlite>, oracle_id: &s
         from: "default",
         image_small: r.image_small,
         special: r.treatment.label(Some(finish)),
+        printed_name: r.printed_name,
     }))
 }
 
@@ -738,12 +743,14 @@ pub(crate) fn lines_text(p: &Preview) -> String {
     let mut out = String::new();
     for l in &p.lines {
         let Some(pr) = &l.printing else { continue };
+        let name = pr.printed_name.as_ref().map_or_else(|| l.name.clone(), |printed| format!("{}, printed as {printed}", l.name));
         let print = format!(
-            "{} {}{}{}, {}",
+            "{} {}{}{}{}, {}",
             pr.set_code.to_uppercase(),
             pr.collector_number,
             if pr.finish == "nonfoil" { String::new() } else { format!(" {}", pr.finish) },
             if l.proxy { " proxy" } else { "" },
+            pr.special.as_ref().map(|s| format!(", {s}")).unwrap_or_default(),
             match pr.from {
                 "deck" => "the deck's printing",
                 "listed" => "as listed",
@@ -751,14 +758,14 @@ pub(crate) fn lines_text(p: &Preview) -> String {
             }
         );
         if l.outcome.added > 0 {
-            let _ = writeln!(out, "  + {} {} ({print})", l.outcome.added, l.name);
+            let _ = writeln!(out, "  + {} {name} ({print})", l.outcome.added);
         }
         if l.outcome.moved > 0 {
             let from: Vec<String> = l.elsewhere.iter().filter(|e| e.moves > 0).map(|e| if e.moves == l.outcome.moved { e.place.clone() } else { format!("{} ({})", e.place, e.moves) }).collect();
-            let _ = writeln!(out, "  > {} {} ({print}) from {}", l.outcome.moved, l.name, from.join(", "));
+            let _ = writeln!(out, "  > {} {name} ({print}) from {}", l.outcome.moved, from.join(", "));
         }
         if l.outcome.left_out > 0 {
-            let _ = writeln!(out, "  = {} {} left out: you have it in {}", l.outcome.left_out, l.name, l.elsewhere.iter().map(|e| e.place.as_str()).collect::<Vec<_>>().join(", "));
+            let _ = writeln!(out, "  = {} {name} left out: you have it in {}", l.outcome.left_out, l.elsewhere.iter().map(|e| e.place.as_str()).collect::<Vec<_>>().join(", "));
         }
     }
     if !p.no_printing.is_empty() {
