@@ -682,7 +682,7 @@ export function ExportDialog({
       const did = report
         ? [
             ...Object.entries(report.upscaled).map(([how, n]) => `${n} upscaled (${UPSCALE_WORDS[how as Upscale]}${how === "ai" && report.engine ? `, on the ${report.engine === "webgpu" ? "GPU" : "CPU"}` : ""})`),
-            report.covered ? `${report.covered} holo ${report.covered === 1 ? "stamp" : "stamps"} painted out` : null,
+            report.covered ? `${report.covered} holo ${report.covered === 1 ? "stamp" : "stamps"} ${s.coverStamp === "spot" ? "left empty for a sticker" : "painted out"}` : null,
           ].filter(Boolean)
         : [];
       const verb = opened === "preview-app" ? "opened in Preview" : opened === "tab" ? "opened in a new tab" : "is ready";
@@ -1120,7 +1120,7 @@ export function ExportDialog({
         {ahead.by.ai
           ? ` AI upscaling downloads ${gpu ? "11" : "5"} MB the first time, then takes ${gpu ? "a few seconds" : "about a minute (this browser can't use the graphics card)"} a picture.`
           : ""}
-        {ahead.stamps ? (s.coverStamp ? ` ${ahead.stamps} with a holo stamp: painted out.` : ` ${ahead.stamps} still ${ahead.stamps === 1 ? "has" : "have"} a holo stamp (Layout, Pictures: paint them out).`) : ""}
+        {ahead.stamps ? (s.coverStamp ? ` ${ahead.stamps} with a holo stamp: ${s.coverStamp === "spot" ? "left empty for a sticker" : "painted out"}.` : ` ${ahead.stamps} still ${ahead.stamps === 1 ? "has" : "have"} a holo stamp (Layout, Quality: paint them out, or leave a spot for a sticker).`) : ""}
       </p>
       {missing.length > 0 && (
         <p className="small">
@@ -1261,7 +1261,7 @@ export function ExportDialog({
           <li>Let the ink dry before cutting, longer before it goes on a cutting mat; a corner rounder at about 3 mm gives a card's corners.</li>
           {s.registration !== "none" && cutWords(s) && <li>Cut settings noted for this paper: {cutWords(s)}.</li>}
           <li>
-            If prints come out darker or duller than the screen, raise brightness or gamma (Layout, Pictures) and save it in a profile — or if you print with an ICC ColorSync
+            If prints come out darker or duller than the screen, raise brightness or gamma (Layout, Quality) and save it in a profile — or if you print with an ICC ColorSync
             profile, leave Yama's colour sliders at 0 and gamma at 1.
           </li>
         </ul>

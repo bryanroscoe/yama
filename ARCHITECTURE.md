@@ -937,6 +937,22 @@ are fixed in the same change.
   600), as one undo step; images chosen by hand (`picked`) are left alone. "Paint out" (off by
   default) covers any stamp left when the PDF is made, re-finding it on the full picture and
   filling the notch so the frame's edge runs straight.
+- **A spot for a sticker (27 December 2026).** Bryan, printing on foil stock: "I want a spot for the
+  oval sticker still though ... I want the border for it. Want that to be an option too but not to
+  have the oval itself still in there." So `coverStamp` has a third value, `"spot"` (the old `true`
+  and `false` mean what they did): the stamp's own outline is looked for where every real stamp prints
+  (within 0.6 mm of the card's middle, 81 to 83 mm down) at a real one's size (ovals 4.6 to 6.2 mm
+  wide, triangles 5 to 6.8), and only that is filled, from the ring of notch round it. The notch, its
+  border and the break in the frame line stay. With no outline that reads as a stamp's, the picture
+  is left as it is and not counted as emptied. Checked on 38 stamped Scryfall pictures and one MPC
+  Autofill picture, whose stamp it left alone.
+- **Stray edge lines are mended before the bleed is made (27 December 2026).** Some Scryfall scans
+  have an outermost row or column much lighter than the border (TRK #550 to 557, top and right).
+  Stretched into the bleed it printed a grey band round a black card. `mendEdges` (`resample.ts`)
+  replaces one or two such lines with the line inside them: only when most of the edge steps away
+  from its neighbour and that neighbour agrees with the next, so a real border, a gradient or art to
+  the edge stays as it is. Only pictures with no bleed of their own, and up to 3 million pixels (a
+  Scryfall PNG is 0.8 million; a bigger file isn't one of those scans).
 - **Upscaling to the PDF's resolution, 1200 dpi by default.** Below it, a picture is brought up
   (`web/src/print/upscale.worker.ts`, off the page's thread): Lanczos (the standard sharp
   resampler, `resample.ts`), the browser's bicubic, or AI (the default: Real-ESRGAN's

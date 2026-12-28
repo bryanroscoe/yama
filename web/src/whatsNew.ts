@@ -15,6 +15,16 @@ export interface NewsEntry {
 
 export const NEWS: NewsEntry[] = [
   {
+    id: "2026-12-27-holo-sticker-spot",
+    date: "2026-12-27",
+    title: "Leave a spot for a holo sticker",
+    items: [
+      "Holo stamps still on a picture (Layout, Quality) can now be emptied: the printed oval goes and the frame keeps its notch, so a real holo sticker fits there.",
+      "Some Scryfall pictures printed with a grey band in the bleed along the top or right. That's fixed: make the PDF again to print them clean.",
+    ],
+    link: { to: "/print", label: "Open Print proxies" },
+  },
+  {
     id: "2026-12-27-sidebar-pages",
     date: "2026-12-27",
     title: "More of Yama in the sidebar",
