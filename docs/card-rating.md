@@ -101,8 +101,9 @@ come out before release so that'd be useful to know too."
 
 Bryan, 6 Dec 2026, on Federation Resupply: "it is in the list of cards that card kingdom is buying
 btw so that might be a good signal". Since 27 Dec 2026 (`card-rating-v5`) the reason of a card under
-six months out, or not out yet, ends with it: "6 weeks out and 40th of Star Trek's 462 by EDHREC
-rank; ... Card Kingdom is buying it, for up to $2.30 (Dec 27, 2026)."
+six months out, or not out yet, ends with it: "6 weeks out and 29th of Star Trek's 462 by EDHREC
+rank; cards at its rank and age ended near #6,725; plays like Open the Armory (Strong). Card Kingdom
+is buying it, for up to $2.30 (Dec 27, 2026)."
 
 - **A reason, not a number.** The rating, tier and Looks playable never read it. The plan measured
   it ("Card Kingdom's buylist"): it follows demand about as well as the market price, which is in
