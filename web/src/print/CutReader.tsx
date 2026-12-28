@@ -5,12 +5,13 @@
 // shared/cutFit.ts). Each sheet goes in the cut log of the print profile the project uses, kept by
 // mat, so the offset to use is the average of several sheets, not the last.
 // The calibration sheet's front has these same scales and its backs have their own: with those read
-// too, the same button sets the back alignment (core readBackEdges).
+// too, the same button sets the back alignment (core readBackEdges). A calibration sheet is read
+// from what it was printed and cut with (sheetMade.ts, checked against its label), whatever the
+// project has now, so its numbers can be used, more of it read, and used again without adding up.
 import {
   backEdgeScales,
-  backSettingsWords,
-  calibrationBase,
   calibrationFrontGauges,
+  calibrationFrontScales,
   CALIBRATION_MISFIT,
   CUT_AGREE_MM,
   CUT_BEND,
@@ -35,8 +36,10 @@ import {
   type CutTestScale,
   type PrintSettings,
 } from "@yama/core/print";
-import { useRef, useState } from "react";
+import { fmtDateTime } from "@yama/core";
+import { useEffect, useRef, useState } from "react";
 import { ActionBar, Button, Details, Field, StatusPill } from "../components/ui";
+import { lastSheet, madeWith, onSheetMade, type SheetMade } from "./sheetMade";
 
 const EDGE_WORDS: Record<CutTestScale["edge"], string> = { top: "Top", bottom: "Bottom", left: "Left side", right: "Right side" };
 const MAT_WORDS: Record<CutMat, string> = { sticky: "Standard mat", electrostatic: "Electrostatic mat" };
@@ -51,6 +54,12 @@ const today = () => {
 const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 /** A print this far from 100% (mm per 100 mm) is scaled, not just paper cut a little off size. */
 const SCALED = 0.4;
+/** A number as a sheet's label prints it, like +0.35 or −0.6; null when it isn't one. */
+const signedNumber = (text: string): number | null => {
+  const t = text.trim().replace(",", ".").replace("−", "-");
+  const n = Number(t);
+  return t && Number.isFinite(n) && Math.abs(n) <= 50 ? n : null;
+};
 /** Gauge readings: mm from the paper's edge, like 4.2. */
 const gaugeValue = (text: string): number | null => {
   const t = text.trim().replace(/\s*mm$/i, "").replace(",", ".");
@@ -59,8 +68,48 @@ const gaugeValue = (text: string): number | null => {
   return Number.isFinite(n) && n >= 0 && n <= 20 ? n : NaN;
 };
 
+type Sheet = "cut" | "calibration";
+
+/** What a calibration sheet is taken to be printed with until told: the last one made in this browser, else the settings now. */
+const startFrom = (project: PrintSettings) => {
+  const last = lastSheet();
+  return { madeAt: last?.at ?? null, started: last?.made ?? madeWith(project) };
+};
+
+/** What a calibration sheet was printed with, as its back's label says, and cut with, as its cut file's name does. */
+const MADE_FIELDS: [keyof SheetMade, string, string][] = [
+  ["backRotate", "Turn the backs", "°"],
+  ["backOffsetX", "Backs right", "mm"],
+  ["backOffsetY", "Backs down", "mm"],
+  ["cutShiftX", "Landed right", "mm"],
+  ["cutShiftY", "Landed down", "mm"],
+];
+
+/** The scales and gauges one of the two sheets prints, with what it was printed with in place of the project's own settings. */
+function sheetParts(sheet: Sheet, project: PrintSettings, slots: number[], made: SheetMade) {
+  // With the sheet's own alignment as the settings, corrections on or off comes to the same thing.
+  const s: PrintSettings = sheet === "calibration" ? { ...project, ...made, calibrationCorrected: true } : project;
+  // A calibration sheet has every card's scales, however few of them the project's own cards fill.
+  const scales = sheet === "calibration" ? calibrationFrontScales(s) : cutTestScales(s, slots);
+  const gauges = sheet === "calibration" ? calibrationFrontGauges(s) : cutTestGauges(s);
+  const g = grid(s);
+  const at = (v: number) => Math.round(v * 1000) / 1000;
+  // Readings belong to the sheet they were read off: these cards, this mat, and for the cut test
+  // this offset, so one is never worked out from a cut file the sheet wasn't cut with.
+  const layout = [
+    sheet,
+    g.pageW,
+    g.pageH,
+    s.cutMat,
+    ...(sheet === "cut" ? [s.cutShiftX, s.cutShiftY] : [s.flip]),
+    ...scales.map((k) => `${cutScaleKey(k)}@${at(k.at.x)},${at(k.at.y)}`),
+    ...gauges.map((x) => `${x.label}${x.edge}@${at(x.at.x)},${at(x.at.y)}`),
+  ].join(" ");
+  return { s, scales, gauges, layout };
+}
+
 export function CutReader({
-  settings: s,
+  settings: project,
   slots,
   onApply,
   onApplyBacks,
@@ -89,23 +138,27 @@ export function CutReader({
   onRemove?: (id: string) => void;
   newId?: () => string;
 }) {
+  const [sheet, setSheet] = useState<Sheet>("cut");
+  // What the calibration sheet was printed with: typed off its label, else the last one made in this browser, else the settings now.
+  const [madeText, setMadeText] = useState<Partial<Record<keyof SheetMade, string>>>({});
+  // Kept as they were when the sheet was picked: using its readings changes the settings, and must not change what it was printed with.
+  const [{ madeAt, started }, setStarted] = useState(() => startFrom(project));
+  // This calibration sheet's readings have been used or logged: they stay, but only as this sheet's.
+  const [used, setUsed] = useState(false);
+  // Its record in the log, so reading more of it replaces that one: one sheet counts once.
+  const [logged, setLogged] = useState<{ id: string; profile: string } | null>(null);
+  const madeOf = (k: keyof SheetMade) => (madeText[k] === undefined ? started[k] : signedNumber(madeText[k]));
+  const badMade = (sheet === "calibration" ? MADE_FIELDS : []).filter(([k]) => madeOf(k) === null).map(([, label]) => label);
+  const made = Object.fromEntries(MADE_FIELDS.map(([k]) => [k, madeOf(k) ?? 0])) as unknown as SheetMade;
+  const { s, scales, gauges, layout } = sheetParts(sheet, project, slots, made);
   const g = grid(s);
-  const scales = cutTestScales(s, slots);
-  // The two sheets' scales are the same, but their gauges aren't: the cut test's are lettered, the calibration front's numbered.
-  const [sheet, setSheet] = useState<"cut" | "calibration">("cut");
-  const gaugeSets = { cut: cutTestGauges(s), calibration: calibrationFrontGauges(s) };
-  const gauges = gaugeSets[sheet];
-  const backs = onApplyBacks && !g.backProblem ? backEdgeScales(s) : [];
-  const base = calibrationBase(s);
-  // Readings belong to the sheet they were read off: these cards, this mat, this offset. Any change
-  // clears them, so an offset is never worked out from a cut file the sheet wasn't cut with.
-  const at = (v: number) => Math.round(v * 1000) / 1000;
-  const layout = [g.pageW, g.pageH, s.cutMat, s.cutShiftX, s.cutShiftY, ...scales.map((k) => `${cutScaleKey(k)}@${at(k.at.x)},${at(k.at.y)}`), ...[...gaugeSets.cut, ...gaugeSets.calibration].map((x) => `${x.label}${x.edge}@${at(x.at.x)},${at(x.at.y)}`), ...(backs.length ? [s.flip, base.backRotate, base.backOffsetX, base.backOffsetY] : [])].join(" ");
+  const backs = sheet === "calibration" && onApplyBacks && !g.backProblem ? backEdgeScales(s) : [];
   const [typed, setTyped] = useState<{ layout: string; values: Record<string, string> }>({ layout, values: {} });
   const values = typed.layout === layout ? typed.values : {};
   const setValue = (k: string, v: string) => {
     setTyped({ layout, values: { ...values, [k]: v } });
-    setSheetId(newId());
+    // The backs aren't in the cut log: reading them after the fronts is still the same sheet there.
+    if (!k.startsWith("back-")) setSheetId(newId());
     setUnlogged(false);
     setMoved(false);
   };
@@ -116,7 +169,7 @@ export function CutReader({
   const unreadable = scales.flatMap((k, i) => ((values[cutScaleKey(k)] ?? "").trim() && !parsed[i] ? [name(i)] : []));
   const wrongWay = scales.flatMap((k, i) => (parsed[i] && !fits(k, parsed[i]!) ? [name(i)] : []));
   const readings = scales.map((k, i) => (parsed[i] && fits(k, parsed[i]!) ? parsed[i]!.value : null));
-  const fit = readings.some((v) => v !== null) ? readCutTest(s, readings, scales) : null;
+  const fit = !badMade.length && readings.some((v) => v !== null) ? readCutTest(s, readings, scales) : null;
   const gaugeReads = gauges.map((x) => gaugeValue(values[`gauge-${x.label}`] ?? ""));
   const badGauges = gauges.flatMap((x, i) => (Number.isNaN(gaugeReads[i]) ? [x.label] : []));
   const paperRead = readCutTestGauges(
@@ -144,10 +197,32 @@ export function CutReader({
   const [unlogged, setUnlogged] = useState(false);
   // What a sheet's numbers are for: these can change while it is being saved, and then its offset
   // (worked out from the old mat, offset or profile) must not land on the new ones.
-  const target = `${layout} ${s.profileId ?? ""} ${log?.profile ?? ""}`;
+  const now = [project.cutShiftX, project.cutShiftY, project.backRotate, project.backOffsetX, project.backOffsetY];
+  const target = `${layout} ${now.join(" ")} ${MADE_FIELDS.map(([k]) => made[k]).join(" ")} ${s.profileId ?? ""} ${log?.profile ?? ""}`;
   const latest = useRef(target);
   latest.current = target;
   const [moved, setMoved] = useState(false);
+
+  /** Starts on a sheet: a calibration sheet from the last one made here, with these readings (none unless they're its own). */
+  const start = (next: Sheet, kept: Record<string, string> = {}) => {
+    const from = startFrom(project);
+    setStarted(from);
+    setMadeText({});
+    setSheet(next);
+    setTyped({ layout: sheetParts(next, project, slots, from.started).layout, values: kept });
+    setSheetId(newId());
+    setUsed(false);
+    setLogged(null);
+    setUnlogged(false);
+    setMoved(false);
+  };
+  // A sheet made while this is open (in Export) is the one to read, unless another's numbers are being typed.
+  const untouched = !used && !Object.keys(madeText).length && !Object.values(values).some((v) => v.trim());
+  const refresh = useRef(() => {});
+  refresh.current = () => {
+    if (untouched) setStarted(startFrom(project));
+  };
+  useEffect(() => onSheetMade(() => refresh.current()), []);
 
   const keep = async (next?: CutFit) => {
     // The log's gauges are the cut test sheet's letters; the calibration front's numbers aren't kept there.
@@ -164,6 +239,11 @@ export function CutReader({
       } finally {
         setSaving(false);
       }
+      if (sheet === "calibration") {
+        if (logged && logged.id !== sheetId && logged.profile === log.profile) onRemove?.(logged.id);
+        setLogged({ id: sheetId, profile: log.profile });
+        setUsed(true);
+      }
       if (latest.current !== target) {
         setMoved(!!next);
         return;
@@ -172,6 +252,11 @@ export function CutReader({
     if (next) {
       onApply(next);
       if (backFix) onApplyBacks?.(backFix.next);
+    }
+    // A calibration sheet's readings stay: they give the same settings however often they're used, and its backs may still be to read.
+    if (sheet === "calibration") {
+      if (next) setUsed(true);
+      return;
     }
     setTyped({ layout, values: {} });
     setSheetId(newId());
@@ -182,10 +267,11 @@ export function CutReader({
   // The backs, less the cut's own error: only once the front's readings can be trusted for it.
   const backResult = backRead && reading && !misread ? readBackEdges(s, { fit: reading, readings, scales }, backReadings, backs) : null;
   const backFit = backResult && typeof backResult !== "string" ? backResult : null;
-  const backMisread = !!backFit && backFit.spread > CALIBRATION_MISFIT;
+  const backMisread = !!backFit && (backFit.spread > CALIBRATION_MISFIT || backFit.worst.by > CUT_OUTLIER);
   const backFix = backFit && !backMisread ? backFit : null;
   const bent = !!reading && !misread && reading.bend > CUT_BEND;
-  const onLine = !!reading && !misread && !bent && reading.checked && reading.covers && Math.hypot(reading.shift.x, reading.shift.y) <= CUT_ON_LINE;
+  const asNow = made.cutShiftX === project.cutShiftX && made.cutShiftY === project.cutShiftY;
+  const onLine = (sheet === "cut" || asNow) && !!reading && !misread && !bent && reading.checked && reading.covers && Math.hypot(reading.shift.x, reading.shift.y) <= CUT_ON_LINE;
   // Which of the turn and stretch does more of what an offset can't, to say where to look.
   const turnPart = reading ? (Math.abs(reading.turn) * Math.PI * Math.max(g.pageW, g.pageH)) / 360 : 0;
   const stretchPart = reading ? (Math.max(Math.abs(reading.stretch.x), Math.abs(reading.stretch.y)) * Math.max(g.pageW, g.pageH)) / 200 : 0;
@@ -193,17 +279,53 @@ export function CutReader({
   if (!scales.length) return null;
   return (
     <Details label="Read the cut test sheet">
+      <Field label="Sheet you printed">
+        <select
+          value={sheet}
+          disabled={saving}
+          onChange={(e) => {
+            // Both sheets have the same scales on the cards they share: what's typed stays, unless it was already used as this sheet's.
+            start(e.target.value as Sheet, used ? {} : values);
+          }}
+        >
+          <option value="cut">Cut test sheet</option>
+          <option value="calibration">Calibration sheet</option>
+        </select>
+      </Field>
+      {sheet === "calibration" && (
+        <fieldset className="pp-gauge-card">
+          <legend>Printed and cut with</legend>
+          <p className="small dim">
+            Check these: the backs' turn and move are on the back's label (0 if it says raw), and Landed right and down are in the name of the cut file you cut it with, after R and D
+            (0 if the name has neither).{" "}
+            {madeAt ? `They start as the last calibration sheet made in this browser, ${fmtDateTime(madeAt, { year: false })}.` : "They start as the settings when you picked this sheet."} The new numbers are worked out from these, so it's fine if you've
+            already used the reading against the light.
+          </p>
+          <div className="pp-pair">
+            {MADE_FIELDS.map(([k, label, unit]) => (
+              <Field key={k} className="pp-num" label={`${label} (${unit})`}>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  aria-label={`Printed with: ${label}`}
+                  value={madeText[k] ?? String(started[k])}
+                  disabled={saving}
+                  onChange={(e) => {
+                    setMadeText({ ...madeText, [k]: e.target.value });
+                    setSheetId(newId());
+                  }}
+                />
+              </Field>
+            ))}
+          </div>
+          {badMade.length > 0 && <p className="small pp-layout-warn">Not a number: {list(badMade)}.</p>}
+        </fieldset>
+      )}
       <p className="small dim">
         One sheet, read twice: the cut test sheet, or the front of the calibration sheet (Backs), which has the same marks and scales. <b>Before cutting</b>, photograph it or read the edge gauges: the printer. <b>After cutting</b>, with the sheet still on the mat, read
         every scale by its card's number: the cutter. Type where the line sits on each, like R 0.3 or U 0.5 (0 on the red line, or a signed number: plus is R or D). Leave a box
         empty if you can't read it.
       </p>
-      <Field label="Sheet you printed">
-        <select value={sheet} disabled={saving} onChange={(e) => setSheet(e.target.value as "cut" | "calibration")}>
-          <option value="cut">Cut test sheet</option>
-          <option value="calibration">Calibration sheet, front</option>
-        </select>
-      </Field>
       {gauges.length > 0 && (
         <fieldset className="pp-gauge-card">
           <legend>Before cutting: edge gauges</legend>
@@ -280,8 +402,7 @@ export function CutReader({
         <Details label="Backs of a cut calibration sheet">
           <p className="small dim">
             Cut a calibration sheet printed on both sides? Turn the cards over and read the red scales across their edges, by the number on the back. Yama takes off what the cut
-            itself missed by (the readings above) and works out the back alignment. Good for card stock too thick or shiny to see through. The sheet's backs must have been printed
-            with {backSettingsWords({ ...s, ...base })}.
+            itself missed by (the readings above) and works out the back alignment. Good for card stock too thick or shiny to see through.
           </p>
           {backCards.map((card) => (
             <fieldset key={card} className="pp-gauge-card">
@@ -365,7 +486,7 @@ export function CutReader({
             </p>
           )}
           <p className="small">
-            Landed right {s.cutShiftX} → <strong>{reading.next.cutShiftX}</strong> mm, Landed down {s.cutShiftY} → <strong>{reading.next.cutShiftY}</strong> mm.
+            Landed right {project.cutShiftX} → <strong>{reading.next.cutShiftX}</strong> mm, Landed down {project.cutShiftY} → <strong>{reading.next.cutShiftY}</strong> mm.
           </p>
           {backMisread && (
             <p className="small pp-layout-warn">
@@ -375,13 +496,18 @@ export function CutReader({
           )}
           {backFix && (
             <p className="small">
-              Turn the backs {s.backRotate}° → <strong>{backFix.next.backRotate}°</strong>, Backs right {s.backOffsetX} → <strong>{backFix.next.backOffsetX}</strong> mm, Backs down{" "}
-              {s.backOffsetY} → <strong>{backFix.next.backOffsetY}</strong> mm.{" "}
+              Turn the backs {project.backRotate}° → <strong>{backFix.next.backRotate}°</strong>, Backs right {project.backOffsetX} → <strong>{backFix.next.backOffsetX}</strong> mm, Backs down{" "}
+              {project.backOffsetY} → <strong>{backFix.next.backOffsetY}</strong> mm.{" "}
               {backFix.clamped
                 ? "That's as far as they go: check the readings."
                 : backFix.checked
                   ? `The backs' readings fit one move of the whole page within ${mm(backFix.spread)}.`
                   : "Read more of the backs' scales to check for a misread."}
+            </p>
+          )}
+          {sheet === "calibration" && reading.next.cutShiftX === project.cutShiftX && reading.next.cutShiftY === project.cutShiftY && (!backFix || (backFix.next.backRotate === project.backRotate && backFix.next.backOffsetX === project.backOffsetX && backFix.next.backOffsetY === project.backOffsetY)) && (
+            <p className="small">
+              <StatusPill tone="good">Set</StatusPill> This project has these numbers.
             </p>
           )}
           <ActionBar>
@@ -391,6 +517,11 @@ export function CutReader({
             {log && (
               <Button size="small" variant="outline" disabled={saving} onClick={() => void keep()}>
                 Only add this sheet to the log
+              </Button>
+            )}
+            {sheet === "calibration" && used && (
+              <Button size="small" variant="quiet" disabled={saving} onClick={() => start("calibration")}>
+                Read another sheet
               </Button>
             )}
           </ActionBar>
@@ -485,12 +616,12 @@ export function CutReader({
                 </p>
               )}
               <p className="small">
-                Landed right {s.cutShiftX} → <strong>{summary.average.cutShiftX}</strong> mm, Landed down {s.cutShiftY} → <strong>{summary.average.cutShiftY}</strong> mm.
+                Landed right {project.cutShiftX} → <strong>{summary.average.cutShiftX}</strong> mm, Landed down {project.cutShiftY} → <strong>{summary.average.cutShiftY}</strong> mm.
               </p>
               <ActionBar>
                 <Button
                   size="small"
-                  disabled={logBusy || (summary.average.cutShiftX === s.cutShiftX && summary.average.cutShiftY === s.cutShiftY)}
+                  disabled={logBusy || (summary.average.cutShiftX === project.cutShiftX && summary.average.cutShiftY === project.cutShiftY)}
                   onClick={() => onApply({ ...summary.average })}
                 >
                   Use the average

@@ -990,7 +990,7 @@ export function cutTestScales(s: PrintSettings, slots?: number[]): CutTestScale[
       const spots = EDGE_SCALE_PLACES.map((f) => {
         const at = edgeScaleAt(t, edge, f);
         return { at, box: edgeScaleBox(at, reads) };
-      }).filter(({ box }, n) => !keepOut.some((c) => overlapsRect(box, c)) && (!n || !out.some((k) => overlapsRect(box, k.box))));
+      }).filter(({ box }) => !keepOut.some((c) => overlapsRect(box, c)) && !out.some((k) => overlapsRect(box, k.box)));
       const clear = spots.find(({ box }) => !note || !overlapsRect(box, note));
       const spot = clear ?? spots[0];
       if (!spot) continue;

@@ -1557,7 +1557,7 @@ export function LayoutPanel({
             </Field>
             {s.coverStamp === "spot" && (
               <p className="small dim">
-                The printed stamp goes and the frame keeps its notch, so a real holo sticker fits there (about 5.4 × 2.7 mm).
+                The printed stamp goes and the frame keeps its notch, so a real holo sticker fits there (about 5.4 × 2.7 mm). A stamp Yama can't make out is printed as it is.
                 {s.avoidStamp ? " Pictures without a stamp often have no notch either: turn off Prefer pictures without a holo stamp to keep the ones that do." : ""}
               </p>
             )}

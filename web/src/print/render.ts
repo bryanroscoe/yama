@@ -51,6 +51,7 @@ import { getCustomCard } from "./customApi";
 import { renderCustomCardCanvas } from "./customRender";
 import { getUpload, mpcFull, scryfallImage, yamaImage } from "./images";
 import { processPicture, stopWorker } from "./upscaler";
+import { rememberSheet } from "./sheetMade";
 
 /** A picture ready for the PDF: a JPEG, what its header says, and how far it reaches past the cut. */
 export interface Ready {
@@ -136,7 +137,7 @@ const release = (c: HTMLCanvasElement) => {
 
 function toJpeg(c: HTMLCanvasElement, quality: number): Promise<Blob> {
   return new Promise((resolve, reject) =>
-    c.toBlob((b) => (b ? resolve(b) : reject(new Error("The browser couldn't make a picture: it may be out of memory. Try fewer sheets at once, a lower resolution, or smaller files (Layout, Pictures)."))), "image/jpeg", quality),
+    c.toBlob((b) => (b ? resolve(b) : reject(new Error("The browser couldn't make a picture: it may be out of memory. Try fewer sheets at once, a lower resolution, or smaller files (Layout, Quality)."))), "image/jpeg", quality),
   );
 }
 
@@ -738,6 +739,7 @@ export const sheetAbout = (now: Date, profile?: ProfileWords): SheetAbout => ({
 export function calibrationPdf(s: PrintSettings, profile?: ProfileWords): Blob {
   // This browser's day, as every other sheet's label (it was UTC: the next day after 6 pm in Texas).
   const now = new Date();
+  rememberSheet(s);
   return new Blob(writePdf(calibrationPages(s, localDay(now), sheetAbout(now, profile)), new Map(), { title: "Calibration sheet", duplex: duplexEdge(s) }) as BlobPart[], { type: "application/pdf" });
 }
 

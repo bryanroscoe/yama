@@ -453,6 +453,9 @@ export interface CoverOptions {
    * frame line as they are and empties only the stamp, a place for a real holo sticker.
    */
   notch?: boolean;
+  /** The card the picture shows, mm (63 × 88): with `notch: false`, a real stamp's size on it. */
+  cardW?: number;
+  cardH?: number;
 }
 
 /**
@@ -468,16 +471,18 @@ export interface CoverOptions {
  * runs straight.
  *
  * With `notch: false` the stamp alone goes, filled from the notch around it (emptyStamp).
+ *
+ * Says whether it painted anything: false for no ellipse, or a stamp whose own outline can't be made out.
  */
-export function coverStamp(pixels: Uint8ClampedArray, w: number, h: number, stamp: Stamp, opts: CoverOptions = {}): void {
+export function coverStamp(pixels: Uint8ClampedArray, w: number, h: number, stamp: Stamp, opts: CoverOptions = {}): boolean {
   const cx = stamp.cx * w;
   const cy = stamp.cy * h;
   const rx = stamp.rx * w;
   const ry = stamp.ry * h;
-  if (!(rx > 0 && ry > 0) || pixels.length < w * h * 4) return;
+  if (!(rx > 0 && ry > 0) || pixels.length < w * h * 4) return false;
+  if (opts.notch === false) return emptyStamp(pixels, w, h, stamp.kind, opts.cardW ?? 63, opts.cardH ?? 88);
   // About 0.3 mm: the stamp is near 5.5 mm across.
   const pad = (opts.margin ?? 1) * Math.max(1, rx * 0.11);
-  if (opts.notch === false) return emptyStamp(pixels, w, h, { cx, cy, rx, ry }, stamp.kind ?? "oval", pad);
 
   // The window worked in, and the side bands that say what a clean row looks like.
   const wx0 = Math.max(0, Math.floor(cx - 3.2 * rx));
@@ -486,7 +491,7 @@ export function coverStamp(pixels: Uint8ClampedArray, w: number, h: number, stam
   const wy1 = Math.min(h - 1, Math.ceil(cy + 1.6 * ry));
   const ww = wx1 - wx0 + 1;
   const wh = wy1 - wy0 + 1;
-  if (ww < 3 || wh < 1) return;
+  if (ww < 3 || wh < 1) return false;
   const bandIn = 2.3 * rx;
   const bandOut = 3.1 * rx;
   // Each row's clean look: its left and right bands' colours, blended across by position. A row
@@ -672,6 +677,7 @@ export function coverStamp(pixels: Uint8ClampedArray, w: number, h: number, stam
       x = e + 1;
     }
   }
+  return true;
 }
 
 /** Points round a stamp's outline that emptyStamp looks at. */
@@ -708,70 +714,136 @@ function outlinePoints(o: Outline, out: number): { x: number; y: number }[] {
   });
 }
 
+/** How round the triangle's corners are, of half its width: a real one's reach 0.25 mm short of its sides' meeting. */
+const CORNER = 0.068;
+
+/** Whether a point is inside the outline or within `out` of it. */
 function inOutline(o: Outline, x: number, y: number, out: number): boolean {
   if (!o.triangle) return ((x - o.cx) / (o.hw + out)) ** 2 + ((y - o.cy) / (o.hh + out)) ** 2 < 1;
-  if (y < o.cy - o.hh - out) return false;
+  // The triangle drawn in by its corners' radius, then grown back by it: straight sides, round corners.
+  const round = o.hw * CORNER;
   const len = Math.hypot(o.hw, 2 * o.hh);
-  return (Math.abs(x - o.cx) * 2 * o.hh + (y - o.cy - o.hh) * o.hw) / len < out;
+  const top = o.cy - o.hh + round;
+  // Its point rises as its two sides come in; its top corners come in as both the top and a side do.
+  const tip = o.cy + o.hh - (round * len) / o.hw;
+  const half = ((tip - top) * o.hw) / (2 * o.hh);
+  if (half <= 0) return false;
+  const dx = Math.abs(x - o.cx);
+  const over = Math.max(top - y, (dx * 2 * o.hh + (y - tip) * o.hw) / len);
+  if (over <= 0) return true;
+  // The nearest of the top side and the slanted one (this half of it).
+  const toSide = (ax: number, ay: number, bx: number, by: number) => {
+    const [ux, uy] = [bx - ax, by - ay];
+    const f = Math.min(1, Math.max(0, ((dx - ax) * ux + (y - ay) * uy) / (ux * ux + uy * uy)));
+    return Math.hypot(dx - ax - f * ux, y - ay - f * uy);
+  };
+  return Math.min(toSide(0, top, half, top), toSide(half, top, 0, tip)) < round + out;
 }
 
 /**
- * Empty the stamp and leave its notch as it is. What findStamp encloses can take in the notch, or
- * a light arch around it, so the stamp's own outline is found first: the oval (twice as wide as
- * high) or triangle inside it with the most of its rim unlike what lies just outside, and that
- * outside all one colour (the notch). Then it is filled from the notch: the few samples that land
- * on the frame line's ends are left out, so the line can't bleed in; where nothing round it is one
- * colour (a stamp straight on the art) every sample counts. Each pixel is the samples' mean by
- * nearness, so shading carries across.
+ * A printed stamp on a 63 × 88 mm card, mm: half its width, its height for its width, how far down
+ * the card its middle is. Every stamp Wizards prints is one size (measured on 40 of Scryfall's
+ * scans: ovals 2.5 to 2.9, triangles 2.8 to 3.1, within 0.25 mm of the card's middle); the ranges
+ * leave room for a picture cropped or framed a little off.
  */
-function emptyStamp(pixels: Uint8ClampedArray, w: number, h: number, found: { cx: number; cy: number; rx: number; ry: number }, kind: NonNullable<Stamp["kind"]>, pad: number): void {
-  const at = (p: { x: number; y: number }): [number, number, number] | null => {
+const REAL = {
+  oval: { flat: [0.46, 0.5, 0.54], from: 2.3, to: 3.1 },
+  triangle: { flat: [0.56], from: 2.5, to: 3.4 },
+} as const;
+const REAL_CY: [number, number] = [81.1, 83.1];
+const REAL_CX = 0.6;
+/** The least of the rim that must look like a stamp's. */
+const RIM = 0.6;
+
+/**
+ * Empty the stamp and leave its notch as it is. What findStamp encloses can take in the notch, or
+ * miss part of the stamp, so the stamp's own outline is looked for where a real one prints, at a
+ * real one's size: the oval or triangle with the most of its rim unlike what lies just outside,
+ * and that outside all one colour (the notch); failing that, a rim of one light colour unlike what
+ * lies outside it (a flat stamp straight on the art). Then it is filled from what's round it: with
+ * a notch, the few samples that land on the frame line's ends are left out, so the line can't
+ * bleed in. Each pixel is the samples' mean by nearness, so shading carries across. With no such
+ * outline it paints nothing and says so: half a stamp in a smear is worse than the stamp.
+ */
+function emptyStamp(pixels: Uint8ClampedArray, w: number, h: number, kind: Stamp["kind"], cardW: number, cardH: number): boolean {
+  const bleed = detectBleedPx(w, h, cardW, cardH);
+  // Pixels in a millimetre of a 63 × 88 mm card.
+  const [ux, uy] = [(w - 2 * bleed) / 63, (h - 2 * bleed) / 88];
+  if (!(ux > 0.5 && uy > 0.5)) return false;
+  type Colour = [number, number, number];
+  const at = (p: { x: number; y: number }): Colour | null => {
     const [x, y] = [Math.floor(p.x), Math.floor(p.y)];
     if (x < 0 || y < 0 || x >= w || y >= h) return null;
     const o = (y * w + x) * 4;
     return [pixels[o]!, pixels[o + 1]!, pixels[o + 2]!];
   };
-  type Colour = [number, number, number];
   const median = (cs: Colour[]): Colour => [0, 1, 2].map((k) => cs.map((c) => c[k]!).sort((p, q) => p - q)[cs.length >> 1]!) as Colour;
   const like = (c: Colour, u: Colour) => c.every((v, k) => Math.abs(v - u[k]!) <= RING_OFF);
-  const edge = Math.max(1.2, found.rx * 0.045);
+  const edge = Math.max(1.2, 0.14 * ux);
 
-  const triangle = kind === "triangle";
-  const flat = triangle ? 0.56 : 0.5;
-  let shape: Outline = { cx: found.cx, cy: found.cy, hw: found.rx + pad, hh: found.ry + pad, triangle: false };
-  let best = 0.6;
-  for (let size = 1.04; size >= 0.6; size -= 0.03) {
-    const hw = found.rx * size;
-    const hh = hw * flat;
-    for (let dy = -0.3; dy <= 0.51; dy += 0.05)
-      for (let dx = -0.09; dx <= 0.091; dx += 0.03) {
-        const o: Outline = { cx: found.cx + dx * found.rx, cy: found.cy + dy * found.ry, hw, hh, triangle };
-        const outer = outlinePoints(o, edge).map(at);
-        const inner = outlinePoints(o, -edge * 1.5).map(at);
-        const seen = outer.filter((c): c is Colour => !!c);
-        if (seen.length < RING / 2) continue;
-        const notch = median(seen);
-        let n = 0;
-        for (let i = 0; i < RING; i++) if (outer[i] && inner[i] && like(outer[i]!, notch) && !like(inner[i]!, notch)) n++;
-        const score = n / RING;
-        if (score > best) {
-          best = score;
-          shape = o;
-        }
-      }
+  // How much of an outline's rim looks like a stamp's: in a notch of one colour, or itself one light colour.
+  const score = (o: Outline, flat: boolean): number => {
+    const outer = outlinePoints(o, edge).map(at);
+    const inner = outlinePoints(o, -edge * 1.5).map(at);
+    const seen = (flat ? inner : outer).filter((c): c is Colour => !!c);
+    if (seen.length < RING / 2) return 0;
+    const one = median(seen);
+    if (flat && 0.299 * one[0] + 0.587 * one[1] + 0.114 * one[2] < 45) return 0;
+    const [is, isnt] = flat ? [inner, outer] : [outer, inner];
+    let n = 0;
+    for (let i = 0; i < RING; i++) if (is[i] && isnt[i] && like(is[i]!, one) && !like(isnt[i]!, one)) n++;
+    return n / RING;
+  };
+  const steps = (from: number, to: number, by: number) => Array.from({ length: Math.round((to - from) / by) + 1 }, (_, i) => from + i * by);
+  interface Try {
+    score: number;
+    hw: number;
+    flat: number;
+    x: number;
+    y: number;
+    triangle: boolean;
   }
-  const grow = best > 0.6 ? edge : 0;
-  const ring = outlinePoints(shape, grow + Math.max(1, edge * 0.5)).flatMap((p) => {
+  const outline = (t: Omit<Try, "score">): Outline => ({ cx: bleed + (31.5 + t.x) * ux, cy: bleed + t.y * uy, hw: t.hw * ux, hh: t.hw * t.flat * ux, triangle: t.triangle });
+  const search = (flat: boolean): Try | null => {
+    // Everywhere it could be, roughly, then closely round the best few.
+    const rough: Try[] = [];
+    for (const triangle of kind === "triangle" ? [true] : kind === "oval" ? [false] : [false, true]) {
+      const real = triangle ? REAL.triangle : REAL.oval;
+      for (const f of real.flat)
+        for (const hw of steps(real.from, real.to, 0.2))
+          for (const y of steps(REAL_CY[0], REAL_CY[1], 0.2))
+            for (const x of steps(-REAL_CX, REAL_CX, 0.2)) {
+              const t = { hw, flat: f, x, y, triangle };
+              rough.push({ ...t, score: score(outline(t), flat) });
+            }
+    }
+    let best: Try | null = null;
+    for (const r of rough.sort((p, q) => q.score - p.score).slice(0, 4))
+      for (const hw of steps(r.hw + 0.15, r.hw - 0.15, -0.05).filter((v) => v > 0))
+        for (const y of steps(r.y - 0.15, r.y + 0.15, 0.05))
+          for (const x of steps(r.x - 0.15, r.x + 0.15, 0.05)) {
+            const t = { ...r, hw, x, y };
+            t.score = score(outline(t), flat);
+            // Of two as good, the wider: it leaves nothing of the stamp's edge behind.
+            if (!best || t.score > best.score + 1e-9 || (t.score > best.score - 1e-9 && t.hw > best.hw + 1e-9)) best = t;
+          }
+    return best && best.score > RIM ? best : null;
+  };
+  const found = search(false) ?? search(true);
+  if (!found) return false;
+  const shape = outline(found);
+
+  const ring = outlinePoints(shape, edge + Math.max(1, edge * 0.5)).flatMap((p) => {
     const c = at(p);
     return c ? [{ ...p, c }] : [];
   });
-  if (!ring.length) return;
+  if (!ring.length) return false;
   const notch = median(ring.map((r) => r.c));
   const same = ring.filter((r) => like(r.c, notch));
   const from = same.length * 2 >= ring.length ? same : ring;
-  for (let y = Math.max(0, Math.floor(shape.cy - shape.hh - 2 * grow)); y <= Math.min(h - 1, Math.ceil(shape.cy + shape.hh + 3 * grow)); y++)
-    for (let x = Math.max(0, Math.floor(shape.cx - shape.hw - 3 * grow)); x <= Math.min(w - 1, Math.ceil(shape.cx + shape.hw + 3 * grow)); x++) {
-      if (!inOutline(shape, x + 0.5, y + 0.5, grow)) continue;
+  for (let y = Math.max(0, Math.floor(shape.cy - shape.hh - 2 * edge)); y <= Math.min(h - 1, Math.ceil(shape.cy + shape.hh + 2 * edge)); y++)
+    for (let x = Math.max(0, Math.floor(shape.cx - shape.hw - 2 * edge)); x <= Math.min(w - 1, Math.ceil(shape.cx + shape.hw + 2 * edge)); x++) {
+      if (!inOutline(shape, x + 0.5, y + 0.5, edge)) continue;
       let sum = 0;
       const c = [0, 0, 0];
       for (const r of from) {
@@ -782,4 +854,5 @@ function emptyStamp(pixels: Uint8ClampedArray, w: number, h: number, found: { cx
       const o = (y * w + x) * 4;
       for (let k = 0; k < 3; k++) pixels[o + k] = Math.round(c[k]! / sum);
     }
+  return true;
 }

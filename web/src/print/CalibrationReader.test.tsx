@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
-import { calibrationScales, cleanSettings, DEFAULT_SETTINGS, grid, type CalibrationRecord, type PrintSettings } from "@yama/core/print";
+import { calibrationScales, cleanSettings, DEFAULT_SETTINGS, grid, scmSettings, type CalibrationRecord, type PrintSettings } from "@yama/core/print";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CalibrationReader } from "./CalibrationReader";
+
+const saveFile = vi.hoisted(() => vi.fn());
+vi.mock("../download", async (original) => ({ ...(await original<typeof import("../download")>()), saveFile }));
 
 const settings = (over: Partial<PrintSettings> = {}) => cleanSettings({ ...DEFAULT_SETTINGS, flip: "hand", ...over });
 
@@ -44,6 +47,19 @@ describe("reading the calibration sheet", () => {
     expect(host.querySelectorAll('input[type="text"]')).toHaveLength(36);
     expect(box(1, "top")).not.toBeNull();
     expect(box(9, "right side")).not.toBeNull();
+  });
+
+  it("has a cut file of its own for a cutting machine, with every card's place", async () => {
+    await show(<CalibrationReader onToggle={() => {}} settings={settings()} onApply={() => {}} />);
+    const cut = () => [...host.querySelectorAll("button")].find((b) => b.textContent!.startsWith("Its cut file"));
+    expect(cut()).toBeUndefined();
+    await show(<CalibrationReader onToggle={() => {}} settings={scmSettings(settings({ registration: "scm" }))} onApply={() => {}} />);
+    expect(cut()!.textContent).toBe("Its cut file (.studio3)");
+    expect(cut()!.disabled).toBe(false);
+    await act(async () => cut()!.click());
+    const [blob, name] = saveFile.mock.calls.at(-1)!;
+    expect(name).toMatch(/^Calibration sheet cut.*\.studio3$/);
+    expect(((await blob) as Blob).size).toBeGreaterThan(1000);
   });
 
   it("works out one move of the whole back page and changes nothing until asked", async () => {

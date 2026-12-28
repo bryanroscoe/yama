@@ -606,8 +606,9 @@ included. Marking changes no setting.
   to 0.01°).
   Since 27 Dec 2026 it is the cutter's test too: the front has the project's Silhouette marks and
   the Cut test sheet's scale across every card edge (each front numbered), and the back a red-0
-  scale across every back's edges. After reading it against the light, cut it with the project's cut
-  file and type where the cut crossed them in Layout → Cutter, `Read the cut test sheet`; its
+  scale across every back's edges. After reading it against the light, cut it with `Its cut file`
+  beside the PDF (every card's place; the project's own cuts only the places its cards fill) and type where the cut crossed them in Layout → Cutter, `Read the cut test sheet`, with
+  `Sheet you printed` on Calibration sheet and `Printed and cut with` matching the sheet's label and cut file name; its
   `Backs of a cut calibration sheet` takes off the cut's own error and sets the back alignment too,
   for card stock light won't show through.
 - **Calibration log** (14 Dec 2026, after Card Maker's). Every sheet read goes in the calibration
@@ -669,7 +670,7 @@ included. Marking changes no setting.
   upscaled and how, and the PDF's rough size, and stops a print that would put a registration mark
   on a card or needs an upload this browser doesn't have; the PDF asks the print dialog for actual
   size. A redrawn picture is saved as JPEG at 100 (since 7 Dec 2026), or at 92 for a smaller file
-  (Layout, Pictures). A card printed many times is stored once. Each PDF goes in the print log (`/print/log`)
+  (Layout, Quality). A card printed many times is stored once. Each PDF goes in the print log (`/print/log`)
   with what it printed and the profile it used, and afterwards a note and "came out well" or
   "needs a reprint", and each cut tried on it with the machine's settings and whether it went
   through (since 8 Dec 2026). More files: every card's picture (and its back) with its bleed as a ZIP, a
