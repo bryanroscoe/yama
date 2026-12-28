@@ -953,6 +953,17 @@ are fixed in the same change.
   from its neighbour and that neighbour agrees with the next, so a real border, a gradient or art to
   the edge stays as it is. Only pictures with no bleed of their own, and up to 3 million pixels (a
   Scryfall PNG is 0.8 million; a bigger file isn't one of those scans).
+- **A colour test sheet, not an automatic fix, for foil (27 December 2026).** Bryan: "Do we need to
+  do any kind of correction for printing on foil cards by the way? Should we have any sort of
+  built-in preprocessing to brighten them up at all since it prints on gray, to auto-correct for
+  that?" A home printer has no white ink, so a light part of the picture is bare foil, and how grey
+  that looks differs by foil, ink and driver settings; no one number is right. So one card prints at
+  eight settings (`COLOUR_TRIES`, `colourTest.ts`: mostly brightness and saturation, one gamma, A
+  unchanged as the control), each named on the card, once on each stock, and the best is picked by
+  eye. The pick is saved in a print profile for that stock and applies only when that profile is
+  picked, never because a card is foil. The sheet gets its picture once, upscales it at up to 600 dpi
+  without the AI (its colour is what's judged), then colours it eight ways with the same code a
+  print uses.
 - **Upscaling to the PDF's resolution, 1200 dpi by default.** Below it, a picture is brought up
   (`web/src/print/upscale.worker.ts`, off the page's thread): Lanczos (the standard sharp
   resampler, `resample.ts`), the browser's bicubic, or AI (the default: Real-ESRGAN's

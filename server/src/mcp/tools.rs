@@ -585,7 +585,7 @@ pub(super) const TOOLS: &[Tool] = &[
         aliases: &[],
         title: "Create or update a print profile",
         description: "Create a new print profile (optionally cloning settings and printer from copy_from) or update an existing one's \
-                      name, printer, paper, notes, default flag, back alignment, cutter mat/offset, flip or orientation. Saves directly.",
+                      name, printer, paper, notes, default flag, back alignment, cutter mat/offset, flip, orientation or colour. Saves directly.",
         schema: || {
             json!({"type":"object","properties":{
                 "profile":{"type":"string","maxLength":200,"description":"Existing profile's id or name to update. Omit to create a new profile."},
@@ -607,6 +607,12 @@ pub(super) const TOOLS: &[Tool] = &[
                 },"additionalProperties":false},
                 "flip":{"type":"string","enum":["long","short","hand","hand-same"],"description":"How backs turn over; by hand, the other or same end first."},
                 "landscape":{"type":"boolean","description":"Landscape page orientation."},
+                "colour":{"type":"object","description":"Picture colour, such as the pick from their colour test sheet on foil. 0 (gamma 1) is no change.","properties":{
+                    "brightness":{"type":"integer","minimum":-40,"maximum":40},
+                    "contrast":{"type":"integer","minimum":-40,"maximum":40},
+                    "saturation":{"type":"integer","minimum":-60,"maximum":60},
+                    "gamma":{"type":"number","minimum":0.5,"maximum":2,"description":"Above 1 lifts dark parts."}
+                },"additionalProperties":false},
                 "op_id":{"type":"string","minLength":8,"maxLength":64,"pattern":"^[A-Za-z0-9_-]+$","description":"Optional (create only): your own id, so a retry creates it once."}
             },"additionalProperties":false})
         },
