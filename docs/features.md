@@ -498,7 +498,10 @@ included. Marking changes no setting.
   clear-sleeve default alongside two-sided only);
   resolution 300,
   600, 800 or 1200 dpi (1200 by default); pictures below it upscaled with AI (Real-ESRGAN, for those
-  under 600 dpi), Lanczos, bicubic or not at all; holo stamps painted out if asked; brightness,
+  under 600 dpi), Lanczos, bicubic or not at all; a holo stamp still on a picture is printed, painted out, or
+  (since 27 Dec 2026) emptied with its notch and the break in the frame kept, a spot for a real holo
+  sticker; a stray light line at a picture's edge (some Scryfall scans have one) no longer
+  stretches into the bleed; brightness,
   contrast, saturation and gamma for a printer that prints dark; the order on the sheets (as added,
   name, type, colour, mana value); a small label on each sheet (project, sheet, side) in the bottom
   or left margin. The sheets show as they'll print, page by page, fronts or backs; tap a card to
@@ -656,7 +659,7 @@ included. Marking changes no setting.
   `All`, `Regular backs`, and `Two-sided` sheet range buttons when separated) and an inline **How
   to print double-faced cards** guide. MPC Autofill's images go in as they
   are when nothing needs doing, clipped to the bleed; other pictures are redrawn: upscaled, colour
-  changed, stamp painted out, bleed made. The dialog says beforehand how many pictures will be
+  changed, stamp painted out or emptied, bleed made. The dialog says beforehand how many pictures will be
   upscaled and how, and the PDF's rough size, and stops a print that would put a registration mark
   on a card or needs an upload this browser doesn't have; the PDF asks the print dialog for actual
   size. A redrawn picture is saved as JPEG at 100 (since 7 Dec 2026), or at 92 for a smaller file
