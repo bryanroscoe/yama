@@ -130,9 +130,9 @@ warnings, missing data, source dates, price sources and art credits visible besi
 - **Inputs:** `--surface` on ground, or `--ground` on surface, with a 1px `--line` border. Labels are 13–14 px bold, above the field.
 - **Navigation:**
   - One table (`web/src/nav.tsx`) holds the tabs, each tab's pages and which tab an address belongs to (12 Nov 2026).
-  - Laptop: a left rail of 220–248 px: the wordmark (home), then Play, Decks, Cards, Collection, Playgroup and Workshop. The active item is a `--raised` pill. At the bottom is you: your commander-art avatar with the sync status under it, opening the You page.
+  - Laptop: a left rail of 220–248 px: the wordmark (home), then Play, Decks, Cards, Collection and Playgroup, then Plans, Print and Simulations under a small `--dim` Workshop heading. The open tab's pages are listed under it, indented to its name (27 Dec 2026). The page you are on is a `--raised` pill; its tab is `--text` with no pill. At the bottom is you: your commander-art avatar with the sync status under it, opening the You page.
   - Phone: a top bar (the wordmark, search, your initials) that scrolls away with the page, and a bottom tab bar, 76 px, with five tabs (Play, Decks, Cards, Collection, Playgroup). The active tab is `--text`, the others `--dim`. Workshop is a row on the You page.
-  - A tab with more than one page lists them in a strip above the page: an underlined row, the current page `--text` over a 2 px rule. It shows on those pages and not on a page they lead to (a deck, a plan's deck), which has its own way back.
+  - On a phone and beside the slim rail, a tab with more than one page lists them in a strip above the page: an underlined row, the current page `--text` over a 2 px rule. It shows on those pages and not on a page they lead to (a deck, a plan's deck), which has its own way back.
 
 ## Density, actions and page structure (8 Nov 2026)
 

@@ -31,7 +31,7 @@ describe("the Advanced switch", () => {
     const off = setting({ advanced: false });
     expect(off).toContain("<b>Advanced: off</b>");
     expect(off).toContain("Turn on Advanced");
-    expect(off).toContain("plans, getting the cards, swap sheets, simulations and datasets");
+    expect(off).toContain("plans, getting the cards, swap sheets, printing proxies, simulations and datasets");
     const on = setting({ advanced: true });
     expect(on).toContain("<b>Advanced: on</b>");
     expect(on).toContain("Turn off Advanced");
