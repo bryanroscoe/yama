@@ -1,6 +1,7 @@
 # Yama design handoff (Night table)
 
-- The visual system is in [tokens.md](tokens.md).
+- The visual system is in [tokens.md](tokens.md), and every shared component in [system/components.md](system/components.md). **Admin, Design** in the app (`/admin/design`) draws both with the app's own code, so it is what Yama looks like today; the screens below are what it was designed from.
+- They change in the same pull request as the feature that needs it ([docs/qc/README.md](../docs/qc/README.md), "When a feature needs something new").
 - The live canvas is https://claude.ai/artifact/A54Pqc1rPe5U8c4ipARc1q: page "Night table" for the screens, page "Game interactions" for play. It's private to Bryan.
 - `screens/` holds each artboard's `.dc.html` source. They're HTML with inline styles: read them for layout, spacing and copy. They can't run outside the canvas.
 

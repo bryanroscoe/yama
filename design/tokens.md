@@ -4,6 +4,10 @@ Bryan picked this direction on 19 Oct 2026. It replaces the felt-green playmat l
 
 The idea: a near-black, neutral table, so the commander art and the mana colors carry all the color. White is the only accent. Mana colors still only mean "whose".
 
+## Keeping it current
+
+A feature that needs a new color, size, component or rule adds it here (or in [system/components.md](system/components.md)) in the same change, not in one page's stylesheet. `npm test` holds `system/tokens.json` to the app's stylesheet, the component list to `web/src/components`, and each stylesheet to the number of odd values it has today ([system/drift.json](system/drift.json), which only goes down: `npm run qc -- drift`). **Admin, Design** draws all of it. How a page is checked against this: [docs/qc/README.md](../docs/qc/README.md).
+
 ## Color
 
 ```css

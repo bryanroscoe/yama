@@ -99,6 +99,7 @@ const LabRunsPage = admin.page("LabRunsPage");
 const BugReportsPage = admin.page("BugReportsPage");
 const ScanPhotosPage = admin.page("ScanPhotosPage");
 const ModerationPage = admin.page("ModerationPage");
+const DesignPage = admin.page("DesignPage");
 const BrowsePage = browse.page("BrowsePage");
 const DecksPage = decks.page("DecksPage");
 const DeckPage = decks.page("DeckPage");
@@ -450,6 +451,7 @@ export function App() {
             <Route path="bugs" element={<BugReportsPage />} />
             <Route path="scan-photos" element={<ScanPhotosPage />} />
             <Route path="moderation" element={<ModerationPage />} />
+            <Route path="design" element={<DesignPage />} />
           </Route>
         </Route>
         {/* /table is the address people guess for the life counter's setup. */}

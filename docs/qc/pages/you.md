@@ -1,0 +1,28 @@
+---
+title: You and settings
+routes:
+  - /profile
+files:
+  - web/src/pages/Profile.tsx
+  - web/src/pages/profile.css
+  - web/src/pages/AccountSettings.tsx
+  - web/src/pages/DeleteAccount.tsx
+  - web/src/components/InstallSetting.tsx
+  - web/src/components/PowerOnly.tsx
+  - web/src/install.ts
+  - web/src/version.tsx
+looked: never
+worked: never
+---
+
+Your page: the way to sharing, settings, assistants, what's new, help and the admin area.
+
+## Works
+
+- Each setting saves as it's changed and survives a reload.
+- Advanced shows and hides Workshop.
+- Deleting the account says what goes and asks once more. Try it only on a local account.
+
+## Look for
+
+- The build line at the foot is right for the web and for the app.

@@ -112,6 +112,7 @@ export function audit(opts) {
   for (const t of texts) {
     for (let el = t.el; el && el !== document.body && !checked.has(el); el = el.parentElement) {
       checked.add(el);
+      if (el.clientWidth <= 1 || el.clientHeight <= 1) continue; // text kept for screen readers only
       const s = styleOf(el);
       const hiddenX = s.overflowX === "hidden" || s.overflowX === "clip";
       const hiddenY = s.overflowY === "hidden" || s.overflowY === "clip";
